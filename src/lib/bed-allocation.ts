@@ -1,9 +1,7 @@
 import type { AgeTier } from "@prisma/client";
 import { formatDateOnly, parseDateOnly } from "@/lib/date-only";
-import {
-  deriveStayEnvelopeFromNightKeys,
-  expandStayEnvelopeToNightKeys,
-} from "@/lib/booking-guest-stay-ranges";
+import { expandStayEnvelopeToNightKeys } from "@/lib/booking-guest-stay-ranges";
+import { deriveStayEnvelopeFromNightKeys } from "@/lib/stay-envelope-from-nights";
 import {
   BED_ALLOCATION_PRIORITY_VOCABULARY,
   parseBedAllocationPriorityOrder,

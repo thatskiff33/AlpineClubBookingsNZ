@@ -16,8 +16,6 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseDateOnly } from "@/lib/date-only";
 import {
-  deriveStayEnvelopeFromNightKeys,
-  deriveStayEnvelopeFromNights,
   expandStayEnvelopeToNightKeys,
   getEarliestCurrentBedNightDate,
   getExplicitGuestBedNightKeys,
@@ -28,6 +26,10 @@ import {
   isGuestDepartureMorning,
   isGuestReturningOnDay,
 } from "@/lib/booking-guest-stay-ranges";
+import {
+  deriveStayEnvelopeFromNightKeys,
+  deriveStayEnvelopeFromNights,
+} from "@/lib/stay-envelope-from-nights";
 
 const booking = {
   checkIn: parseDateOnly("2026-07-10"),

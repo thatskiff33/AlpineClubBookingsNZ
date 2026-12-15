@@ -26,7 +26,7 @@
 import type { BookingStatus, Prisma } from "@prisma/client";
 
 import { formatBookingReference } from "@/lib/booking-reference";
-import { deriveStayEnvelopeFromNights } from "@/lib/booking-guest-stay-ranges";
+import { deriveStayEnvelopeFromNights } from "@/lib/stay-envelope-from-nights";
 import { formatDateOnly } from "@/lib/date-only";
 import { prisma } from "@/lib/prisma";
 import { withReadOnlySnapshot } from "@/lib/read-only-snapshot";

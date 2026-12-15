@@ -394,7 +394,7 @@ owner decisions on #3820):
   Where a guest has night rows the pair is derived from them, earliest night
   to the morning after the latest, in any order, only through
   `deriveStayEnvelopeFromNights` / `deriveStayEnvelopeFromNightKeys`
-  (`src/lib/booking-guest-stay-ranges.ts`);
+  (`src/lib/stay-envelope-from-nights.ts`);
   `stay-envelope-derivation-census.test.ts` fails an inline copy (#5821).
   `pnpm run bookings:audit-stay-range-drift` lists stored pairs that disagree.
 

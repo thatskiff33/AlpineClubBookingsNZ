@@ -20,10 +20,8 @@ import {
 } from "@/lib/club-time";
 import { guestConsentStatus } from "@/lib/member-guest-consent";
 import { requiredNightPriceCents } from "@/lib/required-price-cents";
-import {
-  deriveStayEnvelopeFromNights,
-  type GuestNightInput,
-} from "@/lib/booking-guest-stay-ranges";
+import type { GuestNightInput } from "@/lib/booking-guest-stay-ranges";
+import { deriveStayEnvelopeFromNights } from "@/lib/stay-envelope-from-nights";
 import {
   bookingGuestDietaryCreateData,
   type BookingGuestDietaryWrite,

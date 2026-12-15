@@ -3,7 +3,7 @@ import { bookingOwner, bookingOwnerEmail } from "@/lib/booking-owner";
 import type { CalendarDate } from "@/lib/club-time";
 
 import { parseDateOnly } from "@/lib/date-only";
-import { deriveStayEnvelopeFromNightKeys } from "@/lib/booking-guest-stay-ranges";
+import { deriveStayEnvelopeFromNightKeys } from "@/lib/stay-envelope-from-nights";
 import { storedDateOnly } from "@/lib/stored-calendar-day";
 import { checkCapacityForGuestRanges, type CapacityProposedGuest } from "@/lib/capacity";
 import { hasAdminAreaAccess } from "@/lib/admin-permissions";

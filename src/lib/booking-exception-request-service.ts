@@ -8,7 +8,7 @@ import { buildModificationExceptionQueueWhere, buildNewBookingExceptionQueueWher
 import { getBookingTimingSettings } from "@/lib/booking-timing-settings";
 import { adminListPage, adminQueueCreatedOrder, type AdminListPage } from "@/lib/admin-list-page";
 import { parseDateOnly, formatDateOnly } from "@/lib/date-only";
-import { deriveStayEnvelopeFromNightKeys } from "@/lib/booking-guest-stay-ranges";
+import { deriveStayEnvelopeFromNightKeys } from "@/lib/stay-envelope-from-nights";
 import { seasonYearOfStoredDate } from "@/lib/financial-year";
 import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
 import { clubTimeZone } from "@/lib/club-time/server";

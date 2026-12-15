@@ -1,6 +1,5 @@
 import { isValidArrivalTime } from "./arrival-time";
 import {
-  deriveStayEnvelopeFromNightKeys,
   getActiveGuestsForNight,
   getGuestBedNightKeys,
   getGuestStayEnd,
@@ -9,6 +8,7 @@ import {
   isGuestArrivingOnDay,
   isGuestDepartingOnDay,
 } from "./booking-guest-stay-ranges";
+import { deriveStayEnvelopeFromNightKeys } from "@/lib/stay-envelope-from-nights";
 import { OPERATIONAL_STAY_BOOKING_STATUSES } from "./booking-status";
 import {
   bookingLabel,

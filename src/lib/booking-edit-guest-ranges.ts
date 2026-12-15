@@ -15,10 +15,10 @@ import {
 } from "@/lib/club-time";
 import { storedDateOnly } from "@/lib/stored-calendar-day";
 import {
-  deriveStayEnvelopeFromNightKeys,
   expandStayEnvelopeToNightKeys,
   getExplicitGuestBedNightKeys,
 } from "@/lib/booking-guest-stay-ranges";
+import { deriveStayEnvelopeFromNightKeys } from "@/lib/stay-envelope-from-nights";
 import type { MemberGuestConsentGuestFields } from "@/lib/member-guest-add-policy";
 import { bookingDiscountCents, bookingFinalPriceCents } from "@/lib/booking-final-price";
 import {

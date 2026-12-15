@@ -11,7 +11,7 @@ import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
  *
  * The rule is "the earliest night to the morning after the latest", and it is
  * `deriveStayEnvelopeFromNights` / `deriveStayEnvelopeFromNightKeys` in
- * `booking-guest-stay-ranges.ts`. Before #5821 a booking edit wrote a guest's
+ * `stay-envelope-from-nights.ts`. Before #5821 a booking edit wrote a guest's
  * `stayStart`/`stayEnd` from the FIRST and LAST element of an unordered night
  * list, so nights read back as 10, 12, 11 stored the range 10 to 12 and left
  * night 12 outside it with no error. Eleven further copies of the rule were
@@ -35,7 +35,7 @@ import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
  */
 
 const SRC_ROOT = path.resolve(process.cwd(), "src");
-const HELPER_MODULE = "src/lib/booking-guest-stay-ranges.ts";
+const HELPER_MODULE = "src/lib/stay-envelope-from-nights.ts";
 
 type Spelling = "parse-plus-one" | "set-utc-date-plus-one" | "shift-last-element";
 

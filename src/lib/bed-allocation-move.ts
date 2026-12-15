@@ -9,7 +9,7 @@ import {
 } from "@/lib/booking-status";
 import { acquireLodgeCapacityLock } from "@/lib/capacity";
 import { formatDateOnly } from "@/lib/date-only";
-import { deriveStayEnvelopeFromNightKeys } from "@/lib/booking-guest-stay-ranges";
+import { deriveStayEnvelopeFromNightKeys } from "@/lib/stay-envelope-from-nights";
 import {
   findCustodianBedHolds,
   holdCoversNight,

@@ -94,7 +94,7 @@ import {
   formatDateOnly,
   parseDateOnly,
 } from "@/lib/date-only";
-import { deriveStayEnvelopeFromNightKeys } from "@/lib/booking-guest-stay-ranges";
+import { deriveStayEnvelopeFromNightKeys } from "@/lib/stay-envelope-from-nights";
 import { getDefaultLodgeId } from "@/lib/lodges";
 import logger from "@/lib/logger";
 import { isOperationallyPresentConsent } from "@/lib/member-guest-consent";
