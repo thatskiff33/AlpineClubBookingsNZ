@@ -125,8 +125,8 @@ export type CreditRestoreEvidence = {
  * `cancellationCreditRestoreWhere` below - an edit review's netting of a share
  * against the restore (`edit-financial-review-account-credit.ts`), the
  * back-post's replay of a kept figure (`booking-ledger-back-post.ts`), and the
- * member-money census of unrecorded credit rows (`classOf` in
- * `member-money/internal/credit-posting.ts`, #3879).
+ * member-money census of unrecorded credit rows (`creditRowClass` in
+ * `member-money/internal/credit-row-class.ts`, #3879).
  *
  * Readers that still ask the marker alone: `ACCOUNT_CREDIT_DISPOSITION_WHERE`
  * (`stripe-cash-refund-evidence.ts`), deliberately - see the stated limit there

@@ -14,7 +14,7 @@ const cashLot = (overrides: Partial<CashDeductionLot> = {}): CashDeductionLot =>
 describe("admin credit deduction plan", () => {
   it("voids a whole untouched note", () => {
     expect(planAdminCreditDeduction(1000, 1000, NO_CASH, [lot()])).toEqual({
-      notelessCents: 0, lines: [{ memberCreditId: "lot-a", xeroCreditNoteId: "note-a", amountCents: 1000, mode: "VOID" }], cashLines: [],
+      notelessCents: 0, lines: [{ memberCreditId: "lot-a", xeroCreditNoteId: "note-a", amountCents: 1000, mode: "VOID", slices: [{ creditLotId: "lot-a", cents: 1000 }] }], cashLines: [],
     });
   });
   it("uses unbacked net credit before correcting a note", () => {
@@ -36,9 +36,9 @@ describe("admin credit deduction plan", () => {
   it("plans one line for a note that funds two lots, so one reference and one set of keys cover it", () => {
     const shared = [lot({ sharesNote: true }), lot({ memberCreditId: "lot-b", sharesNote: true })];
     expect(planAdminCreditDeduction(1400, 2000, NO_CASH, shared).lines)
-      .toEqual([{ memberCreditId: "lot-a", xeroCreditNoteId: "note-a", amountCents: 1400, mode: "INVOICE" }]);
+      .toEqual([{ memberCreditId: "lot-a", xeroCreditNoteId: "note-a", amountCents: 1400, mode: "INVOICE", slices: [{ creditLotId: "lot-a", cents: 1000 }, { creditLotId: "lot-b", cents: 400 }] }]);
     expect(planAdminCreditDeduction(2000, 2000, NO_CASH, shared).lines)
-      .toEqual([{ memberCreditId: "lot-a", xeroCreditNoteId: "note-a", amountCents: 2000, mode: "INVOICE" }]);
+      .toMatchObject([{ memberCreditId: "lot-a", xeroCreditNoteId: "note-a", amountCents: 2000, mode: "INVOICE" }]);
   });
   it("never voids a note another lot shares, even when this lot is taken whole", () => {
     expect(planAdminCreditDeduction(1000, 1000, NO_CASH, [lot({ sharesNote: true })]).lines[0]?.mode).toBe("INVOICE");

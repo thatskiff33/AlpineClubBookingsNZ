@@ -86,7 +86,7 @@ describe("member-credit verification (#4517, M5a)", () => {
       if (sql.includes("'lot' AS per")) return { rows: [{ per: "lot", memberId: "member", key: "lot", side: "DEBIT", cents: "1" }] };
       if (sql.includes('AS "creditLines"')) {
         return { rows: [{ journalId: "journal", kind: "CREDIT_RESTORE", creditLines: 1, unbookedCreditLines: 0, raisingCreditLines: 1,
-          creditMembers: 1, creditBookings: 1, applicationReversals: 0, restoreLinks: 0 }] };
+          creditMembers: 1, creditBookings: 1, applicationReversals: 0, restoreLinks: 0, unbalancedLots: 1 }] };
       }
       if (sql.includes("member_money_application_state")) return { rows: [{ state: { sources: [], obligations: [], applications: [], reservations: [] } }] };
       if (sql.includes("AS exempt")) return { rows: [{ exempt: true }] };

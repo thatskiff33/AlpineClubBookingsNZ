@@ -18,7 +18,7 @@ import { MemberMoneyPlanError, type BuiltBatch } from "./plan";
  * - C5 per booking (`INV-MONEY-055`): a booking's credit legs, debits less credits, never below zero, so a
  *   give-back or a restore never returns more credit than was applied to it. Every credit leg of an application,
  *   a restore or a batch reversing an application names its booking, so none escapes that sum.
- * - Only a grant, an application (its give-back), a restore or a reversal puts credit on a lot.
+ * - Only a grant, an application (its give-back), a restore, a reversal or a merge's transfer puts credit on a lot.
  * - A grant or restore credits a new lot: one with no posted line yet, so one row never creates its lot twice.
  * - Any batch with credit legs and applications: each lot's debits equal what its collect legs apply, and each
  *   lot's credits equal what it releases of applications that lot paid (a give-back returns credit only to the
@@ -48,10 +48,14 @@ type CreditFinding = (typeof MEMBER_CREDIT_FINDING)[keyof typeof MEMBER_CREDIT_F
 const CREDIT_KINDS: readonly MemberMoneyEventKind[] = ["CREDIT_GRANT", "CREDIT_APPLICATION", "CREDIT_RESTORE"];
 /** The kinds whose every MEMBER_CREDIT line names its booking (`INV-MONEY-055`). */
 const BOOKED_CREDIT_KINDS: readonly MemberMoneyEventKind[] = ["CREDIT_APPLICATION", "CREDIT_RESTORE"];
-/** The kinds that may put credit on a lot (a CREDIT-side MEMBER_CREDIT line). M5c's credit merge adds TRANSFER. */
-const CREDIT_RAISING_KINDS: readonly MemberMoneyEventKind[] = ["CREDIT_GRANT", "CREDIT_APPLICATION", "CREDIT_RESTORE", "REVERSAL"];
+/**
+ * The kinds that may put credit on a lot (a CREDIT-side MEMBER_CREDIT line). M5c's credit merge transfer (D4) is a
+ * TRANSFER: it credits the survivor's lot with what it debits from the merged-away member's same lot.
+ */
+const CREDIT_RAISING_KINDS: readonly MemberMoneyEventKind[] = ["CREDIT_GRANT", "CREDIT_APPLICATION", "CREDIT_RESTORE", "REVERSAL", "TRANSFER"];
 
-const signedCredit = (line: { side: MemberMoneySide; amountCents: number }) => (line.side === "CREDIT" ? line.amountCents : -line.amountCents);
+/** One credit line's effect on what a lot holds: credits add, debits take away. The doors fold with it too (`INV-SSOT`). */
+export const signedCredit = (line: { side: MemberMoneySide; amountCents: number }) => (line.side === "CREDIT" ? line.amountCents : -line.amountCents);
 
 /** C5 per lot: credits less debits, never below zero. */
 const lotOverdrawn = (creditCents: number) => creditCents < 0;
@@ -69,6 +73,8 @@ export interface CreditBatchShape {
   creditBookings: number;
   applicationReversals: number;
   restoreLinks: number;
+  /** Lots whose credit lines in this batch do not net to zero across members: only a merge's TRANSFER must have none. */
+  unbalancedLots: number;
 }
 
 interface CreditRuleProblem {
@@ -85,7 +91,10 @@ export function creditBatchShapeProblems(shape: CreditBatchShape): CreditRulePro
     shapeProblem("every member-credit line of a credit application, a restore or a batch reversing an application names its booking");
   }
   if (shape.raisingCreditLines > 0 && !CREDIT_RAISING_KINDS.includes(shape.kind)) {
-    shapeProblem("only a credit grant, a credit application's give-back, a restore or a reversal puts credit on a lot");
+    shapeProblem("only a credit grant, a credit application's give-back, a restore, a reversal or a member merge's transfer puts credit on a lot");
+  }
+  if (shape.kind === "TRANSFER" && shape.unbalancedLots > 0) {
+    shapeProblem("a member merge's credit transfer moves each lot's credit between members and adds none to it");
   }
   if (shape.kind === "CREDIT_RESTORE") {
     if (shape.restoreLinks === 0) {
@@ -118,6 +127,7 @@ function shapeOf(batch: BuiltBatch, credit: readonly CreditLine[], restoreLinks:
     creditBookings: new Set(credit.flatMap((line) => (line.bookingId === null ? [] : [line.bookingId]))).size,
     applicationReversals: batch.applications.filter((a) => a.reversesApplicationId !== null).length,
     restoreLinks,
+    unbalancedLots: [...totals(credit, (line) => line.creditLotId ?? "(no lot)").values()].filter((cents) => cents !== 0).length,
   };
 }
 
@@ -130,7 +140,8 @@ function totals(lines: readonly CreditLine[], keyOf: (line: CreditLine) => strin
   return sums;
 }
 
-async function postedCreditCents(db: Db, where: Prisma.MemberMoneyLineWhereInput): Promise<number> {
+/** What the journal holds for `where` (a member's lot, or a member's booking): credits less debits, as the caps read it. */
+export async function postedCreditCents(db: Db, where: Prisma.MemberMoneyLineWhereInput): Promise<number> {
   const rows = await db.memberMoneyLine.groupBy({ by: ["side"], where: { ...where, account: "MEMBER_CREDIT" }, _sum: { amountCents: true } });
   return rows.reduce((sum, row) => sum + signedCredit({ side: row.side, amountCents: row._sum.amountCents ?? 0 }), 0);
 }
@@ -246,6 +257,7 @@ const ShapeRow = z.object({
   journalId: z.string(), kind: z.string(),
   creditLines: z.number().int(), unbookedCreditLines: z.number().int(), raisingCreditLines: z.number().int(),
   creditMembers: z.number().int(), creditBookings: z.number().int(), applicationReversals: z.number().int(), restoreLinks: z.number().int(),
+  unbalancedLots: z.number().int(),
 });
 const LinkRow = z.object({ journalId: z.string(), appliedId: z.string(), kind: z.string().nullable(), giveBack: z.boolean(), onRestoreBooking: z.boolean() });
 
@@ -294,7 +306,10 @@ export async function memberCreditFindings(client: Client): Promise<z.infer<type
       count(DISTINCT l."memberId") FILTER (WHERE l.account = 'MEMBER_CREDIT')::int AS "creditMembers",
       count(DISTINCT l."bookingId") FILTER (WHERE l.account = 'MEMBER_CREDIT')::int AS "creditBookings",
       (SELECT count(*) FROM public."MemberMoneyApplication" a WHERE a."journalId" = j.id AND a."reversesApplicationId" IS NOT NULL)::int AS "applicationReversals",
-      (SELECT count(*) FROM public."MemberMoneySourceLink" s WHERE s."journalId" = j.id AND s."sourceKind" = 'CREDIT' AND s."sourceVersion" = $1)::int AS "restoreLinks"
+      (SELECT count(*) FROM public."MemberMoneySourceLink" s WHERE s."journalId" = j.id AND s."sourceKind" = 'CREDIT' AND s."sourceVersion" = $1)::int AS "restoreLinks",
+      (SELECT count(*) FROM (SELECT 1 FROM public."MemberMoneyLine" u WHERE u."journalId" = j.id AND u.account = 'MEMBER_CREDIT'
+        GROUP BY coalesce(u."creditLotId", '(no lot)')
+        HAVING sum(CASE WHEN u.side = 'CREDIT' THEN u."amountCents" ELSE -u."amountCents" END) <> 0) unbalanced)::int AS "unbalancedLots"
     FROM public."MemberMoneyJournal" j
     JOIN public."MemberMoneyEvent" e ON e.id = j."eventId"
     LEFT JOIN public."MemberMoneyLine" l ON l."journalId" = j.id
