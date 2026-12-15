@@ -51,6 +51,7 @@ import { REVIEW_CANCELLATION_RESTORE_UNREPRODUCIBLE_MESSAGE } from "@/lib/edit-f
 import {
   RESTORED_CREDIT_PREFIX,
   cancellationCreditRestoreWhere,
+  isCancellationCreditRestoreOf,
   isCancellationCreditRestoreRow,
 } from "@/lib/member-credit-booking-rows";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
@@ -438,6 +439,27 @@ describe("a restore written before the marker existed (8 Jul 2026, #1636) is sti
     ];
     for (const row of candidates) {
       expect(matchesWhere(row, cancellationCreditRestoreWhere("booking-1"))).toBe(isCancellationCreditRestoreRow(row));
+    }
+  });
+
+  it("MUTATION: a restore marked for another booking is that booking's, in the query and the row form alike", () => {
+    // Marker names booking-2, source booking-1, restore type and description: no writer makes it, but
+    // the query and `isCancellationCreditRestoreOf` must both give it to booking-2 alone.
+    const crossMarked: CreditRow = {
+      type: "CANCELLATION_REFUND",
+      amountCents: 1,
+      description: `${RESTORED_CREDIT_PREFIX} booking-`,
+      sourceBookingId: "booking-1",
+      restoredFromBookingId: "booking-2",
+      createdAt: RESTORED_AT,
+    };
+    const unmarked: CreditRow = { ...crossMarked, restoredFromBookingId: null };
+    expect(matchesWhere(crossMarked, cancellationCreditRestoreWhere("booking-1"))).toBe(false);
+    expect(isCancellationCreditRestoreOf(crossMarked, "booking-1")).toBe(false);
+    expect(matchesWhere(crossMarked, cancellationCreditRestoreWhere("booking-2"))).toBe(true);
+    expect(isCancellationCreditRestoreOf(crossMarked, "booking-2")).toBe(true);
+    for (const bookingId of ["booking-1", "booking-2"]) {
+      expect(matchesWhere(unmarked, cancellationCreditRestoreWhere(bookingId))).toBe(isCancellationCreditRestoreOf(unmarked, bookingId));
     }
   });
 });

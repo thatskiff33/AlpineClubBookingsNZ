@@ -15,9 +15,21 @@ import type { Prisma } from "@prisma/client";
  * Every other field is kept, so the reopen marker survives a re-arm.
  */
 export function organiserChildRefundRearmedPlan(allocationPlan: Prisma.JsonValue, at: Date): Prisma.InputJsonValue {
-  if (!Array.isArray(allocationPlan)) throw new Error("organiserChildRefundRearmedPlan: a per-joiner debt always carries its allocation slice");
+  return organiserChildRefundMarkedPlan(allocationPlan, { rearmedAt: at.toISOString() });
+}
+
+/**
+ * The one way a durable mark is added to a per-joiner debt's allocation
+ * slice: every existing field is kept, so a re-arm keeps the reopen's mark and
+ * a reopen keeps the re-arm's (`INV-PAY-153`, ALP-889).
+ */
+export function organiserChildRefundMarkedPlan(
+  allocationPlan: Prisma.JsonValue,
+  mark: Record<string, string>,
+): Prisma.InputJsonValue {
+  if (!Array.isArray(allocationPlan)) throw new Error("organiserChildRefundMarkedPlan: a per-joiner debt always carries its allocation slice");
   return allocationPlan.map((slice) =>
-    typeof slice === "object" && slice !== null && !Array.isArray(slice) ? { ...slice, rearmedAt: at.toISOString() } : slice,
+    typeof slice === "object" && slice !== null && !Array.isArray(slice) ? { ...slice, ...mark } : slice,
   ) as Prisma.InputJsonValue;
 }
 
