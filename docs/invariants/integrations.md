@@ -1399,7 +1399,8 @@ and a locked period re-dates a fee but holds a payout (owner, 11 Nov 2026).
 
 - **Off by default.** No `StripeXeroPostingSettings` row, `enabled` false or
   no `postFrom` queues nothing. It is the poster's own switch, never M8's
-  journal switch, and nothing dated before `postFrom` ever posts.
+  journal switch, and nothing dated before `postFrom` ever posts, even once
+  queued. A posting cancelled by a switch-off is never re-sent.
 - **What posts.** Every fee on the club's Stripe balance in its currency
   (members' payments, payments the app did not create, Stripe's own
   stand-alone fees), dispute fees excepted (#4911); each paid automatic payout

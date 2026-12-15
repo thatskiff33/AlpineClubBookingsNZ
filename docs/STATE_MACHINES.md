@@ -5409,7 +5409,9 @@ A Stripe fee, payout or payout return (#4997, `INV-INT-053`) is queued as one
 `STRIPE_PAYOUT_RETURN_TRANSFER` row (`PENDING`, anchored on its insert-only
 `StripeXeroPosting`), only while the poster is switched on, and a return only
 once its payout's transfer is `SUCCEEDED`. The worker claims `RUNNING`, then:
-switched off -> `CANCELLED` (`POSTING_SWITCHED_OFF`); a payout Stripe failed
+switched off -> `CANCELLED` (`POSTING_SWITCHED_OFF`, never re-sent when switched
+on again); dated before a start date moved past it -> `CANCELLED`
+(`BEFORE_POSTING_START_DATE`); a payout Stripe failed
 before its transfer -> `CANCELLED` (`PAYOUT_FAILED_BEFORE_SEND`); a payout or
 return dated on or before Xero's lock -> `FAILED` (`XERO_PERIOD_LOCKED`) with
 no Xero call, so the scan never re-drives it: Retry returns it to `PENDING`,

@@ -27,7 +27,7 @@ import type { StripeBalanceClass } from "@/lib/stripe-balance-classification";
 import type { StripeFeeTaxTreatment } from "@/lib/stripe-fee-tax-treatment";
 import type { XeroSpendReceiveKind } from "@/lib/xero-bank-transactions";
 import { formatCentsPlain } from "@/lib/utils";
-import { firstOpenXeroDocumentDate } from "@/lib/xero-period-lock-guard";
+import { firstOpenXeroDocumentDate, isOnOrBeforeXeroLock } from "@/lib/xero-period-lock-guard";
 import type { MappedXeroTaxCategory } from "@/lib/xero-tax-categories";
 
 /** The stored evidence fields the poster reads. */
@@ -40,9 +40,6 @@ export interface StripeFeeFacts {
   feeDetails: unknown;
 }
 
-/** Stripe's own name for the GST inside a fee, as `fee_details` stores it. */
-const STRIPE_TAX_COMPONENT = "tax";
-
 /**
  * The fee a balance transaction carries, in Stripe's sign: positive when Stripe
  * kept it, negative when it gave it back. A fee Stripe charged on its own (its
@@ -52,18 +49,6 @@ const STRIPE_TAX_COMPONENT = "tax";
 export function stripeFeeCentsOf(facts: Pick<StripeFeeFacts, "reportingCategory" | "amountCents" | "feeCents">): number {
   if (facts.reportingCategory === "fee" && facts.feeCents === 0) return -facts.amountCents;
   return facts.feeCents;
-}
-
-/** The sum of the fee's stored `tax` components, in Stripe's sign; null when the stored components are unreadable. */
-export function stripeFeeTaxComponentCents(feeDetails: unknown): number | null {
-  if (!Array.isArray(feeDetails)) return null;
-  let cents = 0;
-  for (const detail of feeDetails) {
-    const { type, amount } = (detail ?? {}) as { type?: unknown; amount?: unknown };
-    if (typeof type !== "string" || typeof amount !== "number" || !Number.isSafeInteger(amount)) return null;
-    if (type === STRIPE_TAX_COMPONENT) cents += amount;
-  }
-  return cents;
 }
 
 export type StripeXeroIneligible = { eligible: false; reason: string };
@@ -201,6 +186,6 @@ export function planStripeFeeDocument(input: { feeCents: number; stripeDate: str
 
 /** A payout or return: sent on its own Stripe date, or held while that date is locked. Never re-dated. */
 export function planStripePayoutSend(input: { stripeDate: string; lockDay: string | null }): { send: true; documentDate: string } | { send: false; hold: "HOLD_PERIOD_LOCKED" } {
-  if (input.lockDay !== null && input.stripeDate <= input.lockDay) return { send: false, hold: "HOLD_PERIOD_LOCKED" };
+  if (isOnOrBeforeXeroLock(input.stripeDate, input.lockDay)) return { send: false, hold: "HOLD_PERIOD_LOCKED" };
   return { send: true, documentDate: input.stripeDate };
 }

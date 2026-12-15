@@ -283,6 +283,26 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     expect(operation.responsePayload).toMatchObject({ adopted: true });
   });
 
+  it("adopts a transfer whose reply was lost even after its period is locked, rather than holding it as unsent", async () => {
+    const intent = stripe.createIntent("intent", "member-a", 10_000);
+    stripe.capture("capture", intent.id, 10_000);
+    const payout = stripe.payout("payout", { automatic: true });
+    stripe.settlePayout(payout.id, "paid");
+    await evidence();
+    await poster.enqueueStripeXeroPostings();
+    session.failAfterApply("createBankTransfer", { transportError: "ECONNRESET" });
+    await send();
+    expect(await operationOf(payout.id)).toMatchObject({ status: "FAILED" });
+    expect(transfers()).toHaveLength(1);
+
+    // The treasurer then closes the month; Retry finds the transfer by its reference and records it.
+    xero.setLockDate("2026-07-31");
+    await retry.retryXeroSyncOperation((await operationOf(payout.id)).id, CLUB_FORMAT_TEST);
+    await send();
+    expect(await operationOf(payout.id)).toMatchObject({ status: "SUCCEEDED", xeroObjectId: transfers()[0]!.bankTransferID });
+    expect(transfers()).toHaveLength(1);
+  });
+
   it("cancels a payout Stripe failed before its transfer, and returns one failed after it exactly once", async () => {
     const intent = stripe.createIntent("intent", "member-a", 10_000);
     stripe.capture("capture", intent.id, 10_000);
@@ -338,12 +358,24 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     expect(spends()).toEqual([]);
     expect(await poster.enqueueStripeXeroPostings()).toEqual({ outcome: "disabled" });
 
+    // A queued fee whose day the start date has since moved past is cancelled, not sent.
+    const third = stripe.createIntent("third", "member-a", 4_000);
+    stripe.capture("third-capture", third.id, 4_000);
+    await evidence();
+    await prisma.stripeXeroPostingSettings.update({ where: { id: "default" }, data: { enabled: true } });
+    await poster.enqueueStripeXeroPostings();
+    await prisma.stripeXeroPostingSettings.update({ where: { id: "default" }, data: { postFrom: new Date("2026-07-02T00:00:00.000Z") } });
+    await send();
+    const thirdTxn = await prisma.stripeBalanceTransactionEvidence.findFirstOrThrow({ where: { ...ours, type: "charge", paymentIntentId: third.id } });
+    expect(await operationOf(thirdTxn.id)).toMatchObject({ status: "CANCELLED", lastErrorCode: "BEFORE_POSTING_START_DATE" });
+    expect(spends()).toEqual([]);
+
     // Switched on again from the next day: the earlier fee is history, and nothing new posts.
     await prisma.stripeXeroPostingSettings.update({ where: { id: "default" }, data: { enabled: true, postFrom: new Date("2026-07-02T00:00:00.000Z") } });
     const second = stripe.createIntent("second", "member-a", 5_000);
     stripe.capture("second-capture", second.id, 5_000);
     await evidence();
     expect(await poster.enqueueStripeXeroPostings()).toMatchObject({ queued: { fees: 0, payouts: 0, payoutReturns: 0 } });
-    expect(await prisma.stripeXeroPosting.count({ where: { stripeId: { startsWith: P } } })).toBe(1);
+    expect(await prisma.stripeXeroPosting.count({ where: { stripeId: { startsWith: P } } })).toBe(2);
   });
 });

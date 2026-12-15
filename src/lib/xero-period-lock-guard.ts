@@ -56,6 +56,11 @@ import {
   getXeroLockDates,
 } from "@/lib/xero-organisation";
 
+/** Whether a club day falls in Xero's locked period: on or before the effective lock day (#4997). */
+export function isOnOrBeforeXeroLock(day: string, lockDay: string | null): lockDay is string {
+  return lockDay !== null && day <= lockDay;
+}
+
 /**
  * THE ONE FIRST-OPEN-DAY RULE (#4369, #4997; `INV-SSOT-001`). A document dated
  * on or before Xero's effective lock day (`getEffectiveXeroLockDate`, both lock
@@ -69,7 +74,7 @@ export function firstOpenXeroDocumentDate(
   day: string,
   lockDay: string | null,
 ): { date: string; redated: boolean } {
-  if (lockDay && day <= lockDay) {
+  if (isOnOrBeforeXeroLock(day, lockDay)) {
     return { date: addCalendarDays(requireCalendarDate(lockDay), 1), redated: true };
   }
   return { date: day, redated: false };

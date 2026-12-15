@@ -54,7 +54,7 @@ import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
 import { decodeRawRows } from "@/lib/raw-sql-rows";
 import { classifyStripeBalanceTransaction, readStripeClassificationIds, STRIPE_TRANSACTION_TYPES } from "@/lib/stripe-balance-classification";
 import { clubChargeCurrencyCodeOrThrow } from "@/lib/stripe-charge-currency";
-import { stripeFeeTaxTreatmentOn } from "@/lib/stripe-fee-tax-treatment";
+import { stripeFeeTaxComponentCents, stripeFeeTaxTreatmentOn } from "@/lib/stripe-fee-tax-treatment";
 import { readStripeFeeTaxTreatment, stripeFeeDateTaxTreatment } from "@/lib/stripe-fee-tax-treatment-settings";
 import {
   planStripeFeeDocument,
@@ -63,7 +63,6 @@ import {
   stripeFeeCentsOf,
   stripeFeeEligibility,
   stripeFeeLineDescription,
-  stripeFeeTaxComponentCents,
   stripePayoutEligibility,
   stripeXeroCorrelationKeys,
   stripeXeroIdempotencyKey,
@@ -101,6 +100,7 @@ import { xeroOutboxWaitOf } from "@/lib/xero-tax-category-hold";
 import { assertXeroLineTaxSentToJudgedOrganisation, resolveXeroCategoryLineTax } from "@/lib/xero-tax-category-mappings";
 import { xeroTaxRenderingOf } from "@/lib/xero-tax-rendering";
 import { xeroDocumentDateFromInstant } from "@/lib/xero-provider-dates";
+import { isOnOrBeforeXeroLock } from "@/lib/xero-period-lock-guard";
 
 const SETTINGS_ID = "default";
 const WORKFLOW = "stripeXeroPostings";
@@ -330,8 +330,8 @@ async function cancelOperation(claim: XeroOperationClaim, code: StripeXeroPostin
  * later run sends the same date and key unless Xero definitely refused it. A
  * lost claim (a stale reset, a Retry) answers false and this run sends nothing.
  */
-async function checkpointDocumentDate(claim: XeroOperationClaim, queueType: StripeXeroQueueType, date: string): Promise<boolean> {
-  const payload: StripeXeroPostingPayload = { queueType, sentDocumentDate: date };
+async function checkpointDocumentDate(claim: XeroOperationClaim, queueType: StripeXeroQueueType, date: string, lockDay: string | null = null): Promise<boolean> {
+  const payload: StripeXeroPostingPayload = { queueType, sentDocumentDate: date, ...(lockDay === null ? {} : { sentLockDay: lockDay }) };
   const written = await prisma.xeroSyncOperation.updateMany({ where: { id: claim.id, ...ownRunningClaim(claim) }, data: { requestPayload: { ...payload } } });
   return written.count === 1;
 }
@@ -381,8 +381,15 @@ export async function runStripeXeroPostingOperation(claim: XeroOperationClaim, p
     const posting = await readPosting(postingId);
     if (!posting || posting.kind !== KIND_OF[payload.queueType]) throw new Error(`Stripe Xero posting ${postingId} does not exist or is not a ${payload.queueType}.`);
     const postingSwitch = await readStripeXeroPostingSwitch();
+    // Switched off, it stays cancelled: switching on again never re-sends it (issue #4997, section 5).
     if (!postingSwitch.enabled) {
-      await cancelOperation(claim, STRIPE_XERO_POSTING_CODES.switchedOff, "Stripe fee and payout posting was switched off before this was sent, so nothing was sent to Xero.");
+      await cancelOperation(claim, STRIPE_XERO_POSTING_CODES.switchedOff, "Stripe fee and payout posting was switched off before this was sent, so nothing was sent to Xero. Switching it on again does not send it: enter it in Xero by hand.");
+      return;
+    }
+    // A start date moved past it (the treasurer entered that period by hand) sends nothing; a return follows its payout.
+    const stripeDate = calendarDateOfDateOnlyInstant(requireInstant(posting.stripeDate));
+    if (payload.queueType !== XERO_OUTBOX_STRIPE_PAYOUT_RETURN_TYPE && stripeDate < postingSwitch.postFrom) {
+      await cancelOperation(claim, STRIPE_XERO_POSTING_CODES.beforeStartDate, `This Stripe item is dated ${stripeDate}, before the posting start date ${postingSwitch.postFrom}, so nothing was sent to Xero.`);
       return;
     }
     if (payload.queueType === XERO_OUTBOX_STRIPE_FEE_TYPE) await postFee(claim, payload, posting, postingSwitch.stripeContactId);
@@ -407,7 +414,7 @@ async function postFee(claim: XeroOperationClaim, payload: StripeXeroPostingPayl
   const clubTax = stripeFeeDateTaxTreatment(schedule, requireCalendarDate(stripeDate));
   const tax = planStripeFeeTax({
     feeCents, registered: clubTax.registered, treatment: stripeFeeTaxTreatmentOn(chosen, clubTax.registered),
-    taxComponentCents: stripeFeeTaxComponentCents(evidence.feeDetails), journalInputGstCents: journalGst,
+    taxComponentCents: stripeFeeTaxComponentCents(evidence.feeDetails, evidence.feeCents), journalInputGstCents: journalGst,
   });
   if (!tax.ok) throw new Error(`Stripe balance transaction ${evidence.id} was not sent to Xero: ${tax.problem}.`);
   const rendering = xeroTaxRenderingOf(clubTax);
@@ -419,11 +426,12 @@ async function postFee(claim: XeroOperationClaim, payload: StripeXeroPostingPayl
   const reference = stripeXeroReference(evidence.id, stripeDate);
   const correlationKey = stripeXeroCorrelationKeys.fee(evidence.id);
   let lockDay = await readLockDay(false);
-  // A date already sent under, by a run whose answer proved nothing, is sent again with its key.
+  // A date already sent under, by a run whose answer proved nothing, is sent again with its key and its lock day.
   let plan = planStripeFeeDocument({ feeCents, stripeDate, lockDay });
   if (payload.sentDocumentDate && payload.sentDocumentDate !== plan.documentDate) {
     const redated = payload.sentDocumentDate !== stripeDate;
     plan = { ...plan, documentDate: payload.sentDocumentDate, redated, description: stripeFeeLineDescription({ receive: plan.kind === "RECEIVE", redated, stripeDate }) };
+    lockDay = redated ? payload.sentLockDay ?? null : lockDay;
   }
   const input = (date: string, description: string): XeroSpendReceiveInput => ({
     kind: plan.kind, contactId, bankAccountCode, date, reference, rendering,
@@ -439,7 +447,7 @@ async function postFee(claim: XeroOperationClaim, payload: StripeXeroPostingPayl
   let created = existing;
   let sentBody: unknown = null;
   for (let redates = 0; !created; ) {
-    if (!(await checkpointDocumentDate(claim, payload.queueType, plan.documentDate))) return;
+    if (!(await checkpointDocumentDate(claim, payload.queueType, plan.documentDate, plan.redated ? lockDay : null))) return;
     const body = input(plan.documentDate, plan.description);
     try {
       const { tenantId } = await getAuthenticatedXeroClient();
@@ -452,7 +460,7 @@ async function postFee(claim: XeroOperationClaim, payload: StripeXeroPostingPayl
       // Only a definite lock refusal moves the date; anything less is retried later with the same date and key.
       if (!(error instanceof XeroPeriodLockedRefusal)) throw error;
       const refreshed = await readLockDay(true);
-      if (redates >= MAX_FEE_REDATES || refreshed === null || refreshed < plan.documentDate) {
+      if (redates >= MAX_FEE_REDATES || !isOnOrBeforeXeroLock(plan.documentDate, refreshed)) {
         throw new StripeXeroPostingStop(STRIPE_XERO_POSTING_CODES.lockUnexplained, `Xero refused this Stripe fee dated ${plan.documentDate} as in a locked period, and its lock date (${refreshed ?? "none read"}) does not explain it after ${redates} re-date(s). Check the lock dates in Xero, then press Retry.`);
       }
       lockDay = refreshed;
@@ -467,7 +475,8 @@ async function postFee(claim: XeroOperationClaim, payload: StripeXeroPostingPayl
     stripeId: evidence.id, stripeDate, documentDate, redated: documentDate !== stripeDate, lockDay: documentDate !== stripeDate ? lockDay : null,
     amountCents: plan.amountCents, kind: plan.kind, bankAccountCode, accountCode: feesAccountCode,
     taxCategory: tax.category, taxType: lineTax.lineTax.taxType ?? null, taxAmountCents: tax.taxAmountCents, claimsInputGst: tax.claimsInputGst,
-    payloadHash: buildXeroPayloadHash(sentBody ?? xeroSpendReceiveBody(input(documentDate, plan.description))), adopted: existing !== null,
+    // An adopted document's body is Xero's, not one this run sent, so no hash is claimed for it.
+    payloadHash: sentBody === null ? null : buildXeroPayloadHash(sentBody), adopted: existing !== null,
   };
   await completeXeroSyncOperation(claim, {
     status: "SUCCEEDED",
@@ -497,11 +506,7 @@ async function postTransfer(claim: XeroOperationClaim, payload: StripeXeroPostin
     reference: stripeXeroReference(posting.stripeId, stripeDate),
   };
 
-  // Always past the cache: a Retry of a held payout must see the lock as Xero has it now.
-  const lockDay = await readLockDay(true);
-  const decision = planStripePayoutSend({ stripeDate, lockDay });
-  if (!decision.send) throw heldForLock(stripeDate, lockDay);
-
+  // A transfer an earlier, unanswered try made is adopted first, whatever the lock says now: a read posts nothing.
   const existing = adoptable(
     await findXeroBankTransfersByReference(transfer.reference, { workflow: WORKFLOW }),
     (doc) => doc.amountCents === transfer.amountCents && doc.fromBankAccountCode === transfer.fromBankAccountCode && doc.toBankAccountCode === transfer.toBankAccountCode,
@@ -509,6 +514,9 @@ async function postTransfer(claim: XeroOperationClaim, payload: StripeXeroPostin
   );
   let created = existing;
   if (!created) {
+    // Always past the cache: a Retry of a held payout must see the lock as Xero has it now.
+    const lockDay = await readLockDay(true);
+    if (!planStripePayoutSend({ stripeDate, lockDay }).send) throw heldForLock(stripeDate, lockDay);
     if (!(await checkpointDocumentDate(claim, payload.queueType, stripeDate))) return;
     const correlationKey = isReturn ? stripeXeroCorrelationKeys.payoutReturn(payoutId, posting.stripeId) : stripeXeroCorrelationKeys.payout(payoutId);
     try {

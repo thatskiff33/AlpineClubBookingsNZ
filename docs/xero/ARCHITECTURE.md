@@ -1780,8 +1780,8 @@ typing it in and Stripe clearing in Xero comes back down. `INV-INT-053`.
   (`stripe-fee:<txn>:v1`, `stripe-payout:<po>:v1`,
   `stripe-payout-return:<po>:<txn>:v1`); the Xero key adds `:<document date>`.
   The reference is `<Stripe id> <Stripe date>`, the same on a re-dated fee.
-  Before any create the handler looks the reference up and adopts a single
-  live match whose accounts and amount agree; a deleted, duplicated or
+  Before any create, and before a payout's lock check, the handler looks the
+  reference up and adopts a single live match whose accounts and amount agree; a deleted, duplicated or
   different match stops the operation as `XERO_REFERENCE_CONFLICT`.
 - **Locked periods.** A fee on or before Xero's effective lock is dated the
   first open day and says so on its line ("Stripe fee, re-dated after Xero
@@ -1797,8 +1797,11 @@ typing it in and Stripe clearing in Xero comes back down. `INV-INT-053`.
   holds it, else Stripe's `tax` components under `INPUT_GST`) is Sales tax on
   expenses with that tax; anything else is Exempt with none; an unregistered
   date is NoTax.
-- **Cancelled.** Switched off before sending: `POSTING_SWITCHED_OFF`. A
-  payout Stripe failed before its transfer: `PAYOUT_FAILED_BEFORE_SEND`.
+- **Cancelled.** Switched off before sending: `POSTING_SWITCHED_OFF`; switching
+  on again never re-sends it (issue #4997, section 5), so the treasurer enters
+  it by hand. A fee or payout dated before a start date moved past it:
+  `BEFORE_POSTING_START_DATE`. A payout Stripe failed before its transfer:
+  `PAYOUT_FAILED_BEFORE_SEND`.
 - **Record.** The `XeroObjectLink` (roles `STRIPE_FEE_SPEND_MONEY`,
   `STRIPE_FEE_RECEIVE_MONEY`, `STRIPE_PAYOUT_TRANSFER`,
   `STRIPE_PAYOUT_RETURN_TRANSFER`) freezes the Stripe and document dates,

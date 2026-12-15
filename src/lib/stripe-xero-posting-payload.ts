@@ -43,6 +43,8 @@ export interface StripeXeroPostingPayload {
    * timeout), and changes it only after Xero definitely refused the date.
    */
   sentDocumentDate?: string;
+  /** The Xero lock day a re-dated fee's `sentDocumentDate` was chosen against, so its record names it. */
+  sentLockDay?: string;
 }
 
 export function isStripeXeroQueueType(value: unknown): value is StripeXeroQueueType {
@@ -52,9 +54,10 @@ export function isStripeXeroQueueType(value: unknown): value is StripeXeroQueueT
 export function readStripeXeroPostingPayload(value: unknown): StripeXeroPostingPayload | null {
   const payload = asRecord(value);
   if (!payload || !isStripeXeroQueueType(payload.queueType)) return null;
-  const sent = payload.sentDocumentDate;
-  if (sent === undefined) return { queueType: payload.queueType };
-  return isCalendarDate(sent) ? { queueType: payload.queueType, sentDocumentDate: sent } : null;
+  const { sentDocumentDate, sentLockDay } = payload;
+  if (sentDocumentDate === undefined) return { queueType: payload.queueType };
+  if (!isCalendarDate(sentDocumentDate) || (sentLockDay !== undefined && !isCalendarDate(sentLockDay))) return null;
+  return { queueType: payload.queueType, sentDocumentDate, ...(sentLockDay === undefined ? {} : { sentLockDay }) };
 }
 
 export function isStripeXeroPostingPayload(payload: { queueType?: unknown } | null | undefined): payload is StripeXeroPostingPayload {
@@ -80,13 +83,15 @@ export function stripeXeroPostingRetryLabel(op: { queueType?: string | null }): 
  * `XERO_PERIOD_LOCKED`: a payout or return dated on or before Xero's lock,
  * held, never re-dated (owner, 11 Nov 2026). `XERO_PERIOD_LOCK_UNEXPLAINED`: Xero
  * kept refusing a fee for a lock the app could not read. `POSTING_SWITCHED_OFF`
- * and `PAYOUT_FAILED_BEFORE_SEND` cancel an operation that sent nothing.
+ * `PAYOUT_FAILED_BEFORE_SEND` and `BEFORE_POSTING_START_DATE` cancel an operation
+ * that sent nothing.
  */
 export const STRIPE_XERO_POSTING_CODES = {
   periodLocked: "XERO_PERIOD_LOCKED",
   lockUnexplained: "XERO_PERIOD_LOCK_UNEXPLAINED",
   switchedOff: "POSTING_SWITCHED_OFF",
   payoutFailed: "PAYOUT_FAILED_BEFORE_SEND",
+  beforeStartDate: "BEFORE_POSTING_START_DATE",
   referenceConflict: "XERO_REFERENCE_CONFLICT",
 } as const;
 export type StripeXeroPostingCode = (typeof STRIPE_XERO_POSTING_CODES)[keyof typeof STRIPE_XERO_POSTING_CODES];

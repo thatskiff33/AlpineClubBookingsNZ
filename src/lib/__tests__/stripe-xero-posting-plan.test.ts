@@ -5,12 +5,12 @@ import {
   planStripePayoutSend,
   stripeFeeCentsOf,
   stripeFeeEligibility,
-  stripeFeeTaxComponentCents,
   stripePayoutEligibility,
   stripeXeroCorrelationKeys,
   stripeXeroIdempotencyKey,
   stripeXeroReference,
 } from "@/lib/stripe-xero-posting-plan";
+import { stripeFeeTaxComponentCents } from "@/lib/stripe-fee-tax-treatment";
 
 // #4997: the Stripe fee and payout poster's pure rules.
 
@@ -23,15 +23,18 @@ describe("the fee a balance transaction carries", () => {
     expect(stripeFeeCentsOf({ reportingCategory: "payout", amountCents: -19_000, feeCents: 0 })).toBe(0);
   });
 
-  it("reads only Stripe's tax components, and refuses components it cannot read", () => {
+  it("reads only Stripe's tax components, and refuses components it cannot read or that do not add up to the fee", () => {
     const details = [
       { type: "stripe_fee", amount: 570, currency: "nzd" },
       { type: "tax", amount: 86, currency: "nzd" },
     ];
-    expect(stripeFeeTaxComponentCents(details)).toBe(86);
-    expect(stripeFeeTaxComponentCents([{ type: "stripe_fee", amount: 40 }])).toBe(0);
-    expect(stripeFeeTaxComponentCents([{ type: "tax", amount: "86" }])).toBeNull();
-    expect(stripeFeeTaxComponentCents(null)).toBeNull();
+    expect(stripeFeeTaxComponentCents(details, 656)).toBe(86);
+    expect(stripeFeeTaxComponentCents([{ type: "stripe_fee", amount: 40 }], 40)).toBe(0);
+    // A stand-alone Stripe fee stores no components and no fee of its own.
+    expect(stripeFeeTaxComponentCents([], 0)).toBe(0);
+    expect(stripeFeeTaxComponentCents(details, 600)).toBeNull();
+    expect(stripeFeeTaxComponentCents([{ type: "tax", amount: "86" }], 86)).toBeNull();
+    expect(stripeFeeTaxComponentCents(null, 0)).toBeNull();
   });
 });
 
