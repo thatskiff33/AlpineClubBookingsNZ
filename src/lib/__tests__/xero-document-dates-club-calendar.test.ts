@@ -131,6 +131,8 @@ vi.mock("@/lib/prisma", () => ({
         return where.appliedToBookingId.in.map((appliedToBookingId) => ({ appliedToBookingId, _sum }));
       },
       findUnique: async () => null,
+      // The restore reads (ALP-916): no restore here.
+      findFirst: async () => null,
       aggregate: mocks.memberCreditAggregate,
       findMany: mocks.memberCreditFindMany,
       updateMany: mocks.memberCreditUpdateMany,
@@ -707,6 +709,8 @@ describe.each(CLUB_DAY_CASES)(
               return where.appliedToBookingId.in.map((appliedToBookingId) => ({ appliedToBookingId, _sum }));
             },
             findUnique: async () => null,
+            // The restore reads (ALP-916): no restore here.
+            findFirst: async () => null,
             aggregate: mocks.memberCreditAggregate,
             findMany: ({ where }: { where: { approvalRequest?: unknown } }) =>
               where.approvalRequest ? [] : mocks.memberCreditFindMany({ where }),
