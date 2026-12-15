@@ -33,17 +33,13 @@ and the stale claims. It replaces #3905's hand-edited reservation tables, whose
 remaining decisions live in their own issues.
 
 The board opens with the **scheduled workflows** (Sekreton ALP-905): every
-workflow file on the default branch that declares `on.schedule`, read from the
-files. A row carries **WARNING** when the workflow is not `active`, when GitHub
-lists no completed scheduled run of it, when its `cron` cannot be read, or when
-the last run started longer ago than the schedule's interval plus a late-start
-allowance (a day, or a second interval when that is longer: 48 hours for a
-nightly, 25 for an hourly; UTC). A manual run clears nothing. How the run ended
-is a separate column: an on-time failure is no schedule warning.
-`money-mutation.yml` reads "floor met" on a scheduled success, otherwise "floor
-not confirmed", which is not "below the floor". The hosted board cannot warn
-while its own schedule is stopped: an old "Generated" time says so, and
-`pnpm run status` prints the same rows.
+workflow file on the default branch that declares `on.schedule`, with a
+**WARNING** on one whose schedule has gone quiet. The board's own note above
+that table gives the rules and limits. A manual run clears nothing.
+`money-mutation.yml`'s "floor not confirmed" means no scheduled pass, not a
+score below the floor. The hosted
+board cannot warn while its own schedule is stopped: an old "Generated" time
+says so, and `pnpm run status` prints the same rows.
 
 `.github/workflows/status-board.yml` overwrites one issue hourly with
 `GITHUB_TOKEN`. Setup: a lane or owner creates and pins an empty issue
