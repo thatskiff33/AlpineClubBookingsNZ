@@ -1,13 +1,13 @@
 -- #4997 (interim Stripe fee and payout poster, after Ledger M8): the poster's
 -- switch and its insert-only posting record. Expand-only. The deployed old code
--- never reads these tables. No seed row: no row means the poster is off.
+-- never reads these tables. No seed row: no row, or no start date, means the
+-- poster is off.
 -- StripeXeroPosting is insert-only; its unique key is the enqueue claim.
 
 CREATE TYPE "StripeXeroPostingKind" AS ENUM ('FEE', 'PAYOUT', 'PAYOUT_RETURN');
 
 CREATE TABLE "StripeXeroPostingSettings" (
   "id" TEXT NOT NULL DEFAULT 'default',
-  "enabled" BOOLEAN NOT NULL DEFAULT false,
   "postFrom" DATE,
   "stripeContactId" TEXT,
   "updatedByMemberId" TEXT,
@@ -20,7 +20,6 @@ CREATE TABLE "StripeXeroPosting" (
   "id" TEXT NOT NULL,
   "kind" "StripeXeroPostingKind" NOT NULL,
   "stripeId" TEXT NOT NULL,
-  "payoutId" TEXT,
   "amountCents" INTEGER NOT NULL,
   "stripeDate" DATE NOT NULL,
   "operationId" TEXT NOT NULL,
@@ -29,7 +28,6 @@ CREATE TABLE "StripeXeroPosting" (
 );
 
 CREATE UNIQUE INDEX "StripeXeroPosting_kind_stripeId_key" ON "StripeXeroPosting"("kind", "stripeId");
-CREATE INDEX "StripeXeroPosting_payoutId_idx" ON "StripeXeroPosting"("payoutId");
 
 -- Least-privilege installs (#4453): default privileges give the application
 -- UPDATE and DELETE on every new table. Narrow the posting record THIS file

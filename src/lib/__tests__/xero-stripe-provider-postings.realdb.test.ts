@@ -101,7 +101,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       { category: "EXEMPT", taxType: "NONE", xeroTenantId: TENANT },
       { category: "SALES_TAX_ON_EXPENSES", taxType: "INPUT2", xeroTenantId: TENANT },
     ] });
-    await prisma.stripeXeroPostingSettings.create({ data: { id: "default", enabled: true, postFrom: new Date(`${postFrom}T00:00:00.000Z`), stripeContactId: contactId } });
+    await prisma.stripeXeroPostingSettings.create({ data: { id: "default", postFrom: new Date(`${postFrom}T00:00:00.000Z`), stripeContactId: contactId } });
   }
 
   const evidence = () => sweep.syncStripeBalanceEvidence({ now: NOW, since: new Date(NOW.getTime() - 2 * 86_400_000) });
@@ -329,7 +329,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     expect(transfers()).toHaveLength(2);
     expect(transfers()[1]).toMatchObject({ fromBankAccountCode: PAYOUT_BANK, toBankAccountCode: STRIPE_BANK, amountCents: sent.amount, reference: `${returned.id} ${TODAY}` });
     // The early payout's transfer was never made, so it gets no return.
-    expect(await prisma.stripeXeroPosting.count({ where: { kind: "PAYOUT_RETURN", payoutId: early.id } })).toBe(0);
+    expect(await prisma.stripeXeroPosting.count({ where: { kind: "PAYOUT_RETURN", stripeId: { startsWith: P } } })).toBe(1);
   });
 
   it("claims Stripe's tax component as input GST when the club chose it", async () => {
@@ -351,7 +351,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     stripe.capture("capture", intent.id, 10_000);
     await evidence();
     await poster.enqueueStripeXeroPostings();
-    await prisma.stripeXeroPostingSettings.update({ where: { id: "default" }, data: { enabled: false } });
+    await prisma.stripeXeroPostingSettings.update({ where: { id: "default" }, data: { postFrom: null } });
     await send();
     const txn = await prisma.stripeBalanceTransactionEvidence.findFirstOrThrow({ where: { ...ours, type: "charge" } });
     expect(await operationOf(txn.id)).toMatchObject({ status: "CANCELLED", lastErrorCode: "POSTING_SWITCHED_OFF" });
@@ -362,7 +362,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     const third = stripe.createIntent("third", "member-a", 4_000);
     stripe.capture("third-capture", third.id, 4_000);
     await evidence();
-    await prisma.stripeXeroPostingSettings.update({ where: { id: "default" }, data: { enabled: true } });
+    await prisma.stripeXeroPostingSettings.update({ where: { id: "default" }, data: { postFrom: new Date(`${TODAY}T00:00:00.000Z`) } });
     await poster.enqueueStripeXeroPostings();
     await prisma.stripeXeroPostingSettings.update({ where: { id: "default" }, data: { postFrom: new Date("2026-07-02T00:00:00.000Z") } });
     await send();
@@ -371,7 +371,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     expect(spends()).toEqual([]);
 
     // Switched on again from the next day: the earlier fee is history, and nothing new posts.
-    await prisma.stripeXeroPostingSettings.update({ where: { id: "default" }, data: { enabled: true, postFrom: new Date("2026-07-02T00:00:00.000Z") } });
+    await prisma.stripeXeroPostingSettings.update({ where: { id: "default" }, data: { postFrom: new Date("2026-07-02T00:00:00.000Z") } });
     const second = stripe.createIntent("second", "member-a", 5_000);
     stripe.capture("second-capture", second.id, 5_000);
     await evidence();

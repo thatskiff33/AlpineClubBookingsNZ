@@ -1756,9 +1756,9 @@ sends what Stripe keeps and pays out, read from M8's evidence
 (`StripeBalanceTransactionEvidence`, `StripePayout`), so the treasurer stops
 typing it in and Stripe clearing in Xero comes back down. `INV-INT-053`.
 
-- **Switch.** `StripeXeroPostingSettings`: `enabled`, the club date
-  `postFrom` (the cutover from hand entry) and the Stripe supplier contact.
-  Off with no row. Nothing dated before `postFrom` posts, so a history
+- **Switch.** `StripeXeroPostingSettings`: the club date `postFrom` (the
+  cutover from hand entry, and the switch: no date, nothing is queued) and the
+  Stripe supplier contact. Off with no row. Nothing dated before `postFrom` posts, so a history
   back-fill (M9) never does. The admin screen that writes it is the next
   pull request; until then nothing turns it on.
 - **Documents.** Each fee is one Spend Money from `stripeBankAccount`,

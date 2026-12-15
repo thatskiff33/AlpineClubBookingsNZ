@@ -304,7 +304,7 @@ A club with Stripe not configured has nothing to do: the task runs nothing.
 ### The Stripe fee and payout poster's tables, switched off (#4997)
 
 What changes: migration `20270114010000_stripe_xero_postings` adds the poster's
-switch (`StripeXeroPostingSettings`, off with no row) and its insert-only
+switch (`StripeXeroPostingSettings`, off with no row or no start date) and its insert-only
 posting record (`StripeXeroPosting`), and the payments cron gains a
 `stripe-xero-postings` task that reports the poster as off. The Stripe Payouts
 Bank Account mapping (`memberReceiptsBankAccount`) appears on the Xero setup

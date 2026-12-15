@@ -9,8 +9,8 @@
  * them again. The rules are pure, in `stripe-xero-posting-plan.ts`.
  *
  * Off until a treasurer turns it on (`StripeXeroPostingSettings`, its own
- * switch, never M8's journal switch): no row, `enabled` false or no start date,
- * and nothing is queued. It never changes the journal, a member's balance, a
+ * switch, never M8's journal switch): no row or no start date, and nothing is
+ * queued. It never changes the journal, a member's balance, a
  * booking, a payment or any other Xero document.
  *
  * TWO STEPS, NEITHER HOLDING A XERO CALL INSIDE A TRANSACTION (`INV-INT-003`):
@@ -115,10 +115,10 @@ export type StripeXeroPostingSwitch =
   | { enabled: false }
   | { enabled: true; postFrom: string; stripeContactId: string | null };
 
-/** Off unless the row exists, is enabled and names a start date. */
+/** Off unless the row exists and names a start date: the start date is the switch. */
 export async function readStripeXeroPostingSwitch(db: Pick<Prisma.TransactionClient, "stripeXeroPostingSettings"> = prisma): Promise<StripeXeroPostingSwitch> {
-  const row = await db.stripeXeroPostingSettings.findUnique({ where: { id: SETTINGS_ID }, select: { enabled: true, postFrom: true, stripeContactId: true } });
-  if (!row?.enabled || !row.postFrom) return { enabled: false };
+  const row = await db.stripeXeroPostingSettings.findUnique({ where: { id: SETTINGS_ID }, select: { postFrom: true, stripeContactId: true } });
+  if (!row?.postFrom) return { enabled: false };
   // A `@db.Date` column: its UTC midnight encodes the club date (INV-DATE-010).
   return { enabled: true, postFrom: calendarDateOfDateOnlyInstant(requireInstant(row.postFrom)), stripeContactId: row.stripeContactId };
 }
@@ -136,7 +136,6 @@ const KIND_OF: Record<StripeXeroQueueType, StripeXeroPostingKind> = {
 interface PostingClaim {
   queueType: StripeXeroQueueType;
   stripeId: string;
-  payoutId: string | null;
   amountCents: number;
   stripeDate: string;
   correlationKey: string;
@@ -169,7 +168,7 @@ async function claimPosting(claim: PostingClaim): Promise<"queued" | "exists"> {
       });
       const inserted = await tx.stripeXeroPosting.createMany({
         data: [{
-          id, kind: KIND_OF[claim.queueType], stripeId: claim.stripeId, payoutId: claim.payoutId, amountCents: claim.amountCents,
+          id, kind: KIND_OF[claim.queueType], stripeId: claim.stripeId, amountCents: claim.amountCents,
           stripeDate: dateOnlyInstantOf(requireCalendarDate(claim.stripeDate)), operationId: operation.id,
         }],
         skipDuplicates: true,
@@ -252,7 +251,7 @@ export async function enqueueStripeXeroPostings({ limit = 200 }: { limit?: numbe
         skipped.push({ id: row.id, reason: eligibility.reason });
         continue;
       }
-      await record({ queueType: XERO_OUTBOX_STRIPE_FEE_TYPE, stripeId: row.id, payoutId: null, amountCents: feeCents, stripeDate, correlationKey: stripeXeroCorrelationKeys.fee(row.id) }, "fees");
+      await record({ queueType: XERO_OUTBOX_STRIPE_FEE_TYPE, stripeId: row.id, amountCents: feeCents, stripeDate, correlationKey: stripeXeroCorrelationKeys.fee(row.id) }, "fees");
     }
     if (!feesTruncated) break;
   }
@@ -273,7 +272,7 @@ export async function enqueueStripeXeroPostings({ limit = 200 }: { limit?: numbe
       skipped.push({ id: payout.id, reason: eligibility.eligible ? "Stripe gave it no arrival date" : eligibility.reason });
       continue;
     }
-    await record({ queueType: XERO_OUTBOX_STRIPE_PAYOUT_TYPE, stripeId: payout.id, payoutId: payout.id, amountCents: payout.amountCents, stripeDate: arrivalDate, correlationKey: stripeXeroCorrelationKeys.payout(payout.id) }, "payouts");
+    await record({ queueType: XERO_OUTBOX_STRIPE_PAYOUT_TYPE, stripeId: payout.id, amountCents: payout.amountCents, stripeDate: arrivalDate, correlationKey: stripeXeroCorrelationKeys.payout(payout.id) }, "payouts");
   }
 
   // Returns: a payout the bank returned, once the app's transfer of it SUCCEEDED; never for one resolved in Xero.
@@ -294,7 +293,7 @@ export async function enqueueStripeXeroPostings({ limit = 200 }: { limit?: numbe
       continue;
     }
     await record({
-      queueType: XERO_OUTBOX_STRIPE_PAYOUT_RETURN_TYPE, stripeId: failure.id, payoutId: failure.payoutId, amountCents: failure.amountCents,
+      queueType: XERO_OUTBOX_STRIPE_PAYOUT_RETURN_TYPE, stripeId: failure.id, amountCents: failure.amountCents,
       stripeDate: stripeDateOf(failure.stripeCreatedAt, zone), correlationKey: stripeXeroCorrelationKeys.payoutReturn(failure.payoutId, failure.id),
     }, "payoutReturns");
   }
@@ -489,7 +488,11 @@ async function postFee(claim: XeroOperationClaim, payload: StripeXeroPostingPayl
 
 async function postTransfer(claim: XeroOperationClaim, payload: StripeXeroPostingPayload, posting: Posting): Promise<void> {
   const isReturn = payload.queueType === XERO_OUTBOX_STRIPE_PAYOUT_RETURN_TYPE;
-  const payoutId = posting.payoutId ?? posting.stripeId;
+  // A payout's posting names the payout; a return's names the failure, whose evidence names the payout.
+  const payoutId = isReturn
+    ? (await prisma.stripeBalanceTransactionEvidence.findUniqueOrThrow({ where: { id: posting.stripeId }, select: { payoutId: true } })).payoutId
+    : posting.stripeId;
+  if (!payoutId) throw new Error(`Stripe balance transaction ${posting.stripeId} names no payout, so its return was not sent.`);
   const payout = await prisma.stripePayout.findUniqueOrThrow({ where: { id: payoutId } });
   // Re-read at send: a payout Stripe failed before its transfer was sent sends nothing, and gets no return.
   if (!isReturn && (payout.status === "FAILED" || payout.status === "CANCELED")) {
