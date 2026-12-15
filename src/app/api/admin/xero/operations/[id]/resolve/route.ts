@@ -12,14 +12,14 @@ import {
 } from "@/lib/transaction-contended-response";
 import logger from "@/lib/logger";
 import { isResolvedInXero } from "@/lib/xero-operation-resolution";
-import { reconcileHandMadeNoteAfterRecording, type VerifiedHandMadeRefundNote } from "@/lib/bank-refund-void-answer";
+import { handMadeNoteNumberRefusal, reconcileHandMadeNoteAfterRecording, type VerifiedHandMadeRefundNote } from "@/lib/bank-refund-void-answer";
 import {
   answerExistingResolveMark,
   refundNoteResolveShape,
   resolveRecordingRefundNote,
   withdrawRecordedNoteOrAlert,
 } from "@/lib/xero-resolve-refund-note";
-import { RESOLVE_NOTE_NOT_ASKED_MESSAGE } from "@/lib/bank-refund-void-follow-up-copy";
+import { offeredHandMadeNoteNumber, RESOLVE_NOTE_NOT_ASKED_MESSAGE } from "@/lib/bank-refund-void-follow-up-copy";
 import {
   claimResolvedInXeroMark,
   findRetryOverlappingMark,
@@ -48,7 +48,10 @@ export async function POST(
   }
 
   const { id } = await params;
-  const offeredNumber = parsed.data.creditNoteNumber || undefined;
+  // A blank number is no number. One with text is checked as it was typed,
+  // never trimmed: a space at either end is refused with words that say so
+  // (`verifyHandMadeRefundNote`, `xero-where.ts`).
+  const offeredNumber = offeredHandMadeNoteNumber(parsed.data.creditNoteNumber);
 
   /** The route's one audit write: a mark kept, or (#4421) a refusal or a withdrawal. */
   const audit = (entry: { outcome: "success" | "failure"; summary: string; details: string; metadata: Record<string, unknown> }) =>
@@ -88,6 +91,10 @@ export async function POST(
     return NextResponse.json({ error: message }, { status });
   };
   const answerMark = async (mark: { manuallyResolvedAt: Date; xeroObjectNumber: string | null }) => {
+    // Compared as typed below, so a padded number is told what to fix rather
+    // than that the row recorded a note that looks the same.
+    const numberRefusal = offeredNumber === undefined ? null : handMadeNoteNumberRefusal(offeredNumber);
+    if (numberRefusal) return refuse(400, numberRefusal);
     const answer = await answerExistingResolveMark(id, mark, offeredNumber);
     return "refused" in answer ? refuse(answer.refused.status, answer.refused.message) : connectionJson(request, { ok: true, message: answer.message }, XERO_OPERATION_MARKED_CONNECTION_SHAPE);
   };

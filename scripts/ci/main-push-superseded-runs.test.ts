@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { parseWorkflowYaml } from "./check-workflow-suite-checkout-depth.mjs";
+import { parseWorkflowYaml } from "../lib/workflow-yaml.mjs";
 
 /*
   INV-OPS-021 (owner decision 29 Nov 2026, superseding #5356's queued-only

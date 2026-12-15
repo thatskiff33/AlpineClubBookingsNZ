@@ -16,6 +16,7 @@ import {
 } from "@/lib/adult-member-hosting-member-fanout";
 
 import { stripComments } from "./support/strip-comments";
+import { MemberCreditLedgerBusyError } from "@/lib/member-credit-ledger-lock";
 
 /**
  * #3123 — the club's day now arrives at these lock-bound entry points as a
@@ -576,6 +577,50 @@ describe("hosting coverage queue participant fence (#2597)", () => {
         .map((statement) => Number(statement.values?.[0]));
       // Each wait gets only what is left: the full bound, then half of it.
       expect(lockBounds).toEqual([MEMBER_MERGE_PARTICIPANT_LOCK_TIMEOUT_MS, MEMBER_MERGE_PARTICIPANT_LOCK_TIMEOUT_MS / 2]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("refuses as credit-busy, not participant drift, when the credit-key pause itself spends the budget (#4517)", async () => {
+    // 55 ms left: enough to pause once. The pause overshoots, so the loop-top check finds the budget spent;
+    // the pause is why, so the refusal is the credit key's, never "re-run the preview".
+    let now = 1_000;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    const pause = vi.spyOn(globalThis, "setTimeout").mockImplementation(((resolve: () => void, ms: number) => {
+      now += ms + 10;
+      resolve();
+      return 0;
+    }) as never);
+    try {
+      const { db } = mergeParticipantDb([]);
+      let attempts = 0;
+      await expect(withMemberMergeParticipantRows(db as never, async () => {
+        attempts += 1;
+        now = 1_000 + MEMBER_MERGE_PARTICIPANT_LOCK_TIMEOUT_MS - 55;
+        throw new MemberCreditLedgerBusyError("loser-1");
+      })).rejects.toBeInstanceOf(MemberCreditLedgerBusyError);
+      expect(attempts).toBe(1);
+      expect(pause).toHaveBeenCalledTimes(1);
+    } finally {
+      pause.mockRestore();
+      clock.mockRestore();
+    }
+  });
+
+  it("retries a busy credit key after a pause, holding nothing, and refuses as credit-busy once the budget is gone (#4517)", async () => {
+    let now = 1_000;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    try {
+      const { db, statements } = mergeParticipantDb([]);
+      let attempts = 0;
+      await expect(withMemberMergeParticipantRows(db as never, async () => {
+        attempts += 1;
+        now += MEMBER_MERGE_PARTICIPANT_LOCK_TIMEOUT_MS / 2;
+        throw new MemberCreditLedgerBusyError("loser-1");
+      })).rejects.toBeInstanceOf(MemberCreditLedgerBusyError);
+      expect(attempts).toBe(2);
+      expect(statements().map((statement) => statement.text).filter((text) => text.includes("FOR UPDATE"))).toEqual([]);
     } finally {
       clock.mockRestore();
     }

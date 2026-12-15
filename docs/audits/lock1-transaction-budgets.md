@@ -273,7 +273,7 @@ the opener's callback.
 | `lib/member-partner-link.ts` | \$transaction | `acquireFuturePartnerSharedAllocationLocks#1` | `acquireFuturePartnerSharedAllocationLocks` | defaults | budget |
 | `lib/member-partner-link.ts` | \$transaction | `acquireFuturePartnerSharedAllocationLocks#1` | `acquireFuturePartnerSharedAllocationLocks` | defaults | budget |
 | `lib/organiser-child-refund-executor.ts` | \$transaction | `processOrganiserChildRefundOperation#1` | direct | defaults | budget |
-| `lib/organiser-child-refund-executor.ts` | \$transaction | `reconcilePendingOrganiserChildRefunds#1` | direct | defaults | budget |
+| `lib/organiser-child-refund-executor.ts` | \$transaction | `recordOrganiserChildRefundStatus#1` | direct | defaults | budget |
 | `lib/organiser-child-refund.ts` | \$transaction | `planOrganiserCancelChildRefunds#1` | direct | defaults | budget |
 | `lib/organiser-extra-raced-cash.ts` | \$transaction | `reserveOrganiserExtraRacedCash#1` | direct | defaults | budget |
 | `lib/organiser-extra-receipt.ts` | \$transaction | `syncOrganiserExtraInvoiceCash#1` | direct | defaults | budget |

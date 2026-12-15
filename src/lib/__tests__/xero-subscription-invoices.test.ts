@@ -7,6 +7,9 @@ const enqueueMocks = vi.hoisted(() => ({
   operationFindFirst: vi.fn(),
   startOperation: vi.fn(),
   chargeUpdate: vi.fn(),
+  completeOperation: vi.fn(),
+  getAuthenticatedClient: vi.fn(),
+  findOrCreateContact: vi.fn(),
 }));
 
 vi.mock("@/lib/xero-tax-anchors", () => import("./support/xero-tax-anchors-baseline"));
@@ -22,14 +25,91 @@ vi.mock("@/lib/prisma", () => ({
 vi.mock("@/lib/xero-sync", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/xero-sync")),
   startXeroSyncOperation: enqueueMocks.startOperation,
+  completeXeroSyncOperation: enqueueMocks.completeOperation,
+}));
+vi.mock("@/lib/xero-api-client", () => ({
+  getAuthenticatedXeroClient: enqueueMocks.getAuthenticatedClient,
+  callXeroApi: (fn: () => unknown) => fn(),
+}));
+vi.mock("@/lib/xero-contacts", () => ({
+  findOrCreateXeroContact: enqueueMocks.findOrCreateContact,
 }));
 
 import {
+  createXeroMembershipSubscriptionInvoice,
   enqueueMembershipSubscriptionChargeOperation,
   subscriptionInvoiceMatchesSnapshot,
 } from "@/lib/xero-subscription-invoices";
 import { setXeroInvoicingEnabled } from "@/lib/__tests__/helpers/xero-invoicing-guard-mock";
 import { XeroInvoicingOffError } from "@/lib/xero-invoicing-off";
+import { xeroClaim } from "@/lib/__tests__/helpers/xero-claim";
+
+describe("subscription invoice exact reference lookup", () => {
+  const getInvoices = vi.fn();
+  const createInvoices = vi.fn();
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    enqueueMocks.getAuthenticatedClient.mockResolvedValue({
+      xero: { accountingApi: { getInvoices, createInvoices } },
+      tenantId: "tenant-1",
+    });
+    enqueueMocks.findOrCreateContact.mockResolvedValue("contact-1");
+    enqueueMocks.chargeFindUnique.mockResolvedValue({
+      id: "charge-1",
+      status: "QUEUED",
+      billingBasis: "PER_MEMBER",
+      recipientMemberId: "member-1",
+      invoiceReference: "MEMSUB-reference",
+      xeroInvoiceId: null,
+      xeroAccountCode: "203",
+      coverage: [],
+      components: [{
+        chargedAmountCents: 12000,
+        xeroAccountCode: "203",
+        xeroItemCode: "SUB",
+        description: "Annual subscription",
+      }],
+    });
+  });
+
+  it.each([
+    ["quote", 'MEMSUB-"reference'],
+    ["backslash", "MEMSUB-\\reference"],
+    ["trailing space", "MEMSUB-reference "],
+  ])("propagates an unsafe stored reference refusal (%s) without lookup or mint", async (_label, invoiceReference) => {
+    const charge = await enqueueMocks.chargeFindUnique();
+    enqueueMocks.chargeFindUnique.mockResolvedValue({ ...charge, invoiceReference });
+
+    await expect(createXeroMembershipSubscriptionInvoice({
+      chargeId: "charge-1",
+      syncOperation: xeroClaim("op-unsafe-reference"),
+    })).rejects.toThrow("A Xero reference cannot be searched for exactly:");
+
+    expect(getInvoices).not.toHaveBeenCalled();
+    expect(createInvoices).not.toHaveBeenCalled();
+    expect(enqueueMocks.chargeUpdate).not.toHaveBeenCalled();
+    expect(enqueueMocks.completeOperation).not.toHaveBeenCalled();
+  });
+
+  it("keeps safe references exact and retains duplicate detection", async () => {
+    getInvoices.mockResolvedValue({ body: { invoices: [{ invoiceID: "inv-1" }, { invoiceID: "inv-2" }] } });
+
+    await expect(createXeroMembershipSubscriptionInvoice({
+      chargeId: "charge-1",
+      syncOperation: xeroClaim("op-duplicate-reference"),
+    })).resolves.toBeNull();
+
+    expect(getInvoices).toHaveBeenCalledWith(
+      "tenant-1", undefined, 'Reference=="MEMSUB-reference"',
+      undefined, undefined, undefined, undefined, undefined, 1, false,
+    );
+    expect(enqueueMocks.chargeUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: "CONFLICT", lastErrorCode: "DUPLICATE_REFERENCE" }),
+    }));
+    expect(createInvoices).not.toHaveBeenCalled();
+  });
+});
 
 describe("enqueueMembershipSubscriptionChargeOperation ignores VOIDED charges (#2147)", () => {
   beforeEach(() => {

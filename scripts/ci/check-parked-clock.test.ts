@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 
 import { checkParkedClock, PARKED_CLOCK_TOLERANCE_SECONDS, parseProcUptime } from "./check-parked-clock.mjs";
-import { parseWorkflowYaml } from "./check-workflow-suite-checkout-depth.mjs";
+import { parseWorkflowYaml } from "../lib/workflow-yaml.mjs";
 
 // Parked at 2026-08-31T14:30:00Z, 600 s after boot.
 const parked = { parkedEpochSeconds: Date.parse("2026-08-31T14:30:00Z") / 1000, parkedUptimeSeconds: 600 };

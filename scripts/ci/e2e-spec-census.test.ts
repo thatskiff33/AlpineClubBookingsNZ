@@ -4,7 +4,7 @@ import path from "node:path";
 import type { PlaywrightTestConfig } from "@playwright/test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { parseWorkflowYaml } from "./check-workflow-suite-checkout-depth.mjs";
+import { parseWorkflowYaml } from "../lib/workflow-yaml.mjs";
 import { PLAYWRIGHT_TEST_FILE, parseE2eShard } from "./e2e-spec-shard.mjs";
 
 /*

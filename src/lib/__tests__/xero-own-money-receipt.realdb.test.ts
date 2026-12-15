@@ -34,6 +34,7 @@ import type { XeroClient } from "xero-node";
 import { XeroFake } from "@/test/providers/xero-fake";
 import { xeroTransport } from "@/test/providers/xero-transport";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import { releaseMemberJournalsForTeardown } from "./support/booking-financial-history-teardown";
 import { backendPid, untilBlockedBy } from "./support/race-lock-waits";
 import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role";
 
@@ -78,6 +79,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
   let sequence = 0;
 
   async function clean() {
+    await releaseMemberJournalsForTeardown(db, PEOPLE);
     const lots = (await db.memberCredit.findMany({ where: { memberId: { in: PEOPLE } }, select: { id: true } })).map((row) => row.id);
     await db.xeroObjectLink.deleteMany({ where: { localModel: "MemberCredit", localId: { in: lots } } });
     await db.xeroSyncOperation.deleteMany({ where: { localModel: "MemberCredit", localId: { in: lots } } });
@@ -316,6 +318,12 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     const finished = await receiptOperation();
     if (action === "withdraw") {
       expect(finished).toMatchObject({ status: "CANCELLED", replayable: false });
+      const entries = await db.memberMoneyLine.findMany({ where: { account: "MEMBER_CREDIT", memberId: MEMBER, creditLotId: lot!.id },
+        select: { side: true, amountCents: true, journal: { select: { reversesJournalId: true, id: true } } } });
+      const grant = entries.find(entry => entry.side === "CREDIT");
+      expect(grant?.amountCents).toBe(CENTS);
+      expect(entries).toHaveLength(2);
+      expect(entries.find(entry => entry.side === "DEBIT")).toMatchObject({ amountCents: CENTS, journal: { reversesJournalId: grant!.journal.id } });
       expect(await credit.getMemberCreditBalance(MEMBER, db)).toBe(0);
       expect(fake.snapshot().bankTransactions).toHaveLength(1);
     } else {
@@ -387,9 +395,9 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     const lot = await removedReceiptGrant();
     const recovery = await import("@/lib/own-money-receipt-recovery");
     const xeroCheck = await import("@/lib/xero-own-money-overpayment");
-    // The merge lands while Xero is being checked, after the owner was read; it takes no credit-ledger key.
-    // The re-read under the key refuses here; the lot's guarded claim covers the narrower window
-    // between that re-read and the claim, which no hook in this suite can reach.
+    // A direct row update stands in for a merge landing while Xero is being checked, after the owner was read.
+    // A real merge now takes both members' credit-ledger keys before it moves a row (#4517, M5c), so it cannot
+    // land after the re-read under the key; the re-read refuses here, and the lot's guarded claim stays a second fence.
     const spy = vi.spyOn(xeroCheck, "assertNoLiveOwnMoneyReceipts").mockImplementationOnce(async () => {
       await db.memberCredit.update({ where: { id: lot.id }, data: { memberId: SECOND_APPROVER } });
     });
