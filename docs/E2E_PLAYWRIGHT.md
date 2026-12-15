@@ -115,8 +115,13 @@ outcome and then `toHaveTitle`, as `membership-application.spec.ts` does after
 "Agree to Nominate" (#5407). Results are collected until teardown so a failure
 does not interrupt the journey's cleanup. Serious and critical violations tagged
 `wcag2a`, `wcag2aa` or `wcag22aa` fail the test. The `axe-report` JSON attachment
-contains the full axe result for each failing page, or an audit execution error.
-Each entry, and the failure message, says where its audit was raised
+holds, for each failing page, only the violations that failed it, or an audit
+execution error; the failure message lists each failing node as
+`<rule> (<impact>): <selector>`. A second attachment, `axe-full-result`, holds
+everything axe returned for those pages. Its "needs review" (`incomplete`)
+entries never fail a test, so read `axe-report` first: a node there that axe
+could only flag for review (an "overlapped" background, say) is not the cause
+(ALP-920). Each entry, and the failure message, says where its audit was raised
 (`raisedBy`): the action it ran before (a locator action, a navigation,
 `page close`, `context close` or `teardown`) and the first spec or helper line
 under `e2e/` or `scripts/e2e-contracts/` that took it, so a report raised in a
