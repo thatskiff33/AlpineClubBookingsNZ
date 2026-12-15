@@ -1891,14 +1891,12 @@ export async function executeMemberMerge(params: {
     let refreshedHostingPlan: Awaited<ReturnType<typeof buildMemberMergeHostingCoveragePlan>>;
     let hostingParticipantProof: HostingCoverageQueueParticipantProof;
     try {
-      // Set once an attempt gets past the credit keys: only a retry after a Member or booking wait adopts.
+      // Try-lock on every attempt: the officer-race cases need that read on the first one. Only a retry after a
+      // Member or booking wait (an attempt past the credit keys) adopts the new ids. Until then the attempt keeps the
+      // opening prefix, so a guest committed while the lifecycle keys were taken is still drift at step 3b (#2672),
+      // even when a busy credit key (#4517) retried it.
       let retryAdoptsWidenedLodges = false;
       const prepared = await withMemberMergeParticipantRows(tx, async () => {
-        // Try-lock on every attempt: the officer-race cases need that read
-        // on the first one. Only a retry after a Member or booking wait adopts
-        // the new ids. Until then the attempt keeps the opening prefix, so a
-        // guest committed while the lifecycle keys were taken is still drift
-        // at step 3b (#2672), even when a busy credit key (#4517) retried it.
         let lodgeIdsThisAttempt = coveredPartnerShareLodgeIds;
         try {
           const widened = await lockPartnerShareLodgesAppearedSincePrefix(
