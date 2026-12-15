@@ -92,13 +92,13 @@ vi.mock("@/lib/club-format-settings", () => ({ getClubFormat: vi.fn(async () => 
 vi.mock("@/lib/stripe-charge-currency", () => ({ clubChargeCurrencyCodeOrThrow: () => "NZD" }));
 vi.mock("@/lib/club-time-zone-runtime", () => ({ readClubTimeZoneOutsideRequest: vi.fn(async () => "Pacific/Auckland") }));
 vi.mock("@/lib/member-money", async () => ({
-  memberMoneyEventKeys: (await vi.importActual<typeof import("@/lib/member-money/internal/keys")>("@/lib/member-money/internal/keys")).memberMoneyEventKeys,
+  memberMoneyEventKeys: ((await vi.importActual("@/lib/member-money/internal/keys")) as typeof import("@/lib/member-money/internal/keys")).memberMoneyEventKeys,
   readStripeFeeInputGstCents: h.readStripeFeeInputGstCents,
 }));
 vi.mock("@/lib/stripe-fee-tax-treatment-settings", () => ({ readStripeFeeTaxTreatment: h.readStripeFeeTaxTreatment, stripeFeeDateTaxTreatment: h.stripeFeeDateTaxTreatment }));
 vi.mock("@/lib/xero-api-client", () => ({ getAuthenticatedXeroClient: vi.fn(async () => ({ tenantId: "tenant-1" })) }));
 vi.mock("@/lib/xero-bank-transactions", async (importActual) => ({
-  ...(await importActual<typeof import("@/lib/xero-bank-transactions")>()),
+  ...((await importActual()) as typeof import("@/lib/xero-bank-transactions")),
   findXeroSpendReceiveByReference: h.findXeroSpendReceiveByReference,
   findXeroBankTransfersByReference: h.findXeroBankTransfersByReference,
   createXeroSpendReceive: h.createXeroSpendReceive,
