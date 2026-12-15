@@ -17,6 +17,7 @@ import type Stripe from "stripe";
 import { logAudit } from "@/lib/audit";
 import { recordBookingEvent } from "@/lib/booking-events";
 import { bookingOwner } from "@/lib/booking-owner";
+import { SETTLE_NOT_IN_DASHBOARD } from "@/lib/card-refund-failed-later";
 import { daysUntilDate, loadCancellationPolicy } from "@/lib/cancellation";
 import type { CalendarDate } from "@/lib/club-time";
 import type { ClubFormat } from "@/lib/club-format";
@@ -380,7 +381,7 @@ const NOTHING_TAKEN_BACK: { reversedCents: number; debt: FailedRefundDebtOutcome
 
 /** What a dead row says after a retried refund failed late too; nothing parses it. */
 function retriedRefundFailedTooMessage(refund: Pick<Stripe.Refund, "id" | "status">): string {
-  return `Stripe accepted retried refund ${refund.id} to the group organiser's card and later reported it ${refund.status} too, so no money went back. It is still owed and is not asked for again automatically: on the Stuck states page use Try the card again, or pay it back another way and record it with Paid another way. Do not make a new refund in the Stripe dashboard (INV-PAY-114).`;
+  return `Stripe accepted retried refund ${refund.id} to the group organiser's card and later reported it ${refund.status} too, so no money went back. It is still owed and is not asked for again automatically: on the Stuck states page use Try the card again, or pay it back another way and ${SETTLE_NOT_IN_DASHBOARD} (INV-PAY-114).`;
 }
 
 /**
