@@ -50,7 +50,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import { useClubFormat } from "@/components/club-format-provider";
 import { PartPaymentReviewXeroPaidLine } from "@/components/admin/part-payment-review-xero-paid-line";
 import { BankRefundVoidAnswerChoice } from "@/components/admin/bank-refund-void-answer-choice";
-import { BANK_REFUND_VOID_NOTES_ENDED, bankRefundVoidQuestion, type BankRefundVoidAnswer } from "@/lib/bank-refund-void-follow-up-copy";
+import { BANK_REFUND_VOID_NOTES_ENDED, bankRefundVoidQuestion, offeredHandMadeNoteNumber, type BankRefundVoidAnswer } from "@/lib/bank-refund-void-follow-up-copy";
 import { formatBookingReference } from "@/lib/booking-reference";
 import { AutomaticRefundNoticesCard, type AutoRefundedNotice } from "@/components/admin/automatic-refund-notices-card";
 import { notifyAdminQueueChanged } from "@/lib/admin-queue-events";
@@ -1114,7 +1114,7 @@ export function ManualRefundTaskQueue() {
                         // #4162: a re-confirmed bank refund needs its answer (and the note number for "already in Xero").
                         (target.resolution === "completed" &&
                           Boolean(target.task.bankRefundVoidFollowUp) &&
-                          (voidAnswer === null || (voidAnswer === "recorded-in-xero" && handMadeNoteNumber.trim().length === 0)))
+                          (voidAnswer === null || (voidAnswer === "recorded-in-xero" && offeredHandMadeNoteNumber(handMadeNoteNumber) === undefined)))
                       }
                     >
                       {confirmButtonLabel(target)}

@@ -15,6 +15,7 @@ import { Label } from "@/components/ui/label"
 import {
   EXAMPLE_CREDIT_NOTE_NUMBER,
   HAND_MADE_CREDIT_NOTE_NUMBER_MAX,
+  offeredHandMadeNoteNumber,
 } from "@/lib/bank-refund-void-follow-up-copy"
 import { XERO_OPERATION_REASON_MAX, XERO_OPERATION_REASON_MIN } from "@/lib/xero-operation-resolution"
 import { resolveDialogDescription } from "./resolve-dialog-copy"
@@ -61,9 +62,8 @@ export function useResolveWithNoteDialog(): {
     setRequest(next)
   }, [])
 
-  const number = creditNoteNumber.trim()
   const trimmedReason = reason.trim()
-  const ready = number.length > 0 && trimmedReason.length >= XERO_OPERATION_REASON_MIN && !checking
+  const ready = offeredHandMadeNoteNumber(creditNoteNumber) !== undefined && trimmedReason.length >= XERO_OPERATION_REASON_MIN && !checking
 
   const close = () => {
     if (inFlight.current) return

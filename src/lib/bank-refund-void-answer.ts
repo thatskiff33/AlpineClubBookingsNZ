@@ -7,8 +7,10 @@ import {
   bankRefundVoidCompletionMessage,
   EXAMPLE_CREDIT_NOTE_NUMBER,
   HAND_MADE_CREDIT_NOTE_NUMBER_MAX,
+  HAND_MADE_NOTE_NUMBER_EDGE_SPACE_MESSAGE,
   handMadeNoteAlreadyRecordedMessage,
   handMadeNoteRetiredMessage,
+  offeredHandMadeNoteNumber,
   readBankRefundVoidFollowUpContext,
   type BankRefundVoidAnswer,
 } from "@/lib/bank-refund-void-follow-up-copy";
@@ -71,15 +73,6 @@ export interface VerifiedHandMadeRefundNote {
 }
 
 /**
- * The credit note number an officer offered, kept as typed, or undefined when
- * the box was left blank or holds nothing but spaces. The one rule for "no
- * number" on both doors that take one (the refund list's answer and Resolve).
- */
-export function offeredHandMadeNoteNumber(raw: string | undefined): string | undefined {
-  return raw?.trim() ? raw : undefined;
-}
-
-/**
  * The answer as the completion route receives it: raise a fresh credit note,
  * or the number of the note the treasurer already made in Xero (checked
  * against Xero before anything is written, `prepareBankRefundVoidAnswer`).
@@ -117,10 +110,7 @@ function handMadeNoteNumberWhere(number: string): string {
   } catch (error) {
     if (!(error instanceof XeroWhereValueError)) throw error;
     // A pasted number often carries a space the treasurer cannot see, so that case says what to fix.
-    throw new ManualBookingPaymentError(
-      error.code === "edge-space" ? "The credit note number starts or ends with a space. Remove it and try again." : invalid,
-      400,
-    );
+    throw new ManualBookingPaymentError(error.code === "edge-space" ? HAND_MADE_NOTE_NUMBER_EDGE_SPACE_MESSAGE : invalid, 400);
   }
 }
 

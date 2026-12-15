@@ -12,14 +12,14 @@ import {
 } from "@/lib/transaction-contended-response";
 import logger from "@/lib/logger";
 import { isResolvedInXero } from "@/lib/xero-operation-resolution";
-import { handMadeNoteNumberRefusal, offeredHandMadeNoteNumber, reconcileHandMadeNoteAfterRecording, type VerifiedHandMadeRefundNote } from "@/lib/bank-refund-void-answer";
+import { handMadeNoteNumberRefusal, reconcileHandMadeNoteAfterRecording, type VerifiedHandMadeRefundNote } from "@/lib/bank-refund-void-answer";
 import {
   answerExistingResolveMark,
   refundNoteResolveShape,
   resolveRecordingRefundNote,
   withdrawRecordedNoteOrAlert,
 } from "@/lib/xero-resolve-refund-note";
-import { RESOLVE_NOTE_NOT_ASKED_MESSAGE } from "@/lib/bank-refund-void-follow-up-copy";
+import { offeredHandMadeNoteNumber, RESOLVE_NOTE_NOT_ASKED_MESSAGE } from "@/lib/bank-refund-void-follow-up-copy";
 import {
   claimResolvedInXeroMark,
   findRetryOverlappingMark,

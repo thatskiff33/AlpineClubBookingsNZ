@@ -24,6 +24,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import { readModificationNoteWording } from "@/lib/xero-refund-method";
 import { applyHistoricalOrganiserInvoiceRepair } from "./xero-booking-repair-organiser-billing";
 import { recordHistoricalCardRefundNote } from "./xero-booking-repair-historical-card-refund-record";
+import { offeredHandMadeNoteNumber } from "@/lib/bank-refund-void-follow-up-copy";
 export function buildPassReport(pass: number, bookings: BookingXeroRepairBookingSummary[]): BookingXeroRepairPassReport {
   const bookingsWithFindings = bookings.filter((booking) => booking.findings.length > 0);
   const findings = bookingsWithFindings.flatMap((booking) => booking.findings.map((finding) => finding.code));
@@ -599,15 +600,17 @@ async function applyQueuedAction(
       action.status = "manual_review";
       action.resultMessage = String(action.payload.reason);
       return;
-    case "RECORD_HISTORICAL_CARD_REFUND_NOTE":
+    case "RECORD_HISTORICAL_CARD_REFUND_NOTE": {
       // #5269: never on a plain --apply. The note number is the one the treasurer raised in Xero.
-      if (!creditNoteNumber?.trim()) {
+      const offeredNumber = offeredHandMadeNoteNumber(creditNoteNumber);
+      if (offeredNumber === undefined) {
         action.status = "failed";
         action.resultMessage = "Recording this credit note needs --credit-note-number. Nothing was recorded.";
         return;
       }
-      await recordHistoricalCardRefundNote({ action, creditNoteNumber, format, actorMemberId: actorMemberId ?? "" });
+      await recordHistoricalCardRefundNote({ action, creditNoteNumber: offeredNumber, format, actorMemberId: actorMemberId ?? "" });
       return;
+    }
   }
 }
 
