@@ -1150,7 +1150,9 @@ note, supplementary invoice, modification credit note, modification account
 credit note, credit-note allocation, applied-credit allocation, applied-credit
 deallocation, membership-cancellation credit note, membership-cancellation
 contact update, group-settlement invoice, group-settlement invoice void,
-membership subscription invoice, and kept late-capture invoice (#3635).
+membership subscription invoice, kept late-capture invoice (#3635), and later
+ones listed in `xero-operation-outbox-payload.ts`, among them the Stripe fee
+posting, payout transfer and payout return transfer (#4997, below).
 
 **A card booking paid entirely by account credit (#3836, `INV-PAY-024`)** is
 confirmed at $0 and invoiced at its full price, like every card booking, so the
@@ -1736,11 +1738,9 @@ Xero's behaviour here is expected, not recorded: the scope's coverage, the
 lock refusal's wording, the reused-key answer and the lookups' filtering are
 unconfirmed until the owner's sandbox capture (`docs/TESTING.md`).
 
-Nothing creates through the wrapper yet. Its first callers are the Stripe fee and payout
-poster (#4997's second pull request: each fee as Spend Money from
-`stripeBankAccount`, each payout as a transfer to the payout bank account) and
-the Receive Money for mapped Stripe payments the app did not create (#4621).
-Neither writes a second wrapper. The member's-own-money receipt (#5527, a
+Its first caller is the Stripe fee and payout poster (below). The Receive
+Money for mapped Stripe payments the app did not create (#4621) will be the
+next; neither writes a second wrapper. The member's-own-money receipt (#5527, a
 receive-overpayment bank transaction) is created and checked in
 `xero-own-money-overpayment.ts` and reads Xero through this module:
 `findXeroBankTransactionsByReference` returns every bank transaction Xero
@@ -1748,6 +1748,65 @@ lists for the reference, with none left out for its type, status or
 reference, and `readXeroBankTransactionById` reads one by id. The receipt
 checks each itself. `findXeroSpendReceiveByReference` is the same query, kept
 to Spend and Receive Money with exactly the reference asked for.
+
+### Stripe fees and payouts (#4997)
+
+The interim poster after Ledger M8 (owner decision, 11 Nov 2026, on #4520)
+sends what Stripe keeps and pays out, read from M8's evidence
+(`StripeBalanceTransactionEvidence`, `StripePayout`), so the treasurer stops
+typing it in and Stripe clearing in Xero comes back down. `INV-INT-053`.
+
+- **Switch.** `StripeXeroPostingSettings`: `enabled`, the club date
+  `postFrom` (the cutover from hand entry) and the Stripe supplier contact.
+  Off with no row. Nothing dated before `postFrom` posts, so a history
+  back-fill (M9) never does. The admin screen that writes it is the next
+  pull request; until then nothing turns it on.
+- **Documents.** Each fee is one Spend Money from `stripeBankAccount`,
+  coded to `stripeFees` (a fee Stripe gave back is Receive Money). Each paid
+  automatic payout is one transfer of the whole payout from
+  `stripeBankAccount` to `memberReceiptsBankAccount` (Stripe Payouts Bank
+  Account), dated Stripe's arrival date; Xero's clearing account holds all
+  the Stripe money, so the transfer is whole whatever the journal's R17
+  carries. A payout the bank returned after the app's transfer gets one
+  opposite transfer; none for a payout never sent or resolved in Xero.
+- **Queue.** The payments cron's `stripe-xero-postings` task, after M8's
+  sweep, inserts one `StripeXeroPosting` row (unique on kind and Stripe id)
+  and its outbox operation per fact, in one short transaction. Queue types
+  `STRIPE_FEE_POSTING`, `STRIPE_PAYOUT_TRANSFER` and
+  `STRIPE_PAYOUT_RETURN_TRANSFER`, anchored on the posting record
+  (`localModel` `StripeXeroPosting`); the payload names only the queue type
+  and the date a run sent under, never a Stripe id (`INV-INT-026`).
+- **Keys and reference.** One correlation key per fact
+  (`stripe-fee:<txn>:v1`, `stripe-payout:<po>:v1`,
+  `stripe-payout-return:<po>:<txn>:v1`); the Xero key adds `:<document date>`.
+  The reference is `<Stripe id> <Stripe date>`, the same on a re-dated fee.
+  Before any create the handler looks the reference up and adopts a single
+  live match whose accounts and amount agree; a deleted, duplicated or
+  different match stops the operation as `XERO_REFERENCE_CONFLICT`.
+- **Locked periods.** A fee on or before Xero's effective lock is dated the
+  first open day and says so on its line ("Stripe fee, re-dated after Xero
+  lock, Stripe date YYYY-MM-DD"). After a definite lock refusal it re-reads
+  the lock past the five-minute cache and re-dates under the new key, at most
+  three times, else `XERO_PERIOD_LOCK_UNEXPLAINED`; a timeout re-sends the
+  same date and key. A payout or return on or before the lock (read past the
+  cache every run) is not sent and fails `XERO_PERIOD_LOCKED`; a Xero lock
+  refusal gives the same. Retry re-reads the lock and the payout; Resolve in
+  Xero closes it, with the hand entry's date and amount in the reason.
+- **Tax.** Registration and M8's fee-tax treatment are read on the Stripe
+  date. Input GST claimed (the fee's R16 input-GST cents when the journal
+  holds it, else Stripe's `tax` components under `INPUT_GST`) is Sales tax on
+  expenses with that tax; anything else is Exempt with none; an unregistered
+  date is NoTax.
+- **Cancelled.** Switched off before sending: `POSTING_SWITCHED_OFF`. A
+  payout Stripe failed before its transfer: `PAYOUT_FAILED_BEFORE_SEND`.
+- **Record.** The `XeroObjectLink` (roles `STRIPE_FEE_SPEND_MONEY`,
+  `STRIPE_FEE_RECEIVE_MONEY`, `STRIPE_PAYOUT_TRANSFER`,
+  `STRIPE_PAYOUT_RETURN_TRANSFER`) freezes the Stripe and document dates,
+  the re-date and its lock date, accounts, tax and the payload hash. Ledger
+  M13 adopts these documents by the link and the Stripe id, never by date.
+
+Proven on the Stripe and Xero fakes only until the owner's sandbox capture
+(`docs/TESTING.md`).
 
 ## Flow 2 — Inbound reconciliation (webhooks + incremental cursors)
 

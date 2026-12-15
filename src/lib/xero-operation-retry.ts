@@ -1312,8 +1312,7 @@ export async function retryXeroSyncOperation(
   }
 
   // #5245: a school's contact details row goes back to the outbox too, which reads the details fresh.
-  // #4997: a held or failed Stripe posting goes back to the outbox, which re-reads Xero's lock past the cache and the payout first.
-  const storedPayloadRequeue = organisationContactDetailsRetryLabel(operation) ?? ageUpCreditRetryLabel(operation) ?? ownMoneyOverpaymentRetryLabel(operation) ?? stripeXeroPostingRetryLabel(operation) ?? (isAdminGrantCreditNoteRetry(operation) ? "admin grant credit note" : null);
+  const storedPayloadRequeue = organisationContactDetailsRetryLabel(operation) ?? ageUpCreditRetryLabel(operation) ?? ownMoneyOverpaymentRetryLabel(operation) ?? stripeXeroPostingRetryLabel(operation) ?? (isAdminGrantCreditNoteRetry(operation) ? "admin grant credit note" : null); // #4997: a held Stripe posting re-reads the lock and payout in the outbox
   if (storedPayloadRequeue) {
     await requeueOutboxRowForRetry(operation, null, ["FAILED", "PARTIAL"], storedPayloadRequeue);
     return { message: `Queued ${storedPayloadRequeue} retry.` };

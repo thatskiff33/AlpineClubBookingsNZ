@@ -550,3 +550,6 @@ function heldForLock(stripeDate: string, lockDay: string | null): StripeXeroPost
     `Period locked: this Stripe payout is dated ${stripeDate} and Xero is locked to ${lockDay ?? "a date the app could not read"}, so it was not sent. Unlock the period in Xero and press Retry, or, if it was already entered by hand, use Resolve in Xero with that entry's date and amount.`,
   );
 }
+
+/** The outbox routes the three queue types here by this test, with the handler (one import there). */
+export { isStripeXeroPostingPayload } from "@/lib/stripe-xero-posting-payload";

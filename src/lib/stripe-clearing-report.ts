@@ -43,7 +43,8 @@
 import type { PrismaClient, StripePayoutStatus } from "@prisma/client";
 import { calendarDateOfDateOnlyInstant, requireInstant } from "@/lib/club-time";
 import { journalHoldsInputGstLegs, journalKeysOfStripeClearingLegs, MEMBER_MONEY_ACCOUNTS, readStripeClearingLegs, type StripeClearingLeg } from "@/lib/member-money";
-import { isProposedMemberMoneyMappingKey, resolveMappingCode } from "@/lib/xero-account-mapping-keys";
+import { resolveMappingCode } from "@/lib/xero-account-mapping-keys";
+import { isProposedMemberMoneyMappingKey } from "@/lib/member-money-proposed-mapping-keys";
 import { prisma } from "@/lib/prisma";
 import { formatCentsPlain } from "@/lib/utils";
 import { withReadOnlySnapshot } from "@/lib/read-only-snapshot";

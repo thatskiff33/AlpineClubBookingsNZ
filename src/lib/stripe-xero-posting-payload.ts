@@ -11,6 +11,7 @@
  */
 import { isCalendarDate } from "@/lib/club-time";
 import { asRecord } from "@/lib/xero-json";
+import type { QueuedOutboxExpectedOperation } from "@/lib/xero-operation-outbox-payload";
 
 export const XERO_OUTBOX_STRIPE_FEE_TYPE = "STRIPE_FEE_POSTING" as const;
 export const XERO_OUTBOX_STRIPE_PAYOUT_TYPE = "STRIPE_PAYOUT_TRANSFER" as const;
@@ -24,7 +25,7 @@ export const STRIPE_XERO_QUEUE_TYPES = [
 export type StripeXeroQueueType = (typeof STRIPE_XERO_QUEUE_TYPES)[number];
 
 /** The operation's and the link's `localModel`: the posting record. */
-export const STRIPE_XERO_POSTING_LOCAL_MODEL = "StripeXeroPosting";
+export const STRIPE_XERO_POSTING_LOCAL_MODEL = "StripeXeroPosting" as const;
 
 /** `XeroObjectLink.role` of each document, the marker Ledger M13 adopts by. */
 export const STRIPE_XERO_POSTING_ROLES = {
@@ -58,6 +59,12 @@ export function readStripeXeroPostingPayload(value: unknown): StripeXeroPostingP
 
 export function isStripeXeroPostingPayload(payload: { queueType?: unknown } | null | undefined): payload is StripeXeroPostingPayload {
   return isStripeXeroQueueType(payload?.queueType);
+}
+
+/** The operation each type's row is: a bank transaction for a fee, a bank transfer for a payout or return. */
+export function stripeXeroExpectedOperation(queueType: StripeXeroQueueType): QueuedOutboxExpectedOperation {
+  const entityType = queueType === XERO_OUTBOX_STRIPE_FEE_TYPE ? "BANK_TRANSACTION" : "BANK_TRANSFER";
+  return { entityType, operationType: "CREATE", localModels: [STRIPE_XERO_POSTING_LOCAL_MODEL] };
 }
 
 /** What Retry calls a failed or held posting; it goes back to the outbox, which re-reads the lock and the payout first. */

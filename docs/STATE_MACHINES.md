@@ -5404,6 +5404,22 @@ contact closes `SUCCEEDED` as a no-op; a provider failure leaves it `FAILED` and
 replayable, and the officer's Retry (or Xero Operations') returns it to
 `PENDING` for the outbox.
 
+A Stripe fee, payout or payout return (#4997, `INV-INT-053`) is queued as one
+`STRIPE_FEE_POSTING`, `STRIPE_PAYOUT_TRANSFER` or
+`STRIPE_PAYOUT_RETURN_TRANSFER` row (`PENDING`, anchored on its insert-only
+`StripeXeroPosting`), only while the poster is switched on, and a return only
+once its payout's transfer is `SUCCEEDED`. The worker claims `RUNNING`, then:
+switched off -> `CANCELLED` (`POSTING_SWITCHED_OFF`); a payout Stripe failed
+before its transfer -> `CANCELLED` (`PAYOUT_FAILED_BEFORE_SEND`); a payout or
+return dated on or before Xero's lock -> `FAILED` (`XERO_PERIOD_LOCKED`) with
+no Xero call, so the scan never re-drives it: Retry returns it to `PENDING`,
+where the worker re-reads the lock and the payout, and Resolve in Xero closes it
+for good; a fee Xero keeps refusing for a lock the app cannot read -> `FAILED`
+(`XERO_PERIOD_LOCK_UNEXPLAINED`); a reference Xero already holds in a form the
+app cannot adopt -> `FAILED` (`XERO_REFERENCE_CONFLICT`); a document created or
+found by its reference -> `SUCCEEDED` with its link. A locked fee is never
+held: it is sent dated the first open day.
+
 The outbox scan (`processQueuedXeroOutboxOperations`) and the retry scan
 (`processQueuedXeroOperationRetries`) read `PENDING` rows oldest first, ordered
 by `createdAt` then `id` (#4663). `createdAt` comes from JS time, so rows queued

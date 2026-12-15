@@ -8,9 +8,9 @@ import {
   ACCOUNT_MAPPING_KEYS_ASKING_WHILE_UNSET,
   MAPPING_ACCOUNT_FILTERS,
   MAPPING_LABELS,
-  PROPOSED_MEMBER_MONEY_MAPPING_KEYS,
   XERO_MAPPING_WRITABLE_KEYS,
 } from "@/lib/xero-account-mapping-keys";
+import { PROPOSED_MEMBER_MONEY_MAPPING_KEYS } from "@/lib/member-money-proposed-mapping-keys";
 
 const proposed: readonly string[] = PROPOSED_MEMBER_MONEY_MAPPING_KEYS;
 

@@ -1146,6 +1146,32 @@ unregistered period is posted with the tax still on the fee. An unreadable GST
 schedule refuses a fee fact only; a payout and a payout return still post.
 Already-posted fees are not candidates and are not rewritten.
 
+**The Xero fee and payout poster (#4997, `INV-INT-053`)** is lock-free as well.
+The payments cron's `stripe-xero-postings` task (`enqueueStripeXeroPostings`)
+reads its candidates outside any transaction, then for each fact opens one short
+`prisma.$transaction` that inserts the outbox operation (`PENDING`) and the
+insert-only `StripeXeroPosting` row with `createMany` (`skipDuplicates`). The
+row's unique (kind, Stripe id) key is the claim: a racing or repeated pass
+inserts nothing and throws inside its transaction, rolling its operation back;
+the operation's partial unique index on an active correlation key can refuse
+the race first, with the same answer. `INV-LOCK-001`: no booking, capacity,
+member-night, credit or settlement state is touched, so no `lock(1)`, lodge or
+member key. `INV-LOCK-002`: no key, so no order. `INV-LOCK-003`: no new
+row-lock statement. A return is queued only once its payout's transfer
+operation is `SUCCEEDED`, a terminal status, and its failure evidence is
+immutable, so no payout-head `FOR UPDATE` is needed. The handler
+(`runStripeXeroPostingOperation`) runs after the outbox's status-guarded claim,
+records the date it is about to send under with an `updateMany` on its own
+`RUNNING` claim (a lost claim sends nothing), calls Xero outside any
+transaction, re-reads the payout status and the switch after the claim, and
+writes every outcome under that claim (`INV-INT-029`). Switch-off against send:
+a run that claimed before the switch-off sends; one claimed after cancels.
+Retry against Resolve in Xero on a held payout: the existing guarded Retry and
+resolve claims (`manuallyResolvedAt: null`) decide. Neighbours reconciled: M8's
+sweep and payout-head status writer (#5767) feed it and do not change; #5777
+and #5792 (the fee-tax setting it reads); PR 1 of #4997 (#5798, the wrapper).
+Proven by `xero-stripe-provider-postings.realdb.test.ts`.
+
 ## The lock families
 
 ### Every lock family, in one table
