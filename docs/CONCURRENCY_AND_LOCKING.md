@@ -5175,7 +5175,8 @@ A refusal the webhook reports before that record has written the refund's row
 (`recordFirstSeenOrganiserChildRefusal`, ALP-889) joins the same writer and
 adds no key: it finds the debt by the refund's `organiserChildRefundKey` with
 no transaction open, then, under `lock(1)` and the debt's `Payment` row,
-re-reads the refund row and the debt and inserts the row `failed`. The record
+re-reads the refund row and the debt and inserts the row refused, at the
+status Stripe reported (such as `failed` or `canceled`). The record
 takes the same two locks, so it either wrote its row first (the refusal then
 takes the ordinary path above) or finds the row refused and leaves the debt
 owed.

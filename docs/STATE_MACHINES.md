@@ -550,7 +550,7 @@ operation is recorded as made; a failed refund that names no debt moves none:
   settlement move.
 
 A refusal the webhook reports before the refund's own row is written is
-recorded `failed` against the operation's payment and moves nothing else; the
+recorded refused, at the status Stripe reported, against the operation's payment and moves nothing else; the
 executor's record of Stripe's replayed first answer then finds the row refused
 and leaves the operation owed, spending that attempt. It always ends dead:
 every retry inside Stripe's 24-hour key window is answered with the same cached
