@@ -821,8 +821,10 @@ describe("#3031 no magic zero reaches a night row", () => {
    */
   function writeDouble() {
     const created: unknown[] = [];
+    const update = vi.fn().mockResolvedValue(undefined);
     return {
       created,
+      update,
       tx: {
         bookingGuestNight: {
           deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
@@ -831,10 +833,52 @@ describe("#3031 no magic zero reaches a night row", () => {
             return { count: 1 };
           }),
         },
-        bookingGuest: { update: vi.fn().mockResolvedValue(undefined) },
+        bookingGuest: { update },
       } as never,
     };
   }
+
+  it("bounds a remaining guest by date and keeps each night's own price", async () => {
+    const { applyGuestChanges } = await import("@/lib/booking-modify-plan");
+    const { tx, created, update } = writeDouble();
+    // Three gapped nights in the order a database may return them: neither end
+    // first, so reading either end of the list as the stay's start is wrong.
+    const middle = D("2026-08-11");
+    const latest = D("2026-08-14");
+    const earliest = D("2026-08-10");
+
+    await applyGuestChanges(tx, {
+      guestDietarySeeding: bookingGuestDietarySeeding(false),
+      bookingId: "bk-parity",
+      newCheckIn: D("2026-08-09"),
+      newCheckOut: D("2026-08-16"),
+      removedGuests: [],
+      remainingGuests: [{ id: "g1" } as never],
+      proposedRemainingGuests: [],
+      normalizedAddGuests: undefined,
+      inProgressPlan: null,
+      priceBreakdown: { guests: [{
+        priceCents: 15000,
+        nightDates: [middle, latest, earliest],
+        perNightCents: [4000, 6000, 5000],
+        perNightPriceSources: ["SOLD", "SOLD", "OFFICER_PRICED"],
+      }] },
+    });
+
+    expect(update).toHaveBeenCalledWith({
+      where: { id: "g1" },
+      data: expect.objectContaining({ stayStart: earliest, stayEnd: D("2026-08-15") }),
+    });
+    // Each night keeps the price and source it arrived with; row order is free.
+    expect(created).toHaveLength(1);
+    const rows = created[0] as unknown[];
+    expect(rows).toHaveLength(3);
+    expect(rows).toEqual(expect.arrayContaining([
+      { bookingGuestId: "g1", stayDate: middle, priceCents: 4000, priceSource: "SOLD" },
+      { bookingGuestId: "g1", stayDate: latest, priceCents: 6000, priceSource: "SOLD" },
+      { bookingGuestId: "g1", stayDate: earliest, priceCents: 5000, priceSource: "OFFICER_PRICED" },
+    ]));
+  });
 
   const PLAN_ENTRY = {
     guest: { id: "g1", memberId: "m1" },
