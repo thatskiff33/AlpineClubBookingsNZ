@@ -18,9 +18,11 @@ name: Status board
 #
 # LEAST PRIVILEGE. Only `GITHUB_TOKEN`, with `issues: write` for the one body
 # edit and read access to what the board reads (pull requests, check runs,
-# push activity). The only third-party code is the pinned actions below, and
-# nothing from a pull request is checked out or run: a scheduled run always
-# uses the default branch, and the job refuses to run from any other ref.
+# push activity), plus `actions: read` to read each scheduled workflow's state
+# and its scheduled runs (Sekreton ALP-905). The only third-party code is the
+# pinned actions below, and nothing from a pull request is checked out or run:
+# a scheduled run always uses the default branch, and the job refuses to run
+# from any other ref.
 # The variable reaches the shell as an environment variable, never inside the
 # script text.
 
@@ -53,6 +55,7 @@ jobs:
       issues: write
       pull-requests: read
       checks: read
+      actions: read
     env:
       STATUS_BOARD_ISSUE: ${{ vars.STATUS_BOARD_ISSUE }}
       # Pull requests are judged against this branch's required checks. A

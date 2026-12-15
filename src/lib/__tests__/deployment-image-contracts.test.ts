@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "fs";
 import path from "path";
 import { describe, expect, it } from "vitest";
 
-import { parseWorkflowYaml } from "../../../scripts/ci/check-workflow-suite-checkout-depth.mjs";
+import { parseWorkflowYaml } from "../../../scripts/lib/workflow-yaml.mjs";
 
 import { readAllowBuilds } from "../../../scripts/ci/check-allow-builds.mjs";
 

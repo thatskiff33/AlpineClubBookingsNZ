@@ -1,7 +1,7 @@
-// #4459: the TypeScript surface of the one export a TypeScript test imports from
-// `check-workflow-suite-checkout-depth.mjs` (the repository's own workflow
-// reader, which stays JavaScript because `verify` runs it with a bare `node`).
-// Keep this in step with its `export` statement.
+// #4459: the TypeScript surface of `workflow-yaml.mjs` (the repository's own
+// workflow reader, which stays JavaScript because `verify` and the status
+// board's scheduled job run it with a bare `node`). Keep this in step with its
+// `export` statement.
 export type WorkflowJob = {
   env?: Record<string, string>;
   needs?: unknown;
