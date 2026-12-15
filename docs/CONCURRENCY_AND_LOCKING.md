@@ -9910,10 +9910,11 @@ Neither order relies on a later statusless link write acquiring Payment with
 on (`expectedPointer`): if another writer recorded a different note meanwhile
 (`recordCreatedRefundNote`), nothing is written, so an older live note never
 overwrites a newer one. A pointer released to null meanwhile does not stop the
-adoption; the eligibility check under the row still judges the note. No advisory key is added (`INV-LOCK-001`), the Payment
-then link order is kept (`INV-LOCK-002`), and the Tier-2 registry and row-lock
-inventory are unchanged (`INV-LOCK-003`). `xero-refund-repair-lost-claim-void.realdb.test.ts`
-races all four, and the enqueue in a caller's transaction, against a void in
+adoption; the eligibility check under the row still judges the note. No
+advisory key is added (`INV-LOCK-001`), the Payment then link order is kept
+(`INV-LOCK-002`), and the Tier-2 registry and row-lock inventory are unchanged
+(`INV-LOCK-003`). `xero-refund-repair-lost-claim-void.realdb.test.ts` races
+all four, and the enqueue in a caller's transaction, against a void in
 both orders and against a newer note recorded while each waits. The lock
 guard's census pins every literal write that can set the pointer to a note
 (not a value built in a variable or spread in) to a reviewed list.
