@@ -1,16 +1,24 @@
 import { describe, expect, it } from "vitest";
 import {
+  judgeStripeXeroAdoption,
+  MAX_STRIPE_FEE_REDATES,
   planStripeFeeDocument,
   planStripeFeeTax,
   planStripePayoutSend,
+  planStripeXeroCancel,
+  redateStripeFeeAfterLockRefusal,
+  resumeStripeFeeDocument,
   stripeFeeCentsOf,
+  stripeFeeDocumentMatches,
   stripeFeeEligibility,
   stripePayoutEligibility,
+  stripeTransferMatches,
+  stripeXeroCancelReason,
   stripeXeroCorrelationKeys,
   stripeXeroIdempotencyKey,
   stripeXeroReference,
 } from "@/lib/stripe-xero-posting-plan";
-import { stripeFeeTaxComponentCents } from "@/lib/stripe-fee-tax-treatment";
+import { readStripeFeeComponents, stripeFeeTaxComponentCents } from "@/lib/stripe-fee-tax-treatment";
 
 // #4997: the Stripe fee and payout poster's pure rules.
 
@@ -35,6 +43,15 @@ describe("the fee a balance transaction carries", () => {
     expect(stripeFeeTaxComponentCents(details, 600)).toBeNull();
     expect(stripeFeeTaxComponentCents([{ type: "tax", amount: "86" }], 86)).toBeNull();
     expect(stripeFeeTaxComponentCents(null, 0)).toBeNull();
+  });
+
+  it("reads the components once for the journal and the poster: zero ones dropped, the two refusals told apart", () => {
+    expect(readStripeFeeComponents([{ type: "stripe_fee", amount: 570, description: "Stripe processing fees" }, { type: "tax", amount: 0 }], 570)).toEqual({
+      ok: true, components: [{ type: "stripe_fee", amountCents: 570, description: "Stripe processing fees" }],
+    });
+    expect(readStripeFeeComponents([{ type: "tax", amount: 1.5 }], 1.5)).toEqual({ ok: false, problem: "not-components" });
+    expect(readStripeFeeComponents({ type: "tax", amount: 86 }, 86)).toEqual({ ok: false, problem: "not-components" });
+    expect(readStripeFeeComponents([{ type: "tax", amount: 86 }], 87)).toEqual({ ok: false, problem: "not-sum" });
   });
 });
 
@@ -78,14 +95,29 @@ describe("which payouts post", () => {
 });
 
 describe("keys and references", () => {
-  it("keys each fact by its Stripe id alone, and its Xero request by that key and the document date", () => {
+  it("keys each fact by its Stripe id alone, and its Xero request by that key, the document date and the body", () => {
     expect(stripeXeroCorrelationKeys.fee("txn_1")).toBe("stripe-fee:txn_1:v1");
     expect(stripeXeroCorrelationKeys.payout("po_1")).toBe("stripe-payout:po_1:v1");
     expect(stripeXeroCorrelationKeys.payoutReturn("po_1", "txn_9")).toBe("stripe-payout-return:po_1:txn_9:v1");
     const key = stripeXeroCorrelationKeys.fee("txn_1");
-    // A re-dated fee is a new Xero request; a retry on the same date is the same one.
-    expect(stripeXeroIdempotencyKey(key, "2026-11-01")).not.toBe(stripeXeroIdempotencyKey(key, "2026-10-30"));
-    expect(stripeXeroIdempotencyKey(key, "2026-10-30")).toBe("stripe-fee:txn_1:v1:2026-10-30");
+    const body = { bankAccountCode: "606", accountCode: "404", contactId: "c-1", taxType: "INPUT2", amountCents: 656, taxAmountCents: 86 };
+    // A re-dated fee is a new Xero request; a retry on the same date with the same body is the same one.
+    expect(stripeXeroIdempotencyKey(key, "2026-11-01", body)).not.toBe(stripeXeroIdempotencyKey(key, "2026-10-30", body));
+    expect(stripeXeroIdempotencyKey(key, "2026-10-30", body)).toBe(stripeXeroIdempotencyKey(key, "2026-10-30", { ...body }));
+    expect(stripeXeroIdempotencyKey(key, "2026-10-30", body)).toMatch(/^stripe-fee:txn_1:v1:2026-10-30:[0-9a-f]{12}$/);
+    // The field order is not material; the fields are.
+    expect(stripeXeroIdempotencyKey(key, "2026-10-30", body)).toBe(stripeXeroIdempotencyKey(key, "2026-10-30", Object.fromEntries(Object.entries(body).reverse())));
+  });
+
+  it("changes the key when a remap after a refusal changes the body, so Xero never sees one key with two bodies", () => {
+    const key = stripeXeroCorrelationKeys.payout("po_1");
+    const body = { fromBankAccountCode: "606", toBankAccountCode: "090", amountCents: 19_000 };
+    const sent = stripeXeroIdempotencyKey(key, "2026-10-30", body);
+    expect(stripeXeroIdempotencyKey(key, "2026-10-30", { ...body, toBankAccountCode: "091" })).not.toBe(sent);
+    expect(stripeXeroIdempotencyKey(key, "2026-10-30", { ...body, amountCents: 19_001 })).not.toBe(sent);
+    expect(stripeXeroIdempotencyKey(stripeXeroCorrelationKeys.fee("txn_1"), "2026-10-30", { contactId: "c-1", taxType: null })).not.toBe(
+      stripeXeroIdempotencyKey(stripeXeroCorrelationKeys.fee("txn_1"), "2026-10-30", { contactId: "c-2", taxType: null }),
+    );
   });
 
   it("references a re-dated fee exactly as an undated one: Stripe's id and the Stripe date", () => {
@@ -168,5 +200,114 @@ describe("a fee's GST", () => {
     expect(planStripeFeeTax({ ...fee, treatment: "INPUT_GST", taxComponentCents: -86 })).toMatchObject({ ok: false });
     expect(planStripeFeeTax({ ...fee, treatment: "INPUT_GST", taxComponentCents: 700 })).toMatchObject({ ok: false });
     expect(planStripeFeeTax({ ...fee, registered: false, treatment: "STRIPE_FEES", journalInputGstCents: 86 })).toMatchObject({ ok: false });
+  });
+});
+
+describe("what Xero already holds under a reference", () => {
+  const reference = "txn_1 2026-10-30";
+  const matchesAmount = (doc: { status: string; amountCents: number }) => doc.amountCents === 500;
+
+  it("adopts the one live document that is this fact, and finds nothing in an empty answer", () => {
+    expect(judgeStripeXeroAdoption([], matchesAmount, reference)).toEqual({ outcome: "none" });
+    const live = { status: "AUTHORISED", amountCents: 500 };
+    expect(judgeStripeXeroAdoption([{ status: "DELETED", amountCents: 500 }, live], matchesAmount, reference)).toEqual({ outcome: "adopt", doc: live });
+  });
+
+  it("refuses to send again over a deleted or voided document", () => {
+    for (const status of ["DELETED", "VOIDED"]) {
+      expect(judgeStripeXeroAdoption([{ status, amountCents: 500 }], matchesAmount, reference)).toMatchObject({
+        outcome: "conflict", code: "XERO_REFERENCE_CONFLICT", message: expect.stringContaining("deleted or voided"),
+      });
+    }
+  });
+
+  it("adopts none of two live documents", () => {
+    const two = [{ status: "AUTHORISED", amountCents: 500 }, { status: "AUTHORISED", amountCents: 500 }];
+    expect(judgeStripeXeroAdoption(two, matchesAmount, reference)).toMatchObject({ outcome: "conflict", code: "XERO_REFERENCE_CONFLICT", message: expect.stringContaining("2 documents") });
+  });
+
+  it("adopts none whose accounts, amount or tax differ", () => {
+    expect(judgeStripeXeroAdoption([{ status: "AUTHORISED", amountCents: 501 }], matchesAmount, reference)).toMatchObject({
+      outcome: "conflict", code: "XERO_REFERENCE_CONFLICT", message: expect.stringContaining("differ"),
+    });
+  });
+
+  it("matches a fee's document on its type, bank, total and tax, and a transfer on its amount and both banks", () => {
+    const expected = { kind: "SPEND" as const, bankAccountCode: "606", amountCents: 656, taxAmountCents: 86 };
+    const doc = { type: "SPEND", bankAccountCode: "606", totalCents: 656, totalTaxCents: 86 };
+    expect(stripeFeeDocumentMatches(doc, expected)).toBe(true);
+    expect(stripeFeeDocumentMatches({ ...doc, type: "RECEIVE" }, expected)).toBe(false);
+    expect(stripeFeeDocumentMatches({ ...doc, bankAccountCode: "607" }, expected)).toBe(false);
+    expect(stripeFeeDocumentMatches({ ...doc, totalCents: 655 }, expected)).toBe(false);
+    // The same fee recorded with no GST claimed is not this run's document: adopting it would record the planned GST as fact.
+    expect(stripeFeeDocumentMatches({ ...doc, totalTaxCents: 0 }, expected)).toBe(false);
+    expect(stripeFeeDocumentMatches({ ...doc, totalTaxCents: null }, expected)).toBe(false);
+    const transfer = { amountCents: 19_000, fromBankAccountCode: "606", toBankAccountCode: "090" };
+    expect(stripeTransferMatches(transfer, transfer)).toBe(true);
+    expect(stripeTransferMatches({ ...transfer, fromBankAccountCode: "090", toBankAccountCode: "606" }, transfer)).toBe(false);
+    expect(stripeTransferMatches({ ...transfer, amountCents: 18_999 }, transfer)).toBe(false);
+  });
+});
+
+describe("cancelling a posting, and an earlier send whose answer was lost", () => {
+  const base = { stripeDate: "2026-10-30", payoutStatus: null };
+
+  it("cancels a posting switched off, or dated before a start date moved past it, but never a return for its own date", () => {
+    expect(stripeXeroCancelReason({ ...base, queueType: "STRIPE_FEE_POSTING", postFrom: null })?.code).toBe("POSTING_SWITCHED_OFF");
+    expect(stripeXeroCancelReason({ ...base, queueType: "STRIPE_PAYOUT_RETURN_TRANSFER", postFrom: null })?.code).toBe("POSTING_SWITCHED_OFF");
+    expect(stripeXeroCancelReason({ ...base, queueType: "STRIPE_PAYOUT_TRANSFER", postFrom: "2026-11-01" })?.code).toBe("BEFORE_POSTING_START_DATE");
+    expect(stripeXeroCancelReason({ ...base, queueType: "STRIPE_FEE_POSTING", postFrom: "2026-10-30" })).toBeNull();
+    expect(stripeXeroCancelReason({ ...base, queueType: "STRIPE_PAYOUT_RETURN_TRANSFER", postFrom: "2026-11-01" })).toBeNull();
+  });
+
+  it("cancels a payout Stripe failed or cancelled before its transfer was sent; a return reads no payout status", () => {
+    for (const payoutStatus of ["FAILED", "CANCELED"]) {
+      expect(stripeXeroCancelReason({ ...base, queueType: "STRIPE_PAYOUT_TRANSFER", postFrom: "2026-10-01", payoutStatus })?.code).toBe("PAYOUT_FAILED_BEFORE_SEND");
+      expect(stripeXeroCancelReason({ ...base, queueType: "STRIPE_PAYOUT_RETURN_TRANSFER", postFrom: "2026-10-01", payoutStatus })).toBeNull();
+    }
+    expect(stripeXeroCancelReason({ ...base, queueType: "STRIPE_PAYOUT_TRANSFER", postFrom: "2026-10-01", payoutStatus: "PAID" })).toBeNull();
+  });
+
+  it("cancels without calling Xero when nothing was sent, and looks the reference up first after an earlier send", () => {
+    const cancel = { code: "PAYOUT_FAILED_BEFORE_SEND" as const, message: "failed" };
+    expect(planStripeXeroCancel(null, "2026-10-30")).toEqual({ action: "proceed" });
+    expect(planStripeXeroCancel(cancel, undefined)).toEqual({ action: "cancel", cancel });
+    expect(planStripeXeroCancel(cancel, "2026-10-30")).toEqual({ action: "look-up-first", cancel });
+  });
+});
+
+describe("a fee's date across runs and lock refusals", () => {
+  const planned = planStripeFeeDocument({ feeCents: 210, stripeDate: "2026-10-30", lockDay: null });
+
+  it("sends today's plan when no earlier run sent anything, or it sent the same date", () => {
+    expect(resumeStripeFeeDocument({ planned, stripeDate: "2026-10-30", lockDay: "2026-10-01", sentDocumentDate: undefined, sentLockDay: undefined })).toEqual({ plan: planned, lockDay: "2026-10-01" });
+    expect(resumeStripeFeeDocument({ planned, stripeDate: "2026-10-30", lockDay: null, sentDocumentDate: "2026-10-30", sentLockDay: undefined }).plan).toBe(planned);
+  });
+
+  it("re-sends a stored re-dated date with the lock day it was chosen against, though the lock has moved since", () => {
+    const resumed = resumeStripeFeeDocument({ planned, stripeDate: "2026-10-30", lockDay: null, sentDocumentDate: "2026-11-01", sentLockDay: "2026-10-31" });
+    expect(resumed.lockDay).toBe("2026-10-31");
+    expect(resumed.plan).toMatchObject({ documentDate: "2026-11-01", redated: true, kind: "SPEND", amountCents: 210, description: "Stripe fee, re-dated after Xero lock, Stripe date 2026-10-30" });
+  });
+
+  it("re-sends a stored Stripe date undated, though a lock now covers it", () => {
+    const lockedNow = planStripeFeeDocument({ feeCents: -210, stripeDate: "2026-10-30", lockDay: "2026-10-31" });
+    const resumed = resumeStripeFeeDocument({ planned: lockedNow, stripeDate: "2026-10-30", lockDay: "2026-10-31", sentDocumentDate: "2026-10-30", sentLockDay: undefined });
+    expect(resumed.plan).toMatchObject({ documentDate: "2026-10-30", redated: false, kind: "RECEIVE", description: "Stripe fee refund" });
+    expect(resumed.lockDay).toBe("2026-10-31");
+  });
+
+  it("re-dates to the first open day after the re-read lock when that lock explains the refusal", () => {
+    expect(redateStripeFeeAfterLockRefusal({ redates: 0, refusedDate: "2026-10-30", refreshedLockDay: "2026-10-31", feeCents: 210, stripeDate: "2026-10-30" })).toMatchObject({
+      stop: false, lockDay: "2026-10-31", plan: { documentDate: "2026-11-01", redated: true },
+    });
+  });
+
+  it("stops after the last re-date, or when the re-read lock does not cover the refused date", () => {
+    const stopAtBound = redateStripeFeeAfterLockRefusal({ redates: MAX_STRIPE_FEE_REDATES, refusedDate: "2026-11-01", refreshedLockDay: "2026-11-05", feeCents: 210, stripeDate: "2026-10-30" });
+    expect(stopAtBound).toMatchObject({ stop: true, code: "XERO_PERIOD_LOCK_UNEXPLAINED", message: expect.stringContaining(`after ${MAX_STRIPE_FEE_REDATES} re-date(s)`) });
+    expect(redateStripeFeeAfterLockRefusal({ redates: MAX_STRIPE_FEE_REDATES - 1, refusedDate: "2026-11-01", refreshedLockDay: "2026-11-05", feeCents: 210, stripeDate: "2026-10-30" }).stop).toBe(false);
+    expect(redateStripeFeeAfterLockRefusal({ redates: 0, refusedDate: "2026-11-01", refreshedLockDay: "2026-10-31", feeCents: 210, stripeDate: "2026-10-30" })).toMatchObject({ stop: true, code: "XERO_PERIOD_LOCK_UNEXPLAINED" });
+    expect(redateStripeFeeAfterLockRefusal({ redates: 0, refusedDate: "2026-11-01", refreshedLockDay: null, feeCents: 210, stripeDate: "2026-10-30" })).toMatchObject({ stop: true, message: expect.stringContaining("none read") });
   });
 });
