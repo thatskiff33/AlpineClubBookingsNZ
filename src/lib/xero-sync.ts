@@ -913,8 +913,7 @@ async function upsertXeroObjectLinkWithClient(
     written = await client.xeroObjectLink.findUniqueOrThrow({ where: { id: written.id } });
   }
 
-  // After the link row; an explicit void and the Payment-first callers already
-  // hold the Payment row, a kept void tries it below without waiting. The nightly
+  // After the link row (a Payment-first caller already holds Payment). The nightly
   // report treats Payment.xeroRefundCreditNoteId as a promise that an active
   // REFUND_CREDIT_NOTE link exists. Deactivating a VOIDED or DELETED mirror
   // without moving that pointer leaves a "missing refund credit note link"
