@@ -3,6 +3,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { test as base, expect, type Browser, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import { accessibilityAllowlist } from "./accessibility-allowlist";
 import { TOAST_SELECTOR } from "./toast-selector";
+import { describeFailure, type AuditOrigin, type AxeFailureReport } from "./axe-failure-summary";
 
 export { expect };
 // Named, not `export type *`: Semgrep's TypeScript parser skips that form, and
@@ -12,24 +13,8 @@ export type { APIRequestContext, APIResponse, Browser, BrowserContext, Locator, 
 // Instrument browser.newContext as well as the default page: many journeys
 // create their own contexts in beforeAll (and keep them between tests).
 const pages = new Set<Page>();
-type AxeResult = Awaited<ReturnType<AxeBuilder["analyze"]>>;
-// `violations` is only what fails the test; `fullResult` is everything axe
-// returned, kept for the separate `axe-full-result` attachment so the failing
-// node is not buried among axe's "needs review" (`incomplete`) entries.
-const reports: Array<{
-  url: string;
-  raisedBy: AuditOrigin;
-  violations?: AxeResult["violations"];
-  fullResult?: AxeResult;
-  error?: string;
-}> = [];
+const reports: AxeFailureReport[] = [];
 const pendingScans = new WeakMap<Page, Promise<void>>();
-
-// Where an audit was raised. Reports wait for the next test's teardown, so an
-// audit raised as a `beforeAll` page closes fails the file's first test, which
-// may open no page at all (ALP-903). `trigger` is the action the audit ran
-// before; `at` is the spec or helper line that took it (null at teardown).
-type AuditOrigin = { trigger: string; at: string | null };
 
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
 const CALLER_DIRS = ["e2e", "scripts/e2e-contracts"].map((dir) => path.join(REPO_ROOT, dir) + path.sep);
@@ -47,19 +32,6 @@ function auditOrigin(trigger: string): AuditOrigin {
     }
   }
   return { trigger, at: null };
-}
-
-function describeOrigin({ url, raisedBy }: Pick<(typeof reports)[number], "url" | "raisedBy">) {
-  return `${url} (audited before ${raisedBy.trigger}${raisedBy.at ? ` at ${raisedBy.at}` : ""})`;
-}
-
-// One line per failing node or audit error, so the failure message alone names
-// the rule and the element without opening an attachment.
-function describeFailure(report: (typeof reports)[number]) {
-  const origin = describeOrigin(report);
-  if (report.error !== undefined) return [`${origin} axe error: ${report.error}`];
-  return (report.violations ?? []).flatMap(({ id, impact, nodes }) =>
-    nodes.map((node) => `${origin} ${id} (${impact}): ${node.target.join(" ")}`));
 }
 
 async function scan(page: Page, origin: AuditOrigin) {
