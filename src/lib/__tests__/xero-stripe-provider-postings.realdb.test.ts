@@ -23,6 +23,10 @@
  *     failed after its transfer gets exactly one return.
  *  7. Input GST from Stripe's tax component when the club chose it.
  *  8. Switching off cancels a queued posting before it sends.
+ *  9. A reason to cancel after a lost reply (Stripe failed the payout, or
+ *     posting was switched off): Retry looks the reference up first and adopts
+ *     what Xero holds, so a returned payout still gets exactly one return.
+ * 10. A kind whose account or contact is unset queues nothing until it is set.
  *
  * Ordinary Vitest runs skip the file. Sekreton's `kept-change-realdb` check
  * runs it against a disposable loopback PostgreSQL; it cleans its own rows.
@@ -377,5 +381,67 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     await evidence();
     expect(await poster.enqueueStripeXeroPostings()).toMatchObject({ queued: { fees: 0, payouts: 0, payoutReturns: 0 } });
     expect(await prisma.stripeXeroPosting.count({ where: { stripeId: { startsWith: P } } })).toBe(2);
+  });
+
+  it("adopts a transfer whose reply was lost though Stripe failed the payout since, and returns it exactly once", async () => {
+    const intent = stripe.createIntent("intent", "member-a", 10_000);
+    stripe.capture("capture", intent.id, 10_000);
+    const payout = stripe.payout("payout", { automatic: true });
+    stripe.settlePayout(payout.id, "paid");
+    await evidence();
+    await poster.enqueueStripeXeroPostings();
+    session.failAfterApply("createBankTransfer", { transportError: "ECONNRESET" });
+    await send();
+    expect(await operationOf(payout.id)).toMatchObject({ status: "FAILED", requestPayload: { sentDocumentDate: ARRIVAL } });
+    expect(transfers()).toHaveLength(1);
+
+    // The bank returns the payout; the treasurer presses Retry on the failed transfer.
+    const returned = stripe.failPayout(payout.id);
+    await evidence();
+    expect(await prisma.stripePayout.findUniqueOrThrow({ where: { id: payout.id } })).toMatchObject({ status: "FAILED" });
+    await retry.retryXeroSyncOperation((await operationOf(payout.id)).id, CLUB_FORMAT_TEST);
+    await send();
+    const adopted = await operationOf(payout.id);
+    expect(adopted).toMatchObject({ status: "SUCCEEDED", xeroObjectId: transfers()[0]!.bankTransferID });
+    expect(adopted.responsePayload).toMatchObject({ adopted: true });
+
+    // So the return is queued and sent once: Xero's payout bank is not left overstated by the whole payout.
+    expect(await poster.enqueueStripeXeroPostings()).toMatchObject({ queued: { payoutReturns: 1 } });
+    await send();
+    expect(await poster.enqueueStripeXeroPostings()).toMatchObject({ queued: { payoutReturns: 0 } });
+    await send();
+    expect(transfers()).toHaveLength(2);
+    expect(transfers()[1]).toMatchObject({ fromBankAccountCode: PAYOUT_BANK, toBankAccountCode: STRIPE_BANK, amountCents: payout.amount, reference: `${returned.id} ${TODAY}` });
+  });
+
+  it("adopts a fee whose reply was lost though posting was switched off since, rather than cancel it", async () => {
+    const intent = stripe.createIntent("intent", "member-a", 10_000);
+    stripe.capture("capture", intent.id, 10_000);
+    await evidence();
+    await poster.enqueueStripeXeroPostings();
+    session.failAfterApply("createBankTransactions", { transportError: "ECONNRESET" });
+    await send();
+    const txn = await prisma.stripeBalanceTransactionEvidence.findFirstOrThrow({ where: { ...ours, type: "charge" } });
+    expect(await operationOf(txn.id)).toMatchObject({ status: "FAILED" });
+
+    await prisma.stripeXeroPostingSettings.update({ where: { id: "default" }, data: { postFrom: null } });
+    await retry.retryXeroSyncOperation((await operationOf(txn.id)).id, CLUB_FORMAT_TEST);
+    await send();
+    const operation = await operationOf(txn.id);
+    expect(operation).toMatchObject({ status: "SUCCEEDED", lastErrorCode: null, xeroObjectId: spends()[0]!.bankTransactionID });
+    expect(operation.responsePayload).toMatchObject({ adopted: true });
+    expect(spends()).toHaveLength(1);
+  });
+
+  it("queues no fee while the Stripe Fees account is unset, and queues it once it is set", async () => {
+    await prisma.xeroAccountMapping.deleteMany({ where: { key: "stripeFees" } });
+    const intent = stripe.createIntent("intent", "member-a", 10_000);
+    stripe.capture("capture", intent.id, 10_000);
+    await evidence();
+    expect(await poster.enqueueStripeXeroPostings()).toMatchObject({ queued: { fees: 0 }, waiting: [{ kind: "fees" }] });
+    expect(await prisma.xeroSyncOperation.count({ where: postingOperations })).toBe(0);
+
+    await prisma.xeroAccountMapping.create({ data: { key: "stripeFees", code: FEES } });
+    expect(await poster.enqueueStripeXeroPostings()).toMatchObject({ queued: { fees: 1 }, waiting: [] });
   });
 });
