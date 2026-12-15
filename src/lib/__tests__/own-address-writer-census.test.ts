@@ -15,11 +15,13 @@ import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
  *
  * So every other address writer in production code is listed here, by file and
  * kind, with the reason it is not that case: `router.replace`, a
- * `history.replaceState` or `pushState`, and a `router.push` whose target
- * carries a query. A new one fails until someone decides: move it onto
- * `replaceOwnSearch`, or list it with its reason. The reason is required, so a
- * listing is a decision, not a silencing. One entry per line (docs/TESTING.md,
- * "Census tests and the merge hazard").
+ * `history.replaceState` or `pushState`, a `location.search` assignment, a
+ * `router.push` whose target carries a query, and, in a file that reads or
+ * builds a query, a `router.push` to a computed address. A new one fails
+ * until someone decides: move it onto `replaceOwnSearch`, or list it with its
+ * reason. The reason is required, so a listing is a decision, not a
+ * silencing. One entry per line (docs/TESTING.md, "Census tests and the merge
+ * hazard").
  *
  * The scan finds the router by its name, so it also requires every
  * `useRouter()` to be bound as `const router`.
@@ -29,7 +31,13 @@ import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 const ROOT = process.cwd();
 const WRITER = "src/hooks/own-address.ts";
 
-type Writer = "router.replace" | "router.push with a query" | "history.replaceState" | "history.pushState";
+type Writer =
+  | "router.replace"
+  | "router.push with a query"
+  | "router.push to a computed address"
+  | "history.replaceState"
+  | "history.pushState"
+  | "location.search assignment";
 
 // `<file> <writer>`: why it is not a page writing only its own query.
 const SERVER_READS_SEARCH_PARAMS =
@@ -41,13 +49,18 @@ const OTHER_ADDRESS_WRITERS: Record<string, string> = {
   "src/app/(admin)/admin/membership/members/[id]/merge/page.tsx router.push with a query": GOES_TO_ANOTHER_PAGE,
   "src/app/(admin)/admin/system/email-deliverability/_components/bounce-mailbox-sign-in-fields.tsx history.replaceState":
     "removes the mailbox sign-in result without telling the router, read once on mount",
+  "src/app/(authenticated)/book/_hooks/use-booking-wizard.ts router.push to a computed address": GOES_TO_ANOTHER_PAGE,
   "src/app/(authenticated)/book/_hooks/use-booking-wizard.ts router.replace": GOES_TO_ANOTHER_PAGE,
   "src/app/(finance)/finance/_components/finance-dashboard-client.tsx router.replace": `Finance dashboard: ${SERVER_READS_SEARCH_PARAMS} (src/app/(finance)/finance/page.tsx)`,
-  "src/app/(finance)/finance/_components/ratio-explorer.tsx history.replaceState":
-    "the ratio explorer's own client-side keys, which the server page does not read; written as Next documents",
+  "src/app/(admin)/admin/settings/privacy-retention/privacy-retention-client.tsx router.push to a computed address":
+    "Privacy & Retention pages its preview: the server page renders from its page and memberCursor keys, and each page is a Back step",
+  "src/app/(admin)/admin/membership/members/[id]/page.tsx router.push to a computed address": GOES_TO_ANOTHER_PAGE,
+  "src/app/display/display-header-clock.tsx location.search assignment":
+    "the display's preview-date testing tool reloads on purpose, so the fetch and render path matches a fresh preview open",
   "src/app/(public)/change-password/page.tsx router.push with a query": GOES_TO_ANOTHER_PAGE,
   "src/app/(public)/login/magic/page.tsx history.replaceState":
     "removes the single-use sign-in token from the address and history",
+  "src/components/admin-booking-calendar.tsx router.push to a computed address": GOES_TO_ANOTHER_PAGE,
   "src/components/admin/booking-filters.tsx router.replace": `Bookings: ${SERVER_READS_SEARCH_PARAMS} (src/app/(admin)/admin/booking-desk/bookings/page.tsx)`,
   "src/components/profile/profile-form.tsx router.replace": GOES_TO_ANOTHER_PAGE,
   "src/lib/stripe-return.ts history.replaceState":
@@ -122,8 +135,14 @@ function addressWritersIn(source: string): Writer[] {
   if (/\brouter\.replace\s*\(/.test(source)) found.add("router.replace");
   if (/\bhistory\.replaceState\s*\(/.test(source)) found.add("history.replaceState");
   if (/\bhistory\.pushState\s*\(/.test(source)) found.add("history.pushState");
+  if (/\blocation\.search\s*=(?!=)/.test(source)) found.add("location.search assignment");
+  // A page that reads or builds a query may compute its own address: a target
+  // not written as a literal there cannot be told from a query change.
+  const readsQuery = /\b(?:useSearchParams|usePathname|URLSearchParams)\b/.test(source);
   for (const push of source.matchAll(/\brouter\.push\s*\(/g)) {
-    if (hasQueryInLiteral(callArguments(source, push.index + push[0].length))) found.add("router.push with a query");
+    const args = callArguments(source, push.index + push[0].length);
+    if (hasQueryInLiteral(args)) found.add("router.push with a query");
+    else if (readsQuery && !/^\s*["'`]/.test(args)) found.add("router.push to a computed address");
   }
   return [...found];
 }
@@ -168,6 +187,11 @@ describe("ALP-924: a page writes its own query only through replaceOwnSearch", (
     ['router.push(href(id), { scroll: (a(b)) })', []],
     ["router.push(paying ? `/bookings/${id}#payment` : `/bookings/${id}`)", []],
     ["router.push(`${base}?${new URLSearchParams({ a: x ? \"1\" : \"2\" })}`)", ["router.push with a query"]],
+    ["const q = useSearchParams(); router.push(pageUrl(true))", ["router.push to a computed address"]],
+    ["const q = new URLSearchParams(); router.push(`/x/${id}`)", []],
+    ["router.push(backHref)", []],
+    ['window.location.search = params.toString()', ["location.search assignment"]],
+    ['if (window.location.search === "") go()', []],
     ['window.history.replaceState(null, "", url)', ["history.replaceState"]],
     ['history.pushState(null, "", url)', ["history.pushState"]],
   ])("recognises the writers in %s", (source, writers) => {

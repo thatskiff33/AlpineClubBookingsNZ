@@ -17,9 +17,11 @@
  * forms of a moved admin page (`servedAdminPathname`, docs/ARCHITECTURE.md)
  * never drift. Back is unchanged: the current entry is replaced, as before.
  *
- * Only for a page whose server tree reads no `searchParams`: a native write
- * renders nothing on the server, so such a page would show stale content. Those
- * keep `router.replace` and are listed in
+ * Only for keys the server need not render again: keys its tree does not read,
+ * or reads only as a client component's starting state (the finance ratio
+ * explorer's). A native write renders nothing on the server, so a page whose
+ * server content follows a key it changes would go stale. Those keep
+ * `router.replace` and are listed in
  * src/lib/__tests__/own-address-writer-census.test.ts.
  */
 export function replaceOwnSearch(params: URLSearchParams | string): void {
