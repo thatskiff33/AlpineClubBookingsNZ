@@ -1,4 +1,4 @@
-import type { MemberMoneyOrigin, OwnMoneyReceiptAccount } from "@prisma/client";
+import type { MemberMoneyAccount, MemberMoneyOrigin, OwnMoneyReceiptAccount } from "@prisma/client";
 import { memberMoneyApplicationKeys, memberMoneyEventKeys } from "./keys";
 import {
   blank,
@@ -125,7 +125,7 @@ export const CONVERTED_CREDIT_FUNDING_ACCOUNT = "EXTERNAL_CONTROL" as const sati
  *   (`CONVERTED_CREDIT_FUNDING_ACCOUNT`), the lane's choice;
  * - anything else: `CREDIT_DEDUCTION_COUNTERPART_ACCOUNT`.
  */
-export function creditDeductionCounterpart(grantDebit: MemberMoneyAmountLeg["account"] | null | undefined): MemberMoneyAmountLeg["account"] {
+export function creditDeductionCounterpart(grantDebit: MemberMoneyAccount | null | undefined): MemberMoneyAmountLeg["account"] {
   if (grantDebit === "GOODWILL" || grantDebit === CONVERTED_CREDIT_FUNDING_ACCOUNT) return grantDebit;
   if (grantDebit && (Object.values(OWN_MONEY_RECEIPT_JOURNAL_ACCOUNT) as string[]).includes(grantDebit)) return CONVERTED_CREDIT_FUNDING_ACCOUNT;
   return CREDIT_DEDUCTION_COUNTERPART_ACCOUNT;
@@ -385,7 +385,7 @@ export function planCreditOutsideSpend(input: CreditCommon & {
 
 /** One lot a deduction takes from, with the account that lot's posted R11 grant debited (null: none posted). */
 export interface CreditDeductionSlice extends CreditLotSlice {
-  grantDebit?: MemberMoneyAmountLeg["account"] | null;
+  grantDebit?: MemberMoneyAccount | null;
 }
 
 /**
