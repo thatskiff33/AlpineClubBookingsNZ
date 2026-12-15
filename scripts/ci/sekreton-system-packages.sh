@@ -19,7 +19,8 @@ as_root=()
 if [ "$(id -u)" -ne 0 ]; then
   as_root=(sudo -n)
 fi
-apt_get=("${as_root[@]}" env DEBIAN_FRONTEND=noninteractive apt-get)
+# Retry a transient mirror failure rather than fail all of setup on it.
+apt_get=("${as_root[@]}" env DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3)
 
 "${apt_get[@]}" update
 # A no-op on a consistent image.
