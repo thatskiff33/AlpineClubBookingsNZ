@@ -75,10 +75,8 @@ export function isPerDeltaRefundNoteLink(metadata: unknown): boolean {
  * links, and its create rows, which `createXeroCreditNote` stamps `perDelta` as
  * it stamps the link. The booking-repair pass resolves the field from this, so
  * a per-refund note is neither offered as the field nor read as a conflict.
- * ALP-922 (`INV-SSOT-002`): `perDeltaIds` is required and comes from the links
- * active or not (`refundNoteSetsForPayments().perDelta`), the set the adoption's
- * `mayRecordAsCanonicalRefundNote` judges by - never from `links`, which may
- * hold active links only and so miss a deactivated per-refund note.
+ * ALP-922 (`INV-SSOT-002`): `perDeltaIds` is read from links active or not
+ * (`refundNoteSetsForPayments`), as the adoption judges, never from `links`.
  */
 export function canonicalRefundNoteCandidates<
   L extends { xeroObjectId: string },
@@ -163,8 +161,7 @@ export async function refundNoteIdSets(
 
 /** ALP-922 (`INV-SSOT-002`): the one place the three sets are built from a refund-note link read. */
 function refundNoteIdSetsOf(links: ReadonlyArray<{ xeroObjectId: string; metadata: unknown; active: boolean }>) {
-  const idsWhere = (keep: (link: (typeof links)[number]) => boolean) =>
-    new Set(links.filter(keep).map((link) => link.xeroObjectId));
+  const idsWhere = (keep: (link: (typeof links)[number]) => boolean) => new Set(links.filter(keep).map((link) => link.xeroObjectId));
   return {
     perDelta: idsWhere((link) => isPerDeltaRefundNoteLink(link.metadata)),
     cancelled: idsWhere((link) => isRefundCreditNoteLinkCancelledInXero(link.metadata)),
@@ -174,9 +171,9 @@ function refundNoteIdSetsOf(links: ReadonlyArray<{ xeroObjectId: string; metadat
 
 /**
  * For several payments at once (the booking repair's loader), from one read:
- * `refundNoteIdSets(...).perDelta` (ALP-922) and `.cancelled`, and (#4231) the payments with any refund
- * note linked, active or not - a deactivated link is still a note Xero may
- * hold, so a refund request's own note is never offered beside it.
+ * `refundNoteIdSets(...)`'s `perDelta` (ALP-922) and `cancelled`, and (#4231) the
+ * payments with any refund note linked, active or not - a deactivated link is
+ * still a note Xero may hold, so a refund request's own note is never offered beside it.
  */
 export async function refundNoteSetsForPayments(
   paymentIds: readonly string[],
@@ -185,11 +182,7 @@ export async function refundNoteSetsForPayments(
   if (paymentIds.length === 0) return { perDelta: new Set(), cancelled: new Set(), notedPaymentIds: new Set() };
   const links = await readRefundNoteLinks({ in: [...paymentIds] }, db);
   const { perDelta, cancelled } = refundNoteIdSetsOf(links);
-  return {
-    perDelta,
-    cancelled,
-    notedPaymentIds: new Set(links.map((link) => link.localId)),
-  };
+  return { perDelta, cancelled, notedPaymentIds: new Set(links.map((link) => link.localId)) };
 }
 
 /**

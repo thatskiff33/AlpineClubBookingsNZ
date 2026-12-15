@@ -444,8 +444,7 @@ export async function loadAuditData(
       : [];
 
   // #4091: refund notes Xero voided, active or not (`paymentLinks` holds active links only).
-  // #4231: one read gives the voided notes and the payments ever refund-noted;
-  // ALP-922: and the per-refund notes, so classify judges as the adoption does.
+  // #4231, ALP-922: one read gives the voided and per-refund notes and the payments ever refund-noted.
   const { perDelta: perRefundNoteIds, cancelled: cancelledRefundNoteIds, notedPaymentIds: refundNotedPaymentIds } = await refundNoteSetsForPayments(paymentIds, deps.prisma);
   const linksByLocalKey = new Map<string, XeroObjectLinkRecord[]>();
   for (const link of links) {
@@ -582,8 +581,7 @@ export async function loadAuditData(
     paymentLinks: booking.payment
       ? linksByLocalKey.get(makeLocalKey("Payment", booking.payment.id)) ?? []
       : [],
-    cancelledRefundNoteIds,
-    perRefundNoteIds,
+    cancelledRefundNoteIds, perRefundNoteIds,
     paymentRefundPaymentLinks: booking.payment
       ? refundPaymentLinks.filter((link) => link.localModel === "Payment" && link.localId === booking.payment!.id)
       : [],
