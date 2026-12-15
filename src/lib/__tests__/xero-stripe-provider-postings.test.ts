@@ -49,7 +49,7 @@ const h = vi.hoisted(() => {
       findMany: vi.fn(async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.map((id) => state.payouts.get(id)).filter(Boolean)),
     },
     xeroSyncOperation: {
-      updateMany: vi.fn(async () => ({ count: state.claimHeld ? 1 : 0 })),
+      updateMany: vi.fn<(args: { where: unknown; data: Record<string, unknown> }) => Promise<{ count: number }>>(async () => ({ count: state.claimHeld ? 1 : 0 })),
       count: vi.fn(async () => state.pendingPosterOps),
     },
     unrecognisedStripePayment: { findMany: vi.fn(async () => []) },
@@ -158,9 +158,9 @@ const transferDoc = (over: Record<string, unknown> = {}) => ({
 
 /** The outcome the run recorded: what `completeXeroSyncOperation` got, or null. */
 const completed = () => (h.completeXeroSyncOperation.mock.calls[0] as unknown[] | undefined)?.[1] as { responsePayload: Record<string, unknown>; extraLinks: Array<{ role: string }> } | undefined;
-const cancelWrites = () => h.prisma.xeroSyncOperation.updateMany.mock.calls.filter(([args]) => (args as { data: { status?: string } }).data.status === "CANCELLED");
-const checkpoints = () => h.prisma.xeroSyncOperation.updateMany.mock.calls.filter(([args]) => (args as { data: { requestPayload?: unknown } }).data.requestPayload !== undefined)
-  .map(([args]) => (args as { data: { requestPayload: StripeXeroPostingPayload } }).data.requestPayload);
+const cancelWrites = () => h.prisma.xeroSyncOperation.updateMany.mock.calls.filter(([args]) => args.data.status === "CANCELLED");
+const checkpoints = () => h.prisma.xeroSyncOperation.updateMany.mock.calls.filter(([args]) => args.data.requestPayload !== undefined)
+  .map(([args]) => args.data.requestPayload as StripeXeroPostingPayload);
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -227,7 +227,7 @@ describe("a reason to cancel after an earlier send whose answer was lost", () =>
     await poster.runStripeXeroPostingOperation(claim, FEE, "post-1");
     h.state.settings = { postFrom: day("2026-11-01"), stripeContactId: "contact-1" };
     await poster.runStripeXeroPostingOperation(claim, FEE, "post-1");
-    expect(cancelWrites().map(([args]) => (args as { data: { lastErrorCode: string } }).data.lastErrorCode)).toEqual(["POSTING_SWITCHED_OFF", "BEFORE_POSTING_START_DATE"]);
+    expect(cancelWrites().map(([args]) => args.data.lastErrorCode)).toEqual(["POSTING_SWITCHED_OFF", "BEFORE_POSTING_START_DATE"]);
     expect(h.findXeroSpendReceiveByReference).not.toHaveBeenCalled();
     expect(h.createXeroSpendReceive).not.toHaveBeenCalled();
   });
