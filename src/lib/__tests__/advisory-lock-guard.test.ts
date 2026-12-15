@@ -10,7 +10,7 @@ import {
   symbolOfKey,
 } from "./support/advisory-lock-scan";
 import { blankLiterals, blankLiteralsWithSpans, stripComments } from "./support/strip-comments";
-import { balancedBrackets, expressionAt } from "./support/balanced-brackets";
+import { expressionAt } from "./support/balanced-brackets";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
 // #182 guard (process follow-up to upstream PR #1911 review finding H1): a
@@ -2172,7 +2172,7 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     const wrapper = sources.find(({ rel }) => rel === "src/lib/xero-existing-refund-note.ts");
     const body = stripComments(wrapper?.text ?? "");
     expect(body).toMatch(
-      /await lockPaymentForRefundedTotal\(tx, adoption\.paymentId\);\s*const current = await tx\.payment\.findUnique\(\{ where: \{ id: adoption\.paymentId \}, select: \{ xeroRefundCreditNoteId: true \} \}\);\s*if \(!current \|\| current\.xeroRefundCreditNoteId !== expectedPointer\) return false;\s*return adoptCanonicalRefundNote\(adoption, tx\);/,
+      /await lockPaymentForRefundedTotal\(tx, adoption\.paymentId\);\s*const current = await tx\.payment\.findUnique\(\{ where: \{ id: adoption\.paymentId \}, select: \{ xeroRefundCreditNoteId: true \} \}\);\s*if \(!current\) return false;\s*const pointer = current\.xeroRefundCreditNoteId;\s*if \(pointer !== null && pointer !== expectedPointer\) return false;\s*return adoptCanonicalRefundNote\(adoption, tx\);/,
     );
     expect(body).toMatch(/prisma\.\$transaction\(\s*\(tx\) => adoptExistingRefundNoteUnderRow\(adoption, expectedPointer, tx\),\s*PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS,\s*\)/);
     expect(sources.filter(({ rel, text }) => rel !== wrapper?.rel && /\badoptExistingRefundNote(?:UnderRow)?\(/.test(stripComments(text))).map(({ rel }) => rel).sort()).toEqual([
@@ -2181,13 +2181,14 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
   });
 
   // ALP-917 (INV-SSOT, INV-ADDPAY-041): every write that can set
-  // `xeroRefundCreditNoteId` to a note, read from the `data`, `create` and
-  // `update` objects of every non-test source (`Payment` and `PaymentRefund`
-  // share the column name). A pointer adoption goes through
-  // `adoptCanonicalRefundNote` under the Payment row; a new direct write fails
-  // here until it is routed there or reviewed onto this list. A release to
-  // `null` is not counted. Not seen: a `data` object built in a variable, and
-  // raw SQL, which the second check refuses outright.
+  // `xeroRefundCreditNoteId` to a note, read from the whole value of every
+  // `data`, `create` and `update` property in non-test source (an object, a
+  // ternary, an array; `Payment` and `PaymentRefund` share the column name).
+  // A pointer adoption goes through `adoptCanonicalRefundNote` under the
+  // Payment row; a new direct write fails here until it is routed there or
+  // reviewed onto this list. A release to `null` is not counted. Not seen: a
+  // value built in a variable or spread in from one, and a computed key. Raw
+  // SQL naming the column in an assignment is refused outright.
   // Per file: how many such writes, and why each is not an adoption.
   const REFUND_NOTE_POINTER_WRITERS: Record<string, { writes: number; why: string }> = {
     "src/lib/xero-refund-note-adoption.ts": { writes: 1, why: "the one adoption rule (`adoptCanonicalRefundNote`), under the caller's Payment row" },
@@ -2200,11 +2201,12 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     for (const { rel, text } of sources) {
       if (!text.includes("xeroRefundCreditNoteId")) continue;
       const code = blankLiterals(text);
-      for (const block of code.matchAll(/\b(?:data|create|update)\s*:\s*\{/g)) {
-        const open = block.index! + block[0].length - 1;
-        const { end } = balancedBrackets(text, open, code);
-        for (const key of code.slice(open, end).matchAll(/\bxeroRefundCreditNoteId\b(\s*:)?/g)) {
-          const valueAt = open + key.index! + key[0].length;
+      for (const property of code.matchAll(/\b(?:data|create|update)\s*:/g)) {
+        const start = property.index! + property[0].length;
+        const { end } = expressionAt(text, start, code);
+        // Over the raw text, so a quoted key counts too.
+        for (const key of text.slice(start, end).matchAll(/["']?\bxeroRefundCreditNoteId\b["']?(\s*:)?/g)) {
+          const valueAt = start + key.index! + key[0].length;
           // Shorthand (`{ xeroRefundCreditNoteId }`) is a write of a variable.
           if (!key[1] || expressionAt(text, valueAt, code).text.trim() !== "null") found[rel] = (found[rel] ?? 0) + 1;
         }
@@ -2217,7 +2219,7 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
         "(INV-ADDPAY-041, docs/CONCURRENCY_AND_LOCKING.md 'Refund-note link writes racing a void').",
     ).toEqual(Object.fromEntries(Object.entries(REFUND_NOTE_POINTER_WRITERS).map(([rel, { writes }]) => [rel, writes])));
     // Raw SQL never names the pointer in an assignment or comparison.
-    expect(sources.filter(({ text }) => /"xeroRefundCreditNoteId"\s*=/.test(text)).map(({ rel }) => rel)).toEqual([]);
+    expect(sources.filter(({ text }) => /"xeroRefundCreditNoteId"\s*=/.test(stripComments(text))).map(({ rel }) => rel)).toEqual([]);
   });
 
   // #4279 (INV-LOCK-002, INV-LOCK-003): a completion that adopts a refund note

@@ -10,7 +10,7 @@
 // booking repair's field backfill) take the row through
 // `adoptExistingRefundNote` (`xero-existing-refund-note.ts`), which also
 // re-reads the pointer they decided on (ALP-917). A census in
-// `advisory-lock-guard.test.ts` lists every other write of the pointer.
+// `advisory-lock-guard.test.ts` pins the other literal writes of the pointer.
 // The eligibility rule itself stays in `xero-refund-note-status.ts`.
 import type { Prisma } from "@prisma/client";
 import { mayRecordAsCanonicalRefundNote } from "@/lib/xero-refund-note-status";

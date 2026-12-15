@@ -14,6 +14,8 @@
 // Each writer also names the pointer its decision was made on
 // (`expectedPointer`), re-read under the row: a note another writer recorded
 // meanwhile (`recordCreatedRefundNote`) is never overwritten by an older one.
+// A pointer released to null meanwhile (a void, the #4161 heal) does not stop
+// the adoption: the eligibility check under the row still judges the note.
 //
 // Kept apart from `xero-refund-note-adoption.ts`, which takes only the
 // caller's transaction, so the writers that already hold the Payment row never
@@ -33,8 +35,9 @@ import { adoptCanonicalRefundNote, type CanonicalRefundNoteAdoption } from "@/li
  * adoption writes nothing, or it waits and releases the pointer afterwards.
  *
  * `expectedPointer` is the pointer the caller's decision was made on. If the
- * row now holds anything else, another writer has moved it since: nothing is
- * written. Answers whether it wrote; a false answer writes nothing.
+ * row now names a different note, another writer has recorded it since: nothing
+ * is written. A pointer released to null since is no reason to refuse. Answers
+ * whether it wrote; a false answer writes nothing.
  */
 export async function adoptExistingRefundNoteUnderRow(
   adoption: CanonicalRefundNoteAdoption,
@@ -43,7 +46,9 @@ export async function adoptExistingRefundNoteUnderRow(
 ): Promise<boolean> {
   await lockPaymentForRefundedTotal(tx, adoption.paymentId);
   const current = await tx.payment.findUnique({ where: { id: adoption.paymentId }, select: { xeroRefundCreditNoteId: true } });
-  if (!current || current.xeroRefundCreditNoteId !== expectedPointer) return false;
+  if (!current) return false;
+  const pointer = current.xeroRefundCreditNoteId;
+  if (pointer !== null && pointer !== expectedPointer) return false;
   return adoptCanonicalRefundNote(adoption, tx);
 }
 

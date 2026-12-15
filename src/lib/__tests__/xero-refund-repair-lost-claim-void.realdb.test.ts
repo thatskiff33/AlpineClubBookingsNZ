@@ -586,6 +586,42 @@ let retry: typeof import("@/lib/xero-operation-retry");
         }
         expect((await state()).pointer).toBe("cn-race-4279-newer");
       });
+
+      // ALP-917 review: a pointer released to null while the writer waits (the
+      // #4161 heal clearing a voided note) is no reason to refuse; the writer
+      // decided on that voided note and adopts the live one under the row.
+      const repointers = Object.entries(adoptionWriters).filter(([name]) => name.startsWith("already-linked enqueue"));
+      it.each(repointers)("%s still adopts the live note when a voided pointer is released meanwhile (race)", async (_name, run) => {
+        const GONE = "cn-race-4279-gone";
+        await seed({ pointer: GONE });
+        await prisma.xeroObjectLink.create({
+          data: {
+            localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: GONE, xeroObjectNumber: "CN-GONE",
+            role: "REFUND_CREDIT_NOTE", active: false, metadata: { amountCents: 20_000, status: "VOIDED" },
+          },
+        });
+        const { lockPaymentForRefundedTotal } = await import("@/lib/payment-transactions");
+        let release!: () => void;
+        const released = new Promise<void>((resolve) => (release = resolve));
+        let locked!: () => void;
+        const holding = new Promise<void>((resolve) => (locked = resolve));
+        const heal = prisma.$transaction(async (tx) => {
+          await lockPaymentForRefundedTotal(tx, PAYMENT_ID);
+          await tx.payment.update({ where: { id: PAYMENT_ID }, data: { xeroRefundCreditNoteId: null } });
+          locked();
+          await released;
+        }, { timeout: 30_000 });
+        await holding;
+        let writer: Promise<unknown> | undefined;
+        try {
+          writer = run();
+          await until(async () => (await lockWaiters()) === 1, "the writer to queue behind the heal");
+        } finally {
+          release();
+          await Promise.all([heal, writer]);
+        }
+        expect((await state()).pointer).toBe(NOTE);
+      });
     });
   },
 );

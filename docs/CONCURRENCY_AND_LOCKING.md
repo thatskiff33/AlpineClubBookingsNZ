@@ -9878,14 +9878,16 @@ plain update took). If the void commits first, adoption sees the stored void
 and writes nothing. If adoption commits first, the void clears the pointer.
 Neither order relies on a later statusless link write acquiring Payment with
 `SKIP LOCKED`. Under the row each writer also re-reads the pointer it decided
-on (`expectedPointer`): if another writer recorded a note meanwhile
+on (`expectedPointer`): if another writer recorded a different note meanwhile
 (`recordCreatedRefundNote`), nothing is written, so an older live note never
-overwrites a newer one. No advisory key is added (`INV-LOCK-001`), the Payment
+overwrites a newer one. A pointer released to null meanwhile does not stop the
+adoption; the eligibility check under the row still judges the note. No advisory key is added (`INV-LOCK-001`), the Payment
 then link order is kept (`INV-LOCK-002`), and the Tier-2 registry and row-lock
 inventory are unchanged (`INV-LOCK-003`). `xero-refund-repair-lost-claim-void.realdb.test.ts`
 races all four, and the enqueue in a caller's transaction, against a void in
 both orders and against a newer note recorded while each waits. The lock
-guard's census lists every other write that can set the pointer to a note.
+guard's census pins every literal write that can set the pointer to a note
+(not a value built in a variable or spread in) to a reviewed list.
 
 **Lock order.** Inside the link write, for every write except an explicit
 void: the link's own row, then any active sibling note the single-canonical
