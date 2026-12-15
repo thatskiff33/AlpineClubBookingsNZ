@@ -47,7 +47,7 @@ import { calendarDateOfDateOnlyInstant, dateOnlyInstantOf, requireCalendarDate, 
 import { getClubFormat } from "@/lib/club-format-settings";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { formatDateOnly } from "@/lib/date-only";
-import { memberMoneyEventKeys } from "@/lib/member-money";
+import { readStripeFeeInputGstCents } from "@/lib/member-money";
 import { prisma } from "@/lib/prisma";
 import { formatCentsPlain } from "@/lib/utils";
 import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
@@ -369,16 +369,6 @@ function adoptable<T extends { status: string }>(found: readonly T[], matches: (
   return doc ?? null;
 }
 
-/** The fee's R16 input-GST cents, when the journal holds its R16; null when it does not. */
-async function journalInputGstCents(balanceTransactionId: string): Promise<number | null> {
-  const event = await prisma.memberMoneyEvent.findUnique({
-    where: { eventKey: memberMoneyEventKeys.stripeFee(balanceTransactionId) },
-    select: { journal: { select: { lines: { select: { account: true, amountCents: true } } } } },
-  });
-  if (!event?.journal) return null;
-  return event.journal.lines.filter((line) => line.account === "INPUT_GST").reduce((sum, line) => sum + line.amountCents, 0);
-}
-
 /**
  * Run one queued posting. The outbox has claimed the operation; `localId` names
  * the posting record. Xero is called here, outside any transaction. A tax
@@ -413,7 +403,7 @@ async function postFee(claim: XeroOperationClaim, payload: StripeXeroPostingPayl
   const [bankAccountCode, feesAccountCode] = [await requiredCode("stripeBankAccount", "Stripe Bank Account"), await requiredCode("stripeFees", "Stripe Fees")];
 
   // GST: registration and M8's treatment on the STRIPE date, never the document date.
-  const [schedule, chosen, journalGst] = await Promise.all([loadClubTaxSchedule(prisma), readStripeFeeTaxTreatment(), journalInputGstCents(evidence.id)]);
+  const [schedule, chosen, journalGst] = await Promise.all([loadClubTaxSchedule(prisma), readStripeFeeTaxTreatment(), readStripeFeeInputGstCents(prisma, evidence.id)]);
   const clubTax = stripeFeeDateTaxTreatment(schedule, requireCalendarDate(stripeDate));
   const tax = planStripeFeeTax({
     feeCents, registered: clubTax.registered, treatment: stripeFeeTaxTreatmentOn(chosen, clubTax.registered),
