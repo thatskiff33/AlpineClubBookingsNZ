@@ -14,14 +14,22 @@ One known exception is not routed: `resolveBookingDateEnvelope` in `booking-crea
 
 Review round (independent Opus review at 87eb28e4b2, dates and INV-SSOT; lane's choices, not owner decisions):
 
-1. FIXED (9c77a28187): the census imports `escapeRegExp` from `@/lib/escape-regexp`; the local copy (CodeQL js/incomplete-sanitization) is gone.
-2. FIXED (9c77a28187): a property read off the last element (`.at(-1)!.stayDate`, `[xs.length - 1].stayDate`, `.at(-1)?.stayDate ?? x`), `.pop()` and `.slice(-1)[0]` are recognised, one test case each; the six allowed hits and the stale-entry check are unchanged. Probe: without the property chain the `.at(-1)!.stayDate` case fails.
-3. REJECTED, named as the one exception (above, census header, helper header): routing it is not clean, for the reason given.
-4. FIXED (1070aa834a): the key form parses with `requireCalendarDate`, and the Date form throws on an invalid `Date`; a unit case each (`"2026-02-30"` among unordered keys).
-5. FIXED (a5f6c81449): page size is an option (default 500, positive integer); a real-database case pages by 2 and asserts the exact drifted guests and no repeated guest. Probe: dropping `skip: 1` fails it.
-6. FIXED (a5f6c81449): a real-database case wraps the client so the audit's own guest reads report `transaction_read_only = on` and `repeatable read`. Probe: opening a plain `$transaction` instead fails it.
-7. REJECTED (the double count: it can only over-count, which fails the census loudly rather than hiding a copy); the allow-list key's limit (file and spelling, not line) is now stated in the census header (9c77a28187).
-8. FIXED (ffa2b5f04c): the changelog fragment is `alp-918-guest-stay-range-drift-report.feature.md`.
+
+Finding 1: FIXED (9c77a28187): the census imports `escapeRegExp` from `@/lib/escape-regexp`; the local copy (CodeQL js/incomplete-sanitization) is gone.
+
+Finding 2: FIXED (9c77a28187): a property read off the last element (`.at(-1)!.stayDate`, `[xs.length - 1].stayDate`, `.at(-1)?.stayDate ?? x`), `.pop()` and `.slice(-1)[0]` are recognised, one test case each; the six allowed hits and the stale-entry check are unchanged. Probe: without the property chain the `.at(-1)!.stayDate` case fails.
+
+Finding 3: REJECTED, named as the one exception (above, census header, helper header): routing it is not clean, for the reason given.
+
+Finding 4: FIXED (1070aa834a): the key form parses with `requireCalendarDate`, and the Date form throws on an invalid `Date`; a unit case each (`"2026-02-30"` among unordered keys).
+
+Finding 5: FIXED (a5f6c81449): page size is an option (default 500, positive integer); a real-database case pages by 2 and asserts the exact drifted guests and no repeated guest. Probe: dropping `skip: 1` fails it.
+
+Finding 6: FIXED (a5f6c81449): a real-database case wraps the client so the audit's own guest reads report `transaction_read_only = on` and `repeatable read`. Probe: opening a plain `$transaction` instead fails it.
+
+Finding 7: REJECTED (the double count: it can only over-count, which fails the census loudly rather than hiding a copy); the allow-list key's limit (file and spelling, not line) is now stated in the census header (9c77a28187).
+
+Finding 8: FIXED (ffa2b5f04c): the changelog fragment is `alp-918-guest-stay-range-drift-report.feature.md`.
 
 - None — no material deviation; the choices above are the lane's.
 
