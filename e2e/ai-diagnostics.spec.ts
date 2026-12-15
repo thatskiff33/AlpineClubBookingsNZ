@@ -8,6 +8,11 @@ import { hubLinkName } from "./helpers/hub-link-name";
 import { ADMIN_HUBS, getAdminPage } from "@/lib/admin-hubs";
 import { ADMIN_HUBS_LIVE } from "@/lib/admin-hubs/release";
 import { overrideModules, setModuleSettings } from "./helpers/modules";
+import { encryptCredential } from "@/lib/integration-crypto";
+import {
+  ANTHROPIC_API_KEY_CREDENTIAL_KEY,
+  ANTHROPIC_KEY_SLOTS,
+} from "@/lib/anthropic-key-slots";
 
 /**
  * AI DIAGNOSTICS, END TO END (AID-7, #2378).
@@ -49,7 +54,35 @@ async function forgetDiagnosticsKey(): Promise<void> {
   const db = e2eDatabaseClient();
   try {
     await db.integrationCredential.deleteMany({
-      where: { provider: "anthropic-diagnostics" },
+      where: { provider: ANTHROPIC_KEY_SLOTS.diagnostics },
+    });
+  } finally {
+    await db.$disconnect();
+  }
+}
+
+/**
+ * Stores an obviously fake dedicated Diagnostics key directly on the E2E database,
+ * so a test that needs a "Saved" key owns that precondition instead of inheriting
+ * it from an earlier test (E2E_PLAYWRIGHT.md flake invariant 1: a retry or a
+ * `--grep` run starts with no key). Encrypted with the store's own function under
+ * the env file the stack exports to Playwright and the app alike, so the page
+ * decrypts it and shows "Saved" rather than "needs re-entry".
+ */
+async function storeFakeDiagnosticsKey(): Promise<void> {
+  const provider = ANTHROPIC_KEY_SLOTS.diagnostics;
+  const key = ANTHROPIC_API_KEY_CREDENTIAL_KEY;
+  const encrypted = encryptCredential({
+    provider,
+    key,
+    plaintext: "sk-ant-FAKE-e2e-readonly-0000000000000000",
+  });
+  const db = e2eDatabaseClient();
+  try {
+    await db.integrationCredential.upsert({
+      where: { provider_key: { provider, key } },
+      create: { provider, key, ...encrypted },
+      update: encrypted,
     });
   } finally {
     await db.$disconnect();
@@ -313,6 +346,8 @@ test("a Full Admin saves the dedicated key on the page, and it is never shown ba
 test("an officer with support view but not Full Admin sees the key's state and no field", async ({
   browser,
 }) => {
+  // Its own saved key, not the one the Full Admin test above left behind.
+  await storeFakeDiagnosticsKey();
   const context = await browser.newContext({
     storageState: { cookies: [], origins: [] },
   });
@@ -328,4 +363,5 @@ test("an officer with support view but not Full Admin sees the key's state and n
   await expect(page.getByLabel("API key", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Save API key" })).toHaveCount(0);
   await context.close();
+  await forgetDiagnosticsKey();
 });
