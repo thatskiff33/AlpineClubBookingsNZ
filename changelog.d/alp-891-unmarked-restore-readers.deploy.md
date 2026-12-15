@@ -11,6 +11,9 @@ census would disagree may now post: they are cancellations whose credit restore
 was written before 8 Jul 2026. Read the report first. Running it with `--apply`
 is the owner's choice and step; no agent runs it, and nothing is repaired
 automatically. Lines already posted are not rewritten.
+If the organiser child-refund audit now lists a child as unbacked where it
+used to list joiner account credit, that child held only a credit restore
+written before 8 Jul 2026; it is not a new fault.
 
 ## How to check it worked
 
