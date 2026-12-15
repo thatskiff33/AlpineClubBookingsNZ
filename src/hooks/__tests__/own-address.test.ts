@@ -39,6 +39,41 @@ describe("replaceOwnSearch", () => {
     });
   });
 
+  // On a full load a page's first effects run before Next's root effect
+  // patches `replaceState`; the write waits for it rather than going unheard.
+  it("waits for the router's patch when called before it is in place", async () => {
+    startAt("/admin/payments");
+    const history = window.history as unknown as Record<string, unknown>;
+    const patched = history.replaceState;
+    delete history.replaceState;
+    try {
+      replaceOwnSearch("page=2");
+      expect(window.location.search).toBe("");
+      history.replaceState = patched;
+      const writes = ownAddressWrites();
+      await Promise.resolve();
+      expect(writes.addresses()).toEqual(["/admin/payments?page=2"]);
+      expect(writes.spy.mock.calls[0][0]).not.toHaveProperty("__NA");
+    } finally {
+      history.replaceState = patched;
+    }
+  });
+
+  it("keeps the router's markers when no router ever patches history", async () => {
+    startAt("/admin/payments");
+    const history = window.history as unknown as Record<string, unknown>;
+    const patched = history.replaceState;
+    delete history.replaceState;
+    try {
+      replaceOwnSearch("page=2");
+      await Promise.resolve();
+      expect(window.location.search).toBe("?page=2");
+      expect(window.history.state).toHaveProperty("__NA", true);
+    } finally {
+      history.replaceState = patched;
+    }
+  });
+
   it("does not add a history entry, so Back leaves the page as before", () => {
     const before = window.history.length;
     replaceOwnSearch("tab=changes");

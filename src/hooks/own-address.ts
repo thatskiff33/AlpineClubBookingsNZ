@@ -24,9 +24,27 @@
  */
 export function replaceOwnSearch(params: URLSearchParams | string): void {
   const query = new URLSearchParams(params).toString();
+  // Next patches `replaceState` in its root's effect. On a full page load a
+  // page's first effects run before it (children first), so a list writing its
+  // defaults on mount (Payments' date range) would reach the browser's own
+  // `replaceState`: the router would not hear of it. Every effect of one commit
+  // runs before a microtask, so by then the patch is in place.
+  if (routerHearsHistory()) writeOwnSearch(query);
+  else queueMicrotask(() => writeOwnSearch(query));
+}
+
+function writeOwnSearch(query: string): void {
   const { pathname, search, hash } = window.location;
   if (new URLSearchParams(search).toString() === query) return;
-  window.history.replaceState(stateForRouter(), "", `${pathname}${query ? `?${query}` : ""}${hash}`);
+  // Unpatched still (no Next router): keep the state whole, markers included,
+  // so the entry stays one Next can restore on Back or Forward.
+  const state = routerHearsHistory() ? stateForRouter() : window.history.state;
+  window.history.replaceState(state, "", `${pathname}${query ? `?${query}` : ""}${hash}`);
+}
+
+/** Whether something (Next's router) has patched `history.replaceState`. */
+function routerHearsHistory(): boolean {
+  return window.history.replaceState !== History.prototype.replaceState;
 }
 
 /**
