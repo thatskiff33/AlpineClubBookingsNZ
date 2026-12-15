@@ -67,11 +67,27 @@ vi.mock("@/lib/prisma", () => ({
 // `booking-ledger-credit-sync.test.ts` and against Postgres; here it is a spy,
 // so these suites keep testing the credit rows and can assert the handoff.
 const mockSyncBookingLedgerCredits = vi.fn().mockResolvedValue(undefined);
-// #4517 (M5c): approval resolves the journal itself; inactive here, so every credit door posts nothing.
+// #4517 (M5c): approval resolves the journal itself; inactive unless a case sets `journalState.context`, so the
+// credit doors post nothing. A case that sets it reads the plan each door would post from `journalState.posted`.
+const journalState = vi.hoisted(() => ({ context: null as unknown }));
 vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/member-money/doors")),
-  resolveBookingMoneyPostingContext: async () => ({ inactive: "unusable-currency", detail: "unit test" }),
+  resolveBookingMoneyPostingContext: async () => journalState.context ?? { inactive: "unusable-currency", detail: "unit test" },
 }));
+vi.mock("@/lib/member-money/internal/post", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/member-money/internal/post")),
+  postMemberMoneyEvent: vi.fn(async () => null),
+}));
+/** The account the approved grant's posted plan debits, with the journal active for that one approval. */
+async function approvedGrantDebit(approve: () => Promise<unknown>): Promise<string | undefined> {
+  const { memberMoneyTestContext } = await import("./support/member-money-fixtures");
+  const { postMemberMoneyEvent } = await import("@/lib/member-money/internal/post");
+  vi.mocked(postMemberMoneyEvent).mockClear();
+  journalState.context = memberMoneyTestContext();
+  try { await approve(); } finally { journalState.context = null; }
+  const plan = vi.mocked(postMemberMoneyEvent).mock.calls.map((call) => call[2]).find((candidate) => candidate.kind === "CREDIT_GRANT");
+  return plan && plan.kind !== "ZERO" ? plan.legs.find((leg) => leg.side === "DEBIT")?.account : undefined;
+}
 vi.mock("@/lib/booking-ledger-credit-sync", () => ({
   syncBookingLedgerCredits: mockSyncBookingLedgerCredits,
 }));
@@ -1755,6 +1771,21 @@ describe("admin grant credit note (#4431)", () => {
     expect(audit.data.details).toContain("recorded in Xero as an overpayment");
   });
 
+  it("#4517 (M5c): posts an approved own-money credit from the receipt account the request names, never goodwill", async () => {
+    const { prisma } = await import("@/lib/prisma");
+    vi.mocked(prisma.adminCreditAdjustmentRequest.updateMany).mockResolvedValue({ count: 1 } as any);
+    vi.mocked(prisma.memberCredit.create).mockResolvedValue({ id: "credit-own" } as any);
+    vi.mocked(prisma.member.findUnique).mockResolvedValue({ xeroContactId: "contact-1" } as any);
+    vi.mocked(prisma.auditLog.create).mockResolvedValue({} as any);
+    const { reviewAdminAdjustmentRequest } = await import("@/lib/member-credit");
+    for (const [receiptAccount, account] of [["MEMBER_RECEIPTS_BANK", "BANK"], ["STRIPE_BANK", "STRIPE_CLEARING"]] as const) {
+      vi.mocked(prisma.adminCreditAdjustmentRequest.findUnique).mockResolvedValue(
+        pendingRequest({ grantAccount: null, ownMoneyReceiptAccount: receiptAccount, description: "Double charge" }) as any,
+      );
+      expect(await approvedGrantDebit(() => reviewAdminAdjustmentRequest("member-1", "req-1", "APPROVE", "admin-approver"))).toBe(account);
+    }
+  });
+
   it("#5527: refuses a receipt into an account with no Xero code, before writing anything", async () => {
     const { prisma } = await import("@/lib/prisma");
     vi.mocked(prisma.adminCreditAdjustmentRequest.findUnique).mockResolvedValue(
@@ -2156,6 +2187,13 @@ describe("converting a Xero overpayment into credit", () => {
     expect(lockKeys).toContainEqual(["xero-cash-credit-document", "cash-row"]);
     const audit = prismaMock.auditLog.create.mock.calls[0]![0] as { data: { details: string } };
     expect(audit.data.details).toContain("Converted from Xero overpayment overpayment-1; no credit note raised.");
+  });
+
+  it("#4517 (M5c): posts the converted credit from CONVERTED_CREDIT_FUNDING_ACCOUNT, never goodwill or a bank", async () => {
+    const { reviewAdminAdjustmentRequest } = await import("@/lib/member-credit");
+    const { CONVERTED_CREDIT_FUNDING_ACCOUNT } = await import("@/lib/member-money/internal/credit-plan");
+    expect(await approvedGrantDebit(() => reviewAdminAdjustmentRequest("member-1", "req-1", "APPROVE", "admin-approver"))).toBe(CONVERTED_CREDIT_FUNDING_ACCOUNT);
+    expect(CONVERTED_CREDIT_FUNDING_ACCOUNT).toBe("EXTERNAL_CONTROL");
   });
 
   it("caps it at Xero's balance now, less credit already converted from it that Xero still holds", async () => {
