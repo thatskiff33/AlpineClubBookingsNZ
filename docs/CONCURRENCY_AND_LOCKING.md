@@ -9832,12 +9832,6 @@ the link back active. On the canonical role the retry's write fell back to the
 note itself once the void had released the pointer, so it re-armed the mirror
 (#4223, reproduced on a real database).
 
-For existing-note adoption (#5310), the Payment row serialises the eligibility
-check and pointer write with an explicit void. If the void commits first,
-adoption sees the stored void and writes nothing. If adoption commits first,
-the void clears the pointer. Neither order relies on a later statusless link
-write acquiring Payment with `SKIP LOCKED`.
-
 So every refund-note link write, either role, starts in
 `keepStoredRefundNoteVoid` (`xero-refund-note-status.ts`, called from the link
 normaliser in `upsertXeroObjectLink`): it first ensures an inactive row with
@@ -9868,6 +9862,12 @@ It writes no money column, no booking status and calls no provider; under
 the advisory-lock guard's row-lock inventory. Where a caller holds an advisory
 key (an enqueue inside a group cancel), the row lock comes after it, as the
 protocol requires.
+
+For existing-note adoption (#5310), the Payment row serialises the eligibility
+check and pointer write with an explicit void. If the void commits first,
+adoption sees the stored void and writes nothing. If adoption commits first,
+the void clears the pointer. Neither order relies on a later statusless link
+write acquiring Payment with `SKIP LOCKED`.
 
 **Lock order.** Inside the link write, for every write except an explicit
 void: the link's own row, then any active sibling note the single-canonical
