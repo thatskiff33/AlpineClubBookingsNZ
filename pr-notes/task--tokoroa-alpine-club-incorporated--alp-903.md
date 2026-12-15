@@ -4,7 +4,15 @@
 
 ## Plan Deviation
 
-- None
+- The approved plan had `e2e/admin-search-address-title.spec.ts` assert that
+  the blank page title is seen once the address carries `tab=`; the spec now
+  asserts that the `<title>` element leaves the document at the
+  `?tab=approvals` address, and attaches the blanks without asserting them.
+  Why: the blank depends on timing (seen after the `tab=approvals` move in 5
+  of 5 runs on one build and 86 of 90 on another), while the removal at that
+  address happened in all 60 runs that recorded it (figures in
+  `docs/E2E_PLAYWRIGHT.md`, flake invariant 9). Approved by the lane in its
+  review of #5823 (15 Dec 2026); not an owner decision.
 
 ## Concurrency And Lock Impact
 

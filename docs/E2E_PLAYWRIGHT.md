@@ -1195,8 +1195,8 @@ its retry. The fixture keeps reports until the next test's teardown, so an
 audit that fails as a `beforeAll` page closes lands on the first test; its
 report now names the hook's line and `page close`.
 
-`e2e/admin-search-address-title.spec.ts` reproduces the blank (Sekreton
-ALP-903, Next 16.5.0). It watches the title with a MutationObserver from before
+`e2e/admin-search-address-title.spec.ts` asserts the title's removal
+(Sekreton ALP-903, Next 16.5.0). It watches the title with a MutationObserver from before
 the first script, opens Booking Requests bare and holds the pending counts until
 the page has written `?tab=approvals`, so the two moves stay apart. The
 `<title>` element left the document at the first move (to `tab=approvals`), and
