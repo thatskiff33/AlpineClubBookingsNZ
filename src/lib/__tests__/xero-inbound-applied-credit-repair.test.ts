@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { cancellationRestoreRow, memberCreditReads } from "./support/cancellation-restore-rows";
 
 const h = vi.hoisted(() => {
   const memberCreditFindMany = vi.fn();
@@ -390,6 +391,84 @@ describe("provider-aware inbound applied-credit repair", () => {
     expect(h.createAuditLog).not.toHaveBeenCalled();
     expect(h.memberCreditCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({ amountCents: -1000 }),
+    });
+  });
+
+  // ALP-916 (INV-PAY-019): a booking cancelled before 8 Jul 2026 had its applied
+  // credit restored by a row with no `restoredFromBookingId` marker, which was
+  // never backfilled. The guard must recognise it by the one shared test, or a
+  // Xero change credits (or debits) the member a second time.
+  describe("a restore written before the marker existed (ALP-916)", () => {
+    const appliedRow = {
+      id: "historical-negative",
+      memberId: "member-1",
+      type: "BOOKING_APPLIED",
+      amountCents: -3000,
+      description: "Applied to booking booking-",
+      appliedToBookingId: "booking-1",
+      sourceBookingId: null,
+      restoredFromBookingId: null,
+      xeroCreditNoteId: "cn-1",
+      outsideSpendConvergedAt: null,
+    };
+    const withUnmarkedRestore = (applied: Array<Record<string, unknown>> = [appliedRow]) => {
+      const reads = memberCreditReads([...applied, cancellationRestoreRow({ bookingId: "booking-1", marked: false })]);
+      h.memberCreditFindMany.mockImplementation(reads.findMany);
+      h.memberCreditFindUnique.mockImplementation(reads.findUnique);
+    };
+
+    it("refuses to credit a de-allocation, and alerts an operator", async () => {
+      withUnmarkedRestore();
+      h.linkFindMany.mockResolvedValue([{
+        metadata: { creditNoteId: "cn-1", invoiceId: "invoice-1", amountCents: 3000 },
+      }]);
+      h.allocationAggregate.mockResolvedValue({ _sum: { amountCents: 0 } });
+      h.memberCreditAggregate
+        .mockResolvedValueOnce({ _sum: { amountCents: 0 } })
+        .mockResolvedValueOnce({ _sum: { amountCents: -3000 } })
+        .mockResolvedValue({ _sum: { amountCents: -3000 } });
+
+      const result = await repairAccountCreditAllocationBusinessState("cn-1", []);
+
+      expect(h.memberCreditCreate).not.toHaveBeenCalled();
+      expect(h.paymentUpdate).not.toHaveBeenCalled();
+      expect(result.skippedAllocations).toBe(1);
+      expect(h.notifyXeroSyncError).toHaveBeenCalledWith(expect.objectContaining({
+        errorType: "applied-credit-restored-booking-allocation-change",
+        errorMessage: expect.stringContaining("its applied credit ($30.00) was already restored to the member"),
+      }));
+      expect(h.createAuditLog).toHaveBeenCalledWith(expect.objectContaining({
+        action: "xero.allocation.restored-booking-change-refused",
+        metadata: expect.objectContaining({ direction: "reduced", refusedCents: 3000, restoredCents: 3000 }),
+      }));
+    });
+
+    it("refuses to debit an allocation increase", async () => {
+      withUnmarkedRestore();
+      h.allocationAggregate.mockResolvedValue({ _sum: { amountCents: 4000 } });
+      h.memberCreditAggregate
+        .mockResolvedValueOnce({ _sum: { amountCents: 0 } })
+        .mockResolvedValueOnce({ _sum: { amountCents: -3000 } })
+        .mockResolvedValue({ _sum: { amountCents: -3000 } });
+
+      const result = await repairAccountCreditAllocationBusinessState("cn-1", [{ invoiceId: "invoice-1", amountCents: 4000 }]);
+
+      expect(h.memberCreditCreate).not.toHaveBeenCalled();
+      expect(h.paymentUpdate).not.toHaveBeenCalled();
+      expect(result.skippedAllocations).toBe(1);
+      expect(h.createAuditLog).toHaveBeenCalledWith(expect.objectContaining({
+        metadata: expect.objectContaining({ direction: "increased", refusedCents: 1000 }),
+      }));
+    });
+
+    it("creates no fresh applied-credit row", async () => {
+      withUnmarkedRestore([]);
+      h.allocationAggregate.mockResolvedValue({ _sum: { amountCents: 3000 } });
+      h.memberCreditAggregate.mockResolvedValue({ _sum: { amountCents: -3000 } });
+
+      await repairAccountCreditAllocationBusinessState("cn-1", [{ invoiceId: "invoice-1", amountCents: 3000 }]);
+
+      expect(h.memberCreditCreate).not.toHaveBeenCalled();
     });
   });
 
