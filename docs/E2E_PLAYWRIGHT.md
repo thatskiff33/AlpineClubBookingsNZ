@@ -116,8 +116,10 @@ Each entry, and the failure message, says where its audit was raised
 (`raisedBy`): the action it ran before (a locator action, a navigation,
 `page close`, `context close` or `teardown`) and the first spec or helper line
 under `e2e/` or `scripts/e2e-contracts/` that took it, so a report raised in a
-`beforeAll` names that hook's line rather than only the test it fails.
-This is automated page coverage, not proof of complete WCAG conformance.
+`beforeAll` names that hook's line rather than only the test it fails. A
+test's own page is audited as Playwright closes its context, so its report says
+`context close` with no line; `teardown` names a page still open in a context
+kept between tests. This is automated page coverage, not proof of complete WCAG conformance.
 
 The sole exception list is
 [`accessibility-allowlist.ts`](../e2e/helpers/accessibility-allowlist.ts), initially
@@ -1185,10 +1187,11 @@ report now names the hook's line and `page close`.
 `e2e/admin-search-address-title.spec.ts` reproduces the blank (Sekreton
 ALP-903, Next 16.5.0). It watches the title with a MutationObserver from before
 the first script, opens Booking Requests bare and holds the pending counts until
-the page has written `?tab=approvals`, so the two moves stay apart. On each move
-the router takes the `<title>` element out when it commits and puts one back
-when the page's metadata arrives; whether the title is seen empty in between
-depends on how fast that happens. In runs the ALP-903 implementer made in its
+the page has written `?tab=approvals`, so the two moves stay apart. The
+`<title>` element left the document at the first move (to `tab=approvals`), and
+a non-empty title returned. Likely the router takes it out when it commits a
+move and puts one back when the page's metadata arrives, so whether the title
+is seen empty in between depends on timing. In runs the ALP-903 implementer made in its
 sandbox, on production builds with retries off, the title was seen empty after
 the `tab=approvals` move in 5 of 5 runs on a build of commit `ae49b43410`, and
 in 86 of 90 (three batches of 30) on a build whose application code is main's

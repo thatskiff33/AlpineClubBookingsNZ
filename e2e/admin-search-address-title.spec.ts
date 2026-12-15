@@ -11,8 +11,9 @@ import {
 // Does an admin page that rewrites its own address lose its page title while it
 // does (Sekreton ALP-903)? Flake invariant 9 in docs/E2E_PLAYWRIGHT.md said so,
 // from reading the code. This spec asks a browser, and the browser says yes:
-// the router takes the `<title>` element out of the document when it commits
-// the move and puts one back when the page's metadata arrives.
+// the `<title>` element left the document at the first move (to
+// `tab=approvals`), and a non-empty title returned. Likely the router removes
+// it as it commits the move and restores it with the page's metadata.
 //
 // Booking Requests is the page with two such moves: opened from a link that
 // names no tab, its Approvals panel writes `?tab=approvals`, and once the
@@ -67,9 +68,12 @@ async function recordTitle(page: Page) {
     };
     let open: TitleRecord["blanks"][number] | null = null;
 
+    // The page title is an HTML `<title>`; an SVG icon's `<title>` is not.
+    const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
     const hasTitleElement = (node: Node) =>
       node instanceof Element &&
-      (node.localName === "title" || node.querySelector("title") !== null);
+      ((node.namespaceURI === HTML_NAMESPACE && node.localName === "title") ||
+        node.getElementsByTagNameNS(HTML_NAMESPACE, "title").length > 0);
 
     const read = (mutations: MutationRecord[]) => {
       if (record.first !== null) {
@@ -101,9 +105,9 @@ async function recordTitle(page: Page) {
     });
 
     // The Navigation API reports `history.replaceState` and `pushState` without
-    // this spec patching either, so the router runs unmodified. The router also
-    // replaces the entry in place at hydration to store its own state; only a
-    // change of address is a move.
+    // this spec patching either, so the router runs unmodified. The router may
+    // also replace the entry in place to store its own state; only a change of
+    // address is a move.
     let lastHref = location.href;
     const navigation = (window as unknown as { navigation?: EventTarget }).navigation;
     navigation?.addEventListener("currententrychange", () => {
@@ -280,19 +284,21 @@ test("Booking Requests removes its page title when a bare link selects a tab (AL
   ).toBeVisible();
   await expect(page).toHaveTitle(/\S/);
 
-  // The defect under test, as the product behaves today: the router takes the
-  // title out of the document when it commits the first move. Only a removal at
-  // that move's address counts, so one elsewhere (hydration, the bare address)
-  // cannot keep this green once the router's removal is gone. Whether the title
-  // is also seen blank depends on how fast the metadata comes back, so the
-  // blanks are in the attachment and not asserted.
+  // The defect under test, as the product behaves today: the `<title>` element
+  // leaves the document at the first move. Only a removal at that move's
+  // address counts, so one elsewhere (the bare address, say) cannot keep this
+  // green once that removal is gone. Whether the title is also seen blank
+  // depends on timing, so the blanks are in the attachment and not asserted.
   //
-  // The fix that keeps the title makes this fail. Then replace it with the
-  // exact checks `expect(record.titleRemovals).toEqual([])` and
+  // The fix that keeps the title makes this fail. Then replace it with
   // `expect(record.blanks).toEqual([])` (nothing anywhere, the bare address
-  // included), rename the test and update flake invariant 9.
+  // included) as the required check, rename the test and update flake
+  // invariant 9. Add `expect(record.titleRemovals).toEqual([])` too, unless the
+  // fix swaps the `<title>` element for a new one without the title ever being
+  // empty: then a removal is no defect, and `titleRemovals` is relaxed (left
+  // in the attachment, or checked only for a non-empty title after each).
   expect(
     record.titleRemovals.filter((removal) => pathAndSearch(removal.href) === approvalsHref),
-    "ALP-903: the router is expected to take the page title out at `?tab=approvals` as the page rewrites its own address; if it no longer does, flip this assertion",
+    "ALP-903: the `<title>` element is expected to leave the document at `?tab=approvals` as the page rewrites its own address; if it no longer does, flip this assertion",
   ).not.toEqual([]);
 });

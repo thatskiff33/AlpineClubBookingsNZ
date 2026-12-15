@@ -1,4 +1,5 @@
 import { test, expect } from "../../e2e/helpers/accessibility";
+import { A11Y_ORIGIN_SUITES } from "./accessibility-contract";
 
 const good = '<!doctype html><html lang="en"><head><title>Fixture</title></head><body><main><h1>Ready</h1><a href="/next">Next</a></main></body></html>';
 const bad = good.replace("<h1>Ready</h1>", '<h1>Ready</h1><img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==">');
@@ -90,14 +91,14 @@ test("axe audits a changed wizard step at the same URL", async ({ page }) => {
 // teardown, here a test that opens no page. The report must say where it was
 // raised, or it reads as a failure of that test (ALP-903). The reporter finds
 // the marked line below and requires the report to name it.
-test.describe("an audit raised in beforeAll", () => {
+test.describe(A11Y_ORIGIN_SUITES.beforeAll, () => {
   test.beforeAll(async ({ browser }) => {
     const context = await browser.newContext();
     const page = await context.newPage();
     await page.route("https://fixture.test/**", (route) => route.fulfill({ contentType: "text/html", body: bad }));
     await page.goto("https://fixture.test/bad");
     await expect(page.getByRole("heading")).toHaveText("Ready");
-    const closing = page.close(); // a11y-contract: beforeAll page close
+    const closing = page.close(); // a11y-contract: page close
     await closing;
     await context.close();
   });
@@ -107,18 +108,20 @@ test.describe("an audit raised in beforeAll", () => {
   });
 });
 
-// The navigation and locator-action wrappers read their caller's line the same
-// way, before their first await. Each case leaves a failing page through one
-// wrapper; the reporter requires the report to name the marked line and the
-// action. Every marked action is started on one line and awaited on the next:
-// a capture moved after the wrapper's first await still reaches the spec, but
-// only through V8's async stack frames, which name the awaiting line instead,
-// so the move fails here.
-test.describe("an audit names the action that raised it", () => {
+// The navigation, locator-action and context-close wrappers read their caller's
+// line the same way, before their first await. Each case leaves a failing page
+// through one wrapper; the reporter requires the report to name the marked line
+// and the action (the test's title). Every marked action is started on one line
+// and awaited on the next: a capture moved after the wrapper's first await
+// still reaches the spec, but only through V8's async stack frames, which name
+// the awaiting line instead, so the move fails here.
+test.describe(A11Y_ORIGIN_SUITES.action, () => {
+  // History: /good, then /bad, so goBack has an entry to return to.
   test.beforeEach(async ({ page }) => {
     await page.route("https://fixture.test/**", (route) => route.fulfill({
       contentType: "text/html", body: route.request().url().endsWith("/bad") ? bad : good,
     }));
+    await page.goto("https://fixture.test/good");
     await page.goto("https://fixture.test/bad");
     await expect(page.getByRole("heading")).toHaveText("Ready");
   });
@@ -135,5 +138,75 @@ test.describe("an audit names the action that raised it", () => {
     const leaving = page.getByRole("link").click(); // a11y-contract: click
     await leaving;
     await expect(page).toHaveURL("https://fixture.test/next");
+  });
+
+  test("reload", async ({ page }) => {
+    test.fail(true, "The audit must name the reload that left the page");
+    // Reloaded as /good, so the only failing audit is the one before the reload.
+    await page.unroute("https://fixture.test/**");
+    await page.route("https://fixture.test/**", (route) => route.fulfill({ contentType: "text/html", body: good }));
+    const leaving = page.reload(); // a11y-contract: reload
+    await leaving;
+    await expect(page.getByRole("link")).toBeVisible();
+  });
+
+  test("goBack", async ({ page }) => {
+    test.fail(true, "The audit must name the goBack that left the page");
+    const leaving = page.goBack(); // a11y-contract: goBack
+    await leaving;
+    await expect(page).toHaveURL("https://fixture.test/good");
+  });
+
+  test("goForward", async ({ page }) => {
+    test.fail(true, "The audit must name the goForward that left the page");
+    // On to /next and back to /bad through the page's own link and history,
+    // so no wrapper audits on the way; then goForward leaves /bad for /next.
+    await page.evaluate(() => {
+      setTimeout(() => document.querySelector("a")!.click());
+    });
+    await expect(page).toHaveURL("https://fixture.test/next");
+    await page.evaluate(() => history.back());
+    await expect(page).toHaveURL("https://fixture.test/bad");
+    await expect(page.getByRole("heading")).toHaveText("Ready");
+    const leaving = page.goForward(); // a11y-contract: goForward
+    await leaving;
+    await expect(page).toHaveURL("https://fixture.test/next");
+  });
+
+  test("context close", async ({ browser }) => {
+    test.fail(true, "The audit must name the context close that left the page");
+    const context = await browser.newContext();
+    const target = await context.newPage();
+    await target.route("https://fixture.test/**", (route) => route.fulfill({ contentType: "text/html", body: bad }));
+    await target.goto("https://fixture.test/bad");
+    await expect(target.getByRole("heading")).toHaveText("Ready");
+    const closing = context.close(); // a11y-contract: context close
+    await closing;
+  });
+});
+
+// The fixture's own teardown audit has no spec line to name: its report must
+// say `teardown` with `at` null, rather than borrow a line. It audits pages
+// still open when a test ends, such as a context a `beforeAll` keeps between
+// tests; the test's own page is audited earlier, as Playwright closes its
+// context (`context close`, also with no line).
+test.describe(A11Y_ORIGIN_SUITES.teardown, () => {
+  let kept: import("@playwright/test").Page;
+  test.beforeAll(async ({ browser }) => {
+    const context = await browser.newContext();
+    kept = await context.newPage();
+    await kept.route("https://fixture.test/**", (route) => route.fulfill({ contentType: "text/html", body: bad }));
+    await kept.goto("https://fixture.test/bad");
+    await expect(kept.getByRole("heading")).toHaveText("Ready");
+  });
+
+  // Mended before closing, so the close audit adds no report for a later test.
+  test.afterAll(async () => {
+    await kept.evaluate(() => document.querySelector("img")?.remove());
+    await kept.context().close();
+  });
+
+  test("teardown", () => {
+    test.fail(true, "The teardown audit must name itself, with no line");
   });
 });
