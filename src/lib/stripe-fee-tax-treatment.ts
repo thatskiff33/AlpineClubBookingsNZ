@@ -24,23 +24,41 @@ export const DEFAULT_STRIPE_FEE_TAX_TREATMENT: StripeFeeTaxTreatment = "STRIPE_F
 /** Stripe's own name for the GST it adds to a fee, stored on `fee_details`. */
 const STRIPE_FEE_TAX_COMPONENT_TYPE = "tax";
 
+/** One stored `fee_details` component with a non-zero amount, in Stripe's sign. */
+export interface StripeFeeComponent {
+  type: string;
+  amountCents: number;
+  description: string | null;
+}
+
 /**
- * The GST inside a fee as Stripe stored it (#4997): the sum of its `tax`
- * components, in Stripe's sign. Null when the stored components cannot be read
- * or do not add up to the fee, the same refusal the journal's R16 makes, so the
- * Xero poster never claims GST from components the journal would refuse.
+ * THE one reading of a fee's stored `fee_details` (#4520, #4997): its non-zero
+ * components, or why they cannot be trusted. `not-components` when the stored
+ * value is not a list of `{ type, amount }` with whole-cent amounts;
+ * `not-sum` when they do not add up to the fee. The journal's R16 and the Xero
+ * fee poster both read through here, so neither claims GST from components the
+ * other would refuse.
  */
-export function stripeFeeTaxComponentCents(feeDetails: unknown, feeCents: number): number | null {
-  if (!Array.isArray(feeDetails)) return null;
-  let total = 0;
-  let tax = 0;
+export function readStripeFeeComponents(
+  feeDetails: unknown,
+  feeCents: number,
+): { ok: true; components: StripeFeeComponent[] } | { ok: false; problem: "not-components" | "not-sum" } {
+  if (!Array.isArray(feeDetails)) return { ok: false, problem: "not-components" };
+  const components: StripeFeeComponent[] = [];
   for (const detail of feeDetails) {
-    const { type, amount } = (detail ?? {}) as { type?: unknown; amount?: unknown };
-    if (typeof type !== "string" || typeof amount !== "number" || !Number.isSafeInteger(amount)) return null;
-    total += amount;
-    if (type === STRIPE_FEE_TAX_COMPONENT_TYPE) tax += amount;
+    const { type, amount, description } = (detail ?? {}) as { type?: unknown; amount?: unknown; description?: unknown };
+    if (typeof type !== "string" || typeof amount !== "number" || !Number.isSafeInteger(amount)) return { ok: false, problem: "not-components" };
+    if (amount !== 0) components.push({ type, amountCents: amount, description: typeof description === "string" ? description : null });
   }
-  return total === feeCents ? tax : null;
+  if (components.reduce((sum, component) => sum + component.amountCents, 0) !== feeCents) return { ok: false, problem: "not-sum" };
+  return { ok: true, components };
+}
+
+/** The GST inside a fee as Stripe stored it: its `tax` components, in Stripe's sign, or null when `readStripeFeeComponents` refuses them. */
+export function stripeFeeTaxComponentCents(feeDetails: unknown, feeCents: number): number | null {
+  const read = readStripeFeeComponents(feeDetails, feeCents);
+  if (!read.ok) return null;
+  return read.components.reduce((tax, component) => tax + (component.type === STRIPE_FEE_TAX_COMPONENT_TYPE ? component.amountCents : 0), 0);
 }
 
 export function isStripeFeeTaxTreatment(value: string): value is StripeFeeTaxTreatment {

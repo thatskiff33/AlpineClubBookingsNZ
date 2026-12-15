@@ -111,8 +111,8 @@ describe("the two kinds of undecided mapping in the setup snapshot", () => {
       expect.stringMatching(new RegExp(`^${bankTransferLabel}: .*without a settling payment`)),
       expect.stringMatching(new RegExp(`^${MAPPING_LABELS.memberOwnMoneyReceiptAccount}: .*cannot be requested`)),
       // #4997: the Stripe fee and payout poster's two accounts say what stays by hand while unset.
-      expect.stringMatching(new RegExp(`^${MAPPING_LABELS.stripeFees}: Stripe fees are not sent to Xero`)),
-      expect.stringMatching(new RegExp(`^${MAPPING_LABELS.memberReceiptsBankAccount}: Stripe payouts are not sent to Xero`)),
+      expect.stringMatching(new RegExp(`^${MAPPING_LABELS.stripeFees}: Stripe fees are not queued for Xero`)),
+      expect.stringMatching(new RegExp(`^${MAPPING_LABELS.memberReceiptsBankAccount}: Stripe payouts and payout returns are not queued for Xero`)),
     ]);
   });
 

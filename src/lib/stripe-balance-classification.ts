@@ -94,6 +94,9 @@ export const STRIPE_TRANSACTION_TYPES = {
   payoutFailure: [...PAYOUT_FAILURE_TYPES] as readonly string[],
 };
 
+/** The reporting categories that make a transaction a dispute's, for a reader that leaves disputes out in SQL (#4997). */
+export const STRIPE_DISPUTE_REPORTING_CATEGORIES: readonly string[] = [...DISPUTE_CATEGORIES];
+
 /**
  * The `UnrecognisedStripePayment` and `StripeDispute` ids among `ids` (intent, charge or source ids), as the
  * classification context holds them: the one read the clearing report and the fee and payout postings share.

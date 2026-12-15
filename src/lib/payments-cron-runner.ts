@@ -198,11 +198,14 @@ function stripeProviderPostingsSummary(run: StripeProviderPostingsResult) {
   return warnings.length > 0 ? { ...summary, warning: warnings.join(" ") } : summary;
 }
 
-/** #4997: a pass that stopped at its limit says the rest wait; skipped facts are listed, not warned about. */
+/** #4997: a pass that stopped at its limit, met a backlog or lacks a setting says what waits; skipped facts are listed, not warned about. */
 function stripeXeroPostingsSummary(run: StripeXeroEnqueueResult) {
-  if (run.outcome !== "queued") return run;
+  if (run.outcome === "disabled") return run;
+  if (run.outcome === "backlogged") return { ...run, warning: `${run.pending} Stripe fee and payout postings already wait in the Xero outbox, so this run queued no more.` };
+  const warnings = run.waiting.map((wait) => `Stripe ${wait.kind === "fees" ? "fees" : "payouts and payout returns"} were not queued: ${wait.missing.join(" and ")} not set.`);
+  if (run.truncated) warnings.push("The pass stopped at its limit; later Stripe fees and payouts wait for the next run.");
   const summary = { ...run, skipped: run.skipped.slice(0, 20), skippedCount: run.skipped.length };
-  return run.truncated ? { ...summary, warning: "The pass stopped at its limit; later Stripe fees and payouts wait for the next run." } : summary;
+  return warnings.length > 0 ? { ...summary, warning: warnings.join(" ") } : summary;
 }
 
 export async function runPaymentsCronCycle(): Promise<PaymentsCronCycleResult> {

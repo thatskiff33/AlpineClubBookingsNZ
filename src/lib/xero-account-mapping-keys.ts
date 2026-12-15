@@ -201,9 +201,9 @@ export const XERO_ACCOUNT_MAPPING_DEFINITIONS = [
     // account a club books card fees to, such as Bank Fees, as OVERHEADS.
     accepts: [{ accountClass: "EXPENSE" }],
     defaultCode: null,
-    // #4997: the interim Stripe fee and payout poster reads it, and refuses to turn on while it is unset.
+    // #4997: the interim Stripe fee and payout poster reads it, and queues no fee while it is unset.
     whileUnset:
-      "Stripe fees are not sent to Xero, so the treasurer enters each one by hand",
+      "Stripe fees are not queued for Xero, even with Stripe fee and payout posting on; they wait, and are sent from the posting start date once it is set",
   },
   {
     // #4997 (interim Stripe fee and payout poster), registered from the ledger's
@@ -218,7 +218,7 @@ export const XERO_ACCOUNT_MAPPING_DEFINITIONS = [
     accepts: [{ accountClass: "ASSET", accountTypes: ["BANK"] }],
     defaultCode: null,
     whileUnset:
-      "Stripe payouts are not sent to Xero, so the treasurer enters each transfer from the Stripe Bank Account by hand",
+      "Stripe payouts and payout returns are not queued for Xero, even with Stripe fee and payout posting on; they wait, and are sent from the posting start date once it is set",
   },
   {
     key: "stripeFeeInputGst",
