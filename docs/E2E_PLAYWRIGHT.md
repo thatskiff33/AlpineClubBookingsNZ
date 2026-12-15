@@ -116,7 +116,14 @@ outcome and then `toHaveTitle`, as `membership-application.spec.ts` does after
 does not interrupt the journey's cleanup. Serious and critical violations tagged
 `wcag2a`, `wcag2aa` or `wcag22aa` fail the test. The `axe-report` JSON attachment
 contains the full axe result for each failing page, or an audit execution error.
-This is automated page coverage, not proof of complete WCAG conformance.
+Each entry, and the failure message, says where its audit was raised
+(`raisedBy`): the action it ran before (a locator action, a navigation,
+`page close`, `context close` or `teardown`) and the first spec or helper line
+under `e2e/` or `scripts/e2e-contracts/` that took it, so a report raised in a
+`beforeAll` names that hook's line rather than only the test it fails. A
+test's own page is audited as Playwright closes its context, so its report says
+`context close` with no line; `teardown` names a page still open in a context
+kept between tests. This is automated page coverage, not proof of complete WCAG conformance.
 
 The sole exception list is
 [`accessibility-allowlist.ts`](../e2e/helpers/accessibility-allowlist.ts), initially
@@ -1168,12 +1175,14 @@ only the URL can leave while the page is still changing, and the audit then
 reports a state the settled page does not have. In CI run 43464799024 it
 reported `document-title` on the Members page in every attempt, although the
 fixture already waits up to 2 seconds for a title (`settleTitle`) before it
-scans. That is the observed symptom. The likely cause, inferred and not
-reproduced in a browser, is that the page replaced its URL with the URL it was
-already on at mount, and that soft navigation dropped the `<title>`. No admin
-list makes that no-op replace any more: Members and the other lists that keep
-their filters in the address share `useAdminListUrlSync`, which replaces only
-when the address shown differs (#5295).
+scans. That is the observed symptom. The likely cause, inferred from the code,
+is that the page replaced its URL with the URL it was already on at mount, and
+that soft navigation dropped the `<title>`. A browser probe (below) shows the
+title going blank on two real address moves; it has not been run against that
+same-URL replace. No admin list makes that no-op replace any more: Members
+and the other lists that keep their filters in the address share
+`useAdminListUrlSync`, which replaces only when the address shown differs
+(#5295).
 
 A page can still move itself for a real reason, and that move drops the title
 the same way. Booking Requests opened from a bare link writes `?tab=approvals`
@@ -1183,10 +1192,29 @@ counts load (#4969). `e2e/whole-lodge-request.spec.ts` opened it bare in a
 runs 48558800821, 48596410481, 49060210283 and 49066491172 the file's first
 test, which opens no page, failed `document-title` on that page and passed on
 its retry. The fixture keeps reports until the next test's teardown, so an
-audit that fails as a `beforeAll` page closes lands on the first test. This
-cause is also inferred from the code and not reproduced in a browser. Open
-such a page on a named tab, or wait for the address it settles on, before the
-three assertions below.
+audit that fails as a `beforeAll` page closes lands on the first test; its
+report now names the hook's line and `page close`.
+
+`e2e/admin-search-address-title.spec.ts` asserts the title's removal
+(Sekreton ALP-903, Next 16.5.0). It watches the title with a MutationObserver from before
+the first script, opens Booking Requests bare and holds the pending counts until
+the page has written `?tab=approvals`, so the two moves stay apart. The
+`<title>` element left the document at the first move (to `tab=approvals`), and
+a non-empty title returned. Likely the router takes it out when it commits a
+move and puts one back when the page's metadata arrives, so whether the title
+is seen empty in between depends on timing. In runs the ALP-903 implementer made in its
+sandbox, on production builds with retries off, the title was seen empty after
+the `tab=approvals` move in 5 of 5 runs on a build of commit `ae49b43410`, and
+in 86 of 90 (three batches of 30) on a build whose application code is main's
+at `b6937f8ff5`; after the `tab=changes` move, in 4 of 5 and 88 of 90. At least
+one move showed it in every run. The removal at `tab=approvals` happened in
+all 60 runs that recorded it. So the spec asserts the removal at that address,
+which does not depend on timing, and attaches the blanks. Writing the second
+address with `history.replaceState` instead removed nothing and blanked
+nothing at that move in 3 hand runs. Until the product keeps the title,
+the spec's last assertion requires the removal, so the fix has to flip it.
+Open such a page on a named tab, or wait for the address it settles
+on, before the three assertions below.
 
 Before a spec leaves a page, assert three things: the URL, the page's own
 content in place of the loading skeleton (no `[data-route-loading]` left, and a
