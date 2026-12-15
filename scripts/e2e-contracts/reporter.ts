@@ -32,9 +32,19 @@ export default class AccessibilityReporter implements Reporter {
     // `axe-report` holds only what failed, so a reader goes straight to the
     // failing node: axe's full result (its "needs review" entries included)
     // belongs in `axe-full-result`. The failure message names the rule on its
-    // own line ("<rule> (<impact>): <target>"), not only inside the printed diff.
+    // own line ("<url> (audited before <trigger>[ at <line>]) <rule> (<impact>):
+    // <target>"), not only inside the printed diff.
     if (scans.some((scan) => FULL_RESULT_KEYS.some((key) => key in scan)) ||
         !messages.some((message) => message.includes(` ${rule} (`))) {
+      this.invalidEvidence = true;
+    }
+    // `axe-full-result` must carry axe's whole result: the expected rule among
+    // its violations, and the "needs review" list the trimmed report leaves out.
+    const full = result.attachments.find((attachment) => attachment.name === "axe-full-result")?.body?.toString();
+    const fullResults: Array<{ result?: { violations?: Array<{ id: string }>; incomplete?: unknown } }> =
+      JSON.parse(full ?? "[]");
+    if (!fullResults.some(({ result: axe }) =>
+      axe?.violations?.some(({ id }) => id === rule) && Array.isArray(axe.incomplete))) {
       this.invalidEvidence = true;
     }
     // The beforeAll case: the report must name the line and the action that
