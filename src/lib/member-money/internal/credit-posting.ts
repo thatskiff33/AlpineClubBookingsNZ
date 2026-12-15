@@ -2,21 +2,22 @@ import type { MemberMoneyOrigin, OwnMoneyReceiptAccount, Prisma } from "@prisma/
 import logger from "../../logger";
 import { lockMemberCreditLedger } from "../../member-credit-ledger-lock";
 import { compareOrdinal } from "@/lib/ordinal-order";
-import { CREDIT_NOTE_MIRROR_RESTORE_DESCRIPTION } from "../../xero-credit-note-write-down";
+import { CREDIT_NOTE_MIRROR_RESTORE_DESCRIPTION, convergePairKey } from "../../xero-credit-note-write-down";
+import { OWN_MONEY_CREDIT_WITHDRAWN_DESCRIPTION } from "../../admin-credit-grant-account";
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import { restoredBookingIdOf } from "../../member-credit-booking-rows";
 import { CREDIT_LOT_USE_ORDER } from "../../xero-applied-credit-plan";
-import { creditLotWhere, findFundingLotsForNote } from "../../xero-applied-credit-slice-lookup";
+import { creditLotWhere, findFundingLotsForNote, fundingLotWhere } from "../../xero-applied-credit-slice-lookup";
 import { memberMoneyApplicationTotals } from "./application-state";
 import { lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
 import { readBookingLiveChargeCents } from "./booking-journal-read";
 import { postedCreditCents, restoreLinkProblems, signedCredit } from "./credit-caps";
-import { convergencePairKey, creditRowClass, type CreditRowClass, type CensusRow } from "./credit-row-class";
+import { creditRowClass, type CreditRowClass, type CensusRow } from "./credit-row-class";
 import type { CreditGrantFunding, CreditLotSlice, CreditOfficerApproval, CreditSystemApproval } from "./credit-plan";
 import { approvalProblems, planCreditApplication, planCreditGiveBack, planCreditGrant, planCreditRestore } from "./credit-plan";
 import {
-  applicationCollectionSkip, chargeDebtorSkip, releasesForGiveBack, slicesFromLots,
-  type ChargeFact, type CreditSkipReason, type LotFact, type OpenApplication,
+  applicationCollectionSkip, chargeDebtorSkip, grantReversalSkip, releasesForGiveBack, slicesFromLots, slicesFromReserved, unknownSplitSkip,
+  type ChargeFact, type CreditSkipReason, type GrantJournalFact, type LotFact, type OpenApplication,
 } from "./credit-skip-rules";
 import { isBookingJournalInactive, type BookingJournalContext } from "./journal-activity";
 import { CREDIT_EVENT_KEY_PREFIX, memberMoneyApplicationKeys, memberMoneyEventKeys } from "./keys";
@@ -127,21 +128,33 @@ export async function lotFacts(db: Db, memberId: string, where: Prisma.MemberCre
   const lots = await creditRowsInUseOrder(db, { ...journalLotWhere(memberId), ...where }, { id: true });
   if (lots.length === 0) return [];
   const carried = await rowsJournaledByReversal(db, lots.map((lot) => lot.id));
+  const balances = await creditLotBalances(db, { creditLotId: { in: lots.map((lot) => lot.id) } });
+  return lots.map((lot) => {
+    const byMember = balances.get(lot.id);
+    const elsewhere = [...(byMember ?? [])].reduce((sum, [lineMemberId, cents]) => (lineMemberId === memberId ? sum : sum + cents), 0);
+    return { id: lot.id, posted: (byMember !== undefined && !elsewhere) || carried.has(lot.id), remaining: byMember?.get(memberId) ?? 0 };
+  });
+}
+
+/**
+ * What the journal holds on each lot the lines match, per member the lines name: credits less debits. A lot with
+ * any line is present, even at zero. The one grouping of `MEMBER_CREDIT` lines by lot, for `lotFacts` and the
+ * member merge's credit transfer (`INV-SSOT`).
+ */
+export async function creditLotBalances(db: Db, where: Prisma.MemberMoneyLineWhereInput): Promise<Map<string, Map<string | null, number>>> {
   const lines = await db.memberMoneyLine.groupBy({
     by: ["creditLotId", "memberId", "side"],
-    where: { account: "MEMBER_CREDIT", creditLotId: { in: lots.map((lot) => lot.id) } },
+    where: { creditLotId: { not: null }, ...where, account: "MEMBER_CREDIT" },
     _sum: { amountCents: true },
   });
-  const posted = new Set<string>();
-  const remaining = new Map<string, number>();
-  const elsewhere = new Map<string, number>();
+  const balances = new Map<string, Map<string | null, number>>();
   for (const line of lines) {
     if (!line.creditLotId) continue;
-    posted.add(line.creditLotId);
-    const balances = line.memberId === memberId ? remaining : elsewhere;
-    balances.set(line.creditLotId, (balances.get(line.creditLotId) ?? 0) + signedCredit({ side: line.side, amountCents: line._sum.amountCents ?? 0 }));
+    const byMember = balances.get(line.creditLotId) ?? new Map<string | null, number>();
+    byMember.set(line.memberId, (byMember.get(line.memberId) ?? 0) + signedCredit({ side: line.side, amountCents: line._sum.amountCents ?? 0 }));
+    balances.set(line.creditLotId, byMember);
   }
-  return lots.map((lot) => ({ id: lot.id, posted: (posted.has(lot.id) && !elsewhere.get(lot.id)) || carried.has(lot.id), remaining: remaining.get(lot.id) ?? 0 }));
+  return balances;
 }
 
 export function deductionLotWhere(noteId: string | null, cashCreditId: string | null): Prisma.MemberCreditWhereInput {
@@ -393,22 +406,32 @@ export async function postMemberCreditGrantReversal(
   const posting = activePosting(context);
   if (!posting) return null;
   const rowId = input.withdrawalRowId ?? input.memberCreditId;
-  const event = await db.memberMoneyEvent.findUnique({
-    where: { eventKey: memberMoneyEventKeys.credit(input.memberCreditId) },
-    select: { origin: true, journal: { select: { id: true, reversedBy: { select: { id: true } },
-      lines: { where: { account: "MEMBER_CREDIT", side: "CREDIT" }, select: { amountCents: true, memberId: true } } } } },
-  });
-  if (!event?.journal) return skipped("unposted grant", rowId);
-  if (event.journal.reversedBy) return null;
-  if (event.journal.lines.some((line) => line.memberId !== input.memberId)) return skipped("merged member", rowId);
-  const granted = event.journal.lines.reduce((sum, line) => sum + line.amountCents, 0);
-  if (await lotRemaining(db, input.memberId, input.memberCreditId) !== granted) return skipped("over remaining", rowId);
+  const grant = await readGrantReversal(db, input.memberId, input.memberCreditId);
+  if (grant.skip === "reversed") return null;
+  if (grant.skip) return skipped(grant.skip, rowId);
   await reverseMemberMoneyJournal(db, posting, {
-    reversesJournalId: event.journal.id, origin: input.origin ?? event.origin, reason: input.reason,
+    reversesJournalId: grant.journalId!, origin: input.origin ?? grant.origin!, reason: input.reason,
     actorMemberId: input.actorMemberId,
     source: input.withdrawalRowId ? writeDownReversalSource(input.withdrawalRowId, input.memberCreditId) : { kind: "CREDIT", id: input.memberCreditId, version: "reversal" },
   });
   return null;
+}
+
+/** One grant lot's posted journal and the reversal rule's verdict for `memberId` (`grantReversalSkip`), for the door and the census. */
+async function readGrantReversal(db: Db, memberId: string, grantLotId: string): Promise<{ skip: CreditSkipReason | "reversed" | null; journalId?: string; origin?: MemberMoneyOrigin }> {
+  const event = await db.memberMoneyEvent.findUnique({
+    where: { eventKey: memberMoneyEventKeys.credit(grantLotId) },
+    select: { origin: true, journal: { select: { id: true, reversedBy: { select: { id: true } },
+      lines: { where: { account: "MEMBER_CREDIT", side: "CREDIT" }, select: { amountCents: true, memberId: true } } } } },
+  });
+  const journal = event?.journal;
+  const fact: GrantJournalFact | null = journal ? {
+    reversed: journal.reversedBy !== null,
+    lineMemberIds: journal.lines.map((line) => line.memberId),
+    grantedCents: journal.lines.reduce((sum, line) => sum + line.amountCents, 0),
+  } : null;
+  const remaining = fact && !fact.reversed ? await lotRemaining(db, memberId, grantLotId) : 0;
+  return { skip: grantReversalSkip(fact, memberId, remaining), journalId: journal?.id, origin: event?.origin };
 }
 
 /** What the journal holds on one lot for one member, whatever the lot row's state: the store's own read. */
@@ -500,32 +523,75 @@ export async function listUnjournaledCreditRows(db: Db): Promise<UnjournaledCred
   });
   const posted = new Map(events.map((event) => [event.eventKey, event.journal?.reversedBy != null]));
   const reversing = await rowsJournaledByReversal(db, rows.map((row) => row.id));
-  const openingGrantReversed = new Map<string, boolean>();
+  const openingGrants = new Map<string, { id: string; reversed: boolean }>();
+  const withdrawnLots = new Map<string, string>();
   const releasePosted = new Map<string, boolean>();
   const pairedNotes = new Map<string, string>();
   for (const row of rows) {
-    const pair = convergencePairKey(row);
+    const pair = convergePairKey(row);
     if (pair && row.amountCents < 0 && row.xeroCreditNoteId) pairedNotes.set(pair, row.xeroCreditNoteId);
     if (row.type === "BOOKING_APPLIED" && row.amountCents > 0) {
       if (pair) releasePosted.set(pair, releasePosted.get(pair) === true || posted.has(memberMoneyEventKeys.credit(row.id)));
     }
+    const withdrawn = withdrawnLotKey(row, "lot");
+    if (withdrawn) withdrawnLots.set(withdrawn, row.id);
     if (!row.openingCreditBatchId || row.amountCents <= 0) continue;
     const key = `${row.memberId}\0${row.openingCreditBatchId}`;
-    if (!openingGrantReversed.has(key)) openingGrantReversed.set(key, posted.get(memberMoneyEventKeys.credit(row.id)) === true);
+    if (!openingGrants.has(key)) openingGrants.set(key, { id: row.id, reversed: posted.get(memberMoneyEventKeys.credit(row.id)) === true });
   }
   const cache = emptyReadCache();
   const findings: UnjournaledCreditFinding[] = [];
   for (const row of rows) {
     if (posted.has(memberMoneyEventKeys.credit(row.id)) || posted.has(memberMoneyEventKeys.creditRestore(row.id)) || reversing.has(row.id)) continue;
     const creditClass = creditRowClass(row);
-    if (creditClass === "opening" && row.amountCents < 0 && row.openingCreditBatchId
-      && openingGrantReversed.get(`${row.memberId}\0${row.openingCreditBatchId}`) === true) continue;
-    const pair = convergencePairKey(row);
-    const reason = creditClass === "write-down" && pair && releasePosted.get(pair) === false ? "unjournaled give-back"
-      : await skipReasonForRow(db, row, creditClass, cache, pair ? pairedNotes.get(pair) : undefined);
-    findings.push({ creditId: row.id, memberId: row.memberId, class: creditClass, reason });
+    const openingGrant = creditClass === "opening" && row.amountCents < 0 && row.openingCreditBatchId
+      ? openingGrants.get(`${row.memberId}\0${row.openingCreditBatchId}`) : undefined;
+    if (openingGrant?.reversed) continue;
+    const pair = convergePairKey(row);
+    const withdrawn = withdrawnLotKey(row, "withdrawal");
+    // A whole-grant reversal (an opening reversal row, an own-money withdrawal) is judged by the door's own rule.
+    const reversedGrant = openingGrant?.id ?? (withdrawn ? withdrawnLots.get(withdrawn) : undefined);
+    const reason = reversedGrant ? (await readGrantReversal(db, row.memberId, reversedGrant)).skip
+      : creditClass === "write-down" && pair && releasePosted.get(pair) === false ? "unjournaled give-back"
+        : await skipReasonForRow(db, row, creditClass, cache, pair ? pairedNotes.get(pair) : undefined);
+    if (reason === "reversed") continue;
+    findings.push({ creditId: row.id, memberId: row.memberId, class: creditClass, reason: reason ?? "unposted grant" });
   }
   return findings;
+}
+
+/**
+ * An officer's deduction row, as `postMemberCreditDeduction` would take it. A noted row draws only on the note's
+ * funding lots, each capped at what the reserve took from it (`slicesFromReserved`): with one funding lot that is
+ * the whole row; with several the split is not stored, so `unknownSplitSkip` decides. A converted document's row
+ * and a noteless row walk the same lots the door does.
+ */
+async function deductionCensusSkip(db: Db, row: CensusRow): Promise<CreditSkipReason> {
+  const cents = -row.amountCents;
+  if (!row.xeroCreditNoteId) {
+    const drawn = slicesFromLots(await lotFacts(db, row.memberId, deductionLotWhere(null, row.xeroCashCreditId)), cents);
+    return "skip" in drawn ? drawn.skip : "unposted grant";
+  }
+  const where = fundingLotWhere(row.xeroCreditNoteId);
+  const lots = await lotFacts(db, row.memberId, where);
+  if (lots.length === 1) {
+    const drawn = slicesFromReserved(lots, new Map([[lots[0]!.id, cents]]), cents);
+    return "skip" in drawn ? drawn.skip : "unposted grant";
+  }
+  const amounts = new Map((await db.memberCredit.findMany({ where: { id: { in: lots.map((lot) => lot.id) } }, select: { id: true, amountCents: true } }))
+    .map((lot) => [lot.id, lot.amountCents]));
+  return unknownSplitSkip(lots.map((lot) => ({ ...lot, bound: Math.min(cents, amounts.get(lot.id) ?? 0) }))) ?? "unposted grant";
+}
+
+/**
+ * An own-money withdrawal (`recoverOwnMoneyReceipt`) writes its negative row with the moment it retires the lot,
+ * stamped on both, for the lot's whole amount: this key pairs the two. `lot` reads the positive lot, `withdrawal`
+ * the negative row; any other row has none.
+ */
+function withdrawnLotKey(row: CensusRow, side: "lot" | "withdrawal"): string | null {
+  if (!row.outsideSpendConvergedAt || row.type !== "ADMIN_ADJUSTMENT") return null;
+  if (side === "lot" ? row.amountCents <= 0 || row.xeroCreditNoteId !== null : row.description !== OWN_MONEY_CREDIT_WITHDRAWN_DESCRIPTION || row.amountCents >= 0) return null;
+  return JSON.stringify([row.memberId, row.outsideSpendConvergedAt.toISOString(), Math.abs(row.amountCents)]);
 }
 
 async function skipReasonForRow(db: Db, row: CensusRow, creditClass: CreditRowClass, cache: ReadCache, pairedNote?: string): Promise<CreditSkipReason> {
@@ -558,12 +624,10 @@ async function skipReasonForRow(db: Db, row: CensusRow, creditClass: CreditRowCl
     const linked = await cachedCreditRead(cache.links, key, () => restoreLinks(db, row.memberId, restoredFrom));
     return "skip" in linked ? linked.skip : "unposted grant";
   }
-  if (creditClass === "write-down-reversal") return row.description === CREDIT_NOTE_MIRROR_RESTORE_DESCRIPTION ? "partial un-spend" : "no linked write-down reversal";
-  if (creditClass === "write-down" && row.requestedById && row.approvedById) {
-    const where = deductionLotWhere(row.xeroCreditNoteId, row.xeroCashCreditId);
-    const drawn = slicesFromLots(await lotFacts(db, row.memberId, where), -row.amountCents);
-    return "skip" in drawn ? drawn.skip : "unposted grant";
-  }
+  // A cancelled deduction's restore row does not name the write-down it reverses: the door's word for a reversal it
+  // could not find. Where a merge moved that write-down the door says `merged member`, which this cannot tell.
+  if (creditClass === "write-down-reversal") return row.description === CREDIT_NOTE_MIRROR_RESTORE_DESCRIPTION ? "partial un-spend" : "unposted write-down";
+  if (creditClass === "write-down" && row.requestedById && row.approvedById) return deductionCensusSkip(db, row);
   if (creditClass === "write-down") {
     if (row.xeroCreditNoteId && row.outsideSpendConvergedAt) {
       const funding = await findFundingLotsForNote(db, row.memberId, row.xeroCreditNoteId);

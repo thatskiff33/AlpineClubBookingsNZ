@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { lockMemberCreditLedger } from "@/lib/member-credit-ledger-lock";
 import { RESTORED_CREDIT_PREFIX } from "@/lib/member-credit-booking-rows";
 import { creditNoteWriteDownDescription } from "@/lib/xero-credit-note-write-down";
+import { OWN_MONEY_CREDIT_WITHDRAWN_DESCRIPTION } from "@/lib/admin-credit-grant-account";
 import { memberMoneyEventKeys, MemberMoneyPlanError } from "@/lib/member-money";
 import { postMemberMoneyEvent, reverseMemberMoneyJournal } from "@/lib/member-money/internal/post";
 import {
@@ -432,6 +433,48 @@ describe("the unjournaled credit census", () => {
       expect.objectContaining({ creditId: "spent", reason: "unjournaled give-back" }),
     ]));
   });
+  it("judges an own-money withdrawal and an opening reversal by the door's grant-reversal rule, not the member's total", async () => {
+    const retiredAt = new Date("2026-07-01T00:00:00Z");
+    lot("m1", "own", 200);
+    Object.assign(state.credits.at(-1)!, { type: "ADMIN_ADJUSTMENT", amountCents: 500, requestedById: "officer-1", approvedById: "treasurer-1", outsideSpendConvergedAt: retiredAt });
+    lot("m1", "plenty", 10_000);
+    state.credits.push(
+      credit({ id: "withdrawal", memberId: "m1", amountCents: -500, type: "ADMIN_ADJUSTMENT", approvedById: "treasurer-1", description: OWN_MONEY_CREDIT_WITHDRAWN_DESCRIPTION, outsideSpendConvergedAt: retiredAt }),
+      credit({ id: "open-pos", memberId: "m1", amountCents: 50, type: "ADMIN_ADJUSTMENT", openingCreditBatchId: "batch" }),
+      credit({ id: "open-neg", memberId: "m1", amountCents: -50, type: "ADMIN_ADJUSTMENT", openingCreditBatchId: "batch" }),
+    );
+    const grant = (id: string, cents: number, memberId: string): JournalEvent => ({ eventKey: memberMoneyEventKeys.credit(id), kind: "CREDIT_GRANT", origin: "OFFICER",
+      journal: { id: `j-${id}`, reversedBy: null, applications: [], lines: [{ id: `l-${id}`, account: "MEMBER_CREDIT", side: "CREDIT", bookingId: "", memberId, amountCents: cents } as never] } });
+    // The withdrawn lot's grant posted 500, but the journal has spent 300 of it: the door skips `over remaining`.
+    // A merge left the opening grant's line on another member: the door skips `merged member`.
+    state.events.push(grant("own", 500, "m1"), grant("open-pos", 50, "m2"));
+    const reasons = new Map((await listUnjournaledCreditRows(db)).map((finding) => [finding.creditId, finding.reason]));
+    expect(reasons.get("withdrawal")).toBe("over remaining");
+    expect(reasons.get("open-neg")).toBe("merged member");
+  });
+
+  it("judges a noted deduction by the reserve's per-lot caps, so a short lot is never covered by its sibling", async () => {
+    const noted = (id: string, remaining: number, note: string) => {
+      lot("m1", id, remaining);
+      Object.assign(state.credits.at(-1)!, { amountCents: 1_000, xeroCreditNoteId: note });
+    };
+    noted("la", 600, "note-shared");
+    noted("lb", 1_000, "note-shared");
+    noted("lone", 1_000, "note-lone");
+    const deduction = { memberId: "m1", type: "ADMIN_ADJUSTMENT", requestedById: "officer-1", approvedById: "treasurer-1", description: "Approved deduction" };
+    state.credits.push(
+      credit({ ...deduction, id: "shared", amountCents: -1_400, xeroCreditNoteId: "note-shared" }),
+      credit({ ...deduction, id: "lone-ok", amountCents: -1_000, xeroCreditNoteId: "note-lone" }),
+    );
+    // The journal holds 1,600 on the note, but the reserve may have taken up to 1,000 from la, which holds 600.
+    const reasons = new Map((await listUnjournaledCreditRows(db)).map((finding) => [finding.creditId, finding.reason]));
+    expect(reasons.get("shared")).toBe("over remaining");
+    expect(reasons.get("lone-ok")).toBe("unposted grant");
+    // The door, capped at the reserve's split (la 1,000 + lb 400), skips the same row for the same reason.
+    expect(await postMemberCreditDeduction(db, journal, { memberId: "m1", memberCreditId: "shared", cents: 1_400, approval: officer, reason: "r",
+      lots: { kind: "reserved", slices: [{ creditLotId: "la", cents: 1_000 }, { creditLotId: "lb", cents: 400 }] } })).toBe("over remaining");
+  });
+
   it("names why each row with no credit event was left, and omits a posted row and a reversed opening's negative", async () => {
     expect(await listUnjournaledCreditRows(db)).toEqual([]);
 
@@ -483,8 +526,8 @@ describe("the unjournaled credit census", () => {
       ["apply-none", "application", "no charge obligation"],
       ["later", "officer-grant", "unposted grant"],
       ["deducted", "write-down", "older unposted lot"],
-      ["cancelled", "write-down-reversal", "no linked write-down reversal"],
-      ["undone", "write-down-reversal", "no linked write-down reversal"],
+      ["cancelled", "write-down-reversal", "unposted write-down"],
+      ["undone", "write-down-reversal", "unposted write-down"],
       ["zero-applied", "application", "unposted grant"],
       ["age", "age-up", "unposted grant"],
       ["open-pos", "opening", "unposted grant"],

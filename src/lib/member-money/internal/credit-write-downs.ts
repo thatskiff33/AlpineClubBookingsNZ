@@ -1,10 +1,10 @@
 import type { MemberMoneyOrigin, Prisma } from "@prisma/client";
 import { compareOrdinal } from "@/lib/ordinal-order";
-import { signedCredit } from "./credit-caps";
 import type { CreditDeductionSlice, CreditLotSlice, CreditOfficerApproval } from "./credit-plan";
 import { approvalProblems, planCreditDeduction, planCreditMergeTransfer, planCreditOutsideSpend } from "./credit-plan";
 import {
   activePosting,
+  creditLotBalances,
   deductionLotWhere,
   lotFacts,
   sliceOfLot,
@@ -13,7 +13,7 @@ import {
   writeDownReversalSource,
   type CreditOrigin,
 } from "./credit-posting";
-import { slicesFromLots, type CreditSkipReason } from "./credit-skip-rules";
+import { slicesFromLots, slicesFromReserved, type CreditSkipReason } from "./credit-skip-rules";
 import { isBookingJournalInactive, type BookingJournalContext } from "./journal-activity";
 import { CREDIT_EVENT_KEY_PREFIX, memberMoneyEventKeys } from "./keys";
 import { postMemberMoneyEvent, reverseMemberMoneyJournal } from "./post";
@@ -99,7 +99,7 @@ export async function postMemberCreditDeduction(
   const reserved = lots.kind === "reserved" ? new Map(lots.slices.map((slice) => [slice.creditLotId, slice.cents])) : null;
   const where = reserved ? { id: { in: [...reserved.keys()] } } : deductionLotWhere(null, lots.kind === "cash" ? lots.xeroCashCreditId : null);
   const facts = await lotFacts(db, input.memberId, where);
-  const drawn = slicesFromLots(reserved ? facts.map((lot) => ({ ...lot, remaining: Math.min(lot.remaining, reserved.get(lot.id)!) })) : facts, input.cents);
+  const drawn = reserved ? slicesFromReserved(facts, reserved, input.cents) : slicesFromLots(facts, input.cents);
   if ("skip" in drawn) return skipped(drawn.skip, input.memberCreditId);
   await postMemberMoneyEvent(db, posting, planCreditDeduction({
     memberId: input.memberId, memberCreditId: input.memberCreditId, origin: "OFFICER", reason: input.reason,
@@ -243,15 +243,8 @@ export async function postMemberCreditMergeTransfer(
     where: { eventKey: memberMoneyEventKeys.mergeCredit(input.fromMemberId, input.toMemberId) }, select: { id: true },
   });
   if (posted) return null;
-  const lines = await tx.memberMoneyLine.groupBy({
-    by: ["creditLotId", "side"],
-    where: { account: "MEMBER_CREDIT", memberId: input.fromMemberId, creditLotId: { not: null } },
-    _sum: { amountCents: true },
-  });
-  const remaining = new Map<string, number>();
-  for (const line of lines) {
-    remaining.set(line.creditLotId!, (remaining.get(line.creditLotId!) ?? 0) + signedCredit({ side: line.side, amountCents: line._sum.amountCents ?? 0 }));
-  }
+  const balances = await creditLotBalances(tx, { memberId: input.fromMemberId });
+  const remaining = new Map([...balances].map(([creditLotId, byMember]) => [creditLotId, byMember.get(input.fromMemberId) ?? 0]));
   const held = [...remaining].filter(([, cents]) => cents > 0).map(([creditLotId]) => creditLotId);
   if (held.length === 0) return null;
   const moved = await tx.memberCredit.findMany({ where: { id: { in: held }, memberId: input.toMemberId }, select: { id: true } });

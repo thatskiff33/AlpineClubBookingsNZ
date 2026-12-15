@@ -55,6 +55,7 @@ import {
 } from "./xero-credit-note-spent-outside-app";
 import { outsideSpendCents, spendIsExplained } from "./xero-credit-note-outside-spend";
 import {
+  convergePairKey,
   creditNoteReleaseDescription,
   creditNoteWriteDownDescription,
   creditNoteWriteDownWhere,
@@ -129,7 +130,7 @@ function closeFailedAllocations(tx: Prisma.TransactionClient, match: Prisma.Xero
 /**
  * Did a converge run for this booking and note (#4338)? Its release (a marked
  * positive application to the booking) and its write-down (a marked negative row
- * stamped with the note) carry the same `outsideSpendConvergedAt`.
+ * stamped with the note) share `convergePairKey`.
  */
 async function convergeEvidenceExists(
   tx: Prisma.TransactionClient,
@@ -137,6 +138,7 @@ async function convergeEvidenceExists(
   bookingId: string,
   creditNoteId: string,
 ): Promise<boolean> {
+  const pairFields = { memberId: true, type: true, amountCents: true, appliedToBookingId: true, xeroCreditNoteId: true, approvedById: true, outsideSpendConvergedAt: true } as const;
   const releases = await tx.memberCredit.findMany({
     where: {
       memberId,
@@ -145,15 +147,15 @@ async function convergeEvidenceExists(
       amountCents: { gt: 0 },
       outsideSpendConvergedAt: { not: null },
     },
-    select: { outsideSpendConvergedAt: true },
+    select: pairFields,
   });
-  const releasedAt = releases.flatMap((r) => (r.outsideSpendConvergedAt ? [r.outsideSpendConvergedAt] : []));
-  if (releasedAt.length === 0) return false;
-  const writeDown = await tx.memberCredit.findFirst({
-    where: { ...creditNoteWriteDownWhere(memberId, [creditNoteId]), outsideSpendConvergedAt: { in: releasedAt } },
-    select: { id: true },
+  const releaseKeys = new Set(releases.flatMap((row) => convergePairKey(row) ?? []));
+  if (releaseKeys.size === 0) return false;
+  const writeDowns = await tx.memberCredit.findMany({
+    where: { ...creditNoteWriteDownWhere(memberId, [creditNoteId]), outsideSpendConvergedAt: { in: releases.flatMap((row) => row.outsideSpendConvergedAt ?? []) } },
+    select: pairFields,
   });
-  return writeDown !== null;
+  return writeDowns.some((row) => releaseKeys.has(convergePairKey(row) ?? ""));
 }
 
 export async function convergeCreditNoteSpentOutsideApp(input: ConvergeInput): Promise<ConvergeResult> {

@@ -1586,9 +1586,15 @@ Both modules and the census decide a skip with the same pure rules
   reverse whole posted batches, sourced to the undoing row
   (`reverses:<row>`); a deduction restore row so sourced is not an unposted
   lot. An undo no whole batch matches skips (`unposted write-down`,
-  `partial un-spend`). A cancelled deduction's restore row does not name its
-  original debit. Without a reversal link the census reports that missing link,
-  not that the debit never posted: it may have posted before a member merge.
+  `partial un-spend`). The census judges each such row by the door's own rule:
+  an own-money withdrawal and an opening reversal by `grantReversalSkip`, a
+  noted deduction by the reserve's per-lot caps (`slicesFromReserved`). Where
+  several lots share the note the split is not stored, so the census reports
+  `over remaining` unless every lot still holds the most the reserve could have
+  taken from it, a stated limit. A cancelled deduction's restore row does not
+  name its original debit, so the census reports `unposted write-down`, the
+  door's word; where a merge moved that debit the door says `merged member`,
+  which the census cannot tell apart.
 - R22: the converge gives the booking's application back (R10, origin XERO),
   then writes the note's lot down, only if that give-back posted; the mirror
   writes down and undoes the same lot. The census checks that lot, not the

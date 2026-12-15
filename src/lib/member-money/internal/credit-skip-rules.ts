@@ -20,9 +20,9 @@ export const CREDIT_SKIP_REASONS = [
   "unjournaled give-back",
   "over the live charge",
   "merged member",
-  // M5c: a reversal whose write-down the journal never took, and an undone outside spend no whole batch matches.
+  // M5c: a reversal whose write-down the journal never took (or, for the census, whose restore row names no
+  // write-down it reverses), and an undone outside spend no whole batch matches.
   "unposted write-down",
-  "no linked write-down reversal",
   "partial un-spend",
   // M5c: an officer's grant or deduction whose request lacks a reason (a description of spaces) or a person.
   "incomplete approval",
@@ -71,6 +71,47 @@ export function slicesFromLots(lots: readonly LotFact[], cents: number): { slice
   }
   if (need > 0 || slices.length === 0) return { skip: "over remaining" };
   return { slices };
+}
+
+/**
+ * A deduction row's lots, each capped at the cents the reserve took from it (`reserveNotedCreditDeduction`'s
+ * slices), then walked as `slicesFromLots`. A lot the reserve did not name gives nothing.
+ */
+export function slicesFromReserved(lots: readonly LotFact[], reserved: ReadonlyMap<string, number>, cents: number): { slices: CreditLotSlice[] } | { skip: CreditSkipReason } {
+  return slicesFromLots(lots.map((lot) => ({ ...lot, remaining: Math.min(lot.remaining, reserved.get(lot.id) ?? 0) })), cents);
+}
+
+/**
+ * The census's reading of a noted deduction row when several lots share the note: the reserve's per-lot split is
+ * not stored (`AdminCreditDeductionCorrectionLine` keeps the first lot and the total), so the row is reported
+ * postable only when every funding lot still holds the most the reserve could have taken from it, the lesser of
+ * the row and the lot (`bound`). Otherwise `over remaining`, which may report a skip the door would not make
+ * (a stated limit), never a post it would refuse.
+ */
+export function unknownSplitSkip(lots: readonly (LotFact & { bound: number })[]): CreditSkipReason | null {
+  if (lots.length === 0) return "over remaining";
+  if (lots.some((lot) => !lot.posted)) return "older unposted lot";
+  return lots.every((lot) => lot.remaining >= lot.bound) ? null : "over remaining";
+}
+
+/** A posted grant as its reversal reads it; null when the journal never took the grant. */
+export interface GrantJournalFact {
+  reversed: boolean;
+  /** The members its `MEMBER_CREDIT` credit lines name. A merge moves the lot row, never these lines. */
+  lineMemberIds: readonly (string | null)[];
+  grantedCents: number;
+}
+
+/**
+ * Whether a whole-grant reversal (an opening batch's reversal, an own-money withdrawal) posts for `memberId`, the
+ * member whose key the caller holds: `reversed` when it already has (nothing to post), or why it skips. The door
+ * and the census both decide by this.
+ */
+export function grantReversalSkip(grant: GrantJournalFact | null, memberId: string, lotRemaining: number): CreditSkipReason | "reversed" | null {
+  if (!grant) return "unposted grant";
+  if (grant.reversed) return "reversed";
+  if (grant.lineMemberIds.some((lineMemberId) => lineMemberId !== memberId)) return "merged member";
+  return lotRemaining === grant.grantedCents ? null : "over remaining";
 }
 
 /**
