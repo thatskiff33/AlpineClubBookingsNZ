@@ -281,6 +281,23 @@ describe("the hand-back a cancel before the first plan could not make (#5204)", 
     expect(db.memberCreditCashReturn.create).toHaveBeenCalledWith({ data: expect.objectContaining({ restorationCreditId: "restore_1", amountCents: 4_000 }) });
   });
 
+  // ALP-916: a booking carrying a pre-marker restore and a marked one needs a second cancel, which
+  // CANCELLED being terminal rules out. Were it to happen, the marked row is the latest cancel's,
+  // whichever row is older, so the hand-back returns to it and not to the earlier one.
+  for (const [name, unmarkedAt] of [["older", "2026-06-01T00:00:00.000Z"], ["newer", "2026-07-01T00:00:00.000Z"]] as const) {
+    it(`hands back to the marked restore when an unmarked one, ${name}, sits beside it`, async () => {
+      const rows = [
+        cancellationRestoreRow({ bookingId: "b1", marked: false, id: "restore_old", createdAt: new Date(unmarkedAt) }),
+        cancellationRestoreRow({ bookingId: "b1", marked: true, id: "restore_1", createdAt: new Date("2026-06-15T00:00:00.000Z") }),
+      ];
+      const { db, tx } = ledger(null, memberCreditReads(rows));
+      const pastRestoreLot: AppliedCreditLot = { ...restoreLot, memberCreditId: "restore_old", remainingCents: 1_000 };
+
+      await expect(handBackRestoreAheadOfFirstPlan(tx, "b1", false, [lot(10_000), pastRestoreLot, restoreLot], plan())).resolves.toBe(4_000);
+      expect(db.memberCreditCashReturn.create).toHaveBeenCalledWith({ data: expect.objectContaining({ restorationCreditId: "restore_1", amountCents: 4_000 }) });
+    });
+  }
+
   it("never hands back cents this plan itself draws from the restore, so the row is not drawn twice", async () => {
     const { tx, slices } = ledger({ id: "restore_1" });
     const drawsRestore = plan({ mintSlices: [{ memberCreditId: "restore_1", creditType: CreditType.CANCELLATION_REFUND, openingCredit: false, amountCents: 1_500 }] });

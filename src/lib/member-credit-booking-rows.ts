@@ -181,32 +181,15 @@ export function isCancellationCreditRestoreOf(
 }
 
 /**
- * `isCancellationCreditRestoreRow` as a query, for ONE booking's restore rows:
- * the marker naming the booking, or - for a restore written before the marker
- * existed, so carrying none - type `CANCELLATION_REFUND`, the booking as source
- * and the restore description. Built from the same constants, and asking the
- * same as `isCancellationCreditRestoreOf` above, so the two cannot drift.
- */
-export function cancellationCreditRestoreWhere(bookingId: string) {
-  return {
-    OR: [
-      { restoredFromBookingId: bookingId },
-      {
-        restoredFromBookingId: null,
-        sourceBookingId: bookingId,
-        type: CANCELLATION_REFUND_CREDIT_TYPE,
-        description: { startsWith: RESTORED_CREDIT_PREFIX },
-      },
-    ],
-  } satisfies Prisma.MemberCreditWhereInput;
-}
-
-/**
- * `cancellationCreditRestoreWhere` for a batch of bookings: the same two
- * branches, each over the list. Map a row back to its booking with
- * `restoredBookingIdOf`, which a row of the first branch answers by its marker
- * and a row of the second by its source, as here. Reader: the settled-by-cancel
- * rule's batch form (`xero-applied-credit-ledger-state.ts`).
+ * `isCancellationCreditRestoreRow` as a query, for a list of bookings' restore
+ * rows: the marker naming one of them, or - for a restore written before the
+ * marker existed, so carrying none - type `CANCELLATION_REFUND`, one of them as
+ * source and the restore description. Built from the same constants, and asking
+ * the same as `isCancellationCreditRestoreOf` above, so the two cannot drift.
+ * Map a row back to its booking with `restoredBookingIdOf`, which a row of the
+ * first branch answers by its marker and a row of the second by its source, as
+ * here. Reader: the settled-by-cancel rule's batch form
+ * (`xero-applied-credit-ledger-state.ts`).
  */
 export function cancellationCreditRestoresWhere(bookingIds: readonly string[]) {
   return {
@@ -220,6 +203,14 @@ export function cancellationCreditRestoresWhere(bookingIds: readonly string[]) {
       },
     ],
   } satisfies Prisma.MemberCreditWhereInput;
+}
+
+/**
+ * `cancellationCreditRestoresWhere` for ONE booking: the same query over a
+ * one-item list, so there is a single definition of the rule (`INV-SSOT`).
+ */
+export function cancellationCreditRestoreWhere(bookingId: string) {
+  return cancellationCreditRestoresWhere([bookingId]);
 }
 
 /**

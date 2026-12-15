@@ -803,11 +803,11 @@ export async function repairAccountCreditAllocationBusinessState(
       await assertNoAppliedCreditDeallocationFence(payment.id, tx);
       // #3792 (INV-PAY-019): a cancelled booking whose applied credit was given
       // back has a restore row, marked or written before the 8 Jul 2026 marker
-      // (`cancellationCreditRestoreWhere`, ALP-916; a re-cancel may leave one of
-      // each, summed). Its member ledger is settled: a provider allocation change
-      // must neither credit the member again nor debit them. Every BOOKING_APPLIED
-      // amount write below is refused for it and an operator alerted instead. A
-      // live booking has none, so a genuine Xero change still reaches the ledger.
+      // (`cancellationCreditRestoreWhere`, ALP-916; two need a second cancel, not
+      // possible while CANCELLED is terminal, and would be summed). Its ledger is
+      // settled: a provider allocation change must neither credit nor debit the
+      // member. Every BOOKING_APPLIED amount write below is refused for it and an
+      // operator alerted. A live booking has none: a real Xero change applies.
       const restoreRows = await tx.memberCredit.findMany({ where: cancellationCreditRestoreWhere(payment.bookingId), select: { amountCents: true } });
       const restoredFromThisBooking = restoreRows.length === 0 ? null : { amountCents: restoreRows.reduce((sum, row) => sum + row.amountCents, 0) };
 

@@ -118,10 +118,11 @@ const NOT_A_USE_ORDER: Record<string, string> = {
   "src/lib/subject-access-export-sections.ts > readMemberSections":
     "#4915: lists the subject's own credit rows, oldest first, in their privacy access file; " +
     "a read-only copy for the member, and no lot is used, allocated or minted from it.",
-  "src/lib/xero-cash-credit-slices.ts > oldestCancellationRestore":
-    "ALP-916: finds a booking's cancellation restore row, marked or written before the marker, oldest " +
-    "first only so a reinstated and re-cancelled booking carrying both answers the same each time; it " +
-    "names the restore the hand-back returns to, and the planner's lots still come from the loader.",
+  "src/lib/xero-cash-credit-slices.ts > latestCancellationRestore":
+    "ALP-916: finds a booking's cancellation restore row, marked or written before the marker. Two " +
+    "would need a second cancel, impossible while CANCELLED is terminal; were there two, the marked " +
+    "row is the latest cancel's, so it is read first, then the newest. It names the restore the " +
+    "hand-back returns to, and the planner's lots still come from the loader.",
 };
 
 /**
