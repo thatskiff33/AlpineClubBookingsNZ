@@ -4,6 +4,7 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AdminPermissionMatrix } from "@/lib/admin-permissions";
+import { ownAddressWrites, startAt } from "@/test/own-address";
 
 // ---------------------------------------------------------------------------
 // The tabs that hold a merged page (S1 #4796), on their real pages.
@@ -25,12 +26,9 @@ vi.mock("next-auth/react", () => ({
   }),
 }));
 
-let searchParams = new URLSearchParams();
-const routerReplace = vi.fn();
-vi.mock("next/navigation", () => ({
-  usePathname: () => "/",
-  useRouter: () => ({ replace: routerReplace, push: vi.fn(), refresh: vi.fn() }),
-  useSearchParams: () => searchParams,
+vi.mock("next/navigation", async () => ({
+  ...(await import("@/test/own-address")).addressNavigation,
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn() }),
 }));
 
 function matrix(overrides: Partial<AdminPermissionMatrix>): AdminPermissionMatrix {
@@ -78,8 +76,7 @@ afterEach(async () => {
   });
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-  routerReplace.mockReset();
-  searchParams = new URLSearchParams();
+  startAt("/");
   sessionMatrix = null;
 });
 
@@ -113,7 +110,7 @@ describe("Family Groups' Suggestions tab", () => {
   });
 
   it("opens on Suggestions at ?tab=suggestions, read-only for a membership:view admin", async () => {
-    searchParams = new URLSearchParams("tab=suggestions");
+    startAt(`${adminHref("family-groups")}?tab=suggestions`);
     sessionMatrix = matrix({ membership: "view" });
     render(<FamilyGroupsPage />);
 
@@ -126,7 +123,7 @@ describe("Family Groups' Suggestions tab", () => {
   });
 
   it("lets a membership:edit admin act on Suggestions", async () => {
-    searchParams = new URLSearchParams("tab=suggestions");
+    startAt(`${adminHref("family-groups")}?tab=suggestions`);
     sessionMatrix = matrix({ membership: "edit" });
     render(<FamilyGroupsPage />);
 
@@ -137,15 +134,14 @@ describe("Family Groups' Suggestions tab", () => {
   });
 
   it("puts the tab in the URL, keeping the rest of the query and dropping ?edit", async () => {
-    searchParams = new URLSearchParams("edit=g1&q=smith");
+    startAt(`${adminHref("family-groups")}?edit=g1&q=smith`);
     sessionMatrix = matrix({ membership: "edit" });
     render(<FamilyGroupsPage />);
 
     const tab = await screen.findByRole("tab", { name: "Suggestions" });
+    const writes = ownAddressWrites();
     fireEvent.mouseDown(tab);
-    expect(routerReplace).toHaveBeenCalledWith(`${adminHref("family-groups")}?q=smith&tab=suggestions`, {
-      scroll: false,
-    });
+    expect(writes.addresses()).toContain(`${adminHref("family-groups")}?q=smith&tab=suggestions`);
   });
 });
 
@@ -177,7 +173,7 @@ describe("Cancellation Requests' Settings tab", () => {
   });
 
   it("opens on Settings at ?tab=settings, read-only for a membership:view admin", async () => {
-    searchParams = new URLSearchParams("tab=settings");
+    startAt(`${adminHref("membership-cancellations")}?tab=settings`);
     sessionMatrix = matrix({ membership: "view" });
     render(<MembershipCancellationsPage />);
 
@@ -191,7 +187,7 @@ describe("Cancellation Requests' Settings tab", () => {
   });
 
   it("lets a membership:edit admin change the settings", async () => {
-    searchParams = new URLSearchParams("tab=settings");
+    startAt(`${adminHref("membership-cancellations")}?tab=settings`);
     sessionMatrix = matrix({ membership: "edit" });
     render(<MembershipCancellationsPage />);
 
@@ -202,7 +198,7 @@ describe("Cancellation Requests' Settings tab", () => {
   });
 
   it("links Email Messages only for an admin who can open it (support)", async () => {
-    searchParams = new URLSearchParams("tab=settings");
+    startAt(`${adminHref("membership-cancellations")}?tab=settings`);
     sessionMatrix = matrix({ membership: "edit" });
     render(<MembershipCancellationsPage />);
     await screen.findByRole("button", { name: /Save Cancellation Settings/i });
@@ -219,13 +215,13 @@ describe("Cancellation Requests' Settings tab", () => {
   });
 
   it("goes back to Requests with no tab in the URL", async () => {
-    searchParams = new URLSearchParams("tab=settings&x=1");
+    startAt(`${adminHref("membership-cancellations")}?tab=settings&x=1`);
     sessionMatrix = matrix({ membership: "edit" });
     render(<MembershipCancellationsPage />);
 
-    fireEvent.mouseDown(await screen.findByRole("tab", { name: "Requests" }));
-    expect(routerReplace).toHaveBeenCalledWith(`${adminHref("membership-cancellations")}?x=1`, {
-      scroll: false,
-    });
+    const tab = await screen.findByRole("tab", { name: "Requests" });
+    const writes = ownAddressWrites();
+    fireEvent.mouseDown(tab);
+    expect(writes.addresses()).toContain(`${adminHref("membership-cancellations")}?x=1`);
   });
 });
