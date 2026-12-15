@@ -627,7 +627,7 @@ async function releaseCancelledRefundCreditNotePointer(
   client: Prisma.TransactionClient,
   link: XeroObjectLinkInput,
 ): Promise<void> {
-  // #3880: never a per-refund note; the repair's repoint makes the same choice.
+  // #3880, INV-ADDPAY-041: never a per-refund or voided note; the repair's repoint makes the same choice.
   const newestLive = await newestLiveCanonicalRefundNoteId(link.localId, client, link.xeroObjectId);
 
   await client.payment.updateMany({

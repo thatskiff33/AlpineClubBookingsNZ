@@ -5,7 +5,7 @@
 ## Plan Deviation
 
 - None — built to the approved Sekreton ALP-923 plan. Engineering refinements inside it, none material:
-  - The repoint's choice of note is one shared helper, `newestLiveCanonicalRefundNoteId` (`xero-refund-note-adoption.ts`), which the funnel's pointer release after a void now calls too, instead of the repair filtering `neverCanonicalRefundNoteIds` itself (Opus review finding 1, INV-SSOT). Same population, order and exclusions as the release had.
+  - The repoint's choice of note is one shared helper, `newestLiveCanonicalRefundNoteId` (`xero-refund-note-adoption.ts`), which the funnel's pointer release after a void now calls too (Opus review finding 1, INV-SSOT). It excludes the notes `neverCanonicalRefundNoteIds` names, the same set `adoptCanonicalRefundNote` refuses (lane fix round, 16 Dec 2026), so a note is judged across all its links: a note with one clean active link but another link recording it voided or per-refund is now passed over by the release too, where the old per-link check would have picked it.
   - The new race file is also listed in `scripts/ci/kept-change-realdb.sh`, so Sekreton's own realdb gate runs it, as #5310's proof is.
   - The operator runbook (`docs/xero/ARCHITECTURE.md`, "Repairing Stripe refund-note links (#2901)") gains one sentence on the lock.
 

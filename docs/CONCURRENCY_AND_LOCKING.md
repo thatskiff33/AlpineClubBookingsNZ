@@ -9278,7 +9278,9 @@ link, the order of the create's record, an explicit void and the adopters).
 One payment per transaction, so one row and no sort. The repoint takes the
 newest remaining active note that may be the payment's one note (never a
 per-refund or voided note, `newestLiveCanonicalRefundNoteId`, the choice the
-void's own pointer release makes) and writes it through
+void's own pointer release makes; it excludes the notes
+`neverCanonicalRefundNoteIds` names, the set `adoptCanonicalRefundNote` refuses,
+so the two never disagree) and writes it through
 `adoptCanonicalRefundNote` under that row; none, or a refusal, writes null,
 never the deactivated note. The statement is the existing helper, so the
 row-lock inventory and `INV-LOCK-003`'s Tier-2 registry are unchanged, and the
