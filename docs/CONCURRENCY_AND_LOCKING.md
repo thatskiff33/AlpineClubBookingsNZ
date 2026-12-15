@@ -5179,7 +5179,9 @@ re-reads the refund row and the debt and inserts the row refused, at the
 status Stripe reported (such as `failed` or `canceled`). The record
 takes the same two locks, so it either wrote its row first (the refusal then
 takes the ordinary path above) or finds the row refused and leaves the debt
-owed.
+owed. Both orders are proven on real PostgreSQL in
+`organiser-child-refund.realdb.test.ts`, the first with the webhook queued on
+`lock(1)` behind the record.
 
 **#3956 adds a fourth writer of a child refund debt, and no key: a refund
 appeal's approval (`INV-PAY-123`).** `PUT /api/admin/refund-requests/[id]#1`
