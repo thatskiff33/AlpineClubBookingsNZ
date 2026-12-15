@@ -430,6 +430,17 @@ export function expandStayEnvelopeToNightKeys(
   return keys;
 }
 
+/** Inverse of {@link expandStayEnvelopeToNightKeys}, its ends found by date since
+ *  stored nights arrive in any order (INV-MOD-004); `null` for none (#2800). */
+export function deriveStayEnvelopeFromNights(
+  nights: ReadonlyArray<Date>,
+): { stayStart: Date; stayEnd: Date } | null {
+  const sorted = [...nights].sort((a, b) => a.getTime() - b.getTime());
+  const [first, last] = [sorted[0], sorted.at(-1)];
+  if (first === undefined || last === undefined) return null;
+  return { stayStart: first, stayEnd: addDaysDateOnly(last, 1) };
+}
+
 /**
  * The explicit night set a guest carries, sorted — or `null` when they carry
  * none and a caller would have to fall back to the envelope.
