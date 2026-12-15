@@ -222,7 +222,7 @@ export function buildEntranceFeeLineItem(
 /**
  * #1931 (E5): the reference the OLD classifier would have produced when its
  * label differs (label-flipped cohorts), or null, for the dual-read below.
- * Both references are checked first, so one Xero cannot search for exactly
+ * Both references are checked here: one Xero cannot search for exactly
  * throws before the contact step or an operation row, with nothing found or
  * created (`xero-where.ts`).
  */
