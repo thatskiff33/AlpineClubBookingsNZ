@@ -552,6 +552,7 @@ describe("server-only boundary self-test: adjudication", () => {
       "Import trace:",
       " [Client Component Browser]:",
       BROWSER_ENTRIES,
+      `    ${FIXTURE_PAGE} [Server Component]`,
       "",
       "",
     ].join("\n");
