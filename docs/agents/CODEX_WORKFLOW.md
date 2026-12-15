@@ -262,7 +262,7 @@ migration and E2E gates before merge. What a Sekreton lane owns on GitHub, from
 its claim to the merge, is in
 [`COORDINATION.md`](COORDINATION.md#lanes-and-assignments) (#4392).
 
-The PostgreSQL checks use the PostgreSQL setup installs and a fresh,
+The PostgreSQL checks use what setup installs and a fresh,
 loopback-only cluster that `scripts/ci/disposable-postgres.sh` starts and stops
 (its header covers root and tool discovery). A missing binary fails explicitly;
 unit-shard success is not database evidence. `kept-change-realdb` runs
