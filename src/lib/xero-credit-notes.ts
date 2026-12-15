@@ -586,7 +586,7 @@ export async function createXeroCreditNote(
       !perRefundNote &&
       payment.xeroRefundCreditNoteId !== existingCreditNoteId
     ) {
-      await adoptExistingRefundNote({ paymentId, creditNoteId: existingCreditNoteId });
+      await adoptExistingRefundNote({ paymentId, creditNoteId: existingCreditNoteId }, payment.xeroRefundCreditNoteId);
     }
 
     await upsertXeroObjectLink({

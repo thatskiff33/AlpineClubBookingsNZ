@@ -6,7 +6,6 @@ import {
   type SeasonRateData,
 } from "@/lib/pricing";
 import {
-  addDaysDateOnly,
   parseDateOnly,
 } from "@/lib/date-only";
 import {
@@ -19,6 +18,7 @@ import {
   expandStayEnvelopeToNightKeys,
   getExplicitGuestBedNightKeys,
 } from "@/lib/booking-guest-stay-ranges";
+import { deriveStayEnvelopeFromNightKeys } from "@/lib/stay-envelope-from-nights";
 import type { MemberGuestConsentGuestFields } from "@/lib/member-guest-add-policy";
 import { bookingDiscountCents, bookingFinalPriceCents } from "@/lib/booking-final-price";
 import {
@@ -390,23 +390,19 @@ function pricePartyNights(
     return pricedByParticipant;
   }
 
-  const allNightKeys = occupied
-    .flatMap(({ participant }) => [...participant.nightKeys])
-    .sort();
-  // Both ends of the pass envelope. Every occupied participant has at least one
-  // night, so the list is non-empty here; with no night there is no envelope to
-  // price and nothing to price it for (#2800, INV-DATE).
-  const firstNightKey = allNightKeys[0];
-  const lastNightKey = allNightKeys.at(-1);
-  if (firstNightKey === undefined || lastNightKey === undefined) {
+  // The pass envelope. Every occupied participant has at least one night, so
+  // it exists here; with no night there is no envelope to price and nothing to
+  // price it for (#2800, INV-DATE).
+  const passEnvelope = deriveStayEnvelopeFromNightKeys(
+    occupied.flatMap(({ participant }) => [...participant.nightKeys]),
+  );
+  if (passEnvelope === null) {
     return pricedByParticipant;
   }
-  const firstNight = parseDateOnly(firstNightKey);
-  const lastNight = parseDateOnly(lastNightKey);
 
   const breakdown = calculateBookingPrice(
-    firstNight,
-    addDaysDateOnly(lastNight, 1),
+    passEnvelope.stayStart,
+    passEnvelope.stayEnd,
     occupied.map(({ participant }) => ({
       ageTier: participant.guest.ageTier,
       isMember: participant.guest.isMember,
@@ -792,14 +788,11 @@ export function buildInProgressGuestRangePlan(
     // stopped adding up to its total. Identical to the stored envelope for every
     // guest whose envelope agrees with its rows, and for the envelope fallback
     // by construction.
-    const firstHeldNightKey = heldNightKeys[0];
-    const lastHeldNightKey = heldNightKeys.at(-1);
-    const heldStart =
-      firstHeldNightKey !== undefined ? parseDateOnly(firstHeldNightKey) : stayStart;
-    const heldEndExclusive =
-      lastHeldNightKey !== undefined
-        ? addDaysDateOnly(parseDateOnly(lastHeldNightKey), 1)
-        : storedStayEnd;
+    const { stayStart: heldStart, stayEnd: heldEndExclusive } =
+      deriveStayEnvelopeFromNightKeys(heldNightKeys) ?? {
+        stayStart,
+        stayEnd: storedStayEnd,
+      };
     // #4317 (INV-MOD-028): what each night this guest holds is worth, read from
     // the stored rows and total by `valueStrandNights`. Every held night has a
     // value, and it is used in BOTH windows below, so a night given back is
@@ -1048,13 +1041,12 @@ export function buildInProgressGuestRangePlan(
     // route with "Failed to modify booking" (#1888 keeps raw messages off the
     // wire). Making the edit panel explain this properly is a UI change, not
     // this function's to make.
-    const lastRemainingNightKeys = existingNightPlans
-      .filter((entry) => !entry.removedFromFuture)
-      .flatMap((entry) => entry.proposedNightKeys)
-      .sort();
-    const lastRemainingNightKey =
-      lastRemainingNightKeys[lastRemainingNightKeys.length - 1];
-    if (lastRemainingNightKey !== undefined) {
+    const remainingEnvelope = deriveStayEnvelopeFromNightKeys(
+      existingNightPlans
+        .filter((entry) => !entry.removedFromFuture)
+        .flatMap((entry) => entry.proposedNightKeys),
+    );
+    if (remainingEnvelope !== null) {
       // The morning after the last night anybody still holds — CLAMPED to
       // `editableFrom`, because a check-out before it is refused by this
       // function's own first guard and by `resolveTargetDates` before that
@@ -1068,10 +1060,7 @@ export function buildInProgressGuestRangePlan(
       // and the #2736 wording is byte-identical because its own suggestion
       // already equalled editableFrom.
       const workableCheckOut = dateOnlyKey(
-        maxDate(
-          addDaysDateOnly(parseDateOnly(lastRemainingNightKey), 1),
-          editableFrom
-        )
+        maxDate(remainingEnvelope.stayEnd, editableFrom)
       );
       throw new Error(
         `No remaining guest is booked for a night on or after ${dateOnlyKey(editableFrom)}, ` +

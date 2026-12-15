@@ -146,7 +146,7 @@ import {
   type MemberGuestAddActor,
   type MemberGuestConsentColumns,
 } from "@/lib/member-guest-consent";
-import { deriveStayEnvelopeFromNights } from "@/lib/booking-guest-stay-ranges";
+import { deriveStayEnvelopeFromNights } from "@/lib/stay-envelope-from-nights";
 import { formatDateOnly } from "@/lib/date-only";
 import { storedDateOnly } from "@/lib/stored-calendar-day";
 import { getLodgeCapacity } from "@/lib/lodge-capacity";

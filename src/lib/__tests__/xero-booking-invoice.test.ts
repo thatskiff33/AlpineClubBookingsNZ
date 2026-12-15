@@ -16,6 +16,9 @@ const mocks = vi.hoisted(() => {
     // #3980 review C3: the link's write is guarded on it being unset, then the
     // fee is read back under its lock.
     payment: {
+      // ALP-917: an existing note's adoption re-reads the pointer under the
+      // Payment row; it reads the global client's payment fixture.
+      findUnique: vi.fn((args: unknown) => prisma.payment.findUnique(args)),
       update: vi.fn(),
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       findUniqueOrThrow: vi.fn().mockResolvedValue({ changeFeeCents: 0, bookingId: "booking_1", xeroInvoiceId: null }),
