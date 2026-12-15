@@ -258,6 +258,23 @@ describe("POST /api/cron/payments", () => {
   });
 
   it.each([
+    [{ outcome: "backlogged", pending: 200 }, /^200 Stripe fee and payout postings already wait in the Xero outbox/],
+    [{ outcome: "queued", queued: { fees: 0, payouts: 1, payoutReturns: 0 }, alreadyClaimed: 0, skipped: [], truncated: false,
+      waiting: [{ kind: "fees", missing: ["Stripe Fees account mapping (stripeFees)"] }] }, /^Stripe fees were not queued: Stripe Fees account mapping \(stripeFees\) not set\./],
+    [{ outcome: "queued", queued: { fees: 2, payouts: 0, payoutReturns: 0 }, alreadyClaimed: 0, skipped: [], truncated: true, waiting: [] }, /stopped at its limit/],
+  ])("records a Xero poster pass that met a backlog, an unset setting or its limit as a warning (#4997)", async (pass, warning) => {
+    mockEnqueueStripeXeroPostings.mockResolvedValueOnce(pass);
+    const { POST } = await import("@/app/api/cron/payments/route");
+    const response = await POST(authorisedRequest("http://localhost/api/cron/payments?task=recovery"));
+    expect(response.status).toBe(200);
+    const run = mockCronJobRunCreate.mock.calls
+      .map(([arg]) => (arg as { data: { jobName: string; status: string; resultSummary: Record<string, unknown> } }).data)
+      .find((recorded) => recorded.jobName === "stripe-xero-postings");
+    expect(run?.status).toBe("SUCCESS");
+    expect(run?.resultSummary.warning).toMatch(warning);
+  });
+
+  it.each([
     [{ outcome: "posted", candidates: 3, truncated: false, posted: { fees: 1, payouts: 0, payoutReturns: 0 }, skipped: [],
       refused: [{ id: "txn-1", problem: "member-money posting conflict" }, { id: "txn-2", problem: "member-money posting conflict" }] }, /^2 Stripe fee or payout posting\(s\) were refused/],
     [{ outcome: "posted", candidates: 500, truncated: true, skipsOrRefusalsFilledWindow: false, posted: { fees: 500, payouts: 0, payoutReturns: 0 }, skipped: [], refused: [] }, /stopped at its limit of 500/],
