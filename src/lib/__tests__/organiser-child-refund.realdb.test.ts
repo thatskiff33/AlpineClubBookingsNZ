@@ -55,10 +55,12 @@
 import type Stripe from "stripe";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
+import { moneyOutsideLedgerSnapshot } from "./support/money-outside-ledger-snapshot";
 
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { cardRefundPaidAnotherWayOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
+import { RESTORED_CREDIT_PREFIX } from "@/lib/member-credit-booking-rows";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -571,6 +573,36 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
       expect(findings).toEqual([
         expect.objectContaining({ bookingId: CHILDREN[2], classification: "unbacked", unexplainedCents: 1_000 }),
       ]);
+    });
+
+    it("a cancellation's restore is never joiner account credit, written before the marker (8 Jul 2026) or after; credit minted beside it still is", async () => {
+      const { child, payment } = B;
+      // The suite's clock is frozen at 1 Jul 2026: a restore dated now is one from before the marker.
+      const restore = { memberId: MEMBER_ID, sourceBookingId: child, type: "CANCELLATION_REFUND" as const, amountCents: 1_000, createdAt: new Date(), description: `${RESTORED_CREDIT_PREFIX} ${child}` };
+      const found = async () => {
+        const before = await moneyOutsideLedgerSnapshot(prisma, MEMBER_ID, child);
+        const finding = (await audit.findUnbackedOrganiserChildRefundMirrors(prisma)).find((row) => row.bookingId === child);
+        // A report: it moved no credit, payment, refund or Xero row.
+        expect(await moneyOutsideLedgerSnapshot(prisma, MEMBER_ID, child)).toEqual(before);
+        return finding;
+      };
+      await prisma.payment.update({ where: { id: payment }, data: { refundedAmountCents: 1_000 } });
+      try {
+        const unmarked = await prisma.memberCredit.create({ data: restore });
+        expect(unmarked.restoredFromBookingId).toBeNull();
+        expect(await found()).toMatchObject({ classification: "unbacked", accountCreditCents: 0, unexplainedCents: 1_000 });
+
+        await prisma.memberCredit.update({ where: { id: unmarked.id }, data: { restoredFromBookingId: child } });
+        expect(await found()).toMatchObject({ classification: "unbacked", accountCreditCents: 0, unexplainedCents: 1_000 });
+
+        // The same booking, type and marker-less shape, but not a restore: it explains the mirror.
+        await prisma.memberCredit.update({ where: { id: unmarked.id }, data: { restoredFromBookingId: null } });
+        await prisma.memberCredit.create({ data: { ...restore, description: "Cancellation refund to account" } });
+        expect(await found()).toMatchObject({ classification: "joiner-account-credit", accountCreditCents: 1_000, unexplainedCents: 0 });
+      } finally {
+        await prisma.memberCredit.deleteMany({ where: { sourceBookingId: child } });
+        await prisma.payment.update({ where: { id: payment }, data: { refundedAmountCents: 0 } });
+      }
     });
 
     it("never re-promises refunded money once a reconcile or a stale Xero repair zeroes the mirror (10000 / 4000 / -> 0)", async () => {

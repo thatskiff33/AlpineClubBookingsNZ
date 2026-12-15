@@ -650,6 +650,10 @@ verified aggregate) and **`INV-MOD-058`** (an edit's stored lines).
   **A restore is not a reversal.** Restores are tiered by policy, so one can
   be less than was applied; it posts `CREDIT_ISSUED` for exactly the restore,
   anchored on the `CANCELLATION` because it returns credit already spent.
+  Which row is the restore is one test, `isCancellationCreditRestoreRow`
+  (`INV-SSOT`): the marker, or, written before 8 Jul 2026, its type and
+  description. The back-post's kept replay, the census (`INV-MONEY-037`) and
+  the organiser-child refund audit all ask it, never the marker alone.
 
   **A hand-back posts `BANK_REFUND`** when a task completes on the
   `local-allocation` route, keyed `handback:<taskId>`, naming the officer, by
