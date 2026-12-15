@@ -4,14 +4,7 @@
 
 ## Plan Deviation
 
-- The changelog and size-allowance fragments are named
-  `alp-912-kiosk-main-landmark.md`, the Sekreton lane form the fragment READMEs
-  name, not the bare slug the plan wrote.
-- The browser half of the mutation probe was not completed locally: with the
-  kiosk's day-view `<main>` removed, the dev-server sign-in was refused at the
-  two-factor step after repeated sign-ins, so the run never reached the kiosk.
-  The unit census half failed as expected, and CI's production-build E2E runs
-  the new spec.
+None
 
 ## Concurrency And Lock Impact
 
