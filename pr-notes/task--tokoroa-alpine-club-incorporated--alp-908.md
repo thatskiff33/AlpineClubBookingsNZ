@@ -29,3 +29,11 @@ NOT READY on Lows and Nits only; no Critical, High or Medium. All seven items ar
 - 7 (Nit), `docs/ai-diagnostics/e2e-matrix.md` row 14: FIXED (`db866186ca`). The row now covers the key-card save and the read-only view.
 
 Stated limit: the browser spec was type-checked (`tsconfig.e2e.json`) and passes the server-only reach census, but was not run here, because this sandbox cannot start the E2E Docker stack. PR CI runs it.
+
+## PR CI findings (Playwright E2E, job 152671158043 at cdc0f909ca, 16 Dec 2026)
+
+- `e2e/ai-diagnostics.spec.ts:352`, the read-only officer test, failed its axe audit: `color-contrast` (serious) on the read-only budget input, 4.21:1 against the 4.5:1 minimum. Cause: `read-only:opacity-60` on that input in `diagnostics-budget-card.tsx`, older than this PR but first audited as a view-only officer by this PR's test. FIXED (`8c634ff833`): the class is removed; the view-only notice and the disabled Save still say it cannot be changed. The budget card's unit test now checks the read-only input carries no opacity class and is not disabled; restoring the class makes it fail. The rule is not excluded and no retry is added.
+- `e2e/ai-diagnostics.spec.ts:307`, the Full Admin save test, was flaky (`page.waitForResponse` timed out, then passed on a retry). Cause: when the stored sign-in was stale, the first POST was refused and "Confirm it's you" opened, but an event wait never runs the `answerConfirmItsYou` handler (docs/E2E_PLAYWRIGHT.md), so nothing answered it. FIXED (`bcb0df2ffe`): the test calls `proveRecentAuth(page, E2E_ADMIN.email)` just before the click, as that doc requires, so the POST it waits for is the save itself.
+- `e2e/bank-refund-void-follow-up.spec.ts:22` was also flaky in that run. It is not this PR's (Sekreton ALP-924 sweeps it) and is left alone.
+
+Stated limit: the lane asked for the two ai-diagnostics tests to be run with `--retries=0 --repeat-each=5`. This sandbox has no Docker and 4 GB of memory, so it cannot start the E2E stack (`scripts/e2e-stack.sh`). The spec was linted and type-checked (`tsconfig.e2e.json`); PR CI is the run that proves it.
