@@ -313,8 +313,14 @@ test("a Full Admin saves the dedicated key on the page, and it is never shown ba
   await answerConfirmItsYou(page, E2E_ADMIN.email);
   await page.goto("/admin/ai-diagnostics");
 
-  const status = page.getByRole("region", { name: "Status" });
-  await expect(status.getByText("not_configured")).toBeVisible();
+  // The Credential row's value alone: the database role row can read
+  // "not_configured" too, and the blocker list names both.
+  const credentialState = page
+    .getByRole("region", { name: "Status" })
+    .locator("dl > div")
+    .filter({ has: page.getByRole("term").filter({ hasText: /^Credential$/ }) })
+    .getByRole("definition");
+  await expect(credentialState).toHaveText("not_configured");
   await expect(
     page.getByRole("heading", { level: 2, name: "Anthropic API key" }),
   ).toBeVisible();
@@ -339,7 +345,7 @@ test("a Full Admin saves the dedicated key on the page, and it is never shown ba
   await expect(page.getByText(/write-only and never shown again/)).toBeVisible();
   await expect(field).toHaveValue("");
   // The server re-renders the readiness it reads from the store.
-  await expect(status.getByText("saved", { exact: true })).toBeVisible();
+  await expect(credentialState).toHaveText("saved");
   expect(await page.content()).not.toContain(fakeKey);
 });
 
