@@ -27,9 +27,11 @@ import {
   assertProposedCheckInClearsXeroLockDate,
   assertProposedDateEditClearsXeroLockDate,
   getXeroLockGuardErrorResponse,
+  firstOpenXeroDocumentDate,
   XeroLockDateCheckFailedError,
   XeroPeriodLockedError,
 } from "@/lib/xero-period-lock-guard";
+import { getEffectiveXeroLockDate } from "@/lib/xero-organisation";
 import {
   addDaysDateOnly,
   formatDateOnly,
@@ -639,5 +641,31 @@ describe("lock-date check-failure classification (#2105)", () => {
       },
       status: 503,
     });
+  });
+});
+
+// #4369, #4997: the one first-open-day rule, shared by the failed-refund
+// reversal invoice and the Stripe fee poster.
+describe("firstOpenXeroDocumentDate", () => {
+  it("keeps the day when no lock is set or the day is after the lock", () => {
+    expect(firstOpenXeroDocumentDate("2026-10-30", null)).toEqual({ date: "2026-10-30", redated: false });
+    expect(firstOpenXeroDocumentDate("2026-11-01", "2026-10-31")).toEqual({ date: "2026-11-01", redated: false });
+  });
+
+  it("moves a day on or before the lock to the day after the lock", () => {
+    expect(firstOpenXeroDocumentDate("2026-10-31", "2026-10-31")).toEqual({ date: "2026-11-01", redated: true });
+    expect(firstOpenXeroDocumentDate("2026-10-30", "2026-10-31")).toEqual({ date: "2026-11-01", redated: true });
+    // Across a month and a year end.
+    expect(firstOpenXeroDocumentDate("2026-06-01", "2026-12-31")).toEqual({ date: "2027-01-01", redated: true });
+  });
+
+  it("follows the later of the two lock kinds", () => {
+    const lock = getEffectiveXeroLockDate({ periodLockDate: new Date("2026-09-30T00:00:00.000Z"), endOfYearLockDate: new Date("2026-03-31T00:00:00.000Z") });
+    expect(firstOpenXeroDocumentDate("2026-09-15", formatDateOnly(lock!))).toEqual({ date: "2026-10-01", redated: true });
+  });
+
+  it("moves the day past a lock set later than today, which Xero allows", () => {
+    // The frozen today is 2026-07-01; a lock of 2026-08-31 dates the document after today.
+    expect(firstOpenXeroDocumentDate("2026-07-01", "2026-08-31")).toEqual({ date: "2026-09-01", redated: true });
   });
 });
