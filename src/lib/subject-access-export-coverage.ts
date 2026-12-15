@@ -259,6 +259,8 @@ export const SUBJECT_ACCESS_EXPORT_COVERAGE = {
   MemberMoneyExportCoverageRelease: SHARED,
   // #4520: Stripe's own balance transaction, keyed by a payment intent rather than a member.
   StripeBalanceTransactionEvidence: OPERATIONAL,
+  // #4997: the Xero poster's switch is club configuration that names who last saved it.
+  StripeXeroPostingSettings: CLUB_CONFIG,
   // ALP-653: the member's own AI app connections are listed; the codes and
   // tokens behind them are secrets, and the policy is club configuration.
   McpGrant: "additionalRecords.McpGrant",

@@ -5614,6 +5614,52 @@ model StripeProviderPostingSettings {
   updatedAt       DateTime               @default(now()) @updatedAt
 }
 
+/// The Stripe fact a `StripeXeroPosting` sends to Xero (#4997): a fee (Spend or
+/// Receive Money), a payout (a bank transfer) or a payout's return (the opposite
+/// transfer).
+enum StripeXeroPostingKind {
+  FEE
+  PAYOUT
+  PAYOUT_RETURN
+}
+
+/// Whether the payments cron sends Stripe fees and payouts to Xero (#4997, the
+/// interim poster after Ledger M8). Its own switch, never M8's journal switch.
+/// No row, `enabled` false or no `postFrom` means nothing is queued. `postFrom`
+/// is a club calendar date: facts dated before it are never posted.
+model StripeXeroPostingSettings {
+  id                String    @id @default("default")
+  enabled           Boolean   @default(false)
+  postFrom          DateTime? @db.Date
+  /// The Xero contact each Spend or Receive Money names (the club's Stripe supplier).
+  stripeContactId   String?
+  updatedByMemberId String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @default(now()) @updatedAt
+}
+
+/// One Stripe fact queued for Xero, stored once (#4997). Insert and select only:
+/// the unique key is the claim, so a second enqueue cannot happen. `stripeId`
+/// is the balance-transaction id for a fee and a payout return, and the payout
+/// id for a payout. The Xero document and its dates are on the operation and
+/// its `XeroObjectLink`, never here.
+model StripeXeroPosting {
+  id          String                @id
+  kind        StripeXeroPostingKind
+  stripeId    String
+  /// The payout a transfer or a return belongs to; null for a fee.
+  payoutId    String?
+  /// Stripe's integer cents: a fee Stripe kept is positive, one it gave back negative; a payout or return is positive.
+  amountCents Int
+  /// The club day of the Stripe fact, the date in the document's reference.
+  stripeDate  DateTime              @db.Date
+  operationId String
+  createdAt   DateTime              @default(now())
+
+  @@unique([kind, stripeId])
+  @@index([payoutId])
+}
+
 // ---------------------------------------------------------------------------
 // Webhook Delivery Monitoring (OBS-08)
 // ---------------------------------------------------------------------------
