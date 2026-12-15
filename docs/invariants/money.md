@@ -652,8 +652,9 @@ verified aggregate) and **`INV-MOD-058`** (an edit's stored lines).
   anchored on the `CANCELLATION` because it returns credit already spent.
   Which row is the restore is one test, `isCancellationCreditRestoreRow`
   (`INV-SSOT`): the marker, or, written before 8 Jul 2026, its type and
-  description. The back-post's kept replay, the census (`INV-MONEY-037`) and
-  the organiser-child refund audit all ask it, never the marker alone.
+  description. The back-post's kept replay, the census (`INV-MONEY-037`), the
+  organiser-child refund audit and the Xero applied-credit guards
+  (`INV-PAY-019`) all ask it, never the marker alone.
 
   **A hand-back posts `BANK_REFUND`** when a task completes on the
   `local-allocation` route, keyed `handback:<taskId>`, naming the officer, by

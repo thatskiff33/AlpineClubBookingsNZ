@@ -62,6 +62,7 @@ import {
   writtenDownCentsByCreditNote,
 } from "./xero-credit-note-write-down";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { cancellationCreditRestoreWhere } from "@/lib/member-credit-booking-rows";
 import { postMemberCreditGiveBack, postMemberCreditOutsideSpend, resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 
 /** `XeroSyncOperation.manuallyResolvedReason` for a failure this routine closed. */
@@ -185,7 +186,7 @@ export async function convergeCreditNoteSpentOutsideApp(input: ConvergeInput): P
     }
     // A cancelled booking's credit is the cancel's to settle (restore or clearing note),
     // whether or not money was captured: a release here would lower what it restored.
-    const restore = await tx.memberCredit.findUnique({ where: { restoredFromBookingId: bookingId }, select: { id: true } });
+    const restore = await tx.memberCredit.findFirst({ where: cancellationCreditRestoreWhere(bookingId), select: { id: true } });
     if (current.status === BookingStatus.CANCELLED || restore !== null) {
       return { converged: false, reason: "cancelled" };
     }
