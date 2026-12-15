@@ -1,0 +1,2 @@
+- **The build and lint tooling's copy of `semver` moves from 6.3.1 to 6.3.2, clearing a moderate dependency-audit advisory (GHSA-rfgr-cjwv-66j6, Dependabot alert 58).**
+  The 6.x copy arrives only through Babel and the ESLint import and React plugins, so the running app was never exposed, and nothing changes on screen. The mutation-testing tool (Stryker) also moves from `semver` 7.8.5 to the 7.8.6 already in use elsewhere, a patch release within the same line.
