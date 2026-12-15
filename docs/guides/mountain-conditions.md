@@ -143,7 +143,7 @@ Two things worth knowing before you paste it:
 ```css
 /* ============================================================================
    Whakapapa Conditions panel — Option A "Editorial light" skin
-   Paste into: Admin -> Website -> Site Style -> Raw CSS
+   Paste into: Admin → Website → Site Style → Raw CSS
    ----------------------------------------------------------------------------
    Uses EXPLICIT, self-consistent colours instead of the site theme variables,
    so the panel is always dark-text-on-light-surface and readable no matter what

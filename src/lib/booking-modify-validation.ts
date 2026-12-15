@@ -235,7 +235,14 @@ export const EDIT_DOOR_BOOKING_INCLUDE = {
       // gaps of guests it does not change. #3170: `priceCents` is `null` when
       // the row's price is NOT KNOWN and a number (0 included, a comped night)
       // when it is the sold price; `?? 0` on it is prohibited.
-      nights: { select: { stayDate: true, priceCents: true, priceSource: true } },
+      // ALP-895: oldest night first. Each row keeps its own price, so the order
+      // is free; without it the rows come back in storage order and an edit
+      // rewrites them that way. The stay envelope is derived by date anyway
+      // (`deriveStayEnvelopeFromNights`), so this is defence in depth.
+      nights: {
+        select: { stayDate: true, priceCents: true, priceSource: true },
+        orderBy: { stayDate: "asc" },
+      },
     },
   },
   // #4019 review: with its transactions, oldest first (`INV-PAY-133`), because

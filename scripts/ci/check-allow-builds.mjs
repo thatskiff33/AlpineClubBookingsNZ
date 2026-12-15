@@ -29,7 +29,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { parseWorkflowYaml } from "./check-workflow-suite-checkout-depth.mjs";
+import { parseWorkflowYaml } from "../lib/workflow-yaml.mjs";
 import { isMainModule } from "../lib/is-main-module.mjs";
 
 export const WORKSPACE_FILE = "pnpm-workspace.yaml";

@@ -5139,11 +5139,28 @@ paid-cancel claim, after that claim's `lock(1)`, per-lodge key, the joiner's
 member credit-ledger key (#3792) and `Payment` row lock - global, lodge, member,
 row, the claim's existing order, adding no key of its own; and the organiser cancel
 freezes one debt per child plus the settlement's plan in a `lock(1)` transaction
-of its own (`planOrganiserCancelChildRefunds`). The payments cron's
-`reconcilePendingOrganiserChildRefunds` reads a pending refund back from Stripe
-with no transaction open, then takes `lock(1)` and the `Payment` row, in that
-order, to take a failed refund back out and reopen its debt with a
-status-guarded update. Both read
+of its own (`planOrganiserCancelChildRefunds`). A failed refund is taken back
+out by `recordOrganiserChildRefundStatus`, reached from the payments cron's
+`reconcilePendingOrganiserChildRefunds` (`organiser-child-refund-read-back.ts`;
+a pending refund read back from Stripe with no transaction open) and, since ALP-889, the refund-failed webhook (a
+refund recorded at any status; it reads nothing from Stripe). It reads the
+club's format before the transaction (#3565), then takes `lock(1)` and the
+`Payment` row, in that order, re-reads the refund row and payment under them
+(`isOrganiserChildRefundRow`), then claims with the refund row's status-guarded
+refresh (`recordStripeRefundLedgerEntry`): only the writer whose refresh moves
+the row from counted to failed reverses the mirror, settlement status and
+ledger line and moves the debt, so the webhook and the cron racing on one
+failure take it back out once (proven by
+`organiser-child-refund.realdb.test.ts`). The debt moves by a status-guarded
+write fenced on `SUCCEEDED`: reopened `PENDING` the first time, and, when its
+allocation already carries the reopen's marker, marked dead in the same
+transaction through `markPaymentRecoveryOperationFailed` (`INV-PAY-056`, its
+alert sent after the commit, by the claim's winner alone). Before either it
+reads, under both locks, whether the debt has a completed "Paid another way"
+close record (`cardRefundPaidAnotherWayClosesWhere`); the close takes the same
+two locks before it writes that record, so a closed debt is never reopened or
+marked dead
+(`INV-PAY-142`). Both read
 the combined headroom - refunds recorded on the intent plus debts still owed -
 and insert in the same transaction, so two reductions cannot both spend the same
 captured cents (proven by `organiser-child-refund.realdb.test.ts`). The recorder
@@ -5153,6 +5170,18 @@ transaction open, then takes `lock(1)` and the child's `Payment` row
 mirror, Xero note, settlement status and the debt's close together, so a
 concurrent headroom read sees the debt either owed or recorded. The status-
 guarded recovery claim is the guarded claim before the provider effect.
+
+A refusal the webhook reports before that record has written the refund's row
+(`recordFirstSeenOrganiserChildRefusal`, ALP-889) joins the same writer and
+adds no key: it finds the debt by the refund's `organiserChildRefundKey` with
+no transaction open, then, under `lock(1)` and the debt's `Payment` row,
+re-reads the refund row and the debt and inserts the row refused, at the
+status Stripe reported (such as `failed` or `canceled`). The record
+takes the same two locks, so it either wrote its row first (the refusal then
+takes the ordinary path above) or finds the row refused and leaves the debt
+owed. Both orders are proven on real PostgreSQL in
+`organiser-child-refund.realdb.test.ts`, the first with the webhook queued on
+`lock(1)` behind the record.
 
 **#3956 adds a fourth writer of a child refund debt, and no key: a refund
 appeal's approval (`INV-PAY-123`).** `PUT /api/admin/refund-requests/[id]#1`
@@ -7005,7 +7034,7 @@ sweeps `PAYMENT_PENDING`, and the member has nothing to retry. That is the one
 outcome in this route that gets an operator door rather than a self-healing path:
 a `critical` / `failure` `AuditLog` row with action
 `waitlist.confirm_offer_release_failed` (filterable by action, category and
-severity in Admin -> Help & system -> Audit Log, carrying the lodge, the stay, and both error
+severity in Admin → Help & system → Audit Log, carrying the lodge, the stay, and both error
 codes) plus a `logger.error` for Sentry, and member copy that names the state
 instead of inviting a retry. Swallowing it would have been the worse failure:
 silent, unsearchable, and indistinguishable from a booking the member abandoned.
@@ -9378,7 +9407,7 @@ names it. It then calls `upsertXeroObjectLink` with that client, which writes
 the link and then the payment it already holds: link, then Payment, the order
 of the #2901 repair apply and of the funnel's own pointer release (#4046).
 
-**The accepted inversion, and why it cannot deadlock.** Three writers take the
+**The accepted inversion, and why it cannot deadlock.** These writers take the
 same two rows Payment first, inside their own transactions:
 
 - the refund-note create's record (`recordCreatedRefundNote`, from
@@ -9393,6 +9422,12 @@ same two rows Payment first, inside their own transactions:
 - a refund-note repair's completion that adopts its note (#4279,
   `completeUnderPaymentRows`): the Payment row, its claim of its own
   operation row, the pointer, then the link writes.
+
+Two other writers take Payment for the pointer alone (#5310): the create
+builder finding an existing note and the inbound sync finding one eligible
+payment. `adoptExistingRefundNote` locks Payment with the usual row wait
+budget, then calls `adoptCanonicalRefundNote` in that transaction. Neither
+holds a link lock while waiting; their link writes keep their own transactions.
 
 The heal never waits on Payment while it holds the link: `NOWAIT` turns a held
 Payment row into SQLSTATE 55P03 at once (`isPostgresLockNotAvailable`), the
@@ -9856,6 +9891,12 @@ It writes no money column, no booking status and calls no provider; under
 the advisory-lock guard's row-lock inventory. Where a caller holds an advisory
 key (an enqueue inside a group cancel), the row lock comes after it, as the
 protocol requires.
+
+For existing-note adoption (#5310), the Payment row serialises the eligibility
+check and pointer write with an explicit void. If the void commits first,
+adoption sees the stored void and writes nothing. If adoption commits first,
+the void clears the pointer. Neither order relies on a later statusless link
+write acquiring Payment with `SKIP LOCKED`.
 
 **Lock order.** Inside the link write, for every write except an explicit
 void: the link's own row, then any active sibling note the single-canonical

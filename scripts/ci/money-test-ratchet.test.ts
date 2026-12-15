@@ -25,7 +25,7 @@ import {
   type MoneyTestBaseline,
   type MutationReport,
 } from "./money-test-ratchet.mjs";
-import { parseWorkflowYaml } from "./check-workflow-suite-checkout-depth.mjs";
+import { parseWorkflowYaml } from "../lib/workflow-yaml.mjs";
 import {
   MONEY_MODULE_GLOBS,
   MUTATION_TARGET_GLOBS,
