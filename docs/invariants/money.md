@@ -1300,8 +1300,8 @@ row, named with its member on every `MEMBER_CREDIT` leg. Lot credits less
 debits, and booking debits less credits, never go below zero. An application,
 a restore, or a batch reversing an application names its booking on every
 credit leg. Only a grant, an application's give-back, a restore, a reversal
-or a member merge's `TRANSFER` puts credit on a lot; a `TRANSFER` moves each
-lot's credit from the merged-away member to the survivor, names no booking and
+or a member merge's `TRANSFER` puts credit on a lot; a `TRANSFER` moves lot
+credit from the merged-away member to the survivor, with no booking, and
 changes no lot's total. Before its first write, and only while the caller's
 transaction holds each credited member's `lockMemberCreditLedger` (derived only
 in `member-credit-ledger-lock.ts`), the store refuses either cap as
@@ -1315,8 +1315,7 @@ grant lots only. A positive `BOOKING_APPLIED` give-back is not a lot. An
 approved R11 grant debits `GOODWILL`, own money as `BANK` or
 `STRIPE_CLEARING`, or a converted Xero document as
 `CONVERTED_CREDIT_FUNDING_ACCOUNT`, never revenue or GST; an R11 deduction
-credits, per lot, `creditDeductionCounterpart` of the account that lot's grant
-debited, never a bank account. A system approval is allowed
+credits `creditDeductionCounterpart` of each lot's grant debit, never a bank. A system approval is allowed
 only for `age-up`. An R09 credit debits the receivable or the refund debt,
 never both, once. A row the door cannot take whole posts no event, so
 `credit:<id>` or `credit-restore:<id>` stays unused for back-post, and its
