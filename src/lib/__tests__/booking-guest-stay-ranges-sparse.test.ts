@@ -114,9 +114,23 @@ describe("deriveStayEnvelopeFromNights", () => {
   it("returns null, never an invented range, for no nights (#2800)", () => {
     expect(deriveStayEnvelopeFromNights([])).toBeNull();
   });
+
+  it("throws on an invalid Date rather than returning an inverted envelope", () => {
+    expect(() =>
+      deriveStayEnvelopeFromNights([parseDateOnly("2026-07-12"), new Date(NaN)]),
+    ).toThrow(/invalid Date/);
+  });
 });
 
 describe("deriveStayEnvelopeFromNightKeys", () => {
+  it("throws on a key that names no real day", () => {
+    // Before hardening, "2026-02-30" parsed to NaN and the NaN sort comparator
+    // could return an inverted envelope.
+    expect(() =>
+      deriveStayEnvelopeFromNightKeys(["2026-07-12", "2026-02-30", "2026-07-10"]),
+    ).toThrow(/Not a club calendar date/);
+  });
+
   it("bounds the stay by date for unordered keys, crossing a month end", () => {
     // Neither end first, and a month boundary inside the stay.
     expect(

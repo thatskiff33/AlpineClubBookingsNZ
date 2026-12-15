@@ -8,12 +8,18 @@
  * outside it. `stay-envelope-derivation-census.test.ts` fails an inline copy
  * anywhere else in `src/`.
  */
-import { addDaysDateOnly, parseDateOnly } from "@/lib/date-only";
+import { dateOnlyInstantOf, requireCalendarDate } from "@/lib/club-time";
+import { addDaysDateOnly } from "@/lib/date-only";
 
-/** The envelope of a set of date-only nights; `null` for none (#2800). */
+/** The envelope of a set of date-only nights; `null` for none (#2800).
+ *  Throws on an invalid `Date`: a NaN would poison the sort comparator and
+ *  could return an inverted envelope instead of failing. */
 export function deriveStayEnvelopeFromNights(
   nights: ReadonlyArray<Date>,
 ): { stayStart: Date; stayEnd: Date } | null {
+  if (nights.some((night) => Number.isNaN(night.getTime()))) {
+    throw new Error("deriveStayEnvelopeFromNights: a night is an invalid Date.");
+  }
   const sorted = [...nights].sort((a, b) => a.getTime() - b.getTime());
   const [first, last] = [sorted[0], sorted.at(-1)];
   if (first === undefined || last === undefined) return null;
@@ -21,9 +27,12 @@ export function deriveStayEnvelopeFromNights(
 }
 
 /** {@link deriveStayEnvelopeFromNights} for `yyyy-mm-dd` night keys, in any
- *  order and with repeats; `null` for none (#2800). */
+ *  order and with repeats; `null` for none (#2800). A key that names no real
+ *  day (`"2026-02-30"`) throws, through `requireCalendarDate`. */
 export function deriveStayEnvelopeFromNightKeys(
   nightKeys: readonly string[],
 ): { stayStart: Date; stayEnd: Date } | null {
-  return deriveStayEnvelopeFromNights(nightKeys.map(parseDateOnly));
+  return deriveStayEnvelopeFromNights(
+    nightKeys.map((key) => dateOnlyInstantOf(requireCalendarDate(key))),
+  );
 }
