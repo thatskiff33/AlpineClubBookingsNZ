@@ -14,6 +14,7 @@ const {
   mockSweepOnceEverAlerts,
   mockSyncStripeBalanceEvidence,
   mockPostStripeProviderFacts,
+  mockEnqueueStripeXeroPostings,
   mockCronJobRunCreate,
   mockReportCronError,
 } = vi.hoisted(() => ({
@@ -27,6 +28,7 @@ const {
   mockSweepOnceEverAlerts: vi.fn(),
   mockSyncStripeBalanceEvidence: vi.fn(),
   mockPostStripeProviderFacts: vi.fn(),
+  mockEnqueueStripeXeroPostings: vi.fn(),
   mockCronJobRunCreate: vi.fn(),
   mockReportCronError: vi.fn(),
 }));
@@ -99,6 +101,11 @@ vi.mock("@/lib/stripe-provider-postings", () => ({
   postStripeProviderFacts: (...args: unknown[]) => mockPostStripeProviderFacts(...args),
 }));
 
+// #4997: the Stripe fees and payouts queued for Xero.
+vi.mock("@/lib/xero-stripe-provider-postings", () => ({
+  enqueueStripeXeroPostings: (...args: unknown[]) => mockEnqueueStripeXeroPostings(...args),
+}));
+
 vi.mock("@/lib/logger", () => ({
   default: {
     info: vi.fn(),
@@ -145,6 +152,7 @@ describe("POST /api/cron/payments", () => {
     mockSweepOnceEverAlerts.mockResolvedValue({ spooled: 0, released: 0, resent: 0, settled: 0, dropped: 0, failed: 0 });
     mockSyncStripeBalanceEvidence.mockResolvedValue({ outcome: "skipped", reason: "stripe-not-configured" });
     mockPostStripeProviderFacts.mockResolvedValue({ outcome: "journal-inactive", detail: "test" });
+    mockEnqueueStripeXeroPostings.mockResolvedValue({ outcome: "disabled" });
     mockReapStaleWaitingPaymentXeroOutboxOperations.mockResolvedValue({
       reaped: 0,
       released: 0,
@@ -190,6 +198,7 @@ describe("POST /api/cron/payments", () => {
     expect(mockSweepOnceEverAlerts).toHaveBeenCalledOnce();
     expect(mockSyncStripeBalanceEvidence).toHaveBeenCalledOnce();
     expect(mockPostStripeProviderFacts).toHaveBeenCalledOnce();
+    expect(mockEnqueueStripeXeroPostings).toHaveBeenCalledOnce();
     expect(data.internetBankingHoldRelease).toMatchObject({ released: 0, failed: 0 });
     expect(data.xeroOutboxReap).toMatchObject({ reaped: 0 });
     expect(recordedRuns()).toEqual([
@@ -203,6 +212,7 @@ describe("POST /api/cron/payments", () => {
       expect.objectContaining({ jobName: "combined-invoice-cover-release", status: "SUCCESS" }),
       expect.objectContaining({ jobName: "stripe-balance-evidence", status: "SUCCESS" }),
       expect.objectContaining({ jobName: "stripe-provider-postings", status: "SUCCESS" }),
+      expect.objectContaining({ jobName: "stripe-xero-postings", status: "SUCCESS" }),
     ]);
     // A task added to the names module but never run fails here (#5256).
     expect(recordedRuns().map((run) => run.jobName)).toEqual(Object.values(PAYMENTS_CRON_JOB_NAMES));
@@ -325,6 +335,7 @@ describe("POST /api/cron/payments", () => {
     ["combined-invoice-cover-release", mockSweepVoidedCombinedGroupInvoiceCover, "combinedInvoiceCoverRelease"],
     ["stripe-balance-evidence", mockSyncStripeBalanceEvidence, "stripeBalanceEvidence"],
     ["stripe-provider-postings", mockPostStripeProviderFacts, "stripeProviderPostings"],
+    ["stripe-xero-postings", mockEnqueueStripeXeroPostings, "stripeXeroPostings"],
   ] as const)(
     "keeps running the other tasks when %s fails, and reports it as failed",
     async (failingJob, failingMock, resultKey) => {

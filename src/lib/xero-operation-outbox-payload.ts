@@ -13,6 +13,7 @@ import {
 } from "@/lib/xero-refund-method";
 import { readKeptLateCaptureInvoicePayload, XERO_OUTBOX_KEPT_LATE_CAPTURE_INVOICE_TYPE, type QueuedKeptLateCaptureInvoiceOutboxPayload } from "@/lib/kept-late-capture-invoice-payload";
 import { readAdditionalCaptureReceiptPayload, XERO_OUTBOX_ADDITIONAL_CAPTURE_RECEIPT_TYPE, type QueuedAdditionalCaptureReceiptOutboxPayload } from "@/lib/additional-capture-receipt-payload";
+import { readStripeXeroPostingPayload, XERO_OUTBOX_STRIPE_FEE_TYPE, XERO_OUTBOX_STRIPE_PAYOUT_RETURN_TYPE, XERO_OUTBOX_STRIPE_PAYOUT_TYPE, STRIPE_XERO_POSTING_LOCAL_MODEL, type StripeXeroPostingPayload } from "@/lib/stripe-xero-posting-payload";
 import { readOrganisationContactDetailsPayload, XERO_OUTBOX_ORGANISATION_CONTACT_DETAILS_TYPE, type OrganisationContactDetailsPayload } from "@/lib/organisation-contact-details-payload";
 export { XERO_OUTBOX_ADDITIONAL_CAPTURE_RECEIPT_TYPE }; // #3953: a change's card capture's own receipt
 export { XERO_OUTBOX_KEPT_LATE_CAPTURE_INVOICE_TYPE }; // #3635: a kept late capture's invoice (`xero-kept-late-capture-invoice.ts`)
@@ -63,6 +64,9 @@ export const XERO_OUTBOX_QUEUE_TYPES = [
   XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE, // #5204
   XERO_OUTBOX_AGE_UP_CREDIT_TYPE, // #5190 PR 3: a mid-season age-up credit
   XERO_OUTBOX_OWN_MONEY_OVERPAYMENT_TYPE, // #5527: a member's own money received as account credit
+  XERO_OUTBOX_STRIPE_FEE_TYPE, // #4997: a Stripe fee as Spend or Receive Money
+  XERO_OUTBOX_STRIPE_PAYOUT_TYPE, // #4997: a Stripe payout as a bank transfer
+  XERO_OUTBOX_STRIPE_PAYOUT_RETURN_TYPE, // #4997: a returned payout's opposite transfer
 ] as const;
 
 interface QueuedEntranceFeeOutboxPayload {
@@ -224,6 +228,7 @@ export function subscriptionInvoiceOutboxRow(chargeId: string) {
 }
 
 export type QueuedOutboxPayload =
+  | StripeXeroPostingPayload
   | AgeUpCreditPayload
   | OwnMoneyOverpaymentPayload
   | OrganiserExtraAdjustmentPayload
@@ -333,6 +338,7 @@ export function readQueuedOutboxPayload(
   if (queueType === XERO_OUTBOX_ADMIN_GRANT_CREDIT_NOTE_TYPE) return readAdminGrantCreditNotePayload(value);
   if (queueType === XERO_OUTBOX_AGE_UP_CREDIT_TYPE) return readAgeUpCreditPayload(value);
   if (queueType === XERO_OUTBOX_OWN_MONEY_OVERPAYMENT_TYPE) return readOwnMoneyOverpaymentPayload(value);
+  if (queueType === XERO_OUTBOX_STRIPE_FEE_TYPE || queueType === XERO_OUTBOX_STRIPE_PAYOUT_TYPE || queueType === XERO_OUTBOX_STRIPE_PAYOUT_RETURN_TYPE) return readStripeXeroPostingPayload(value);
   if (queueType === XERO_OUTBOX_ORGANISATION_CONTACT_DETAILS_TYPE) return readOrganisationContactDetailsPayload(value);
   if (queueType === XERO_OUTBOX_BOOKING_INVOICE_TYPE) {
     const bookingId = readString(payload.bookingId);
@@ -601,6 +607,8 @@ export function getQueuedOutboxExpectedOperation(
   if (queueType === XERO_OUTBOX_ADMIN_GRANT_CREDIT_NOTE_TYPE) return { entityType: "CREDIT_NOTE", operationType: "CREATE", localModels: ["MemberCredit"] };
   if (queueType === XERO_OUTBOX_AGE_UP_CREDIT_TYPE) return { entityType: "CREDIT_NOTE", operationType: "CREATE", localModels: [AGE_UP_ADJUSTMENT_LOCAL_MODEL] };
   if (queueType === XERO_OUTBOX_OWN_MONEY_OVERPAYMENT_TYPE) return { entityType: "BANK_TRANSACTION", operationType: "CREATE", localModels: ["MemberCredit"] };
+  if (queueType === XERO_OUTBOX_STRIPE_FEE_TYPE) return { entityType: "BANK_TRANSACTION", operationType: "CREATE", localModels: [STRIPE_XERO_POSTING_LOCAL_MODEL] };
+  if (queueType === XERO_OUTBOX_STRIPE_PAYOUT_TYPE || queueType === XERO_OUTBOX_STRIPE_PAYOUT_RETURN_TYPE) return { entityType: "BANK_TRANSFER", operationType: "CREATE", localModels: [STRIPE_XERO_POSTING_LOCAL_MODEL] };
   if (queueType === XERO_OUTBOX_ORGANISATION_CONTACT_DETAILS_TYPE) return { entityType: "CONTACT", operationType: "UPDATE", localModels: ["Organisation"] };
   if (queueType === XERO_OUTBOX_GROUP_SETTLEMENT_INVOICE_VOID_TYPE) {
     return {

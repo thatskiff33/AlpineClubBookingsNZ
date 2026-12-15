@@ -26,6 +26,7 @@ import { sweepVoidedCombinedGroupInvoiceCover, type CombinedCoverSweepResult } f
 import { sweepOnceEverAlerts, type OnceEverAlertSweepResult } from "@/lib/admin-alert-once-sweep";
 import { syncStripeBalanceEvidence, type StripeBalanceEvidenceSweepResult } from "@/lib/stripe-balance-evidence-sync";
 import { postStripeProviderFacts, type StripeProviderPostingsResult } from "@/lib/stripe-provider-postings";
+import { enqueueStripeXeroPostings, type StripeXeroEnqueueResult } from "@/lib/xero-stripe-provider-postings";
 import { runRecordedCronTask } from "@/lib/cron-recorded-task";
 import {
   PAYMENTS_CRON_JOB_NAMES,
@@ -57,6 +58,8 @@ export interface PaymentsCronCycleResult {
   stripeBalanceEvidence: StripeBalanceEvidenceSweepResult | null;
   /** #4520: Stripe fees (R16) and payouts (R17) from that evidence, posted to the member-money journal. */
   stripeProviderPostings: StripeProviderPostingsResult | null;
+  /** #4997: Stripe fees and payouts from that evidence, queued for Xero once the poster is switched on. */
+  stripeXeroPostings: StripeXeroEnqueueResult | null;
 }
 
 export interface PaymentsCronFailure {
@@ -195,6 +198,13 @@ function stripeProviderPostingsSummary(run: StripeProviderPostingsResult) {
   return warnings.length > 0 ? { ...summary, warning: warnings.join(" ") } : summary;
 }
 
+/** #4997: a pass that stopped at its limit says the rest wait; skipped facts are listed, not warned about. */
+function stripeXeroPostingsSummary(run: StripeXeroEnqueueResult) {
+  if (run.outcome !== "queued") return run;
+  const summary = { ...run, skipped: run.skipped.slice(0, 20), skippedCount: run.skipped.length };
+  return run.truncated ? { ...summary, warning: "The pass stopped at its limit; later Stripe fees and payouts wait for the next run." } : summary;
+}
+
 export async function runPaymentsCronCycle(): Promise<PaymentsCronCycleResult> {
   const result: PaymentsCronCycleResult = {
     onceEverAlertSweep: null,
@@ -207,6 +217,7 @@ export async function runPaymentsCronCycle(): Promise<PaymentsCronCycleResult> {
     combinedInvoiceCoverRelease: null,
     stripeBalanceEvidence: null,
     stripeProviderPostings: null,
+    stripeXeroPostings: null,
   } satisfies Record<PaymentsCronTask, null>;
   const failures: PaymentsCronFailure[] = [];
 
@@ -269,6 +280,13 @@ export async function runPaymentsCronCycle(): Promise<PaymentsCronCycleResult> {
     failureMessage: "Failed to post Stripe fees and payouts to the member-money journal",
     work: () => postStripeProviderFacts(),
     summaryFor: stripeProviderPostingsSummary,
+  });
+  // #4997: after the sweep, on its own row; it only queues outbox operations, which the Xero outbox sends.
+  await runRecordedTask(result, failures, {
+    resultKey: "stripeXeroPostings",
+    failureMessage: "Failed to queue Stripe fees and payouts for Xero",
+    work: () => enqueueStripeXeroPostings(),
+    summaryFor: stripeXeroPostingsSummary,
   });
 
   if (failures.length > 0) {
