@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Disposable, loopback-only PostgreSQL proof for #4324, #3403, #4930, #4069, #5239, #5298, #5297, #5391, #4910, #5419, #5517, #5204, #5268, #5290, #5470, #5466, #5562, #5346, #5527, #5628, #5553, #5343, #5707, #5721, #5478, #5473, #5355, #5069, #4520, #3911 and #3879 in Sekreton.
+# Disposable, loopback-only PostgreSQL proof for #4324, #3403, #4930, #4069, #5239, #5298, #5297, #5391, #4910, #5419, #5517, #5204, #5268, #5290, #5470, #5466, #5562, #5346, #5527, #5628, #5553, #5343, #5707, #5721, #5478, #5473, #5355, #5069, #4520, #3911, #3879 and #5310 in Sekreton.
 set -euo pipefail
 
 # The cluster start lives in one sourced helper (INV-SSOT); it sets pg_dir,
@@ -21,6 +21,8 @@ export NODE_OPTIONS=--max-old-space-size=1800
 pnpm run db:generate
 pnpm run db:migrate
 files=(
+  # #5310: a writer adopting a refund note already recorded, raced against an inbound void.
+  src/lib/__tests__/xero-refund-repair-lost-claim-void.realdb.test.ts
   # #4069: cash-cover evidence and snapshot coherence over the real writers.
   src/lib/__tests__/booking-cash-evidence.realdb.test.ts
   src/lib/__tests__/kept-change-capture-record.realdb.test.ts
