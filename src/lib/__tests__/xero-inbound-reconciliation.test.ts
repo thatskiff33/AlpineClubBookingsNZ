@@ -6587,11 +6587,11 @@ describe("processStoredXeroInboundEvents", () => {
       if (where?.xeroObjectId === "cn_review" && where?.active === true) {
         return [{ localModel: "Payment", localId: "pay_1", xeroObjectType: "CREDIT_NOTE", role: "REFUND_CREDIT_NOTE" }];
       }
-      if (where?.localId === "pay_1" && where?.role === "REFUND_CREDIT_NOTE") {
-        return [{ localId: "pay_1", xeroObjectId: "cn_review", metadata: { amountCents: 3000, perDelta: true } }];
-      }
       return [];
     }) as never);
+    mocks.txLinkFindMany.mockImplementation(async ({ where }) => where?.localId === "pay_1" && where?.role === "REFUND_CREDIT_NOTE"
+      ? [{ localId: "pay_1", xeroObjectId: "cn_review", metadata: { amountCents: 3000, perDelta: true } }]
+      : []);
     mocks.paymentFindMany.mockImplementation((async ({ where }: any) =>
       where?.OR ? [{ id: "pay_1", xeroRefundCreditNoteId: null }] : []) as never);
     mocks.getAuthenticatedXeroClient.mockResolvedValue({

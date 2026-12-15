@@ -22,7 +22,8 @@ import type { BankTransferFloorAlert } from "./credit-note-bank-transfer-floor";
 import { accountCreditNoteHeld, accountCreditNoteRaisedFor, stampCancellationCreditXeroNote } from "@/lib/xero-account-credit-note-stamp";
 import { accountCreditNoteReadingIsCurrent } from "@/lib/xero-account-credit-note-reading";
 import type { Prisma } from "@prisma/client";
-import { isAccountCreditNoteLinkOf, isIncludedRefundCreditNoteStatus, isRefundNoteLinkOf, mayRecordAsCanonicalRefundNote, withoutVoidedRefundNoteLinks, xeroCreditNoteSnapshotMetadata } from "@/lib/xero-refund-note-status";
+import { adoptExistingRefundNote } from "@/lib/xero-existing-refund-note";
+import { isAccountCreditNoteLinkOf, isIncludedRefundCreditNoteStatus, isRefundNoteLinkOf, withoutVoidedRefundNoteLinks, xeroCreditNoteSnapshotMetadata } from "@/lib/xero-refund-note-status";
 
 /** #4291: the audit source naming a recount reached only through a voided mirror. */
 const VOIDED_MIRROR_RECOUNT_AUDIT_SOURCE = "xero-inbound-credit-note-voided-mirror-recount";
@@ -144,16 +145,8 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
       !payment.xeroRefundCreditNoteId &&
       isIncludedRefundCreditNoteStatus(creditNote.status) &&
       canApplyCanonicalRefundLink &&
-      (await mayRecordAsCanonicalRefundNote(payment.id, creditNote.creditNoteID, prisma))
+      (await adoptExistingRefundNote({ paymentId: payment.id, creditNoteId: creditNote.creditNoteID }))
     ) {
-      await prisma.payment.update({
-        where: {
-          id: payment.id,
-        },
-        data: {
-          xeroRefundCreditNoteId: creditNote.creditNoteID,
-        },
-      });
       updatedPayments += 1;
     }
   }

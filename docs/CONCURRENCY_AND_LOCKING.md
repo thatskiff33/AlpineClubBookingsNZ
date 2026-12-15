@@ -7014,7 +7014,7 @@ sweeps `PAYMENT_PENDING`, and the member has nothing to retry. That is the one
 outcome in this route that gets an operator door rather than a self-healing path:
 a `critical` / `failure` `AuditLog` row with action
 `waitlist.confirm_offer_release_failed` (filterable by action, category and
-severity in Admin -> Help & system -> Audit Log, carrying the lodge, the stay, and both error
+severity in Admin → Help & system → Audit Log, carrying the lodge, the stay, and both error
 codes) plus a `logger.error` for Sentry, and member copy that names the state
 instead of inviting a retry. Swallowing it would have been the worse failure:
 silent, unsearchable, and indistinguishable from a booking the member abandoned.
@@ -9436,7 +9436,7 @@ names it. It then calls `upsertXeroObjectLink` with that client, which writes
 the link and then the payment it already holds: link, then Payment, the order
 of the #2901 repair apply and of the funnel's own pointer release (#4046).
 
-**The accepted inversion, and why it cannot deadlock.** Three writers take the
+**The accepted inversion, and why it cannot deadlock.** These writers take the
 same two rows Payment first, inside their own transactions:
 
 - the refund-note create's record (`recordCreatedRefundNote`, from
@@ -9451,6 +9451,12 @@ same two rows Payment first, inside their own transactions:
 - a refund-note repair's completion that adopts its note (#4279,
   `completeUnderPaymentRows`): the Payment row, its claim of its own
   operation row, the pointer, then the link writes.
+
+Two other writers take Payment for the pointer alone (#5310): the create
+builder finding an existing note and the inbound sync finding one eligible
+payment. `adoptExistingRefundNote` locks Payment with the usual row wait
+budget, then calls `adoptCanonicalRefundNote` in that transaction. Neither
+holds a link lock while waiting; their link writes keep their own transactions.
 
 The heal never waits on Payment while it holds the link: `NOWAIT` turns a held
 Payment row into SQLSTATE 55P03 at once (`isPostgresLockNotAvailable`), the
@@ -9914,6 +9920,12 @@ It writes no money column, no booking status and calls no provider; under
 the advisory-lock guard's row-lock inventory. Where a caller holds an advisory
 key (an enqueue inside a group cancel), the row lock comes after it, as the
 protocol requires.
+
+For existing-note adoption (#5310), the Payment row serialises the eligibility
+check and pointer write with an explicit void. If the void commits first,
+adoption sees the stored void and writes nothing. If adoption commits first,
+the void clears the pointer. Neither order relies on a later statusless link
+write acquiring Payment with `SKIP LOCKED`.
 
 **Lock order.** Inside the link write, for every write except an explicit
 void: the link's own row, then any active sibling note the single-canonical

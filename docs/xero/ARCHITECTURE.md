@@ -5484,7 +5484,7 @@ once, by card, and Xero is told about the payment without a second invoice.
   colour: it would not know these requests.
 - **Bank transfer.** The request email can offer a bank transfer beside the card
   (`credit-release-bank-transfer.ts`). The app holds no account details: the club writes
-  them in the `paymentRequest.bankTransfer.instructions` booking message (Admin > Messages & email > Booking
+  them in the `paymentRequest.bankTransfer.instructions` booking message (Admin → Messages & email → Booking
   Messages) and the email quotes the booking's Xero invoice number as the reference. It is
   offered only when the request is all released credit and equals what Xero shows the
   invoice still owing as the email is built, so a transfer of it clears the invoice; with no

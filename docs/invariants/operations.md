@@ -542,7 +542,7 @@ rules first written here. #2765 extended it with the measured-audience half.
   `buildAuditCategoryWhere`'s legacy action-name fallback fires only for rows
   whose category IS NULL — so a row that already carries a category keeps the
   superseded one while it is retained. Moving a writer therefore splits
-  that event's history at the release boundary: Admin > Help & system > Audit Log's Category
+  that event's history at the release boundary: Admin → Help & system → Audit Log's Category
   filter answers "show me what happened that weekend" for one side of the date
   only, and of the two AI Diagnostics correlation entries involved, the one that
   gained the writer returns the newer half while the one that lost it returns the
