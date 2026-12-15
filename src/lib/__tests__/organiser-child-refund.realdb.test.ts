@@ -884,6 +884,21 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
           ledgerLines: await prisma.bookingLedgerLine.count({ where: { bookingId: L.child } }),
         }).toEqual(before);
         expect(alert).toHaveBeenCalledTimes(1);
+
+        // Stuck States' "Try the card again" keeps the reopen's mark: its plan
+        // helper copies every slice's fields, so the next late failure is dead
+        // at once too. Written as `tryOrganiserChildCardRefundAgain` writes it.
+        const { organiserChildRefundRearmedPlan, organiserChildRefundWasRearmed } = await import("@/lib/organiser-child-refund-rearm");
+        const { rearmedPaymentRecoveryOperationData } = await import("@/lib/payment-recovery-constants");
+        const rearmedAt = new Date();
+        await prisma.paymentRecoveryOperation.update({
+          where: { id: debt!.id },
+          data: { ...rearmedPaymentRecoveryOperationData(rearmedAt), allocationPlan: organiserChildRefundRearmedPlan(dead.allocationPlan, rearmedAt) },
+        });
+        const rearmed = await prisma.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: debt!.id } });
+        expect(rearmed).toMatchObject({ status: "PENDING", attempts: 0 });
+        expect(organiserChildRefundWasRearmed(rearmed.allocationPlan)).toBe(true);
+        expect(core.organiserChildRefundWasReopened(rearmed.allocationPlan)).toBe(true);
       } finally {
         alert.mockRestore();
       }
