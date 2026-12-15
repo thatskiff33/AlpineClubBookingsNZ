@@ -10,6 +10,7 @@ import {
   symbolOfKey,
 } from "./support/advisory-lock-scan";
 import { blankLiterals, blankLiteralsWithSpans, stripComments } from "./support/strip-comments";
+import { balancedBrackets, expressionAt } from "./support/balanced-brackets";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
 // #182 guard (process follow-up to upstream PR #1911 review finding H1): a
@@ -2167,12 +2168,56 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     ).toEqual(ROW_LOCK_SITE_INVENTORY);
   });
 
-  it("locks Payment before adopting an existing refund note, only for the two standalone writers (#5310)", () => {
+  it("locks Payment and re-reads the pointer before adopting an existing refund note, only for the four standalone writers (#5310, ALP-917)", () => {
     const wrapper = sources.find(({ rel }) => rel === "src/lib/xero-existing-refund-note.ts");
-    expect(stripComments(wrapper?.text ?? "")).toMatch(/prisma\.\$transaction\(async \(tx\) => \{\s*await lockPaymentForRefundedTotal\(tx, adoption\.paymentId\);\s*return adoptCanonicalRefundNote\(adoption, tx\);\s*\}, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS\)/);
-    expect(sources.filter(({ rel, text }) => rel !== wrapper?.rel && /\badoptExistingRefundNote\(/.test(stripComments(text))).map(({ rel }) => rel).sort()).toEqual([
-      "src/lib/xero-credit-notes.ts", "src/lib/xero-inbound/credit-note.ts",
+    const body = stripComments(wrapper?.text ?? "");
+    expect(body).toMatch(
+      /await lockPaymentForRefundedTotal\(tx, adoption\.paymentId\);\s*const current = await tx\.payment\.findUnique\(\{ where: \{ id: adoption\.paymentId \}, select: \{ xeroRefundCreditNoteId: true \} \}\);\s*if \(!current \|\| current\.xeroRefundCreditNoteId !== expectedPointer\) return false;\s*return adoptCanonicalRefundNote\(adoption, tx\);/,
+    );
+    expect(body).toMatch(/prisma\.\$transaction\(\s*\(tx\) => adoptExistingRefundNoteUnderRow\(adoption, expectedPointer, tx\),\s*PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS,\s*\)/);
+    expect(sources.filter(({ rel, text }) => rel !== wrapper?.rel && /\badoptExistingRefundNote(?:UnderRow)?\(/.test(stripComments(text))).map(({ rel }) => rel).sort()).toEqual([
+      "src/lib/xero-booking-repair-passes.ts", "src/lib/xero-credit-notes.ts", "src/lib/xero-inbound/credit-note.ts", "src/lib/xero-operation-outbox.ts",
     ]);
+  });
+
+  // ALP-917 (INV-SSOT, INV-ADDPAY-041): every write that can set
+  // `xeroRefundCreditNoteId` to a note, read from the `data`, `create` and
+  // `update` objects of every non-test source (`Payment` and `PaymentRefund`
+  // share the column name). A pointer adoption goes through
+  // `adoptCanonicalRefundNote` under the Payment row; a new direct write fails
+  // here until it is routed there or reviewed onto this list. A release to
+  // `null` is not counted. Not seen: a `data` object built in a variable, and
+  // raw SQL, which the second check refuses outright.
+  // Per file: how many such writes, and why each is not an adoption.
+  const REFUND_NOTE_POINTER_WRITERS: Record<string, { writes: number; why: string }> = {
+    "src/lib/xero-refund-note-adoption.ts": { writes: 1, why: "the one adoption rule (`adoptCanonicalRefundNote`), under the caller's Payment row" },
+    "src/lib/xero-sync.ts": { writes: 1, why: "the link normaliser's release: guarded on the cancelled note, it moves only to the newest live note or null (#4046)" },
+    "src/lib/xero-refund-note-link-repair.ts": { writes: 1, why: "#2901's link repair: from a note it deactivated to the newest live one or null" },
+  };
+
+  it("keeps every non-null refund-note pointer write on the reviewed list (ALP-917)", () => {
+    const found: Record<string, number> = {};
+    for (const { rel, text } of sources) {
+      if (!text.includes("xeroRefundCreditNoteId")) continue;
+      const code = blankLiterals(text);
+      for (const block of code.matchAll(/\b(?:data|create|update)\s*:\s*\{/g)) {
+        const open = block.index! + block[0].length - 1;
+        const { end } = balancedBrackets(text, open, code);
+        for (const key of code.slice(open, end).matchAll(/\bxeroRefundCreditNoteId\b(\s*:)?/g)) {
+          const valueAt = open + key.index! + key[0].length;
+          // Shorthand (`{ xeroRefundCreditNoteId }`) is a write of a variable.
+          if (!key[1] || expressionAt(text, valueAt, code).text.trim() !== "null") found[rel] = (found[rel] ?? 0) + 1;
+        }
+      }
+    }
+    expect(
+      found,
+      "A new write sets xeroRefundCreditNoteId. Adopt a refund note through adoptExistingRefundNote " +
+        "(or adoptCanonicalRefundNote under the Payment row) so a void that commits first is seen " +
+        "(INV-ADDPAY-041, docs/CONCURRENCY_AND_LOCKING.md 'Refund-note link writes racing a void').",
+    ).toEqual(Object.fromEntries(Object.entries(REFUND_NOTE_POINTER_WRITERS).map(([rel, { writes }]) => [rel, writes])));
+    // Raw SQL never names the pointer in an assignment or comparison.
+    expect(sources.filter(({ text }) => /"xeroRefundCreditNoteId"\s*=/.test(text)).map(({ rel }) => rel)).toEqual([]);
   });
 
   // #4279 (INV-LOCK-002, INV-LOCK-003): a completion that adopts a refund note
