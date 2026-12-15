@@ -25,8 +25,9 @@ import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
  *  - `set-utc-date-plus-one`: `d.setUTCDate(d.getUTCDate() + 1)`;
  *  - `shift-last-element`: `addDaysDateOnly`, `addCalendarDays` or `addDays`
  *    applied to a last element (`.at(-1)`, `[xs.length - 1]`), to a variable
- *    assigned from one, or to `parseDateOnly` of such a variable through one
- *    more variable.
+ *    assigned or destructured from one or from a min/max `reduce`, or to
+ *    `parseDateOnly` of such a variable through one more variable; or such a
+ *    variable's `getTime()` plus one day in milliseconds.
  *
  * The last spelling is a heuristic: it sees the shapes the tree has used, not
  * every possible one, and review stays the backstop. A hit that is NOT a
@@ -67,12 +68,22 @@ const ALLOWED: readonly AllowedHit[] = [
 
 const ADD_DAYS = String.raw`(?:addDaysDateOnly|addCalendarDays|addDays)\(\s*(?:parseDateOnly\(\s*)?`;
 const LAST_ELEMENT = String.raw`(?:\.at\(\s*-1\s*\)|\[\s*[\w$.]+\.length\s*-\s*1\s*\])`;
+/** `xs.reduce((a, b) => (a > b ? a : b))`, the min or max of a list. */
+const PICKING_REDUCE = String.raw`\.reduce\(\s*\(\s*[\w$]+\s*,\s*[\w$]+\s*\)\s*=>\s*\(?\s*[\w$]+\s*[<>]=?\s*[\w$]+\s*\?\s*[\w$]+\s*:\s*[\w$]+\s*\)?\s*\)`;
+/** One day in milliseconds, as a product, a literal or a named constant. */
+const DAY_MS = String.raw`(?:24\s*\*\s*60\s*\*\s*60\s*\*\s*1000|86_?400_?000|[A-Z_]*DAY_MS)`;
 
 const PARSE_PLUS_ONE = /addDaysDateOnly\(\s*parseDateOnly\(\s*[^()]*\)\s*,\s*1\s*\)/g;
 const SET_UTC_DATE_PLUS_ONE = /\.setUTCDate\(\s*[\w$.]+\.getUTCDate\(\)\s*\+\s*1\s*\)/g;
 const SHIFT_LAST_ELEMENT_DIRECT = new RegExp(ADD_DAYS + String.raw`[^(),]*` + LAST_ELEMENT, "g");
+/** `const last = xs.at(-1);`, with an optional `!` or `?? fallback`, or a picking reduce. */
 const LAST_ELEMENT_ASSIGNMENT = new RegExp(
-  String.raw`(?:const|let|var)\s+([\w$]+)\s*=\s*[^;=]*?` + LAST_ELEMENT + String.raw`\s*;`,
+  String.raw`(?:const|let|var)\s+([\w$]+)\s*=\s*[^;=]*?(?:${LAST_ELEMENT}|${PICKING_REDUCE})\s*!?\s*(?:\?\?[^;]*)?;`,
+  "g",
+);
+/** `const [first, last] = [xs[0], xs.at(-1)];`: the last name bound to the last element. */
+const LAST_ELEMENT_DESTRUCTURING = new RegExp(
+  String.raw`(?:const|let|var)\s*\[[^\]=]*?([\w$]+)\s*\]\s*=\s*\[[^;]*?${LAST_ELEMENT}\s*!?\s*\]`,
   "g",
 );
 
@@ -82,12 +93,16 @@ function escapeRegExp(text: string): string {
 
 /** Variables holding a last element, plus those holding `parseDateOnly` of one. */
 function lastElementVariables(code: string): Set<string> {
-  const direct = new Set([...code.matchAll(LAST_ELEMENT_ASSIGNMENT)].map((m) => m[1]!));
+  const direct = new Set(
+    [...code.matchAll(LAST_ELEMENT_ASSIGNMENT), ...code.matchAll(LAST_ELEMENT_DESTRUCTURING)].map(
+      (m) => m[1]!,
+    ),
+  );
   const parsed = [...direct].flatMap((name) =>
     [
       ...code.matchAll(
         new RegExp(
-          String.raw`(?:const|let|var)\s+([\w$]+)\s*=\s*parseDateOnly\(\s*${escapeRegExp(name)}\s*\)`,
+          String.raw`(?:const|let|var)\s+([\w$]+)\s*=\s*parseDateOnly\(\s*${escapeRegExp(name)}\s*!?\s*\)`,
           "g",
         ),
       ),
@@ -104,11 +119,17 @@ function findEnvelopeSpellings(code: string): Spelling[] {
     ...[...code.matchAll(SHIFT_LAST_ELEMENT_DIRECT)].map((): Spelling => "shift-last-element"),
   ];
   for (const name of lastElementVariables(code)) {
-    const shift = new RegExp(ADD_DAYS + escapeRegExp(name) + String.raw`(?![\w$])`, "g");
-    for (const match of code.matchAll(shift)) {
-      // A parse-plus-one hit on the same text was already counted.
-      if (!/^addDaysDateOnly\(\s*parseDateOnly\(/.test(match[0])) {
-        hits.push("shift-last-element");
+    const variable = escapeRegExp(name) + String.raw`(?![\w$])`;
+    const shifts = [
+      new RegExp(ADD_DAYS + variable, "g"),
+      new RegExp(String.raw`\b${variable}\.getTime\(\)\s*\+\s*${DAY_MS}`, "g"),
+    ];
+    for (const shift of shifts) {
+      for (const match of code.matchAll(shift)) {
+        // A parse-plus-one hit on the same text was already counted.
+        if (!/^addDaysDateOnly\(\s*parseDateOnly\(/.test(match[0])) {
+          hits.push("shift-last-element");
+        }
       }
     }
   }
@@ -165,6 +186,18 @@ describe("stay-envelope derivation census", () => {
           "const end = addDaysDateOnly(lastNight, 1);",
       ),
     ).toEqual(["shift-last-element"]);
+    // The shapes a later copy could take (#5821 review): a non-null assertion,
+    // a fallback, destructuring, and a min/max reduce with either shift.
+    for (const source of [
+      "const last = nightDates.at(-1)!;\nconst end = addDaysDateOnly(last, 1);",
+      "const last = nightDates.at(-1) ?? today;\nconst end = addDaysDateOnly(last, 1);",
+      "const [first, last] = [sorted[0], sorted.at(-1)];\nreturn addDaysDateOnly(last, 1);",
+      "const latest = stayDates.reduce((a, b) => (a > b ? a : b));\nconst to = addDaysDateOnly(latest, 1);",
+      "const latest = dates.reduce((a, b) => (a > b ? a : b));\n" +
+        "const to = new Date(latest.getTime() + 24 * 60 * 60 * 1000);",
+    ]) {
+      expect(findEnvelopeSpellings(source), source).toEqual(["shift-last-element"]);
+    }
   });
 
   it("does not flag a day shift of something that is not a last element", () => {
