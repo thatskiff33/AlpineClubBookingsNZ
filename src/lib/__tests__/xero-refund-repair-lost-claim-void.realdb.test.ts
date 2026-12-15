@@ -445,6 +445,26 @@ let retry: typeof import("@/lib/xero-operation-retry");
       expect(after.liveLinks).toContainEqual({ xeroObjectType: "CREDIT_NOTE", xeroObjectId: NOTE, role: "REFUND_REQUEST_CREDIT_NOTE" });
     });
 
+    /** The booking repair's planned backfill of the payment's pointer, applied (`applyActionsForPass`). */
+    async function runFieldRepair() {
+      const [{ applyActionsForPass }, { getDependencies }] = await Promise.all([
+        import("@/lib/xero-booking-repair-passes"),
+        import("@/lib/xero-booking-repair-deps"),
+      ]);
+      const action = {
+        key: `payment-field:refund-credit-note:${PAYMENT_ID}:${NOTE}`, bookingId: BOOKING_ID, type: "SYNC_PAYMENT_REFUND_CREDIT_NOTE_FIELD" as const,
+        description: "Backfill", safeToAutoApply: true, payload: { paymentId: PAYMENT_ID, xeroRefundCreditNoteId: NOTE },
+        status: "planned" as const, resultMessage: null,
+      };
+      const booking = {
+        bookingId: BOOKING_ID, bookingStatus: "CANCELLED", paymentId: PAYMENT_ID, paymentStatus: "REFUNDED", memberId: MEMBER_ID,
+        memberName: "Repair Proof", memberEmail: `${MEMBER_ID}@example.invalid`, checkIn: "2026-08-01", checkOut: "2026-08-03",
+        findings: [], actions: [action],
+      };
+      await applyActionsForPass([booking], getDependencies(), false, CLUB_FORMAT_TEST);
+      return action;
+    }
+
     /**
      * #5310: the two writers that find the note already recorded and hold no
      * lock of their own. Each adopts under the Payment row (`adoptExistingRefundNote`),
@@ -456,6 +476,12 @@ let retry: typeof import("@/lib/xero-operation-retry");
         "already-covered create": async () => (await import("@/lib/xero-credit-notes")).createXeroCreditNote(PAYMENT_ID, 20_000),
         // The inbound sync reads the note from Xero as live (`xeroShowsNote("AUTHORISED")`).
         "inbound sync": async () => (await import("@/lib/xero-inbound/credit-note")).reconcileXeroCreditNote(NOTE),
+        // ALP-917: a bank-transfer payment's enqueue finds its note already linked and
+        // repoints the payment at it, holding no transaction of its own.
+        "already-linked enqueue, no store": async () =>
+          (await import("@/lib/xero-operation-outbox")).enqueueXeroRefundCreditNoteOperation(PAYMENT_ID, 20_000),
+        // ALP-917: the booking repair's field backfill, planned from a read that saw the note live.
+        "booking repair field repair": runFieldRepair,
       };
 
       // The void wins the row. Before #5310 the writer had already asked, on the
