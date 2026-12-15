@@ -29,6 +29,7 @@ import { cleanHistories, historyNames, seedHistoryFixtures } from "@/lib/__tests
 import { createGroupHistory, GROUP_CHILD_CENTS, groupHistory, settleGroupHistory } from "@/lib/__tests__/support/booking-ledger-group-history";
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
 import { raceSession } from "@/lib/__tests__/support/race-session-double";
+import { backendPid, raiseRaceTransactionBudget, untilBlockedBy } from "@/lib/__tests__/support/race-lock-waits";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 
 vi.hoisted(() => {
@@ -75,10 +76,15 @@ async function cancelledJoiner(): Promise<{ bookingId: string; cancelTaskId: str
 const dismiss = (taskId: string, reason: HandBackDismissReason) =>
   doors.dismissHandBackWithReason({ taskId, reason, note: `Officer's note: ${reason}`, handedBackInCash: null, actingMemberId: NAMES.officerId }, CLUB_FORMAT_TEST);
 
-/** Step 4: the member's appeal approved through the real admin route, its bank part raised by the approval. */
-async function approveAppeal(bookingId: string, cents: number): Promise<string> {
+/** The member's appeal, still to be reviewed. */
+async function fileAppeal(bookingId: string, cents: number): Promise<string> {
   const requestId = `${bookingId}-appeal`;
   await prisma.refundRequest.create({ data: { id: requestId, bookingId, memberId: NAMES.memberId, reason: "ALP-907 appeal", requestedAmountCents: cents } });
+  return requestId;
+}
+
+/** An officer approves the appeal through the real admin route; answers the route's status. */
+async function putApproval(requestId: string, cents: number): Promise<{ status: number; body: unknown }> {
   const email = await import("@/lib/email");
   const spy = vi.spyOn(email, "sendEmail").mockResolvedValue(undefined as never);
   raceSession.current = { user: { id: NAMES.officerId, role: "ADMIN" } };
@@ -88,11 +94,18 @@ async function approveAppeal(bookingId: string, cents: number): Promise<string> 
       method: "PUT", headers: { "content-type": "application/json" },
       body: JSON.stringify({ status: "APPROVED", approvedAmountCents: cents, notifyMember: false }),
     }), { params: Promise.resolve({ id: requestId }) });
-    expect(response.status, JSON.stringify(await response.clone().json())).toBe(200);
+    return { status: response.status, body: await response.json() };
   } finally {
     raceSession.current = null;
     spy.mockRestore();
   }
+}
+
+/** Step 4: the member's appeal approved through the real admin route, its bank part raised by the approval. */
+async function approveAppeal(bookingId: string, cents: number): Promise<string> {
+  const requestId = await fileAppeal(bookingId, cents);
+  const answer = await putApproval(requestId, cents);
+  expect(answer.status, JSON.stringify(answer.body)).toBe(200);
   const task = await prisma.manualRefundTask.findUniqueOrThrow({ where: { occurrenceKey: `refund-request-hand-back:${requestId}` }, select: { id: true, amountCents: true, status: true } });
   expect(task).toMatchObject({ amountCents: cents, status: "OPEN" });
   return task.id;
@@ -148,10 +161,11 @@ async function books(bookingId: string) {
       const afterAppeal = await books(bookingId);
       expect(afterAppeal).toEqual({ queue: [APPEAL_CENTS], netCollectedCashCents: GROUP_CHILD_CENTS - APPEAL_CENTS, refundsOwedCents: APPEAL_CENTS, refundPayable: APPEAL_CENTS });
 
-      // Step 5: C's $22.50 is more than the $15.00 the appeal left, so the reopen is refused in plain words.
+      // Step 5: C's $22.50 is more than the $15.00 the appeal left, so the reopen is refused in plain words, naming the
+      // group organiser whose money it is (`INV-PAY-137`).
       // MUTATION: without the cancellation branch of `reopenCashCeiling` this reopens, the queue reads $30.00 and
       // $22.50 on a $45.00 payment, and the journal's refund payable $52.50.
-      await expect(reopen(cancelTaskId)).rejects.toMatchObject({ status: 409, message: reopenDoor.REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE });
+      await expect(reopen(cancelTaskId)).rejects.toMatchObject({ status: 409, message: reopenDoor.REOPEN_EXCEEDS_CASH_ORGANISER_MESSAGE });
 
       expect(await prisma.manualRefundTask.findUniqueOrThrow({ where: { id: cancelTaskId }, select: { status: true } })).toEqual({ status: "DISMISSED" });
       expect(await books(bookingId)).toEqual(afterAppeal);
@@ -179,4 +193,57 @@ async function books(bookingId: string) {
 
     expect(await books(bookingId)).toEqual({ queue: [appealCents, CANCEL_CENTS].sort(), netCollectedCashCents: 0, refundsOwedCents: GROUP_CHILD_CENTS, refundPayable: GROUP_CHILD_CENTS });
   }, 300_000);
+
+  /**
+   * Both doors queued behind a held `lock(1)` in a fixed order, then let go: the first takes the cash, and the second,
+   * reading under `lock(1)` and the Payment row, sees it taken. MUTATION: reading the reopen's cap before `lock(1)`
+   * lets the reopen queued behind the approval read the payment as it was, so both succeed and $52.50 is promised back
+   * on the $45.00 payment.
+   */
+  for (const first of ["reopen", "approval"] as const) {
+    it(`RACE: the reopen and an appeal's approval, ${first} first behind a held lock(1): exactly one succeeds`, async () => {
+      const { bookingId, cancelTaskId } = await cancelledJoiner();
+      await dismiss(cancelTaskId, "raised-in-error");
+      const requestId = await fileAppeal(bookingId, APPEAL_CENTS);
+      const restoreBudget = raiseRaceTransactionBudget(prisma);
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      let holderPid!: (pid: number) => void;
+      const pid = new Promise<number>((resolve) => { holderPid = resolve; });
+      try {
+        const holder = prisma.$transaction(async (tx) => {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+          holderPid(await backendPid(tx));
+          await gate;
+        }, { maxWait: 30_000, timeout: 120_000 });
+        const held = await pid;
+        const doors = {
+          reopen: () => reopen(cancelTaskId).then(() => "ok" as const, (err: unknown) => err),
+          approval: () => putApproval(requestId, APPEAL_CENTS).then((answer) => (answer.status === 200 ? "ok" as const : answer)),
+        };
+        const second = first === "reopen" ? "approval" : "reopen";
+        const firstRun = doors[first]();
+        await untilBlockedBy(prisma, [held], 1);
+        const secondRun = doors[second]();
+        await untilBlockedBy(prisma, [held], 2);
+        release();
+        await holder;
+        const answers = { [first]: await firstRun, [second]: await secondRun } as Record<"reopen" | "approval", unknown>;
+
+        expect(answers[first]).toBe("ok");
+        expect(answers[second]).not.toBe("ok");
+        if (second === "reopen") expect(answers.reopen).toMatchObject({ status: 409, message: reopenDoor.REOPEN_EXCEEDS_CASH_ORGANISER_MESSAGE });
+        // The reopen took $22.50 first, so the approval's ceiling is the $22.50 left: refused, never clamped.
+        else expect(answers.approval).toMatchObject({ status: 400, body: { error: expect.stringContaining("exceeds maximum refundable") } });
+        const open = await prisma.manualRefundTask.findMany({ where: { bookingId, status: "OPEN" }, select: { amountCents: true } });
+        const promised = open.reduce((sum, task) => sum + (task.amountCents ?? 0), 0);
+        const paid = await payment(bookingId);
+        expect(promised).toBe(first === "reopen" ? CANCEL_CENTS : APPEAL_CENTS);
+        expect(promised).toBeLessThanOrEqual(paid.amountCents - paid.refundedAmountCents);
+      } finally {
+        release?.();
+        restoreBudget();
+      }
+    }, 300_000);
+  }
 });
