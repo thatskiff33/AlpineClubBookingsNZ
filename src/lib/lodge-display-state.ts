@@ -8,6 +8,7 @@ import {
   isGuestArrivingOnDay,
   isGuestDepartingOnDay,
 } from "./booking-guest-stay-ranges";
+import { deriveStayEnvelopeFromNightKeys } from "@/lib/stay-envelope-from-nights";
 import { OPERATIONAL_STAY_BOOKING_STATUSES } from "./booking-status";
 import {
   bookingLabel,
@@ -21,7 +22,6 @@ import {
   addDaysDateOnly,
   eachDateOnlyInRange,
   formatDateOnly,
-  parseDateOnly,
 } from "./date-only";
 import { clubTodayDateOnlyInstant } from "./club-time/server";
 import { getCachedClubIdentity } from "./public-layout-config";
@@ -697,15 +697,12 @@ export async function buildDisplayState(
         (key) => !isCustodianOnNight(custodianNights, guest.memberId, key),
       );
       nightKeysByGuest.set(guest.id, kept);
-      const firstKept = kept[0];
-      const lastKept = kept[kept.length - 1];
+      const keptEnvelope =
+        kept.length < allNights.length ? deriveStayEnvelopeFromNightKeys(kept) : null;
       spanByGuest.set(
         guest.id,
-        kept.length < allNights.length && firstKept && lastKept
-          ? {
-              start: parseDateOnly(firstKept),
-              end: addDaysDateOnly(parseDateOnly(lastKept), 1),
-            }
+        keptEnvelope
+          ? { start: keptEnvelope.stayStart, end: keptEnvelope.stayEnd }
           : { start: getGuestStayStart(guest, booking), end: getGuestStayEnd(guest, booking) },
       );
     }

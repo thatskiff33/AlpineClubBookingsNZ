@@ -2,7 +2,8 @@ import type { AgeTier, BookingStatus } from "@prisma/client";
 import { bookingOwner, bookingOwnerEmail } from "@/lib/booking-owner";
 import type { CalendarDate } from "@/lib/club-time";
 
-import { addDaysDateOnly, parseDateOnly } from "@/lib/date-only";
+import { parseDateOnly } from "@/lib/date-only";
+import { deriveStayEnvelopeFromNightKeys } from "@/lib/stay-envelope-from-nights";
 import { storedDateOnly } from "@/lib/stored-calendar-day";
 import { checkCapacityForGuestRanges, type CapacityProposedGuest } from "@/lib/capacity";
 import { hasAdminAreaAccess } from "@/lib/admin-permissions";
@@ -221,16 +222,14 @@ function partyCapacityWindow(party: ProposalParty): {
   checkOut: Date;
 } {
   const envelope = partyEnvelope(party);
-  const nights = party.guests.flatMap((guest) => guest.nights);
-  // Both ends of the party's night set. With no night there is no window
-  // beyond the stated envelope, which is what the length check said (#2800,
-  // INV-DATE: half-open, so the window ends the morning after the last night).
-  const sorted = [...new Set(nights)].sort();
-  const firstNightKey = sorted[0];
-  const lastNightKey = sorted.at(-1);
-  if (firstNightKey === undefined || lastNightKey === undefined) return envelope;
-  const firstNight = parseDateOnly(firstNightKey);
-  const afterLastNight = addDaysDateOnly(parseDateOnly(lastNightKey), 1);
+  // The party's night set as a half-open envelope. With no night there is no
+  // window beyond the stated envelope, which is what the length check said
+  // (#2800, INV-DATE).
+  const fromNights = deriveStayEnvelopeFromNightKeys(
+    party.guests.flatMap((guest) => guest.nights),
+  );
+  if (fromNights === null) return envelope;
+  const { stayStart: firstNight, stayEnd: afterLastNight } = fromNights;
   return {
     checkIn: firstNight < envelope.checkIn ? firstNight : envelope.checkIn,
     checkOut: afterLastNight > envelope.checkOut ? afterLastNight : envelope.checkOut,
@@ -386,15 +385,12 @@ export function proposalGuestToCreateInput(guest: ProposalGuest) {
     );
   }
   const nights = [...new Set(guest.nights)].sort();
-  const firstNightKey = nights[0];
-  const lastNightKey = nights.at(-1);
-  // Reading both ends is what says the guest occupies any night at all (#2800).
-  if (firstNightKey === undefined || lastNightKey === undefined) {
+  // No envelope is what says the guest occupies no night at all (#2800).
+  const envelope = deriveStayEnvelopeFromNightKeys(nights);
+  if (envelope === null) {
     throw new Error("Frozen proposal guest occupies no nights");
   }
-  const stayStart = parseDateOnly(firstNightKey);
-  const stayEnd = parseDateOnly(lastNightKey);
-  stayEnd.setUTCDate(stayEnd.getUTCDate() + 1);
+  const { stayStart, stayEnd } = envelope;
   return {
     firstName: guest.firstName,
     lastName: guest.lastName,
