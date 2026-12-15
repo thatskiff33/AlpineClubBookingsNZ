@@ -457,7 +457,7 @@ describe("scheduled workflows (Sekreton ALP-905)", () => {
     expect(text).toContain("5 scheduled workflows (3 with a schedule warning), 5 active claims");
     expect(text.indexOf("## Scheduled workflows")).toBeLessThan(text.indexOf("## Lanes"));
     expect(text).toContain("**WARNING** workflow is disabled_manually, not active; last run 5h ago, limit 30h");
-    expect(text).toContain("**WARNING** no completed scheduled run found");
+    expect(text).toContain("**WARNING** no completed scheduled run in its newest 100 completed runs on the default branch");
     expect(text).toContain("**WARNING** overdue: 16d ago, limit 14d");
   });
 
@@ -485,7 +485,7 @@ describe("scheduled workflows (Sekreton ALP-905)", () => {
   it("does not confirm the floor for a money mutation schedule with no completed run", async () => {
     const { row, text } = await rowFor(scheduled("money-mutation.yml", "Money mutation", ["30 14 * * *"]));
     expect(row).toMatchObject({ floor: "not-confirmed", warnings: ["no-run"] });
-    expect(text).toContain("| — | **WARNING** no completed scheduled run found | floor not confirmed |");
+    expect(text).toContain("| — | **WARNING** no completed scheduled run in its newest 100 completed runs on the default branch | floor not confirmed |");
   });
 
   it("shows a cadence it cannot read as a warning with no deadline, and keeps workflow text inert", async () => {

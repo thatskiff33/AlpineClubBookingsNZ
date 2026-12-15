@@ -22,7 +22,7 @@ import { isMainModule } from "./lib/is-main-module.mjs";
 import {
   STALE_HOURS, activeClaim, claimBranch, collectReservations, holderOf, lastLaneSyncAt, readGithub, staleReservations,
 } from "./lib/lane-reservations.mjs";
-import { collectScheduledWorkflows, scheduleHealth } from "./lib/scheduled-workflow-health.mjs";
+import { collectScheduledWorkflows, RUN_PAGE_SIZE, scheduleHealth } from "./lib/scheduled-workflow-health.mjs";
 
 /** GitHub rejects an issue body past 65,536 characters; stay well inside it. */
 const MAX_BODY_CHARS = 60000;
@@ -252,6 +252,9 @@ function span(ms) {
   return hours <= 72 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
 }
 
+/** The words for a workflow with no scheduled run on the one page of runs read. */
+const NO_SCHEDULED_RUN = `no completed scheduled run in its newest ${RUN_PAGE_SIZE} completed runs on the default branch`;
+
 /** Whether the schedule is being kept, apart from how the last run ended. */
 function scheduleHealthText(row) {
   const overdue = row.warnings.includes("overdue");
@@ -260,7 +263,7 @@ function scheduleHealthText(row) {
   const reasons = [];
   if (row.warnings.includes("not-active")) reasons.push(`workflow is ${cell(row.state, 40)}, not active`);
   if (row.warnings.includes("cadence-unknown")) reasons.push("cadence not understood");
-  if (row.warnings.includes("no-run")) reasons.push("no completed scheduled run found");
+  if (row.warnings.includes("no-run")) reasons.push(NO_SCHEDULED_RUN);
   if (overdue) reasons.push(`overdue: ${seen}`);
   else if (seen) reasons.push(`last run ${seen}`);
   return `**WARNING** ${reasons.join("; ")}`;
@@ -296,7 +299,7 @@ export function renderBoard(board, now) {
   if (!board.schedules.length) lines.push("No scheduled workflows.");
   else {
     lines.push(
-      "A schedule gets a warning when its workflow is not active, when GitHub lists no completed scheduled run of it on the default branch, "
+      `A schedule gets a warning when its workflow is not active, when it has ${NO_SCHEDULED_RUN}, `
       + "or when the last one started longer ago than its limit: the schedule's interval plus an allowance for a late start, which is a day, "
       + "or a second interval when the interval is longer than a day (48 hours for a nightly; times and schedules are UTC). A manual run does not clear a warning. "
       + "This board is itself a scheduled workflow: if the time above is old, its own schedule has stopped.", "",

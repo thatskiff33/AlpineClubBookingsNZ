@@ -57,11 +57,16 @@ const DAY_OF_MONTH_INTERVAL_MS = 31 * DAY_MS;
 const LATE_START_ALLOWANCE_MS = DAY_MS;
 /**
  * How many of a workflow's newest completed runs on the base branch are read
- * to find its last scheduled one: GitHub's largest page. Push and manual runs
- * share the list, so one run is not enough; past 100 of them without a
- * scheduled run the board warns, which is the safe side.
+ * to find its last scheduled one: one page, GitHub's largest. Push and manual
+ * runs share the list, so one run is not enough. Only this page is read: when
+ * the newest 100 completed runs hold no scheduled one, the board warns "no
+ * completed scheduled run", even if an older one exists. Exposed are the
+ * scheduled workflows that also run on push to the default branch,
+ * `scorecard.yml` and `clock-rollover-canary.yml`; a busy push history can
+ * carry a weekly one's last scheduled run off this page. On 15 Dec 2026
+ * `scorecard.yml`'s newest 100 went back to 29 Oct 2026 and held one.
  */
-const RUN_PAGE_SIZE = 100;
+export const RUN_PAGE_SIZE = 100;
 /** The `event` GitHub gives a run the schedule started. */
 const SCHEDULE_EVENT = "schedule";
 /** The only workflow state in which GitHub starts scheduled runs. */
@@ -158,9 +163,8 @@ export async function collectScheduledWorkflows(repo, read, base) {
     const record = `repos/${repo}/actions/workflows/${file}`;
     const workflow = await read(record);
     mustBe(typeof workflow?.state === "string" && workflow.state !== "", record, "a workflow with a state");
-    // Not `event=schedule`: on 13 Dec 2026 that filter left out scheduled runs
-    // the unfiltered list still showed. The newest completed runs on `base` are
-    // read instead and the first one the schedule started is picked here.
+    // GitHub's `event=schedule` filter is not relied on: the newest completed
+    // runs on `base` are read and the first one the schedule started is picked.
     const runList = `${record}/runs?status=completed&branch=${ref}&per_page=${RUN_PAGE_SIZE}`;
     const runs = await read(runList);
     mustBe(Array.isArray(runs?.workflow_runs), runList, "a workflow_runs list");
