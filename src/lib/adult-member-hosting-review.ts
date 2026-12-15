@@ -90,11 +90,11 @@ import type {
 } from "@/lib/booking-policy-exceptions";
 import { isHostingCoverageSourceBookingStatus } from "@/lib/booking-status";
 import {
-  addDaysDateOnly,
   eachDateOnlyInRange,
   formatDateOnly,
   parseDateOnly,
 } from "@/lib/date-only";
+import { deriveStayEnvelopeFromNightKeys } from "@/lib/booking-guest-stay-ranges";
 import { getDefaultLodgeId } from "@/lib/lodges";
 import logger from "@/lib/logger";
 import { isOperationallyPresentConsent } from "@/lib/member-guest-consent";
@@ -4378,17 +4378,12 @@ export async function loadSameOwnerCoverageDependentIds(
   work: { memberId: string; lodgeId: string; nights: readonly string[] },
   db: AdultMemberHostingReviewDb,
 ): Promise<string[]> {
-  // Both ends of the night list, read where the envelope is derived: no night
-  // is no envelope and nothing to load (#2800).
-  const nights = [...new Set(work.nights)].sort();
-  const firstNightKey = nights[0];
-  const lastNightKey = nights.at(-1);
-  if (firstNightKey === undefined || lastNightKey === undefined) return [];
-  const first = parseDateOnly(firstNightKey);
-  // The night AFTER the last one is the exclusive checkout bound, so a booking
-  // arriving on the last night is included and one arriving the morning after is
-  // not — the same half-open convention as everywhere else.
-  const lastExclusive = addDaysDateOnly(parseDateOnly(lastNightKey), 1);
+  // No night is no envelope and nothing to load (#2800). The envelope is
+  // half-open, so a booking arriving on the last night is included and one
+  // arriving the morning after is not.
+  const envelope = deriveStayEnvelopeFromNightKeys(work.nights);
+  if (envelope === null) return [];
+  const { stayStart: first, stayEnd: lastExclusive } = envelope;
 
   const dependents = await db.booking.findMany({
     where: sameOwnerCoverageDependentWhere({

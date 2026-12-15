@@ -441,6 +441,16 @@ export function deriveStayEnvelopeFromNights(
   return { stayStart: first, stayEnd: addDaysDateOnly(last, 1) };
 }
 
+/** {@link deriveStayEnvelopeFromNights} for `yyyy-mm-dd` night keys, in any
+ *  order and with repeats: THE one form of "first night to the morning after
+ *  the last" over keys (INV-SSOT), pinned by
+ *  `stay-envelope-derivation-census.test.ts`. `null` for none (#2800). */
+export function deriveStayEnvelopeFromNightKeys(
+  nightKeys: readonly string[],
+): { stayStart: Date; stayEnd: Date } | null {
+  return deriveStayEnvelopeFromNights(nightKeys.map(parseDateOnly));
+}
+
 /**
  * The explicit night set a guest carries, sorted — or `null` when they carry
  * none and a caller would have to fall back to the envelope.

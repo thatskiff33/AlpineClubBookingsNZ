@@ -7,7 +7,8 @@ import { prisma } from "@/lib/prisma";
 import { buildModificationExceptionQueueWhere, buildNewBookingExceptionQueueWhere } from "@/lib/booking-request-queue-where";
 import { getBookingTimingSettings } from "@/lib/booking-timing-settings";
 import { adminListPage, adminQueueCreatedOrder, type AdminListPage } from "@/lib/admin-list-page";
-import { addDaysDateOnly, parseDateOnly, formatDateOnly } from "@/lib/date-only";
+import { parseDateOnly, formatDateOnly } from "@/lib/date-only";
+import { deriveStayEnvelopeFromNightKeys } from "@/lib/booking-guest-stay-ranges";
 import { seasonYearOfStoredDate } from "@/lib/financial-year";
 import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
 import { clubTimeZone } from "@/lib/club-time/server";
@@ -360,19 +361,13 @@ export function buildProposalPartyFromGuests(
   });
 
   // Expand-only envelope over the stated range plus every guest night.
-  const allNights = [
-    ...new Set([...bookingNights, ...guestNights.flat()]),
-  ].sort();
-  // Both ends of the expanded envelope; with no night at all the stated range
-  // stands, which is what the length checks said (#2800, INV-DATE).
-  const firstNightKey = allNights[0];
-  const lastNightKey = allNights.at(-1);
-  const envelopeCheckIn =
-    firstNightKey !== undefined ? parseDateOnly(firstNightKey) : checkIn;
-  const envelopeCheckOut =
-    lastNightKey !== undefined
-      ? addDaysDateOnly(parseDateOnly(lastNightKey), 1)
-      : checkOut;
+  // With no night at all the stated range stands, which is what the length
+  // checks said (#2800, INV-DATE).
+  const { stayStart: envelopeCheckIn, stayEnd: envelopeCheckOut } =
+    deriveStayEnvelopeFromNightKeys([...bookingNights, ...guestNights.flat()]) ?? {
+      stayStart: checkIn,
+      stayEnd: checkOut,
+    };
 
   // Each guest carries the nights derived for it rather than a second list read
   // back by position (#2800).
