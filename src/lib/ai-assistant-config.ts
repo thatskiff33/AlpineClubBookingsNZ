@@ -24,7 +24,7 @@
 
 import {
   ANTHROPIC_API_KEY_CREDENTIAL_KEY,
-  ANTHROPIC_KEY_SLOTS,
+  type ANTHROPIC_KEY_SLOTS,
   type AnthropicKeyState,
 } from "@/lib/anthropic-key-slots";
 import { prisma } from "@/lib/prisma";
@@ -33,7 +33,9 @@ import {
   providerNeedsReentry,
 } from "@/lib/integration-credentials";
 
-export const ANTHROPIC_PROVIDER = ANTHROPIC_KEY_SLOTS.assistant;
+// A plain literal so the credential blast-radius contract can read it; the
+// `satisfies` ties it to the slot, so the two cannot drift.
+export const ANTHROPIC_PROVIDER = "anthropic" satisfies (typeof ANTHROPIC_KEY_SLOTS)["assistant"];
 
 export const ANTHROPIC_CREDENTIAL_KEYS = {
   apiKey: ANTHROPIC_API_KEY_CREDENTIAL_KEY,

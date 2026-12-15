@@ -42,7 +42,7 @@
 
 import {
   ANTHROPIC_API_KEY_CREDENTIAL_KEY,
-  ANTHROPIC_KEY_SLOTS,
+  type ANTHROPIC_KEY_SLOTS,
   type AnthropicKeyState,
 } from "@/lib/anthropic-key-slots";
 import {
@@ -64,7 +64,9 @@ import { loadEffectiveModuleFlagsStrict } from "@/lib/module-settings";
  * provider, so the two keys are stored as distinct encrypted rows and can never
  * be confused for one another.
  */
-export const DIAGNOSTICS_PROVIDER = ANTHROPIC_KEY_SLOTS.diagnostics;
+// A plain literal so the credential blast-radius contract can read it; the
+// `satisfies` ties it to the slot, so the two cannot drift.
+export const DIAGNOSTICS_PROVIDER = "anthropic-diagnostics" satisfies (typeof ANTHROPIC_KEY_SLOTS)["diagnostics"];
 
 export const DIAGNOSTICS_CREDENTIAL_KEYS = {
   apiKey: ANTHROPIC_API_KEY_CREDENTIAL_KEY,
