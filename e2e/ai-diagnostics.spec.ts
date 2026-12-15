@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "./helpers/accessibility";
 import { adminHref, adminHrefPattern, adminUrl } from "./helpers/admin-url";
 
-import { answerConfirmItsYou, loginPersona, storageStatePath } from "./helpers/auth";
+import { answerConfirmItsYou, loginPersona, proveRecentAuth, storageStatePath } from "./helpers/auth";
 import { E2E_ADMIN, ROLE_PERSONAS } from "./helpers/fixtures";
 import { e2eDatabaseClient } from "./helpers/setup-state";
 import { hubLinkName } from "./helpers/hub-link-name";
@@ -328,6 +328,11 @@ test("a Full Admin saves the dedicated key on the page, and it is never shown ba
 
   const field = page.getByLabel("API key", { exact: true });
   await field.fill(fakeKey);
+  // Prove a recent sign-in BEFORE the click (docs/E2E_PLAYWRIGHT.md, "Confirm
+  // it's you"). The wait below is an event wait, and an event wait never runs
+  // the answerConfirmItsYou handler: with a stale stored sign-in the first POST
+  // is refused, the dialog opens, nothing answers it, and the wait times out.
+  await proveRecentAuth(page, E2E_ADMIN.email);
   const saved = page.waitForResponse(
     (response) =>
       response.url().endsWith("/api/admin/integrations/credentials") &&
