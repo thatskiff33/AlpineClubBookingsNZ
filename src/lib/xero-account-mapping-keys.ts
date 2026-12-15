@@ -201,6 +201,24 @@ export const XERO_ACCOUNT_MAPPING_DEFINITIONS = [
     // account a club books card fees to, such as Bank Fees, as OVERHEADS.
     accepts: [{ accountClass: "EXPENSE" }],
     defaultCode: null,
+    // #4997: the interim Stripe fee and payout poster reads it, and refuses to turn on while it is unset.
+    whileUnset:
+      "Stripe fees are not sent to Xero, so the treasurer enters each one by hand",
+  },
+  {
+    // #4997 (interim Stripe fee and payout poster), registered from the ledger's
+    // proposed keys: the BANK account the journal's R17 posts a payout to, and
+    // the account each Stripe payout is transferred into in Xero. No default and
+    // no fallback: the app cannot know which bank account Stripe pays into, and
+    // a transfer to the wrong one is a bank line the treasurer cannot match.
+    key: "memberReceiptsBankAccount",
+    label: "Stripe Payouts Bank Account",
+    description:
+      "The club's bank account that Stripe pays its payouts into. When Stripe fee and payout posting is on, each payout is recorded in Xero as a transfer from the Stripe Bank Account to this one, so the treasurer matches the bank statement line to that transfer.",
+    accepts: [{ accountClass: "ASSET", accountTypes: ["BANK"] }],
+    defaultCode: null,
+    whileUnset:
+      "Stripe payouts are not sent to Xero, so the treasurer enters each transfer from the Stripe Bank Account by hand",
   },
   {
     key: "stripeFeeInputGst",
@@ -258,7 +276,6 @@ export type AccountMappingKey =
  */
 export const PROPOSED_MEMBER_MONEY_MAPPING_KEYS = [
   "memberReceivable",
-  "memberReceiptsBankAccount",
   "memberCashAccount",
   "memberCreditLiability",
   "memberRefundPayable",
