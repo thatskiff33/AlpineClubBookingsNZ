@@ -515,7 +515,7 @@ the pattern so an operator can clean each one up by name.
 > `{{hut-fees}}` embed had been re-sourced onto `MembershipTypeSeasonRate`.
 
 When the bed allocation module is effectively enabled and at least one active
-bed exists in Admin -> Lodge -> Rooms & Beds, booking capacity is the
+bed exists in Admin → Lodge → Rooms & Beds, booking capacity is the
 active bed count from that configurator — unless a per-lodge capacity is set
 below that count, which caps it (the lower of the two applies, so a lodge may
 have more beds than it is allowed to sleep). If the module is disabled, or the
