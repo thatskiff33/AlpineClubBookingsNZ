@@ -1332,9 +1332,12 @@ books a bed through /book and the booking owes payment" failed its audit of
 confirmed" toast at 3.96:1, `#43865c` on `#e1fae9`, and the toast carried
 `data-removed="true"`.
 
-Those are not the toast's colours. The settled success toast is `#166534` on
-`#dcfce7`, 6.49:1, and every rich-colour toast clears 4.5:1 in both themes
-(measured in Chromium on the app's toaster with `globals.css`, 14 Dec 2026):
+Those are not the toast's colours. The settled success toast's title is
+`#166534` on `#dcfce7`, 6.49:1, and every rich-colour toast's title text clears
+4.5:1 on its tint in both themes (measured in Chromium on the app's toaster
+with `globals.css`, 14 Dec 2026). The table covers title text only, not
+descriptions, action or cancel buttons, `toast.loading` or default toasts; the
+audit still checks those whenever they are on screen:
 
 | Toast | Light theme | Dark theme |
 | --- | --- | --- |
@@ -1375,9 +1378,14 @@ The proof is in the fixture's contract suite (`pnpm run test:e2e:a11y-fixture`,
 which CI does not run). `accessibility.pw.ts` starts each of the three fades on
 a synthetic toast straight after the fixture's look for movement, and keeps a
 control that an unreadable settled toast is still reported. `toast-audit.pw.ts`
-does the same to the app's real toaster: without the hold 48 of 50 runs failed
-with the `color-contrast` report above, and with it 50 of 50 passed (14 Dec
-2026); a rerun on 15 Dec gave 50 of 50 failed and 50 of 50 passed. On a local
+does the same to the app's real toaster for a toast arriving and leaving:
+without the hold 48 of 50 runs failed with the `color-contrast` report above,
+and with it 50 of 50 passed (14 Dec 2026); a rerun on 15 Dec gave 50 of 50
+failed and 50 of 50 passed. Its covered-toast test proves only that the
+library still fades a covered toast's parts, not the toast: on the real
+toaster the newer toast overlaps the older one, so axe files the older text as
+"incomplete" rather than measuring it, and only the synthetic toast fails
+without the hold's direct-children clause. On a local
 stack the journey itself did not reproduce the CI failure: with the member's
 details reset before each run, so that every run raised "Details confirmed",
 `booking.spec.ts:59` (chromium, no retries) passed 36 of 36 without the hold
