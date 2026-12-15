@@ -2,10 +2,9 @@
  * Whether each scheduled workflow is still being run on its schedule
  * (Sekreton ALP-905).
  *
- * `money-mutation.yml` recorded no run at all from 11 Nov to 11 Dec 2026 while
- * GitHub showed it as `active`, and nothing said so: a scheduled workflow with
- * no `pull_request` trigger reports to nobody when it stops being started. The
- * status board (`scripts/status-board.mjs`) reads this module every time it is
+ * The run list read on 13 Dec 2026 showed no scheduled run of
+ * `money-mutation.yml` created from 11 Nov to 11 Dec 2026, and nothing had said
+ * so. The status board (`scripts/status-board.mjs`) reads this module every time it is
  * built and warns on a schedule that has gone quiet. A failing run is a
  * different matter and is already visible on the run itself; this is only
  * about a run that never happened.
