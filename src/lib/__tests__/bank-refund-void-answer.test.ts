@@ -78,6 +78,8 @@ describe("verifyHandMadeRefundNote (#4162)", () => {
 
   it.each([
     [[], "Xero has no credit note numbered CN-0123"],
+    // The number Xero returns is matched exactly, never trimmed: a padded one is another number.
+    [[{ ...live, creditNoteNumber: "CN-0123 " }], "Xero has no credit note numbered CN-0123"],
     [[{ ...live, total: 150 }], "is for $150.00 in Xero, not $200.00"],
     [[{ ...live, status: "VOIDED" }], "is voided in Xero"],
     [[{ ...live, status: "DELETED" }], "is deleted in Xero"],

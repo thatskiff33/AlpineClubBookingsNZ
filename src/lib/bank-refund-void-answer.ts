@@ -204,7 +204,8 @@ export async function verifyHandMadeRefundNote(
     logger.error({ err: error, creditNoteNumber: number }, "Could not read a hand-made refund credit note from Xero (#4162)");
     throw new ManualBookingPaymentError(xeroReadFailureMessage(error), 409);
   }
-  const matches = creditNotes.filter((note) => note.creditNoteID && note.creditNoteNumber?.trim() === number);
+  // Exactly as Xero returns it, never trimmed: the typed number is never repaired either (`xero-where.ts`).
+  const matches = creditNotes.filter((note) => note.creditNoteID && note.creditNoteNumber === number);
   if (matches.length === 0) {
     throw new ManualBookingPaymentError(`Xero has no credit note numbered ${number}. Check the number and try again.`, 409);
   }
