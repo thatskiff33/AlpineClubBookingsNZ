@@ -1299,9 +1299,10 @@ Member credit is one liability per lot and member: the creating `MemberCredit`
 row, named with its member on every `MEMBER_CREDIT` leg. Lot credits less
 debits, and booking debits less credits, never go below zero. An application,
 a restore, or a batch reversing an application names its booking on every
-credit leg. Only a grant, an application, a restore, a reversal or a member
-merge's `TRANSFER` (one lot, merged-away member to survivor, no booking) puts
-credit on a lot. Before its first write, and only while the caller's
+credit leg. Only a grant, an application's give-back, a restore, a reversal
+or a member merge's `TRANSFER` puts credit on a lot; a `TRANSFER` moves each
+lot's credit from the merged-away member to the survivor, names no booking and
+changes no lot's total. Before its first write, and only while the caller's
 transaction holds each credited member's `lockMemberCreditLedger` (derived only
 in `member-credit-ledger-lock.ts`), the store refuses either cap as
 `C5_credit_lot_cap`. It also refuses a grant or restore onto a lot with a
@@ -1338,11 +1339,11 @@ links' unique key backs the last. A link records where the credit came from,
 not how much is left: the linked application may since have been reversed by
 a partial give-back and collected again, and the per-booking cap bounds the
 amount. A reversed restore keeps its links, so its
-rows are never restored again. A write-down undone (a cancelled deduction, an
-undone outside spend, an own-money withdrawal) is the exact reversal of whole
-posted batches, sourced to the undoing row (version `reverses:<row>`), so it
-never returns more than was written down; an undo no whole batch matches posts
-nothing. The verifier reports
+rows are never restored again. A cancelled deduction and an undone outside
+spend are the exact reversal of whole posted write-down batches, and an
+own-money withdrawal the exact reversal of its lot's whole grant; each is
+sourced to the undoing row (version `reverses:<row>`), so it never returns more
+than was written down or granted; an undo no whole batch matches posts nothing. The verifier reports
 `restore_without_application` for an unlinked restore, a link without its
 application, or a booking whose credit returned exceeds what was applied.
 Pins: `member-money-credit.realdb.test.ts`, `member-money-credit-writers.realdb.test.ts`,
