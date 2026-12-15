@@ -766,6 +766,8 @@ note creates nothing in Xero:
 pnpm run xero:booking-repair --booking <bookingId> --apply --apply-action '<exact-action-key>' --credit-note-number '<number as Xero shows it>' --actor <member id>
 ```
 
+The number is looked up exactly as you type it: one with a space before or
+after it is refused, and nothing is recorded until you remove the space.
 Run the dry run again for that booking. That refund should no longer be listed.
 If apply says a refund note on the payment can still be sent or retried,
 nothing was recorded: check Xero for the note you raised, and run the dry run
