@@ -10,6 +10,7 @@ import { chargeAxisDisplayName } from "@/lib/membership-charge-axis";
 import { prisma } from "@/lib/prisma";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
 import { findOrCreateXeroContact } from "@/lib/xero-contacts";
+import { xeroWhereEquals } from "@/lib/xero-where";
 import {
   addDaysDateOnly,
   formatDateOnly,
@@ -251,11 +252,12 @@ async function findExistingByReference(
   tenantId: string,
   reference: string,
 ) {
+  const where = xeroWhereEquals("Reference", reference);
   const response = await callXeroApi(
     () => xero.accountingApi.getInvoices(
       tenantId,
       undefined,
-      `Reference==\"${reference}\"`,
+      where,
       undefined,
       undefined,
       undefined,

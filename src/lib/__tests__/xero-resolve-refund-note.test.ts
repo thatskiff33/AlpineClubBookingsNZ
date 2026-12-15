@@ -840,6 +840,16 @@ describe("Resolve by hand records the officer's note on a refund credit-note cre
     expect(state.rows.get("op_note")).toMatchObject({ xeroObjectId: "cn-first" });
   });
 
+  it("tells a second officer whose number has a space at either end to remove it, not that the row recorded a different note", async () => {
+    state.rows.set("op_note", refundNoteRow({ manuallyResolvedAt: new Date("2026-06-30T00:00:00.000Z"), xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn-first", xeroObjectNumber: "CN-0001" }));
+
+    const padded = await resolve({ ...withNumber, creditNoteNumber: "CN-0001 " });
+
+    expect(padded.status).toBe(400);
+    expect((await padded.json()).error).toBe("The credit note number starts or ends with a space. Remove it and try again.");
+    expect(state.rows.get("op_note")).toMatchObject({ xeroObjectId: "cn-first", xeroObjectNumber: "CN-0001" });
+  });
+
   it("refuses a refund note whose amount cannot be read, pointing at Mark non-replayable, and writes nothing", async () => {
     state.rows.set("op_note", refundNoteRow({ requestPayload: null }));
 
