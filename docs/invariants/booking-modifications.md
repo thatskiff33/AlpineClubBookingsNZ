@@ -194,8 +194,12 @@ second ask for the same money. Not recorded means not raised.
 
 Per-guest stay ranges must sit inside the parent booking's checkIn/checkOut
 envelope (both are half-open night ranges per the stay-boundary invariant in
-"Booking Dates And Capacity"). A guest stay range outside the current envelope
-is not rejected —
+"Booking Dates And Capacity"). A range written from explicit nights starts on
+the earliest night and ends the day after the latest, whatever order the rows
+arrive in and whatever gaps they hold: `deriveStayEnvelopeFromNights` in
+`src/lib/booking-guest-stay-ranges.ts` [INV-DATE-020] is the one definition
+the create and modification writers share. A guest stay range outside the
+current envelope is not rejected —
 it auto-expands the booking's dates (issue #713). The database enforces the
 envelope as a safety net with deferred constraint triggers
 (`BookingGuest_stay_range_within_booking`,

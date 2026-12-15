@@ -18,10 +18,12 @@ import {
   dateOnlyInstantOf,
   type CalendarDate,
 } from "@/lib/club-time";
-import { addDaysDateOnly } from "@/lib/date-only";
 import { guestConsentStatus } from "@/lib/member-guest-consent";
 import { requiredNightPriceCents } from "@/lib/required-price-cents";
-import type { GuestNightInput } from "@/lib/booking-guest-stay-ranges";
+import {
+  deriveStayEnvelopeFromNights,
+  type GuestNightInput,
+} from "@/lib/booking-guest-stay-ranges";
 import {
   bookingGuestDietaryCreateData,
   type BookingGuestDietaryWrite,
@@ -193,16 +195,12 @@ export function buildGuestCreateData(
       );
     }
     const nightDates = priced.nightDates ?? [];
-    // Both ends of the priced night set, read where the envelope is derived. A
-    // guest with no priced night keeps the booking-range fallback exactly as
-    // the length check gave it (INV-DATE, half-open).
-    const firstNight = nightDates[0];
-    const lastNight = nightDates.at(-1);
-    const stayStart = firstNight ?? (g.stayStart ?? checkIn);
-    const stayEnd =
-      lastNight !== undefined
-        ? addDaysDateOnly(lastNight, 1)
-        : (g.stayEnd ?? checkOut);
+    // The envelope of the priced night set, from the one definition the
+    // modification writer shares (INV-MOD-004). A guest with no priced night
+    // keeps the booking-range fallback (INV-DATE, half-open).
+    const envelope = deriveStayEnvelopeFromNights(nightDates);
+    const stayStart = envelope?.stayStart ?? g.stayStart ?? checkIn;
+    const stayEnd = envelope?.stayEnd ?? g.stayEnd ?? checkOut;
     return {
       firstName: g.firstName,
       lastName: g.lastName,
