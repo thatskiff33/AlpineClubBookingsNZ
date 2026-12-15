@@ -353,6 +353,10 @@ non-required workflows ([below](#coverage-and-mutation-testing-of-the-money-modu
 does **not** apply sharding in this version, so comparing four `list` outputs
 would falsely suggest every file runs four times.
 
+The browser accessibility fixture contract (`pnpm run test:e2e:a11y-fixture`)
+runs as a step inside the required `Playwright E2E` job, before shard 1
+([where and why](E2E_PLAYWRIGHT.md#accessibility-and-mobile-checks-4466)).
+
 The required `Migration drift check` also runs the opt-in PostgreSQL race
 proofs, except the advisory-lock race protocol itself
 (`concurrency-lock-races.realdb.test.ts`), which has the job `Advisory-lock race

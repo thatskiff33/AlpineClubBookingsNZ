@@ -915,6 +915,37 @@ describe("e2e.yml's required jobs, their shards and the run action", () => {
     for (const step of later) expect(step.if, step.name).toBe(exportCache.if);
   });
 
+  // ALP-919: the accessibility fixture contract runs in a required job, so a
+  // change to the shared axe audit cannot break it with CI green.
+  it("Playwright E2E runs the accessibility fixture contract on its own browser before shard 1", () => {
+    const steps = e2e.jobs.playwright.steps;
+    const scopeIf = "steps.scope.outputs.needed != 'false'";
+    const contract = steps.find((step) => step.run === "pnpm run test:e2e:a11y-fixture");
+    const browsers = steps.find((step) => step.uses === "./.github/actions/playwright-browsers");
+    // MUTATION: dropping the step, giving it `continue-on-error` or an `if:`
+    // other than the scope's (`always()`, or none, which runs it on a
+    // docs-only pull request with no pnpm or browser installed) fails here.
+    // So does giving it an `env:` (a PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH there
+    // would swap Playwright's own Chromium for a path the runner may not have)
+    // or changing its five-minute bound.
+    expect(contract).toBeDefined();
+    expect(contract.if).toBe(scopeIf);
+    expect(contract["continue-on-error"]).toBeUndefined();
+    expect(contract.env).toBeUndefined();
+    expect(Number(contract["timeout-minutes"])).toBe(5);
+    expect(browsers?.if).toBe(scopeIf);
+    expect(browsers["continue-on-error"]).toBeUndefined();
+    const at = (step) => steps.indexOf(step);
+    const scope = steps.find((step) => step.id === "scope");
+    const install = steps.find((step) => step.run === "pnpm install --frozen-lockfile");
+    expect(scope).toBeDefined();
+    expect(install).toBeDefined();
+    expect(at(scope)).toBeLessThan(at(browsers));
+    expect(at(install)).toBeLessThan(at(browsers));
+    expect(at(browsers)).toBeLessThan(at(contract));
+    expect(at(contract)).toBeLessThan(at(runStep(e2e.jobs.playwright)));
+  });
+
   it("Playwright E2E gates exactly shards 2 to 4, failing at once on an upstream failure", () => {
     const gateStep = e2e.jobs.playwright.steps.find((step) => step.run?.startsWith("node scripts/ci/require-test-shards.mjs"));
     expect(gateStep?.if).toBeUndefined();
