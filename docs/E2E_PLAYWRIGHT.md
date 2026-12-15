@@ -116,8 +116,10 @@ outcome and then `toHaveTitle`, as `membership-application.spec.ts` does after
 does not interrupt the journey's cleanup. Serious and critical violations tagged
 `wcag2a`, `wcag2aa` or `wcag22aa` fail the test. The `axe-report` JSON attachment
 holds, for each failing page, only the violations that failed it, or an audit
-execution error; the failure message lists each failing node as
-`<rule> (<impact>): <selector>`. A second attachment, `axe-full-result`, holds
+execution error; the failure message lists each failing node on its own line
+as `<url> (audited before <trigger> at <line>) <rule> (<impact>): <selector>`
+(no ` at <line>` when the audit has no caller line), and an audit error as
+`<url> (audited before …) axe error: <first line of the error>`. A second attachment, `axe-full-result`, holds
 everything axe returned for those pages. Its "needs review" (`incomplete`)
 entries never fail a test, so read `axe-report` first: a node listed only under
 `incomplete`, such as one whose background axe found "overlapped", is not the
