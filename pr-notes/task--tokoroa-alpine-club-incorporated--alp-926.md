@@ -4,7 +4,26 @@
 
 ## Plan Deviation
 
-None
+- Added `size-allowances.d/alp-926-setup-refresh-focus.md`: `SetupPageClient`
+  was already 454 lines, over the 300-line function ratchet, and grows by three
+  lines (the hook, `capture()`, and the release inside `loadSetup`'s `finally`),
+  declared at 457. Splitting the component is out of scope.
+- Added this notes file, and named the changelog fragment
+  `changelog.d/alp-926-setup-refresh-focus.md` as other Sekreton fragments are.
+- After review, the focus release moved from `.finally()` on the refresh's
+  promise into `loadSetup`'s own `finally` (a new optional `onSettled`
+  argument), so it lands in the same update that re-enables Refresh and does
+  not rely on React batching two updates.
+- After review, `docs/TESTING.md` names `setup-page-attention.test.tsx` as the
+  admin Setup coverage for the disabled-control focus rule.
+- The brief asked for a Playwright check on the Setup page itself. The check
+  run was a one-off on a minimal page with a button disabled by its own click
+  handler (the page needs a running app and database), output in the PR body.
+- The two companion suites the review named are in `src/components/__tests__/`,
+  not `src/lib/__tests__/`; `test:named` ran them at their real paths.
+- Only Refresh is fixed. Mark Setup Complete, the provider Test email,
+  Acknowledge, Skip and Reopen still drop focus the same way; they are out of
+  scope and queued as Sekreton ALP-927.
 
 ## Concurrency And Lock Impact
 

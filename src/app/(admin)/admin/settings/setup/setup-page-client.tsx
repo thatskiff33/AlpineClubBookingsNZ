@@ -181,7 +181,7 @@ export function SetupPageClient({
   const [runningProvider, setRunningProvider] = useState<Provider | null>(null);
   const [providerResults, setProviderResults] = useState<Record<string, ProviderTestResult>>({});
 
-  async function loadSetup() {
+  async function loadSetup(onSettled?: () => void) {
     setLoading(true);
     setLoadError("");
 
@@ -202,6 +202,7 @@ export function SetupPageClient({
       setLoadError(refusalMessageOr(loadFailure, "Failed to load setup readiness"));
     } finally {
       setLoading(false);
+      onSettled?.(); // In the update that re-enables Refresh, not after it.
     }
   }
 
@@ -214,7 +215,7 @@ export function SetupPageClient({
   function refreshSetup() {
     refreshFocusReturn.capture();
     setErrorMessage("");
-    void loadSetup().finally(refreshFocusReturn.release);
+    void loadSetup(refreshFocusReturn.release);
   }
 
   const allChecks = useMemo(
