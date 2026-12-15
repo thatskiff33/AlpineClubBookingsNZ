@@ -2797,10 +2797,11 @@ DISMISSED -> OPEN   (#3498, owner decision D2: an officer with finance:edit puts
                      who dismissed the row, when, and what they said - the claim
                      clears all three off the row, so that entry is the only
                      place they survive. Everything the OPEN status governs
-                     re-arms with it. See `INV-PAY-099`. A hand-back never
-                     reopens past the cash still free: a cancellation's own,
-                     on a payment that took money, is measured as an appeal's
-                     approval measures it (ALP-907, `INV-PAY-118`). Since #4343 an
+                     re-arms with it. See `INV-PAY-099`. An edit's, an
+                     appeal's and (ALP-907) a cancellation's own hand-back
+                     reopen only within the cash still free; a cancellation's
+                     is measured as an appeal's approval measures it
+                     (`INV-PAY-118`). Since #4343 an
                      `EDIT_FINANCIAL_REVIEW` is refused on this arm, before the
                      claim, and nothing is written: officer edit reviews are
                      retired. Remaining OPEN rows of that kind are settled or

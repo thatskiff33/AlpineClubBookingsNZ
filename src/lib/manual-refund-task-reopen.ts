@@ -479,16 +479,18 @@ async function reopenInTransaction(
 /**
  * #3827 (`INV-PAY-117`, `INV-PAY-118`): the most a dismissed hand-back may promise back when it is reopened, or null
  * for a task no cash cap applies to. Read under `lock(1)`, which every edit, acceptance, paid cancel, approval and
- * hand-back dismissal holds, and the Payment row (`lock(1)` then the Payment row, `INV-LOCK-002`), which the
- * refunded-total writers, a hand-back's completion and the failed-later card refund debt hold without `lock(1)`. The
- * task is DISMISSED here, so every OPEN sum below leaves it out.
+ * hand-back dismissal holds. An appeal's and a cancellation's own also read under the Payment row (`lock(1)` then the
+ * Payment row, `INV-LOCK-002`), which the refunded-total writers, a hand-back's completion and the failed-later card
+ * refund debt hold without `lock(1)`; an edit's reads the payment as the task read found it. The task is DISMISSED
+ * here, so every OPEN sum below leaves it out.
  * - An edit's: the refundable cash net of the other open non-cancellation hand-backs.
  * - An approved appeal's (D-3813-7): the appeal's own ceiling, every open hand-back of any kind, the late-cash credit
  *   and (#4124) the card refunds still owed.
  * - A cancellation's own (ALP-907): the same ceiling less a live superseded capture's hold-back, exactly as an appeal's
  *   approval reads it (#4872). Its dismissal freed its amount for an appeal, so an appeal approved since may have
  *   promised that cash; reopening it then would promise the same money twice. Its Payment row was taken above with
- *   every dispute-loss hand-back's.
+ *   every dispute-loss hand-back's. On a payment that shows no capture an appeal's and an edit's ceilings read 0, so
+ *   nothing can have promised its cash: left uncapped, as before.
  */
 async function reopenCashCeiling(tx: Prisma.TransactionClient, task: ReopenTask): Promise<number | null> {
   if (isEditRefundHandBackTask(task)) return refundableCashNetOfOpenHandBacks(tx, task.payment);
@@ -498,8 +500,7 @@ async function reopenCashCeiling(tx: Prisma.TransactionClient, task: ReopenTask)
   }
   if (isNonCancellationHandBackTask(task)) return refundableCashNetOfOpenHandBacks(tx, task.payment);
   if (isCancellationOwnHandBack(task) && task.payment) {
-    // A payment that shows no capture (an organisation's late cash, #3369) has no cash an appeal or edit could
-    // promise, so there is nothing to protect: left uncapped, as before.
+    // No capture: no appeal or edit can have promised this payment's cash (their ceilings read 0), so nothing to cap.
     const fresh = await tx.payment.findUnique({ where: { id: task.payment.id }, select: { status: true, amountCents: true } });
     if (!hasCapturedPayment(fresh)) return null;
     const appealCeiling = await refundableCashForRefundAppeal(tx, task.payment);

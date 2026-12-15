@@ -556,7 +556,9 @@ describe("reopening a cancellation's own dismissed hand-back (ALP-907, INV-PAY-1
     expect(mocks.updateMany).not.toHaveBeenCalled();
   });
 
-  it("CONTROL: on a payment that shows no capture (an organisation's late cash, #3369) it is not capped", async () => {
+  // Nothing can have promised the cash of a payment that shows no capture (an appeal's and an edit's ceilings read 0),
+  // so the reopen behaves as before rather than being refused at a ceiling of 0.
+  it("CONTROL: on a payment that shows no capture it is not capped", async () => {
     mocks.findUnique.mockResolvedValue(dismissedCancellationHandBack({ status: "PENDING" }));
 
     await expect(reopen()).resolves.toMatchObject({ status: ManualRefundTaskStatus.OPEN });

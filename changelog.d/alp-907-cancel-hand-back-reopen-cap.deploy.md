@@ -14,13 +14,19 @@ SELECT p.id AS payment_id, p."bookingId" AS booking_id, p."amountCents" - p."ref
        SUM(t."amountCents") AS open_hand_back_cents, COUNT(*) AS open_tasks
 FROM "Payment" p
 JOIN "ManualRefundTask" t ON t."paymentId" = p.id
-WHERE t.status = 'OPEN' AND t.kind = 'CANCELLED_BOOKING_HAND_BACK'
-  AND COALESCE(t."occurrenceKey", '') NOT LIKE 'group-organiser-hand-back:%'
+WHERE t.status = 'OPEN' AND (t.kind = 'CANCELLED_BOOKING_HAND_BACK' OR t.kind IS NULL)
   AND p.status IN ('SUCCEEDED', 'PARTIALLY_REFUNDED', 'REFUNDED')
 GROUP BY p.id
 HAVING SUM(t."amountCents") > p."amountCents" - p."refundedAmountCents"
 ORDER BY p."bookingId";
 ```
+
+It compares the open tasks with the payment's amount less what it has
+refunded. It does not also count late bank-transfer cash credited to the member,
+card refunds still owed or a superseded card capture held back, as the app's
+cap does, so it can miss a payment where those make up the difference. If you
+know of a booking whose refund appeal was approved after its cancellation task
+was dismissed, check that booking's page as well.
 
 Review any rows with the treasurer: on each booking, decide which refund task
 stands and dismiss the other with its reason through the payments board. Change
