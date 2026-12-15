@@ -318,12 +318,13 @@ export async function enqueueStripeXeroPostings({ limit = 200 }: { limit?: numbe
   }
 
   // Returns: a payout the bank returned, once the app's transfer of it SUCCEEDED; never for one resolved in Xero.
+  // A row that brings no money back is left out in SQL, so a skipped row never fills the page ahead of real returns.
   const failureTypes = Prisma.join(STRIPE_TRANSACTION_TYPES.payoutFailure);
   const returnPage = transfersReady && room() > 0 ? decodeRawRows(await prisma.$queryRaw`
     SELECT e.id FROM "StripeBalanceTransactionEvidence" e
     JOIN "StripeXeroPosting" x ON x.kind = 'PAYOUT' AND x."stripeId" = e."payoutId"
     JOIN "XeroSyncOperation" o ON o.id = x."operationId" AND o.status = 'SUCCEEDED'
-    WHERE e.type IN (${failureTypes})
+    WHERE e.type IN (${failureTypes}) AND e."amountCents" > 0
       AND NOT EXISTS (SELECT 1 FROM "StripeXeroPosting" r WHERE r.kind = 'PAYOUT_RETURN' AND r."stripeId" = e.id)
     ORDER BY e."stripeCreatedAt", e.id
     LIMIT ${room() + 1}`, ID_ROW, "Stripe payout returns to post to Xero") : [];
