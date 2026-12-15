@@ -1,8 +1,9 @@
 import { expect, test, type Page } from "./helpers/accessibility";
 import { adminHref, adminHrefPattern, adminUrl } from "./helpers/admin-url";
 
-import { storageStatePath } from "./helpers/auth";
-import { E2E_ADMIN } from "./helpers/fixtures";
+import { answerConfirmItsYou, loginPersona, storageStatePath } from "./helpers/auth";
+import { E2E_ADMIN, ROLE_PERSONAS } from "./helpers/fixtures";
+import { e2eDatabaseClient } from "./helpers/setup-state";
 import { hubLinkName } from "./helpers/hub-link-name";
 import { ADMIN_HUBS, getAdminPage } from "@/lib/admin-hubs";
 import { ADMIN_HUBS_LIVE } from "@/lib/admin-hubs/release";
@@ -39,7 +40,24 @@ const diagnosticsTab = (page: Page) =>
 
 let previousModules: Record<string, boolean> | null = null;
 
+/**
+ * Removes any dedicated Diagnostics key, so the key card starts "Not configured"
+ * and the specs above keep refusing at the credential gate (ALP-908). Directly on
+ * the E2E database because, deliberately, no screen or route removes a key.
+ */
+async function forgetDiagnosticsKey(): Promise<void> {
+  const db = e2eDatabaseClient();
+  try {
+    await db.integrationCredential.deleteMany({
+      where: { provider: "anthropic-diagnostics" },
+    });
+  } finally {
+    await db.$disconnect();
+  }
+}
+
 test.beforeAll(async ({ browser }) => {
+  await forgetDiagnosticsKey();
   const context = await browser.newContext({
     storageState: storageStatePath(E2E_ADMIN.email),
   });
@@ -50,6 +68,7 @@ test.beforeAll(async ({ browser }) => {
 });
 
 test.afterAll(async ({ browser }) => {
+  await forgetDiagnosticsKey();
   if (!previousModules) return;
   const context = await browser.newContext({
     storageState: storageStatePath(E2E_ADMIN.email),
@@ -250,4 +269,63 @@ test("the page owns setup and status, and the budget states its own limits", asy
     ...(previousModules as Record<string, boolean>),
     aiDiagnostics: true,
   });
+});
+
+test("a Full Admin saves the dedicated key on the page, and it is never shown back", async ({
+  page,
+}) => {
+  // An obviously fake key: never a real one. The budget stays zero, so even a
+  // saved key leaves Diagnostics refusing every question and spending nothing.
+  const fakeKey = "sk-ant-FAKE-e2e-only-0000000000000000";
+  await answerConfirmItsYou(page, E2E_ADMIN.email);
+  await page.goto("/admin/ai-diagnostics");
+
+  const status = page.getByRole("region", { name: "Status" });
+  await expect(status.getByText("not_configured")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { level: 2, name: "Anthropic API key" }),
+  ).toBeVisible();
+  await expect(page.getByText("Not configured", { exact: true })).toBeVisible();
+
+  const field = page.getByLabel("API key", { exact: true });
+  await field.fill(fakeKey);
+  const saved = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/admin/integrations/credentials") &&
+      response.request().method() === "POST" &&
+      response.ok(),
+  );
+  await page.getByRole("button", { name: "Save API key" }).click();
+  const response = await saved;
+  expect(response.request().postDataJSON()).toMatchObject({
+    provider: "anthropic-diagnostics",
+    key: "api_key",
+  });
+  expect(await response.text()).not.toContain(fakeKey);
+
+  await expect(page.getByText(/write-only and never shown again/)).toBeVisible();
+  await expect(field).toHaveValue("");
+  // The server re-renders the readiness it reads from the store.
+  await expect(status.getByText("saved", { exact: true })).toBeVisible();
+  expect(await page.content()).not.toContain(fakeKey);
+});
+
+test("an officer with support view but not Full Admin sees the key's state and no field", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    storageState: { cookies: [], origins: [] },
+  });
+  const page = await context.newPage();
+  await loginPersona(page, ROLE_PERSONAS.ADMIN_READONLY.email);
+  await page.goto("/admin/ai-diagnostics");
+
+  await expect(
+    page.getByRole("heading", { level: 2, name: "Anthropic API key" }),
+  ).toBeVisible();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await expect(page.getByText(/needs Full Admin access/)).toBeVisible();
+  await expect(page.getByLabel("API key", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Save API key" })).toHaveCount(0);
+  await context.close();
 });
