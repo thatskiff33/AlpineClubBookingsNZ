@@ -516,6 +516,34 @@ describe("server-only boundary self-test: adjudication", () => {
     },
   );
 
+  it("requires the root and the fixture page in one import trace", () => {
+    // Each entry is in the block's own trace section, but split across two
+    // traces: neither trace shows the fixture page reaching the root.
+    const ownTraces = AUTH_BOUNDARY.slice(AUTH_BOUNDARY.indexOf("Import traces:"));
+    const splitTraces = [
+      "Import traces:",
+      "  Client Component Browser:",
+      `    ./src/lib/auth.ts ${BROWSER_LAYER}`,
+      `    ./src/app/server-only-boundary-selftest/bridge.ts ${BROWSER_LAYER}`,
+      "",
+      "  Client Component Browser:",
+      `    ./src/app/server-only-boundary-selftest/bridge.ts ${BROWSER_LAYER}`,
+      `    ${FIXTURE_PAGE} ${BROWSER_LAYER}`,
+      `    ${FIXTURE_PAGE} [Server Component]`,
+      "",
+      "",
+    ].join("\n");
+    const output = REAL_SEEDED_BUILD.replace(
+      AUTH_BOUNDARY,
+      AUTH_BOUNDARY.replace(ownTraces, splitTraces),
+    );
+    expect(output).not.toBe(REAL_SEEDED_BUILD);
+    const problems = problemsWithSeededBuild({ exitCode: 1, output });
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain("./src/lib/auth.ts");
+    expect(problems[0]).toContain("not attributable");
+  });
+
   it("reads the single trace Next prints under `Import trace:`", () => {
     // One trace is headed in the singular, and its layer label is indented by
     // a single space (`formatIssue` in Next 16.5.0).

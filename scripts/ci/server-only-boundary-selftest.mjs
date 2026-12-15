@@ -278,7 +278,7 @@ function couldHeadADiagnostic(line, nextLine) {
  * title gives the parser nothing to end on, and it stays in the block above.
  * What keeps such text from counting is where each check reads:
  * `carriesBoundaryMessage` reads the title line only, `pointsAtMarker` only
- * the code frame printed with the title, and `importTraceEntries` only the
+ * the code frame printed with the title, and `importTraces` only the
  * block's own import traces.
  */
 export function splitErrorBlocks(output) {
@@ -352,10 +352,11 @@ export function pointsAtMarker(block) {
 const IMPORT_TRACE_HEADING = /^Import traces?:$/;
 
 /**
- * The entries of the block's own import traces, trimmed: what Next's printer
- * writes under the block's first `Import trace:` or `Import traces:` line. It
- * writes that line once per diagnostic, at column zero, then every label and
- * entry indented, with one empty line after each trace.
+ * The block's own import traces, each a list of its lines trimmed: what Next's
+ * printer writes under the block's first `Import trace:` or `Import traces:`
+ * line. It writes that line once per diagnostic, at column zero, then every
+ * label and entry indented, with one empty line after each trace. So one empty
+ * line ends a trace, and the lines after it are the next trace.
  *
  * So the section ends at the first line back at column zero (the
  * documentation link of a `Module not found` error, or a second `Import
@@ -363,22 +364,29 @@ const IMPORT_TRACE_HEADING = /^Import traces?:$/;
  * further down the block are not this diagnostic's traces. They are text the
  * parser found no heading for, and a browser-layer entry there says nothing
  * about how THIS error was reached: a root Next reported through the SSR
- * layer alone must not borrow one. A block with no such line has no entries.
+ * layer alone must not borrow one. A block with no such line has no traces.
  */
-function importTraceEntries(block) {
+function importTraces(block) {
   const heading = block.lines.findIndex((line) =>
     IMPORT_TRACE_HEADING.test(line),
   );
   if (heading === -1) return [];
-  const entries = [];
+  const traces = [];
+  let current = [];
   let previous;
   for (const line of block.lines.slice(heading + 1)) {
     const backAtColumnZero = line !== "" && !/^\s/.test(line);
     if (backAtColumnZero || (line === "" && previous === "")) break;
-    if (line !== "") entries.push(line.trim());
+    if (line === "") {
+      if (current.length > 0) traces.push(current);
+      current = [];
+    } else {
+      current.push(line.trim());
+    }
     previous = line;
   }
-  return entries;
+  if (current.length > 0) traces.push(current);
+  return traces;
 }
 
 /**
@@ -428,13 +436,15 @@ export function problemsWithSeededBuild({ exitCode, output }) {
       continue;
     }
 
-    const attributed = atMarker.some((block) => {
-      const entries = importTraceEntries(block);
-      return (
-        entries.includes(`${root} ${BROWSER_LAYER}`) &&
-        entries.includes(`${FIXTURE_PAGE} ${BROWSER_LAYER}`)
-      );
-    });
+    // Root and fixture page in ONE trace: two traces that each name one of
+    // them do not show the fixture reaching this root.
+    const attributed = atMarker.some((block) =>
+      importTraces(block).some(
+        (trace) =>
+          trace.includes(`${root} ${BROWSER_LAYER}`) &&
+          trace.includes(`${FIXTURE_PAGE} ${BROWSER_LAYER}`),
+      ),
+    );
     if (!attributed) {
       problems.push(
         "the server-only error carries no browser-layer import trace running " +
