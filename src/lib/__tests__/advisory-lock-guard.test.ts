@@ -1888,11 +1888,12 @@ const ROW_LOCK_SITE_INVENTORY: Record<string, number> = {
   // lock-only statements: the one `XeroObjectLink` row it is about to re-write
   // (`SELECT 1 … FOR UPDATE`), then its Payment row
   // (`SELECT 1 … FOR NO KEY UPDATE NOWAIT`), and re-reads both through Prisma
-  // under them. Order: link, then Payment - the #2901 repair apply's order.
-  // Two writers take Payment first (the refund-note create's record, and the
-  // outbox enqueue's existing-note branch inside a group cancel or an edit
-  // review), so the Payment lock never waits: 55P03 defers the heal with no
-  // write. Keyed on immutable cuids; no advisory lock. See
+  // under them. Order: link, then Payment. The writers that hold a Payment
+  // row while they write its refund-note links take Payment first (the
+  // refund-note create's record, the outbox enqueue's existing-note branch
+  // inside a group cancel or an edit review, and, since ALP-923, the #2901
+  // repair apply), so the Payment lock never waits: 55P03 defers the heal
+  // with no write. Keyed on immutable cuids; no advisory lock. See
   // docs/CONCURRENCY_AND_LOCKING.md -> "Refund-note link heal (#4161)".
   "src/lib/xero-hardening-canonical-links.ts": 2,
   // #4195, #4223 (`keepStoredRefundNoteVoid`): every refund-note link write,
@@ -2209,7 +2210,6 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
   const REFUND_NOTE_POINTER_WRITERS: Record<string, { writes: number; why: string }> = {
     "src/lib/xero-refund-note-adoption.ts": { writes: 1, why: "the one adoption rule (`adoptCanonicalRefundNote`), under the caller's Payment row" },
     "src/lib/xero-sync.ts": { writes: 1, why: "the link normaliser's release: guarded on the cancelled note, it moves only to the newest live note or null (#4046)" },
-    "src/lib/xero-refund-note-link-repair.ts": { writes: 1, why: "#2901's link repair: from a note it deactivated to the newest live one or null" },
   };
 
   it("keeps every non-null refund-note pointer write on the reviewed list (ALP-917)", () => {

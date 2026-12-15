@@ -91,6 +91,8 @@ const state = vi.hoisted(() => ({
   memberCredits: [] as FakeMemberCreditRow[],
   // #3635 C3: late-capture records that make an intent a known late capture.
   manualRefundTasks: [] as FakeManualRefundTaskRow[],
+  // ALP-923: the order of the apply's Payment-row lock and its payment read.
+  events: [] as string[],
 }));
 
 const fakePrisma = vi.hoisted(() => {
@@ -138,6 +140,7 @@ const fakePrisma = vi.hoisted(() => {
             refundedAmountCents: row.refundedAmountCents,
           })),
       findUnique: async (args: { where: { id: string } }) => {
+        state.events.push(`read payment ${args.where.id}`);
         const row = state.payments.find((payment) => payment.id === args.where.id);
         if (!row) return null;
         return {
@@ -352,6 +355,11 @@ const fakePrisma = vi.hoisted(() => {
         return row ? { id: row.id, requestPayload: row.requestPayload } : null;
       },
     },
+    // ALP-923: `lockPaymentForRefundedTotal`'s row lock, recorded by the row it names.
+    $executeRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      if (strings.join("?").includes('FROM "Payment"')) state.events.push(`lock payment ${String(values[0])}`);
+      return 1;
+    },
     $transaction: async <T>(fn: (tx: unknown) => Promise<T>) => {
       // Rollback fidelity: snapshot mutable state and restore it on throw, so
       // the in-transaction guards genuinely undo their claims in these tests.
@@ -384,12 +392,18 @@ const sharedNote = vi.hoisted(() => ({
   recountBooking: vi.fn(async (): Promise<Array<{ creditNoteId: string; reason: string }>> => []),
 }));
 vi.mock("@/lib/xero-inbound/shared-note-recount", () => ({ recountEditNotesOfBookingAfterCommit: sharedNote.recountBooking }));
+// ALP-923: the real adoption rule, spied so a test can make it refuse.
+vi.mock("@/lib/xero-refund-note-adoption", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/xero-refund-note-adoption")>();
+  return { adoptCanonicalRefundNote: vi.fn(actual.adoptCanonicalRefundNote) };
+});
 
 import {
   applyStripeRefundNoteLinkRepairs,
   findStripeRefundNoteLinkRepairs,
   formatStripeRefundNoteLinkRepairReport,
 } from "@/lib/xero-refund-note-link-repair";
+import { adoptCanonicalRefundNote } from "@/lib/xero-refund-note-adoption";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { cancelledBookingPrimaryPaymentRefundReason } from "@/lib/deleted-booking-modification-payment";
 
@@ -430,6 +444,7 @@ beforeEach(() => {
   state.paymentRefunds = [];
   state.memberCredits = [];
   state.manualRefundTasks = [];
+  state.events = [];
 });
 
 /**
@@ -1292,6 +1307,46 @@ describe("applyStripeRefundNoteLinkRepairs", () => {
     // permanent drift, and inbound cannot resolve the voided note through the
     // scalar and reactivate it.
     expect(state.payments[0]!.xeroRefundCreditNoteId).toBe("cn_10");
+  });
+
+  it("takes the Payment row before it re-reads the payment, so the repoint decides under the row a void takes first (ALP-923)", async () => {
+    state.payments[0]!.xeroRefundCreditNoteId = "cn_90_voided";
+    state.links = [
+      makeLink({ id: "link_10", xeroObjectId: "cn_10", active: true, metadata: { amountCents: 10 } }),
+      makeLink({ id: "link_90_voided", xeroObjectId: "cn_90_voided", active: true, metadata: { amountCents: 90, status: "VOIDED" } }),
+    ];
+
+    await expect(applyStripeRefundNoteLinkRepairs(CLUB_FORMAT_TEST)).resolves.toMatchObject({ appliedPayments: 1 });
+
+    // The dry run reads unlocked first; the transaction's first statement is the lock.
+    const locked = state.events.indexOf("lock payment pay_1");
+    expect(locked).toBeGreaterThan(-1);
+    expect(state.events[locked + 1]).toBe("read payment pay_1");
+  });
+
+  it("repoints past a newer per-refund note to the newest note that may be the payment's one note (#3880, ALP-923)", async () => {
+    state.payments[0]!.xeroRefundCreditNoteId = "cn_90_voided";
+    state.links = [
+      makeLink({ id: "link_40", xeroObjectId: "cn_40", active: true, metadata: { amountCents: 40, status: "AUTHORISED" } }),
+      makeLink({ id: "link_90_voided", xeroObjectId: "cn_90_voided", active: true, metadata: { amountCents: 90, status: "VOIDED" } }),
+      makeLink({ id: "link_60_per_refund", xeroObjectId: "cn_60", active: true, metadata: { amountCents: 60, status: "AUTHORISED", perDelta: true } }),
+    ];
+
+    await expect(applyStripeRefundNoteLinkRepairs(CLUB_FORMAT_TEST)).resolves.toMatchObject({ appliedPayments: 1, deactivatedLinks: 1 });
+    expect(state.payments[0]!.xeroRefundCreditNoteId).toBe("cn_40");
+  });
+
+  it("clears the scalar, never keeping the deactivated note, when the adoption rule refuses the newest note (ALP-923)", async () => {
+    state.payments[0]!.xeroRefundCreditNoteId = "cn_90_voided";
+    state.links = [
+      makeLink({ id: "link_10", xeroObjectId: "cn_10", active: true, metadata: { amountCents: 10 } }),
+      makeLink({ id: "link_90_voided", xeroObjectId: "cn_90_voided", active: true, metadata: { amountCents: 90, status: "VOIDED" } }),
+    ];
+    vi.mocked(adoptCanonicalRefundNote).mockResolvedValueOnce(false);
+
+    await expect(applyStripeRefundNoteLinkRepairs(CLUB_FORMAT_TEST)).resolves.toMatchObject({ appliedPayments: 1 });
+    expect(vi.mocked(adoptCanonicalRefundNote)).toHaveBeenCalledWith({ paymentId: "pay_1", creditNoteId: "cn_10" }, expect.anything());
+    expect(state.payments[0]!.xeroRefundCreditNoteId).toBeNull();
   });
 
   it("clears the scalar when deactivation leaves no active note", async () => {

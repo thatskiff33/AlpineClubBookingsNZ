@@ -1,10 +1,11 @@
 // #4279, #5310: `adoptCanonicalRefundNote` makes a refund note the payment's
 // one canonical refund note (`Payment.xeroRefundCreditNoteId`) under the
 // Payment row, in the transaction that asks whether it still may.
-// Two writers already hold that row for a claim of their own: the create's
-// record (`recordCreatedRefundNote`) and a refund-note repair's completion
+// Three writers already hold that row for a claim of their own: the create's
+// record (`recordCreatedRefundNote`), a refund-note repair's completion
 // (`completeXeroSyncOperation` carrying `canonicalRefundNote`, in the
-// Payment-first transaction `completeUnderPaymentRows`). The four that find a
+// Payment-first transaction `completeUnderPaymentRows`), and the #2901 Stripe
+// link repair's repoint off a note it deactivated (ALP-923). The four that find a
 // note already recorded (the create builder's existing-note branch, the
 // inbound credit-note sync, the enqueue's already-linked repoint and the
 // booking repair's field backfill) take the row through
