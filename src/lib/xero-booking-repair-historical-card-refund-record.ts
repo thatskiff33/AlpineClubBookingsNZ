@@ -11,7 +11,7 @@ import {
   writeHandMadeRefundNoteLink,
   type VerifiedHandMadeRefundNote,
 } from "@/lib/bank-refund-void-answer";
-import { handMadeNoteAlreadyRecordedMessage } from "@/lib/bank-refund-void-follow-up-copy";
+import { handMadeNoteAlreadyRecordedMessage, offeredHandMadeNoteNumber } from "@/lib/bank-refund-void-follow-up-copy";
 import { createAuditLog } from "@/lib/audit";
 import { cardRefundNoteKey } from "@/lib/card-refund-own-note-share";
 import type { ClubFormat } from "@/lib/club-format";
@@ -44,12 +44,12 @@ export function assertHistoricalCardRefundRecording(input: {
 }): void {
   if (!input.apply) return;
   const keys = input.actionKeys.filter((key) => key.startsWith(HISTORICAL_CARD_REFUND_NOTE_ACTION_PREFIX));
-  const number = input.creditNoteNumber?.trim() ?? "";
+  const offered = offeredHandMadeNoteNumber(input.creditNoteNumber) !== undefined;
   const actor = input.actorMemberId?.trim() ?? "";
   if (keys.length > 1) {
     throw new Error("Record one historical card-refund credit note per run. Pass a single --apply-action key.");
   }
-  if (keys.length === 1 && number.length === 0) {
+  if (keys.length === 1 && !offered) {
     throw new Error(
       "Recording a historical card-refund credit note needs --credit-note-number, the number of the credit note you raised in Xero.",
     );
@@ -57,7 +57,7 @@ export function assertHistoricalCardRefundRecording(input: {
   if (keys.length === 1 && actor.length === 0) {
     throw new Error("Recording a historical card-refund credit note needs --actor, the member id of the person recording it.");
   }
-  if (keys.length === 0 && number.length > 0) {
+  if (keys.length === 0 && offered) {
     throw new Error(
       "--credit-note-number is only used with one historical card-refund action (--apply --apply-action <key> --credit-note-number <number> --actor <member id>).",
     );

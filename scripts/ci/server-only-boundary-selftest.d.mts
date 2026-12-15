@@ -21,6 +21,7 @@ export interface ErrorBlock {
   lines: string[];
 }
 export declare function splitErrorBlocks(output: string): ErrorBlock[];
+export declare function carriesBoundaryMessage(block: ErrorBlock): boolean;
 export declare function pointsAtMarker(block: ErrorBlock): boolean;
 export declare function problemsWithSeededBuild(result: {
   exitCode: number | null;

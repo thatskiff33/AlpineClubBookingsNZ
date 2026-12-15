@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { parseWorkflowYaml, type WorkflowJob } from "../../../scripts/ci/check-workflow-suite-checkout-depth.mjs";
+import { parseWorkflowYaml, type WorkflowJob } from "../../../scripts/lib/workflow-yaml.mjs";
 import { RACE_PROTOCOL_JOB_ID, RACE_PROTOCOL_STEP_NAME } from "./helpers/ci-workflow";
 
 /**

@@ -156,7 +156,7 @@ const CLOSE_IT_WHERE = 'close it under "Card refunds Stripe gave up on" on the S
  * is settled - never a new Stripe dashboard refund, which on a booking paid by
  * bank transfer is credited in Xero twice (#4327).
  */
-const SETTLE_NOT_IN_DASHBOARD = 'settle it with "Paid another way", never with a new refund in the Stripe dashboard';
+export const SETTLE_NOT_IN_DASHBOARD = 'settle it with "Paid another way", never with a new refund in the Stripe dashboard';
 
 /**
  * #4210 (`INV-PAY-142`; #4361 decision 7): what an officer does with a refund

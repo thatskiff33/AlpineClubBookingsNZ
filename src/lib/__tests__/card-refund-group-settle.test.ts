@@ -345,7 +345,9 @@ import { classifyLegacyGroupIntentRefunds, classifyOrganiserChildIntentRefunds, 
 import { closeGroupCardRefundPaidAnotherWay } from "@/lib/card-refund-group-paid-another-way";
 import { tryOrganiserChildCardRefundAgain } from "@/lib/card-refund-group-try-again";
 import { listDeadCardRefunds, PAID_ANOTHER_WAY_MARKER } from "@/lib/card-refund-paid-another-way";
+import { cancellationCreditDescription } from "@/lib/cancellation-settled-money";
 import { LEGACY_GROUP_REFUND_PAID_BY_BANK_NOTE } from "@/lib/group-settlement-refund-plan";
+import { RESTORED_CREDIT_PREFIX } from "@/lib/member-credit-booking-rows";
 import { findUnbackedOrganiserChildRefundMirrors } from "@/lib/organiser-child-refund-audit";
 import { processOrganiserChildRefundOperation } from "@/lib/organiser-child-refund-executor";
 import type { PaymentRecoveryOperation } from "@prisma/client";
@@ -767,8 +769,9 @@ describe("the list", () => {
 });
 
 describe("the mirror audit", () => {
-  it("does not call a bank close's mirror unbacked", async () => {
-    const db = {
+  /** One organiser-paid child whose mirror says 4500 went back, with no Stripe refund behind it. */
+  function auditDb(evidence: { credits?: object[]; handBackCents?: number }) {
+    return {
       payment: {
         findMany: async () => [
           {
@@ -782,9 +785,34 @@ describe("the mirror audit", () => {
         findUnique: async () => ({ id: "group-1", settlement: { refundPlan: null, stripePaymentIntentId: "pi_1" } }),
       },
       paymentRefund: { aggregate: async () => ({ _sum: { amountCents: 0 } }) },
-      memberCredit: { aggregate: async () => ({ _sum: { amountCents: 0 } }) },
-      manualRefundTask: { aggregate: async () => ({ _sum: { amountCents: 4_500 } }) },
+      memberCredit: { findMany: async () => evidence.credits ?? [] },
+      manualRefundTask: { aggregate: async () => ({ _sum: { amountCents: evidence.handBackCents ?? 0 } }) },
     };
-    await expect(findUnbackedOrganiserChildRefundMirrors(db as never)).resolves.toEqual([]);
+  }
+
+  it("does not call a bank close's mirror unbacked", async () => {
+    await expect(findUnbackedOrganiserChildRefundMirrors(auditDb({ handBackCents: 4_500 }) as never)).resolves.toEqual([]);
+  });
+
+  // A restore gives back credit the member spent; it never stood in for a
+  // refund of the organiser's card money. One written before 8 Jul 2026 has no
+  // marker, and read by the marker alone it hid an unbacked mirror.
+  it("counts account credit minted from the child, but never a cancellation's restore, marked or not", async () => {
+    const restore = { type: "CANCELLATION_REFUND", description: `${RESTORED_CREDIT_PREFIX} child-1`, amountCents: 4_500 };
+    const classify = async (credits: object[]) => {
+      const [finding] = await findUnbackedOrganiserChildRefundMirrors(auditDb({ credits }) as never);
+      return [finding?.classification, finding?.accountCreditCents, finding?.unexplainedCents];
+    };
+
+    expect(await classify([{ ...restore, restoredFromBookingId: null }])).toEqual(["unbacked", 0, 4_500]);
+    expect(await classify([{ ...restore, restoredFromBookingId: "child-1" }])).toEqual(["unbacked", 0, 4_500]);
+    expect(
+      await classify([
+        { ...restore, restoredFromBookingId: null },
+        { type: "BOOKING_MODIFICATION_REFUND", description: "Refund for removed night", amountCents: 3_000, restoredFromBookingId: null },
+        // Same type and source as a restore: only the description tells them apart.
+        { type: "CANCELLATION_REFUND", description: cancellationCreditDescription("child-1"), amountCents: 1_500, restoredFromBookingId: null },
+      ]),
+    ).toEqual(["joiner-account-credit", 4_500, 0]);
   });
 });

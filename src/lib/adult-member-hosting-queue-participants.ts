@@ -2,6 +2,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { bookingOwner } from "@/lib/booking-owner";
 import { isPostgresLockNotAvailable } from "@/lib/prisma-errors";
+import { MemberCreditLedgerBusyError } from "@/lib/member-credit-ledger-lock";
 import {
   MemberMergeBookingOwnershipDriftError,
   MemberMergeBookingRowBusyError,
@@ -448,6 +449,9 @@ async function firstSkippedParticipantRow(
   return undefined;
 }
 
+/** How long a merge attempt that found a credit-ledger key busy pauses, holding nothing, before it tries again (#4517). */
+const CREDIT_LEDGER_RETRY_PAUSE_MS = 50;
+
 async function rollBackAttempt(db: MemberMergeParticipantDb): Promise<void> {
   await db.$executeRaw(ATTEMPT_SAVEPOINT.rollBack);
   await db.$executeRaw(ATTEMPT_SAVEPOINT.release);
@@ -483,6 +487,13 @@ async function rollBackAttempt(db: MemberMergeParticipantDb): Promise<void> {
  * participant ids come from the attempt itself, because the hosting plan that
  * names the ancillary owners is part of it.
  *
+ * A second retry (#4517, M5c): {@link MemberCreditLedgerBusyError}, from the
+ * credit-ledger try-lock merge takes first in each attempt. The savepoint rolls
+ * back, which releases every credit key the attempt took and every row it
+ * wrote, and merge tries again after a short pause, never waiting on the key
+ * itself. A key still busy when the shared budget is spent propagates the same
+ * error, which merge turns into its credit-busy 409.
+ *
  * EACH ATTEMPT, inside a savepoint: `moveAndPlan`, then one `FOR UPDATE SKIP
  * LOCKED` over the sorted ids. If it locks every id, the savepoint is released
  * and merge holds the rows and the writes. Otherwise the first skipped row is
@@ -496,7 +507,10 @@ async function rollBackAttempt(db: MemberMergeParticipantDb): Promise<void> {
  * shares `MEMBER_MERGE_PARTICIPANT_LOCK_TIMEOUT_MS`. Every single-row wait,
  * Member or booking, is bounded by what is left after the attempt. There is
  * not a second 10 seconds for bookings. The loop cannot spin: an attempt
- * either takes every row, or waits until the row frees or the budget is gone.
+ * either takes every row, waits until the row frees or the budget is gone, or
+ * (a busy credit key) pauses `CREDIT_LEDGER_RETRY_PAUSE_MS`, so at most one
+ * attempt per 50 ms polls the key until the budget is gone; a budget found
+ * spent after that pause is the credit-busy refusal.
  * A Member wait that runs out lands on `HostingCoverageParticipantRetryError`.
  * A booking wait that runs out lands on `MemberMergeBookingOwnershipDriftError`,
  * and so does a budget found spent at the next pass after a booking wait.
@@ -511,11 +525,13 @@ export async function withMemberMergeParticipantRows<T>(
 ): Promise<{ lockedMemberIds: readonly string[]; result: T }> {
   const deadline = performance.now() + MEMBER_MERGE_PARTICIPANT_LOCK_TIMEOUT_MS;
   const remainingBudget = () => Math.ceil(deadline - performance.now());
-  // A budget spent straight after a booking wait is the booking refusal.
-  let lastWaitWasBooking = false;
+  // A budget spent straight after a booking wait is the booking refusal, and straight after a credit-key pause
+  // the credit-busy refusal: the pause is why the budget ran out, not a changed participant set.
+  let lastWait: "member" | "booking" | MemberCreditLedgerBusyError = "member";
   for (;;) {
     if (remainingBudget() <= 0) {
-      throw lastWaitWasBooking
+      if (lastWait instanceof MemberCreditLedgerBusyError) throw lastWait;
+      throw lastWait === "booking"
         ? new MemberMergeBookingOwnershipDriftError()
         : new HostingCoverageParticipantRetryError();
     }
@@ -525,6 +541,12 @@ export async function withMemberMergeParticipantRows<T>(
       planned = await moveAndPlan();
     } catch (error) {
       await rollBackAttempt(db);
+      if (error instanceof MemberCreditLedgerBusyError) {
+        if (remainingBudget() <= CREDIT_LEDGER_RETRY_PAUSE_MS) throw error;
+        await new Promise((resolve) => setTimeout(resolve, CREDIT_LEDGER_RETRY_PAUSE_MS));
+        lastWait = error;
+        continue;
+      }
       if (error instanceof MemberMergeBookingRowBusyError) {
         // Read after the attempt, so the wait ends inside the 10s total.
         const remaining = remainingBudget();
@@ -533,7 +555,7 @@ export async function withMemberMergeParticipantRows<T>(
         if (waited !== "free") throw new MemberMergeBookingOwnershipDriftError();
         // The loop-top budget check then refuses as booking drift, even when
         // the wait's own cleanup spent what was left.
-        lastWaitWasBooking = true;
+        lastWait = "booking";
         continue;
       }
       throw error;
@@ -572,7 +594,7 @@ export async function withMemberMergeParticipantRows<T>(
     if (remaining <= 0) throw new HostingCoverageParticipantRetryError();
     const waited = await waitForOneParticipantRow(db, busy, remaining);
     if (waited !== "free") throw new HostingCoverageParticipantRetryError();
-    lastWaitWasBooking = false;
+    lastWait = "member";
   }
 }
 
