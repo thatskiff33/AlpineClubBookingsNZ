@@ -27,6 +27,11 @@ const unmatchedPageUrls = [
   "/wp-admin/setup-config.php",
   "/.env",
   "/admin/nope",
+  // These two pin the lodge and finance groups' own not-found files as never
+  // drawn: a miss under either prefix still shows the website's 404 screen
+  // inside the website layout's one main (Sekreton ALP-912).
+  "/lodge/definitely-missing",
+  "/finance/definitely-missing",
 ];
 
 test("unmatched website URLs answer 404, and still show the page-not-found screen", async ({
