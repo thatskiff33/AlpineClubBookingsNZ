@@ -1,3 +1,5 @@
+import { shouldReportRequestError } from "@/lib/observability/static-to-dynamic-throttle";
+
 export async function register() {
   if (process.env.NEXT_RUNTIME === "edge") {
     await import("../sentry.edge.config");
@@ -76,6 +78,16 @@ export const onRequestError: InstrumentationOnRequestError = async (
   request,
   context
 ) => {
+  // Sekreton ALP-935: a failed theme read on the ISR catch-all throws Next's
+  // static-to-dynamic error on every render during an outage. Report one per
+  // ten minutes, with the count suppressed in between; everything else as before.
+  const decision = shouldReportRequestError(
+    error,
+    context.routePath,
+    Date.now()
+  );
+  if (!decision.report) return;
+
   const Sentry = await import("@sentry/nextjs");
 
   Sentry.captureException(error, {
@@ -93,6 +105,9 @@ export const onRequestError: InstrumentationOnRequestError = async (
       // `sentry.server.config.ts` redacts `extra` before anything leaves the
       // process, so the query string here is scrubbed like every other payload.
       path: request.path,
+      ...(decision.suppressedSinceLast === undefined
+        ? {}
+        : { suppressedSinceLast: decision.suppressedSinceLast }),
     },
   });
 };

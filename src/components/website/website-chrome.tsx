@@ -1,3 +1,4 @@
+import { connection } from "next/server";
 import { AnalyticsConsent } from "@/components/analytics-consent";
 import { ClubFormatProvider } from "@/components/club-format-provider";
 import { ClubTimeProvider } from "@/components/club-time-provider";
@@ -136,6 +137,10 @@ export async function WebsiteChrome({
     // treatment loadEmailMessageSettings() already gets, and for the same
     // reason: keep the hot path's read set to what it actually renders.
   ]);
+  // Sekreton ALP-935: a render on a failed theme read must never be stored in
+  // Next's full route cache. See the pre-setup note below. Deliberately no
+  // try/catch: the throw IS the bail-out.
+  if (theme.readFailed) await connection();
   // Sequenced after the module read on purpose (#2573): Admin -> Modules is the
   // master switch, so a club with analytics off performs no analytics query at all.
   // The resolver never throws — a read failure resolves to `null` and is logged —
