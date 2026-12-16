@@ -110,13 +110,15 @@ afterEach(() => {
 });
 
 describe("Setup action attention", () => {
-  it.each([
-    "Test email",
-    "Acknowledge",
-    "Skip",
-    "Reopen",
-    "Mark Setup Complete",
-  ])("focuses and reveals a failed %s", async (name) => {
+  // The pressed button is focused, so its focus return is armed too; the
+  // alert must still win, on a reply slower than jsdom's rendering tick.
+  it.each(
+    REPLY_SPEEDS.flatMap((speed) =>
+      ["Test email", "Acknowledge", "Skip", "Reopen", "Mark Setup Complete"].map(
+        (name) => ({ ...speed, name }),
+      ),
+    ),
+  )("focuses and reveals a failed $name ($speed reply)", async ({ name, delayMs }) => {
     if (name === "Acknowledge") {
       fetchMock.mockResolvedValue(response(withStepProgress("open")));
     }
@@ -126,9 +128,11 @@ describe("Setup action attention", () => {
     expect(alert).toBeEmptyDOMElement();
     expect(alert).toHaveAttribute("role", "alert");
     expect(scroll).not.toHaveBeenCalled();
-    fetchMock.mockResolvedValueOnce(
-      response({ error: "Action failed" }, false),
-    );
+    button.focus();
+    fetchMock.mockImplementationOnce(async () => {
+      await replyDelay(delayMs);
+      return response({ error: "Action failed" }, false);
+    });
     fireEvent.click(button);
     await expectRecoveryAlertToHoldFocus(alert);
     expect(alert).toHaveTextContent("Action failed");

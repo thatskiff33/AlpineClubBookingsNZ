@@ -1600,7 +1600,8 @@ that way (#5442).
   `disabled-control-focus-return.test.tsx` do this for every member and
   public surface with the defect, and `setup-page-attention.test.tsx` for every
   action on the admin Setup page (Refresh, Test email, Acknowledge, Skip,
-  Reopen and Mark Setup Complete); each slow case failed before its fix.
+  Reopen and Mark Setup Complete); each slow case failed before its fix, bar
+  the finish announcement's, which guards a focus that already landed.
 - Inside an open dialog it does not apply: the dialog's focus trap keeps focus
   on the dialog itself, so the hook would never act.
 
