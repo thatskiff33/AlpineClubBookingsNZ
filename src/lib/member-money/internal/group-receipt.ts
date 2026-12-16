@@ -17,7 +17,9 @@ export async function postGroupSettlementReceipt(tx: Prisma.TransactionClient, c
   const lines = await tx.bookingLedgerLine.findMany({ where: { postingKey: { in: shares.map((share) => share.postingKey) } },
     include: { booking: { select: { memberId: true, organisationId: true } } }, orderBy: { bookingId: "asc" } });
   if (lines.length !== shares.length || lines.reduce((sum, line) => sum + line.amountCents, 0) !== settlement.amountCents) return;
-  const kind = lines[0].kind;
+  const amounts = new Map(shares.map((share) => [share.postingKey, share.unitCents]));
+  if (lines.some((line) => !line.postingKey || amounts.get(line.postingKey) !== line.amountCents)) return;
+  const kind = lines[0]?.kind;
   if ((kind !== "BANK_RECEIPT" && kind !== "CARD_CAPTURE") || lines.some((line) => line.kind !== kind || line.amountCents <= 0)) return;
   const charges = await tx.memberMoneyEvent.count({ where: { eventKey: { in: lines.map((line) => memberMoneyEventKeys.bookingCharge(line.bookingId)) } } });
   if (charges !== lines.length) return;
