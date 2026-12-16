@@ -84,7 +84,7 @@ the row, not open work. Open findings now live in labelled GitHub issues
 
 | Route or surface | Auth mechanism | Actor | Data touched | External calls | Rate, signature, or boundary controls | Logging and audit | Residual risk or follow-up |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `src/proxy.ts` global proxy, pre-setup gate, and module gates | No session auth. Applies CSP/security headers to page requests and selected API matcher paths; returns 404 for disabled module routes; returns 503 + the "Site setup in progress" screen for every public-website path until `ClubTheme.completedAt` is set (#2420, "The Pre-Setup Gate" below). | Anonymous and authenticated browser traffic. | Module settings via `loadEffectiveModuleFlags()`; setup state, club name and contact address via `setup-gate.ts` (memoised 15s; each refresh reads `ClubTheme.completedAt`, and the club name and contact address only while setup is incomplete). | None. | CSP nonce, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, module route blocking, pre-setup 503 gate (fails closed, `no-store`, `Retry-After`). | No per-request audit. | API matcher is selective, not global for every API path. Keep route-level auth as the enforcement boundary. The setup gate never covers `/api/*`, the admin area, or the login flows — an operator must be able to finish setup. Since #2404 the matcher RUNS on asset-shaped URLs (`/foo.png`, `/favicon.ico`, `/wp-content/uploads/x.jpg`), so those carry a policy and meet the gate like any other address; only `/api`, `/_next/static/` and `/_next/image` stay excluded. A miss under `_next/static` is terminated without a document by the `afterFiles` rewrites, whose own `default-src 'none'` is then the policy that ships; a miss under `/api` is answered as JSON by `api/[[...unmatched]]`, and no rewrite rule may touch `/api` at all (module-state parity — see "Static-Asset URLs And The Nonce-Only CSP"). #2404 also removed the prefetch exemption outright, so no request header — `Purpose: prefetch`, `Next-Router-Prefetch`, `RSC`, in any combination — takes a URL outside the proxy. The gate still declines to CLAIM asset-shaped paths (a 503 holding screen is a document), so a URL of that shape which reaches a render is ungated by design; the shared public chrome (`src/components/website/website-chrome.tsx`, composed by both public route groups) keeps the real site from being drawn, and the public metadata guard keeps the page inventory out of the head. The root not-found file (`src/app/not-found.tsx`) reads no page content until setup is complete, so the club's published `/404` page content stays out of that render's page data, where it was once observed (Sekreton ALP-931). |
+| `src/proxy.ts` global proxy, pre-setup gate, and module gates | No session auth. Applies CSP/security headers to page requests and selected API matcher paths; returns 404 for disabled module routes; returns 503 + the "Site setup in progress" screen for every public-website path until `ClubTheme.completedAt` is set (#2420, "The Pre-Setup Gate" below). | Anonymous and authenticated browser traffic. | Module settings via `loadEffectiveModuleFlags()`; setup state, club name and contact address via `setup-gate.ts` (memoised 15s; each refresh reads `ClubTheme.completedAt`, and the club name and contact address only while setup is incomplete). | None. | CSP nonce, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, module route blocking, pre-setup 503 gate (fails closed, `no-store`, `Retry-After`). | No per-request audit. | API matcher is selective, not global for every API path. Keep route-level auth as the enforcement boundary. The setup gate never covers `/api/*`, the admin area, or the login flows — an operator must be able to finish setup. Since #2404 the matcher RUNS on asset-shaped URLs (`/foo.png`, `/favicon.ico`, `/wp-content/uploads/x.jpg`), so those carry a policy and meet the gate like any other address; only `/api`, `/_next/static/` and `/_next/image` stay excluded. A miss under `_next/static` is terminated without a document by the `afterFiles` rewrites, whose own `default-src 'none'` is then the policy that ships; a miss under `/api` is answered as JSON by `api/[[...unmatched]]`, and no rewrite rule may touch `/api` at all (module-state parity — see "Static-Asset URLs And The Nonce-Only CSP"). #2404 also removed the prefetch exemption outright, so no request header — `Purpose: prefetch`, `Next-Router-Prefetch`, `RSC`, in any combination — takes a URL outside the proxy. The gate still declines to CLAIM asset-shaped paths (a 503 holding screen is a document), so a URL of that shape which reaches a render is ungated by design; the shared public chrome (`src/components/website/website-chrome.tsx`, composed by both public route groups) keeps the real site from being drawn, and the public metadata guard keeps the page inventory out of the head. The root not-found file (`src/app/not-found.tsx`) reads no page content until setup is complete, so it contributes no club page content to that render or its page data; before that fix the club's `/404` header text was observed there (Sekreton ALP-931). The chrome's failed-read branch can still draw the real site's menu and footer before setup (from reading the code, not observed; Sekreton ALP-933). |
 | `/api/health`, `/api/health/ready` | Public. | Load balancers, operators, anonymous callers. | DB reachability, runtime version/uptime, config readiness. Public responses omit provider error detail. | DB query only. | No rate limit. No secrets in response. | Logger debug/error only. | Anonymous callers can observe availability. #615 can decide whether to add light rate limiting or cache headers. |
 | `/api/age-tier-settings`, `/api/committee` | Public read endpoints. | Anonymous website users. | Public age-tier/rate settings and published committee assignment presentation fields; and, **only when `PublicContentSettings.committeePhotoDisplay != NONE`**, per-published-member photo metadata (member id + `photoUpdatedAt` version) so the roster can build the scoped `/api/members/[id]/photo` URL. | None. | No rate limit. Committee query selects active, published assignment fields only; member email is not selected or returned, phone is returned only when show-phone is enabled, and contact keys are returned only for contactable assignments. Photo metadata (incl. member id) is emitted **only** when the club has opted the roster into photos — with `committeePhotoDisplay = NONE` (the default), no member id or photo pointer is returned. | None beyond DB errors if thrown. | Public committee names and optional phone numbers are intentional once an admin publishes the assignment; email remains server-only. Committee-photo bytes are served (and gated) by the scoped `/api/members/[id]/photo` endpoint, which applies the SAME `committeePhotoDisplay != NONE` condition to its anonymous branch (#2242) — so "Don't show photos" takes the bytes off the public internet, not just the roster metadata. |
 | `/api/address-autocomplete/search`, `/api/address-autocomplete/details/[id]` | Public server-side proxy to Addy, gated by the `addressAutocomplete` Admin Module. | Anonymous website users. | Search terms, address suggestion ids, Addy result payloads. | Addy API via `src/lib/addy-api.ts`. | Module-route/proxy gate returns 404 while disabled, Zod query validation, `rateLimiters.addressAutocomplete` at 90/min/IP. Secrets stay server-side. | Minimal error responses, no audit. | Upstream-cost and enumeration surface remains public only when the module is enabled; manual address entry remains the fallback. |
@@ -2442,9 +2442,12 @@ lobby TV display (fork hoppers99/AlpineClubBookingsNZ#54) and the global 404 (#2
         the site had opened. Fixed by Sekreton ALP-931: `loadNotFoundContent()`
         in `src/app/not-found.tsx` reads nothing until setup is complete, so
         the hard-coded fallback draws, and `e2e/pre-setup/setup-gate.spec.ts`
-        greps the raw pre-setup responses (`/API/<probe>.png`,
-        `/API/missing-page.png`, its RSC page data, a plain miss and
-        `/_not-found`) for a marker written into the `/404` page.
+        greps the raw pre-setup responses to `/API/<probe>.png`,
+        `/API/missing-page.png`, `/_not-found` (each with its RSC page data
+        for the first and third), `/_error` and `/login` for a marker written
+        into the `/404` page, each with a set-up control that must carry it.
+        Its plain-miss request is a check on the gate's 503, which never
+        renders the not-found file.
       - Not checked: another bundler or Next version; any pre-setup address
         other than the two above, including a published page; the gate's own
         503 document; and whether the `/404` row's body, as well as its header
@@ -2743,10 +2746,12 @@ address — real page, typo, and bot probe alike — which is the configuration 
     `(website)` catch-all renders it. These guards stop that render drawing the
     real site and stop its metadata revealing the page inventory. The root
     not-found file, which also runs on that render, reads no page content until
-    setup is complete, so the club's published `/404` page content stays out of
-    its page data too (Sekreton ALP-931, where it had been observed; see the
-    `generateMetadata()` guard bullet under "Prerendered Pages And The
-    Nonce-Only CSP").
+    setup is complete, so it contributes no club page content to the render or
+    its page data (Sekreton ALP-931, where the `/404` header text had been
+    observed; see the `generateMetadata()` guard bullet under "Prerendered
+    Pages And The Nonce-Only CSP"). That does not cover the chrome's
+    failed-read branch, which from reading the code (not observed) can still
+    draw the real site's menu and footer before setup (Sekreton ALP-933).
   - The chrome's branch answers 200 — a layout or component cannot set a status,
     which is precisely why the authoritative decision is in the proxy — and
     substitutes
@@ -2824,9 +2829,11 @@ address — real page, typo, and bot probe alike — which is the configuration 
     URL that no file backs (`/gallery.svg`) is answered by the app rather than
     the gate, so its status is 200 rather than 503. The screen drawn carries no
     club content, because the layout still substitutes the holding screen, and
-    nor does its page data: the root not-found file reads no page content until
-    setup is complete (Sekreton ALP-931; before that fix, `/API/x.png` and
-    `/API/missing-page.png` carried the club's published `/404` page text).
+    the root not-found file contributes no club page content to it or its page
+    data: it reads no page content until setup is complete (Sekreton ALP-931;
+    before that fix, `/API/x.png` and `/API/missing-page.png` carried the
+    club's `/404` header text in their page data). The layout's own
+    failed-read branch is outside that statement (Sekreton ALP-933).
     "Every public-website address answers 503" is true of pages, not of
     asset-shaped paths.
   - **Superseded in part by #2404 (1 Aug 2026).** The matcher's image-extension

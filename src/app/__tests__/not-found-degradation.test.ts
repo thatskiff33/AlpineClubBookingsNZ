@@ -9,12 +9,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * `src/app/not-found.tsx` is the LAST boundary in the render. A throw inside it
  * escalates to the nearest error boundary and turns a 404 into a 500 — on URL
  * shapes that used to be served from a static file and so could not fail at
- * all. Since #2356 it renders per-request, which means it now performs three
- * live reads (the `/404` CMS page, the embed resolution for its body, and the
- * cached club identity), any of which can throw when the database is
- * unreachable or an embed reference is broken.
+ * all. Since #2356 it renders per-request, which means it now performs five
+ * live reads (the cached setup state, the `/404` CMS page, the embed
+ * resolution for its body, the cached club identity and the club's format),
+ * any of which can throw when the database is unreachable or an embed
+ * reference is broken.
  *
- * `loadNotFoundContent()` wraps ALL THREE in one `try`, not just the page
+ * `loadNotFoundContent()` wraps ALL FIVE in one `try`, not just the page
  * lookup. These cases pin that: each one fails a version of the page where the
  * guard is narrowed back to the lookup alone, or removed entirely. The control
  * case below stops the whole file from passing vacuously on a page that always
@@ -162,5 +163,16 @@ describe("global 404 before setup is complete", () => {
     // the fallback, never turn the 404 into a 500 or show the club's page.
     mocks.setupState.mockRejectedValue(new Error("database unreachable"));
     await expectHardcodedFallback();
+  });
+
+  it("falls back, reading no /404 page, when the setup-state read failed", async () => {
+    // The real `getWebsiteThemeRenderState()` never throws: a database that
+    // did not answer comes back as `isComplete: false, readFailed: true`, and
+    // the cache keeps that answer for its 15 seconds. That must fail closed.
+    // The public chrome draws the real site on `readFailed`, so a guard copied
+    // from it (`!isComplete && !readFailed`) would read and send the page.
+    mocks.setupState.mockResolvedValue({ isComplete: false, readFailed: true });
+    await expectHardcodedFallback();
+    expect(mocks.getPage).not.toHaveBeenCalled();
   });
 });

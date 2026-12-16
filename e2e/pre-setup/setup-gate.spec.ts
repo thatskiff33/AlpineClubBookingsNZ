@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { APIRequestContext } from "@playwright/test";
 import { expect, test } from "../helpers/accessibility";
+import { NOT_FOUND_FALLBACK_COPY } from "@/lib/not-found-fallback-copy";
+import { SETUP_IN_PROGRESS_COPY } from "@/lib/setup-in-progress-screen";
 import { adminHref } from "../helpers/admin-url";
 import {
   e2eDatabaseClient,
@@ -52,12 +54,17 @@ test.describe.configure({ mode: "serial" });
 // The club's published `/404` page text must not ride along pre-setup
 // (Sekreton ALP-931).
 //
-// An asset-shaped address no route serves (`/API/x.png`) is refused by the
-// gate's classifier, so the app renders it and draws the holding screen. The
-// root not-found file used to read the `/404` page on that render too, and
-// its text shipped in the response's page data even though the screen never
-// showed it. The probe writes a unique marker into that page's header text,
-// then greps every raw response for it.
+// The gate claims only page addresses. An asset-shaped address no route
+// serves (`/API/x.png`), an address starting `_` (`/_not-found`, `/_error`)
+// and the login flows are answered by the app instead. The root not-found
+// file used to read the `/404` page on those renders, and its header text was
+// sent in the page data, or (for `/_error`) drawn. The probe writes a unique
+// marker into that page's header text, then greps every raw response for it.
+//
+// Every probe has a set-up control in the last test: with the site open, the
+// same shape must carry the marker, so no probe can pass because its address
+// never reaches the not-found file. `/_next/data/*` is not probed: measured on
+// a dev server it mostly met the gate's 503, so it could not fail reliably.
 //
 // Each attempt uses a fresh address: the `[...slug]` catch-all stores its 404
 // responses, and this spec's direct database writes clear nothing, so a
@@ -67,10 +74,56 @@ test.describe.configure({ mode: "serial" });
 const RUN_ID = randomUUID().slice(0, 8);
 const LEAK_MARKER = `Alp931LeakMarker${RUN_ID.toUpperCase()}`;
 
-// Text only the hard-coded fallback in `src/app/not-found.tsx` draws. Not
-// "Page Not Found": the starter `/404` page uses that title too.
-const BUILT_IN_NOT_FOUND_TEXT = "or has been moved";
-const HOLDING_SCREEN_TEXT = "Site setup in progress";
+// Text only the hard-coded fallback in `src/app/not-found.tsx` draws: the end
+// of its sentence, after the last apostrophe, which HTML escapes. Not its
+// heading ("Page Not Found"): the starter `/404` page uses that title too.
+const BUILT_IN_NOT_FOUND_TEXT = NOT_FOUND_FALLBACK_COPY.body.slice(
+  NOT_FOUND_FALLBACK_COPY.body.lastIndexOf("'") + 1,
+);
+const HOLDING_SCREEN_TEXT = SETUP_IN_PROGRESS_COPY.eyebrow;
+
+type PageTextProbe = {
+  label: string;
+  build: (attempt: number) => string;
+  headers?: Record<string, string>;
+};
+
+// Shapes whose pre-setup answer shows it is pre-setup: the holding screen, or
+// (for `/_not-found`, which a production build draws with no site layout) the
+// built-in not-found text. Each is polled until it says so.
+const POLLED_PROBES: PageTextProbe[] = [
+  {
+    label: "/API/<probe>.png",
+    build: (n) => `/API/alp931-probe-${RUN_ID}-${n}.png`,
+  },
+  {
+    label: "/API/missing-page.png",
+    build: (n) => `/API/missing-page-${RUN_ID}-${n}.png`,
+  },
+  {
+    label: "/API/<probe>.png page data (RSC)",
+    build: (n) => `/API/alp931-probe-rsc-${RUN_ID}-${n}.png`,
+    headers: { RSC: "1" },
+  },
+  {
+    label: "/_not-found",
+    build: (n) => `/_not-found?attempt=${RUN_ID}-${n}`,
+  },
+  {
+    label: "/_not-found page data (RSC)",
+    build: (n) => `/_not-found?attempt=rsc-${RUN_ID}-${n}`,
+    headers: { RSC: "1" },
+  },
+];
+
+// Shapes that show neither screen pre-setup (`/login` draws the sign-in page;
+// `/_error` drew the club's `/404` before the fix). Requested once, after the
+// polled probes have shown the setup state the not-found file reads is
+// settled.
+const SINGLE_PROBES: PageTextProbe[] = [
+  { label: "/_error", build: (n) => `/_error?attempt=${RUN_ID}-${n}` },
+  { label: "/login", build: (n) => `/login?attempt=${RUN_ID}-${n}` },
+];
 
 let original404HeaderText: string | null = null;
 
@@ -134,9 +187,12 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  await setSiteSetupComplete(true);
-  if (original404HeaderText !== null) {
-    await set404HeaderText(original404HeaderText);
+  try {
+    await setSiteSetupComplete(true);
+  } finally {
+    if (original404HeaderText !== null) {
+      await set404HeaderText(original404HeaderText);
+    }
   }
 });
 
@@ -175,7 +231,7 @@ test("every public address answers 503 with the holding screen", async ({
 
     const body = await response.text();
     expect(body, `${url} must carry the holding screen`).toContain(
-      "Site setup in progress",
+      HOLDING_SCREEN_TEXT,
     );
     // The club's real page content must not appear on any of them.
     expect(body).not.toContain("dynamic-header");
@@ -229,35 +285,7 @@ test("pre-setup responses carry no published page text", async ({
     "the seeded /404 page must exist, or this probe proves nothing",
   ).not.toBeNull();
 
-  const probes: Array<{
-    label: string;
-    build: (attempt: number) => string;
-    headers?: Record<string, string>;
-  }> = [
-    {
-      label: "/API/<probe>.png",
-      build: (n) => `/API/alp931-probe-${RUN_ID}-${n}.png`,
-    },
-    {
-      label: "/API/missing-page.png",
-      build: (n) => `/API/missing-page-${n}.png`,
-    },
-    {
-      label: "/API/<probe>.png page data (RSC)",
-      build: (n) => `/API/alp931-probe-rsc-${RUN_ID}-${n}.png`,
-      headers: { RSC: "1" },
-    },
-    {
-      label: "/definitely-missing",
-      build: (n) => `/definitely-missing-${n}`,
-    },
-    {
-      label: "/_not-found",
-      build: (n) => `/_not-found?attempt=${n}`,
-    },
-  ];
-
-  for (const { label, build, headers } of probes) {
+  for (const { label, build, headers } of POLLED_PROBES) {
     const body = await preSetupBody(request, label, build, headers);
 
     expect(
@@ -265,6 +293,22 @@ test("pre-setup responses carry no published page text", async ({
       `${label} must not carry the club's /404 page text pre-setup`,
     ).not.toContain(LEAK_MARKER);
   }
+
+  for (const { label, build, headers } of SINGLE_PROBES) {
+    const body = await (await request.get(build(1), { headers })).text();
+
+    expect(
+      body,
+      `${label} must not carry the club's /404 page text pre-setup`,
+    ).not.toContain(LEAK_MARKER);
+  }
+
+  // A gate check, not a probe of the fix: a plain missing address is claimed
+  // by the gate, whose 503 is a hand-built document (`src/lib/setup-gate.ts`)
+  // that never renders the not-found file.
+  const gated = await request.get(`/definitely-missing-${RUN_ID}`);
+  expect(gated.status(), "a plain miss must meet the gate's 503").toBe(503);
+  expect(await gated.text()).not.toContain(LEAK_MARKER);
 });
 
 test("completing setup opens the site again", async ({ request }) => {
@@ -295,23 +339,30 @@ test("completing setup opens the site again", async ({ request }) => {
     })
     .toBe(404);
 
-  // Control for the page-text probe above: once the site is set up, a missing
-  // image-shaped address draws the club's /404 page, marker and all. Without
-  // this, a probe that never reached the not-found file would pass vacuously.
+  // Controls for the page-text probes above: once the site is set up, every
+  // probed shape carries the club's /404 page text, marker and all. Without
+  // these, a probe that never reached the not-found file would pass
+  // vacuously. A fresh address per attempt, as above.
   if (original404HeaderText !== null) {
-    let attempt = 0;
-    await expect
-      .poll(
-        async () => {
-          attempt += 1;
-          const url = `/API/alp931-control-${RUN_ID}-${attempt}.png`;
-          return (await (await request.get(url)).text()).includes(LEAK_MARKER);
-        },
-        {
-          timeout: SETTLE_MS,
-          message: "a set-up site must draw the club's /404 page text",
-        },
-      )
-      .toBe(true);
+    for (const { label, build, headers } of [
+      ...POLLED_PROBES,
+      ...SINGLE_PROBES,
+    ]) {
+      let attempt = 0;
+      await expect
+        .poll(
+          async () => {
+            attempt += 1;
+            const url = build(1000 + attempt);
+            const body = await (await request.get(url, { headers })).text();
+            return body.includes(LEAK_MARKER);
+          },
+          {
+            timeout: SETTLE_MS,
+            message: `${label} must carry the club's /404 page text once set up`,
+          },
+        )
+        .toBe(true);
+    }
   }
 });
