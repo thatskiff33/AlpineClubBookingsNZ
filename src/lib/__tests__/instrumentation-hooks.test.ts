@@ -101,14 +101,13 @@ describe("instrumentation convention module", () => {
 });
 
 /**
- * Sekreton ALP-935: a failed theme read on the ISR catch-all now throws Next's
- * "Page changed from static to dynamic … reason: connection" error on every
- * render, so `onRequestError` throttles that one class
- * (`src/lib/observability/static-to-dynamic-throttle.ts`). These cases pin the
- * wiring: a suppressed event never reaches Sentry, the event that is sent says
- * how many were suppressed, and every other error is captured as before.
+ * Sekreton ALP-935: `onRequestError` throttles the error a failed theme read
+ * produces on the ISR catch-all (`src/lib/observability/static-to-dynamic-throttle.ts`;
+ * mechanism in docs/SECURITY-ATTACK-SURFACE.md, Pre-Setup Gate). Pinned here:
+ * a suppressed event never reaches Sentry, the event sent carries the count,
+ * and every other error is captured as before.
  */
-describe("onRequestError throttling of the catch-all's static-to-dynamic error", () => {
+describe("onRequestError throttling of the catch-all's failed-read render error", () => {
   const catchAllContext = {
     routerKind: "App Router",
     routePath: "/(website)/[...slug]/page",
@@ -118,10 +117,13 @@ describe("onRequestError throttling of the catch-all's static-to-dynamic error",
   };
   const request = { path: "/API/x.png", method: "GET", headers: {} };
 
-  function staticToDynamicError() {
-    return new Error(
-      "Page changed from static to dynamic at runtime /API/x.png, reason: connection" +
-        "\nsee more here https://nextjs.org/docs/messages/app-static-to-dynamic-error",
+  // The shape Next passes in production: generic message, digest kept.
+  function failedReadRenderError() {
+    return Object.assign(
+      new Error(
+        "An error occurred in the Server Components render. The specific message is omitted in production builds to avoid leaking sensitive details. A digest property is included on this error instance which may provide additional details about the nature of the error.",
+      ),
+      { digest: "DYNAMIC_SERVER_USAGE" },
     );
   }
 
@@ -134,9 +136,9 @@ describe("onRequestError throttling of the catch-all's static-to-dynamic error",
   it("captures the first event with a zero count and skips the repeats", async () => {
     const { onRequestError } = await import("@/instrumentation");
 
-    await onRequestError(staticToDynamicError(), request, catchAllContext);
-    await onRequestError(staticToDynamicError(), request, catchAllContext);
-    await onRequestError(staticToDynamicError(), request, catchAllContext);
+    await onRequestError(failedReadRenderError(), request, catchAllContext);
+    await onRequestError(failedReadRenderError(), request, catchAllContext);
+    await onRequestError(failedReadRenderError(), request, catchAllContext);
 
     expect(captureException).toHaveBeenCalledTimes(1);
     const [, options] = captureException.mock.calls[0] as [
@@ -153,7 +155,7 @@ describe("onRequestError throttling of the catch-all's static-to-dynamic error",
   it("still captures every other error on the same route", async () => {
     const { onRequestError } = await import("@/instrumentation");
 
-    await onRequestError(staticToDynamicError(), request, catchAllContext);
+    await onRequestError(failedReadRenderError(), request, catchAllContext);
     await onRequestError(new Error("boom"), request, catchAllContext);
     await onRequestError(new Error("boom"), request, catchAllContext);
 

@@ -1,30 +1,32 @@
 /**
- * Reporting throttle for ONE error class (Sekreton ALP-935): Next's "Page
- * changed from static to dynamic at runtime …, reason: connection" on the ISR
- * catch-all, `(website)/[...slug]`.
+ * Reporting throttle for the error a failed theme read produces on the ISR
+ * catch-all, `(website)/[...slug]` (Sekreton ALP-935). How Next handles that
+ * render is stated once, in docs/SECURITY-ATTACK-SURFACE.md (Pre-Setup Gate).
  *
- * `WebsiteChrome` calls `connection()` when the theme read fails, so a render
- * that drew the real chrome is never stored in Next's full route cache. On the
- * catch-all, which is the only full-route-cached route under the chrome, Next
- * answers that by throwing this error and serving its static 500 shell. During
- * a database outage that is one identical error per request, so `onRequestError`
- * reports the first, suppresses repeats for ten minutes, then reports one
- * carrying the suppressed count. Every other error, and this error on any other
- * route or for any other reason, is reported as before; Next's own stdout log
- * and the 500 response are not affected at all.
- *
- * Pure and edge-safe: no imports, so `src/instrumentation.ts` can use it on
- * both runtimes. The state is per process, which is the granularity Next's
- * hook runs at.
+ * Pure and edge-safe (no imports), so `src/instrumentation.ts` can use it on
+ * both runtimes and `src/app/error.tsx` can share the digest. State is per
+ * process, which is the granularity Next's hook runs at.
  */
 
 const WINDOW_MS = 10 * 60 * 1000;
 
-// Next 16.5's message, `build/templates/app-page-runtime.js`, with the
-// `connection` reason from `server/app-render/dynamic-rendering.js`. Any
-// pathname: every unclaimed address on the catch-all is the same event.
-const CONNECTION_BAILOUT_MESSAGE =
-  /^Page changed from static to dynamic at runtime [^\n]+, reason: connection\nsee more here https:\/\/nextjs\.org\/docs\/messages\/app-static-to-dynamic-error$/;
+/**
+ * The digest Next gives a dynamic-usage throw such as `connection()` in a
+ * static render: `DYNAMIC_ERROR_CODE` in
+ * `next/dist/client/components/hooks-server-context.js:23` (next@16.5.0). In a
+ * production build the message is Next's generic "An error occurred in the
+ * Server Components render…", so the digest is the only stable identity.
+ */
+export const DYNAMIC_SERVER_USAGE_DIGEST = "DYNAMIC_SERVER_USAGE";
+
+/** Whether `error` carries Next's dynamic-server-usage digest. */
+export function isDynamicServerUsageError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { digest?: unknown }).digest === DYNAMIC_SERVER_USAGE_DIGEST
+  );
+}
 
 /**
  * Whether `routePath` is the catch-all. Next passes the page's definition path,
@@ -51,8 +53,8 @@ let suppressedSinceLast = 0;
 
 /**
  * Decide whether `onRequestError` should send this event. `now` is any
- * monotonic millisecond clock (the hook passes `performance.now()`). Throttled events
- * that ARE sent carry `suppressedSinceLast` (0 for the first); every other
+ * monotonic millisecond clock (the hook passes `performance.now()`).
+ * Throttled events that ARE sent carry `suppressedSinceLast` (0 for the first); every other
  * event is `{ report: true }` and leaves the throttle untouched.
  */
 export function shouldReportRequestError(
@@ -60,11 +62,7 @@ export function shouldReportRequestError(
   routePath: string,
   now: number,
 ): RequestErrorReportDecision {
-  if (
-    !(error instanceof Error) ||
-    !CONNECTION_BAILOUT_MESSAGE.test(error.message) ||
-    !isCatchAllRoute(routePath)
-  ) {
+  if (!isDynamicServerUsageError(error) || !isCatchAllRoute(routePath)) {
     return { report: true };
   }
 

@@ -1,23 +1,16 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
 /**
  * A render that drew the real chrome on a FAILED theme read must never be
- * stored in Next's full route cache (Sekreton ALP-935).
+ * stored in Next's full route cache (Sekreton ALP-935). Before the fix, a
+ * cold-path render of `/API/x.png` before setup drew the real menu, footer and
+ * banners and the ISR catch-all served that page for about 18 seconds after
+ * the database came back. How Next handles the `connection()` call on each
+ * route is stated once, in docs/SECURITY-ATTACK-SURFACE.md (Pre-Setup Gate).
  *
- * The failure this catches was measured on a production build: before setup
- * was complete, a cold-path render of an address the setup gate does not claim
- * (`/API/x.png`, which reaches the ISR catch-all) drew the real menu, footer
- * and banners because the theme read failed (#2420 F4 forbids painting the
- * holding screen on a failed read). The catch-all is full-route cached, so
- * that page went on being served for about 18 seconds after the database came
- * back.
- *
- * `connection()` is what stops it: in an ISR render it marks the render
- * dynamic (revalidate 0), and Next then refuses to store the result and
- * answers with its static 500 shell instead. So the contract pinned here is:
- * a failed read calls `connection()` and lets whatever it throws end the
- * render, rather than finishing a page Next will discard; a good read never
- * calls it, so a set-up site's cached pages are unchanged.
+ * Pinned here: a failed read logs one line naming the cause, calls
+ * `connection()` and lets whatever it throws end the render; a good read does
+ * neither, so a set-up site's cached pages are unchanged.
  */
 
 const mocks = vi.hoisted(() => ({
@@ -85,12 +78,19 @@ function renderChrome() {
 }
 
 describe("WebsiteChrome on a failed theme read", () => {
+  let warn: MockInstance<typeof console.warn>;
+
   beforeEach(() => {
     vi.clearAllMocks();
+    warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     mocks.connection.mockResolvedValue(undefined);
     mocks.loadEmailMessageSettings.mockResolvedValue({
       contactEmail: "info@example.org",
     });
+  });
+
+  afterEach(() => {
+    warn.mockRestore();
   });
 
   it("calls connection() so the render is never stored in the route cache", async () => {
@@ -101,13 +101,20 @@ describe("WebsiteChrome on a failed theme read", () => {
     await renderChrome();
 
     expect(mocks.connection).toHaveBeenCalledTimes(1);
+    // One line naming the cause, because Next's report of this render does not.
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      "[ALP-935] website theme read failed; render not cached",
+    );
   });
 
   it("lets the error connection() throws escape, rather than rendering on", async () => {
-    // In an ISR render, Next's `connection()` throws after marking the render
-    // dynamic. Swallowing that throw would go on rendering the real chrome for
-    // a response Next then replaces with its 500 shell.
-    const bailout = new Error("dynamic usage: connection");
+    // In an ISR render, Next's `connection()` throws a dynamic-usage error,
+    // which ends the render as an error result. Swallowing it would go on
+    // rendering the real chrome for a response Next then discards.
+    const bailout = Object.assign(new Error("Dynamic server usage: connection"), {
+      digest: "DYNAMIC_SERVER_USAGE",
+    });
     mocks.connection.mockRejectedValue(bailout);
     mocks.themeRenderState.mockResolvedValue(
       themeState({ isComplete: false, readFailed: true }),
@@ -129,6 +136,7 @@ describe("WebsiteChrome on a failed theme read", () => {
       await renderChrome();
 
       expect(mocks.connection).not.toHaveBeenCalled();
+      expect(warn).not.toHaveBeenCalled();
     },
   );
 });

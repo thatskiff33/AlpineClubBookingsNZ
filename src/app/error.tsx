@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import Link from "next/link";
 import * as Sentry from "@sentry/nextjs";
+import { isDynamicServerUsageError } from "@/lib/observability/static-to-dynamic-throttle";
 
 export default function Error({
   error,
@@ -12,10 +13,15 @@ export default function Error({
   reset: () => void;
 }) {
   useEffect(() => {
-    // OBS-02: Report to Sentry with error digest for correlation
-    Sentry.captureException(error, {
-      tags: { digest: error.digest },
-    });
+    // OBS-02: Report to Sentry with error digest for correlation. Not for a
+    // dynamic-server-usage error: the server already reports it, throttled, and
+    // the browser would add one unthrottled event per page view (Sekreton
+    // ALP-935; docs/SECURITY-ATTACK-SURFACE.md, Pre-Setup Gate).
+    if (!isDynamicServerUsageError(error)) {
+      Sentry.captureException(error, {
+        tags: { digest: error.digest },
+      });
+    }
     console.error("Application error:", error);
   }, [error]);
 

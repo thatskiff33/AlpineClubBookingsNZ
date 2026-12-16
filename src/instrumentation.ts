@@ -78,9 +78,8 @@ export const onRequestError: InstrumentationOnRequestError = async (
   request,
   context
 ) => {
-  // Sekreton ALP-935: a failed theme read on the ISR catch-all throws Next's
-  // static-to-dynamic error on every render during an outage. Report one per
-  // ten minutes, with the count suppressed in between; everything else as before.
+  // Sekreton ALP-935: one event per ten minutes for a failed theme read on the
+  // ISR catch-all (docs/SECURITY-ATTACK-SURFACE.md, Pre-Setup Gate).
   const decision = shouldReportRequestError(
     error,
     context.routePath,
