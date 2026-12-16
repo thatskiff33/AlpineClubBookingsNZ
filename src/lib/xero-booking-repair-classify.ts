@@ -104,7 +104,7 @@ import {
 } from "@/lib/xero-operation-outbox-payload";
 import { formatDateOnly } from "@/lib/date-only";
 import { recordedPrimaryInvoiceSettlement } from "@/lib/booking-primary-invoice-claim";
-import { canonicalRefundNoteCandidates } from "@/lib/xero-refund-note-status";
+import { canonicalRefundNoteCandidates, REFUND_CREDIT_NOTE_LINK_WHERE, refundNoteIdSetsOf } from "@/lib/xero-refund-note-status";
 import { addRefundCreditNoteAmountFindings } from "./xero-booking-repair-refund-note-coverage";
 import {
   decideLateCapture,
@@ -1436,20 +1436,28 @@ export function classifyBookingContext(
     }
   }
 
-  const refundCreditNote = payment
-    ? resolveObjectFromCandidates({
-        // #3880 F1, ALP-922: never a per-refund note (links active or not), as the field or as a conflict with it.
-        ...canonicalRefundNoteCandidates(payment.xeroRefundCreditNoteId, paymentLinks, paymentOperations, context.perRefundNoteIds),
-        xeroObjectType: "CREDIT_NOTE",
-        role: "REFUND_CREDIT_NOTE",
-        entityType: "CREDIT_NOTE",
-        operationType: "CREATE",
-      })
-    : null;
+  // #3880 F1: never a per-refund note, as the field or as a conflict with it.
+  const resolveRefundCreditNote = (perDeltaIds: ReadonlySet<string>) =>
+    payment
+      ? resolveObjectFromCandidates({
+          ...canonicalRefundNoteCandidates(payment.xeroRefundCreditNoteId, paymentLinks, paymentOperations, perDeltaIds),
+          xeroObjectType: "CREDIT_NOTE",
+          role: "REFUND_CREDIT_NOTE",
+          entityType: "CREDIT_NOTE",
+          operationType: "CREATE",
+        })
+      : null;
+  // The note the amount, clearing and missing-note arms read: per-refund judged from the active links.
+  const refundCreditNote = resolveRefundCreditNote(
+    refundNoteIdSetsOf(paymentLinks.filter((link) => link.role === REFUND_CREDIT_NOTE_LINK_WHERE.role)).perDelta,
+  );
+  // ALP-922 (`INV-SSOT-002`): the conflict decision and the field backfill judge per-refund
+  // notes from the payment's links active or not, as the pointer adoption does.
+  const canonicalRefundNote = resolveRefundCreditNote(context.perRefundNoteIds);
 
   // `INV-ADDPAY-041`: a voided note is never the payment's note - no conflict, no field backfill.
-  const refundNoteConflicts = refundCreditNote?.conflicts.filter((id) => !context.cancelledRefundNoteIds.has(id)) ?? [];
-  if (payment && refundCreditNote && refundNoteConflicts.length) {
+  const refundNoteConflicts = canonicalRefundNote?.conflicts.filter((id) => !context.cancelledRefundNoteIds.has(id)) ?? [];
+  if (payment && canonicalRefundNote && refundNoteConflicts.length) {
     const action = addAction(
       actionMap,
       buildManualReviewAction(
@@ -1464,14 +1472,14 @@ export function classifyBookingContext(
       safeToAutoApply: false,
       details: {
         paymentId: payment.id,
-        creditNoteId: refundCreditNote.objectId,
+        creditNoteId: canonicalRefundNote.objectId,
         conflictingCreditNoteIds: refundNoteConflicts,
       },
       actionKeys: [action.key],
     });
   }
 
-  const backfillNote = refundCreditNote && !context.cancelledRefundNoteIds.has(refundCreditNote.objectId) ? refundCreditNote : null;
+  const backfillNote = canonicalRefundNote && !context.cancelledRefundNoteIds.has(canonicalRefundNote.objectId) ? canonicalRefundNote : null;
   if (payment && backfillNote && !payment.xeroRefundCreditNoteId) {
     const action = addAction(actionMap, {
       key: `payment-field:refund-credit-note:${payment.id}:${backfillNote.objectId}`,

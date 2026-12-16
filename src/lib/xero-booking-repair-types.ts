@@ -427,7 +427,7 @@ export interface BookingClassificationContext {
   paymentRefundPaymentLinks: XeroObjectLinkRecord[];
   /** `INV-ADDPAY-041`: refund notes a link records VOIDED/DELETED, active or not - never a conflict or a field backfill. */
   cancelledRefundNoteIds: ReadonlySet<string>;
-  /** #3880 F1, ALP-922: per-refund notes, active or not (`refundNoteSetsForPayments`) - never the field, a conflict or a backfill. */
+  /** #3880 F1, ALP-922: this booking's payment's per-refund notes, its links active or not (`refundNoteSetsForPayments`) - never a field conflict or backfill. */
   perRefundNoteIds: ReadonlySet<string>;
   bookingLinks: XeroObjectLinkRecord[];
   modificationLinksById: Map<string, XeroObjectLinkRecord[]>;

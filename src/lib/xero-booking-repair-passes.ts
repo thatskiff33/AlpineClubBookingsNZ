@@ -108,7 +108,7 @@ async function applyLocalRefundCreditNoteFieldRepair(
   }
   if (adopted === "refused") {
     action.status = "skipped";
-    action.resultMessage = `Not written: payment ${paymentId}'s refund credit note changed after this plan was made (another note was recorded, or credit note ${xeroRefundCreditNoteId} was voided or is a per-refund note). Nothing was changed.`;
+    action.resultMessage = `Not written: payment ${paymentId}'s refund credit note changed after this plan was made (another note was recorded, or credit note ${xeroRefundCreditNoteId} was voided or is a per-refund note, or the payment no longer exists). Nothing was changed.`;
     return;
   }
 
