@@ -25,8 +25,9 @@ test("a treasurer answers a bank refund whose Xero credit note was voided, and i
   // the stored admin sign-in is stale.
   await answerConfirmItsYou(page, E2E_ADMIN.email);
   await page.goto(adminHref("payments"));
-  // Payments writes its date window into its own address and reloads the list
-  // (flake invariant 9): wait for that before reading the queue.
+  // Payments writes its date window into its own address on a bare load and
+  // refetches its list (flake invariant 9). The queue loads once and survives
+  // that move; the wait makes the spec act on a page that has stopped moving.
   await expect(page).toHaveURL(adminSettledUrl("payments"));
   const queue = page.getByTestId("manual-refund-task-queue");
   await expect(queue.getByTestId("manual-refund-task-bank-refund-void-intro")).toBeVisible();

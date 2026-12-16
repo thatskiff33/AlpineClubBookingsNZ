@@ -129,19 +129,37 @@ describe("adminUrlPattern", () => {
 });
 
 describe("adminSettledUrl (flake invariant 9)", () => {
-  // The query each self-moving list writes on a bare load, as the page writes it.
+  // The query each self-moving list writes into its own address on a bare
+  // load, and the page that writes it. The source check below ties this query
+  // to the page, and the URL cases tie the helper to this query, so a page
+  // that renames its parameter fails here rather than as an E2E timeout.
   const settled = [
-    ["payments", "?lastUpdatedFrom=2026-04-01&lastUpdatedTo=2026-07-01", "?lastUpdatedTo=2026-07-01&lastUpdatedFrom=2026-04-01"],
-    ["subscriptions", "?seasonYear=2026", "?status=active&seasonYear=2026"],
+    {
+      id: "payments",
+      page: "src/app/(admin)/admin/finance/payments/page.tsx",
+      query: "?lastUpdatedFrom=2026-04-01&lastUpdatedTo=2026-07-01",
+      reordered: "?lastUpdatedTo=2026-07-01&lastUpdatedFrom=2026-04-01",
+    },
+    {
+      id: "subscriptions",
+      page: "src/app/(admin)/admin/finance/subscriptions/page.tsx",
+      query: "?seasonYear=2026",
+      reordered: "?status=active&seasonYear=2026",
+    },
   ] as const;
 
+  it.each(settled)("$id writes the query these cases settle on", ({ page, query }) => {
+    const source = stripComments(fs.readFileSync(path.join(repoRoot, page), "utf8"));
+    for (const key of new URLSearchParams(query).keys()) {
+      expect(source, `${page} no longer writes ${key}`).toContain(`params.set("${key}",`);
+    }
+  });
+
   it.each(
-    settled.flatMap(([id, query, reordered]) =>
-      [false, true].map((live) => [id, live, query, reordered] as const),
-    ),
+    settled.flatMap((entry) => [false, true].map((live) => ({ ...entry, live }))),
   )(
-    "%s refuses the bare address adminUrl accepts and matches the settled one (live=%s)",
-    (id, live, query, reordered) => {
+    "$id refuses the bare address adminUrl accepts and matches the settled one (live=$live)",
+    ({ id, live, query, reordered }) => {
       const bare = `${ORIGIN}${resolveAdminHref(getAdminPage(id), live)}`;
       // What the swapped waits accepted, and so could pass before the page moved.
       expect(bare).toMatch(adminUrl(id, {}, live));
