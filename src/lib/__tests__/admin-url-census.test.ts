@@ -3,10 +3,13 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
+  SETTLED_PARAM,
   adminHrefPattern,
   adminSettledUrl,
   adminUrl,
   adminUrlPattern,
+  isSelfMovingAdminPage,
+  type SelfMovingAdminPageId,
 } from "../../../e2e/helpers/admin-url";
 import { adminHref, getAdminPage, resolveAdminHref } from "@/lib/admin-hubs";
 import { buildHrefWithReturnTo } from "@/lib/internal-return-path";
@@ -129,30 +132,50 @@ describe("adminUrlPattern", () => {
 });
 
 describe("adminSettledUrl (flake invariant 9)", () => {
-  // The query each self-moving list writes into its own address on a bare
-  // load, and the page that writes it. The source check below ties this query
-  // to the page, and the URL cases tie the helper to this query, so a page
-  // that renames its parameter fails here rather than as an E2E timeout.
-  const settled = [
-    {
-      id: "payments",
+  // Per self-moving page: its source file, and a settled query to match. Keyed
+  // by the helper's own ids, so a new SETTLED_PARAM entry needs a row here.
+  const pages: Record<
+    SelfMovingAdminPageId,
+    { readonly page: string; readonly extra: string }
+  > = {
+    payments: {
       page: "src/app/(admin)/admin/finance/payments/page.tsx",
-      query: "?lastUpdatedFrom=2026-04-01&lastUpdatedTo=2026-07-01",
-      reordered: "?lastUpdatedTo=2026-07-01&lastUpdatedFrom=2026-04-01",
+      extra: "lastUpdatedTo=2026-07-01",
     },
-    {
-      id: "subscriptions",
+    subscriptions: {
       page: "src/app/(admin)/admin/finance/subscriptions/page.tsx",
-      query: "?seasonYear=2026",
-      reordered: "?status=active&seasonYear=2026",
+      extra: "status=active",
     },
-  ] as const;
+  };
+  const settled = (Object.keys(SETTLED_PARAM) as SelfMovingAdminPageId[]).map((id) => {
+    const key = SETTLED_PARAM[id];
+    const { page, extra } = pages[id];
+    return {
+      id,
+      key,
+      page,
+      query: `?${key}=2026-04-01&${extra}`,
+      reordered: `?${extra}&${key}=2026-04-01`,
+    };
+  });
 
-  it.each(settled)("$id writes the query these cases settle on", ({ page, query }) => {
+  // A source-text tie, not proof that every load writes the parameter: the
+  // page must still call the address sync and still set this key by name, so
+  // a renamed parameter fails here rather than as an E2E timeout.
+  it.each(settled)("$id's source syncs its address and sets $key", ({ page, key }) => {
     const source = stripComments(fs.readFileSync(path.join(repoRoot, page), "utf8"));
-    for (const key of new URLSearchParams(query).keys()) {
-      expect(source, `${page} no longer writes ${key}`).toContain(`params.set("${key}",`);
+    expect(source, `${page} no longer syncs its own address`).toContain(
+      "useAdminListUrlSync(",
+    );
+    expect(source, `${page} no longer sets ${key}`).toContain(`params.set("${key}",`);
+  });
+
+  it("names exactly the ids in SETTLED_PARAM as self-moving", () => {
+    for (const id of Object.keys(SETTLED_PARAM)) {
+      expect(isSelfMovingAdminPage(id as SelfMovingAdminPageId)).toBe(true);
     }
+    expect(isSelfMovingAdminPage("dashboard")).toBe(false);
+    expect(isSelfMovingAdminPage("bookings")).toBe(false);
   });
 
   it.each(
@@ -299,6 +322,10 @@ describe("no literal admin path in an e2e URL expectation (C17 #4814)", () => {
   const files = e2eSourceFiles();
   // "/admin" in a string or template, "\/admin" in a regex literal.
   const literal = /\\?\/admin\b/;
+  // `adminUrl("payments"`, any quote, for each id in SETTLED_PARAM.
+  const bareSelfMovingWait = new RegExp(
+    `\\badminUrl\\(\\s*["'\`](?:${Object.keys(SETTLED_PARAM).join("|")})["'\`]`,
+  );
   const codeOf = (file: string): string =>
     stripComments(fs.readFileSync(path.join(repoRoot, file), "utf8"));
 
@@ -329,6 +356,19 @@ describe("no literal admin path in an e2e URL expectation (C17 #4814)", () => {
             `adminUrl(id) from e2e/helpers/admin-url.ts so ` +
             `the expectation holds before and after the hubs switch (#4814).`,
         ).not.toMatch(literal);
+      }
+    }
+  });
+
+  it("waits for the settled address of every self-moving list (flake invariant 9)", () => {
+    for (const file of files) {
+      for (const arg of urlExpectationArgs(codeOf(file))) {
+        expect(
+          arg,
+          `${file} waits on a self-moving list's bare address, which matches ` +
+            `before the page rewrites its own query. Use adminSettledUrl(id) ` +
+            `from e2e/helpers/admin-url.ts (docs/E2E_PLAYWRIGHT.md, flake invariant 9).`,
+        ).not.toMatch(bareSelfMovingWait);
       }
     }
   });
@@ -381,8 +421,21 @@ describe("no literal admin path in an e2e URL expectation (C17 #4814)", () => {
     expect(urlExpectationArgs("await page.waitForURL((url) => f(url));")).toEqual([
       "(url) => f(url)",
     ]);
-    const [asked] = urlExpectationArgs('await expect(page).toHaveURL(adminUrl("payments"));');
+    const [asked] = urlExpectationArgs('await expect(page).toHaveURL(adminUrl("members"));');
     expect(asked).not.toMatch(literal);
+    // A self-moving list's bare wait is refused, its settled wait is not.
+    for (const code of [
+      'await expect(page).toHaveURL(adminUrl("payments"));',
+      "await page.waitForURL(adminUrl('subscriptions', {}, true));",
+    ]) {
+      const [arg] = urlExpectationArgs(code);
+      expect(arg, code).toMatch(bareSelfMovingWait);
+    }
+    const [settledWait] = urlExpectationArgs(
+      'await expect(page).toHaveURL(adminSettledUrl("payments"));',
+    );
+    expect(settledWait).not.toMatch(bareSelfMovingWait);
+    expect(settledWait).not.toMatch(literal);
   });
 
   it("catches the href shapes it bans, and passes the ones it asks for", () => {

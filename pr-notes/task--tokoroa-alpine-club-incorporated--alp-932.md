@@ -4,7 +4,7 @@
 
 ## Plan Deviation
 
-- None — no material deviation as docs/agents/ISSUE_WORKFLOW.md ("Plan deviation") defines it: tests and docs only, no table, column, money path, provider call or invariant added. Declared for the reader: the unit cases live in `src/lib/__tests__/admin-url-census.test.ts`, the suite that already pins the `adminUrl` matchers (the plan named `admin-hubs-registry.test.ts`, which lists the helper as a registry importer but does not import it); the mutation probe makes `adminSettledUrl` drop its required parameter, because removing a map entry is a type error rather than a test failure; and no `changelog.d/` fragment is added, since the change touches no application code and has nothing to tell a club administrator.
+- None — tests and docs only, so no material deviation as docs/agents/ISSUE_WORKFLOW.md ("Plan deviation") defines it: no table, column, money path, provider call or invariant added. Declared for the reader: the unit cases live in `src/lib/__tests__/admin-url-census.test.ts`, the suite that already pins the `adminUrl` matchers (the plan named `admin-hubs-registry.test.ts`, which does not import the helper); after review, `SETTLED_PARAM` is exported and the census derives its rows from it, checks each page's source text still calls `useAdminListUrlSync(` and `params.set("<key>",` (a source-text tie, not proof that every load writes the parameter), and refuses a bare `adminUrl(<self-moving id>` in any `toHaveURL` or `waitForURL`; the palette test in `e2e/admin-hubs.spec.ts` picks `adminSettledUrl` through `isSelfMovingAdminPage`; and no `changelog.d/` fragment is added, since the change touches no application code and has nothing to tell a club administrator.
 
 ## Concurrency And Lock Impact
 

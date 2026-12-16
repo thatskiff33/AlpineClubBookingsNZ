@@ -16,6 +16,7 @@ import {
   servedAdminPathname,
   type AdminPageId,
 } from "@/lib/admin-hubs";
+import type { PAYMENT_DATASET_QUERY_KEYS } from "@/lib/admin-dataset-reset-state";
 
 export { adminHref, adminTabHref } from "@/lib/admin-hubs";
 
@@ -74,16 +75,35 @@ export function adminUrl(
   return adminUrlPattern(servedAdminPathname(getAdminPage(id).oldPath, live), options);
 }
 
+/** Typed from the Payments dataset keys, so renaming the parameter there breaks the build. */
+type PaymentsSettledParam = Extract<
+  (typeof PAYMENT_DATASET_QUERY_KEYS)[number],
+  "lastUpdatedFrom"
+>;
+
 /**
  * The query parameter each self-moving list writes into its own address on a
- * bare load (`replaceOwnSearch`, src/hooks/own-address.ts): Payments its
- * default date window, Subscriptions its season year. Booking Requests is not
- * here: a spec opens it on a named `?tab=`, which it never rewrites.
+ * bare load (`useAdminListUrlSync` over `replaceOwnSearch`,
+ * src/hooks/own-address.ts): Payments its default date window, Subscriptions
+ * its season year (deliberately outside `SUBSCRIPTION_DATASET_QUERY_KEYS`, so a
+ * literal). Booking Requests is not here: a spec opens it on a named `?tab=`,
+ * which it never rewrites. `admin-url-census.test.ts` derives its rows from this
+ * map: it checks the page's source text calls `useAdminListUrlSync(` and
+ * `params.set("<key>",`, a source-text tie rather than proof that every load
+ * writes the parameter, and it refuses a bare `adminUrl(<id>` wait on these ids.
  */
-const SETTLED_PARAM = {
-  payments: "lastUpdatedFrom",
+export const SETTLED_PARAM = {
+  payments: "lastUpdatedFrom" satisfies PaymentsSettledParam,
   subscriptions: "seasonYear",
 } as const satisfies Partial<Record<AdminPageId, string>>;
+
+/** An admin page that rewrites its own address on a bare load. */
+export type SelfMovingAdminPageId = keyof typeof SETTLED_PARAM;
+
+/** Whether `id` is a self-moving list, so a wait on it needs `adminSettledUrl`. */
+export function isSelfMovingAdminPage(id: AdminPageId): id is SelfMovingAdminPageId {
+  return Object.hasOwn(SETTLED_PARAM, id);
+}
 
 /**
  * The URL expectation for a self-moving list once it has written its own query
@@ -93,10 +113,7 @@ const SETTLED_PARAM = {
  * on this pattern refuses the bare address. Specs wait rather than open the
  * settled address because Payments' default window is club-today.
  */
-export function adminSettledUrl(
-  id: keyof typeof SETTLED_PARAM,
-  live?: boolean,
-): RegExp {
+export function adminSettledUrl(id: SelfMovingAdminPageId, live?: boolean): RegExp {
   return adminUrl(id, { requiredParam: SETTLED_PARAM[id] }, live);
 }
 
