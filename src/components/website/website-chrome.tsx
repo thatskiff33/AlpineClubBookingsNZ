@@ -195,9 +195,8 @@ export async function WebsiteChrome({
     // read (Sekreton ALP-933), so while a good answer is cached a blip keeps
     // serving it. And a render that does see a failed read calls `connection()`
     // above (Sekreton ALP-935), so it is never stored in Next's full route cache.
-    // What that does on each route, the set-up-site trade-off and the one
-    // method it does not cover (follow-up Sekreton ALP-936) are stated once, in
-    // docs/SECURITY-ATTACK-SURFACE.md (Pre-Setup Gate).
+    // For route behaviour, including requests the proxy answers before this
+    // render, see docs/SECURITY-ATTACK-SURFACE.md (Pre-Setup Gate).
     //
     // DB-first contact address (C6 #1985): resolved only when the pre-setup
     // fallback screen actually renders, so the hot path adds no extra query on
