@@ -1598,7 +1598,8 @@ that way (#5442).
   of real time (`replyDelay`), more than three ticks. Then hold focus with
   `expectToHoldFocus`. `action-outcome-announcements.test.tsx` and
   `disabled-control-focus-return.test.tsx` do this for every member and
-  public surface with the defect; each slow case failed before its fix.
+  public surface with the defect, and `setup-page-attention.test.tsx` for the
+  admin Setup page's Refresh; each slow case failed before its fix.
 - Inside an open dialog it does not apply: the dialog's focus trap keeps focus
   on the dialog itself, so the hook would never act.
 
