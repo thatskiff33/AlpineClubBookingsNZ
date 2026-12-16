@@ -1,8 +1,8 @@
-import type { Prisma } from "@prisma/client";
+import type { MemberMoneyLine, Prisma } from "@prisma/client";
 import { CAPTURE_KIND_RECEIPTS, CAPTURE_KINDS, type CaptureKind } from "../../booking-ledger-capture-kinds";
 import { clubCalendarDateOf, requireInstant, startOfClubDay, type CalendarDate } from "../../club-time";
 import logger from "../../logger";
-import { ORGANISER_SHARE_RECEIPT_REASON } from "../../organiser-extra-state";
+import { ORGANISER_EXTRA_RECEIPT_REASON, ORGANISER_SHARE_RECEIPT_REASON } from "../../organiser-extra-state";
 import { lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
 import { memberMoneyApplicationTotals, type ApplicationObligation, type ApplicationState } from "./application-state";
 import { bookingOwnerDebtor, eventPosted, readBookingLiveChargeCents, receivableBalances } from "./booking-journal-read";
@@ -38,6 +38,10 @@ export interface BookingReceiptDecision {
  */
 type ReceiptPostedAs = "collect" | "deferred" | "uncollected" | "catch-up";
 
+export function isBookingReceiptTransaction(row: { reason: string | null }) {
+  return row.reason !== ORGANISER_SHARE_RECEIPT_REASON && row.reason !== ORGANISER_EXTRA_RECEIPT_REASON;
+}
+
 /**
  * The one rule for which settlement line is a booking receipt (`INV-SSOT`): an original, positive capture line
  * anchored on one of the payment's rows, other than an organiser share. The hook posts these and the receipt census
@@ -47,7 +51,7 @@ export function bookingReceiptRow<R extends { id: string; reason: string | null 
   line: { anchorId: string | null; reversesLineId: string | null; amountCents: number }, rows: readonly R[]): R | undefined {
   if (line.reversesLineId !== null || line.amountCents <= 0) return undefined;
   const row = rows.find((r) => r.id === line.anchorId);
-  return row && row.reason !== ORGANISER_SHARE_RECEIPT_REASON ? row : undefined;
+  return row && isBookingReceiptTransaction(row) ? row : undefined;
 }
 
 /**
@@ -345,32 +349,41 @@ export async function postBookingReceipts(tx: Db, context: BookingJournalContext
     const sourceLine = await tx.memberMoneyLine.findFirstOrThrow({ where: { journalId: receipt.journal!.id, account: "MEMBER_RECEIVABLE", side: "CREDIT" } });
     // Only this writer's own receipt: posted now, or deferred by its writer to this decision. Never a catch-up's.
     if (!postedNow && receiptPostedAs(sourceLine.evidence) !== "deferred") continue;
-    // One live-charge read sizes any successor, clamps the amount and is the read C2 checks it against (`ApplicationCheck`).
-    const liveChargeCents = await readBookingLiveChargeCents(tx, booking.bookingId);
-    // The live tip of the booking's charge chain is the owner's obligation (a successor is only ever posted for the
-    // owner this call read), so a receipt its writer deferred before a merge is collected there, never onto a
-    // superseded obligation, through the credit the merge chain carried to the owner.
-    const obligation = await chargeObligation(tx, factContext, booking, debtor, liveChargeCents);
-    if (!obligation) continue;
-    const totals = memberMoneyApplicationTotals(await readMemberMoneyApplicationState(tx, booking.bookingId));
-    const unapplied = sourceLine.amountCents - (totals.sources.get(sourceLine.id) ?? 0);
-    // What this receipt can still collect, known before any stand-in is posted: none is posted to collect nothing.
-    const collectable = Math.min(unapplied, liveChargeCents - totals.collected);
-    if (collectable <= 0) continue;
-    const credit = await ownerCreditFor(tx, factContext, booking, debtor,
-      { eventKey, eventId: receipt.journal!.eventId, line: sourceLine }, unapplied);
-    if (!credit) {
-      // An owner change no merge made (none does today): the census reports the receipt unapplied on an open charge.
-      logger.warn({ bookingId: booking.bookingId, receiptEventKey: eventKey }, "A deferred receipt's debtor no longer owns the booking and no merge carried it: left unapplied (#4516)");
-      continue;
-    }
-    // A stand-in posted just now has no application yet, so the totals read above still give its room.
-    const amountCents = Math.min(collectable, credit.amountCents - (totals.sources.get(credit.id) ?? 0));
-    if (amountCents <= 0) continue;
-    await writeMemberMoneyBatch(tx, buildMemberMoneyBatch(factContext, { kind: "ZERO", eventKey: collectKey, origin: "APP", source: { ...source, version: collectKey },
-      reason: "Apply the receipt the settlement selected", applications: [{ key: memberMoneyApplicationKeys.application(collectKey, row.id, obligation.key),
-        source: { lineId: credit.id }, obligationKey: obligation.key, amountCents }] }), undefined, { liveChargeCents });
-    posted++;
+    posted += await collectReceiptCredit(tx, factContext, { booking, debtor, eventKey, eventId: receipt.journal!.eventId,
+      sourceLine, collectKey, source, applicationId: row.id });
   }
   return posted;
+}
+
+export async function collectReceiptCredit(tx: Db, factContext: MemberMoneyPostingContext, input: {
+  booking: { bookingId: string; lodgeId: string }; debtor: MemberMoneyDebtor; eventKey: MemberMoneyEventKey;
+  eventId: string; sourceLine: MemberMoneyLine; collectKey: MemberMoneyEventKey; source: MemberMoneySource; applicationId: string;
+}): Promise<number> {
+  const { booking, debtor, eventKey, eventId, sourceLine, collectKey, source, applicationId } = input;
+  // One live-charge read sizes any successor, clamps the amount and is the read C2 checks it against (`ApplicationCheck`).
+  const liveChargeCents = await readBookingLiveChargeCents(tx, booking.bookingId);
+  // The live tip of the booking's charge chain is the owner's obligation (a successor is only ever posted for the
+  // owner this call read), so a receipt its writer deferred before a merge is collected there, never onto a
+  // superseded obligation, through the credit the merge chain carried to the owner.
+  const obligation = await chargeObligation(tx, factContext, booking, debtor, liveChargeCents);
+  if (!obligation) return 0;
+  const totals = memberMoneyApplicationTotals(await readMemberMoneyApplicationState(tx, booking.bookingId));
+  const unapplied = sourceLine.amountCents - (totals.sources.get(sourceLine.id) ?? 0);
+  // What this receipt can still collect, known before any stand-in is posted: none is posted to collect nothing.
+  const collectable = Math.min(unapplied, liveChargeCents - totals.collected);
+  if (collectable <= 0) return 0;
+  const credit = await ownerCreditFor(tx, factContext, booking, debtor,
+    { eventKey, eventId, line: sourceLine }, unapplied);
+  if (!credit) {
+    // An owner change no merge made (none does today): the census reports the receipt unapplied on an open charge.
+    logger.warn({ bookingId: booking.bookingId, receiptEventKey: eventKey }, "A deferred receipt's debtor no longer owns the booking and no merge carried it: left unapplied (#4516)");
+    return 0;
+  }
+  // A stand-in posted just now has no application yet, so the totals read above still give its room.
+  const amountCents = Math.min(collectable, credit.amountCents - (totals.sources.get(credit.id) ?? 0));
+  if (amountCents <= 0) return 0;
+  await writeMemberMoneyBatch(tx, buildMemberMoneyBatch(factContext, { kind: "ZERO", eventKey: collectKey, origin: "APP", source: { ...source, version: collectKey },
+    reason: "Apply the receipt the settlement selected", applications: [{ key: memberMoneyApplicationKeys.application(collectKey, applicationId, obligation.key),
+      source: { lineId: credit.id }, obligationKey: obligation.key, amountCents }] }), undefined, { liveChargeCents });
+  return 1;
 }
