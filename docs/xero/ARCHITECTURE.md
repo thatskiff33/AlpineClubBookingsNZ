@@ -3304,7 +3304,12 @@ document automatically** — that judgement stays with the operator.
 5. **Apply, bound to the payments you reviewed** (local ledger writes only,
    each payment in its own transaction, re-planned from an in-transaction
    snapshot and applied through status-guarded claims whose matched counts
-   must equal the plan; safe to re-run — a second pass finds nothing):
+   must equal the plan; safe to re-run — a second pass finds nothing). Each
+   transaction takes the payment's row first, so a Xero void that arrives by
+   webhook during the apply never leaves the payment's refund-note pointer on
+   the voided note; when the repair retires the note the pointer names, it
+   moves the pointer to the newest live note that may hold it, or clears it
+   (ALP-923):
 
    ```bash
    pnpm run xero:refund-note-link-repair --apply --payment <id> [--payment <id>...]

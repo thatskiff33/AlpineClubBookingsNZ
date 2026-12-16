@@ -190,6 +190,26 @@ describe("database theme app-shell contract", () => {
     expect(layout.targets[0]).toContain("tabIndex={-1}");
   });
 
+  // Reviewed surfaces that draw their own `<main>` and no skip link: pages
+  // drawn outside every layout in the table above, whose own header and
+  // footer the main must not swallow (ALP-912). `mains` counts every return
+  // that draws one: the kiosk's loading, misconfigured and ordinary screens,
+  // and the roster wizard's loading and ordinary screens. A browser check
+  // (`e2e/lodge-main-landmark.spec.ts`) proves each draws exactly one. Never
+  // list a not-found file here without a browser showing where it is drawn.
+  const MAIN_WITHOUT_SKIP_LINK = [
+    { path: "src/app/(lodge)/lodge/kiosk/page.tsx", mains: 3 },
+    { path: "src/app/(lodge)/lodge/roster/[date]/setup/page.tsx", mains: 2 },
+  ];
+
+  it.each(MAIN_WITHOUT_SKIP_LINK)("draws a main landmark in each screen of $path", ({ path, mains }) => {
+    const tags = drawnMainTags(path);
+
+    expect(tags).toHaveLength(mains);
+    // Not a skip-link target: that id belongs to the layouts above alone.
+    expect(tags.filter((tag) => tag.includes('id="main-content"'))).toEqual([]);
+  });
+
   // The table above is every file that draws the link: a new layout that adds
   // it must be added there, and so held to the same rule. Found by the module
   // path as well as the tag, so a file that imports the component under another
@@ -215,10 +235,9 @@ describe("database theme app-shell contract", () => {
   // no layout around them, and HTML an officer writes, which is data: the
   // sanitiser turns an authored `<main>` into a `<div>` everywhere but a
   // lobby display layout's body (ALP-913, `page-content-html.test.ts`). A
-  // surface outside those layouts that wants a `<main>` with no skip link gets
-  // its own reviewed list here, and this case then expects the two lists
-  // together; it does not join the table above.
-  it("lets only the skip-link layouts draw a main landmark", () => {
+  // surface outside those layouts that wants a `<main>` with no skip link
+  // joins `MAIN_WITHOUT_SKIP_LINK`, not the table above.
+  it("lets only the reviewed surfaces draw a main landmark", () => {
     const drawing = listSourceFiles("src").filter(
       (file) =>
         /\.tsx$/.test(file) &&
@@ -227,7 +246,9 @@ describe("database theme app-shell contract", () => {
           /\brole=\{?["']main["']/.test(stripComments(readRepoFile(file)))),
     );
 
-    expect(drawing.sort()).toEqual(SKIP_LINK_LAYOUTS.map(({ path }) => path).sort());
+    expect(drawing.sort()).toEqual(
+      [...SKIP_LINK_LAYOUTS, ...MAIN_WITHOUT_SKIP_LINK].map(({ path }) => path).sort(),
+    );
   }, CENSUS_TIMEOUT_MS);
 
   it("keeps the skip link's markup in one component, not copied into a layout", () => {

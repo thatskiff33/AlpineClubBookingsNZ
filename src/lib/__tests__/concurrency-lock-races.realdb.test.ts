@@ -712,6 +712,12 @@ import "./xero-partial-repair-claim.realdb.test";
 // claim. Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it owns and cleans its
 // own `race-4279-` fixtures.
 import "./xero-refund-repair-lost-claim-void.realdb.test";
+// Sekreton ALP-923 reuses it to prove the #2901 Stripe refund-note link
+// repair's apply, raced against an inbound void of the note it would repoint
+// the payment at, never leaves the pointer on a voided note: it takes the
+// Payment row first. Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it owns and
+// cleans its own `race-alp923-` fixtures.
+import "./xero-refund-note-link-repair-void-race.realdb.test";
 // #4259 reuses it to prove the PARTIAL modification credit-note repair claims
 // its row the same way and closes it: a resolve or a mark committed while it
 // waits wins, two retries make one allocation and close the row once SUCCEEDED,
