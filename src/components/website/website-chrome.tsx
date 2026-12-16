@@ -139,7 +139,8 @@ export async function WebsiteChrome({
   ]);
   // Sekreton ALP-935: a render on a failed theme read is never stored in Next's
   // full route cache. See the pre-setup note below for what this does on each
-  // route. Deliberately no try/catch: on the ISR route the throw IS the bail-out.
+  // route. No try/catch: the throw ends the render rather than finishing a page
+  // Next will discard anyway.
   if (theme.readFailed) await connection();
   // Sequenced after the module read on purpose (#2573): Admin -> Modules is the
   // master switch, so a club with analytics off performs no analytics query at all.
@@ -210,10 +211,20 @@ export async function WebsiteChrome({
     // `force-dynamic` routes (`/`, `/join`, `/contact`, `/join/apply` and the
     // whole per-request group) it does nothing, so a set-up club's `/` still
     // draws the real site in default styling through a blip, as F4 requires.
-    // No try/catch: catching the throw would put the leaked page back in the
-    // cache. A good read never calls it, so a set-up site caches exactly as
-    // before; the cost is that a CMS page whose theme read fails with no good
-    // theme cached is a 500 rather than the page in default styling.
+    // Storage is refused because revalidate is already 0 when the runtime
+    // checks it, not because of the throw itself; the throw is left to escape so
+    // the rest of the real chrome is not rendered for nothing. A good read never
+    // calls it, so a set-up site caches exactly as before; the cost is that a
+    // CMS page whose theme read fails with no good theme cached is a 500 rather
+    // than the page in default styling, rendered on every request rather than
+    // once per 15 seconds while the failure lasts.
+    //
+    // One method is not covered: a form-encoded `POST` to the same address is
+    // treated by Next as a possible server action and rendered per request,
+    // where `connection()` does nothing, so before setup that response still
+    // draws the real chrome while the theme read fails. Nothing is stored. The
+    // fix for that belongs in the proxy (answer non-GET/HEAD requests on
+    // unclaimed asset-shaped paths), which this change does not touch.
     //
     // DB-first contact address (C6 #1985): resolved only when the pre-setup
     // fallback screen actually renders, so the hot path adds no extra query on

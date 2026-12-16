@@ -50,7 +50,8 @@ let lastReportedAt: number | null = null;
 let suppressedSinceLast = 0;
 
 /**
- * Decide whether `onRequestError` should send this event. Throttled events
+ * Decide whether `onRequestError` should send this event. `now` is any
+ * monotonic millisecond clock (the hook passes `performance.now()`). Throttled events
  * that ARE sent carry `suppressedSinceLast` (0 for the first); every other
  * event is `{ report: true }` and leaves the throttle untouched.
  */

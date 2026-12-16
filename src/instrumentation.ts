@@ -84,7 +84,8 @@ export const onRequestError: InstrumentationOnRequestError = async (
   const decision = shouldReportRequestError(
     error,
     context.routePath,
-    Date.now()
+    // Monotonic, so a wall-clock step cannot stretch the window.
+    performance.now()
   );
   if (!decision.report) return;
 

@@ -39,6 +39,35 @@ async function loadThrottle() {
 
 const CATCH_ALL = "/(website)/[...slug]/page";
 
+describe("Next's static-to-dynamic message, as the throttle matches it", () => {
+  // The cases below build the message by hand, so on their own they would
+  // agree with the throttle's pattern whatever Next said. This reads Next's
+  // installed source, so an upgrade that rewords it fails here instead of
+  // silently switching the throttle off.
+  it("is still built from the pieces the throttle expects", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { createRequire } = await import("node:module");
+    const resolve = createRequire(import.meta.url).resolve;
+    const runtime = readFileSync(
+      resolve("next/dist/build/templates/app-page-runtime.js"),
+      "utf-8",
+    );
+    const connection = readFileSync(
+      resolve("next/dist/server/request/connection.js"),
+      "utf-8",
+    );
+
+    expect(runtime).toContain(
+      "`Page changed from static to dynamic at runtime ${resolvedPathname}${",
+    );
+    expect(runtime).toContain("`, reason: ${staticBailoutInfo.description}`");
+    expect(runtime).toContain(
+      "`\\nsee more here https://nextjs.org/docs/messages/app-static-to-dynamic-error`",
+    );
+    expect(connection).toContain("throwToInterruptStaticGeneration)('connection'");
+  });
+});
+
 describe("shouldReportRequestError", () => {
   let shouldReportRequestError: Awaited<ReturnType<typeof loadThrottle>>;
 

@@ -15,9 +15,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * `connection()` is what stops it: in an ISR render it marks the render
  * dynamic (revalidate 0), and Next then refuses to store the result and
  * answers with its static 500 shell instead. So the contract pinned here is:
- * a failed read calls `connection()` and lets whatever it throws escape (a
- * try/catch around it would put the leaked page straight back in the cache);
- * a good read never calls it, so a set-up site's cached pages are unchanged.
+ * a failed read calls `connection()` and lets whatever it throws end the
+ * render, rather than finishing a page Next will discard; a good read never
+ * calls it, so a set-up site's cached pages are unchanged.
  */
 
 const mocks = vi.hoisted(() => ({
@@ -104,9 +104,9 @@ describe("WebsiteChrome on a failed theme read", () => {
   });
 
   it("lets the error connection() throws escape, rather than rendering on", async () => {
-    // In an ISR render, Next's `connection()` throws to mark the render
-    // dynamic. Swallowing that throw would render the real chrome and let it
-    // be stored, which is the leak.
+    // In an ISR render, Next's `connection()` throws after marking the render
+    // dynamic. Swallowing that throw would go on rendering the real chrome for
+    // a response Next then replaces with its 500 shell.
     const bailout = new Error("dynamic usage: connection");
     mocks.connection.mockRejectedValue(bailout);
     mocks.themeRenderState.mockResolvedValue(
