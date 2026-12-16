@@ -2875,26 +2875,41 @@ address — real page, typo, and bot probe alike — which is the configuration 
     catch-all renders still draws the real menu, footer and banners in that
     one response. Nothing is stored, so it ends with the failure. The fix
     belongs in the chrome rather than the proxy and is queued as Sekreton
-    ALP-937. Measured by the lane on `main` at `dac257f7c6` (before this
-    change), production build, cold server, `ClubTheme` renamed away, setup
-    not complete, 16 Dec 2026 18:54 UTC:
+    ALP-937. Both tables below were measured by the lane on a production
+    build, cold server, `ClubTheme` renamed away, setup not complete.
+
+    Before (lane, production build at `main` `dac257f7c6`, 16 Dec 2026
+    18:54Z). The multipart and `Next-Action` rows hold on all five paths:
 
     ```text
     POST form-urlencoded  /API/x.png       404  menu=7 footer=1 banner=1  (no Cache-Control)
-    POST form-urlencoded  /dashboard/nope  404  menu=7 footer=1 banner=1
-    POST form-urlencoded  /admin/typo      404  menu=7 footer=1 banner=1
-    POST form-urlencoded  /pay             404  menu=7 footer=1 banner=1
-    POST form-urlencoded  /login/nope      404  menu=7 footer=1 banner=1
+    POST form-urlencoded  /dashboard/nope  404  menu=7 footer=1 banner=1  (no Cache-Control)
+    POST form-urlencoded  /admin/typo      404  menu=7 footer=1 banner=1  (no Cache-Control)
+    POST form-urlencoded  /pay             404  menu=7 footer=1 banner=1  (no Cache-Control)
+    POST form-urlencoded  /login/nope      404  menu=7 footer=1 banner=1  (no Cache-Control)
     GET; POST json; POST text/plain; PUT form   500 no-store, no chrome (each of the five paths)
-    POST multipart                              409, 26 bytes
-    POST with Next-Action: x                    400, 30 bytes
+    POST multipart                              409, 26 bytes (each of the five paths)
+    POST with Next-Action: x                    400, 30 bytes (each of the five paths)
     ```
 
-    With this change, every method other than GET and HEAD on `/API/x.png`
-    gets the proxy's empty `no-store` 404 instead (proxy tests in
-    `src/lib/__tests__/setup-gate.test.ts`; not yet re-measured on a build).
-    The other four paths are unchanged. `scripts/dev/alp-933-repro.sh` has a
-    cold phase that repeats these probes on a local production build.
+    After (lane, production build at `d4554897da`, 16 Dec 2026 19:33Z):
+
+    ```text
+    /API/x.png  GET                                         500 no-store, no chrome (unchanged)
+    /API/x.png  POST form, multipart, JSON, text,
+                Next-Action; PUT form                       404, 0 bytes, Cache-Control: no-store, no chrome
+    /dashboard/nope, /admin/typo, /pay, /login/nope:
+                POST form-urlencoded                        404  menu=7 footer=1 banner=1  (no Cache-Control; unchanged, ALP-937)
+                GET; POST JSON; POST text; PUT form         500 no-store, no chrome
+                POST multipart                              409, 26 bytes
+                POST with Next-Action: x                    400, 30 bytes
+    ```
+
+    So every method other than GET and HEAD on `/API/x.png` now gets the
+    proxy's empty `no-store` 404 (proxy tests in
+    `src/lib/__tests__/setup-gate.test.ts`), and the other four paths are
+    unchanged. Phase (f) of `scripts/dev/alp-933-repro.sh` repeats these
+    probes on all five paths on a local production build.
   - **Trade-off for a set-up club (Sekreton ALP-935).** A CMS page or
     unclaimed address on the catch-all whose theme read fails while no good
     theme is cached (the cold cases above) now answers an uncached 500 with

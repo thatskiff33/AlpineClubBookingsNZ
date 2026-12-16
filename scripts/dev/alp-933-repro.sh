@@ -29,8 +29,8 @@
 # (Sekreton ALP-936) restarts the server with the table away and, on a cold
 # process, sends GET, POST form-urlencoded, POST multipart, POST JSON, POST
 # text/plain, POST with `Next-Action: x` and PUT form-urlencoded to
-# `/API/x.png` and `/dashboard/nope`, logging status, bytes, cache-control and
-# the same counts for each. Run it before and after the proxy change.
+# `/API/x.png`, `/dashboard/nope`, `/admin/typo`, `/pay` and `/login/nope`,
+# logging status, bytes, cache-control and the same counts for each. Run it before and after the proxy change.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -197,7 +197,7 @@ stop_server
 # readiness GET is the only earlier request, so no good theme is cached.
 table_off; echo "f: renamed off, restarting $(date -u +%T)" | tee -a "$LOG"
 start_server
-for path in /API/x.png /dashboard/nope; do
+for path in /API/x.png /dashboard/nope /admin/typo /pay /login/nope; do
   for shape in get post-form post-multipart post-json post-text post-next-action put-form; do
     method_probe f-cold-off "$shape" "$path"
   done
