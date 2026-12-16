@@ -1,9 +1,9 @@
 "use client";
 
 import { adminMenuPath } from "@/lib/admin-menu-path";
-import { adminHref } from "@/lib/admin-hubs";
 import { useEffect, useRef, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
+import { replaceOwnSearch } from "@/hooks/own-address";
 import {
   Tabs,
   TabsContent,
@@ -97,7 +97,6 @@ function TabCountBadge({ count }: { count: number | undefined }) {
 }
 
 export default function BookingRequestsPage() {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const activeTab = parseBookingRequestsTab(searchParams.get("tab"));
   const canEditBookings = useAdminAreaEditAccess("bookings");
@@ -173,7 +172,8 @@ export default function BookingRequestsPage() {
   // into the URL as its own canonical address, so the live URL never looks
   // bare by then. What does block the move is the officer acting first —
   // choosing a tab, or a filter or record on Approvals, while the counts load.
-  // `replace`, not `push`, so Back still leaves the page in one step.
+  // A replace, not a push, so Back still leaves the page in one step; written
+  // natively (`replaceOwnSearch`), so the page keeps its <title> (ALP-903).
   const openedFromBareLink = useRef(!hasLandingTarget(searchParams));
   const officerChoseTab = useRef(false);
   useEffect(() => {
@@ -185,10 +185,8 @@ export default function BookingRequestsPage() {
     if (landingTab === "approvals") return;
     const params = new URLSearchParams(searchParams.toString());
     params.set("tab", landingTab);
-    router.replace(`${adminHref("booking-requests")}?${params.toString()}`, {
-      scroll: false,
-    });
-  }, [tabCounts, searchParams, router]);
+    replaceOwnSearch(params);
+  }, [tabCounts, searchParams]);
 
   function handleTabChange(value: string) {
     officerChoseTab.current = true;
@@ -229,9 +227,7 @@ export default function BookingRequestsPage() {
       }
     }
 
-    router.replace(`${adminHref("booking-requests")}?${params.toString()}`, {
-      scroll: false,
-    });
+    replaceOwnSearch(params);
   }
 
   return (

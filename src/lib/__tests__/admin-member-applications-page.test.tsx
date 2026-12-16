@@ -2,6 +2,7 @@
 
 import { fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ownAddressWrites, startAt } from "@/test/own-address";
 import { itShowsEveryRefusal } from "@/lib/__tests__/support/failed-write-cases";
 
 // #1997: the page derives view-only gating from the session matrix via
@@ -27,16 +28,21 @@ vi.mock("next-auth/react", () => ({
 }));
 
 // #4960: the page mirrors its filter and page into the URL.
-// One router for every render, as Next's is (#5295).
-const navigation = vi.hoisted(() => {
-  const replace = vi.fn();
-  return { search: "", pathname: "/", replace, router: { replace, push: vi.fn() } };
-});
-vi.mock("next/navigation", () => ({
-  usePathname: () => navigation.pathname,
-  useRouter: () => navigation.router,
-  useSearchParams: () => new URLSearchParams(navigation.search),
+// One router for every render, as Next's is (#5295); the address is jsdom's,
+// and the navigation hooks follow the page's own writes to it.
+const router = vi.hoisted(() => ({ replace: () => {}, push: () => {}, refresh: () => {} }));
+vi.mock("next/navigation", async () => ({
+  ...(await import("@/test/own-address")).addressNavigation,
+  useRouter: () => router,
 }));
+
+let writes: ReturnType<typeof ownAddressWrites>;
+
+/** Opens the page at `href`, counting address writes from then on. */
+function openAt(href: string) {
+  startAt(href);
+  writes = ownAddressWrites();
+}
 
 import MemberApplicationsPage from "@/app/(admin)/admin/membership/member-applications/page";
 import { adminHref } from "@/lib/admin-hubs";
@@ -117,7 +123,7 @@ describe("MemberApplicationsPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     refused = null;
-    navigation.search = "";
+    openAt(adminHref("member-applications"));
     global.fetch = fetchMock as typeof fetch;
     fetchMock.mockImplementation((url: string, init?: RequestInit) => {
       if (refused?.matches(url, init)) {
@@ -463,8 +469,7 @@ describe("MemberApplicationsPage paging (#4960)", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    navigation.search = "";
-    navigation.pathname = "/";
+    openAt(adminHref("member-applications"));
     listUrls = [];
     global.fetch = fetchMock as typeof fetch;
     fetchMock.mockImplementation((input: string) => {
@@ -510,10 +515,7 @@ describe("MemberApplicationsPage paging (#4960)", () => {
     expect(screen.getAllByText(/Applicant2x14/).length).toBeGreaterThan(0);
     expect(screen.queryAllByText(/Applicant1x0/)).toHaveLength(0);
     await waitFor(() =>
-      expect(navigation.replace).toHaveBeenLastCalledWith(
-        `${adminHref("member-applications")}?page=2`,
-        { scroll: false },
-      ),
+      expect(writes.last()).toBe(`${adminHref("member-applications")}?page=2`),
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Previous page" }));
@@ -526,38 +528,31 @@ describe("MemberApplicationsPage paging (#4960)", () => {
     await waitFor(() => expect(listUrls.at(-1)!.searchParams.has("status")).toBe(false));
     expect(listUrls.at(-1)!.searchParams.get("page")).toBe("1");
     await waitFor(() =>
-      expect(navigation.replace).toHaveBeenLastCalledWith(
-        `${adminHref("member-applications")}?status=ALL`,
-        { scroll: false },
-      ),
+      expect(writes.last()).toBe(`${adminHref("member-applications")}?status=ALL`),
     );
   });
 
-  // #5295: a replace to the address already shown is a soft navigation that
-  // drops the page's <title> until the server streams it back (#5155).
+  // #5295: writing the address already shown was a soft navigation that
+  // dropped the page's <title> until the server streamed it back (#5155).
   it.each([
     ["no query", ""],
     ["a filter and page", "status=APPROVED&page=2"],
-  ])("replaces nothing when opened at its own address (%s), once after a filter change", async (_label, search) => {
-    navigation.pathname = adminHref("member-applications");
-    navigation.search = search;
+  ])("writes nothing when opened at its own address (%s), once after a filter change", async (_label, search) => {
+    openAt(`${adminHref("member-applications")}?${search}`);
     render(<MemberApplicationsPage />);
 
     await screen.findByText(/Showing \d+–\d+ of 40/);
-    expect(navigation.replace).not.toHaveBeenCalled();
+    expect(writes.spy).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "All" }));
     await waitFor(() => expect(listUrls.at(-1)!.searchParams.has("status")).toBe(false));
     await screen.findByText("Showing 1–25 of 40");
-    expect(navigation.replace).toHaveBeenCalledTimes(1);
-    expect(navigation.replace).toHaveBeenCalledWith(
-      `${adminHref("member-applications")}?status=ALL`,
-      { scroll: false },
-    );
+    expect(writes.spy).toHaveBeenCalledTimes(1);
+    expect(writes.addresses()).toContain(`${adminHref("member-applications")}?status=ALL`);
   });
 
   it("opens on the filter and page the URL names", async () => {
-    navigation.search = "status=APPROVED&page=2";
+    openAt(`${adminHref("member-applications")}?status=APPROVED&page=2`);
     render(<MemberApplicationsPage />);
 
     expect(await screen.findByText("Showing 26–40 of 40")).toBeTruthy();

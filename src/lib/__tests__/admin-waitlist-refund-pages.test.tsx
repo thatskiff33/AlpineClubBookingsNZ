@@ -10,11 +10,9 @@ import { adminHref, servedAdminPathname } from "@/lib/admin-hubs";
 import { expectRecoveryAlertToHoldFocus } from "@/lib/__tests__/helpers/focus";
 import { refundAppealCeilingParts } from "@/lib/manual-refund-task-settlement-rules";
 import { htmlErrorPage } from "@/lib/__tests__/support/failed-write-cases";
+import { ownAddressSettled, ownAddressWrites, startAt } from "@/test/own-address";
 
 const mocks = vi.hoisted(() => ({
-  currentSearch: "",
-  currentPathname: "/",
-  routerReplace: vi.fn(),
   // One router for every render, as Next's is (#5295); built on first use.
   router: null as null | { replace: (...args: unknown[]) => unknown; push: () => void },
   sessionUser: {
@@ -30,11 +28,23 @@ const toastSuccess = vi.hoisted(() => vi.fn());
 
 vi.mock("sonner", () => ({ toast: { success: toastSuccess, error: vi.fn() } }));
 
-vi.mock("next/navigation", () => ({
-  usePathname: () => mocks.currentPathname,
-  useRouter: () => (mocks.router ??= { replace: mocks.routerReplace, push: vi.fn() }),
-  useSearchParams: () => new URLSearchParams(mocks.currentSearch),
+// The address is jsdom's, and the navigation hooks follow the page's own
+// writes to it.
+vi.mock("next/navigation", async () => ({
+  ...(await import("@/test/own-address")).addressNavigation,
+  useRouter: () => (mocks.router ??= { replace: vi.fn(), push: vi.fn() }),
 }));
+
+let writes: ReturnType<typeof ownAddressWrites>;
+
+/**
+ * Opens the page at `search` on `pathname` (the path already shown unless
+ * named), counting address writes from then on.
+ */
+function openAt(search: string, pathname = window.location.pathname) {
+  startAt(`${pathname}?${search}`);
+  writes = ownAddressWrites();
+}
 
 vi.mock("next-auth/react", () => ({
   useSession: () => ({
@@ -93,6 +103,7 @@ function parseRouterPath(path: string) {
 describe("Admin waitlist page", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    openAt("", adminHref("waitlist"));
     global.fetch = fetchMock as typeof fetch;
     Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
       configurable: true,
@@ -106,7 +117,7 @@ describe("Admin waitlist page", () => {
   });
 
   it("loads API query params and links members and booking context with return state", async () => {
-    mocks.currentSearch = "from=2026-07-01&to=2026-07-31&page=2&pageSize=10";
+    openAt("from=2026-07-01&to=2026-07-31&page=2&pageSize=10");
     fetchMock.mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -144,7 +155,7 @@ describe("Admin waitlist page", () => {
   });
 
   it("surfaces failed waitlist offer email recovery state", async () => {
-    mocks.currentSearch = "";
+    openAt("");
     fetchMock.mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -179,7 +190,7 @@ describe("Admin waitlist page", () => {
   });
 
   it("prints the shared email retry ceiling in a retrying offer email label", async () => {
-    mocks.currentSearch = "";
+    openAt("");
     fetchMock.mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -210,7 +221,7 @@ describe("Admin waitlist page", () => {
   });
 
   it("sends a suppressed live offer to the real booking page (#3635)", async () => {
-    mocks.currentSearch = "";
+    openAt("");
     fetchMock.mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -246,7 +257,7 @@ describe("Admin waitlist page", () => {
     ["a withheld offer email row", "SKIPPED_NO_EMAILS", /turning emails back on will not send the withheld offer email; contact the member directly or retract the offer/],
     ["no offer email row yet", "MISSING", /turning emails back on lets a still-owed offer email go; otherwise contact the member directly or retract the offer/],
   ])("gives the next step that is true for %s (#5433 round 5, F4)", async (_case, status, text) => {
-    mocks.currentSearch = "";
+    openAt("");
     fetchMock.mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -276,7 +287,7 @@ describe("Admin waitlist page", () => {
   });
 
   it("reports force-confirmed overbook dates and links the critical audit record", async () => {
-    mocks.currentSearch = "";
+    openAt("");
     let waitlistLoads = 0;
     fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -345,7 +356,7 @@ describe("Admin waitlist page", () => {
   });
 
   it("focuses and scrolls the fixed participant retry without stranding Force Confirm", async () => {
-    mocks.currentSearch = "";
+    openAt("");
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = String(input);
       if (url === "/api/admin/waitlist") {
@@ -390,7 +401,7 @@ describe("Admin waitlist page", () => {
   });
 
   it("restores Force Confirm after an unknown network outcome and supports retry", async () => {
-    mocks.currentSearch = "";
+    openAt("");
     let forceConfirmCalls = 0;
     let waitlistLoads = 0;
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
@@ -436,7 +447,7 @@ describe("Admin waitlist page", () => {
   });
 
   it("handles an unreadable force-confirm response and restores the control", async () => {
-    mocks.currentSearch = "";
+    openAt("");
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = String(input);
       if (url === "/api/admin/waitlist") {
@@ -481,7 +492,7 @@ describe("Admin waitlist page", () => {
     [500, () => htmlErrorPage(500), /could not verify whether this booking was force-confirmed/i],
     [502, () => htmlErrorPage(502), /could not verify whether this booking was force-confirmed/i],
   ])("reads a %i force-confirm refusal without a parse error", async (_status, answer, shown) => {
-    mocks.currentSearch = "";
+    openAt("");
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = String(input);
       if (url === "/api/admin/waitlist") {
@@ -510,7 +521,7 @@ describe("Admin waitlist page", () => {
     ["a dropped connection", () => Promise.reject(new TypeError("Failed to fetch")), "Failed to load waitlist"],
     ["an HTML 502", () => htmlErrorPage(502), "Failed to load waitlist"],
   ])("shows the right sentence when the list load meets %s", async (_label, answer, shown) => {
-    mocks.currentSearch = "";
+    openAt("");
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       if (String(input) === "/api/admin/waitlist") return Promise.resolve().then(answer);
       return Promise.reject(new Error(`Unexpected fetch: ${String(input)}`));
@@ -524,7 +535,7 @@ describe("Admin waitlist page", () => {
   });
 
   it("retains the overbook retry context when the final confirmation fails", async () => {
-    mocks.currentSearch = "";
+    openAt("");
     let forceConfirmCalls = 0;
     fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -580,7 +591,7 @@ describe("Admin waitlist page", () => {
   });
 
   it("keeps date filters, page size, and pagination in the URL query", async () => {
-    mocks.currentSearch = "page=2&pageSize=10";
+    openAt("page=2&pageSize=10");
     fetchMock.mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -595,19 +606,22 @@ describe("Admin waitlist page", () => {
     await screen.findByText("Jane Doe");
 
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
-    let nextPath = parseRouterPath(mocks.routerReplace.mock.calls.at(-1)?.[0]);
+    await ownAddressSettled();
+    let nextPath = parseRouterPath(writes.last()!);
     expect(nextPath.pathname).toBe(adminHref("waitlist"));
     expect(nextPath.searchParams.get("page")).toBe("3");
     expect(nextPath.searchParams.get("pageSize")).toBe("10");
 
-    fireEvent.change(screen.getByLabelText("Page size"), {
+    // The address moved, so the list reloads before its controls return.
+    fireEvent.change(await screen.findByLabelText("Page size"), {
       target: { value: "50" },
     });
-    nextPath = parseRouterPath(mocks.routerReplace.mock.calls.at(-1)?.[0]);
+    await ownAddressSettled();
+    nextPath = parseRouterPath(writes.last()!);
     expect(nextPath.searchParams.get("page")).toBeNull();
     expect(nextPath.searchParams.get("pageSize")).toBe("50");
 
-    fireEvent.change(screen.getByLabelText("From"), {
+    fireEvent.change(await screen.findByLabelText("From"), {
       target: { value: "2026-08-01" },
     });
     fireEvent.change(screen.getByLabelText("To"), {
@@ -615,7 +629,8 @@ describe("Admin waitlist page", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
 
-    nextPath = parseRouterPath(mocks.routerReplace.mock.calls.at(-1)?.[0]);
+    await ownAddressSettled();
+    nextPath = parseRouterPath(writes.last()!);
     expect(nextPath.searchParams.get("from")).toBe("2026-08-01");
     expect(nextPath.searchParams.get("to")).toBe("2026-08-05");
     expect(nextPath.searchParams.get("page")).toBeNull();
@@ -626,19 +641,18 @@ describe("Admin waitlist page", () => {
 describe("Admin refund and credit review page", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.currentPathname = "/";
+    openAt("", adminHref("refund-requests"));
     global.fetch = fetchMock as typeof fetch;
   });
 
-  // #5295: a replace to the address already shown is a soft navigation that
-  // drops the page's <title> until the server streams it back (#5155).
+  // #5295: writing the address already shown was a soft navigation that
+  // dropped the page's <title> until the server streamed it back (#5155).
   it.each([
     ["no query", ""],
     // A filter alone: an empty later page would step back a page, a real change.
     ["a filter", "status=APPROVED"],
-  ])("replaces nothing when opened at its own address (%s), once after a filter change", async (_label, search) => {
-    mocks.currentPathname = adminHref("refund-requests");
-    mocks.currentSearch = search;
+  ])("writes nothing when opened at its own address (%s), once after a filter change", async (_label, search) => {
+    openAt(search, adminHref("refund-requests"));
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = String(input);
       if (url.startsWith("/api/admin/refund-requests?")) {
@@ -656,20 +670,17 @@ describe("Admin refund and credit review page", () => {
     render(<RefundRequestsPage />);
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(mocks.routerReplace).not.toHaveBeenCalled();
+    expect(writes.spy).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "Rejected" }));
-    await waitFor(() => expect(mocks.routerReplace).toHaveBeenCalled());
+    await waitFor(() => expect(writes.spy).toHaveBeenCalled());
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(mocks.routerReplace).toHaveBeenCalledTimes(1);
-    expect(mocks.routerReplace).toHaveBeenCalledWith(
-      `${adminHref("refund-requests")}?status=REJECTED`,
-      { scroll: false },
-    );
+    expect(writes.spy).toHaveBeenCalledTimes(1);
+    expect(writes.addresses()).toContain(`${adminHref("refund-requests")}?status=REJECTED`);
   });
 
   it("links approved manual credits to the member credit ledger instead of showing raw ids", async () => {
-    mocks.currentSearch = "status=APPROVED";
+    openAt("status=APPROVED");
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = String(input);
 
@@ -733,7 +744,7 @@ describe("Admin refund and credit review page", () => {
   });
 
   it("disables refund and credit review actions for finance view-only access", async () => {
-    mocks.currentSearch = "";
+    openAt("");
     mocks.sessionUser = {
       id: "admin-readonly",
       role: "ADMIN",
@@ -847,7 +858,7 @@ describe("Admin refund and credit review page", () => {
     The label now says which figure it is; the figures themselves are unchanged.
   */
   it("labels the gross capture as gross, beside the net remaining figure", async () => {
-    mocks.currentSearch = "";
+    openAt("");
     mocks.sessionUser = {
       id: "admin-2",
       role: "ADMIN",
@@ -940,7 +951,7 @@ describe("Admin refund and credit review page", () => {
     which is what makes the middle request below read $0.00.
   */
   it("clears the refund amount when the next request has nothing refundable", async () => {
-    mocks.currentSearch = "";
+    openAt("");
     mocks.sessionUser = {
       id: "admin-2",
       role: "ADMIN",
@@ -1118,7 +1129,7 @@ describe("Admin refund and credit review page", () => {
   // promised back by bank transfer. Paid 200, refunded 75 at cancel, a 50 edit
   // refund still open: 75, not the gross 125.
   it("offers the ceiling net of open edit refunds, the figure the approve route caps at", async () => {
-    mocks.currentSearch = "";
+    openAt("");
     mocks.sessionUser = { id: "admin-2", role: "ADMIN", accessRoles: [{ role: "ADMIN" }] };
     mockEditedPendingAppeal();
 
@@ -1136,7 +1147,7 @@ describe("Admin refund and credit review page", () => {
   // #4124: a card refund not yet made is netted from the ceiling, and the
   // officer is told why it is lower, and where that refund is tracked.
   it("says under the ceiling how much of it is a card refund not yet made", async () => {
-    mocks.currentSearch = "";
+    openAt("");
     mocks.sessionUser = { id: "admin-2", role: "ADMIN", accessRoles: [{ role: "ADMIN" }] };
     mockEditedPendingAppeal(2500);
 
@@ -1152,7 +1163,7 @@ describe("Admin refund and credit review page", () => {
   });
 
   it("CONTROL: shows no card refund line when none was netted", async () => {
-    mocks.currentSearch = "";
+    openAt("");
     mocks.sessionUser = { id: "admin-2", role: "ADMIN", accessRoles: [{ role: "ADMIN" }] };
     mockEditedPendingAppeal(0);
 
@@ -1169,7 +1180,7 @@ describe("Admin refund and credit review page", () => {
     so, rather than "Max refundable $0.00", which an officer would decline on.
   */
   it("says a group joiner's appeal waits on the group refund, not that nothing is left", async () => {
-    mocks.currentSearch = "";
+    openAt("");
     mocks.sessionUser = { id: "admin-2", role: "ADMIN", accessRoles: [{ role: "ADMIN" }] };
     const waitingRequest = (pending: boolean) => ({
       id: "joiner",
@@ -1248,6 +1259,7 @@ describe("Admin refund and credit review page", () => {
 describe("an approved appeal whose card refund is still partly owed (#4117)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    openAt("", adminHref("refund-requests"));
     global.fetch = fetchMock as typeof fetch;
     mocks.sessionUser = { id: "admin-2", role: "ADMIN", accessRoles: [{ role: "ADMIN" }] };
   });
@@ -1297,7 +1309,7 @@ describe("an approved appeal whose card refund is still partly owed (#4117)", ()
   }
 
   it("shows Refunded as what was made, and the part still queued for retry", async () => {
-    mocks.currentSearch = "status=APPROVED";
+    openAt("status=APPROVED");
     serve("APPROVED", [
       appeal({ status: "APPROVED", approvedAmountCents: 2500, reviewedAt: "2026-07-02T00:00:00.000Z", cardRefundState: "retrying", cardRefundOwedCents: 1000 }),
     ]);
@@ -1318,7 +1330,7 @@ describe("an approved appeal whose card refund is still partly owed (#4117)", ()
     [{ cardRefundState: "made", cardRefundOwedCents: 0, handBackOwedCents: 500 }, "$20.00", "$5.00 is still to be refunded by bank transfer."],
     [{ cardRefundState: "made", cardRefundOwedCents: 0, handBackDismissedCents: 700 }, "$18.00", "$7.00 was not refunded: its bank-transfer task was dismissed."],
   ])("an appeal %o: Refunded %s, and says what is still owed", async (outcome, refunded, line) => {
-    mocks.currentSearch = "status=APPROVED";
+    openAt("status=APPROVED");
     serve("APPROVED", [appeal({ status: "APPROVED", approvedAmountCents: 2500, reviewedAt: "2026-07-02T00:00:00.000Z", ...outcome })]);
 
     render(<RefundRequestsPage />);
@@ -1329,7 +1341,7 @@ describe("an approved appeal whose card refund is still partly owed (#4117)", ()
   });
 
   it("an appeal refunded in full shows the whole amount and no retry line", async () => {
-    mocks.currentSearch = "status=APPROVED";
+    openAt("status=APPROVED");
     serve("APPROVED", [appeal({ status: "APPROVED", approvedAmountCents: 2500, reviewedAt: "2026-07-02T00:00:00.000Z", cardRefundOwedCents: 0 })]);
 
     render(<RefundRequestsPage />);
@@ -1346,7 +1358,7 @@ describe("an approved appeal whose card refund is still partly owed (#4117)", ()
       "Refund approved, but its card refund could not be queued for retry. $15.00 was refused by Stripe, so it certainly did not go back: refund it another way. $10.00 got no answer from Stripe and may have been made: check the payment in Stripe before refunding it another way.",
     ],
   ])("after approving, the toast reads the route's answer %o", async (answer, toast) => {
-    mocks.currentSearch = "";
+    openAt("");
     serve("PENDING", [appeal({})], { ...appeal({ status: "APPROVED", approvedAmountCents: 2500 }), ...answer });
 
     render(<RefundRequestsPage />);
@@ -1373,7 +1385,7 @@ describe("an approved appeal whose card refund is still partly owed (#4117)", ()
     }
 
     it("repeats the amount typed, as money, and refunds exactly that many cents", async () => {
-      mocks.currentSearch = "";
+      openAt("");
       serve("PENDING", [appeal({})], {
         ...appeal({ status: "APPROVED", approvedAmountCents: 1250 }),
         cardRefundOwedCents: 0,
@@ -1394,7 +1406,7 @@ describe("an approved appeal whose card refund is still partly owed (#4117)", ()
     });
 
     it("Go back closes it with no request and keeps the typed amount", async () => {
-      mocks.currentSearch = "";
+      openAt("");
       serve("PENDING", [appeal({})]);
 
       const dialog = await openApproveDialog("50.00");
@@ -1408,7 +1420,7 @@ describe("an approved appeal whose card refund is still partly owed (#4117)", ()
     });
 
     it("shows no amount when rejecting", async () => {
-      mocks.currentSearch = "";
+      openAt("");
       serve("PENDING", [appeal({})]);
 
       render(<RefundRequestsPage />);
@@ -1430,7 +1442,7 @@ describe("refund appeal paging (#4960)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     global.fetch = fetchMock as typeof fetch;
-    mocks.currentSearch = "";
+    openAt("", adminHref("refund-requests"));
     mocks.sessionUser = { id: "admin-2", role: "ADMIN", accessRoles: [{ role: "ADMIN" }] };
   });
 
@@ -1492,7 +1504,7 @@ describe("refund appeal paging (#4960)", () => {
     expect(await screen.findByText("Showing 26–40 of 40")).toBeInTheDocument();
     expect(refundUrls.at(-1)!.searchParams.get("page")).toBe("2");
     await waitFor(() =>
-      expect(mocks.routerReplace).toHaveBeenLastCalledWith(`${adminHref("refund-requests")}?page=2`, { scroll: false }),
+      expect(writes.last()).toBe(`${adminHref("refund-requests")}?page=2`),
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Previous page" }));
@@ -1513,7 +1525,7 @@ describe("refund appeal paging (#4960)", () => {
   });
 
   it("opens on the page the URL names", async () => {
-    mocks.currentSearch = "page=2";
+    openAt("page=2");
     const refundUrls = serveRefunds(40);
     render(<RefundRequestsPage />);
     expect(await screen.findByText("Showing 26–40 of 40")).toBeInTheDocument();
