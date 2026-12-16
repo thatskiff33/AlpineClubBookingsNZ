@@ -17,12 +17,14 @@ import { clubTimeZone } from "@/lib/club-time/server";
  * groups.
  *
  * `/404` IS THE EXCEPTION, and it is the reason for this file. The root
- * `src/app/not-found.tsx` sits outside both website route groups — it renders
- * under `src/app/layout.tsx` alone — and it renders `EmbeddedPageContentParts`
- * over whatever an admin has published at that path. Put a
- * `{{skifield-whakapapa}}` token on the 404 page and the widget would render
- * with no provider above it, which is a thrown error on the one page whose job
- * is to fail gracefully.
+ * `src/app/not-found.tsx` renders `EmbeddedPageContentParts` over whatever an
+ * admin has published at that path. Where that screen is drawn, and so whether
+ * a chrome's providers sit above it, depends on the address; the `NotFound`
+ * docblock in `src/app/not-found.tsx` records what was observed. Some addresses
+ * draw it with no chrome around it, so this file keeps its own provider.
+ * Without it, a `{{skifield-whakapapa}}` token on the 404 page would reach
+ * `useClubTime()` with no provider above it, which THROWS rather than falling
+ * back: a thrown error on the one page whose job is to fail gracefully.
  *
  * ## Why a wrapper rather than making the parts renderer async
  *
@@ -37,8 +39,9 @@ import { clubTimeZone } from "@/lib/club-time/server";
  * harmless: the inner provider wins and carries the identical value.
  */
 export async function SkifieldWhakapapaEmbed() {
-  // The zone and the locale are resolved together (#3566): this mount sits
-  // outside both chromes on the root 404, so nothing above it carries either.
+  // The zone and the locale are resolved together (#3566). Whether a chrome's
+  // providers sit above this mount on the 404 depends on the address: see the
+  // `NotFound` docblock in `src/app/not-found.tsx`.
   const [zone, format] = await Promise.all([clubTimeZone(), clubFormatValues()]);
   return (
     <ClubTimeProvider zone={zone} locale={format.locale}>

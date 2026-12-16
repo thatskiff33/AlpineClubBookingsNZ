@@ -222,10 +222,10 @@ function pageSlugFromPath(path: string) {
  * page's seed data in next@16.2.11, so metadata is produced even though the
  * component never runs.
  *
- * `notFound()` is therefore unreachable pre-setup, which is still the right
- * answer for the reason it always was: the root not-found boundary sits ABOVE
- * `(website)/layout.tsx`, so a 404 raised here escapes the holding screen and
- * would serve database-backed 404 content from a site that has not opened.
+ * `notFound()` is therefore unreachable pre-setup. Why the guard stays, and what
+ * was observed about it, lives in `docs/SECURITY-ATTACK-SURFACE.md` (the
+ * `generateMetadata()` guard bullet under "Prerendered Pages And The Nonce-Only
+ * CSP"; Sekreton ALP-915).
  */
 export async function generateMetadata(
   props: DynamicPageProps,
