@@ -249,10 +249,10 @@ export async function getWebsiteThemeRenderState() {
   const readFailed = theme === READ_FAILED;
   const row = readFailed ? null : (theme as Exclude<typeof theme, symbol>);
   const values = normaliseThemeValues(row ?? DEFAULT_CLUB_THEME_VALUES);
-  // A failed read renders the default palette but is not memoised: it would
-  // evict the club's real stylesheets, which the next good read then rebuilds.
+  // A failed read renders the default palette from its own slot, so it never
+  // evicts the club's real stylesheets, which the next good read reuses.
   const { css, appCss } = readFailed
-    ? buildThemeStylesheets(values)
+    ? readFailedThemeStylesheets(values)
     : themeStylesheets(values);
 
   return {
@@ -302,9 +302,25 @@ function buildThemeStylesheets(values: ClubThemeValues) {
   };
 }
 
+/**
+ * The default palette's stylesheets for a failed read, built once (Sekreton
+ * ALP-933). A failed read always renders the defaults, so the output is
+ * constant. The public chrome's theme cache no longer stores a failed read, so
+ * during an outage every request retries the read; without this slot each of
+ * those failures would run the palette generator again.
+ */
+let readFailedStylesheets: ReturnType<typeof buildThemeStylesheets> | null =
+  null;
+
+function readFailedThemeStylesheets(defaultValues: ClubThemeValues) {
+  readFailedStylesheets ??= buildThemeStylesheets(defaultValues);
+  return readFailedStylesheets;
+}
+
 // test seam
 export function resetThemeStylesheetCache() {
   lastThemeStylesheets = null;
+  readFailedStylesheets = null;
 }
 
 function sameThemeValues(a: ClubThemeValues, b: ClubThemeValues) {
