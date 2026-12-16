@@ -352,10 +352,6 @@ describe("no admin active-state check compares raw hrefs", () => {
       why: string;
     }
   > = {
-    "src/hooks/use-admin-list-url-sync.ts": {
-      kind: "served",
-      why: "the admin lists' address sync (Members, Payments, Subscriptions, Refund Requests, Member Applications, Membership Cancellations, Audit Log and the booking-request panels): compares the shown address with the adminHref-built target to skip a router.replace to it; both address forms of a page count as already there",
-    },
     "src/components/admin-sidebar.tsx": {
       kind: "sidebar",
       why: "the active link: activeAdminHref compares in canonical form (the test above)",
@@ -375,14 +371,6 @@ describe("no admin active-state check compares raw hrefs", () => {
     "src/app/(admin)/admin/finance/xero/page.tsx": {
       kind: "served",
       why: "currentXeroPath, the return-to URL in its record links",
-    },
-    "src/app/(admin)/admin/finance/xero/_components/operations-panel.tsx": {
-      kind: "served",
-      why: "router.replace targets for the filter state",
-    },
-    "src/app/(admin)/admin/finance/xero/_components/inbound-events-panel.tsx": {
-      kind: "served",
-      why: "router.replace targets for the filter state",
     },
     "src/components/website-mobile-menu.tsx": {
       kind: "path-agnostic",

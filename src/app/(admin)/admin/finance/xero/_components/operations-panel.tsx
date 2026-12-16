@@ -1,8 +1,8 @@
 "use client"
 
 import { useCallback, useEffect, useRef, useState } from "react"
-import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import { servedAdminPathname } from "@/lib/admin-hubs"
+import { useSearchParams } from "next/navigation"
+import { replaceOwnSearch } from "@/hooks/own-address"
 import { AlertTriangle, CheckCircle2 } from "lucide-react"
 import { useConfirm } from "@/components/confirm-dialog"
 import { FocusedActionError } from "@/components/focused-action-error"
@@ -74,10 +74,6 @@ export function OperationsPanel({
   // #2264 — the example operation type moves under the box; inside it, grey text
   // read as a filter already applied.
   const operationTypeHint = useFieldHint()
-  const router = useRouter()
-  // The URL this page is served at, the same on the server and in the browser
-  // once Xero moves under Finance (C3 #4800); links and replace() targets use it.
-  const pathname = servedAdminPathname(usePathname())
   const searchParams = useSearchParams()
   // Hold the latest searchParams in a ref so syncUrl can preserve the *other*
   // panel's params without taking searchParams as a reactive dependency. If it
@@ -133,8 +129,7 @@ export function OperationsPanel({
   const syncUrl = useCallback(() => {
     if (!urlSyncEnabled) return
 
-    const currentSearch = searchParamsRef.current.toString()
-    const params = new URLSearchParams(currentSearch)
+    const params = new URLSearchParams(searchParamsRef.current.toString())
     params.set("section", "operations")
 
     const setOrDelete = (key: string, value: string, defaultValue = "") => {
@@ -153,12 +148,7 @@ export function OperationsPanel({
     setOrDelete("opCreatedTo", createdTo)
     setAdminListPageParam(params, page, "opPage")
 
-    const query = params.toString()
-    const nextPath = query ? `${pathname}?${query}` : pathname
-    const currentPath = currentSearch ? `${pathname}?${currentSearch}` : pathname
-    if (nextPath !== currentPath) {
-      router.replace(nextPath, { scroll: false })
-    }
+    replaceOwnSearch(params)
   }, [
     createdFrom,
     createdTo,
@@ -168,9 +158,7 @@ export function OperationsPanel({
     localModelFilter,
     operationTypeFilter,
     page,
-    pathname,
     resourceIdFilter,
-    router,
     statusFilter,
     urlSyncEnabled,
   ])
@@ -201,7 +189,7 @@ export function OperationsPanel({
     const params = resetXeroOperationsDatasetSearchParams(
       searchParamsRef.current.toString(),
     )
-    router.replace(`${pathname}?${params.toString()}`, { scroll: false })
+    replaceOwnSearch(params)
     setUrlSyncEnabled(true)
     setStatusFilter("all")
     setEntityFilter("all")

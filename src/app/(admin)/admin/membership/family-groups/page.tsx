@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState, useCallback, useMemo, useRef } from "react";
-import { useSearchParams, useRouter } from "next/navigation";
+import { useSearchParams } from "next/navigation";
+import { replaceOwnSearch } from "@/hooks/own-address";
 import { useConfirm } from "@/components/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -34,7 +35,6 @@ import { FocusedActionError } from "@/components/focused-action-error";
 import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
 import { useActionFailure } from "@/hooks/use-action-failure";
 
-import { adminHref } from "@/lib/admin-hubs";
 type PartnerInvite = {
   id: string;
   invitedEmail: string;
@@ -71,7 +71,6 @@ function FamilyGroupsTab() {
   // about, only from the other direction.
   const clubTime = useClubTime();
   const searchParams = useSearchParams();
-  const router = useRouter();
   // Approve/reject writes the membership-area family-groups requests route; a
   // view-only membership admin browses the queue but cannot act (#1997).
   const canEditMembership = useAdminAreaEditAccess("membership");
@@ -330,10 +329,7 @@ function FamilyGroupsTab() {
     // Remove ?edit param from URL when closing
     const params = new URLSearchParams(searchParams.toString());
     params.delete("edit");
-    const newSearch = params.toString();
-    router.replace(newSearch ? `${adminHref("family-groups")}?${newSearch}` : adminHref("family-groups"), {
-      scroll: false,
-    });
+    replaceOwnSearch(params);
   }
 
   async function handleSubmit(e: React.FormEvent) {

@@ -18,6 +18,7 @@ import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen, waitFor, ClubFormatTestProvider } from "@/lib/__tests__/support/club-season-render";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { currentQuery, startAt } from "@/test/own-address";
 
 import {
   HelpWidgetProvider,
@@ -61,20 +62,14 @@ const dayIn = (zone: string) =>
 
 const clubTodayForRender = () => dayIn(CLUB_TIME_TEST_ZONE);
 
-const routerMocks = vi.hoisted(() => ({
-  replace: vi.fn(),
-  search: "",
+// The pages read and write jsdom's address bar, as they do the browser's.
+vi.mock("next/navigation", async () => ({
+  ...(await import("@/test/own-address")).addressNavigation,
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn() }),
 }));
 
-vi.mock("next/navigation", () => ({
-  useRouter: () => ({
-    replace: routerMocks.replace,
-    push: vi.fn(),
-    refresh: vi.fn(),
-  }),
-  useSearchParams: () => new URLSearchParams(routerMocks.search),
-  usePathname: () => "/admin",
-}));
+/** Opens the page under test at `search`, its own query. */
+const openAt = (search: string) => startAt(`/admin?${search}`);
 
 vi.mock("next/link", () => ({
   default: ({ href, children }: { href: string; children: ReactNode }) => (
@@ -215,8 +210,7 @@ function respondWith(body: Record<string, unknown>, init = { ok: true, status: 2
 }
 
 beforeEach(() => {
-  routerMocks.search = "";
-  routerMocks.replace.mockReset();
+  openAt("");
   fetchMock.mockReset();
   global.fetch = fetchMock as unknown as typeof fetch;
   respondWith({
@@ -271,7 +265,7 @@ describe("/admin/payments publishes the window it applied (#2816)", () => {
     // opposite: `buildPaymentsSearchParams` sets both bounds unconditionally, so
     // the page REWRITES a bare `/admin/payments` to name the window (correctness
     // review, 13 Aug 2026).
-    const replaced = routerMocks.replace.mock.calls.at(-1)?.[0] as string;
+    const replaced = currentQuery();
     expect(replaced).toContain(`lastUpdatedFrom=${defaults.lastUpdatedFrom}`);
     expect(replaced).toContain(`lastUpdatedTo=${clubToday}`);
     // So the case for publishing is NOT "the address never learns the window".
@@ -283,8 +277,7 @@ describe("/admin/payments publishes the window it applied (#2816)", () => {
   });
 
   it("publishes the status, source and search it applied, and not the keys its row does not allow", async () => {
-    routerMocks.search =
-      "status=SUCCEEDED&source=STRIPE&search=%20ngata%20&xeroState=linked&sortBy=amount&page=4";
+    openAt("status=SUCCEEDED&source=STRIPE&search=%20ngata%20&xeroState=linked&sortBy=amount&page=4");
     const { default: PaymentsPage } = await import(
       "@/app/(admin)/admin/finance/payments/page"
     );
@@ -324,7 +317,7 @@ describe("/admin/payments publishes the window it applied (#2816)", () => {
     // and `?lastUpdatedFrom=13-45-2026` each 400 the WHOLE query while
     // `fetchData` keeps whatever rows were there. Publishing them raw would tell
     // the model a filter was applied by a request that was refused.
-    routerMocks.search = "status=succeeded&lastUpdatedFrom=13-45-2026";
+    openAt("status=succeeded&lastUpdatedFrom=13-45-2026");
     respondWith({ error: "Invalid query parameters" }, { ok: false, status: 400 });
     const { default: PaymentsPage } = await import(
       "@/app/(admin)/admin/finance/payments/page"
@@ -356,7 +349,7 @@ describe("/admin/payments publishes the window it applied (#2816)", () => {
     // left OK on purpose: this pins the derivation, not the failure path the
     // sibling test above covers.
     const tooLong = "n".repeat(APPLIED_PAYMENTS_SEARCH_MAX_CHARS + 1);
-    routerMocks.search = `search=${tooLong}`;
+    openAt(`search=${tooLong}`);
     const { default: PaymentsPage } = await import(
       "@/app/(admin)/admin/finance/payments/page"
     );
@@ -384,7 +377,7 @@ describe("/admin/payments publishes the window it applied (#2816)", () => {
 
   it("publishes a search of exactly the accepted length, so the bound is not off by one", async () => {
     const exact = "n".repeat(APPLIED_PAYMENTS_SEARCH_MAX_CHARS);
-    routerMocks.search = `search=${exact}`;
+    openAt(`search=${exact}`);
     const { default: PaymentsPage } = await import(
       "@/app/(admin)/admin/finance/payments/page"
     );
@@ -401,7 +394,7 @@ describe("/admin/payments publishes the window it applied (#2816)", () => {
 
   it("publishes the failure code, not the filters, when the list could not load", async () => {
     respondWith({ error: "boom" }, { ok: false, status: 500 });
-    routerMocks.search = "status=SUCCEEDED&search=ngata";
+    openAt("status=SUCCEEDED&search=ngata");
     const { default: PaymentsPage } = await import(
       "@/app/(admin)/admin/finance/payments/page"
     );
@@ -658,7 +651,7 @@ describe("/admin/payments titles its revenue tile as net (#3372)", () => {
 
 describe("/admin/waitlist publishes the window it applied (#2816)", () => {
   it("publishes the URL window the fetch actually used", async () => {
-    routerMocks.search = "from=2026-08-01&to=2026-08-31&page=2&pageSize=50";
+    openAt("from=2026-08-01&to=2026-08-31&page=2&pageSize=50");
     const { default: AdminWaitlistPage } = await import(
       "@/app/(admin)/admin/booking-desk/waitlist/page"
     );
@@ -679,13 +672,13 @@ describe("/admin/waitlist publishes the window it applied (#2816)", () => {
 
   it("keeps publishing the APPLIED window while the operator edits the draft one", async () => {
     // THE DRAFT/APPLIED TEST THAT WAS MISSING. The other cases seed
-    // `routerMocks.search` and the draft is initialised FROM those params, so
+    // `openAt` and the draft is initialised FROM those params, so
     // draft and applied are equal by construction and a mutation publishing the
     // draft instead of `fromParam`/`toParam` survived all six tests green
     // (review finding, 13 Aug 2026). Typing into the From box makes them
     // genuinely diverge: the two inputs only reach the list when "Apply filters"
     // writes them to the URL.
-    routerMocks.search = "from=2026-08-01&to=2026-08-31";
+    openAt("from=2026-08-01&to=2026-08-31");
     const { default: AdminWaitlistPage } = await import(
       "@/app/(admin)/admin/booking-desk/waitlist/page"
     );
@@ -726,7 +719,7 @@ describe("/admin/waitlist publishes the window it applied (#2816)", () => {
       { error: "Invalid query parameters" },
       { ok: false, status: 400 },
     );
-    routerMocks.search = "from=13-45-2026&to=2026-08-31";
+    openAt("from=13-45-2026&to=2026-08-31");
     const { default: AdminWaitlistPage } = await import(
       "@/app/(admin)/admin/booking-desk/waitlist/page"
     );

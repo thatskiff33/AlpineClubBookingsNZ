@@ -2,6 +2,7 @@
 
 import { fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { currentQuery, startAt } from "@/test/own-address"
 
 // #4220 (owner decision, 24 Oct 2026): choosing Status = Failed in the Xero
 // operations panel also picks Failure = Active only, visibly, with an "N hidden,
@@ -10,15 +11,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
   fetchJson: vi.fn(),
-  replace: vi.fn(),
-  search: { current: "" },
 }))
 
-vi.mock("next/navigation", () => ({
-  useRouter: () => ({ replace: mocks.replace }),
-  usePathname: () => "/admin/xero",
-  useSearchParams: () => new URLSearchParams(mocks.search.current),
-}))
+vi.mock("next/navigation", async () => (await import("@/test/own-address")).addressNavigation)
 
 vi.mock("@/hooks/use-admin-area-edit-access", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/hooks/use-admin-area-edit-access")),
@@ -93,8 +88,7 @@ function select(label: string): HTMLSelectElement {
 describe("Xero operations panel: the Failed view means active failures", () => {
   beforeEach(() => {
     mocks.fetchJson.mockReset()
-    mocks.replace.mockReset()
-    mocks.search.current = ""
+    startAt("/admin/xero")
     mocks.fetchJson.mockResolvedValue({ data: [], total: 0, hiddenFailedCount: 0 })
   })
 
@@ -112,7 +106,7 @@ describe("Xero operations panel: the Failed view means active failures", () => {
       expect(request.get("failureState")).toBe("ACTIVE")
     })
     await waitFor(() => {
-      const url = String(mocks.replace.mock.calls.at(-1)?.[0])
+      const url = currentQuery()
       expect(url).toContain("opStatus=FAILED")
       expect(url).toContain("opFailureState=ACTIVE")
     })
@@ -120,7 +114,7 @@ describe("Xero operations panel: the Failed view means active failures", () => {
   })
 
   it("leaves a link that carries only opStatus=FAILED at its literal meaning", async () => {
-    mocks.search.current = "section=operations&opStatus=FAILED"
+    startAt("/admin/xero?section=operations&opStatus=FAILED")
     renderPanel()
     await waitFor(() => expect(mocks.fetchJson).toHaveBeenCalled())
 
@@ -139,7 +133,7 @@ describe("Xero operations panel: the Failed view means active failures", () => {
   })
 
   it("clears a Failure filter when another status is chosen", async () => {
-    mocks.search.current = "section=operations&opFailureState=REPAIRED"
+    startAt("/admin/xero?section=operations&opFailureState=REPAIRED")
     renderPanel()
     await waitFor(() => expect(select("Failure").value).toBe("REPAIRED"))
 
@@ -161,7 +155,7 @@ describe("Xero operations panel: the Failed view means active failures", () => {
   })
 
   it("says how many rows are hidden and brings them back with Show them", async () => {
-    mocks.search.current = "section=operations&opStatus=FAILED&opFailureState=ACTIVE"
+    startAt("/admin/xero?section=operations&opStatus=FAILED&opFailureState=ACTIVE")
     mocks.fetchJson.mockResolvedValue({ data: [], total: 0, hiddenFailedCount: 11 })
     renderPanel()
 
@@ -180,7 +174,7 @@ describe("Xero operations panel: the Failed view means active failures", () => {
   })
 
   it("drops the revealed message when the dataset is reset", async () => {
-    mocks.search.current = "section=operations&opStatus=FAILED&opFailureState=ACTIVE"
+    startAt("/admin/xero?section=operations&opStatus=FAILED&opFailureState=ACTIVE")
     mocks.fetchJson.mockResolvedValue({ data: [], total: 0, hiddenFailedCount: 4 })
     renderPanel()
     fireEvent.click(await screen.findByRole("button", { name: "Show them" }))
@@ -192,7 +186,7 @@ describe("Xero operations panel: the Failed view means active failures", () => {
   })
 
   it("shows no hidden line while the Failure filter is not Active only", async () => {
-    mocks.search.current = "section=operations&opStatus=FAILED&opFailureState=REPAIRED"
+    startAt("/admin/xero?section=operations&opStatus=FAILED&opFailureState=REPAIRED")
     mocks.fetchJson.mockResolvedValue({ data: [], total: 0, hiddenFailedCount: 3 })
     renderPanel()
     await waitFor(() => expect(mocks.fetchJson).toHaveBeenCalled())
@@ -202,7 +196,7 @@ describe("Xero operations panel: the Failed view means active failures", () => {
   })
 
   it("shows no hidden line when nothing is hidden or the filter is off", async () => {
-    mocks.search.current = "section=operations&opStatus=FAILED&opFailureState=ACTIVE"
+    startAt("/admin/xero?section=operations&opStatus=FAILED&opFailureState=ACTIVE")
     mocks.fetchJson.mockResolvedValue({ data: [], total: 0, hiddenFailedCount: 0 })
     renderPanel()
     await waitFor(() => expect(mocks.fetchJson).toHaveBeenCalled())
