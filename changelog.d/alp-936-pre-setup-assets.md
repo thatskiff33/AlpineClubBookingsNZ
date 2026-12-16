@@ -1,0 +1,1 @@
+- Before site setup finishes, submitting a form to an unclaimed image address under an odd-cased `/API/` path returns an empty 404 instead of displaying the club's menu, footer and banners during a theme read failure.

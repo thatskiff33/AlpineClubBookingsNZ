@@ -1056,7 +1056,13 @@ describe("the proxy applies the gate end to end", () => {
     expect(await response.text()).toBe("");
   });
 
-  it.each([["GET", "/API/x.png"], ["HEAD", "/API/x.png"], ["POST", "/x.png"], ["POST", "/wp-content/u/x.PNG"], ["POST", "/api/x.png"]])("leaves %s %s to its existing route before setup", async (method, url) => {
+  it.each([
+    ["GET", "/API/x.png"],
+    ["HEAD", "/API/x.png"],
+    ["POST", "/x.png"],
+    ["POST", "/wp-content/u/x.PNG"],
+    ["POST", "/api/x.png"],
+  ])("leaves %s %s to its existing route before setup", async (method, url) => {
     setupIncomplete();
     const response = await proxy(request(url, { method }));
     expect(response.headers.get("x-middleware-next")).toBe("1");
