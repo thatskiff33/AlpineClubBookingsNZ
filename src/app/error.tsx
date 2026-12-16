@@ -14,8 +14,8 @@ export default function Error({
 }) {
   useEffect(() => {
     // OBS-02: Report to Sentry with error digest for correlation. Not for a
-    // dynamic-server-usage error: the server already reports it, throttled, and
-    // the browser would add one unthrottled event per page view (Sekreton
+    // dynamic-server-usage error: the server already reports it (throttled on the catch-all),
+    // and the browser would add one unthrottled event per page view (Sekreton
     // ALP-935; docs/SECURITY-ATTACK-SURFACE.md, Pre-Setup Gate).
     if (!isDynamicServerUsageError(error)) {
       Sentry.captureException(error, {

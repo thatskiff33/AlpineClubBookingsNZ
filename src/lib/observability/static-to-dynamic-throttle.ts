@@ -3,9 +3,8 @@
  * catch-all, `(website)/[...slug]` (Sekreton ALP-935). How Next handles that
  * render is stated once, in docs/SECURITY-ATTACK-SURFACE.md (Pre-Setup Gate).
  *
- * Pure and edge-safe (no imports), so `src/instrumentation.ts` can use it on
- * both runtimes and `src/app/error.tsx` can share the digest. State is per
- * process, which is the granularity Next's hook runs at.
+ * No imports; safe on the edge runtime and in client code; the throttle state
+ * is per process.
  */
 
 const WINDOW_MS = 10 * 60 * 1000;
