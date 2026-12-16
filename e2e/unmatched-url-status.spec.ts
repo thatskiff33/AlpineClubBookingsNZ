@@ -94,6 +94,25 @@ test("unmatched website URLs answer 404, and still show the page-not-found scree
   }
 });
 
+// Addresses no route group serves (Sekreton ALP-929). Sekreton ALP-915 saw the
+// browser draw the 404 screen for these with no `main`, header or footer; the
+// `NotFound` docblock in src/app/not-found.tsx records that and why they are
+// left alone. So this pins only what a visitor must get: a 404 and the heading.
+const frameworkShapeUrls = ["/_error", "/_not-found", "/_next/data/x/index.json"];
+
+test("framework-internal addresses answer 404 and show the 404 heading", async ({
+  page,
+}) => {
+  for (const url of frameworkShapeUrls) {
+    const response = await page.goto(url);
+    expect(response?.status(), `${url} must not be a soft 404`).toBe(404);
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Page Not Found" }),
+      `${url} must show the 404 heading`,
+    ).toBeVisible();
+  }
+});
+
 test("a group-join link with an unknown code is a 200 page, not a 404 (Sekreton ALP-915)", async ({
   page,
 }) => {
