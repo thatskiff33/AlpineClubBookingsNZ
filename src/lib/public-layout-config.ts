@@ -38,14 +38,64 @@ export const getCachedCurrentSiteBanners = unstable_cache(
   },
 );
 
-export const getCachedWebsiteThemeRenderState = unstable_cache(
-  getWebsiteThemeRenderState,
+type WebsiteThemeRenderState = Awaited<
+  ReturnType<typeof getWebsiteThemeRenderState>
+>;
+
+/**
+ * Carries a failed theme read out of the cached loader below. `unstable_cache`
+ * stores whatever its loader returns and nothing when the loader throws, so
+ * throwing is the only way to hand a failed read back without storing it.
+ */
+class ThemeReadFailedError extends Error {
+  // Private, so the stylesheets it carries stay out of the error Next logs
+  // when a stale entry's background refresh fails.
+  readonly #state: WebsiteThemeRenderState;
+
+  constructor(state: WebsiteThemeRenderState) {
+    super("Website theme read failed");
+    this.name = "ThemeReadFailedError";
+    this.#state = state;
+  }
+
+  get state(): WebsiteThemeRenderState {
+    return this.#state;
+  }
+}
+
+const loadWebsiteThemeRenderState = unstable_cache(
+  async () => {
+    const state = await getWebsiteThemeRenderState();
+    if (state.readFailed) throw new ThemeReadFailedError(state);
+    return state;
+  },
   ["public-layout-theme"],
   {
     tags: [PUBLIC_LAYOUT_CACHE_TAGS.theme],
     revalidate: SHORT_CONFIG_TTL_SECONDS,
   },
 );
+
+/**
+ * The club's theme for the public chrome, cached for 15 seconds — except a
+ * failed read, which is returned to this caller and never stored (ALP-933).
+ *
+ * `getWebsiteThemeRenderState()` never throws: a failed read comes back as
+ * `{ isComplete: false, readFailed: true }`. Stored like a value, that answer
+ * outlived the outage by the whole cache life, and `WebsiteChrome` draws the
+ * real site on a failed read (#2420 F4) — on a club whose setup is unfinished,
+ * its menu, footer and banners on every response the setup gate does not claim.
+ * Not storing it means a stale good entry keeps being served while its refresh
+ * fails, and the first good read after the outage is the one that is stored.
+ */
+export async function getCachedWebsiteThemeRenderState(): Promise<WebsiteThemeRenderState> {
+  try {
+    return await loadWebsiteThemeRenderState();
+  } catch (error) {
+    if (error instanceof ThemeReadFailedError) return error.state;
+    throw error;
+  }
+}
 
 // DB-first club identity (E3 #1929): tagged cache for layout/header/server
 // consumption. Invalidated (identity tag) on the club-identity admin PUT, the

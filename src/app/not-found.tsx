@@ -68,9 +68,10 @@ function pageSlugFromPath(path: string) {
  * anonymous visitors of an unopened site. The check reuses the cached read the
  * public chrome and the metadata guard make (`setupInProgressMetadata()`). It
  * fails closed: a failed read reports `isComplete: false` (with `readFailed`),
- * so the fallback draws. On a set-up site that means a database blip shows the
- * fallback, not the club's `/404`, for as long as the failed read stays cached
- * (its 15-second revalidate).
+ * so the fallback draws. A failed read is never cached (Sekreton ALP-933), so
+ * on a set-up site a database blip keeps the last good cached setup answer and
+ * this check no longer forces the fallback. The `/404` content below is its own
+ * uncached read, though, and can still fail on its own and draw the fallback.
  */
 async function loadNotFoundContent() {
   try {
