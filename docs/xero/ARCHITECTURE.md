@@ -1824,7 +1824,8 @@ typing it in and Stripe clearing in Xero comes back down. `INV-INT-053`.
   the re-date and its lock date, accounts, tax and the payload hash. A fee
   adopted from Xero (`adopted`, and `adoptedAfterCancel` when posting was
   switched off or its start moved) sent nothing, so it records no expense
-  account, tax type or hash: those fields are unset, never null. Ledger
+  account or tax type (those two fields are unset, never null) and a null
+  payload hash; an adopted payout transfer also records a null hash. Ledger
   M13 adopts these documents by the link and the Stripe id, never by date.
 
 Proven on the Stripe and Xero fakes only until the owner's sandbox capture
