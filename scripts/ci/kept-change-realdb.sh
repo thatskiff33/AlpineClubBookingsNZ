@@ -23,6 +23,8 @@ pnpm run db:migrate
 files=(
   # #5310: a writer adopting a refund note already recorded, raced against an inbound void.
   src/lib/__tests__/xero-refund-repair-lost-claim-void.realdb.test.ts
+  # Sekreton ALP-923: the #2901 Stripe refund-note link repair raced against an inbound void of the note it repoints at.
+  src/lib/__tests__/xero-refund-note-link-repair-void-race.realdb.test.ts
   # #4069: cash-cover evidence and snapshot coherence over the real writers.
   src/lib/__tests__/booking-cash-evidence.realdb.test.ts
   src/lib/__tests__/kept-change-capture-record.realdb.test.ts

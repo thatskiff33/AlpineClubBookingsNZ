@@ -2509,7 +2509,6 @@ describe("who may import the registry", () => {
   const IMPORTERS: Record<string, string> = {
     "e2e/admin-roles.spec.ts": "#5155: registry paths and page labels identify settled admin destinations",
     "src/app/(admin)/admin/membership/members/_hooks/use-members-query-state.test.tsx": "#5155: registry Members path defines the canonical URL for no-op replacement tests",
-    "src/hooks/use-admin-list-url-sync.ts": "#5295: compares the address shown in served form (servedAdminPathname) before an admin list's router.replace",
     "src/hooks/__tests__/use-admin-list-url-sync.test.tsx": "#5295: registry Payments paths, old and hub, are the addresses the no-op replace tests open at",
     "src/app/(admin)/admin/system/audit-log/__tests__/page-member-filter-url.test.tsx": "#5295: the registry Audit Log path is the address the no-op replace test opens at",
     "src/app/(admin)/admin/booking-desk/bed-allocation/page.tsx":
@@ -2572,10 +2571,6 @@ describe("who may import the registry", () => {
     "src/components/nav-bar.tsx": "C3: the profile return-to uses servedAdminPathname",
     "src/app/(admin)/admin/finance/xero/page.tsx":
       "C3: currentXeroPath uses servedAdminPathname; C5: the setup link is adminHref",
-    "src/app/(admin)/admin/finance/xero/_components/operations-panel.tsx":
-      "C3: router.replace targets use servedAdminPathname",
-    "src/app/(admin)/admin/finance/xero/_components/inbound-events-panel.tsx":
-      "C3: router.replace targets use servedAdminPathname",
     "src/lib/__tests__/admin-hubs-active-link.test.ts": "C3: activeAdminHref and its census",
     "src/lib/admin-menu-path.ts":
       "C18 (#4815): a written menu path (Admin → hub → page) is built from ADMIN_HUBS and getAdminPage",
@@ -2863,8 +2858,6 @@ describe("who may import the registry", () => {
       "#5209: the read-only income row links to the GST / tax treatment card by adminHref",
     "src/app/(admin)/admin/membership/deletion-requests/deletion-requests-client.tsx":
       "C9: the return-to is adminHref",
-    "src/app/(admin)/admin/membership/family-groups/page.tsx":
-      "C9: router.replace of its own address uses adminHref",
     "src/app/(admin)/admin/membership/induction/page.tsx":
       "C9: the settings link is adminHref; #4968: its heading is the registry label",
     "src/app/(admin)/admin/membership/induction/settings/page.tsx":
@@ -2911,7 +2904,6 @@ describe("who may import the registry", () => {
     "src/app/(admin)/admin/booking-desk/bookings/page.tsx":
       "C10: its own address and its links are adminHref; C9: the member link is adminHref; " +
       "#4968: its heading is the registry label",
-    "src/app/(admin)/admin/booking-desk/booking-requests/page.tsx": "C10: its own address is adminHref",
     "src/app/(authenticated)/book/_hooks/use-booking-wizard.ts":
       "C10: finishing the wizard opens Book on Behalf at its adminHref",
     "src/app/(authenticated)/bookings/[id]/page.tsx":

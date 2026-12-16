@@ -16,32 +16,44 @@ import { StrictMode, useLayoutEffect, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuditTimelineEntry } from "@/lib/audit-query";
 import { adminHref } from "@/lib/admin-hubs";
+import { ownAddressWrites, startAt } from "@/test/own-address";
 
 let currentSearchParams = new URLSearchParams();
-// Opt-in per test: with this on, `router.replace` feeds its address back into
-// `useSearchParams`, so a rewrite composed FROM a rewrite is observable and the
-// convergence of the legacy-URL rewrite is provable. Off by default, because a
-// fresh `useSearchParams` identity re-runs the page's audit query and would
-// defeat the single-fetch pin below.
+// Opt-in per test: with this on, the page's own address writes feed back into
+// `useSearchParams`, as Next's do, so a rewrite composed FROM a rewrite is
+// observable and the convergence of the legacy-URL rewrite is provable. Off by
+// default, because a fresh `useSearchParams` identity re-runs the page's audit
+// query and would defeat the single-fetch pin below.
 let reflectReplaceIntoSearchParams = false;
 
 // Created ONCE at module scope, not per `useRouter()` call. A mock that rebuilt
 // `push: vi.fn()` on every call threw away every recorded call, so a regression
 // that navigated with a person's name in the address could not be seen.
-const replace = vi.fn((path: string) => {
-  if (!reflectReplaceIntoSearchParams) return;
-  currentSearchParams = new URLSearchParams(String(path).split("?")[1] ?? "");
-});
 const push = vi.fn();
 // One router for every render, as Next's is (#5295).
-const router = { replace, push };
+const router = { push };
 let currentPathname = "/";
 
-vi.mock("next/navigation", () => ({
-  usePathname: () => currentPathname,
-  useRouter: () => router,
-  useSearchParams: () => currentSearchParams,
-}));
+vi.mock("next/navigation", async () => {
+  const { addressNavigation } = await import("@/test/own-address");
+  return {
+    usePathname: () => currentPathname,
+    useRouter: () => router,
+    useSearchParams: () => {
+      const followed = addressNavigation.useSearchParams();
+      return reflectReplaceIntoSearchParams ? followed : currentSearchParams;
+    },
+  };
+});
+
+let writes: ReturnType<typeof ownAddressWrites>;
+
+/** Opens the page at `params` on `currentPathname`, counting address writes from then on. */
+function openAt(params: ConstructorParameters<typeof URLSearchParams>[0]) {
+  currentSearchParams = new URLSearchParams(params);
+  startAt(`${currentPathname}?${currentSearchParams}`);
+  writes = ownAddressWrites();
+}
 
 // Opaque, cuid-shaped. An id that spelt the member's name ("member-jane") would
 // have let a URL assertion pass on the name being present in the id rather than
@@ -243,9 +255,13 @@ function memberChipLabel() {
   return chip.firstElementChild?.textContent ?? "";
 }
 
-/** Every address this page put in front of the browser, decoded for assertions. */
-function replacedPaths() {
-  return replace.mock.calls.map(([path]) => decodeURIComponent(String(path)));
+/**
+ * Every address this page put in front of the browser, then the one it shows
+ * now, decoded for assertions. An address already canonical is never written.
+ */
+function shownAddresses() {
+  const now = `${window.location.pathname}${window.location.search}`;
+  return [...writes.addresses(), now].map((path) => decodeURIComponent(path));
 }
 
 function labelLookupUrls() {
@@ -279,8 +295,8 @@ beforeEach(() => {
   membersLookupScript = [];
   membersLookupDefault = { kind: "ok", members: [PREFIX_SIBLING, JANE] };
   reflectReplaceIntoSearchParams = false;
-  currentSearchParams = new URLSearchParams();
-  currentPathname = "/";
+  currentPathname = adminHref("audit-log");
+  openAt("");
   stubFetch();
 });
 
@@ -312,7 +328,7 @@ describe("admin audit log member filter URL (#2733)", () => {
   });
 
   it("resolves the chip label from an id-only URL and keeps the URL id-only", async () => {
-    currentSearchParams = new URLSearchParams({ memberId: JANE.id });
+    openAt({ memberId: JANE.id });
 
     await renderAuditLogPage();
 
@@ -324,7 +340,7 @@ describe("admin audit log member filter URL (#2733)", () => {
     // resolve (`listAdminMembers` defaults `archivedAt: null`).
     expect(labelLookupUrls()).toEqual([LABEL_LOOKUP_URL]);
 
-    const paths = replacedPaths();
+    const paths = shownAddresses();
     expect(paths.every((path) => path.includes(`memberId=${JANE.id}`))).toBe(true);
     expectNoPersonFields(paths);
     expectNoPersonFields(auditRequestUrls());
@@ -341,7 +357,7 @@ describe("admin audit log member filter URL (#2733)", () => {
     // the remounted effect early-returns and the chip stays on "Loading
     // member..." for the life of the page. No audit rows here on purpose: the
     // entries-derived fallback must not be able to mask it.
-    currentSearchParams = new URLSearchParams({ memberId: JANE.id });
+    openAt({ memberId: JANE.id });
 
     await renderAuditLogPage({ strict: true });
 
@@ -351,7 +367,7 @@ describe("admin audit log member filter URL (#2733)", () => {
   });
 
   it("opens on the loading label, never flashing the terminal label first", async () => {
-    currentSearchParams = new URLSearchParams({ memberId: JANE.id });
+    openAt({ memberId: JANE.id });
     let firstPaint = "";
 
     await renderAuditLogPage({
@@ -371,7 +387,7 @@ describe("admin audit log member filter URL (#2733)", () => {
   it("does not re-run the audit query while resolving the label", async () => {
     // Resolving a display name must not silently double every audit query: the
     // label lives outside the query the id already expresses.
-    currentSearchParams = new URLSearchParams({ memberId: JANE.id });
+    openAt({ memberId: JANE.id });
 
     await renderAuditLogPage();
 
@@ -383,7 +399,7 @@ describe("admin audit log member filter URL (#2733)", () => {
     // The legacy params deliberately hold the WRONG person. If the chip ever
     // read the label out of the URL again instead of resolving it from the id,
     // this is what would appear.
-    currentSearchParams = new URLSearchParams({
+    openAt({
       memberId: JANE.id,
       memberName: "Impostor Name",
       memberEmail: "impostor@example.test",
@@ -392,14 +408,14 @@ describe("admin audit log member filter URL (#2733)", () => {
 
     await renderAuditLogPage();
 
-    await waitFor(() => expect(replace).toHaveBeenCalled());
+    await waitFor(() => expect(writes.spy).toHaveBeenCalled());
     await waitFor(() => expect(memberChipLabel()).toBe("Jane Doe"));
     expect(memberChipLabel()).not.toContain("Impostor");
     expect(screen.queryByText(/Impostor/)).not.toBeInTheDocument();
     // The name on the chip was fetched, not copied out of the address.
     expect(labelLookupUrls()).toEqual([LABEL_LOOKUP_URL]);
 
-    const paths = replacedPaths();
+    const paths = shownAddresses();
     expect(paths.every((path) => path.includes(`memberId=${JANE.id}`))).toBe(true);
     // Unrelated URL context still survives the rewrite.
     expect(paths.every((path) => path.includes("page=2"))).toBe(true);
@@ -408,7 +424,7 @@ describe("admin audit log member filter URL (#2733)", () => {
   });
 
   it("preserves every other filter and unmanaged param through the legacy rewrite", async () => {
-    currentSearchParams = new URLSearchParams({
+    openAt({
       memberId: JANE.id,
       memberName: "Impostor Name",
       memberEmail: "impostor@example.test",
@@ -426,9 +442,9 @@ describe("admin audit log member filter URL (#2733)", () => {
 
     await renderAuditLogPage();
 
-    await waitFor(() => expect(replace).toHaveBeenCalled());
+    await waitFor(() => expect(writes.spy).toHaveBeenCalled());
 
-    const latest = replacedPaths().at(-1) ?? "";
+    const latest = shownAddresses().at(-1) ?? "";
     for (const survivor of [
       `memberId=${JANE.id}`,
       "memberScope=actor",
@@ -455,7 +471,7 @@ describe("admin audit log member filter URL (#2733)", () => {
   it("strips a legacy name param that arrives without a memberId", async () => {
     // A truncated or hand-edited legacy bookmark. There is no chip to label, but
     // the person fields still must not be carried forward.
-    currentSearchParams = new URLSearchParams({
+    openAt({
       memberName: "Impostor Name",
       memberEmail: "impostor@example.test",
       page: "3",
@@ -463,9 +479,9 @@ describe("admin audit log member filter URL (#2733)", () => {
 
     await renderAuditLogPage();
 
-    await waitFor(() => expect(replace).toHaveBeenCalled());
+    await waitFor(() => expect(writes.spy).toHaveBeenCalled());
 
-    const paths = replacedPaths();
+    const paths = shownAddresses();
     expect(paths.every((path) => path.includes("page=3"))).toBe(true);
     expectNoPersonFields(paths);
     // Nothing to resolve, so nothing was asked of the members route.
@@ -475,7 +491,7 @@ describe("admin audit log member filter URL (#2733)", () => {
 
   it("converges: an address rewritten from a rewritten address stays clean", async () => {
     reflectReplaceIntoSearchParams = true;
-    currentSearchParams = new URLSearchParams({
+    openAt({
       memberId: JANE.id,
       memberName: "Impostor Name",
       memberEmail: "impostor@example.test",
@@ -488,8 +504,8 @@ describe("admin audit log member filter URL (#2733)", () => {
     // Each rewrite is composed from the URL the previous rewrite installed, so
     // this proves the legacy keys do not come back once removed, rather than
     // only that the first rewrite dropped them.
-    expectNoPersonFields(replacedPaths());
-    expect(replacedPaths().at(-1)).toBe(`${adminHref("audit-log")}?memberId=${JANE.id}`);
+    expectNoPersonFields(shownAddresses());
+    expect(shownAddresses().at(-1)).toBe(`${adminHref("audit-log")}?memberId=${JANE.id}`);
   });
 
   it("puts only the id in the URL when a member is picked from the search box", async () => {
@@ -505,7 +521,7 @@ describe("admin audit log member filter URL (#2733)", () => {
 
     await waitFor(() =>
       expect(
-        replacedPaths().some((path) => path.includes(`memberId=${JANE.id}`)),
+        shownAddresses().some((path) => path.includes(`memberId=${JANE.id}`)),
       ).toBe(true),
     );
 
@@ -516,7 +532,7 @@ describe("admin audit log member filter URL (#2733)", () => {
     expect(screen.queryByText(CHIP_LOADING)).not.toBeInTheDocument();
     expect(screen.queryByText(CHIP_UNRESOLVED)).not.toBeInTheDocument();
 
-    expectNoPersonFields(replacedPaths());
+    expectNoPersonFields(shownAddresses());
     expectNoPersonFields(auditRequestUrls());
   });
 
@@ -528,7 +544,7 @@ describe("admin audit log member filter URL (#2733)", () => {
     // beside it protects nothing and only makes the filter unreadable.
     membersLookupDefault = { kind: "status", status: 401 };
     auditEntries = [SYSTEM_ROW, OTHER_MEMBER_ROW, JANE_ACTOR_ROW];
-    currentSearchParams = new URLSearchParams({ memberId: JANE.id });
+    openAt({ memberId: JANE.id });
 
     await renderAuditLogPage();
 
@@ -536,7 +552,7 @@ describe("admin audit log member filter URL (#2733)", () => {
     // Exactly one ask: a 4xx is the reader's answer and is never retried.
     expect(labelLookupUrls()).toEqual([LABEL_LOOKUP_URL]);
 
-    const paths = replacedPaths();
+    const paths = shownAddresses();
     expect(paths.every((path) => path.includes(`memberId=${JANE.id}`))).toBe(true);
     expectNoPersonFields(paths);
   });
@@ -544,12 +560,12 @@ describe("admin audit log member filter URL (#2733)", () => {
   it("keeps the neutral label when the lookup is refused and no row names the member", async () => {
     membersLookupDefault = { kind: "status", status: 401 };
     auditEntries = [SYSTEM_ROW, OTHER_MEMBER_ROW];
-    currentSearchParams = new URLSearchParams({ memberId: JANE.id });
+    openAt({ memberId: JANE.id });
 
     await renderAuditLogPage();
 
     await waitFor(() => expect(memberChipLabel()).toBe(CHIP_UNRESOLVED));
-    expect(replacedPaths().every((path) => path.includes(`memberId=${JANE.id}`))).toBe(
+    expect(shownAddresses().every((path) => path.includes(`memberId=${JANE.id}`))).toBe(
       true,
     );
   });
@@ -560,7 +576,7 @@ describe("admin audit log member filter URL (#2733)", () => {
     // no retry, and the subject side of the row fallback answers.
     membersLookupDefault = { kind: "ok", members: [] };
     auditEntries = [SYSTEM_ROW, JANE_SUBJECT_ROW];
-    currentSearchParams = new URLSearchParams({ memberId: JANE.id });
+    openAt({ memberId: JANE.id });
 
     await renderAuditLogPage();
 
@@ -570,7 +586,7 @@ describe("admin audit log member filter URL (#2733)", () => {
 
   it("retries a transient lookup failure exactly once, and succeeds", async () => {
     membersLookupScript = [{ kind: "reject" }, { kind: "status", status: 503 }];
-    currentSearchParams = new URLSearchParams({ memberId: JANE.id });
+    openAt({ memberId: JANE.id });
 
     await renderAuditLogPage();
 
@@ -583,7 +599,7 @@ describe("admin audit log member filter URL (#2733)", () => {
 
   it("recovers when the retry after a transient failure answers", async () => {
     membersLookupScript = [{ kind: "reject" }];
-    currentSearchParams = new URLSearchParams({ memberId: JANE.id });
+    openAt({ memberId: JANE.id });
 
     await renderAuditLogPage();
 
@@ -593,7 +609,7 @@ describe("admin audit log member filter URL (#2733)", () => {
 
   it("gives up on a network failure without stranding the loading label", async () => {
     membersLookupDefault = { kind: "reject" };
-    currentSearchParams = new URLSearchParams({ memberId: JANE.id });
+    openAt({ memberId: JANE.id });
 
     await renderAuditLogPage();
 
@@ -603,28 +619,28 @@ describe("admin audit log member filter URL (#2733)", () => {
   });
 });
 
-// #5295: a replace to the address already shown is a soft navigation that drops
-// the page's <title> until the server streams it back (#5155).
+// #5295: writing the address already shown was a soft navigation that dropped
+// the page's <title> until the server streamed it back (#5155).
 describe("admin audit log address sync (#5295)", () => {
   it.each([
     ["no query", ""],
     ["a search and page", "q=lodge&page=2"],
-  ])("replaces nothing when opened at its own address (%s), once after a filter change", async (_label, search) => {
+  ])("writes nothing when opened at its own address (%s), once after a filter change", async (_label, search) => {
     const { adminHref } = await import("@/lib/admin-hubs");
     currentPathname = adminHref("audit-log");
-    currentSearchParams = new URLSearchParams(search);
+    openAt(search);
     await renderAuditLogPage();
 
     await waitFor(() => expect(auditRequestUrls().length).toBeGreaterThan(0));
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(replace).not.toHaveBeenCalled();
+    expect(writes.spy).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByPlaceholderText("Action, summary, request, entity"), {
       target: { value: "booking" },
     });
-    await waitFor(() => expect(replace).toHaveBeenCalled());
+    await waitFor(() => expect(writes.spy).toHaveBeenCalled());
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(replace).toHaveBeenCalledTimes(1);
-    expect(replace).toHaveBeenCalledWith(`${adminHref("audit-log")}?q=booking`, { scroll: false });
+    expect(writes.spy).toHaveBeenCalledTimes(1);
+    expect(writes.addresses()).toEqual([`${adminHref("audit-log")}?q=booking`]);
   });
 });

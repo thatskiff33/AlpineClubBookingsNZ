@@ -485,7 +485,7 @@ export default function RosterSetupWizard() {
   if (loading) {
     return (
       <div className="theme-aware-kiosk min-h-screen bg-kiosk-page text-kiosk-fg flex items-center justify-center">
-        <div className="text-2xl">Loading...</div>
+        <main className="text-2xl">Loading...</main>
       </div>
     );
   }
@@ -535,6 +535,8 @@ export default function RosterSetupWizard() {
         </div>
       </header>
 
+      {/* Main landmark after the header, so it skips the step controls (ALP-912). */}
+      <main>
       {relockedRetry !== null && (
         <LodgePinRelockPanel
           pendingLabel={relockPendingLabel}
@@ -922,6 +924,7 @@ export default function RosterSetupWizard() {
           </div>
         </div>
       )}
+      </main>
     </div>
   );
 }
