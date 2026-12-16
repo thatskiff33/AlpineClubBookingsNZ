@@ -31,7 +31,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
-import { realElapsedMs, waitUntilReal } from "./helpers/clock";
+import { waitUntilReal } from "./helpers/clock";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -150,16 +150,13 @@ let retry: typeof import("@/lib/xero-operation-retry");
         async (tx) => {
           await tx.$queryRaw`SELECT id FROM "XeroSyncOperation" WHERE id = ${OPERATION_ID} FOR UPDATE`;
           retried = Promise.allSettled(runRetries.map((run) => run()));
-          const started = process.hrtime.bigint();
-          for (;;) {
+          await waitUntilReal(async () => {
             const waiting = await prisma.$queryRaw<Array<{ n: bigint }>>`
               SELECT count(*)::bigint AS n FROM pg_stat_activity
               WHERE datname = current_database() AND wait_event_type = 'Lock'
                 AND query ILIKE '%UPDATE%XeroSyncOperation%'`;
-            if (Number(waiting[0]?.n ?? 0) >= runRetries.length) break;
-            if (realElapsedMs(started) > 10_000) throw new Error("The retries never reached their claims.");
-            await new Promise((resolve) => setTimeout(resolve, 20));
-          }
+            return Number(waiting[0]?.n ?? 0) >= runRetries.length;
+          }, "The retries never reached their claims.");
           if (officerWrite) await officerWrite(tx);
         },
         { timeout: 20_000 },
