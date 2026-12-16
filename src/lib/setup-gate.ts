@@ -317,6 +317,7 @@ function startRefresh(): Promise<SetupGateState> {
 
 /**
  * The current setup state, memoised for {@link SETUP_STATE_TTL_MS}.
+ * The proxy also uses this state to stop unclaimed asset requests before rendering.
  *
  * Stale while refreshing: once any answer exists it is returned at once, and an
  * expired one starts a single background refresh. Only a cold start waits for

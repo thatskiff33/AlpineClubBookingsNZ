@@ -27,7 +27,7 @@ import {
   isPublicWebsitePath,
 } from "./lib/public-website-paths";
 import { getPublicWebsiteNonce } from "./lib/release-nonce";
-import { getSetupInProgressResponse } from "./lib/setup-gate";
+import { getSetupGateState, getSetupInProgressResponse } from "./lib/setup-gate";
 import { moduleDisabledPageResponse } from "./lib/module-disabled-page";
 import { isInexactAdminPagePath } from "./lib/admin-hubs";
 import {
@@ -339,6 +339,13 @@ function isPageShapedPath(path: string): boolean {
   }
 
   return !PROXY_ASSET_SHAPE_PATTERN.test(path);
+}
+
+/** Neither the asset rewrite nor an API handler claims this path. See SECURITY-ATTACK-SURFACE.md (Pre-Setup Gate). */
+function isUnroutedAssetShapedApiPath(path: string): boolean {
+  return PROXY_ASSET_SHAPE_PATTERN.test(path)
+    && API_NAMESPACE_ANY_CASE_PATTERN.test(path)
+    && !isApiHandlerPath(path);
 }
 
 /** Does this request carry a next-auth session cookie of any supported shape? */
@@ -891,6 +898,20 @@ export async function proxy(request: NextRequest) {
     return setupInProgressResponse;
   }
 
+  const normalisedPath = normalisePathname(pathname);
+  if (
+    request.method !== "GET" && request.method !== "HEAD" &&
+    isUnroutedAssetShapedApiPath(normalisedPath) &&
+    !(await getSetupGateState()).isComplete
+  ) {
+    const response = new NextResponse(null, {
+      status: 404,
+      headers: { "Cache-Control": "no-store", [CSP_HEADER]: csp },
+    });
+    setSecurityHeaders(response.headers, pathname);
+    return response;
+  }
+
   const featureFlagBlockResponse = await getEffectiveModuleBlockResponse(
     request.nextUrl.pathname,
     request.method,
@@ -907,7 +928,6 @@ export async function proxy(request: NextRequest) {
 
   // #2974: decided before the render's headers are assembled, because a WRITE has
   // to hand the invite page the same nonce it is about to put in the cookie.
-  const normalisedPath = normalisePathname(pathname);
   const familyInviteReturnPlan = planFamilyInviteReturnAddress({
     method: request.method,
     pageShapedPath: isPageShapedPath(normalisedPath) ? normalisedPath : null,
