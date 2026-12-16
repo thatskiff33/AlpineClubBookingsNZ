@@ -1,0 +1,25 @@
+<!-- #5308: this pull request's notes file, named from its head ref
+     `task/tokoroa-alpine-club-incorporated/alp-934`. `verify` reads it only
+     for a section the description lacks. pr-notes/README.md is the format. -->
+
+## Plan Deviation
+
+- None — built to the approved plan for Sekreton ALP-934; no material deviation as docs/agents/ISSUE_WORKFLOW.md "Plan deviation" defines it. The pre-setup look (logo and club name only) is the lane's choice under the owner's standing 7 Dec instruction, waiting for the owner's confirmation. Smaller differences are listed under "Differences from the plan" below.
+
+## Concurrency And Lock Impact
+
+- [x] N/A — no transaction, lifecycle, capacity, settlement, credit, webhook,
+      cron, or concurrency-sensitive writer changed.
+- Writer class(es), canonical lock key(s), and acquisition order: None; a read-only layout render (`src/app/(public)/layout.tsx`) chooses which header to draw from a value it already reads, plus tests and docs.
+- Immutable pre-lock key source and mutable under-lock re-read: None.
+- Status-guarded claim and proof that a lost claim runs no side effect: None changed.
+- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: #5848 (ALP-931, merged; added the pre-setup probes this spec reuses). The E2E case writes the `/about` row's menu title directly in the pre-setup project, which runs last with one worker, and restores it in `afterAll`.
+- Provider calls inside a transaction (write `None`, or justify the bounded exception from `docs/CONCURRENCY_AND_LOCKING.md`): None
+
+## Differences from the plan
+
+- Measured on a disposable local Postgres with the demo seed and `next dev`, not `pnpm run test:e2e:prepare`: the sandbox has no Docker. Before the fix, the menu-title and banner markers were in the HTML of `/login`, `/forgot-password`, `/reset-password`, `/verify-email`, `/change-password`, `/confirm-email-change`, `/pay/x`, `/chores/x` and `/family-invite/x`, and in the `/login` page data (RSC). `/register` and `/membership-cancellation/x` redirect (307); `/lodge-maintenance` carried neither. After the fix none carries them.
+- The E2E probe uses `/login` (HTML and page data) and `/forgot-password`, not `/register`: `/register` only redirects to `/join/apply`, which the gate answers with its 503.
+- The probe uses its own `SIGN_IN_CHROME_PROBES` list of the `SingleProbe` type #5848 added, with its own poll, because `preSetupBody` waits for the holding screen, which a sign-in page never shows. The page-text writer #5848 added is generalised to `replacePageText` and shared by both probes.
+- The shared header bar is its own file (`src/components/website-header-bar.tsx`), so the pre-setup header never imports the module that lists menu pages. The set-up render's HTML was compared with main's and is byte-identical.
+- `docs/E2E_PLAYWRIGHT.md` lists no pre-setup probes, so it is unchanged.
