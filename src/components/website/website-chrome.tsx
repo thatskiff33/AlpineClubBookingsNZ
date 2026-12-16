@@ -224,7 +224,8 @@ export async function WebsiteChrome({
     // where `connection()` does nothing, so before setup that response still
     // draws the real chrome while the theme read fails. Nothing is stored. The
     // fix for that belongs in the proxy (answer non-GET/HEAD requests on
-    // unclaimed asset-shaped paths), which this change does not touch.
+    // unclaimed asset-shaped paths), which this change does not touch
+    // (follow-up Sekreton ALP-936).
     //
     // DB-first contact address (C6 #1985): resolved only when the pre-setup
     // fallback screen actually renders, so the hot path adds no extra query on
