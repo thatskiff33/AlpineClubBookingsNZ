@@ -33,7 +33,7 @@ import { storedXeroInvoiceSendOutcome } from "@/lib/xero-booking-invoice-outcome
 import { readPaymentLinkAmountCents } from "@/lib/xero-payment-link-metadata";
 
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
-import { realElapsedMs } from "./helpers/clock";
+import { waitUntilReal } from "./helpers/clock";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -179,7 +179,7 @@ let retry: typeof import("@/lib/xero-operation-retry");
         async (tx) => {
           await tx.$queryRaw`SELECT id FROM "XeroSyncOperation" WHERE id = ${OPERATION_ID} FOR UPDATE`;
           retried = Promise.allSettled(runRetries.map((run) => run()));
-          await waitUntil(async () => {
+          await waitUntilReal(async () => {
             const waiting = await prisma.$queryRaw<Array<{ n: bigint }>>`
               SELECT count(*)::bigint AS n FROM pg_stat_activity
               WHERE datname = current_database() AND wait_event_type = 'Lock'
@@ -198,18 +198,9 @@ let retry: typeof import("@/lib/xero-operation-retry");
       runRetry: () => Promise<T>,
     ) => (await landWhileClaimsWait(officerWrite, [runRetry]))[0]!;
 
-    /** Poll until `done` holds, failing with `failure` after 10s of real time. */
-    async function waitUntil(done: () => boolean | Promise<boolean>, failure: string) {
-      const started = process.hrtime.bigint();
-      while (!(await done())) {
-        if (realElapsedMs(started) > 10_000) throw new Error(failure);
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      }
-    }
-
     /** Wait until the repair's claim is on the row (RUNNING, marked), then make it stale. */
     async function claimThenStrand() {
-      await waitUntil(async () => {
+      await waitUntilReal(async () => {
         const row = await readRow();
         if (row.status !== "RUNNING") return false;
         expect(row.lastErrorCode).toBe("PARTIAL_REPAIR_RUNNING");
@@ -349,7 +340,7 @@ let retry: typeof import("@/lib/xero-operation-retry");
       // #5215: the claim is written before the run asks for the Xero client, so
       // the row reading RUNNING does not show the one-shot hang was taken by this
       // run. Wait for its call, so a second run can never take the hang instead.
-      await waitUntil(() => client.mock.calls.length > 0, "The first run never asked for the Xero client.");
+      await waitUntilReal(() => client.mock.calls.length > 0, "The first run never asked for the Xero client.");
       await claimThenStrand();
 
       const stale = await import("@/lib/xero-stale-operations");
@@ -393,7 +384,7 @@ let retry: typeof import("@/lib/xero-operation-retry");
       expect(await stale.markStaleRunningXeroOperationFailed(OPERATION_ID, async () => {})).toMatchObject({
         returnedTo: "PARTIAL",
       });
-      await waitUntil(() => release !== undefined, "The late run never sent its payment.");
+      await waitUntilReal(() => release !== undefined, "The late run never sent its payment.");
 
       release();
       // Never "Repaired": the payment went, but the row is the operator's now.
@@ -447,7 +438,7 @@ let retry: typeof import("@/lib/xero-operation-retry");
       // #5215: restore only once the run is hung inside the mock. The payment
       // link is written a step before the close, so waiting on it let a slow
       // run reach the real close after the restore and never strand.
-      await waitUntil(
+      await waitUntilReal(
         () => hang.mock.calls.some(([claim]) => claim.id === OPERATION_ID),
         "The first run never reached its close.",
       );
