@@ -8,12 +8,14 @@ import {
   buildBookingRequestsHref,
 } from "@/lib/admin-booking-requests-path";
 
-// Does an admin page that rewrites its own address lose its page title while it
-// does (Sekreton ALP-903)? Flake invariant 9 in docs/E2E_PLAYWRIGHT.md said so,
-// from reading the code. This spec asks a browser, and the browser says yes:
-// the `<title>` element left the document at the first move (to
-// `tab=approvals`), and a non-empty title returned. Likely the router removes
-// it as it commits the move and restores it with the page's metadata.
+// An admin page that rewrites its own address keeps its page title while it
+// does (Sekreton ALP-924). Written through `router.replace`, each move was a
+// soft navigation: the `<title>` element left the document at the first move
+// (to `tab=approvals`) in every recorded run and was often seen blank (ALP-903;
+// flake invariant 9 in docs/E2E_PLAYWRIGHT.md). The page now writes its own
+// query natively (`replaceOwnSearch`, src/hooks/own-address.ts), which Next
+// applies to its router without a server round trip, so the title is never
+// taken out and no navigation request is made.
 //
 // Booking Requests is the page with two such moves: opened from a link that
 // names no tab, its Approvals panel writes `?tab=approvals`, and once the
@@ -153,13 +155,11 @@ function pathAndSearch(href: string) {
   return `${url.pathname}${url.search}`;
 }
 
-test("Booking Requests removes its page title when a bare link selects a tab (ALP-903, until fixed)", async ({
+test("Booking Requests keeps its page title when a bare link selects a tab (ALP-924)", async ({
   page,
 }, testInfo) => {
-  // What the probe has shown, and on which runs, is recorded once, in flake
-  // invariant 9 of docs/E2E_PLAYWRIGHT.md. The last assertion states the
-  // defect rather than `test.fail` marking the test, so any other failure (the
-  // page, a step, the teardown audit) still fails the suite.
+  // What the runs have shown, before and after the fix, is recorded once, in
+  // flake invariant 9 of docs/E2E_PLAYWRIGHT.md.
   await recordTitle(page);
 
   await test.step("the recorder reports a title that is gone for less than a frame", async () => {
@@ -224,10 +224,16 @@ test("Booking Requests removes its page title when a bare link selects a tab (AL
   );
 
   // Every server round trip a soft navigation makes, so the last check below
-  // runs after the last of them has delivered its whole body.
+  // runs after the last of them has delivered its whole body. A navigation is
+  // an `rsc: 1` request that is not a prefetch; the moves must make none.
   const softNavigations: Array<Promise<unknown>> = [];
+  const navigationRequests: string[] = [];
   page.on("request", (request) => {
-    if (request.headers()["rsc"] !== "1") return;
+    const headers = request.headers();
+    if (headers["rsc"] !== "1") return;
+    if (!headers["next-router-prefetch"] && !headers["next-router-segment-prefetch"]) {
+      navigationRequests.push(pathAndSearch(request.url()));
+    }
     // Caught at once, so a request that fails before the step awaits it
     // cannot surface as an unhandled rejection; the await below still sees it.
     const delivered = request.response().then((response) => response?.finished());
@@ -284,21 +290,9 @@ test("Booking Requests removes its page title when a bare link selects a tab (AL
   ).toBeVisible();
   await expect(page).toHaveTitle(/\S/);
 
-  // The defect under test, as the product behaves today: the `<title>` element
-  // leaves the document at the first move. Only a removal at that move's
-  // address counts, so one elsewhere (the bare address, say) cannot keep this
-  // green once that removal is gone. Whether the title is also seen blank
-  // depends on timing, so the blanks are in the attachment and not asserted.
-  //
-  // The fix that keeps the title makes this fail. Then replace it with
-  // `expect(record.blanks).toEqual([])` (nothing anywhere, the bare address
-  // included) as the required check, rename the test and update flake
-  // invariant 9. Add `expect(record.titleRemovals).toEqual([])` too, unless the
-  // fix swaps the `<title>` element for a new one without the title ever being
-  // empty: then a removal is no defect, and `titleRemovals` is relaxed (left
-  // in the attachment, or checked only for a non-empty title after each).
-  expect(
-    record.titleRemovals.filter((removal) => pathAndSearch(removal.href) === approvalsHref),
-    "ALP-903: the `<title>` element is expected to leave the document at `?tab=approvals` as the page rewrites its own address; if it no longer does, flip this assertion",
-  ).not.toEqual([]);
+  // Neither move was a navigation: the page wrote its own query natively, so
+  // the router fetched nothing and never took the title out.
+  expect(navigationRequests, "a move made a navigation request").toEqual([]);
+  expect(record.blanks, "the title was seen empty after the page had one").toEqual([]);
+  expect(record.titleRemovals, "the `<title>` element left the document").toEqual([]);
 });

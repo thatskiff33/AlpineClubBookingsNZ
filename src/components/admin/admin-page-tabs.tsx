@@ -1,11 +1,11 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
+import { replaceOwnSearch } from "@/hooks/own-address";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import {
-  adminTabHref,
   parseAdminPageTab,
   type AdminPageTab,
   type AdminTabbedPageId,
@@ -32,7 +32,6 @@ export function AdminPageTabs<Id extends AdminTabbedPageId>({
   tabs: ReadonlyArray<{ value: AdminPageTab<Id>; label: ReactNode; content: ReactNode }>;
   clearOnChange?: readonly string[];
 }) {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const activeTab = parseAdminPageTab(page, searchParams.get("tab"));
 
@@ -43,10 +42,8 @@ export function AdminPageTabs<Id extends AdminTabbedPageId>({
     for (const key of clearOnChange) params.delete(key);
     if (nextTab === firstTab) params.delete("tab");
     else params.set("tab", nextTab);
-    const query = params.toString();
-    // The first tab's href is the page's own, with no query.
-    const pageHref = adminTabHref(page, firstTab);
-    router.replace(`${pageHref}${query ? `?${query}` : ""}`, { scroll: false });
+    // The first tab is the page's own address, with no query.
+    replaceOwnSearch(params);
   }
 
   return (

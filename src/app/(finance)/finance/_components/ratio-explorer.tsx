@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { useClubFormat } from "@/components/club-format-provider";
+import { replaceOwnSearch } from "@/hooks/own-address";
 import {
   financeFinancialYearBuckets,
   last12MonthWindow,
@@ -113,15 +114,17 @@ function buildRangeChips(matrix: FinanceRatioMatrix): RangeChip[] {
   ];
 }
 
+// The server reads these keys only as the explorer's starting state, so the
+// address changes without a server render (src/hooks/own-address.ts).
 function syncQueryParams(numeratorId: string, denominatorId: string, range: string) {
   if (typeof window === "undefined") {
     return;
   }
-  const url = new URL(window.location.href);
-  url.searchParams.set("ratioNumerator", numeratorId);
-  url.searchParams.set("ratioDenominator", denominatorId);
-  url.searchParams.set("ratioRange", range);
-  window.history.replaceState(null, "", url.toString());
+  const params = new URLSearchParams(window.location.search);
+  params.set("ratioNumerator", numeratorId);
+  params.set("ratioDenominator", denominatorId);
+  params.set("ratioRange", range);
+  replaceOwnSearch(params);
 }
 
 export function RatioExplorer({
