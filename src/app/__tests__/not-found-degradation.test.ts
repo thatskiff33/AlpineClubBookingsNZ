@@ -54,6 +54,7 @@ vi.mock("@/components/website/embedded-page-content-parts", () => ({
 }));
 
 import NotFoundPage from "@/app/not-found";
+import { NOT_FOUND_FALLBACK_COPY } from "@/lib/not-found-fallback-copy";
 
 const page = {
   id: "page-1",
@@ -78,7 +79,7 @@ const clubIdentity = {
 async function expectHardcodedFallback() {
   render(await NotFoundPage());
   expect(screen.getByText("404")).toBeTruthy();
-  expect(screen.getByText("Page Not Found")).toBeTruthy();
+  expect(screen.getByText(NOT_FOUND_FALLBACK_COPY.heading)).toBeTruthy();
   // ...and specifically NOT the database-backed branch.
   expect(screen.queryByText("We could not find that page")).toBeNull();
 }
@@ -99,7 +100,7 @@ describe("global 404 degrades instead of throwing", () => {
   it("renders the CMS 404 when every read succeeds (control)", async () => {
     render(await NotFoundPage());
     expect(screen.getByText("We could not find that page")).toBeTruthy();
-    expect(screen.queryByText("Page Not Found")).toBeNull();
+    expect(screen.queryByText(NOT_FOUND_FALLBACK_COPY.heading)).toBeNull();
   });
 
   it("falls back when the /404 page lookup throws", async () => {

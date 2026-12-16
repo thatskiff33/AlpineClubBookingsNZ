@@ -2442,16 +2442,17 @@ lobby TV display (fork hoppers99/AlpineClubBookingsNZ#54) and the global 404 (#2
         the site had opened. Fixed by Sekreton ALP-931: `loadNotFoundContent()`
         in `src/app/not-found.tsx` reads nothing until setup is complete, so
         the hard-coded fallback draws, and `e2e/pre-setup/setup-gate.spec.ts`
-        greps the raw pre-setup responses to `/API/<probe>.png`,
-        `/API/missing-page.png`, `/_not-found` (each with its RSC page data
-        for the first and third), `/_error` and `/login` for a marker written
-        into the `/404` page, each with a set-up control that must carry it.
+        greps the raw pre-setup responses to `/API/<probe>.png` and
+        `/_not-found`, each also as RSC page data, `/API/missing-page.png`,
+        `/_error` and `/login` for a marker written into the `/404` page, each
+        with a set-up control that must carry it.
         Its plain-miss request is a check on the gate's 503, which never
         renders the not-found file.
       - Not checked: another bundler or Next version; any pre-setup address
-        other than the two above, including a published page; the gate's own
-        503 document; and whether the `/404` row's body, as well as its header
-        text, is in the page data.
+        other than the shapes Sekreton ALP-931 measures above, including a
+        published page and `/_next/data/*`; the gate's own 503 document; and
+        whether the `/404` row's body, as well as its header text, is in the
+        page data.
       `generateMetadata()` still calls `setupInProgressMetadata()` first, so a
       pre-setup hit and miss get the same metadata. **#2420 does not retire the
       guard, it demotes it.** The setup gate runs in `src/proxy.ts` BEFORE the

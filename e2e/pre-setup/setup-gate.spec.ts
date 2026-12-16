@@ -119,10 +119,30 @@ const POLLED_PROBES: PageTextProbe[] = [
 // Shapes that show neither screen pre-setup (`/login` draws the sign-in page;
 // `/_error` drew the club's `/404` before the fix). Requested once, after the
 // polled probes have shown the setup state the not-found file reads is
-// settled.
-const SINGLE_PROBES: PageTextProbe[] = [
-  { label: "/_error", build: (n) => `/_error?attempt=${RUN_ID}-${n}` },
-  { label: "/login", build: (n) => `/login?attempt=${RUN_ID}-${n}` },
+// settled. Each names the status and the text its pre-setup render must carry,
+// so an error page or a redirect cannot pass by merely lacking the marker.
+type SingleProbe = PageTextProbe & {
+  expectedStatus: number;
+  expectedText: string;
+};
+
+const SINGLE_PROBES: SingleProbe[] = [
+  {
+    label: "/_error",
+    build: (n) => `/_error?attempt=${RUN_ID}-${n}`,
+    // `e2e/unmatched-url-status.spec.ts` pins the 404; pre-setup it must draw
+    // the built-in not-found text, not the club's `/404` page.
+    expectedStatus: 404,
+    expectedText: BUILT_IN_NOT_FOUND_TEXT,
+  },
+  {
+    label: "/login",
+    build: (n) => `/login?attempt=${RUN_ID}-${n}`,
+    // The gate leaves sign-in open pre-setup: the sign-in form's own line
+    // (`src/app/(public)/login/login-form.tsx`).
+    expectedStatus: 200,
+    expectedText: "Sign in to your account to manage bookings",
+  },
 ];
 
 let original404HeaderText: string | null = null;
@@ -294,9 +314,23 @@ test("pre-setup responses carry no published page text", async ({
     ).not.toContain(LEAK_MARKER);
   }
 
-  for (const { label, build, headers } of SINGLE_PROBES) {
-    const body = await (await request.get(build(1), { headers })).text();
+  for (const {
+    label,
+    build,
+    headers,
+    expectedStatus,
+    expectedText,
+  } of SINGLE_PROBES) {
+    // No redirect is followed: a bounce elsewhere must fail the status check.
+    const response = await request.get(build(1), { headers, maxRedirects: 0 });
+    const body = await response.text();
 
+    expect(response.status(), `${label} must reach the render it tests`).toBe(
+      expectedStatus,
+    );
+    expect(body, `${label} must draw its own pre-setup screen`).toContain(
+      expectedText,
+    );
     expect(
       body,
       `${label} must not carry the club's /404 page text pre-setup`,
