@@ -2,10 +2,14 @@ import Link from "next/link";
 import { buildBookingLoginPath } from "@/lib/auth-redirect";
 import { getPublishedPageContentByPath } from "@/lib/page-content-html";
 import { buildEmbeddedBody } from "@/lib/page-content-embeds";
-import { getCachedClubIdentity } from "@/lib/public-layout-config";
+import {
+  getCachedClubIdentity,
+  getCachedWebsiteThemeRenderState,
+} from "@/lib/public-layout-config";
 import { EmbeddedPageContentParts } from "@/components/website/embedded-page-content-parts";
 import { ClubFormatProvider } from "@/components/club-format-provider";
 import { clubFormatValues } from "@/lib/club-format-server";
+import { NOT_FOUND_FALLBACK_COPY } from "@/lib/not-found-fallback-copy";
 
 /**
  * Must render per-request (issue #2356), for the same reason `/display` must
@@ -54,9 +58,25 @@ function pageSlugFromPath(path: string) {
  * shape that used to be served from a static file and so could not fail at all
  * (#2356 review). Degrading to the hardcoded fallback below keeps "page not
  * found" available whatever the database is doing.
+ *
+ * Before setup is complete it reads nothing and returns `null`, so the
+ * hard-coded fallback draws (Sekreton ALP-931). An asset-shaped address the
+ * setup gate declines to claim (`/API/x.png`) is rendered by the app: the
+ * public chrome draws the holding screen in place of the page, but this file
+ * still runs, and its output is sent in the response's page data even where
+ * it is not drawn. Reading the `/404` page there sent its header text to
+ * anonymous visitors of an unopened site. The check reuses the cached read the
+ * public chrome and the metadata guard make (`setupInProgressMetadata()`). It
+ * fails closed: a failed read reports `isComplete: false` (with `readFailed`),
+ * so the fallback draws. On a set-up site that means a database blip shows the
+ * fallback, not the club's `/404`, for as long as the failed read stays cached
+ * (its 15-second revalidate).
  */
 async function loadNotFoundContent() {
   try {
+    const setup = await getCachedWebsiteThemeRenderState();
+    if (!setup.isComplete) return null;
+
     // Published filter (#2440): an unpublished /404 row (only reachable by a
     // hand-written row — the admin routes refuse to unpublish system pages)
     // degrades to the hardcoded fallback below, same as a missing row.
@@ -196,13 +216,13 @@ export default async function NotFound() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-gray-50">
       <div className="mx-auto max-w-md px-4 text-center">
-        <h1 className="mb-4 text-6xl font-bold text-gray-900">404</h1>
+        <h1 className="mb-4 text-6xl font-bold text-gray-900">
+          {NOT_FOUND_FALLBACK_COPY.code}
+        </h1>
         <h2 className="mb-4 text-2xl font-semibold text-gray-700">
-          Page Not Found
+          {NOT_FOUND_FALLBACK_COPY.heading}
         </h2>
-        <p className="mb-8 text-gray-500">
-          The page you&apos;re looking for doesn&apos;t exist or has been moved.
-        </p>
+        <p className="mb-8 text-gray-500">{NOT_FOUND_FALLBACK_COPY.body}</p>
         <div className="flex flex-col justify-center gap-3 sm:flex-row">
           <Link
             href="/"
