@@ -2453,7 +2453,7 @@ lobby TV display (fork hoppers99/AlpineClubBookingsNZ#54) and the global 404 (#2
       screen is a document, which must never answer a request for an image). A
       URL of that shape that no route serves still reaches this code. Keep the
       guard, for finding F1 and on the same argument as the layout's retained
-      pre-setup branch. The 404 screens Next serves with no layout around them
+      pre-setup branch. The 404 screens drawn with no `<main>`, header or footer
       (`/_error`, `/_not-found`, `/_next/data/*`), the blank set-up `/API/x.png`
       404 and a POST to a missing page are recorded, with why each is left
       alone, in the `NotFound` docblock in `src/app/not-found.tsx`.

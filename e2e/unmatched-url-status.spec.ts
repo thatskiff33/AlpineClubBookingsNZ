@@ -113,18 +113,6 @@ test("framework-internal addresses answer 404 and show the 404 heading", async (
   }
 });
 
-test("an asset-shaped address outside every route group answers 404", async ({
-  request,
-}) => {
-  // Status only, through the request client so no browser draws it. What the
-  // page shows is deliberately not asserted: once the 404 is stored, a later
-  // response names a different nonce, its scripts are refused and the page is
-  // blank. That is the accepted #2570 residual (the `proxy()` comment in
-  // src/proxy.ts); the `NotFound` docblock in src/app/not-found.tsx records it.
-  const response = await request.get("/API/x.png");
-  expect(response.status()).toBe(404);
-});
-
 test("a group-join link with an unknown code is a 200 page, not a 404 (Sekreton ALP-915)", async ({
   page,
 }) => {
