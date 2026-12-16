@@ -6,6 +6,7 @@ import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import { getXeroOperationRetryMeta } from "@/lib/xero-operation-retry";
 import { isResolvedInXero } from "@/lib/xero-operation-resolution";
 import { CLEARING_TARGET_LINK_ROLES, partialClearingNoteIsIncomplete } from "@/lib/xero-clearing-allocations";
+import { canonicalRefundNoteCandidates, REFUND_CREDIT_NOTE_LINK_WHERE, refundNoteIdSetsOf } from "@/lib/xero-refund-note-status";
 import {
   isAdmissibleRepairOperation,
   isSuccessfulXeroOperation,
@@ -342,4 +343,31 @@ export function paymentNoteAnswersInvoice(
     }) !== null ||
     getBlockingOperation(paymentOperations, "CREDIT_NOTE", "CREATE") !== null
   );
+}
+
+/**
+ * #3880 F1: a payment's one refund credit note, never a per-refund note as the field or as a
+ * conflict with it, resolved twice. `refundCreditNote` judges per-refund from the active links
+ * (`paymentLinks`), as every arm but two always has. ALP-922 (`INV-SSOT-002`): `canonicalRefundNote`
+ * judges it from the payment's links active or not (`perRefundNoteIds`), as the pointer adoption
+ * does, and feeds only the conflict decision and the field backfill offer.
+ */
+export function resolvePaymentRefundCreditNotes(
+  payment: { xeroRefundCreditNoteId: string | null } | null | undefined,
+  paymentLinks: XeroObjectLinkRecord[],
+  paymentOperations: XeroOperationRecord[],
+  perRefundNoteIds: ReadonlySet<string>,
+) {
+  const resolve = (perDeltaIds: ReadonlySet<string>) =>
+    payment
+      ? resolveObjectFromCandidates({
+          ...canonicalRefundNoteCandidates(payment.xeroRefundCreditNoteId, paymentLinks, paymentOperations, perDeltaIds),
+          xeroObjectType: "CREDIT_NOTE",
+          role: "REFUND_CREDIT_NOTE",
+          entityType: "CREDIT_NOTE",
+          operationType: "CREATE",
+        })
+      : null;
+  const activePerRefundIds = refundNoteIdSetsOf(paymentLinks.filter((link) => link.role === REFUND_CREDIT_NOTE_LINK_WHERE.role)).perDelta;
+  return { refundCreditNote: resolve(activePerRefundIds), canonicalRefundNote: resolve(perRefundNoteIds) };
 }
