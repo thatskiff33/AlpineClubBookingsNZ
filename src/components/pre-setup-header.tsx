@@ -1,7 +1,7 @@
 import { WebsiteHeaderBar } from "@/components/website-header-bar";
-import { getCachedClubIdentity } from "@/lib/public-layout-config";
 
 interface PreSetupHeaderProps {
+  clubName: string;
   logoUrl?: string | null;
   logoDataUrl?: string | null;
 }
@@ -17,15 +17,14 @@ interface PreSetupHeaderProps {
  * everywhere else (#2420 F1). So this header reads no page content at all: no
  * menu, and no Book Now, Log In or Dashboard links.
  */
-export async function PreSetupHeader({
+export function PreSetupHeader({
+  clubName,
   logoUrl,
   logoDataUrl,
 }: PreSetupHeaderProps) {
-  const clubIdentity = await getCachedClubIdentity();
-
   return (
     <WebsiteHeaderBar
-      clubName={clubIdentity.name}
+      clubName={clubName}
       logoUrl={logoUrl}
       logoDataUrl={logoDataUrl}
     />

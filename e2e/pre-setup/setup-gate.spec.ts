@@ -426,9 +426,8 @@ test("pre-setup sign-in pages carry no club menu", async ({ request }) => {
     `the seeded ${MENU_PROBE_PAGE} page must be published, or this probe proves nothing`,
   ).not.toBeNull();
 
-  // The layout reads the setup state through its own 15-second cache, apart
-  // from the gate's, so the first probe waits for it to drop the menu. A
-  // fresh address per attempt, as above.
+  // The layout reads setup state through getCachedWebsiteThemeRenderState(),
+  // apart from the gate's cache, so wait for the layout to drop the menu.
   const first = LOGIN_CHROME_PROBE;
   let attempt = 0;
   await expect

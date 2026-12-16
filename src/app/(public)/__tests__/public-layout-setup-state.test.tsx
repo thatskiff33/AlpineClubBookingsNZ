@@ -177,6 +177,7 @@ describe("the (public) layout's chrome follows the setup state (ALP-934)", () =>
       expect(html).not.toContain("Log In");
       expect(html).not.toContain("Member booking");
       expect(mocks.listWebsiteMenuPages).not.toHaveBeenCalled();
+      expect(mocks.getCachedCurrentSiteBanners).not.toHaveBeenCalled();
       expect(mocks.getSiteFooterContent).not.toHaveBeenCalled();
     },
   );

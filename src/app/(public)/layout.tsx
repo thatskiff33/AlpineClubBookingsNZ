@@ -58,15 +58,7 @@ export default async function PublicLayout({
   // runtime it fed (#2573): nothing else in this layout is module-gated, so keeping
   // the query would have been a database round trip per request for a value nobody
   // reads.
-  const [lodgeCapacity, siteBanners, theme, clubIdentity] = await Promise.all([
-    // Default lodge: public-site identity copy (per-lodge figures come
-    // from the {{lodge-capacity:slug}} content token).
-    getCachedDefaultLodgeCapacity(),
-    getCachedCurrentSiteBanners(),
-    getCachedWebsiteThemeRenderState(),
-    getCachedClubIdentity(),
-  ]);
-  const liveClubIdentity = { ...clubIdentity, lodgeCapacity };
+  const theme = await getCachedWebsiteThemeRenderState();
   // The setup gate (`src/proxy.ts`) leaves these pages open before setup so the
   // operator can sign in and finish it, so this layout must not hand out what
   // the gate's 503 hides everywhere else: the header menu lists every published
@@ -79,12 +71,15 @@ export default async function PublicLayout({
   // F4). There the closed answer is a 200 claiming the club is mid-setup, which
   // `/`'s browser cache would repeat after a blip. Here it claims nothing (the
   // pages just draw less), and this group is `force-dynamic` and never stored.
-  // The cost: the failed read is cached like any other answer, so on a set-up
-  // club a database blip drops the menu, banners and footer from these pages
-  // for up to the cache's 15 seconds, plus one stale response while it
-  // refreshes. A failed read already reports `isComplete: false`; checking
-  // `readFailed` as well keeps this closed if that ever changes.
+  // A failed read draws the reduced header for as long as
+  // getCachedWebsiteThemeRenderState() holds that answer.
   const siteOpen = theme.isComplete && !theme.readFailed;
+  const [lodgeCapacity, siteBanners, clubIdentity] = await Promise.all([
+    getCachedDefaultLodgeCapacity(),
+    siteOpen ? getCachedCurrentSiteBanners() : [],
+    getCachedClubIdentity(),
+  ]);
+  const liveClubIdentity = { ...clubIdentity, lodgeCapacity };
   const requestHeaders = await headers();
   const nonce = requestHeaders.get(CSP_NONCE_HEADER) ?? undefined;
 
@@ -108,6 +103,7 @@ export default async function PublicLayout({
           </>
         ) : (
           <PreSetupHeader
+            clubName={clubIdentity.name}
             logoUrl={theme.logoUrl}
             logoDataUrl={theme.logoDataUrl}
           />

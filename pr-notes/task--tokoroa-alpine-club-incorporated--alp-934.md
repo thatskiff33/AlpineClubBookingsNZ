@@ -4,7 +4,7 @@
 
 ## Plan Deviation
 
-- None — built to the approved plan for Sekreton ALP-934; no material deviation as docs/agents/ISSUE_WORKFLOW.md "Plan deviation" defines it. The pre-setup look (logo and club name only) is the lane's choice under the owner's standing 7 Dec instruction, waiting for the owner's confirmation. Smaller differences are listed under "Differences from the plan" below.
+None
 
 ## Concurrency And Lock Impact
 
@@ -28,7 +28,7 @@
 
 One independent security lens (Opus, high effort, with `INV-SSOT` in its brief), chosen because this closes an information disclosure on the pages the setup gate leaves open. It read `e82ced2dc8` (the same tree as the docs commit) and found no blockers; six Low findings:
 
-- Fixed: the "a blip costs one response" wording (layout comment, attack-surface doc, changelog). A failed read is cached, so on a set-up club a blip shows the reduced header for up to 15 seconds plus one stale response.
+- The PR stays draft until the owner confirms the lane's choice of a logo-and-name-only header. A failed read draws that header while `getCachedWebsiteThemeRenderState()` holds that answer. The layout skips the banner query in that state and passes the club name it already has to the header. The release note is `changelog.d/5849-pre-setup-sign-in-chrome.md`.
 - Fixed: the E2E path check now matches the page data's JSON form as well as HTML, and the set-up control requires the path too.
 - Fixed: the unit test now also checks the props sent to the provider stack (they reach the browser as page data). Mutation-checked: passing the banners into those props fails the three pre-setup cases.
 - Fixed: the seed citation in the spec.

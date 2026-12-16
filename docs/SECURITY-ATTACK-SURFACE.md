@@ -2652,21 +2652,16 @@ address — real page, typo, and bot probe alike — which is the configuration 
   `/api/*` is excluded twice over — by the proxy matcher and by the gate's own
   path test — which is what keeps `api/[[...unmatched]]/route.ts` (#2405)
   answering JSON 404, and the module gate's verb parity above intact, in both
-  setup states. Those open sign-in, recovery and token pages (the `(public)`
-  route group) draw only the club's logo and name until setup is complete: no
-  menu, no banners, no footer, and no Book Now, Log In or Dashboard links
-  (`src/components/pre-setup-header.tsx`). The full header lists every
-  published page with a menu title, with its path, which is the inventory the
-  503 exists to hide (Sekreton ALP-934). Their layout fails closed: a failed
-  setup-state read draws the same reduced header. That is safe because the
-  group is `force-dynamic` and never stored; the cost is that the failed read
-  is cached like any other, so on a set-up club a database blip drops the menu,
-  banners and footer from these pages for up to 15 seconds, plus one stale
-  response. The state is read through the layout's own tagged 15-second cache,
-  which the site-style save clears. A set-up site draws these pages unchanged. The exclusion list is a **deny** list because
+  setup states. The exclusion list is a **deny** list because
   `(website)/[...slug]` claims every URL no other route group claims;
   `setup-gate.test.ts` walks `src/app/**` and fails if a top-level route is added
   outside `(website)` without being listed, so the list cannot quietly go stale.
+- **The pages left open draw no club page inventory.** Before setup, the
+  sign-in, recovery and token pages in `(public)` show only the club's logo
+  and name in the header, without menu titles, paths, banners or footer
+  (Sekreton ALP-934). A failed setup-state read draws the same reduced header
+  for as long as `getCachedWebsiteThemeRenderState()` holds that answer. When
+  the read confirms setup is complete, these pages draw the full site chrome.
 - **The holding screen needs no static asset to render.** The proxy cannot
   reference the app's compiled stylesheet (its URL carries a build hash the proxy
   has no way to know), so the 503 body is a complete self-contained document:
