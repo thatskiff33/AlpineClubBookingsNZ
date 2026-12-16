@@ -2,7 +2,10 @@ import Link from "next/link";
 import { buildBookingLoginPath } from "@/lib/auth-redirect";
 import { getPublishedPageContentByPath } from "@/lib/page-content-html";
 import { buildEmbeddedBody } from "@/lib/page-content-embeds";
-import { getCachedClubIdentity } from "@/lib/public-layout-config";
+import {
+  getCachedClubIdentity,
+  getCachedWebsiteThemeRenderState,
+} from "@/lib/public-layout-config";
 import { EmbeddedPageContentParts } from "@/components/website/embedded-page-content-parts";
 import { ClubFormatProvider } from "@/components/club-format-provider";
 import { clubFormatValues } from "@/lib/club-format-server";
@@ -54,9 +57,22 @@ function pageSlugFromPath(path: string) {
  * shape that used to be served from a static file and so could not fail at all
  * (#2356 review). Degrading to the hardcoded fallback below keeps "page not
  * found" available whatever the database is doing.
+ *
+ * Before setup is complete it reads nothing and returns `null`, so the
+ * hard-coded fallback draws (Sekreton ALP-931). An asset-shaped address the
+ * setup gate declines to claim (`/API/x.png`) is rendered by the app: the
+ * public chrome draws the holding screen in place of the page, but this file
+ * still runs, and its output is sent in the response's page data even where
+ * it is not drawn. Reading the `/404` page there shipped whatever an admin had
+ * written on it to anonymous visitors of an unopened site. The check reuses
+ * the cached read the public chrome and the metadata guard make
+ * (`setupInProgressMetadata()`), and a failed read reports not complete.
  */
 async function loadNotFoundContent() {
   try {
+    const setup = await getCachedWebsiteThemeRenderState();
+    if (!setup.isComplete) return null;
+
     // Published filter (#2440): an unpublished /404 row (only reachable by a
     // hand-written row — the admin routes refuse to unpublish system pages)
     // degrades to the hardcoded fallback below, same as a missing row.
