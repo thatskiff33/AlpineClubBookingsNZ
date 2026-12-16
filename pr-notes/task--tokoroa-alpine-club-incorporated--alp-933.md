@@ -4,7 +4,7 @@
 
 ## Plan Deviation
 
-- None — built to the approved plan for Sekreton ALP-933. The reproduction ran on a local `next dev` server, not `next build` + `next start`, because the production build was killed for memory twice in the 4 GB sandbox (once with `turbopackMemoryEviction: 'full'`); the same script ran unchanged before and after the fix.
+- None — built to the approved plan for Sekreton ALP-933. The reproduction ran on a local `next dev` server, not `next build` + `next start`, because the production build was killed for memory twice in the 4 GB sandbox (once with `turbopackMemoryEviction: 'full'`); the same script ran before and after the fix, its footer marker apart (see Summary).
 
 ## Concurrency And Lock Impact
 
