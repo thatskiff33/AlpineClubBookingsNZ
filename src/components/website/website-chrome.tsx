@@ -186,9 +186,11 @@ export async function WebsiteChrome({
     // read (Sekreton ALP-933): while any good answer is cached, a blip keeps
     // serving it, so a pre-setup club keeps this screen; and the first good read
     // after the outage replaces the failure at once. What remains is a render
-    // with no good answer cached at all (a fresh process) whose theme read fails
-    // while the menu and footer reads succeed: that one render draws the real
-    // site. Closing it would mean failing closed here, which F4 ruled out.
+    // with no good entry in Next's data cache (a fresh process or deploy, or the
+    // first render after any public-content save, whose layout revalidation
+    // expires every entry) whose theme read fails while the menu and footer
+    // reads succeed: that one render draws the real site. Closing it would
+    // mean failing closed here, which F4 ruled out.
     //
     // DB-first contact address (C6 #1985): resolved only when the pre-setup
     // fallback screen actually renders, so the hot path adds no extra query on

@@ -4,7 +4,7 @@
 
 ## Plan Deviation
 
-- None — built to the approved plan for Sekreton ALP-933. The reproduction ran on a local `next dev` server, not `next build` + `next start`, because the production build was killed for memory twice in the 4 GB sandbox (once with `turbopackMemoryEviction: 'full'`); the same script ran before and after the fix, its footer marker apart (see Summary).
+- None — built to the approved plan for Sekreton ALP-933. The reproduction ran on a local `next dev` server, not `next build` + `next start`, because the production build was killed for memory twice in the 4 GB sandbox (once with `turbopackMemoryEviction: 'full'`); the same script ran before and after the fix, its footer marker apart (see Summary). It is committed as `scripts/dev/alp-933-repro.sh` (`ALP933_SERVER=start` runs it against a production build).
 
 ## Concurrency And Lock Impact
 
@@ -13,5 +13,5 @@
 - Writer class(es), canonical lock key(s), and acquisition order: None; a read-only cache wrapper (`src/lib/public-layout-config.ts`) stops storing a failed read, plus tests and docs.
 - Immutable pre-lock key source and mutable under-lock re-read: None.
 - Status-guarded claim and proof that a lost claim runs no side effect: None changed.
-- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: #5848 (ALP-931, merged; this branch is cut from its merge). ALP-934 (the `(public)` layout) reads the same `getCachedWebsiteThemeRenderState`, whose name, signature, cache key and tag are unchanged.
+- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: #5848 (ALP-931, merged; this branch is cut from its merge). ALP-934 (the `(public)` layout) reads the same `getCachedWebsiteThemeRenderState`, whose name and signature are unchanged; its `unstable_cache` key parts and tag are unchanged, but Next's effective key includes the loader's source, so it changes once and each deploy of this change takes one cold miss.
 - Provider calls inside a transaction (write `None`, or justify the bounded exception from `docs/CONCURRENCY_AND_LOCKING.md`): None

@@ -69,8 +69,9 @@ function pageSlugFromPath(path: string) {
  * public chrome and the metadata guard make (`setupInProgressMetadata()`). It
  * fails closed: a failed read reports `isComplete: false` (with `readFailed`),
  * so the fallback draws. A failed read is never cached (Sekreton ALP-933), so
- * on a set-up site a database blip keeps the last good cached answer and the
- * club's `/404`; only a render with no good answer cached shows the fallback.
+ * on a set-up site a database blip keeps the last good cached setup answer and
+ * this check no longer forces the fallback. The `/404` content below is its own
+ * uncached read, though, and can still fail on its own and draw the fallback.
  */
 async function loadNotFoundContent() {
   try {
