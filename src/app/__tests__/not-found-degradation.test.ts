@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   getPage: vi.fn(),
   buildBody: vi.fn(),
   clubIdentity: vi.fn(),
+  setupState: vi.fn(),
 }));
 
 vi.mock("server-only", () => ({}));
@@ -42,6 +43,7 @@ vi.mock("@/lib/page-content-embeds", () => ({
 }));
 vi.mock("@/lib/public-layout-config", () => ({
   getCachedClubIdentity: mocks.clubIdentity,
+  getCachedWebsiteThemeRenderState: mocks.setupState,
 }));
 vi.mock("@/lib/auth-redirect", () => ({
   buildBookingLoginPath: () => "/login",
@@ -85,6 +87,7 @@ describe("global 404 degrades instead of throwing", () => {
     mocks.getPage.mockResolvedValue(page);
     mocks.buildBody.mockResolvedValue([]);
     mocks.clubIdentity.mockResolvedValue(clubIdentity);
+    mocks.setupState.mockResolvedValue({ isComplete: true });
   });
 
   afterEach(() => {
@@ -119,6 +122,45 @@ describe("global 404 degrades instead of throwing", () => {
 
   it("falls back when there is no /404 page record", async () => {
     mocks.getPage.mockResolvedValue(null);
+    await expectHardcodedFallback();
+  });
+});
+
+/**
+ * Pre-setup, the club's `/404` page must not be read at all (Sekreton
+ * ALP-931). An asset-shaped address the setup gate declines to claim is
+ * rendered by the app, which draws the holding screen, but this file still
+ * ran and its output rode along in the response's page data. Each case fails
+ * on a version of the page that reads the `/404` row before checking setup.
+ */
+describe("global 404 before setup is complete", () => {
+  beforeEach(() => {
+    mocks.getPage.mockResolvedValue(page);
+    mocks.buildBody.mockResolvedValue([]);
+    mocks.clubIdentity.mockResolvedValue(clubIdentity);
+    mocks.setupState.mockResolvedValue({ isComplete: false });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it("draws the hard-coded fallback, not the club's /404 page", async () => {
+    await expectHardcodedFallback();
+  });
+
+  it("does not read the /404 page or anything it embeds", async () => {
+    render(await NotFoundPage());
+    expect(mocks.getPage).not.toHaveBeenCalled();
+    expect(mocks.buildBody).not.toHaveBeenCalled();
+    expect(mocks.clubIdentity).not.toHaveBeenCalled();
+  });
+
+  it("falls back when the setup-state read throws", async () => {
+    // Inside the same guard as every other read: a failure must degrade to
+    // the fallback, never turn the 404 into a 500 or show the club's page.
+    mocks.setupState.mockRejectedValue(new Error("database unreachable"));
     await expectHardcodedFallback();
   });
 });

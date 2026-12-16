@@ -1,6 +1,11 @@
+import { randomUUID } from "node:crypto";
+import type { APIRequestContext } from "@playwright/test";
 import { expect, test } from "../helpers/accessibility";
 import { adminHref } from "../helpers/admin-url";
-import { setSiteSetupComplete } from "../helpers/setup-state";
+import {
+  e2eDatabaseClient,
+  setSiteSetupComplete,
+} from "../helpers/setup-state";
 
 /**
  * The pre-setup gate ON THE WIRE (#2420, review finding F5).
@@ -43,12 +48,96 @@ const SETTLE_MS = 30_000;
 
 test.describe.configure({ mode: "serial" });
 
+// ---------------------------------------------------------------------------
+// The club's published `/404` page text must not ride along pre-setup
+// (Sekreton ALP-931).
+//
+// An asset-shaped address no route serves (`/API/x.png`) is refused by the
+// gate's classifier, so the app renders it and draws the holding screen. The
+// root not-found file used to read the `/404` page on that render too, and
+// its text shipped in the response's page data even though the screen never
+// showed it. The probe writes a unique marker into that page's header text,
+// then greps every raw response for it.
+//
+// Each attempt uses a fresh address: the `[...slug]` catch-all stores its 404
+// responses, and this spec's direct database writes clear nothing, so a
+// repeated address could replay a render made before the state changed. No
+// address contains the marker, so an echoed URL cannot fake a leak.
+// ---------------------------------------------------------------------------
+const RUN_ID = randomUUID().slice(0, 8);
+const LEAK_MARKER = `Alp931LeakMarker${RUN_ID.toUpperCase()}`;
+
+// Text only the hard-coded fallback in `src/app/not-found.tsx` draws. Not
+// "Page Not Found": the starter `/404` page uses that title too.
+const BUILT_IN_NOT_FOUND_TEXT = "or has been moved";
+const HOLDING_SCREEN_TEXT = "Site setup in progress";
+
+let original404HeaderText: string | null = null;
+
+async function set404HeaderText(headerText: string): Promise<string | null> {
+  const prisma = e2eDatabaseClient();
+
+  try {
+    const existing = await prisma.pageContent.findUnique({
+      where: { path: "/404" },
+      select: { headerText: true },
+    });
+    if (!existing) return null;
+
+    await prisma.pageContent.update({
+      where: { path: "/404" },
+      data: { headerText },
+    });
+    return existing.headerText;
+  } finally {
+    await prisma.$disconnect();
+  }
+}
+
+/**
+ * Requests a fresh address per attempt (`build(n)`) until the response is a
+ * pre-setup one: the holding screen, or (for `/_not-found`, which a production
+ * build draws with no site layout) the built-in not-found text. Returns that
+ * response's raw body.
+ */
+async function preSetupBody(
+  request: APIRequestContext,
+  label: string,
+  build: (attempt: number) => string,
+  headers?: Record<string, string>,
+): Promise<string> {
+  let attempt = 0;
+  let body = "";
+
+  await expect
+    .poll(
+      async () => {
+        attempt += 1;
+        body = await (await request.get(build(attempt), { headers })).text();
+        return (
+          body.includes(HOLDING_SCREEN_TEXT) ||
+          body.includes(BUILT_IN_NOT_FOUND_TEXT)
+        );
+      },
+      {
+        timeout: SETTLE_MS,
+        message: `${label} must answer with a pre-setup screen`,
+      },
+    )
+    .toBe(true);
+
+  return body;
+}
+
 test.beforeAll(async () => {
   await setSiteSetupComplete(false);
 });
 
 test.afterAll(async () => {
   await setSiteSetupComplete(true);
+  if (original404HeaderText !== null) {
+    await set404HeaderText(original404HeaderText);
+  }
 });
 
 test("every public address answers 503 with the holding screen", async ({
@@ -131,6 +220,53 @@ test("the operator can still reach everything needed to finish setup", async ({
   expect(health.status()).toBe(200);
 });
 
+test("pre-setup responses carry no published page text", async ({
+  request,
+}) => {
+  original404HeaderText = await set404HeaderText(LEAK_MARKER);
+  expect(
+    original404HeaderText,
+    "the seeded /404 page must exist, or this probe proves nothing",
+  ).not.toBeNull();
+
+  const probes: Array<{
+    label: string;
+    build: (attempt: number) => string;
+    headers?: Record<string, string>;
+  }> = [
+    {
+      label: "/API/<probe>.png",
+      build: (n) => `/API/alp931-probe-${RUN_ID}-${n}.png`,
+    },
+    {
+      label: "/API/missing-page.png",
+      build: (n) => `/API/missing-page-${n}.png`,
+    },
+    {
+      label: "/API/<probe>.png page data (RSC)",
+      build: (n) => `/API/alp931-probe-rsc-${RUN_ID}-${n}.png`,
+      headers: { RSC: "1" },
+    },
+    {
+      label: "/definitely-missing",
+      build: (n) => `/definitely-missing-${n}`,
+    },
+    {
+      label: "/_not-found",
+      build: (n) => `/_not-found?attempt=${n}`,
+    },
+  ];
+
+  for (const { label, build, headers } of probes) {
+    const body = await preSetupBody(request, label, build, headers);
+
+    expect(
+      body,
+      `${label} must not carry the club's /404 page text pre-setup`,
+    ).not.toContain(LEAK_MARKER);
+  }
+});
+
 test("completing setup opens the site again", async ({ request }) => {
   await setSiteSetupComplete(true);
 
@@ -158,4 +294,24 @@ test("completing setup opens the site again", async ({ request }) => {
       message: "a miss must go back to being a real 404 once setup is complete",
     })
     .toBe(404);
+
+  // Control for the page-text probe above: once the site is set up, a missing
+  // image-shaped address draws the club's /404 page, marker and all. Without
+  // this, a probe that never reached the not-found file would pass vacuously.
+  if (original404HeaderText !== null) {
+    let attempt = 0;
+    await expect
+      .poll(
+        async () => {
+          attempt += 1;
+          const url = `/API/alp931-control-${RUN_ID}-${attempt}.png`;
+          return (await (await request.get(url)).text()).includes(LEAK_MARKER);
+        },
+        {
+          timeout: SETTLE_MS,
+          message: "a set-up site must draw the club's /404 page text",
+        },
+      )
+      .toBe(true);
+  }
 });
