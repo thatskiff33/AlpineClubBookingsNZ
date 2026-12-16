@@ -55,6 +55,7 @@ import logger from "@/lib/logger";
 import {
   lockUnjournaledCreditApplicationMembers,
   postBookingLedgerJournal,
+  postGroupSettlementReceipt,
   postUnjournaledBookingCreditApplications,
   type BookingJournalContext,
 } from "@/lib/member-money/doors";
@@ -179,6 +180,7 @@ export async function postGroupSettlementLedgerLines({
     await postBookingLedgerJournal(store, journal, { ...confirmation, event: { kind: "confirmation" } });
     await postUnjournaledBookingCreditApplications(store, journal, confirmation.bookingId);
   }
+  await postGroupSettlementReceipt(store, journal, settlement, shares);
   return written;
 }
 
