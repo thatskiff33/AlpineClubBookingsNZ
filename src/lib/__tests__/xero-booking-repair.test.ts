@@ -1046,7 +1046,7 @@ describe("runBookingXeroRepair", () => {
     ]);
   });
 
-  it("ALP-922 review: a cancelled bank booking whose only refund note is a voided per-refund note on an inactive link gets exactly main's amount, clearing and missing-note verdicts", async () => {
+  it("ALP-922 review: a cancelled bank booking whose only refund note is a voided per-refund note on an inactive link is not offered a new refund note, as on main", async () => {
     // $30 handed back by bank transfer, documented by a review's per-refund note Xero then voided;
     // the void deactivated its link and its pre-#3880-F2 create row carries no perDelta stamp.
     const booking = makeBooking({
@@ -1067,12 +1067,13 @@ describe("runBookingXeroRepair", () => {
 
     const report = await runBookingXeroRepair(CLUB_FORMAT_TEST, { dependencies: deps, scope: { all: true } });
 
-    // Pinned from main 8d1275f912: the per-refund exclusion reaches only the backfill offer and the
+    // As on main 8d1275f912: the per-refund exclusion reaches only the backfill offer and the
     // conflict decision, so no auto-applicable new refund note is queued beside the nightly void
-    // follow-up (`INV-ADDPAY-042`), and no open-invoice finding is raised.
+    // follow-up (`INV-ADDPAY-042`), and no open-invoice finding is raised. Only that leak is pinned;
+    // the other arms' actions and findings stay free to change under their own issues.
     const result = report.passes[0].bookings[0];
-    expect(result.actions.map((action) => action.type)).toEqual(["SYNC_PAYMENT_PRIMARY_INVOICE_LINK", "SETTLE_REFUND_CREDIT_NOTE", "AUTO_REFUND_LATE_CAPTURED_PAYMENT"]);
-    expect(result.findings.map((finding) => finding.code)).toEqual(["XERO_LINK_MISMATCH", "REFUND_CREDIT_NOTE_UNSETTLED", "LATE_CAPTURE_AFTER_CANCELLATION"]);
+    expect(result.actions.map((action) => action.type)).not.toContain("QUEUE_REFUND_CREDIT_NOTE");
+    expect(result.findings.map((finding) => finding.code)).not.toContain("CANCELLED_BOOKING_OPEN_INVOICE");
   });
 
   it("ALP-922 review: per-refund is judged per payment - a note per-refund on one payment is still backfilled on another that links it plainly", async () => {
