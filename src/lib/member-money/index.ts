@@ -43,6 +43,8 @@ export { releaseMemberMoneyRefundReservation } from "./internal/post";
 // M4b operator commands use the same adapter and read-only census as the receipt doors.
 export { postBookingReceipts } from "./internal/booking-receipts";
 export { receiptPopulationPaymentIds, readBookingReceiptCensus } from "./internal/receipt-census";
+// M6a: independent, read-only organiser receipt comparison; historical gaps remain M9's to post.
+export { groupSettlementPopulationIds, readGroupSettlementCensus, type GroupSettlementCensusClass, type GroupSettlementCensusFinding } from "./internal/group-receipt-census";
 
 // M4c operator command: the refund census, the exact reconciliation of stranded reservations and the OPERATOR release.
 export { isRefundReservationOpen, readBookingRefundCensus, reconcileMadeRefundReservations, releaseReservationByOperator, type RefundCensusFinding } from "./internal/refund-census";

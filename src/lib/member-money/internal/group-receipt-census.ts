@@ -1,0 +1,169 @@
+import type { Prisma } from "@prisma/client";
+import { CAPTURE_CASH_ACCOUNTS, CAPTURE_KIND_RECEIPTS, CAPTURE_KINDS, type CaptureKind } from "../../booking-ledger-capture-kinds";
+import { groupSettlementShareKey } from "../../booking-ledger-posting-keys";
+import { ORGANISER_EXTRA_RECEIPT_REASON } from "../../organiser-extra-state";
+import { CAPTURED_TRANSACTION_STATUS_LIST, isCapturedTransactionStatus, isRecordedRefundStatus } from "../../payment-transaction-status";
+import { readMemberMoneyApplicationState } from "./application-read";
+import { memberMoneyApplicationTotals } from "./application-state";
+import { readBookingLiveChargeCents } from "./booking-journal-read";
+import { eventKeyPrefixOf, memberMoneyEventKeys } from "./keys";
+
+export type GroupSettlementCensusClass = "GROUP_RECEIPT_WITHOUT_EVENT" | "GROUP_RECEIPT_AMOUNT_DRIFT"
+  | "GROUP_SHARE_AMOUNT_DRIFT" | "GROUP_SHARE_UNBRIDGED" | "GROUP_SHARE_UNAPPLIED" | "GROUP_REFUND_EXCEEDS_SHARE"
+  | "EXTRA_RECEIPT_WITHOUT_EVENT" | "EXTRA_RECEIPT_AMOUNT_DRIFT" | "EXTRA_RECEIPT_UNBRIDGED"
+  | "EXTRA_DUPLICATE_BOOKING_RECEIPT" | "EXTRA_REVERSED_RECEIPT_LIVE" | "EXTRA_FAILED_RECEIPT_LIVE";
+export interface GroupSettlementCensusFinding {
+  settlementId: string; bookingId: string | null; identity: string; kind: GroupSettlementCensusClass; cents: number;
+}
+type Db = Prisma.TransactionClient;
+type AddFinding = (kind: GroupSettlementCensusClass, bookingId: string | null, identity: string, cents: number) => void;
+
+const RECEIPT_SELECT = { journal: { select: { id: true, reversedBy: { select: { id: true } },
+  lines: { select: { id: true, account: true, side: true, amountCents: true, bookingId: true } } } } } as const;
+type Receipt = NonNullable<Prisma.MemberMoneyEventGetPayload<{ select: typeof RECEIPT_SELECT }>["journal"]>;
+type Share = { id: string; bookingId: string; amountCents: number; kind: string };
+
+/** Includes historical, refunded and archived groups. No date cut-off, provider lookup, lock or posting. */
+export async function groupSettlementPopulationIds(tx: Db): Promise<string[]> {
+  const ids: string[] = [];
+  let cursor: string | undefined;
+  for (;;) {
+    const rows = await tx.groupBookingSettlement.findMany({
+      where: { OR: [{ status: { in: [...CAPTURED_TRANSACTION_STATUS_LIST] } }, { paidAt: { not: null } }] },
+      orderBy: { id: "asc" }, take: 500, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}), select: { id: true },
+    });
+    if (rows.length === 0) break;
+    ids.push(...rows.map((row) => row.id));
+    cursor = rows.at(-1)!.id;
+  }
+  return ids;
+}
+
+/** A bridge is coverage of this exact receivable leg in this receipt, never a second cash posting. */
+async function bridgedTo(tx: Db, legacyLineId: string, journalId: string, creditIds: readonly string[]): Promise<boolean> {
+  if (creditIds.length === 0) return false;
+  const link = await tx.memberMoneySourceLink.findUnique({ where: { bookingLedgerLineId: legacyLineId },
+    select: { journalId: true, postings: { select: { lineId: true, journalId: true } } } });
+  return link?.journalId === journalId && link.postings.some((posting) => posting.journalId === journalId && creditIds.includes(posting.lineId));
+}
+
+async function checkShare(tx: Db, settlementId: string, share: Share, receipt: Receipt | null, legacyRefundCents: number, add: AddFinding): Promise<void> {
+  const credits = receipt?.lines.filter((line) => line.account === "MEMBER_RECEIVABLE" && line.side === "CREDIT" && line.bookingId === share.bookingId) ?? [];
+  const credited = credits.reduce((sum, line) => sum + line.amountCents, 0);
+  if (receipt && (credits.length !== 1 || credited !== share.amountCents)) {
+    add("GROUP_SHARE_AMOUNT_DRIFT", share.bookingId, share.id, share.amountCents - credited);
+  }
+  if (!receipt || !await bridgedTo(tx, share.id, receipt.id, credits.map((line) => line.id))) {
+    add("GROUP_SHARE_UNBRIDGED", share.bookingId, share.id, share.amountCents);
+  }
+  if (!receipt || receipt.reversedBy) {
+    if (legacyRefundCents > share.amountCents) add("GROUP_REFUND_EXCEEDS_SHARE", share.bookingId, share.id, legacyRefundCents - share.amountCents);
+    return;
+  }
+  const state = await readMemberMoneyApplicationState(tx, share.bookingId);
+  const totals = memberMoneyApplicationTotals(state);
+  const collection = await tx.memberMoneyEvent.findUnique({
+    where: { eventKey: memberMoneyEventKeys.groupCollect(settlementId, share.bookingId) },
+    select: { journal: { select: { applications: { select: { sourceLineId: true } } } } },
+  });
+  // A merge can carry this receipt's collection to a stand-in credit. Count that exact collection's sources too.
+  const sources = new Set([...credits.map((line) => line.id), ...(collection?.journal?.applications.map((row) => row.sourceLineId) ?? [])]);
+  const applied = [...sources].reduce((sum, id) => sum + (totals.sources.get(id) ?? 0), 0);
+  const openCharge = await readBookingLiveChargeCents(tx, share.bookingId) - totals.collected;
+  if (openCharge > 0 && credited > applied) add("GROUP_SHARE_UNAPPLIED", share.bookingId, share.id, Math.min(credited - applied, openCharge));
+  const receiptTotals = memberMoneyApplicationTotals({ ...state, reservations: [],
+    sources: state.sources.filter((source) => sources.has(source.id)),
+    applications: state.applications.filter((row) => sources.has(row.sourceLineId)) });
+  // The legacy refund and its journal funding describe the same money, so compare rather than add them.
+  const funded = Math.max(legacyRefundCents, [...receiptTotals.families.values()].reduce((sum, family) => sum + family.funded, 0));
+  if (funded > share.amountCents) add("GROUP_REFUND_EXCEEDS_SHARE", share.bookingId, share.id, funded - share.amountCents);
+}
+
+async function checkExtras(tx: Db, bookingIds: readonly string[], add: AddFinding): Promise<void> {
+  if (bookingIds.length === 0) return;
+  const rows = await tx.paymentTransaction.findMany({
+    where: { payment: { bookingId: { in: [...bookingIds] } }, reason: ORGANISER_EXTRA_RECEIPT_REASON, amountCents: { gt: 0 } },
+    include: { payment: { select: { bookingId: true } } }, orderBy: { id: "asc" },
+  });
+  for (const row of rows) {
+    const bookingId = row.payment.bookingId;
+    const receipt = (await tx.memberMoneyEvent.findUnique({ where: { eventKey: memberMoneyEventKeys.organiserExtraReceipt(row.id) }, select: RECEIPT_SELECT }))?.journal ?? null;
+    const lines = await tx.bookingLedgerLine.findMany({ where: { bookingId, anchorId: row.id, side: "SETTLEMENT", kind: "BANK_RECEIPT" } });
+    const originals = lines.filter((line) => line.reversesLineId === null && line.amountCents > 0);
+    // Older M4b events must also be visible: excluding extras in today's writer cannot erase an old duplicate.
+    const duplicates = await tx.memberMoneyEvent.findMany({
+      where: { eventKey: { startsWith: eventKeyPrefixOf((id) => memberMoneyEventKeys.receipt(row.id, id)) } }, select: RECEIPT_SELECT,
+    });
+    for (const duplicate of duplicates) if (duplicate.journal && !duplicate.journal.reversedBy) {
+      add("EXTRA_DUPLICATE_BOOKING_RECEIPT", bookingId, row.id, row.amountCents);
+    }
+    if (!isCapturedTransactionStatus(row.status)) {
+      if (row.status === "FAILED" && receipt && !receipt.reversedBy) add("EXTRA_FAILED_RECEIPT_LIVE", bookingId, row.id, row.amountCents);
+      continue;
+    }
+    if (!receipt) add("EXTRA_RECEIPT_WITHOUT_EVENT", bookingId, row.id, row.amountCents);
+    else {
+      const debits = receipt.lines.filter((line) => line.side === "DEBIT");
+      const bank = debits.filter((line) => line.account === "BANK").reduce((sum, line) => sum + line.amountCents, 0);
+      const credits = receipt.lines.filter((line) => line.side === "CREDIT" && line.account === "MEMBER_RECEIVABLE" && line.bookingId === bookingId);
+      const credited = credits.reduce((sum, line) => sum + line.amountCents, 0);
+      if (debits.length !== 1 || bank !== row.amountCents || credits.length !== 1 || credited !== row.amountCents || receipt.lines.length !== 2) {
+        add("EXTRA_RECEIPT_AMOUNT_DRIFT", bookingId, row.id, row.amountCents - (bank !== row.amountCents ? bank : credited));
+      }
+      if (receipt.reversedBy) add("EXTRA_REVERSED_RECEIPT_LIVE", bookingId, row.id, row.amountCents);
+    }
+    const liveLines = originals.filter((line) => !lines.some((other) => other.reversesLineId === line.id));
+    const legacyCents = liveLines.reduce((sum, line) => sum + line.amountCents, 0);
+    if (liveLines.length > 0 && (liveLines.length !== 1 || legacyCents !== row.amountCents)) {
+      add("EXTRA_RECEIPT_AMOUNT_DRIFT", bookingId, row.id, row.amountCents - legacyCents);
+    }
+    const creditIds = receipt?.lines.filter((line) => line.account === "MEMBER_RECEIVABLE" && line.side === "CREDIT" && line.bookingId === bookingId).map((line) => line.id) ?? [];
+    if (liveLines.length === 0) add("EXTRA_RECEIPT_UNBRIDGED", bookingId, row.id, row.amountCents);
+    for (const line of liveLines) if (!receipt || !await bridgedTo(tx, line.id, receipt.id, creditIds)) {
+      add("EXTRA_RECEIPT_UNBRIDGED", bookingId, line.id, line.amountCents);
+    }
+  }
+}
+
+/** Independent comparison in the caller's repeatable-read, read-only snapshot. Never invokes a posting door. */
+export async function readGroupSettlementCensus(tx: Db, settlementId: string): Promise<GroupSettlementCensusFinding[]> {
+  const settlement = await tx.groupBookingSettlement.findUniqueOrThrow({ where: { id: settlementId },
+    include: { groupBooking: { select: { joins: { select: { bookingId: true } } } } } });
+  const findings: GroupSettlementCensusFinding[] = [];
+  const add: AddFinding = (kind, bookingId, identity, cents) => { findings.push({ settlementId, bookingId, identity, kind, cents }); };
+  const lines = await tx.bookingLedgerLine.findMany({ where: { anchorKind: "GROUP_SETTLEMENT", anchorId: settlementId,
+    side: "SETTLEMENT", kind: { in: [...CAPTURE_KINDS] }, reversesLineId: null }, orderBy: { id: "asc" } });
+  const shares = lines.filter((line) => line.postingKey === groupSettlementShareKey(settlementId, line.bookingId) && line.amountCents > 0);
+  const receipt = (await tx.memberMoneyEvent.findUnique({ where: { eventKey: memberMoneyEventKeys.groupReceipt(settlementId) }, select: RECEIPT_SELECT }))?.journal ?? null;
+  // An unreconciled legacy share plan writes no shares; #3854's booking-ledger census owns that gap.
+  if (shares.length > 0 || receipt) {
+    if (!receipt) add("GROUP_RECEIPT_WITHOUT_EVENT", null, settlementId, settlement.amountCents);
+    else {
+      const debits = receipt.lines.filter((line) => line.side === "DEBIT");
+      const cash = debits.filter((line) => CAPTURE_CASH_ACCOUNTS.includes(line.account)).reduce((sum, line) => sum + line.amountCents, 0);
+      const expectedCash = shares[0] ? CAPTURE_KIND_RECEIPTS[shares[0].kind as CaptureKind].cash : null;
+      if (receipt.reversedBy || debits.length !== 1 || cash !== settlement.amountCents || debits[0]?.account !== expectedCash
+        || shares.some((share) => CAPTURE_KIND_RECEIPTS[share.kind as CaptureKind].cash !== expectedCash)) {
+        add("GROUP_RECEIPT_AMOUNT_DRIFT", null, settlementId, settlement.amountCents - cash);
+      }
+      const credited = receipt.lines.filter((line) => line.side === "CREDIT" && line.account === "MEMBER_RECEIVABLE").reduce((sum, line) => sum + line.amountCents, 0);
+      if (credited !== settlement.amountCents || receipt.lines.length !== shares.length + 1) {
+        add("GROUP_SHARE_AMOUNT_DRIFT", null, settlementId, settlement.amountCents - credited);
+      }
+    }
+    const refundLines = await tx.bookingLedgerLine.findMany({ where: { anchorKind: "GROUP_SETTLEMENT", anchorId: settlementId,
+      side: "SETTLEMENT", kind: { in: ["CARD_REFUND", "BANK_REFUND"] } }, select: { bookingId: true, amountCents: true } });
+    const cardRefunds = settlement.stripePaymentIntentId ? await tx.paymentRefund.findMany({
+      where: { stripePaymentIntentId: settlement.stripePaymentIntentId },
+      select: { amountCents: true, status: true, payment: { select: { bookingId: true } } },
+    }) : [];
+    for (const share of shares) {
+      const mirrored = Math.max(0, -refundLines.filter((line) => line.bookingId === share.bookingId).reduce((sum, line) => sum + line.amountCents, 0));
+      const card = cardRefunds.filter((row) => row.payment.bookingId === share.bookingId && isRecordedRefundStatus(row.status)).reduce((sum, row) => sum + row.amountCents, 0);
+      await checkShare(tx, settlementId, share, receipt, Math.max(mirrored, card), add);
+    }
+  }
+  const bookingIds = [...new Set([...shares.map((share) => share.bookingId), ...settlement.groupBooking.joins.flatMap((join) => join.bookingId ? [join.bookingId] : [])])];
+  await checkExtras(tx, bookingIds, add);
+  return findings;
+}

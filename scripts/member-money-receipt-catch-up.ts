@@ -1,12 +1,12 @@
-/** Owner-run M4b receipt catch-up. Default: a read-only census; --execute posts missing receipts unapplied. */
+/** Owner-run M4b catch-up and read-only M6a census. Execute posts only M4b's missing receipts unapplied. */
 import { Prisma } from "@prisma/client";
-import { postBookingReceipts, readBookingReceiptCensus, receiptPopulationPaymentIds } from "../src/lib/member-money";
+import { groupSettlementPopulationIds, postBookingReceipts, readBookingReceiptCensus, readGroupSettlementCensus, receiptPopulationPaymentIds } from "../src/lib/member-money";
 import { resolveBookingMoneyPostingContext, isBookingJournalInactive } from "../src/lib/member-money/doors";
 import { prisma } from "../src/lib/prisma";
 
 async function main() {
   const args = process.argv.slice(2);
-  if (args.includes("--help")) { console.log("member-money:receipt-catch-up [--dry-run | --execute]\nDefault: read-only census. Execute: missing receipts and exact reversals only, no applications or provider calls."); return; }
+  if (args.includes("--help")) { console.log("member-money:receipt-catch-up [--dry-run | --execute]\nDefault: read-only census. Execute: missing booking receipts and exact reversals only, no applications or provider calls. Group and organiser-extra receipts are reported read-only in both modes; historical gaps belong to M9."); return; }
   if (args.some((arg) => !["--execute", "--dry-run"].includes(arg)) || args.includes("--execute") && args.includes("--dry-run")) throw new Error("Choose --dry-run or --execute.");
   const context = await resolveBookingMoneyPostingContext();
   if (isBookingJournalInactive(context)) throw new Error("Member-money journal is inactive; no receipt catch-up can run.");
@@ -19,14 +19,17 @@ async function main() {
   if (execute) for (const paymentId of paymentIds) {
     posted += await prisma.$transaction((tx) => postBookingReceipts(tx, context, { paymentId }));
   }
-  const findings = await prisma.$transaction(async (tx) => {
+  const { findings, groupFindings, settlements } = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SET TRANSACTION READ ONLY`;
     const findings = [];
     for (const id of paymentIds) findings.push(...await readBookingReceiptCensus(tx, id));
-    return findings;
+    const settlementIds = await groupSettlementPopulationIds(tx);
+    const groupFindings = [];
+    for (const id of settlementIds) groupFindings.push(...await readGroupSettlementCensus(tx, id));
+    return { findings, groupFindings, settlements: settlementIds.length };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 60_000 });
-  console.log(JSON.stringify({ mode: execute ? "execute" : "dry-run", payments: paymentIds.length, posted, findings }, null, 2));
-  if (findings.some((f) => f.kind === "RECEIPT_WITHOUT_EVENT")) process.exitCode = 2;
+  console.log(JSON.stringify({ mode: execute ? "execute" : "dry-run", payments: paymentIds.length, posted, findings, settlements, groupFindings }, null, 2));
+  if (findings.some((f) => f.kind === "RECEIPT_WITHOUT_EVENT") || groupFindings.length > 0) process.exitCode = 2;
 }
 main().catch((error: unknown) => {
   console.error(error instanceof Error ? error.message : "Receipt catch-up failed");
