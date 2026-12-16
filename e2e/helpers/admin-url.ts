@@ -75,6 +75,32 @@ export function adminUrl(
 }
 
 /**
+ * The query parameter each self-moving list writes into its own address on a
+ * bare load (`replaceOwnSearch`, src/hooks/own-address.ts): Payments its
+ * default date window, Subscriptions its season year. Booking Requests is not
+ * here: a spec opens it on a named `?tab=`, which it never rewrites.
+ */
+const SETTLED_PARAM = {
+  payments: "lastUpdatedFrom",
+  subscriptions: "seasonYear",
+} as const satisfies Partial<Record<AdminPageId, string>>;
+
+/**
+ * The URL expectation for a self-moving list once it has written its own query
+ * (docs/E2E_PLAYWRIGHT.md, flake invariant 9). Opened bare, the page matches
+ * `adminUrl(id)` before its first effect rewrites the address and refetches,
+ * so an assertion made then can read the list it is about to replace. Waiting
+ * on this pattern refuses the bare address. Specs wait rather than open the
+ * settled address because Payments' default window is club-today.
+ */
+export function adminSettledUrl(
+  id: keyof typeof SETTLED_PARAM,
+  live?: boolean,
+): RegExp {
+  return adminUrl(id, { requiredParam: SETTLED_PARAM[id] }, live);
+}
+
+/**
  * An anchored expectation for the URL a page is open at: any origin, exactly
  * `href`'s path (and its query, when it has one), then optionally more query
  * and a fragment. `/admin/payments` matches `/admin/payments?status=failed`

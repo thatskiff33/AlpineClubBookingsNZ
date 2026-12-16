@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "./helpers/accessibility";
-import { adminHref, adminUrlPattern } from "./helpers/admin-url";
+import { adminHref, adminSettledUrl, adminUrlPattern } from "./helpers/admin-url";
 import { storageStatePath } from "./helpers/auth";
 import { E2E_ADMIN } from "./helpers/fixtures";
 import type { BookingRequestPendingCounts } from "@/lib/admin-booking-request-pending-counts";
@@ -130,7 +130,7 @@ test("Payments opened by a full load writes its date range where Back and Forwar
   page,
 }) => {
   await standInForSentry(page);
-  const ownPattern = adminUrlPattern(adminHref("payments"), { requiredParam: "lastUpdatedFrom" });
+  const ownPattern = adminSettledUrl("payments");
 
   await page.goto(adminHref("payments"));
   await expectSettled(page, ownPattern, "Payments");

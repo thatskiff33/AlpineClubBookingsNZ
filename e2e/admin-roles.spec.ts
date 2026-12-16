@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "./helpers/accessibility";
 import { getAdminPage } from "@/lib/admin-hubs";
-import { adminHref, adminUrl } from "./helpers/admin-url";
+import { adminHref, adminSettledUrl, adminUrl } from "./helpers/admin-url";
 import { loginPersona } from "./helpers/auth";
 import { relDateOnly, ROLE_PERSONAS } from "./helpers/fixtures";
 import { expectSkipLinkReachesMain } from "./helpers/skip-link";
@@ -131,7 +131,7 @@ test("treasurer edits finance but is blocked from content", async ({ page }) => 
 
   // In-area: finance = edit (admin finance pages).
   await page.goto(adminHref("payments"));
-  await expect(page).toHaveURL(adminUrl("payments"));
+  await expect(page).toHaveURL(adminSettledUrl("payments"));
   await expectSettled(page, heading(page, "Payments"));
   // FINANCE_ADMIN is a finance manager, so the /finance workspace is reachable.
   await page.goto("/finance");
@@ -159,7 +159,7 @@ test("finance-only viewer reaches Subscriptions without member links", async ({
   // FINANCE_USER is the bundled finance-only boundary: it can read this table
   // while each member stays plain text with no local member route.
   await page.goto(adminHref("subscriptions"));
-  await expect(page).toHaveURL(adminUrl("subscriptions"));
+  await expect(page).toHaveURL(adminSettledUrl("subscriptions"));
   await expectSettled(page, page.getByRole("table", { name: "Subscriptions" }));
   await expect(page.locator(`a[href^="${adminHref("members")}/"]`)).toHaveCount(0);
   const incrementalSync = page.getByRole("button", { name: "Incremental Sync" });
@@ -182,7 +182,7 @@ test("finance-only viewer reaches Subscriptions without member links", async ({
   // finance-area /admin/payments), not the member dashboard. The boundary
   // proven: it cannot reach the members area itself.
   await page.goto(adminHref("members"));
-  await expect(page).toHaveURL(adminUrl("payments"));
+  await expect(page).toHaveURL(adminSettledUrl("payments"));
   await expectSettled(page, heading(page, "Payments"));
 });
 

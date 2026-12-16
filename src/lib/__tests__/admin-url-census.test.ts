@@ -2,7 +2,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { adminHrefPattern, adminUrl, adminUrlPattern } from "../../../e2e/helpers/admin-url";
+import {
+  adminHrefPattern,
+  adminSettledUrl,
+  adminUrl,
+  adminUrlPattern,
+} from "../../../e2e/helpers/admin-url";
 import { adminHref, getAdminPage, resolveAdminHref } from "@/lib/admin-hubs";
 import { buildHrefWithReturnTo } from "@/lib/internal-return-path";
 import { stripComments } from "./support/strip-comments";
@@ -121,6 +126,35 @@ describe("adminUrlPattern", () => {
       adminUrlPattern("/admin/members?tab=a", { requiredParam: "returnTo" }),
     ).toThrow(/requiredParam/);
   });
+});
+
+describe("adminSettledUrl (flake invariant 9)", () => {
+  // The query each self-moving list writes on a bare load, as the page writes it.
+  const settled = [
+    ["payments", "?lastUpdatedFrom=2026-04-01&lastUpdatedTo=2026-07-01", "?lastUpdatedTo=2026-07-01&lastUpdatedFrom=2026-04-01"],
+    ["subscriptions", "?seasonYear=2026", "?status=active&seasonYear=2026"],
+  ] as const;
+
+  it.each(
+    settled.flatMap(([id, query, reordered]) =>
+      [false, true].map((live) => [id, live, query, reordered] as const),
+    ),
+  )(
+    "%s refuses the bare address adminUrl accepts and matches the settled one (live=%s)",
+    (id, live, query, reordered) => {
+      const bare = `${ORIGIN}${resolveAdminHref(getAdminPage(id), live)}`;
+      // What the swapped waits accepted, and so could pass before the page moved.
+      expect(bare).toMatch(adminUrl(id, {}, live));
+      // toHaveURL and waitForURL retry until a match, so this one holds until
+      // the page has written its own query.
+      expect(bare).not.toMatch(adminSettledUrl(id, live));
+      expect(`${bare}${query}`).toMatch(adminSettledUrl(id, live));
+      expect(`${bare}${reordered}`).toMatch(adminSettledUrl(id, live));
+      expect(`${ORIGIN}${resolveAdminHref(getAdminPage(id), !live)}${query}`).not.toMatch(
+        adminSettledUrl(id, live),
+      );
+    },
+  );
 });
 
 describe("adminHrefPattern", () => {

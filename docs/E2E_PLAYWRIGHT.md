@@ -1239,7 +1239,10 @@ in the same document with its address and selected tab, Next's route
 announcer to stay silent through the page's own moves, and focus to stay on
 the tab it was on. A page that moves itself still settles after the first
 assertion can pass: open it on a named tab, or wait for the address it settles
-on, before the three assertions below.
+on, before the three assertions below. For Payments and Subscriptions, which
+write their default window into their own address on a bare load, that wait is
+`expect(page).toHaveURL(adminSettledUrl(id))` (`e2e/helpers/admin-url.ts`),
+which the bare address cannot match.
 On a production build of `3469cb99b2` (Chromium, one worker,
 `--repeat-each=30 --retries=0`) both specs passed 30 of 30 runs per test,
 with none flaky. With `replaceOwnSearch`'s earlier patch check restored (from

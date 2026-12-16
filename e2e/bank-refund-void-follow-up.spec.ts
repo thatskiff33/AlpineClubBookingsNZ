@@ -1,4 +1,5 @@
 import { expect, test } from "./helpers/accessibility";
+import { adminHref, adminSettledUrl } from "./helpers/admin-url";
 
 import { formatBookingReference } from "../src/lib/booking-reference";
 import { answerConfirmItsYou, storageStatePath } from "./helpers/auth";
@@ -23,7 +24,10 @@ test("a treasurer answers a bank refund whose Xero credit note was voided, and i
   // Recording the answer is a listed step-up route (src/lib/step-up-routes.ts);
   // the stored admin sign-in is stale.
   await answerConfirmItsYou(page, E2E_ADMIN.email);
-  await page.goto("/admin/payments");
+  await page.goto(adminHref("payments"));
+  // Payments writes its date window into its own address and reloads the list
+  // (flake invariant 9): wait for that before reading the queue.
+  await expect(page).toHaveURL(adminSettledUrl("payments"));
   const queue = page.getByTestId("manual-refund-task-queue");
   await expect(queue.getByTestId("manual-refund-task-bank-refund-void-intro")).toBeVisible();
   const rowFor = (bookingId: string) => queue.getByRole("listitem").filter({ hasText: `Booking ${formatBookingReference(bookingId)}:` });
