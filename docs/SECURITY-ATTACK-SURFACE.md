@@ -2406,25 +2406,43 @@ lobby TV display (fork hoppers99/AlpineClubBookingsNZ#54) and the global 404 (#2
       computing metadata for a URL with no page. If #2352's static/ISR slices
       land, or a `loading.tsx` is added here, the decision has to move to a
       segment-level guard — this line will not cover it.
-    - **That guard is deliberately gated on setup being complete, and this is a
-      security property rather than a nicety.** The root not-found boundary sits
-      ABOVE `(website)/layout.tsx`, so a `notFound()` raised in
-      `generateMetadata()` escapes the holding screen: on a pre-launch club,
-      unknown paths would answer 404 while published pages still answered 200,
-      which is an enumeration oracle for an unlaunched site's page inventory,
-      and the 404 body would serve database-backed content the club has not
-      opened yet. `generateMetadata()` therefore reads the layout's own cached
-      `ClubTheme` render state (no extra query, and only on the miss path) and
-      keeps the previous title-fallback behaviour while `completedAt` is NULL.
-      **#2420 does not retire that guard, it demotes it.** The setup gate runs
-      in `src/proxy.ts` BEFORE the render, so no ordinary document request
-      reaches this code path pre-setup at all — but the gate answers only for a
-      path `isPublicWebsitePath()` CLAIMS, and asset-extension paths are refused
-      on purpose (a 503 holding screen is a document, which must never answer a
-      request for an image). A URL of that shape that no route serves still
-      reaches this code, and this guard is what stops it raising a 404 that
-      escapes the holding screen. Keep it: same defence-in-depth argument as the
-      layout's retained pre-setup branch.
+    - **That guard is deliberately gated on setup being complete; keep it, but
+      its first stated reason was not borne out.** It was written on the
+      reading that the root not-found boundary sits ABOVE `(website)/layout.tsx`,
+      so a `notFound()` raised in `generateMetadata()` would escape the holding
+      screen and let unknown paths answer 404 while published pages answered
+      200. Observed on a production build with Turbopack and Next 16.5.0
+      (Sekreton ALP-915: E2E run 49666350970 at `63a88de2fc`, and a local build
+      on 16 Dec 2026 with the guard removed):
+      - On a set-up site the 404 screen is drawn INSIDE the website layout, in
+        `main#main-content`, with the site header and footer around it.
+        `e2e/unmatched-url-status.spec.ts` pins this for four website misses.
+      - With the guard removed, the pre-setup misses `/API/x.png` and
+        `/API/missing-page.png` answered 200, `text/html`, with the holding
+        screen drawn and no 404 screen drawn: the same as with the guard in. In
+        this build the guard made no observed difference to the status or to
+        the screen drawn.
+      - The 404 screen's text ("The page you are looking for does not exist.")
+        was in the raw page data of every probed response, guard in or out,
+        including `/about` (a 200 page) and both pre-setup holding screens. Its
+        presence is not a per-address signal.
+      - Not checked: whether the guard makes a difference on another bundler or
+        Next version; any pre-setup address other than the two above, including
+        a published page; and whether the local build's output really lacked
+        the guard (it was built after the change, but the output was not
+        inspected).
+      `generateMetadata()` still calls `setupInProgressMetadata()` first, so a
+      pre-setup hit and miss get the same metadata. **#2420 does not retire the
+      guard, it demotes it.** The setup gate runs in `src/proxy.ts` BEFORE the
+      render, so no ordinary document request reaches this code path pre-setup
+      at all, but the gate answers only for a path `isPublicWebsitePath()`
+      CLAIMS, and asset-extension paths are refused on purpose (a 503 holding
+      screen is a document, which must never answer a request for an image). A
+      URL of that shape that no route serves still reaches this code. Keep the
+      guard as defence in depth, the same argument as the layout's retained
+      pre-setup branch. The 404 screens Next serves with no layout around them
+      (`/_error`, `/_not-found`, `/_next/data/*`), the blank set-up `/API/x.png`
+      404 and a POST to a missing page are tracked as Sekreton ALP-929.
     - The remaining pre-setup soft 404 for PAGE URLs was tracked on **#2420**
       and is now CLOSED — see "The Pre-Setup Gate" below. An unconfigured site
       answers 503 for every public-website address, so the "every URL answers

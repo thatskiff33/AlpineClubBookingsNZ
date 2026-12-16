@@ -181,8 +181,11 @@ longer imports `APP_LOCALE`. `house-shapes.test.ts` carries one
   hands the locale to the zone-free calendar renderings.
 - **In the browser**, `ClubTimeProvider` takes a required `locale` prop beside
   `zone`, the value `ClubFormatProvider` receives. A prop rather than an internal
-  `useClubFormat()` read because the root-404 embeds mount it outside both
-  chromes, where no `ClubFormatProvider` exists.
+  `useClubFormat()` read because the root-404 embeds mount it themselves, and
+  the root 404 is not always inside a chrome component: a website-group miss
+  draws it inside `WebsiteChrome`, but `/_error`, `/_not-found` and
+  `/_next/data/*` draw it under the root layout alone (observed on Turbopack
+  and Next 16.5.0, Sekreton ALP-915; tracked as Sekreton ALP-929).
 - **Emails** read the locale from the same boot-primed cache that gives them
   the club's zone (`email-templates-club-time.ts`, owner decision 2), so their
   date calls are unchanged. `/api/admin/club-format` re-primes that cache after

@@ -101,8 +101,11 @@ const SELF_MOUNTING_SURFACES: Record<string, string> = {
     "purpose (issue #176, ADR-003 section 5), so no mount on this route could " +
     "ever cover all three of its surfaces. See the reasoning block in the page.",
   "src/app/not-found.tsx":
-    "The root 404, which sits outside both public route groups and therefore " +
-    "outside `WebsiteChrome`. It renders `EmbeddedPageContentParts` over " +
+    "The root 404. A website-group miss draws it inside `WebsiteChrome` " +
+    "(Turbopack, Next 16.5.0, Sekreton ALP-915), but `/_error`, " +
+    "`/_not-found` and `/_next/data/*` draw it under the root layout alone " +
+    "(Sekreton ALP-929), outside both chrome components. It renders " +
+    "`EmbeddedPageContentParts` over " +
     "whatever an admin published at that path, and an embedded booking-request " +
     "form reads `useClubFormat()` in the browser since #3565 made the format a " +
     "required argument everywhere - exactly the case the old PROVIDERLESS row " +
@@ -212,8 +215,9 @@ describe("club-format provider mount census (#3564)", () => {
 
   it("a self-mounting surface really mounts, from the persisted reader", () => {
     /*
-      These sit outside both chrome components, so rule 2 above cannot see
-      them — and `/display` is the surface where getting this wrong is least
+      These sit outside both chrome components on at least one address (the
+      root 404 does on `/_error`, `/_not-found` and `/_next/data/*`), so rule 2
+      above cannot see them — and `/display` is the surface where getting this wrong is least
       likely to be noticed, because nobody is standing in front of an
       unattended wall waiting for it to be wrong.
     */

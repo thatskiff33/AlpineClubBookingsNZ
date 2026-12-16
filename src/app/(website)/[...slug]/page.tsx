@@ -222,10 +222,24 @@ function pageSlugFromPath(path: string) {
  * page's seed data in next@16.2.11, so metadata is produced even though the
  * component never runs.
  *
- * `notFound()` is therefore unreachable pre-setup, which is still the right
- * answer for the reason it always was: the root not-found boundary sits ABOVE
- * `(website)/layout.tsx`, so a 404 raised here escapes the holding screen and
- * would serve database-backed 404 content from a site that has not opened.
+ * `notFound()` is therefore unreachable pre-setup. The reason this comment used
+ * to give (the root not-found boundary sits ABOVE `(website)/layout.tsx`, so a
+ * 404 raised here escapes the holding screen) is not what was observed on a
+ * Turbopack build of Next 16.5.0 (Sekreton ALP-915: CI run 49666350970 at
+ * 63a88de2fc, and a local build with this guard removed, 16 Dec 2026):
+ *  • on a set-up site the 404 screen is drawn INSIDE the website layout, in
+ *    `main#main-content`; `e2e/unmatched-url-status.spec.ts` pins that;
+ *  • with this guard removed, `/API/x.png` and `/API/missing-page.png` on a
+ *    pre-setup site still answered 200 with the holding screen and no 404
+ *    screen drawn, so the guard made no observed difference to the status or
+ *    to the screen drawn;
+ *  • the 404 screen's text was in the raw page data of every probed response,
+ *    a 200 page and the pre-setup holding screen included, guard in or out, so
+ *    its presence says nothing about whether an address exists.
+ * Not checked: another bundler or Next version, a pre-setup published page,
+ * or the local build's output itself. The guard stays exactly as it
+ * is, as defence in depth, and it still keeps a hit's and a miss's metadata
+ * identical pre-setup (the uniformity above).
  */
 export async function generateMetadata(
   props: DynamicPageProps,

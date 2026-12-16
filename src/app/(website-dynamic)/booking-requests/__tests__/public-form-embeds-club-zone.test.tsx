@@ -16,10 +16,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * render there is one: `website/website-chrome.tsx` mounts it for both public
  * route groups.
  *
- * The root `src/app/not-found.tsx` is outside both. It renders
- * `EmbeddedPageContentParts` over whatever an admin published at that path, so a
- * `{{booking-requests}}` or `{{school-bookings}}` token on the 404 page would
- * have rendered the form with no provider above it — a thrown error on the one
+ * The root `src/app/not-found.tsx` is not always inside them. For a
+ * website-group miss it is drawn inside `WebsiteChrome` (observed on Turbopack
+ * and Next 16.5.0, Sekreton ALP-915), but `/_error`, `/_not-found` and
+ * `/_next/data/*` draw it under the root layout alone (Sekreton ALP-929). It
+ * renders `EmbeddedPageContentParts` over whatever an admin published at that
+ * path, so a `{{booking-requests}}` or `{{school-bookings}}` token on the 404
+ * page would, on those addresses, render the form with no provider above it — a
+ * thrown error on the one
  * page whose job is to fail gracefully. `club-time-provider-mount-census.test.tsx`
  * reddened the moment the forms were migrated, which is the walk earning its
  * keep; these wrappers are the fix, and `skifield-whakapapa-embed.tsx` is the

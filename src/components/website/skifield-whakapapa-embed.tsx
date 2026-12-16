@@ -17,9 +17,13 @@ import { clubTimeZone } from "@/lib/club-time/server";
  * groups.
  *
  * `/404` IS THE EXCEPTION, and it is the reason for this file. The root
- * `src/app/not-found.tsx` sits outside both website route groups — it renders
- * under `src/app/layout.tsx` alone — and it renders `EmbeddedPageContentParts`
- * over whatever an admin has published at that path. Put a
+ * `src/app/not-found.tsx` renders `EmbeddedPageContentParts` over whatever an
+ * admin has published at that path. For a website-group miss that screen is
+ * drawn inside `WebsiteChrome`, providers included (observed on Turbopack and
+ * Next 16.5.0, Sekreton ALP-915; pinned by `e2e/unmatched-url-status.spec.ts`).
+ * But `/_error`, `/_not-found` and `/_next/data/*` were observed drawing it
+ * under `src/app/layout.tsx` alone (Sekreton ALP-929), and no build guarantees
+ * the website-group placement, so this file keeps its own provider. Put a
  * `{{skifield-whakapapa}}` token on the 404 page and the widget would render
  * with no provider above it, which is a thrown error on the one page whose job
  * is to fail gracefully.
