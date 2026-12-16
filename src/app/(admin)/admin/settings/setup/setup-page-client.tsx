@@ -1,7 +1,10 @@
 "use client";
 
 import { FocusedActionError } from "@/components/focused-action-error";
-import { useActionAttention } from "@/hooks/use-scroll-to-feedback";
+import {
+  useActionAttention,
+  useActionFocusReturn,
+} from "@/hooks/use-scroll-to-feedback";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -161,6 +164,7 @@ export function SetupPageClient({
   const [loadError, setLoadError] = useState("");
   const [finishMessage, setFinishMessage] = useState("");
   const successRef = useRef<HTMLDivElement>(null);
+  const refreshFocusReturn = useActionFocusReturn();
   // Only action failures request attention; background loads use loadError.
   function setError(value: string) {
     setErrorMessage(value);
@@ -177,7 +181,7 @@ export function SetupPageClient({
   const [runningProvider, setRunningProvider] = useState<Provider | null>(null);
   const [providerResults, setProviderResults] = useState<Record<string, ProviderTestResult>>({});
 
-  async function loadSetup() {
+  async function loadSetup(onSettled?: () => void) {
     setLoading(true);
     setLoadError("");
 
@@ -198,6 +202,7 @@ export function SetupPageClient({
       setLoadError(refusalMessageOr(loadFailure, "Failed to load setup readiness"));
     } finally {
       setLoading(false);
+      onSettled?.(); // In the update that re-enables Refresh, not after it.
     }
   }
 
@@ -205,11 +210,12 @@ export function SetupPageClient({
     void loadSetup();
   }, []);
 
-  // The admin's own Refresh retires the last action's error (it described the
-  // old data); the attention key is untouched, so clearing never takes focus.
+  // Refresh retires the last action's (now stale) error without taking focus; it
+  // is disabled while it reloads, so return the focus a browser drops (#5442).
   function refreshSetup() {
+    refreshFocusReturn.capture();
     setErrorMessage("");
-    void loadSetup();
+    void loadSetup(refreshFocusReturn.release);
   }
 
   const allChecks = useMemo(
