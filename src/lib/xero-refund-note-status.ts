@@ -75,14 +75,12 @@ export function isPerDeltaRefundNoteLink(metadata: unknown): boolean {
  * links, and its create rows, which `createXeroCreditNote` stamps `perDelta` as
  * it stamps the link. The booking-repair pass resolves the field from this, so
  * a per-refund note is neither offered as the field nor read as a conflict.
+ * `perDeltaIds` is the caller's, built by `refundNoteIdSetsOf` (ALP-922, `INV-SSOT-002`).
  */
 export function canonicalRefundNoteCandidates<
-  L extends { role: string; xeroObjectId: string; metadata: unknown },
+  L extends { xeroObjectId: string },
   O extends { requestPayload: unknown; xeroObjectId: string | null },
->(fieldNoteId: string | null | undefined, links: L[], operations: O[]) {
-  const perDeltaIds = new Set(
-    links.filter((link) => link.role === "REFUND_CREDIT_NOTE" && isPerDeltaRefundNoteLink(link.metadata)).map((link) => link.xeroObjectId),
-  );
+>(fieldNoteId: string | null | undefined, links: L[], operations: O[], perDeltaIds: ReadonlySet<string>) {
   return {
     fieldObjectId: canonicalRefundNoteFromField(fieldNoteId, perDeltaIds),
     links: links.filter((link) => !perDeltaIds.has(link.xeroObjectId)),
@@ -157,9 +155,12 @@ export async function refundNoteIdSets(
   paymentId: string,
   db: Pick<Prisma.TransactionClient, "xeroObjectLink">,
 ): Promise<{ perDelta: Set<string>; cancelled: Set<string>; active: Set<string> }> {
-  const links = await readRefundNoteLinks(paymentId, db);
-  const idsWhere = (keep: (link: (typeof links)[number]) => boolean) =>
-    new Set(links.filter(keep).map((link) => link.xeroObjectId));
+  return refundNoteIdSetsOf(await readRefundNoteLinks(paymentId, db));
+}
+
+/** ALP-922 (`INV-SSOT-002`): the one place the three sets are built from refund-note links. */
+export function refundNoteIdSetsOf(links: ReadonlyArray<{ xeroObjectId: string; metadata: unknown; active: boolean }>) {
+  const idsWhere = (keep: (link: (typeof links)[number]) => boolean) => new Set(links.filter(keep).map((link) => link.xeroObjectId));
   return {
     perDelta: idsWhere((link) => isPerDeltaRefundNoteLink(link.metadata)),
     cancelled: idsWhere((link) => isRefundCreditNoteLinkCancelledInXero(link.metadata)),
@@ -168,21 +169,20 @@ export async function refundNoteIdSets(
 }
 
 /**
- * For several payments at once (the booking repair's loader), from one read:
- * `refundNoteIdSets(...).cancelled`, and (#4231) the payments with any refund
- * note linked, active or not - a deactivated link is still a note Xero may
- * hold, so a refund request's own note is never offered beside it.
+ * For several payments at once (the booking repair's loader), from one read: `refundNoteIdSets(...).cancelled`,
+ * each payment's own `.perDelta` (ALP-922: a mark on one payment's link, never pooled as a void is), and
+ * (#4231) the payments with any refund note linked, active or not - a deactivated link is still a note
+ * Xero may hold, so a refund request's own note is never offered beside it.
  */
 export async function refundNoteSetsForPayments(
   paymentIds: readonly string[],
   db: Pick<Prisma.TransactionClient, "xeroObjectLink">,
-): Promise<{ cancelled: Set<string>; notedPaymentIds: Set<string> }> {
-  if (paymentIds.length === 0) return { cancelled: new Set(), notedPaymentIds: new Set() };
+): Promise<{ cancelled: Set<string>; perDeltaByPaymentId: Map<string, Set<string>>; notedPaymentIds: Set<string> }> {
+  if (paymentIds.length === 0) return { cancelled: new Set(), perDeltaByPaymentId: new Map(), notedPaymentIds: new Set() };
   const links = await readRefundNoteLinks({ in: [...paymentIds] }, db);
-  return {
-    cancelled: new Set(links.filter((link) => isRefundCreditNoteLinkCancelledInXero(link.metadata)).map((link) => link.xeroObjectId)),
-    notedPaymentIds: new Set(links.map((link) => link.localId)),
-  };
+  const notedPaymentIds = new Set(links.map((link) => link.localId));
+  const perDeltaOf = (paymentId: string) => refundNoteIdSetsOf(links.filter((link) => link.localId === paymentId)).perDelta;
+  return { cancelled: refundNoteIdSetsOf(links).cancelled, perDeltaByPaymentId: new Map([...notedPaymentIds].map((id) => [id, perDeltaOf(id)])), notedPaymentIds };
 }
 
 /**
