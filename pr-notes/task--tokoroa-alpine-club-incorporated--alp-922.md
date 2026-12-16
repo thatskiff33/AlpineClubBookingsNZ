@@ -4,7 +4,7 @@
 
 ## Plan Deviation
 
-- None. Built to the approved Sekreton ALP-922 plan, revision 3, which records review round 1's narrowing (the all-links per-refund set reaches only the field backfill offer and the conflict decision, and is kept per payment). #5837 (ALP-923) had not merged when this round merged main (8d1275f912), so this PR lands first; #5837's `neverCanonicalRefundNoteIds` reaches the one builder, `refundNoteIdSetsOf`, through `refundNoteIdSets`, with no conflict in either order.
+- None
 
 ## Concurrency And Lock Impact
 
