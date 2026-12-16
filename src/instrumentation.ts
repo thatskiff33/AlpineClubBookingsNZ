@@ -1,3 +1,5 @@
+import { shouldReportRequestError } from "@/lib/observability/static-to-dynamic-throttle";
+
 export async function register() {
   if (process.env.NEXT_RUNTIME === "edge") {
     await import("../sentry.edge.config");
@@ -76,6 +78,16 @@ export const onRequestError: InstrumentationOnRequestError = async (
   request,
   context
 ) => {
+  // Sekreton ALP-935: one event per ten minutes for a failed theme read on the
+  // ISR catch-all (docs/SECURITY-ATTACK-SURFACE.md, Pre-Setup Gate).
+  const decision = shouldReportRequestError(
+    error,
+    context.routePath,
+    // Monotonic, so a wall-clock step cannot stretch the window.
+    performance.now()
+  );
+  if (!decision.report) return;
+
   const Sentry = await import("@sentry/nextjs");
 
   Sentry.captureException(error, {
@@ -93,6 +105,9 @@ export const onRequestError: InstrumentationOnRequestError = async (
       // `sentry.server.config.ts` redacts `extra` before anything leaves the
       // process, so the query string here is scrubbed like every other payload.
       path: request.path,
+      ...(decision.suppressedSinceLast === undefined
+        ? {}
+        : { suppressedSinceLast: decision.suppressedSinceLast }),
     },
   });
 };

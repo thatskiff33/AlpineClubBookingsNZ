@@ -1,3 +1,4 @@
+import { connection } from "next/server";
 import { AnalyticsConsent } from "@/components/analytics-consent";
 import { ClubFormatProvider } from "@/components/club-format-provider";
 import { ClubTimeProvider } from "@/components/club-time-provider";
@@ -136,6 +137,14 @@ export async function WebsiteChrome({
     // treatment loadEmailMessageSettings() already gets, and for the same
     // reason: keep the hot path's read set to what it actually renders.
   ]);
+  // Sekreton ALP-935: a failed theme read must never be stored in Next's full
+  // route cache. How Next handles this on each route: docs/SECURITY-ATTACK-SURFACE.md
+  // (Pre-Setup Gate). No try/catch: the throw is what ends the render.
+  if (theme.readFailed) {
+    // Next reports this render with a generic message, so name the cause here.
+    console.warn("[ALP-935] website theme read failed; render not cached");
+    await connection();
+  }
   // Sequenced after the module read on purpose (#2573): Admin -> Modules is the
   // master switch, so a club with analytics off performs no analytics query at all.
   // The resolver never throws — a read failure resolves to `null` and is logged —
@@ -182,18 +191,13 @@ export async function WebsiteChrome({
     // database positively reports an unfinished setup. A failed read falls
     // through to the real site, whose own queries then fail honestly.
     //
-    // That fall-through is bounded by the theme cache never storing a failed
-    // read (Sekreton ALP-933): while any good answer is cached, a blip keeps
-    // serving it, so a pre-setup club keeps this screen; and the first good read
-    // after the outage replaces the failure at once. What remains is a render
-    // with no good entry in Next's data cache (a fresh process or deploy, or the
-    // first render after any public-content save, whose layout revalidation
-    // expires every entry) whose theme read fails while the menu and footer
-    // reads succeed: that render draws the real site. In a production build,
-    // Next's full route cache then serves that page for that address until the
-    // route revalidates (measured about 18 seconds after the database came
-    // back, 16 Dec 2026 (UTC)). Closing it would mean failing closed here,
-    // which F4 ruled out.
+    // That fall-through is bounded twice. The theme cache never stores a failed
+    // read (Sekreton ALP-933), so while a good answer is cached a blip keeps
+    // serving it. And a render that does see a failed read calls `connection()`
+    // above (Sekreton ALP-935), so it is never stored in Next's full route cache.
+    // What that does on each route, the set-up-site trade-off and the one
+    // method it does not cover (follow-up Sekreton ALP-936) are stated once, in
+    // docs/SECURITY-ATTACK-SURFACE.md (Pre-Setup Gate).
     //
     // DB-first contact address (C6 #1985): resolved only when the pre-setup
     // fallback screen actually renders, so the hot path adds no extra query on
