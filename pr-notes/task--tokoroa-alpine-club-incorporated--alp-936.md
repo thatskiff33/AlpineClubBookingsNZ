@@ -1,6 +1,6 @@
 ## Plan Deviation
 
-- None - implementation follows the revised Sekreton ALP-936 plan. The branch already starts at the #5851 merge. Validation covers the proxy directly, not disclosure probes on an unpatched production build.
+- None - implementation follows Sekreton ALP-936 plan revision 4. The branch already starts at the #5851 merge. Revision 4 replaced revision 3's "do not extend the reproduction script" line, on the lane's fix list 1: `scripts/dev/alp-933-repro.sh` now has a cold phase (f) of method and content-type probes, run by the lane on its own host against a local production build, before and after this change. Not run in the task sandbox (no build there).
 
 ## Concurrency And Lock Impact
 

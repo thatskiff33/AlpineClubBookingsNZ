@@ -25,7 +25,12 @@
 # probe every 2 s for 20 s; (e) restart the server with the table away, probe,
 # put it back, probe. Each probe requests `/API/x.png` plainly and with
 # `RSC: 1` (following its redirect), and counts the holding-screen text, the
-# menu titles, `FooterShell` and a banner marker in the body.
+# menu titles, `FooterShell` and a banner marker in the body. Phase (f)
+# (Sekreton ALP-936) restarts the server with the table away and, on a cold
+# process, sends GET, POST form-urlencoded, POST multipart, POST JSON, POST
+# text/plain, POST with `Next-Action: x` and PUT form-urlencoded to
+# `/API/x.png` and `/dashboard/nope`, logging status, bytes, cache-control and
+# the same counts for each. Run it before and after the proxy change.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -140,6 +145,39 @@ probe() { # $1 = phase label
   done
 }
 
+# Sekreton ALP-936: one request per method and body shape, logged with its
+# status, size, cache-control and chrome counts.
+method_probe() { # $1 phase label, $2 shape, $3 path
+  local label=$1 shape=$2 path=$3 tag body hdr status size cc menu_hits t c
+  local args=()
+  case "$shape" in
+    get) args=(-X GET) ;;
+    post-form) args=(-X POST -H 'Content-Type: application/x-www-form-urlencoded' --data-raw 'a=1') ;;
+    post-multipart) args=(-X POST -F 'a=1') ;;
+    post-json) args=(-X POST -H 'Content-Type: application/json' --data-raw '{"a":1}') ;;
+    post-text) args=(-X POST -H 'Content-Type: text/plain' --data-raw 'a=1') ;;
+    post-next-action) args=(-X POST -H 'Next-Action: x' -H 'Content-Type: text/plain' --data-raw '[]') ;;
+    put-form) args=(-X PUT -H 'Content-Type: application/x-www-form-urlencoded' --data-raw 'a=1') ;;
+    *) echo "unknown shape $shape" >&2; return 1 ;;
+  esac
+  tag=$(printf '%s' "$path" | tr -c 'A-Za-z0-9' '_')
+  body=$OUT/bodies/$label-$shape-$tag.html
+  hdr=$OUT/bodies/$label-$shape-$tag.headers
+  : > "$body"  # curl writes no file for an empty body
+  read -r status size < <(curl -s "${args[@]}" -D "$hdr" -o "$body" \
+    -w '%{http_code} %{size_download}\n' "$BASE_URL$path")
+  cc=$({ grep -i '^cache-control:' "$hdr" || true; } | tail -n 1 | cut -d: -f2- | tr -d '\r' | sed 's/^ *//')
+  menu_hits=0
+  for t in "${MENU[@]}"; do
+    c=$(count "$t" "$body")
+    menu_hits=$((menu_hits + c))
+  done
+  printf '%s %-12s %-16s %-16s status=%s bytes=%s cache-control=%s holding=%s menu=%s footer=%s banner=%s\n' \
+    "$(date -u +%FT%T.%3NZ)" "$label" "$shape" "$path" "$status" "$size" "${cc:-none}" \
+    "$(count 'Site setup in progress' "$body")" "$menu_hits" \
+    "$(count 'FooterShell' "$body")" "$(count 'ALP933-BANNER-MARKER' "$body")" | tee -a "$LOG"
+}
+
 start_server
 probe a-baseline
 table_off; echo "renamed off $(date -u +%T)" | tee -a "$LOG"
@@ -154,4 +192,15 @@ start_server
 probe e-cold-off
 restore_table; echo "renamed back $(date -u +%T)" | tee -a "$LOG"
 probe e-cold-back
+stop_server
+# (f) Sekreton ALP-936: a cold process with the table away. start_server's
+# readiness GET is the only earlier request, so no good theme is cached.
+table_off; echo "f: renamed off, restarting $(date -u +%T)" | tee -a "$LOG"
+start_server
+for path in /API/x.png /dashboard/nope; do
+  for shape in get post-form post-multipart post-json post-text post-next-action put-form; do
+    method_probe f-cold-off "$shape" "$path"
+  done
+done
+restore_table; echo "renamed back $(date -u +%T)" | tee -a "$LOG"
 echo "log: $LOG"

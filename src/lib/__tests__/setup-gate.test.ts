@@ -1075,6 +1075,7 @@ describe("the proxy applies the gate end to end", () => {
     ["POST", "/x.png"],
     ["POST", "/wp-content/u/x.PNG"],
     ["POST", "/api/x.png"],
+    ["POST", "/dashboard/nope"],
   ])("leaves %s %s to its existing route before setup", async (method, url) => {
     setupIncomplete();
     const response = await proxy(request(url, { method }));

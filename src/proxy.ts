@@ -249,10 +249,11 @@ const API_NAMESPACE_ANY_CASE_PATTERN = /^\/api(?:\/|$)/i;
  *
  * Odd-cased `/API/` image paths are the exception: the rewrite excludes the API
  * prefix case-insensitively, but API handlers match only lowercase `/api`.
- * If the setup gate lets the request through, the CMS can render a document.
+ * The setup gate never claims these paths, so GET and HEAD reach the CMS
+ * render whatever the setup state, and that render can produce a document.
  * `asset-url-404.test.ts` checks that routing distinction against Next's rewrites.
  *
- * For requests that reach a render, this predicate governs both
+ * For every request the proxy passes through, this predicate governs both
  * whether to write the private-only directive ({@link getPrivateOnlyCacheControl})
  * and whether to write a cookie at all. That is what holds the #2578 invariant
  * structurally rather than by coincidence: **the proxy never emits a `Set-Cookie` on
@@ -298,9 +299,7 @@ function isPageShapedPath(path: string): boolean {
 
 /** Neither the asset rewrite nor an API handler claims this path. See SECURITY-ATTACK-SURFACE.md (Pre-Setup Gate). */
 function isUnroutedAssetShapedApiPath(path: string): boolean {
-  return PROXY_ASSET_SHAPE_PATTERN.test(path)
-    && API_NAMESPACE_ANY_CASE_PATTERN.test(path)
-    && !isApiHandlerPath(path);
+  return PROXY_ASSET_SHAPE_PATTERN.test(path) && isPageShapedPath(path);
 }
 
 /** Does this request carry a next-auth session cookie of any supported shape? */
