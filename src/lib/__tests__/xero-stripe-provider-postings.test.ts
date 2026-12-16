@@ -168,7 +168,7 @@ const transferDoc = (over: Record<string, unknown> = {}) => ({
 });
 
 /** The outcome the run recorded: what `completeXeroSyncOperation` got, or null. */
-const completed = () => (h.completeXeroSyncOperation.mock.calls[0] as unknown[] | undefined)?.[1] as { responsePayload: Record<string, unknown>; extraLinks: Array<{ role: string }> } | undefined;
+const completed = () => (h.completeXeroSyncOperation.mock.calls[0] as unknown[] | undefined)?.[1] as { responsePayload: Record<string, unknown>; extraLinks: Array<{ role: string; metadata: Record<string, unknown> }> } | undefined;
 const cancelWrites = () => h.prisma.xeroSyncOperation.updateMany.mock.calls.filter(([args]) => args.data.status === "CANCELLED");
 const checkpoints = () => h.prisma.xeroSyncOperation.updateMany.mock.calls.filter(([args]) => args.data.requestPayload !== undefined)
   .map(([args]) => args.data.requestPayload as StripeXeroPostingPayload);
@@ -280,7 +280,7 @@ describe("a switched-off fee whose fee account or tax category was unmapped sinc
     h.state.settings = { postFrom: null, stripeContactId: null };
     h.findXeroSpendReceiveByReference.mockResolvedValue([spendDoc()]);
     await poster.runStripeXeroPostingOperation(claim, { ...FEE, sentDocumentDate: "2026-10-30" }, "post-1");
-    const link = completed()!.extraLinks[0] as { metadata: Record<string, unknown> };
+    const link = completed()!.extraLinks[0];
     for (const facts of [completed()!.responsePayload, link.metadata]) {
       expect(facts).not.toHaveProperty("taxType");
       expect(facts).not.toHaveProperty("accountCode");
