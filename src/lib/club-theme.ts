@@ -222,6 +222,10 @@ export async function saveClubThemeStyle(input: ClubThemeStyleInput) {
   return adminThemeAnswer(theme);
 }
 
+/** The values a failed theme read renders (Sekreton ALP-933): one source for
+ * both the returned `values` and the memoised failed-read stylesheets. */
+const READ_FAILED_THEME_VALUES = normaliseThemeValues(DEFAULT_CLUB_THEME_VALUES);
+
 /**
  * `readFailed` exists because `isComplete: false` used to mean two different
  * things (#2420 review finding F4): "the database says this club has not
@@ -248,7 +252,12 @@ export async function getWebsiteThemeRenderState() {
     .catch(() => READ_FAILED);
   const readFailed = theme === READ_FAILED;
   const row = readFailed ? null : (theme as Exclude<typeof theme, symbol>);
-  const values = normaliseThemeValues(row ?? DEFAULT_CLUB_THEME_VALUES);
+  // A failed read renders the one shared set of default values, so the values
+  // returned and the memoised stylesheets below cannot diverge. An absent row
+  // (no read failure) still normalises the defaults here, as before.
+  const values = readFailed
+    ? READ_FAILED_THEME_VALUES
+    : normaliseThemeValues(row ?? DEFAULT_CLUB_THEME_VALUES);
   // A failed read renders the default palette from its own slot, so it never
   // evicts the club's real stylesheets, which the next good read reuses.
   const { css, appCss } = readFailed
@@ -313,9 +322,7 @@ let readFailedStylesheets: ReturnType<typeof buildThemeStylesheets> | null =
   null;
 
 function readFailedThemeStylesheets() {
-  readFailedStylesheets ??= buildThemeStylesheets(
-    normaliseThemeValues(DEFAULT_CLUB_THEME_VALUES),
-  );
+  readFailedStylesheets ??= buildThemeStylesheets(READ_FAILED_THEME_VALUES);
   return readFailedStylesheets;
 }
 
