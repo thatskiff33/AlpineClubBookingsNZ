@@ -168,13 +168,16 @@ const MENU_PROBE_PAGE = "/about";
 // data's JSON `"href":"/about"`.
 const MENU_PATH_NEEDLE = `"${MENU_PROBE_PAGE}"`;
 
+// Also the probe the settle poll below waits on.
+const LOGIN_CHROME_PROBE: SingleProbe = {
+  label: "/login",
+  build: (n) => `/login?attempt=menu-${RUN_ID}-${n}`,
+  expectedStatus: 200,
+  expectedText: "Sign in to your account to manage bookings",
+};
+
 const SIGN_IN_CHROME_PROBES: SingleProbe[] = [
-  {
-    label: "/login",
-    build: (n) => `/login?attempt=menu-${RUN_ID}-${n}`,
-    expectedStatus: 200,
-    expectedText: "Sign in to your account to manage bookings",
-  },
+  LOGIN_CHROME_PROBE,
   {
     label: "/login page data (RSC)",
     build: (n) => `/login?attempt=menu-rsc-${RUN_ID}-${n}`,
@@ -426,7 +429,7 @@ test("pre-setup sign-in pages carry no club menu", async ({ request }) => {
   // The layout reads the setup state through its own 15-second cache, apart
   // from the gate's, so the first probe waits for it to drop the menu. A
   // fresh address per attempt, as above.
-  const [first] = SIGN_IN_CHROME_PROBES;
+  const first = LOGIN_CHROME_PROBE;
   let attempt = 0;
   await expect
     .poll(
