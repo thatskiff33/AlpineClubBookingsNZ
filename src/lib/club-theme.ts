@@ -252,7 +252,7 @@ export async function getWebsiteThemeRenderState() {
   // A failed read renders the default palette from its own slot, so it never
   // evicts the club's real stylesheets, which the next good read reuses.
   const { css, appCss } = readFailed
-    ? readFailedThemeStylesheets(values)
+    ? readFailedThemeStylesheets()
     : themeStylesheets(values);
 
   return {
@@ -312,8 +312,10 @@ function buildThemeStylesheets(values: ClubThemeValues) {
 let readFailedStylesheets: ReturnType<typeof buildThemeStylesheets> | null =
   null;
 
-function readFailedThemeStylesheets(defaultValues: ClubThemeValues) {
-  readFailedStylesheets ??= buildThemeStylesheets(defaultValues);
+function readFailedThemeStylesheets() {
+  readFailedStylesheets ??= buildThemeStylesheets(
+    normaliseThemeValues(DEFAULT_CLUB_THEME_VALUES),
+  );
   return readFailedStylesheets;
 }
 

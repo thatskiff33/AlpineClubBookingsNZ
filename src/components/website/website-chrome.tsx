@@ -189,8 +189,11 @@ export async function WebsiteChrome({
     // with no good entry in Next's data cache (a fresh process or deploy, or the
     // first render after any public-content save, whose layout revalidation
     // expires every entry) whose theme read fails while the menu and footer
-    // reads succeed: that one render draws the real site. Closing it would
-    // mean failing closed here, which F4 ruled out.
+    // reads succeed: that render draws the real site. In a production build,
+    // Next's full route cache then serves that page for that address until the
+    // route revalidates (measured about 18 seconds after the database came
+    // back, 17 Dec 2026). Closing it would mean failing closed here, which F4
+    // ruled out.
     //
     // DB-first contact address (C6 #1985): resolved only when the pre-setup
     // fallback screen actually renders, so the hot path adds no extra query on
