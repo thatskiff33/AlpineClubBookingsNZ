@@ -2,6 +2,7 @@ import { headers } from "next/headers";
 import { AppProviders } from "@/components/app-providers";
 import { SiteBanners } from "@/components/site-banners";
 import { ThemeSwitcher } from "@/components/theme-switcher";
+import { PreSetupHeader } from "@/components/pre-setup-header";
 import { WebsiteHeader } from "@/components/website-header";
 import { WebsiteFooter } from "@/components/website-footer";
 import { SkipToMainLink } from "@/components/skip-to-main-link";
@@ -66,6 +67,20 @@ export default async function PublicLayout({
     getCachedClubIdentity(),
   ]);
   const liveClubIdentity = { ...clubIdentity, lodgeCapacity };
+  // The setup gate (`src/proxy.ts`) leaves these pages open before setup so the
+  // operator can sign in and finish it, so this layout must not hand out what
+  // the gate's 503 hides everywhere else: the header menu lists every published
+  // page with its path, and the banners and footer are club content (Sekreton
+  // ALP-934, #2420 F1). Until setup is complete the pages draw the logo and club
+  // name only.
+  //
+  // This FAILS CLOSED on a failed read, unlike the shared website chrome's
+  // deliberate fail-open (`src/components/website/website-chrome.tsx`, #2420
+  // F4). There the closed answer is a 200 claiming the club is mid-setup, which
+  // `/`'s browser cache would repeat after a blip. Here it claims nothing (the
+  // page just draws less), and this group is `force-dynamic` and never stored,
+  // so a blip costs one request its menu, banners and footer.
+  const siteOpen = theme.isComplete && !theme.readFailed;
   const requestHeaders = await headers();
   const nonce = requestHeaders.get(CSP_NONCE_HEADER) ?? undefined;
 
@@ -79,11 +94,20 @@ export default async function PublicLayout({
           data-site-style="club-theme"
         />
         <SkipToMainLink />
-        <SiteBanners banners={siteBanners} />
-        <WebsiteHeader
-          logoUrl={theme.logoUrl}
-          logoDataUrl={theme.logoDataUrl}
-        />
+        {siteOpen ? (
+          <>
+            <SiteBanners banners={siteBanners} />
+            <WebsiteHeader
+              logoUrl={theme.logoUrl}
+              logoDataUrl={theme.logoDataUrl}
+            />
+          </>
+        ) : (
+          <PreSetupHeader
+            logoUrl={theme.logoUrl}
+            logoDataUrl={theme.logoDataUrl}
+          />
+        )}
         <main className="flex-1" id="main-content" tabIndex={-1}>
           <div className="mx-auto flex w-full max-w-7xl justify-end px-4 pt-4 sm:px-6 lg:px-8">
             <ThemeSwitcher className="w-full max-w-sm" />
@@ -92,10 +116,12 @@ export default async function PublicLayout({
             {children}
           </div>
         </main>
-        <WebsiteFooter
-          logoUrl={theme.logoUrl}
-          logoDataUrl={theme.logoDataUrl}
-        />
+        {siteOpen ? (
+          <WebsiteFooter
+            logoUrl={theme.logoUrl}
+            logoDataUrl={theme.logoDataUrl}
+          />
+        ) : null}
         {/*
           NO analytics runtime here, and that is the safe-route policy enforced in
           code rather than documented (#2573, owner decision section 7).
