@@ -75,8 +75,7 @@ export function isPerDeltaRefundNoteLink(metadata: unknown): boolean {
  * links, and its create rows, which `createXeroCreditNote` stamps `perDelta` as
  * it stamps the link. The booking-repair pass resolves the field from this, so
  * a per-refund note is neither offered as the field nor read as a conflict.
- * `perDeltaIds` is the caller's per-refund set, built by `refundNoteIdSetsOf`
- * (ALP-922, `INV-SSOT-002`): never worked out here from `links`.
+ * `perDeltaIds` is the caller's, built by `refundNoteIdSetsOf` (ALP-922, `INV-SSOT-002`).
  */
 export function canonicalRefundNoteCandidates<
   L extends { xeroObjectId: string },
@@ -170,12 +169,10 @@ export function refundNoteIdSetsOf(links: ReadonlyArray<{ xeroObjectId: string; 
 }
 
 /**
- * For several payments at once (the booking repair's loader), from one read:
- * `refundNoteIdSets(...).cancelled`, each payment's own `refundNoteIdSets(...).perDelta`
- * (ALP-922: per-refund is a mark on one payment's link, not on the note, so it is
- * never pooled across payments as a void is), and (#4231) the payments with any
- * refund note linked, active or not - a deactivated link is still a note Xero may
- * hold, so a refund request's own note is never offered beside it.
+ * For several payments at once (the booking repair's loader), from one read: `refundNoteIdSets(...).cancelled`,
+ * each payment's own `.perDelta` (ALP-922: a mark on one payment's link, never pooled as a void is), and
+ * (#4231) the payments with any refund note linked, active or not - a deactivated link is still a note
+ * Xero may hold, so a refund request's own note is never offered beside it.
  */
 export async function refundNoteSetsForPayments(
   paymentIds: readonly string[],
@@ -184,10 +181,8 @@ export async function refundNoteSetsForPayments(
   if (paymentIds.length === 0) return { cancelled: new Set(), perDeltaByPaymentId: new Map(), notedPaymentIds: new Set() };
   const links = await readRefundNoteLinks({ in: [...paymentIds] }, db);
   const notedPaymentIds = new Set(links.map((link) => link.localId));
-  const perDeltaByPaymentId = new Map(
-    [...notedPaymentIds].map((paymentId) => [paymentId, refundNoteIdSetsOf(links.filter((link) => link.localId === paymentId)).perDelta]),
-  );
-  return { cancelled: refundNoteIdSetsOf(links).cancelled, perDeltaByPaymentId, notedPaymentIds };
+  const perDeltaOf = (paymentId: string) => refundNoteIdSetsOf(links.filter((link) => link.localId === paymentId)).perDelta;
+  return { cancelled: refundNoteIdSetsOf(links).cancelled, perDeltaByPaymentId: new Map([...notedPaymentIds].map((id) => [id, perDeltaOf(id)])), notedPaymentIds };
 }
 
 /**

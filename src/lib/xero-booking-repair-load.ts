@@ -581,8 +581,7 @@ export async function loadAuditData(
     paymentLinks: booking.payment
       ? linksByLocalKey.get(makeLocalKey("Payment", booking.payment.id)) ?? []
       : [],
-    cancelledRefundNoteIds,
-    perRefundNoteIds: (booking.payment && perDeltaByPaymentId.get(booking.payment.id)) ?? new Set<string>(),
+    cancelledRefundNoteIds, perRefundNoteIds: (booking.payment && perDeltaByPaymentId.get(booking.payment.id)) ?? new Set<string>(),
     paymentRefundPaymentLinks: booking.payment
       ? refundPaymentLinks.filter((link) => link.localModel === "Payment" && link.localId === booking.payment!.id)
       : [],

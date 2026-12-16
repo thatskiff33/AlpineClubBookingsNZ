@@ -29,6 +29,7 @@ import {
   getBlockingOperation,
   isStuckOperation,
   paymentNoteAnswersInvoice,
+  resolvePaymentRefundCreditNotes,
   resolveObjectFromCandidates,
 } from "./xero-booking-repair-object-resolution";
 import {
@@ -104,7 +105,6 @@ import {
 } from "@/lib/xero-operation-outbox-payload";
 import { formatDateOnly } from "@/lib/date-only";
 import { recordedPrimaryInvoiceSettlement } from "@/lib/booking-primary-invoice-claim";
-import { canonicalRefundNoteCandidates, REFUND_CREDIT_NOTE_LINK_WHERE, refundNoteIdSetsOf } from "@/lib/xero-refund-note-status";
 import { addRefundCreditNoteAmountFindings } from "./xero-booking-repair-refund-note-coverage";
 import {
   decideLateCapture,
@@ -1436,24 +1436,8 @@ export function classifyBookingContext(
     }
   }
 
-  // #3880 F1: never a per-refund note, as the field or as a conflict with it.
-  const resolveRefundCreditNote = (perDeltaIds: ReadonlySet<string>) =>
-    payment
-      ? resolveObjectFromCandidates({
-          ...canonicalRefundNoteCandidates(payment.xeroRefundCreditNoteId, paymentLinks, paymentOperations, perDeltaIds),
-          xeroObjectType: "CREDIT_NOTE",
-          role: "REFUND_CREDIT_NOTE",
-          entityType: "CREDIT_NOTE",
-          operationType: "CREATE",
-        })
-      : null;
-  // The note the amount, clearing and missing-note arms read: per-refund judged from the active links.
-  const refundCreditNote = resolveRefundCreditNote(
-    refundNoteIdSetsOf(paymentLinks.filter((link) => link.role === REFUND_CREDIT_NOTE_LINK_WHERE.role)).perDelta,
-  );
-  // ALP-922 (`INV-SSOT-002`): the conflict decision and the field backfill judge per-refund
-  // notes from the payment's links active or not, as the pointer adoption does.
-  const canonicalRefundNote = resolveRefundCreditNote(context.perRefundNoteIds);
+  // #3880 F1, ALP-922: `canonicalRefundNote` feeds only the conflict decision and the backfill.
+  const { refundCreditNote, canonicalRefundNote } = resolvePaymentRefundCreditNotes(payment, paymentLinks, paymentOperations, context.perRefundNoteIds);
 
   // `INV-ADDPAY-041`: a voided note is never the payment's note - no conflict, no field backfill.
   const refundNoteConflicts = canonicalRefundNote?.conflicts.filter((id) => !context.cancelledRefundNoteIds.has(id)) ?? [];
