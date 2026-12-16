@@ -306,16 +306,9 @@ describe("Setup action attention", () => {
       const finish = await findEnabledButton("Mark Setup Complete");
       const status = finishStatus();
       expect(status).toBeEmptyDOMElement();
-      const completed = {
-        ...setup,
-        progress: {
-          ...setup.progress,
-          completedAt: "2026-07-01T00:00:00.000Z",
-        },
-      };
       fetchMock
         .mockResolvedValueOnce(response({}))
-        .mockResolvedValue(response(completed));
+        .mockResolvedValue(response(completedSetup));
       fireEvent.click(finish);
       await waitFor(() =>
         expect(status).toHaveTextContent("Setup has been marked complete."),
@@ -325,7 +318,7 @@ describe("Setup action attention", () => {
       refresh.focus();
       fetchMock.mockImplementationOnce(async () => {
         await replyDelay(delayMs);
-        return response(completed);
+        return response(completedSetup);
       });
       fireEvent.click(refresh);
       await waitFor(() => expect(refresh).toBeEnabled());
@@ -337,10 +330,7 @@ describe("Setup action attention", () => {
   it("drops the finish notice when a refresh finds setup reopened", async () => {
     mount();
     const finish = await findEnabledButton("Mark Setup Complete");
-    const completed = response({
-      ...setup,
-      progress: { ...setup.progress, completedAt: "2026-07-01T00:00:00.000Z" },
-    });
+    const completed = response(completedSetup);
     fetchMock.mockResolvedValueOnce(response({})).mockResolvedValueOnce(completed);
     fireEvent.click(finish);
     const status = finishStatus();
@@ -357,15 +347,7 @@ describe("Setup action attention", () => {
   });
 
   it("shows saved completion as a banner without announcing it on load", async () => {
-    fetchMock.mockResolvedValue(
-      response({
-        ...setup,
-        progress: {
-          ...setup.progress,
-          completedAt: "2026-07-01T00:00:00.000Z",
-        },
-      }),
-    );
+    fetchMock.mockResolvedValue(response(completedSetup));
     mount();
     await screen.findByText("Setup has been marked complete.");
     expect(finishStatus()).toBeEmptyDOMElement();

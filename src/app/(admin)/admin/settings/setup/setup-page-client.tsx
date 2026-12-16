@@ -178,8 +178,8 @@ export function SetupPageClient({
     successTarget: successRef,
   });
   // Every action below is disabled while its request runs, so each returns the
-  // focus a browser drops (#5442). Declared after useActionAttention so a
-  // failure or finish notice takes focus first and the return moves nothing.
+  // focus a browser drops (#5442). returnFocus moves focus only when it is on
+  // the page root, so a failure alert or finish notice that took it is kept.
   const providerFocusReturn = useActionFocusReturn();
   const progressFocusReturn = useActionFocusReturn();
   const finishFocusReturn = useActionFocusReturn();
