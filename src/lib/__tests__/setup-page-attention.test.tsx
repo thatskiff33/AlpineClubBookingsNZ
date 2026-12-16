@@ -7,8 +7,11 @@ import { emptyAdminPermissionMatrix } from "@/lib/admin-permissions";
 import type { FeatureFlags } from "@/config/schema";
 import {
   expectRecoveryAlertToHoldFocus,
+  expectToHoldFocus,
   installScrollIntoViewSpy,
   removeScrollIntoViewSpy,
+  replyDelay,
+  REPLY_SPEEDS,
 } from "./helpers/focus";
 
 // An editor: the write buttons are gated on support edit access (#4971).
@@ -149,65 +152,86 @@ describe("Setup action attention", () => {
     );
   });
 
-  it("retires an action error when the admin refreshes, without moving focus", async () => {
-    mount();
-    const button = await screen.findByRole("button", { name: "Test email" });
-    const alert = document.getElementById("setup-error");
-    fetchMock.mockResolvedValueOnce(
-      response({ error: "Action failed" }, false),
-    );
-    fireEvent.click(button);
-    await expectRecoveryAlertToHoldFocus(alert);
-    expect(alert).toHaveTextContent("Action failed");
-    const refresh = screen.getByRole("button", { name: "Refresh" });
-    refresh.focus();
-    fireEvent.click(refresh);
-    await waitFor(() => expect(alert).toBeEmptyDOMElement());
-    await waitFor(() => expect(refresh).toBeEnabled());
-    expect(document.activeElement).toBe(refresh);
-    expect(scroll).toHaveBeenCalledTimes(1);
-  });
-
-  it("announces and positions an explicit finish, but does not position on a passive refresh", async () => {
-    const scrollTo = vi.fn();
-    const { container } = render(
-      <div style={{ overflowY: "auto" }}>
-        <SetupPageClient
-          permissionMatrix={{
-            ...emptyAdminPermissionMatrix(),
-            support: "edit",
-          }}
-          features={{} as FeatureFlags}
-        />
-      </div>,
-    );
-    Object.assign(container.firstElementChild!, { scrollTo });
-    const finish = await findEnabledButton("Mark Setup Complete");
-    const status = finishStatus();
-    expect(status).toBeEmptyDOMElement();
-    fetchMock
-      .mockResolvedValueOnce(response({}))
-      .mockResolvedValue(
-        response({
-          ...setup,
-          progress: {
-            ...setup.progress,
-            completedAt: "2026-07-01T00:00:00.000Z",
-          },
-        }),
+  // Refresh is disabled while it reloads, which drops focus to <body> on a
+  // reply slower than jsdom's rendering tick (#5442); it must come back.
+  it.each(REPLY_SPEEDS)(
+    "retires an action error when the admin refreshes, without moving focus ($speed reply)",
+    async ({ delayMs }) => {
+      mount();
+      const button = await screen.findByRole("button", { name: "Test email" });
+      const alert = document.getElementById("setup-error");
+      fetchMock.mockResolvedValueOnce(
+        response({ error: "Action failed" }, false),
       );
-    fireEvent.click(finish);
-    await waitFor(() =>
-      expect(status).toHaveTextContent("Setup has been marked complete."),
-    );
-    await waitFor(() => expect(scrollTo).toHaveBeenCalledTimes(1));
-    const refresh = screen.getByRole("button", { name: "Refresh" });
-    refresh.focus();
-    fireEvent.click(refresh);
-    await waitFor(() => expect(refresh).toBeEnabled());
-    expect(scrollTo).toHaveBeenCalledTimes(1);
-    expect(document.activeElement).toBe(refresh);
-  });
+      fireEvent.click(button);
+      await expectRecoveryAlertToHoldFocus(alert);
+      expect(alert).toHaveTextContent("Action failed");
+      const refresh = screen.getByRole("button", { name: "Refresh" });
+      refresh.focus();
+      fetchMock.mockImplementationOnce(async () => {
+        await replyDelay(delayMs);
+        return response(setup);
+      });
+      fireEvent.click(refresh);
+      await waitFor(() => expect(alert).toBeEmptyDOMElement());
+      await waitFor(() => expect(refresh).toBeEnabled());
+      await expectToHoldFocus(refresh, "Refresh");
+      // The failure revealed its alert once; a focus return may bring Refresh
+      // itself into view, but the refresh never scrolls anywhere else.
+      const scrolled = scroll.mock.instances as unknown[];
+      expect(scrolled.filter((target) => target === alert)).toHaveLength(1);
+      expect(
+        scrolled.filter((target) => target !== alert && target !== refresh),
+      ).toEqual([]);
+    },
+  );
+
+  it.each(REPLY_SPEEDS)(
+    "announces and positions an explicit finish, but does not position on a passive refresh ($speed reply)",
+    async ({ delayMs }) => {
+      const scrollTo = vi.fn();
+      const { container } = render(
+        <div style={{ overflowY: "auto" }}>
+          <SetupPageClient
+            permissionMatrix={{
+              ...emptyAdminPermissionMatrix(),
+              support: "edit",
+            }}
+            features={{} as FeatureFlags}
+          />
+        </div>,
+      );
+      Object.assign(container.firstElementChild!, { scrollTo });
+      const finish = await findEnabledButton("Mark Setup Complete");
+      const status = finishStatus();
+      expect(status).toBeEmptyDOMElement();
+      const completed = {
+        ...setup,
+        progress: {
+          ...setup.progress,
+          completedAt: "2026-07-01T00:00:00.000Z",
+        },
+      };
+      fetchMock
+        .mockResolvedValueOnce(response({}))
+        .mockResolvedValue(response(completed));
+      fireEvent.click(finish);
+      await waitFor(() =>
+        expect(status).toHaveTextContent("Setup has been marked complete."),
+      );
+      await waitFor(() => expect(scrollTo).toHaveBeenCalledTimes(1));
+      const refresh = screen.getByRole("button", { name: "Refresh" });
+      refresh.focus();
+      fetchMock.mockImplementationOnce(async () => {
+        await replyDelay(delayMs);
+        return response(completed);
+      });
+      fireEvent.click(refresh);
+      await waitFor(() => expect(refresh).toBeEnabled());
+      await expectToHoldFocus(refresh, "Refresh");
+      expect(scrollTo).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it("drops the finish notice when a refresh finds setup reopened", async () => {
     mount();
