@@ -146,6 +146,7 @@ let core: typeof import("@/lib/organiser-child-refund");
 let executor: typeof import("@/lib/organiser-child-refund-executor");
 let readBack: typeof import("@/lib/organiser-child-refund-read-back");
 let groupSync: typeof import("@/lib/booking-ledger-group-settlement-sync");
+let money: typeof import("@/lib/member-money");
 let census: typeof import("@/lib/booking-ledger-projection-census-store");
 
 (RUN ? describe : describe.skip)(
@@ -230,6 +231,38 @@ let census: typeof import("@/lib/booking-ledger-projection-census-store");
       return prisma.bookingLedgerLine.count({ where: { bookingId: { in: bookingIds } } });
     }
 
+    async function expectGroupReceipt(g: Group, cashAccount: "STRIPE_CLEARING" | "BANK") {
+      const eventKey = money.memberMoneyEventKeys.groupReceipt(g.settlement);
+      const event = await prisma.memberMoneyEvent.findUniqueOrThrow({ where: { eventKey }, include: { journal: { include: { lines: true } } } });
+      expect(event).toMatchObject({ kind: "RECEIPT", sourceKind: "PROVIDER_FACT", sourceIdentity: g.settlement });
+      const legs = event.journal!.lines;
+      expect(legs.filter((line) => line.side === "DEBIT")).toEqual([
+        expect.objectContaining({ account: cashAccount, amountCents: g.children.length * CHILD_CENTS }),
+      ]);
+      expect(legs.filter((line) => line.side === "CREDIT").map((line) => [line.account, line.bookingId, line.memberId, line.amountCents]).sort())
+        .toEqual(g.children.map((id) => ["MEMBER_RECEIVABLE", id, MEMBER_ID, CHILD_CENTS]).sort());
+      for (const childId of g.children) {
+        expect(legs.find((line) => line.bookingId === childId)?.evidence).toMatchObject({
+          settlementId: g.settlement, organiserBookingId: g.organiser,
+          stripePaymentIntentId: cashAccount === "STRIPE_CLEARING" ? CARD.pi : null,
+          xeroInvoiceId: cashAccount === "BANK" ? BANK.invoice : null,
+        });
+        const applications = await prisma.memberMoneyApplication.findMany({
+          where: { journal: { event: { eventKey: money.memberMoneyEventKeys.groupCollect(g.settlement, childId) } } },
+          include: { sourceLine: true, obligation: true },
+        });
+        expect(applications).toEqual([expect.objectContaining({ amountCents: CHILD_CENTS,
+          sourceLine: expect.objectContaining({ journalId: event.journal!.id, bookingId: childId }),
+          obligation: expect.objectContaining({ obligationKey: money.memberMoneyEventKeys.bookingCharge(childId) }),
+        })]);
+        const share = await prisma.bookingLedgerLine.findUniqueOrThrow({ where: { postingKey: `group-settlement:${g.settlement}:child:${childId}` } });
+        expect(await prisma.memberMoneySourceLink.findUnique({ where: { bookingLedgerLineId: share.id } }))
+          .toMatchObject({ journalId: event.journal!.id });
+        expect(await prisma.memberMoneyEvent.count({ where: { eventKey: money.memberMoneyEventKeys.capture(`pi_${childId}`) } })).toBe(0);
+      }
+      expect(await prisma.$transaction((tx) => money.readGroupSettlementCensus(tx, g.settlement))).toEqual([]);
+    }
+
     /** The child's ledger, and what its columns say the same figures are. */
     async function ledgerAndColumns(bookingId: string) {
       const balance = bookingLedgerBalance(await lines(bookingId));
@@ -269,6 +302,7 @@ let census: typeof import("@/lib/booking-ledger-projection-census-store");
       executor = await import("@/lib/organiser-child-refund-executor");
       readBack = await import("@/lib/organiser-child-refund-read-back");
       groupSync = await import("@/lib/booking-ledger-group-settlement-sync");
+      money = await import("@/lib/member-money");
       census = await import("@/lib/booking-ledger-projection-census-store");
 
       await deleteFixtures();
@@ -315,6 +349,7 @@ let census: typeof import("@/lib/booking-ledger-projection-census-store");
         expect(booking.status).toBe("PAID");
         expect(balance).toMatchObject({ chargedCents: booking.finalPriceCents, settledCents: columnsSettledCents, owedCents: 0 });
       }
+      await expectGroupReceipt(CARD, "STRIPE_CLEARING");
       // The shares sum exactly to what the settlement collected.
       const shares = await prisma.bookingLedgerLine.aggregate({
         where: { anchorKind: "GROUP_SETTLEMENT", anchorId: CARD.settlement },
@@ -325,6 +360,7 @@ let census: typeof import("@/lib/booking-ledger-projection-census-store");
 
     it("CARD: a replayed webhook, and the poster run again in its own transaction, post nothing more", async () => {
       const before = await lineCount(CARD.children);
+      const journalBefore = await prisma.memberMoneyEvent.count();
       expect(await settle.applyGroupSettlementSucceeded({ id: CARD.pi, amount: 2 * CHILD_CENTS }, CLUB_FORMAT_TEST)).toMatchObject({
         outcome: "already_settled",
       });
@@ -363,6 +399,26 @@ let census: typeof import("@/lib/booking-ledger-projection-census-store");
       });
       expect(written).toBe(0);
       expect(await lineCount(CARD.children)).toBe(before);
+      expect(await prisma.memberMoneyEvent.count()).toBe(journalBefore);
+      await expectGroupReceipt(CARD, "STRIPE_CLEARING");
+    });
+
+    it("M6a census identifies a share left unapplied on an open charge", async () => {
+      const childId = CARD.children[0]!;
+      const collect = await prisma.memberMoneyEvent.findUniqueOrThrow({
+        where: { eventKey: money.memberMoneyEventKeys.groupCollect(CARD.settlement, childId) }, include: { journal: true },
+      });
+      const rolledBack = new Error("rollback census probe");
+      await expect(prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+        await money.reverseMemberMoneyJournal(tx, JOURNAL, { reversesJournalId: collect.journal!.id,
+          origin: "OFFICER", source: { kind: "BOOKING", id: childId, version: "census-probe" }, reason: "Synthetic uncollection" });
+        expect(await money.readGroupSettlementCensus(tx, CARD.settlement)).toContainEqual(expect.objectContaining({
+          kind: "GROUP_SHARE_UNAPPLIED", bookingId: childId, cents: CHILD_CENTS,
+        }));
+        throw rolledBack;
+      })).rejects.toBe(rolledBack);
+      await expectGroupReceipt(CARD, "STRIPE_CLEARING");
     });
 
     it("#3653: a refund out of the combined card payment posts its card refund from the child's refund row, once", async () => {
@@ -454,9 +510,11 @@ let census: typeof import("@/lib/booking-ledger-projection-census-store");
         expect(balance).toMatchObject({ chargedCents: booking.finalPriceCents, settledCents: columnsSettledCents, owedCents: 0 });
       }
 
+      await expectGroupReceipt(BANK, "BANK");
       const before = await lineCount(BANK.children);
       expect(await inbound.syncGroupSettlementForPaidInvoice(invoice, CLUB_FORMAT_TEST)).toMatchObject({ settledGroupSettlements: 0 });
       expect(await lineCount(BANK.children)).toBe(before);
+      await expectGroupReceipt(BANK, "BANK");
     });
 
     it("FIX ROUND A: an Internet Banking group child cannot take a reduction as account credit; the real credit writer refuses it, so nothing commits", async () => {
