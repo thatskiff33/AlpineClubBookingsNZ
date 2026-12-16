@@ -1056,6 +1056,19 @@ describe("the proxy applies the gate end to end", () => {
     expect(await response.text()).toBe("");
   });
 
+  it("returns the protected empty 404 when neither cold database read answers", async () => {
+    mocks.completion.mockResolvedValueOnce({ readFailed: true });
+    mocks.themeState.mockResolvedValueOnce({ isComplete: false, readFailed: true, css: "" });
+
+    const response = await proxy(request("/API/x.png", { method: "POST" }));
+    expect(response.status).toBe(404);
+    expect(await response.text()).toBe("");
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+      expect(response.headers.get(name)).toBe(value);
+    }
+  });
+
   it.each([
     ["GET", "/API/x.png"],
     ["HEAD", "/API/x.png"],
