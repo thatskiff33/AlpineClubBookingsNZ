@@ -1239,6 +1239,12 @@ announcer to stay silent through the page's own moves, and focus to stay on
 the tab it was on. A page that moves itself still settles after the first
 assertion can pass: open it on a named tab, or wait for the address it settles
 on, before the three assertions below.
+On a production build of `3469cb99b2` (Chromium, one worker,
+`--repeat-each=30 --retries=0`) both specs passed 30 of 30 runs per test,
+with none flaky. With `replaceOwnSearch`'s earlier patch check restored (from
+`b9ca984b77`), the Payments test failed at its `__NA` poll and the Booking
+Requests test passed, so only the Payments test guards a write made before
+hydration finishes (lane runs, 16 Dec 2026).
 
 Before a spec leaves a page, assert three things: the URL, the page's own
 content in place of the loading skeleton (no `[data-route-loading]` left, and a
