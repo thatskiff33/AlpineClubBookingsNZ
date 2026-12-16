@@ -12,6 +12,6 @@
       cron, or concurrency-sensitive writer changed.
 - Writer class(es), canonical lock key(s), and acquisition order: None; test files and this notes file only.
 - Immutable pre-lock key source and mutable under-lock re-read: None.
-- Status-guarded claim and proof that a lost claim runs no side effect: None changed. The test now also proves the dead first run's late give-back writes nothing after the retry closed the row.
+- Status-guarded claim and proof that a lost claim runs no side effect: None changed. The test now also ends the dead first run in a finally block and checks that, once the retry has closed the row (no longer RUNNING), its late give-back matches nothing.
 - Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: #5837 (ALP-923, the PR whose CI showed the failure; its code is not reached by this test); #5215 (the same wait fixed in the #4256 sibling test).
 - Provider calls inside a transaction (write `None`, or justify the bounded exception from `docs/CONCURRENCY_AND_LOCKING.md`): None

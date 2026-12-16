@@ -321,8 +321,8 @@ let retry: typeof import("@/lib/xero-operation-retry");
       await seedPartial();
       const apiClient = await import("@/lib/xero-api-client");
       const client = vi.mocked(apiClient.getAuthenticatedXeroClient);
-      // The first run hangs on the Xero client until the test ends it below, so
-      // no part of it is still running when the next test starts.
+      // The first run hangs on the Xero client until the finally block below
+      // ends it.
       let killFirstRun!: (error: Error) => void;
       client.mockImplementationOnce(
         () =>
@@ -338,29 +338,34 @@ let retry: typeof import("@/lib/xero-operation-retry");
       // hang instead (and the first run can never finish the repair itself).
       await waitUntilReal(() => client.mock.calls.length > 0, "The first run never asked for the Xero client.");
       expect(await readRow()).toMatchObject({ status: "RUNNING", lastErrorCode: "PARTIAL_REPAIR_RUNNING" });
-      // The process "dies" here: nothing completes the claim, and 20 minutes pass.
-      await prisma.xeroSyncOperation.update({
-        where: { id: OPERATION_ID },
-        data: { startedAt: new Date(Date.now() - 20 * 60_000) },
-      });
-      const stale = await import("@/lib/xero-stale-operations");
-      expect(await stale.markStaleRunningXeroOperationFailed(OPERATION_ID, async () => {})).toMatchObject({
-        outcome: "marked",
-        returnedTo: "PARTIAL",
-      });
-      const recovered = await readRow();
-      expect(recovered).toMatchObject({ status: "PARTIAL", lastErrorCode: "ORPHANED_STALE_RUNNING" });
-      expect(recovered.responsePayload).toEqual(partialPayload);
+      try {
+        // The process "dies" here: nothing completes the claim, and 20 minutes pass.
+        await prisma.xeroSyncOperation.update({
+          where: { id: OPERATION_ID },
+          data: { startedAt: new Date(Date.now() - 20 * 60_000) },
+        });
+        const stale = await import("@/lib/xero-stale-operations");
+        expect(await stale.markStaleRunningXeroOperationFailed(OPERATION_ID, async () => {})).toMatchObject({
+          outcome: "marked",
+          returnedTo: "PARTIAL",
+        });
+        const recovered = await readRow();
+        expect(recovered).toMatchObject({ status: "PARTIAL", lastErrorCode: "ORPHANED_STALE_RUNNING" });
+        expect(recovered.responsePayload).toEqual(partialPayload);
 
-      await expect(retry.retryXeroSyncOperation(OPERATION_ID, CLUB_FORMAT_TEST)).resolves.toEqual({
-        message: "Repaired Xero modification credit note allocation.",
-      });
-      expect(createCreditNoteAllocation).toHaveBeenCalledTimes(1);
-      expect(await readRow()).toMatchObject({ status: "SUCCEEDED", lastErrorCode: null });
-
-      // The dead run wakes late and fails: its lost claim writes nothing back.
-      killFirstRun(new Error("The dead run's Xero client never came back."));
-      await firstRun;
+        await expect(retry.retryXeroSyncOperation(OPERATION_ID, CLUB_FORMAT_TEST)).resolves.toEqual({
+          message: "Repaired Xero modification credit note allocation.",
+        });
+        expect(createCreditNoteAllocation).toHaveBeenCalledTimes(1);
+        expect(await readRow()).toMatchObject({ status: "SUCCEEDED", lastErrorCode: null });
+      } finally {
+        // End the hung first run even when an assertion above fails, so no part
+        // of it is still running when the next test starts.
+        killFirstRun(new Error("The dead run's Xero client never came back."));
+        await firstRun;
+      }
+      // The dead run woke late and failed. The row is no longer RUNNING, so the
+      // dead run's give-back matches nothing.
       expect(await readRow()).toMatchObject({ status: "SUCCEEDED", lastErrorCode: null });
       expect(createCreditNoteAllocation).toHaveBeenCalledTimes(1);
     });

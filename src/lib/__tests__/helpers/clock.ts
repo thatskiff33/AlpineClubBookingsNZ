@@ -172,18 +172,14 @@ export function realElapsedMs(sinceNs: bigint): number {
 }
 
 /**
- * Poll until `done` holds, failing with `failure` after `timeoutMs` of REAL
- * time (measured with `realElapsedMs`, so the frozen `Date` cannot stall it).
+ * Poll until `done` holds, failing with `failure` after 10 s of REAL time
+ * (measured with `realElapsedMs`, so the frozen `Date` cannot stall it).
  * Checks every 20 ms on a real timer.
  */
-export async function waitUntilReal(
-  done: () => boolean | Promise<boolean>,
-  failure: string,
-  timeoutMs = 10_000
-): Promise<void> {
+export async function waitUntilReal(done: () => boolean | Promise<boolean>, failure: string): Promise<void> {
   const started = process.hrtime.bigint();
   while (!(await done())) {
-    if (realElapsedMs(started) > timeoutMs) throw new Error(failure);
+    if (realElapsedMs(started) > 10_000) throw new Error(failure);
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
 }
