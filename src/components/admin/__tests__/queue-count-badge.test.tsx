@@ -45,7 +45,7 @@ describe("QueueCountBadge", () => {
   it("draws the plain variant in the caller's classes only, with the exact number", () => {
     const { container } = render(
       <QueueCountBadge
-        queueCount={{ count: 120, danger: true }}
+        queueCount={{ count: 120, danger: false }}
         variant="plain"
         className="text-lg font-semibold"
         data-testid="count"
@@ -55,6 +55,54 @@ describe("QueueCountBadge", () => {
     expect(plain).toBe(container.firstElementChild);
     expect(plain.className).toBe("text-lg font-semibold");
     expect(screen.getByText("120").getAttribute("aria-hidden")).toBe("true");
+  });
+
+  // WCAG 1.4.1 (ALP-910): the warning and danger fills are too close in
+  // lightness to tell apart without hue, so urgency needs a cue beyond colour.
+  describe("shows urgency by an icon as well as colour", () => {
+    const urgentIcons = (root: Element) =>
+      root.querySelectorAll('svg[aria-hidden="true"]');
+
+    it.each(["pill", "plain"] as const)(
+      "puts one hidden warning icon before an urgent %s count",
+      (variant) => {
+        const { container } = render(
+          <QueueCountBadge
+            queueCount={{ count: 2, danger: true }}
+            variant={variant}
+            className="text-lg"
+          />,
+        );
+        const badge = container.firstElementChild as HTMLElement;
+        const icons = urgentIcons(badge);
+        expect(icons).toHaveLength(1);
+        // Before the digits, so it reads as a prefix to the number.
+        const digits = screen.getByText("2");
+        expect(
+          icons[0].compareDocumentPosition(digits) &
+            Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+        // The icon adds nothing to what a screen reader says.
+        expect(badge.textContent).toBe("2 waiting, urgent2");
+        expect(screen.getByText("2 waiting, urgent").className).toBe("sr-only");
+      },
+    );
+
+    it.each(["pill", "plain"] as const)(
+      "draws no icon on a waiting %s count",
+      (variant) => {
+        const { container } = render(
+          <QueueCountBadge
+            queueCount={{ count: 4, danger: false }}
+            variant={variant}
+          />,
+        );
+        const badge = container.firstElementChild as HTMLElement;
+        expect(urgentIcons(badge)).toHaveLength(0);
+        expect(badge.querySelector("svg")).toBeNull();
+        expect(screen.getByText("4 waiting").className).toBe("sr-only");
+      },
+    );
   });
 
   it("lets a caller's text size replace the pill's", () => {
