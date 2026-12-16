@@ -107,10 +107,8 @@ describe("the fixed nonce covers exactly the five approved routes", () => {
     },
   );
 
-  it("leaves /API/x.png outside both sets, which makes its stored 404 the #2570 shape", () => {
-    // The asset extension takes it out of the public website, case and all, so
-    // it mints a per-request nonce while the CMS catch-all still answers it.
-    // The `NotFound` docblock in src/app/not-found.tsx relies on this (Sekreton ALP-929).
+  it("leaves /API/x.png outside both sets", () => {
+    // Accepted #2570 residual; see the `proxy()` comment in src/proxy.ts.
     expect(isPublicWebsitePath("/API/x.png")).toBe(false);
     expect(isFixedNonceWebsitePath("/API/x.png")).toBe(false);
   });

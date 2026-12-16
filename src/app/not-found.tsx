@@ -100,18 +100,27 @@ async function loadNotFoundContent() {
  * browser draws this screen with no `<main>` and no site header or footer.
  * No route group serves them and a visitor does not reach them by following
  * a link, so `e2e/unmatched-url-status.spec.ts` pins only their status and
- * heading. `/API/x.png` answered 404 with the `__next_error__` shell and drew
- * nothing. The CMS catch-all answers it from the page store, and it is
- * outside the fixed-nonce set (`isFixedNonceWebsitePath()` in
- * `src/lib/public-website-paths.ts`), so once its 404 is stored the page is
- * blank: the accepted #2570 residual (see the `proxy()` comment in
- * `src/proxy.ts`). `e2e/asset-url-404.spec.ts` pins its status and served
- * HTML, never what the browser draws. `POST /definitely-missing` answers 404
- * with no `<main` in the served HTML, which the paragraph above says cannot
- * show placement, and a person never posts to a missing page from a browser,
- * so it is not tested. The probe fetched each address with
- * `page.request.get` before `page.goto`, so its browser always got the
- * second response, which for `/API/x.png` is the stored one.
+ * heading. `/API/x.png` answered 404 with the `__next_error__` shell, and
+ * the browser DOM had no 404 text, `<main>`, header or footer. The CMS
+ * catch-all answers it from the page store, and it is outside the fixed-nonce
+ * set (`isFixedNonceWebsitePath()` in `src/lib/public-website-paths.ts`), so
+ * the blank page is consistent with the accepted #2570 residual (see the
+ * `proxy()` comment in `src/proxy.ts`), but that was not separately measured
+ * for this address: the probe logged no nonce comparison and no CSP console
+ * error. Comparing the HTML nonce with the policy nonce on a first and a
+ * second response, or capturing a CSP error in the browser console, would
+ * settle it. The same page also failed axe's `html-has-lang` rule
+ * (`<html id="__next_error__">` has no `lang`; recorded in revert commit
+ * f7c1374774), so a browser test of this address will meet that violation.
+ * `e2e/asset-url-404.spec.ts` pins its status and served HTML, never what the
+ * browser draws. `POST /definitely-missing` answers 404 with no `<main` in the
+ * served HTML, which the paragraph above says cannot show placement, and a
+ * person never posts to a missing page from a browser, so it is not tested.
+ * The probe fetched each address with `page.request.get` before `page.goto`,
+ * on one server across three runs, so its browser got at least the second
+ * response, which for `/API/x.png` is the stored one (the first request
+ * generates, the second is served from the store: the "out-of-territory 404
+ * cache headers" case in `e2e/static-cms-pages.spec.ts`).
  */
 export default async function NotFound() {
   const content = await loadNotFoundContent();

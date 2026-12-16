@@ -395,10 +395,7 @@ test("a mixed-case /API asset shape renders the club's nonced 404, not the JSON"
   // render, never a missing nonce.
   //
   // Pinned on the served HTML through the request client, never in a browser:
-  // once this 404 is stored, a later response names a different nonce and the
-  // browser draws a blank page. That is the accepted #2570 residual (the
-  // `proxy()` comment in src/proxy.ts; the `NotFound` docblock in
-  // src/app/not-found.tsx records it, Sekreton ALP-929).
+  // accepted #2570 residual; see the `proxy()` comment in src/proxy.ts.
   const response = await request.get("/API/x.png");
 
   expect(response.status()).toBe(404);

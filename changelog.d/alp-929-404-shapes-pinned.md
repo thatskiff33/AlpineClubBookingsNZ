@@ -1,2 +1,0 @@
-- **Tests now pin the 404 status for three framework-internal missing-page addresses.**
-  `/_error`, `/_not-found` and `/_next/data/x/index.json` must answer 404 and show the "Page Not Found" heading. Why these, an image-shaped address such as `/API/x.png` and a POST to a missing page are drawn the way they are, and left alone, is recorded beside the 404 screen's code. Nothing changes for clubs, and there is nothing to do after upgrading.
