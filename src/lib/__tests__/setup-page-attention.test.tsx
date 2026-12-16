@@ -57,6 +57,23 @@ const setup = {
     completedByMemberId: null,
   },
 };
+const completedSetup = {
+  ...setup,
+  progress: { ...setup.progress, completedAt: "2026-07-01T00:00:00.000Z" },
+};
+// The fixture with its one check at the given acknowledged/skipped/open progress.
+function withStepProgress(progress: "open" | "completed" | "skipped") {
+  const [category] = setup.readiness.categories;
+  return {
+    ...setup,
+    readiness: {
+      ...setup.readiness,
+      categories: [
+        { ...category!, checks: [{ ...category!.checks[0]!, progress }] },
+      ],
+    },
+  };
+}
 const response = (body: unknown, ok = true) => ({ ok, json: async () => body });
 const fetchMock = vi.fn();
 let scroll: ReturnType<typeof installScrollIntoViewSpy>;
@@ -101,25 +118,7 @@ describe("Setup action attention", () => {
     "Mark Setup Complete",
   ])("focuses and reveals a failed %s", async (name) => {
     if (name === "Acknowledge") {
-      fetchMock.mockResolvedValue(
-        response({
-          ...setup,
-          readiness: {
-            ...setup.readiness,
-            categories: [
-              {
-                ...setup.readiness.categories[0],
-                checks: [
-                  {
-                    ...setup.readiness.categories[0]!.checks[0],
-                    progress: "open",
-                  },
-                ],
-              },
-            ],
-          },
-        }),
-      );
+      fetchMock.mockResolvedValue(response(withStepProgress("open")));
     }
     mount();
     const button = await findEnabledButton(name);
@@ -183,6 +182,104 @@ describe("Setup action attention", () => {
       expect(
         scrolled.filter((target) => target !== alert && target !== refresh),
       ).toEqual([]);
+    },
+  );
+
+  // Every Setup action is disabled while its request runs, which drops focus to
+  // <body> on a reply slower than jsdom's rendering tick (#5442); it must come
+  // back. Test email stays mounted, so focus returns to it.
+  it.each(REPLY_SPEEDS)(
+    "returns focus to Test email after a successful test ($speed reply)",
+    async ({ delayMs }) => {
+      mount();
+      const button = await findEnabledButton("Test email");
+      button.focus();
+      fetchMock.mockImplementationOnce(async () => {
+        await replyDelay(delayMs);
+        return response({
+          ok: true,
+          provider: "smtp",
+          checkedAt: "2026-07-01T00:00:00.000Z",
+          message: "Email sent",
+        });
+      });
+      fireEvent.click(button);
+      await screen.findByText("Email sent");
+      await waitFor(() => expect(button).toBeEnabled());
+      await expectToHoldFocus(button, "Test email");
+    },
+  );
+
+  // A step action's button unmounts once the reload shows the new progress, so
+  // focus goes to that check's card, a group named by its title; never to a
+  // sibling button, where a stray Enter would undo the change.
+  it.each(
+    REPLY_SPEEDS.flatMap((speed) =>
+      (
+        [
+          { name: "Acknowledge", before: "open", after: "completed" },
+          { name: "Skip", before: "completed", after: "skipped" },
+          { name: "Reopen", before: "completed", after: "open" },
+        ] as const
+      ).map((step) => ({ ...speed, ...step })),
+    ),
+  )(
+    "returns focus to the check's card after a successful $name ($speed reply)",
+    async ({ name, before, after, delayMs }) => {
+      fetchMock.mockResolvedValue(response(withStepProgress(before)));
+      mount();
+      const button = await findEnabledButton(name);
+      button.focus();
+      fetchMock
+        .mockImplementationOnce(async () => {
+          await replyDelay(delayMs);
+          return response({});
+        })
+        .mockResolvedValue(response(withStepProgress(after)));
+      fireEvent.click(button);
+      await waitFor(() => expect(button).not.toBeInTheDocument());
+      const card = screen.getByRole("group", { name: "Email" });
+      await expectToHoldFocus(card, "the Email check's card");
+      expect(document.getElementById("setup-error")).toBeEmptyDOMElement();
+    },
+  );
+
+  it.each(REPLY_SPEEDS)(
+    "focuses the finish announcement after a successful finish ($speed reply)",
+    async ({ delayMs }) => {
+      mount();
+      const finish = await findEnabledButton("Mark Setup Complete");
+      finish.focus();
+      fetchMock
+        .mockImplementationOnce(async () => {
+          await replyDelay(delayMs);
+          return response({});
+        })
+        .mockResolvedValue(response(completedSetup));
+      fireEvent.click(finish);
+      await expectToHoldFocus(finishStatus(), "the finish announcement");
+    },
+  );
+
+  // The finish was saved but the reload failed: nothing to announce, the
+  // button stays Mark Setup Complete, and focus goes back to it.
+  it.each(REPLY_SPEEDS)(
+    "returns focus to Mark Setup Complete when the reload after a finish fails ($speed reply)",
+    async ({ delayMs }) => {
+      mount();
+      const finish = await findEnabledButton("Mark Setup Complete");
+      finish.focus();
+      fetchMock
+        .mockImplementationOnce(async () => {
+          await replyDelay(delayMs);
+          return response({});
+        })
+        .mockResolvedValue(response({ error: "Readiness unavailable" }, false));
+      fireEvent.click(finish);
+      await screen.findByText("Readiness unavailable");
+      await waitFor(() => expect(finish).toBeEnabled());
+      await expectToHoldFocus(finish, "Mark Setup Complete");
+      expect(finishStatus()).toBeEmptyDOMElement();
     },
   );
 
