@@ -28,7 +28,7 @@
  *   (`INV-CONFIG-008`).
  */
 import { createHash } from "node:crypto";
-import type { ClubTaxSchedule } from "@/lib/club-tax-settings";
+import { clubTaxPeriodOn, type ClubTaxPeriod, type ClubTaxSchedule } from "@/lib/club-tax-settings";
 import { compareCalendarDates, type CalendarDate } from "@/lib/club-time";
 import type { StripeBalanceClass } from "@/lib/stripe-balance-classification";
 import type { StripeFeeTaxTreatment } from "@/lib/stripe-fee-tax-treatment";
@@ -194,11 +194,11 @@ export function planStripeFeeTax(input: {
  * mapping is cleared later, or whose journal R16 claims GST under STRIPE_FEES.
  */
 export function stripeFeeTaxCategoriesNeeded(schedule: ClubTaxSchedule, postFrom: CalendarDate, treatment: StripeFeeTaxTreatment): MappedXeroTaxCategory[] {
-  // A period is in force from the start on unless the next one begins on or before the start.
-  const registeredFromStart = schedule.some((period, index) => {
-    const next = schedule[index + 1];
-    return period.gstRegistered && (!next || compareCalendarDates(next.effectiveFrom, postFrom) > 0);
-  });
+  // The period in force on the start comes from the one rule (`clubTaxPeriodOn`); a schedule that begins after
+  // the start has none then. Every later period is in force from its own start.
+  const startsLater = (period: ClubTaxPeriod) => compareCalendarDates(period.effectiveFrom, postFrom) > 0;
+  const inForceAtStart = schedule.length > 0 && !startsLater(schedule[0]!) ? clubTaxPeriodOn(schedule, postFrom) : null;
+  const registeredFromStart = Boolean(inForceAtStart?.gstRegistered) || schedule.some((period) => period.gstRegistered && startsLater(period));
   if (!registeredFromStart) return [];
   return treatment === "INPUT_GST" ? ["EXEMPT", "SALES_TAX_ON_EXPENSES"] : ["EXEMPT"];
 }

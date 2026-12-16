@@ -1779,7 +1779,9 @@ typing it in and Stripe clearing in Xero comes back down. `INV-INT-053`.
   the first pass after it is set. While 200 fee operations are `PENDING` it
   queues no fee, and while 200 transfer operations are it queues no transfer,
   so a far-back start date cannot crowd other invoices out of the outbox and
-  fees held at send never block a payout. Queue types
+  fees held at send never block a payout. Each pass queues payouts and
+  returns before fees, so a catch-up of old fees cannot take a pass's 200
+  places while a payout waits. Queue types
   `STRIPE_FEE_POSTING`, `STRIPE_PAYOUT_TRANSFER` and
   `STRIPE_PAYOUT_RETURN_TRANSFER`, anchored on the posting record
   (`localModel` `StripeXeroPosting`); the payload names only the queue type
@@ -1819,7 +1821,10 @@ typing it in and Stripe clearing in Xero comes back down. `INV-INT-053`.
 - **Record.** The `XeroObjectLink` (roles `STRIPE_FEE_SPEND_MONEY`,
   `STRIPE_FEE_RECEIVE_MONEY`, `STRIPE_PAYOUT_TRANSFER`,
   `STRIPE_PAYOUT_RETURN_TRANSFER`) freezes the Stripe and document dates,
-  the re-date and its lock date, accounts, tax and the payload hash. Ledger
+  the re-date and its lock date, accounts, tax and the payload hash. A fee
+  adopted from Xero (`adopted`, and `adoptedAfterCancel` when posting was
+  switched off or its start moved) sent nothing, so it records no expense
+  account, tax type or hash: those fields are unset, never null. Ledger
   M13 adopts these documents by the link and the Stripe id, never by date.
 
 Proven on the Stripe and Xero fakes only until the owner's sandbox capture

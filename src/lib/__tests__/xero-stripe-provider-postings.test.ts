@@ -93,7 +93,10 @@ const h = vi.hoisted(() => {
 });
 
 vi.mock("@/lib/prisma", () => ({ prisma: h.prisma }));
-vi.mock("@/lib/club-tax-settings", () => ({ loadClubTaxSchedule: vi.fn(async () => [{ gstRegistered: true, effectiveFrom: "2010-10-01" }]) }));
+vi.mock("@/lib/club-tax-settings", async (importActual) => ({
+  clubTaxPeriodOn: ((await importActual()) as typeof import("@/lib/club-tax-settings")).clubTaxPeriodOn,
+  loadClubTaxSchedule: vi.fn(async () => [{ gstRegistered: true, effectiveFrom: "2010-10-01" }]),
+}));
 vi.mock("@/lib/club-format-settings", () => ({ getClubFormat: vi.fn(async () => ({})) }));
 vi.mock("@/lib/stripe-charge-currency", () => ({ clubChargeCurrencyCodeOrThrow: () => "NZD" }));
 vi.mock("@/lib/club-time-zone-runtime", () => ({ readClubTimeZoneOutsideRequest: vi.fn(async () => "Pacific/Auckland") }));
@@ -268,8 +271,36 @@ describe("a switched-off fee whose fee account or tax category was unmapped sinc
     h.state.codes.stripeFees = null;
     h.findXeroSpendReceiveByReference.mockResolvedValue([spendDoc()]);
     await poster.runStripeXeroPostingOperation(claim, { ...FEE, sentDocumentDate: "2026-10-30" }, "post-1");
-    expect(completed()).toMatchObject({ responsePayload: { adopted: true, accountCode: null, taxType: null } });
+    expect(completed()).toMatchObject({ responsePayload: { adopted: true, adoptedAfterCancel: true } });
     expect(h.resolveXeroCategoryLineTax).not.toHaveBeenCalled();
+  });
+
+  it("records no account or tax type for an adopted fee, rather than a null that reads as no tax", async () => {
+    feePosting();
+    h.state.settings = { postFrom: null, stripeContactId: null };
+    h.findXeroSpendReceiveByReference.mockResolvedValue([spendDoc()]);
+    await poster.runStripeXeroPostingOperation(claim, { ...FEE, sentDocumentDate: "2026-10-30" }, "post-1");
+    const link = completed()!.extraLinks[0] as { metadata: Record<string, unknown> };
+    for (const facts of [completed()!.responsePayload, link.metadata]) {
+      expect(facts).not.toHaveProperty("taxType");
+      expect(facts).not.toHaveProperty("accountCode");
+      expect(facts).toMatchObject({ adopted: true, adoptedAfterCancel: true, payloadHash: null });
+    }
+  });
+});
+
+describe("a fee whose reply was lost, retried while posting is still on", () => {
+  it("is adopted though the Stripe Fees account was unmapped since, reading neither it nor the line tax", async () => {
+    feePosting();
+    h.state.codes.stripeFees = null;
+    h.resolveXeroCategoryLineTax.mockRejectedValue(new Error("the line tax must not be read for an adoption"));
+    h.findXeroSpendReceiveByReference.mockResolvedValue([spendDoc()]);
+    await poster.runStripeXeroPostingOperation(claim, { ...FEE, sentDocumentDate: "2026-10-30" }, "post-1");
+    expect(completed()).toMatchObject({ responsePayload: { adopted: true, adoptedAfterCancel: false } });
+    expect(completed()!.responsePayload).not.toHaveProperty("accountCode");
+    expect(h.resolveXeroCategoryLineTax).not.toHaveBeenCalled();
+    expect(h.failXeroSyncOperation).not.toHaveBeenCalled();
+    expect(h.createXeroSpendReceive).not.toHaveBeenCalled();
   });
 
   it("says the lookup needs the Stripe Bank Account when that is what was unmapped", async () => {
@@ -573,15 +604,27 @@ describe("the enqueue pass", () => {
     h.state.feePages = [["txn_dispute", "txn_1", "txn_2"], ["txn_2", "txn_3"]];
     const result = await poster.enqueueStripeXeroPostings({ limit: 2 });
     expect(result).toMatchObject({ queued: { fees: 2, payouts: 0, payoutReturns: 0 }, skipped: [{ id: "txn_dispute", reason: "it is a dispute" }], truncated: true });
-    // The second page leaves out what the first read; no payout read once the limit is reached.
-    expect(h.rawQueries).toHaveLength(2);
-    expect(h.rawQueries[1]!.values.flatMap((value) => (typeof value === "object" && value !== null && "values" in value ? (value as { values: unknown[] }).values : [value]))).toEqual(expect.arrayContaining(["txn_dispute", "txn_1"]));
+    // Transfers are read first; the second fee page leaves out what the first read.
+    const feeQueries = h.rawQueries.filter((query) => query.sql.includes('"StripeBalanceTransactionEvidence" e\n      WHERE'));
+    expect(feeQueries).toHaveLength(2);
+    expect(feeQueries[1]!.values.flatMap((value) => (typeof value === "object" && value !== null && "values" in value ? (value as { values: unknown[] }).values : [value]))).toEqual(expect.arrayContaining(["txn_dispute", "txn_1"]));
     expect(h.startXeroSyncOperation).toHaveBeenCalledWith(expect.objectContaining({ entityType: "BANK_TRANSACTION", correlationKey: stripeXeroCorrelationKeys.fee("txn_1") }));
+  });
+
+  it(`queues a payout before fees, so more than ${poster.STRIPE_XERO_POSTING_BACKLOG_LIMIT} waiting fees cannot take its place`, async () => {
+    const ids = Array.from({ length: poster.STRIPE_XERO_POSTING_BACKLOG_LIMIT + 1 }, (_, index) => `txn_${index}`);
+    for (const id of ids) feeRow(id);
+    h.state.feePages = [ids];
+    paidPayout("po_1");
+    h.state.payoutPage = ["po_1"];
+    expect(await poster.enqueueStripeXeroPostings()).toMatchObject({
+      queued: { fees: poster.STRIPE_XERO_POSTING_BACKLOG_LIMIT - 1, payouts: 1, payoutReturns: 0 }, truncated: true,
+    });
   });
 
   it("leaves disputes out in SQL, by reporting category and by a recorded dispute", async () => {
     await poster.enqueueStripeXeroPostings();
-    const feeQuery = h.rawQueries[0]!;
+    const feeQuery = h.rawQueries.find((query) => query.sql.includes('"StripeBalanceTransactionEvidence" e\n      WHERE'))!;
     expect(feeQuery.sql).toContain('"reportingCategory" NOT IN');
     expect(feeQuery.sql).toContain('"StripeDispute" d WHERE d."stripeDisputeId" = e."sourceId"');
   });

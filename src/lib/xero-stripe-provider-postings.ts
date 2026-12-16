@@ -279,48 +279,7 @@ export async function enqueueStripeXeroPostings({ limit = 200 }: { limit?: numbe
     else alreadyClaimed += 1;
   };
 
-  // Fees: every fee-bearing transaction in the club's currency from the start, by anti-join on its posting record.
-  // A dispute's (#4911) is left out in SQL as well as by the class below, so the `excluded` list holds only a
-  // row the two disagree on and stays empty in practice: no pass re-reads disputes or grows an unbounded list.
-  const disputeCategories = Prisma.join(STRIPE_DISPUTE_REPORTING_CATEGORIES);
-  const excluded: string[] = [];
-  let feesTruncated = false;
-  while (feesReady && room() > 0) {
-    const notThese = excluded.length === 0 ? Prisma.empty : Prisma.sql`AND e.id NOT IN (${Prisma.join(excluded)})`;
-    const page = decodeRawRows(await prisma.$queryRaw`
-      SELECT e.id FROM "StripeBalanceTransactionEvidence" e
-      WHERE e."stripeCreatedAt" >= ${startAt}
-        AND lower(e.currency) = lower(${baseCurrency}::text)
-        AND (e."feeCents" <> 0 OR (e."reportingCategory" = 'fee' AND e."amountCents" <> 0))
-        AND e."reportingCategory" NOT IN (${disputeCategories})
-        AND NOT EXISTS (SELECT 1 FROM "StripeDispute" d WHERE d."stripeDisputeId" = e."sourceId")
-        AND NOT EXISTS (SELECT 1 FROM "StripeXeroPosting" p WHERE p.kind = 'FEE' AND p."stripeId" = e.id)
-        ${notThese}
-      ORDER BY e."stripeCreatedAt", e.id
-      LIMIT ${room() + 1}`, ID_ROW, "Stripe fees to post to Xero");
-    if (page.length === 0) break;
-    const take = page.slice(0, room());
-    feesTruncated = page.length > take.length;
-    const rows = await prisma.stripeBalanceTransactionEvidence.findMany({ where: { id: { in: take.map((row) => row.id) } }, orderBy: [{ stripeCreatedAt: "asc" }, { id: "asc" }] });
-    const ids = await readStripeClassificationIds(prisma, rows.flatMap((row) => [row.paymentIntentId, row.sourceId]).filter((id): id is string => Boolean(id)));
-    // Only the dispute test reads the class here; the journal keys never change it.
-    const context = { journalledEventKeys: new Set<string>(), reversedEventKeys: new Set<string>(), ...ids };
-    for (const row of rows) {
-      excluded.push(row.id);
-      const feeCents = stripeFeeCentsOf(row);
-      const stripeDate = stripeDateOf(row.stripeCreatedAt, zone);
-      const eligibility = stripeFeeEligibility({
-        cls: classifyStripeBalanceTransaction(row, context).class, feeCents, currency: row.currency, baseCurrency, stripeDate, postFrom,
-      });
-      if (!eligibility.eligible) {
-        skipped.push({ id: row.id, reason: eligibility.reason });
-        continue;
-      }
-      await record({ queueType: XERO_OUTBOX_STRIPE_FEE_TYPE, stripeId: row.id, amountCents: feeCents, stripeDate, correlationKey: stripeXeroCorrelationKeys.fee(row.id) }, "fees");
-    }
-    if (!feesTruncated) break;
-  }
-
+  // Transfers go first, so a catch-up of old fees never takes a pass's places while payouts wait.
   // Payouts: each paid payout arriving on or after the start, with no posting record.
   const transfersReady = missing.transfers.length === 0 && pending.transfers < STRIPE_XERO_POSTING_BACKLOG_LIMIT;
   const payoutPage = transfersReady && room() > 0 ? decodeRawRows(await prisma.$queryRaw`
@@ -363,6 +322,48 @@ export async function enqueueStripeXeroPostings({ limit = 200 }: { limit?: numbe
       queueType: XERO_OUTBOX_STRIPE_PAYOUT_RETURN_TYPE, stripeId: failure.id, amountCents: failure.amountCents,
       stripeDate: stripeDateOf(failure.stripeCreatedAt, zone), correlationKey: stripeXeroCorrelationKeys.payoutReturn(failure.payoutId, failure.id),
     }, "payoutReturns");
+  }
+
+  // Fees: every fee-bearing transaction in the club's currency from the start, by anti-join on its posting record.
+  // A dispute's (#4911) is left out in SQL as well as by the class below, so the `excluded` list holds only a
+  // row the two disagree on and stays empty in practice: no pass re-reads disputes or grows an unbounded list.
+  const disputeCategories = Prisma.join(STRIPE_DISPUTE_REPORTING_CATEGORIES);
+  const excluded: string[] = [];
+  let feesTruncated = false;
+  while (feesReady && room() > 0) {
+    const notThese = excluded.length === 0 ? Prisma.empty : Prisma.sql`AND e.id NOT IN (${Prisma.join(excluded)})`;
+    const page = decodeRawRows(await prisma.$queryRaw`
+      SELECT e.id FROM "StripeBalanceTransactionEvidence" e
+      WHERE e."stripeCreatedAt" >= ${startAt}
+        AND lower(e.currency) = lower(${baseCurrency}::text)
+        AND (e."feeCents" <> 0 OR (e."reportingCategory" = 'fee' AND e."amountCents" <> 0))
+        AND e."reportingCategory" NOT IN (${disputeCategories})
+        AND NOT EXISTS (SELECT 1 FROM "StripeDispute" d WHERE d."stripeDisputeId" = e."sourceId")
+        AND NOT EXISTS (SELECT 1 FROM "StripeXeroPosting" p WHERE p.kind = 'FEE' AND p."stripeId" = e.id)
+        ${notThese}
+      ORDER BY e."stripeCreatedAt", e.id
+      LIMIT ${room() + 1}`, ID_ROW, "Stripe fees to post to Xero");
+    if (page.length === 0) break;
+    const take = page.slice(0, room());
+    feesTruncated = page.length > take.length;
+    const rows = await prisma.stripeBalanceTransactionEvidence.findMany({ where: { id: { in: take.map((row) => row.id) } }, orderBy: [{ stripeCreatedAt: "asc" }, { id: "asc" }] });
+    const ids = await readStripeClassificationIds(prisma, rows.flatMap((row) => [row.paymentIntentId, row.sourceId]).filter((id): id is string => Boolean(id)));
+    // Only the dispute test reads the class here; the journal keys never change it.
+    const context = { journalledEventKeys: new Set<string>(), reversedEventKeys: new Set<string>(), ...ids };
+    for (const row of rows) {
+      excluded.push(row.id);
+      const feeCents = stripeFeeCentsOf(row);
+      const stripeDate = stripeDateOf(row.stripeCreatedAt, zone);
+      const eligibility = stripeFeeEligibility({
+        cls: classifyStripeBalanceTransaction(row, context).class, feeCents, currency: row.currency, baseCurrency, stripeDate, postFrom,
+      });
+      if (!eligibility.eligible) {
+        skipped.push({ id: row.id, reason: eligibility.reason });
+        continue;
+      }
+      await record({ queueType: XERO_OUTBOX_STRIPE_FEE_TYPE, stripeId: row.id, amountCents: feeCents, stripeDate, correlationKey: stripeXeroCorrelationKeys.fee(row.id) }, "fees");
+    }
+    if (!feesTruncated) break;
   }
 
   return { outcome: "queued", queued, alreadyClaimed, skipped, waiting, backlogged, truncated: feesTruncated || payoutsTruncated || returnsTruncated };
@@ -511,9 +512,10 @@ async function postFee(claim: XeroOperationClaim, payload: StripeXeroPostingPayl
     await cancelOperation(claim, cancel);
     return;
   }
-  // Adopting after a switch-off sends nothing, so an account or tax category unmapped since is recorded as null, not required.
-  const adoptOnly = existing !== null && cancel !== null;
-  const feesAccountCode = adoptOnly ? (await getResolvedAccountMapping("stripeFees", prisma, { throwOnReadError: true })).code ?? null : await requiredCode("stripeFees");
+  // An adoption sends nothing, so it needs neither the Stripe Fees account nor the line tax, switched off or not:
+  // a mapping cleared since never fails or holds it, and neither is recorded for it (Xero's reply names neither).
+  const adoptOnly = existing !== null;
+  const feesAccountCode = adoptOnly ? null : await requiredCode("stripeFees");
   // An unregistered Stripe date sends no tax type, so no mapping is read (the same rule as the rendering above).
   const lineTax = clubTax.registered && !adoptOnly
     ? await resolveXeroCategoryLineTax({ kind: "instant", at: requireInstant(evidence.stripeCreatedAt) }, tax.category)
@@ -552,10 +554,13 @@ async function postFee(claim: XeroOperationClaim, payload: StripeXeroPostingPayl
   const documentDate = created.date ?? plan.documentDate;
   const facts = {
     stripeId: evidence.id, stripeDate, documentDate, redated: documentDate !== stripeDate, lockDay: documentDate !== stripeDate ? lockDay : null,
-    amountCents: plan.amountCents, kind: plan.kind, bankAccountCode, accountCode: feesAccountCode,
-    taxCategory: tax.category, taxType, taxAmountCents: tax.taxAmountCents, claimsInputGst: tax.claimsInputGst,
+    amountCents: plan.amountCents, kind: plan.kind, bankAccountCode,
+    // Only what this run sent: an adopted document's account and tax type are unknown here, so they are left
+    // unset rather than recorded as null, which a reader could take for "no tax".
+    ...(adoptOnly ? {} : { accountCode: feesAccountCode, taxType }),
+    taxCategory: tax.category, taxAmountCents: tax.taxAmountCents, claimsInputGst: tax.claimsInputGst,
     // An adopted document's body is Xero's, not one this run sent, so no hash is claimed for it.
-    payloadHash: sentBody === null ? null : buildXeroPayloadHash(sentBody), adopted: existing !== null,
+    payloadHash: sentBody === null ? null : buildXeroPayloadHash(sentBody), adopted: adoptOnly, adoptedAfterCancel: adoptOnly && cancel !== null,
   };
   await completeXeroSyncOperation(claim, {
     status: "SUCCEEDED",
