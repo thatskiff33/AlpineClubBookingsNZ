@@ -99,3 +99,69 @@ describe("instrumentation convention module", () => {
     expect(source).toContain('await import("./instrumentation.node")');
   });
 });
+
+/**
+ * Sekreton ALP-935: a failed theme read on the ISR catch-all now throws Next's
+ * "Page changed from static to dynamic … reason: connection" error on every
+ * render, so `onRequestError` throttles that one class
+ * (`src/lib/observability/static-to-dynamic-throttle.ts`). These cases pin the
+ * wiring: a suppressed event never reaches Sentry, the event that is sent says
+ * how many were suppressed, and every other error is captured as before.
+ */
+describe("onRequestError throttling of the catch-all's static-to-dynamic error", () => {
+  const catchAllContext = {
+    routerKind: "App Router",
+    routePath: "/(website)/[...slug]/page",
+    routeType: "render",
+    renderSource: "server-rendering",
+    revalidateReason: undefined,
+  };
+  const request = { path: "/API/x.png", method: "GET", headers: {} };
+
+  function staticToDynamicError() {
+    return new Error(
+      "Page changed from static to dynamic at runtime /API/x.png, reason: connection" +
+        "\nsee more here https://nextjs.org/docs/messages/app-static-to-dynamic-error",
+    );
+  }
+
+  beforeEach(() => {
+    captureException.mockClear();
+    // A fresh module, so the per-process throttle starts empty.
+    vi.resetModules();
+  });
+
+  it("captures the first event with a zero count and skips the repeats", async () => {
+    const { onRequestError } = await import("@/instrumentation");
+
+    await onRequestError(staticToDynamicError(), request, catchAllContext);
+    await onRequestError(staticToDynamicError(), request, catchAllContext);
+    await onRequestError(staticToDynamicError(), request, catchAllContext);
+
+    expect(captureException).toHaveBeenCalledTimes(1);
+    const [, options] = captureException.mock.calls[0] as [
+      unknown,
+      { extra: Record<string, unknown> },
+    ];
+    expect(options.extra).toEqual({
+      method: "GET",
+      path: "/API/x.png",
+      suppressedSinceLast: 0,
+    });
+  });
+
+  it("still captures every other error on the same route", async () => {
+    const { onRequestError } = await import("@/instrumentation");
+
+    await onRequestError(staticToDynamicError(), request, catchAllContext);
+    await onRequestError(new Error("boom"), request, catchAllContext);
+    await onRequestError(new Error("boom"), request, catchAllContext);
+
+    expect(captureException).toHaveBeenCalledTimes(3);
+    const [, options] = captureException.mock.calls[2] as [
+      unknown,
+      { extra: Record<string, unknown> },
+    ];
+    expect(options.extra).toEqual({ method: "GET", path: "/API/x.png" });
+  });
+});
