@@ -27,11 +27,11 @@ import { autoImplementMethods } from "next/dist/server/route-modules/app-route/h
  *
  * The PRE-SETUP state is pinned here too. On a club whose `ClubTheme.completedAt`
  * is NULL the layout answers with its holding screen rather than the page, and
- * this route deliberately does not raise the miss in that state — a 404 from
- * `generateMetadata()` escapes the layout (the root not-found boundary sits
- * above it), so misses would 404 while published pages still rendered the
- * holding screen, and an anonymous visitor could read off an unlaunched site's
- * page list. #2420 has since answered the wider question by putting a 503 gate
+ * this route deliberately does not raise the miss in that state, so that a miss
+ * and a published page get the same answer and an anonymous visitor cannot read
+ * off an unlaunched site's page list (the guard's reason and evidence:
+ * `docs/SECURITY-ATTACK-SURFACE.md`, Sekreton ALP-915). #2420 has since answered
+ * the wider question by putting a 503 gate
  * in `src/proxy.ts` ahead of the render; these cases stay because a shape the
  * gate does not CLAIM still reaches this route — an asset-extension URL that no
  * route serves, which the gate refuses on purpose — and the oracle must not open
@@ -203,13 +203,13 @@ describe("a published CMS page still answers 200", () => {
  * With `ClubTheme.completedAt` NULL, the shared public chrome
  * (`src/components/website/website-chrome.tsx`) returns its "Site
  * setup in progress" screen instead of `{children}`: the page component never
- * runs, and misses and real pages are answered identically. A `notFound()` from
- * `generateMetadata()` would break out of that — the root not-found boundary
- * sits ABOVE both public layouts — so unknown paths would answer 404 while published
- * pages still rendered the holding screen. That difference is an enumeration
- * oracle: an anonymous visitor could walk an unlaunched club's site and learn
- * exactly which pages exist, and the 404 body would serve database-backed
- * content the club has not published yet.
+ * runs, and misses and real pages are answered identically. Any difference
+ * between a miss and a hit would be an enumeration oracle: an anonymous visitor
+ * could walk an unlaunched club's site and learn exactly which pages exist.
+ *
+ * Why the guard stays, and what was observed about it, lives in one place:
+ * `docs/SECURITY-ATTACK-SURFACE.md`, the `generateMetadata()` guard bullet
+ * (Sekreton ALP-915).
  *
  * #2420 answered the wider "what should an unconfigured site say" question in
  * the proxy — 503 with the holding screen, before the render — so an ordinary
