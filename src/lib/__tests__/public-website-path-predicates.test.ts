@@ -108,7 +108,8 @@ describe("the fixed nonce covers exactly the five approved routes", () => {
   );
 
   it("leaves /API/x.png outside both sets", () => {
-    // Accepted #2570 residual; see the `proxy()` comment in src/proxy.ts.
+    // Consistent with the accepted #2570 residual, not measured for this
+    // address; see the `NotFound` docblock in src/app/not-found.tsx.
     expect(isPublicWebsitePath("/API/x.png")).toBe(false);
     expect(isFixedNonceWebsitePath("/API/x.png")).toBe(false);
   });

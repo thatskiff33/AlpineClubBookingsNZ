@@ -104,14 +104,14 @@ async function loadNotFoundContent() {
  * the browser DOM had no 404 text, `<main>`, header or footer. The CMS
  * catch-all answers it from the page store, and it is outside the fixed-nonce
  * set (`isFixedNonceWebsitePath()` in `src/lib/public-website-paths.ts`), so
- * the blank page is consistent with the accepted #2570 residual (see the
+ * the empty page is consistent with the accepted #2570 residual (see the
  * `proxy()` comment in `src/proxy.ts`), but that was not separately measured
  * for this address: the probe logged no nonce comparison and no CSP console
  * error. Comparing the HTML nonce with the policy nonce on a first and a
  * second response, or capturing a CSP error in the browser console, would
  * settle it. The same page also failed axe's `html-has-lang` rule
  * (`<html id="__next_error__">` has no `lang`; recorded in revert commit
- * f7c1374774), so a browser test of this address will meet that violation.
+ * f7c1374774), so a browser test of this address would meet that violation.
  * `e2e/asset-url-404.spec.ts` pins its status and served HTML, never what the
  * browser draws. `POST /definitely-missing` answers 404 with no `<main` in the
  * served HTML, which the paragraph above says cannot show placement, and a
