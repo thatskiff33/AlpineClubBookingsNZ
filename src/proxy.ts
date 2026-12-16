@@ -240,64 +240,19 @@ const API_NAMESPACE_ANY_CASE_PATTERN = /^\/api(?:\/|$)/i;
  * Could this request be answered with a page DOCUMENT — and therefore, is this a
  * response whose `Cache-Control` and `Set-Cookie` the proxy owns?
  *
- * Two classes are excluded, and each is excluded because ANOTHER layer decides the
- * answer deliberately rather than by omission:
+ * Lowercase `/api` handlers and static asset responses own their cache headers:
+ * a proxy override would take precedence over a handler's public cache policy
+ * or prevent browsers from caching a real image. Missing images normally end
+ * at `/asset-not-found` without rendering a document. Only extensions listed in
+ * `ASSET_URL_EXTENSIONS` have that rewrite; treat other extensions as pages
+ * because a missing file can reach the CMS catch-all.
  *
- *  1. **`/api/*`.** `api/[[...unmatched]]/route.ts` is an optional catch-all over the
- *     whole namespace, so no `/api` address ever falls through to the
- *     `(website)/[...slug]` page store — there is no framework `s-maxage` here to
- *     correct. The handlers on the other side DO choose their own directives on
- *     purpose (`/api/skifield-conditions` answers `public, max-age=600,
- *     stale-while-revalidate=1800`), and a middleware header WINS over a route
- *     handler's: `sendResponse()` appends the handler's value only when the name is
- *     not already set, and the router server writes the proxy's headers first
- *     (`next/dist/server/send-response.js`, `server/lib/router-server.js`). So a
- *     blanket override here would silently delete two deliberate public caches. The
- *     #2405 module-state parity also lives on these responses' headers.
- *  2. **Asset-shaped URLs.** Either a real file — served by the filesystem, whose
- *     `Cache-Control` is `send`'s set-if-absent `public, max-age=<maxAge>` — or a
- *     miss the `afterFiles` rewrites terminate at `/asset-not-found` with no
- *     document. Neither can come from the page store either, so again there is no
- *     shared-cache directive to strip; and overriding would replace the branding
- *     logo's and favicon's browser caching with `no-store` on every public page
- *     view, which is a measurable cost bought for nothing.
+ * Odd-cased `/API/` image paths are the exception: the rewrite excludes the API
+ * prefix case-insensitively, but API handlers match only lowercase `/api`.
+ * If the setup gate lets the request through, the CMS can render a document.
+ * `asset-url-404.test.ts` checks that routing distinction against Next's rewrites.
  *
- * **The asset class is exactly `ASSET_URL_EXTENSIONS` — seven image extensions —
- * which is narrower than "a file under `public/`", deliberately.** Both halves of the
- * premise above come from that list: the rewrites terminate those shapes and nothing
- * else. So a static file of any other type (`public/fonts/Inter.woff2`,
- * `public/handbook.pdf`) counts as page-shaped here and is sent the private-only
- * directive, which for a real file means it is refetched on every page view rather
- * than cached by the browser. That is the safe direction — an extension missing from
- * the list falls through to the CMS catch-all when the file is absent, so treating it
- * as an asset without a rewrite behind it would reopen #2578 for that shape — and it
- * costs nothing today, because `public/` holds only `branding/*` images plus
- * `robots.txt` (app JS and CSS live under `_next/static/`, which the matcher
- * excludes). ONE KNOB if that changes: add the extension to
- * `ASSET_URL_EXTENSIONS` (`src/lib/asset-url-404.ts`), which moves the rewrite, the
- * setup gate's classifier and this predicate together. Adding it here alone would
- * hand the framework's `s-maxage` back to every miss of that shape.
- *
- * **That two-case premise has a THIRD case, and it is the hole the first cut of
- * #2578 shipped (review finding, 4 Aug 2026).** An asset-shaped URL under an
- * ODD-CASED `/API/` prefix is claimed by neither: no rewrite claims it, because
- * `ASSET_MISS_SOURCE`'s `(?!api/)` lookahead compiles case-INSENSITIVELY, and no
- * handler claims it, because Next's route table is case-SENSITIVE — so
- * `(website)/[...slug]` renders the club's 404 page for it, out of the page store,
- * with the framework's `s-maxage` on it. That is not an inference: it is what
- * `src/lib/__tests__/asset-url-404.test.ts` already pins (`["/API/x.png",
- * ["proxy"]]`, `["/API/images/uploaded/x.jpg", ["proxy"]]`, and
- * `resolveRewrites("/API/x.png") === null` driven through Next's own
- * `getPathMatch()`), and what `src/lib/asset-url-404.ts`'s header states in words.
- * Measured on the first cut: `/API/x.png`, `/Api/does-not-exist.png` and
- * `/ApI/nested/deep/logo.ico` all left with no directive of ours, over an unbounded
- * URL space that ordinary scanners probe. So for ROUTING purposes such an address is
- * a page, whatever it ends in, and it is treated as one here — the real (lowercase)
- * namespace is taken by {@link isApiHandlerPath} first, so nothing an `/api` handler
- * can actually answer is affected.
- *
- * Both consequences follow from the same fact — no page document can be served here
- * — so ONE predicate answers both questions the proxy asks about such a response:
+ * For requests that reach a render, this predicate governs both
  * whether to write the private-only directive ({@link getPrivateOnlyCacheControl})
  * and whether to write a cookie at all. That is what holds the #2578 invariant
  * structurally rather than by coincidence: **the proxy never emits a `Set-Cookie` on
