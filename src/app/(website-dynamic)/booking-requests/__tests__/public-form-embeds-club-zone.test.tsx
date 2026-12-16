@@ -16,11 +16,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * render there is one: `website/website-chrome.tsx` mounts it for both public
  * route groups.
  *
- * The root `src/app/not-found.tsx` is not always inside them. For a
- * website-group miss it is drawn inside `WebsiteChrome` (observed on Turbopack
- * and Next 16.5.0, Sekreton ALP-915), but `/_error`, `/_not-found` and
- * `/_next/data/*` draw it under the root layout alone (Sekreton ALP-929). It
- * renders `EmbeddedPageContentParts` over whatever an admin published at that
+ * The root `src/app/not-found.tsx` is not always inside them: some addresses
+ * draw it with no chrome around it (Sekreton ALP-929; that file's `NotFound`
+ * docblock records where it was observed drawn). It renders `EmbeddedPageContentParts` over whatever an admin published at that
  * path, so a `{{booking-requests}}` or `{{school-bookings}}` token on the 404
  * page would, on those addresses, render the form with no provider above it — a
  * thrown error on the one

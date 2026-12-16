@@ -65,11 +65,9 @@ async function loadNotFoundContent() {
 
     // The club's format (#3565) is read here, inside the same guard, because
     // an embedded booking-request form below reads `useClubFormat()` in the
-    // browser. For a website-group miss this screen is drawn inside
-    // `WebsiteChrome`, whose providers already cover it (Sekreton ALP-915,
-    // Turbopack, Next 16.5.0); the explicit provider below is kept for the
-    // root-level shapes (`/_error`, `/_not-found`, `/_next/data/*`), which
-    // were observed drawn with no layout around them (Sekreton ALP-929).
+    // browser. The explicit provider below is kept because some addresses
+    // draw this screen with no chrome around it (see the `NotFound` docblock
+    // below, and Sekreton ALP-929).
     // `cache()` shares the read with `buildEmbeddedBody()`, so it is one read.
     const [embeddedBody, clubIdentity, format] = await Promise.all([
       buildEmbeddedBody(page.contentHtml),
@@ -93,7 +91,7 @@ async function loadNotFoundContent() {
  * `<main>` in a browser and fails if a build ever draws this screen outside
  * the layout. The served HTML cannot show it: that response is an empty shell,
  * and the browser draws the screen from the page data sent with it. Sekreton
- * ALP-915 (CI run 49666350970 at 63a88de2fc) found the addresses no route
+ * ALP-915 (CI run 49666350970 at 63a88de2fc) found three addresses no route
  * group serves: `/_error`, `/_not-found` and `/_next/data/*` draw this screen
  * directly under the root layout, with no `<main>` and no site header or
  * footer. That is tracked as Sekreton ALP-929, not fixed here.

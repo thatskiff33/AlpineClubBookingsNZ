@@ -29,10 +29,9 @@ import { autoImplementMethods } from "next/dist/server/route-modules/app-route/h
  * is NULL the layout answers with its holding screen rather than the page, and
  * this route deliberately does not raise the miss in that state, so that a miss
  * and a published page get the same answer and an anonymous visitor cannot read
- * off an unlaunched site's page list. (The earlier reason, that a 404 from
- * `generateMetadata()` escapes the layout, was not borne out on Turbopack and
- * Next 16.5.0: see the pre-setup block below.) #2420 has since answered the
- * wider question by putting a 503 gate
+ * off an unlaunched site's page list (the guard's reason and evidence:
+ * `docs/SECURITY-ATTACK-SURFACE.md`, Sekreton ALP-915). #2420 has since answered
+ * the wider question by putting a 503 gate
  * in `src/proxy.ts` ahead of the render; these cases stay because a shape the
  * gate does not CLAIM still reaches this route — an asset-extension URL that no
  * route serves, which the gate refuses on purpose — and the oracle must not open
@@ -208,18 +207,9 @@ describe("a published CMS page still answers 200", () => {
  * between a miss and a hit would be an enumeration oracle: an anonymous visitor
  * could walk an unlaunched club's site and learn exactly which pages exist.
  *
- * This block used to say a `notFound()` from `generateMetadata()` would break
- * out of the holding screen, because the root not-found boundary sat ABOVE both
- * public layouts. That is not what was observed on a Turbopack build of Next
- * 16.5.0 (Sekreton ALP-915: CI run 49666350970 at 63a88de2fc, and a local build
- * with the guard removed, 16 Dec 2026). The 404 screen is drawn INSIDE the
- * website layout (`e2e/unmatched-url-status.spec.ts` pins that on a set-up
- * site); with the guard removed, the pre-setup misses `/API/x.png` and
- * `/API/missing-page.png` still answered 200 with the holding screen; and the
- * 404 screen's text was in the raw page data of every probed response, guard in
- * or out, so it is not a per-address signal. Not checked: another bundler or
- * Next version, a pre-setup published page, or the local build's output
- * itself. The guard and these cases stay, as defence in depth.
+ * Why the guard stays, and what was observed about it, lives in one place:
+ * `docs/SECURITY-ATTACK-SURFACE.md`, the `generateMetadata()` guard bullet
+ * (Sekreton ALP-915).
  *
  * #2420 answered the wider "what should an unconfigured site say" question in
  * the proxy — 503 with the holding screen, before the render — so an ordinary
