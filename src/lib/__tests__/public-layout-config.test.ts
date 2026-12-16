@@ -1,14 +1,30 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+// A stand-in for `unstable_cache` with the one property these tests rely on:
+// a loader's returned value is stored and served again, and a loader that
+// throws stores nothing (ALP-933). It has no TTL; nothing here needs one.
+const cacheStore = vi.hoisted(() => new Map<string, unknown>());
+
 const mocks = vi.hoisted(() => ({
   revalidateTag: vi.fn(),
   unstableCache: vi.fn(
-    (loader: () => Promise<unknown>) => loader,
+    (loader: (...args: unknown[]) => Promise<unknown>, keyParts: string[]) =>
+      async (...args: unknown[]) => {
+        const key = JSON.stringify([keyParts, args]);
+        if (cacheStore.has(key)) return cacheStore.get(key);
+        const value = await loader(...args);
+        cacheStore.set(key, value);
+        return value;
+      },
   ),
   capacity: vi.fn(async () => 20),
   modules: vi.fn(async () => ({ analytics: true })),
   banners: vi.fn(async () => []),
-  theme: vi.fn(async () => ({ appCss: "" })),
+  theme: vi.fn(async (): Promise<Record<string, unknown>> => ({
+    appCss: "",
+    isComplete: true,
+    readFailed: false,
+  })),
   clubIdentity: vi.fn(async () => ({ name: "Test Club" })),
   analyticsConfig: vi.fn(async () => null),
 }));
@@ -52,6 +68,7 @@ import {
 describe("public layout config cache", () => {
   beforeEach(() => {
     mocks.revalidateTag.mockClear();
+    cacheStore.clear();
   });
 
   it("uses independent short-lived tagged caches for non-security config", async () => {
@@ -69,7 +86,9 @@ describe("public layout config cache", () => {
       [mocks.banners, ["public-layout-site-banners"], {
         tags: [PUBLIC_LAYOUT_CACHE_TAGS.banners], revalidate: 15,
       }],
-      [mocks.theme, ["public-layout-theme"], {
+      // The theme loader is wrapped so a failed read is never stored (ALP-933);
+      // the tests below pin what the wrapper does.
+      [expect.any(Function), ["public-layout-theme"], {
         tags: [PUBLIC_LAYOUT_CACHE_TAGS.theme], revalidate: 15,
       }],
       [mocks.clubIdentity, ["public-layout-club-identity"], {
@@ -95,6 +114,45 @@ describe("public layout config cache", () => {
     expect(mocks.modules).toHaveBeenCalledOnce();
     expect(mocks.banners).toHaveBeenCalledOnce();
     expect(mocks.theme).toHaveBeenCalledOnce();
+  });
+
+  // ALP-933. `getWebsiteThemeRenderState()` never throws: a failed read comes
+  // back as `{ isComplete: false, readFailed: true }`. Stored like a value, that
+  // answer outlived the outage by the whole cache life, and on a club whose setup
+  // is not finished the public chrome draws the real menu and footer on a failed
+  // read (it may not claim "setup in progress" without a positive answer). So a
+  // failed read is handed to its caller but never stored.
+  describe("website theme render state", () => {
+    const failed = { appCss: "", isComplete: false, readFailed: true };
+    const preSetup = { appCss: "", isComplete: false, readFailed: false };
+
+    // Drops answers a failing test left queued, so each test reads only its own.
+    beforeEach(() => {
+      mocks.theme.mockReset();
+    });
+
+    it("does not serve a failed read once the database answers again", async () => {
+      mocks.theme.mockResolvedValueOnce(failed).mockResolvedValueOnce(preSetup);
+      await getCachedWebsiteThemeRenderState();
+      await expect(getCachedWebsiteThemeRenderState()).resolves.toEqual(preSetup);
+    });
+
+    it("returns a failed read to the caller without throwing", async () => {
+      mocks.theme.mockResolvedValueOnce(failed);
+      await expect(getCachedWebsiteThemeRenderState()).resolves.toEqual(failed);
+    });
+
+    it("keeps serving a good read without asking the database again", async () => {
+      mocks.theme.mockResolvedValueOnce(preSetup);
+      await getCachedWebsiteThemeRenderState();
+      await expect(getCachedWebsiteThemeRenderState()).resolves.toEqual(preSetup);
+      expect(mocks.theme).toHaveBeenCalledOnce();
+    });
+
+    it("lets any other error through", async () => {
+      mocks.theme.mockRejectedValueOnce(new Error("boom"));
+      await expect(getCachedWebsiteThemeRenderState()).rejects.toThrow("boom");
+    });
   });
 
   // The module flag is the cache KEY as well as an argument (#2573): a club with
