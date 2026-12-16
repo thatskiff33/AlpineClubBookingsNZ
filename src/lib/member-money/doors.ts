@@ -39,6 +39,7 @@ export { resolveBookingDoorClock, resolveBookingMoneyPostingContext } from "./in
 
 export { postBookingReceipts, type BookingReceiptDecision } from "./internal/booking-receipts";
 export { postGroupSettlementReceipt } from "./internal/group-receipt";
+export { postOrganiserExtraReceipts } from "./internal/organiser-extra-receipt";
 
 // #4516 (M4c): card refunds. R05 at the doors, the sender's reservation step, R12/R13 in the one cash writer,
 // a "Paid another way" close's R14, and which debt a recovery row pays.
