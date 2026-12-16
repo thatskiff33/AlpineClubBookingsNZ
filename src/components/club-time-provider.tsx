@@ -135,8 +135,9 @@ export function ClubTimeProvider({
    * The club's persisted BCP 47 locale, resolved on the SERVER (#3566) — the
    * same value `ClubFormatProvider` receives. REQUIRED, and a prop rather than
    * an internal `useClubFormat()` read. Three mounts (the public-form embeds and
-   * the ski-field widget) render inside the root 404, outside both chromes; that
-   * page mounts its own `ClubFormatProvider` around the embedded body today
+   * the ski-field widget) render inside the root 404, which some addresses draw
+   * with no chrome around it (see the `NotFound` docblock in `not-found.tsx`);
+   * that page mounts its own `ClubFormatProvider` around the embedded body today
    * (`not-found.tsx`), but a context read would make this provider's correctness
    * depend on every such page remembering to, where a required prop makes a
    * mount that forgets the locale a compile error.
