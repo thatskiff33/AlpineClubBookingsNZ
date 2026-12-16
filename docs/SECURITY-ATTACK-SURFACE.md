@@ -2455,7 +2455,8 @@ lobby TV display (fork hoppers99/AlpineClubBookingsNZ#54) and the global 404 (#2
       guard, for finding F1 and on the same argument as the layout's retained
       pre-setup branch. The 404 screens Next serves with no layout around them
       (`/_error`, `/_not-found`, `/_next/data/*`), the blank set-up `/API/x.png`
-      404 and a POST to a missing page are tracked as Sekreton ALP-929.
+      404 and a POST to a missing page are recorded, with why each is left
+      alone, in the `NotFound` docblock in `src/app/not-found.tsx`.
     - The remaining pre-setup soft 404 for PAGE URLs was tracked on **#2420**
       and is now CLOSED — see "The Pre-Setup Gate" below. An unconfigured site
       answers 503 for every public-website address, so the "every URL answers

@@ -1,0 +1,2 @@
+- **Tests now pin the 404 status for four less common missing-page addresses.**
+  Framework-internal addresses such as `/_error` must answer 404 and show the "Page Not Found" heading, and an image-shaped address outside the site, such as `/API/x.png`, must answer 404. Why each of these is drawn the way it is, and left alone, is recorded beside the 404 screen's code. Nothing changes for clubs, and there is nothing to do after upgrading.

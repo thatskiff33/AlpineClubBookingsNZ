@@ -66,8 +66,8 @@ async function loadNotFoundContent() {
     // The club's format (#3565) is read here, inside the same guard, because
     // an embedded booking-request form below reads `useClubFormat()` in the
     // browser. The explicit provider below is kept because some addresses
-    // draw this screen with no chrome around it (see the `NotFound` docblock
-    // below, and Sekreton ALP-929).
+    // draw this screen with no chrome around it (the `NotFound` docblock
+    // below records which).
     // `cache()` shares the read with `buildEmbeddedBody()`, so it is one read.
     const [embeddedBody, clubIdentity, format] = await Promise.all([
       buildEmbeddedBody(page.contentHtml),
@@ -91,11 +91,24 @@ async function loadNotFoundContent() {
  * `e2e/unmatched-url-status.spec.ts` counts the one `<main>`, and checks the
  * header and footer, in a browser and fails if a build ever draws this screen
  * outside the layout. The served HTML cannot show it: that response is an empty shell,
- * and the browser draws the screen from the page data sent with it. Sekreton
- * ALP-915 (CI run 49666350970 at 63a88de2fc) found three addresses no route
- * group serves: `/_error`, `/_not-found` and `/_next/data/*` draw this screen
- * directly under the root layout, with no `<main>` and no site header or
- * footer. That is tracked as Sekreton ALP-929, not fixed here.
+ * and the browser draws the screen from the page data sent with it.
+ *
+ * Four more 404 shapes, left alone on purpose (Sekreton ALP-929). Seen on a
+ * set-up site in Sekreton ALP-915's probe (CI run 49666350970 at 63a88de2fc);
+ * the cause of the first three is not established. `/_error`, `/_not-found`
+ * and `/_next/data/x/index.json` answer 404 and the browser draws this screen
+ * with no `<main>` and no site header or footer. No route group serves them
+ * and a visitor does not reach them by following a link, so the e2e spec pins
+ * only their status and heading. `/API/x.png` answers 404 with the
+ * `__next_error__` shell and draws nothing: it is outside the fixed-nonce
+ * set (`isFixedNonceWebsitePath()` in `src/lib/public-website-paths.ts`), so
+ * a stored 404 for it is the accepted #2570 residual (see the `proxy()`
+ * comment in `src/proxy.ts`), and the spec pins its status only. `POST
+ * /definitely-missing` answers 404 with no `<main` in the served HTML, which
+ * the paragraph above says cannot show placement, and a person never posts to
+ * a missing page from a browser, so it is not tested. The probe fetched each
+ * address with `page.request.get` before `page.goto`, so its browser always
+ * got the second, stored response.
  */
 export default async function NotFound() {
   const content = await loadNotFoundContent();
