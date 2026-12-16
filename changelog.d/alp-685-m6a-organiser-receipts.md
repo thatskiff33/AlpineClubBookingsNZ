@@ -1,0 +1,1 @@
+- The member-money journal records a group organiser's combined payment once and applies the shares to the places it paid for. Later organiser invoices have their own receipts. This does not change what the club charges or sends to Xero.

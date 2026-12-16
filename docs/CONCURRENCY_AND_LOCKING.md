@@ -554,7 +554,9 @@ invoice creation and app email delivery happen outside these transactions.
 
 `syncOrganiserExtraInvoiceCash` takes global then the child's Payment row,
 materialises its original combined-invoice share before introducing extra cash
-transactions, and records only the cash delta. Cancellation and reduction
+transactions, and records only the cash delta. The M6a receipt door uses this same
+transaction and row after the legacy settlement sync. Its posting context is
+resolved before the transaction (`INV-LOCK-004`). Cancellation and reduction
 planners reserve waived amounts and invoice-specific refund notes under their
 existing global claims; group cancellation freezes this plan under global and
 re-reads each Payment under its row lock. Raced cash's compensating
@@ -7850,6 +7852,12 @@ journal), #4630 (M3a) and #4634 (the finished-stay fee owed, which the planned
 confirmation includes), the last merges touching these writers.
 
 ## Member-money applications and refund reservations: the booking's Payment row (#4691)
+
+M6a posts a combined card or bank receipt after the children's charges, inside
+the group settle's existing global and lodge locks. The settle has already
+written the children's Payment rows. Collection uses those same rows, in
+booking-id order, without a new advisory key or Booking row lock. Receipt,
+share links and applications commit or roll back with the settle.
 
 Ledger M4a adds no advisory key (`INV-LOCK-001`, `INV-LOCK-002`). One participant
 joins an existing row lock (`INV-LOCK-003`): `lockMemberMoneyPayment`
