@@ -68,6 +68,8 @@ describe("newestLiveCanonicalRefundNoteId (ALP-923)", () => {
     // N2's newest link looks live, but an older inactive link records Xero voided it
     // and a third marks it per-refund. The adoption gate judges the note across all
     // its links, so the choice must too; a per-link check would pick N2 here.
+    // These rows are a guard, not a real state: XeroObjectLink's unique key allows one
+    // refund-note link per note for a payment, so this fake holds rows the database forbids.
     await expectChoiceAgreesWithAdoption(
       [
         { id: "a", xeroObjectId: "N1", active: true, createdAt: at(1), metadata: { status: "AUTHORISED" } },
