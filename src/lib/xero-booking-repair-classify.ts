@@ -29,6 +29,7 @@ import {
   getBlockingOperation,
   isStuckOperation,
   paymentNoteAnswersInvoice,
+  resolvePaymentRefundCreditNotes,
   resolveObjectFromCandidates,
 } from "./xero-booking-repair-object-resolution";
 import {
@@ -104,7 +105,6 @@ import {
 } from "@/lib/xero-operation-outbox-payload";
 import { formatDateOnly } from "@/lib/date-only";
 import { recordedPrimaryInvoiceSettlement } from "@/lib/booking-primary-invoice-claim";
-import { canonicalRefundNoteCandidates } from "@/lib/xero-refund-note-status";
 import { addRefundCreditNoteAmountFindings } from "./xero-booking-repair-refund-note-coverage";
 import {
   decideLateCapture,
@@ -1436,20 +1436,12 @@ export function classifyBookingContext(
     }
   }
 
-  const refundCreditNote = payment
-    ? resolveObjectFromCandidates({
-        // #3880 F1: never a per-refund note, as the field or as a conflict with it.
-        ...canonicalRefundNoteCandidates(payment.xeroRefundCreditNoteId, paymentLinks, paymentOperations),
-        xeroObjectType: "CREDIT_NOTE",
-        role: "REFUND_CREDIT_NOTE",
-        entityType: "CREDIT_NOTE",
-        operationType: "CREATE",
-      })
-    : null;
+  // #3880 F1, ALP-922: `canonicalRefundNote` feeds only the conflict decision and the backfill.
+  const { refundCreditNote, canonicalRefundNote } = resolvePaymentRefundCreditNotes(payment, paymentLinks, paymentOperations, context.perRefundNoteIds);
 
   // `INV-ADDPAY-041`: a voided note is never the payment's note - no conflict, no field backfill.
-  const refundNoteConflicts = refundCreditNote?.conflicts.filter((id) => !context.cancelledRefundNoteIds.has(id)) ?? [];
-  if (payment && refundCreditNote && refundNoteConflicts.length) {
+  const refundNoteConflicts = canonicalRefundNote?.conflicts.filter((id) => !context.cancelledRefundNoteIds.has(id)) ?? [];
+  if (payment && canonicalRefundNote && refundNoteConflicts.length) {
     const action = addAction(
       actionMap,
       buildManualReviewAction(
@@ -1464,14 +1456,14 @@ export function classifyBookingContext(
       safeToAutoApply: false,
       details: {
         paymentId: payment.id,
-        creditNoteId: refundCreditNote.objectId,
+        creditNoteId: canonicalRefundNote.objectId,
         conflictingCreditNoteIds: refundNoteConflicts,
       },
       actionKeys: [action.key],
     });
   }
 
-  const backfillNote = refundCreditNote && !context.cancelledRefundNoteIds.has(refundCreditNote.objectId) ? refundCreditNote : null;
+  const backfillNote = canonicalRefundNote && !context.cancelledRefundNoteIds.has(canonicalRefundNote.objectId) ? canonicalRefundNote : null;
   if (payment && backfillNote && !payment.xeroRefundCreditNoteId) {
     const action = addAction(actionMap, {
       key: `payment-field:refund-credit-note:${payment.id}:${backfillNote.objectId}`,
