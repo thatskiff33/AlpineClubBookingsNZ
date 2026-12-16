@@ -2658,11 +2658,12 @@ address — real page, typo, and bot probe alike — which is the configuration 
   (`src/components/pre-setup-header.tsx`). The full header lists every
   published page with a menu title, with its path, which is the inventory the
   503 exists to hide (Sekreton ALP-934). Their layout fails closed: a failed
-  setup-state read draws the same reduced header, because the group is
-  `force-dynamic` and never stored, so a blip costs one response its menu. It
-  reads the state through the layout's own 15-second cache, so the change
-  shows within 15 seconds of setup being completed or undone. A set-up site
-  draws these pages unchanged. The exclusion list is a **deny** list because
+  setup-state read draws the same reduced header. That is safe because the
+  group is `force-dynamic` and never stored; the cost is that the failed read
+  is cached like any other, so on a set-up club a database blip drops the menu,
+  banners and footer from these pages for up to 15 seconds, plus one stale
+  response. The state is read through the layout's own tagged 15-second cache,
+  which the site-style save clears. A set-up site draws these pages unchanged. The exclusion list is a **deny** list because
   `(website)/[...slug]` claims every URL no other route group claims;
   `setup-gate.test.ts` walks `src/app/**` and fails if a top-level route is added
   outside `(website)` without being listed, so the list cannot quietly go stale.

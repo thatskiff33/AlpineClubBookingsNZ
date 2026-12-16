@@ -162,8 +162,11 @@ let original404HeaderText: string | null = null;
 // response never reached the header.
 // ---------------------------------------------------------------------------
 const MENU_MARKER = `Alp934MenuMarker${RUN_ID.toUpperCase()}`;
-// A page the seed publishes with a menu title (`prisma/demo-seed.ts`).
+// A page the seed publishes with a menu title (`prisma/starter-page-content.ts`).
 const MENU_PROBE_PAGE = "/about";
+// The page's path in quotes: matches both an HTML `href="/about"` and the page
+// data's JSON `"href":"/about"`.
+const MENU_PATH_NEEDLE = `"${MENU_PROBE_PAGE}"`;
 
 const SIGN_IN_CHROME_PROBES: SingleProbe[] = [
   {
@@ -460,7 +463,7 @@ test("pre-setup sign-in pages carry no club menu", async ({ request }) => {
     expect(
       body,
       `${label} must not carry the club's menu paths pre-setup`,
-    ).not.toContain(`href="${MENU_PROBE_PAGE}"`);
+    ).not.toContain(MENU_PATH_NEEDLE);
   }
 });
 
@@ -520,7 +523,7 @@ test("completing setup opens the site again", async ({ request }) => {
   }
 
   // Controls for the menu probe: once set up, every sign-in probe draws the
-  // full header again, marker and all.
+  // full header again, menu title and path.
   if (originalMenuTitle !== null) {
     for (const { label, build, headers } of SIGN_IN_CHROME_PROBES) {
       let attempt = 0;
@@ -530,7 +533,9 @@ test("completing setup opens the site again", async ({ request }) => {
             attempt += 1;
             const url = build(2000 + attempt);
             const body = await (await request.get(url, { headers })).text();
-            return body.includes(MENU_MARKER);
+            return (
+              body.includes(MENU_MARKER) && body.includes(MENU_PATH_NEEDLE)
+            );
           },
           {
             timeout: SETTLE_MS,

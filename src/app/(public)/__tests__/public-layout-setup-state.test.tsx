@@ -15,7 +15,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  *
  * Each case renders the REAL layout and the real header, banners and footer
  * through React's server renderer, with only the data reads stubbed, so a
- * leak anywhere in the tree shows up in the HTML.
+ * leak in what is drawn shows up in the HTML. The provider stack is stubbed,
+ * so its props are captured and checked as well: they reach the browser as
+ * page data even though they draw nothing.
  */
 
 const MENU_TITLE = "Alp934MenuProbe";
@@ -32,6 +34,7 @@ const mocks = vi.hoisted(() => ({
   listWebsiteMenuPages: vi.fn(),
   getSiteFooterContent: vi.fn(),
   getCachedCurrentSiteBanners: vi.fn(),
+  providerProps: [] as unknown[],
 }));
 
 vi.mock("server-only", () => ({}));
@@ -50,9 +53,17 @@ vi.mock("@/lib/club-theme-fonts", () => ({
 }));
 
 // The provider stack reads the club's timezone and formats; none of it is what
-// this suite is about.
+// this suite is about. Its props are kept: they are sent to the browser.
 vi.mock("@/components/app-providers", () => ({
-  AppProviders: ({ children }: { children: ReactNode }) => <>{children}</>,
+  AppProviders: ({
+    children,
+    ...props
+  }: {
+    children: ReactNode;
+  } & Record<string, unknown>) => {
+    mocks.providerProps.push(props);
+    return <>{children}</>;
+  },
 }));
 
 vi.mock("@/lib/public-layout-config", () => ({
@@ -97,13 +108,17 @@ async function renderLayoutHtml(): Promise<string> {
     await PublicLayout({ children: <p>Sign-in form</p> }),
   );
   await stream.allReady;
-  return new Response(stream).text();
+  const html = await new Response(stream).text();
+  // What the provider stack would send to the browser, appended so every
+  // assertion below covers it too.
+  return `${html}\n${JSON.stringify(mocks.providerProps)}`;
 }
 
 describe("the (public) layout's chrome follows the setup state (ALP-934)", () => {
   beforeEach(() => {
     mocks.theme.isComplete = true;
     mocks.theme.readFailed = false;
+    mocks.providerProps.length = 0;
     mocks.listWebsiteMenuPages.mockReset();
     mocks.listWebsiteMenuPages.mockResolvedValue([
       { path: MENU_PATH, menuTitle: MENU_TITLE },
@@ -143,7 +158,8 @@ describe("the (public) layout's chrome follows the setup state (ALP-934)", () =>
     ["setup is incomplete", { isComplete: false, readFailed: false }],
     // Fail closed: an unreadable setup state is never taken as "set up".
     ["the setup state cannot be read", { isComplete: false, readFailed: true }],
-    // `readFailed` wins even beside a stale "complete": only a clean read opens.
+    // Not produced by today's read (a failed read reports not complete), but
+    // the layout must stay closed if that ever changes.
     ["the read failed beside a complete flag", { isComplete: true, readFailed: true }],
   ])(
     "draws the logo and club name only when %s",

@@ -23,3 +23,14 @@
 - The probe uses its own `SIGN_IN_CHROME_PROBES` list of the `SingleProbe` type #5848 added, with its own poll, because `preSetupBody` waits for the holding screen, which a sign-in page never shows. The page-text writer #5848 added is generalised to `replacePageText` and shared by both probes.
 - The shared header bar is its own file (`src/components/website-header-bar.tsx`), so the pre-setup header never imports the module that lists menu pages. The set-up render's HTML was compared with main's and is byte-identical.
 - `docs/E2E_PLAYWRIGHT.md` lists no pre-setup probes, so it is unchanged.
+
+## Review
+
+One independent security lens (Opus, high effort, with `INV-SSOT` in its brief), chosen because this closes an information disclosure on the pages the setup gate leaves open. It read `e82ced2dc8` (the same tree as the docs commit) and found no blockers; six Low findings:
+
+- Fixed: the "a blip costs one response" wording (layout comment, attack-surface doc, changelog). A failed read is cached, so on a set-up club a blip shows the reduced header for up to 15 seconds plus one stale response.
+- Fixed: the E2E path check now matches the page data's JSON form as well as HTML, and the set-up control requires the path too.
+- Fixed: the unit test now also checks the props sent to the provider stack (they reach the browser as page data). Mutation-checked: passing the banners into those props fails the three pre-setup cases.
+- Fixed: the seed citation in the spec.
+- Not changed, with reasons: the layout's open check is written as `isComplete && !readFailed`, while `src/app/not-found.tsx` and `setupInProgressMetadata()` test `isComplete` alone. They agree today because a failed read reports not complete. One shared check across all three would change ALP-931's files and the metadata guard, which is outside this task; the layout's extra half is defence in depth and is unit-tested.
+- Not changed, outside this task: before setup, the club identity record (lodge name, contact addresses, social links) still reaches the page data through the provider stack, as it does on main. It is not the page inventory #2420 F1 protects, and the sign-in pages read it.

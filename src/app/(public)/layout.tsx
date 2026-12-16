@@ -78,8 +78,12 @@ export default async function PublicLayout({
   // deliberate fail-open (`src/components/website/website-chrome.tsx`, #2420
   // F4). There the closed answer is a 200 claiming the club is mid-setup, which
   // `/`'s browser cache would repeat after a blip. Here it claims nothing (the
-  // page just draws less), and this group is `force-dynamic` and never stored,
-  // so a blip costs one request its menu, banners and footer.
+  // pages just draw less), and this group is `force-dynamic` and never stored.
+  // The cost: the failed read is cached like any other answer, so on a set-up
+  // club a database blip drops the menu, banners and footer from these pages
+  // for up to the cache's 15 seconds, plus one stale response while it
+  // refreshes. A failed read already reports `isComplete: false`; checking
+  // `readFailed` as well keeps this closed if that ever changes.
   const siteOpen = theme.isComplete && !theme.readFailed;
   const requestHeaders = await headers();
   const nonce = requestHeaders.get(CSP_NONCE_HEADER) ?? undefined;
