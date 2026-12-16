@@ -18,11 +18,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  *
  * The root `src/app/not-found.tsx` is not always inside them: some addresses
  * draw it with no chrome around it (Sekreton ALP-929; that file's `NotFound`
- * docblock records where it was observed drawn). It renders `EmbeddedPageContentParts` over whatever an admin published at that
- * path, so a `{{booking-requests}}` or `{{school-bookings}}` token on the 404
- * page would, on those addresses, render the form with no provider above it — a
- * thrown error on the one
- * page whose job is to fail gracefully. `club-time-provider-mount-census.test.tsx`
+ * docblock records where it was observed drawn). It renders
+ * `EmbeddedPageContentParts` over whatever an admin published at that path, so
+ * a `{{booking-requests}}` or `{{school-bookings}}` token on the 404 page would,
+ * on those addresses, render the form with no provider above it — a thrown
+ * error on the one page whose job is to fail gracefully. `club-time-provider-mount-census.test.tsx`
  * reddened the moment the forms were migrated, which is the walk earning its
  * keep; these wrappers are the fix, and `skifield-whakapapa-embed.tsx` is the
  * same shape for the same reason.

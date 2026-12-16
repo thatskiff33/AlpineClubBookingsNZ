@@ -2419,11 +2419,11 @@ lobby TV display (fork hoppers99/AlpineClubBookingsNZ#54) and the global 404 (#2
       Observed on a production build with Turbopack and Next 16.5.0 (Sekreton
       ALP-915: E2E run 49666350970 at `63a88de2fc`, and a local build on
       16 Dec 2026 with the guard removed):
-      - On a set-up site the 404 screen is drawn INSIDE the website layout, in
-        `main#main-content`, with the site header and footer around it.
-        `e2e/unmatched-url-status.spec.ts` pins this for four website misses.
-        Where the screen is drawn is recorded once, in the `NotFound` docblock
-        in `src/app/not-found.tsx`.
+      - On a set-up site the 404 screen is drawn inside the website layout.
+        Where it is drawn, and what surrounds it, is recorded once, in the
+        `NotFound` docblock in `src/app/not-found.tsx`;
+        `e2e/unmatched-url-status.spec.ts` pins it for every website miss in
+        that spec.
       - With the guard removed, the pre-setup misses `/API/x.png` and
         `/API/missing-page.png` answered 200, `text/html`, with the holding
         screen drawn and no 404 screen drawn: the same as with the guard in.
@@ -2431,7 +2431,9 @@ lobby TV display (fork hoppers99/AlpineClubBookingsNZ#54) and the global 404 (#2
         build ran after the change, but its output was not inspected).
       - The `/404` page's header text ("The page you are looking for does not
         exist.", the starter `/404` row in `prisma/starter-page-content.ts`,
-        read only by `src/app/not-found.tsx`) was in the raw page data of every
+        which reaches these responses only through `src/app/not-found.tsx`; the
+        main page route also serves it at `/404`, which was not probed) was in
+        the raw page data of every
         probed response, guard in or out, including `/about` (a 200 page). Its
         presence is therefore not a per-address signal.
       - With the guard IN (today's code), both probed pre-setup responses carried

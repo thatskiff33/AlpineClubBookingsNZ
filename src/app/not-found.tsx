@@ -85,11 +85,12 @@ async function loadNotFoundContent() {
  * Draws no `<main>` of its own, on purpose (Sekreton ALP-914). For an address
  * the website group serves, the production build (the default bundler,
  * Turbopack, on Next 16.5.0) draws this screen as that group's not-found
- * fallback, INSIDE the group layout's `<main id="main-content">`: wrapping it
- * in another would nest two main landmarks. That placement is the bundler's,
- * not a documented rule, so `e2e/unmatched-url-status.spec.ts` counts the one
- * `<main>` in a browser and fails if a build ever draws this screen outside
- * the layout. The served HTML cannot show it: that response is an empty shell,
+ * fallback, INSIDE the group layout's `<main id="main-content">`, with the
+ * site header and footer around it: wrapping it in another would nest two
+ * main landmarks. That placement is the bundler's, not a documented rule, so
+ * `e2e/unmatched-url-status.spec.ts` counts the one `<main>`, and checks the
+ * header and footer, in a browser and fails if a build ever draws this screen
+ * outside the layout. The served HTML cannot show it: that response is an empty shell,
  * and the browser draws the screen from the page data sent with it. Sekreton
  * ALP-915 (CI run 49666350970 at 63a88de2fc) found three addresses no route
  * group serves: `/_error`, `/_not-found` and `/_next/data/*` draw this screen

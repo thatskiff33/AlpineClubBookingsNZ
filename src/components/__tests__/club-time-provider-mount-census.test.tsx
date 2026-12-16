@@ -125,9 +125,10 @@ const PROVIDERLESS_SURFACES: Record<string, string> = {
   "src/app/not-found.tsx":
     "The root 404. Some addresses draw it with no `WebsiteChrome` around it, " +
     "so no chrome provider can be relied on (see the `NotFound` docblock in " +
-    "this file for where it was observed drawn). It renders `EmbeddedPageContentParts` over " +
-    "whatever an admin published at that path, and each embedded part that " +
-    "needs a zone brings its own provider — `skifield-whakapapa-embed.tsx`, " +
+    "this file for where it was observed drawn). It renders " +
+    "`EmbeddedPageContentParts` over whatever an admin published at that " +
+    "path, and each embedded part that needs a zone brings its own " +
+    "provider — `skifield-whakapapa-embed.tsx`, " +
     "`website/booking-request-form-embed.tsx` and " +
     "`website/school-booking-form-embed.tsx`, all three of which the " +
     "walk below treats as mount boundaries for that reason. The two form " +

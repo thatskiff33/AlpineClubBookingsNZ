@@ -216,10 +216,10 @@ describe("club-format provider mount census (#3564)", () => {
     /*
       These sit outside both chrome components on at least one address (for
       the root 404, see Sekreton ALP-929 and the `NotFound` docblock in
-      `src/app/not-found.tsx`), so rule 2
-      above cannot see them — and `/display` is the surface where getting this wrong is least
-      likely to be noticed, because nobody is standing in front of an
-      unattended wall waiting for it to be wrong.
+      `src/app/not-found.tsx`), so rule 2 above cannot see them — and
+      `/display` is the surface where getting this wrong is least likely to be
+      noticed, because nobody is standing in front of an unattended wall
+      waiting for it to be wrong.
     */
     for (const surface of Object.keys(SELF_MOUNTING_SURFACES)) {
       const source = stripComments(read(surface));
