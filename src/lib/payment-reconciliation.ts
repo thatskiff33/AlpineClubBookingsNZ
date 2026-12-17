@@ -70,6 +70,7 @@ import {
   isManualSettleFromPaymentStatus,
   MANUAL_CAPTURED_PAYMENT_REFUSAL,
   MANUAL_SETTLE_FROM_PAYMENT_STATUS_LIST,
+  manualPaymentStatusRefusal,
 } from "@/lib/booking-payment-state";
 import { CAPTURED_NOT_FULLY_REFUNDED_TRANSACTION_STATUS_LIST } from "@/lib/payment-transaction-status";
 import {
@@ -210,10 +211,7 @@ async function prepareManualSettlement(
   }
 
   if (!PAYABLE_SUCCESS_STATUSES.has(booking.status)) {
-    throw new ManualBookingPaymentError(
-      `This booking cannot be paid from status ${booking.status}.`,
-      409
-    );
+    throw new ManualBookingPaymentError(manualPaymentStatusRefusal(booking.status), 409);
   }
 
   // Guard 2, conservative v1 group fence (owner-decided 28 Jul). organiserSettled
