@@ -4,6 +4,8 @@ Draft pending owner confirmation on #4518: credit each child's receivable direct
 
 Later-invoice cash now posts under `organiser-extra-receipt:<row>`. When an existing hand-back allocates that row, it funds the refund from that receipt (or its live M4b receipt on older rows). This preserves existing funding; it does not add M6b group cancellation or combined-share funding. A delayed reversal can leave its replacement row without a receipt until a later sync. The census reports the gap; replaying unchanged cash does not back-post it.
 
+A later-invoice receipt can sit under its current key or its older M4b key. One module, `internal/extra-receipt-identity.ts`, reads both for the door, the hand-back funding read and the census. Booking receipts no longer cover these rows, so the receipt catch-up's `--execute` keeps one repair it made before: it moves a balance a member merge left on the former owner, for a receipt already posted and its reversal. It still posts no group or later-invoice receipt.
+
 ## Concurrency And Lock Impact
 
 - Writer class(es), canonical lock key(s), and acquisition order: Group settlement retains global `lock(1)`, then lodge locks and the existing payment updates. Extra invoice cash retains global then the child's Payment row. No new advisory key.

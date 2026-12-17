@@ -2448,6 +2448,9 @@ time. It never calls a provider or creates collection applications. A repeated
 run posts nothing. It includes archived bookings with R01; older bookings and
 organiser-share mirrors stay outside this population. Catch-up dates are the
 legacy settlement line's recorded instant and are labelled `app-record`.
+For a later organiser-invoice receipt already in the journal, under either its
+current key or its older M4b key, it only moves a balance a member merge left on
+the former owner, for the receipt and its reversal. It posts no such receipt.
 
 The default and `--dry-run` perform read-only checks. JSON findings distinguish
 `RECEIPT_WITHOUT_EVENT`, `UNBRIDGED_SETTLEMENT_LINE`, `RECEIPT_AMOUNT_DRIFT`,
