@@ -9,14 +9,14 @@ import { formatCents } from "@/lib/utils";
  * ALP-941: these, and the two additional-payment fallback rows in
  * `buildBookingHistoryItems`, stand in for an audit row that was never
  * written (the Stripe webhook and a hand-recorded settle write no
- * `booking.payment.confirmed` row). Nothing on
- * the payment stores when its money was taken or when an attempt failed, and
- * each row used to be dated by the payment's last edit, which every later
- * touch (a refund, a Xero link, a reminder stamp) moved, so the row climbed
- * above a cancellation that came after it. Now a row either carries a real
- * time - the booking's payment event - or says its date is unknown and takes
- * the earliest it can have happened as its place: the payment's creation, or
- * the creation of the additional request it answers.
+ * `booking.payment.confirmed` row). Nothing on the payment stores when its
+ * money was taken or when an attempt failed, and each row used to be dated by
+ * the payment's last edit, which every later touch (a refund, a Xero link, a
+ * reminder stamp) moved, so the row climbed above a cancellation that came
+ * after it. Now a row either carries a real time - the booking's payment
+ * event - or says its date is unknown and takes the earliest it can have
+ * happened as its place: the payment's creation, or the creation of the
+ * additional request it answers.
  */
 export function primaryPaymentFallbackItems(
   {

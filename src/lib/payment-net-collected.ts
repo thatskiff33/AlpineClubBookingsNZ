@@ -260,8 +260,9 @@ export function netCollectedPaymentTookMoney(
  * The booking page's headline, the payment row of its Transaction History,
  * the "Original payment" line of its Cancellation Outcome and the
  * payment-link page are all handed this answer, so they cannot disagree about
- * one booking. `booking-payment-taken-census.test.ts` holds them to it. It reads the payment, never a payment event: a booking can hold
- * a captured payment with no event behind it (`BookingEvent` has no backfill).
+ * one booking. `booking-payment-taken-census.test.ts` holds them to it. It
+ * reads the payment, never a payment event: a booking can hold a captured
+ * payment with no event behind it (`BookingEvent` has no backfill).
  */
 export function bookingPaymentTaken(
   booking: Pick<NetCollectedBookingFields, "organiserSettled" | "parentBookingId"> & {

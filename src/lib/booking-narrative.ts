@@ -50,7 +50,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import { nothingToPayNarrative } from "@/lib/booking-narrative-nothing-to-pay";
 import { cancelledPaymentOnRecordNarrative } from "@/lib/booking-narrative-cancelled-payment-on-record";
 import type { BookingAmountOwed } from "@/lib/booking-payment-state";
-import { buildCancelledPostPaymentNarrative, capacityRacePaidEvent, type FailedLaterCardRefund, type PaidAnotherWayClose } from "@/lib/booking-narrative-cancelled-post-payment";
+import { buildCancelledPostPaymentNarrative, capacityRacePaidEvent, REBOOK_NEXT_STEP, type FailedLaterCardRefund, type PaidAnotherWayClose } from "@/lib/booking-narrative-cancelled-post-payment";
 import type { CardRefundState, CardShortfallTaskStatuses } from "@/lib/manual-refund-task-settlement-rules";
 
 export type BookingNarrativeState =
@@ -155,9 +155,6 @@ const PAID_EVENT_TYPES: BookingEventType[] = [
   BookingEventType.NON_MEMBER_CONFIRMED,
 ];
 
-const REBOOK_NEXT_STEP =
-  "If you'd like to stay another time, you can book again from the bookings page whenever you're ready.";
-
 /** The first payment event that names an amount: the paid fact a narrative quotes. */
 function findAmountPaidEvent(events: readonly NarrativeEvent[]): NarrativeEvent | undefined {
   return events.find((e) => PAID_EVENT_TYPES.includes(e.type) && (e.amountCents ?? 0) > 0);
@@ -177,15 +174,29 @@ function findCancelEvent(events: readonly NarrativeEvent[]): NarrativeEvent | un
 }
 
 /**
+ * The paid fact a cancelled booking's headline opens with: the payment event
+ * that names an amount, else (#4125) a capacity race's cancellation, whose
+ * settle records no MEMBER_PAID. One finder for the headline and for
+ * `paymentEventTime`, so the two cannot pick different events.
+ */
+function findCancelledPaidFact(
+  events: readonly NarrativeEvent[],
+  cancelEvent: NarrativeEvent | undefined,
+): NarrativeEvent | undefined {
+  return findAmountPaidEvent(events) ?? capacityRacePaidEvent(cancelEvent);
+}
+
+/**
  * ALP-941: when this booking's payment was taken, by the only stored evidence
- * of it - the time of the paid fact the narratives open with. That is the
- * payment event, else (#4125) a capacity race's cancellation, whose settle
- * records the payment as it cancels. `null` when no event records one. The
- * booking page dates its timeline's payment row by this, so the row and the
- * headline never name different days. Events oldest first.
+ * of it - the time of the paid fact the narratives open with, else of a
+ * payment event that names no amount (an organiser-paid joiner's settle). A
+ * zero-amount event is a free confirmation, not a payment. `null` when no
+ * event records one. The booking page dates its timeline's payment row by
+ * this, so the row and the headline never name different days. Events oldest
+ * first.
  */
 export function paymentEventTime(events: readonly NarrativeEvent[]): Date | null {
-  const paid = findAmountPaidEvent(events) ?? capacityRacePaidEvent(findCancelEvent(events))
+  const paid = findCancelledPaidFact(events, findCancelEvent(events))
     ?? events.find((event) => PAID_EVENT_TYPES.includes(event.type) && event.amountCents === null);
   return paid?.occurredAt ?? null;
 }
@@ -314,7 +325,7 @@ function buildCancelledNarrative(
     };
   }
 
-  const paidEvent = findAmountPaidEvent(events) ?? capacityRacePaidEvent(cancelEvent); // #4125: that settle records no MEMBER_PAID.
+  const paidEvent = findCancelledPaidFact(events, cancelEvent);
 
   if (paidEvent) {
     // #2008 / #3340 / #3827: a refund that settles something OTHER than the
