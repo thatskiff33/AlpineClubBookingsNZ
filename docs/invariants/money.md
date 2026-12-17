@@ -1390,10 +1390,16 @@ A combined organiser payment debits cash once. Each positive frozen share
 credits the child's receivable and links its legacy settlement line. A later
 organiser invoice records each new cash row once, not as the child's payment.
 Collection is capped by the remaining charge. An unfunded reversal undoes the
-collection before the receipt; if cash must be kept, no replacement receipt
-posts for that reversal. The group census reports missing coverage and open
-charges with unapplied shares. Non-reconciling shares have no legacy lines;
-the booking-ledger census (#3854) reports those. Historical cash is not posted.
+collection before the receipt. If cash must be kept, that reversal's replacement
+rows are withheld; the sync that later reverses the kept receipt receipts each
+once. The group census reports missing coverage and open charges with unapplied
+shares. Non-reconciling shares have no legacy lines; the booking-ledger census
+(#3854) reports those.
+
+Two rules are choices M9 (#4521) may revisit, not structural: historical cash is
+not posted (owner decision, 18 Dec 2026, #4518), and missing or inconsistent
+receipt facts are skipped and reported while the payment still settles (owner
+decision, 18 Dec 2026, #4518).
 
 Pins: `booking-ledger-group-settlement.realdb.test.ts`, `organiser-extra-doors.realdb.test.ts`,
 `member-money-group-receipts.test.ts`.
