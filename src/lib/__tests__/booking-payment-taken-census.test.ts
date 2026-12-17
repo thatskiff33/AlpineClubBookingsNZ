@@ -1,6 +1,6 @@
-import { readFileSync, readdirSync } from "node:fs";
-import { join, relative } from "node:path";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { productionSourceFiles } from "@/lib/__tests__/support/static-import-graph";
 import { stripComments } from "@/lib/__tests__/support/strip-comments";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
@@ -16,25 +16,7 @@ import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
  * This reads source from disk, so `test:related` cannot select it: run it with
  * `pnpm run test:named`.
  */
-const SOURCE_EXTENSION = /\.(?:ts|tsx)$/;
-
 type SourceFile = { readonly file: string; readonly source: string };
-
-function productionSourceFiles(directory: string): SourceFile[] {
-  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
-    const absolute = join(directory, entry.name);
-    if (entry.isDirectory()) {
-      return entry.name === "__tests__" || entry.name === "node_modules" ? [] : productionSourceFiles(absolute);
-    }
-    if (!SOURCE_EXTENSION.test(entry.name) || /\.test\.tsx?$/.test(entry.name)) return [];
-    return [{
-      file: relative(process.cwd(), absolute).replaceAll("\\", "/"),
-      source: readFileSync(absolute, "utf8"),
-    }];
-  });
-}
-
-const allProductionFiles = () => productionSourceFiles(join(process.cwd(), "src"));
 
 /** The predicates `bookingPaymentTaken` is built from, and the capture-evidence helpers under them. */
 const CAPTURE_PREDICATE_CALL =
@@ -60,6 +42,8 @@ const CAPTURED_STATUS_READ = new RegExp(
 
 /** The surfaces that say whether a payment was taken. They are told; they never ask. */
 const TOLD_NOT_ASKING = (file: string) =>
+  RULE_CALLERS.includes(file) ||
+  file === "src/lib/payment-link.ts" ||
   /^src\/lib\/booking-narrative[\w-]*\.ts$/.test(file) ||
   /^src\/lib\/booking-history[\w-]*\.ts$/.test(file) ||
   file === "src/app/(authenticated)/bookings/[id]/_components/booking-cancellation-outcome.tsx" ||
@@ -128,8 +112,9 @@ function unexplainedPageTreeCalls(files: readonly SourceFile[]): string[] {
 }
 
 describe("INV-SSOT: one rule for 'a payment was taken for this booking' (ALP-941)", () => {
+  const files = productionSourceFiles().map((file) => ({ file, source: readFileSync(file, "utf8") }));
+
   it("the narrative, the timeline and the cancellation outcome are told, and never work it out", () => {
-    const files = allProductionFiles();
     // The scope is real: every surface named above is on disk and was read.
     const scoped = files.filter(({ file }) => TOLD_NOT_ASKING(file)).map(({ file }) => file);
     expect(scoped).toEqual(expect.arrayContaining([
@@ -145,14 +130,12 @@ describe("INV-SSOT: one rule for 'a payment was taken for this booking' (ALP-941
   }, CENSUS_TIMEOUT_MS);
 
   it("the rule lives in one module and is asked by exactly three callers", () => {
-    const files = allProductionFiles();
     const home = files.find(({ file }) => file === RULE_HOME);
     expect(stripComments(home?.source ?? "")).toMatch(/export function bookingPaymentTaken\s*\(/);
     expect(ruleCallers(files)).toEqual(RULE_CALLERS);
   }, CENSUS_TIMEOUT_MS);
 
   it("no other code on the booking page or the payment-link page asks the capture predicates directly", () => {
-    const files = allProductionFiles();
     // The scope is real: every tree named above is on disk and was read.
     expect(PAGE_TREES.filter((tree) => !files.some(({ file }) => file.startsWith(tree)))).toEqual([]);
     expect(unexplainedPageTreeCalls(files)).toEqual([]);
@@ -176,6 +159,11 @@ describe("INV-SSOT: one rule for 'a payment was taken for this booking' (ALP-941
       .filter(([, source]) => surfacesWorkingItOutThemselves([{ file: "src/lib/booking-history.ts", source }]).length === 1)
       .map(([name]) => name);
     expect(caught).toEqual(Object.keys(mutations));
+    const loaders = [...RULE_CALLERS, "src/lib/payment-link.ts"];
+    expect(surfacesWorkingItOutThemselves(loaders.map((file) => ({
+      file,
+      source: `const historyPayment = bookingPaymentTaken(booking); ${mutations["status-literal"]}`,
+    })))).toEqual(loaders);
   });
 
   it("does not read a different question as the capture question", () => {
