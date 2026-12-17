@@ -10,7 +10,7 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import Stripe from "stripe";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, assert, beforeAll, describe, expect, it } from "vitest";
 import { composeServices, readRepoFile } from "@/lib/__tests__/helpers/compose";
 import {
   createStripeStub,
@@ -127,6 +127,19 @@ describe("load Stripe stub (#4940)", () => {
     await expect(stripe.subscriptions.list()).rejects.toMatchObject({ statusCode: 404, code: "resource_missing" });
     expect(() => createStripeStub({ secretKey: "sk_live_x", webhookSecret: WEBHOOK_SECRET })).toThrow(/sk_test_/);
     expect(() => createStripeStub({ secretKey: SECRET_KEY, webhookSecret: "secret" })).toThrow(/whsec_/);
+  });
+
+  it("keeps form records free of inherited properties, including inside arrays", () => {
+    const form = parseStripeForm("amount=10&metadata[bookingId]=abc&items[0][price]=price_1");
+    expect(form).toEqual({
+      amount: "10",
+      metadata: { bookingId: "abc" },
+      items: [{ price: "price_1" }],
+    });
+    expect(Object.getPrototypeOf(form)).toBeNull();
+    expect(Object.getPrototypeOf(form.metadata)).toBeNull();
+    assert.isArray(form.items);
+    expect(Object.getPrototypeOf(form.items[0])).toBeNull();
   });
 
   it("parses Stripe's bracketed form encoding", () => {
