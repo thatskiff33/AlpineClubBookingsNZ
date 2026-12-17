@@ -1399,6 +1399,15 @@ describe("CI image sources (Sekreton ALP-940)", () => {
     ["a bind mount from an image", (d) => `${d}\nRUN --mount=type=bind,from=alpine:3.22,target=/mnt true\n`],
     ["a --from flag split across two lines", (d) => `${d}\nCOPY --fr\\\nom=busybox:1 /bin/busybox /bin/busybox\n`],
     ["a --from value split across two lines", (d) => `${d}\nCOPY --from=\\\n  busybox:1 /bin/busybox /bin/busybox\n`],
+    // Docker takes quotes and backslashes out of a flag before it reads it, so
+    // each of these is `from=` to Docker without spelling it.
+    ["a --from flag with an escaped letter", (d) => `${d}\nCOPY --fr\\om=busybox:1 /bin/busybox /bin/busybox\n`],
+    ["a --from flag with a quoted letter", (d) => `${d}\nCOPY --f"r"om=busybox:1 /bin/busybox /bin/busybox\n`],
+    ["a --from flag with its name in double quotes", (d) => `${d}\nCOPY --"from"=busybox:1 /bin/busybox /bin/busybox\n`],
+    ["a --from flag with its name in single quotes", (d) => `${d}\nCOPY --'from'=busybox:1 /bin/busybox /bin/busybox\n`],
+    ["a bind mount whose from key has an escaped letter", (d) => `${d}\nRUN --mount=type=bind,fr\\om=alpine:3.22,target=/mnt true\n`],
+    ["a bind mount whose from key is part quoted", (d) => `${d}\nRUN --mount=type=bind,"fr"om=alpine:3.22,target=/mnt true\n`],
+    ["an escaped --from flag split across two lines", (d) => `${d}\nCOPY --fr\\o\\\nm=busybox:1 /bin/busybox /bin/busybox\n`],
     ["a stage used before it exists", (d) => d.replace("FROM base AS deps\n", "FROM base AS deps\nCOPY --from=runner /app /app\n")],
     ["a syntax directive, which pulls its own frontend image", (d) => `# syntax=docker/dockerfile:1\n${d}`],
     ["a spaced, upper-case syntax directive", (d) => `#  SYNTAX = docker/dockerfile:1\n${d}`],
