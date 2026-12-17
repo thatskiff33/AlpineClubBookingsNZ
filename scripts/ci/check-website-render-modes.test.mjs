@@ -426,6 +426,25 @@ export function generateStaticParams(): { slug: string[] }[] {
       },
     );
 
+    const methodRead = "const method = (await headers()).get(REQUEST_METHOD_HEADER);";
+    const guardedRead = `if (theme.readFailed) { await connection(); try { ${methodRead} } catch {} }`;
+    function auditMethodRead(body) {
+      const imports = 'import { headers } from "next/headers";\nimport { connection } from "next/server";\nimport { REQUEST_METHOD_HEADER } from "@/lib/internal-return-path";';
+      return audit({ chromeSource: `${imports}\n${CHROME_SOURCE.replace("  return (", `${body}\n  return (`)}` });
+    }
+
+    it("permits the stamped method read after a failed theme read opts out of caching", () => {
+      expect(auditMethodRead(guardedRead)).toEqual([]);
+    });
+
+    it.each([
+      ["unconditional", `if (theme.readFailed) { await connection(); } ${methodRead}`],
+      ["premature", `if (theme.readFailed) { ${methodRead} await connection(); }`],
+      ["additional", `${guardedRead} ${methodRead}`],
+    ])("rejects an %s method read", (_label, body) => {
+      expect(auditMethodRead(body).some((problem) => problem.includes("calls headers()"))).toBe(true);
+    });
+
     it.each(["getPublicWebsiteNonce", "CSP_NONCE_HEADER"])(
       "fails a shared chrome that resolves its own nonce via %s",
       (token) => {
