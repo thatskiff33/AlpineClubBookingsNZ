@@ -1,4 +1,6 @@
-import { readdirSync } from "fs";
+import { spawnSync } from "child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
 import path from "path";
 import { describe, expect, it } from "vitest";
 
@@ -142,7 +144,10 @@ describe("deployment image contracts", () => {
   it("pins scanner actions and images away from default branch refs", () => {
     const workflow = readRepoFile(".github/workflows/ci.yml");
 
-    expect(workflow).toMatch(/^\s*SEMGREP_IMAGE: semgrep\/semgrep:1\.161\.0@sha256:[a-f0-9]{64}$/m);
+    // Pulled through Google's public mirror of Docker Hub, so the anonymous
+    // Docker Hub rate limit cannot fail the scan; the digest is the reviewed
+    // upstream one (Sekreton ALP-940, "CI image sources" below).
+    expect(workflow).toMatch(/^\s*SEMGREP_IMAGE: mirror\.gcr\.io\/semgrep\/semgrep:1\.161\.0@sha256:[a-f0-9]{64}$/m);
     // The gitleaks pin moved OUT of this workflow in #2852, because the
     // scheduled sweep needs the same binary and a second copy of a version
     // string is how #2686's 8.24.3-versus-8.28.0 split happened. The
@@ -1196,5 +1201,478 @@ describe("package manager contract (#3673)", () => {
     const base = dockerfile.slice(0, dockerfile.indexOf("FROM base AS deps"));
     expect(base).toContain("/usr/local/lib/node_modules/npm");
     expect(base).toContain("/usr/local/bin/npx");
+  });
+});
+
+// Sekreton ALP-940, following #5854. A required job that pulls an image from
+// Docker Hub without signing in shares the runner's IP address with every other
+// tenant, and Docker Hub answers a busy address with 429. So each image a pull
+// request's required jobs pull comes from one named public registry that serves
+// the same digest: ECR Public for the official images (Node, Caddy,
+// PostgreSQL), Google's mirror for the others (BuildKit, Semgrep). Production
+// keeps its upstream references: `Dockerfile` and `docker-compose.yml` are what
+// an operator builds and runs, and the publish job builds from them unchanged.
+//
+// The CI reference is never a second copy of the pin. `scripts/ci/ci-images.mjs`
+// derives it from the production file when the job runs, so the two cannot
+// drift; what these tests hold is that every consumer goes through it, that it
+// refuses anything it does not recognise, and that nothing falls back.
+describe("CI image sources (Sekreton ALP-940)", () => {
+  const CI_IMAGES = "scripts/ci/ci-images.mjs";
+  const ECR_LIBRARY = "public.ecr.aws/docker/library/";
+  const BUILDKIT_PIN = /^mirror\.gcr\.io\/moby\/buildkit:buildx-stable-1@sha256:[a-f0-9]{64}$/;
+  const PREPARE = `node ${CI_IMAGES} dockerfile`;
+  const PREPARE_FOR_BUILDX = `node ${CI_IMAGES} dockerfile buildkit`;
+  const CI_DOCKERFILE_INPUT = "${{ runner.temp }}/Dockerfile.ci";
+  const CI_DOCKERFILE_FLAG = '--file "$RUNNER_TEMP/Dockerfile.ci"';
+  const BUILDKIT_DRIVER = "image=${{ steps.ci-images.outputs.buildkit-image }}";
+  const SCOPED = "steps.scope.outputs.needed != 'false'";
+  const PRODUCTION_FILES = ["Dockerfile", "docker-compose.yml", "docker-compose.staging.yml"];
+
+  type Step = {
+    name?: string;
+    id?: string;
+    if?: string;
+    uses?: string;
+    run?: string;
+    with?: Record<string, string>;
+    "continue-on-error"?: string;
+  };
+  function jobSteps(file: string, job: string): Step[] {
+    const steps = parseWorkflowYaml(readRepoFile(file)).jobs[job]?.steps;
+    expect(steps, `${file}#${job} has steps`).toBeDefined();
+    return steps as Step[];
+  }
+  function indexOfStep(steps: Step[], label: string, match: (step: Step) => boolean) {
+    const found = steps.flatMap((step, index) => (match(step) ? [index] : []));
+    expect(found, `exactly one step: ${label}`).toHaveLength(1);
+    return found[0];
+  }
+  const usesAction = (action: string) => (step: Step) => step.uses?.startsWith(`${action}@`) ?? false;
+
+  /**
+   * Runs the helper the way a job does, in a throwaway checkout that holds only
+   * `dockerfile` and with a throwaway runner temp directory, and reports
+   * everything it left behind.
+   */
+  function prepare(
+    dockerfile: Buffer | string,
+    {
+      args = ["dockerfile", "buildkit"],
+      runnerTemp = "exists",
+      githubOutput = true,
+      cwd,
+    }: { args?: string[]; runnerTemp?: "exists" | "missing" | "unset"; githubOutput?: boolean; cwd?: string } = {},
+  ) {
+    const work = mkdtempSync(path.join(tmpdir(), "ci-images-"));
+    try {
+      const checkout = path.join(work, "checkout");
+      const temp = path.join(work, "runner-temp");
+      const output = path.join(work, "github-output");
+      mkdirSync(checkout);
+      if (runnerTemp === "exists") mkdirSync(temp);
+      writeFileSync(path.join(checkout, "Dockerfile"), dockerfile);
+      const env = { ...process.env };
+      delete env.RUNNER_TEMP;
+      delete env.GITHUB_OUTPUT;
+      if (runnerTemp !== "unset") env.RUNNER_TEMP = temp;
+      if (githubOutput) env.GITHUB_OUTPUT = output;
+      const result = spawnSync(process.execPath, [path.resolve(process.cwd(), CI_IMAGES), ...args], {
+        cwd: cwd ?? checkout,
+        encoding: "utf8",
+        env,
+      });
+      const generated = path.join(temp, "Dockerfile.ci");
+      return {
+        status: result.status,
+        stdout: result.stdout,
+        stderr: result.stderr,
+        generated: existsSync(generated) ? readFileSync(generated) : null,
+        runnerTempFiles: existsSync(temp) ? readdirSync(temp) : [],
+        checkoutFiles: readdirSync(checkout),
+        outputs: existsSync(output) ? readFileSync(output, "utf8") : "",
+      };
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  }
+
+  const production = () => readFileSync(path.resolve(process.cwd(), "Dockerfile"));
+  /** The production Node pin, read from the first stage without the helper's code. */
+  function productionNodePin() {
+    const pin = /^FROM (node:24\.17-alpine@sha256:[a-f0-9]{64}) AS base$/m.exec(production().toString("utf8"))?.[1];
+    expect(pin, "Dockerfile's first stage is the digest-pinned upstream Node image").toBeDefined();
+    return pin as string;
+  }
+
+  it("writes a CI Dockerfile that is the production one with only the two Node FROM lines moved to ECR Public", () => {
+    const root = process.cwd();
+    const before = PRODUCTION_FILES.map((file) => readFileSync(path.resolve(root, file)));
+    // Run from the real checkout, as the jobs do.
+    const run = prepare("unused: the helper reads the checkout's own Dockerfile", { cwd: root });
+    expect(run.status, run.stderr).toBe(0);
+
+    // The byte proof. Taking the registry prefix back out gives the production
+    // file exactly, and it went in at the two Node FROM lines and nowhere else.
+    const text = production().toString("utf8");
+    const pin = productionNodePin();
+    const expected = text
+      .split("\n")
+      .map((line) => (line.startsWith("FROM node:") ? line.replace("FROM node:", `FROM ${ECR_LIBRARY}node:`) : line))
+      .join("\n");
+    expect(expected.split(ECR_LIBRARY)).toHaveLength(3);
+    expect(run.generated?.equals(Buffer.from(expected, "utf8")), "Dockerfile.ci differs from the production Dockerfile by more than the two prefixes").toBe(true);
+    expect(Buffer.from((run.generated ?? "").toString("utf8").split(ECR_LIBRARY).join(""), "utf8").equals(production())).toBe(true);
+    expect((run.generated ?? "").toString("utf8").match(/^FROM .*$/gm)).toEqual([
+      `FROM ${ECR_LIBRARY}${pin} AS base`,
+      "FROM base AS deps",
+      "FROM base AS builder",
+      `FROM ${ECR_LIBRARY}${pin} AS runner`,
+    ]);
+
+    // It wrote one file, in the runner's temp directory, and nothing in the checkout.
+    expect(run.runnerTempFiles).toEqual(["Dockerfile.ci"]);
+    expect(existsSync(path.join(root, "Dockerfile.ci"))).toBe(false);
+    PRODUCTION_FILES.forEach((file, index) =>
+      expect(readFileSync(path.resolve(root, file)).equals(before[index]), `${file} is unchanged by the helper`).toBe(true),
+    );
+
+    // The log names the registry each image comes from, in full.
+    expect(run.stdout).toContain(`${ECR_LIBRARY}${pin}`);
+    const buildkit = /^buildkit-image=(\S+)\n$/.exec(run.outputs)?.[1];
+    expect(buildkit, `GITHUB_OUTPUT was ${JSON.stringify(run.outputs)}`).toMatch(BUILDKIT_PIN);
+    expect(run.stdout).toContain(buildkit as string);
+  });
+
+  it("writes the Dockerfile without naming BuildKit for the job that builds with the runner's own Docker", () => {
+    const run = prepare(production(), { args: ["dockerfile"], githubOutput: false });
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.runnerTempFiles).toEqual(["Dockerfile.ci"]);
+    expect(run.checkoutFiles).toEqual(["Dockerfile"]);
+    expect(run.outputs).toBe("");
+    expect(run.stdout).not.toContain("buildkit");
+  });
+
+  // Every way a Dockerfile could reach a registry the helper did not choose.
+  // Each one must stop the job with nothing written: a file left behind, or a
+  // BuildKit output, would let a later step build from it.
+  const node = (pin: string) => `FROM ${pin} AS`;
+  const REFUSED: Array<[string, (dockerfile: string, pin: string) => string]> = [
+    ["a fifth stage from another image", (d) => `${d}\nFROM alpine:3.22@sha256:${"a".repeat(64)} AS extra\n`],
+    ["a lower-case, indented FROM", (d) => `${d}\n  from busybox\n`],
+    ["a tab-separated, mixed-case FROM", (d) => `${d}\nFrom\tbusybox:1 AS extra\n`],
+    ["a missing deps stage", (d) => d.replace("FROM base AS deps\n", "")],
+    ["a missing runner stage", (d, pin) => d.replace(`${node(pin)} runner\n`, "")],
+    ["builder and deps in the other order", (d) => d.replace("FROM base AS deps", "FROM base AS x").replace("FROM base AS builder", "FROM base AS deps").replace("FROM base AS x", "FROM base AS builder")],
+    ["a renamed first stage", (d) => d.replace(" AS base\n", " AS root\n").replaceAll("FROM base AS", "FROM root AS")],
+    ["a deps stage that does not build on base", (d, pin) => d.replace("FROM base AS deps", `${node(pin)} deps`)],
+    ["a runner pinned to a different digest", (d, pin) => d.replace(`${node(pin)} runner`, `${node(pin.replace(/[a-f0-9]{64}$/, "b".repeat(64)))} runner`)],
+    ["a runner on a different tag", (d, pin) => d.replace(`${node(pin)} runner`, `${node(pin.replace("node:24.17-alpine", "node:24.18-alpine"))} runner`)],
+    ["tag-only Node references", (d, pin) => d.replaceAll(pin, pin.replace(/@sha256:[a-f0-9]{64}$/, ""))],
+    ["digest-only Node references", (d, pin) => d.replaceAll(pin, pin.replace(":24.17-alpine", ""))],
+    ["a truncated digest", (d, pin) => d.replaceAll(pin, pin.slice(0, -1))],
+    ["Docker Hub named in full", (d, pin) => d.replaceAll(pin, `docker.io/library/${pin}`)],
+    ["another mirror", (d, pin) => d.replaceAll(pin, `mirror.gcr.io/library/${pin}`)],
+    ["a file that is already on ECR Public", (d, pin) => d.replaceAll(pin, `${ECR_LIBRARY}${pin}`)],
+    ["an image that is not Node", (d, pin) => d.replaceAll(pin, pin.replace("node:", "python:"))],
+    ["a publisher's image", (d, pin) => d.replaceAll(pin, pin.replace("node:", "oven/bun:"))],
+    ["a platform flag on the first stage", (d, pin) => d.replace(`${node(pin)} base`, `FROM --platform=linux/amd64 ${pin} AS base`)],
+    ["a base image taken from a build argument", (d, pin) => `ARG NODE_IMAGE=${pin}\n${d.replaceAll(`FROM ${pin}`, "FROM ${NODE_IMAGE}")}`],
+    ["a FROM continued onto the next line", (d, pin) => d.replace(`${node(pin)} base`, `FROM \\\n  ${pin} AS base`)],
+    ["a stage without a name", (d) => d.replace("FROM base AS deps", "FROM base")],
+    ["extra spacing inside a FROM", (d) => d.replace("FROM base AS deps", "FROM  base AS deps")],
+    ["a trailing comment on a FROM", (d) => d.replace("FROM base AS deps", "FROM base AS deps # the deps")],
+    ["Windows line endings", (d) => d.replaceAll("\n", "\r\n")],
+    ["a COPY from an image", (d) => `${d}\nCOPY --from=busybox:1 /bin/busybox /bin/busybox\n`],
+    ["a COPY from a stage by number", (d) => `${d}\nCOPY --from=0 /app/package.json /tmp/package.json\n`],
+    ["a lower-case copy from an image", (d) => `${d}\ncopy --FROM=docker.io/library/busybox /bin/busybox /bin/busybox\n`],
+    ["a bind mount from an image", (d) => `${d}\nRUN --mount=type=bind,from=alpine:3.22,target=/mnt true\n`],
+    ["a stage used before it exists", (d) => d.replace("FROM base AS deps\n", "FROM base AS deps\nCOPY --from=runner /app /app\n")],
+    ["a syntax directive, which pulls its own frontend image", (d) => `# syntax=docker/dockerfile:1\n${d}`],
+    ["a spaced, upper-case syntax directive", (d) => `#  SYNTAX = docker/dockerfile:1\n${d}`],
+    ["an escape directive, which changes how every line is read", (d) => `# escape=\`\n${d}`],
+    ["an empty file", () => ""],
+  ];
+
+  it("accepts the production Dockerfile in the throwaway checkout the refusals below use", () => {
+    const run = prepare(production());
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.checkoutFiles).toEqual(["Dockerfile"]);
+    expect(run.runnerTempFiles).toEqual(["Dockerfile.ci"]);
+  });
+
+  it.each(REFUSED)("refuses %s, and writes nothing", (_label, mutate) => {
+    const text = production().toString("utf8");
+    const mutated = mutate(text, productionNodePin());
+    expect(mutated, "the mutation changed the file").not.toBe(text);
+    const run = prepare(mutated);
+    expect(run.status, `${run.stdout}${run.stderr}`).toBe(1);
+    expect(run.stderr).toMatch(/^ci-images: /m);
+    expect(run.runnerTempFiles).toEqual([]);
+    expect(run.outputs).toBe("");
+    expect(run.checkoutFiles).toEqual(["Dockerfile"]);
+  });
+
+  it.each([
+    ["RUNNER_TEMP is unset", { runnerTemp: "unset" as const }],
+    ["RUNNER_TEMP is not a directory that exists", { runnerTemp: "missing" as const }],
+    ["GITHUB_OUTPUT is unset, so no later step could read the BuildKit image", { githubOutput: false }],
+    ["no target is named", { args: [] }],
+    ["a target is unknown", { args: ["dockerfile", "buildx"] }],
+    ["a target is repeated", { args: ["dockerfile", "dockerfile"] }],
+    ["an option is passed", { args: ["dockerfile", "--output=Dockerfile"] }],
+  ])("refuses to run when %s, and writes nothing", (_label, options) => {
+    const run = prepare(production(), options);
+    expect(run.status, `${run.stdout}${run.stderr}`).toBe(1);
+    expect(run.stderr).toMatch(/^ci-images: /m);
+    expect(run.runnerTempFiles).toEqual([]);
+    expect(run.outputs).toBe("");
+    expect(run.checkoutFiles).toEqual(["Dockerfile"]);
+  });
+
+  it("refuses a checkout with no Dockerfile", () => {
+    const work = mkdtempSync(path.join(tmpdir(), "ci-images-empty-"));
+    try {
+      const result = spawnSync(process.execPath, [path.resolve(process.cwd(), CI_IMAGES), "dockerfile"], {
+        cwd: work,
+        encoding: "utf8",
+        env: { ...process.env, RUNNER_TEMP: work },
+      });
+      expect(result.status, result.stderr).toBe(1);
+      expect(result.stderr).toMatch(/^ci-images: /m);
+      expect(readdirSync(work)).toEqual([]);
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+
+  // Every workflow that builds the app image, bar the publish job, which builds
+  // the image production runs from the production Dockerfile. A census, so a new
+  // build cannot arrive on `./Dockerfile` unnoticed.
+  it("builds the app image from the CI Dockerfile on a pinned BuildKit in every job except the publish job", () => {
+    const builders: string[] = [];
+    for (const file of filesUnder(".github/workflows", [".yml", ".yaml"])) {
+      for (const [jobName, job] of Object.entries(parseWorkflowYaml(readRepoFile(file)).jobs)) {
+        const steps = (job.steps ?? []) as Step[];
+        const key = `${file}#${jobName}`;
+        const builds = steps.filter(usesAction("docker/build-push-action"));
+        const shellBuilds = steps.filter((step) => /\bdocker\s+(?:buildx\s+)?build\b/.test(step.run ?? ""));
+        const buildx = steps.filter(usesAction("docker/setup-buildx-action"));
+        const composeBuilds = steps.filter((step) => /\bdocker[ -]compose\b[^\n]*\s(?:build\b|--build\b)/.test(step.run ?? ""));
+        expect(composeBuilds.map((step) => step.name), `${key} builds through Compose, which reads the production Dockerfile from Docker Hub`).toEqual([]);
+        if (builds.length + shellBuilds.length + buildx.length === 0) continue;
+        builders.push(key);
+        const prepared = steps.filter((step) => step.run?.includes(CI_IMAGES));
+
+        if (key === ".github/workflows/ci.yml#publish-ghcr-images") {
+          // Production inputs: the reviewed Dockerfile, the default builder.
+          expect(prepared).toEqual([]);
+          expect(builds.map((step) => step.with?.file)).toEqual(["./Dockerfile", "./Dockerfile"]);
+          expect(builds.map((step) => step.with?.context)).toEqual([".", "."]);
+          expect(buildx.map((step) => step.with)).toEqual([undefined]);
+          expect(JSON.stringify(steps)).not.toMatch(/Dockerfile\.ci|public\.ecr\.aws|mirror\.gcr\.io/);
+          continue;
+        }
+
+        // One preparation step, which nothing can skip separately from the
+        // builds it feeds and which cannot fail quietly.
+        expect(prepared, `${key} prepares the CI Dockerfile once`).toHaveLength(1);
+        const prepareAt = steps.indexOf(prepared[0]);
+        expect(prepared[0].id, key).toBe("ci-images");
+        expect(prepared[0].run, key).toBe(buildx.length > 0 ? PREPARE_FOR_BUILDX : PREPARE);
+        expect(prepared[0]["continue-on-error"], key).toBeUndefined();
+        expect(steps.filter((step) => step.id === "ci-images"), key).toHaveLength(1);
+        for (const step of [...builds, ...shellBuilds, ...buildx]) {
+          expect(steps.indexOf(step), `${key}: "${step.name}" runs after the preparation`).toBeGreaterThan(prepareAt);
+          // A build that runs when the preparation was skipped has no file to read.
+          expect((step.if ?? "").startsWith(prepared[0].if ?? ""), `${key}: "${step.name}" runs only when the preparation ran`).toBe(true);
+        }
+        for (const step of builds) {
+          expect(step.with?.file, `${key}: "${step.name}"`).toBe(CI_DOCKERFILE_INPUT);
+          expect(step.with?.context, `${key}: "${step.name}"`).toBe(".");
+        }
+        for (const step of shellBuilds) {
+          const commands = (step.run ?? "").replaceAll("\\\n", " ").split("\n").filter((line) => /\bdocker\s+(?:buildx\s+)?build\b/.test(line));
+          for (const command of commands) {
+            expect(command.replace(/\s+/g, " "), `${key}: "${step.name}"`).toContain(CI_DOCKERFILE_FLAG);
+            expect(command.match(/(?:--file|\s-f)\b/g), `${key}: "${step.name}" names one Dockerfile`).toHaveLength(1);
+          }
+        }
+        // BuildKit itself is an image: without `image=`, the Buildx action
+        // pulls `moby/buildkit` from Docker Hub. An empty value does the same,
+        // so the reference must be the preparation step's output, by its id.
+        expect(buildx.length, `${key} sets up Buildx once when it builds with the action`).toBe(builds.length > 0 ? 1 : 0);
+        for (const step of buildx) {
+          expect(step.with?.["driver-opts"], `${key}: "${step.name}"`).toBe(BUILDKIT_DRIVER);
+          expect(step.with?.driver, `${key}: "${step.name}" keeps the default docker-container driver`).toBeUndefined();
+          expect(step["continue-on-error"], key).toBeUndefined();
+        }
+      }
+    }
+    expect(builders.sort()).toEqual([
+      ".github/workflows/ci.yml#docker-image-security",
+      ".github/workflows/ci.yml#publish-ghcr-images",
+      ".github/workflows/e2e-rollover-proof.yml#rollover-proof",
+      ".github/workflows/e2e.yml#e2e-image",
+    ]);
+  });
+
+  it("keeps the E2E image job's build inputs, and fails it on a pull error", () => {
+    const steps = jobSteps(".github/workflows/e2e.yml", "e2e-image");
+    const scopeAt = indexOfStep(steps, "scope", (step) => step.id === "scope");
+    const prepareAt = indexOfStep(steps, "prepare", (step) => step.id === "ci-images");
+    const buildxAt = indexOfStep(steps, "buildx", usesAction("docker/setup-buildx-action"));
+    const buildAt = indexOfStep(steps, "build", (step) => step.name === "Build app image");
+    const exportAt = indexOfStep(steps, "export", (step) => step.name === "Export the layer cache");
+    expect([scopeAt, prepareAt, buildxAt, buildAt, exportAt]).toEqual([...[scopeAt, prepareAt, buildxAt, buildAt, exportAt]].sort((a, b) => a - b));
+    // Under the scope guard: a docs-only pull request still skips the build.
+    expect(steps[prepareAt].if).toBe(SCOPED);
+    expect(steps[buildxAt].if).toBe(SCOPED);
+    expect(steps[buildxAt].with).toEqual({ "driver-opts": BUILDKIT_DRIVER, cleanup: "${{ runner.environment != 'github-hosted' }}" });
+
+    const build = steps[buildAt];
+    const args = "RELEASE_ID=${{ github.sha }}\nNODE_OPTIONS=${{ env.NODE_BUILD_OPTIONS }}\nSKIP_BUILD_TYPECHECK=1";
+    expect(build.if).toBe(SCOPED);
+    expect(build.with).toEqual({
+      context: ".",
+      file: CI_DOCKERFILE_INPUT,
+      load: "true",
+      push: "false",
+      tags: "tacbookings-e2e-app:ci",
+      "build-args": args,
+      "cache-from": "type=gha,scope=alpineclubbookingsnz-app\ntype=gha,scope=alpineclubbookingsnz-e2e",
+    });
+
+    // The export used to carry `continue-on-error`, which also forgave a failed
+    // image pull. Only the cache write may fail without failing the job, and
+    // BuildKit's own `ignore-error` says exactly that.
+    const cacheExport = steps[exportAt];
+    expect(cacheExport.if).toBe(`${SCOPED} && github.event_name == 'push'`);
+    expect(cacheExport.with).toEqual({
+      context: ".",
+      file: CI_DOCKERFILE_INPUT,
+      push: "false",
+      outputs: "type=cacheonly",
+      "build-args": args,
+      "cache-to": "type=gha,mode=max,scope=alpineclubbookingsnz-e2e,ignore-error=true",
+    });
+    expect(steps.filter((step) => step["continue-on-error"] !== undefined).map((step) => step.name)).toEqual([]);
+  });
+
+  it("prepares the rollover proof's build before the clock moves, on its schedules only", () => {
+    const file = ".github/workflows/e2e-rollover-proof.yml";
+    const workflow = parseWorkflowYaml(readRepoFile(file));
+    // Scheduled and manual. It is not a pull-request check and must not become one here.
+    expect(Object.keys(workflow.on ?? {}).sort()).toEqual(["schedule", "workflow_dispatch"]);
+    expect(workflow.on?.schedule).toEqual([{ cron: "20 15 * * 0" }, { cron: "20 15 27 * *" }]);
+
+    const steps = jobSteps(file, "rollover-proof");
+    const order = [
+      indexOfStep(steps, "prepare", (step) => step.id === "ci-images"),
+      indexOfStep(steps, "buildx", usesAction("docker/setup-buildx-action")),
+      indexOfStep(steps, "build", (step) => step.name === "Build app image"),
+      indexOfStep(steps, "pre-pull", (step) => step.name === "Pre-pull stack images"),
+      indexOfStep(steps, "clock shift", (step) => step.name === "Park the runner's clock in the rollover window"),
+    ];
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    const [prepareAt, buildxAt, buildAt, prePullAt] = order;
+    // No new skip: this job has no scope step, and these steps always run.
+    for (const at of [prepareAt, buildxAt, buildAt, prePullAt]) expect(steps[at].if, steps[at].name).toBeUndefined();
+    expect(steps[buildxAt].with).toEqual({ "driver-opts": BUILDKIT_DRIVER });
+    expect(steps[buildAt].with).toEqual({
+      context: ".",
+      file: CI_DOCKERFILE_INPUT,
+      load: "true",
+      push: "false",
+      tags: "tacbookings-e2e-app:ci",
+      "build-args": "RELEASE_ID=${{ github.sha }}\nNODE_OPTIONS=${{ env.NODE_BUILD_OPTIONS }}",
+      "cache-from": "type=gha,scope=alpineclubbookingsnz-app\ntype=gha,scope=alpineclubbookingsnz-e2e",
+      "cache-to": "type=gha,mode=max,scope=alpineclubbookingsnz-e2e",
+    });
+    expect(steps[prePullAt].run).toMatch(/-f docker-compose\.yml -f docker-compose\.staging\.yml \\\n\s*pull postgres mailpit$/);
+  });
+
+  it("builds both images of the image security gate from the CI Dockerfile, inside the image scope", () => {
+    const steps = jobSteps(".github/workflows/ci.yml", "docker-image-security");
+    const scopeAt = indexOfStep(steps, "scope", (step) => step.id === "scope");
+    const prepareAt = indexOfStep(steps, "prepare", (step) => step.id === "ci-images");
+    const buildAt = indexOfStep(steps, "build", (step) => step.name === "Build Docker image");
+    const builderAt = indexOfStep(steps, "builder", (step) => step.name === "Tag the builder-stage image the migrate and seed services run");
+    expect(scopeAt).toBeLessThan(prepareAt);
+    expect(prepareAt).toBeLessThan(buildAt);
+    expect(buildAt).toBeLessThan(builderAt);
+    expect(steps[prepareAt].if).toBe(SCOPED);
+    expect(steps[prepareAt].run).toBe(PREPARE);
+    const BUILD_ARGS = [
+      '--build-arg GIT_COMMIT_SHA="${GIT_COMMIT_SHA}"',
+      '--build-arg KNOWLEDGE_BUNDLE_OBSERVED_AT="${KNOWLEDGE_BUNDLE_OBSERVED_AT}"',
+      '--build-arg RELEASE_ID="${GIT_COMMIT_SHA}"',
+      '--build-arg NODE_OPTIONS="${NODE_BUILD_OPTIONS}"',
+    ];
+    const command = (at: number) => (steps[at].run ?? "").split(/\s*\\\n\s*/).map((part) => part.trim());
+    expect(command(buildAt)).toEqual(["docker build", CI_DOCKERFILE_FLAG, ...BUILD_ARGS, '--tag "${IMAGE_REF}"', "."]);
+    expect(command(builderAt)).toEqual(["docker build", CI_DOCKERFILE_FLAG, "--target builder", ...BUILD_ARGS, '--tag "${MIGRATE_IMAGE}"', "."]);
+  });
+
+  it("runs both Semgrep scans from the mirror, and logs the full reference first", () => {
+    const job = parseWorkflowYaml(readRepoFile(".github/workflows/ci.yml")).jobs["static-analysis"];
+    const image = job.env?.SEMGREP_IMAGE ?? "";
+    expect(image).toMatch(/^mirror\.gcr\.io\/semgrep\/semgrep:1\.161\.0@sha256:[a-f0-9]{64}$/);
+    const steps = (job.steps ?? []) as Step[];
+    const scans = steps.filter((step) => /\bdocker run\b/.test(step.run ?? ""));
+    expect(scans.map((step) => step.name)).toEqual([
+      "Test the repository's own Semgrep rules against their fixtures",
+      "Run Semgrep static analysis",
+    ]);
+    for (const scan of scans) {
+      // The one image either scan names is the job's pinned variable.
+      expect(scan.run, scan.name).toContain('"${SEMGREP_IMAGE}" \\\n');
+      expect(scan.run, scan.name).not.toMatch(/semgrep\/semgrep|docker\.io|docker pull/);
+      expect(scan["continue-on-error"], scan.name).toBeUndefined();
+    }
+    const first = scans[0].run ?? "";
+    const logged = first.indexOf('echo "Semgrep image: ${SEMGREP_IMAGE}"\n');
+    expect(logged).toBeGreaterThan(-1);
+    expect(logged).toBeLessThan(first.indexOf("docker run"));
+  });
+
+  it("runs the Caddy proof and the first-install smoke on ECR Public copies of the Compose pins", () => {
+    const proof = directivesOnly(readRepoFile("scripts/ci/legacy-route-caddy-proof.mjs"));
+    expect(proof).toContain('import { ecrLibraryImage } from "./ci-images.mjs";');
+    // The Compose reader still returns the production pin; the proof moves it
+    // to ECR Public once, before the log line and the three runs that use it.
+    expect(proof).toContain('const image = ecrLibraryImage("caddy", caddyImageFromCompose(');
+    expect(proof.match(/caddyImageFromCompose\(/g)).toHaveLength(2);
+    expect(proof.match(/docker\(\["run", [^\n]*\bimage, "caddy"/g)).toHaveLength(3);
+    expect(proof.match(/docker\(\["run"/g)).toHaveLength(3);
+
+    const smoke = directivesOnly(readRepoFile("scripts/ci/first-install-smoke.mjs"));
+    expect(smoke).toContain('import { ecrLibraryImage } from "./ci-images.mjs";');
+    // One environment for every Compose command the smoke runs, teardown
+    // included, so the override cannot apply to some commands and not others.
+    expect(smoke.match(/COMPOSE_PROJECT_NAME: SMOKE_PROJECT/g)).toHaveLength(1);
+    expect(smoke).toMatch(/COMPOSE_PROJECT_NAME: SMOKE_PROJECT,\s+COMPOSE_FILE: /);
+    expect(smoke.match(/spawnSync\(/g)?.length).toBeGreaterThanOrEqual(3);
+    expect(smoke.match(/\benv: composeEnv\(/g)).toHaveLength(smoke.match(/spawnSync\(/g)?.length ?? 0);
+    expect(smoke).toContain('ecrLibraryImage("postgres", ');
+    expect(smoke).toContain('"config", "--images", "postgres"');
+    // The override changes the PostgreSQL image and nothing else.
+    expect(smoke).toContain("`services:\\n  postgres:\\n    image: ${image}\\n`");
+    // The documented commands still come from the doc, never from here.
+    expect(smoke).not.toMatch(/docker compose [^\n]*-f /);
+    expect(smoke).not.toContain("docker-compose.staging.yml");
+  });
+
+  it("leaves production on its upstream references", () => {
+    const dockerfile = readRepoFile("Dockerfile");
+    const pin = productionNodePin();
+    expect(dockerfile.match(/^\s*FROM\s.*$/gim)).toEqual([`FROM ${pin} AS base`, "FROM base AS deps", "FROM base AS builder", `FROM ${pin} AS runner`]);
+    const compose = readRepoFile(BASE_COMPOSE);
+    const images = [...composeServices(BASE_COMPOSE).values()].flatMap((service) => service.match(/^    image: (\S+)$/m)?.[1] ?? []);
+    expect(images.filter((image) => /^postgres:16-alpine@sha256:[a-f0-9]{64}$/.test(image))).toHaveLength(1);
+    expect(images.filter((image) => /^caddy:2-alpine@sha256:[a-f0-9]{64}$/.test(image))).toHaveLength(1);
+    for (const [file, text] of [["Dockerfile", dockerfile], [BASE_COMPOSE, compose]]) {
+      expect(text, `${file} names a CI mirror`).not.toMatch(/public\.ecr\.aws|mirror\.gcr\.io|Dockerfile\.ci/);
+    }
   });
 });

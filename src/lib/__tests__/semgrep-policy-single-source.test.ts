@@ -81,8 +81,11 @@ describe("the Semgrep policy is stated once and every copy agrees (#2842)", () =
   });
 
   it("pins the image in one place, and MAINTENANCE.md quotes that image", () => {
-    const image = WORKFLOW.match(/SEMGREP_IMAGE: (semgrep\/semgrep:[\d.]+)/)?.[1];
-    expect(image, "ci.yml must pin the image in `SEMGREP_IMAGE`").toBeTruthy();
+    // CI pulls the image through Google's mirror of Docker Hub (Sekreton
+    // ALP-940); the docs name the upstream repository and version, which is
+    // what a maintainer reproducing the gate runs.
+    const image = WORKFLOW.match(/SEMGREP_IMAGE: mirror\.gcr\.io\/(semgrep\/semgrep:[\d.]+)@sha256:[a-f0-9]{64}\n/)?.[1];
+    expect(image, "ci.yml must pin the image in `SEMGREP_IMAGE`, on mirror.gcr.io").toBeTruthy();
 
     for (const block of maintenanceScanBlocks()) {
       expect(
