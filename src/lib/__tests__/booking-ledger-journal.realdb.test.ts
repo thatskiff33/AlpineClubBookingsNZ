@@ -579,7 +579,7 @@ async function expectAgreed(bookingId: string) {
     await prisma.groupBooking.create({ data: { id: groupId, organiserBookingId: organiserId,
       organiserMemberId: names.memberId, joinCode: groupId, paymentMode: "ORGANISER_PAYS" } });
     await prisma.groupBookingSettlement.create({ data: { id: settlementId, groupBookingId: groupId,
-      source: "STRIPE", status: "SUCCEEDED", amountCents: 40 * PRICE, stripePaymentIntentId: intent, paidAt: new Date() } });
+      source: "STRIPE", status: "PENDING", amountCents: 40 * PRICE, stripePaymentIntentId: intent } });
     const ids: string[] = [];
     for (let child = 0; child < 40; child += 1) ids.push(await newBooking());
     await prisma.booking.updateMany({ where: { id: { in: ids } }, data: { parentBookingId: organiserId, organiserSettled: true, status: "PAID" } });
@@ -629,6 +629,8 @@ async function expectAgreed(bookingId: string) {
       await groupSync.postGroupSettlementLedgerLines({
         store: tx, journal: JOURNAL, settlement: { id: settlementId, source: "STRIPE", amountCents: 40 * PRICE }, children,
       });
+      // Match the live writer: the receipt posts before the settlement gets its paidAt stamp.
+      await tx.groupBookingSettlement.update({ where: { id: settlementId }, data: { status: "SUCCEEDED", paidAt: new Date() } });
       phases.bodyMs = realElapsedMs(bodyFrom);
     }, LOCK1_HOLDER_TRANSACTION_BUDGET).then(() => undefined, (error: unknown) => ({ error }));
     const totalMs = realElapsedMs(calledAt);

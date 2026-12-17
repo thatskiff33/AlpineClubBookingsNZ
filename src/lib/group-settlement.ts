@@ -35,7 +35,7 @@ import {
 import { bookingOwner } from "@/lib/booking-owner";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { prisma } from "@/lib/prisma";
-import { clubToday, dateOnlyInstantOf } from "@/lib/club-time";
+import { clubToday, dateOnlyInstantOf, type CalendarDate } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { GROUP_SETTLEMENT_INTENT_TYPE } from "@/lib/stripe-app-intent-metadata";
 import {
@@ -1040,6 +1040,7 @@ async function settleConfirmedChildrenAndNotify(
      * refused unless the settlement is still bound to exactly this invoice.
      */
     paidInvoiceId?: string;
+    receiptDate?: CalendarDate | null;
     /**
      * #3642: for a card payment, the intent that captured. The settle is
      * refused unless the settlement is still a card settlement on exactly this
@@ -1293,7 +1294,7 @@ async function settleConfirmedChildrenAndNotify(
       settledIds.push(child.id);
     }
     // #3854: each child's confirmation and share post in this claim, keyed.
-    await postGroupSettlementLedgerLines({ store: tx, journal, settlement: { id: settlement.id, source: options.source, amountCents: recordedCents }, children });
+    await postGroupSettlementLedgerLines({ store: tx, journal, settlement: { id: settlement.id, source: options.source, amountCents: recordedCents }, children, receiptDate: options.receiptDate });
 
     // Status-guarded settlement SUCCEEDED claim (#1881): never overwrite a
     // settlement a concurrent reaper/refund already moved to a terminal state.
@@ -1566,7 +1567,7 @@ export async function applyGroupSettlementSucceededFromInvoice(
    * #3642: the paid invoice's cash, in cents. Required: an invoice payment is
    * never applied without comparing what arrived with the settlement's total.
    */
-  payment: { collectedCents: number },
+  payment: { collectedCents: number; receiptDate?: CalendarDate | null },
 ): Promise<GroupSettlementAppliedResult> {
   const settlement = await prisma.groupBookingSettlement.findFirst({
     where: { xeroInvoiceId },
@@ -1594,6 +1595,7 @@ export async function applyGroupSettlementSucceededFromInvoice(
     enqueueChildInvoices: false,
     format,
     collectedCents: payment.collectedCents,
+    receiptDate: payment.receiptDate,
     paidInvoiceId: xeroInvoiceId,
   });
 }

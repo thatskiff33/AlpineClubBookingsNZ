@@ -1,5 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import type { Invoice } from "xero-node";
+import { CAPTURE_KIND_RECEIPTS } from "../../booking-ledger-capture-kinds";
+import { LEDGER_ROWS_OLDEST_FIRST } from "../../payment-ledger-order";
 import { startOfClubDay } from "../../club-time";
 import { assertGlobalLockHeld } from "../../global-lock-held";
 import { providerAmountToCents } from "../../money-provider-amount";
@@ -37,10 +39,21 @@ export async function postOrganiserExtraReceipts(tx: Db, context: BookingJournal
   if (!await eventPosted(tx, memberMoneyEventKeys.bookingCharge(payment.bookingId))) return 0;
   const booking = { bookingId: payment.bookingId, lodgeId: payment.booking.lodgeId };
   const debtor = bookingOwnerDebtor(payment.booking);
+  const instrument = CAPTURE_KIND_RECEIPTS.BANK_RECEIPT;
+  // Member merge takes no global lock. A prior call can have posted after its snapshot;
+  // repair every extra receipt on this payment, including other invoices and replayed rows.
+  const existing = await tx.paymentTransaction.findMany({ where: { paymentId: payment.id,
+    reason: ORGANISER_EXTRA_RECEIPT_REASON }, select: { id: true }, orderBy: [...LEDGER_ROWS_OLDEST_FIRST] });
+  const existingKeys = existing.map((row) => memberMoneyEventKeys.organiserExtraReceipt(row.id));
+  const postedKeys = new Set((await tx.memberMoneyEvent.findMany({ where: { eventKey: { in: existingKeys } },
+    select: { eventKey: true } })).map((event) => event.eventKey));
+  for (const eventKey of existingKeys) {
+    if (postedKeys.has(eventKey)) await moveMergedDebtorResidue(tx, context, booking, debtor, eventKey);
+  }
   const rows = await tx.paymentTransaction.findMany({ where: { paymentId: input.paymentId,
     xeroInvoiceId: input.invoice.invoiceID, reason: ORGANISER_EXTRA_RECEIPT_REASON,
     OR: [{ status: "FAILED" }, { id: { in: [...input.transactionIds] }, status: { in: [...CAPTURED_TRANSACTION_STATUS_LIST] } }] },
-    orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
+    orderBy: [...LEDGER_ROWS_OLDEST_FIRST] });
   const lines = await tx.bookingLedgerLine.findMany({ where: { bookingId: booking.bookingId, kind: "BANK_RECEIPT",
     anchorId: { in: rows.map((row) => row.id) }, reversesLineId: null, amountCents: { gt: 0 } }, include: { reversedBy: true } });
   const state = await readMemberMoneyApplicationState(tx, booking.bookingId);
@@ -48,6 +61,7 @@ export async function postOrganiserExtraReceipts(tx: Db, context: BookingJournal
   const funded = memberMoneyApplicationTotals({ ...state, reservations: [],
     applications: state.applications.filter((a) => refundIds.has(a.obligationId)) }).sources;
   const reversals = [];
+  let suppressReplacements = false;
   // Preflight before writing: retaining this reversal's cash forbids its replacement receipts. An older
   // retained receipt must never suppress a later, independent positive delivery.
   for (const row of rows.filter((r) => r.status === "FAILED")) {
@@ -60,7 +74,7 @@ export async function postOrganiserExtraReceipts(tx: Db, context: BookingJournal
       // The legacy sync can leave a census gap. Without its reversal line, retain the receipt and
       // suppress this reversal's replacements just as when refund funding prevents reversal.
       if (!line?.reversedBy) {
-        if (input.failedTransactionIds?.includes(row.id)) return 0;
+        if (input.failedTransactionIds?.includes(row.id)) suppressReplacements = true;
         continue;
       }
       const collection = await tx.memberMoneyEvent.findUnique({ where: { eventKey: memberMoneyEventKeys.collect(eventKey) },
@@ -68,7 +82,7 @@ export async function postOrganiserExtraReceipts(tx: Db, context: BookingJournal
       const collected = collection?.journal && !collection.journal.reversedBy ? collection.journal : null;
       const sourceIds = [...receipt.journal.lines.map((l) => l.id), ...(collected?.applications.map((a) => a.sourceLineId) ?? [])];
       if (sourceIds.some((id) => (funded.get(id) ?? 0) > 0) || collected?.applications.some((a) => a.reversedBy !== null)) {
-        if (input.failedTransactionIds?.includes(row.id)) return 0;
+        if (input.failedTransactionIds?.includes(row.id)) suppressReplacements = true;
         continue;
       }
       reversals.push({ row, line: line.reversedBy, receipt: receipt.journal, collection: collected });
@@ -79,13 +93,13 @@ export async function postOrganiserExtraReceipts(tx: Db, context: BookingJournal
     const factContext = receiptFactContext(context, reversal.line.postedAt);
     const source = { kind: "PROVIDER_FACT" as const, id: reversal.row.id, version: reversal.line.id };
     if (reversal.collection) {
-      await reverseMemberMoneyJournal(tx, factContext, { reversesJournalId: reversal.collection.id, origin: "XERO",
+      await reverseMemberMoneyJournal(tx, factContext, { reversesJournalId: reversal.collection.id, origin: instrument.origin,
         source: { ...source, version: memberMoneyEventKeys.reversal(reversal.collection.id) },
         reason: "Reverse organiser extra receipt collection" });
       posted++;
     }
     const result = await reverseMemberMoneyJournal(tx, factContext, { reversesJournalId: reversal.receipt.id,
-      origin: "XERO", source, reason: "Reverse organiser extra invoice receipt" });
+      origin: instrument.origin, source, reason: "Reverse organiser extra invoice receipt" });
     const debit = await tx.memberMoneyLine.findFirstOrThrow({ where: { journalId: result.journalId, account: "MEMBER_RECEIVABLE", side: "DEBIT" } });
     if (!await tx.memberMoneySourceLink.findFirst({ where: { bookingLedgerLineId: reversal.line.id }, select: { id: true } })) {
       await linkLegacyLinesToPostedBatch(tx, { journalId: result.journalId, receivableLegId: debit.id,
@@ -94,6 +108,7 @@ export async function postOrganiserExtraReceipts(tx: Db, context: BookingJournal
     await moveMergedDebtorResidue(tx, factContext, booking, debtor, memberMoneyEventKeys.reversal(reversal.receipt.id));
     posted++;
   }
+  if (suppressReplacements) return posted;
   for (const row of rows.filter((r) => r.status !== "FAILED" && r.amountCents > 0)) {
     const line = lines.find((l) => l.anchorId === row.id && !l.reversedBy);
     const eventKey: MemberMoneyEventKey = memberMoneyEventKeys.organiserExtraReceipt(row.id);
@@ -106,9 +121,9 @@ export async function postOrganiserExtraReceipts(tx: Db, context: BookingJournal
     const source = { kind: "PROVIDER_FACT" as const, id: row.id, version: line.postingKey ?? line.id };
     const evidence = { transactionId: row.id, settlementLineId: line.id, invoiceId: input.invoice.invoiceID,
       xeroPaymentId: matches.length === 1 ? matches[0]!.paymentID ?? null : null, datedBy: date ? "source-date" : "app-record" };
-    const receipt = await postMemberMoneyEvent(tx, factContext, { kind: "RECEIPT", eventKey, origin: "XERO", source,
+    const receipt = await postMemberMoneyEvent(tx, factContext, { kind: "RECEIPT", eventKey, origin: instrument.origin, source,
       reason: "Organiser extra invoice receipt", legs: [
-        { type: "amount", account: "BANK", side: "DEBIT", amountCents: row.amountCents, booking, evidence },
+        { type: "amount", account: instrument.cash, side: "DEBIT", amountCents: row.amountCents, booking, evidence },
         { type: "amount", account: "MEMBER_RECEIVABLE", side: "CREDIT", amountCents: row.amountCents, debtor, booking, evidence },
       ] });
     const sourceLine = await tx.memberMoneyLine.findFirstOrThrow({ where: { journalId: receipt.journalId, account: "MEMBER_RECEIVABLE", side: "CREDIT" } });

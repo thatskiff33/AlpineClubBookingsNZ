@@ -291,8 +291,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
   const invoiceCash = quantifyXeroInvoiceCashCents(invoice, appAllocated);
   // #3979: the invoice's total and the credit notes Xero lists as applied to it.
   const invoiceFacts = paidInvoiceFacts(invoice);
-  const receiptDate = xeroCalendarDate(invoice.fullyPaidOnDate)
-    ?? (invoice.payments?.length === 1 ? xeroCalendarDate(invoice.payments[0]?.date) : null);
+  const receiptDate = paidInvoiceReceiptDate(invoice);
 
   const payments = await prisma.payment.findMany({
     where: paymentFilter,
@@ -1766,6 +1765,11 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
   return result;
 }
 
+function paidInvoiceReceiptDate(invoice: Invoice) {
+  return xeroCalendarDate(invoice.fullyPaidOnDate)
+    ?? (invoice.payments?.length === 1 ? xeroCalendarDate(invoice.payments[0]?.date) : null);
+}
+
 /**
  * Match a paid Xero invoice to an Internet Banking group settlement and, when
  * found, flip every joiner child booking to PAID. This is the settlement parallel
@@ -1936,6 +1940,7 @@ export async function syncGroupSettlementForPaidInvoice(invoice: Invoice, format
   try {
     const applied = await applyGroupSettlementSucceededFromInvoice(invoiceId, format, {
       collectedCents: cash.knownCents,
+      receiptDate: paidInvoiceReceiptDate(invoice),
     });
     if (applied.outcome === "settled") {
       result.settledGroupSettlements = 1;

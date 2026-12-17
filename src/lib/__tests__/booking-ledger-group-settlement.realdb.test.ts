@@ -64,7 +64,8 @@ const CARD = { ...group("card", 2), pi: "pi_race_3854_card" };
 const BANK = { ...group("bank", 2), invoice: `${P}-bank-invoice` };
 const SWEEP = { ...group("sweep", 1), pi: "pi_race_3854_sweep" };
 const LEGACY = { ...group("legacy", 1), pi: "pi_race_3854_legacy" };
-const GROUPS = [CARD, BANK, SWEEP, LEGACY];
+const SKIPS = ["amount-drift", "missing-charge", "missing-line", "cash-kind"].map((key) => ({ ...group(key, 2), key }));
+const GROUPS = [CARD, BANK, SWEEP, LEGACY, ...SKIPS];
 // Fix round A: two ordinary card bookings, reduced with credit back, then cancelled at 50% and at 100%.
 const ORD = [
   { id: `${P}-ord-50`, pi: "pi_race_3854_ord_50", checkIn: D1, checkOut: CHECK_OUT, refundCents: 1_500 },
@@ -258,8 +259,8 @@ let census: typeof import("@/lib/booking-ledger-projection-census-store");
         const share = await prisma.bookingLedgerLine.findUniqueOrThrow({ where: { postingKey: `group-settlement:${g.settlement}:child:${childId}` } });
         expect(await prisma.memberMoneySourceLink.findUnique({ where: { bookingLedgerLineId: share.id } }))
           .toMatchObject({ journalId: event.journal!.id });
-        expect(await prisma.memberMoneyEvent.count({ where: { eventKey: money.memberMoneyEventKeys.capture(`pi_${childId}`) } })).toBe(0);
       }
+      expect(await prisma.memberMoneyEvent.count({ where: { eventKey: money.memberMoneyEventKeys.capture(CARD.pi) } })).toBe(0);
       expect(await prisma.$transaction((tx) => money.readGroupSettlementCensus(tx, g.settlement))).toEqual([]);
     }
 
@@ -320,12 +321,54 @@ let census: typeof import("@/lib/booking-ledger-projection-census-store");
       await prisma.payment.create({ data: { bookingId: BANK.children[1]!, amountCents: 1, status: "PENDING", source: "INTERNET_BANKING" } });
       await createGroup(SWEEP, { source: "STRIPE", stripePaymentIntentId: SWEEP.pi });
       await createGroup(LEGACY, { source: "STRIPE", stripePaymentIntentId: LEGACY.pi });
+      for (const g of SKIPS) await createGroup(g, { source: "STRIPE", stripePaymentIntentId: `pi_${g.settlement}` });
     }, 120_000);
 
     afterAll(async () => {
       if (!prisma) return;
       await deleteFixtures();
     }, 120_000);
+
+    it.each(SKIPS)("M6a skips $key without aborting the settlement transaction and the census names the gap", async (g) => {
+      const { planGroupSettlementShareLines } = await import("@/lib/booking-ledger-group-settlement-posting");
+      const { postBookingLedgerLines } = await import("@/lib/booking-ledger-write");
+      const { planConfirmationChargeLines } = await import("@/lib/booking-ledger-confirmation-posting");
+      const { postBookingLedgerJournal, postGroupSettlementReceipt } = await import("@/lib/member-money/doors");
+      const { acquireLodgeCapacityLock } = await import("@/lib/lodge-capacity-lock");
+      const settlement = { id: g.settlement, source: "STRIPE" as const, amountCents: 2 * CHILD_CENTS };
+      const shares = planGroupSettlementShareLines({ settlement,
+        children: g.children.map((bookingId) => ({ bookingId, lodgeId: LODGE_ID, shareCents: CHILD_CENTS })) }).postings;
+      await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+        await acquireLodgeCapacityLock(tx, LODGE_ID);
+        for (const bookingId of g.children) await tx.payment.create({
+          data: { bookingId, amountCents: CHILD_CENTS, source: "STRIPE", status: "SUCCEEDED" },
+        });
+        // Build real confirmation lines without the receipt, then model the frozen legacy facts this door sees.
+        const bookings = await tx.booking.findMany({ where: { id: { in: g.children } }, include: { guests: { include: { nights: true } } } });
+        for (const booking of bookings) await postBookingLedgerLines(tx, planConfirmationChargeLines(booking).postings);
+        for (const childId of g.children) {
+          if (g.key === "missing-charge" && childId === g.children[1]) continue;
+          const charges = await tx.bookingLedgerLine.findMany({ where: { bookingId: childId, side: "CHARGE" } });
+          await postBookingLedgerJournal(tx, JOURNAL, { bookingId: childId, lodgeId: LODGE_ID,
+            postingKeys: charges.map((line) => line.postingKey!), event: { kind: "confirmation" } });
+        }
+        const frozen = shares.map((share, i) => ({ ...share,
+          // Keep the total equal so the per-child amount guard, not the total guard, decides.
+          unitCents: share.unitCents + (g.key === "amount-drift" ? (i === 0 ? 1 : -1) : 0),
+          ...(g.key === "cash-kind" ? { kind: "CASH_RECORDED" as const, settlementMethod: "CASH" as const } : {}),
+        }));
+        await postBookingLedgerLines(tx, g.key === "missing-line" ? frozen.slice(0, 1) : frozen);
+        await postGroupSettlementReceipt(tx, JOURNAL, settlement, shares);
+        await tx.booking.updateMany({ where: { id: { in: g.children }, status: "CONFIRMED" }, data: { status: "PAID" } });
+        await tx.groupBookingSettlement.update({ where: { id: g.settlement }, data: { status: "SUCCEEDED", paidAt: new Date() } });
+      });
+      expect(await prisma.booking.count({ where: { id: { in: g.children }, status: "PAID" } })).toBe(2);
+      expect((await prisma.groupBookingSettlement.findUniqueOrThrow({ where: { id: g.settlement } })).status).toBe("SUCCEEDED");
+      expect(await prisma.memberMoneyEvent.count({ where: { eventKey: money.memberMoneyEventKeys.groupReceipt(g.settlement) } })).toBe(0);
+      expect(await prisma.$transaction((tx) => money.readGroupSettlementCensus(tx, g.settlement)))
+        .toContainEqual(expect.objectContaining({ kind: "GROUP_RECEIPT_WITHOUT_EVENT", settlementId: g.settlement }));
+    });
 
     it("CARD: the real settle confirms each child on the ledger and posts its share under the settlement; owed(b) is zero", async () => {
       const result = await settle.applyGroupSettlementSucceeded({ id: CARD.pi, amount: 2 * CHILD_CENTS }, CLUB_FORMAT_TEST);
@@ -492,7 +535,9 @@ let census: typeof import("@/lib/booking-ledger-projection-census-store");
     });
 
     it("INTERNET BANKING: the inbound reconcile of the paid combined invoice posts each child's bank receipt; a re-fetch posts nothing more", async () => {
-      const invoice = { invoiceID: BANK.invoice, status: "PAID", amountPaid: (2 * CHILD_CENTS) / 100 } as unknown as Invoice;
+      const invoice = { invoiceID: BANK.invoice, status: "PAID", amountPaid: (2 * CHILD_CENTS) / 100,
+        payments: [{ amount: (2 * CHILD_CENTS) / 100, date: "2026-06-15" }] } as unknown as Invoice;
+      expect((await prisma.groupBookingSettlement.findUniqueOrThrow({ where: { id: BANK.settlement } })).paidAt).toBeNull();
       const result = await inbound.syncGroupSettlementForPaidInvoice(invoice, CLUB_FORMAT_TEST);
       expect(result).toMatchObject({ settledGroupSettlements: 1, settledChildBookings: 2 });
 
@@ -511,6 +556,11 @@ let census: typeof import("@/lib/booking-ledger-projection-census-store");
       }
 
       await expectGroupReceipt(BANK, "BANK");
+      const receipt = await prisma.memberMoneyEvent.findUniqueOrThrow({
+        where: { eventKey: money.memberMoneyEventKeys.groupReceipt(BANK.settlement) }, include: { journal: true },
+      });
+      expect(receipt.effectiveDate).toEqual(new Date("2026-06-15T00:00:00.000Z"));
+      expect(receipt.effectiveAt).toEqual(new Date("2026-06-14T12:00:00.000Z"));
       const before = await lineCount(BANK.children);
       expect(await inbound.syncGroupSettlementForPaidInvoice(invoice, CLUB_FORMAT_TEST)).toMatchObject({ settledGroupSettlements: 0 });
       expect(await lineCount(BANK.children)).toBe(before);

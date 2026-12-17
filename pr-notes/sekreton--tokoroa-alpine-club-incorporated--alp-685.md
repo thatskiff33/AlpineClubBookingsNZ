@@ -2,6 +2,8 @@
 
 Draft pending owner confirmation on #4518: credit each child's receivable directly (Shape A), leave historical cash for M9 rather than running a catch-up, and skip missing or inconsistent source facts rather than refusing the existing settlement. These are lane choices, not owner decisions. M6b refunds and hand-backs are not part of this PR.
 
+Later-invoice cash now posts under `organiser-extra-receipt:<row>`. When an existing hand-back allocates that row, it funds the refund from that receipt (or its live M4b receipt on older rows). This preserves existing funding; it does not add M6b group cancellation or combined-share funding. A delayed reversal can leave its replacement row without a receipt until a later sync. The census reports the gap; replaying unchanged cash does not back-post it.
+
 ## Concurrency And Lock Impact
 
 - Writer class(es), canonical lock key(s), and acquisition order: Group settlement retains global `lock(1)`, then lodge locks and the existing payment updates. Extra invoice cash retains global then the child's Payment row. No new advisory key.

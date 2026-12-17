@@ -1,0 +1,1 @@
+- Combined group bank receipts use the Xero payment day even when reconciliation happens later. Real-database tests cover skipped group receipts and confirm that settlement still commits while the census reports missing coverage.

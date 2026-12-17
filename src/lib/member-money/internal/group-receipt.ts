@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { CAPTURE_KIND_RECEIPTS } from "../../booking-ledger-capture-kinds";
 import type { GroupSettlementForPosting } from "../../booking-ledger-group-settlement-posting";
 import type { BookingLedgerPosting } from "../../booking-ledger-write";
+import { startOfClubDay, type CalendarDate } from "../../club-time";
 import { bookingOwnerDebtor, eventPosted } from "./booking-journal-read";
 import { collectReceiptCredit, receiptFactContext } from "./booking-receipts";
 import { isBookingJournalInactive, type BookingJournalContext } from "./journal-activity";
@@ -10,7 +11,7 @@ import { postMemberMoneyEvent } from "./post";
 import { linkLegacyLinesToPostedBatch } from "./store";
 
 export async function postGroupSettlementReceipt(tx: Prisma.TransactionClient, context: BookingJournalContext,
-  settlement: GroupSettlementForPosting, shares: readonly BookingLedgerPosting[]): Promise<void> {
+  settlement: GroupSettlementForPosting, shares: readonly BookingLedgerPosting[], receiptDate?: CalendarDate | null): Promise<void> {
   if (isBookingJournalInactive(context) || !shares.length) return;
   const eventKey = memberMoneyEventKeys.groupReceipt(settlement.id);
   if (await eventPosted(tx, eventKey)) return;
@@ -27,7 +28,9 @@ export async function postGroupSettlementReceipt(tx: Prisma.TransactionClient, c
     stripePaymentIntentId: true, xeroInvoiceId: true, groupBooking: { select: { organiserBookingId: true } } } });
   const evidence = { settlementId: settlement.id, organiserBookingId: fact.groupBooking.organiserBookingId,
     stripePaymentIntentId: fact.stripePaymentIntentId, xeroInvoiceId: fact.xeroInvoiceId };
-  const clock = fact.paidAt ? receiptFactContext(context, fact.paidAt) : context;
+  // The live settle writes paidAt after this door; Xero's civil payment date travels with the call.
+  const at = receiptDate ? new Date(startOfClubDay(receiptDate, context.zone)) : fact.paidAt;
+  const clock = at ? receiptFactContext(context, at) : context;
   const source = { kind: "PROVIDER_FACT" as const, id: settlement.id, version: eventKey };
   const instrument = CAPTURE_KIND_RECEIPTS[kind];
   const children = lines.map((line) => ({ line, booking: { bookingId: line.bookingId, lodgeId: line.lodgeId }, debtor: bookingOwnerDebtor(line.booking) }));

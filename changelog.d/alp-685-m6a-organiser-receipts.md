@@ -1,1 +1,2 @@
 - The member-money journal records a group organiser's combined payment once and applies the shares to the places it paid for. Later organiser invoices have their own receipts. This does not change what the club charges or sends to Xero.
+- Hand-backs paid from later-invoice cash use that row's own receipt, including older booking receipts. If a reversal must wait, the replacement row can remain without a receipt until a later sync. The receipt census lists the gap.
