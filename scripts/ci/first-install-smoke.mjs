@@ -235,7 +235,7 @@ function redact(text) {
 
 /**
  * The Compose files every command here reads: the production file, then the
- * registry override `usePublicPostgresImage` adds.
+ * registry override `pointPostgresAtEcrPublic` adds.
  */
 const composeFiles = ["docker-compose.yml"];
 
@@ -303,7 +303,7 @@ function postgresImage() {
  *
  * @param {string} directory where the override file goes, outside the checkout
  */
-function usePublicPostgresImage(directory) {
+function pointPostgresAtEcrPublic(directory) {
   const image = ecrLibraryImage("postgres", postgresImage());
   const override = path.join(directory, "postgres-image.yml");
   fs.writeFileSync(override, `services:\n  postgres:\n    image: ${image}\n`);
@@ -475,7 +475,7 @@ function main() {
   try {
     // After .env exists, because Compose reads it to resolve the file, and
     // before the doc's first command starts anything.
-    usePublicPostgresImage(overrideDirectory);
+    pointPostgresAtEcrPublic(overrideDirectory);
 
     // Everything before the seed, in the doc's order.
     for (const step of STEPS) {
