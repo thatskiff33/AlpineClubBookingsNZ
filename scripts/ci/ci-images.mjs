@@ -32,8 +32,10 @@
  *   `COPY --from=<image>`, a `# syntax=` line or any other way of naming an
  *   image stops the job, with nothing written, until this script is taught the
  *   new shape. So does a character Docker's parser could read differently from
- *   this one, such as a carriage return. `deployment-image-contracts.test.ts`
- *   runs each refusal.
+ *   this one, such as a carriage return. The check errs towards refusing: the
+ *   text `from=` anywhere in an instruction is read as a source, in a `RUN`
+ *   command's own words too. `deployment-image-contracts.test.ts` runs each
+ *   refusal.
  *
  * ## Use
  *
@@ -149,13 +151,22 @@ function ciDockerfile(text) {
   /** @type {{ first: number, pieces: string[] } | undefined} */
   let instruction;
 
-  /** A `--from=` or `from=` source must be a stage already declared above it. */
+  /**
+   * A `--from=` or `from=` source must be a stage already declared above it.
+   *
+   * Docker takes quotes and backslashes out of a flag before it reads it, so
+   * `--fr\om=` and `--"from"=` are `--from=` too. The text is therefore read
+   * twice, as written and with those characters removed; the second reading
+   * can only find more sources, never fewer.
+   */
   const checkSources = (joined, at) => {
-    for (const [, source] of joined.matchAll(/\bfrom=([^\s,]*)/gi)) {
-      if (!declared.includes(source)) {
-        throw new Error(
-          `${at} takes files from ${JSON.stringify(source)}, which is not an earlier stage of this Dockerfile (${declared.join(", ") || "none yet"})`,
-        );
+    for (const reading of [joined, joined.replace(/["'\\]/g, "")]) {
+      for (const [, source] of reading.matchAll(/\bfrom=([^\s,]*)/gi)) {
+        if (!declared.includes(source)) {
+          throw new Error(
+            `${at} takes files from ${JSON.stringify(source)}, which is not an earlier stage of this Dockerfile (${declared.join(", ") || "none yet"})`,
+          );
+        }
       }
     }
   };
