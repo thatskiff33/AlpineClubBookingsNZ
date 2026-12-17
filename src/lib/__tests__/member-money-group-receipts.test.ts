@@ -237,6 +237,58 @@ describe("M6a later organiser-invoice receipts", () => {
     expect(g.collected("a")).toBe(10_000);
   });
 
+  it("receipts a withheld replacement once, in the call that at last reverses the kept receipt, and back-posts no older row", async () => {
+    const g = await child();
+    // Cash this door never saw as new: history, which only M9 back-posts.
+    const history = g.extra("a", 500);
+    const first = g.extra("a", 3_000);
+    await g.sync("a", [first.id]);
+    g.fail(first, "a", false);
+    const second = g.extra("a", 2_500);
+    expect(await g.sync("a", [second.id], { failed: [first.id] })).toBe(0);
+    // Unchanged cash while the receipt is still kept: nothing moves.
+    expect(await g.sync("a", [])).toBe(0);
+    expect(g.event(keys.organiserExtraReceipt(second.id))).toBeNull();
+    // The block clears (here the legacy reversal arrives). The next replay names no new row.
+    g.fail(first, "a");
+    expect(await g.sync("a", [])).toBe(4);
+    expect(g.reversed(keys.organiserExtraReceipt(first.id))).toBe(true);
+    expect(g.legs(keys.organiserExtraReceipt(second.id))).toEqual([["BANK", "DEBIT", 2_500, null, "a"], ["MEMBER_RECEIVABLE", "CREDIT", 2_500, "member-a", "a"]]);
+    expect(g.collected("a")).toBe(8_500);
+    expect(g.event(keys.organiserExtraReceipt(history.id))).toBeNull();
+    expect(await g.sync("a", [])).toBe(0);
+    expect(await g.findings()).toEqual([["EXTRA_RECEIPT_WITHOUT_EVENT", "a", history.id, 500], ["EXTRA_RECEIPT_UNBRIDGED", "a", history.line.id, 500]]);
+    // Nor does a replay that reverses nothing post a row it was never given as new.
+    const unseen = g.extra("a", 700);
+    expect(await g.sync("a", [])).toBe(0);
+    expect(g.event(keys.organiserExtraReceipt(unseen.id))).toBeNull();
+  });
+
+  it("goes on withholding replacements while another failed row on the invoice still keeps its receipt", async () => {
+    const g = await child();
+    const first = g.extra("a", 3_000);
+    await g.sync("a", [first.id]);
+    g.fail(first, "a", false);
+    const second = g.extra("a", 2_500);
+    await g.sync("a", [second.id], { failed: [first.id] });
+    const third = g.extra("a", 1_000);
+    await g.sync("a", [third.id]);
+    g.fail(third, "a", false);
+    const fourth = g.extra("a", 400);
+    await g.sync("a", [fourth.id], { failed: [third.id] });
+    const unposted = () => [second, fourth].filter((cash) => g.event(keys.organiserExtraReceipt(cash.id)) === null).length;
+    // The first kept receipt reverses, but the third's still stands in for cash: neither replacement posts yet.
+    g.fail(first, "a");
+    await g.sync("a", []);
+    expect([g.reversed(keys.organiserExtraReceipt(first.id)), unposted()]).toEqual([true, 2]);
+    g.fail(third, "a");
+    await g.sync("a", []);
+    expect([g.reversed(keys.organiserExtraReceipt(third.id)), unposted()]).toEqual([true, 0]);
+    expect(g.collected("a")).toBe(8_900);
+    expect(await g.census()).toEqual([]);
+    expect(await g.sync("a", [])).toBe(0);
+  });
+
   /** The receipt the pre-M6a booking hook posted for an organiser-invoice row, under its booking-receipt key. */
   const postOldKeyReceipt = (g: Awaited<ReturnType<typeof setup>>, cash: { id: string; line: { id: string } }) => {
     const at = { bookingId: "a", lodgeId: LODGE };

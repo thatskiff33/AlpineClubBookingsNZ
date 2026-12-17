@@ -24,9 +24,10 @@ const journalSelect = { id: true, eventId: true, reversedBy: { select: { id: tru
   lines: { select: { id: true } }, applications: { select: { id: true, sourceLineId: true, reversedBy: { select: { id: true } } } } } as const;
 
 /**
- * M6a: only this sync's new extra-cash rows become receipts. Existing FAILED rows may be reversed,
- * including the pre-M6a booking receipt. Caller holds global then Payment (INV-LOCK-001..003);
- * settings were resolved before either lock (INV-LOCK-004). No catch-up or provider call.
+ * M6a: this sync's new extra-cash rows become receipts. Existing FAILED rows may be reversed, including the
+ * pre-M6a booking receipt; the call that reverses a receipt an earlier one had to keep also receipts the surviving
+ * rows that kept cash stood in for. Caller holds global then Payment (INV-LOCK-001..003); settings were resolved
+ * before either lock (INV-LOCK-004). No catch-up or provider call.
  */
 export async function postOrganiserExtraReceipts(tx: Db, context: BookingJournalContext, input: {
   paymentId: string; transactionIds: readonly string[]; invoice: Invoice;
@@ -48,7 +49,7 @@ export async function postOrganiserExtraReceipts(tx: Db, context: BookingJournal
   const postedKeys = await repairExtraReceiptResidue(tx, context, booking, debtor, existing);
   const rows = await tx.paymentTransaction.findMany({ where: { paymentId: input.paymentId,
     xeroInvoiceId: input.invoice.invoiceID, reason: ORGANISER_EXTRA_RECEIPT_REASON,
-    OR: [{ status: "FAILED" }, { id: { in: [...input.transactionIds] }, status: { in: [...CAPTURED_TRANSACTION_STATUS_LIST] } }] },
+    status: { in: ["FAILED", ...CAPTURED_TRANSACTION_STATUS_LIST] } },
     orderBy: [...LEDGER_ROWS_OLDEST_FIRST] });
   const lines = await tx.bookingLedgerLine.findMany({ where: { bookingId: booking.bookingId, ...extraSettlementLine,
     anchorId: { in: rows.map((row) => row.id) }, reversesLineId: null, amountCents: { gt: 0 } }, include: { reversedBy: true } });
@@ -57,7 +58,7 @@ export async function postOrganiserExtraReceipts(tx: Db, context: BookingJournal
   const funded = memberMoneyApplicationTotals({ ...state, reservations: [],
     applications: state.applications.filter((a) => refundIds.has(a.obligationId)) }).sources;
   const reversals = [];
-  let suppressReplacements = false;
+  const retained = new Set<string>();
   // Preflight before writing: retaining this reversal's cash forbids its replacement receipts. An older
   // retained receipt must never suppress a later, independent positive delivery.
   for (const row of rows.filter((r) => r.status === "FAILED")) {
@@ -68,7 +69,7 @@ export async function postOrganiserExtraReceipts(tx: Db, context: BookingJournal
       // The legacy sync can leave a census gap. Without its reversal line, retain the receipt and
       // suppress this reversal's replacements just as when refund funding prevents reversal.
       if (!line?.reversedBy) {
-        if (input.failedTransactionIds?.includes(row.id)) suppressReplacements = true;
+        retained.add(row.id);
         continue;
       }
       const collection = await tx.memberMoneyEvent.findUnique({ where: { eventKey: memberMoneyEventKeys.collect(eventKey) },
@@ -76,7 +77,7 @@ export async function postOrganiserExtraReceipts(tx: Db, context: BookingJournal
       const collected = collection?.journal && !collection.journal.reversedBy ? collection.journal : null;
       const sourceIds = [...receipt.journal.lines.map((l) => l.id), ...(collected?.applications.map((a) => a.sourceLineId) ?? [])];
       if (sourceIds.some((id) => (funded.get(id) ?? 0) > 0) || collected?.applications.some((a) => a.reversedBy !== null)) {
-        if (input.failedTransactionIds?.includes(row.id)) suppressReplacements = true;
+        retained.add(row.id);
         continue;
       }
       reversals.push({ row, line: line.reversedBy, receipt: receipt.journal, collection: collected });
@@ -104,8 +105,15 @@ export async function postOrganiserExtraReceipts(tx: Db, context: BookingJournal
     await moveMergedDebtorResidue(tx, factContext, booking, debtor, memberMoneyEventKeys.reversal(reversal.receipt.id));
     posted++;
   }
-  if (suppressReplacements) return posted;
-  for (const row of rows.filter((r) => r.status !== "FAILED" && r.amountCents > 0)) {
+  if (input.failedTransactionIds?.some((id) => retained.has(id))) return posted;
+  // A kept receipt stood in for the replacement rows its delivery could not receipt. Once a call reverses and no
+  // failed row on the invoice keeps a receipt, it also receipts each captured row after the first failed row that
+  // ever held one. Older unreceipted rows are history, and a call that reverses nothing back-posts no row (M9).
+  const firstReceiptedFailure = rows.findIndex((r) => r.status === "FAILED" && postedKeys.get(r.id)?.length);
+  const released = retained.size === 0 && reversals.length > 0;
+  for (const [index, row] of rows.entries()) {
+    if (row.status === "FAILED" || row.amountCents <= 0) continue;
+    if (!input.transactionIds.includes(row.id) && !(released && index > firstReceiptedFailure)) continue;
     const line = lines.find((l) => l.anchorId === row.id && !l.reversedBy);
     const eventKey: MemberMoneyEventKey = memberMoneyEventKeys.organiserExtraReceipt(row.id);
     // Cash the M4b hook already recorded under its booking-receipt key is not new cash either.

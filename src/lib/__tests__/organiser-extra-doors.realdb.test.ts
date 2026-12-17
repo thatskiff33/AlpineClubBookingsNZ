@@ -345,6 +345,7 @@ async function expectOrganiserBilledOnce(result: { additionalAmountCents: number
             ], applications: [{ key: `${key}:fund`, source: { lineId: credit.id }, obligationKey: key, amountCents: 500 }],
           });
         });
+        return key;
       }
       const post = (transactionIds: string[], failedTransactionIds: string[] = [], invoiceID = invoiceId) => prisma.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
@@ -400,6 +401,43 @@ async function expectOrganiserBilledOnce(result: { additionalAmountCents: number
         const later = (await rows())[2]!;
         expect(later.amountCents).toBe(2_000);
         expect((await receipt(later.id)).journal!.lines.find((l) => l.account === "BANK")!.amountCents).toBe(2_000);
+      });
+
+      it("funded, then funding withdrawn, then replay with unchanged cash: reverses the kept receipt and receipts the survivor exactly once", async () => {
+        await active(1_000);
+        await syncCash(invoice(10_000));
+        const [old] = await rows();
+        const refundKey = await fundRefund(old!.id);
+        await syncCash(invoice(6_000));
+        const [, survivor] = await rows();
+        const survivorKey = memberMoneyEventKeys.organiserExtraReceipt(survivor!.id);
+        // Unchanged cash while the refund still draws on the kept receipt: nothing moves.
+        await syncCash(invoice(6_000));
+        expect((await receipt(old!.id)).journal!.reversedBy).toBeNull();
+        expect(await prisma.memberMoneyEvent.count({ where: { eventKey: survivorKey } })).toBe(0);
+        // The hand-back is withdrawn: its refund debt reverses, and with it the funding it took from the receipt.
+        const refund = await journal(refundKey);
+        await prisma.$transaction(async (tx) => {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+          await reverseMemberMoneyJournal(tx, context, { reversesJournalId: refund.journal!.id, origin: "APP",
+            source: { kind: "PROVIDER_FACT", id: old!.id, version: "test-refund-withdrawn" }, reason: "Hand-back withdrawn" });
+        });
+        await syncCash(invoice(6_000));
+        expect(await rows()).toHaveLength(2);
+        expect((await receipt(old!.id)).journal!.reversedBy).not.toBeNull();
+        const posted = await receipt(survivor!.id);
+        expect(posted.journal!.reversedBy).toBeNull();
+        expect(posted.journal!.lines.map((l) => [l.account, l.side, l.amountCents]).sort()).toEqual([["BANK", "DEBIT", 6_000], ["MEMBER_RECEIVABLE", "CREDIT", 6_000]]);
+        expect(await prisma.memberMoneySourceLink.count({ where: { journalId: posted.journal!.id, bookingLedgerLineId: { not: null } } })).toBe(1);
+        expect((await totals()).collected).toBe(1_000);
+        const events = () => prisma.memberMoneyEvent.count({ where: { eventKey: { in: [survivorKey, memberMoneyEventKeys.collect(survivorKey)] } } });
+        expect(await events()).toBe(2);
+        const journals = await prisma.memberMoneyJournal.count();
+        await syncCash(invoice(6_000));
+        expect(await rows()).toHaveLength(2);
+        expect((await receipt(survivor!.id)).journal!.id).toBe(posted.journal!.id);
+        expect(await prisma.memberMoneyJournal.count()).toBe(journals);
+        expect((await totals()).collected).toBe(1_000);
       });
 
       it("reverses other unfunded rows even when a funded row in the same delta must be kept", async () => {
