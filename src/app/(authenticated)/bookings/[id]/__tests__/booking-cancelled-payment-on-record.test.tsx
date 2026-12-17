@@ -175,10 +175,11 @@ describe("a cancelled booking that was paid and refunded, with no payment event 
     mocks.bookingEvents.mockResolvedValue([
       { id: "e-free", type: BookingEventType.MEMBER_PAID, occurredAt: CREATED, amountCents: 0, reason: null, snapshot: null },
     ]);
-    const { timeline } = await page(cancelledBooking());
-    expect(timeline).toContain("Payment on record (date unknown)");
-    const { writeFileSync } = await import("node:fs");
-    writeFileSync("/tmp/scratch/timeline.html", timeline);
+    const { history } = await page(cancelledBooking());
+    expect(history.bookingHistory.find((item) => item.id === "payment-fallback-success")).toMatchObject({
+      title: "Payment on record (date unknown)",
+      dateUnknown: true,
+    });
   });
 
   it("a booking paid before payment events were stored and cancelled after reads the same", async () => {

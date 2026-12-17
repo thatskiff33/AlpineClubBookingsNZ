@@ -38,7 +38,7 @@ describe("the 'cannot be paid' status refusal (ALP-941)", () => {
   it.each(Object.values(BookingStatus))("uses the shared booking status label for %s", (status) => {
     const sentence = manualPaymentStatusRefusal(status);
     expect(sentence).toBe(`This booking cannot be paid while its status is ${bookingStatusLabel(status)}.`);
-    expect(sentence).not.toContain(status === "PAID" ? "PAID" : status);
+    expect(sentence).not.toContain(status);
   });
 
   it("is what the officer's payment controls show for a cancelled booking", async () => {
