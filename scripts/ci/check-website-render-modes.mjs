@@ -72,8 +72,10 @@ import { isMainModule } from "../lib/is-main-module.mjs";
  * 4. **Chrome parity.** Both layouts must compose the ONE shared chrome component
  *    and no chrome of their own, so the two groups cannot drift apart visually. The
  *    owner's direction for the split was explicit: no duplicated markup.
- * 5. **The shared chrome itself.** Healthy renders must read nothing from the request and must
- *    resolve NEITHER nonce: the value arrives as a prop, which is the only reason
+ * 5. **The shared chrome itself.** The only request read allowed is
+ *    `(await headers()).get(REQUEST_METHOD_HEADER)` inside `if (theme.readFailed)`
+ *    after an unconditional `await connection()`. The chrome must resolve
+ *    NEITHER nonce: the value arrives as a prop, which is the only reason
  *    two groups can differ while sharing one component. This is coverage this gate
  *    never had rather than coverage carried across the extraction: nothing here
  *    banned `auth()` or `headers()` in the public layout before the narrowing, only
@@ -190,7 +192,7 @@ function hasUnexpectedHeaderRead(chrome) {
   const allowedLookup = guardedMethodLookup(source);
   function forbidden(node) {
     if (node === allowedLookup) return false;
-    if (ts.isStringLiteral(node) && node.text === "next/headers") {
+    if (ts.isStringLiteralLike(node) && node.text === "next/headers") {
       const bindings = ts.isImportDeclaration(node.parent) && node.parent.importClause?.namedBindings;
       return !bindings || !ts.isNamedImports(bindings);
     }
@@ -625,8 +627,8 @@ export function auditPublicWebsiteStructure({
           `${CHROME_FILE} calls ${name}. The shared chrome is rendered by BOTH public ` +
             "layouts, so a request read here opts every public route out of static " +
             "rendering at once — including the CMS catch-all, which then stops being " +
-            "stored (#2352 slice 1). Whatever the value is for, it has to arrive as a " +
-            "prop from the layout that is allowed to read the request.",
+            "stored (#2352 slice 1). Only (await headers()).get(REQUEST_METHOD_HEADER) " +
+            "inside if (theme.readFailed) after an unconditional await connection() is allowed.",
         );
       }
     }

@@ -1,1 +1,1 @@
-- A form submission that reaches an unclaimed website address during a failed theme read no longer displays the club menu, footer or banners. On a launched site, a submission that redraws a page during the same failure keeps the page content without those elements.
+- When the site cannot read its theme, a form submission that reaches an unclaimed address no longer displays the club menu, footer, site banners or analytics consent banner. This also applies to a page drawn after a submission on a launched site.

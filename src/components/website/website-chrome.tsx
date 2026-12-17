@@ -296,7 +296,7 @@ export async function WebsiteChrome({
             {children}
           </main>
           {showClubChrome && <WebsiteFooter logoUrl={theme.logoUrl} logoDataUrl={theme.logoDataUrl} />}
-          <AnalyticsConsent config={analyticsConfig} nonce={nonce} />
+          {showClubChrome && <AnalyticsConsent config={analyticsConfig} nonce={nonce} />}
           {/* Public help widget: hardcoded llmEnabled=false; hides itself while the
               AnalyticsConsent banner occupies the same bottom corner. */}
           <HelpWidgetPublic />

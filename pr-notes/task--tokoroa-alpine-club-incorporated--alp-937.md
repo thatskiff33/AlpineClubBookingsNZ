@@ -1,6 +1,6 @@
 ## Plan Deviation
 
-- None. The separate tests-first commit is retained. Production measurements belong to the lane host, not the sandbox.
+- None - The separate tests-first commit is retained. Production measurements belong to the lane host, not the sandbox.
 
 ## Concurrency And Lock Impact
 

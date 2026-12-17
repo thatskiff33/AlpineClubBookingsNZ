@@ -1,5 +1,6 @@
 import { createContext, useContext, type PropsWithChildren } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import type { AnalyticsRuntimeConfig } from "@/lib/analytics-settings-shared";
 import { REQUEST_METHOD_HEADER } from "@/lib/internal-return-path";
 import { SETUP_IN_PROGRESS_COPY } from "@/lib/setup-in-progress-screen";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
@@ -30,14 +31,20 @@ vi.mock("next/server", () => ({ connection: mocks.connection }));
 
 vi.mock("@/lib/public-layout-config", () => ({
   getCachedWebsiteThemeRenderState: mocks.themeRenderState,
-  getCachedAnalyticsRuntimeConfig: vi.fn(async () => null),
+  getCachedAnalyticsRuntimeConfig: vi.fn(async (enabled: boolean) => enabled ? {
+    measurementId: "G-1234567890",
+    consentBannerEnabled: true,
+    bannerMessage: "Club analytics consent",
+    consentRevision: 1,
+    privacyPolicyPath: "/privacy-policy",
+  } satisfies AnalyticsRuntimeConfig : null),
   getCachedClubIdentity: vi.fn(async () => ({ name: "Test Club" })),
 }));
 vi.mock("@/lib/site-banners", () => ({
   getCurrentSiteBanners: vi.fn(async () => []),
 }));
 vi.mock("@/lib/module-settings", () => ({
-  loadEffectiveModuleFlags: vi.fn(async () => ({ analytics: false })),
+  loadEffectiveModuleFlags: vi.fn(async () => ({ analytics: true })),
 }));
 vi.mock("@/lib/club-time/server", () => ({
   clubTimeZone: vi.fn(async () => "Pacific/Auckland"),
@@ -55,7 +62,10 @@ vi.mock("@/lib/club-theme-fonts", () => ({
   clubThemeFontVariableClassName: "font-vars",
 }));
 
-vi.mock("@/components/analytics-consent", () => ({ AnalyticsConsent: () => null }));
+vi.mock("@/components/analytics-consent", () => ({
+  AnalyticsConsent: ({ config }: { config: AnalyticsRuntimeConfig | null }) =>
+    config && <aside data-id={config.measurementId}>{config.bannerMessage}</aside>,
+}));
 const FormatPresent = createContext(false);
 const TimePresent = createContext(false);
 vi.mock("@/components/club-format-provider", () => ({ ClubFormatProvider: ({ children }: PropsWithChildren) => <FormatPresent value>{children}</FormatPresent> }));
@@ -93,7 +103,7 @@ async function expectPage(chromeVisible: boolean) {
   const html = renderToStaticMarkup(await renderChrome());
   expect(html).toContain("Page child inside both providers");
   expect(html).not.toContain(SETUP_IN_PROGRESS_COPY.eyebrow);
-  for (const marker of ["Club banners", "Club menu", "Club footer"]) {
+  for (const marker of ["Club banners", "Club menu", "Club footer", "Club analytics consent", "G-1234567890"]) {
     expect.soft(html.includes(marker), marker).toBe(chromeVisible);
   }
 }
