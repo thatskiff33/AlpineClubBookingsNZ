@@ -93,7 +93,7 @@ async function setup(children: Record<string, Child>, input: { amountCents?: num
       return journal && rows("memberMoneyLine", { journalId: journal.id }).map((l) => [l.account, l.side, l.amountCents, l.memberId, l.bookingId]).sort((x, y) => String(x).localeCompare(String(y)));
     },
     /** Whether a legacy settlement line is bridged to the journal of this event. */
-    bridged: (lineId: string, journalId: string) => rows("memberMoneySourceLink", { bookingLedgerLineId: lineId, journalId }).length === 1,
+    bridged: (lineId: string, journalId: unknown) => rows("memberMoneySourceLink", { bookingLedgerLineId: lineId, journalId }).length === 1,
     creditEvidence(eventKey: string) {
       return rows("memberMoneyLine", { journalId: journalOf(eventKey)!.id, account: "MEMBER_RECEIVABLE" })[0]!.evidence as Record<string, unknown>;
     },
@@ -216,7 +216,7 @@ describe("M6a later organiser-invoice receipts", () => {
     const receipt = keys.organiserExtraReceipt(first.id);
     expect(g.reversed(receipt) && g.reversed(keys.collect(receipt))).toBe(true);
     const reversal = g.db.rows("memberMoneyJournal", { reversesJournalId: g.journalOf(receipt)!.id })[0]!;
-    expect(g.bridged(`${first.line.id}-reversal`, reversal.id as string)).toBe(true);
+    expect(g.bridged(`${first.line.id}-reversal`, reversal.id)).toBe(true);
     expect(g.collected("a")).toBe(8_500);
     expect(await g.census()).toEqual([]);
     expect(await g.sync("a", [second.id], { failed: [first.id] })).toBe(0);
