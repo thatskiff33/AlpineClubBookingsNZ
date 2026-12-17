@@ -169,8 +169,8 @@ describe("global 404 before setup is complete", () => {
   it("falls back, reading no /404 page, when the setup-state read failed", async () => {
     // The real `getWebsiteThemeRenderState()` never throws: a database that
     // did not answer comes back as `isComplete: false, readFailed: true`, and
-    // the cache keeps that answer for its 15 seconds. That must fail closed.
-    // The public chrome draws the real site on `readFailed`, so a guard copied
+    // that answer is not cached. This read must fail closed.
+    // Dynamic GET/HEAD renders can show the real site on `readFailed`, so a guard copied
     // from it (`!isComplete && !readFailed`) would read and send the page.
     mocks.setupState.mockResolvedValue({ isComplete: false, readFailed: true });
     await expectHardcodedFallback();

@@ -357,3 +357,29 @@ describe("a kept timestamp is the data-key re-encrypt's alone (#4456 review roun
   });
 });
 
+
+describe("AI Diagnostics' key never reaches its audit row (ALP-908)", () => {
+  // An obviously fake key: never a real one, here or anywhere in a test.
+  const FAKE_KEY = "sk-ant-FAKE-diagnostics-audit-test-only";
+
+  it("writes the audit row on the transaction, naming the slot but not the value", async () => {
+    mocks.tx.integrationCredential.upsert.mockResolvedValue({
+      provider: "anthropic-diagnostics",
+      key: "api_key",
+      updatedAt: new Date(),
+    });
+    await setIntegrationCredential({
+      provider: "anthropic-diagnostics",
+      key: "api_key",
+      value: FAKE_KEY,
+      actor: ADMIN,
+      expect: { expect: "any" },
+    });
+    // The row is on the transaction client, so it commits with the secret.
+    expect(mocks.tx.auditLog.create).toHaveBeenCalledOnce();
+    expect(mocks.prisma.auditLog.create).not.toHaveBeenCalled();
+    const audited = JSON.stringify(mocks.tx.auditLog.create.mock.calls);
+    expect(audited).toContain("anthropic-diagnostics");
+    expect(audited).not.toContain(FAKE_KEY);
+  });
+});

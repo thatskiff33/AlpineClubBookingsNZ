@@ -17,7 +17,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { MODULE_KEYS } from "@/config/modules";
+import { MODULE_DEFINITIONS, MODULE_KEYS, resolveModuleDependencies } from "@/config/modules";
 import type { FeatureFlags } from "@/config/schema";
 import { getVisibleAdminNavSections } from "@/components/admin-sidebar";
 import { ADMIN_HUBS, ADMIN_PAGES, ADMIN_RETIRED_PAGES, getAdminPage, type AdminPageId } from "@/lib/admin-hubs";
@@ -29,6 +29,8 @@ import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 import { UNSUPPORTED_CHARGE_CURRENCY_ADMIN_MESSAGE } from "@/lib/stripe-charge-currency";
 import { PRIVACY_RECIPIENTS } from "@/lib/privacy-recipient-classification";
 import { stripComments } from "./support/strip-comments";
+import { ANTHROPIC_API_KEY_CARD_HEADING } from "@/lib/anthropic-key-slots";
+import { DIAGNOSTICS_ASK_BLOCKED_COPY } from "@/lib/diagnostics/answer/contract";
 
 const ROOT = process.cwd();
 
@@ -101,6 +103,28 @@ describe("adminMenuPath — a menu path from the hub registry", () => {
     expect(PRIVACY_RECIPIENTS.hosting.processing).toContain(
       `${expectedPath("club-identity")} → Where members' data is held.`,
     );
+  });
+
+  // ALP-908: three places send an officer to AI Diagnostics' dedicated key, and
+  // for a while none of them named a screen that had a field for it. They now
+  // name one place, the card's own heading, and the card renders that heading.
+  it("sends every pointer to the AI Diagnostics key to the one card that saves it", () => {
+    const keyCard = `${expectedPath("ai-diagnostics")} → ${ANTHROPIC_API_KEY_CARD_HEADING}`;
+    const moduleCard = resolveModuleDependencies(
+      MODULE_DEFINITIONS.aiDiagnostics,
+      { currencyCode: "NZD", locale: "en-NZ" },
+      adminMenuPath,
+    ).join("\n");
+    expect(moduleCard).toContain(`in ${keyCard} (`);
+    expect(DIAGNOSTICS_ASK_BLOCKED_COPY.not_configured.nextStep).toBe(`A Full Admin can add it in ${keyCard}.`);
+    const guide = fs.readFileSync(path.join(ROOT, "docs/ai-diagnostics/deployment.md"), "utf8");
+    expect(guide).toContain(`**${keyCard}**`);
+    expect(guide).not.toMatch(/API key\*\* in \*\*Admin → Club settings → Integrations/);
+    const cardSource = fs.readFileSync(
+      path.join(ROOT, "src/components/admin/anthropic-api-key-card.tsx"),
+      "utf8",
+    );
+    expect(cardSource).toContain("<CardTitle headingLevel={2}>{ANTHROPIC_API_KEY_CARD_HEADING}</CardTitle>");
   });
 });
 
