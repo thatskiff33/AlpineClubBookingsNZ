@@ -13,7 +13,7 @@ None
 - Writer class(es), canonical lock key(s), and acquisition order: None; a read-only layout render (`src/app/(public)/layout.tsx`) chooses which header to draw from a value it already reads, plus tests and docs.
 - Immutable pre-lock key source and mutable under-lock re-read: None.
 - Status-guarded claim and proof that a lost claim runs no side effect: None changed.
-- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: #5848 (ALP-931, merged; added the pre-setup probes this spec reuses). #5850 (ALP-933, merged) stopped the theme cache storing a failed read; this layout reads through that same cache and is merged with it. The E2E case writes the `/about` row's menu title directly in the pre-setup project, which runs last with one worker, and restores it in `afterAll`.
+- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: #5848 (ALP-931, merged; added the pre-setup probes this spec reuses). #5850 (ALP-933, merged) stopped the theme cache storing a failed read; this layout reads through that same cache and is merged with it. #5853 (ALP-937, merged) made the shared website chrome omit the club menu, banners and footer on a failed read unless the request is a GET or HEAD; it does not touch this layout, which draws the reduced header on any method, and its text in the `src/proxy.ts` row of `docs/SECURITY-ATTACK-SURFACE.md` is kept beside this branch's sentence. The E2E case writes the `/about` row's menu title directly in the pre-setup project, which runs last with one worker, and restores it in `afterAll`.
 - Provider calls inside a transaction (write `None`, or justify the bounded exception from `docs/CONCURRENCY_AND_LOCKING.md`): None
 
 ## Differences from the plan

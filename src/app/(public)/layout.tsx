@@ -67,8 +67,9 @@ export default async function PublicLayout({
   // name only.
   //
   // This FAILS CLOSED on a failed read, unlike the shared website chrome's
-  // deliberate fail-open (`src/components/website/website-chrome.tsx`, #2420
-  // F4). There the closed answer is a 200 claiming the club is mid-setup, which
+  // deliberate fail-open on GET and HEAD
+  // (`src/components/website/website-chrome.tsx`, #2420 F4, Sekreton ALP-937).
+  // There the closed answer is a 200 claiming the club is mid-setup, which
   // `/`'s browser cache would repeat after a blip. Here it claims nothing (the
   // pages just draw less), and this group is `force-dynamic` and never stored.
   // The theme cache never stores a failed read (Sekreton ALP-933), so a blip
