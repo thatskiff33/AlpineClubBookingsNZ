@@ -10,6 +10,7 @@ import {
 } from "@/lib/booking-history-modification-narrative";
 import type { RateMembershipLabelResolver } from "@/lib/rate-membership-label";
 import type { SettlementMarkerTimelineEntry } from "@/lib/manual-settlement-reversal-event";
+import { primaryPaymentFallbackItems } from "@/lib/booking-history-payment-fallback";
 import { formatCents, formatSignedCents } from "@/lib/utils";
 import type { ClubFormat } from "@/lib/club-format";
 
@@ -174,6 +175,18 @@ function additionalRequestRaisedAt(payment: BookingHistoryPayment): Date {
     paymentCreatedAt: payment.createdAt,
     latestAdditionalTransactionCreatedAt: payment.latestAdditionalTransactionCreatedAt ?? null,
   });
+}
+
+/**
+ * Newest first. The creation row is where the list ends: a row that shares its
+ * instant (ALP-941: an undated payment row placed at a payment created with
+ * the booking) happened after it, so it sits above it.
+ */
+function newestFirst(left: BookingHistoryItem, right: BookingHistoryItem): number {
+  return (
+    right.occurredAt.getTime() - left.occurredAt.getTime() ||
+    Number(left.id === BOOKING_CREATED_ID) - Number(right.id === BOOKING_CREATED_ID)
+  );
 }
 
 export function buildBookingHistoryItems({
@@ -526,44 +539,14 @@ export function buildBookingHistoryItems({
     }
   }
 
-  /*
-    ALP-941: the four fallback rows below stand in for an audit row that was
-    never written (the Stripe webhook and a hand-recorded settle write no
-    `booking.payment.confirmed` row). Nothing on the payment stores when its
-    money was taken or when an attempt failed, and each row used to be dated by
-    the payment's last edit, which every later touch (a refund, a Xero link, a
-    reminder stamp) moved, so the row climbed above a cancellation that came
-    after it. Now a row either carries a real time - the booking's payment
-    event - or says its date is unknown and takes the earliest it can have
-    happened as its place: the payment's creation, or the creation of the
-    additional request it answers.
-  */
-  if (payment && paymentTaken && !hasPrimaryPaymentSuccess) {
-    items.push({
-      id: "payment-fallback-success",
-      category: "Payment",
-      ...(paymentTaken.paidAt
-        ? { occurredAt: paymentTaken.paidAt, title: "Payment recorded" }
-        : { occurredAt: payment.createdAt, title: "Payment on record (date unknown)", dateUnknown: true }),
-      detail: "A successful payment is attached to this booking.",
-      amountDisplay: formatCents(paymentTaken.amountCents, format),
-      tone: "success",
-    });
-  }
-
-  if (payment?.status === "FAILED" && !hasPrimaryPaymentFailure) {
-    items.push({
-      id: "payment-fallback-failure",
-      occurredAt: payment.createdAt,
-      dateUnknown: true,
-      category: "Payment",
-      title: "Payment failed (date unknown)",
-      detail: "The latest payment attempt did not complete successfully.",
-      amountDisplay:
-        payment.amountCents > 0 ? formatCents(payment.amountCents, format) : null,
-      tone: "danger",
-    });
-  }
+  // ALP-941: the fallback rows from here on are dated by evidence or say their
+  // date is unknown; `primaryPaymentFallbackItems` records why.
+  items.push(
+    ...primaryPaymentFallbackItems(
+      { payment, paymentTaken, hasPrimaryPaymentSuccess, hasPrimaryPaymentFailure },
+      format,
+    ),
+  );
 
   if (
     payment &&
@@ -669,12 +652,5 @@ export function buildBookingHistoryItems({
     }
   }
 
-  // Newest first. The creation row is where the list ends: a row that shares
-  // its instant (ALP-941: an undated payment row placed at a payment created
-  // with the booking) happened after it, so it sits above it.
-  return items.sort(
-    (left, right) =>
-      right.occurredAt.getTime() - left.occurredAt.getTime() ||
-      Number(left.id === BOOKING_CREATED_ID) - Number(right.id === BOOKING_CREATED_ID)
-  );
+  return items.sort(newestFirst);
 }

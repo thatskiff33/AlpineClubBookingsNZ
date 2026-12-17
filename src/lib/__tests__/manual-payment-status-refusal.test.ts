@@ -14,7 +14,7 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 import { getBookingManualPaymentState } from "@/lib/manual-booking-payment-state";
-import { manualPaymentStatusRefusal } from "@/lib/booking-payment-state";
+import { manualPaymentStatusRefusal } from "@/lib/manual-payment-status-refusal";
 import { bookingStatusLabel } from "@/lib/status-colors";
 
 function unpaidBooking(status: BookingStatus) {

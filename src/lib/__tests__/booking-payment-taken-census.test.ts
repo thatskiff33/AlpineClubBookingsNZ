@@ -56,7 +56,7 @@ const CAPTURED_STATUS_READ = new RegExp(
 /** The surfaces that say whether a payment was taken. They are told; they never ask. */
 const TOLD_NOT_ASKING = (file: string) =>
   /^src\/lib\/booking-narrative[\w-]*\.ts$/.test(file) ||
-  file === "src/lib/booking-history.ts" ||
+  /^src\/lib\/booking-history[\w-]*\.ts$/.test(file) ||
   file === "src/app/(authenticated)/bookings/[id]/_components/booking-cancellation-outcome.tsx" ||
   file === "src/app/(authenticated)/bookings/[id]/_lib/booking-detail-cancellation.ts";
 
@@ -127,6 +127,7 @@ describe("INV-SSOT: one rule for 'a payment was taken for this booking' (ALP-941
       "src/lib/booking-narrative-cancelled-payment-on-record.ts",
       "src/lib/booking-narrative-cancelled-post-payment.ts",
       "src/lib/booking-history.ts",
+      "src/lib/booking-history-payment-fallback.ts",
       "src/app/(authenticated)/bookings/[id]/_components/booking-cancellation-outcome.tsx",
       "src/app/(authenticated)/bookings/[id]/_lib/booking-detail-cancellation.ts",
     ]));

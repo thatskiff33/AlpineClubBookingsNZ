@@ -8,7 +8,8 @@ import { DEPOSIT_SETTLE_REVERSAL_REFUSAL } from "@/lib/deposit-balance";
 import { isDepositSettledPayment } from "@/lib/deposit-settle";
 import {
   isManualSettleFromPaymentStatus,
-  MANUAL_CAPTURED_PAYMENT_REFUSAL, bookingAmountOwedCents, manualPaymentStatusRefusal } from "@/lib/booking-payment-state";
+  MANUAL_CAPTURED_PAYMENT_REFUSAL, bookingAmountOwedCents } from "@/lib/booking-payment-state";
+import { manualPaymentStatusRefusal } from "@/lib/manual-payment-status-refusal";
 import { CAPTURED_NOT_FULLY_REFUNDED_TRANSACTION_STATUS_LIST } from "@/lib/payment-transaction-status";
 import { isAdditionalAmountUncollected } from "@/lib/unpaid-finished-stays";
 import type { BookingManualPaymentState } from "@/components/admin/booking-manual-payment-controls";

@@ -70,8 +70,8 @@ import {
   isManualSettleFromPaymentStatus,
   MANUAL_CAPTURED_PAYMENT_REFUSAL,
   MANUAL_SETTLE_FROM_PAYMENT_STATUS_LIST,
-  manualPaymentStatusRefusal,
 } from "@/lib/booking-payment-state";
+import { manualPaymentStatusRefusal } from "@/lib/manual-payment-status-refusal";
 import { CAPTURED_NOT_FULLY_REFUNDED_TRANSACTION_STATUS_LIST } from "@/lib/payment-transaction-status";
 import {
   enqueueManualSettlementIntentCancellations,

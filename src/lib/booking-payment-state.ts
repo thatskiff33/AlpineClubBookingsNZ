@@ -3,7 +3,6 @@ import type { PaymentSource } from "@prisma/client";
 import { isAdditionalAskRetiredBookingStatus } from "@/lib/additional-payment-chase";
 import { paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 import { CARD_PAYMENT_SOURCE } from "@/lib/payment-source";
-import { bookingStatusLabel } from "@/lib/status-colors";
 
 /**
  * The `Payment.status` values that mean MONEY WAS TAKEN — captured, and possibly
@@ -72,16 +71,6 @@ const MANUAL_SETTLE_FROM_PAYMENT_STATUSES = new Set<string>(
  */
 export const MANUAL_CAPTURED_PAYMENT_REFUSAL =
   "This booking's payment has already taken money — it cannot also be recorded as a cash settlement. Check the payment (and any refund owing) before recording anything.";
-
-/**
- * ALP-941: the refusal a booking gets when its status is not one a payment can
- * be recorded from, shared like the sentence above so the admin page and the
- * server say the same thing. The status is named as the page's badge names it
- * (`bookingStatusLabel`), never as the stored value ("CANCELLED").
- */
-export function manualPaymentStatusRefusal(bookingStatus: string): string {
-  return `This booking cannot be paid while its status is ${bookingStatusLabel(bookingStatus)}.`;
-}
 
 /** Whether a manual cash / off-Xero settlement may settle from this status. */
 export function isManualSettleFromPaymentStatus(status: string): boolean {
