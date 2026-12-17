@@ -1,4 +1,4 @@
-import { xeroCalendarDate } from "@/lib/xero-provider-dates";
+import { paidInvoiceReceiptDate } from "@/lib/xero-provider-dates";
 import { storedShortBookingId } from "@/lib/booking-reference";
 import { bookingWorthCents } from "@/lib/booking-payment-state";
 import { type Invoice } from "xero-node";
@@ -1763,11 +1763,6 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
   }
 
   return result;
-}
-
-function paidInvoiceReceiptDate(invoice: Invoice) {
-  return xeroCalendarDate(invoice.fullyPaidOnDate)
-    ?? (invoice.payments?.length === 1 ? xeroCalendarDate(invoice.payments[0]?.date) : null);
 }
 
 /**

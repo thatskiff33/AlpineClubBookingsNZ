@@ -1035,10 +1035,7 @@ async function settleConfirmedChildrenAndNotify(
      * total as it stands then, never the caller's pre-lock copy.
      */
     collectedCents: number;
-    /**
-     * #3642: for an invoice payment, the invoice that was paid. The settle is
-     * refused unless the settlement is still bound to exactly this invoice.
-     */
+    /** #3642: refuse unless the settlement is still bound to the paid invoice. */
     paidInvoiceId?: string;
     receiptDate?: CalendarDate | null;
     /**
@@ -1594,8 +1591,7 @@ export async function applyGroupSettlementSucceededFromInvoice(
     stripeCustomerId: null,
     enqueueChildInvoices: false,
     format,
-    collectedCents: payment.collectedCents,
-    receiptDate: payment.receiptDate,
+    collectedCents: payment.collectedCents, receiptDate: payment.receiptDate,
     paidInvoiceId: xeroInvoiceId,
   });
 }
