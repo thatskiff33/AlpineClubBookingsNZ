@@ -8,6 +8,7 @@ describe("buildBookingHistoryItems", () => {
       audience: "member",
       createdAt: new Date("2026-04-01T09:00:00Z"),
       payment: null,
+      paymentTaken: null,
       modifications: [
         {
           id: "mod-stored",
@@ -79,6 +80,7 @@ describe("buildBookingHistoryItems", () => {
       audience: "member",
       createdAt: new Date("2026-04-01T09:00:00Z"),
       payment: null,
+      paymentTaken: null,
       modifications: [
         {
           id: "mod-lines",
@@ -120,6 +122,7 @@ describe("buildBookingHistoryItems", () => {
       audience: "member",
       createdAt: new Date("2026-04-01T09:00:00Z"),
       payment: null,
+      paymentTaken: null,
       modifications: [
         {
           id: "mod-unknown",
@@ -163,6 +166,7 @@ describe("buildBookingHistoryItems", () => {
       audience: "member",
       createdAt: new Date("2026-04-01T09:00:00Z"),
       payment: null,
+      paymentTaken: null,
       modifications: [
         {
           id: `mod-${classification}`,
@@ -204,8 +208,8 @@ describe("buildBookingHistoryItems", () => {
         additionalAmountCents: 2500,
         additionalPaymentStatus: "SUCCEEDED",
         createdAt: new Date("2026-04-01T09:00:00Z"),
-        updatedAt: new Date("2026-04-04T13:00:00Z"),
       },
+      paymentTaken: { amountCents: 12000, paidAt: null },
       modifications: [
         {
           id: "mod-1",
@@ -469,11 +473,8 @@ describe("buildBookingHistoryItems", () => {
           additionalPaymentStatus,
           latestAdditionalTransactionCreatedAt,
           createdAt: new Date("2026-04-01T09:00:00Z"),
-          // Deliberately later than everything else: the reminder cron writes
-          // its stamps to this row, so `updatedAt` moves every time the member
-          // is chased.
-          updatedAt: new Date("2026-04-08T14:00:00Z"),
         },
+        paymentTaken: { amountCents: 9000, paidAt: null },
         modifications: [],
         refundRequests: [],
         auditLogs: [],
@@ -515,8 +516,8 @@ describe("buildBookingHistoryItems", () => {
             latestAdditionalTransactionCreatedAt: new Date("2026-04-05T11:00:00Z"),
             askCause,
             createdAt: new Date("2026-04-01T09:00:00Z"),
-            updatedAt: new Date("2026-04-08T14:00:00Z"),
           },
+          paymentTaken: { amountCents: 9000, paidAt: null },
           modifications: [],
           refundRequests: [],
           auditLogs: [],
@@ -582,6 +583,7 @@ describe("buildBookingHistoryItems", () => {
       audience: "member",
       createdAt: new Date("2026-04-01T09:00:00Z"),
       payment: null,
+      paymentTaken: null,
       modifications: [],
       refundRequests: [],
       auditLogs: [],
@@ -612,6 +614,7 @@ describe("buildBookingHistoryItems", () => {
       audience: "member",
       createdAt: new Date("2026-04-01T09:00:00Z"),
       payment: null,
+      paymentTaken: null,
       modifications: [],
       refundRequests: [],
       auditLogs: [],
@@ -639,6 +642,7 @@ describe("buildBookingHistoryItems", () => {
       audience: "staff",
       createdAt: new Date("2026-04-01T09:00:00Z"),
       payment: null,
+      paymentTaken: null,
       modifications: [],
       refundRequests: [],
       auditLogs: [],
@@ -662,6 +666,7 @@ describe("buildBookingHistoryItems", () => {
       audience: "member",
       createdAt: new Date("2026-04-01T09:00:00Z"),
       payment: null,
+      paymentTaken: null,
       modifications: [],
       refundRequests: [],
       auditLogs: [],
@@ -687,6 +692,7 @@ describe("buildBookingHistoryItems — unapplied credit election (#2265)", () =>
       audience,
       createdAt: new Date("2026-04-01T09:00:00Z"),
       payment: null,
+      paymentTaken: null,
       modifications: [],
       refundRequests: [],
       auditLogs: [
@@ -829,8 +835,8 @@ describe("buildBookingHistoryItems — a manually settled extra (#2397)", () => 
         additionalAmountCents: 2100,
         additionalPaymentStatus: "SUCCEEDED",
         createdAt: new Date("2026-07-01T09:00:00Z"),
-        updatedAt: new Date("2026-07-05T09:00:00Z"),
       },
+      paymentTaken: { amountCents: 12100, paidAt: null },
       modifications: [],
       refundRequests: [],
       auditLogs,
@@ -913,6 +919,7 @@ describe("a hosting-coverage incident on the booking timeline (#3232)", () => {
       audience: "staff",
       createdAt: new Date("2026-04-01T09:00:00Z"),
       payment: null,
+      paymentTaken: null,
       modifications: [],
       refundRequests: [],
       auditLogs: incidentRows,
@@ -949,6 +956,7 @@ describe("a hosting-coverage incident on the booking timeline (#3232)", () => {
       audience: "member",
       createdAt: new Date("2026-04-01T09:00:00Z"),
       payment: null,
+      paymentTaken: null,
       modifications: [],
       refundRequests: [],
       auditLogs: incidentRows,
@@ -977,6 +985,7 @@ describe("buildBookingHistoryItems — the cancel row for a linked guest (#3991)
       audience,
       createdAt: new Date("2026-04-01T09:00:00Z"),
       payment: null,
+      paymentTaken: null,
       modifications: [],
       refundRequests: [],
       auditLogs: [
@@ -1010,6 +1019,7 @@ describe("buildBookingHistoryItems — a credit-choice edit for a linked guest (
       audience,
       createdAt: new Date("2026-04-01T09:00:00Z"),
       payment: null,
+      paymentTaken: null,
       modifications: [
         {
           id: "mod-credit",

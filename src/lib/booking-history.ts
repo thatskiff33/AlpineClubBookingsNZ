@@ -8,7 +8,6 @@ import {
   moneyBuildUpNoteOf,
   type BookingHistoryModification,
 } from "@/lib/booking-history-modification-narrative";
-import { hasCapturedPayment } from "@/lib/booking-payment-state";
 import type { RateMembershipLabelResolver } from "@/lib/rate-membership-label";
 import type { SettlementMarkerTimelineEntry } from "@/lib/manual-settlement-reversal-event";
 import { formatCents, formatSignedCents } from "@/lib/utils";
@@ -41,8 +40,12 @@ interface BookingHistoryPayment {
   latestAdditionalTransactionCreatedAt?: Date | null;
   /** Why the current request exists (#4253); absent reads as a booking change. */
   askCause?: AdditionalAskCause;
+  /*
+    ALP-941: the row's last edit (`updatedAt`) is deliberately not here. It is
+    when the row was last touched, never when anything happened to the money,
+    and four rows below used to be dated by it.
+  */
   createdAt: Date;
-  updatedAt: Date;
 }
 
 interface BookingHistoryRefundRequest {
@@ -64,6 +67,12 @@ export interface BookingHistoryItem {
   detail: string | null;
   amountDisplay: string | null;
   tone: BookingHistoryTone;
+  /**
+   * ALP-941: nothing stored says when this happened. `occurredAt` is then only
+   * the row's place in the list (the earliest the event can have been), never a
+   * time to show: a renderer prints "Date unknown" instead.
+   */
+  dateUnknown?: true;
 }
 
 /**
@@ -109,6 +118,14 @@ interface BuildBookingHistoryOptions {
   createdAt: Date;
   audience: BookingHistoryAudience;
   payment: BookingHistoryPayment | null;
+  /**
+   * ALP-941: whether a payment was taken for this booking -
+   * `bookingPaymentTaken`'s answer, asked by the caller - and when: the time
+   * of the booking's payment event (`findPaidEvent`), or null when it has
+   * none. REQUIRED, with no default, so this builder never reads the payment's
+   * status to work it out for itself (`booking-payment-taken-census.test.ts`).
+   */
+  paymentTaken: { amountCents: number; paidAt: Date | null } | null;
   modifications: BookingHistoryModification[];
   refundRequests: BookingHistoryRefundRequest[];
   auditLogs: BookingHistoryAuditLog[];
@@ -149,10 +166,21 @@ function parseAuditDetails(details: string | null): Record<string, unknown> | nu
   }
 }
 
+const BOOKING_CREATED_ID = "booking-created";
+
+/** When the current additional request was raised (#2350): its ledger row's creation, else the payment's. */
+function additionalRequestRaisedAt(payment: BookingHistoryPayment): Date {
+  return additionalPaymentEpisodeStartedAt({
+    paymentCreatedAt: payment.createdAt,
+    latestAdditionalTransactionCreatedAt: payment.latestAdditionalTransactionCreatedAt ?? null,
+  });
+}
+
 export function buildBookingHistoryItems({
   createdAt,
   audience,
   payment,
+  paymentTaken,
   modifications,
   refundRequests,
   auditLogs,
@@ -164,7 +192,7 @@ export function buildBookingHistoryItems({
 ): BookingHistoryItem[] {
   const items: BookingHistoryItem[] = [
     {
-      id: "booking-created",
+      id: BOOKING_CREATED_ID,
       occurredAt: createdAt,
       category: "Booking",
       title: "Booking created",
@@ -498,14 +526,27 @@ export function buildBookingHistoryItems({
     }
   }
 
-  if (payment && hasCapturedPayment(payment) && !hasPrimaryPaymentSuccess) {
+  /*
+    ALP-941: the four fallback rows below stand in for an audit row that was
+    never written (the Stripe webhook and a hand-recorded settle write no
+    `booking.payment.confirmed` row). Nothing on the payment stores when its
+    money was taken or when an attempt failed, and each row used to be dated by
+    the payment's last edit, which every later touch (a refund, a Xero link, a
+    reminder stamp) moved, so the row climbed above a cancellation that came
+    after it. Now a row either carries a real time - the booking's payment
+    event - or says its date is unknown and takes the earliest it can have
+    happened as its place: the payment's creation, or the creation of the
+    additional request it answers.
+  */
+  if (payment && paymentTaken && !hasPrimaryPaymentSuccess) {
     items.push({
       id: "payment-fallback-success",
-      occurredAt: payment.updatedAt,
       category: "Payment",
-      title: "Payment recorded",
+      ...(paymentTaken.paidAt
+        ? { occurredAt: paymentTaken.paidAt, title: "Payment recorded" }
+        : { occurredAt: payment.createdAt, title: "Payment on record (date unknown)", dateUnknown: true }),
       detail: "A successful payment is attached to this booking.",
-      amountDisplay: formatCents(payment.amountCents, format),
+      amountDisplay: formatCents(paymentTaken.amountCents, format),
       tone: "success",
     });
   }
@@ -513,9 +554,10 @@ export function buildBookingHistoryItems({
   if (payment?.status === "FAILED" && !hasPrimaryPaymentFailure) {
     items.push({
       id: "payment-fallback-failure",
-      occurredAt: payment.updatedAt,
+      occurredAt: payment.createdAt,
+      dateUnknown: true,
       category: "Payment",
-      title: "Payment failed",
+      title: "Payment failed (date unknown)",
       detail: "The latest payment attempt did not complete successfully.",
       amountDisplay:
         payment.amountCents > 0 ? formatCents(payment.amountCents, format) : null,
@@ -531,9 +573,10 @@ export function buildBookingHistoryItems({
   ) {
     items.push({
       id: "payment-fallback-additional-success",
-      occurredAt: payment.updatedAt,
+      occurredAt: additionalRequestRaisedAt(payment),
+      dateUnknown: true,
       category: "Payment",
-      title: "Additional payment recorded",
+      title: "Additional payment recorded (date unknown)",
       detail: timelinePaidDetail(payment.askCause ?? "edit"),
       amountDisplay: formatCents(payment.additionalAmountCents, format),
       tone: "success",
@@ -567,11 +610,7 @@ export function buildBookingHistoryItems({
   ) {
     items.push({
       id: "payment-additional-pending",
-      occurredAt: additionalPaymentEpisodeStartedAt({
-        paymentCreatedAt: payment.createdAt,
-        latestAdditionalTransactionCreatedAt:
-          payment.latestAdditionalTransactionCreatedAt ?? null,
-      }),
+      occurredAt: additionalRequestRaisedAt(payment),
       category: "Payment",
       title: "Additional payment requested",
       detail: timelinePendingDetail(payment.askCause ?? "edit"),
@@ -588,9 +627,10 @@ export function buildBookingHistoryItems({
   ) {
     items.push({
       id: "payment-fallback-additional-failure",
-      occurredAt: payment.updatedAt,
+      occurredAt: additionalRequestRaisedAt(payment),
+      dateUnknown: true,
       category: "Payment",
-      title: "Additional payment failed",
+      title: "Additional payment failed (date unknown)",
       detail: timelineFailedDetail(payment.askCause ?? "edit", true),
       amountDisplay: formatCents(payment.additionalAmountCents, format),
       tone: "danger",
@@ -629,7 +669,12 @@ export function buildBookingHistoryItems({
     }
   }
 
+  // Newest first. The creation row is where the list ends: a row that shares
+  // its instant (ALP-941: an undated payment row placed at a payment created
+  // with the booking) happened after it, so it sits above it.
   return items.sort(
-    (left, right) => right.occurredAt.getTime() - left.occurredAt.getTime()
+    (left, right) =>
+      right.occurredAt.getTime() - left.occurredAt.getTime() ||
+      Number(left.id === BOOKING_CREATED_ID) - Number(right.id === BOOKING_CREATED_ID)
   );
 }

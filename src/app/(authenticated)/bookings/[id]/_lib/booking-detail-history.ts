@@ -7,6 +7,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import { buildBookingHistoryItems } from "@/lib/booking-history";
 import { loadRateMembershipLabelResolver } from "@/lib/rate-membership-label";
 import {
+  findPaidEvent,
   resolveBookingNarrative,
   type NarrativeEvent,
 } from "@/lib/booking-narrative";
@@ -213,9 +214,11 @@ export async function loadBookingDetailHistory({
             booking.payment.transactions[0]?.createdAt ?? null,
           askCause: additionalAskCause(booking.payment.transactions),
           createdAt: booking.payment.createdAt,
-          updatedAt: booking.payment.updatedAt,
         }
       : null,
+    // ALP-941: the same answer the headline was handed, with the time of the
+    // payment event the paid narrative quotes - the only stored time for it.
+    paymentTaken: paymentTaken && { ...paymentTaken, paidAt: findPaidEvent(bookingEvents)?.occurredAt ?? null },
     modifications: booking.modifications,
     refundRequests: booking.refundRequests,
     auditLogs: bookingAuditLogs,
