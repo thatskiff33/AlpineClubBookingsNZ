@@ -138,7 +138,7 @@ describe("load Stripe stub (#4940)", () => {
     });
     expect(Object.getPrototypeOf(form)).toBeNull();
     expect(Object.getPrototypeOf(form.metadata)).toBeNull();
-    assert.isArray(form.items);
+    assert(Array.isArray(form.items));
     expect(Object.getPrototypeOf(form.items[0])).toBeNull();
   });
 
