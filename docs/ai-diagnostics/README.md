@@ -227,8 +227,14 @@ readiness/health surface stay reachable without exposing the credential):
 
 - The **dedicated Anthropic key** is written/read on the shared, **ungated**
   `/api/admin/integrations/credentials` route (provider `anthropic-diagnostics`),
-  so the highest-privilege secret can be entered **before** the module is on.
-  Full-Admin only to write; any admin may read metadata-only status.
+  Full-Admin only to write (with a recent sign-in); any admin may read
+  metadata-only status. The screen that saves it is the **Anthropic API key**
+  card on the AI Diagnostics page (ALP-908), the same card component the AI help
+  assistant page uses for its own key, given the `diagnostics` slot. Because that
+  page answers Not Found while the module is off, the module is switched on
+  first; that spends nothing, since readiness stays fail-closed until a key and a
+  budget are saved. The route itself stays ungated, so the key could be written
+  before the module is on, but no screen offers that.
 - The **readiness** endpoint `GET /api/admin/ai-diagnostics/readiness` is
   **exempt** from the module gate (same mechanism as the Lobby Display setup
   wizard), so an admin can see what is still missing — *module off*, *no
