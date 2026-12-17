@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import ts from "typescript";
 
 // Node runs this file directly (ci.yml: `node scripts/ci/check-website-render-modes.mjs`)
 // with no transpiler, so the import below is resolved by Node, not by a bundler:
@@ -71,7 +72,7 @@ import { isMainModule } from "../lib/is-main-module.mjs";
  * 4. **Chrome parity.** Both layouts must compose the ONE shared chrome component
  *    and no chrome of their own, so the two groups cannot drift apart visually. The
  *    owner's direction for the split was explicit: no duplicated markup.
- * 5. **The shared chrome itself.** It must read NOTHING from the request and must
+ * 5. **The shared chrome itself.** Healthy renders must read nothing from the request and must
  *    resolve NEITHER nonce: the value arrives as a prop, which is the only reason
  *    two groups can differ while sharing one component. This is coverage this gate
  *    never had rather than coverage carried across the extraction: nothing here
@@ -165,6 +166,41 @@ const REQUEST_READ_PATTERNS = [
   { name: "cookies()", pattern: /\bcookies\s*\(\s*\)/ },
   { name: "auth()", pattern: /\bauth\s*\(\s*\)/ },
 ];
+
+function guardedMethodLookup(source) {
+  const component = source.statements.find((node) =>
+    ts.isFunctionDeclaration(node) && node.name?.text === "WebsiteChrome");
+  for (const guard of component?.body?.statements ?? []) {
+    if (!ts.isIfStatement(guard) || guard.expression.getText() !== "theme.readFailed" ||
+        !ts.isBlock(guard.thenStatement)) continue;
+    const statements = guard.thenStatement.statements;
+    for (const [index, statement] of statements.entries()) {
+      if (!ts.isTryStatement(statement) || !index ||
+          !/^await\s+connection\(\);?$/.test(statements[index - 1].getText())) continue;
+      const read = statement.tryBlock.statements[0];
+      if (!read || !ts.isVariableStatement(read)) continue;
+      const initializer = read.declarationList.declarations[0]?.initializer;
+      if (initializer?.getText() === "(await headers()).get(REQUEST_METHOD_HEADER)") return initializer;
+    }
+  }
+}
+
+function hasUnexpectedHeaderRead(chrome) {
+  const source = ts.createSourceFile(CHROME_FILE, chrome, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const allowedLookup = guardedMethodLookup(source);
+  function forbidden(node) {
+    if (node === allowedLookup) return false;
+    if (ts.isStringLiteral(node) && node.text === "next/headers") {
+      const bindings = ts.isImportDeclaration(node.parent) && node.parent.importClause?.namedBindings;
+      return !bindings || !ts.isNamedImports(bindings);
+    }
+    if (ts.isIdentifier(node) && node.text === "headers") {
+      return !(ts.isImportSpecifier(node.parent) && !node.parent.propertyName);
+    }
+    return ts.forEachChild(node, (child) => forbidden(child) || undefined);
+  }
+  return forbidden(source);
+}
 
 // Every check below runs over COMMENT-STRIPPED source, and both directions need
 // it. A NEGATIVE rule ("nothing in this group may mention `generateStaticParams`")
@@ -584,7 +620,7 @@ export function auditPublicWebsiteStructure({
     const chrome = stripComments(chromeSource);
 
     for (const { name, pattern } of REQUEST_READ_PATTERNS) {
-      if (pattern.test(chrome)) {
+      if (name === "headers()" ? hasUnexpectedHeaderRead(chrome) : pattern.test(chrome)) {
         problems.push(
           `${CHROME_FILE} calls ${name}. The shared chrome is rendered by BOTH public ` +
             "layouts, so a request read here opts every public route out of static " +

@@ -1,4 +1,4 @@
-import type { PropsWithChildren } from "react";
+import { createContext, useContext, type PropsWithChildren } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { REQUEST_METHOD_HEADER } from "@/lib/internal-return-path";
 import { SETUP_IN_PROGRESS_COPY } from "@/lib/setup-in-progress-screen";
@@ -56,8 +56,10 @@ vi.mock("@/lib/club-theme-fonts", () => ({
 }));
 
 vi.mock("@/components/analytics-consent", () => ({ AnalyticsConsent: () => null }));
-vi.mock("@/components/club-format-provider", () => ({ ClubFormatProvider: ({ children }: PropsWithChildren) => children }));
-vi.mock("@/components/club-time-provider", () => ({ ClubTimeProvider: ({ children }: PropsWithChildren) => children }));
+const FormatPresent = createContext(false);
+const TimePresent = createContext(false);
+vi.mock("@/components/club-format-provider", () => ({ ClubFormatProvider: ({ children }: PropsWithChildren) => <FormatPresent value>{children}</FormatPresent> }));
+vi.mock("@/components/club-time-provider", () => ({ ClubTimeProvider: ({ children }: PropsWithChildren) => <TimePresent value>{children}</TimePresent> }));
 vi.mock("@/components/help-widget/help-widget-public", () => ({ HelpWidgetPublic: () => null }));
 vi.mock("@/components/site-banners", () => ({ SiteBanners: () => "Club banners" }));
 vi.mock("@/components/website-header", () => ({ WebsiteHeader: () => "Club menu" }));
@@ -77,13 +79,19 @@ function themeState(overrides: { isComplete: boolean; readFailed: boolean }) {
   };
 }
 
+function PageChild() {
+  const formatted = useContext(FormatPresent);
+  const timed = useContext(TimePresent);
+  return <p>{formatted && timed ? "Page child inside both providers" : "Missing provider"}</p>;
+}
+
 function renderChrome() {
-  return WebsiteChrome({ nonce: undefined, children: <p>Page child</p> });
+  return WebsiteChrome({ nonce: undefined, children: <PageChild /> });
 }
 
 async function expectPage(chromeVisible: boolean) {
   const html = renderToStaticMarkup(await renderChrome());
-  expect(html).toContain("Page child");
+  expect(html).toContain("Page child inside both providers");
   expect(html).not.toContain(SETUP_IN_PROGRESS_COPY.eyebrow);
   for (const marker of ["Club banners", "Club menu", "Club footer"]) {
     expect.soft(html.includes(marker), marker).toBe(chromeVisible);

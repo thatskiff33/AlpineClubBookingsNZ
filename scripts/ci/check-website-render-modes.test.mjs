@@ -440,6 +440,8 @@ export function generateStaticParams(): { slug: string[] }[] {
     it.each([
       ["unconditional", `if (theme.readFailed) { await connection(); } ${methodRead}`],
       ["premature", `if (theme.readFailed) { ${methodRead} await connection(); }`],
+      ["conditionally skipped connection", `if (theme.readFailed) { if (skipCache) await connection(); try { ${methodRead} } catch {} }`],
+      ["aliased", `const readHeaders = headers; ${guardedRead} await readHeaders();`],
       ["additional", `${guardedRead} ${methodRead}`],
     ])("rejects an %s method read", (_label, body) => {
       expect(auditMethodRead(body).some((problem) => problem.includes("calls headers()"))).toBe(true);
