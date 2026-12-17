@@ -2939,9 +2939,12 @@ address — real page, typo, and bot probe alike — which is the configuration 
     used to draw the real page in default styling and cache it. A page
     already cached keeps being served. While the failure lasts, each request
     to such a page renders (and queries the database) instead of one render
-    per 15 seconds. `/` and the other `force-dynamic` pages are unchanged:
-    their GET and HEAD renders still draw the real site in default styling through a blip, and
-    never show the holding screen on a failed read.
+    per 15 seconds. `/` and the other `force-dynamic` pages under the chrome
+    are unchanged: their GET and HEAD renders still draw the real site in
+    default styling through a blip, and never show the holding screen on a
+    failed read. The `(public)` sign-in pages are not under the chrome and
+    draw the reduced header instead (Sekreton ALP-934, earlier in this
+    section).
   - **Trade-off for a set-up club (Sekreton ALP-933).** During a blip it keeps
     its last good theme (palette, logo) instead of 15 seconds of the default
     palette. The setup check in `src/app/not-found.tsx` no longer forces the
