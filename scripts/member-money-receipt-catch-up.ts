@@ -17,7 +17,7 @@ async function main() {
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 60_000 });
   let posted = 0;
   if (execute) for (const paymentId of paymentIds) {
-    posted += await prisma.$transaction((tx) => postBookingReceipts(tx, context, { paymentId }));
+    posted += await prisma.$transaction((tx) => postBookingReceipts(tx, context, { paymentId, repairExtraResidue: true }));
   }
   const { findings, groupFindings, settlements } = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SET TRANSACTION READ ONLY`;

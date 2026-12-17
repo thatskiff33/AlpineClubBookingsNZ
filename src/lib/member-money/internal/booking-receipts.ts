@@ -6,6 +6,7 @@ import { ORGANISER_EXTRA_RECEIPT_REASON, ORGANISER_SHARE_RECEIPT_REASON } from "
 import { lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
 import { memberMoneyApplicationTotals, type ApplicationObligation, type ApplicationState } from "./application-state";
 import { bookingOwnerDebtor, eventPosted, readBookingLiveChargeCents, receivableBalances } from "./booking-journal-read";
+import { extraReceiptEvents } from "./extra-receipt-identity";
 import { memberMoneyApplicationKeys, memberMoneyEventKeys, type MemberMoneyEventKey } from "./keys";
 import { isBookingJournalInactive, type BookingJournalContext } from "./journal-activity";
 import { buildMemberMoneyBatch, MemberMoneyPlanError, type MemberMoneyDebtor, type MemberMoneyPostingContext, type MemberMoneySource } from "./plan";
@@ -210,6 +211,21 @@ export async function moveMergedDebtorResidue(tx: Db, context: MemberMoneyPostin
   }
 }
 
+export async function repairExtraReceiptResidue(tx: Db, context: MemberMoneyPostingContext,
+  booking: { bookingId: string; lodgeId: string }, debtor: MemberMoneyDebtor, rows: readonly { id: string }[]) {
+  const posted = new Map<string, MemberMoneyEventKey[]>();
+  for (const row of rows) {
+    const events = await extraReceiptEvents(tx, row.id);
+    posted.set(row.id, events.map((event) => event.eventKey));
+    for (const { eventKey, journal } of events) {
+      if (!journal) continue;
+      await moveMergedDebtorResidue(tx, context, booking, debtor, eventKey);
+      if (journal.reversedBy) await moveMergedDebtorResidue(tx, context, booking, debtor, memberMoneyEventKeys.reversal(journal.id));
+    }
+  }
+  return posted;
+}
+
 /**
  * The credit line a collection by the owner applies for a receipt: the receipt's own when the owner posted it;
  * otherwise where the merge chain carried its credit to the owner. A residue move carried it as an exact line;
@@ -267,7 +283,7 @@ function receiptPostedAs(evidence: Prisma.JsonValue): ReceiptPostedAs | null {
  * Reversing a receipt first reverses its collection, through whichever credit that applied.
  */
 export async function postBookingReceipts(tx: Db, context: BookingJournalContext, input: {
-  paymentId: string; decision?: BookingReceiptDecision;
+  paymentId: string; decision?: BookingReceiptDecision; repairExtraResidue?: boolean;
 }): Promise<number> {
   if (isBookingJournalInactive(context)) return 0;
   const owner = await tx.payment.findUnique({ where: { id: input.paymentId }, select: { bookingId: true } });
@@ -278,6 +294,8 @@ export async function postBookingReceipts(tx: Db, context: BookingJournalContext
     include: { booking: { select: { lodgeId: true, memberId: true, organisationId: true } }, transactions: true } });
   const booking = { bookingId: owner.bookingId, lodgeId: payment.booking.lodgeId };
   const debtor = bookingOwnerDebtor(payment.booking);
+  if (input.repairExtraResidue) await repairExtraReceiptResidue(tx, context, booking, debtor,
+    payment.transactions.filter((row) => row.reason === ORGANISER_EXTRA_RECEIPT_REASON));
   const decision = input.decision;
   const lines = await tx.bookingLedgerLine.findMany({ where: { bookingId: owner.bookingId, side: "SETTLEMENT", kind: { in: [...CAPTURE_KINDS] } },
     orderBy: [{ postedAt: "asc" }, { id: "asc" }] });

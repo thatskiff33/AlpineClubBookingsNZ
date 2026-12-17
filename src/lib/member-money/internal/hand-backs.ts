@@ -1,6 +1,7 @@
 import type { MemberMoneyOrigin, Prisma } from "@prisma/client";
 import logger from "../../logger";
 import { ORGANISER_EXTRA_RECEIPT_REASON } from "../../organiser-extra-state";
+import { extraReceiptEvents, extraSettlementLine } from "./extra-receipt-identity";
 import { lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
 import { memberMoneyApplicationTotals } from "./application-state";
 import { keptCaptureIdentity } from "./booking-charges";
@@ -145,23 +146,26 @@ async function receiptOfTransaction(tx: Db, transactionId: string) {
     select: { id: true, stripePaymentIntentId: true, reason: true },
   });
   if (!row) return null;
-  const organiserExtra = row.reason === ORGANISER_EXTRA_RECEIPT_REASON;
-  if (organiserExtra) {
-    const line = await receiptCreditLine(tx, memberMoneyEventKeys.organiserExtraReceipt(transactionId));
-    if (line) return { transactionId, line };
+  if (row.reason === ORGANISER_EXTRA_RECEIPT_REASON) {
+    const events = await extraReceiptEvents(tx, transactionId);
+    for (const { eventKey } of events) {
+      const line = await receiptCreditLine(tx, eventKey);
+      if (line) return { transactionId, line };
+    }
+    return null;
   }
-  if (!organiserExtra && row.stripePaymentIntentId) {
+  if (row.stripePaymentIntentId) {
     const line = await cardReceiptLine(tx, row.stripePaymentIntentId);
     if (line) return { transactionId, line };
   }
   const settlements = await tx.bookingLedgerLine.findMany({
-    where: { anchorId: transactionId, side: "SETTLEMENT", kind: organiserExtra ? "BANK_RECEIPT" : { in: [...CAPTURE_KINDS] },
+    where: { anchorId: transactionId, side: "SETTLEMENT", kind: { in: [...CAPTURE_KINDS] },
       reversesLineId: null, amountCents: { gt: 0 } },
     select: { id: true, kind: true, anchorId: true, reversesLineId: true, amountCents: true },
     orderBy: [{ postedAt: "asc" }, { id: "asc" }],
   });
   for (const settlement of settlements) {
-    if (!organiserExtra && !bookingReceiptRow(settlement, [row])) continue;
+    if (!bookingReceiptRow(settlement, [row])) continue;
     const line = await receiptCreditLine(tx, bookingReceiptEventKey(row, settlement));
     if (line) return { transactionId, line };
   }
