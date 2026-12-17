@@ -1203,7 +1203,7 @@ jobs:
       actions: read # find the last judged main commit (#5356)
     services:
       postgres:
-        image: postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
+        image: public.ecr.aws/docker/library/postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -1216,7 +1216,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
       concurrency-race-postgres:
-        image: postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
+        image: public.ecr.aws/docker/library/postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -1698,7 +1698,7 @@ jobs:
       contents: read
     services:
       concurrency-race-postgres:
-        image: postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
+        image: public.ecr.aws/docker/library/postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -1795,7 +1795,7 @@ jobs:
       contents: read
     services:
       postgres:
-        image: postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
+        image: public.ecr.aws/docker/library/postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -1940,7 +1940,7 @@ jobs:
       contents: read
     services:
       concurrency-race-postgres:
-        image: postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
+        image: public.ecr.aws/docker/library/postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres

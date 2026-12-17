@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 const script = path.join(import.meta.dirname, "postgres-client-from-service.sh");
-const PINNED = "postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab";
+const TAG = "public.ecr.aws/docker/library/postgres:16-alpine";
+const PINNED = `${TAG}@sha256:${"a".repeat(64)}`;
 
 // Runs the script against a stand-in `docker` that reports `image` for the
 // service container and a version for anything the shims run.
@@ -33,14 +34,15 @@ describe("the PostgreSQL client shims run only a digest-pinned service image (#5
     expect(result.status, result.stderr).toBe(0);
     expect(result.githubPath.trim()).toMatch(/postgres-client-bin$/);
     expect(result.stdout).toContain(`--entrypoint pg_dump ${PINNED} --version`);
+    expect(result.stdout).toContain(`--entrypoint psql ${PINNED} --version`);
   });
 
   it("refuses an image named by a tag alone, and one it cannot read", () => {
-    for (const image of ["postgres:16-alpine", "postgres", "", "postgres:16-alpine@sha256:", "postgres@sha256:0cef"]) {
+    for (const image of [TAG, "postgres", "", `${TAG}@sha256:`, `${TAG}@sha256:0cef`]) {
       const result = run(image);
       expect(result.status, image).toBe(1);
       expect(result.githubPath, image).toBe("");
     }
-    expect(run("postgres:16-alpine").stderr).toMatch(/not pinned by digest/);
+    expect(run(TAG).stderr).toMatch(/not pinned by digest/);
   });
 });

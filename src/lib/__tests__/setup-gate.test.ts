@@ -77,7 +77,7 @@ function setupComplete() {
   });
 }
 
-function request(url: string, init?: { method?: string }) {
+function request(url: string, init?: { method?: string; headers?: HeadersInit }) {
   return new NextRequest(`https://example.org${url}`, init);
 }
 
@@ -1028,6 +1028,72 @@ describe("an expired 'not complete' stays closed when its refresh does not answe
 });
 
 describe("the proxy applies the gate end to end", () => {
+  describe.each(["/API/x.png", "/Api/a/b.SVG", "/aPi/x.ico/"])("unclaimed asset %s", (url) => {
+    describe.each(["POST", "PUT", "PATCH", "DELETE", "OPTIONS", "PROPFIND"])("%s before setup", (method) => {
+      it.each([
+        ["Content-Type", "application/x-www-form-urlencoded"],
+        ["Content-Type", "multipart/form-data; boundary=example"],
+        ["Next-Action", "x"],
+        ["Content-Type", "application/json"],
+        ["Content-Type", "text/plain"],
+      ])("answers before rendering regardless of %s: %s", async (header, value) => {
+        setupIncomplete();
+        const response = await proxy(request(url, { method, headers: { [header]: value } }));
+        expect(response.status).toBe(404);
+        expect(await response.text()).toBe("");
+        expect(response.headers.get("Cache-Control")).toBe("no-store");
+        expect(response.headers.get(CSP_HEADER)).toBeTruthy();
+        expect(response.headers.has("set-cookie")).toBe(false);
+        expect(response.headers.has("x-middleware-next")).toBe(false);
+      });
+    });
+  });
+
+  it("fails closed when the first setup read throws", async () => {
+    mocks.completion.mockRejectedValueOnce(new Error("unavailable"));
+    const response = await proxy(request("/API/x.png", { method: "POST" }));
+    expect(response.status).toBe(404);
+    expect(await response.text()).toBe("");
+  });
+
+  it("returns the protected empty 404 when neither cold database read answers", async () => {
+    mocks.completion.mockResolvedValueOnce({ readFailed: true });
+    mocks.themeState.mockResolvedValueOnce({ isComplete: false, readFailed: true, css: "" });
+
+    const response = await proxy(request("/API/x.png", { method: "POST" }));
+    expect(response.status).toBe(404);
+    expect(await response.text()).toBe("");
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+      expect(response.headers.get(name)).toBe(value);
+    }
+  });
+
+  it.each([
+    ["GET", "/API/x.png"],
+    ["HEAD", "/API/x.png"],
+    ["POST", "/x.png"],
+    ["POST", "/wp-content/u/x.PNG"],
+    ["POST", "/api/x.png"],
+    ["POST", "/dashboard/nope"],
+  ])("leaves %s %s to its existing route before setup", async (method, url) => {
+    setupIncomplete();
+    const response = await proxy(request(url, { method }));
+    expect(response.headers.get("x-middleware-next")).toBe("1");
+    expect(mocks.completion).not.toHaveBeenCalled();
+  });
+
+  it("still holds a page POST before setup", async () => {
+    setupIncomplete();
+    const response = await proxy(request("/about", { method: "POST" }));
+    expect(response.status).toBe(503);
+  });
+
+  it("passes an unclaimed asset POST through after setup", async () => {
+    const response = await proxy(request("/API/x.png", { method: "POST" }));
+    expect(response.headers.get("x-middleware-next")).toBe("1");
+  });
+
   it("returns the 503 with the security headers still attached", async () => {
     setupIncomplete();
 

@@ -190,7 +190,7 @@ describe("parent/partner database backstop contract (#3292)", () => {
     const job = jobBlock(workflow, RACE_PROTOCOL_JOB_ID);
     const step = stepBlock(job, RACE_PROTOCOL_STEP_NAME);
     expect(job, `ci.yml has no ${RACE_PROTOCOL_JOB_ID} job`).not.toBe("");
-    expect(job).toContain("image: postgres:16-alpine");
+    expect(job).toContain("image: public.ecr.aws/docker/library/postgres:16-alpine");
     expect(step).toContain('RUN_CONCURRENCY_RACE_TESTS: "1"');
     expect(step).not.toContain("CONCURRENCY_RACE_DATABASE_URL:");
     expect(step).toContain(

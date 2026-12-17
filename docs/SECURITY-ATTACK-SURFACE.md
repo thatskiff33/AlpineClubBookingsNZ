@@ -84,7 +84,7 @@ the row, not open work. Open findings now live in labelled GitHub issues
 
 | Route or surface | Auth mechanism | Actor | Data touched | External calls | Rate, signature, or boundary controls | Logging and audit | Residual risk or follow-up |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `src/proxy.ts` global proxy, pre-setup gate, and module gates | No session auth. Applies CSP/security headers to page requests and selected API matcher paths; returns 404 for disabled module routes; returns 503 + the "Site setup in progress" screen for every public-website path until `ClubTheme.completedAt` is set (#2420, "The Pre-Setup Gate" below). | Anonymous and authenticated browser traffic. | Module settings via `loadEffectiveModuleFlags()`; setup state, club name and contact address via `setup-gate.ts` (memoised 15s; each refresh reads `ClubTheme.completedAt`, and the club name and contact address only while setup is incomplete). | None. | CSP nonce, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, module route blocking, pre-setup 503 gate (fails closed, `no-store`, `Retry-After`). | No per-request audit. | API matcher is selective, not global for every API path. Keep route-level auth as the enforcement boundary. The setup gate never covers `/api/*`, the admin area, or the login flows — an operator must be able to finish setup. Since #2404 the matcher RUNS on asset-shaped URLs (`/foo.png`, `/favicon.ico`, `/wp-content/uploads/x.jpg`), so those carry a policy and meet the gate like any other address; only `/api`, `/_next/static/` and `/_next/image` stay excluded. A miss under `_next/static` is terminated without a document by the `afterFiles` rewrites, whose own `default-src 'none'` is then the policy that ships; a miss under `/api` is answered as JSON by `api/[[...unmatched]]`, and no rewrite rule may touch `/api` at all (module-state parity — see "Static-Asset URLs And The Nonce-Only CSP"). #2404 also removed the prefetch exemption outright, so no request header — `Purpose: prefetch`, `Next-Router-Prefetch`, `RSC`, in any combination — takes a URL outside the proxy. The gate still declines to CLAIM asset-shaped paths (a 503 holding screen is a document), so a URL of that shape which reaches a render is ungated by design; the shared public chrome (`src/components/website/website-chrome.tsx`, composed by both public route groups) keeps the real site from being drawn, and the public metadata guard keeps the page inventory out of the head. The root not-found file (`src/app/not-found.tsx`) reads no page content until setup is complete, so it contributes no club page content to that render or its page data; before that fix the club's `/404` header text was observed there (Sekreton ALP-931). The sign-in, recovery and token pages the gate leaves open (`src/app/(public)/layout.tsx`) draw only the logo and club name until setup is complete, with no menu, banners or footer, and an unreadable setup state draws the same; before that fix their header listed every published page's menu title and path, and their banners and footer were drawn too (Sekreton ALP-934). The chrome's failed-read branch can still draw the real site's menu and footer before setup (from reading the code, not observed; Sekreton ALP-933). |
+| `src/proxy.ts` global proxy, pre-setup gate, and module gates | No session auth. Applies CSP/security headers to page requests and selected API matcher paths; returns 404 for disabled module routes; returns 503 + the "Site setup in progress" screen for every public-website path until `ClubTheme.completedAt` is set (#2420, "The Pre-Setup Gate" below). | Anonymous and authenticated browser traffic. | Module settings via `loadEffectiveModuleFlags()`; setup state, club name and contact address via `setup-gate.ts` (memoised 15s; each refresh reads `ClubTheme.completedAt`, and the club name and contact address only while setup is incomplete). | None. | CSP nonce, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, module route blocking, pre-setup 503 gate (fails closed, `no-store`, `Retry-After`). | No per-request audit. | API matcher is selective, not global for every API path. Keep route-level auth as the enforcement boundary. The setup gate never covers `/api/*`, the admin area, or the login flows — an operator must be able to finish setup. Since #2404 the matcher RUNS on asset-shaped URLs (`/foo.png`, `/favicon.ico`, `/wp-content/uploads/x.jpg`), so those carry a policy and meet the gate like any other address; only `/api`, `/_next/static/` and `/_next/image` stay excluded. A miss under `_next/static` is terminated without a document by the `afterFiles` rewrites, whose own `default-src 'none'` is then the policy that ships; a miss under `/api` is answered as JSON by `api/[[...unmatched]]`, and no rewrite rule may touch `/api` at all (module-state parity — see "Static-Asset URLs And The Nonce-Only CSP"). #2404 also removed the prefetch exemption outright, so no request header — `Purpose: prefetch`, `Next-Router-Prefetch`, `RSC`, in any combination — takes a URL outside the proxy. The gate still declines to CLAIM asset-shaped paths (a 503 holding screen is a document), so GET and HEAD on an unclaimed URL of that shape can reach a render; the shared public chrome (`src/components/website/website-chrome.tsx`, composed by both public route groups) keeps the real site from being drawn, and the public metadata guard keeps the page inventory out of the head. The root not-found file (`src/app/not-found.tsx`) reads no page content until setup is complete, so it contributes no club page content to that render or its page data; before that fix the club's `/404` header text was observed there (Sekreton ALP-931). The sign-in, recovery and token pages the gate leaves open (`src/app/(public)/layout.tsx`) draw only the logo and club name until setup is complete, with no menu, banners or footer, and an unreadable setup state draws the same; before that fix their header listed every published page's menu title and path, and their banners and footer were drawn too (Sekreton ALP-934). The chrome's failed-read branch drew the real site's menu, footer and banners before setup for about 15 seconds after one failed theme read, because the read-failed answer was cached like a value (observed, Sekreton ALP-933); the theme cache no longer stores a failed read, so a cached good answer keeps the holding screen up. A render with no good entry in Next's data cache (a fresh process or deploy, or the first render after any public-content save, whose `revalidatePath("/", "layout")` expires every entry the layout read) whose theme read alone fails still renders them. In a production build that page used to be sent and then stored in Next's full route cache, which kept serving it for that address (measured about 18 seconds after the database came back, 16 Dec 2026 (UTC)). The chrome now calls `connection()` on a failed theme read, so on the ISR catch-all a GET or HEAD for that render gets a 500 with Next's App Router error document and nothing is stored (Sekreton ALP-935; mechanism under "The Pre-Setup Gate"). Before setup the proxy answers any method other than GET or HEAD on an asset-shaped address under odd-cased `/API/` with an empty, uncached 404, so a form POST there never reaches a render (Sekreton ALP-936). Stated limit: before setup, during a failed theme read with no good theme cached, a form-urlencoded POST to any other address the setup gate does not claim and the `(website)/[...slug]` catch-all renders still draws the real menu, footer and banners in that one response (measured on `/dashboard/nope`, `/admin/typo`, `/pay` and `/login/nope`: 404, nothing stored, 16 Dec 2026 18:54 UTC; table under "The Pre-Setup Gate"); follow-up Sekreton ALP-937. |
 | `/api/health`, `/api/health/ready` | Public. | Load balancers, operators, anonymous callers. | DB reachability, runtime version/uptime, config readiness. Public responses omit provider error detail. | DB query only. | No rate limit. No secrets in response. | Logger debug/error only. | Anonymous callers can observe availability. #615 can decide whether to add light rate limiting or cache headers. |
 | `/api/age-tier-settings`, `/api/committee` | Public read endpoints. | Anonymous website users. | Public age-tier/rate settings and published committee assignment presentation fields; and, **only when `PublicContentSettings.committeePhotoDisplay != NONE`**, per-published-member photo metadata (member id + `photoUpdatedAt` version) so the roster can build the scoped `/api/members/[id]/photo` URL. | None. | No rate limit. Committee query selects active, published assignment fields only; member email is not selected or returned, phone is returned only when show-phone is enabled, and contact keys are returned only for contactable assignments. Photo metadata (incl. member id) is emitted **only** when the club has opted the roster into photos — with `committeePhotoDisplay = NONE` (the default), no member id or photo pointer is returned. | None beyond DB errors if thrown. | Public committee names and optional phone numbers are intentional once an admin publishes the assignment; email remains server-only. Committee-photo bytes are served (and gated) by the scoped `/api/members/[id]/photo` endpoint, which applies the SAME `committeePhotoDisplay != NONE` condition to its anonymous branch (#2242) — so "Don't show photos" takes the bytes off the public internet, not just the roster metadata. |
 | `/api/address-autocomplete/search`, `/api/address-autocomplete/details/[id]` | Public server-side proxy to Addy, gated by the `addressAutocomplete` Admin Module. | Anonymous website users. | Search terms, address suggestion ids, Addy result payloads. | Addy API via `src/lib/addy-api.ts`. | Module-route/proxy gate returns 404 while disabled, Zod query validation, `rateLimiters.addressAutocomplete` at 90/min/IP. Secrets stay server-side. | Minimal error responses, no audit. | Upstream-cost and enumeration surface remains public only when the module is enabled; manual address entry remains the fallback. |
@@ -2659,9 +2659,14 @@ address — real page, typo, and bot probe alike — which is the configuration 
 - **The pages left open draw no club page inventory.** Before setup, the
   sign-in, recovery and token pages in `(public)` show only the club's logo
   and name in the header, without menu titles, paths, banners or footer
-  (Sekreton ALP-934). A failed setup-state read draws the same reduced header
-  for as long as `getCachedWebsiteThemeRenderState()` holds that answer. When
-  the read confirms setup is complete, these pages draw the full site chrome.
+  (Sekreton ALP-934). Their layout fails closed, where the shared website
+  chrome (`src/components/website/website-chrome.tsx`) falls through to the
+  real site: a response whose setup-state read fails draws the same reduced
+  header. `getCachedWebsiteThemeRenderState()` never stores a failed read
+  (Sekreton ALP-933), so on a set-up club a database blip keeps the full chrome
+  while a good answer is cached, and only a response with no good answer cached
+  draws the reduced header, for that response alone. When the read confirms
+  setup is complete, these pages draw the full site chrome.
 - **The holding screen needs no static asset to render.** The proxy cannot
   reference the app's compiled stylesheet (its URL carries a build hash the proxy
   has no way to know), so the 503 body is a complete self-contained document:
@@ -2746,19 +2751,196 @@ address — real page, typo, and bot probe alike — which is the configuration 
     open a path.** `isPublicWebsitePath()` deliberately refuses asset-extension
     paths — the holding screen is an HTML **document**, and answering a request
     for an image with one is the whole of #2404 — so a URL of that shape that
-    reaches a render is rendered with no gate in front of it. The live shape is
+    reaches a render is rendered with no gate in front of it. One such shape is
     `/API/x.png`: the `afterFiles` rewrites hand it back unchanged (they match
     case-insensitively, so it is never terminated as a miss), and Next's own
     route table is case-SENSITIVE, so no `/api` route claims it and the
-    `(website)` catch-all renders it. These guards stop that render drawing the
+    `(website)` catch-all renders it. It is not the only address that reaches
+    that render ungated: the gate also leaves out addresses outside the public
+    website, so an unrouted one such as `/dashboard/nope`, `/admin/typo`,
+    `/pay` or `/login/nope` falls to the same catch-all (measured, Sekreton
+    ALP-936; see the form POST limit below). These guards stop that render drawing the
     real site and stop its metadata revealing the page inventory. The root
     not-found file, which also runs on that render, reads no page content until
     setup is complete, so it contributes no club page content to the render or
     its page data (Sekreton ALP-931, where the `/404` header text had been
     observed; see the `generateMetadata()` guard bullet under "Prerendered
-    Pages And The Nonce-Only CSP"). That does not cover the chrome's
-    failed-read branch, which from reading the code (not observed) can still
-    draw the real site's menu and footer before setup (Sekreton ALP-933).
+    Pages And The Nonce-Only CSP"). The chrome's failed-read branch is
+    bounded separately (Sekreton ALP-933, below).
+  - **A failed theme read is not cached (Sekreton ALP-933).** The chrome draws
+    the real site when the theme read fails (`readFailed`, #2420 F4).
+    `getWebsiteThemeRenderState()` never throws, so its `unstable_cache`
+    wrapper (`getCachedWebsiteThemeRenderState`, 15 seconds) stored a failed
+    read like a value. Measured on a local `next dev` server and a throwaway
+    database, 16 Dec 2026 (UTC), with the `ClubTheme` table renamed away to
+    make the read fail: `/API/x.png` on an unopened site answered 404 with the club's
+    real menu titles, footer and a site banner in the document from the first
+    failed refresh until about 15 seconds after the table came back, and a
+    restarted server did the same. The wrapper's loader now throws a private
+    error on a failed read, which `unstable_cache` does not store, and the
+    exported function hands the failed state to its caller. Re-measured after
+    the change, same method and date: for the 20 seconds the table was away
+    and the 24 seconds after it came back, every probe drew the holding screen
+    and none drew a menu title, the footer or the banner, because the stale
+    good answer kept being served while its refresh failed (Next logs each
+    failed refresh). On a restarted server the first render with the table
+    away still drew the real site (the limit below), and the next render after
+    the table came back drew the holding screen at once, so the data cache
+    stored nothing failed. `next dev` has no full route cache; a production
+    build behaves differently there (the limit below).
+  - **Stated limit, by design (Sekreton ALP-933), narrowed by Sekreton
+    ALP-935.** A render with no good entry in Next's data cache whose theme
+    read fails while the menu, footer and banner reads succeed still renders
+    the real site. On the ISR catch-all that render now ends as an error and
+    is never sent or stored for a GET or HEAD (the next bullet); a
+    form-urlencoded POST is the exception stated below. No good entry means a fresh
+    process or deploy, or the first render after any public-content save:
+    `revalidatePublicSite()` calls `revalidatePath("/", "layout")`, which
+    expires the layout's implicit tag at once, so the next read of every entry
+    the layout made is a miss. Before setup, an operator saving a page or the
+    site style followed by a database blip is therefore enough. Painting the
+    holding screen on a failed read instead would mean a set-up club's `/`
+    showing it during a blip and keeping it in the 60-second anonymous cache,
+    which #2420 F4 ruled out.
+  - **That render is no longer stored in Next's full route cache (Sekreton
+    ALP-935).** This bullet is the one statement of the mechanism; code
+    comments and tests point here.
+    - Before the change (`next build` + `next start`, throwaway database, 16
+      Dec 2026 13:09 UTC): a server restarted with the `ClubTheme` table
+      renamed away drew the real menu, footer and banner on `/API/x.png`
+      (status 404), and after the table came back every probe for about 18
+      seconds still got that page (`x-nextjs-cache: HIT`, then `STALE` on the
+      last leaked response).
+    - Why it was stored (next@16.5.0): `/API/x.png` renders through
+      `(website)/[...slug]`, the only full-route-cached route under the chrome
+      (`revalidate = 300`, `generateStaticParams()` returns `[]`), which
+      stores its `notFound()` result as a 404 entry. The chrome's 15-second
+      `unstable_cache` reads lower that render's revalidate to 15
+      (`server/web/spec-extension/unstable-cache.js`), so the leaked entry
+      was a HIT for 15 seconds, then served once stale while it rebuilt.
+    - What happens now: the chrome logs one line
+      (`[ALP-935] website theme read failed; render not cached`) and calls
+      `connection()` when `theme.readFailed`. In that ISR render
+      `connection()` throws Next's dynamic-usage error (digest
+      `DYNAMIC_SERVER_USAGE`, `client/components/hooks-server-context.js`).
+      React's render error handler records it as a server render error
+      (`server/app-render/create-error-handler.js`), the render returns an
+      error result (`server/app-render/app-render.js`), and the runtime
+      returns that result early (`build/templates/app-page-runtime.js`), so
+      its "Page changed from static to dynamic" check never runs. Next
+      answers 500 with its App Router error document
+      (`<html id="__next_error__">`, empty body, `cache-control: private,
+      no-store`, no `x-nextjs-cache` header). Its head carries the setup
+      metadata title, so it shows nothing the holding screen does not; with
+      JavaScript, the browser renders `src/app/error.tsx`
+      (`client/app-index.js`).
+    - Why nothing is stored: the response cache does not store an error
+      result (`server/response-cache/index.js`, the `'error' in
+      responseCacheEntry` branch). A background revalidation that fails keeps
+      serving the last good entry (`retainPreviousCacheEntry`, same file), so
+      a page cached before the blip stays up.
+    - Reporting: `onRequestError` receives Next's generic production message
+      ("An error occurred in the Server Components render…") with digest
+      `DYNAMIC_SERVER_USAGE` and routePath `/(website)/[...slug]/page`. It
+      reports that digest on the catch-all at most once per ten minutes per
+      process, with the count suppressed in between
+      (`src/lib/observability/static-to-dynamic-throttle.ts`); the same digest
+      on any other route, and every other error, is reported as before.
+      `src/app/error.tsx` does not report that digest from the browser, which
+      would otherwise add one unthrottled event per page view. Next's own log
+      line and the 500 status are unchanged.
+    - On the `force-dynamic` routes under the chrome (`/`, `/join`,
+      `/contact`, `/join/apply` and every `(website-dynamic)` page)
+      `connection()` resolves and changes nothing.
+    - After the change (lane, production build, 16 Dec 2026 16:08-16:10
+      UTC): with the table away on a restarted server, `/API/x.png` answered
+      500 with no menu, footer or banner and no `x-nextjs-cache` header; from
+      the first probe after the table came back it drew the holding screen
+      (`MISS`, then `HIT`), with no leaked page through the next 90 seconds.
+    - The root not-found (`/_not-found`, `src/app/not-found.tsx`) is not
+      wrapped by `WebsiteChrome`: it sits under the root layout
+      (`src/app/layout.tsx`) only, and the chrome is composed only by
+      `src/app/(website)/layout.tsx` and `src/app/(website-dynamic)/layout.tsx`.
+      It is `force-dynamic` (#2356), so it is rendered per request and never
+      stored in the full route cache. Any other unclaimed address that
+      reaches a render under the chrome gets the same treatment, because the
+      call is in the chrome rather than in one route.
+  - **Other methods on unclaimed asset addresses (Sekreton ALP-936).** Before
+    setup, the proxy returns an empty 404 with `Cache-Control: no-store` for
+    any method except GET and HEAD on an asset-shaped path under odd-cased
+    `/API/`. It does not inspect the body or let the catch-all render. The
+    lowercase API handler and the asset rewrite still handle their own paths.
+    A remembered complete setup passes through. If a set-up club's process
+    has no remembered answer, it waits for the shared setup read (up to five
+    seconds). If that read fails, it returns the same empty 404 rather than
+    letting the page render until the gate learns setup is complete.
+  - **Stated limit: a form-urlencoded POST to other unclaimed addresses
+    (Sekreton ALP-936; follow-up Sekreton ALP-937).** Next treats a `POST`
+    with a form `Content-Type` as a possible server action
+    (`server/lib/server-action-request-meta.js`); for
+    `application/x-www-form-urlencoded` it gives up on the body and renders
+    the page per request, where `connection()` does nothing. The proxy answer
+    above covers only odd-cased `/API/` image paths. Before setup, during a
+    failed theme read with no good theme cached, a form-urlencoded POST to any
+    other address the setup gate does not claim and the `(website)/[...slug]`
+    catch-all renders still draws the real menu, footer and banners in that
+    one response. Nothing is stored, so it ends with the failure. The fix
+    belongs in the chrome rather than the proxy and is queued as Sekreton
+    ALP-937. Both tables below were measured by the lane on a production
+    build, cold server, `ClubTheme` renamed away, setup not complete.
+
+    Before (lane, production build at `main` `dac257f7c6`, 16 Dec 2026
+    18:54Z). The multipart and `Next-Action` rows hold on all five paths:
+
+    ```text
+    POST form-urlencoded  /API/x.png       404  menu=7 footer=1 banner=1  (no Cache-Control)
+    POST form-urlencoded  /dashboard/nope  404  menu=7 footer=1 banner=1  (no Cache-Control)
+    POST form-urlencoded  /admin/typo      404  menu=7 footer=1 banner=1  (no Cache-Control)
+    POST form-urlencoded  /pay             404  menu=7 footer=1 banner=1  (no Cache-Control)
+    POST form-urlencoded  /login/nope      404  menu=7 footer=1 banner=1  (no Cache-Control)
+    GET; POST json; POST text/plain; PUT form   500 no-store, no chrome (each of the five paths)
+    POST multipart                              409, 26 bytes (each of the five paths)
+    POST with Next-Action: x                    400, 30 bytes (each of the five paths)
+    ```
+
+    After (lane, production build at `d4554897da`, 16 Dec 2026 19:33Z):
+
+    ```text
+    /API/x.png  GET                                         500 no-store, no chrome (unchanged)
+    /API/x.png  POST form, multipart, JSON, text,
+                Next-Action; PUT form                       404, 0 bytes, Cache-Control: no-store, no chrome
+    /dashboard/nope, /admin/typo, /pay, /login/nope:
+                POST form-urlencoded                        404  menu=7 footer=1 banner=1  (no Cache-Control; unchanged, ALP-937)
+                GET; POST JSON; POST text; PUT form         500 no-store, no chrome
+                POST multipart                              409, 26 bytes
+                POST with Next-Action: x                    400, 30 bytes
+    ```
+
+    So every method other than GET and HEAD on `/API/x.png` now gets the
+    proxy's empty `no-store` 404 (proxy tests in
+    `src/lib/__tests__/setup-gate.test.ts`), and the other four paths are
+    unchanged. Phase (f) of `scripts/dev/alp-933-repro.sh` repeats these
+    probes on all five paths on a local production build.
+  - **Trade-off for a set-up club (Sekreton ALP-935).** A CMS page or
+    unclaimed address on the catch-all whose theme read fails while no good
+    theme is cached (the cold cases above) now answers an uncached 500 with
+    Next's error document (the root `error.tsx` with JavaScript), where it
+    used to draw the real page in default styling and cache it. A page
+    already cached keeps being served. While the failure lasts, each request
+    to such a page renders (and queries the database) instead of one render
+    per 15 seconds. `/` and the other `force-dynamic` pages are unchanged:
+    they still draw the real site in default styling through a blip, and
+    never show the holding screen on a failed read.
+  - **Trade-off for a set-up club (Sekreton ALP-933).** During a blip it keeps
+    its last good theme (palette, logo) instead of 15 seconds of the default
+    palette. The setup check in `src/app/not-found.tsx` no longer forces the
+    fallback 404 either, but the `/404` content is its own uncached read, which
+    can still fail on its own and draw the fallback. Every request during the
+    outage retries the theme read, whether or not a stale entry is cached
+    (Next starts a background refresh per request), and Next logs one error
+    with a stack per failed refresh. Each retry is one primary-key read; the
+    default stylesheets a failed read renders are built once per process, not
+    per retry.
   - The chrome's branch answers 200 — a layout or component cannot set a status,
     which is precisely why the authoritative decision is in the proxy — and
     substitutes
@@ -2840,7 +3022,11 @@ address — real page, typo, and bot probe alike — which is the configuration 
     data: it reads no page content until setup is complete (Sekreton ALP-931;
     before that fix, `/API/x.png` and `/API/missing-page.png` carried the
     club's `/404` header text in their page data). The layout's own
-    failed-read branch is outside that statement (Sekreton ALP-933).
+    failed-read branch is bounded separately: a failed theme read is no longer
+    cached, so it reaches the real site only on a render with no good entry in
+    Next's data cache (Sekreton ALP-933, earlier in this section), and that
+    render is never stored in Next's full route cache; on the catch-all it
+    answers 500 with Next's error document (Sekreton ALP-935).
     "Every public-website address answers 503" is true of pages, not of
     asset-shaped paths.
   - **Superseded in part by #2404 (1 Aug 2026).** The matcher's image-extension

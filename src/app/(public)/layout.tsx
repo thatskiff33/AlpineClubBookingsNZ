@@ -71,8 +71,10 @@ export default async function PublicLayout({
   // F4). There the closed answer is a 200 claiming the club is mid-setup, which
   // `/`'s browser cache would repeat after a blip. Here it claims nothing (the
   // pages just draw less), and this group is `force-dynamic` and never stored.
-  // A failed read draws the reduced header for as long as
-  // getCachedWebsiteThemeRenderState() holds that answer.
+  // The theme cache never stores a failed read (Sekreton ALP-933), so a blip
+  // costs a set-up club nothing while a good answer is cached: the full chrome
+  // keeps drawing. Only a response whose own read fails with no good answer
+  // cached draws the reduced header, and the next request reads again.
   const siteOpen = theme.isComplete && !theme.readFailed;
   const [lodgeCapacity, siteBanners, clubIdentity] = await Promise.all([
     getCachedDefaultLodgeCapacity(),

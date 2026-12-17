@@ -56,6 +56,14 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn() }),
 }));
 
+// A failed theme read makes the website chrome call `connection()` (Sekreton
+// ALP-935), which outside a real request scope throws. Request-time here, so it
+// resolves, as it does for a dynamic render in Next.
+vi.mock("next/server", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("next/server")),
+  connection: vi.fn(async () => undefined),
+}));
+
 vi.mock("@/lib/club-theme", () => ({
   getWebsiteThemeRenderState: mocks.getWebsiteThemeRenderState,
 }));

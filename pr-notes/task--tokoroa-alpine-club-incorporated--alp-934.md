@@ -13,7 +13,7 @@ None
 - Writer class(es), canonical lock key(s), and acquisition order: None; a read-only layout render (`src/app/(public)/layout.tsx`) chooses which header to draw from a value it already reads, plus tests and docs.
 - Immutable pre-lock key source and mutable under-lock re-read: None.
 - Status-guarded claim and proof that a lost claim runs no side effect: None changed.
-- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: #5848 (ALP-931, merged; added the pre-setup probes this spec reuses). The E2E case writes the `/about` row's menu title directly in the pre-setup project, which runs last with one worker, and restores it in `afterAll`.
+- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: #5848 (ALP-931, merged; added the pre-setup probes this spec reuses). #5850 (ALP-933, merged) stopped the theme cache storing a failed read; this layout reads through that same cache and is merged with it. The E2E case writes the `/about` row's menu title directly in the pre-setup project, which runs last with one worker, and restores it in `afterAll`.
 - Provider calls inside a transaction (write `None`, or justify the bounded exception from `docs/CONCURRENCY_AND_LOCKING.md`): None
 
 ## Differences from the plan
@@ -24,11 +24,16 @@ None
 - The shared header bar is its own file (`src/components/website-header-bar.tsx`), so the pre-setup header never imports the module that lists menu pages. The set-up render's HTML was compared with main's and is byte-identical.
 - `docs/E2E_PLAYWRIGHT.md` lists no pre-setup probes, so it is unchanged.
 
+## Owner decision
+
+DECIDED, 18 Dec 2026 (owner, decision pop-up in the Sekreton lane session): logo and name only, as built.
+
 ## Review
 
 One independent security lens (Opus, high effort, with `INV-SSOT` in its brief), chosen because this closes an information disclosure on the pages the setup gate leaves open. It read `e82ced2dc8` (the same tree as the docs commit) and found no blockers; six Low findings:
 
-- The PR stays draft until the owner confirms the lane's choice of a logo-and-name-only header. A failed read draws that header while `getCachedWebsiteThemeRenderState()` holds that answer. The layout skips the banner query in that state and passes the club name it already has to the header. The release note is `changelog.d/5849-pre-setup-sign-in-chrome.md`.
+- Fixed: the wording on a failed read (layout comment, attack-surface doc, changelog). Since #5850 (Sekreton ALP-933) the theme cache never stores a failed read, so on a set-up club a blip keeps the full chrome while a good answer is cached; only a response with no good answer cached draws the reduced header.
+- Fixed: the layout skips the banner query until the site is open and passes the club name it already has to the header.
 - Fixed: the E2E path check now matches the page data's JSON form as well as HTML, and the set-up control requires the path too.
 - Fixed: the unit test now also checks the props sent to the provider stack (they reach the browser as page data). Mutation-checked: passing the banners into those props fails the three pre-setup cases.
 - Fixed: the seed citation in the spec.
