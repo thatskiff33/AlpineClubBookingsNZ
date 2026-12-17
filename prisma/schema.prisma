@@ -3648,8 +3648,12 @@ model ManualRefundTask {
   /// raised unpriced and completed at a confirmed amount. IMMUTABLE ONLY BY
   /// CONVENTION: a CHECK constrains a row, not an UPDATE, so "never amended"
   /// would need a trigger and does not have one. It holds because the column has
-  /// exactly one writer (creation), and every completion records both this and
-  /// the previous amount in its audit entry.
+  /// one writer at creation, and every completion records both this and
+  /// the previous amount in its audit entry. ALP-907 adds the one later writer:
+  /// reopening a dismissed cancellation hand-back for less than it was dismissed
+  /// at lowers this and `amountCents` by the same cents, so the gap between them
+  /// (a lost dispute's reduction) is unchanged; the reopen's audit entry records
+  /// the amount it was dismissed at.
   raisedAmountCents Int?
   /// #2797: the typed reason this task exists. See `ManualRefundTaskKind`.
   kind ManualRefundTaskKind?

@@ -2832,7 +2832,7 @@ _Legacy: settles tasks raised before #4317._
   - **The mirror is capture evidence** (`paymentShowsCaptureEvidence`, Net
     Collected's included): never read as unpaid or flipped FAILED.
   - **Refused:** a review on a cancelled child, and a charge-direction review
-    on any, each in its own words. Dismissal and reopening refusals, cash
+    on any, each in its own words. Dismissal and reopening answers, cash
     caps included, name the organiser.
   - **The group cancel's plan and replay** subtract every paid-back mirror
     write (`mirrorPlanShareWritten`), and plan nothing for an unclaimed child.
@@ -5023,12 +5023,12 @@ backed credit), **`INV-PAY-168`** (what finance sees).
   claim writes nothing. "Not now" takes no lock.
 - **Reopen** reverses a close-out or restores a withdrawn debt, clearing the
   outcome and set-aside; every closure claim clears the set-aside, a
-  completion the outcome. An edit's (`INV-PAY-117`), an appeal's or a
-  cancellation's own (`INV-PAY-118`) hand-back reopens only within the cash
-  still free. Uncapped by design: a cancellation's own on a payment with no
-  capture (nothing can have promised its cash) and a card shortfall's bank and
-  check parts. An older server's reopen (OPEN, outcome set) is finished by the
-  next closure door before its claim.
+  completion the outcome. An edit's (`INV-PAY-117`) or appeal's
+  (`INV-PAY-118`) reopens only within the free cash; past it a cancellation's
+  own reopens for that cash, task, debt and audit reduced, refused at none or
+  by a late win. Uncapped: a cancellation's own with no capture, and a card
+  shortfall's two parts. An older server's reopen (OPEN, outcome set) is
+  finished by the next closure door before its claim.
 - **Netting** reads OPEN tasks: "not now" still counts.
 - Pinned by `hand-back-dismiss-reasons.test.ts`,
   `manual-refund-task-set-aside.test.ts` and

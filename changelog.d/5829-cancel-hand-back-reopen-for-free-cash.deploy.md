@@ -6,10 +6,12 @@ owner
 
 Run this read-only query once against the live database after this release,
 once the old colour has stopped serving: during the blue-green overlap the old
-code can still reopen a cancellation task without the new check. It writes
+code can still reopen a cancellation task for its full amount. It writes
 nothing. It lists each payment whose open bank-transfer refund tasks add
 up to more than the payment still holds, which is the state a reopened
-cancellation task could leave before this release:
+cancellation task could leave before this release. From this release a
+reopened cancellation task comes back only for the money still free, so no new
+row should appear:
 
 ```sql
 SELECT p.id AS payment_id, p."bookingId" AS booking_id, p."amountCents" - p."refundedAmountCents" AS cash_left_cents,
@@ -30,9 +32,10 @@ cap does, so it can miss a payment where those make up the difference. If you
 know of a booking whose refund appeal was approved after its cancellation task
 was dismissed, check that booking's page as well.
 
-Review any rows with the treasurer: on each booking, decide which refund task
-stands and dismiss the other with its reason through the payments board. Change
-nothing in the database directly.
+Settle any listed booking with the treasurer: on each, decide which refund task
+stands and dismiss the other with its reason through the payments board. A
+dismissed cancellation task put back afterwards comes back only for the money
+still free. Change nothing in the database directly.
 
 ## How to check it worked
 

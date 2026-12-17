@@ -2824,11 +2824,17 @@ DISMISSED -> OPEN   (#3498, owner decision D2: an officer with finance:edit puts
                      who dismissed the row, when, and what they said - the claim
                      clears all three off the row, so that entry is the only
                      place they survive. Everything the OPEN status governs
-                     re-arms with it. See `INV-PAY-099`. An edit's, an
-                     appeal's and (ALP-907) a cancellation's own hand-back
-                     reopen only within the cash still free; a cancellation's
-                     is measured as an appeal's approval measures it
-                     (`INV-PAY-118`). Since #4343 an
+                     re-arms with it. See `INV-PAY-099`. An edit's and an
+                     appeal's hand-back reopen only within the cash still
+                     free. A cancellation's own (ALP-907; owner decision,
+                     18 Dec 2026) is measured as an appeal's approval measures
+                     it (`INV-PAY-118`) and, past that, goes back to OPEN for
+                     the cash still free: the claim lowers `amountCents` and
+                     `raisedAmountCents` by the same cents, the restored debt
+                     is the reduced amount, and the audit entry carries
+                     `dismissedAmountCents` and `reopenedAmountCents`. It is
+                     refused only with no cash free, or at the late-win door,
+                     which never reopens for less. Since #4343 an
                      `EDIT_FINANCIAL_REVIEW` is refused on this arm, before the
                      claim, and nothing is written: officer edit reviews are
                      retired. Remaining OPEN rows of that kind are settled or
@@ -3037,7 +3043,13 @@ a whole R05 the dismissal reversed is posted at its chain's next key, a
 reduced task's rest withdrawal is reversed exactly (`restoreHandBackObligation`),
 so the journal owes what the task does. An officer's reopen of any journal
 hand-back (a part to check too, #5480) restores it the same way, and dismissing
-it again withdraws it again.
+it again withdraws it again. An officer's reopen for less (ALP-907, a
+cancellation's own past the cash still free) restores the debt at the reduced
+amount; where the restore put back more (a kept hand-back's reversed close-out,
+or a rest beside a lost-dispute reduction), `lowerReopenedHandBackObligation`
+withdraws the excess, once per reopen, so the journal owes what the task does.
+The late win itself never reopens for less: it leaves that task DISMISSED and
+the alert says an officer's reopen puts it back for the smaller amount.
 A refused or timed-out reopen leaves it DISMISSED and the alert names it. An
 edit's hand-back dismissed on a cancelled booking (only a lost dispute allows
 it; the dismissal's audit row records the booking's status) with no

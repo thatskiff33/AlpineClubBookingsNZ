@@ -6074,7 +6074,12 @@ any one's restored R05 reads its debtor under it; an appeal's then takes its
 Payment row for the ceiling, the completion's order. **ALP-907:** a
 cancellation's own hand-back on a payment that took money reads the appeal's
 ceiling and a superseded capture's hold-back under the Payment row its
-dispute-loss branch already took, before the claim: no new acquisition. Its
+dispute-loss branch already took, before the claim: no new acquisition. Past
+that ceiling it goes back for the ceiling (owner decision, 18 Dec 2026;
+refused only at 0, and always at the late-win door): the reduced amount is
+written by the same status-guarded claim, and its debt is restored, or lowered
+(`lowerReopenedHandBackObligation`, which re-takes the Payment row the restore
+just took), only after that claim wins. Its
 restored R05 reads its debtor under that booking row, so the reopen never adds
 a Payment → booking edge, and it takes the booking row before its audit row's
 Member key share, as member merge (which never waits for a Payment row, #4823)
