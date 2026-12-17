@@ -141,7 +141,7 @@ describe("#3369 fail-closed proof: CI wiring", () => {
   it("is run by a job that has a PostgreSQL and that blocks", () => {
     const job = jobBlock(workflow, CI_JOB_ID);
     expect(job, `ci.yml has no ${CI_JOB_ID} job`).not.toBe("");
-    expect(job).toContain("image: postgres:16-alpine");
+    expect(job).toContain("image: public.ecr.aws/docker/library/postgres:16-alpine");
     expect(
       job,
       "this suite is the only proof that the backfill refuses to run on an unclassified row; a job that does not execute it is not evidence",
