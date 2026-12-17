@@ -1,0 +1,1 @@
+- When the site cannot read its theme, a form submission that reaches an unclaimed address no longer displays the club menu, footer, site banners or analytics consent banner. This also applies to a page drawn after a submission on a launched site.
