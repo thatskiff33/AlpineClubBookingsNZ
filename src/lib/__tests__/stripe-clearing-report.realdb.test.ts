@@ -21,7 +21,8 @@
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { memberMoneyEventKeys, postMemberMoneyEvent } from "@/lib/member-money";
+import { memberMoneyEventKeys, postMemberMoneyEvent, readStripeGroupReceiptKeys } from "@/lib/member-money";
+import { readStripeProviderFactCandidates } from "@/lib/member-money/internal/provider-facts";
 import { enableStripeProviderPostings } from "@/lib/stripe-provider-posting-settings";
 import { postBookingReceipts } from "@/lib/member-money/doors";
 import { syncBookingLedgerSettlements } from "@/lib/booking-ledger-settlement-sync";
@@ -227,6 +228,13 @@ async function clean(): Promise<void> {
         { type: "amount", account: "EXTERNAL_CONTROL", side: "CREDIT", amountCents: 5000, evidence: {} },
       ],
     }));
+    for (const source of ["INTERNET_BANKING", "STRIPE"] as const) {
+      await db.groupBookingSettlement.update({ where: { id: settlementId }, data: { source } });
+      const keys = await readStripeGroupReceiptKeys(db, [intent]);
+      const candidates = await readStripeProviderFactCandidates(db, { limit: 1000, currency: "NZD", payoutsFrom: null });
+      expect(keys.get(intent)).toBe(source === "STRIPE" ? groupKey : undefined);
+      expect(candidates.facts.some((fact) => fact.paymentIntentId === intent)).toBe(keys.has(intent));
+    }
     const before = await report.readStripeClearingReport({ from: FROM, to: TO });
     const nzd = before.currencies.find((entry) => entry.currency === "NZD")!;
     expect(nzd.listed.find((item) => item.transactionId === `${PREFIX}txn-group`)).toMatchObject({

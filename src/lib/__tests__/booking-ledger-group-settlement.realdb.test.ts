@@ -371,8 +371,12 @@ let census: typeof import("@/lib/booking-ledger-projection-census-store");
     });
 
     it("CARD: the real settle confirms each child on the ledger and posts its share under the settlement; owed(b) is zero", async () => {
-      const result = await settle.applyGroupSettlementSucceeded({ id: CARD.pi, amount: 2 * CHILD_CENTS }, CLUB_FORMAT_TEST);
+      const capturedAt = new Date("2026-06-15T13:00:00.000Z");
+      const result = await settle.applyGroupSettlementSucceeded({ id: CARD.pi, amount: 2 * CHILD_CENTS, created: capturedAt.getTime() / 1000 }, CLUB_FORMAT_TEST);
       expect(result).toMatchObject({ outcome: "settled" });
+      const receipt = await prisma.memberMoneyEvent.findUniqueOrThrow({ where: { eventKey: money.memberMoneyEventKeys.groupReceipt(CARD.settlement) } });
+      expect(receipt.effectiveAt).toEqual(capturedAt);
+      expect(receipt.effectiveDate).toEqual(new Date("2026-06-16T00:00:00.000Z"));
       expect([...result.settledBookingIds].sort()).toEqual([...CARD.children].sort());
 
       for (const childId of CARD.children) {

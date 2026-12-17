@@ -1,4 +1,4 @@
-import { Prisma, type PrismaClient, type StripeBalanceTransactionEvidence } from "@prisma/client";
+import { PaymentSource, Prisma, type PrismaClient, type StripeBalanceTransactionEvidence } from "@prisma/client";
 import { z } from "zod";
 import { decodeRawRows } from "../../raw-sql-rows";
 import { STRIPE_TRANSACTION_TYPES } from "../../stripe-balance-classification";
@@ -94,7 +94,7 @@ export async function readStripeProviderFactCandidates(
       (e."feeCents" <> 0 AND NOT ${eventExists(prefix.fee, Prisma.sql`e.id`)} AND (
         (e.type IN (${captureTypes}) AND (${eventExists(prefix.capture, Prisma.sql`e."paymentIntentId"`)}
           OR EXISTS (SELECT 1 FROM "GroupBookingSettlement" s
-            WHERE s."stripePaymentIntentId" = e."paymentIntentId" AND s.source = 'STRIPE'
+            WHERE s."stripePaymentIntentId" = e."paymentIntentId" AND s.source = ${PaymentSource.STRIPE}::"PaymentSource"
               AND ${eventExists(prefix.groupReceipt, Prisma.sql`s.id`)})))
         OR (e.type IN (${refundTypes}) AND ${eventExists(prefix.refund, Prisma.sql`e."stripeRefundId"`)})))
       OR (e.type IN (${payoutTypes})

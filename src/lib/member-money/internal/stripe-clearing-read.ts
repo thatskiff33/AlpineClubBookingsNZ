@@ -1,4 +1,4 @@
-import type { MemberMoneySide, Prisma } from "@prisma/client";
+import { PaymentSource, type MemberMoneySide, type Prisma } from "@prisma/client";
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import { eventKeyPrefixOf, memberMoneyEventKeys } from "./keys";
 
@@ -114,7 +114,7 @@ export async function readStripeGroupReceiptKeys(
 ): Promise<ReadonlyMap<string, string>> {
   if (ids.length === 0) return new Map();
   const settlements = await db.groupBookingSettlement.findMany({
-    where: { stripePaymentIntentId: { in: [...new Set(ids)] }, source: "STRIPE" },
+    where: { stripePaymentIntentId: { in: [...new Set(ids)] }, source: PaymentSource.STRIPE },
     select: { id: true, stripePaymentIntentId: true },
   });
   return new Map(settlements.flatMap((row) => row.stripePaymentIntentId

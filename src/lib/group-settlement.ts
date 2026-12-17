@@ -38,6 +38,7 @@ import { prisma } from "@/lib/prisma";
 import { clubToday, dateOnlyInstantOf, type CalendarDate } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { GROUP_SETTLEMENT_INTENT_TYPE } from "@/lib/stripe-app-intent-metadata";
+import { receiptCaptureTime } from "@/lib/stripe-capture-date";
 import {
   cancelPaymentIntentIfCancellable,
   createPaymentIntent,
@@ -319,10 +320,7 @@ export async function createGroupSettlementIntent(
     !settlementHasRefundHistory
   ) {
     if (existingIntent.status === "succeeded") {
-      const applied = await applyGroupSettlementSucceeded({
-        id: existingIntent.id,
-        amount: existingIntent.amount,
-      }, format);
+      const applied = await applyGroupSettlementSucceeded(existingIntent, format);
       return {
         outcome:
           applied.outcome === "settled" ||
@@ -367,10 +365,7 @@ export async function createGroupSettlementIntent(
       existingIntent ??
       (await getPaymentIntent(group.settlement.stripePaymentIntentId));
     if (existing.status === "succeeded") {
-      const applied = await applyGroupSettlementSucceeded({
-        id: existing.id,
-        amount: existing.amount,
-      }, format);
+      const applied = await applyGroupSettlementSucceeded(existing, format);
       if (
         applied.outcome === "settled" ||
         applied.outcome === "already_settled"
@@ -1037,7 +1032,7 @@ async function settleConfirmedChildrenAndNotify(
     collectedCents: number;
     /** #3642: refuse unless the settlement is still bound to the paid invoice. */
     paidInvoiceId?: string;
-    receiptDate?: CalendarDate | null;
+    receiptDate?: CalendarDate | Date | null;
     /**
      * #3642: for a card payment, the intent that captured. The settle is
      * refused unless the settlement is still a card settlement on exactly this
@@ -1295,7 +1290,7 @@ async function settleConfirmedChildrenAndNotify(
 
     // Status-guarded settlement SUCCEEDED claim (#1881): never overwrite a
     // settlement a concurrent reaper/refund already moved to a terminal state.
-    await tx.groupBookingSettlement.updateMany({
+    const claimed = await tx.groupBookingSettlement.updateMany({
       where: {
         id: settlement.id,
         status: {
@@ -1308,6 +1303,7 @@ async function settleConfirmedChildrenAndNotify(
       },
       data: { status: PaymentStatus.SUCCEEDED, paidAt: new Date() },
     });
+    if (claimed.count !== 1) throw new Error("Group settlement lost its final payment claim");
 
     // #3672 (`INV-PAY-109`, owner option B): the organiser has paid the bill
     // they were shown and is never billed for anyone else. A joiner who joined
@@ -1478,7 +1474,7 @@ async function settleConfirmedChildrenAndNotify(
  * SUCCEEDED. Idempotent across webhook redelivery.
  */
 export async function applyGroupSettlementSucceeded(
-  paymentIntent: {
+  paymentIntent: Parameters<typeof receiptCaptureTime>[0] & {
     id: string;
     amount: number;
   },
@@ -1546,6 +1542,7 @@ export async function applyGroupSettlementSucceeded(
     enqueueChildInvoices: true,
     format,
     collectedCents: paymentIntent.amount,
+    receiptDate: receiptCaptureTime(paymentIntent),
     paidIntentId: paymentIntent.id,
   });
 }

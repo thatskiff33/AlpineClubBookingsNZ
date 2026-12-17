@@ -84,8 +84,8 @@ export async function postGroupSettlementLedgerLines({
   journal: BookingJournalContext;
   settlement: GroupSettlementForPosting;
   children: ReadonlyArray<{ id: string; lodgeId: string } & GroupSettlementChildWorth>;
-  /** Xero's payment day, decoded at the provider boundary before the transaction. */
-  receiptDate?: CalendarDate | null;
+  /** Xero's payment day or Stripe's capture instant. */
+  receiptDate?: CalendarDate | Date | null;
 }): Promise<number> {
   if (children.length === 0) return 0;
   const bookings = await store.booking.findMany({
