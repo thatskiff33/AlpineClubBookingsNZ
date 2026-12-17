@@ -70,6 +70,7 @@ vi.mock("@/lib/module-settings", () => ({
 
 vi.mock("@/lib/ai-diagnostics-config", () => ({
   // The strict tri-state reader — the seam `null` genuinely arrives through.
+  getDiagnosticsSetupState: async () => ({ state: "not_configured", keySetAt: null }),
   readDiagnosticsModuleFlag: async () => mocks.moduleFlag,
   // Mirrors the real function's documented behaviour of PRESERVING its input's
   // tri-state rather than collapsing it (#2803), so the value the page passes in is
@@ -95,6 +96,10 @@ vi.mock("@/components/admin/ai-spend-currency-card", () => ({
 }));
 vi.mock("../_components/diagnostics-budget-card", () => ({
   DiagnosticsBudgetCard: () => null,
+}));
+// The key card is a client component with its own suite (ALP-908).
+vi.mock("@/components/admin/anthropic-api-key-card", () => ({
+  AnthropicApiKeyCard: () => null,
 }));
 
 import DiagnosticsPage from "../page";

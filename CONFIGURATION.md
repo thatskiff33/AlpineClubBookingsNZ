@@ -2532,6 +2532,11 @@ the data-encryption key (`DATA_ENCRYPTION_KEYS`, or `AUTH_SECRET` while that is 
 to a "needs re-entry" state and the assistant stops answering until it is
 re-entered.
 
+AI Diagnostics has its **own** Anthropic key, stored the same way under provider
+`anthropic-diagnostics` and never shared with this one. It is entered on its own
+page, **Admin → Help & system → AI Diagnostics → Anthropic API key**, once that
+module is on; see the [AI Diagnostics deployment guide](docs/ai-diagnostics/deployment.md#setup-order).
+
 The assistant answers free-text help questions with a paid model
 (Anthropic Claude Haiku 4.5), **grounded strictly** in each page's curated help
 content: if the answer is not in that content it says it does not know and points
