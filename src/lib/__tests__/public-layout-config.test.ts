@@ -119,8 +119,8 @@ describe("public layout config cache", () => {
   // ALP-933. `getWebsiteThemeRenderState()` never throws: a failed read comes
   // back as `{ isComplete: false, readFailed: true }`. Stored like a value, that
   // answer outlived the outage by the whole cache life, and on a club whose setup
-  // is not finished the public chrome draws the real menu and footer on a failed
-  // read (it may not claim "setup in progress" without a positive answer). So a
+  // is not finished a dynamic GET/HEAD render can draw the real menu and footer
+  // (it may not claim "setup in progress" without a positive answer). So a
   // failed read is handed to its caller but never stored.
   describe("website theme render state", () => {
     const failed = { appCss: "", isComplete: false, readFailed: true };

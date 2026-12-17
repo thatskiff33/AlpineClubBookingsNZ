@@ -15,7 +15,7 @@ import {
   SECURITY_HEADERS,
   setSecurityHeaders,
 } from "@/lib/csp";
-import { REQUEST_PATH_HEADER } from "@/lib/internal-return-path";
+import { REQUEST_METHOD_HEADER, REQUEST_PATH_HEADER } from "@/lib/internal-return-path";
 import { getPublicWebsiteNonce } from "@/lib/release-nonce";
 import { isFixedNonceWebsitePath } from "@/lib/public-website-paths";
 import { isPublicWebsitePath } from "@/lib/setup-gate";
@@ -603,6 +603,15 @@ describe("CSP proxy", () => {
     expect(
       response.headers.get(`x-middleware-request-${REQUEST_PATH_HEADER}`)
     ).toBe("/dashboard?tab=bookings");
+  });
+
+  it("forwards the actual method even when a client supplies a different stamp", async () => {
+    const response = await proxy(new NextRequest("https://example.org/dashboard", {
+      method: "POST",
+      headers: { [REQUEST_METHOD_HEADER]: "GET" },
+    }));
+
+    expect(response.headers.get(`x-middleware-request-${REQUEST_METHOD_HEADER}`)).toBe("POST");
   });
 
   // #2733: the audit-log page's own rewrite of the pre-#2733 `memberName`/

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { render, screen } from "@testing-library/react";
+import { REQUEST_METHOD_HEADER } from "@/lib/internal-return-path";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -282,6 +283,7 @@ describe("site style route-group gating", () => {
     // seen setup complete it keeps that answer through a failed read, #5264),
     // and that asymmetry is the point: 503 is a true statement about an unreadable database, a 200
     // holding screen is not.
+    mocks.headers.mockResolvedValue(new Headers({ [REQUEST_METHOD_HEADER]: "GET" }));
     mocks.getWebsiteThemeRenderState.mockResolvedValue({
       css: ":root{}",
       appCss: ".app-theme-scope{}",
