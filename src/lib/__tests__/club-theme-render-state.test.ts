@@ -137,6 +137,23 @@ describe("the theme stylesheets are reused while the values are unchanged (#5264
   });
 });
 
+describe("a failed read builds the default stylesheets once (Sekreton ALP-933)", () => {
+  // A failed read is no longer cached by the public chrome, so during an
+  // outage every request retries it. Each retry must not run the palette
+  // generator again: it costs hundreds of milliseconds of CPU per request.
+  it("builds each stylesheet once across repeated failed reads", async () => {
+    mocks.findUnique.mockRejectedValue(new Error("Can't reach database server"));
+
+    const first = await getWebsiteThemeRenderState();
+    const second = await getWebsiteThemeRenderState();
+
+    expect(second.readFailed).toBe(true);
+    expect(second.css).toBe(first.css);
+    expect(buildClubThemeCss).toHaveBeenCalledTimes(1);
+    expect(buildClubThemeAppCss).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("readSetupCompletion (#5264)", () => {
   // The proxy's setup gate calls this on every refresh. On a live club it must
   // stay one narrow read: no logo, which can be 900 KB, and no CSS generation.

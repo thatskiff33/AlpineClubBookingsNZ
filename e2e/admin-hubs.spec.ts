@@ -4,8 +4,10 @@ import { expect, test } from "./helpers/accessibility";
 import {
   MOVED_STATIC_PAGES,
   adminHref,
+  adminSettledUrl,
   adminUrl,
   adminUrlPattern,
+  isSelfMovingAdminPage,
   redirectTarget,
 } from "./helpers/admin-url";
 import { loginPersona, proveRecentAuth, storageStatePath } from "./helpers/auth";
@@ -458,7 +460,13 @@ test.describe("the command palette", () => {
         await paletteSearch(dialog).fill(getAdminPage(destination).label);
         await (await onePaletteOption(dialog, getAdminPage(destination).label)).click();
         await expect(dialog).toBeHidden();
-        await expect(page).toHaveURL(adminUrl(destination));
+        // A self-moving list still rewrites its address after it first
+        // matches, so wait for the settled one (flake invariant 9).
+        await expect(page).toHaveURL(
+          isSelfMovingAdminPage(destination)
+            ? adminSettledUrl(destination)
+            : adminUrl(destination),
+        );
         await expectRendered(page);
       } finally {
         await context?.close();

@@ -407,9 +407,10 @@ safe (`browserslist` above is the standing example).
 
 Third-party containers use tag plus digest (`INV-OPS-017`). Dependabot updates
 Dockerfile and Compose references, but does not update workflow environment
-values, workflow services or shell assignments. When it changes Compose's
-PostgreSQL pin, copy that exact reference to every PostgreSQL service in
-`.github/workflows/ci.yml`; `deployment-image-contracts.test.ts` rejects drift.
+values, workflow services or shell assignments. When Compose's PostgreSQL pin
+changes, keep its tag and digest on the public ECR references in staging and CI.
+Follow the [index verification procedure](E2E_PLAYWRIGHT.md#ci) before updating them;
+`deployment-image-contracts.test.ts` rejects drift.
 The deploy's Caddy helpers read Compose directly, so they need no copied pin.
 
 For Semgrep (`SEMGREP_IMAGE` in `ci.yml`) and the backup drill (`PG_IMAGE` in

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { render, screen } from "@testing-library/react";
+import { REQUEST_METHOD_HEADER } from "@/lib/internal-return-path";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -54,6 +55,14 @@ vi.mock("next/navigation", () => ({
   redirect: mocks.redirect,
   // The admin layout now mounts the command palette, which calls useRouter.
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn() }),
+}));
+
+// A failed theme read makes the website chrome call `connection()` (Sekreton
+// ALP-935), which outside a real request scope throws. Request-time here, so it
+// resolves, as it does for a dynamic render in Next.
+vi.mock("next/server", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("next/server")),
+  connection: vi.fn(async () => undefined),
 }));
 
 vi.mock("@/lib/club-theme", () => ({
@@ -274,6 +283,7 @@ describe("site style route-group gating", () => {
     // seen setup complete it keeps that answer through a failed read, #5264),
     // and that asymmetry is the point: 503 is a true statement about an unreadable database, a 200
     // holding screen is not.
+    mocks.headers.mockResolvedValue(new Headers({ [REQUEST_METHOD_HEADER]: "GET" }));
     mocks.getWebsiteThemeRenderState.mockResolvedValue({
       css: ":root{}",
       appCss: ".app-theme-scope{}",

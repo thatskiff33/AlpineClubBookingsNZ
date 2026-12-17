@@ -1006,7 +1006,7 @@ Screen: `/admin/settings/setup`.
 
 Shows: The installation setup hub and configuration cards.
 
-Journey: Open the setup card for the configuration task you need, run a provider test, or update a step. No card links back to Setup itself; each sub-hub returns here by its Setup back link (#4968). Failed provider tests and step or finish actions take focus and scroll into view; finishing setup announces completion. Refresh gets keyboard focus back after it reloads.
+Journey: Open the setup card for the configuration task you need, run a provider test, or update a step. No card links back to Setup itself; each sub-hub returns here by its Setup back link (#4968). Failed provider tests and step or finish actions take focus and scroll into view; finishing setup announces completion. Refresh, provider tests, step actions and finish each get keyboard focus back once their request ends, unless a failure alert or the completion announcement has taken it; a step action whose button goes away returns focus to that check's card, a group named by its title.
 
 [Guide](guides/setup.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 

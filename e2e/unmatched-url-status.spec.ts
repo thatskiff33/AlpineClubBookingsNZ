@@ -78,7 +78,64 @@ test("unmatched website URLs answer 404, and still show the page-not-found scree
         .getByRole("heading", { level: 1, name: "Page Not Found" }),
       `${url} must show its 404 screen inside the page's main landmark`,
     ).toBeVisible();
+
+    // ...and inside the rest of the website chrome too: the site header and
+    // footer (`WebsiteChrome`) are drawn around it. Observed on Turbopack and
+    // Next 16.5.0 (Sekreton ALP-915); an earlier reading of Next's source had
+    // the root 404 screen outside every layout.
+    await expect(
+      page.getByRole("banner"),
+      `${url} must keep the site header around its 404 screen`,
+    ).toBeVisible();
+    await expect(
+      page.getByRole("contentinfo"),
+      `${url} must keep the site footer around its 404 screen`,
+    ).toBeVisible();
   }
+});
+
+// Addresses no route group serves (Sekreton ALP-929). Sekreton ALP-915 saw the
+// browser draw the 404 screen for these with no `main`, header or footer; the
+// `NotFound` docblock in src/app/not-found.tsx records that and why they are
+// left alone. So this pins only what a visitor must get: a 404 and the heading.
+const frameworkShapeUrls = ["/_error", "/_not-found", "/_next/data/x/index.json"];
+
+test("framework-internal addresses answer 404 and show the 404 heading", async ({
+  page,
+}) => {
+  for (const url of frameworkShapeUrls) {
+    const response = await page.goto(url);
+    expect(response?.status(), `${url} must not be a soft 404`).toBe(404);
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Page Not Found" }),
+      `${url} must show the 404 heading`,
+    ).toBeVisible();
+  }
+});
+
+test("a group-join link with an unknown code is a 200 page, not a 404 (Sekreton ALP-915)", async ({
+  page,
+}) => {
+  // `(website-dynamic)/join/[code]/page.tsx` never looks the code up on the
+  // server: it renders the join page, and the browser then asks
+  // `/api/group-bookings/<code>` and shows its own "Group booking not found"
+  // card. So an unknown code is NOT a 404 and never reaches the not-found
+  // screen; this pins that, so a future server-side lookup that started
+  // answering 404 is a deliberate change. (The page answers 404 only when the
+  // group-bookings module is off, which it is not on this stack.)
+  const response = await page.goto("/join/alp915-no-such-code");
+
+  expect(response?.status()).toBe(200);
+  await expect(
+    page
+      .locator("main#main-content")
+      .getByRole("heading", { level: 1, name: "Group booking not found" }),
+  ).toBeVisible();
+  await expect(page.getByRole("banner")).toBeVisible();
+  await expect(page.getByRole("contentinfo")).toBeVisible();
+  await expect(
+    page.getByText("The page you are looking for does not exist."),
+  ).toHaveCount(0);
 });
 
 test("a real published page is still 200 — the fix must not 404 live content", async ({

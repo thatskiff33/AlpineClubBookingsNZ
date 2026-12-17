@@ -31,7 +31,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
-import { realElapsedMs } from "./helpers/clock";
+import { waitUntilReal } from "./helpers/clock";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -150,16 +150,13 @@ let retry: typeof import("@/lib/xero-operation-retry");
         async (tx) => {
           await tx.$queryRaw`SELECT id FROM "XeroSyncOperation" WHERE id = ${OPERATION_ID} FOR UPDATE`;
           retried = Promise.allSettled(runRetries.map((run) => run()));
-          const started = process.hrtime.bigint();
-          for (;;) {
+          await waitUntilReal(async () => {
             const waiting = await prisma.$queryRaw<Array<{ n: bigint }>>`
               SELECT count(*)::bigint AS n FROM pg_stat_activity
               WHERE datname = current_database() AND wait_event_type = 'Lock'
                 AND query ILIKE '%UPDATE%XeroSyncOperation%'`;
-            if (Number(waiting[0]?.n ?? 0) >= runRetries.length) break;
-            if (realElapsedMs(started) > 10_000) throw new Error("The retries never reached their claims.");
-            await new Promise((resolve) => setTimeout(resolve, 20));
-          }
+            return Number(waiting[0]?.n ?? 0) >= runRetries.length;
+          }, "The retries never reached their claims.");
           if (officerWrite) await officerWrite(tx);
         },
         { timeout: 20_000 },
@@ -323,38 +320,54 @@ let retry: typeof import("@/lib/xero-operation-retry");
     it("MUTATION: a repair that died mid-claim comes back PARTIAL through Mark failed, and the retry closes it", async () => {
       await seedPartial();
       const apiClient = await import("@/lib/xero-api-client");
-      vi.mocked(apiClient.getAuthenticatedXeroClient).mockImplementationOnce(() => new Promise(() => {}));
-      void retry.retryXeroSyncOperation(OPERATION_ID, CLUB_FORMAT_TEST).catch(() => {});
+      const client = vi.mocked(apiClient.getAuthenticatedXeroClient);
+      // The first run hangs on the Xero client until the finally block below
+      // ends it.
+      let killFirstRun!: (error: Error) => void;
+      client.mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            killFirstRun = reject;
+          }),
+      );
+      const firstRun = retry.retryXeroSyncOperation(OPERATION_ID, CLUB_FORMAT_TEST).catch(() => {});
 
-      const started = process.hrtime.bigint();
-      for (;;) {
-        const row = await readRow();
-        if (row.status === "RUNNING") {
-          expect(row.lastErrorCode).toBe("PARTIAL_REPAIR_RUNNING");
-          break;
-        }
-        if (realElapsedMs(started) > 10_000) throw new Error("The repair never claimed the row.");
-        await new Promise((resolve) => setTimeout(resolve, 20));
+      // As #5215 did for #4256: the claim is written before the run asks for the
+      // Xero client, so the row reading RUNNING does not show this run took the
+      // one-time hang. Wait for its call, so the second run can never take the
+      // hang instead (and the first run can never finish the repair itself).
+      await waitUntilReal(() => client.mock.calls.length > 0, "The first run never asked for the Xero client.");
+      expect(await readRow()).toMatchObject({ status: "RUNNING", lastErrorCode: "PARTIAL_REPAIR_RUNNING" });
+      try {
+        // The process "dies" here: nothing completes the claim, and 20 minutes pass.
+        await prisma.xeroSyncOperation.update({
+          where: { id: OPERATION_ID },
+          data: { startedAt: new Date(Date.now() - 20 * 60_000) },
+        });
+        const stale = await import("@/lib/xero-stale-operations");
+        expect(await stale.markStaleRunningXeroOperationFailed(OPERATION_ID, async () => {})).toMatchObject({
+          outcome: "marked",
+          returnedTo: "PARTIAL",
+        });
+        const recovered = await readRow();
+        expect(recovered).toMatchObject({ status: "PARTIAL", lastErrorCode: "ORPHANED_STALE_RUNNING" });
+        expect(recovered.responsePayload).toEqual(partialPayload);
+
+        await expect(retry.retryXeroSyncOperation(OPERATION_ID, CLUB_FORMAT_TEST)).resolves.toEqual({
+          message: "Repaired Xero modification credit note allocation.",
+        });
+        expect(createCreditNoteAllocation).toHaveBeenCalledTimes(1);
+        expect(await readRow()).toMatchObject({ status: "SUCCEEDED", lastErrorCode: null });
+      } finally {
+        // End the hung first run even when an assertion above fails, so no part
+        // of it is still running when the next test starts.
+        killFirstRun(new Error("The dead run's Xero client never came back."));
+        await firstRun;
       }
-      // The process "dies" here: nothing completes the claim, and 20 minutes pass.
-      await prisma.xeroSyncOperation.update({
-        where: { id: OPERATION_ID },
-        data: { startedAt: new Date(Date.now() - 20 * 60_000) },
-      });
-      const stale = await import("@/lib/xero-stale-operations");
-      expect(await stale.markStaleRunningXeroOperationFailed(OPERATION_ID, async () => {})).toMatchObject({
-        outcome: "marked",
-        returnedTo: "PARTIAL",
-      });
-      const recovered = await readRow();
-      expect(recovered).toMatchObject({ status: "PARTIAL", lastErrorCode: "ORPHANED_STALE_RUNNING" });
-      expect(recovered.responsePayload).toEqual(partialPayload);
-
-      await expect(retry.retryXeroSyncOperation(OPERATION_ID, CLUB_FORMAT_TEST)).resolves.toEqual({
-        message: "Repaired Xero modification credit note allocation.",
-      });
-      expect(createCreditNoteAllocation).toHaveBeenCalledTimes(1);
+      // The dead run woke late and failed. The row is no longer RUNNING, so the
+      // dead run's give-back matches nothing.
       expect(await readRow()).toMatchObject({ status: "SUCCEEDED", lastErrorCode: null });
+      expect(createCreditNoteAllocation).toHaveBeenCalledTimes(1);
     });
   },
 );

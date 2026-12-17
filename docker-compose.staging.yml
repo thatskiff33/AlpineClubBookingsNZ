@@ -15,6 +15,7 @@
 
 services:
   postgres:
+    image: public.ecr.aws/docker/library/postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
     # !override replaces the base port list instead of merging with it —
     # otherwise the staging postgres also tries to bind the production
     # 127.0.0.1:5432 mapping and cannot start next to a production stack on
@@ -93,7 +94,7 @@ services:
   # anywhere, so no live provider is ever contacted. Defined only in this
   # staging override, so production never runs it.
   mailpit:
-    image: axllent/mailpit:v1.30.3@sha256:956d688cbd13dca36c72d8e94c34d6d1cdf4a005aa6aa4ff6edaaac56c34d8df
+    image: ghcr.io/axllent/mailpit:v1.30.3@sha256:956d688cbd13dca36c72d8e94c34d6d1cdf4a005aa6aa4ff6edaaac56c34d8df
     restart: unless-stopped
     logging:
       driver: json-file

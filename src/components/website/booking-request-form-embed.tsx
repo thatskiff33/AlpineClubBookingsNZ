@@ -17,12 +17,14 @@ import { clubTimeZone } from "@/lib/club-time/server";
  * `website/website-chrome.tsx` mounts it for both public route groups.
  *
  * `/404` IS THE EXCEPTION, and it is the reason for this file. The root
- * `src/app/not-found.tsx` sits outside both website route groups — it renders
- * under `src/app/layout.tsx` alone — and it renders `EmbeddedPageContentParts`
- * over whatever an admin has published at that path. Put a
- * `{{booking-requests}}` token on the 404 page and the form would render with no
- * provider above it, and `useClubTime()` THROWS rather than falling back, which
- * is a thrown error on the one page whose job is to fail gracefully.
+ * `src/app/not-found.tsx` renders `EmbeddedPageContentParts` over whatever an
+ * admin has published at that path. Where that screen is drawn, and so whether
+ * a chrome's providers sit above it, depends on the address; the `NotFound`
+ * docblock in `src/app/not-found.tsx` records what was observed. Some addresses
+ * draw it with no chrome around it, so this file keeps its own provider.
+ * Without it, a `{{booking-requests}}` token on the 404 page would reach
+ * `useClubTime()` with no provider above it, which THROWS rather than falling
+ * back: a thrown error on the one page whose job is to fail gracefully.
  *
  * That is not a hypothetical: `club-time-provider-mount-census.test.tsx` walks
  * the import graph from every providerless surface and found this one the moment
@@ -39,8 +41,9 @@ export async function BookingRequestFormEmbed({
 }: {
   club: ClubIdentity;
 }) {
-  // The zone and the locale are resolved together (#3566): this mount sits
-  // outside both chromes on the root 404, so nothing above it carries either.
+  // The zone and the locale are resolved together (#3566). Whether a chrome's
+  // providers sit above this mount on the 404 depends on the address: see the
+  // `NotFound` docblock in `src/app/not-found.tsx`.
   const [zone, format] = await Promise.all([clubTimeZone(), clubFormatValues()]);
   return (
     <ClubTimeProvider zone={zone} locale={format.locale}>

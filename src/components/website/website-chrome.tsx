@@ -1,3 +1,5 @@
+import { headers } from "next/headers";
+import { connection } from "next/server";
 import { AnalyticsConsent } from "@/components/analytics-consent";
 import { ClubFormatProvider } from "@/components/club-format-provider";
 import { ClubTimeProvider } from "@/components/club-time-provider";
@@ -7,6 +9,7 @@ import { WebsiteHeader } from "@/components/website-header";
 import { WebsiteFooter } from "@/components/website-footer";
 import { SkipToMainLink } from "@/components/skip-to-main-link";
 import { loadEmailMessageSettings } from "@/lib/email-message-settings";
+import { REQUEST_METHOD_HEADER } from "@/lib/internal-return-path";
 import { clubThemeFontVariableClassName } from "@/lib/club-theme-fonts";
 import { loadEffectiveModuleFlags } from "@/lib/module-settings";
 import {
@@ -46,7 +49,7 @@ import { SETUP_IN_PROGRESS_COPY } from "@/lib/setup-in-progress-screen";
  * `scripts/ci/check-website-render-modes.mjs` fails the build if either layout
  * grows chrome of its own or stops composing this component.
  *
- * ## It reads NEITHER the session NOR the request, and that is the whole of slice 1
+ * ## Healthy theme reads need neither the session nor the request
  *
  * Those were the two lines that made every public page a full server render on
  * every visit — `auth()` and `headers()`, in the layout this component was
@@ -64,7 +67,7 @@ import { SETUP_IN_PROGRESS_COPY } from "@/lib/setup-in-progress-screen";
  *    now a PROP, which is what lets the two groups differ; the slug comes from
  *    `usePathname()` in the footer's own shell.
  *
- * Calling either one HERE would un-do the change for both groups at once: Next
+ * Calling either one on the healthy path would undo the change for both groups: Next
  * opts a route out of static rendering the moment anything in its tree reads the
  * request, and the only symptom is the CPU bill.
  * `scripts/ci/check-website-render-modes.mjs` fails the build on the structural
@@ -136,6 +139,21 @@ export async function WebsiteChrome({
     // treatment loadEmailMessageSettings() already gets, and for the same
     // reason: keep the hot path's read set to what it actually renders.
   ]);
+  // Sekreton ALP-935: a failed theme read must never be stored in Next's full
+  // route cache. How Next handles this on each route: docs/SECURITY-ATTACK-SURFACE.md
+  // (Pre-Setup Gate). Do not catch connection(): its throw ends the render.
+  let showClubChrome = !theme.readFailed;
+  if (theme.readFailed) {
+    // Next reports this render with a generic message, so name the cause here.
+    console.warn("[ALP-935] website theme read failed; render not cached");
+    await connection();
+    try {
+      const method = (await headers()).get(REQUEST_METHOD_HEADER);
+      showClubChrome = method === "GET" || method === "HEAD";
+    } catch {
+      showClubChrome = false;
+    }
+  }
   // Sequenced after the module read on purpose (#2573): Admin -> Modules is the
   // master switch, so a club with analytics off performs no analytics query at all.
   // The resolver never throws — a read failure resolves to `null` and is logged —
@@ -180,7 +198,15 @@ export async function WebsiteChrome({
     // then repeat for 60 seconds (300 stale) after a two-second blip on a club
     // that launched years ago. So the holding screen is painted only when the
     // database positively reports an unfinished setup. A failed read falls
-    // through to the real site, whose own queries then fail honestly.
+    // through to the page children, with the club chrome only when the proxy
+    // stamped the request GET or HEAD (Sekreton ALP-937, above).
+    //
+    // That fall-through is bounded twice. The theme cache never stores a failed
+    // read (Sekreton ALP-933), so while a good answer is cached a blip keeps
+    // serving it. And a render that does see a failed read calls `connection()`
+    // above (Sekreton ALP-935), so it is never stored in Next's full route cache.
+    // For route behaviour, including requests the proxy answers before this
+    // render, see docs/SECURITY-ATTACK-SURFACE.md (Pre-Setup Gate).
     //
     // DB-first contact address (C6 #1985): resolved only when the pre-setup
     // fallback screen actually renders, so the hot path adds no extra query on
@@ -265,13 +291,13 @@ export async function WebsiteChrome({
         >
           {themeStyle}
           <SkipToMainLink />
-          <SiteBanners banners={siteBanners} />
-          <WebsiteHeader logoUrl={theme.logoUrl} logoDataUrl={theme.logoDataUrl} />
+          {showClubChrome && <SiteBanners banners={siteBanners} />}
+          {showClubChrome && <WebsiteHeader logoUrl={theme.logoUrl} logoDataUrl={theme.logoDataUrl} />}
           <main className="flex-1" id="main-content" tabIndex={-1}>
             {children}
           </main>
-          <WebsiteFooter logoUrl={theme.logoUrl} logoDataUrl={theme.logoDataUrl} />
-          <AnalyticsConsent config={analyticsConfig} nonce={nonce} />
+          {showClubChrome && <WebsiteFooter logoUrl={theme.logoUrl} logoDataUrl={theme.logoDataUrl} />}
+          {showClubChrome && <AnalyticsConsent config={analyticsConfig} nonce={nonce} />}
           {/* Public help widget: hardcoded llmEnabled=false; hides itself while the
               AnalyticsConsent banner occupies the same bottom corner. */}
           <HelpWidgetPublic />
