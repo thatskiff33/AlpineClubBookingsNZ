@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BookingEventType, BookingStatus } from "@prisma/client";
 import {
+  findPaidEvent,
   resolveBookingNarrative,
   type NarrativeBooking,
   type NarrativeEvent,
@@ -611,19 +612,30 @@ describe("resolveBookingNarrative", () => {
     // A joiner's booking the group organiser paid for by card is refunded to the
     // ORGANISER's card. Its settle writes MEMBER_PAID with no amount
     // (`group-settlement.ts`), so it never reaches the card branch: it is never
-    // told the refund goes back to "your" payment method.
+    // told the refund goes back to "your" payment method. ALP-941 (owner
+    // decision 1, 18 Dec 2026): it is told a payment was recorded for the
+    // booking - never that none was taken, and never that the joiner paid.
     it("never tells an organiser-paid joiner the refund goes to their own payment method", () => {
-      const message = resolveBookingNarrative({
+      const narrative = resolveBookingNarrative({
         club: CLUB,
+        paymentTaken: { amountCents: 4500 },
+        cancellationDetailsShown: true,
         booking: booking({ status: "CANCELLED" }),
         events: [
           event(BookingEventType.MEMBER_PAID, "2026-05-02T00:00:00.000Z", { reason: "Settled by the group organiser as part of the combined group bill" }),
           cardCancel(0)[1]!,
         ],
         cardRefundState: "on-its-way",
-      }, CLUB_FORMAT_TEST).message;
+      }, CLUB_FORMAT_TEST);
+      const { message } = narrative;
+      expect(narrative.state).toBe("cancelled_post_payment");
+      expect(message).toBe(
+        "This booking for 1 Aug 2026 to 3 Aug 2026 was cancelled on 5 May 2026. A payment of $45.00 had been recorded for it. The booking's cancellation details show what was returned.",
+      );
+      expect(message).not.toContain("No payment had been taken");
       expect(message).not.toContain("your original payment method");
       expect(message).not.toContain("your card");
+      expect(message).not.toMatch(/you paid|after paying|your payment/i);
     });
   });
 
@@ -784,5 +796,129 @@ describe("resolveBookingNarrative with the owner's credit hidden (#3991)", () =>
     const hidden = resolve([], true, covered);
     expect(hidden.state).toBe("nothing_to_pay");
     expect(hidden.message).not.toMatch(/credit/i);
+  });
+});
+
+// ALP-941: a cancelled booking can hold a payment that took money and still
+// have no payment event - `BookingEvent` began on 14 June 2026 with no
+// backfill, and an organiser-paid joiner's settle records no amount. The
+// headline then said "No payment had been taken, so there is nothing to
+// refund" beside a Cancellation Outcome showing the refund. `paymentTaken` is
+// the one rule's answer (`bookingPaymentTaken`), handed in by both callers.
+describe("a cancelled booking with a payment on record and no payment event (ALP-941)", () => {
+  const TAKEN = { amountCents: 100 };
+  const narrate = (events: NarrativeEvent[], more: { paymentTaken?: { amountCents: number } | null; cancellationDetailsShown?: boolean } = {}) =>
+    resolveBookingNarrative({
+      club: CLUB,
+      booking: booking({ status: "CANCELLED" }),
+      events,
+      paymentTaken: more.paymentTaken === undefined ? TAKEN : more.paymentTaken,
+      cancellationDetailsShown: more.cancellationDetailsShown ?? true,
+    }, CLUB_FORMAT_TEST);
+
+  it("says a payment was recorded, never that none was taken, when the booking has no events at all", () => {
+    const result = narrate([]);
+
+    expect(result.state).toBe("cancelled_post_payment");
+    expect(result.headline).toBe("Booking cancelled");
+    expect(result.message).toBe(
+      "This booking for 1 Aug 2026 to 3 Aug 2026 was cancelled. A payment of $1.00 had been recorded for it. The booking's cancellation details show what was returned.",
+    );
+    expect(result.message).not.toContain("No payment had been taken");
+    expect(result.message).not.toMatch(/nothing to refund/i);
+  });
+
+  it("dates the cancellation from its event and names no refund figure, though a refund event exists", () => {
+    const result = narrate([
+      event(BookingEventType.CANCELLED, "2026-05-05T00:00:00.000Z", {
+        snapshot: { refundMethod: "card", refundPercentage: 90, paidAmountCents: 100, settledAmountCents: 90, retainedAmountCents: 10 },
+      }),
+      event(BookingEventType.REFUNDED, "2026-05-06T00:00:00.000Z", { amountCents: 90 }),
+    ]);
+
+    expect(result.message).toBe(
+      "This booking for 1 Aug 2026 to 3 Aug 2026 was cancelled on 5 May 2026. A payment of $1.00 had been recorded for it. The booking's cancellation details show what was returned.",
+    );
+    // The one figure is the payment. What went back, and where, is the
+    // Cancellation Outcome's to say: this sentence cannot tell whose refund an
+    // event records (#2008, #3340, #3827).
+    expect(result.message.match(/\$\d/g)).toHaveLength(1);
+    expect(result.message).not.toMatch(/refunded|retained|credit/i);
+  });
+
+  it("names no refund when the only refund event is outside the booking's settlement", () => {
+    const result = narrate([
+      event(BookingEventType.CANCELLED, "2026-05-05T00:00:00.000Z"),
+      event(BookingEventType.REFUNDED, "2026-05-03T00:00:00.000Z", {
+        amountCents: 5000,
+        snapshot: {
+          kind: DUPLICATE_CAPTURE_REFUND_EVENT_KIND,
+          duplicatePaymentIntentId: "pi_link_dup",
+          settledPaymentIntentId: "pi_auto_charge",
+          refundedAmountCents: 5000,
+        },
+      }),
+    ]);
+
+    expect(result.message).not.toContain("$50.00");
+    expect(result.message).not.toMatch(/refunded/i);
+    expect(result.message).toContain("A payment of $1.00 had been recorded for it.");
+  });
+
+  it("never says the reader paid, or names their card: an organiser-paid joiner reads it too", () => {
+    const { message } = narrate([event(BookingEventType.CANCELLED, "2026-05-05T00:00:00.000Z")]);
+    expect(message).not.toMatch(/\byou(r)?\b/i);
+    expect(message).not.toMatch(/card/i);
+  });
+
+  it("does not point at cancellation details on a page that shows none (the payment link)", () => {
+    const result = narrate([event(BookingEventType.CANCELLED, "2026-05-05T00:00:00.000Z")], { cancellationDetailsShown: false });
+
+    expect(result.message).toBe(
+      "This booking for 1 Aug 2026 to 3 Aug 2026 was cancelled on 5 May 2026. A payment of $1.00 had been recorded for it. Ask the club if you need to know what was returned.",
+    );
+    expect(result.message).not.toMatch(/cancellation details/i);
+  });
+
+  it("still says no payment had been taken when the rule says none was", () => {
+    const result = narrate([event(BookingEventType.CANCELLED, "2026-05-05T00:00:00.000Z")], { paymentTaken: null });
+
+    expect(result.state).toBe("cancelled_pre_payment");
+    expect(result.message).toContain("No payment had been taken, so there is nothing to refund.");
+  });
+
+  it("keeps the full post-payment story when the payment event exists", () => {
+    const result = narrate(
+      [
+        event(BookingEventType.MEMBER_PAID, "2026-05-02T00:00:00.000Z", { amountCents: 12000 }),
+        event(BookingEventType.CANCELLED, "2026-05-05T00:00:00.000Z"),
+        event(BookingEventType.REFUNDED, "2026-05-06T00:00:00.000Z", { amountCents: 9000 }),
+      ],
+      { paymentTaken: { amountCents: 12000 } },
+    );
+
+    expect(result.message).toContain("after paying $120.00 on 2 May 2026");
+    expect(result.message).not.toContain("had been recorded for it");
+  });
+
+  it("leaves a declined request as it was", () => {
+    const declined = resolveBookingNarrative({
+      club: CLUB,
+      booking: booking({ status: "CANCELLED", adminReviewStatus: "REJECTED" }),
+      events: [],
+      paymentTaken: TAKEN,
+      cancellationDetailsShown: true,
+    }, CLUB_FORMAT_TEST);
+    expect(declined.state).toBe("declined");
+  });
+});
+
+describe("findPaidEvent: the one finder of a booking's payment event (ALP-941)", () => {
+  it("prefers a payment event that names an amount, else any, else none", () => {
+    const bare = event(BookingEventType.MEMBER_PAID, "2026-05-01T00:00:00.000Z");
+    const amount = event(BookingEventType.NON_MEMBER_CONFIRMED, "2026-05-02T00:00:00.000Z", { amountCents: 12000 });
+    expect(findPaidEvent([bare, amount])).toBe(amount);
+    expect(findPaidEvent([bare])).toBe(bare);
+    expect(findPaidEvent([event(BookingEventType.CANCELLED, "2026-05-05T00:00:00.000Z")])).toBeUndefined();
   });
 });

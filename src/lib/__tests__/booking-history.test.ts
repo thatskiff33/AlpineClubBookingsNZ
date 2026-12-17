@@ -254,42 +254,194 @@ describe("buildBookingHistoryItems", () => {
       ],
     }, CLUB_FORMAT_TEST);
 
+    // ALP-941: nothing stored says when the extra was collected, so its row
+    // says so and takes the payment's creation as its place - no longer the
+    // payment's last edit (4 Apr 13:00 here), which put it above the change
+    // that raised it.
     expect(items.map((item) => item.title)).toEqual([
       "Booking cancelled",
       "Refund appeal approved",
       "Refund appeal submitted",
-      "Additional payment recorded",
       "Dates Changed",
       "Payment successful",
+      "Additional payment recorded (date unknown)",
       "Booking created",
     ]);
 
     expect(items[0].category).toBe("Booking");
     expect(items[1].amountDisplay).toBe("$30.00");
-    expect(items[4].amountDisplay).toBe("+$25.00");
-    expect(items[4].detail).toContain("Change fee applied: $10.00.");
+    expect(items[3].amountDisplay).toBe("+$25.00");
+    expect(items[3].detail).toContain("Change fee applied: $10.00.");
   });
 
-  it("falls back to the payment updated timestamp when no success audit exists", () => {
-    const items = buildBookingHistoryItems({
-      audience: "member",
-      createdAt: new Date("2026-04-01T09:00:00Z"),
-      payment: {
-        status: "SUCCEEDED",
-        amountCents: 9000,
-        refundedAmountCents: 0,
-        additionalAmountCents: 0,
-        additionalPaymentStatus: null,
-        createdAt: new Date("2026-04-01T09:00:00Z"),
-        updatedAt: new Date("2026-04-08T14:00:00Z"),
-      },
-      modifications: [],
-      refundRequests: [],
-      auditLogs: [],
-    }, CLUB_FORMAT_TEST);
+  /*
+    ALP-941. A booking can hold a payment that took money and have no
+    `booking.payment.confirmed` audit row: the Stripe webhook and a
+    hand-recorded settle write none. The timeline then shows one fallback row
+    for the payment. It was dated by the payment record's last edit, so every
+    later touch (a refund, a Xero link, a reminder stamp) marched it to the top,
+    above the cancellation that came after it.
 
-    expect(items[0].title).toBe("Payment recorded");
-    expect(items[0].occurredAt.toISOString()).toBe("2026-04-08T14:00:00.000Z");
+    Whether to show the row is the one rule's answer (`bookingPaymentTaken`),
+    handed in as `paymentTaken` - never this builder's own reading of the
+    payment's status. Its time is the booking's payment event when there is
+    one; with none, nothing stored says when the money was taken, and the row
+    says exactly that.
+  */
+  describe("the fallback payment row (ALP-941)", () => {
+    const CREATED = new Date("2026-04-10T01:00:00Z");
+    const LAST_EDIT_FREE_PAYMENT = {
+      status: "REFUNDED",
+      amountCents: 100,
+      refundedAmountCents: 100,
+      additionalAmountCents: 0,
+      additionalPaymentStatus: null,
+      // Created in the same instant as the booking: the tie the row must win.
+      createdAt: CREATED,
+    };
+    const CANCELLED_AND_APPEALED = {
+      refundRequests: [
+        {
+          id: "refund-1",
+          status: "APPROVED" as const,
+          reason: "Asked for the rest back.",
+          requestedAmountCents: 10,
+          approvedAmountCents: 10,
+          adminNotes: null,
+          createdAt: new Date("2026-04-13T00:00:00Z"),
+          reviewedAt: new Date("2026-04-14T00:00:00Z"),
+        },
+      ],
+      auditLogs: [
+        { id: "audit-cancel", action: "booking.cancel", details: null, createdAt: new Date("2026-04-12T00:00:00Z") },
+      ],
+    };
+
+    it("with no stored payment time, says the date is unknown and sits below the cancellation", () => {
+      const items = buildBookingHistoryItems({
+        audience: "member",
+        createdAt: CREATED,
+        payment: LAST_EDIT_FREE_PAYMENT,
+        paymentTaken: { amountCents: 100, paidAt: null },
+        modifications: [],
+        ...CANCELLED_AND_APPEALED,
+      }, CLUB_FORMAT_TEST);
+
+      expect(items.map((item) => item.title)).toEqual([
+        "Refund appeal approved",
+        "Refund appeal submitted",
+        "Booking cancelled",
+        "Payment on record (date unknown)",
+        "Booking created",
+      ]);
+      expect(items[3]).toMatchObject({
+        id: "payment-fallback-success",
+        dateUnknown: true,
+        amountDisplay: "$1.00",
+        tone: "success",
+      });
+      // Every other row has a real time.
+      expect(items.filter((item) => item.dateUnknown).map((item) => item.id)).toEqual(["payment-fallback-success"]);
+    });
+
+    it("with the booking's payment event, is dated by it and keeps its title", () => {
+      const items = buildBookingHistoryItems({
+        audience: "member",
+        createdAt: CREATED,
+        // The payment record was created with the booking; the money came later.
+        payment: LAST_EDIT_FREE_PAYMENT,
+        paymentTaken: { amountCents: 100, paidAt: new Date("2026-04-11T03:00:00Z") },
+        modifications: [],
+        ...CANCELLED_AND_APPEALED,
+      }, CLUB_FORMAT_TEST);
+
+      const row = items.find((item) => item.id === "payment-fallback-success");
+      expect(row).toMatchObject({ title: "Payment recorded", amountDisplay: "$1.00" });
+      expect(row?.dateUnknown).toBeUndefined();
+      expect(row?.occurredAt.toISOString()).toBe("2026-04-11T03:00:00.000Z");
+      expect(items.map((item) => item.title)).toEqual([
+        "Refund appeal approved",
+        "Refund appeal submitted",
+        "Booking cancelled",
+        "Payment recorded",
+        "Booking created",
+      ]);
+    });
+
+    it("shows no row when the rule says no payment was taken, whatever the payment's status", () => {
+      // #3924: a never-paid Internet Banking payment a Xero credit note folded
+      // to PARTIALLY_REFUNDED. Its status alone used to earn it a row.
+      const items = buildBookingHistoryItems({
+        audience: "member",
+        createdAt: CREATED,
+        payment: { ...LAST_EDIT_FREE_PAYMENT, status: "PARTIALLY_REFUNDED", refundedAmountCents: 40 },
+        paymentTaken: null,
+        modifications: [],
+        refundRequests: [],
+        auditLogs: [],
+      }, CLUB_FORMAT_TEST);
+
+      expect(items.map((item) => item.title)).toEqual(["Booking created"]);
+    });
+
+    it("shows no fallback row beside the audit row that already records the payment", () => {
+      const items = buildBookingHistoryItems({
+        audience: "member",
+        createdAt: CREATED,
+        payment: LAST_EDIT_FREE_PAYMENT,
+        paymentTaken: { amountCents: 100, paidAt: null },
+        modifications: [],
+        refundRequests: [],
+        auditLogs: [
+          { id: "audit-payment", action: "booking.payment.confirmed", details: JSON.stringify({ amountCents: 100 }), createdAt: new Date("2026-04-11T03:00:00Z") },
+        ],
+      }, CLUB_FORMAT_TEST);
+
+      expect(items.map((item) => item.title)).toEqual(["Payment successful", "Booking created"]);
+    });
+
+    // The three sibling rows were dated by the same last edit (owner decision
+    // 2, 18 Dec 2026: all four are fixed together).
+    it.each([
+      ["a failed payment", { status: "FAILED" }, "payment-fallback-failure", "Payment failed (date unknown)", "2026-04-10T01:00:00.000Z"],
+      [
+        "an extra payment that was collected",
+        { status: "SUCCEEDED", additionalAmountCents: 2500, additionalPaymentStatus: "SUCCEEDED", latestAdditionalTransactionCreatedAt: new Date("2026-04-11T00:00:00Z") },
+        "payment-fallback-additional-success",
+        "Additional payment recorded (date unknown)",
+        "2026-04-11T00:00:00.000Z",
+      ],
+      [
+        "an extra payment that failed",
+        { status: "SUCCEEDED", additionalAmountCents: 2500, additionalPaymentStatus: "FAILED", latestAdditionalTransactionCreatedAt: new Date("2026-04-11T00:00:00Z") },
+        "payment-fallback-additional-failure",
+        "Additional payment failed (date unknown)",
+        "2026-04-11T00:00:00.000Z",
+      ],
+      [
+        "an extra payment whose request has no ledger row",
+        { status: "SUCCEEDED", additionalAmountCents: 2500, additionalPaymentStatus: "FAILED" },
+        "payment-fallback-additional-failure",
+        "Additional payment failed (date unknown)",
+        "2026-04-10T01:00:00.000Z",
+      ],
+    ] as const)("%s with no audit row says its date is unknown and stays below a later cancellation", (_label, payment, id, title, sortedAt) => {
+      const items = buildBookingHistoryItems({
+        audience: "member",
+        createdAt: CREATED,
+        payment: { ...LAST_EDIT_FREE_PAYMENT, refundedAmountCents: 0, ...payment },
+        paymentTaken: null,
+        modifications: [],
+        ...CANCELLED_AND_APPEALED,
+      }, CLUB_FORMAT_TEST);
+
+      const row = items.find((item) => item.id === id);
+      expect(row).toMatchObject({ title, dateUnknown: true });
+      expect(row?.occurredAt.toISOString()).toBe(sortedAt);
+      const titles = items.map((item) => item.title);
+      expect(titles.indexOf(title)).toBeGreaterThan(titles.indexOf("Booking cancelled"));
+      expect(titles.at(-1)).toBe("Booking created");
+    });
   });
 
   /*
