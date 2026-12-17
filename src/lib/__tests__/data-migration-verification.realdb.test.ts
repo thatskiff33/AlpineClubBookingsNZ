@@ -126,7 +126,7 @@ describe("data-migration verification wiring (#2418)", () => {
     const job = jobBlock(workflow, CI_JOB_ID);
     expect(job, `ci.yml has no ${CI_JOB_ID} job`).not.toBe("");
     expect(job).toContain("services:");
-    expect(job).toContain("image: postgres:16-alpine");
+    expect(job).toContain("image: public.ecr.aws/docker/library/postgres:16-alpine");
     expect(job).toContain(THIS_SUITE);
     expect(job).toContain(DATABASE_URL_ENV);
     // A green structural test must also mean the job still BLOCKS. `continue-on-
