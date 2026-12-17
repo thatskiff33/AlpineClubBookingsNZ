@@ -447,7 +447,7 @@ Two env vars carry the keys, and they flow into the stack differently:
 ## Email capture (mailpit)
 
 The staging stack runs a **mailpit** SMTP capture container
-(`docker-compose.staging.yml`, image `axllent/mailpit`) so the email-code
+(`docker-compose.staging.yml`, image `ghcr.io/axllent/mailpit`) so the email-code
 two-factor spec can enroll and re-login for real: the app relays every outbound
 message to mailpit and the spec reads the emitted code back over mailpit's HTTP
 API. No live mail provider is ever contacted — mailpit accepts any SMTP
@@ -511,6 +511,20 @@ The `two-factor` module is already enabled for the run by
 **blocking gate** — a red E2E job fails the workflow (promoted from advisory in
 #1315 after a stable green window on `main`). Check the failing shard's log and
 its `playwright-report-<run>-shard-<n>` artifact when it goes red.
+
+Staging pulls PostgreSQL from `public.ecr.aws/docker/library/postgres` and
+Mailpit from the publisher's `ghcr.io/axllent/mailpit`. Forks use the same
+public images without secrets. CI also pulls PostgreSQL before job steps:
+two services in `migration-drift`, one each in `advisory-lock-races`,
+`data-migration-verification` and every shard of `realdb-all`.
+
+The registry change is for availability only; the digest pins the content.
+Before a bump, use `docker buildx imagetools inspect <repository>:<new-tag>`
+at each source. Compare the top-level index digest (not the `linux/amd64`
+child digest) with the reviewed upstream pin, then inspect `<repository>@<digest>`
+to confirm it is available. If they differ or the lookup fails, stop. Do not
+fall back to a tag or another registry. Keep the staging and CI PostgreSQL
+pins in step with `docker-compose.yml`; production still uses its original source.
 
 ### How a run is laid out (#4397)
 
