@@ -1,3 +1,3 @@
 - The member-money journal records a group organiser's combined payment once and applies the shares to the places it paid for. Bank receipts use the Xero payment day when available. Group card payments match their receipt in Stripe clearing so the fee can post once.
 - Each payment on a later organiser invoice has its own receipt key, `organiser-extra-receipt:<row>`. This does not change what the club charges or sends to Xero.
-- Hand-backs paid from later-invoice cash use that row's own receipt, including older booking receipts. If a reversal must wait, the replacement row can remain without a receipt until a later sync. The receipt census lists the gap.
+- Hand-backs paid from later-invoice cash use that row's own receipt, including older booking receipts. If a reversal must wait, the replacement payment stays without a receipt until the sync that makes the reversal, which records it once. Until then the receipt census lists the gap.
