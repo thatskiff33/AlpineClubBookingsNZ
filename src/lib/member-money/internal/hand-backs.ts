@@ -20,7 +20,7 @@ import {
   refundObligationChain,
   writeWithLiveCharge,
 } from "./refund-family";
-import { postRefundObligation, refundDebtor } from "./refund-obligations";
+import { postRefundObligation, refundDebtor, withdrawRefundObligation } from "./refund-obligations";
 import { closeOutRevenue, postCloseOut } from "./refund-closes";
 import { LEDGER_ROWS_OLDEST_FIRST } from "../../payment-ledger-order";
 
@@ -126,6 +126,45 @@ async function lastReversedHandBackObligation(tx: Db, taskId: string): Promise<{
   if (!reversed) return null;
   const goodwill = await tx.memberMoneyLine.count({ where: { journalId: reversed.journalId, account: "GOODWILL" } });
   return { eventKey: reversed.eventKey, concession: goodwill > 0 };
+}
+
+/**
+ * ALP-907 (owner decision, 18 Dec 2026): a cancellation's hand-back reopened for less than it was dismissed at, because
+ * the payment has only that much cash still free, owes only that. Called after the restore, with the reopen's status
+ * claim and under its locks, when the restore left a live debt (a kept hand-back's close-out reversed, or a reduced
+ * one's rest restored): what is open drops to `amountCents`.
+ * - Nothing has paid the debt: it is withdrawn whole and posted again for `amountCents` at the chain's next key, with
+ *   the legs it carried, so it is still a whole debt that every later door can withdraw, close out or pay.
+ * - A lost dispute already reduced it: the excess is withdrawn as a part (`handBackReopenedForLess`), beside the
+ *   reductions, which stay.
+ * Returns whether anything posted: nothing when the journal holds no live debt for the task, or it is open for no more.
+ */
+export async function lowerReopenedHandBackObligation(tx: Db, context: BookingJournalContext, input: {
+  bookingId: string;
+  taskId: string;
+  amountCents: number;
+  actorMemberId: string;
+  reason: string;
+}): Promise<boolean> {
+  if (isBookingJournalInactive(context)) return false;
+  if (!(await eventPosted(tx, memberMoneyEventKeys.bookingCharge(input.bookingId)))) return false;
+  await lockMemberMoneyPayment(tx, input.bookingId);
+  const { live } = await refundObligationChain(tx, "hand-back", input.taskId);
+  if (!live) return false;
+  const state = await readMemberMoneyApplicationState(tx, input.bookingId);
+  const excessCents = refundFamilyOpenCents(state, live) - input.amountCents;
+  if (excessCents <= 0) return false;
+  const withdrawal = { bookingId: input.bookingId, scope: "hand-back" as const, id: input.taskId, actorMemberId: input.actorMemberId,
+    reason: input.reason, senderKeyPrefix: `hand-back-reopen:${input.taskId}` };
+  if ((memberMoneyApplicationTotals(state).families.get(live)?.paid ?? 0) > 0) {
+    const eventKey = memberMoneyEventKeys.handBackReopenedForLess(await memberMoneyChainTip(tx, memberMoneyEventKeys.handBackRestWithdrawn(input.taskId)));
+    return withdrawRefundObligation(tx, context, { ...withdrawal, part: { eventKey, amountCents: excessCents, debtorRead: "booking-row" } });
+  }
+  await withdrawRefundObligation(tx, context, withdrawal);
+  const reversed = await lastReversedHandBackObligation(tx, input.taskId);
+  await postRefundObligation(tx, context, { bookingId: input.bookingId, scope: "hand-back", id: input.taskId, amountCents: input.amountCents,
+    origin: "OFFICER", actorMemberId: input.actorMemberId, debtorRead: "booking-row", concession: reversed?.concession, reason: input.reason });
+  return true;
 }
 
 /** The live hand-back debt for this task, or the review debt a by-hand review posted in the same completion. */

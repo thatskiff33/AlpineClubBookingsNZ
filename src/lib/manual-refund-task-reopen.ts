@@ -89,7 +89,9 @@ import { CLEARED_FOUR_WAY_STATE, hasUnfinishedReopen, UnfinishedReopenError } fr
  * It takes and pays no money, writes no allocation, sends no email, touches no
  * provider, and does not re-price the booking. What it does undo is the
  * dismissal's own journal record (#5355, `restoreReopenedHandBackDebt`): a
- * withdrawn debt is restored and a "club keeps" close-out is reversed. The closure's own `note` is left exactly as
+ * withdrawn debt is restored and a "club keeps" close-out is reversed. A cancellation's own hand-back whose payment
+ * has less cash still free than it was dismissed at goes back for that smaller amount (ALP-907, `reopenForLess`); no
+ * other reopen changes an amount. The closure's own `note` is left exactly as
  * the dismissing officer wrote it - it is their record of why, and overwriting
  * it with the reopen's reason would destroy the thing being questioned. The
  * reopen's reason goes in the audit entry, which is where "who undid what, and
@@ -152,6 +154,14 @@ export const REOPEN_EXCEEDS_CASH_ORGANISER_MESSAGE =
 function reopenExceedsCashMessage(booking: Parameters<typeof bankTransferRefundPayee>[0]): string {
   return bankTransferRefundPayee(booking) === "organiser" ? REOPEN_EXCEEDS_CASH_ORGANISER_MESSAGE : REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE;
 }
+
+/**
+ * ALP-907 (owner decision, 18 Dec 2026; `INV-PAY-118`): a late win never changes an amount by itself. Where only part
+ * of a cancellation's own hand-back is still free on its payment the app leaves it, and the alert says an officer's
+ * reopen puts it back for that part.
+ */
+export const LATE_WIN_REOPEN_PART_FREE_MESSAGE =
+  "Only part of the money it would return is still free on its payment, so the app left it for an officer: putting it back on the queue by hand reopens it for that smaller amount.";
 
 export const REOPEN_RACED_MESSAGE =
   "This item changed while you were putting it back — refresh and try again.";
@@ -264,13 +274,16 @@ export async function reopenManualRefundTask({
   // `INV-LOCK-004`: a journal hand-back's restored debt (#5197, #5480) posts on the journal read before the transaction.
   const { journal } = await resolveBookingDoorClock();
   return prisma.$transaction(async (tx) => {
-    const task = await reopenInTransaction(tx, journal, taskId, { by: "officer", actingMemberId, note: trimmedNote });
-    if (task === "already-open") throw new ManualBookingPaymentError(REOPEN_ALREADY_OPEN_MESSAGE, 409);
+    const reopened = await reopenInTransaction(tx, journal, taskId, { by: "officer", actingMemberId, note: trimmedNote });
+    if (reopened === "already-open") throw new ManualBookingPaymentError(REOPEN_ALREADY_OPEN_MESSAGE, 409);
+    const { task, forLess } = reopened;
     return {
       taskId: task.id,
       bookingId: task.bookingId,
       kind: task.kind,
       status: ManualRefundTaskStatus.OPEN,
+      // ALP-907: set when it went back for less than it was dismissed at, so the officer is told the amounts and why.
+      reopenedForLess: forLess ? { ...forLess, payee: bankTransferRefundPayee(task.booking) } : null,
     };
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
@@ -290,9 +303,9 @@ export async function reopenHandBackAfterLateWin({ taskId, disputeId }: { taskId
   const { journal } = await resolveBookingDoorClock();
   return prisma.$transaction(async (tx) => {
     await setTransactionLockTimeout(tx, LATE_WIN_REOPEN_LOCK_TIMEOUT_MS);
-    const task = await reopenInTransaction(tx, journal, taskId, { by: "late-win", disputeId });
-    if (task === "already-open") return "already-open";
-    const key = stripeDisputeLateWinReopenKey(disputeId, task.id);
+    const reopened = await reopenInTransaction(tx, journal, taskId, { by: "late-win", disputeId });
+    if (reopened === "already-open") return "already-open";
+    const key = stripeDisputeLateWinReopenKey(disputeId, reopened.task.id);
     await tx.alertCooldown.upsert({ where: { key }, create: { key, lastAlertedAt: new Date() }, update: {} });
     return "reopened";
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
@@ -365,14 +378,15 @@ async function finishUnfinishedReopen(taskId: string, actingMemberId: string): P
  * the task read, then for a journal hand-back (#5197, #5480) its booking row, and the task re-read under it; then a
  * dispute-loss hand-back's Payment row and the booking's disputes, or an appeal's hand-back's Payment row: exactly
  * the order its completion and dismissal take (`lock(1)`, booking row, Payment row), and the restored debt reads its
- * debtor under that booking row.
+ * debtor under that booking row. Returns the task as it was dismissed and, when it went back for less (ALP-907), both
+ * amounts.
  */
 async function reopenInTransaction(
   tx: Prisma.TransactionClient,
   journal: BookingJournalContext,
   taskId: string,
   reopenBy: ReopenBy,
-): Promise<ReopenTask | "already-open"> {
+): Promise<{ task: ReopenTask; forLess: ReopenedForLess | null } | "already-open"> {
   /*
     `INV-LOCK-001`/`INV-LOCK-002`: the global settlement cohort, taken FIRST and
     before the read, because `DISMISSED -> OPEN` puts settlement money back in
@@ -425,10 +439,7 @@ async function reopenInTransaction(
     if (dismissal === "counted") throw new ReopenCountedByCancellationError(editRefundHandBackReopenAfterCancelMessage(task.booking)); // #3949
   }
   // #3827 (`INV-PAY-117`, `INV-PAY-118`): never promise back more cash than the payment still has free.
-  const ceiling = await reopenCashCeiling(tx, task);
-  if (ceiling !== null && (task.amountCents ?? 0) > ceiling) {
-    throw new ManualBookingPaymentError(reopenExceedsCashMessage(task.booking), 409);
-  }
+  const forLess = reopenForLess(task, await reopenCashCeiling(tx, task), reopenBy);
 
   /*
     The same status-fenced conditional update the closure uses, in the other
@@ -442,10 +453,14 @@ async function reopenInTransaction(
     would otherwise be handed the officer whose decision has just been undone.
     `note` is NOT cleared - see the module docblock.
 
-    `amountCents` and `settlementDirection` are not touched either. A dismissal
-    writes neither, so there is nothing of a closure's on those columns to
-    undo; a task raised with a proposed amount keeps it, which is the state it
-    was in before it was dismissed.
+    `settlementDirection` is not touched either, and nor is `amountCents` except
+    as below. A dismissal writes neither, so there is nothing of a closure's on
+    those columns to undo; a task raised with a proposed amount keeps it, which
+    is the state it was in before it was dismissed.
+
+    ALP-907 (owner decision, 18 Dec 2026): a cancellation's own that goes back
+    for less carries that amount from this same claim, so no reader ever sees it
+    open at the amount it was dismissed at.
   */
   const claimed = await tx.manualRefundTask.updateMany({
     where: { id: task.id, status: ManualRefundTaskStatus.DISMISSED },
@@ -456,6 +471,7 @@ async function reopenInTransaction(
       // #5355: the outcome described the dismissal undone here, and a "not now" before it was overtaken by that
       // dismissal; the audit entries keep both.
       ...CLEARED_FOUR_WAY_STATE,
+      ...(forLess ? { amountCents: forLess.reopenedCents, raisedAmountCents: forLess.raisedCents } : {}),
     },
   });
   if (claimed.count === 0) {
@@ -466,23 +482,54 @@ async function reopenInTransaction(
     task,
     origin: reopenBy.by === "officer" ? "OFFICER" : "STRIPE",
     actorMemberId: reopenBy.by === "officer" ? reopenBy.actingMemberId : null,
+    reopenedForLess: forLess && reopenBy.by === "officer" ? { amountCents: forLess.reopenedCents, actorMemberId: reopenBy.actingMemberId } : null,
   });
 
   await recordManualRefundTaskReopenAudit({
-    task,
+    // The amounts the reopened task carries; one that went back for less also records what it was dismissed at.
+    task: forLess ? { ...task, amountCents: forLess.reopenedCents, raisedAmountCents: forLess.raisedCents } : task,
     subjectMemberId: bookingOwner(task.booking).memberId,
     actingMemberId: reopenBy.by === "officer" ? reopenBy.actingMemberId : null,
     ...(reopenBy.by === "officer"
-      ? { summary: "Dismissed booking money task put back on the queue", details: reopenBy.note }
+      ? {
+          summary: forLess
+            ? "Dismissed booking money task put back on the queue for less: only that much of its payment's cash is still free"
+            : "Dismissed booking money task put back on the queue",
+          details: reopenBy.note,
+          extraMetadata: {
+            ...(task.dismissalOutcome ? { dismissalOutcome: task.dismissalOutcome } : {}),
+            ...(forLess ? { dismissedAmountCents: forLess.dismissedCents, reopenedAmountCents: forLess.reopenedCents } : {}),
+          },
+        }
       : {
           summary: "Disputed card payment's hand-back put back on the queue: Stripe reports the lost dispute won",
           details: `Stripe dispute ${reopenBy.disputeId} was recorded lost, and this hand-back was dismissed because the cardholder had the money back. Stripe now reports the dispute won, so the club holds the money again and owes the member.`,
           extraMetadata: { lateWinDisputeId: reopenBy.disputeId },
         }),
-    ...(task.dismissalOutcome && reopenBy.by === "officer" ? { extraMetadata: { dismissalOutcome: task.dismissalOutcome } } : {}),
     store: tx,
   });
-  return task;
+  return { task, forLess };
+}
+
+/** ALP-907: a reopen for less than the task was dismissed at, and the raised amount that keeps its reductions as they were. */
+type ReopenedForLess = { dismissedCents: number; reopenedCents: number; raisedCents: number | null };
+
+/**
+ * #3827, ALP-907 (`INV-PAY-117`, `INV-PAY-118`): what the cash ceiling does to a reopen. Within it, or uncapped: null,
+ * and the task goes back as it was dismissed. Past it, a cancellation's own goes back for what the payment still has
+ * free (owner decision, 18 Dec 2026), and is refused only when nothing is. An edit's and an appeal's are refused past
+ * it, as before. A late win is refused too (`LATE_WIN_REOPEN_PART_FREE_MESSAGE`).
+ *
+ * `raisedAmountCents` drops by the same cents: raised less still owed is what lost card disputes took off the task
+ * (`lossAppliedByTask`), and the cash an appeal has since promised is not a lost dispute.
+ */
+function reopenForLess(task: ReopenTask, ceiling: number | null, reopenBy: ReopenBy): ReopenedForLess | null {
+  const dismissedCents = task.amountCents ?? 0;
+  if (ceiling === null || dismissedCents <= ceiling) return null;
+  if (ceiling <= 0 || !isCancellationOwnHandBack(task)) throw new ManualBookingPaymentError(reopenExceedsCashMessage(task.booking), 409);
+  if (reopenBy.by === "late-win") throw new ManualBookingPaymentError(LATE_WIN_REOPEN_PART_FREE_MESSAGE, 409);
+  const raisedCents = task.raisedAmountCents === null ? null : Math.max(ceiling, task.raisedAmountCents - (dismissedCents - ceiling));
+  return { dismissedCents, reopenedCents: ceiling, raisedCents };
 }
 
 /**
@@ -496,7 +543,8 @@ async function reopenInTransaction(
  * - An approved appeal's (D-3813-7) and a cancellation's own (ALP-907): an appeal's approval ceiling
  *   (`refundAppealApprovalCeiling`): every open hand-back of any kind, the late-cash credit, (#4124) the card refunds
  *   still owed and (#4872) a live superseded capture's hold-back. A cancellation's dismissal freed its amount for an
- *   appeal, so an appeal approved since may have promised that cash; reopening it would promise the same money twice.
+ *   appeal, so an appeal approved since may have promised that cash; reopening it whole would promise the same money
+ *   twice, so it goes back for what is left (`reopenForLess`).
  *   Its Payment row was taken above with every dispute-loss hand-back's. On a payment that shows no capture an
  *   appeal's and an edit's ceilings read 0, so nothing can have promised its cash: left uncapped, as before.
  */

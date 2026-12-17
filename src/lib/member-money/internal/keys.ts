@@ -116,6 +116,12 @@ export const memberMoneyEventKeys = {
   /** The rest of a hand-back's debt, withdrawn when a reduced hand-back is dismissed (its debt is no longer whole). */
   handBackRestWithdrawn: (taskId: string) => key(`hand-back-rest-withdrawn:${part(taskId, "task")}`),
   /**
+   * ALP-907 (owner decision, 18 Dec 2026): a hand-back a lost dispute had already reduced, reopened for less than it
+   * was dismissed at. Named by the rest withdrawal its next dismissal would post (`handBackRestWithdrawn`'s chain tip
+   * once the reopen has reversed the last one), which names that reversal: one per reopen, so a replay finds its batch.
+   */
+  handBackReopenedForLess: (nextRestWithdrawal: MemberMoneyEventKey) => key(`hand-back-reopened-for-less|${nextRestWithdrawal}`),
+  /**
    * #5268 review: a dead card refund row's debt lowered by the developer's repair, named by the row and what explains
    * the lowering, sorted: procedure A names the Stripe refunds already on its charge, procedure B "closed". A further
    * lowering of one row needs a further refund, so each names a different set, and a replay finds its batch.

@@ -69,6 +69,7 @@ const mocks = vi.hoisted(() => ({
   lockBookingRow: vi.fn(),
   disputes: [] as { stripeDisputeId: string; status: string; amountCents: number; paymentId: string | null }[],
   restoreHandBackObligation: vi.fn(),
+  lowerReopenedHandBackObligation: vi.fn(),
   reverseHandBackCloseOut: vi.fn(),
   // A booking event after the dismissal: CANCELLED with no reason unless the test says otherwise.
   latestCancellation: null as { occurredAt: Date; type?: string; reason?: string | null } | null,
@@ -114,6 +115,7 @@ vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/member-money/doors")),
   resolveBookingDoorClock: async () => ({ zone: "Pacific/Auckland", journal: { journalActive: true } }),
   restoreHandBackObligation: (...a: unknown[]) => mocks.restoreHandBackObligation(...a),
+  lowerReopenedHandBackObligation: (...a: unknown[]) => mocks.lowerReopenedHandBackObligation(...a),
   reverseHandBackCloseOut: (...a: unknown[]) => mocks.reverseHandBackCloseOut(...a),
 }));
 
@@ -127,6 +129,7 @@ import {
   REOPEN_ONLY_OFFICER_DISMISSAL_MESSAGE,
   REOPEN_RACED_MESSAGE,
   LATE_WIN_REOPEN_NOT_WON_MESSAGE,
+  LATE_WIN_REOPEN_PART_FREE_MESSAGE,
   REOPEN_DISMISSAL_STATUS_UNRECORDED_MESSAGE,
   ReopenCountedByCancellationError,
   UNFINISHED_REOPEN_RACED_MESSAGE,
@@ -508,11 +511,14 @@ describe("reopening a dismissed EDIT refund hand-back (#3827, INV-PAY-117)", () 
 });
 
 /**
- * ALP-907 (`INV-PAY-118`, `INV-PAY-175`): a cancellation's own hand-back's dismissal frees its amount for a refund
- * appeal, whose ceiling nets only OPEN hand-backs. Reopened after an appeal promised that cash, it would promise the
- * same money twice, so it is capped at the appeal's own ceiling less a live superseded capture's hold-back, as the
- * approval reads it. MUTATION: removing the cancellation branch of `reopenCashCeiling` fails the first case; removing
- * its hold-back term fails the third.
+ * ALP-907 (`INV-PAY-118`, `INV-PAY-175`; owner decision, 18 Dec 2026): a cancellation's own hand-back's dismissal frees
+ * its amount for a refund appeal, whose ceiling nets only OPEN hand-backs. Reopened whole after an appeal promised
+ * that cash, it would promise the same money twice, so it goes back for what the appeal's own ceiling still allows
+ * (less a live superseded capture's hold-back, as the approval reads it) and is refused only when that is nothing.
+ * MUTATION (applied 18 Dec 2026, then undone): making `reopenForLess` answer null (the cap dropped) reopens the full
+ * $22.50 and fails the first six cases here, the organiser's two and the late win's; removing the cancellation branch
+ * of `reopenCashCeiling` fails the same; removing its hold-back term fails the fourth; dropping the `ceiling <= 0`
+ * refusal fails the second.
  */
 describe("reopening a cancellation's own dismissed hand-back (ALP-907, INV-PAY-118)", () => {
   /** C: the cancel's $22.50 hand-back on a $45.00 payment nothing has refunded, dismissed. */
@@ -528,55 +534,146 @@ describe("reopening a cancellation's own dismissed hand-back (ALP-907, INV-PAY-1
       booking: { memberId: "member-1", status: "CANCELLED", organisation: null },
     };
   }
+  const claimedAmounts = () => {
+    const { amountCents, raisedAmountCents } = mocks.updateMany.mock.calls[0]![0].data as { amountCents?: number; raisedAmountCents?: number | null };
+    return { amountCents, raisedAmountCents };
+  };
 
-  it("refuses once an appeal approved since the dismissal has promised that cash, and writes nothing", async () => {
+  it("goes back for the $15.00 still free once an appeal approved since has promised $30.00: task, debt and audit all carry it", async () => {
     mocks.findUnique.mockResolvedValue(dismissedCancellationHandBack());
     mocks.aggregate.mockResolvedValue({ _sum: { amountCents: 3000 } }); // the appeal's open hand-back
+    mocks.restoreHandBackObligation.mockResolvedValue("reposted");
 
-    await expect(reopen()).rejects.toMatchObject({ status: 409, message: REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE });
-    expect(mocks.updateMany).not.toHaveBeenCalled();
-    expect(mocks.restoreHandBackObligation).not.toHaveBeenCalled();
-    expect(mocks.createAuditLog).not.toHaveBeenCalled();
+    await expect(reopen()).resolves.toEqual({
+      taskId: "task-1", bookingId: "booking-1", kind: "CANCELLED_BOOKING_HAND_BACK", status: ManualRefundTaskStatus.OPEN,
+      reopenedForLess: { dismissedCents: 2250, reopenedCents: 1500, raisedCents: 1500, payee: "member" },
+    });
+
+    // The claim itself writes the smaller amount, fenced on DISMISSED like every reopen.
+    expect(mocks.updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: { id: "task-1", status: ManualRefundTaskStatus.DISMISSED },
+      data: expect.objectContaining({ status: ManualRefundTaskStatus.OPEN, amountCents: 1500, raisedAmountCents: 1500 }),
+    });
+    // Its debt is posted again at the smaller amount: nothing is left to lower.
+    expect(mocks.restoreHandBackObligation).toHaveBeenCalledExactlyOnceWith(tx, expect.anything(), expect.objectContaining({
+      bookingId: "booking-1", taskId: "task-1", amountCents: 1500, origin: "OFFICER", actorMemberId: "admin-1",
+    }));
+    expect(mocks.lowerReopenedHandBackObligation).not.toHaveBeenCalled();
+    // The audit row carries the reopened amount, and both amounts by name.
+    expect(mocks.createAuditLog).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      summary: "Dismissed booking money task put back on the queue for less: only that much of its payment's cash is still free",
+      metadata: expect.objectContaining({
+        amountCents: 1500, raisedAmountCents: 1500, dismissedAmountCents: 2250, reopenedAmountCents: 1500, dismissalOutcome: "RAISED_IN_ERROR",
+      }),
+    }), tx);
   });
 
-  it("CONTROL: reopens with nothing promised since, and when what is promised leaves exactly its amount free", async () => {
-    for (const promisedCents of [null, 2250]) {
+  it("is refused only when nothing is free: a ceiling of 0, or below it, writes nothing", async () => {
+    for (const promisedCents of [4500, 5000]) {
       mocks.findUnique.mockResolvedValue(dismissedCancellationHandBack());
       mocks.aggregate.mockResolvedValue({ _sum: { amountCents: promisedCents } });
 
-      await expect(reopen()).resolves.toMatchObject({ status: ManualRefundTaskStatus.OPEN });
+      await expect(reopen()).rejects.toMatchObject({ status: 409, message: REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE });
+    }
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+    expect(mocks.restoreHandBackObligation).not.toHaveBeenCalled();
+    expect(mocks.lowerReopenedHandBackObligation).not.toHaveBeenCalled();
+    expect(mocks.createAuditLog).not.toHaveBeenCalled();
+  });
+
+  it("goes back for one cent less, one cent over the boundary, and for one cent when one cent is free", async () => {
+    for (const [promisedCents, reopenedCents] of [[2251, 2249], [4499, 1]] as const) {
+      mocks.updateMany.mockClear();
+      mocks.findUnique.mockResolvedValue(dismissedCancellationHandBack());
+      mocks.aggregate.mockResolvedValue({ _sum: { amountCents: promisedCents } });
+
+      await expect(reopen()).resolves.toMatchObject({ reopenedForLess: { dismissedCents: 2250, reopenedCents } });
+      expect(claimedAmounts()).toEqual({ amountCents: reopenedCents, raisedAmountCents: reopenedCents });
     }
   });
 
-  it("refuses one cent over the boundary: what is promised leaves a cent less than its amount free", async () => {
-    mocks.findUnique.mockResolvedValue(dismissedCancellationHandBack());
-    mocks.aggregate.mockResolvedValue({ _sum: { amountCents: 2251 } });
-
-    await expect(reopen()).rejects.toMatchObject({ status: 409, message: REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE });
-    expect(mocks.updateMany).not.toHaveBeenCalled();
-  });
-
-  it("refuses when a live superseded capture holds back the cash, as the appeal's approval nets it (#4872)", async () => {
+  it("goes back for what a live superseded capture's hold-back leaves, as the appeal's approval nets it (#4872)", async () => {
     mocks.findUnique.mockResolvedValue(dismissedCancellationHandBack());
     mocks.heldBackCents = 2500;
 
-    await expect(reopen()).rejects.toMatchObject({ status: 409, message: REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE });
+    await expect(reopen()).resolves.toMatchObject({ reopenedForLess: { dismissedCents: 2250, reopenedCents: 2000 } });
     expect(mocks.heldBackRead).toHaveBeenCalledWith(tx, "pay-1");
-    expect(mocks.updateMany).not.toHaveBeenCalled();
+    expect(claimedAmounts()).toEqual({ amountCents: 2000, raisedAmountCents: 2000 });
+  });
+
+  // A lost card dispute had already taken $7.50 off it (raised $30.00, still owed $22.50). What it was raised at drops
+  // by the same cents as what it owes, so the lost dispute's $7.50 is still read off the task (`lossAppliedByTask`).
+  it("keeps a lost dispute's reduction as it was: raised and still owed drop by the same cents", async () => {
+    mocks.findUnique.mockResolvedValue({ ...dismissedCancellationHandBack(), raisedAmountCents: 3000 });
+    mocks.aggregate.mockResolvedValue({ _sum: { amountCents: 3000 } });
+
+    await expect(reopen()).resolves.toMatchObject({ reopenedForLess: { dismissedCents: 2250, reopenedCents: 1500, raisedCents: 2250 } });
+    expect(claimedAmounts()).toEqual({ amountCents: 1500, raisedAmountCents: 2250 });
+  });
+
+  // A debt the restore leaves live (a kept hand-back's close-out reversed, or a reduced one's rest restored) is lowered
+  // to the reopened amount; one it posted again already carries it.
+  it("lowers a debt the restore left live to the reopened amount, after the claim", async () => {
+    for (const restored of ["rest-restored", null] as const) {
+      mocks.lowerReopenedHandBackObligation.mockClear();
+      mocks.updateMany.mockClear();
+      mocks.findUnique.mockResolvedValue({ ...dismissedCancellationHandBack(), dismissalOutcome: restored === null ? "CLUB_KEEPS" : null });
+      mocks.aggregate.mockResolvedValue({ _sum: { amountCents: 3000 } });
+      mocks.restoreHandBackObligation.mockResolvedValue(restored);
+
+      await reopen();
+
+      expect(mocks.lowerReopenedHandBackObligation).toHaveBeenCalledExactlyOnceWith(tx, expect.anything(), {
+        bookingId: "booking-1", taskId: "task-1", amountCents: 1500, actorMemberId: "admin-1",
+        reason: "Hand-back put back on the queue for less: only that much of its payment's cash is still free",
+      });
+      expect(mocks.updateMany.mock.invocationCallOrder[0]).toBeLessThan(mocks.lowerReopenedHandBackObligation.mock.invocationCallOrder[0]!);
+    }
+  });
+
+  it("a lost claim runs no side effect: nothing restored, nothing lowered, no audit row", async () => {
+    mocks.findUnique.mockResolvedValue(dismissedCancellationHandBack());
+    mocks.aggregate.mockResolvedValue({ _sum: { amountCents: 3000 } });
+    mocks.updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(reopen()).rejects.toMatchObject({ status: 409, message: REOPEN_RACED_MESSAGE });
+    expect(mocks.restoreHandBackObligation).not.toHaveBeenCalled();
+    expect(mocks.lowerReopenedHandBackObligation).not.toHaveBeenCalled();
+    expect(mocks.createAuditLog).not.toHaveBeenCalled();
+  });
+
+  it("CONTROL: goes back as it was dismissed with nothing promised since, and when what is promised leaves exactly its amount free", async () => {
+    for (const promisedCents of [null, 2250]) {
+      mocks.updateMany.mockClear();
+      mocks.createAuditLog.mockClear();
+      mocks.findUnique.mockResolvedValue(dismissedCancellationHandBack());
+      mocks.aggregate.mockResolvedValue({ _sum: { amountCents: promisedCents } });
+
+      await expect(reopen()).resolves.toMatchObject({ status: ManualRefundTaskStatus.OPEN, reopenedForLess: null });
+      expect(claimedAmounts()).toEqual({ amountCents: undefined, raisedAmountCents: undefined });
+      expect(mocks.restoreHandBackObligation).toHaveBeenLastCalledWith(tx, expect.anything(), expect.objectContaining({ amountCents: 2250 }));
+      const audit = mocks.createAuditLog.mock.calls[0]![0];
+      expect(audit.summary).toBe("Dismissed booking money task put back on the queue");
+      expect(audit.metadata).not.toHaveProperty("dismissedAmountCents");
+      expect(audit.metadata).not.toHaveProperty("reopenedAmountCents");
+    }
+    expect(mocks.lowerReopenedHandBackObligation).not.toHaveBeenCalled();
   });
 
   // Nothing can have promised the cash of a payment that shows no capture (an appeal's and an edit's ceilings read 0),
-  // so the reopen behaves as before rather than being refused at a ceiling of 0.
+  // so the reopen behaves as before rather than being refused, or reduced to nothing, at a ceiling of 0.
   it("CONTROL: on a payment that shows no capture it is not capped", async () => {
     mocks.findUnique.mockResolvedValue(dismissedCancellationHandBack({ status: "PENDING" }));
 
-    await expect(reopen()).resolves.toMatchObject({ status: ManualRefundTaskStatus.OPEN });
+    await expect(reopen()).resolves.toMatchObject({ status: ManualRefundTaskStatus.OPEN, reopenedForLess: null });
     expect(mocks.aggregate).not.toHaveBeenCalled();
+    expect(claimedAmounts()).toEqual({ amountCents: undefined, raisedAmountCents: undefined });
   });
 
   // `INV-LOCK-002`: lock(1), the booking row, then the Payment row, then every read the cap makes, then the claim.
   it("reads its cap under lock(1), the booking row and the Payment row, before the claim", async () => {
     mocks.findUnique.mockResolvedValue(dismissedCancellationHandBack());
+    mocks.aggregate.mockResolvedValue({ _sum: { amountCents: 3000 } });
 
     await reopen();
 
@@ -758,10 +855,23 @@ describe("reopening a dismissed hand-back on a joiner the organiser paid for by 
     }
   });
 
-  // ALP-907: the cancellation's own on the group child, once an appeal took its cash, is refused naming the organiser.
-  it("refuses the cancellation's own past the cash still free, naming the organiser", async () => {
+  // ALP-907 (owner decision, 18 Dec 2026): the cancellation's own on the group child, once an appeal took part of its
+  // cash, goes back for the rest, and the answer says the refund is the organiser's.
+  it("puts the cancellation's own back for the cash still free, and says the refund goes to the organiser", async () => {
     mocks.findUnique.mockResolvedValue({ ...dismissedOnGroupChild("", "CANCELLED"), occurrenceKey: null });
     mocks.aggregate.mockResolvedValue({ _sum: { amountCents: 5000 } }); // $60.00 free, $50.00 promised: $10.00 left
+
+    await expect(reopen()).resolves.toMatchObject({
+      status: ManualRefundTaskStatus.OPEN,
+      reopenedForLess: { dismissedCents: 1500, reopenedCents: 1000, raisedCents: 1000, payee: "organiser" },
+    });
+    expect(mocks.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ amountCents: 1000, raisedAmountCents: 1000 }) }));
+  });
+
+  // With nothing left it is still refused, naming the organiser (`INV-PAY-137`).
+  it("refuses the cancellation's own when none of its cash is free, naming the organiser", async () => {
+    mocks.findUnique.mockResolvedValue({ ...dismissedOnGroupChild("", "CANCELLED"), occurrenceKey: null });
+    mocks.aggregate.mockResolvedValue({ _sum: { amountCents: 6000 } }); // $60.00 free, all of it promised
 
     await expect(reopen()).rejects.toMatchObject({ status: 409, message: REOPEN_EXCEEDS_CASH_ORGANISER_MESSAGE });
     expect(REOPEN_EXCEEDS_CASH_ORGANISER_MESSAGE).toContain("group organiser");
@@ -914,17 +1024,22 @@ describe("reopening a dispute-loss hand-back (#5197)", () => {
       expect(mocks.updateMany).not.toHaveBeenCalled();
     });
 
-    // ALP-907: a cancellation's own dismissed for a lost dispute is capped like an officer's reopen. An appeal approved
-    // since took its cash, so the late win's reopen is refused before the claim; `settleLateWinHandBacks` lists it as
-    // not reopened, and no marker is written.
-    it("refuses a cancellation's own once an open appeal hand-back has taken its cash: no claim, no marker", async () => {
-      mocks.findUnique.mockResolvedValue({ ...LOST_EDIT, occurrenceKey: null, amountCents: 4000, raisedAmountCents: 4000, payment: { ...LOST_EDIT.payment, amountCents: 5000 } });
-      mocks.disputes = [dispute("WON")];
-      mocks.aggregate.mockResolvedValue({ _sum: { amountCents: 3000 } }); // the appeal's open hand-back
+    // ALP-907: a cancellation's own dismissed for a lost dispute is capped like an officer's reopen, but the app never
+    // changes an amount by itself: a redelivered win must plan the same reopens with the same cents. An appeal
+    // approved since took its cash, so the late win's reopen is refused before the claim; `settleLateWinHandBacks`
+    // lists it as not reopened with the reason, and no marker is written. With part still free the reason says an
+    // officer's reopen puts it back for that part; with none, it is the officer's own refusal.
+    it("refuses a cancellation's own once an open appeal hand-back has taken its cash, part or all: no claim, no marker", async () => {
+      for (const [promisedCents, message] of [[3000, LATE_WIN_REOPEN_PART_FREE_MESSAGE], [5000, REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE]] as const) {
+        mocks.findUnique.mockResolvedValue({ ...LOST_EDIT, occurrenceKey: null, amountCents: 4000, raisedAmountCents: 4000, payment: { ...LOST_EDIT.payment, amountCents: 5000 } });
+        mocks.disputes = [dispute("WON")];
+        mocks.aggregate.mockResolvedValue({ _sum: { amountCents: promisedCents } }); // the appeal's open hand-back
 
-      await expect(lateWin()).rejects.toMatchObject({ status: 409, message: REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE });
+        await expect(lateWin()).rejects.toMatchObject({ status: 409, message });
+      }
       expect(mocks.updateMany).not.toHaveBeenCalled();
       expect(mocks.restoreHandBackObligation).not.toHaveBeenCalled();
+      expect(mocks.lowerReopenedHandBackObligation).not.toHaveBeenCalled();
       expect(mocks.alertCooldownUpsert).not.toHaveBeenCalled();
     });
 
