@@ -570,6 +570,16 @@ waiver is reserved against it. The supplementary enqueue refuses a change so
 retired under its anchor key, and the create re-asks in a short transaction
 holding that key alone, just before its Xero call, so neither an edit's
 after-commit re-enqueue nor an officer's retry raises it.
+
+The M6a door (`postOrganiserExtraReceipts`) reads the booking's owner without
+the Booking row lock, as the M4b door does. Member merge takes no `lock(1)` and
+never waits for a Payment row, so one can commit beside an earlier call. Before
+posting, the
+door moves any balance a merge left on a former owner for the payment's
+later-invoice receipts and their reversals, under either receipt key. The receipt catch-up's `--execute` makes the same
+repair through `postBookingReceipts` under the Payment row alone, without
+`lock(1)`. It writes only exact residue transfers, each keyed by its event, so a
+replay or a race with the door posts each once.
 The group cancel records each child's refund on its payment rows under the
 child's claim (global, then the Payment row in `applyLocalRefundAllocation`).
 These new sites are registered under `INV-LOCK-003`; no new advisory namespace
@@ -7896,6 +7906,15 @@ cancelled-primary capture take only Payment. The cancelled-primary upsert and
 the formerly unlocked superseded-success write now enclose their legacy write
 and receipt in one Payment-row transaction. No new advisory key or provider call
 is introduced. Settings and timezone resolve before transactions.
+
+M6a moves later-invoice cash out of this hook to its own door, which holds
+`lock(1)` then the Payment row and reads the owner the same way, without locking
+Booking. `postBookingReceipts` no longer posts or reverses those rows. From the
+receipt catch-up's `--execute` only (`repairExtraResidue`), it still moves a
+balance a merge left on a former owner for a later-invoice receipt already
+posted and its reversal: a Payment-row writer without `lock(1)`, as this hook's
+own residue moves are, and exact per event, so the door and the catch-up cannot
+post one move twice.
 
 Each decision the hook acts on is read under the Payment row, never before it:
 
