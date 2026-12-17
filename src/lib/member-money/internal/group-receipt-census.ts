@@ -2,13 +2,13 @@ import type { Prisma } from "@prisma/client";
 import { CAPTURE_CASH_ACCOUNTS, CAPTURE_KIND_RECEIPTS, CAPTURE_KINDS, type CaptureKind } from "../../booking-ledger-capture-kinds";
 import { groupSettlementShareKey } from "../../booking-ledger-posting-keys";
 import { LEDGER_ROWS_OLDEST_FIRST } from "../../payment-ledger-order";
-import { exactPrefix } from "../../prisma-exact-prefix";
 import { ORGANISER_EXTRA_RECEIPT_REASON } from "../../organiser-extra-state";
 import { CAPTURED_TRANSACTION_STATUS_LIST, isCapturedTransactionStatus, isRecordedRefundStatus } from "../../payment-transaction-status";
 import { readMemberMoneyApplicationState } from "./application-read";
 import { memberMoneyApplicationTotals } from "./application-state";
 import { readBookingLiveChargeCents } from "./booking-journal-read";
-import { eventKeyPrefixOf, memberMoneyEventKeys } from "./keys";
+import { extraReceiptIdentity, extraSettlementLine } from "./extra-receipt-identity";
+import { memberMoneyEventKeys } from "./keys";
 
 export type GroupSettlementCensusClass = "GROUP_RECEIPT_WITHOUT_EVENT" | "GROUP_RECEIPT_AMOUNT_DRIFT"
   | "GROUP_SHARE_AMOUNT_DRIFT" | "GROUP_SHARE_UNBRIDGED" | "GROUP_SHARE_UNAPPLIED" | "GROUP_REFUND_EXCEEDS_SHARE"
@@ -89,14 +89,13 @@ async function checkExtras(tx: Db, bookingIds: readonly string[], add: AddFindin
   });
   for (const row of rows) {
     const bookingId = row.payment.bookingId;
-    const receipt = (await tx.memberMoneyEvent.findUnique({ where: { eventKey: memberMoneyEventKeys.organiserExtraReceipt(row.id) }, select: RECEIPT_SELECT }))?.journal ?? null;
-    const lines = await tx.bookingLedgerLine.findMany({ where: { bookingId, anchorId: row.id, side: "SETTLEMENT", kind: "BANK_RECEIPT" } });
-    const originals = lines.filter((line) => line.reversesLineId === null && line.amountCents > 0);
+    const identity = extraReceiptIdentity(row.id);
     // Older M4b events must also be visible: excluding extras in today's writer cannot erase an old duplicate.
-    const duplicates = await tx.memberMoneyEvent.findMany({
-      where: { eventKey: exactPrefix(eventKeyPrefixOf((id) => memberMoneyEventKeys.receipt(row.id, id))) }, select: RECEIPT_SELECT,
-    });
-    if (duplicates.some(({ journal }) => journal && !journal.reversedBy)) {
+    const events = await tx.memberMoneyEvent.findMany({ where: identity.where, select: { eventKey: true, ...RECEIPT_SELECT } });
+    const receipt = events.find((event) => event.eventKey === identity.current)?.journal ?? null;
+    const lines = await tx.bookingLedgerLine.findMany({ where: { bookingId, anchorId: row.id, ...extraSettlementLine } });
+    const originals = lines.filter((line) => line.reversesLineId === null && line.amountCents > 0);
+    if (events.some(({ eventKey, journal }) => eventKey !== identity.current && journal && !journal.reversedBy)) {
       if (!receipt || receipt.reversedBy) {
         add("EXTRA_RECEIPT_UNDER_OLD_KEY", bookingId, row.id, row.amountCents);
         continue;

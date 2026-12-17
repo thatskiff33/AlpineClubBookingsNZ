@@ -1,7 +1,7 @@
 import type { MemberMoneyOrigin, Prisma } from "@prisma/client";
 import logger from "../../logger";
 import { ORGANISER_EXTRA_RECEIPT_REASON } from "../../organiser-extra-state";
-import { extraReceiptEvents, extraSettlementLine } from "./extra-receipt-identity";
+import { extraReceiptEvents } from "./extra-receipt-identity";
 import { lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
 import { memberMoneyApplicationTotals } from "./application-state";
 import { keptCaptureIdentity } from "./booking-charges";

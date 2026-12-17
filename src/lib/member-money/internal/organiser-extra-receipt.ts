@@ -12,7 +12,8 @@ import { xeroCalendarDate } from "../../xero-provider-dates";
 import { readMemberMoneyApplicationState } from "./application-read";
 import { memberMoneyApplicationTotals } from "./application-state";
 import { bookingOwnerDebtor, eventPosted } from "./booking-journal-read";
-import { collectReceiptCredit, moveMergedDebtorResidue, receiptFactContext } from "./booking-receipts";
+import { collectReceiptCredit, moveMergedDebtorResidue, receiptFactContext, repairExtraReceiptResidue } from "./booking-receipts";
+import { extraSettlementLine } from "./extra-receipt-identity";
 import { isBookingJournalInactive, type BookingJournalContext } from "./journal-activity";
 import { memberMoneyEventKeys, type MemberMoneyEventKey } from "./keys";
 import { postMemberMoneyEvent, reverseMemberMoneyJournal } from "./post";
@@ -40,21 +41,16 @@ export async function postOrganiserExtraReceipts(tx: Db, context: BookingJournal
   const booking = { bookingId: payment.bookingId, lodgeId: payment.booking.lodgeId };
   const debtor = bookingOwnerDebtor(payment.booking);
   const instrument = CAPTURE_KIND_RECEIPTS.BANK_RECEIPT;
-  // Member merge takes no global lock. A prior call can have posted after its snapshot;
-  // repair every extra receipt on this payment, including other invoices and replayed rows.
+  // Member merge takes no global lock. A prior call can have posted after its snapshot; repair every extra
+  // receipt on this payment under either key, and its reversal, including other invoices and replayed rows.
   const existing = await tx.paymentTransaction.findMany({ where: { paymentId: payment.id,
     reason: ORGANISER_EXTRA_RECEIPT_REASON }, select: { id: true }, orderBy: [...LEDGER_ROWS_OLDEST_FIRST] });
-  const existingKeys = existing.map((row) => memberMoneyEventKeys.organiserExtraReceipt(row.id));
-  const postedKeys = new Set((await tx.memberMoneyEvent.findMany({ where: { eventKey: { in: existingKeys } },
-    select: { eventKey: true } })).map((event) => event.eventKey));
-  for (const eventKey of existingKeys) {
-    if (postedKeys.has(eventKey)) await moveMergedDebtorResidue(tx, context, booking, debtor, eventKey);
-  }
+  const postedKeys = await repairExtraReceiptResidue(tx, context, booking, debtor, existing);
   const rows = await tx.paymentTransaction.findMany({ where: { paymentId: input.paymentId,
     xeroInvoiceId: input.invoice.invoiceID, reason: ORGANISER_EXTRA_RECEIPT_REASON,
     OR: [{ status: "FAILED" }, { id: { in: [...input.transactionIds] }, status: { in: [...CAPTURED_TRANSACTION_STATUS_LIST] } }] },
     orderBy: [...LEDGER_ROWS_OLDEST_FIRST] });
-  const lines = await tx.bookingLedgerLine.findMany({ where: { bookingId: booking.bookingId, kind: "BANK_RECEIPT",
+  const lines = await tx.bookingLedgerLine.findMany({ where: { bookingId: booking.bookingId, ...extraSettlementLine,
     anchorId: { in: rows.map((row) => row.id) }, reversesLineId: null, amountCents: { gt: 0 } }, include: { reversedBy: true } });
   const state = await readMemberMoneyApplicationState(tx, booking.bookingId);
   const refundIds = new Set(state.obligations.filter((o) => o.kind === "REFUND").map((o) => o.id));
@@ -66,9 +62,7 @@ export async function postOrganiserExtraReceipts(tx: Db, context: BookingJournal
   // retained receipt must never suppress a later, independent positive delivery.
   for (const row of rows.filter((r) => r.status === "FAILED")) {
     const line = lines.find((l) => l.anchorId === row.id);
-    const keys = [memberMoneyEventKeys.organiserExtraReceipt(row.id),
-      ...(line ? [memberMoneyEventKeys.receipt(row.id, line.id)] : [])];
-    for (const eventKey of keys) {
+    for (const eventKey of postedKeys.get(row.id) ?? []) {
       const receipt = await tx.memberMoneyEvent.findUnique({ where: { eventKey }, select: { journal: { select: journalSelect } } });
       if (!receipt?.journal || receipt.journal.reversedBy) continue;
       // The legacy sync can leave a census gap. Without its reversal line, retain the receipt and
