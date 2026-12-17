@@ -198,7 +198,8 @@ export async function WebsiteChrome({
     // then repeat for 60 seconds (300 stale) after a two-second blip on a club
     // that launched years ago. So the holding screen is painted only when the
     // database positively reports an unfinished setup. A failed read falls
-    // through to the page children, without club chrome unless this is a read.
+    // through to the page children, with the club chrome only when the proxy
+    // stamped the request GET or HEAD (Sekreton ALP-937, above).
     //
     // That fall-through is bounded twice. The theme cache never stores a failed
     // read (Sekreton ALP-933), so while a good answer is cached a blip keeps
