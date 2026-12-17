@@ -50,7 +50,8 @@ function stripeError(status, type, message, code) {
 /**
  * Stripe's form encoding (`metadata[bookingId]=x`, `expand[0]=a`,
  * `expand[]=a`) back into records without inherited properties. Array indices
- * become array entries. A reserved segment rejects the entire form.
+ * become array entries. Reserved segments and nesting under a text value
+ * reject the entire form.
  */
 export function parseStripeForm(text) {
   const out = Object.create(null);
@@ -59,7 +60,7 @@ export function parseStripeForm(text) {
     let node = out;
     for (let i = 0; i < parts.length; i += 1) {
       const part = parts[i];
-      if (["__proto__", "constructor", "prototype"].includes(part)) {
+      if (typeof node !== "object" || ["__proto__", "constructor", "prototype"].includes(part)) {
         throw new Error("Unsafe Stripe form key");
       }
       const last = i === parts.length - 1;

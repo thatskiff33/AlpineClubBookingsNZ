@@ -142,6 +142,12 @@ describe("load Stripe stub (#4940)", () => {
     expect(Object.getPrototypeOf(form.items[0])).toBeNull();
   });
 
+  it("rejects nested keys before following inherited methods on a text value", () => {
+    for (const form of ["field=text&field[toString][name]=x", "items[]=text&items[0][toString][name]=x"]) {
+      expect(() => parseStripeForm(form), form).toThrow(/Unsafe Stripe form key/);
+    }
+  });
+
   it("parses Stripe's bracketed form encoding", () => {
     expect(parseStripeForm("amount=10&metadata[a]=1&metadata[b]=2&expand[0]=x&expand[1]=y&flags[]=z")).toEqual({
       amount: "10",
