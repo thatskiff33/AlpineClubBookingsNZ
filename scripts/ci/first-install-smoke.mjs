@@ -427,7 +427,6 @@ function main() {
   if (fs.existsSync(".env")) {
     throw new Error("Refusing to run: .env exists, and this smoke writes and deletes its own.");
   }
-  const overrideDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "first-install-smoke-"));
 
   const adminEmail = "first-install-smoke@example.org";
   const clubHost = "club.example.test";
@@ -472,6 +471,9 @@ function main() {
 
   /** @type {string[]} */
   const seedOutput = [];
+  // Created last before the `try`, so nothing can throw between here and the
+  // `finally` that removes it.
+  const overrideDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "first-install-smoke-"));
   try {
     // After .env exists, because Compose reads it to resolve the file, and
     // before the doc's first command starts anything.

@@ -1386,6 +1386,13 @@ describe("CI image sources (Sekreton ALP-940)", () => {
     ["extra spacing inside a FROM", (d) => d.replace("FROM base AS deps", "FROM  base AS deps")],
     ["a trailing comment on a FROM", (d) => d.replace("FROM base AS deps", "FROM base AS deps # the deps")],
     ["Windows line endings", (d) => d.replaceAll("\n", "\r\n")],
+    // Characters Docker's parser and JavaScript read differently. Docker drops a
+    // carriage return before a line feed, and takes U+0085 for indentation; the
+    // helper would otherwise read each of these as two harmless lines, or as a
+    // line that is not a FROM, and copy a fifth stage into the CI Dockerfile.
+    ["a split FROM keyword behind one stray carriage return", (d) => `${d}\nFR\\\r\nOM busybox:1 AS extra\n`],
+    ["a FROM indented with a next-line character (U+0085)", (d) => `${d}\n\u0085FROM busybox:1 AS extra\n`],
+    ["a split FROM keyword around a comment indented with U+0085", (d) => `${d}\nFR\\\n\u0085# a comment\nOM busybox:1 AS extra\n`],
     ["a COPY from an image", (d) => `${d}\nCOPY --from=busybox:1 /bin/busybox /bin/busybox\n`],
     ["a COPY from a stage by number", (d) => `${d}\nCOPY --from=0 /app/package.json /tmp/package.json\n`],
     ["a lower-case copy from an image", (d) => `${d}\ncopy --FROM=docker.io/library/busybox /bin/busybox /bin/busybox\n`],
@@ -1463,7 +1470,7 @@ describe("CI image sources (Sekreton ALP-940)", () => {
         const builds = steps.filter(usesAction("docker/build-push-action"));
         const shellBuilds = steps.filter((step) => /\bdocker\s+(?:buildx\s+)?build\b/.test(step.run ?? ""));
         const buildx = steps.filter(usesAction("docker/setup-buildx-action"));
-        const composeBuilds = steps.filter((step) => /\bdocker[ -]compose\b[^\n]*\s(?:build\b|--build\b)/.test(step.run ?? ""));
+        const composeBuilds = steps.filter((step) => /\bdocker[ -]compose\b[^\n]*\s(?:build\b|--build\b)/.test((step.run ?? "").replaceAll("\\\n", " ")));
         expect(composeBuilds.map((step) => step.name), `${key} builds through Compose, which reads the production Dockerfile from Docker Hub`).toEqual([]);
         if (builds.length + shellBuilds.length + buildx.length === 0) continue;
         builders.push(key);
@@ -1489,8 +1496,14 @@ describe("CI image sources (Sekreton ALP-940)", () => {
         expect(steps.filter((step) => step.id === "ci-images"), key).toHaveLength(1);
         for (const step of [...builds, ...shellBuilds, ...buildx]) {
           expect(steps.indexOf(step), `${key}: "${step.name}" runs after the preparation`).toBeGreaterThan(prepareAt);
-          // A build that runs when the preparation was skipped has no file to read.
-          expect((step.if ?? "").startsWith(prepared[0].if ?? ""), `${key}: "${step.name}" runs only when the preparation ran`).toBe(true);
+          // A build that runs when the preparation was skipped has no file to
+          // read. Its condition is the preparation's, alone or narrowed with
+          // `&&`; `||` or `always()` after it would run the build regardless.
+          const guard = prepared[0].if;
+          if (guard !== undefined) {
+            const narrowed = (step.if ?? "").startsWith(`${guard} && `) && !/\|\||\b(?:always|failure|cancelled)\(\)/.test(step.if ?? "");
+            expect(step.if === guard || narrowed, `${key}: "${step.name}" runs only when the preparation ran (if: ${step.if})`).toBe(true);
+          }
         }
         for (const step of builds) {
           expect(step.with?.file, `${key}: "${step.name}"`).toBe(CI_DOCKERFILE_INPUT);

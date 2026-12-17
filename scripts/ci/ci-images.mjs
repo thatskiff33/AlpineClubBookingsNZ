@@ -31,7 +31,9 @@
  *   the four stages below, spelled exactly as they are today. A new stage, a
  *   `COPY --from=<image>`, a `# syntax=` line or any other way of naming an
  *   image stops the job, with nothing written, until this script is taught the
- *   new shape. `deployment-image-contracts.test.ts` runs each refusal.
+ *   new shape. So does a character Docker's parser could read differently from
+ *   this one, such as a carriage return. `deployment-image-contracts.test.ts`
+ *   runs each refusal.
  *
  * ## Use
  *
@@ -101,6 +103,16 @@ export function ecrLibraryImage(name, reference) {
   return `${ECR_LIBRARY}${reference}`;
 }
 
+/**
+ * A character Docker's parser and this script could read differently, so that
+ * one sees an instruction where the other sees a comment, indentation or the
+ * end of a line: a carriage return (Docker drops one before a line feed, which
+ * joins lines this script reads apart), U+0085 (indentation to Docker, not to
+ * JavaScript's `\s`), a byte-order mark (the reverse), and every other control,
+ * format or white-space character bar the space, the tab and the line feed.
+ */
+const AMBIGUOUS_CHARACTER = /[^\P{Cc}\n\t]|[^\P{White_Space}\n\t ]|\p{Cf}/u;
+
 /** Does this line start a FROM instruction? Any case, any indentation. */
 const startsFrom = (line) => /^\s*from\b/i.test(line);
 const isComment = (line) => /^\s*#/.test(line);
@@ -119,6 +131,15 @@ const continues = (line) => /\\[ \t]*$/.test(line);
  */
 function ciDockerfile(text) {
   const lines = text.split("\n");
+  lines.forEach((line, index) => {
+    const ambiguous = AMBIGUOUS_CHARACTER.exec(line)?.[0];
+    if (ambiguous !== undefined) {
+      const codePoint = ambiguous.codePointAt(0)?.toString(16).toUpperCase().padStart(4, "0");
+      throw new Error(
+        `${DOCKERFILE}:${index + 1} holds the character U+${codePoint}, which Docker and this script could read differently; the only white space accepted is the space, the tab and the line feed`,
+      );
+    }
+  });
   /** @type {string[]} */
   const declared = [];
   /** @type {string | undefined} */
