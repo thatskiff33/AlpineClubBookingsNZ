@@ -1,6 +1,6 @@
 ## Plan Deviation
 
-None.
+- None - built to the approved plan (revision 3) with no material deviation; the description's Summary lists where a helper or a test landed in a different file from the one the plan named.
 
 ## Concurrency And Lock Impact
 

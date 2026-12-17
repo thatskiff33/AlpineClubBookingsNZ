@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BookingEventType, BookingStatus } from "@prisma/client";
 import {
-  findPaidEvent,
+  paymentEventTime,
   resolveBookingNarrative,
   type NarrativeBooking,
   type NarrativeEvent,
@@ -947,6 +947,35 @@ describe("a cancelled booking with a payment on record and no payment event (ALP
     expect(result.message).not.toContain("had been recorded for it");
   });
 
+  // The payment-on-record sentence is the LAST resort before "no payment had
+  // been taken". A capacity race has no payment event either, and keeps its
+  // own story: what was paid, and where the refund stands.
+  it("keeps a capacity race's refund story, though it has no payment event", () => {
+    const result = narrate(
+      [
+        event(BookingEventType.CANCELLED, "2026-05-05T00:00:00.000Z", {
+          amountCents: 12000,
+          snapshot: { policySummary: "x", refundMethod: "card", cancelledBecause: "capacity_race", refundPercentage: 100, paidAmountCents: 12000, settledAmountCents: 12000, retainedAmountCents: 0 },
+        }),
+      ],
+      { paymentTaken: { amountCents: 12000 } },
+    );
+
+    expect(result.message).toContain("$120.00 is on its way to your original payment method.");
+    expect(result.message).not.toContain("had been recorded for it");
+  });
+
+  it("leaves a released (bumped) booking's wording as it was", () => {
+    const bumped = resolveBookingNarrative({
+      club: CLUB,
+      booking: booking({ status: "BUMPED" }),
+      events: [],
+      paymentTaken: TAKEN,
+      cancellationDetailsShown: true,
+    }, CLUB_FORMAT_TEST);
+    expect(bumped.state).toBe("bumped");
+  });
+
   it("leaves a declined request as it was", () => {
     const declined = resolveBookingNarrative({
       club: CLUB,
@@ -959,12 +988,35 @@ describe("a cancelled booking with a payment on record and no payment event (ALP
   });
 });
 
-describe("findPaidEvent: the one finder of a booking's payment event (ALP-941)", () => {
-  it("prefers a payment event that names an amount, else any, else none", () => {
+describe("paymentEventTime: when the payment was taken, by the paid fact the headline opens with (ALP-941)", () => {
+  const CAPACITY_RACE_CANCEL = event(BookingEventType.CANCELLED, "2026-05-05T00:00:00.000Z", {
+    amountCents: 12000,
+    snapshot: { policySummary: "x", refundMethod: "card", cancelledBecause: "capacity_race", refundPercentage: 100, paidAmountCents: 12000, settledAmountCents: 12000, retainedAmountCents: 0 },
+  });
+
+  it("is the payment event that names an amount, else any payment event, else unknown", () => {
     const bare = event(BookingEventType.MEMBER_PAID, "2026-05-01T00:00:00.000Z");
     const amount = event(BookingEventType.NON_MEMBER_CONFIRMED, "2026-05-02T00:00:00.000Z", { amountCents: 12000 });
-    expect(findPaidEvent([bare, amount])).toBe(amount);
-    expect(findPaidEvent([bare])).toBe(bare);
-    expect(findPaidEvent([event(BookingEventType.CANCELLED, "2026-05-05T00:00:00.000Z")])).toBeUndefined();
+    expect(paymentEventTime([bare, amount])).toEqual(amount.occurredAt);
+    // An organiser-paid joiner's settle names no amount; its time is still real.
+    expect(paymentEventTime([bare])).toEqual(bare.occurredAt);
+    expect(paymentEventTime([event(BookingEventType.CANCELLED, "2026-05-05T00:00:00.000Z")])).toBeNull();
+    expect(paymentEventTime([])).toBeNull();
+  });
+
+  // #4125: that settle records no MEMBER_PAID; the payment completed as the
+  // booking was cancelled, and the headline dates it so. The timeline's row
+  // must name the same day, not "date unknown".
+  it("is a capacity race's cancellation, the day its headline says the payment was made", () => {
+    expect(paymentEventTime([CAPACITY_RACE_CANCEL])).toEqual(CAPACITY_RACE_CANCEL.occurredAt);
+
+    const headline = resolveBookingNarrative({
+      club: CLUB,
+      booking: booking({ status: "CANCELLED" }),
+      events: [CAPACITY_RACE_CANCEL],
+      paymentTaken: { amountCents: 12000 },
+      cancellationDetailsShown: true,
+    }, CLUB_FORMAT_TEST);
+    expect(headline.message).toContain("after you paid $120.00 on 5 May 2026");
   });
 });

@@ -122,9 +122,9 @@ interface BuildBookingHistoryOptions {
   /**
    * ALP-941: whether a payment was taken for this booking -
    * `bookingPaymentTaken`'s answer, asked by the caller - and when: the time
-   * of the booking's payment event (`findPaidEvent`), or null when it has
-   * none. REQUIRED, with no default, so this builder never reads the payment's
-   * status to work it out for itself (`booking-payment-taken-census.test.ts`).
+   * an event records it (`paymentEventTime`), or null when none does. REQUIRED,
+   * with no default, so this builder never reads the payment's status to work
+   * it out for itself (`booking-payment-taken-census.test.ts`).
    */
   paymentTaken: { amountCents: number; paidAt: Date | null } | null;
   modifications: BookingHistoryModification[];

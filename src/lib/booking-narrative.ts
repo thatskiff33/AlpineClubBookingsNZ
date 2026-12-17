@@ -158,17 +158,43 @@ const PAID_EVENT_TYPES: BookingEventType[] = [
 const REBOOK_NEXT_STEP =
   "If you'd like to stay another time, you can book again from the bookings page whenever you're ready.";
 
+/** The first payment event that names an amount: the paid fact a narrative quotes. */
+function findAmountPaidEvent(events: readonly NarrativeEvent[]): NarrativeEvent | undefined {
+  return events.find((e) => PAID_EVENT_TYPES.includes(e.type) && (e.amountCents ?? 0) > 0);
+}
+
 /**
  * The event that records this booking's payment: the first that names an
  * amount, else the first of a paid type (an organiser-paid joiner's settle
- * names none). One finder (ALP-941), so the booking page dates its timeline's
- * payment row by the same event the paid narrative quotes.
+ * names none).
  */
-export function findPaidEvent<E extends Pick<NarrativeEvent, "type" | "amountCents">>(events: readonly E[]): E | undefined {
-  return (
-    events.find((e) => PAID_EVENT_TYPES.includes(e.type) && (e.amountCents ?? 0) > 0) ??
-    events.find((e) => PAID_EVENT_TYPES.includes(e.type))
-  );
+function findPaidEvent(events: readonly NarrativeEvent[]): NarrativeEvent | undefined {
+  return findAmountPaidEvent(events) ?? events.find((e) => PAID_EVENT_TYPES.includes(e.type));
+}
+
+/**
+ * The cancellation itself. #2262 — the admin-only settlement markers (a
+ * mark-paid REVERSAL, the reciprocal fence firing on an inbound Xero PAID, and
+ * #3638's second-instrument conflict) are stored as CANCELLED events, because
+ * there is no neutral event type for "the settlement was un-recorded" / "these
+ * two records disagree". NONE cancels the booking. Excluding them here means a
+ * booking that hits one and is LATER genuinely cancelled shows the member the
+ * REAL cancellation's date, not the marker's.
+ */
+function findCancelEvent(events: readonly NarrativeEvent[]): NarrativeEvent | undefined {
+  return events.find((e) => e.type === BookingEventType.CANCELLED && !isManualSettlementMarkerEvent(e));
+}
+
+/**
+ * ALP-941: when this booking's payment was taken, by the only stored evidence
+ * of it - the time of the paid fact the narratives open with. That is the
+ * payment event, else (#4125) a capacity race's cancellation, whose settle
+ * records the payment as it cancels. `null` when no event records one. The
+ * booking page dates its timeline's payment row by this, so the row and the
+ * headline never name different days. Events oldest first.
+ */
+export function paymentEventTime(events: readonly NarrativeEvent[]): Date | null {
+  return (findPaidEvent(events) ?? capacityRacePaidEvent(findCancelEvent(events)))?.occurredAt ?? null;
 }
 
 const PAYABLE_STATUSES = new Set([
@@ -271,17 +297,7 @@ function buildCancelledNarrative(
     };
   }
 
-  // #2262 — the admin-only settlement markers (a mark-paid REVERSAL, the
-  // reciprocal fence firing on an inbound Xero PAID, and #3638's
-  // second-instrument conflict) are stored as CANCELLED
-  // events, because there is no neutral event type for "the settlement was
-  // un-recorded" / "these two records disagree". NONE cancels the booking.
-  // Excluding them here means a booking that hits one and is LATER genuinely
-  // cancelled shows the member the REAL cancellation's date, not the marker's.
-  const cancelEvent = events.find(
-    (e) =>
-      e.type === BookingEventType.CANCELLED && !isManualSettlementMarkerEvent(e)
-  );
+  const cancelEvent = findCancelEvent(events);
 
   // A provisional booking whose dates filled up before its guests were
   // confirmed is released (status BUMPED, or CANCELLED carrying a BUMPED event)
@@ -305,9 +321,7 @@ function buildCancelledNarrative(
     };
   }
 
-  const paidEvent = events.find(
-    (e) => PAID_EVENT_TYPES.includes(e.type) && (e.amountCents ?? 0) > 0
-  ) ?? capacityRacePaidEvent(cancelEvent); // #4125: that settle records no MEMBER_PAID.
+  const paidEvent = findAmountPaidEvent(events) ?? capacityRacePaidEvent(cancelEvent); // #4125: that settle records no MEMBER_PAID.
 
   if (paidEvent) {
     // #2008 / #3340 / #3827: a refund that settles something OTHER than the

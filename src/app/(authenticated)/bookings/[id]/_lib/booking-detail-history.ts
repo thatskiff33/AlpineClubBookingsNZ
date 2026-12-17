@@ -7,7 +7,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import { buildBookingHistoryItems } from "@/lib/booking-history";
 import { loadRateMembershipLabelResolver } from "@/lib/rate-membership-label";
 import {
-  findPaidEvent,
+  paymentEventTime,
   resolveBookingNarrative,
   type NarrativeEvent,
 } from "@/lib/booking-narrative";
@@ -120,8 +120,18 @@ export async function loadBookingDetailHistory({
   */
   const amountOwed = await readBookingAmountOwed(booking);
   // ALP-941: asked once here, and handed to the headline and the timeline, so
-  // neither can disagree with the Cancellation Outcome about this booking.
+  // neither can disagree with the Cancellation Outcome's "Original payment"
+  // line about this booking.
   const paymentTaken = bookingPaymentTaken(booking);
+  const narrativeEvents = bookingEvents.map(
+    (event): NarrativeEvent => ({
+      type: event.type,
+      occurredAt: event.occurredAt,
+      amountCents: event.amountCents,
+      reason: event.reason,
+      snapshot: event.snapshot,
+    })
+  );
 
   const bookingNarrative = resolveBookingNarrative({
     // The event stamps in the narrative are real instants and read in the
@@ -148,15 +158,7 @@ export async function loadBookingDetailHistory({
       adminReviewNotes: booking.adminReviewNotes,
       adminReviewReason: booking.adminReviewReason,
     },
-    events: bookingEvents.map(
-      (event): NarrativeEvent => ({
-        type: event.type,
-        occurredAt: event.occurredAt,
-        amountCents: event.amountCents,
-        reason: event.reason,
-        snapshot: event.snapshot,
-      })
-    ),
+    events: narrativeEvents,
   }, format);
 
   // #2008 — the #1992 duplicate-capture auto-refund is an ADMIN-ONLY history
@@ -217,8 +219,8 @@ export async function loadBookingDetailHistory({
         }
       : null,
     // ALP-941: the same answer the headline was handed, with the time of the
-    // payment event the paid narrative quotes - the only stored time for it.
-    paymentTaken: paymentTaken && { ...paymentTaken, paidAt: findPaidEvent(bookingEvents)?.occurredAt ?? null },
+    // paid fact the headline opens with - the only stored time for it.
+    paymentTaken: paymentTaken && { ...paymentTaken, paidAt: paymentEventTime(narrativeEvents) },
     modifications: booking.modifications,
     refundRequests: booking.refundRequests,
     auditLogs: bookingAuditLogs,

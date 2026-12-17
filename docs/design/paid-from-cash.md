@@ -80,10 +80,12 @@ helpers and count each obligation once. The deduction order is:
 1. what the payment took (`netCollectedPaymentTookMoney`) less its recorded
    refunds — card refunds, credit to account and completed hand-backs alike.
    The yes-or-no form of this for one booking is `bookingPaymentTaken`
-   (ALP-941), in the same module: the booking page's headline, Transaction
-   History and Cancellation Outcome and the payment-link page are handed its
-   answer, so none can say "no payment had been taken" beside another that
-   shows one;
+   (ALP-941), in the same module: the booking page's headline, the payment
+   row of its Transaction History, the "Original payment" line of its
+   Cancellation Outcome and the payment-link page are handed its answer, so
+   none can say "no payment had been taken" beside another that shows one.
+   The outcome's status badge (`getPaymentDisplayStatus`) is not one of them:
+   it words where a refund went from the payment's status;
 2. less open hand-backs (`openTaskOwedCents`), never a group organiser's
    (`isGroupOrganiserHandBackTask`, `INV-PAY-124`);
 3. less card refunds started and not yet paid, failed or owed — a

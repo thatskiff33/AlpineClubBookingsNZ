@@ -223,9 +223,26 @@ describe("a cancelled booking that was paid and refunded, with no payment event 
     expect(headline).not.toMatch(/\byou(r)?\b/i);
   });
 
+  // #4125: a capacity race's settle records no payment event; the payment
+  // completed as the booking was cancelled, and the headline dates it so. The
+  // timeline's row names the same moment, never "date unknown".
+  it("a capacity race's payment is dated by its cancellation, as its headline dates it", async () => {
+    mocks.bookingEvents.mockResolvedValue([
+      { id: "e-cancel", type: BookingEventType.CANCELLED, occurredAt: CANCELLED, amountCents: 100, reason: null, snapshot: { policySummary: "x", refundMethod: "card", cancelledBecause: "capacity_race", refundPercentage: 100, paidAmountCents: 100, settledAmountCents: 100, retainedAmountCents: 0 } },
+    ]);
+
+    const { history, timeline, headline } = await page(cancelledBooking());
+
+    expect(headline).toContain("after you paid $1.00 on 12 Apr 2026");
+    const row = history.bookingHistory.find((item) => item.id === "payment-fallback-success");
+    expect(row).toMatchObject({ title: "Payment recorded", occurredAt: CANCELLED });
+    expect(timeline).not.toContain("Date unknown");
+  });
+
   // #3924: a never-paid Internet Banking invoice a Xero credit note folded to
-  // PARTIALLY_REFUNDED took no money. All three surfaces still say so.
-  it("a never-paid Internet Banking payment still reads as no payment taken, everywhere", async () => {
+  // PARTIALLY_REFUNDED took no money. The headline, the outcome's original
+  // payment line and the timeline still say so.
+  it("a never-paid Internet Banking payment still reads as no payment taken on all three", async () => {
     const neverPaid = cancelledBooking({ status: "PARTIALLY_REFUNDED", source: "INTERNET_BANKING", refundedAmountCents: 40 });
 
     const { headline, outcome, payment, history } = await page(neverPaid);

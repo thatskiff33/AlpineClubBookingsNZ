@@ -81,7 +81,7 @@ type ResolvedPaymentLink = Prisma.PaymentLinkGetPayload<{
         // #3369: the owner may be an Organisation; bookingOwner() reads both.
         organisation: { select: { name: true; email: true } };
         guests: true;
-        payment: { include: { _count: { select: { transactions: true } } } };
+        payment: { include: { _count: typeof netCollectedCaptureEvidenceSelect._count } };
         groupBookingJoin: { select: { id: true } };
         lodge: { select: { name: true } };
       };

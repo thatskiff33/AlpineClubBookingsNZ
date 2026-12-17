@@ -36,18 +36,23 @@ function productionSourceFiles(directory: string): SourceFile[] {
 
 const allProductionFiles = () => productionSourceFiles(join(process.cwd(), "src"));
 
-/** The predicates `bookingPaymentTaken` is built from. */
-const CAPTURE_PREDICATE_CALL = /\b(?:hasCapturedPayment|isCapturedPaymentStatus|netCollectedPaymentTookMoney)\s*\(/g;
+/** The predicates `bookingPaymentTaken` is built from, and the capture-evidence helpers under them. */
+const CAPTURE_PREDICATE_CALL =
+  /\b(?:hasCapturedPayment|isCapturedPaymentStatus|netCollectedPaymentTookMoney|paymentShowsCaptureEvidence|stripeRefundMirrorShowsCapture|organiserInternetBankingMirrorCaptured)\s*\(/g;
 /**
  * A hand-written "was it captured?": the payment's status compared with one of
  * the three captured statuses, the `PaymentStatus` enum, or the captured list.
  * `payment.status === "FAILED"`, an additional payment's own status, a booking
  * event's type and a refund request's status are different questions.
  */
+const CAPTURED_STATUS = String.raw`["'\x60](?:SUCCEEDED|PARTIALLY_REFUNDED|REFUNDED)["'\x60]`;
+const PAYMENT_STATUS = String.raw`(?:\bpayment[?!]?\.status|\bpaymentStatus)\b`;
 const CAPTURED_STATUS_READ = new RegExp(
   [
-    String.raw`\bpayment[?!]?\.status\s*[!=]==?\s*["'\x60](?:SUCCEEDED|PARTIALLY_REFUNDED|REFUNDED)["'\x60]`,
-    String.raw`["'\x60](?:SUCCEEDED|PARTIALLY_REFUNDED|REFUNDED)["'\x60]\s*[!=]==?\s*[\w$.?!]*\bpayment[?!]?\.status\b`,
+    String.raw`${PAYMENT_STATUS}\s*[!=]==?\s*${CAPTURED_STATUS}`,
+    String.raw`${CAPTURED_STATUS}\s*[!=]==?\s*[\w$.?!]*${PAYMENT_STATUS}`,
+    // ["SUCCEEDED", "REFUNDED"].includes(payment.status)
+    String.raw`${CAPTURED_STATUS}[^;\n]*\.includes\(\s*[\w$.?!]*${PAYMENT_STATUS}`,
     String.raw`\bPaymentStatus\.`,
     String.raw`\bCAPTURED_PAYMENT_STATUS_LIST\b`,
   ].join("|"),
@@ -87,8 +92,13 @@ function ruleCallers(files: readonly SourceFile[]): string[] {
     .sort();
 }
 
-/** The two pages a member reads this on. */
-const PAGE_TREES = ["src/app/(authenticated)/bookings/[id]/", "src/app/(public)/pay/[token]/", "src/app/api/pay/[token]/"];
+/** The two pages a member reads this on, and the payment-link page's loaders in `src/lib`. */
+const PAGE_TREES = [
+  "src/app/(authenticated)/bookings/[id]/",
+  "src/app/(public)/pay/[token]/",
+  "src/app/api/pay/[token]/",
+  "src/lib/payment-link",
+];
 /**
  * A direct capture-predicate call under those pages that is NOT the "was a
  * payment taken for this booking?" question, with the count measured. A new
@@ -143,9 +153,8 @@ describe("INV-SSOT: one rule for 'a payment was taken for this booking' (ALP-941
 
   it("no other code on the booking page or the payment-link page asks the capture predicates directly", () => {
     const files = allProductionFiles();
-    expect(files.some(({ file }) => file.startsWith(PAGE_TREES[0]))).toBe(true);
-    expect(files.some(({ file }) => file.startsWith(PAGE_TREES[1]))).toBe(true);
-    expect(files.some(({ file }) => file.startsWith(PAGE_TREES[2]))).toBe(true);
+    // The scope is real: every tree named above is on disk and was read.
+    expect(PAGE_TREES.filter((tree) => !files.some(({ file }) => file.startsWith(tree)))).toEqual([]);
     expect(unexplainedPageTreeCalls(files)).toEqual([]);
   }, CENSUS_TIMEOUT_MS);
 
@@ -157,6 +166,9 @@ describe("INV-SSOT: one rule for 'a payment was taken for this booking' (ALP-941
       "status-literal": "const taken = payment.status === 'REFUNDED';",
       "optional-status-literal": "const taken = booking.payment?.status !== \"SUCCEEDED\";",
       "yoda-status-literal": "const taken = 'PARTIALLY_REFUNDED' === booking.payment.status;",
+      "evidence-helper": "const taken = paymentShowsCaptureEvidence(payment, capturedRows > 0, booking);",
+      "status-variable-literal": "const taken = paymentStatus === 'REFUNDED';",
+      "status-list-literal": "const taken = [\"SUCCEEDED\", \"REFUNDED\"].includes(payment.status);",
       "enum": "const taken = status === PaymentStatus.SUCCEEDED;",
       "captured-list": "const taken = CAPTURED_PAYMENT_STATUS_LIST.includes(status);",
     };
@@ -202,7 +214,12 @@ describe("INV-SSOT: one rule for 'a payment was taken for this booking' (ALP-941
       allowed,
       { file: "src/app/(public)/pay/[token]/page.tsx", source: "const paid = hasCapturedPayment(booking.payment);" },
       { file: "src/app/(authenticated)/bookings/[id]/_lib/new.ts", source: "netCollectedPaymentTookMoney(row)" },
+      { file: "src/lib/payment-link-context.ts", source: "const taken = bookingPaymentTaken(booking) ?? hasCapturedPayment(booking.payment);" },
       { file: "src/app/(authenticated)/bookings/page.tsx", source: "hasCapturedPayment(booking.payment)" },
-    ])).toEqual(["src/app/(authenticated)/bookings/[id]/_lib/new.ts", "src/app/(public)/pay/[token]/page.tsx"]);
+    ])).toEqual([
+      "src/app/(authenticated)/bookings/[id]/_lib/new.ts",
+      "src/app/(public)/pay/[token]/page.tsx",
+      "src/lib/payment-link-context.ts",
+    ]);
   });
 });
