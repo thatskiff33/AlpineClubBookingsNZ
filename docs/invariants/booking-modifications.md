@@ -197,7 +197,7 @@ envelope (both are half-open night ranges per the stay-boundary invariant in
 "Booking Dates And Capacity"). A range written from explicit nights starts on
 the earliest night and ends the day after the latest, whatever order the rows
 arrive in and whatever gaps they hold: `deriveStayEnvelopeFromNights` in
-`src/lib/booking-guest-stay-ranges.ts` [INV-DATE-020] is the one definition
+`src/lib/stay-envelope-from-nights.ts` [INV-DATE-012] is the one definition
 the create and modification writers share. A guest stay range outside the
 current envelope is not rejected —
 it auto-expands the booking's dates (issue #713). The database enforces the

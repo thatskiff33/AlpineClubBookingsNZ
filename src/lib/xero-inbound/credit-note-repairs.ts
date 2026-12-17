@@ -17,7 +17,7 @@ import { decideUnprovenUnrefund } from "./unproven-unrefund";
 import { createAuditLog } from "@/lib/audit";
 import { lockMemberCreditLedger } from "@/lib/member-credit";
 import { postMemberCreditApplication, postMemberCreditGiveBack, resolveBookingMoneyPostingContext, type BookingJournalContext } from "@/lib/member-money/doors";
-import { buildBookingAppliedCreditDescription, isBookingAppliedCreditDescription } from "@/lib/member-credit-booking-rows";
+import { buildBookingAppliedCreditDescription, cancellationCreditRestoreWhere, isBookingAppliedCreditDescription } from "@/lib/member-credit-booking-rows";
 import { repairLegacyAppliedCreditNoteAllocationsForBooking } from "@/lib/xero-applied-credit-allocation-repair";
 import { loadCashCoveredAppliedCents } from "@/lib/invoice-clearing-amount";
 import { UNSTAMPED_APPLIED_CREDIT } from "@/lib/xero-applied-credit-ledger-state";
@@ -801,18 +801,15 @@ export async function repairAccountCreditAllocationBusinessState(
         return logger.warn({ creditNoteId, invoiceId: target.invoiceId }, "Skipping account-credit allocation repair: the note's stored snapshot refuses this reading (#4347)");
       }
       await assertNoAppliedCreditDeallocationFence(payment.id, tx);
-      // #3792 (INV-PAY-019): a cancelled booking whose applied credit was
-      // already given back has a restore row (`restoredFromBookingId`, written
-      // only by restoreCreditFromBooking, on every cancel path). Its member
-      // ledger is settled: a provider allocation change must neither credit
-      // the member again (paid twice) nor debit them (charged for a cancelled
-      // stay). Every BOOKING_APPLIED amount write below is refused for it and
-      // an operator is alerted instead. A live booking has no restore row, so
-      // a genuine Xero change still reaches the member's ledger.
-      const restoredFromThisBooking = await tx.memberCredit.findUnique({
-        where: { restoredFromBookingId: payment.bookingId },
-        select: { amountCents: true },
-      });
+      // #3792 (INV-PAY-019): a cancelled booking whose applied credit was given
+      // back has a restore row, marked or written before the 8 Jul 2026 marker
+      // (`cancellationCreditRestoreWhere`, ALP-916; two need a second cancel, not
+      // possible while CANCELLED is terminal, and would be summed). Its ledger is
+      // settled: a provider allocation change must neither credit nor debit the
+      // member. Every BOOKING_APPLIED amount write below is refused for it and an
+      // operator alerted. A live booking has none: a real Xero change applies.
+      const restoreRows = await tx.memberCredit.findMany({ where: cancellationCreditRestoreWhere(payment.bookingId), select: { amountCents: true } });
+      const restoredFromThisBooking = restoreRows.length === 0 ? null : { amountCents: restoreRows.reduce((sum, row) => sum + row.amountCents, 0) };
 
       const existingAppliedCredits = await tx.memberCredit.findMany({
         where: {

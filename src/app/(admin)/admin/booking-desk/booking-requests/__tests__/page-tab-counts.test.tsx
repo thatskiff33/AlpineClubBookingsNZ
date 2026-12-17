@@ -4,51 +4,22 @@ import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { replaceOwnSearch } from "@/hooks/own-address";
+import { currentQuery, ownAddressWrites, startAt } from "@/test/own-address";
 
 // #4969: every tab shows its pending count, from the one helper the sidebar
 // badge adds up, and a link with no tab opens on the first tab with work.
 
-const nav = vi.hoisted(() => {
-  let query = "";
-  const listeners = new Set<() => void>();
-  return {
-    get query() {
-      return query;
-    },
-    setQuery(next: string) {
-      query = next;
-      listeners.forEach((listener) => listener());
-    },
-    subscribe(listener: () => void) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-  };
-});
-
-// A router whose `replace` really moves the URL, so a test sees the tab the
-// page lands on rather than only the call it made.
-const replace = vi.fn<(href: string, options?: { scroll?: boolean }) => void>(
-  (href) => {
-    nav.setQuery(href.split("?")[1] ?? "");
-  },
-);
+// The address bar is jsdom's, and the navigation hooks follow it as Next's do
+// after a native write, so a test sees the tab the page lands on rather than
+// only the call it made.
 const push = vi.fn();
-const router = { replace, push, refresh: vi.fn() };
+const router = { push, refresh: vi.fn() };
 
-vi.mock("next/navigation", async () => {
-  const { useMemo, useSyncExternalStore } = await import("react");
-  return {
-    usePathname: () => "/",
-    useRouter: () => router,
-    useSearchParams: () => {
-      const query = useSyncExternalStore(nav.subscribe, () => nav.query);
-      return useMemo(() => new URLSearchParams(query), [query]);
-    },
-  };
-});
+vi.mock("next/navigation", async () => ({
+  ...(await import("@/test/own-address")).addressNavigation,
+  useRouter: () => router,
+}));
 
 vi.mock("next-auth/react", () => ({
   useSession: () => ({
@@ -77,11 +48,9 @@ vi.mock("next-auth/react", () => ({
 const panel = vi.hoisted(() => (tab: string, testId: string) =>
   function Panel() {
     useEffect(() => {
-      const params = new URLSearchParams(nav.query);
+      const params = new URLSearchParams(window.location.search);
       params.set("tab", tab);
-      router.replace(`/admin/booking-requests?${params.toString()}`, {
-        scroll: false,
-      });
+      replaceOwnSearch(params);
     }, []);
     return <div data-testid={testId} />;
   },
@@ -152,9 +121,10 @@ async function countsLoaded() {
 }
 
 describe("BookingRequestsPage tab counts and landing tab (#4969)", () => {
+  let writes = ownAddressWrites();
   beforeEach(() => {
-    nav.setQuery("");
-    replace.mockClear();
+    startAt("/admin/booking-requests");
+    writes = ownAddressWrites();
     push.mockClear();
     fetchMock.mockReset();
     vi.stubGlobal("fetch", fetchMock);
@@ -189,7 +159,7 @@ describe("BookingRequestsPage tab counts and landing tab (#4969)", () => {
     );
     // Approvals has work, so the bare URL stays there.
     await countsLoaded();
-    expect(nav.query).toBe("tab=approvals");
+    expect(currentQuery()).toBe("tab=approvals");
     expect(tab(/^Approvals/)).toHaveAttribute("aria-selected", "true");
   });
 
@@ -201,10 +171,9 @@ describe("BookingRequestsPage tab counts and landing tab (#4969)", () => {
       expect(tab(/^Changes/)).toHaveAttribute("aria-selected", "true"),
     );
     expect(screen.getByTestId("changes-panel")).toBeInTheDocument();
-    expect(nav.query).toBe("tab=changes");
-    expect(replace).toHaveBeenCalledWith("/admin/booking-requests?tab=changes", {
-      scroll: false,
-    });
+    expect(currentQuery()).toBe("tab=changes");
+    expect(writes.addresses()).toContain("/admin/booking-requests?tab=changes");
+    expect(writes.pushes).not.toHaveBeenCalled();
     expect(push).not.toHaveBeenCalled();
   });
 
@@ -220,48 +189,48 @@ describe("BookingRequestsPage tab counts and landing tab (#4969)", () => {
   });
 
   it("keeps other query params when it picks the landing tab", async () => {
-    nav.setQuery("from=dashboard");
+    startAt("/admin/booking-requests?from=dashboard");
     serveCounts({ publicBookingRequests: 1 });
     render(<BookingRequestsPage />);
 
     await waitFor(() =>
       expect(tab(/^Public Requests/)).toHaveAttribute("aria-selected", "true"),
     );
-    expect(nav.query).toBe("from=dashboard&tab=public");
+    expect(currentQuery()).toBe("from=dashboard&tab=public");
   });
 
   it("never overrides an explicit ?tab=", async () => {
-    nav.setQuery("tab=public");
+    startAt("/admin/booking-requests?tab=public");
     serveCounts({ lockedPeriodChangeRequests: 3 });
     render(<BookingRequestsPage />);
 
     await waitFor(() => expect(tab(/^Changes/)).toHaveTextContent("Changes3"));
     await countsLoaded();
-    expect(nav.query).toBe("tab=public");
+    expect(currentQuery()).toBe("tab=public");
     expect(tab(/^Public Requests/)).toHaveAttribute("aria-selected", "true");
   });
 
   it("never overrides an explicit ?tab=approvals", async () => {
-    nav.setQuery("tab=approvals");
+    startAt("/admin/booking-requests?tab=approvals");
     serveCounts({ lockedPeriodChangeRequests: 3 });
     render(<BookingRequestsPage />);
 
     await waitFor(() => expect(tab(/^Changes/)).toHaveTextContent("Changes3"));
     await countsLoaded();
-    expect(nav.query).toBe("tab=approvals");
+    expect(currentQuery()).toBe("tab=approvals");
     expect(tab(/^Approvals/)).toHaveAttribute("aria-selected", "true");
   });
 
   it.each(["bookingId=b1", "requestId=r1", "status=REQUESTED"])(
     "leaves a link carrying %s where it points",
     async (query) => {
-      nav.setQuery(query);
+      startAt(`/admin/booking-requests?${query}`);
       serveCounts({ lockedPeriodChangeRequests: 3 });
       render(<BookingRequestsPage />);
 
       await waitFor(() => expect(tab(/^Changes/)).toHaveTextContent("Changes3"));
       await countsLoaded();
-      expect(new URLSearchParams(nav.query).get("tab")).toBe("approvals");
+      expect(new URLSearchParams(currentQuery()).get("tab")).toBe("approvals");
       expect(tab(/^Approvals/)).toHaveAttribute("aria-selected", "true");
     },
   );
@@ -276,10 +245,10 @@ describe("BookingRequestsPage tab counts and landing tab (#4969)", () => {
         }),
     );
     render(<BookingRequestsPage />);
-    await waitFor(() => expect(nav.query).toBe("tab=approvals"));
+    await waitFor(() => expect(currentQuery()).toBe("tab=approvals"));
 
     fireEvent.mouseDown(tab(/^Changes/), { button: 0 });
-    await waitFor(() => expect(nav.query).toBe("tab=changes"));
+    await waitFor(() => expect(currentQuery()).toBe("tab=changes"));
 
     await act(async () => {
       answers.forEach((answer) =>
@@ -290,7 +259,7 @@ describe("BookingRequestsPage tab counts and landing tab (#4969)", () => {
       expect(tab(/^Public Requests/)).toHaveTextContent("Public Requests2"),
     );
     await countsLoaded();
-    expect(nav.query).toBe("tab=changes");
+    expect(currentQuery()).toBe("tab=changes");
     expect(tab(/^Changes/)).toHaveAttribute("aria-selected", "true");
   });
 
@@ -301,13 +270,13 @@ describe("BookingRequestsPage tab counts and landing tab (#4969)", () => {
     [/^Approvals/, "approvals"],
   ])("leaving Policy Exceptions drops its filter and page (%s)", async (name, nextTab) => {
     serveCounts({});
-    nav.setQuery("tab=exceptions&status=CANCELLED&page=3");
+    startAt("/admin/booking-requests?tab=exceptions&status=CANCELLED&page=3");
     render(<BookingRequestsPage />);
     await countsLoaded();
     expect(tab(/^Policy Exceptions/)).toHaveAttribute("aria-selected", "true");
 
     fireEvent.mouseDown(tab(name), { button: 0 });
-    await waitFor(() => expect(nav.query).toBe(`tab=${nextTab}`));
+    await waitFor(() => expect(currentQuery()).toBe(`tab=${nextTab}`));
   });
 
   it("decides the landing tab once: the sidebar link followed from this page opens Approvals", async () => {
@@ -320,7 +289,7 @@ describe("BookingRequestsPage tab counts and landing tab (#4969)", () => {
     // Already on the page, the officer follows the sidebar entry: a bare
     // address again. The page does not land a second time; the tab counts
     // (Public 2) show where the work is, as the guide says.
-    act(() => nav.setQuery(""));
+    act(() => startAt("/admin/booking-requests"));
     await waitFor(() =>
       expect(tab(/^Approvals/)).toHaveAttribute("aria-selected", "true"),
     );
@@ -351,7 +320,7 @@ describe("BookingRequestsPage tab counts and landing tab (#4969)", () => {
     render(<BookingRequestsPage />);
 
     await countsLoaded();
-    expect(nav.query).toBe("tab=approvals");
+    expect(currentQuery()).toBe("tab=approvals");
     expect(tab(/^Approvals/)).toHaveAttribute("aria-selected", "true");
     expect(tab(/^Approvals/)).toHaveTextContent(/^Approvals$/);
     expect(tab(/^Changes/)).toHaveTextContent(/^Changes$/);
@@ -365,7 +334,7 @@ describe("BookingRequestsPage tab counts and landing tab (#4969)", () => {
     await waitFor(() => expect(tab(/^Approvals/)).toHaveTextContent("Approvals1"));
     await countsLoaded();
     expect(tab(/^Approvals/)).toHaveAttribute("aria-selected", "true");
-    replace.mockClear();
+    writes = ownAddressWrites();
 
     // The officer approves the last flagged booking; the panel announces it.
     serveCounts({ bookingReviews: 0, lockedPeriodChangeRequests: 1 });
@@ -378,8 +347,8 @@ describe("BookingRequestsPage tab counts and landing tab (#4969)", () => {
     // Still Approvals: a reread never re-decides the landing tab, though the
     // first tab with work is now Changes and this page was opened bare.
     expect(tab(/^Approvals/)).toHaveAttribute("aria-selected", "true");
-    expect(new URLSearchParams(nav.query).get("tab")).toBe("approvals");
-    expect(replace).not.toHaveBeenCalled();
+    expect(new URLSearchParams(currentQuery()).get("tab")).toBe("approvals");
+    expect(writes.spy).not.toHaveBeenCalled();
   });
 
   it("rereads the badges when the window regains focus, landing nowhere new", async () => {
@@ -389,7 +358,7 @@ describe("BookingRequestsPage tab counts and landing tab (#4969)", () => {
       expect(tab(/^Public Requests/)).toHaveAttribute("aria-selected", "true"),
     );
     await countsLoaded();
-    replace.mockClear();
+    writes = ownAddressWrites();
 
     // Work arrives on Changes while the officer was elsewhere.
     serveCounts({ lockedPeriodChangeRequests: 4, publicBookingRequests: 2 });
@@ -399,7 +368,7 @@ describe("BookingRequestsPage tab counts and landing tab (#4969)", () => {
 
     await waitFor(() => expect(tab(/^Changes/)).toHaveTextContent("Changes4"));
     expect(tab(/^Public Requests/)).toHaveAttribute("aria-selected", "true");
-    expect(replace).not.toHaveBeenCalled();
+    expect(writes.spy).not.toHaveBeenCalled();
   });
 
   // A page that could not read its counts on open stays where it opened: a
@@ -412,7 +381,7 @@ describe("BookingRequestsPage tab counts and landing tab (#4969)", () => {
     render(<BookingRequestsPage />);
     await countsLoaded();
     expect(tab(/^Approvals/)).toHaveAttribute("aria-selected", "true");
-    replace.mockClear();
+    writes = ownAddressWrites();
 
     // Approvals now empty, work waiting on Changes.
     serveCounts({ lockedPeriodChangeRequests: 2 });
@@ -422,7 +391,7 @@ describe("BookingRequestsPage tab counts and landing tab (#4969)", () => {
 
     await waitFor(() => expect(tab(/^Changes/)).toHaveTextContent("Changes2"));
     expect(tab(/^Approvals/)).toHaveAttribute("aria-selected", "true");
-    expect(replace).not.toHaveBeenCalled();
+    expect(writes.spy).not.toHaveBeenCalled();
   });
 
   // As the sidebar does with a failed refetch: the last good numbers stay
@@ -457,7 +426,7 @@ describe("BookingRequestsPage tab counts and landing tab (#4969)", () => {
     render(<BookingRequestsPage />);
 
     await countsLoaded();
-    expect(nav.query).toBe("tab=approvals");
+    expect(currentQuery()).toBe("tab=approvals");
     expect(tab(/^Approvals/)).toHaveAttribute("aria-selected", "true");
     expect(screen.getByTestId("approvals-panel")).toBeInTheDocument();
     for (const name of [/^Approvals/, /^Changes/, /^Policy Exceptions/, /^Public Requests/]) {

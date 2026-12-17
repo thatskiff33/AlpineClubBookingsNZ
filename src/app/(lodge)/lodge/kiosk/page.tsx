@@ -803,7 +803,7 @@ export default function KioskPage() {
   if (loading) {
     return (
       <div className="theme-aware-kiosk min-h-screen bg-kiosk-page text-kiosk-fg flex items-center justify-center">
-        <div className="text-2xl">Loading...</div>
+        <main className="text-2xl">Loading...</main>
       </div>
     );
   }
@@ -814,7 +814,7 @@ export default function KioskPage() {
   if (access?.misconfigured) {
     return (
       <div className="theme-aware-kiosk min-h-screen bg-kiosk-page text-kiosk-fg flex items-center justify-center p-6">
-        <div className="max-w-lg rounded-2xl border border-kiosk-danger-border bg-kiosk-danger-bg p-6 text-center text-kiosk-danger-fg">
+        <main className="max-w-lg rounded-2xl border border-kiosk-danger-border bg-kiosk-danger-bg p-6 text-center text-kiosk-danger-fg">
           <h1 className="text-2xl font-bold text-kiosk-danger-fg">Kiosk needs attention</h1>
           <p className="mt-3 text-lg">
             {access.error ??
@@ -824,7 +824,7 @@ export default function KioskPage() {
             An administrator can fix this under {adminMenuPath("lodge-kiosk")} by
             setting this account to operate a single lodge.
           </p>
-        </div>
+        </main>
       </div>
     );
   }
@@ -921,6 +921,8 @@ export default function KioskPage() {
         </header>
       )}
 
+      {/* Main landmark between the day view's header and the footer (ALP-912). */}
+      <main>
       {error && (
         <div className="bg-kiosk-danger-bg text-kiosk-danger-fg rounded-xl p-4 mb-4 text-lg">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -1416,6 +1418,7 @@ export default function KioskPage() {
         </section>
       </div>
       )}
+      </main>
 
       {/* Last refresh indicator */}
       <footer className="mt-6 text-center text-sm text-kiosk-muted-fg">

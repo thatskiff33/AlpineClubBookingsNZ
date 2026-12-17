@@ -8,11 +8,8 @@ import {
   isCapacityHoldingBookingStatus,
 } from "@/lib/booking-status";
 import { acquireLodgeCapacityLock } from "@/lib/capacity";
-import {
-  addDaysDateOnly,
-  formatDateOnly,
-  parseDateOnly,
-} from "@/lib/date-only";
+import { formatDateOnly } from "@/lib/date-only";
+import { deriveStayEnvelopeFromNightKeys } from "@/lib/stay-envelope-from-nights";
 import {
   findCustodianBedHolds,
   holdCoversNight,
@@ -595,12 +592,9 @@ function moveLodgeIds(
 async function loadWholeLodgeHolds(base: MoveBaseState, db: MoveDb) {
   // Both ends of the changed nights: no changed night is no window to look in
   // (#2800, half-open per INV-DATE).
-  const nights = changedDateKeys(base);
-  const firstNightKey = nights[0];
-  const lastNightKey = nights.at(-1);
-  if (firstNightKey === undefined || lastNightKey === undefined) return [];
-  const from = parseDateOnly(firstNightKey);
-  const toExclusive = addDaysDateOnly(parseDateOnly(lastNightKey), 1);
+  const window = deriveStayEnvelopeFromNightKeys(changedDateKeys(base));
+  if (window === null) return [];
+  const { stayStart: from, stayEnd: toExclusive } = window;
   return db.booking.findMany({
     where: {
       lodgeId: base.destination.room.lodgeId,
@@ -614,15 +608,14 @@ async function loadWholeLodgeHolds(base: MoveBaseState, db: MoveDb) {
 }
 
 async function loadCustodianHolds(base: MoveBaseState, db: MoveDb) {
-  const nights = changedDateKeys(base);
-  const firstNightKey = nights[0];
-  const lastNightKey = nights.at(-1);
-  if (firstNightKey === undefined || lastNightKey === undefined) return [];
+  // Both ends of the changed nights, half-open (#2800, INV-DATE).
+  const window = deriveStayEnvelopeFromNightKeys(changedDateKeys(base));
+  if (window === null) return [];
   return findCustodianBedHolds({
     lodgeId: base.destination.room.lodgeId,
     bedIds: [base.destination.id],
-    from: parseDateOnly(firstNightKey),
-    toExclusive: addDaysDateOnly(parseDateOnly(lastNightKey), 1),
+    from: window.stayStart,
+    toExclusive: window.stayEnd,
     db,
   });
 }

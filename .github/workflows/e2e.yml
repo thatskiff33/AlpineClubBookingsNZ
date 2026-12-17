@@ -309,6 +309,22 @@ jobs:
         if: steps.scope.outputs.needed != 'false'
         run: pnpm install --frozen-lockfile
 
+      # The accessibility fixture contract (`scripts/e2e-contracts/`): proves
+      # the shared axe audit in `e2e/helpers/accessibility.ts` names the line
+      # that raised it, ignores a fading toast and still fails on unreadable
+      # text. No app, database or network; about 40 seconds. It runs here,
+      # before shard 1, because the job would otherwise sit idle waiting for
+      # the image and database artifacts. The browser install is the run
+      # action's own composite; its second call there is a cached no-op.
+      - name: Install Playwright browsers
+        if: steps.scope.outputs.needed != 'false'
+        uses: ./.github/actions/playwright-browsers
+
+      - name: Accessibility fixture contract
+        if: steps.scope.outputs.needed != 'false'
+        timeout-minutes: 5
+        run: pnpm run test:e2e:a11y-fixture
+
       - name: Run shard 1
         uses: ./.github/actions/e2e-run
         with:

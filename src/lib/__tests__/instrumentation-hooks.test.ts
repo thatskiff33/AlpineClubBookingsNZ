@@ -99,3 +99,71 @@ describe("instrumentation convention module", () => {
     expect(source).toContain('await import("./instrumentation.node")');
   });
 });
+
+/**
+ * Sekreton ALP-935: `onRequestError` throttles the error a failed theme read
+ * produces on the ISR catch-all (`src/lib/observability/static-to-dynamic-throttle.ts`;
+ * mechanism in docs/SECURITY-ATTACK-SURFACE.md, Pre-Setup Gate). Pinned here:
+ * a suppressed event never reaches Sentry, the event sent carries the count,
+ * and every other error is captured as before.
+ */
+describe("onRequestError throttling of the catch-all's failed-read render error", () => {
+  const catchAllContext = {
+    routerKind: "App Router",
+    routePath: "/(website)/[...slug]/page",
+    routeType: "render",
+    renderSource: "server-rendering",
+    revalidateReason: undefined,
+  };
+  const request = { path: "/API/x.png", method: "GET", headers: {} };
+
+  // The shape Next passes in production: generic message, digest kept.
+  function failedReadRenderError() {
+    return Object.assign(
+      new Error(
+        "An error occurred in the Server Components render. The specific message is omitted in production builds to avoid leaking sensitive details. A digest property is included on this error instance which may provide additional details about the nature of the error.",
+      ),
+      { digest: "DYNAMIC_SERVER_USAGE" },
+    );
+  }
+
+  beforeEach(() => {
+    captureException.mockClear();
+    // A fresh module, so the per-process throttle starts empty.
+    vi.resetModules();
+  });
+
+  it("captures the first event with a zero count and skips the repeats", async () => {
+    const { onRequestError } = await import("@/instrumentation");
+
+    await onRequestError(failedReadRenderError(), request, catchAllContext);
+    await onRequestError(failedReadRenderError(), request, catchAllContext);
+    await onRequestError(failedReadRenderError(), request, catchAllContext);
+
+    expect(captureException).toHaveBeenCalledTimes(1);
+    const [, options] = captureException.mock.calls[0] as [
+      unknown,
+      { extra: Record<string, unknown> },
+    ];
+    expect(options.extra).toEqual({
+      method: "GET",
+      path: "/API/x.png",
+      suppressedSinceLast: 0,
+    });
+  });
+
+  it("still captures every other error on the same route", async () => {
+    const { onRequestError } = await import("@/instrumentation");
+
+    await onRequestError(failedReadRenderError(), request, catchAllContext);
+    await onRequestError(new Error("boom"), request, catchAllContext);
+    await onRequestError(new Error("boom"), request, catchAllContext);
+
+    expect(captureException).toHaveBeenCalledTimes(3);
+    const [, options] = captureException.mock.calls[2] as [
+      unknown,
+      { extra: Record<string, unknown> },
+    ];
+    expect(options.extra).toEqual({ method: "GET", path: "/API/x.png" });
+  });
+});

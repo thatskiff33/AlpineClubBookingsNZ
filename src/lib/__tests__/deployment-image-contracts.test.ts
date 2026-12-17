@@ -1,10 +1,11 @@
-import { readdirSync, readFileSync } from "fs";
+import { readdirSync } from "fs";
 import path from "path";
 import { describe, expect, it } from "vitest";
 
 import { parseWorkflowYaml } from "../../../scripts/lib/workflow-yaml.mjs";
 
 import { readAllowBuilds } from "../../../scripts/ci/check-allow-builds.mjs";
+import { BASE_COMPOSE, composeServices, readRepoFile } from "./helpers/compose";
 
 /**
  * Every tracked file under `dir` whose extension is in `exts`, repository-
@@ -33,11 +34,6 @@ function filesUnder(dir: string, exts: readonly string[]): string[] {
   };
   walk(root, dir);
   return out.sort();
-}
-
-function readRepoFile(relativePath: string) {
-  // Test helper: reads a fixed repo file under process.cwd(); relativePath is test-controlled, not user input.
-  return readFileSync(path.resolve(process.cwd(), relativePath), "utf8");
 }
 
 /**
@@ -115,17 +111,32 @@ describe("deployment image contracts", () => {
   });
 
   it("ties every CI PostgreSQL service to the compose image", () => {
-    const compose = readRepoFile("docker-compose.yml");
-    const postgres = compose.match(/^  postgres:\n([\s\S]*?)(?=^  \S|^\S)/m)?.[1];
-    const image = postgres?.match(/^    image: (\S+)$/m)?.[1];
+    function serviceImage(file: string, service: string) {
+      return composeServices(file).get(service)?.match(/^    image: (\S+)$/m)?.[1];
+    }
+    const image = serviceImage(BASE_COMPOSE, "postgres");
     expect(image).toMatch(/^postgres:16-alpine@sha256:[a-f0-9]{64}$/);
+    const expected = `public.ecr.aws/docker/library/${image}`;
+    expect(serviceImage("docker-compose.staging.yml", "postgres")).toBe(expected);
+    expect(serviceImage("docker-compose.staging.yml", "mailpit")).toMatch(/^ghcr\.io\/axllent\/mailpit:v\d+\.\d+\.\d+@sha256:[a-f0-9]{64}$/);
     const jobs = parseWorkflowYaml(readRepoFile(".github/workflows/ci.yml")).jobs;
-    const images = Object.values(jobs).flatMap((job) => {
+    const required = new Set([
+      "migration-drift/postgres",
+      "migration-drift/concurrency-race-postgres",
+      "advisory-lock-races/concurrency-race-postgres",
+      "data-migration-verification/postgres",
+      "realdb-all/concurrency-race-postgres",
+    ]);
+    for (const [jobName, job] of Object.entries(jobs)) {
       const services = job.services as Record<string, { image: string }> | undefined;
-      return Object.values(services ?? {}).map((service) => service.image).filter((ref) => ref.startsWith("postgres:"));
-    });
-    expect(images.length).toBeGreaterThanOrEqual(4);
-    for (const reference of images) expect(reference).toBe(image);
+      for (const [name, service] of Object.entries(services ?? {})) {
+        const key = `${jobName}/${name}`;
+        if (required.delete(key) || /postgres/i.test(name) || /(?:^|\/)postgres(?:[:@]|$)/.test(service.image)) {
+          expect(service.image, key).toBe(expected);
+        }
+      }
+    }
+    expect([...required], "missing PostgreSQL services").toEqual([]);
   });
 
   it("pins scanner actions and images away from default branch refs", () => {

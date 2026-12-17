@@ -5,6 +5,7 @@ import { fireEvent, render, screen, waitFor, within } from "@/lib/__tests__/supp
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChangeEvent, ReactNode } from "react";
 import { adminTabHref, adminHref } from "@/lib/admin-hubs";
+import { ownAddressWrites, startAt } from "@/test/own-address";
 
 /**
  * #4960 / INV-OPS-020: the cancellation and archive queues are each capped at
@@ -12,17 +13,22 @@ import { adminTabHref, adminHref } from "@/lib/admin-hubs";
  * keeps its page in the URL, and the cancellation filter restarts at page 1.
  */
 
-// One router for every render, as Next's is (#5295).
-const navigation = vi.hoisted(() => {
-  const replace = vi.fn();
-  return { search: "", pathname: "/", replace, router: { replace, push: vi.fn(), refresh: vi.fn() } };
-});
+// One router for every render, as Next's is (#5295); the address is jsdom's,
+// and the navigation hooks follow the page's own writes to it.
+const router = vi.hoisted(() => ({ replace: () => {}, push: () => {}, refresh: () => {} }));
 
-vi.mock("next/navigation", () => ({
-  usePathname: () => navigation.pathname,
-  useRouter: () => navigation.router,
-  useSearchParams: () => new URLSearchParams(navigation.search),
+vi.mock("next/navigation", async () => ({
+  ...(await import("@/test/own-address")).addressNavigation,
+  useRouter: () => router,
 }));
+
+let writes: ReturnType<typeof ownAddressWrites>;
+
+/** Opens the page at `href`, counting address writes from then on. */
+function openAt(href: string) {
+  startAt(href);
+  writes = ownAddressWrites();
+}
 vi.mock("next-auth/react", () => ({
   useSession: () => ({
     status: "authenticated",
@@ -101,8 +107,7 @@ let archiveUrls: URL[];
 
 beforeEach(() => {
   vi.clearAllMocks();
-  navigation.search = "";
-  navigation.pathname = "/";
+  openAt(adminHref("membership-cancellations"));
   cancellationUrls = [];
   archiveUrls = [];
   vi.stubGlobal(
@@ -135,11 +140,7 @@ describe("membership cancellation queue paging (#4960)", () => {
     expect(cancellationUrls.at(-1)!.searchParams.get("page")).toBe("2");
     // The archive queue stays where it was.
     expect(screen.getByText("Showing 1–25 of 30")).toBeInTheDocument();
-    await waitFor(() =>
-      expect(navigation.replace).toHaveBeenLastCalledWith(`${adminHref("membership-cancellations")}?page=2`, {
-        scroll: false,
-      }),
-    );
+    await waitFor(() => expect(writes.last()).toBe(`${adminHref("membership-cancellations")}?page=2`));
 
     fireEvent.change(screen.getByLabelText("Filter requests"), { target: { value: "ALL" } });
     await waitFor(() => expect(cancellationUrls.at(-1)!.searchParams.get("status")).toBe("ALL"));
@@ -154,40 +155,35 @@ describe("membership cancellation queue paging (#4960)", () => {
     expect(await screen.findByText("Showing 26–30 of 30")).toBeInTheDocument();
     expect(archiveUrls.at(-1)!.searchParams.get("page")).toBe("2");
     expect(archiveUrls.at(-1)!.searchParams.get("status")).toBe("REQUESTED");
-    await waitFor(() =>
-      expect(navigation.replace).toHaveBeenLastCalledWith(
-        `${adminHref("membership-cancellations")}?archivePage=2`,
-        { scroll: false },
-      ),
-    );
+    await waitFor(() => expect(writes.last()).toBe(`${adminHref("membership-cancellations")}?archivePage=2`));
   });
 
-  // #5295: a replace to the address already shown is a soft navigation that
-  // drops the page's <title> until the server streams it back (#5155).
+  // #5295: writing the address already shown was a soft navigation that
+  // dropped the page's <title> until the server streamed it back (#5155).
   it.each([
     ["no query", ""],
     ["a filter and pages", "status=COMPLETED&page=3&archivePage=2"],
-  ])("replaces nothing when opened at its own address (%s), once after a filter change", async (_label, search) => {
-    navigation.pathname = adminTabHref("membership-cancellations", "requests");
-    navigation.search = search;
+  ])("writes nothing when opened at its own address (%s), once after a filter change", async (_label, search) => {
+    const own = adminTabHref("membership-cancellations", "requests");
+    openAt(`${own}?${search}`);
     render(<MembershipCancellationsPage />);
 
     await screen.findByText(/Showing \d+–\d+ of 60/);
     await screen.findByText(/Showing \d+–\d+ of 30/);
-    expect(navigation.replace).not.toHaveBeenCalled();
+    expect(writes.spy).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText("Filter requests"), { target: { value: "ALL" } });
     await waitFor(() => expect(cancellationUrls.at(-1)!.searchParams.get("status")).toBe("ALL"));
     await screen.findByText("Showing 1–25 of 60");
-    expect(navigation.replace).toHaveBeenCalledTimes(1);
-    const written = new URL(navigation.replace.mock.calls[0][0] as string, "http://localhost");
-    expect(written.pathname).toBe(navigation.pathname);
+    expect(writes.spy).toHaveBeenCalledTimes(1);
+    const written = new URL(writes.addresses()[0], "http://localhost");
+    expect(written.pathname).toBe(own);
     expect(written.searchParams.get("status")).toBe("ALL");
     expect(written.searchParams.has("page")).toBe(false);
   });
 
   it("opens on the filter and pages the URL names", async () => {
-    navigation.search = "status=COMPLETED&page=3&archivePage=2";
+    openAt(`${adminHref("membership-cancellations")}?status=COMPLETED&page=3&archivePage=2`);
     render(<MembershipCancellationsPage />);
 
     expect(await screen.findByText("Showing 51–60 of 60")).toBeInTheDocument();

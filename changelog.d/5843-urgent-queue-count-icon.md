@@ -1,0 +1,2 @@
+- **An urgent queue count now shows a small warning triangle before the number.**
+  In the admin area, a queue count that needs attention urgently (for example a data deletion or refund request) differed from an ordinary waiting count only by its fill colour, which some officers cannot tell apart. Urgent counts now carry a small warning triangle before the number in the hub menu, a hub's landing list, the dashboard's attention cards and the older sidebar. A waiting count looks as before, and what a screen reader says is unchanged. There is nothing to do after upgrading.

@@ -1,0 +1,1 @@
+- **The required browser check now runs the accessibility fixture's own contract tests (ALP-919).** Before, nothing in CI ran them, so a change to the shared page audit could break it with every check green. Nothing changes for clubs, and nothing to do after upgrading.

@@ -11,7 +11,7 @@ import {
   neverCanonicalRefundNoteIds,
   readCanonicalRefundNoteField,
 } from "./xero-refund-note-status";
-import { adoptCanonicalRefundNote, type CanonicalRefundNoteAdoption } from "./xero-refund-note-adoption";
+import { adoptCanonicalRefundNote, newestLiveCanonicalRefundNoteId, type CanonicalRefundNoteAdoption } from "./xero-refund-note-adoption";
 import { completeUnderPaymentRows, noteAllocationIntentOf } from "./xero-payment-first-completion";
 import { buildXeroObjectUrl, stripXeroOrgShortCode } from "./xero-links";
 import { createXeroObjectLinkIfAbsentWithClient, isSingleActiveCanonicalLinkScope } from "./xero-object-link-create-only";
@@ -627,36 +627,8 @@ async function releaseCancelledRefundCreditNotePointer(
   client: Prisma.TransactionClient,
   link: XeroObjectLinkInput,
 ): Promise<void> {
-  const remaining = await client.xeroObjectLink.findMany({
-    where: {
-      localModel: "Payment",
-      localId: link.localId,
-      xeroObjectType: "CREDIT_NOTE",
-      role: "REFUND_CREDIT_NOTE",
-      active: true,
-      xeroObjectId: { not: link.xeroObjectId },
-    },
-    select: {
-      id: true,
-      xeroObjectId: true,
-      metadata: true,
-      createdAt: true,
-    },
-  });
-  const newestLive = [...remaining]
-    .sort((left, right) => {
-      const byCreated = right.createdAt.getTime() - left.createdAt.getTime();
-      if (byCreated !== 0) {
-        return byCreated;
-      }
-      return right.id.localeCompare(left.id);
-    })
-    // #3880: a per-refund note is never written into the field.
-    .find(
-      (candidate) =>
-        !isRefundCreditNoteLinkCancelledInXero(candidate.metadata) &&
-        !isPerDeltaRefundNoteLink(candidate.metadata),
-    );
+  // #3880, INV-ADDPAY-041: never a per-refund or voided note; the repair's repoint makes the same choice.
+  const newestLive = await newestLiveCanonicalRefundNoteId(link.localId, client, link.xeroObjectId);
 
   await client.payment.updateMany({
     where: {
@@ -664,7 +636,7 @@ async function releaseCancelledRefundCreditNotePointer(
       xeroRefundCreditNoteId: link.xeroObjectId,
     },
     data: {
-      xeroRefundCreditNoteId: newestLive?.xeroObjectId ?? null,
+      xeroRefundCreditNoteId: newestLive,
     },
   });
 }
@@ -913,7 +885,7 @@ async function upsertXeroObjectLinkWithClient(
     written = await client.xeroObjectLink.findUniqueOrThrow({ where: { id: written.id } });
   }
 
-  // After the link row, matching the refund-note repair apply. The nightly
+  // After the link row (a Payment-first caller already holds Payment). The nightly
   // report treats Payment.xeroRefundCreditNoteId as a promise that an active
   // REFUND_CREDIT_NOTE link exists. Deactivating a VOIDED or DELETED mirror
   // without moving that pointer leaves a "missing refund credit note link"

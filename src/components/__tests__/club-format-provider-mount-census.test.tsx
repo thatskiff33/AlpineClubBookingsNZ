@@ -101,8 +101,10 @@ const SELF_MOUNTING_SURFACES: Record<string, string> = {
     "purpose (issue #176, ADR-003 section 5), so no mount on this route could " +
     "ever cover all three of its surfaces. See the reasoning block in the page.",
   "src/app/not-found.tsx":
-    "The root 404, which sits outside both public route groups and therefore " +
-    "outside `WebsiteChrome`. It renders `EmbeddedPageContentParts` over " +
+    "The root 404. Some addresses draw it with no chrome component around " +
+    "it (Sekreton ALP-929; the `NotFound` docblock in this file records " +
+    "where it was observed drawn). It renders " +
+    "`EmbeddedPageContentParts` over " +
     "whatever an admin published at that path, and an embedded booking-request " +
     "form reads `useClubFormat()` in the browser since #3565 made the format a " +
     "required argument everywhere - exactly the case the old PROVIDERLESS row " +
@@ -212,10 +214,12 @@ describe("club-format provider mount census (#3564)", () => {
 
   it("a self-mounting surface really mounts, from the persisted reader", () => {
     /*
-      These sit outside both chrome components, so rule 2 above cannot see
-      them — and `/display` is the surface where getting this wrong is least
-      likely to be noticed, because nobody is standing in front of an
-      unattended wall waiting for it to be wrong.
+      These sit outside both chrome components on at least one address (for
+      the root 404, see Sekreton ALP-929 and the `NotFound` docblock in
+      `src/app/not-found.tsx`), so rule 2 above cannot see them — and
+      `/display` is the surface where getting this wrong is least likely to be
+      noticed, because nobody is standing in front of an unattended wall
+      waiting for it to be wrong.
     */
     for (const surface of Object.keys(SELF_MOUNTING_SURFACES)) {
       const source = stripComments(read(surface));

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "./helpers/accessibility";
-import { adminHref, adminHrefPattern, adminUrl } from "./helpers/admin-url";
+import { adminHref, adminHrefPattern, adminSettledUrl } from "./helpers/admin-url";
 
 import { answerConfirmItsYou, loginPersona, proveRecentAuth, storageStatePath } from "./helpers/auth";
 import { E2E_ADMIN, ROLE_PERSONAS } from "./helpers/fixtures";
@@ -261,7 +261,7 @@ test("the conversation survives a navigation but the chosen record does not", as
   } else {
     await sections.getByRole("link", { name: payments.label, exact: true }).click();
   }
-  await page.waitForURL(adminUrl("payments"));
+  await page.waitForURL(adminSettledUrl("payments"));
   // No launcher click: the panel never closed. It is still on Diagnostics.
   await expect(page.getByTestId("diagnostics-input")).toBeVisible();
 

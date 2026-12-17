@@ -24,7 +24,7 @@ the demo seed (`prisma/demo-seed.ts`).
 | `e2e/stripe-payment.spec.ts` | Stripe payment success/failure (Critical) | In-wizard step-4 card payment with Stripe test cards: `4242…` confirms the booking and the paid booking occupies its beds; `4000 0000 0000 0002` declines and leaves it payable. **Skips unless genuine Stripe test-mode keys are configured** |
 | `e2e/admin-roles.spec.ts` | Role boundaries (High) | One persona per bundled access role (ADMIN_READONLY, ADMIN_BOOKINGS, ADMIN_MEMBERSHIP, ADMIN_CONTENT, FINANCE_USER, FINANCE_ADMIN, LODGE). Each asserts an in-area page renders and an out-of-area page is blocked (redirect), per the authoritative matrix in `src/lib/admin-permissions.ts` and the `/finance` (finance-auth) and `/lodge` (kiosk) gates |
 | `e2e/public-skip-link.spec.ts` | No matrix row — keyboard skip link on the public pages (Sekreton ALP-910, Low) | Anonymous and read-only. On the home page (the public website chrome) and the sign-in page (the public layout), the first Tab focuses "Skip to main content" and Enter puts keyboard focus on the page's one `main#main-content`, so the next Tab starts in the content. The staff layouts are held to the same rule in `e2e/admin-roles.spec.ts`; both specs use `e2e/helpers/skip-link.ts`. |
-| `e2e/admin-hubs.spec.ts` | Admin hubs (#4814, High) | **Runs while `ADMIN_HUBS_LIVE` is true**, as it is since C18 (#4815). Every static, menu-listed page that has moved answers 307 from its old URL to its hub URL with `?hub=1` kept and no second admin redirect (one test per page, generated from `ADMIN_PAGES`), a tripwire per hub other than Home fails if the hub has no moved page, and each retired page's URL, and each alias it is listed under, lands on `retiredAdminPageHref` in one hop. Each seeded admin persona and the Full Admin see exactly their row of the drawn-hub table `admin-menu-role.test.ts` pins (the role's hubs less any whose root it cannot open, so the Finance Viewer sees Finance alone), compared by each link's accessible name so a count badge reads as "Home 25 waiting", and the `/finance` workspace draws the same menu (Full Admin, Finance Viewer); the Treasurer is given Content Manager for one test (removed in `finally`), switches between the two menus, and the palette still finds Payments while the Content Manager menu shows. A Full Admin previews as Content Manager on Club Identity: the menu narrows, a `PUT /api/admin/club-identity` is refused with 403 **Preview is view only** (its empty body would be a 400, so a missed refusal writes nothing), the club names section's Edit is disabled, and Exit restores the full menu and Edit. For each persona, every command palette entry (its `href` read from cmdk's `data-value`) answers 200 with no redirect, the persona's hand-written must-offer pages are each listed once and its must-refuse pages are not found by search, a search matching nothing shows **No matching admin pages.** in a live region beside an empty listbox, never inside it (`CommandList`'s `empty`; axe `aria-required-children`), and choosing one lands on `adminUrl(id)` and waits for the page's title and heading; a retired page's old name opens its merged page's tab. Every other spec asks the registry for the admin addresses it expects, through `adminUrl(id)` (or `adminUrlPattern(adminHref(…))` with a query) for a page URL and `adminHrefPattern(adminHref(…))` or `a[href^="${adminHref(…)}"]` for a link (`e2e/helpers/admin-url.ts`), so none names an admin path by hand. `src/lib/__tests__/admin-url-census.test.ts` enforces this for every `toHaveURL`, `waitForURL`, `[href…]` selector, `toHaveAttribute("href", …)` and matcher on `expect(<x>.url())`; indirect forms such as `new URL(page.url()).pathname` or a URL held in a variable are not scanned. Their first run with the hubs on was C18's (#4815) |
+| `e2e/admin-hubs.spec.ts` | Admin hubs (#4814, High) | **Runs while `ADMIN_HUBS_LIVE` is true**, as it is since C18 (#4815). Every static, menu-listed page that has moved answers 307 from its old URL to its hub URL with `?hub=1` kept and no second admin redirect (one test per page, generated from `ADMIN_PAGES`), a tripwire per hub other than Home fails if the hub has no moved page, and each retired page's URL, and each alias it is listed under, lands on `retiredAdminPageHref` in one hop. Each seeded admin persona and the Full Admin see exactly their row of the drawn-hub table `admin-menu-role.test.ts` pins (the role's hubs less any whose root it cannot open, so the Finance Viewer sees Finance alone), compared by each link's accessible name so a count badge reads as "Home 25 waiting", and the `/finance` workspace draws the same menu (Full Admin, Finance Viewer); the Treasurer is given Content Manager for one test (removed in `finally`), switches between the two menus, and the palette still finds Payments while the Content Manager menu shows. A Full Admin previews as Content Manager on Club Identity: the menu narrows, a `PUT /api/admin/club-identity` is refused with 403 **Preview is view only** (its empty body would be a 400, so a missed refusal writes nothing), the club names section's Edit is disabled, and Exit restores the full menu and Edit. For each persona, every command palette entry (its `href` read from cmdk's `data-value`) answers 200 with no redirect, the persona's hand-written must-offer pages are each listed once and its must-refuse pages are not found by search, a search matching nothing shows **No matching admin pages.** in a live region beside an empty listbox, never inside it (`CommandList`'s `empty`; axe `aria-required-children`), and choosing one lands on `adminUrl(id)` (`adminSettledUrl(id)` for a self-moving list, flake invariant 9) and waits for the page's title and heading; a retired page's old name opens its merged page's tab. Every other spec asks the registry for the admin addresses it expects, through `adminUrl(id)` (`adminSettledUrl(id)` for Payments and Subscriptions, which rewrite their own query; or `adminUrlPattern(adminHref(…))` with a query) for a page URL and `adminHrefPattern(adminHref(…))` or `a[href^="${adminHref(…)}"]` for a link (`e2e/helpers/admin-url.ts`), so none names an admin path by hand. `src/lib/__tests__/admin-url-census.test.ts` enforces this for every `toHaveURL`, `waitForURL`, `[href…]` selector, `toHaveAttribute("href", …)` and matcher on `expect(<x>.url())`, and refuses a bare `adminUrl(id)` wait on a self-moving list; indirect forms such as `new URL(page.url()).pathname` or a URL held in a variable are not scanned. Their first run with the hubs on was C18's (#4815) |
 | `e2e/admin-hubs-off-state.spec.ts` | Admin hubs, switch off (#4814) | **Skipped while `ADMIN_HUBS_LIVE` is true** (since C18 #4815); kept so a rollback to `false` runs it again. For each hub but Home, the first moved static page the Full Admin can open with no module switched on (chosen from `ADMIN_PAGES`) renders at its old URL with a 200 and no redirect, and its hub URL answers 307 back to the old URL with `?hub=1` kept |
 | `e2e/waitlist.spec.ts` | Waitlist / force-confirm / offer (High) | Member is refused a seeded-full night and joins the waitlist (WAITLISTED); admin force-confirms it off the waitlist (overbook branch) through `/admin/waitlist`; member accepts a seeded, non-expired offer through the offer card; the admin waitlist surfaces offer + expiry state |
 | `e2e/double-bed-sharing.spec.ts` | Partner relationship and reviewed bed-allocation removal (#1742, #2594, High) | Partner declaration/admission and shared-double placement. S4 previews then applies removal through the production `POST`/`PUT /api/admin/bed-allocation/allocations/removal` boundary and proves the surviving second occupant is promoted to primary. This is the production-stack shared-double consequence proof; stale refresh and permission affordances remain in focused component/route suites. |
@@ -40,7 +40,8 @@ the demo seed (`prisma/demo-seed.ts`).
 | `e2e/member-policy-exception-requests.spec.ts` | Member-facing booking-policy exception lifecycle (#2562, Critical) | The member's own half of the workflow, driven by clicking rather than by API. A club-wide two-night minimum is created for the run; a stay that MEETS it still books through to the payment step with no exception step (the regression guard); re-booking a night the member already holds is refused for a reason no officer can waive and offers **no** request action at all; a one-night stay is refused and the review step offers **Request Booking Officer approval**, which names the rule, echoes the exact proposal, says plainly that no beds are held and that approval is discretionary, refuses to submit without an explanation, and then shows the proposal the SERVER froze. **My booking-rule requests** on My Bookings then tracks it (pending → replaced → refused → approved), a duplicate create is refused with the replace-it-instead remedy, **Replace with a corrected request** returns to the wizard carrying `?replaceRequest=` and supersedes the original, and **Withdraw** closes one in two clicks. An officer decides on their own screen, typing BOTH note fields, and the internal note appears in neither the member's rendered page nor their API payload. The approval leaves a real booking the member's row links to. Finally the same section is asserted at a 390x844 viewport, and the edit-panel half raises a request whose capacity sentence is the modification path's own |
 | `e2e/multi-lodge/policy-exception-second-lodge.spec.ts` | Same workflow, second lodge (#2526, Critical) | A rule configured for lodge B only, an exception raised there, and an approval whose booking must land AT lodge B: the queue reports the lodge the proposal was FROZEN against, and the created booking is present in lodge B's calendar and absent from the club default's — the lodge leak a missing `lodgeId` would cause, from both sides |
 | `e2e/analytics-consent.spec.ts` | Google Analytics consent + safe routes (#2573, Critical) | The one guarantee no unit test can make: whether anything actually LEFT for Google. Every request to `googletagmanager.com`, `google-analytics.com` and `analytics.google.com` is recorded from before the first navigation (on `request`, not `requestfinished` — a blocked request is still a request that left), and the expected count before the visitor clicks **Accept** is zero. Anonymous throughout, with the `analytics` module toggled on for the run and restored, and the measurement id saved and cleared through `PUT /api/admin/integrations/analytics`. Six journeys: the **hard cutover** state every club is in straight after the upgrade — module on, no measurement id saved, so nothing loads and no banner or footer link appears; **banner enabled**, where nothing at all reaches Google before Accept and only the saved id's loader is fetched after it; **decline**, which loads nothing and is honoured on reload; an **excluded route** (`/login`) with the banner OFF, i.e. the most permissive configuration there is, which must still load nothing; a **soft navigation off the public website** — the header's own "Log In" link, clicked rather than `page.goto()` — after which the runtime is unmounted and Google's per-id kill switch must read `true`, because unmounting a script element cannot unload a library the browser already executed (this journey serves a local gtag stub, so it needs no live Google loader); and **banner disabled**, where the tag loads unasked but the footer's **Analytics preferences** control still opts the visitor out and that opt-out survives a reload (the owner's clarification 1). Uses a deliberately fake `G-E2E0TEST00`, so no real property is touched. Every assertion is about whether a request was made and what URL it carried, never about Google's response, and what Google serves for an unknown id is not the spec's to control (run 44464520408: the loader answered 200 and no `page_view` hit arrived). The soft-navigation journey therefore serves a local gtag stub and fulfils its collection requests locally: it proves the app sets `ga-disable-<id>` and sends no gtag events after leaving the public site, not that Google's own library honours the switch. Elsewhere, a `page_location` check on any collect request is conditional and is NOT the proof of URL sanitisation: `analytics-route-policy.test.ts` and `analytics-consent.test.tsx` own that |
-| `e2e/unmatched-url-status.spec.ts` | No matrix row — regression guard for #2405 (Medium) | The status LINE for URLs nothing serves, which only a running server can show. Anonymous throughout, because these are the shapes a crawler or a scanner asks for. Unmatched website URLs (`/definitely-missing`, `/wp-admin/setup-config.php`, `/.env`, `/admin/nope`) must each answer **404** *and* still render the club's own seeded `/404` CMS screen — pinned on the level-1 heading plus the seeded header text, since that page emits the same words as an `h2` as well and the hardcoded emergency fallback would otherwise satisfy a looser assertion. `/about` must still be **200**. Unmatched `/api` URLs — bare `/api` and `/api/` included — must answer a JSON 404 rather than ~23KB of HTML, with `POST` answered identically and `HEAD` carrying GET's `content-type`. `/api/health` must be untouched. Depends on `SEED_THEME_COMPLETE=1`: without it the layout's holding screen answers every URL with 200 |
+| `e2e/unmatched-url-status.spec.ts` | No matrix row — regression guard for #2405 (Medium) | The status LINE for URLs nothing serves, which only a running server can show. Anonymous throughout, because these are the shapes a crawler or a scanner asks for. Unmatched website URLs (`/definitely-missing`, `/wp-admin/setup-config.php`, `/.env`, `/admin/nope`, and since ALP-912 `/lodge/definitely-missing` and `/finance/definitely-missing`, which pin the lodge and finance groups' own not-found files as not drawn) must each answer **404** *and* still render the club's own seeded `/404` CMS screen — pinned on the level-1 heading plus the seeded header text, since that page emits the same words as an `h2` as well and the hardcoded emergency fallback would otherwise satisfy a looser assertion. The framework-internal addresses `/_error`, `/_not-found` and `/_next/data/x/index.json` must answer **404** and show the level-1 "Page Not Found" heading; nothing more is pinned for them (Sekreton ALP-929, the `NotFound` docblock in `src/app/not-found.tsx`). `/about` must still be **200**. Unmatched `/api` URLs — bare `/api` and `/api/` included — must answer a JSON 404 rather than ~23KB of HTML, with `POST` answered identically and `HEAD` carrying GET's `content-type`. `/api/health` must be untouched. Depends on `SEED_THEME_COMPLETE=1`: without it the layout's holding screen answers every URL with 200 |
+| `e2e/lodge-main-landmark.spec.ts` | No matrix row - one main landmark on the lodge kiosk and roster wizard (Sekreton ALP-912, Low) | Signed in as the lodge persona. The kiosk's week view and day view each draw exactly one `main`, with the day view's `header` and `footer` outside it; the roster wizard draws one `main` after its `header`. The shared axe pass does not run the best-practice rule `landmark-one-main`, so this spec counts the landmark directly. |
 | `e2e/asset-url-404.spec.ts` | No matrix row — regression guard for #2404 (High) | The CSP on the static-asset URL shapes, which only a running server can show. Anonymous throughout — these are the addresses scanners and stale browser tabs ask for. A MISSING asset (`/foo.png`, `/favicon.ico`, `/logo.png`, `/wp-content/uploads/x.jpg`, `/branding/definitely-missing.png`, `/_next/static/chunks/nope.js`) must answer **404 with an empty body, no `content-type`**, the app's security headers, and a policy from the app rather than the edge — either the terminal route's own `default-src 'none'` or the proxy's nonced page policy, since #2404 closed this from both directions and `src/proxy.ts` now runs on image-extension URLs. `/_next/static/…` is the one shape the proxy still skips, so the exact `default-src 'none'` is pinned on it. Never the ~29KB HTML 404 page, which shipped inline scripts with no nonce and no CSP header at all. A REAL asset must still be served: `/branding/favicon.example.ico` and a `/_next/static/chunks/*.js` URL taken from a live page render both 200 with their bytes, which is the assertion that catches an `afterFiles` -> `beforeFiles` slip turning every image in the app into a 404 — and the `public/` one now also carries `nosniff`, `X-Frame-Options` and a nonced policy, which is the runtime check that running middleware on static assets disturbs nothing. An ADMIN-UPLOADED image must also still be served: the spec uploads a 1x1 PNG through `/api/admin/image-manager/upload` (the uploads directory is a container volume the seeds never populate), fetches it back **anonymously** at `/api/images/uploaded/<file>` and asserts 200 with the same bytes and `image/png` — the guard against an asset rule swallowing every uploaded picture in the app — while a missing one still gets that route's own JSON 404. `/_next/staticfoo`, `/_next/imagemap`, `/_next/image/x`, `/apiary` and `/api-docs` must carry a nonced policy (the bare-prefix exclusions anchored in #2404 and #2420). `/definitely-missing` must still render the club's own 404 screen, fully nonced — nothing here may blank a human-plausible mistyped address. Asset-shaped `/api` URLs are probed on two axes. Ones no handler claims (`/api/does-not-exist.png`, `/api/definitely-missing.jpg`, `/api/nope/deeper.webp`) must answer the frozen JSON 404; ones a real handler DOES claim (`/api/chores/zzz.svg` is `[token]`'s, `/api/admin/lockers/zzz.png` is `[id]`'s) must answer as that handler does and must never be diverted to the empty asset 404. Both are sent **with `RSC: 1` and a query string** and must carry neither `x-nextjs-rewritten-path` nor `x-nextjs-rewritten-query` — that request shape is the only one in which either header can be set, so without it the assertion cannot fail, and their presence in one module state and not the other is #2405's module-state oracle. Mixed case is pinned separately and the other way round: `/API/x.png` and `/API/images/uploaded/<file>` must render the club's own nonced 404 page rather than reach an `/api` handler, which is what proves the `(?!api/)` lookahead excludes the namespace case-insensitively instead of leaving a seam |
 | `e2e/print-dark-mode.spec.ts` | No matrix row — regression guard for #2146 (Medium) | Renders `/admin/reports` and `/finance` as the Full Admin with the app in **dark** mode, then flips the page to print media (`emulateMedia({ media: "print", colorScheme: "dark" })`) and asserts the computed ink is dark on a light surface — the blank-looking export in #2146 was near-white text on a forced-white card. Also asserts dark mode really is applied on screen first (so the check cannot pass vacuously), that `.dark` is still on `<html>` while printing (print wins *despite* the theme, not by switching it off), and that the printed colours are identical with and without the theme class. The only browser coverage of print/theme interaction; every other guard is a source-text parser |
 | `e2e/raw-css-secret-reflection.spec.ts` | No matrix row - regression guard for #2981 (Critical) | The one thing no source scan and no jsdom test can answer: whether a typed secret becomes visible to a CSS selector in a real browser. Rule and mechanism are in [`SECURITY.md`](SECURITY.md) -> "Secret entry on pages that carry Raw CSS". The spec saves real administrator Raw CSS through `PUT /api/admin/site-style` — a control rule plus the full `[value^="..."]` prefix ladder for a known kiosk PIN, both derived from the PIN so they cannot drift from it — opens the anonymous hut-leader instructions page (`?a=` only has to be PRESENT for the PIN form to render, so no assignment is seeded and seed drift cannot break it), and after every keystroke — and after paste, a real mid-string edit with the caret two from the end, the rerender a refused submit causes, and a clear — asserts all four layers at once: the `value` property holds the typed prefix, `getAttribute("value")` is `null`, not one of the ten oracle selectors matches, and the computed `outline-color` is still the control rule's. The control rule is what stops the whole spec passing vacuously on a page the Raw CSS never reached; the computed-style check is secondary, because Chromium was measured lagging a keystroke behind the attribute it was leaking. It also asserts the field is `type="password"` by default (#3460) and exercises the Show PIN / Hide PIN toggle: a `type="button"` that never submits, `text` only while shown, and the same four-layer check across a Backspace and a retyped digit while shown. Restores the club's original `rawCss` in `afterAll` and reports rather than swallows a failed restore |
@@ -150,16 +151,23 @@ For a small, database-free test of the fixture, run
 synthetic pages through Playwright routing and check both clean pages and
 expected axe failures with attached reports.
 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` may select a preinstalled browser for
-this contract test. CI does not run it, so run it locally before pushing any
-change to `e2e/helpers/accessibility.ts`, its allowlist or the Playwright
-config: without it, broken instrumentation would leave the journeys green.
+this contract test.
+
+The required `Playwright E2E` check runs this suite on every push to `main` or
+an `epic/**` branch and on every pull request that `scripts/ci/e2e-scope.mjs`
+marks as needing the browser suite, as its own step before shard 1, in about
+40 seconds; a failure there fails the check. A local run is still worth doing
+before pushing any change to `e2e/helpers/accessibility.ts`, its allowlist or
+the Playwright config, for faster feedback: broken instrumentation would leave
+the journeys green.
 
 `toast-audit.pw.ts` in the same suite mounts the app's real toaster on a local
 Vite page and raises or dismisses a toast at the moment the audit has finished
 waiting for movement. Run the suite before changing how the fixture handles
-toasts, `src/components/ui/sonner.tsx` or the `sonner` version. CI does not
-run it; `src/components/ui/__tests__/e2e-toast-selector.test.tsx` is the CI
-guard for the two facts about the library the fixture relies on.
+toasts, `src/components/ui/sonner.tsx` or the `sonner` version. CI runs it
+with the rest of the suite, and
+`src/components/ui/__tests__/e2e-toast-selector.test.tsx` guards the two facts
+about the library the fixture relies on in the unit suite.
 
 The dialog-viewport spec (#4967) is different. It starts a local Vite server on
 127.0.0.1 and mounts the real shared dialog, confirmation, `Select` and command
@@ -167,7 +175,8 @@ palette with the app's `globals.css`, then checks at 320 × 256 that their
 buttons, close button, search box and last items stay reachable. Run it
 locally before changing `src/components/ui/dialog.tsx`, `command.tsx`,
 `select.tsx`, `src/components/confirm-dialog.tsx` or `src/app/globals.css`.
-CI does not run it; `dialog-viewport-cap.test.tsx` is the CI guard.
+It is part of the same contract suite, so `Playwright E2E` runs it too;
+`dialog-viewport-cap.test.tsx` guards the same cap in the unit suite.
 
 Run real journeys against a prepared local stack via
 `E2E_PRESERVE_AUTH_STATE=1 pnpm run test:e2e:run --project=mobile --no-deps` (setup storage states must
@@ -438,7 +447,7 @@ Two env vars carry the keys, and they flow into the stack differently:
 ## Email capture (mailpit)
 
 The staging stack runs a **mailpit** SMTP capture container
-(`docker-compose.staging.yml`, image `axllent/mailpit`) so the email-code
+(`docker-compose.staging.yml`, image `ghcr.io/axllent/mailpit`) so the email-code
 two-factor spec can enroll and re-login for real: the app relays every outbound
 message to mailpit and the spec reads the emitted code back over mailpit's HTTP
 API. No live mail provider is ever contacted — mailpit accepts any SMTP
@@ -503,6 +512,20 @@ The `two-factor` module is already enabled for the run by
 #1315 after a stable green window on `main`). Check the failing shard's log and
 its `playwright-report-<run>-shard-<n>` artifact when it goes red.
 
+Staging pulls PostgreSQL from `public.ecr.aws/docker/library/postgres` and
+Mailpit from the publisher's `ghcr.io/axllent/mailpit`. Forks use the same
+public images without secrets. CI also pulls PostgreSQL before job steps:
+two services in `migration-drift`, one each in `advisory-lock-races`,
+`data-migration-verification` and every shard of `realdb-all`.
+
+The registry change is for availability only; the digest pins the content.
+Before a bump, use `docker buildx imagetools inspect <repository>:<new-tag>`
+at each source. Compare the top-level index digest (not the `linux/amd64`
+child digest) with the reviewed upstream pin, then inspect `<repository>@<digest>`
+to confirm it is available. If they differ or the lookup fails, stop. Do not
+fall back to a tag or another registry. Keep the staging and CI PostgreSQL
+pins in step with `docker-compose.yml`; production still uses its original source.
+
 ### How a run is laid out (#4397)
 
 A run used to take ~29 minutes: each of the two E2E jobs built the app image
@@ -513,7 +536,7 @@ A run used to take ~29 minutes: each of the two E2E jobs built the app image
 | --- | --- |
 | `E2E app image` | builds the image once and uploads it (`docker save`, zstd) as a run artifact. Its `next build` skips Next's own type check (the `SKIP_BUILD_TYPECHECK` build argument, #5675), because the required `Typecheck` and `Production build` jobs check the same types ([below](#the-test-image-skips-nexts-type-check-5675)). Nothing is carried between runs but the Docker layer cache, which is exported after the upload and only on a push (to `main` or an `epic/**` branch; #5675): the matrix shards wait for this whole job to end, so on a pull request no step follows the upload |
 | `E2E seeded database` | in parallel: migrates, runs the single-lodge seeds and dumps the result with its club day (`scripts/e2e-stack.sh snapshot`). It holds **no secrets**: the dump is downloadable from a public repository, so Stripe test credentials are seeded on each runner after the restore |
-| `Playwright E2E` | **required check.** Runs shard 1 itself (`E2E_SHARD=1/4`, with `mobile` and `pre-setup`), then requires `E2E shard (2/4)`, `(3/4)` and `(4/4)` to pass (`scripts/ci/require-test-shards.mjs --from 2`, the gate `verify` uses for the unit shards; its wait: [CONTRIBUTING.md](../CONTRIBUTING.md#branch-protection)) |
+| `Playwright E2E` | **required check.** First runs the accessibility fixture contract (`pnpm run test:e2e:a11y-fixture`, about 40 seconds, while it would otherwise wait for the artifacts; [why](#accessibility-and-mobile-checks-4466)), then runs shard 1 itself (`E2E_SHARD=1/4`, with `mobile` and `pre-setup`), then requires `E2E shard (2/4)`, `(3/4)` and `(4/4)` to pass (`scripts/ci/require-test-shards.mjs --from 2`, the gate `verify` uses for the unit shards; its wait: [CONTRIBUTING.md](../CONTRIBUTING.md#branch-protection)) |
 | `E2E shard (2/4)` to `(4/4)` | the other three quarters of the `chromium` spec files, each on its own stack (four shards since #5671) |
 | `E2E multi-lodge` | **required check.** Runs the `multi-lodge` project itself, on the restored database plus the second-lodge seed |
 
@@ -1202,26 +1225,43 @@ its retry. The fixture keeps reports until the next test's teardown, so an
 audit that fails as a `beforeAll` page closes lands on the first test; its
 report now names the hook's line and `page close`.
 
-`e2e/admin-search-address-title.spec.ts` asserts the title's removal
-(Sekreton ALP-903, Next 16.5.0). It watches the title with a MutationObserver from before
-the first script, opens Booking Requests bare and holds the pending counts until
-the page has written `?tab=approvals`, so the two moves stay apart. The
-`<title>` element left the document at the first move (to `tab=approvals`), and
-a non-empty title returned. Likely the router takes it out when it commits a
-move and puts one back when the page's metadata arrives, so whether the title
-is seen empty in between depends on timing. In runs the ALP-903 implementer made in its
-sandbox, on production builds with retries off, the title was seen empty after
-the `tab=approvals` move in 5 of 5 runs on a build of commit `ae49b43410`, and
-in 86 of 90 (three batches of 30) on a build whose application code is main's
-at `b6937f8ff5`; after the `tab=changes` move, in 4 of 5 and 88 of 90. At least
-one move showed it in every run. The removal at `tab=approvals` happened in
-all 60 runs that recorded it. So the spec asserts the removal at that address,
-which does not depend on timing, and attaches the blanks. Writing the second
-address with `history.replaceState` instead removed nothing and blanked
-nothing at that move in 3 hand runs. Until the product keeps the title,
-the spec's last assertion requires the removal, so the fix has to flip it.
-Open such a page on a named tab, or wait for the address it settles
-on, before the three assertions below.
+`e2e/admin-search-address-title.spec.ts` watches the title with a
+MutationObserver from before the first script, opens Booking Requests bare and
+holds the pending counts until the page has written `?tab=approvals`, so the
+two moves stay apart. Written with `router.replace` (Next 16.5.0), each move was
+a soft navigation: the `<title>` element left the document at the first move
+(to `tab=approvals`) and a non-empty title returned. In runs the ALP-903
+implementer made in its sandbox, on production builds with retries off, the
+title was seen empty after the `tab=approvals` move in 5 of 5 runs on a build of
+commit `ae49b43410`, and in 86 of 90 (three batches of 30) on a build whose
+application code is main's at `b6937f8ff5`; after the `tab=changes` move, in 4
+of 5 and 88 of 90. The removal at `tab=approvals` happened in all 60 runs that
+recorded it.
+
+Since Sekreton ALP-924 a page that changes only its own query writes it with
+`replaceOwnSearch` (`src/hooks/own-address.ts`), a native
+`history.replaceState` that Next applies to its router without fetching the
+page, and `own-address-writer-census.test.ts` lists every other address writer
+with its reason. The spec now requires no navigation request (an `rsc: 1`
+request that is not a prefetch), no blank title and no removal across both
+moves. `e2e/admin-own-address-history.spec.ts` wraps `history.replaceState`
+and `pushState` before hydration, as Sentry's history breadcrumbs do in
+production, opens Payments and Booking Requests by a full load, and requires
+the page's own write to pass that wrapper, each written entry to keep Next's
+`__NA` marker, Back and Forward (via the Admin Dashboard) to restore it
+in the same document with its address and selected tab, Next's route
+announcer to stay silent through the page's own moves, and focus to stay on
+the tab it was on. A page that moves itself still settles after the first
+assertion can pass: open it on a named tab, or wait for the address it settles
+on, before the three assertions below. For Payments and Subscriptions, which
+write a default query into their own address on a bare load, that wait is
+`expect(page).toHaveURL(adminSettledUrl(id))` (`e2e/helpers/admin-url.ts`).
+On a production build of `3469cb99b2` (Chromium, one worker,
+`--repeat-each=30 --retries=0`) both specs passed 30 of 30 runs per test,
+with none flaky. With `replaceOwnSearch`'s earlier patch check restored (from
+`b9ca984b77`), the Payments test failed at its `__NA` poll and the Booking
+Requests test passed, so only the Payments test guards a write made before
+hydration finishes (lane runs, 16 Dec 2026).
 
 Before a spec leaves a page, assert three things: the URL, the page's own
 content in place of the loading skeleton (no `[data-route-loading]` left, and a
@@ -1412,13 +1452,15 @@ For a spec this means:
   mid-fade.
 
 The proof is in the fixture's contract suite (`pnpm run test:e2e:a11y-fixture`,
-which CI does not run). `accessibility.pw.ts` starts each of the three fades on
-a synthetic toast straight after the fixture's look for movement, and keeps a
-control that an unreadable settled toast is still reported. `toast-audit.pw.ts`
-does the same to the app's real toaster for a toast arriving and leaving:
-without the hold 48 of 50 runs failed with the `color-contrast` report above,
-and with it 50 of 50 passed (14 Dec 2026); a rerun on 15 Dec gave 50 of 50
-failed and 50 of 50 passed. Its covered-toast test proves only that the
+which `Playwright E2E` runs before shard 1; see
+[Accessibility and mobile checks](#accessibility-and-mobile-checks-4466)).
+`accessibility.pw.ts` starts each of the three fades on a synthetic toast
+straight after the fixture's look for movement, and keeps a control that an
+unreadable settled toast is still reported. `toast-audit.pw.ts` does the same
+to the app's real toaster for a toast arriving and leaving: without the hold
+48 of 50 runs failed with the `color-contrast` report above, and with it 50 of
+50 passed (14 Dec 2026); a rerun on 15 Dec gave 50 of 50 failed and 50 of 50
+passed. Its covered-toast test proves only that the
 library still fades a covered toast's parts, not the toast: on the real
 toaster the newer toast overlaps the older one, so axe files the older text as
 "incomplete" rather than measuring it, and only the synthetic toast fails

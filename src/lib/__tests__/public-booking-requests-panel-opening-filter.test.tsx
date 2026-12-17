@@ -15,14 +15,13 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PublicBookingRequestsPanel } from "@/components/admin/booking-requests/public-booking-requests-panel";
 import { buildPublicBookingRequestsHref } from "@/lib/admin-booking-requests-path";
+import { currentQuery, startAt } from "@/test/own-address";
 
-const h = vi.hoisted(() => ({ search: "", replace: vi.fn() }));
-
-// next/navigation: the panel replaces the URL in an effect and reads params.
-vi.mock("next/navigation", () => ({
-  usePathname: () => "/",
-  useRouter: () => ({ replace: h.replace, push: vi.fn() }),
-  useSearchParams: () => new URLSearchParams(h.search),
+// next/navigation: the panel writes its own query in an effect and reads
+// params, which follow jsdom's address bar as Next's follow the browser's.
+vi.mock("next/navigation", async () => ({
+  ...(await import("@/test/own-address")).addressNavigation,
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
 }));
 
 vi.mock("next/link", () => ({
@@ -39,7 +38,7 @@ vi.mock("@/components/club-identity-provider", () => ({
 }));
 
 function renderPanelOpenedWith(search: string) {
-  h.search = search;
+  startAt(`/admin/booking-requests${search}`);
   const fetchMock = vi.fn().mockResolvedValue({
     ok: true,
     json: async () => ({ data: [] }),
@@ -61,7 +60,7 @@ function isActive(name: string) {
 describe("PublicBookingRequestsPanel opening filter", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    h.search = "";
+    startAt("/admin/booking-requests");
   });
 
   it("opens on Accepted from the link the quote-accepted email builds", async () => {
@@ -76,10 +75,7 @@ describe("PublicBookingRequestsPanel opening filter", () => {
     expect(isActive("Accepted")).toBe(true);
     expect(isActive("Queue")).toBe(false);
     // The panel's own URL sync keeps the filter in the address bar.
-    expect(h.replace).toHaveBeenCalledWith(
-      expect.stringContaining("status=ACCEPTED"),
-      expect.anything(),
-    );
+    expect(currentQuery()).toContain("status=ACCEPTED");
   });
 
   it("opens on Queue when the link names no filter", async () => {
@@ -90,10 +86,8 @@ describe("PublicBookingRequestsPanel opening filter", () => {
     );
     expect(isActive("Queue")).toBe(true);
     expect(isActive("Accepted")).toBe(false);
-    expect(h.replace).toHaveBeenCalledWith(
-      expect.not.stringContaining("status="),
-      expect.anything(),
-    );
+    expect(currentQuery()).toContain("tab=public");
+    expect(currentQuery()).not.toContain("status=");
   });
 
   it("opens on Queue for the retired filter key, which no panel reads", async () => {
