@@ -92,10 +92,12 @@ export async function postOrganiserExtraReceipts(tx: Db, context: BookingJournal
         reason: "Reverse organiser extra receipt collection" });
       posted++;
     }
-    const result = await reverseMemberMoneyJournal(tx, factContext, { reversesJournalId: reversal.receipt.id,
-      origin: instrument.origin, source, reason: "Reverse organiser extra invoice receipt" });
+    // A row with a receipt under both keys reverses both against one legacy line: only the first is its bridge and names it.
+    const bridged = await tx.memberMoneySourceLink.findFirst({ where: { bookingLedgerLineId: reversal.line.id }, select: { id: true } });
+    const result = await reverseMemberMoneyJournal(tx, factContext, { reversesJournalId: reversal.receipt.id, origin: instrument.origin,
+      source: bridged ? { ...source, version: memberMoneyEventKeys.reversal(reversal.receipt.id) } : source, reason: "Reverse organiser extra invoice receipt" });
     const debit = await tx.memberMoneyLine.findFirstOrThrow({ where: { journalId: result.journalId, account: "MEMBER_RECEIVABLE", side: "DEBIT" } });
-    if (!await tx.memberMoneySourceLink.findFirst({ where: { bookingLedgerLineId: reversal.line.id }, select: { id: true } })) {
+    if (!bridged) {
       await linkLegacyLinesToPostedBatch(tx, { journalId: result.journalId, receivableLegId: debit.id,
         lines: [{ id: reversal.line.id, version: reversal.line.postingKey ?? reversal.line.id }] });
     }
@@ -106,7 +108,8 @@ export async function postOrganiserExtraReceipts(tx: Db, context: BookingJournal
   for (const row of rows.filter((r) => r.status !== "FAILED" && r.amountCents > 0)) {
     const line = lines.find((l) => l.anchorId === row.id && !l.reversedBy);
     const eventKey: MemberMoneyEventKey = memberMoneyEventKeys.organiserExtraReceipt(row.id);
-    if (!line || await eventPosted(tx, eventKey)) continue;
+    // Cash the M4b hook already recorded under its booking-receipt key is not new cash either.
+    if (!line || postedKeys.get(row.id)?.length) continue;
     // Amount chooses a date only, never which receipt this call posts. Ambiguous dates use the app record.
     const matches = (input.invoice.payments ?? []).filter((p) => !isDeletedXeroPaymentStatus(p.status)
       && providerAmountToCents(p.amount) === row.amountCents);

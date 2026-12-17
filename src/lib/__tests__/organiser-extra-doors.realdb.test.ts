@@ -469,6 +469,23 @@ async function expectOrganiserBilledOnce(result: { additionalAmountCents: number
         expect((await totals()).collected).toBe(0);
       });
 
+      it("reverses a failed row recorded under both keys without reusing a source identity", async () => {
+        await active();
+        await syncCash(invoice(5_000));
+        const [row] = await rows();
+        const line = await prisma.bookingLedgerLine.findFirstOrThrow({ where: { anchorId: row!.id, kind: "BANK_RECEIPT", reversesLineId: null } });
+        const old = memberMoneyEventKeys.receipt(row!.id, line.id);
+        await prisma.$transaction((tx) => postMemberMoneyEvent(tx, context, { kind: "RECEIPT", eventKey: old, origin: "XERO", source: { kind: "PAYMENT", id: row!.id, version: line.id }, reason: "Duplicate pre-M6a receipt",
+          legs: [
+            { type: "amount", account: "BANK", side: "DEBIT", amountCents: 5_000, booking, evidence: {} },
+            { type: "amount", account: "MEMBER_RECEIVABLE", side: "CREDIT", amountCents: 5_000, booking, debtor, evidence: {} },
+          ] }));
+        await syncCash(invoice(0));
+        expect((await journal(old)).journal!.reversedBy).not.toBeNull();
+        expect((await receipt(row!.id)).journal!.reversedBy).not.toBeNull();
+        expect((await totals()).collected).toBe(0);
+      });
+
       it("rolls back the real cash sync when the journal store refuses", async () => {
         await active();
         const before = await prisma.payment.findUniqueOrThrow({ where: { bookingId: BOOKING_ID } });
