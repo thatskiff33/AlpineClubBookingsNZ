@@ -22,6 +22,7 @@
  */
 
 import { adminMenuPath } from "@/lib/admin-menu-path";
+import { ANTHROPIC_API_KEY_CARD_HEADING } from "@/lib/anthropic-key-slots";
 import type { AdminPermissionArea } from "@/lib/admin-permissions";
 
 import type { DiagnosticsEvidenceState } from "../case/states";
@@ -219,7 +220,7 @@ export const DIAGNOSTICS_ASK_BLOCKED_COPY: Record<
   not_configured: {
     message: "Diagnostics has not been given its own API key yet.",
     nextStep:
-      `Someone with support access can add it in ${adminMenuPath("ai-diagnostics")}.`,
+      `A Full Admin can add it in ${adminMenuPath("ai-diagnostics", { within: [ANTHROPIC_API_KEY_CARD_HEADING] })}.`,
   },
   budget_exhausted: {
     message:

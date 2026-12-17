@@ -86,13 +86,20 @@ latent misconfiguration that would previously have gone unnoticed.
 
 1. **Provision the SELECT-only database role** (below) and set
    `AI_DIAGNOSTICS_DATABASE_URL`.
-2. **Store the dedicated Anthropic API key** in **Admin → Club settings → Integrations** (encrypted
-   `IntegrationCredential`, provider `anthropic-diagnostics`). It is deliberately a
+2. **Enable the `aiDiagnostics` module.** This spends nothing by itself: readiness
+   stays fail-closed, and no question is answered, until the key and a budget above
+   zero are both saved. It comes before the key because the AI Diagnostics page,
+   where the key is entered, answers Not Found while the module is off.
+3. **Store the dedicated Anthropic API key** in **Admin → Help & system → AI Diagnostics → Anthropic API key**
+   (a Full Admin, after "Confirm it's you" if the sign-in is not recent). It is
+   stored encrypted as an `IntegrationCredential` under provider
+   `anthropic-diagnostics`, is write-only (the page shows only whether a key is
+   saved and when), and is replaced by saving a new one. It is deliberately a
    separate key from the member-facing Page help assistant's, so Diagnostics spend
    can be billed and capped on its own workspace, and a Page help key can never
-   silently authorise Diagnostics spend.
-3. **Set a positive monthly budget** in integer cents.
-4. **Enable the `aiDiagnostics` module.**
+   silently authorise Diagnostics spend. The card shows to an officer with support
+   access; one who is not a Full Admin sees the key's state and no field.
+4. **Set a positive monthly budget** in integer cents, on the same page.
 
 Check progress at any time with `GET /api/admin/ai-diagnostics/readiness`
 (support-area admin permission; reachable **while the module is off**, on purpose,

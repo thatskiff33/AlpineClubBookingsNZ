@@ -23,11 +23,12 @@
  * and now inherits it from `(admin)/layout.tsx` rather than from a second layout that
  * had to be kept in step.
  *
- * WHAT IS HERE AND WHAT IS NOT. This page owns SETUP AND STATUS — readiness and the
- * monthly budget. It owns no ask box, and that is owner decision D8 rather than an
- * omission: all asking happens in the Help bubble, on whichever admin screen the
- * operator is looking at, so the consent ticks, the evidence display and the
- * transcript hardening are built and reviewed in one place instead of two that drift.
+ * WHAT IS HERE AND WHAT IS NOT. This page owns SETUP AND STATUS — readiness, the
+ * dedicated Anthropic API key (ALP-908) and the monthly budget. It owns no ask box,
+ * and that is owner decision D8 rather than an omission: all asking happens in the
+ * Help bubble, on whichever admin screen the operator is looking at, so the consent
+ * ticks, the evidence display and the transcript hardening are built and reviewed in
+ * one place instead of two that drift.
  * The "Asking a question" section below says where to go, in prose, because an empty
  * input that does nothing reads as a fault.
  *
@@ -59,11 +60,13 @@ import { redirect } from "next/navigation";
 import { guardAdminLayout } from "@/lib/admin-layout-guard";
 import {
   getDiagnosticsReadiness,
+  getDiagnosticsSetupState,
   readDiagnosticsModuleFlag,
 } from "@/lib/ai-diagnostics-config";
 import { readinessForAdmin } from "@/lib/diagnostics-readiness-tiers";
 
 import { AiDiagnosticsDisclosure } from "@/components/admin/ai-diagnostics-disclosure";
+import { AnthropicApiKeyCard } from "@/components/admin/anthropic-api-key-card";
 import { AiSpendCurrencyCard } from "@/components/admin/ai-spend-currency-card";
 import { AI_DIAGNOSTICS_DISCLOSURE } from "@/lib/ai-diagnostics-disclosure";
 
@@ -91,6 +94,20 @@ export default async function DiagnosticsPage() {
     await getDiagnosticsReadiness({ aiDiagnostics: moduleFlag }),
     guard.permissionMatrix,
   );
+  // The key card's state and "last set" date come from ONE read of the stored
+  // key's metadata, so they always agree. Readiness fails closed to
+  // "not_configured" on any fault (the budget, the database role, the module),
+  // so taking the card's state from it could show "Not configured" beside a real
+  // save date. Read only for the detailed tier, the one shown the key's state at
+  // all. If this read itself fails, the card falls back to readiness's state with
+  // no date rather than failing the page.
+  const keyCard =
+    readiness.tier === "detailed"
+      ? await getDiagnosticsSetupState().then(
+          (setup) => ({ state: setup.state, keySetAt: setup.keySetAt }),
+          () => ({ state: readiness.keyState, keySetAt: null }),
+        )
+      : null;
 
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
@@ -188,6 +205,19 @@ export default async function DiagnosticsPage() {
           </p>
         )}
       </section>
+
+      {/* THE DEDICATED KEY IS ENTERED HERE (ALP-908), beside the state that says it
+          is missing. Detailed tier only: whether a key is stored is support-only
+          detail (owner decision Q6), so a coarse reader gets neither the state nor
+          the card. The card itself shows the field to a Full Admin only, the
+          permission the credentials route enforces, and never receives the key. */}
+      {keyCard && (
+        <AnthropicApiKeyCard
+          slot="diagnostics"
+          initialState={keyCard.state}
+          keySetAt={keyCard.keySetAt}
+        />
+      )}
 
       <section
         aria-labelledby="diagnostics-disclosure-heading"

@@ -1,5 +1,6 @@
 import type { ClubModuleSettings, Prisma, PrismaClient } from "@prisma/client";
 import type { adminMenuPath } from "@/lib/admin-menu-path";
+import { ANTHROPIC_API_KEY_CARD_HEADING } from "@/lib/anthropic-key-slots";
 import type { ClubFormat } from "@/lib/club-format";
 import { formatCents } from "@/lib/utils";
 import {
@@ -530,10 +531,12 @@ export const MODULE_DEFINITIONS: Record<ModuleKey, ModuleDefinition> = {
       // Stated because turning the switch on does NOT by itself enable anything
       // that spends money — the two setup steps below, and a passing readiness
       // check, are what make the product usable.
+      // The key card is on the AI Diagnostics page, which answers Not Found while
+      // the module is off — so the module goes on first (ALP-908).
       (_format, menu) =>
-        `Enter a DEDICATED Anthropic API key under ${menu("integrations")} (a separate key from the AI help assistant — the keys are never shared).`,
+        `Once the module is on, enter a DEDICATED Anthropic API key in ${menu("ai-diagnostics", { within: [ANTHROPIC_API_KEY_CARD_HEADING] })} (a separate key from the AI help assistant — the keys are never shared). Only a Full Admin can save it.`,
       (format) =>
-        `Set a monthly spend budget on the AI Diagnostics settings. It ships at ${formatCents(AI_DIAGNOSTICS_DEFAULT_MONTHLY_BUDGET_CENTS, format)}, which hard-stops every paid diagnostics call until you raise it.`,
+        `Set a monthly spend budget on the same page. It ships at ${formatCents(AI_DIAGNOSTICS_DEFAULT_MONTHLY_BUDGET_CENTS, format)}, which hard-stops every paid diagnostics call until you raise it.`,
     ],
   },
   alpineCentralServer: {

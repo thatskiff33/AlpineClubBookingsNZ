@@ -1,3 +1,8 @@
+import { createContext, useContext, type PropsWithChildren } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { AnalyticsRuntimeConfig } from "@/lib/analytics-settings-shared";
+import { REQUEST_METHOD_HEADER } from "@/lib/internal-return-path";
+import { SETUP_IN_PROGRESS_COPY } from "@/lib/setup-in-progress-screen";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
 /**
@@ -15,23 +20,31 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 
 const mocks = vi.hoisted(() => ({
   connection: vi.fn(),
+  headers: vi.fn(),
   themeRenderState: vi.fn(),
   loadEmailMessageSettings: vi.fn(),
 }));
 
 vi.mock("server-only", () => ({}));
+vi.mock("next/headers", () => ({ headers: mocks.headers }));
 vi.mock("next/server", () => ({ connection: mocks.connection }));
 
 vi.mock("@/lib/public-layout-config", () => ({
   getCachedWebsiteThemeRenderState: mocks.themeRenderState,
-  getCachedAnalyticsRuntimeConfig: vi.fn(async () => null),
+  getCachedAnalyticsRuntimeConfig: vi.fn(async (enabled: boolean) => enabled ? {
+    measurementId: "G-1234567890",
+    consentBannerEnabled: true,
+    bannerMessage: "Club analytics consent",
+    consentRevision: 1,
+    privacyPolicyPath: "/privacy-policy",
+  } satisfies AnalyticsRuntimeConfig : null),
   getCachedClubIdentity: vi.fn(async () => ({ name: "Test Club" })),
 }));
 vi.mock("@/lib/site-banners", () => ({
   getCurrentSiteBanners: vi.fn(async () => []),
 }));
 vi.mock("@/lib/module-settings", () => ({
-  loadEffectiveModuleFlags: vi.fn(async () => ({ analytics: false })),
+  loadEffectiveModuleFlags: vi.fn(async () => ({ analytics: true })),
 }));
 vi.mock("@/lib/club-time/server", () => ({
   clubTimeZone: vi.fn(async () => "Pacific/Auckland"),
@@ -49,15 +62,18 @@ vi.mock("@/lib/club-theme-fonts", () => ({
   clubThemeFontVariableClassName: "font-vars",
 }));
 
-// The chrome's components are only referenced as JSX elements here, never
-// rendered, so each is a stub that keeps its real dependency tree out.
-vi.mock("@/components/analytics-consent", () => ({ AnalyticsConsent: () => null }));
-vi.mock("@/components/club-format-provider", () => ({ ClubFormatProvider: () => null }));
-vi.mock("@/components/club-time-provider", () => ({ ClubTimeProvider: () => null }));
+vi.mock("@/components/analytics-consent", () => ({
+  AnalyticsConsent: ({ config }: { config: AnalyticsRuntimeConfig | null }) =>
+    config && <aside data-id={config.measurementId}>{config.bannerMessage}</aside>,
+}));
+const FormatPresent = createContext(false);
+const TimePresent = createContext(false);
+vi.mock("@/components/club-format-provider", () => ({ ClubFormatProvider: ({ children }: PropsWithChildren) => <FormatPresent value>{children}</FormatPresent> }));
+vi.mock("@/components/club-time-provider", () => ({ ClubTimeProvider: ({ children }: PropsWithChildren) => <TimePresent value>{children}</TimePresent> }));
 vi.mock("@/components/help-widget/help-widget-public", () => ({ HelpWidgetPublic: () => null }));
-vi.mock("@/components/site-banners", () => ({ SiteBanners: () => null }));
-vi.mock("@/components/website-header", () => ({ WebsiteHeader: () => null }));
-vi.mock("@/components/website-footer", () => ({ WebsiteFooter: () => null }));
+vi.mock("@/components/site-banners", () => ({ SiteBanners: () => "Club banners" }));
+vi.mock("@/components/website-header", () => ({ WebsiteHeader: () => "Club menu" }));
+vi.mock("@/components/website-footer", () => ({ WebsiteFooter: () => "Club footer" }));
 vi.mock("@/components/skip-to-main-link", () => ({ SkipToMainLink: () => null }));
 
 import { WebsiteChrome } from "@/components/website/website-chrome";
@@ -73,8 +89,23 @@ function themeState(overrides: { isComplete: boolean; readFailed: boolean }) {
   };
 }
 
+function PageChild() {
+  const formatted = useContext(FormatPresent);
+  const timed = useContext(TimePresent);
+  return <p>{formatted && timed ? "Page child inside both providers" : "Missing provider"}</p>;
+}
+
 function renderChrome() {
-  return WebsiteChrome({ nonce: undefined, children: null });
+  return WebsiteChrome({ nonce: undefined, children: <PageChild /> });
+}
+
+async function expectPage(chromeVisible: boolean) {
+  const html = renderToStaticMarkup(await renderChrome());
+  expect(html).toContain("Page child inside both providers");
+  expect(html).not.toContain(SETUP_IN_PROGRESS_COPY.eyebrow);
+  for (const marker of ["Club banners", "Club menu", "Club footer", "Club analytics consent", "G-1234567890"]) {
+    expect.soft(html.includes(marker), marker).toBe(chromeVisible);
+  }
 }
 
 describe("WebsiteChrome on a failed theme read", () => {
@@ -84,6 +115,7 @@ describe("WebsiteChrome on a failed theme read", () => {
     vi.clearAllMocks();
     warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     mocks.connection.mockResolvedValue(undefined);
+    mocks.headers.mockResolvedValue(new Headers());
     mocks.loadEmailMessageSettings.mockResolvedValue({
       contactEmail: "info@example.org",
     });
@@ -121,6 +153,26 @@ describe("WebsiteChrome on a failed theme read", () => {
     );
 
     await expect(renderChrome()).rejects.toBe(bailout);
+    expect(mocks.headers).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["GET", "HEAD", "POST", "get", "UNKNOWN", null])(
+    "shows failed-read chrome only for a stamped read method (stamp: %s)", async (method) => {
+      mocks.themeRenderState.mockResolvedValue(themeState({ isComplete: false, readFailed: true }));
+      mocks.headers.mockResolvedValue(new Headers(method ? { [REQUEST_METHOD_HEADER]: method } : {}));
+      await expectPage(method === "GET" || method === "HEAD");
+      expect(mocks.headers).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(["throw", "reject", "lookup"])("keeps the page without club chrome when headers fail: %s", async (failure) => {
+    mocks.themeRenderState.mockResolvedValue(themeState({ isComplete: false, readFailed: true }));
+    const fail = () => { throw new Error("headers unavailable"); };
+    if (failure === "throw") mocks.headers.mockImplementation(fail);
+    if (failure === "reject") mocks.headers.mockRejectedValue(new Error("headers unavailable"));
+    if (failure === "lookup") mocks.headers.mockResolvedValue({ get: fail });
+    await expectPage(false);
   });
 
   it.each([
@@ -133,9 +185,12 @@ describe("WebsiteChrome on a failed theme read", () => {
         themeState({ isComplete, readFailed: false }),
       );
 
-      await renderChrome();
+      mocks.headers.mockResolvedValue(new Headers({ [REQUEST_METHOD_HEADER]: "POST" }));
+      if (isComplete) await expectPage(true);
+      else await renderChrome();
 
       expect(mocks.connection).not.toHaveBeenCalled();
+      expect(mocks.headers).not.toHaveBeenCalled();
       expect(warn).not.toHaveBeenCalled();
     },
   );
