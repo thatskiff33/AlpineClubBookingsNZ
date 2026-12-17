@@ -2660,10 +2660,11 @@ address — real page, typo, and bot probe alike — which is the configuration 
   sign-in, recovery and token pages in `(public)` show only the club's logo
   and name in the header, without menu titles, paths, banners or footer
   (Sekreton ALP-934). Their layout fails closed, where the shared website
-  chrome (`src/components/website/website-chrome.tsx`) still draws the club
+  chrome (`src/components/website/website-chrome.tsx`) can still draw the club
   menu, banners and footer on a GET or HEAD whose setup-state read fails
-  (Sekreton ALP-937): here such a response draws the same reduced header, on
-  any method. `getCachedWebsiteThemeRenderState()` never stores a failed read
+  (Sekreton ALP-937; on the ISR catch-all that render ends in an error
+  instead, Sekreton ALP-935): here such a response draws the same reduced
+  header, on any method. `getCachedWebsiteThemeRenderState()` never stores a failed read
   (Sekreton ALP-933), so on a set-up club a database blip keeps the full chrome
   while a good answer is cached, and only a response with no good answer cached
   draws the reduced header, for that response alone. When the read confirms
