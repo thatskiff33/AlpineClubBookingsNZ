@@ -107,7 +107,12 @@ export async function readStripeClearingLegs(db: Pick<Prisma.TransactionClient, 
   });
 }
 
-/** The one mapping from a group's current Stripe intent to its receipt key; existence is checked by the caller. */
+/**
+ * The mapping from a group's current Stripe intent to its receipt key; existence is checked by the caller. It has
+ * one SQL twin, which cannot call it: the `GroupBookingSettlement` `EXISTS` clause in the candidate query of
+ * `readStripeProviderFactCandidates` (`provider-facts.ts`). `stripe-clearing-report.realdb.test.ts` pins that the
+ * two agree for both settlement sources; `stripe-provider-facts.test.ts` pins the clause's text.
+ */
 export async function readStripeGroupReceiptKeys(
   db: Pick<Prisma.TransactionClient, "groupBookingSettlement">,
   ids: readonly string[],
