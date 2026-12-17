@@ -3,6 +3,7 @@ import { isBookingShownIn } from "@/lib/booking-delete-visibility";
 import {
   formatPaidRefundedBreakdown,
   getRemainingRefundableCents,
+  hasCapturedPayment,
   isCapturedPaymentStatus,
   paymentShowsCaptureEvidence,
 } from "@/lib/booking-payment-state";
@@ -238,7 +239,7 @@ export interface NetCollectedPaymentParts {
  * never shows a payment as taken that its retained line counts as nothing.
  */
 export function netCollectedPaymentTookMoney(
-  payment: Omit<NetCollectedPaymentRow, "booking"> & {
+  payment: Pick<NetCollectedPaymentRow, "source" | "refundedAmountCents" | "_count"> & {
     status: string;
     booking: Pick<NetCollectedBookingFields, "organiserSettled" | "parentBookingId">;
   },
@@ -247,6 +248,32 @@ export function netCollectedPaymentTookMoney(
   if (payment.status === "SUCCEEDED") return true;
   // #3949: an Internet Banking organiser child's settle mirror is money taken too.
   return paymentShowsCaptureEvidence(payment, payment._count.transactions > 0, payment.booking);
+}
+
+/**
+ * ALP-941 (`INV-SSOT`): "was a payment taken for this booking?", asked once.
+ * A payment of money (`hasCapturedPayment`: a captured status and an amount
+ * above zero, so a booking settled wholly by credit or a 100% promotion is
+ * not one) that the capture rule above also says took it. The amount is the
+ * payment's own, for a sentence to quote; `null` when none was taken.
+ *
+ * The booking page's headline, Transaction History and Cancellation Outcome
+ * and the payment-link page are all handed this answer, so they cannot
+ * disagree about one booking. `booking-payment-taken-census.test.ts` holds
+ * them to it. It reads the payment, never a payment event: a booking can hold
+ * a captured payment with no event behind it (`BookingEvent` has no backfill).
+ */
+export function bookingPaymentTaken(
+  booking: Pick<NetCollectedBookingFields, "organiserSettled" | "parentBookingId"> & {
+    payment:
+      | (Pick<NetCollectedPaymentRow, "source" | "amountCents" | "refundedAmountCents" | "_count"> & { status: string })
+      | null;
+  },
+): { amountCents: number } | null {
+  const { payment } = booking;
+  if (payment === null || !hasCapturedPayment(payment)) return null;
+  if (!netCollectedPaymentTookMoney({ ...payment, booking })) return null;
+  return { amountCents: payment.amountCents };
 }
 
 /** A payment as the CASH half of the per-payment rule reads it: no applied-credit rows. */

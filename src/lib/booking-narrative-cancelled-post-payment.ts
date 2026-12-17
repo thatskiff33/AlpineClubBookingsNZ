@@ -378,8 +378,9 @@ export function buildCancelledPostPaymentNarrative(
     // by card (`paidByOrganiserCard`) is refunded to the ORGANISER's card, and
     // never reaches here - its settle writes MEMBER_PAID with no amount
     // (`group-settlement.ts`), so the paid-amount gate above
-    // (`buildCancelledNarrative`'s `paidEvent`) sends it to the pre-payment
-    // narrative. `booking-narrative.test.ts` pins that.
+    // (`buildCancelledNarrative`'s `paidEvent`) sends it past this module, to
+    // the payment-on-record narrative (ALP-941), which names no card and no
+    // refund destination. `booking-narrative.test.ts` pins that.
     const state = cardRefundState ?? "on-its-way";
     const snapshotDueCents = ownCard || state === "paid-another-way" ? snapshot.settledAmountCents : settledAmountCents;
     // #4145: a capacity race's snapshot froze the full charge before #4125; its rows' plans are its most.

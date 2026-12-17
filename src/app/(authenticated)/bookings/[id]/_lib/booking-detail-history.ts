@@ -16,6 +16,7 @@ import {
 } from "@/lib/duplicate-capture-refund-event";
 import { settlementMarkerTimelineEntries } from "@/lib/manual-settlement-reversal-event";
 import { readBookingAmountOwed } from "@/lib/booking-amount-owed";
+import { bookingPaymentTaken } from "@/lib/payment-net-collected";
 import { readCancelledCardRefund, readCardShortfallTaskStatuses } from "@/lib/cancel-card-refund-shortfall-status";
 import type { BookingDetailRecord } from "./load-booking-detail";
 import type { BookingDetailViewer } from "./booking-detail-viewer";
@@ -117,12 +118,18 @@ export async function loadBookingDetailHistory({
     `linked_guest` audience below. The amount owed is the same for everyone.
   */
   const amountOwed = await readBookingAmountOwed(booking);
+  // ALP-941: asked once here, and handed to the headline and the timeline, so
+  // neither can disagree with the Cancellation Outcome about this booking.
+  const paymentTaken = bookingPaymentTaken(booking);
 
   const bookingNarrative = resolveBookingNarrative({
     // The event stamps in the narrative are real instants and read in the
     // club's zone; its stay dates are @db.Date lodge nights and do not (#3123).
     club,
     ownerCreditHidden: !canSeeOwnerCredit,
+    paymentTaken,
+    // This page shows the Cancellation Outcome beside the headline.
+    cancellationDetailsShown: true,
     // #4097: a card cancel's shortfall tasks, so the narrative says where each part stands.
     cardShortfallStatuses: booking.status === "CANCELLED" ? await readCardShortfallTaskStatuses(booking.id) : {},
     additionalCollectionPending,

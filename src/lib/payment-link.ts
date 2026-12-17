@@ -18,6 +18,7 @@ import { BookingStatus, Prisma } from "@prisma/client";
 import { hashActionToken, isActionTokenFormat } from "@/lib/action-tokens";
 import { prisma } from "@/lib/prisma";
 import { isPaidLikeBookingStatus } from "@/lib/booking-status";
+import { netCollectedCaptureEvidenceSelect } from "@/lib/additional-ledger-gap";
 
 /**
  * A paid booking and a completed stay are both "already paid" for link
@@ -80,7 +81,7 @@ type ResolvedPaymentLink = Prisma.PaymentLinkGetPayload<{
         // #3369: the owner may be an Organisation; bookingOwner() reads both.
         organisation: { select: { name: true; email: true } };
         guests: true;
-        payment: true;
+        payment: { include: { _count: { select: { transactions: true } } } };
         groupBookingJoin: { select: { id: true } };
         lodge: { select: { name: true } };
       };
@@ -111,7 +112,10 @@ export async function loadPaymentLinkRecord(token: string): Promise<ResolvedPaym
           // #3369: the owner may be an Organisation; bookingOwner() reads both.
           organisation: { select: { name: true, email: true } },
           guests: true,
-          payment: true,
+          // ALP-941: with its count of CAPTURED ledger rows, the evidence
+          // `bookingPaymentTaken` reads to tell a payment that took money
+          // from a never-paid one whose status alone says refunded.
+          payment: { include: { _count: netCollectedCaptureEvidenceSelect._count } },
           // #1967: lets link flows tell a genuine split child (#738) apart
           // from a #796 group joiner (which always has a join row).
           groupBookingJoin: { select: { id: true } },

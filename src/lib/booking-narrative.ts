@@ -48,6 +48,7 @@ import { isRefundOutsideBookingSettlement } from "@/lib/refund-event-outside-set
 import { isManualSettlementMarkerEvent } from "@/lib/manual-settlement-reversal-event";
 import type { ClubFormat } from "@/lib/club-format";
 import { nothingToPayNarrative } from "@/lib/booking-narrative-nothing-to-pay";
+import { cancelledPaymentOnRecordNarrative } from "@/lib/booking-narrative-cancelled-payment-on-record";
 import type { BookingAmountOwed } from "@/lib/booking-payment-state";
 import { buildCancelledPostPaymentNarrative, capacityRacePaidEvent, type FailedLaterCardRefund, type PaidAnotherWayClose } from "@/lib/booking-narrative-cancelled-post-payment";
 import type { CardRefundState, CardShortfallTaskStatuses } from "@/lib/manual-refund-task-settlement-rules";
@@ -135,12 +136,40 @@ export interface ResolveBookingNarrativeInput {
   cardRefundPlanCents?: number;
   /** #4166: the cancel's card refunds an event recorded that Stripe failed later, each by its own row. */
   cardRefundFailedLater?: readonly FailedLaterCardRefund[];
+  /**
+   * ALP-941: whether a payment was taken for this booking, and its amount -
+   * `bookingPaymentTaken`'s answer, asked by the caller. REQUIRED, with no
+   * default: a cancelled booking says "No payment had been taken" only when
+   * this is `null`, so a caller that has not asked cannot say it by omission.
+   */
+  paymentTaken: { amountCents: number } | null;
+  /**
+   * ALP-941: the reader has the booking's cancellation details beside this
+   * sentence (the booking page). False on the payment-link page. REQUIRED.
+   */
+  cancellationDetailsShown: boolean;
 }
 
 const PAID_EVENT_TYPES: BookingEventType[] = [
   BookingEventType.MEMBER_PAID,
   BookingEventType.NON_MEMBER_CONFIRMED,
 ];
+
+const REBOOK_NEXT_STEP =
+  "If you'd like to stay another time, you can book again from the bookings page whenever you're ready.";
+
+/**
+ * The event that records this booking's payment: the first that names an
+ * amount, else the first of a paid type (an organiser-paid joiner's settle
+ * names none). One finder (ALP-941), so the booking page dates its timeline's
+ * payment row by the same event the paid narrative quotes.
+ */
+export function findPaidEvent<E extends Pick<NarrativeEvent, "type" | "amountCents">>(events: readonly E[]): E | undefined {
+  return (
+    events.find((e) => PAID_EVENT_TYPES.includes(e.type) && (e.amountCents ?? 0) > 0) ??
+    events.find((e) => PAID_EVENT_TYPES.includes(e.type))
+  );
+}
 
 const PAYABLE_STATUSES = new Set([
   "PENDING",
@@ -193,10 +222,7 @@ function buildPaidNarrative(
   club: BoundClubTime, format: ClubFormat,
   additionalCollectionPending = false,
 ): BookingNarrative {
-  const paidEvent =
-    events.find(
-      (e) => PAID_EVENT_TYPES.includes(e.type) && (e.amountCents ?? 0) > 0
-    ) ?? events.find((e) => PAID_EVENT_TYPES.includes(e.type));
+  const paidEvent = findPaidEvent(events);
   const amountCents = paidEvent?.amountCents ?? 0;
   const range = dateRange(booking, format);
 
@@ -223,6 +249,7 @@ function buildCancelledNarrative(
   booking: NarrativeBooking,
   events: NarrativeEvent[],
   club: BoundClubTime, format: ClubFormat, ownerCreditHidden: boolean,
+  paymentTaken: ResolveBookingNarrativeInput["paymentTaken"], cancellationDetailsShown: boolean,
   cardShortfallStatuses: CardShortfallTaskStatuses = {},
   cardRefundState?: CardRefundState,
   cardRefundClose?: PaidAnotherWayClose,
@@ -303,14 +330,25 @@ function buildCancelledNarrative(
   const cancelOn = cancelEvent
     ? club.instantDate(cancelEvent.occurredAt)
     : null;
+  // ALP-941: no payment event names an amount, but a payment WAS taken (a
+  // booking paid before events were stored, or a joiner the organiser paid
+  // for). Say so, from the payment record alone.
+  if (paymentTaken) {
+    return cancelledPaymentOnRecordNarrative({
+      range: dateRange(booking, format),
+      cancelledOn: cancelOn,
+      amount: formatCents(paymentTaken.amountCents, format),
+      cancellationDetailsShown,
+      nextStep: REBOOK_NEXT_STEP,
+    });
+  }
   return {
     state: "cancelled_pre_payment",
     headline: "Booking cancelled",
     message: cancelOn
       ? `This booking for ${dateRange(booking, format)} was cancelled on ${cancelOn}. No payment had been taken, so there is nothing to refund.`
       : `This booking for ${dateRange(booking, format)} was cancelled. No payment had been taken, so there is nothing to refund.`,
-    nextStep:
-      "If you'd like to stay another time, you can book again from the bookings page whenever you're ready.",
+    nextStep: REBOOK_NEXT_STEP,
   };
 }
 
@@ -372,17 +410,19 @@ export function resolveBookingNarrative({
   cardRefundClose,
   cardRefundPlanCents,
   cardRefundFailedLater,
+  paymentTaken,
+  cancellationDetailsShown,
 }: ResolveBookingNarrativeInput, format: ClubFormat): BookingNarrative {
   const ordered = sortedByOccurredAt(events);
   const status = booking.status;
 
   if (status === "CANCELLED" || status === "BUMPED") {
-    return buildCancelledNarrative(booking, ordered, club, format, ownerCreditHidden, cardShortfallStatuses, cardRefundState, cardRefundClose, cardRefundPlanCents, cardRefundFailedLater);
+    return buildCancelledNarrative(booking, ordered, club, format, ownerCreditHidden, paymentTaken, cancellationDetailsShown, cardShortfallStatuses, cardRefundState, cardRefundClose, cardRefundPlanCents, cardRefundFailedLater);
   }
 
   if (status === "AWAITING_REVIEW") {
     if (booking.adminReviewStatus === "REJECTED") {
-      return buildCancelledNarrative(booking, ordered, club, format, ownerCreditHidden, cardShortfallStatuses, cardRefundState, cardRefundClose, cardRefundPlanCents, cardRefundFailedLater);
+      return buildCancelledNarrative(booking, ordered, club, format, ownerCreditHidden, paymentTaken, cancellationDetailsShown, cardShortfallStatuses, cardRefundState, cardRefundClose, cardRefundPlanCents, cardRefundFailedLater);
     }
     return {
       state: "under_review",
