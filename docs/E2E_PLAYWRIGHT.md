@@ -512,6 +512,20 @@ The `two-factor` module is already enabled for the run by
 #1315 after a stable green window on `main`). Check the failing shard's log and
 its `playwright-report-<run>-shard-<n>` artifact when it goes red.
 
+Staging pulls PostgreSQL from `public.ecr.aws/docker/library/postgres` and
+Mailpit from the publisher's `ghcr.io/axllent/mailpit`. Forks use the same
+public images without secrets. CI also pulls PostgreSQL before job steps:
+two services in `migration-drift`, one each in `advisory-lock-races`,
+`data-migration-verification` and every shard of `realdb-all`.
+
+The registry change is for availability only; the digest pins the content.
+Before a bump, use `docker buildx imagetools inspect <repository>:<new-tag>`
+at each source. Compare the top-level index digest (not the `linux/amd64`
+child digest) with the reviewed upstream pin, then inspect `<repository>@<digest>`
+to confirm it is available. If they differ or the lookup fails, stop. Do not
+fall back to a tag or another registry. Keep the staging and CI PostgreSQL
+pins in step with `docker-compose.yml`; production still uses its original source.
+
 ### How a run is laid out (#4397)
 
 A run used to take ~29 minutes: each of the two E2E jobs built the app image

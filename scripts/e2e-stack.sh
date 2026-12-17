@@ -86,6 +86,11 @@ compose() {
 
 # Postgres up, the schema empty, and this host's Prisma client generated.
 reset_database() {
+  if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
+    local images
+    images=$(compose config --images postgres mailpit)
+    printf 'E2E service images: %s\n' "${images//$'\n'/ }"
+  fi
   echo "==> Starting staging postgres (host port ${STAGING_POSTGRES_PORT})"
   compose up -d --wait postgres
 
