@@ -49,18 +49,16 @@ function stripeError(status, type, message, code) {
 
 /**
  * Stripe's form encoding (`metadata[bookingId]=x`, `expand[0]=a`,
- * `expand[]=a`) back into an object. Array indices become array entries.
+ * `expand[]=a`) back into records without inherited properties. Array indices
+ * become array entries. A reserved segment rejects the entire form.
  */
 export function parseStripeForm(text) {
-  const out = {};
+  const out = Object.create(null);
   for (const [rawKey, value] of new URLSearchParams(text || "")) {
     const parts = rawKey.split("[").map((part, i) => (i === 0 ? part : part.replace(/]$/, "")));
     let node = out;
     for (let i = 0; i < parts.length; i += 1) {
       const part = parts[i];
-      // Checked on the very key each read and write below uses, so CodeQL's
-      // js/prototype-polluting-assignment sees the guard (#5613). A throw
-      // discards the whole parse, so a part-built entry never escapes.
       if (["__proto__", "constructor", "prototype"].includes(part)) {
         throw new Error("Unsafe Stripe form key");
       }
@@ -70,13 +68,13 @@ export function parseStripeForm(text) {
         if (last) node.push(value);
         else {
           const index = part === "" ? node.length : Number(part);
-          node[index] ??= nextIsIndex ? [] : {};
+          node[index] ??= nextIsIndex ? [] : Object.create(null);
           node = node[index];
         }
       } else if (last) {
         node[part] = value;
       } else {
-        node[part] ??= nextIsIndex ? [] : {};
+        node[part] ??= nextIsIndex ? [] : Object.create(null);
         node = node[part];
       }
     }
