@@ -34,6 +34,7 @@ vi.mock("@/lib/admin-layout-guard", () => ({
 }));
 
 vi.mock("@/lib/ai-diagnostics-config", () => ({
+  getDiagnosticsSetupState: async () => ({ state: "not_configured", keySetAt: null }),
   readDiagnosticsModuleFlag: async () => true,
   getDiagnosticsReadiness: async (): Promise<DiagnosticsReadiness> => ({
     ready: true,
@@ -50,6 +51,10 @@ vi.mock("@/components/admin/ai-spend-currency-card", () => ({
 }));
 vi.mock("../_components/diagnostics-budget-card", () => ({
   DiagnosticsBudgetCard: () => null,
+}));
+// The key card is a client component with its own suite (ALP-908).
+vi.mock("@/components/admin/anthropic-api-key-card", () => ({
+  AnthropicApiKeyCard: () => null,
 }));
 
 import DiagnosticsPage from "../page";

@@ -5,7 +5,7 @@
  * The Anthropic API key lives ONLY in the encrypted IntegrationCredential store
  * (C1, #2079) under provider "anthropic", key "api_key". There is no
  * `ANTHROPIC_API_KEY` env var read for operation — the key is entered in-app on
- * Admin → Integrations and resolved async (a DB fetch, cache-backed by
+ * Admin → Help & system → AI help assistant and resolved async (a DB fetch, cache-backed by
  * integration-credentials.ts).
  *
  * Exposure contract (#2079): the API key is NEVER returned to a client, logged,
@@ -22,20 +22,26 @@
  * endpoint is shipped (cut per plan option).
  */
 
-import type { IntegrationCredentialNamespace } from "@/lib/integration-credential-namespaces";
+import {
+  ANTHROPIC_API_KEY_CREDENTIAL_KEY,
+  type ANTHROPIC_KEY_SLOTS,
+  type AnthropicKeyState,
+} from "@/lib/anthropic-key-slots";
 import { prisma } from "@/lib/prisma";
 import {
   getIntegrationCredentialValue,
   providerNeedsReentry,
 } from "@/lib/integration-credentials";
 
-export const ANTHROPIC_PROVIDER = "anthropic" satisfies IntegrationCredentialNamespace;
+// A plain literal so the credential blast-radius contract can read it; the
+// `satisfies` ties it to the slot, so the two cannot drift.
+export const ANTHROPIC_PROVIDER = "anthropic" satisfies (typeof ANTHROPIC_KEY_SLOTS)["assistant"];
 
 export const ANTHROPIC_CREDENTIAL_KEYS = {
-  apiKey: "api_key",
+  apiKey: ANTHROPIC_API_KEY_CREDENTIAL_KEY,
 } as const;
 
-/** The one write-capturable Anthropic credential key (wizard + API allowlist). */
+/** The one write-capturable Anthropic credential key (the key card's API allowlist). */
 export const ANTHROPIC_WRITABLE_CREDENTIAL_KEYS = [
   ANTHROPIC_CREDENTIAL_KEYS.apiKey,
 ] as const;
@@ -59,7 +65,7 @@ export async function getOperationalAnthropicApiKey(): Promise<
 }
 
 /** Canonical setup state for the AI assistant key (metadata only). */
-export type AiAssistantKeyState = "not_configured" | "saved" | "needs_reentry";
+export type AiAssistantKeyState = AnthropicKeyState;
 
 export interface AiAssistantSetupState {
   state: AiAssistantKeyState;

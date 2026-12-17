@@ -366,6 +366,8 @@ const NOTICE_ONLY_FILES: readonly string[] = [
   "app/(admin)/admin/system/email-deliverability/mail-feedback-card.tsx",
   "app/(admin)/admin/system/health/_components/email-deliverability-section.tsx",
   "app/(admin)/admin/website/image-manager/image-manager-client.tsx",
+  // ALP-908: a view-only officer gets the key's state and the reason, and no field or button at all.
+  "components/admin/anthropic-api-key-card.tsx",
   "components/admin/email-settings/notification-delivery-policy-settings.tsx",
   "components/admin/rooms-beds-manager.tsx",
 ];
