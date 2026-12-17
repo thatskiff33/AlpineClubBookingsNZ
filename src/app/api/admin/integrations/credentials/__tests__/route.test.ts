@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/require-recent-auth", () => ({
-  requireRecentAuth: async () => ({ ok: true }),
+const recentAuth = vi.hoisted(() => ({
+  requireRecentAuth: vi.fn(async (): Promise<{ ok: true } | { ok: false; response: Response }> => ({ ok: true })),
 }));
+vi.mock("@/lib/require-recent-auth", () => recentAuth);
 vi.mock("server-only", () => ({}));
 
 const mocks = vi.hoisted(() => ({
@@ -432,6 +433,66 @@ describe("POST /api/admin/integrations/credentials", () => {
     expect(mocks.clearStripeWebhookVerified).not.toHaveBeenCalled();
     const json = await res.json();
     expect(JSON.stringify(json)).not.toContain("sk-ant-xxx");
+  });
+
+  describe("AI Diagnostics' dedicated Anthropic key (ALP-908)", () => {
+    // An obviously fake key: never a real one, here or anywhere in a test.
+    const FAKE_KEY = "sk-ant-FAKE-diagnostics-test-only";
+    const body = { provider: "anthropic-diagnostics", key: "api_key", value: FAKE_KEY };
+
+    // The response and the route's own log calls. The audit row is written
+    // inside the (mocked) store writer, so it is proved at the store level in
+    // `src/lib/__tests__/integration-credentials.test.ts`.
+    function everythingTheRouteSaid(json: unknown) {
+      return JSON.stringify([json, mocks.loggerError.mock.calls, mocks.loggerWarn.mock.calls]);
+    }
+
+    it("stores it under exactly that provider, and says only metadata back", async () => {
+      asFullAdmin();
+      mocks.setIntegrationCredential.mockResolvedValue({
+        provider: "anthropic-diagnostics",
+        key: "api_key",
+        secretSource: "AUTH_SECRET",
+        labelVersion: "integration-credential:v1",
+        updatedAt: new Date("2026-07-23T10:00:00.000Z"),
+      });
+      const res = await POST(makeRequest(body));
+      expect(res.status).toBe(200);
+      expect(mocks.setIntegrationCredential).toHaveBeenCalledTimes(1);
+      const write = mocks.setIntegrationCredential.mock.calls[0][0];
+      // Its own row: never the help assistant's "anthropic" one.
+      expect(write).toMatchObject({ provider: "anthropic-diagnostics", key: "api_key", value: FAKE_KEY });
+      expect(mocks.withXeroVerifyReset).not.toHaveBeenCalled();
+      expect(everythingTheRouteSaid(await res.json())).not.toContain(FAKE_KEY);
+    });
+
+    it("refuses a non-Full-Admin with 403 and writes nothing", async () => {
+      asAdmin(["SUPPORT_OFFICER"], false);
+      const res = await POST(makeRequest(body));
+      expect(res.status).toBe(403);
+      expect(mocks.setIntegrationCredential).not.toHaveBeenCalled();
+      expect(everythingTheRouteSaid(await res.json())).not.toContain(FAKE_KEY);
+    });
+
+    it("refuses a stale sign-in and writes nothing", async () => {
+      asFullAdmin();
+      recentAuth.requireRecentAuth.mockResolvedValueOnce({
+        ok: false,
+        response: Response.json({ error: "Confirm it's you", code: "REAUTH_REQUIRED" }, { status: 403 }),
+      });
+      const res = await POST(makeRequest(body));
+      expect(res.status).toBe(403);
+      expect(mocks.setIntegrationCredential).not.toHaveBeenCalled();
+      expect(everythingTheRouteSaid(await res.json())).not.toContain(FAKE_KEY);
+    });
+
+    it("keeps the key out of the response and the log when the store fails", async () => {
+      asFullAdmin();
+      mocks.setIntegrationCredential.mockRejectedValue(new Error(`boom ${FAKE_KEY}`));
+      const res = await POST(makeRequest(body));
+      expect(res.status).toBeGreaterThanOrEqual(500);
+      expect(everythingTheRouteSaid(await res.json())).not.toContain(FAKE_KEY);
+    });
   });
 
   it("rejects an unknown anthropic key (only api_key is writable)", async () => {
