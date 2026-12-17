@@ -38,6 +38,12 @@ import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
 
+vi.hoisted(() => {
+  if (process.env.RUN_CONCURRENCY_RACE_TESTS === "1" && process.env.CONCURRENCY_RACE_DATABASE_URL) {
+    process.env.DATABASE_URL = process.env.CONCURRENCY_RACE_DATABASE_URL;
+  }
+});
+
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
 
@@ -144,7 +150,6 @@ async function expectOrganiserBilledOnce(result: { additionalAmountCents: number
   () => {
     beforeAll(async () => {
       assertSafeRaceDbUrl(RACE_DB_URL, "organiser extra doors");
-      process.env.DATABASE_URL = RACE_DB_URL;
       ({ prisma } = (await import("@/lib/prisma")) as unknown as { prisma: PrismaClient });
       batchService = await import("@/lib/booking-batch-modification-service");
       dateService = await import("@/lib/booking-date-modification-service");
