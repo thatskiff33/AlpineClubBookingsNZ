@@ -948,9 +948,9 @@ Journey: Filter events, open an entry, and follow the affected record.
 
 Screen: `/admin/system/ai-diagnostics`.
 
-Shows: Access, provisioning, deployment and "Where your data goes".
+Shows: Access, provisioning, deployment, "Where your data goes" and, to an officer with support access, the write-only "Anthropic API key" card for Diagnostics' dedicated key (Full Admin to save; others see its state only).
 
-Journey: Inspect diagnostic access and follow the deployment guide to provision it.
+Journey: Inspect diagnostic access, save the dedicated key, and follow the deployment guide to provision the rest.
 
 [Guide](ai-diagnostics/deployment.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 

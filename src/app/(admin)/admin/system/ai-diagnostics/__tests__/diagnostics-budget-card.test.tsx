@@ -113,6 +113,12 @@ describe("permission is stated, never implied by silence (#2378)", () => {
     const input = (await screen.findByTestId("budget-input")) as HTMLInputElement;
     expect(input.readOnly).toBe(true);
     expect(input.value).toBe("25.00");
+    // The read-only figure keeps full contrast (ALP-908): a dimming opacity on it
+    // measured 4.21:1 in the E2E axe audit, under WCAG's 4.5:1. The notice and
+    // the disabled Save already say it cannot be changed. (`disabled:` dimming is
+    // the shared Input's, and this field is read-only, never disabled.)
+    expect(input.className).not.toMatch(/(^|\s)(read-only:)?opacity-/);
+    expect(input.disabled).toBe(false);
     expect((screen.getByTestId("budget-save") as HTMLButtonElement).disabled).toBe(
       true,
     );

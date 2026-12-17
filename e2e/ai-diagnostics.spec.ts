@@ -1,12 +1,18 @@
 import { expect, test, type Page } from "./helpers/accessibility";
 import { adminHref, adminHrefPattern, adminSettledUrl } from "./helpers/admin-url";
 
-import { storageStatePath } from "./helpers/auth";
-import { E2E_ADMIN } from "./helpers/fixtures";
+import { answerConfirmItsYou, loginPersona, proveRecentAuth, storageStatePath } from "./helpers/auth";
+import { E2E_ADMIN, ROLE_PERSONAS } from "./helpers/fixtures";
+import { e2eDatabaseClient } from "./helpers/setup-state";
 import { hubLinkName } from "./helpers/hub-link-name";
 import { ADMIN_HUBS, getAdminPage } from "@/lib/admin-hubs";
 import { ADMIN_HUBS_LIVE } from "@/lib/admin-hubs/release";
 import { overrideModules, setModuleSettings } from "./helpers/modules";
+import { encryptCredential } from "@/lib/integration-crypto";
+import {
+  ANTHROPIC_API_KEY_CREDENTIAL_KEY,
+  ANTHROPIC_KEY_SLOTS,
+} from "@/lib/anthropic-key-slots";
 
 /**
  * AI DIAGNOSTICS, END TO END (AID-7, #2378).
@@ -39,7 +45,52 @@ const diagnosticsTab = (page: Page) =>
 
 let previousModules: Record<string, boolean> | null = null;
 
+/**
+ * Removes any dedicated Diagnostics key, so the key card starts "Not configured"
+ * and the specs above keep refusing at the credential gate (ALP-908). Directly on
+ * the E2E database because, deliberately, no screen or route removes a key.
+ */
+async function forgetDiagnosticsKey(): Promise<void> {
+  const db = e2eDatabaseClient();
+  try {
+    await db.integrationCredential.deleteMany({
+      where: { provider: ANTHROPIC_KEY_SLOTS.diagnostics },
+    });
+  } finally {
+    await db.$disconnect();
+  }
+}
+
+/**
+ * Stores an obviously fake dedicated Diagnostics key directly on the E2E database,
+ * so a test that needs a "Saved" key owns that precondition instead of inheriting
+ * it from an earlier test (E2E_PLAYWRIGHT.md flake invariant 1: a retry or a
+ * `--grep` run starts with no key). Encrypted with the store's own function under
+ * the env file the stack exports to Playwright and the app alike, so the page
+ * decrypts it and shows "Saved" rather than "needs re-entry".
+ */
+async function storeFakeDiagnosticsKey(): Promise<void> {
+  const provider = ANTHROPIC_KEY_SLOTS.diagnostics;
+  const key = ANTHROPIC_API_KEY_CREDENTIAL_KEY;
+  const encrypted = encryptCredential({
+    provider,
+    key,
+    plaintext: "sk-ant-FAKE-e2e-readonly-0000000000000000",
+  });
+  const db = e2eDatabaseClient();
+  try {
+    await db.integrationCredential.upsert({
+      where: { provider_key: { provider, key } },
+      create: { provider, key, ...encrypted },
+      update: encrypted,
+    });
+  } finally {
+    await db.$disconnect();
+  }
+}
+
 test.beforeAll(async ({ browser }) => {
+  await forgetDiagnosticsKey();
   const context = await browser.newContext({
     storageState: storageStatePath(E2E_ADMIN.email),
   });
@@ -50,6 +101,7 @@ test.beforeAll(async ({ browser }) => {
 });
 
 test.afterAll(async ({ browser }) => {
+  await forgetDiagnosticsKey();
   if (!previousModules) return;
   const context = await browser.newContext({
     storageState: storageStatePath(E2E_ADMIN.email),
@@ -250,4 +302,77 @@ test("the page owns setup and status, and the budget states its own limits", asy
     ...(previousModules as Record<string, boolean>),
     aiDiagnostics: true,
   });
+});
+
+test("a Full Admin saves the dedicated key on the page, and it is never shown back", async ({
+  page,
+}) => {
+  // An obviously fake key: never a real one. The budget stays zero, so even a
+  // saved key leaves Diagnostics refusing every question and spending nothing.
+  const fakeKey = "sk-ant-FAKE-e2e-only-0000000000000000";
+  await answerConfirmItsYou(page, E2E_ADMIN.email);
+  await page.goto("/admin/ai-diagnostics");
+
+  // The Credential row's value alone: the database role row can read
+  // "not_configured" too, and the blocker list names both.
+  const credentialState = page
+    .getByRole("region", { name: "Status" })
+    .locator("dl > div")
+    .filter({ has: page.getByRole("term").filter({ hasText: /^Credential$/ }) })
+    .getByRole("definition");
+  await expect(credentialState).toHaveText("not_configured");
+  await expect(
+    page.getByRole("heading", { level: 2, name: "Anthropic API key" }),
+  ).toBeVisible();
+  await expect(page.getByText("Not configured", { exact: true })).toBeVisible();
+
+  const field = page.getByLabel("API key", { exact: true });
+  await field.fill(fakeKey);
+  // Prove a recent sign-in BEFORE the click (docs/E2E_PLAYWRIGHT.md, "Confirm
+  // it's you"). The wait below is an event wait, and an event wait never runs
+  // the answerConfirmItsYou handler: with a stale stored sign-in the first POST
+  // is refused, the dialog opens, nothing answers it, and the wait times out.
+  await proveRecentAuth(page, E2E_ADMIN.email);
+  const saved = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/admin/integrations/credentials") &&
+      response.request().method() === "POST" &&
+      response.ok(),
+  );
+  await page.getByRole("button", { name: "Save API key" }).click();
+  const response = await saved;
+  expect(response.request().postDataJSON()).toMatchObject({
+    provider: "anthropic-diagnostics",
+    key: "api_key",
+  });
+  expect(await response.text()).not.toContain(fakeKey);
+
+  await expect(page.getByText(/write-only and never shown again/)).toBeVisible();
+  await expect(field).toHaveValue("");
+  // The server re-renders the readiness it reads from the store.
+  await expect(credentialState).toHaveText("saved");
+  expect(await page.content()).not.toContain(fakeKey);
+});
+
+test("an officer with support view but not Full Admin sees the key's state and no field", async ({
+  browser,
+}) => {
+  // Its own saved key, not the one the Full Admin test above left behind.
+  await storeFakeDiagnosticsKey();
+  const context = await browser.newContext({
+    storageState: { cookies: [], origins: [] },
+  });
+  const page = await context.newPage();
+  await loginPersona(page, ROLE_PERSONAS.ADMIN_READONLY.email);
+  await page.goto("/admin/ai-diagnostics");
+
+  await expect(
+    page.getByRole("heading", { level: 2, name: "Anthropic API key" }),
+  ).toBeVisible();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await expect(page.getByText(/needs Full Admin access/)).toBeVisible();
+  await expect(page.getByLabel("API key", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Save API key" })).toHaveCount(0);
+  await context.close();
+  await forgetDiagnosticsKey();
 });
