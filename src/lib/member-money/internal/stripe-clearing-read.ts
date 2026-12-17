@@ -8,7 +8,8 @@ import { eventKeyPrefixOf, memberMoneyEventKeys } from "./keys";
  * inside the report's read-only snapshot.
  *
  * `kind` says what moved clearing, decided here beside the key builders so no
- * caller parses an event key: an R06 capture (`capture:<intent>`), an R12
+ * caller parses an event key: an R06 capture (`capture:<intent>`), a group
+ * receipt (`group-receipt:<settlement>`), an R12
  * refund (`refund:<refund>`), an R16 fee (`stripe-fee:<txn>`, #4520), an R17
  * payout or its return (`stripe-payout:<txn>`, `stripe-payout-return:<txn>`), or
  * anything else (a reversal of any, a capture keyed by its row, a kept capture). `reversesEventKey` names the event a
@@ -29,6 +30,7 @@ export interface StripeClearingLeg {
 /** Each prefix names one kind; none is a prefix of another (`stripe-payout:` is not of `stripe-payout-return:`). */
 const KIND_OF_PREFIX: ReadonlyArray<[string, StripeClearingLeg["kind"]]> = [
   [eventKeyPrefixOf(memberMoneyEventKeys.capture), "CAPTURE"],
+  [eventKeyPrefixOf(memberMoneyEventKeys.groupReceipt), "CAPTURE"],
   [eventKeyPrefixOf(memberMoneyEventKeys.refund), "REFUND"],
   [eventKeyPrefixOf(memberMoneyEventKeys.stripeFee), "FEE"],
   [eventKeyPrefixOf(memberMoneyEventKeys.stripePayout), "PAYOUT"],
@@ -103,4 +105,18 @@ export async function readStripeClearingLegs(db: Pick<Prisma.TransactionClient, 
     const kind = reversesEventKey ? "OTHER" : KIND_OF_PREFIX.find(([prefix]) => eventKey.startsWith(prefix))?.[1] ?? "OTHER";
     return { eventKey, reversesEventKey, kind, effectiveAt: journal.event.effectiveAt, currency: journal.currency, side, amountCents };
   });
+}
+
+/** The one mapping from a group's current Stripe intent to its receipt key; existence is checked by the caller. */
+export async function readStripeGroupReceiptKeys(
+  db: Pick<Prisma.TransactionClient, "groupBookingSettlement">,
+  ids: readonly string[],
+): Promise<ReadonlyMap<string, string>> {
+  if (ids.length === 0) return new Map();
+  const settlements = await db.groupBookingSettlement.findMany({
+    where: { stripePaymentIntentId: { in: [...new Set(ids)] }, source: "STRIPE" },
+    select: { id: true, stripePaymentIntentId: true },
+  });
+  return new Map(settlements.flatMap((row) => row.stripePaymentIntentId
+    ? [[row.stripePaymentIntentId, memberMoneyEventKeys.groupReceipt(row.id)] as const] : []));
 }

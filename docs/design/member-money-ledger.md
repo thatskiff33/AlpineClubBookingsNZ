@@ -1462,7 +1462,8 @@ expanded source, so which payout carried a capture is not stored: R16 keys to
 the balance-transaction component and R17 to the evidenced transfer, and the
 clearing report reads a payout's composition from Stripe live.
 `classifyStripeBalanceTransaction` is the one classification R16/R17 are to
-read: a capture with or without its R06 (`capture:<intent>`), a refund with or
+read: a capture with or without its R06 (`capture:<intent>`) or group receipt
+(`group-receipt:<settlement>`, matched by the settlement's current Stripe intent), a refund with or
 without its R12 (`refund:<refund>`, or the reversal of it for a refund Stripe
 failed later), a payment the app did not create, a dispute, a payout, a payout
 returned, an adjustment, other; by Stripe id, never amount or time. The
