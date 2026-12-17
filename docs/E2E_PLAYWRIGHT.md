@@ -447,7 +447,7 @@ Two env vars carry the keys, and they flow into the stack differently:
 ## Email capture (mailpit)
 
 The staging stack runs a **mailpit** SMTP capture container
-(`docker-compose.staging.yml`, image `axllent/mailpit`) so the email-code
+(`docker-compose.staging.yml`, image `ghcr.io/axllent/mailpit`) so the email-code
 two-factor spec can enroll and re-login for real: the app relays every outbound
 message to mailpit and the spec reads the emitted code back over mailpit's HTTP
 API. No live mail provider is ever contacted — mailpit accepts any SMTP

@@ -88,7 +88,7 @@ compose() {
 reset_database() {
   if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
     local images
-    images=$(compose config --images postgres mailpit)
+    images=$(compose config --images postgres mailpit) || images="(unavailable)"
     printf 'E2E service images: %s\n' "${images//$'\n'/ }"
   fi
   echo "==> Starting staging postgres (host port ${STAGING_POSTGRES_PORT})"
