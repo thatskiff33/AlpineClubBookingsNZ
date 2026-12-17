@@ -1,6 +1,6 @@
 ## Plan Deviation
 
-The first plan refused the reopen whenever the task's amount was past the cash still free. By owner decision (18 Dec 2026, recorded in the PR body) it now reopens for the smaller amount still free and refuses only when nothing is free. Three lane choices follow from that and are not owner decisions: only a cancellation's own hand-back reopens for less (an edit's and an appeal's past their caps are still refused, as before this PR); the late-win door never reopens for less (it leaves the task dismissed and its alert tells the officer a reopen by hand puts it back for the smaller amount), because it plans its reopens by each task's full cents; and `raisedAmountCents` is lowered by the same cents as `amountCents`, so a lost dispute's reduction (the gap between them) is unchanged.
+None
 
 ## Concurrency And Lock Impact
 
