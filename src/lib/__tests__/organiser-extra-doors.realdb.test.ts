@@ -563,28 +563,42 @@ async function expectOrganiserBilledOnce(result: { additionalAmountCents: number
 
       it("repairs an older M4b receipt and its reversal missed by a member merge, from the door and from the receipt catch-up", async () => {
         await active();
-        await prisma.$transaction(async (tx) => {
-          await tx.booking.update({ where: { id: BOOKING_ID }, data: { memberId: ORGANISER_ID } });
-          await postMemberMergeTransfer(tx, context, { fromMemberId: JOINER_ID, toMemberId: ORGANISER_ID, actorMemberId: OFFICER_ID });
-        });
         const payment = await prisma.payment.findUniqueOrThrow({ where: { bookingId: BOOKING_ID } });
-        // Each row's receipt sits under the pre-M6a booking-receipt key, posted on the former owner after the merge.
-        const stale = async (reversed: boolean) => {
-          const row = await prisma.paymentTransaction.create({ data: { paymentId: payment.id, source: "INTERNET_BANKING", kind: "ADDITIONAL", status: reversed ? "FAILED" : "SUCCEEDED", amountCents: 2_000, reason: ORGANISER_EXTRA_RECEIPT_REASON, xeroInvoiceId: invoiceId } });
+        // Each row's receipt sits under the pre-M6a booking-receipt key, posted on the former owner.
+        const receipt = async () => {
+          const row = await prisma.paymentTransaction.create({ data: { paymentId: payment.id, source: "INTERNET_BANKING", kind: "ADDITIONAL", status: "SUCCEEDED", amountCents: 2_000, reason: ORGANISER_EXTRA_RECEIPT_REASON, xeroInvoiceId: invoiceId } });
           const eventKey = memberMoneyEventKeys.receipt(row.id, `${row.id}-line`);
           const posted = await prisma.$transaction((tx) => postMemberMoneyEvent(tx, context, { kind: "RECEIPT", eventKey, origin: "XERO", source: { kind: "PAYMENT", id: row.id, version: "stale-owner" }, reason: "Pre-M6a receipt missed by merge snapshot", legs: [
             { type: "amount", account: "BANK", side: "DEBIT", amountCents: 2_000, booking, evidence: {} },
             { type: "amount", account: "MEMBER_RECEIVABLE", side: "CREDIT", amountCents: 2_000, booking, debtor, evidence: {} },
           ] }));
-          if (reversed) await prisma.$transaction((tx) => reverseMemberMoneyJournal(tx, context, { reversesJournalId: posted.journalId, origin: "XERO",
-            source: { kind: "PAYMENT", id: row.id, version: "stale-reversal" }, reason: "Reverse pre-M6a receipt" }));
-          return [eventKey, ...(reversed ? [memberMoneyEventKeys.reversal(posted.journalId)] : [])];
+          return { row, eventKey, journalId: posted.journalId };
         };
+        const reverse = async (posted: Awaited<ReturnType<typeof receipt>>) => {
+          await prisma.paymentTransaction.update({ where: { id: posted.row.id }, data: { status: "FAILED" } });
+          await prisma.$transaction((tx) => reverseMemberMoneyJournal(tx, context, { reversesJournalId: posted.journalId, origin: "XERO",
+            source: { kind: "PAYMENT", id: posted.row.id, version: "stale-reversal" }, reason: "Reverse pre-M6a receipt" }));
+          return memberMoneyEventKeys.reversal(posted.journalId);
+        };
+        const stale = async (reversed: boolean) => {
+          const posted = await receipt();
+          return [posted.eventKey, ...(reversed ? [await reverse(posted)] : [])];
+        };
+        // The merge's snapshot nets this receipt; only its later reversal lands on the former owner.
+        const netted = await receipt();
+        await prisma.$transaction(async (tx) => {
+          await tx.booking.update({ where: { id: BOOKING_ID }, data: { memberId: ORGANISER_ID } });
+          await postMemberMergeTransfer(tx, context, { fromMemberId: JOINER_ID, toMemberId: ORGANISER_ID, actorMemberId: OFFICER_ID });
+        });
+        const nettedReversal = await reverse(netted);
         const moved = (keys: string[]) => prisma.memberMoneyEvent.count({ where: { eventKey: { in: keys.map((key) => memberMoneyEventKeys.mergeResidue(JOINER_ID, ORGANISER_ID, key as never)) } } });
         const strays = () => prisma.$transaction((tx) => readMergedDebtorBalances(tx, BOOKING_ID, ORGANISER_ID));
         const byDoor = await stale(true);
+        expect((await strays()).get(JOINER_ID)).toBe(2_000);
         await post([], [], `${invoiceId}-other`);
         expect(await moved(byDoor)).toBe(2);
+        expect([await moved([netted.eventKey]), await moved([nettedReversal])]).toEqual([0, 1]);
+        expect([...(await strays()).values()].every((cents) => cents === 0)).toBe(true);
         const byCatchUp = await stale(false);
         // The booking-receipt hook no longer owns organiser rows: only the catch-up's repair reaches them.
         await prisma.$transaction((tx) => postBookingReceipts(tx, context, { paymentId: payment.id }));
