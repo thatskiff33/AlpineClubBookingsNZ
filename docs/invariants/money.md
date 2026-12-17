@@ -1395,4 +1395,5 @@ posts for that reversal. The group census reports missing coverage and open
 charges with unapplied shares. Non-reconciling shares have no legacy lines;
 the booking-ledger census (#3854) reports those. Historical cash is not posted.
 
-Pins: `booking-ledger-group-settlement.realdb.test.ts`, `organiser-extra-doors.realdb.test.ts`.
+Pins: `booking-ledger-group-settlement.realdb.test.ts`, `organiser-extra-doors.realdb.test.ts`,
+`member-money-group-receipts.test.ts`.
