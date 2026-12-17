@@ -2453,7 +2453,9 @@ The default and `--dry-run` perform read-only checks. JSON findings distinguish
 `RECEIPT_WITHOUT_EVENT`, `UNBRIDGED_SETTLEMENT_LINE`, `RECEIPT_AMOUNT_DRIFT`,
 `OVER_COLLECTED`, `UNAPPLIED_RECEIPT_ON_OPEN_CHARGE`, `MERGED_DEBTOR_BALANCE` and
 `COLLECTION_ON_REVERSED_RECEIPT` (a reversed receipt whose collection still applies cash).
-Missing receipts give exit status 2 and hold M4c's deployment. Unapplied cash is
+Missing M4b receipts give exit status 2 and hold M4c's deployment. If no M4b receipt is missing,
+group census findings give exit status 3. Inspect `groupFindings` in either case; historical group
+receipts are reported, never posted by this command. Unapplied cash is
 expected after catch-up; it remains available without inferring collection, and
 no later receipt hook collects a receipt the catch-up posted.
 `OVER_COLLECTED` is also expected until M4c records refunds. A booking whose

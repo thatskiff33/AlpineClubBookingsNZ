@@ -1,6 +1,8 @@
 import type { Prisma } from "@prisma/client";
 import { CAPTURE_CASH_ACCOUNTS, CAPTURE_KIND_RECEIPTS, CAPTURE_KINDS, type CaptureKind } from "../../booking-ledger-capture-kinds";
 import { groupSettlementShareKey } from "../../booking-ledger-posting-keys";
+import { LEDGER_ROWS_OLDEST_FIRST } from "../../payment-ledger-order";
+import { exactPrefix } from "../../prisma-exact-prefix";
 import { ORGANISER_EXTRA_RECEIPT_REASON } from "../../organiser-extra-state";
 import { CAPTURED_TRANSACTION_STATUS_LIST, isCapturedTransactionStatus, isRecordedRefundStatus } from "../../payment-transaction-status";
 import { readMemberMoneyApplicationState } from "./application-read";
@@ -11,7 +13,7 @@ import { eventKeyPrefixOf, memberMoneyEventKeys } from "./keys";
 export type GroupSettlementCensusClass = "GROUP_RECEIPT_WITHOUT_EVENT" | "GROUP_RECEIPT_AMOUNT_DRIFT"
   | "GROUP_SHARE_AMOUNT_DRIFT" | "GROUP_SHARE_UNBRIDGED" | "GROUP_SHARE_UNAPPLIED" | "GROUP_REFUND_EXCEEDS_SHARE"
   | "EXTRA_RECEIPT_WITHOUT_EVENT" | "EXTRA_RECEIPT_AMOUNT_DRIFT" | "EXTRA_RECEIPT_UNBRIDGED"
-  | "EXTRA_DUPLICATE_BOOKING_RECEIPT" | "EXTRA_REVERSED_RECEIPT_LIVE" | "EXTRA_FAILED_RECEIPT_LIVE";
+  | "EXTRA_RECEIPT_UNDER_OLD_KEY" | "EXTRA_DUPLICATE_BOOKING_RECEIPT" | "EXTRA_REVERSED_RECEIPT_LIVE" | "EXTRA_FAILED_RECEIPT_LIVE";
 export interface GroupSettlementCensusFinding {
   settlementId: string; bookingId: string | null; identity: string; kind: GroupSettlementCensusClass; cents: number;
 }
@@ -83,7 +85,7 @@ async function checkExtras(tx: Db, bookingIds: readonly string[], add: AddFindin
   if (bookingIds.length === 0) return;
   const rows = await tx.paymentTransaction.findMany({
     where: { payment: { bookingId: { in: [...bookingIds] } }, reason: ORGANISER_EXTRA_RECEIPT_REASON, amountCents: { gt: 0 } },
-    include: { payment: { select: { bookingId: true } } }, orderBy: { id: "asc" },
+    include: { payment: { select: { bookingId: true } } }, orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
   });
   for (const row of rows) {
     const bookingId = row.payment.bookingId;
@@ -92,9 +94,13 @@ async function checkExtras(tx: Db, bookingIds: readonly string[], add: AddFindin
     const originals = lines.filter((line) => line.reversesLineId === null && line.amountCents > 0);
     // Older M4b events must also be visible: excluding extras in today's writer cannot erase an old duplicate.
     const duplicates = await tx.memberMoneyEvent.findMany({
-      where: { eventKey: { startsWith: eventKeyPrefixOf((id) => memberMoneyEventKeys.receipt(row.id, id)) } }, select: RECEIPT_SELECT,
+      where: { eventKey: exactPrefix(eventKeyPrefixOf((id) => memberMoneyEventKeys.receipt(row.id, id))) }, select: RECEIPT_SELECT,
     });
-    for (const duplicate of duplicates) if (duplicate.journal && !duplicate.journal.reversedBy) {
+    if (duplicates.some(({ journal }) => journal && !journal.reversedBy)) {
+      if (!receipt || receipt.reversedBy) {
+        add("EXTRA_RECEIPT_UNDER_OLD_KEY", bookingId, row.id, row.amountCents);
+        continue;
+      }
       add("EXTRA_DUPLICATE_BOOKING_RECEIPT", bookingId, row.id, row.amountCents);
     }
     if (!isCapturedTransactionStatus(row.status)) {
@@ -104,7 +110,7 @@ async function checkExtras(tx: Db, bookingIds: readonly string[], add: AddFindin
     if (!receipt) add("EXTRA_RECEIPT_WITHOUT_EVENT", bookingId, row.id, row.amountCents);
     else {
       const debits = receipt.lines.filter((line) => line.side === "DEBIT");
-      const bank = debits.filter((line) => line.account === "BANK").reduce((sum, line) => sum + line.amountCents, 0);
+      const bank = debits.filter((line) => line.account === CAPTURE_KIND_RECEIPTS.BANK_RECEIPT.cash).reduce((sum, line) => sum + line.amountCents, 0);
       const credits = receipt.lines.filter((line) => line.side === "CREDIT" && line.account === "MEMBER_RECEIVABLE" && line.bookingId === bookingId);
       const credited = credits.reduce((sum, line) => sum + line.amountCents, 0);
       if (debits.length !== 1 || bank !== row.amountCents || credits.length !== 1 || credited !== row.amountCents || receipt.lines.length !== 2) {

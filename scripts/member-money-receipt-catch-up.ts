@@ -29,7 +29,8 @@ async function main() {
     return { findings, groupFindings, settlements: settlementIds.length };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 60_000 });
   console.log(JSON.stringify({ mode: execute ? "execute" : "dry-run", payments: paymentIds.length, posted, findings, settlements, groupFindings }, null, 2));
-  if (findings.some((f) => f.kind === "RECEIPT_WITHOUT_EVENT") || groupFindings.length > 0) process.exitCode = 2;
+  if (findings.some((f) => f.kind === "RECEIPT_WITHOUT_EVENT")) process.exitCode = 2;
+  else if (groupFindings.length > 0) process.exitCode = 3;
 }
 main().catch((error: unknown) => {
   console.error(error instanceof Error ? error.message : "Receipt catch-up failed");
