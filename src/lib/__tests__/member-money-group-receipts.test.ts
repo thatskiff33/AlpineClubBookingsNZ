@@ -309,6 +309,8 @@ describe("M6a later organiser-invoice receipts", () => {
     expect(await g.sync("a", [cash.id])).toBe(0);
     expect(g.event(keys.organiserExtraReceipt(cash.id))).toBeNull();
     g.fail(cash, "a");
+    // Failed cash still live under the old key is a receipt to reverse, not the expected older record.
+    expect(await g.findings()).toEqual([["EXTRA_FAILED_RECEIPT_LIVE", "a", cash.id, 3_000]]);
     expect(await g.sync("a", [], { failed: [cash.id] })).toBe(1);
     expect(g.reversed(old)).toBe(true);
     expect(await g.census()).toEqual([]);

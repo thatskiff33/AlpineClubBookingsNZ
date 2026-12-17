@@ -97,7 +97,8 @@ async function checkExtras(tx: Db, bookingIds: readonly string[], add: AddFindin
     const originals = lines.filter((line) => line.reversesLineId === null && line.amountCents > 0);
     if (events.some(({ eventKey, journal }) => eventKey !== identity.current && journal && !journal.reversedBy)) {
       if (!receipt || receipt.reversedBy) {
-        add("EXTRA_RECEIPT_UNDER_OLD_KEY", bookingId, row.id, row.amountCents);
+        // A failed row's cash has gone, so its live old-key receipt is cash to reverse, not an expected older record.
+        add(row.status === "FAILED" ? "EXTRA_FAILED_RECEIPT_LIVE" : "EXTRA_RECEIPT_UNDER_OLD_KEY", bookingId, row.id, row.amountCents);
         continue;
       }
       add("EXTRA_DUPLICATE_BOOKING_RECEIPT", bookingId, row.id, row.amountCents);
