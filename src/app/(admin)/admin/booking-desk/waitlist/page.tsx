@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
+import { replaceOwnSearch } from "@/hooks/own-address";
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { formatCents } from "@/lib/utils";
@@ -262,7 +263,6 @@ function buildForceConfirmAuditPath(report: ForceConfirmReport) {
 export default function AdminWaitlistPage() {
   const format = useClubFormat();
   const clubTime = useClubTime();
-  const router = useRouter();
   // Force Confirm writes /api/admin/bookings/[id]/force-confirm (bookings
   // area). A view-only bookings admin browses the queue but cannot act (#1997).
   const canEditBookings = useAdminAreaEditAccess("bookings");
@@ -431,9 +431,7 @@ export default function AdminWaitlistPage() {
     // treat that memoized dependency as mutable and skip the component.
     const nextParams = new URLSearchParams(searchParams.toString());
     mutator(nextParams);
-    router.replace(buildPathWithSearch(adminHref("waitlist"), nextParams), {
-      scroll: false,
-    });
+    replaceOwnSearch(nextParams);
   }
 
   function handleApplyFilters(event: FormEvent<HTMLFormElement>) {

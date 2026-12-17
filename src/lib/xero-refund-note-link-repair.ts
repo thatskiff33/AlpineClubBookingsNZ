@@ -104,7 +104,10 @@
  * - the runbook instructs the operator not to run the Xero outbox/cron drain
  *   during the apply window, and the reconciliation report's over-coverage
  *   drift class (#2901 fix round) makes the residual sub-second double-write
- *   window detectable and repairable rather than silent.
+ *   window detectable and repairable rather than silent;
+ * - its one row lock (ALP-923) guards the refund-note pointer, not coverage:
+ *   the `Payment` row first, so an inbound void (webhooks still arrive while
+ *   the drain is held) commits before the re-plan or releases the pointer after.
  *
  * Exposed to operators through `scripts/xero-refund-note-link-repair.ts`
  * (dry-run by default; `--apply` requires the reviewed payment ids). The full
@@ -128,6 +131,8 @@ import {
   isIncludedRefundCreditNoteStatus,
   readRefundCreditNoteLinkStatus,
 } from "@/lib/xero-refund-note-status";
+import { adoptCanonicalRefundNote, newestLiveCanonicalRefundNoteId } from "@/lib/xero-refund-note-adoption";
+import { lockPaymentForRefundedTotal, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS } from "@/lib/payment-transactions";
 import { recoverRefundCreditNoteLinkAmountCents } from "@/lib/xero-sync";
 import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
 import { paymentCreditNoteOperationWhere } from "@/lib/xero-refund-note-in-flight";
@@ -701,10 +706,10 @@ export async function applyStripeRefundNoteLinkRepairs(
     try {
       outcome = await prisma.$transaction(
         async (tx): Promise<ApplyTransactionOutcome> => {
-          // Re-read the payment and links inside the transaction and rebuild
-          // the plan from that snapshot: the guarded updates below only ever
-          // run against state the planner has just seen, and the
-          // still-executable-operation guard is re-checked transactionally.
+          // ALP-923 (INV-LOCK-002): the Payment row first, as every pointer writer takes it (no advisory key,
+          // INV-LOCK-001). Then re-read and re-plan under it: the guarded updates below only ever run against
+          // state the planner has just seen, and the still-executable-operation guard is re-checked transactionally.
+          await lockPaymentForRefundedTotal(tx, plan.paymentId);
           const payment = await tx.payment.findUnique({
             where: { id: plan.paymentId },
             select: {
@@ -794,11 +799,10 @@ export async function applyStripeRefundNoteLinkRepairs(
             );
           }
 
-          // #2901 review F8: never leave the scalar pointing at a link this
-          // repair just deactivated — the report reads the scalar as "an
-          // active link must exist for this note", which would otherwise be
-          // permanent, unfixable drift. Repoint at the newest remaining
-          // active note, or clear it.
+          // #2901 review F8: never leave the scalar pointing at a link this repair just deactivated — the report
+          // reads the scalar as "an active link must exist for this note", which would otherwise be permanent,
+          // unfixable drift. Repoint at the newest remaining note that may be the payment's one note (#3880,
+          // INV-ADDPAY-041), through the one rule under the row held (ALP-923), else clear it.
           const deactivatedNoteIds = new Set(
             freshPlan.links
               .filter((link) => link.plannedAction === "deactivate-cancelled")
@@ -808,26 +812,14 @@ export async function applyStripeRefundNoteLinkRepairs(
             payment.xeroRefundCreditNoteId &&
             deactivatedNoteIds.has(payment.xeroRefundCreditNoteId)
           ) {
-            const remainingActive = await tx.xeroObjectLink.findMany({
-              where: {
-                ...REFUND_NOTE_LINK_WHERE(payment.id),
-                active: true,
-              },
-              orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-              select: { xeroObjectId: true },
-              take: 1,
-            });
-            const newest = remainingActive.length > 0 ? remainingActive[0] : null;
-            await tx.payment.update({
-              where: { id: payment.id },
-              data: {
-                xeroRefundCreditNoteId: newest ? newest.xeroObjectId : null,
-              },
-            });
+            const newest = await newestLiveCanonicalRefundNoteId(payment.id, tx);
+            const adopted = newest !== null && (await adoptCanonicalRefundNote({ paymentId: payment.id, creditNoteId: newest }, tx));
+            if (!adopted) await tx.payment.update({ where: { id: payment.id }, data: { xeroRefundCreditNoteId: null } });
           }
 
           return { reactivated, deactivated };
-        }
+        },
+        PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS // the row's longest holder runs 30s (#4656)
       );
     } catch (error) {
       // Per-payment isolation (#2901 review F11): one failed transaction must

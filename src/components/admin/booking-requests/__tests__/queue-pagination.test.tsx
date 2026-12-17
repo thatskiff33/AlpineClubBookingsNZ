@@ -4,6 +4,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render";
 import type { ReactElement, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ownAddressWrites, startAt } from "@/test/own-address";
 
 import { BookingApprovalsPanel } from "@/components/admin/booking-requests/booking-approvals-panel";
 import { BookingChangeRequestsPanel } from "@/components/admin/booking-requests/booking-change-requests-panel";
@@ -19,18 +20,21 @@ import { PINNED_QUEUE_RECORD_NOTE } from "@/lib/admin-list-page";
  * record beyond page 1 still lands on that record.
  */
 
-// One router for every render, as Next's is: a fresh one each render would
-// re-run every effect that lists it.
-const navigation = vi.hoisted(() => {
-  const replace = vi.fn();
-  return { search: "", pathname: "/", replace, router: { replace, push: vi.fn(), refresh: vi.fn() } };
-});
-
-vi.mock("next/navigation", () => ({
-  usePathname: () => navigation.pathname,
-  useRouter: () => navigation.router,
-  useSearchParams: () => new URLSearchParams(navigation.search),
+// One router for every render, as Next's is (#5295); the address is jsdom's,
+// and the navigation hooks follow the page's own writes to it.
+const router = vi.hoisted(() => ({ replace: () => {}, push: () => {}, refresh: () => {} }));
+vi.mock("next/navigation", async () => ({
+  ...(await import("@/test/own-address")).addressNavigation,
+  useRouter: () => router,
 }));
+
+let writes: ReturnType<typeof ownAddressWrites>;
+
+/** Opens the page at `href`, counting address writes from then on. */
+function openAt(href: string) {
+  startAt(href);
+  writes = ownAddressWrites();
+}
 
 vi.mock("next/link", () => ({
   default: ({ children, href }: { children: ReactNode; href: string }) => (
@@ -212,8 +216,7 @@ function envelope(data: unknown[], page: number, total: number) {
 }
 
 beforeEach(() => {
-  navigation.search = "";
-  navigation.pathname = "/";
+  openAt(adminHref("booking-requests"));
   vi.clearAllMocks();
 });
 
@@ -263,7 +266,7 @@ describe("BookingApprovalsPanel paging", () => {
   });
 
   it("pins a deep-linked booking that is not on the loaded page", async () => {
-    navigation.search = "bookingId=booking-99";
+    openAt(`${adminHref("booking-requests")}?bookingId=booking-99`);
     const focused = {
       ...booking,
       id: "booking-99",
@@ -286,7 +289,7 @@ describe("BookingApprovalsPanel paging", () => {
   });
 
   it("does not pin a deep-linked booking already on the page", async () => {
-    navigation.search = "bookingId=booking-1";
+    openAt(`${adminHref("booking-requests")}?bookingId=booking-1`);
     const fetches = installFetch({ [route]: () => envelope([booking], 1, 40) });
     render(<BookingApprovalsPanel />);
     expect(await screen.findByText("Showing 1–25 of 40")).toBeInTheDocument();
@@ -295,7 +298,7 @@ describe("BookingApprovalsPanel paging", () => {
   });
 
   it("opens on the page the URL names", async () => {
-    navigation.search = "page=2";
+    openAt(`${adminHref("booking-requests")}?page=2`);
     const fetches = installFetch({
       [route]: (url) => envelope([booking], Number(pageOf(url) ?? 1), 40),
     });
@@ -305,7 +308,7 @@ describe("BookingApprovalsPanel paging", () => {
   });
 
   it("steps back a page when the page it is on has emptied", async () => {
-    navigation.search = "page=3";
+    openAt(`${adminHref("booking-requests")}?page=3`);
     const fetches = installFetch({
       [route]: (url) =>
         pageOf(url) === "3" ? envelope([], 3, 40) : envelope([booking], Number(pageOf(url)), 40),
@@ -323,7 +326,7 @@ describe("BookingApprovalsPanel paging", () => {
   });
 
   it("Reset returns a later page of the default filter to page 1", async () => {
-    navigation.search = "page=2";
+    openAt(`${adminHref("booking-requests")}?page=2`);
     const fetches = installFetch({
       [route]: (url) => envelope([booking], Number(pageOf(url)), 40),
     });
@@ -418,7 +421,7 @@ describe("BookingChangeRequestsPanel paging", () => {
   });
 
   it("pins a deep-linked request that is not on the loaded page", async () => {
-    navigation.search = "requestId=req-99";
+    openAt(`${adminHref("booking-requests")}?requestId=req-99`);
     const focused = changeRequest({
       id: "req-99",
       requestedBy: { id: "m-9", firstName: "Bea", lastName: "Tui", email: "bea@example.com" },
@@ -464,7 +467,7 @@ describe("PublicBookingRequestsPanel paging", () => {
   });
 
   it("pins a deep-linked request that is not on the loaded page", async () => {
-    navigation.search = "requestId=public-99";
+    openAt(`${adminHref("booking-requests")}?requestId=public-99`);
     const focused = { ...publicRequest, id: "public-99", contactEmail: "bea@example.com" };
     installFetch({
       [route]: (url) =>
@@ -507,7 +510,7 @@ describe("PolicyExceptionRequestsPanel paging", () => {
 
   /** The address the panel last wrote, as its path and query. */
   function writtenAddress() {
-    const href = navigation.replace.mock.calls.at(-1)?.[0] as string;
+    const href = writes.last()!;
     return new URL(href, "http://localhost");
   }
 
@@ -532,7 +535,7 @@ describe("PolicyExceptionRequestsPanel paging", () => {
   });
 
   it("#5247: opens on the filter and page the address names", async () => {
-    navigation.search = "tab=exceptions&status=EXPIRED&page=2";
+    openAt(`${adminHref("booking-requests")}?tab=exceptions&status=EXPIRED&page=2`);
     const fetches = installFetch({
       [route]: (url) => envelope([exceptionItem()], Number(pageOf(url) ?? 1), 30),
     });
@@ -560,8 +563,9 @@ describe("PolicyExceptionRequestsPanel paging", () => {
     await waitFor(() => expect(writtenAddress().searchParams.get("page")).toBe("2"));
 
     // Reload: a fresh mount on exactly the address the panel wrote.
-    navigation.search = writtenAddress().search;
+    const written = writtenAddress();
     cleanup();
+    openAt(`${written.pathname}${written.search}`);
     const reloaded = installFetch({
       [route]: (url) => envelope([exceptionItem()], Number(pageOf(url) ?? 1), 30),
     });
@@ -573,7 +577,7 @@ describe("PolicyExceptionRequestsPanel paging", () => {
   });
 
   it("#5247: an unknown filter in the address opens Requested without an error", async () => {
-    navigation.search = "tab=exceptions&status=BOGUS";
+    openAt(`${adminHref("booking-requests")}?tab=exceptions&status=BOGUS`);
     const fetches = installFetch({
       [route]: (url) => envelope([exceptionItem()], Number(pageOf(url) ?? 1), 3),
     });
@@ -633,12 +637,12 @@ describe("every booking queue keeps its pager mounted through a page change", ()
 });
 
 /**
- * #5295: a replace to the address already shown is still a soft navigation,
- * which drops the page's <title> until the server streams it back (#5155). Each
- * panel opened at the address it would write replaces nothing; paging still
+ * #5295: writing the address already shown was a soft navigation, which
+ * dropped the page's <title> until the server streamed it back (#5155). Each
+ * panel opened at the address it would write writes nothing; paging still
  * writes the new address once.
  */
-describe("every booking queue replaces the address only when it changes", () => {
+describe("every booking queue writes the address only when it changes", () => {
   const cases: Array<[string, string, () => ReactElement, unknown]> = [
     ["booking approvals", "/api/admin/booking-reviews", () => <BookingApprovalsPanel />, booking],
     ["change requests", "/api/admin/booking-change-requests", () => <BookingChangeRequestsPanel />, changeRequest()],
@@ -646,27 +650,26 @@ describe("every booking queue replaces the address only when it changes", () => 
     ["policy exceptions", "/api/admin/booking-exception-requests", () => <PolicyExceptionRequestsPanel />, exceptionItem()],
   ];
 
-  it.each(cases)("%s: no replace when opened at its own address, one after paging", async (_name, route, panel, row) => {
+  it.each(cases)("%s: no write when opened at its own address, one after paging", async (_name, route, panel, row) => {
     installFetch({ [route]: (url) => envelope([row], Number(pageOf(url) ?? 1), 40) });
 
-    // The address the panel writes, learned from a render at another path.
-    const elsewhere = render(panel());
-    await waitFor(() => expect(navigation.replace).toHaveBeenCalled());
-    const own = new URL(navigation.replace.mock.calls.at(-1)![0] as string, "http://localhost");
+    // The address the panel settles on, learned from a render with no query
+    // (some write a default, some have none to write).
+    const first = render(panel());
+    expect(await screen.findByText("Showing 1–25 of 40")).toBeInTheDocument();
+    const own = new URL(window.location.href);
     expect(own.pathname).toBe(adminHref("booking-requests"));
-    elsewhere.unmount();
-    navigation.replace.mockClear();
+    first.unmount();
 
-    navigation.pathname = own.pathname;
-    navigation.search = own.search.slice(1);
+    openAt(`${own.pathname}?${own.search.slice(1)}`);
     render(panel());
     expect(await screen.findByText("Showing 1–25 of 40")).toBeInTheDocument();
-    expect(navigation.replace).not.toHaveBeenCalled();
+    expect(writes.spy).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "Next page" }));
     expect(await screen.findByText("Showing 26–40 of 40")).toBeInTheDocument();
-    expect(navigation.replace).toHaveBeenCalledTimes(1);
-    const paged = new URL(navigation.replace.mock.calls[0][0] as string, "http://localhost");
+    expect(writes.spy).toHaveBeenCalledTimes(1);
+    const paged = new URL(writes.addresses()[0], "http://localhost");
     expect(paged.pathname).toBe(own.pathname);
     expect(paged.searchParams.get("page")).toBe("2");
   });

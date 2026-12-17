@@ -5,7 +5,8 @@ import { STRIPE_DISPUTE_STATUS_LABEL, disputeHoldsCapture } from "@/lib/stripe-d
 import { RefundsAndCreditsOwedList } from "@/components/admin/refunds-and-credits-owed";
 import { useState, useEffect, useCallback } from "react";
 import type { ReactNode } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
+import { replaceOwnSearch } from "@/hooks/own-address";
 import { useAdminListUrlSync } from "@/hooks/use-admin-list-url-sync";
 import { useClubTime } from "@/components/club-time-provider";
 import { bookingOwner } from "@/lib/booking-owner";
@@ -347,7 +348,6 @@ function DisputeChips({ disputes }: { disputes: PaymentRow["disputes"] }) {
 
 export default function PaymentsPage() {
   const format = useClubFormat();
-  const router = useRouter();
   const searchParams = useSearchParams();
   // Generate Invoice writes the finance-area generate-invoice route; a view-only
   // finance admin browses payments but cannot mint invoices (#1997).
@@ -720,10 +720,7 @@ export default function PaymentsPage() {
     setSortDir("desc");
     setPage(1);
     const params = resetPaymentsDatasetSearchParams(searchParams.toString(), clubToday);
-    const query = params.toString();
-    router.replace(query ? `${PAYMENTS_HREF}?${query}` : PAYMENTS_HREF, {
-      scroll: false,
-    });
+    replaceOwnSearch(params);
   }
 
   function toggleSort(column: PaymentSortBy) {

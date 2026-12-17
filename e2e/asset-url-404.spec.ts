@@ -393,6 +393,10 @@ test("a mixed-case /API asset shape renders the club's nonced 404, not the JSON"
   //
   // The proxy runs on it, so the page is nonced and carries a policy: a wasted
   // render, never a missing nonce.
+  //
+  // Pinned on the served HTML through the request client, never in a browser,
+  // because a browser can draw an empty page here: consistent with the accepted
+  // #2570 residual, not measured for this address; see the `NotFound` docblock.
   const response = await request.get("/API/x.png");
 
   expect(response.status()).toBe(404);

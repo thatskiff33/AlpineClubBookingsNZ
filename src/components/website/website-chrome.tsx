@@ -1,3 +1,4 @@
+import { connection } from "next/server";
 import { AnalyticsConsent } from "@/components/analytics-consent";
 import { ClubFormatProvider } from "@/components/club-format-provider";
 import { ClubTimeProvider } from "@/components/club-time-provider";
@@ -136,6 +137,14 @@ export async function WebsiteChrome({
     // treatment loadEmailMessageSettings() already gets, and for the same
     // reason: keep the hot path's read set to what it actually renders.
   ]);
+  // Sekreton ALP-935: a failed theme read must never be stored in Next's full
+  // route cache. How Next handles this on each route: docs/SECURITY-ATTACK-SURFACE.md
+  // (Pre-Setup Gate). No try/catch: the throw is what ends the render.
+  if (theme.readFailed) {
+    // Next reports this render with a generic message, so name the cause here.
+    console.warn("[ALP-935] website theme read failed; render not cached");
+    await connection();
+  }
   // Sequenced after the module read on purpose (#2573): Admin -> Modules is the
   // master switch, so a club with analytics off performs no analytics query at all.
   // The resolver never throws — a read failure resolves to `null` and is logged —
@@ -181,6 +190,13 @@ export async function WebsiteChrome({
     // that launched years ago. So the holding screen is painted only when the
     // database positively reports an unfinished setup. A failed read falls
     // through to the real site, whose own queries then fail honestly.
+    //
+    // That fall-through is bounded twice. The theme cache never stores a failed
+    // read (Sekreton ALP-933), so while a good answer is cached a blip keeps
+    // serving it. And a render that does see a failed read calls `connection()`
+    // above (Sekreton ALP-935), so it is never stored in Next's full route cache.
+    // For route behaviour, including requests the proxy answers before this
+    // render, see docs/SECURITY-ATTACK-SURFACE.md (Pre-Setup Gate).
     //
     // DB-first contact address (C6 #1985): resolved only when the pre-setup
     // fallback screen actually renders, so the hot path adds no extra query on

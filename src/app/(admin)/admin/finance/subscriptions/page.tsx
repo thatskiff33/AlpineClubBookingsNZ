@@ -3,7 +3,8 @@
 import type { AgeTier, SubscriptionStatus } from "@prisma/client";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import type { ReactNode } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
+import { replaceOwnSearch } from "@/hooks/own-address";
 import { useAdminListUrlSync } from "@/hooks/use-admin-list-url-sync";
 import { useClubTime } from "@/components/club-time-provider";
 import { useClubSeason } from "@/components/club-season-provider";
@@ -240,7 +241,6 @@ export default function SubscriptionsPage() {
   // (CT-4, #2870; INV-CONFIG-002). The "16 Apr 2026" shape is unchanged.
   const clubTime = useClubTime();
   const season = useClubSeason();
-  const router = useRouter();
   const searchParams = useSearchParams();
   const ageTierOptions = useAgeTierOptions();
   const canEditFinance = useAdminAreaEditAccess("finance");
@@ -499,10 +499,7 @@ export default function SubscriptionsPage() {
     setSortDir(getDefaultSortDir("member"));
     setPage(1);
     const params = resetSubscriptionsDatasetSearchParams(searchParams.toString());
-    const query = params.toString();
-    router.replace(query ? `${SUBSCRIPTIONS_HREF}?${query}` : SUBSCRIPTIONS_HREF, {
-      scroll: false,
-    });
+    replaceOwnSearch(params);
   }
 
   // Thin wrapper over the shared admin SortHeader (#1805): callback mode with the
