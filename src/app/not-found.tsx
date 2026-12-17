@@ -2,10 +2,14 @@ import Link from "next/link";
 import { buildBookingLoginPath } from "@/lib/auth-redirect";
 import { getPublishedPageContentByPath } from "@/lib/page-content-html";
 import { buildEmbeddedBody } from "@/lib/page-content-embeds";
-import { getCachedClubIdentity } from "@/lib/public-layout-config";
+import {
+  getCachedClubIdentity,
+  getCachedWebsiteThemeRenderState,
+} from "@/lib/public-layout-config";
 import { EmbeddedPageContentParts } from "@/components/website/embedded-page-content-parts";
 import { ClubFormatProvider } from "@/components/club-format-provider";
 import { clubFormatValues } from "@/lib/club-format-server";
+import { NOT_FOUND_FALLBACK_COPY } from "@/lib/not-found-fallback-copy";
 
 /**
  * Must render per-request (issue #2356), for the same reason `/display` must
@@ -54,9 +58,26 @@ function pageSlugFromPath(path: string) {
  * shape that used to be served from a static file and so could not fail at all
  * (#2356 review). Degrading to the hardcoded fallback below keeps "page not
  * found" available whatever the database is doing.
+ *
+ * Before setup is complete it reads nothing and returns `null`, so the
+ * hard-coded fallback draws (Sekreton ALP-931). An asset-shaped address the
+ * setup gate declines to claim (`/API/x.png`) is rendered by the app: the
+ * public chrome draws the holding screen in place of the page, but this file
+ * still runs, and its output is sent in the response's page data even where
+ * it is not drawn. Reading the `/404` page there sent its header text to
+ * anonymous visitors of an unopened site. The check reuses the cached read the
+ * public chrome and the metadata guard make (`setupInProgressMetadata()`). It
+ * fails closed: a failed read reports `isComplete: false` (with `readFailed`),
+ * so the fallback draws. A failed read is never cached (Sekreton ALP-933), so
+ * on a set-up site a database blip keeps the last good cached setup answer and
+ * this check no longer forces the fallback. The `/404` content below is its own
+ * uncached read, though, and can still fail on its own and draw the fallback.
  */
 async function loadNotFoundContent() {
   try {
+    const setup = await getCachedWebsiteThemeRenderState();
+    if (!setup.isComplete) return null;
+
     // Published filter (#2440): an unpublished /404 row (only reachable by a
     // hand-written row — the admin routes refuse to unpublish system pages)
     // degrades to the hardcoded fallback below, same as a missing row.
@@ -65,7 +86,9 @@ async function loadNotFoundContent() {
 
     // The club's format (#3565) is read here, inside the same guard, because
     // an embedded booking-request form below reads `useClubFormat()` in the
-    // browser and this page sits outside both chrome components' providers.
+    // browser. The explicit provider below is kept because some addresses
+    // draw this screen with no chrome around it (the `NotFound` docblock
+    // below records which).
     // `cache()` shares the read with `buildEmbeddedBody()`, so it is one read.
     const [embeddedBody, clubIdentity, format] = await Promise.all([
       buildEmbeddedBody(page.contentHtml),
@@ -83,14 +106,42 @@ async function loadNotFoundContent() {
  * Draws no `<main>` of its own, on purpose (Sekreton ALP-914). For an address
  * the website group serves, the production build (the default bundler,
  * Turbopack, on Next 16.5.0) draws this screen as that group's not-found
- * fallback, INSIDE the group layout's `<main id="main-content">`: wrapping it
- * in another would nest two main landmarks. That placement is the bundler's,
- * not a documented rule, so `e2e/unmatched-url-status.spec.ts` counts the one
- * `<main>` in a browser and fails if a build ever draws this screen outside
- * the layout. The served HTML cannot show it: that response is an empty shell,
- * and the browser draws the screen from the page data sent with it. Not
- * checked: an address no route group serves, where this screen would sit
- * directly under the root layout with no `<main>`.
+ * fallback, INSIDE the group layout's `<main id="main-content">`, with the
+ * site header and footer around it: wrapping it in another would nest two
+ * main landmarks. That placement is the bundler's, not a documented rule, so
+ * `e2e/unmatched-url-status.spec.ts` counts the one `<main>`, and checks the
+ * header and footer, in a browser and fails if a build ever draws this screen
+ * outside the layout. The served HTML cannot show it: that response is an empty shell,
+ * and the browser draws the screen from the page data sent with it.
+ *
+ * Five more 404 addresses, left alone on purpose (Sekreton ALP-929). Seen on
+ * a set-up site in Sekreton ALP-915's probe (CI run 49666350970 at
+ * 63a88de2fc); why the first three lose the site chrome is not established.
+ * `/_error`, `/_not-found` and `/_next/data/x/index.json` answer 404 and the
+ * browser draws this screen with no `<main>` and no site header or footer.
+ * No route group serves them and a visitor does not reach them by following
+ * a link, so `e2e/unmatched-url-status.spec.ts` pins only their status and
+ * heading. `/API/x.png` answered 404 with the `__next_error__` shell, and
+ * the browser DOM had no 404 text, `<main>`, header or footer. The CMS
+ * catch-all answers it from the page store, and it is outside the fixed-nonce
+ * set (`isFixedNonceWebsitePath()` in `src/lib/public-website-paths.ts`), so
+ * the empty page is consistent with the accepted #2570 residual (see the
+ * `proxy()` comment in `src/proxy.ts`), but that was not separately measured
+ * for this address: the probe logged no nonce comparison and no CSP console
+ * error. Comparing the HTML nonce with the policy nonce on a first and a
+ * second response, or capturing a CSP error in the browser console, would
+ * settle it. The same page also failed axe's `html-has-lang` rule
+ * (`<html id="__next_error__">` has no `lang`; recorded in revert commit
+ * f7c1374774), so a browser test of this address would meet that violation.
+ * `e2e/asset-url-404.spec.ts` pins its status and served HTML, never what the
+ * browser draws. `POST /definitely-missing` answers 404 with no `<main` in the
+ * served HTML, which the paragraph above says cannot show placement, and a
+ * person never posts to a missing page from a browser, so it is not tested.
+ * The probe fetched each address with `page.request.get` before `page.goto`,
+ * on one server across three runs, so its browser got at least the second
+ * response, which for `/API/x.png` is the stored one (the first request
+ * generates, the second is served from the store: the "out-of-territory 404
+ * cache headers" case in `e2e/static-cms-pages.spec.ts`).
  */
 export default async function NotFound() {
   const content = await loadNotFoundContent();
@@ -166,13 +217,13 @@ export default async function NotFound() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-gray-50">
       <div className="mx-auto max-w-md px-4 text-center">
-        <h1 className="mb-4 text-6xl font-bold text-gray-900">404</h1>
+        <h1 className="mb-4 text-6xl font-bold text-gray-900">
+          {NOT_FOUND_FALLBACK_COPY.code}
+        </h1>
         <h2 className="mb-4 text-2xl font-semibold text-gray-700">
-          Page Not Found
+          {NOT_FOUND_FALLBACK_COPY.heading}
         </h2>
-        <p className="mb-8 text-gray-500">
-          The page you&apos;re looking for doesn&apos;t exist or has been moved.
-        </p>
+        <p className="mb-8 text-gray-500">{NOT_FOUND_FALLBACK_COPY.body}</p>
         <div className="flex flex-col justify-center gap-3 sm:flex-row">
           <Link
             href="/"

@@ -1,7 +1,11 @@
 "use client";
 
 import { FocusedActionError } from "@/components/focused-action-error";
-import { useActionAttention } from "@/hooks/use-scroll-to-feedback";
+import {
+  RETURN_FOCUS_REGION_ATTRIBUTE,
+  useActionAttention,
+  useActionFocusReturn,
+} from "@/hooks/use-scroll-to-feedback";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -161,6 +165,7 @@ export function SetupPageClient({
   const [loadError, setLoadError] = useState("");
   const [finishMessage, setFinishMessage] = useState("");
   const successRef = useRef<HTMLDivElement>(null);
+  const refreshFocusReturn = useActionFocusReturn();
   // Only action failures request attention; background loads use loadError.
   function setError(value: string) {
     setErrorMessage(value);
@@ -172,12 +177,18 @@ export function SetupPageClient({
     success: finishMessage,
     successTarget: successRef,
   });
+  // Every action below is disabled while its request runs, so each returns the
+  // focus a browser drops (#5442). returnFocus moves focus only when it is on
+  // the page root, so a failure alert or finish notice that took it is kept.
+  const providerFocusReturn = useActionFocusReturn();
+  const progressFocusReturn = useActionFocusReturn();
+  const finishFocusReturn = useActionFocusReturn();
   const [savingStep, setSavingStep] = useState<string | null>(null);
   const [finishing, setFinishing] = useState(false);
   const [runningProvider, setRunningProvider] = useState<Provider | null>(null);
   const [providerResults, setProviderResults] = useState<Record<string, ProviderTestResult>>({});
 
-  async function loadSetup() {
+  async function loadSetup(onSettled?: () => void) {
     setLoading(true);
     setLoadError("");
 
@@ -198,6 +209,7 @@ export function SetupPageClient({
       setLoadError(refusalMessageOr(loadFailure, "Failed to load setup readiness"));
     } finally {
       setLoading(false);
+      onSettled?.(); // In the update that re-enables Refresh, not after it.
     }
   }
 
@@ -205,11 +217,12 @@ export function SetupPageClient({
     void loadSetup();
   }, []);
 
-  // The admin's own Refresh retires the last action's error (it described the
-  // old data); the attention key is untouched, so clearing never takes focus.
+  // Refresh retires the last action's (now stale) error without taking focus; it
+  // is disabled while it reloads, so return the focus a browser drops (#5442).
   function refreshSetup() {
+    refreshFocusReturn.capture();
     setErrorMessage("");
-    void loadSetup();
+    void loadSetup(refreshFocusReturn.release);
   }
 
   const allChecks = useMemo(
@@ -234,6 +247,9 @@ export function SetupPageClient({
     action: "complete" | "skip" | "reopen",
     stepId: string,
   ) {
+    // The pressed button unmounts once the step's progress changes; the
+    // return then lands on the check's card, never on a sibling button.
+    progressFocusReturn.capture();
     setSavingStep(stepId);
     setError("");
     setFinishMessage("");
@@ -253,10 +269,12 @@ export function SetupPageClient({
       setError(refusalMessageOr(saveError, "Failed to update setup progress"));
     } finally {
       setSavingStep(null);
+      progressFocusReturn.release();
     }
   }
 
   async function finishSetup() {
+    finishFocusReturn.capture();
     setFinishing(true);
     setError("");
     setFinishMessage("");
@@ -279,10 +297,12 @@ export function SetupPageClient({
       setError(refusalMessageOr(finishError, "Failed to finish setup"));
     } finally {
       setFinishing(false);
+      finishFocusReturn.release();
     }
   }
 
   async function runProviderTest(provider: Provider) {
+    providerFocusReturn.capture();
     setRunningProvider(provider);
     setError("");
     try {
@@ -316,6 +336,7 @@ export function SetupPageClient({
       }));
     } finally {
       setRunningProvider(null);
+      providerFocusReturn.release();
     }
   }
 
@@ -464,14 +485,23 @@ export function SetupPageClient({
                       : null;
                     const progress = progressLabel(check.progress);
                     const isSaving = savingStep === check.id;
+                    const titleId = `setup-check-${check.id}-title`;
                     return (
-                      <Card key={check.id}>
+                      // A group named by its title, the return-focus region a
+                      // step action falls back to. Not a region: about 20
+                      // checks would each become a page landmark.
+                      <Card
+                        key={check.id}
+                        role="group"
+                        aria-labelledby={titleId}
+                        {...{ [RETURN_FOCUS_REGION_ATTRIBUTE]: `setup-check-${check.id}` }}
+                      >
                         <CardHeader className="space-y-3">
                           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                             <div className="flex gap-3">
                               <StatusIcon status={check.status} />
                               <div>
-                                <CardTitle headingLevel={3} className="text-base">
+                                <CardTitle id={titleId} headingLevel={3} className="text-base">
                                   {check.title}
                                 </CardTitle>
                                 <CardDescription>{check.description}</CardDescription>

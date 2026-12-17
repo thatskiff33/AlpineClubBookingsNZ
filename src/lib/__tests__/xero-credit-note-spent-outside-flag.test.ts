@@ -111,6 +111,9 @@ function readOnlyDb(store: Store) {
 const credit = (row: Row): Row => ({
   createdAt: new Date("2026-01-01T00:00:00.000Z"),
   restoredFromBookingId: null,
+  // The columns the shared restore test reads (ALP-916): a plain lot, no booking source.
+  sourceBookingId: null,
+  description: "Account credit",
   type: "CANCELLATION_REFUND",
   xeroCreditNoteId: null,
   outsideSpendConvergedAt: null,

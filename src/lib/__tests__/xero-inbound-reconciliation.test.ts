@@ -6129,6 +6129,9 @@ describe("processStoredXeroInboundEvents", () => {
   });
 
   it("reconciles credit note events into canonical links, allocations, and refund payments", async () => {
+    // ALP-917: the adoption re-reads the payment's pointer under its row, and finds it still empty.
+    mocks.paymentFindUnique.mockImplementation(async (args: { select?: Record<string, boolean> }) =>
+      args?.select?.xeroRefundCreditNoteId && Object.keys(args.select).length === 1 ? { xeroRefundCreditNoteId: null } : null);
     mocks.inboundFindMany.mockResolvedValue([
       {
         id: "evt_4",
@@ -7902,12 +7905,15 @@ describe("processStoredXeroInboundEvents", () => {
         creditAppliedCents: 2500,
         booking: { memberId: "mem_credit_1" },
       }]);
-    mocks.memberCreditFindMany.mockResolvedValue([{
-      id: "historical_applied_1",
-      amountCents: -2500,
-      description: "Applied to booking bk234567",
-      xeroCreditNoteId: "cn_credit_delete_alloc",
-    }]);
+    // The live booking has no cancellation restore (`cancellationCreditRestoreWhere`,
+    // ALP-916): only the applied-credit read finds the historical row.
+    mocks.memberCreditFindMany.mockImplementation(async ({ where }: { where?: { OR?: Array<Record<string, unknown>> } }) =>
+      where?.OR?.some((branch) => "restoredFromBookingId" in branch) ? [] : [{
+        id: "historical_applied_1",
+        amountCents: -2500,
+        description: "Applied to booking bk234567",
+        xeroCreditNoteId: "cn_credit_delete_alloc",
+      }]);
     mocks.paymentFindUnique.mockResolvedValue({ creditAppliedCents: 2500 });
     mocks.memberCreditNoteAllocationAggregate.mockResolvedValue({
       _sum: { amountCents: 0 },

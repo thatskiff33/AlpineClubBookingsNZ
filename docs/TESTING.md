@@ -348,6 +348,10 @@ non-required workflows ([below](#coverage-and-mutation-testing-of-the-money-modu
 does **not** apply sharding in this version, so comparing four `list` outputs
 would falsely suggest every file runs four times.
 
+The browser accessibility fixture contract (`pnpm run test:e2e:a11y-fixture`)
+runs as a step inside the required `Playwright E2E` job, before shard 1
+([where and why](E2E_PLAYWRIGHT.md#accessibility-and-mobile-checks-4466)).
+
 The required `Migration drift check` also runs the opt-in PostgreSQL race
 proofs, except the advisory-lock race protocol itself
 (`concurrency-lock-races.realdb.test.ts`), which has the job `Advisory-lock race
@@ -1594,7 +1598,11 @@ that way (#5442).
   of real time (`replyDelay`), more than three ticks. Then hold focus with
   `expectToHoldFocus`. `action-outcome-announcements.test.tsx` and
   `disabled-control-focus-return.test.tsx` do this for every member and
-  public surface with the defect; each slow case failed before its fix.
+  public surface with the defect, and `setup-page-attention.test.tsx` for every
+  action on the admin Setup page (Refresh, Test email, Acknowledge, Skip,
+  Reopen and Mark Setup Complete); each slow focus-return case failed before
+  its fix. The failure-alert and finish-announcement cases guard a focus that
+  already landed.
 - Inside an open dialog it does not apply: the dialog's focus trap keeps focus
   on the dialog itself, so the hook would never act.
 

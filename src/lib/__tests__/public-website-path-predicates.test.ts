@@ -107,6 +107,13 @@ describe("the fixed nonce covers exactly the five approved routes", () => {
     },
   );
 
+  it("leaves /API/x.png outside both sets", () => {
+    // Consistent with the accepted #2570 residual, not measured for this
+    // address; see the `NotFound` docblock in src/app/not-found.tsx.
+    expect(isPublicWebsitePath("/API/x.png")).toBe(false);
+    expect(isFixedNonceWebsitePath("/API/x.png")).toBe(false);
+  });
+
   it("keeps /join/apply with the five even though /join/[code] matches its shape", () => {
     // Next serves the static route in preference to the dynamic one, so the address
     // really is served by `(website)/join/apply` and really does carry the fixed

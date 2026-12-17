@@ -55,6 +55,7 @@ import {
   isCancellationCreditRestoreRow,
 } from "@/lib/member-credit-booking-rows";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { matchesWhere } from "./support/prisma-where";
 
 const CHECK_IN = new Date("2026-08-01T00:00:00.000Z");
 const RESTORED_AT = new Date("2026-07-01T00:00:00.000Z");
@@ -90,22 +91,6 @@ type CreditRow = {
   restoredFromBookingId: string | null;
   createdAt: Date;
 };
-
-/**
- * The Prisma semantics the restore query uses - `OR`, equality and
- * `startsWith` (SQL: a NULL description matches no `startsWith`) - so the
- * where-fragment itself is exercised, not a stand-in for it.
- */
-function matchesWhere(row: CreditRow, where: Record<string, unknown>): boolean {
-  return Object.entries(where).every(([key, condition]) => {
-    if (key === "OR") return (condition as Array<Record<string, unknown>>).some((branch) => matchesWhere(row, branch));
-    const value = row[key as keyof CreditRow];
-    if (condition !== null && typeof condition === "object" && "startsWith" in condition) {
-      return typeof value === "string" && value.startsWith((condition as { startsWith: string }).startsWith);
-    }
-    return value === condition;
-  });
-}
 
 const store = {
   booking: { findUniqueOrThrow: vi.fn() },

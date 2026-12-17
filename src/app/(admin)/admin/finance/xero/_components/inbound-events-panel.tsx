@@ -1,8 +1,8 @@
 "use client"
 
 import { useCallback, useEffect, useRef, useState } from "react"
-import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import { servedAdminPathname } from "@/lib/admin-hubs"
+import { useSearchParams } from "next/navigation"
+import { replaceOwnSearch } from "@/hooks/own-address"
 import { Button } from "@/components/ui/button"
 import { FocusedActionError } from "@/components/focused-action-error"
 import { DatasetResetButton } from "@/components/admin/dataset-reset-button"
@@ -66,10 +66,6 @@ export function InboundEventsPanel({
   // #2264 — the example event type moves under the box; inside it, grey text
   // read as a filter already applied.
   const eventTypeHint = useFieldHint()
-  const router = useRouter()
-  // The URL this page is served at, the same on the server and in the browser
-  // once Xero moves under Finance (C3 #4800); links and replace() targets use it.
-  const pathname = servedAdminPathname(usePathname())
   const searchParams = useSearchParams()
   // Hold the latest searchParams in a ref so syncUrl can preserve the *other*
   // panel's params without taking searchParams as a reactive dependency. If it
@@ -119,8 +115,7 @@ export function InboundEventsPanel({
   const syncUrl = useCallback(() => {
     if (!urlSyncEnabled) return
 
-    const currentSearch = searchParamsRef.current.toString()
-    const params = new URLSearchParams(currentSearch)
+    const params = new URLSearchParams(searchParamsRef.current.toString())
     params.set("section", "inbound")
     const setOrDelete = (key: string, value: string, defaultValue = "") => {
       if (value && value !== defaultValue) params.set(key, value)
@@ -137,12 +132,7 @@ export function InboundEventsPanel({
     setOrDelete("inCreatedTo", createdTo)
     setAdminListPageParam(params, page, "inPage")
 
-    const query = params.toString()
-    const nextPath = query ? `${pathname}?${query}` : pathname
-    const currentPath = currentSearch ? `${pathname}?${currentSearch}` : pathname
-    if (nextPath !== currentPath) {
-      router.replace(nextPath, { scroll: false })
-    }
+    replaceOwnSearch(params)
   }, [
     categoryFilter,
     createdFrom,
@@ -151,9 +141,7 @@ export function InboundEventsPanel({
     localIdFilter,
     localModelFilter,
     page,
-    pathname,
     resourceIdFilter,
-    router,
     statusFilter,
     urlSyncEnabled,
   ])
@@ -182,7 +170,7 @@ export function InboundEventsPanel({
     const params = resetXeroInboundDatasetSearchParams(
       searchParamsRef.current.toString(),
     )
-    router.replace(`${pathname}?${params.toString()}`, { scroll: false })
+    replaceOwnSearch(params)
     setUrlSyncEnabled(true)
     setStatusFilter("all")
     setCategoryFilter("all")

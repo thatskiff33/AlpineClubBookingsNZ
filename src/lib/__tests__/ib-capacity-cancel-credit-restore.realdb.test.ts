@@ -354,6 +354,30 @@ async function reconcile(cashCents: number) {
     expect(audit).toEqual([expect.objectContaining({ metadata: expect.objectContaining({ direction: "increased", refusedCents: 2_000, restoredCents: 8_000 }) })]);
   });
 
+  // ALP-916: a booking cancelled before 8 Jul 2026 was restored by a row with no
+  // `restoredFromBookingId` marker, never backfilled. Stripping the marker from
+  // the real restore reproduces that row exactly.
+  it("AFTER A CANCEL RESTORED BEFORE THE MARKER EXISTED, an allocation REMOVED in Xero is not credited again either: still $200, and the operator is alerted", async () => {
+    await seedBooking(8_000, 12_000);
+    await allocateAppliedCreditInXero(8_000);
+    await paidEffects.syncInternetBankingPaymentsForPaidInvoice(paidInvoice(12_000, 8_000), [PAYMENT_ID], CLUB_FORMAT_TEST);
+    const unmarked = await prisma.memberCredit.updateMany({ where: { restoredFromBookingId: BOOKING_ID }, data: { restoredFromBookingId: null } });
+    expect(unmarked.count).toBe(1);
+    expect(await memberCredit.getMemberCreditBalance(MEMBER_ID)).toBe(20_000);
+
+    const repaired = await creditNoteRepairs.repairAccountCreditAllocationBusinessState(CREDIT_NOTE_ID, []);
+
+    expect(await memberCredit.getMemberCreditBalance(MEMBER_ID)).toBe(20_000);
+    expect(repaired.skippedAllocations).toBe(1);
+    expect(await prisma.memberCredit.count({ where: { memberId: MEMBER_ID, description: { startsWith: "Xero allocation reconciliation" } } })).toBe(0);
+    expect(xeroSyncAlert).toHaveBeenCalledWith(expect.objectContaining({
+      errorType: "applied-credit-restored-booking-allocation-change",
+      errorMessage: expect.stringContaining(`was reduced in Xero by $80.00, but booking ${BOOKING_ID} is cancelled`),
+    }));
+    const audit = await prisma.auditLog.findMany({ where: { action: REFUSAL_AUDIT_ACTION, entityId: BOOKING_ID }, select: { metadata: true } });
+    expect(audit).toEqual([expect.objectContaining({ metadata: expect.objectContaining({ direction: "reduced", refusedCents: 8_000, restoredCents: 8_000 }) })]);
+  });
+
   it("ON A LIVE BOOKING, the same Xero removal still credits the member: no restore row, so the guard stays out of the way", async () => {
     await seedBooking(8_000, 12_000);
     await allocateAppliedCreditInXero(8_000);

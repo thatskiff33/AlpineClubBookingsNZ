@@ -809,6 +809,8 @@ function createDependencies(state: {
       });
       return link;
     }),
+    // ALP-917: the field backfill's adoption under the Payment row; adopts by default.
+    adoptExistingRefundNote: vi.fn().mockResolvedValue("adopted"),
     isXeroConnected: vi.fn().mockResolvedValue(false),
     cancelPaymentIntentIfCancellable: vi.fn().mockResolvedValue(null),
     getPaymentIntent: vi.fn().mockResolvedValue({ status: "canceled" }),
@@ -963,6 +965,35 @@ describe("runBookingXeroRepair", () => {
     ]);
   });
 
+  it("ALP-917 (INV-ADDPAY-041): the field backfill adopts under the Payment row on the empty pointer it was planned for, reports a refusal as skipped, and says so when the payment already names the note", async () => {
+    const noteRow = makeOperation({
+      id: "op_live", entityType: "CREDIT_NOTE", localModel: "Payment", localId: "payment_1", xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn_live",
+      requestPayload: { allocation: { invoiceId: "inv_primary", amount: 20 }, refundMethod: "internet-banking" },
+    });
+    const backfill = async (adopted: "adopted" | "alreadySet" | "refused") => {
+      const links = [paymentLink({ id: "link_live", xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn_live", role: "REFUND_CREDIT_NOTE", metadata: { amountCents: 2000 } })];
+      const deps = createDependencies({ bookings: [makeBooking()], links, operations: [noteRow] });
+      vi.mocked(deps.adoptExistingRefundNote).mockResolvedValue(adopted);
+      const report = await runBookingXeroRepair(CLUB_FORMAT_TEST, { dependencies: deps, scope: { all: true }, apply: true });
+      const [action] = report.passes[0].bookings[0].actions.filter((candidate) => candidate.type === "SYNC_PAYMENT_REFUND_CREDIT_NOTE_FIELD");
+      expect(deps.adoptExistingRefundNote).toHaveBeenCalledWith({ paymentId: "payment_1", creditNoteId: "cn_live" }, null);
+      // Never the plain update the adoption replaced.
+      expect(vi.mocked(deps.prisma.payment.update).mock.calls.filter(([args]: any) => "xeroRefundCreditNoteId" in (args?.data ?? {}))).toEqual([]);
+      return { status: action.status, resultMessage: action.resultMessage };
+    };
+
+    expect(await backfill("adopted")).toEqual({ status: "applied", resultMessage: "Updated payment payment_1 with refund credit note cn_live." });
+    expect(await backfill("alreadySet")).toEqual({
+      status: "skipped",
+      resultMessage: "Already set: payment payment_1 already names refund credit note cn_live. Nothing was changed.",
+    });
+    expect(await backfill("refused")).toEqual({
+      status: "skipped",
+      resultMessage:
+        "Not written: payment payment_1's refund credit note changed after this plan was made (another note was recorded, or credit note cn_live was voided or is a per-refund note, or the payment no longer exists). Nothing was changed.",
+    });
+  });
+
   it("MUTATION (INV-ADDPAY-041): a voided note's create beside the reissued note's is no conflict", async () => {
     const noteRow = (id: string, creditNoteId: string, updatedAt: string) =>
       makeOperation({
@@ -990,6 +1021,79 @@ describe("runBookingXeroRepair", () => {
     expect(await summaries({ amountCents: 2000, status: "VOIDED" })).not.toContain(conflictSummary);
     // Control: unvoided, the two creates still disagree.
     expect(await summaries({ amountCents: 2000 })).toContain(conflictSummary);
+  });
+
+  it("ALP-922 (INV-SSOT-002): a per-refund note whose link is inactive is never offered as the field backfill, even from an unstamped create row", async () => {
+    // A pre-#3880-F2 create row carries no perDelta stamp; only the (now inactive) link says the note is per-refund.
+    const noteRow = makeOperation({
+      id: "op_review", entityType: "CREDIT_NOTE", localModel: "Payment", localId: "payment_1", xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn_review",
+      requestPayload: { allocation: { invoiceId: "inv_primary", amount: 10 }, refundMethod: "internet-banking" },
+    });
+    const backfills = async (link: { active: boolean; metadata: Record<string, unknown> }) => {
+      const links = [paymentLink({ id: "link_review", xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn_review", role: "REFUND_CREDIT_NOTE", ...link })];
+      const deps = createDependencies({ bookings: [makeBooking()], links, operations: [noteRow] });
+      vi.mocked(deps.prisma.xeroObjectLink.findMany).mockImplementation((async ({ where }: any) =>
+        links.filter((candidate) => where?.active === undefined || candidate.active === where.active)) as never);
+      const report = await runBookingXeroRepair(CLUB_FORMAT_TEST, { dependencies: deps, scope: { all: true } });
+      return report.passes[0].bookings[0].actions.filter((action) => action.type === "SYNC_PAYMENT_REFUND_CREDIT_NOTE_FIELD");
+    };
+
+    expect(await backfills({ active: false, metadata: { amountCents: 1000, perDelta: true } })).toEqual([]);
+    expect(await backfills({ active: true, metadata: { amountCents: 1000, perDelta: true } })).toEqual([]);
+    // Control: an inactive link that is not per-refund is still backfilled.
+    expect(await backfills({ active: false, metadata: { amountCents: 1000 } })).toEqual([
+      expect.objectContaining({ payload: { paymentId: "payment_1", xeroRefundCreditNoteId: "cn_review" } }),
+    ]);
+  });
+
+  it("ALP-922 review: a cancelled bank booking whose only refund note is a voided per-refund note on an inactive link is not offered a new refund note, as on main", async () => {
+    // $30 handed back by bank transfer, documented by a review's per-refund note Xero then voided;
+    // the void deactivated its link and its pre-#3880-F2 create row carries no perDelta stamp.
+    const booking = makeBooking({
+      status: "CANCELLED",
+      payment: { ...makeBooking().payment, source: "INTERNET_BANKING", refundedAmountCents: 3000, status: "PARTIALLY_REFUNDED" },
+    });
+    const links = [
+      paymentLink({ id: "link_review", xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn_review", role: "REFUND_CREDIT_NOTE", active: false, metadata: { amountCents: 3000, perDelta: true, status: "VOIDED" } }),
+    ];
+    const noteRow = makeOperation({
+      id: "op_review", entityType: "CREDIT_NOTE", localModel: "Payment", localId: "payment_1", xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn_review",
+      requestPayload: { allocation: { invoiceId: "inv_primary", amount: 30 }, refundMethod: "internet-banking" },
+    });
+    const deps = createDependencies({ bookings: [booking], links, operations: [makePrimaryInvoiceCreateOperation(), noteRow] });
+    vi.mocked(deps.prisma.xeroObjectLink.findMany).mockImplementation((async ({ where }: any) =>
+      links.filter((candidate) => where?.active === undefined || candidate.active === where.active)) as never);
+    deps.readRefundCreditNoteGap = vi.fn().mockResolvedValue({ cashRefundCents: 3000, coveredCents: 0, resolvedInXeroCents: 0, uncoveredCents: 3000, paidAnotherWayUncoveredCents: 0, unreadableResolvedOperationIds: [], lateCaptureExcludedCents: 0, neverReceivedExcludedCents: 0 });
+
+    const report = await runBookingXeroRepair(CLUB_FORMAT_TEST, { dependencies: deps, scope: { all: true } });
+
+    // As on main 8d1275f912: the per-refund exclusion reaches only the backfill offer and the
+    // conflict decision, so no auto-applicable new refund note is queued beside the nightly void
+    // follow-up (`INV-ADDPAY-042`), and no open-invoice finding is raised. Only that leak is pinned;
+    // the other arms' actions and findings stay free to change under their own issues.
+    const result = report.passes[0].bookings[0];
+    expect(result.actions.map((action) => action.type)).not.toContain("QUEUE_REFUND_CREDIT_NOTE");
+    expect(result.findings.map((finding) => finding.code)).not.toContain("CANCELLED_BOOKING_OPEN_INVOICE");
+  });
+
+  it("ALP-922 review: per-refund is judged per payment - a note per-refund on one payment is still backfilled on another that links it plainly", async () => {
+    const other = makeBooking({ id: "booking_2" });
+    Object.assign(other.payment, { id: "payment_2", xeroInvoiceId: "inv_primary_2" });
+    const links = [
+      paymentLink({ id: "link_a", xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn_shared", role: "REFUND_CREDIT_NOTE", metadata: { amountCents: 1000, perDelta: true } }),
+      paymentLink({ id: "link_b", localId: "payment_2", xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn_shared", role: "REFUND_CREDIT_NOTE", metadata: { amountCents: 1000 } }),
+    ];
+    const deps = createDependencies({ bookings: [makeBooking(), other], links });
+
+    const report = await runBookingXeroRepair(CLUB_FORMAT_TEST, { dependencies: deps, scope: { all: true } });
+
+    const backfills = (bookingId: string) =>
+      report.passes[0].bookings.find((booking) => booking.bookingId === bookingId)!.actions.filter((action) => action.type === "SYNC_PAYMENT_REFUND_CREDIT_NOTE_FIELD");
+    expect(backfills("booking_1")).toEqual([]);
+    // What payment_2 gets when run alone, and what the adoption (which reads payment_2's links only) accepts.
+    expect(backfills("booking_2")).toEqual([
+      expect.objectContaining({ payload: { paymentId: "payment_2", xeroRefundCreditNoteId: "cn_shared" } }),
+    ]);
   });
 
   it("MUTATION (#3880 F1): a bank payment holding only per-refund notes is offered no backfill of its canonical field", async () => {

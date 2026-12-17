@@ -134,7 +134,7 @@ the legacy `hashtext(<memberId>)` contact-link key's in
 [Stripe balance evidence and the clearing report (#5069)](#stripe-balance-evidence-and-the-clearing-report-no-lock-the-primary-key-and-a-guarded-status-5069).
 
 **Xero refund-note links.**
-[Stripe repair (#2901)](#stripe-refund-note-link-repair-deliberately-lock-free-2901) ·
+[Stripe repair (#2901)](#stripe-refund-note-link-repair-no-advisory-key-the-payment-row-first-2901-alp-923) ·
 [applied-credit repair (#4712)](#applied-credit-account-note-link-repair-lock-free-4712) ·
 [shared edit note recount (#5466)](#a-shared-edit-notes-recount-after-a-direct-row-changes-lock-free-5466) ·
 [heal (#4161)](#refund-note-link-heal-4161) ·
@@ -9261,16 +9261,51 @@ Stripe dispute id (`recordStripeDispute`, `src/lib/stripe-dispute.ts`):
   account credit committed in that window stays, and the dispute's Finance
   alert is what tells the treasurer to check it.
 
-## Stripe refund-note link repair: deliberately lock-free (#2901)
+## Stripe refund-note link repair: no advisory key, the Payment row first (#2901, ALP-923)
 
 `applyStripeRefundNoteLinkRepairs` (`src/lib/xero-refund-note-link-repair.ts`,
 operator CLI `scripts/xero-refund-note-link-repair.ts`) flips
 `XeroObjectLink.active` on a Stripe payment's `REFUND_CREDIT_NOTE` links —
 local mirror rows only, no money column, no booking status, no provider call.
 Under `INV-LOCK-001` that composes no settlement-money or capacity transition,
-so it joins no lock cohort; this section is its registration as an explicitly
-lock-free money-adjacent writer (the advisory-lock census only enumerates
-sites that DO take a lock, so it is structurally blind to this class).
+so it joins no advisory cohort and takes no advisory key; this section is its
+registration as a money-adjacent writer with no advisory key (the
+advisory-lock census only enumerates sites that DO take one, so it is
+structurally blind to this class).
+
+**The Payment row (ALP-923).** When it deactivates the note the payment's
+pointer (`Payment.xeroRefundCreditNoteId`) names, the repair repoints the
+pointer, so it is a pointer writer too. Each payment's transaction therefore
+takes that payment's row first (`lockPaymentForRefundedTotal`, `FOR NO KEY
+UPDATE`, with `PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS`), then re-reads the payment
+and re-plans under it, then claims its links (`INV-LOCK-002`: Payment, then
+link, the order of the create's record, an explicit void and the adopters).
+One payment per transaction, so one row and no sort. The repoint takes the
+newest remaining active note that may be the payment's one note (never a
+per-refund or voided note, `newestLiveCanonicalRefundNoteId`, the choice the
+void's own pointer release makes; it excludes the notes
+`neverCanonicalRefundNoteIds` names, the set `adoptCanonicalRefundNote` refuses,
+so the two never disagree) and writes it through
+`adoptCanonicalRefundNote` under that row; none, or a refusal, writes null,
+never the deactivated note. The statement is the existing helper, so the
+row-lock inventory and `INV-LOCK-003`'s Tier-2 registry are unchanged, and the
+lock guard's pointer census no longer lists the repair.
+
+Before ALP-923 the repair read the newest active note without the row and wrote
+it with a plain update. An inbound void of that note (webhooks arrive while the
+operator holds the outbox drain) could lock the Payment row, find the pointer
+still on the old note so release nothing, and commit; the repair's update,
+queued on the row, then wrote the voided note into the pointer until the
+nightly heal (#4161). Now a void that holds the row commits before the re-plan
+reads its note, and one that arrives later waits and releases the pointer the
+repair wrote. `xero-refund-note-link-repair-void-race.realdb.test.ts` races
+both orders against real PostgreSQL.
+
+No writer waits on this Payment row while it holds one of the payment's
+refund-note links: the #4161 heal takes the Payment row `NOWAIT`, and a
+status-less or kept-void link write tries it `SKIP LOCKED`. The repair can
+still meet a live link write that retires a sibling link (link to link, not
+new); PostgreSQL aborts one side and the repair reports the payment skipped.
 
 The counterpart that makes it dangerous anyway is the outbox executor:
 `createXeroCreditNote` reads `sumCoveredRefundCreditNoteCents` **outside any
@@ -9468,7 +9503,7 @@ takes), and re-reads both under the locks. It writes nothing unless the link
 is still the mirror the scan saw and, for the inactive shape, the pointer still
 names it. It then calls `upsertXeroObjectLink` with that client, which writes
 the link and then the payment it already holds: link, then Payment, the order
-of the #2901 repair apply and of the funnel's own pointer release (#4046).
+of the funnel's own pointer release for a kept void (#4046).
 
 **The accepted inversion, and why it cannot deadlock.** These writers take the
 same two rows Payment first, inside their own transactions:
@@ -9479,18 +9514,26 @@ same two rows Payment first, inside their own transactions:
   the pointer, then the link write, whose single-canonical rule updates the
   payment's other active links;
 - the outbox enqueue's existing-note branch
-  (`enqueueXeroRefundCreditNoteOperation`, "already linked"): the pointer,
-  then the link write, inside the caller's transaction (a group cancel or an
-  edit review's refund leg);
+  (`enqueueXeroRefundCreditNoteOperation`, "already linked"), given the
+  caller's transaction (a group cancel or an edit review's refund leg): the
+  Payment row through the shared adoption
+  (`adoptExistingRefundNoteUnderRow`, ALP-917), the pointer, then the link
+  write. Without a transaction it is one of the four writers below;
 - a refund-note repair's completion that adopts its note (#4279,
   `completeUnderPaymentRows`): the Payment row, its claim of its own
-  operation row, the pointer, then the link writes.
+  operation row, the pointer, then the link writes;
+- the #2901 Stripe link repair's apply (ALP-923): the Payment row, its
+  re-plan, its link claims, then the pointer through `adoptCanonicalRefundNote`.
 
-Two other writers take Payment for the pointer alone (#5310): the create
-builder finding an existing note and the inbound sync finding one eligible
-payment. `adoptExistingRefundNote` locks Payment with the usual row wait
-budget, then calls `adoptCanonicalRefundNote` in that transaction. Neither
-holds a link lock while waiting; their link writes keep their own transactions.
+Four other writers take Payment for the pointer alone (#5310, ALP-917): the
+create builder finding an existing note, the inbound sync finding one eligible
+payment, the outbox enqueue's "already linked" branch with no caller
+transaction, and the booking repair's field backfill
+(`applyLocalRefundCreditNoteFieldRepair`). `adoptExistingRefundNote` locks
+Payment with the usual row wait budget, re-reads the pointer the writer decided
+on, then calls `adoptCanonicalRefundNote` in that transaction; a pointer that
+already names the note writes nothing and answers `alreadySet`. None holds a
+link lock while waiting; their link writes keep their own transactions.
 
 The heal never waits on Payment while it holds the link: `NOWAIT` turns a held
 Payment row into SQLSTATE 55P03 at once (`isPostgresLockNotAvailable`), the
@@ -9955,11 +9998,27 @@ the advisory-lock guard's row-lock inventory. Where a caller holds an advisory
 key (an enqueue inside a group cancel), the row lock comes after it, as the
 protocol requires.
 
-For existing-note adoption (#5310), the Payment row serialises the eligibility
-check and pointer write with an explicit void. If the void commits first,
-adoption sees the stored void and writes nothing. If adoption commits first,
-the void clears the pointer. Neither order relies on a later statusless link
-write acquiring Payment with `SKIP LOCKED`.
+For existing-note adoption (#5310, ALP-917), the Payment row serialises the
+eligibility check and pointer write with an explicit void. Four writers adopt
+this way: the create builder's existing-note branch, the inbound sync, the
+outbox enqueue's "already linked" branch and the booking repair's field
+backfill (`adoptExistingRefundNote`; the enqueue given a caller's transaction
+uses `adoptExistingRefundNoteUnderRow` on it, the same row and strength its
+plain update took). If the void commits first, adoption sees the stored void
+and writes nothing. If adoption commits first, the void clears the pointer.
+Neither order relies on a later statusless link write acquiring Payment with
+`SKIP LOCKED`. Under the row each writer also re-reads the pointer it decided
+on (`expectedPointer`): if another writer recorded a different note meanwhile
+(`recordCreatedRefundNote`), nothing is written, so an older live note never
+overwrites a newer one. A pointer released to null meanwhile does not stop the
+adoption; the eligibility check under the row still judges the note. No
+advisory key is added (`INV-LOCK-001`), the Payment then link order is kept
+(`INV-LOCK-002`), and the Tier-2 registry and row-lock inventory are unchanged
+(`INV-LOCK-003`). `xero-refund-repair-lost-claim-void.realdb.test.ts` races
+all four, and the enqueue in a caller's transaction, against a void in
+both orders and against a newer note recorded while each waits. The lock
+guard's census pins every literal write that can set the pointer to a note
+(not a value built in a variable or spread in) to a reviewed list.
 
 **Lock order.** Inside the link write, for every write except an explicit
 void: the link's own row, then any active sibling note the single-canonical
@@ -9999,8 +10058,9 @@ Counterparts:
   the Payment row defers it.
 - **The Payment-first writers** (the create's record, the enqueue's
   existing-note branch, see "Refund-note link heal (#4161)" above, and since
-  #4279 a refund-note repair's completion that adopts its note) take the
-  Payment row, then the link write, the same order as an explicit void. A kept
+  #4279 a refund-note repair's completion that adopts its note, and since
+  ALP-923 the #2901 Stripe link repair's apply) take the Payment row, then
+  the link write, the same order as an explicit void. A kept
   void must never wait back on their
   Payment row. A statusless retry holds the link while it keeps a stored void.
   A writer that already holds the Payment row and then takes that link waits

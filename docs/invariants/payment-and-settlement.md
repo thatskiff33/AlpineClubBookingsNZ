@@ -1012,13 +1012,14 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   never-captured / no-refund, `PENDING` / no-payment and automatic cancels
   restore at **100%**; the paid path restores the applied slice at the
   cancellation tier (#1164 / D7). Restore idempotency is STRUCTURAL, not
-  lock-dependent (#1636): the restore row carries a nullable-unique
-  `restoredFromBookingId`, so at most one restore row per booking can exist —
-  a duplicate insert is a `skipDuplicates` no-op. This is a restore-specific key, NOT a unique over
+  lock-dependent (#1636): a nullable-unique `restoredFromBookingId` allows one
+  marked restore row per booking; a duplicate insert is a `skipDuplicates`
+  no-op. Limit: the key cannot see an unmarked pre-8-Jul-2026 restore; status
+  guards and the orphan backfill's filter prevent a second. The key is NOT a unique over
   `(sourceBookingId, type=CANCELLATION_REFUND)`, because three legitimate paths
   (`restoreCreditFromBooking`, `createCancellationCredit`'s held-as-credit
   refund, and the Xero inbound late-cash credit) all write that shape for one
-  booking. Each branch's atomic status flip remains the primary single-flight (the never-captured and `PENDING` branches claim first under the booking advisory lock), but the unique key removes the cross-path lock-granularity dependence, so moving a credit-restoring path off the shared `lock(1)` can no longer double a restore. The inbound
+  booking. Each branch's atomic status flip remains the primary single-flight (never-captured and `PENDING` claim first under the booking advisory lock), but the key means moving a credit-restoring path off the shared `lock(1)` cannot double a restore. The inbound
   credit-note sync leaves a restored booking's ledger alone, alerting instead
   (#3792).
   A CANCELLED booking may legitimately hold consumed credit with NO restore row

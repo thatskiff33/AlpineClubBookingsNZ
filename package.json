@@ -128,6 +128,7 @@
     "images:backfill-sizes": "tsx scripts/backfill-image-sizes.ts",
     "bookings:edit-review-cleanup": "tsx --conditions=react-server scripts/edit-review-cleanup.ts",
     "bookings:audit-mid-stay-edits": "tsx --conditions=react-server scripts/audit-mid-stay-edit-history.ts",
+    "bookings:audit-stay-range-drift": "tsx --conditions=react-server scripts/audit-guest-stay-range-drift.ts",
     "payments:audit-ib-hold-clearing": "tsx --conditions=react-server scripts/audit-ib-hold-clearing.ts",
     "payments:audit-booking-ledger": "tsx --conditions=react-server scripts/audit-booking-ledger-residual.ts",
     "payments:audit-ib-settled-cash": "tsx --conditions=react-server scripts/audit-ib-settled-cash.ts",

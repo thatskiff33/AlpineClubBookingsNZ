@@ -64,7 +64,8 @@ const h = vi.hoisted(() => {
       // #4219's write-down read (by member and note) names no booking: nothing is written down here.
       groupBy: async ({ where }: { where: { appliedToBookingId?: { in: string[] } } }) =>
         (where.appliedToBookingId?.in ?? []).map((appliedToBookingId) => ({ appliedToBookingId, _sum: { amountCents: -state.appliedCents } })),
-      findUnique: async () => null,
+      // The settled-by-cancel restore read (ALP-916): no restore here.
+      findFirst: async () => null,
       aggregate: async () => ({ _sum: { amountCents: -state.appliedCents } }),
       // #4220: the one lot loader groups the rows it reads by member (the booking's, m1).
       findMany: async ({ where }: { where: { approvalRequest?: unknown } }) =>

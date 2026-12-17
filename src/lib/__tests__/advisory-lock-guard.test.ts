@@ -10,6 +10,7 @@ import {
   symbolOfKey,
 } from "./support/advisory-lock-scan";
 import { blankLiterals, blankLiteralsWithSpans, stripComments } from "./support/strip-comments";
+import { expressionAt } from "./support/balanced-brackets";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
 // #182 guard (process follow-up to upstream PR #1911 review finding H1): a
@@ -1887,11 +1888,13 @@ const ROW_LOCK_SITE_INVENTORY: Record<string, number> = {
   // lock-only statements: the one `XeroObjectLink` row it is about to re-write
   // (`SELECT 1 … FOR UPDATE`), then its Payment row
   // (`SELECT 1 … FOR NO KEY UPDATE NOWAIT`), and re-reads both through Prisma
-  // under them. Order: link, then Payment - the #2901 repair apply's order.
-  // Two writers take Payment first (the refund-note create's record, and the
-  // outbox enqueue's existing-note branch inside a group cancel or an edit
-  // review), so the Payment lock never waits: 55P03 defers the heal with no
-  // write. Keyed on immutable cuids; no advisory lock. See
+  // under them. Order: link, then Payment. Every writer that holds a Payment
+  // row while it writes its refund-note links takes Payment first (among them
+  // the refund-note create's record, the outbox enqueue's existing-note branch
+  // inside a group cancel or an edit review, an explicit void (#4200), a
+  // repair's Payment-first completion (#4279) and, since ALP-923, the #2901
+  // link repair's apply), so the Payment lock never waits: 55P03 defers the
+  // heal with no write. Keyed on immutable cuids; no advisory lock. See
   // docs/CONCURRENCY_AND_LOCKING.md -> "Refund-note link heal (#4161)".
   "src/lib/xero-hardening-canonical-links.ts": 2,
   // #4195, #4223 (`keepStoredRefundNoteVoid`): every refund-note link write,
@@ -2172,12 +2175,68 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     ).toEqual(ROW_LOCK_SITE_INVENTORY);
   });
 
-  it("locks Payment before adopting an existing refund note, only for the two standalone writers (#5310)", () => {
+  it("locks Payment and re-reads the pointer before adopting an existing refund note, only for the four standalone writers (#5310, ALP-917)", () => {
     const wrapper = sources.find(({ rel }) => rel === "src/lib/xero-existing-refund-note.ts");
-    expect(stripComments(wrapper?.text ?? "")).toMatch(/prisma\.\$transaction\(async \(tx\) => \{\s*await lockPaymentForRefundedTotal\(tx, adoption\.paymentId\);\s*return adoptCanonicalRefundNote\(adoption, tx\);\s*\}, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS\)/);
-    expect(sources.filter(({ rel, text }) => rel !== wrapper?.rel && /\badoptExistingRefundNote\(/.test(stripComments(text))).map(({ rel }) => rel).sort()).toEqual([
-      "src/lib/xero-credit-notes.ts", "src/lib/xero-inbound/credit-note.ts",
+    const body = stripComments(wrapper?.text ?? "");
+    expect(body).toMatch(
+      /await lockPaymentForRefundedTotal\(tx, adoption\.paymentId\);\s*const current = await tx\.payment\.findUnique\(\{ where: \{ id: adoption\.paymentId \}, select: \{ xeroRefundCreditNoteId: true \} \}\);\s*if \(!current\) return "refused";\s*const pointer = current\.xeroRefundCreditNoteId;\s*if \(pointer === adoption\.creditNoteId\) return "alreadySet";\s*if \(pointer !== null && pointer !== expectedPointer\) return "refused";\s*return \(await adoptCanonicalRefundNote\(adoption, tx\)\) \? "adopted" : "refused";/,
+    );
+    expect(body).toMatch(/prisma\.\$transaction\(\s*\(tx\) => adoptExistingRefundNoteUnderRow\(adoption, expectedPointer, tx\),\s*PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS,\s*\)/);
+    expect(sources.filter(({ rel, text }) => rel !== wrapper?.rel && /\badoptExistingRefundNote(?:UnderRow)?\(/.test(stripComments(text))).map(({ rel }) => rel).sort()).toEqual([
+      "src/lib/xero-booking-repair-passes.ts", "src/lib/xero-credit-notes.ts", "src/lib/xero-inbound/credit-note.ts", "src/lib/xero-operation-outbox.ts",
     ]);
+    // The enqueue given a `store` already holds, or may hold, the Payment row in
+    // that transaction: it adopts there. Its own transaction would wait on the
+    // caller's row lock until the row timeout and roll back.
+    const outbox = stripComments(sources.find(({ rel }) => rel === "src/lib/xero-operation-outbox.ts")?.text ?? "");
+    expect(
+      outbox.match(/\badoptExistingRefundNote(?:UnderRow)?\([^;]*/g),
+      "enqueueXeroRefundCreditNoteOperation adopts in the caller's transaction when given a store",
+    ).toEqual([
+      "adoptExistingRefundNoteUnderRow(adoption, payment.xeroRefundCreditNoteId, options.store) : adoptExistingRefundNote(adoption, payment.xeroRefundCreditNoteId))",
+    ]);
+    expect(outbox).toMatch(/options\?\.store \? adoptExistingRefundNoteUnderRow\(/);
+  });
+
+  // ALP-917 (INV-SSOT, INV-ADDPAY-041): every write that can set
+  // `xeroRefundCreditNoteId` to a note, read from the whole value of every
+  // `data`, `create` and `update` property in non-test source (an object, a
+  // ternary, an array; `Payment` and `PaymentRefund` share the column name).
+  // A pointer adoption goes through `adoptCanonicalRefundNote` under the
+  // Payment row; a new direct write fails here until it is routed there or
+  // reviewed onto this list. A release to `null` is not counted. Not seen: a
+  // value built in a variable or spread in from one, and a computed key. Raw
+  // SQL naming the column in an assignment is refused outright.
+  // Per file: how many such writes, and why each is not an adoption.
+  const REFUND_NOTE_POINTER_WRITERS: Record<string, { writes: number; why: string }> = {
+    "src/lib/xero-refund-note-adoption.ts": { writes: 1, why: "the one adoption rule (`adoptCanonicalRefundNote`), under the caller's Payment row" },
+    "src/lib/xero-sync.ts": { writes: 1, why: "the link normaliser's release: guarded on the cancelled note, it moves only to the newest live note or null (#4046)" },
+  };
+
+  it("keeps every non-null refund-note pointer write on the reviewed list (ALP-917)", () => {
+    const found: Record<string, number> = {};
+    for (const { rel, text } of sources) {
+      if (!text.includes("xeroRefundCreditNoteId")) continue;
+      const code = blankLiterals(text);
+      for (const property of code.matchAll(/\b(?:data|create|update)\s*:/g)) {
+        const start = property.index! + property[0].length;
+        const { end } = expressionAt(text, start, code);
+        // Over the raw text, so a quoted key counts too.
+        for (const key of text.slice(start, end).matchAll(/["']?\bxeroRefundCreditNoteId\b["']?(\s*:)?/g)) {
+          const valueAt = start + key.index! + key[0].length;
+          // Shorthand (`{ xeroRefundCreditNoteId }`) is a write of a variable.
+          if (!key[1] || expressionAt(text, valueAt, code).text.trim() !== "null") found[rel] = (found[rel] ?? 0) + 1;
+        }
+      }
+    }
+    expect(
+      found,
+      "A new write sets xeroRefundCreditNoteId. Adopt a refund note through adoptExistingRefundNote " +
+        "(or adoptCanonicalRefundNote under the Payment row) so a void that commits first is seen " +
+        "(INV-ADDPAY-041, docs/CONCURRENCY_AND_LOCKING.md 'Refund-note link writes racing a void').",
+    ).toEqual(Object.fromEntries(Object.entries(REFUND_NOTE_POINTER_WRITERS).map(([rel, { writes }]) => [rel, writes])));
+    // Raw SQL never names the pointer in an assignment or comparison.
+    expect(sources.filter(({ text }) => /"xeroRefundCreditNoteId"\s*=/.test(stripComments(text))).map(({ rel }) => rel)).toEqual([]);
   });
 
   // #4279 (INV-LOCK-002, INV-LOCK-003): a completion that adopts a refund note
