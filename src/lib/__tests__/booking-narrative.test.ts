@@ -994,7 +994,13 @@ describe("paymentEventTime: when the payment was taken, by the paid fact the hea
     snapshot: { policySummary: "x", refundMethod: "card", cancelledBecause: "capacity_race", refundPercentage: 100, paidAmountCents: 12000, settledAmountCents: 12000, retainedAmountCents: 0 },
   });
 
-  it("is the payment event that names an amount, else any payment event, else unknown", () => {
+  it("does not date a later cash payment by a zero-dollar confirmation", () => {
+    const free = event(BookingEventType.NON_MEMBER_CONFIRMED, "2026-05-01T00:00:00.000Z", { amountCents: 0 });
+    expect(paymentEventTime([free])).toBeNull();
+    expect(paymentEventTime([free, CAPACITY_RACE_CANCEL])).toEqual(CAPACITY_RACE_CANCEL.occurredAt);
+  });
+
+  it("uses a positive payment event, then an amountless settlement, else unknown", () => {
     const bare = event(BookingEventType.MEMBER_PAID, "2026-05-01T00:00:00.000Z");
     const amount = event(BookingEventType.NON_MEMBER_CONFIRMED, "2026-05-02T00:00:00.000Z", { amountCents: 12000 });
     expect(paymentEventTime([bare, amount])).toEqual(amount.occurredAt);

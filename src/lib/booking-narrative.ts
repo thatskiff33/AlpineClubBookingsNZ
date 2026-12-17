@@ -164,15 +164,6 @@ function findAmountPaidEvent(events: readonly NarrativeEvent[]): NarrativeEvent 
 }
 
 /**
- * The event that records this booking's payment: the first that names an
- * amount, else the first of a paid type (an organiser-paid joiner's settle
- * names none).
- */
-function findPaidEvent(events: readonly NarrativeEvent[]): NarrativeEvent | undefined {
-  return findAmountPaidEvent(events) ?? events.find((e) => PAID_EVENT_TYPES.includes(e.type));
-}
-
-/**
  * The cancellation itself. #2262 — the admin-only settlement markers (a
  * mark-paid REVERSAL, the reciprocal fence firing on an inbound Xero PAID, and
  * #3638's second-instrument conflict) are stored as CANCELLED events, because
@@ -194,7 +185,9 @@ function findCancelEvent(events: readonly NarrativeEvent[]): NarrativeEvent | un
  * headline never name different days. Events oldest first.
  */
 export function paymentEventTime(events: readonly NarrativeEvent[]): Date | null {
-  return (findPaidEvent(events) ?? capacityRacePaidEvent(findCancelEvent(events)))?.occurredAt ?? null;
+  const paid = findAmountPaidEvent(events) ?? capacityRacePaidEvent(findCancelEvent(events))
+    ?? events.find((event) => PAID_EVENT_TYPES.includes(event.type) && event.amountCents === null);
+  return paid?.occurredAt ?? null;
 }
 
 const PAYABLE_STATUSES = new Set([
@@ -248,7 +241,7 @@ function buildPaidNarrative(
   club: BoundClubTime, format: ClubFormat,
   additionalCollectionPending = false,
 ): BookingNarrative {
-  const paidEvent = findPaidEvent(events);
+  const paidEvent = findAmountPaidEvent(events);
   const amountCents = paidEvent?.amountCents ?? 0;
   const range = dateRange(booking, format);
 

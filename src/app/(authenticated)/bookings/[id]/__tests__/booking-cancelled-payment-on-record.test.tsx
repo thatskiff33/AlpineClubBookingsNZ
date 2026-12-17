@@ -171,6 +171,16 @@ describe("a cancelled booking that was paid and refunded, with no payment event 
     expect(timeline).toContain(CLUB.instantDateTime(CREATED));
   });
 
+  it("does not show a free confirmation as the date of a later payment", async () => {
+    mocks.bookingEvents.mockResolvedValue([
+      { id: "e-free", type: BookingEventType.MEMBER_PAID, occurredAt: CREATED, amountCents: 0, reason: null, snapshot: null },
+    ]);
+    const { timeline } = await page(cancelledBooking());
+    expect(timeline).toContain("Payment on record (date unknown)");
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync("/tmp/scratch/timeline.html", timeline);
+  });
+
   it("a booking paid before payment events were stored and cancelled after reads the same", async () => {
     mocks.bookingEvents.mockResolvedValue([
       { id: "e-cancel", type: BookingEventType.CANCELLED, occurredAt: CANCELLED, amountCents: 100, reason: null, snapshot: { refundMethod: "card", refundPercentage: 100, paidAmountCents: 100, settledAmountCents: 100, retainedAmountCents: 0 } },
