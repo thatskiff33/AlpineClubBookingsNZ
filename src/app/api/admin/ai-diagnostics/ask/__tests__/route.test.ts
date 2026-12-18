@@ -601,6 +601,22 @@ describe("the line says which control would have allowed a read (ALP-945)", () =
     );
   });
 
+  it("does not send the operator to a record button on the members list, which has none", async () => {
+    // The members list TAKES a record — the registry gives it a kind — and renders
+    // no "Ask diagnostics about" button: a member is chosen by opening their page.
+    mocks.freshMatrix.mockResolvedValue({ ok: true, matrix: ALL_AREAS });
+    mocks.resolveContext.mockResolvedValue(NO_RECORD);
+    const json = await (
+      await POST(request(body({ pathname: "/admin/members" })))
+    ).json();
+    expect(json.provenance.line).toContain(
+      DIAGNOSTICS_PROVENANCE_CAVEATS.noRecordChosenSearch,
+    );
+    expect(json.provenance.line).not.toContain(
+      DIAGNOSTICS_PROVENANCE_CAVEATS.noRecordChosenButtonOrSearch,
+    );
+  });
+
   it("says nothing about a record once one was chosen", async () => {
     mocks.freshMatrix.mockResolvedValue({ ok: true, matrix: ALL_AREAS });
     const json = await (await POST(request())).json();

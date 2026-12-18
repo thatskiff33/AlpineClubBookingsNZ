@@ -398,6 +398,12 @@ describe("the panel says which record the next question is about (ALP-945)", () 
     expect(
       screen.getByTestId("diagnostics-subject-clear").getAttribute("aria-label"),
     ).toBe(DIAGNOSTICS_SUBJECT_COPY.clearLabel("booking BK-1042"));
+    // The name a screen reader hears opens with the word a sighted operator sees.
+    expect(
+      DIAGNOSTICS_SUBJECT_COPY.clearLabel("booking BK-1042").startsWith(
+        DIAGNOSTICS_SUBJECT_COPY.clear,
+      ),
+    ).toBe(true);
   });
 
   it("keeps the row's words in the browser: the request carries the id alone", async () => {
@@ -427,6 +433,9 @@ describe("the panel says which record the next question is about (ALP-945)", () 
 
     fireEvent.click(screen.getByTestId("diagnostics-subject-clear"));
     expect(screen.queryByTestId("diagnostics-subject")).toBeNull();
+    // Clear took its own chip off the page, so focus goes to the question box
+    // rather than falling to <body>.
+    expect(document.activeElement).toBe(screen.getByTestId("diagnostics-input"));
     // The record and the tick are separate controls, each with its own Clear.
     expect(screen.getByTestId("diagnostics-consent-record-badge")).toBeTruthy();
 
@@ -460,6 +469,32 @@ describe("the panel says which record the next question is about (ALP-945)", () 
       ),
     );
     expect(screen.getByTestId("diagnostics-consent-record-badge")).toBeTruthy();
+  });
+
+  it("drops the chosen record when the operator moves to another page, and keeps a held tick", async () => {
+    // The server reads the record's KIND from the page the question is asked on, so
+    // a booking carried to another page would be asked about as something it is not.
+    mocks.pathname = "/admin/bookings";
+    const { rerender } = renderWidgetWithRows();
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: diagnosticsRecordButtonLabel("booking BK-1041"),
+      }),
+    );
+    await screen.findByTestId("diagnostics-subject");
+    fireEvent.click(screen.getByTestId("diagnostics-consent-record"));
+
+    mocks.pathname = "/admin/payments";
+    rerender();
+    await waitFor(() =>
+      expect(screen.queryByTestId("diagnostics-subject")).toBeNull(),
+    );
+    // The tick belongs to the conversation, not to the record or the page.
+    expect(screen.getByTestId("diagnostics-consent-record-badge")).toBeTruthy();
+
+    await ask("why is this list short?");
+    expect(sentBody().recordId).toBeUndefined();
+    expect(sentBody().allowRecordPersonalDetails).toBe(true);
   });
 
   it("names a record the ADDRESS carries, with no Clear", () => {

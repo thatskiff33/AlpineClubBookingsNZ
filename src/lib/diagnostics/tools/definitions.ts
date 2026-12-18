@@ -141,11 +141,11 @@ export interface DiagnosticsWithheldSummary {
   /** Search tools this caller may run were not offered, because search is off. */
   searchOff: boolean;
   /**
-   * Whether the page the question was asked from can carry a record — a list with a
-   * record button on each row, or a record's own page. The caveat only sends the
-   * operator to that button on a page that has one.
+   * Whether the page the question was asked from has a record button on its rows
+   * (the page registry's `recordButton`). The caveat only sends the operator to that
+   * button on a page that has one.
    */
-  pageTakesRecord: boolean;
+  pageHasRecordButton: boolean;
 }
 
 /**
@@ -158,7 +158,7 @@ export interface DiagnosticsWithheldSummary {
 export function summariseDiagnosticsWithheld(
   matrix: AdminPermissionMatrix,
   consent: DiagnosticsConsentLedger,
-  pageTakesRecord: boolean,
+  pageHasRecordButton: boolean,
 ): DiagnosticsWithheldSummary {
   const permitted = DIAGNOSTICS_TOOLS.filter((tool) =>
     hasAllAreaViews(matrix, tool.requiredAreas),
@@ -172,7 +172,7 @@ export function summariseDiagnosticsWithheld(
       (tool) => tool.operatorOnly !== true && declaresConsentRecord(tool),
     ),
     searchOff: withheld.some((tool) => tool.operatorOnly === true),
-    pageTakesRecord,
+    pageHasRecordButton,
   };
 }
 

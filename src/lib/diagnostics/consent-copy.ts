@@ -70,8 +70,12 @@ export const DIAGNOSTICS_SUBJECT_COPY = {
   clear: CLEAR,
   /** A record the ADDRESS names, such as a member's own page. It has no Clear. */
   pageRecord: (kind: string): string => `the ${kind} on this page`,
-  /** The Clear button's accessible name. */
-  clearLabel: (subject: string): string => `Stop asking about ${subject}`,
+  /**
+   * The Clear button's accessible name. It opens with the visible text, as the two
+   * badges' names do, so "click Clear" still finds it by voice (WCAG 2.5.3).
+   */
+  clearLabel: (subject: string): string =>
+    `${CLEAR}: stop asking about ${subject}`,
 } as const;
 
 /**

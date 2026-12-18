@@ -267,7 +267,7 @@ which #2378 sets as a requirement rather than a nicety.
 | focus | focus moves into the panel on open and returns to the launcher on close; every control carries a visible focus ring |
 | the row control | its accessible name names the ROW — "Ask diagnostics about the booking for …" — because a table of identical "Ask diagnostics" buttons is unusable with a screen reader |
 | the consent ticks | real checkboxes in a `fieldset` with a `legend` reading "For this conversation", each with its own label and description. A ticked box becomes a badge whose Clear button has its own accessible name ("Clear search for this conversation"), so two buttons that both read "Clear" are told apart. Focus moves to the Clear when a box is ticked and back to the box when it is cleared |
-| the subject | "Asking about: …" is plain text beside a Clear button named "Stop asking about …" |
+| the subject | "Asking about: …" is plain text beside a Clear button named "Clear: stop asking about …", which opens with its visible text as the badges' names do. Clearing moves focus to the question box, because the chip it sat in is gone |
 | progress | `role="status"` + `aria-live="polite"`, announced without interrupting; the elapsed counter is `aria-hidden` so the sentence is heard once rather than a new number every second |
 | provenance | the collapsed line is a `button` with `aria-expanded`; the caveat is IN the collapsed line, so it reaches a screen-reader user without them opening anything |
 | narrow screens | below the `sm:` breakpoint the panel is a bottom sheet and a dragged pixel width is ignored, because it would fight the layout rather than help it; on iOS the panel lifts by the on-screen keyboard's height so the focused control stays visible |

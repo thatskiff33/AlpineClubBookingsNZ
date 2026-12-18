@@ -355,6 +355,14 @@ export function DiagnosticsView({
     }
   }, [chat.pending, chat.budgetExhausted]);
 
+  // CLEAR REMOVES THE CHIP IT SITS IN, SO FOCUS GOES WHERE THE NEXT QUESTION IS
+  // TYPED (WCAG 2.4.3) — the same two controls the settle edge above uses. Without
+  // this a keyboard operator's focus falls to <body> on the button they just used.
+  const handleClearRecord = () => {
+    onClearRecord?.();
+    (chat.budgetExhausted ? resetButtonRef : inputRef).current?.focus();
+  };
+
   const stillWorking =
     chat.pending && chat.elapsedMs >= DIAGNOSTICS_STILL_WORKING_AFTER_MS;
   const elapsedSeconds = Math.floor(chat.elapsedMs / 1000);
@@ -530,7 +538,7 @@ export function DiagnosticsView({
         {subject ? (
           <DiagnosticsSubjectRow
             subject={subject}
-            onClear={subject.clearable ? onClearRecord : undefined}
+            onClear={subject.clearable ? handleClearRecord : undefined}
           />
         ) : null}
 

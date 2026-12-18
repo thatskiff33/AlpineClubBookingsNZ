@@ -387,7 +387,7 @@ question, ungated by either tick**.
 
 - **The two ticks govern a different boundary.** The **record-details tick**
   (`allowRecordPersonalDetails` → the selector's `includeSensitiveRecord`) governs
-  whether the identifying fields of the one selected record are re-read and
+  whether a question's records' names, emails and typed text are read and
   disclosed; the **people-search tick** (`allowPeopleSearch`) governs whether the
   answer loop's tools may search for people and records. Neither governs the
   page-filter/search view context. A control sitting directly above something it

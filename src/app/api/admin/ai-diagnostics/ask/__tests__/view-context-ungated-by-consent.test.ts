@@ -214,7 +214,7 @@ beforeEach(() => {
 });
 
 describe("INV-PRIV-014: the page view reaches the provider ungated by either consent tick (#2816)", () => {
-  // The four combinations of the two per-question ticks. For every one of them
+  // The four combinations of the two consent ticks. For every one of them
   // the operator's applied status and typed search must reach the provider.
   const TICK_MATRIX = [
     { allowPeopleSearch: false, allowRecordPersonalDetails: false },

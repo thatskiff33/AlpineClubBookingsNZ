@@ -38,7 +38,8 @@
  * (`INV-SSOT`). Nothing the browser derives this way is SENT: the request body has
  * no route key and no record kind, so the argument above is untouched — the server
  * still matches the address itself and still picks the kind. The registry this reads
- * is already imported by client pages, so no new data reaches the bundle.
+ * is static configuration — route keys, labels and filter names, never a record — so
+ * the bundle gains nothing this repository does not already publish.
  */
 
 import {

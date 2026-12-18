@@ -304,14 +304,14 @@ describe("the line names the control that would have allowed a read (ALP-945)", 
       noDataAccess: boolean;
       noRecordChosen: boolean;
       searchOff: boolean;
-      pageTakesRecord: boolean;
+      pageHasRecordButton: boolean;
     }>,
   ) {
     return {
       noDataAccess: false,
       noRecordChosen: false,
       searchOff: false,
-      pageTakesRecord: false,
+      pageHasRecordButton: false,
       ...overrides,
     };
   }
@@ -343,19 +343,19 @@ describe("the line names the control that would have allowed a read (ALP-945)", 
   it("says which control would have given a record-less question a record", () => {
     const cases = [
       {
-        given: { pageTakesRecord: true, searchOff: true },
+        given: { pageHasRecordButton: true, searchOff: true },
         expected: DIAGNOSTICS_PROVENANCE_CAVEATS.noRecordChosenButtonOrSearch,
       },
       {
-        given: { pageTakesRecord: true, searchOff: false },
+        given: { pageHasRecordButton: true, searchOff: false },
         expected: DIAGNOSTICS_PROVENANCE_CAVEATS.noRecordChosenButton,
       },
       {
-        given: { pageTakesRecord: false, searchOff: true },
+        given: { pageHasRecordButton: false, searchOff: true },
         expected: DIAGNOSTICS_PROVENANCE_CAVEATS.noRecordChosenSearch,
       },
       {
-        given: { pageTakesRecord: false, searchOff: false },
+        given: { pageHasRecordButton: false, searchOff: false },
         expected: DIAGNOSTICS_PROVENANCE_CAVEATS.noRecordChosenElsewhere,
       },
     ];
@@ -381,7 +381,7 @@ describe("the line names the control that would have allowed a read (ALP-945)", 
       sources: [source("ok")],
       summary: summariseDiagnosticCase(caseWith([{ state: "ok" }])),
       roundsUsed: 1,
-      withheld: withheld({ searchOff: true, pageTakesRecord: true }),
+      withheld: withheld({ searchOff: true, pageHasRecordButton: true }),
       now: NOW,
     });
     expect(provenance.hasCaveat).toBe(false);
@@ -399,7 +399,7 @@ describe("the line names the control that would have allowed a read (ALP-945)", 
         noDataAccess: true,
         noRecordChosen: true,
         searchOff: true,
-        pageTakesRecord: true,
+        pageHasRecordButton: true,
       }),
       now: NOW,
     });
@@ -450,7 +450,7 @@ describe("the line names the control that would have allowed a read (ALP-945)", 
       ),
       roundsUsed: 2,
       searchJoinedCount: 2,
-      withheld: withheld({ searchOff: true, pageTakesRecord: true }),
+      withheld: withheld({ searchOff: true, pageHasRecordButton: true }),
       now: NOW,
     });
     expect(provenance.line).not.toMatch(/diagnostics\./);

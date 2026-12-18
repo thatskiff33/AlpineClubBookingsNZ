@@ -394,7 +394,7 @@ describe("what was withheld is reported as closed flags, never tool ids (ALP-945
       noDataAccess: false,
       noRecordChosen: true,
       searchOff: true,
-      pageTakesRecord: true,
+      pageHasRecordButton: true,
     });
   });
 
@@ -409,7 +409,7 @@ describe("what was withheld is reported as closed flags, never tool ids (ALP-945
       noDataAccess: false,
       noRecordChosen: false,
       searchOff: true,
-      pageTakesRecord: true,
+      pageHasRecordButton: true,
     });
   });
 
@@ -425,7 +425,7 @@ describe("what was withheld is reported as closed flags, never tool ids (ALP-945
         noDataAccess: false,
         noRecordChosen: false,
         searchOff: false,
-        pageTakesRecord: false,
+        pageHasRecordButton: false,
       });
     }
   });
@@ -445,7 +445,7 @@ describe("what was withheld is reported as closed flags, never tool ids (ALP-945
       noDataAccess: true,
       noRecordChosen: false,
       searchOff: false,
-      pageTakesRecord: true,
+      pageHasRecordButton: true,
     });
   });
 

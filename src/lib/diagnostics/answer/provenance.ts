@@ -272,7 +272,7 @@ export function buildDiagnosticsProvenance(
   // real one. It names only controls this caller and this page actually have.
   if (withheld?.noRecordChosen && !withheld.noDataAccess) {
     caveats.push(
-      withheld.pageTakesRecord
+      withheld.pageHasRecordButton
         ? withheld.searchOff
           ? DIAGNOSTICS_PROVENANCE_CAVEATS.noRecordChosenButtonOrSearch
           : DIAGNOSTICS_PROVENANCE_CAVEATS.noRecordChosenButton
