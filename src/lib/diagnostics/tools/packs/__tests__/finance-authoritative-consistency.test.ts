@@ -75,6 +75,7 @@ const { prismaMock } = vi.hoisted(() => {
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 
 import { adminPaymentsQuerySchema, listAdminPayments } from "@/lib/admin-payments-service";
+import { getPaymentListRowDisplayStatus, type PaymentListRowForDisplay } from "@/lib/payment-status-display";
 import { prisma } from "@/lib/prisma";
 
 import { readBookingFinanceStateEvidence } from "../finance-evidence";
@@ -94,6 +95,9 @@ interface Fixture {
   primaryInvoiceLink?: boolean;
   xeroOperations?: { id: string; status: string; createdAt: Date }[];
   credits?: { amountCents: number; description: string }[];
+  source?: string;
+  /** How many of the payment's ledger rows hold a captured status. */
+  capturedLedgerRows?: number;
 }
 
 function install(fixture: Fixture): void {
@@ -101,7 +105,7 @@ function install(fixture: Fixture): void {
     id: PAYMENT_ID,
     bookingId: BOOKING_ID,
     status: fixture.paymentStatus,
-    source: "STRIPE",
+    source: fixture.source ?? "STRIPE",
     amountCents: fixture.amountCents ?? 10_000,
     refundedAmountCents: fixture.refundedAmountCents ?? 0,
     creditAppliedCents: 0,
@@ -119,9 +123,13 @@ function install(fixture: Fixture): void {
     // last moved; empty is a payment with no attempts and no refund rows.
     transactions: [] as { updatedAt: Date }[],
     refunds: [] as { updatedAt: Date }[],
+    // ALP-941: the capture evidence both reads select for `bookingPaymentTaken`.
+    _count: { transactions: fixture.capturedLedgerRows ?? 0 },
     booking: {
       id: BOOKING_ID,
       status: fixture.bookingStatus,
+      organiserSettled: false,
+      parentBookingId: null,
       checkIn: new Date("2026-08-10T00:00:00Z"),
       checkOut: new Date("2026-08-12T00:00:00Z"),
       creditsFromCancellation: fixture.credits ?? [],
@@ -155,6 +163,8 @@ function install(fixture: Fixture): void {
     memberId: MEMBER_ID,
     status: fixture.bookingStatus,
     finalPriceCents: payment.amountCents,
+    organiserSettled: false,
+    parentBookingId: null,
   } as never);
   vi.mocked(prisma.payment.findUnique).mockResolvedValue(payment as never);
   vi.mocked(prisma.xeroObjectLink.findFirst).mockResolvedValue(
@@ -302,6 +312,43 @@ describe("AID-6C: the diagnostic and Admin > Payments agree (#2377)", () => {
       expect(diagnostic.settlement_kind).toBe(screen.settlementKind);
     },
   );
+
+  // ALP-941 (`INV-SSOT`): the badge is `getPaymentDisplayStatus` on both, and
+  // each hands it `bookingPaymentTaken`'s answer. The screen draws its badge in
+  // the browser with `getPaymentListRowDisplayStatus` over the row, `paymentTaken`
+  // included; the diagnostic returns the label.
+  it.each<[string, Fixture, string]>([
+    [
+      "a cancellation paid wholly by account credit",
+      { bookingStatus: "CANCELLED", paymentStatus: "SUCCEEDED", amountCents: 0 },
+      "Cancelled - No Payment Taken",
+    ],
+    [
+      "a never-paid Internet Banking payment a credit note folded to partially refunded",
+      { bookingStatus: "CANCELLED", paymentStatus: "PARTIALLY_REFUNDED", source: "INTERNET_BANKING", refundedAmountCents: 4_000 },
+      "Cancelled - No Payment Taken",
+    ],
+    [
+      "a paid Internet Banking payment partly refunded on cancellation",
+      { bookingStatus: "CANCELLED", paymentStatus: "PARTIALLY_REFUNDED", source: "INTERNET_BANKING", refundedAmountCents: 4_000, capturedLedgerRows: 1 },
+      "Partially Refunded to Card",
+    ],
+    [
+      "a card payment the cancellation policy kept",
+      { bookingStatus: "CANCELLED", paymentStatus: "SUCCEEDED" },
+      "Cancelled - No Refund",
+    ],
+  ])("shows the same status badge for %s", async (_name, fixture, label) => {
+    install(fixture);
+    const screen = await screenRow();
+    const diagnostic = await diagnosticRow();
+
+    expect(typeof screen.paymentTaken).toBe("boolean");
+    // The screen's own builder, over the row the service returned.
+    const screenBadge = getPaymentListRowDisplayStatus(screen as unknown as PaymentListRowForDisplay);
+    expect(screenBadge.label).toBe(label);
+    expect(diagnostic.payment_display_label).toBe(label);
+  });
 
   it("agrees that an ACTIVE primary-invoice link IS an invoice", async () => {
     // Named separately from the table above because it is the finding, and because

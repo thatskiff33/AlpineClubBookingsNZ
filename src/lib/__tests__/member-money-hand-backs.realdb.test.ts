@@ -459,6 +459,60 @@ async function cleanup() {
       expect(memberMoneyConservationProblems(await state(d.id))).toEqual([]);
     });
 
+    /**
+     * ALP-907 (owner decision, 18 Dec 2026; `INV-PAY-118`): a reduced hand-back dismissed, then put back on the queue
+     * after another refund took part of its payment's cash, goes back for what is still free. Its debt already carries
+     * the lost dispute's reduction, so the excess is withdrawn beside it (`handBackReopenedForLess`), one batch per
+     * reopen: the journal owes exactly what the reopened task does, and what the lost dispute took off the task (raised
+     * less still owed) reads as it did. MUTATION: skipping `lowerReopenedHandBackObligation` leaves the journal owing
+     * the dismissed amount and fails the first `r05Open` here.
+     */
+    it("ALP-907: reduced, dismissed, then reopened for less than its rest: the excess is withdrawn beside the reduction, once per reopen", async () => {
+      const { reopenManualRefundTask } = await import("@/lib/manual-refund-task-reopen");
+      const reopen = () => reopenManualRefundTask({ taskId: d.task.id, actingMemberId: names.officerId, note: "The member has not had it back" });
+      const forLess = () => db.memberMoneyEvent.count({ where: { eventKey: { startsWith: "hand-back-reopened-for-less|", contains: d.task.id } } });
+      const d = await disputedCancel("LOST", 1_000);
+      const was = d.task.amountCents!;
+      await reduce(d.task.id, was, 1_000);
+      await addDispute(d, "rest", "LOST", was - 1_000);
+      await resolve(d.task.id, "dismissed");
+      expect(await r05Open(d.id, d.r05)).toBe(0);
+
+      // Since the dismissal another hand-back on the $200.00 payment has promised all but $5.00 less than its rest.
+      const other = await db.manualRefundTask.create({ data: { bookingId: d.id, paymentId: `${d.id}-payment`, kind: "CANCELLED_BOOKING_HAND_BACK",
+        occurrenceKey: `refund-request-hand-back:${d.id}-other`, amountCents: 20_000 - (was - 1_500), raisedAmountCents: 20_000 - (was - 1_500),
+        reason: `Booking ${d.id}: another refund by hand.` } });
+
+      expect(await reopen()).toMatchObject({ reopenedForLess: { dismissedCents: was - 1_000, reopenedCents: was - 1_500, raisedCents: was - 500, payee: "member" } });
+      expect(await db.manualRefundTask.findUniqueOrThrow({ where: { id: d.task.id } })).toMatchObject({ status: "OPEN", amountCents: was - 1_500, raisedAmountCents: was - 500 });
+      expect(await r05Open(d.id, d.r05)).toBe(was - 1_500);
+      expect(await balance(d.id, "REFUND_PAYABLE")).toBe(-(was - 1_500));
+      expect(await reductions(d.task.id)).toBe(1);
+      expect(await forLess()).toBe(1);
+      expect(memberMoneyConservationProblems(await state(d.id))).toEqual([]);
+
+      // Dismissed again (the lost disputes still cover it), its rest is withdrawn again; with $3.00 more promised
+      // elsewhere it goes back for $3.00 less, under a second batch of its own.
+      await resolve(d.task.id, "dismissed");
+      expect(await r05Open(d.id, d.r05)).toBe(0);
+      expect(await balance(d.id, "REFUND_PAYABLE")).toBe(0);
+      await db.manualRefundTask.update({ where: { id: other.id }, data: { amountCents: { increment: 300 } } });
+      expect(await reopen()).toMatchObject({ reopenedForLess: { dismissedCents: was - 1_500, reopenedCents: was - 1_800, raisedCents: was - 800 } });
+      expect(await db.manualRefundTask.findUniqueOrThrow({ where: { id: d.task.id } })).toMatchObject({ status: "OPEN", amountCents: was - 1_800, raisedAmountCents: was - 800 });
+      expect(await r05Open(d.id, d.r05)).toBe(was - 1_800);
+      expect(await balance(d.id, "REFUND_PAYABLE")).toBe(-(was - 1_800));
+      expect(await forLess()).toBe(2);
+      expect(memberMoneyConservationProblems(await state(d.id))).toEqual([]);
+
+      // Dismissed and put back with nothing more promised, it goes back as it was dismissed: no third batch.
+      await resolve(d.task.id, "dismissed");
+      expect(await reopen()).toMatchObject({ reopenedForLess: null });
+      expect(await r05Open(d.id, d.r05)).toBe(was - 1_800);
+      expect(await forLess()).toBe(2);
+      expect(memberMoneyConservationProblems(await state(d.id))).toEqual([]);
+      await db.manualRefundTask.delete({ where: { id: other.id } });
+    });
+
     it("review: Mark paid at the full amount is refused while lost for part; after the reduction it pays only what is still owed", async () => {
       const d = await disputedCancel("LOST", 1_000);
       const was = d.task.amountCents!;

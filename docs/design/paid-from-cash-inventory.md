@@ -125,7 +125,7 @@ What a member or officer is told. These are the display stages.
 | `lib/group-late-joiner.ts` — `paymentModeForNewJoiner`, `organiserPaysForNewJoiner` † | join page tells the joiner who pays, from the settlement payment's status | stage 13 |
 | `app/(authenticated)/bookings/[id]/_lib/booking-detail-messages.ts` — `isConfirmedWholeLodge` | whole-lodge unpaid wording | stage 14 |
 | `app/(authenticated)/book/_hooks/use-booking-wizard.ts` — `handleSubmit` | wizard sends the member to pay | stage 15 |
-| `lib/booking-history.ts` — `buildBookingHistoryItems` "Payment recorded" fallback † | history item quotes `Payment.amountCents` as paid | stage 16 |
+| `lib/booking-history-payment-fallback.ts` — `primaryPaymentFallbackItems` "Payment recorded" / "Payment on record (date unknown)" fallback † | history item quotes `Payment.amountCents` as paid; since ALP-941 it is shown only when `bookingPaymentTaken` says a payment was taken, no longer from the status alone | stage 16 |
 | `app/(admin)/admin/booking-desk/waitlist/page.tsx` — force-confirm report label | status label | stage 17 |
 | `app/(admin)/admin/dashboard/page.tsx` — recent bookings label | status label | stage 17 |
 | `app/(admin)/admin/membership/members/[id]/_components/member-history-group.tsx` — `BookingHistoryTable` | status label | stage 17 |

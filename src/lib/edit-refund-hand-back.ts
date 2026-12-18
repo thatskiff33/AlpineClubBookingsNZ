@@ -2,6 +2,7 @@ import { bindOrganiserExtraRefundToHandBack } from "@/lib/organiser-extra-nettin
 import { postHandBackObligation, type BookingJournalContext } from "@/lib/member-money/doors";
 import {
   ManualRefundTaskKind,
+  type Payment,
   type Prisma,
   type PrismaClient,
 } from "@prisma/client";
@@ -22,6 +23,7 @@ import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
 import { openCardRefundOwedCents } from "@/lib/open-card-refund-owed";
 import { sumInternetBankingMintedCentsForBookings } from "@/lib/internet-banking-late-cash-credit";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
+import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
 import { MANUAL_REFUND_TASK_REASON_MAX } from "@/lib/manual-subscription-payment";
 import { bankTransferRefundPayee, type BankTransferRefundPayee } from "@/lib/group-organiser-paid";
 import { GroupCancelInProgressError, groupCancelInProgress } from "@/lib/group-cancel-in-progress";
@@ -374,10 +376,12 @@ export async function openHandBackCentsForRefundAppeal(
  * The parts are kept apart because the organiser-card cap (`INV-PAY-123`)
  * already nets this child's card refund debts in its own headroom
  * (`organiserCardAppealCap`), so it takes only the first two; every other cap
- * takes all three (`refundAppealHandedBackCents`).
+ * takes all three (`totalRefundAppealHandedBackCents`, through
+ * `refundAppealApprovalCeiling`).
  *
- * LOCKED READERS - the approval and the reopen of a dismissed appeal task -
- * take `lock(1)` and then the Payment row (`lockPaymentForRefundedTotal`)
+ * LOCKED READERS - the approval, and the reopen of a dismissed appeal task
+ * or (ALP-907) of a cancellation's own on a captured payment - take
+ * `lock(1)` and then the Payment row (`lockPaymentForRefundedTotal`)
  * BEFORE this, then read the payment after it. No writer holding either lock
  * can then land between these reads and the payment's: every refunded-total
  * writer and a cancellation hand-back's completion hold the Payment row, a
@@ -411,14 +415,6 @@ export function totalRefundAppealHandedBackCents(parts: RefundAppealHandedBack):
   return parts.handBackCents + parts.lateCashCreditCents + parts.cardRefundOwedCents;
 }
 
-/** `totalRefundAppealHandedBackCents` of a fresh read (`refundAppealHandedBackParts`). */
-export async function refundAppealHandedBackCents(
-  db: RefundAppealCapDb,
-  payment: { id: string; bookingId: string },
-): Promise<number> {
-  return totalRefundAppealHandedBackCents(await refundAppealHandedBackParts(db, payment));
-}
-
 /**
  * #4124 (`INV-PAY-118`): the card refunds the payment still OWES - a recovery
  * row's slices Stripe refused or never answered, or a refund it failed later -
@@ -435,21 +431,37 @@ async function openCardRefundDebtCents(db: Pick<PrismaClient, "payment">, paymen
 }
 
 /**
- * #3827 (`INV-PAY-118`): THE MOST A REFUND APPEAL MAY PROMISE BACK: the
- * refundable cash less `refundAppealHandedBackCents`, read before the payment.
- * The reopen of a dismissed appeal task calls it holding `lock(1)` and the
- * Payment row (`RefundAppealHandedBack` says why both); the admin approval
- * reads the parts itself under the same two locks.
+ * #3827 (`INV-PAY-118`), #4872 (`INV-PAY-150`): THE MOST A REFUND APPEAL MAY
+ * PROMISE BACK: the refundable cash less `totalRefundAppealHandedBackCents`
+ * and a live superseded capture's hold-back. The hold-back and the parts are
+ * read before the payment. ONE figure for the approval (outside an organiser's
+ * card, `INV-PAY-123`, which takes `handedBack` and the payment read here), the
+ * reopen of a dismissed appeal hand-back or of a cancellation's own (ALP-907),
+ * and the member's appeal. The locked callers hold `lock(1)` and the Payment
+ * row first (`RefundAppealHandedBack` says why both). The member's request
+ * reads it unlocked, as advice. The admin list's screen figure is
+ * `refundAppealCeilingParts`, its pure mirror over rows already loaded.
  */
-export async function refundableCashForRefundAppeal(
-  db: RefundAppealCapDb & Pick<PrismaClient, "payment">,
-  payment: { id: string; bookingId: string } | null | undefined,
-): Promise<number> {
-  if (!payment) return 0;
-  const handedBack = await refundAppealHandedBackCents(db, payment);
+export async function refundAppealApprovalCeiling(
+  db: RefundAppealCapDb & Pick<Prisma.TransactionClient, "paymentTransaction" | "paymentRecoveryOperation">,
+  payment: { id: string; bookingId: string },
+): Promise<{
+  ceilingCents: number;
+  handedBack: RefundAppealHandedBack;
+  /** The hold-back netted above; the approval plans its card refund around `byTransaction`. */
+  heldBack: Awaited<ReturnType<typeof readSupersededCaptureHeldBack>>;
+  payment: Pick<Payment, "id" | "source" | "status" | "amountCents" | "refundedAmountCents"> | null;
+}> {
+  const heldBack = await readSupersededCaptureHeldBack(db, payment.id);
+  const handedBack = await refundAppealHandedBackParts(db, payment);
   const fresh = await db.payment.findUnique({
     where: { id: payment.id },
-    select: { status: true, amountCents: true, refundedAmountCents: true },
+    select: { id: true, source: true, status: true, amountCents: true, refundedAmountCents: true },
   });
-  return getRemainingRefundableCentsNetOf(fresh, handedBack);
+  return {
+    ceilingCents: getRemainingRefundableCentsNetOf(fresh, totalRefundAppealHandedBackCents(handedBack) + heldBack.totalCents),
+    handedBack,
+    heldBack,
+    payment: fresh,
+  };
 }

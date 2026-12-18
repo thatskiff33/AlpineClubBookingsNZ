@@ -630,9 +630,13 @@ commit` says which commit that was. The file-size and function-length
 ratchets split such a range themselves: each merge is judged on its own,
 against its own first parent, with only the `size-allowances.d/` entries in its
 own diff counted as live, and the run fails if any one merge would fail alone,
-naming that merge (#5686). The other gates still judge the range together, and
-can fail where each merge alone passed, for example an expand and its contract
-migration landing in the same window. To judge them one at a time, re-run the
+naming that merge (#5686). The migration stamp order check judges the range
+together and each change in it on its own as well, so a merge stamped before
+the one that landed ahead of it fails
+([BLUE_GREEN_MIGRATION_POLICY.md](docs/BLUE_GREEN_MIGRATION_POLICY.md#stamp-order-is-enforced-too-against-the-same-base)).
+The other gates still judge the range together, and can fail where each merge
+alone passed, for example an expand and its contract migration landing in the
+same window. To judge them one at a time, re-run the
 cancelled run of the earlier merge, and once it has finished, re-run the failed
 job: it then judges from that commit.
 
