@@ -41,7 +41,8 @@
  *     READ (that is the point) but cannot be used to derive further, so the reachable
  *     set is the operator's selections plus their direct links — and not a walk of
  *     the club's membership graph one family link at a time. The plan did not state a
- *     depth bound; without one there is no bound at all.
+ *     depth bound; without one there is no bound at all. A `search_joined` record
+ *     (below) is in the same position as a derived one: readable, and a dead end.
  *  4. ONE QUESTION, AND NEVER PERSISTED. Nothing here is written to a database, a
  *     cookie or a session, so no consent survives the process. That alone does not
  *     make "reset on a new submission / a changed record / a changed investigation"
@@ -56,21 +57,42 @@
  *     withdrawn consent. Building a fresh ledger per submission is therefore not an
  *     instruction the AID-7 loop can forget: it is the only thing that works.
  *
- * THE MODEL CAN NEVER WRITE TO IT. There is no public method that takes an
- * arbitrary identifier. `absorbRelatedRecordRefs` is an instance method rather than
- * the free function the plan sketched precisely so the mutator can stay `#private`:
- * a free function would have needed a public `add`, and a public `add` is a seam a
- * later caller could reach with a value the model chose.
+ * WHAT THE OWNER LOOSENED ON 18 DEC 2026 (ALP-945), AND WHAT STILL BOUNDS IT.
+ *
+ *  - BEING IN THE LEDGER IS ENOUGH TO READ A RECORD'S STATE. The personal-details
+ *    tick now gates only the entries that can return a name, an email address or
+ *    typed text (`requiresPersonalDetailsTick` in `define.ts` is the one place that
+ *    decides which). Rules 1-4 are untouched: which records the ledger holds is
+ *    still decided exactly as before.
+ *  - A HIT OF AN EXACT SEARCH MAY JOIN, with origin `search_joined`. This is the one
+ *    relaxation of rule 1: with the search tick on, the assistant — not the operator
+ *    — chooses which exactly-searched record to read. `absorbSearchHits` bounds it
+ *    four ways: the search entry must DECLARE the projected field and its exact
+ *    modes, the call must have used one of those modes (a reference, an id, a whole
+ *    email address; never a name prefix, a mobile number or an amount), the value
+ *    must be id-shaped, and at most `DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX` records
+ *    join one question. A joined record follows no links (rule 3), and it lasts for
+ *    the one question (rule 4).
+ *
+ * THE MODEL CAN NEVER WRITE TO IT DIRECTLY. There is no public method that takes an
+ * arbitrary identifier. `absorbRelatedRecordRefs` and `absorbSearchHits` are instance
+ * methods rather than the free function the plan sketched precisely so the mutator
+ * can stay `#private`: a free function would have needed a public `add`, and a public
+ * `add` is a seam a later caller could reach with a value the model chose. What the
+ * model CAN do since ALP-945 is choose which exact search to run — and what comes
+ * back is a row the server projected, not the text the model sent.
  *
  * PURE. No IO, no clock, no database. That is what lets `invoke.ts` hold one of
  * these without acquiring a dependency, and what lets the rules above be tested
  * exhaustively.
  */
 
+import { DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX } from "../consent-copy";
 import {
   DIAGNOSTICS_CONSENT_RECORD_KINDS,
   type DiagnosticsConsentRecordKind,
   type DiagnosticsRelatedRecordRef,
+  type DiagnosticsSearchHitRefs,
   type DiagnosticsToolRow,
 } from "./types";
 
@@ -113,8 +135,15 @@ const CONSENT_RECORD_ID = /^[a-z0-9]{20,40}$/;
  */
 export const DIAGNOSTICS_CONSENT_LEDGER_MAX_ENTRIES = 128;
 
-/** How a record came to be in the ledger. */
-export type DiagnosticsConsentEntryOrigin = "operator_selected" | "derived";
+/**
+ * How a record came to be in the ledger: the operator chose it, the server derived
+ * it from a declared field of a read about a record the operator chose, or it was a
+ * hit of an exact search the assistant ran with the search tick on (ALP-945).
+ */
+export type DiagnosticsConsentEntryOrigin =
+  | "operator_selected"
+  | "derived"
+  | "search_joined";
 
 /** A record the ledger can hold, or be asked about. */
 export interface DiagnosticsConsentRecordRef {
@@ -125,7 +154,10 @@ export interface DiagnosticsConsentRecordRef {
 /** One consented record, with its provenance. */
 export interface DiagnosticsConsentEntry extends DiagnosticsConsentRecordRef {
   origin: DiagnosticsConsentEntryOrigin;
-  /** The consented record this one was derived from; null when the operator picked it. */
+  /**
+   * The consented record this one was derived from; null when the operator picked
+   * it, and null when a search found it (a search has no source record).
+   */
   derivedFrom: DiagnosticsConsentRecordRef | null;
 }
 
@@ -146,6 +178,7 @@ export interface DiagnosticsConsentToolDeclaration {
     kinds: Readonly<Record<string, DiagnosticsConsentRecordKind | null>>;
   };
   relatedRecordRefs?: readonly DiagnosticsRelatedRecordRef[];
+  searchHitRefs?: DiagnosticsSearchHitRefs;
 }
 
 /** True when this entry reads about ONE named record, so gate 4b governs it. */
@@ -202,15 +235,17 @@ function consentRecordKindForArgs(
 
 export interface CreateDiagnosticsConsentLedgerInput {
   /**
-   * The operator's per-request tick for reading the personal details of the records
-   * they selected. Default OFF at every layer; this field is the server's record of
-   * what the request actually carried.
+   * The operator's tick for reading the names, email addresses and typed text of the
+   * records in the investigation. Default OFF at every layer; this field is the
+   * server's record of what the request actually carried. The panel holds the tick
+   * for the conversation (owner decision, 18 Dec 2026, ALP-945), and still sends it
+   * with every question — nothing is remembered here.
    */
   recordConsentGranted: boolean;
   /**
-   * The operator's per-request tick allowing the MODEL to run record search (owner
-   * decision, #2378 Q2, 11 Aug 2026, overriding the operator-only recommendation).
-   * Default OFF, covers this request only, never persisted.
+   * The operator's tick allowing the MODEL to run record search (owner decision,
+   * #2378 Q2, 11 Aug 2026, overriding the operator-only recommendation). Default OFF,
+   * never persisted, and sent with every question like the tick above.
    */
   peopleSearchGranted: boolean;
   /**
@@ -279,18 +314,18 @@ export function consentedRecordForToolCall(
  *
  * Its state is `#private` in the JavaScript sense, not merely `private` in the
  * TypeScript sense: the entries are unreachable from a caller that has the object,
- * so the only ways to change them are the two this class offers — seeding at
- * construction, and `absorbRelatedRecordRefs` under the rules in the module
- * docblock.
+ * so the only ways to change them are the three this class offers — seeding at
+ * construction, and `absorbRelatedRecordRefs` and `absorbSearchHits` under the rules
+ * in the module docblock.
  *
  * "FOR ONE REQUEST" IS ENFORCED, not assumed: `bindToLoopSession` ties the instance
  * to the first tool session it serves and refuses a second, so a loop that kept one
  * across submissions gets no rows rather than stale consent (rule 4).
  */
 export class DiagnosticsConsentLedger {
-  /** The operator's per-request tick for personal details of selected records. */
+  /** The operator's tick for names, email addresses and typed text, as this request carried it. */
   readonly recordConsentGranted: boolean;
-  /** The operator's per-request tick allowing the model to run record search. */
+  /** The operator's tick allowing the model to run record search, as this request carried it. */
   readonly peopleSearchGranted: boolean;
   /**
    * The selections that were dropped at construction, BY CAUSE (#2785 review).
@@ -360,9 +395,10 @@ export class DiagnosticsConsentLedger {
    * A LEDGER THAT GRANTS NOTHING IS EXEMPT, and that exemption is safe rather than
    * convenient: `createEmptyDiagnosticsConsentLedger` has both ticks off and no
    * entries, absorption requires a source record already in the ledger with origin
-   * `operator_selected`, so an empty ledger can never gain one and can never grant
-   * anything to anybody. Binding it would only make the fail-closed default fail
-   * differently on its second use.
+   * `operator_selected`, and a search hit joins only while the search tick is on —
+   * so an empty ledger can never gain an entry and can never grant anything to
+   * anybody. Binding it would only make the fail-closed default fail differently on
+   * its second use.
    */
   bindToLoopSession(session: object): boolean {
     if (this.#grantsNothing()) return true;
@@ -402,6 +438,19 @@ export class DiagnosticsConsentLedger {
   /** A copy of the ledger, for assertions and operator-facing summaries. */
   entries(): DiagnosticsConsentEntry[] {
     return [...this.#entries.values()].map((entry) => ({ ...entry }));
+  }
+
+  /**
+   * How many records an exact search added to this question (ALP-945). The answer's
+   * provenance line states it, so an operator can see that the assistant read
+   * records they did not choose — a count, never which.
+   */
+  get searchJoinedCount(): number {
+    let joined = 0;
+    for (const entry of this.#entries.values()) {
+      if (entry.origin === "search_joined") joined += 1;
+    }
+    return joined;
   }
 
   /**
@@ -463,6 +512,79 @@ export class DiagnosticsConsentLedger {
     }
     return { absorbed, capReached };
   }
+
+  /**
+   * Let the hits of an EXACT search join the investigation (owner decision, 18 Dec
+   * 2026, ALP-945: "any exact search the assistant runs").
+   *
+   * This is the one way a record the operator did not choose, and that is not linked
+   * to one they chose, becomes readable — so every guard is a bound on how far text
+   * the assistant read can steer it:
+   *
+   *  - THE SEARCH TICK MUST BE ON. `invoke.ts` only reaches a model-run search with
+   *    it on, but the check is repeated here so a ledger that grants nothing can
+   *    never gain an entry (the exemption in `bindToLoopSession` depends on that);
+   *  - the entry must DECLARE which projected field is the hit's own record id;
+   *  - THE CALL MUST HAVE USED AN EXACT MODE. A reference, an id or a whole email
+   *    address names one record. A name prefix, a mobile number, an owner, a span of
+   *    lodge nights, a bank reference or an amount names a crowd, and a hit from one
+   *    of those never joins;
+   *  - the value must be a string of exactly the id shape;
+   *  - AT MOST `DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX` JOIN ONE QUESTION, counted across
+   *    every search in it. A hit already in the ledger keeps the origin it has and
+   *    uses none of the allowance.
+   *
+   * THERE IS DELIBERATELY NO CHECK ON WHAT THE OPERATOR TYPED. The owner was asked
+   * whether a hit should join only when its identifier appears in the question, and
+   * chose the broader rule; the cap and the exact-mode rule are the bound instead.
+   *
+   * A joined record is origin `search_joined`, which `absorbRelatedRecordRefs` does
+   * not hop from: it can be read, and it leads nowhere.
+   *
+   * The caller must only call it after a SUCCESSFUL, AUTHORISED, AUDITED invocation —
+   * `invoke.ts` is the only caller and does exactly that.
+   */
+  absorbSearchHits(input: {
+    tool: DiagnosticsConsentToolDeclaration;
+    acceptedArgs: unknown;
+    rows: readonly DiagnosticsToolRow[];
+  }): DiagnosticsConsentAbsorption {
+    const none = { absorbed: 0, capReached: false };
+    const declared = input.tool.searchHitRefs;
+    if (!declared) return none;
+    if (!this.peopleSearchGranted) return none;
+    if (!isConsentRecordKind(declared.kind)) return none;
+    const arm = acceptedArgValue(input.acceptedArgs, declared.armArgKey);
+    if (typeof arm !== "string" || !declared.exactArms.includes(arm)) return none;
+
+    let joined = this.searchJoinedCount;
+    let absorbed = 0;
+    let capReached = false;
+    for (const row of input.rows) {
+      const descriptor = Object.getOwnPropertyDescriptor(row, declared.field);
+      if (!descriptor || !("value" in descriptor)) continue;
+      const id: unknown = descriptor.value;
+      if (!isConsentRecordId(id)) continue;
+      const key = ledgerKey(declared.kind, id);
+      if (this.#entries.has(key)) continue;
+      if (
+        joined >= DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX ||
+        this.#entries.size >= DIAGNOSTICS_CONSENT_LEDGER_MAX_ENTRIES
+      ) {
+        capReached = true;
+        continue;
+      }
+      this.#entries.set(key, {
+        kind: declared.kind,
+        id,
+        origin: "search_joined",
+        derivedFrom: null,
+      });
+      joined += 1;
+      absorbed += 1;
+    }
+    return { absorbed, capReached };
+  }
 }
 
 /**
@@ -493,58 +615,3 @@ export function createEmptyDiagnosticsConsentLedger(): DiagnosticsConsentLedger 
     selectedRecords: [],
   });
 }
-
-/**
- * Operator-facing copy for the TOOL-CHANNEL consent controls (ADR-004 §1).
- *
- * IT IS NOT `DIAGNOSTICS_SENSITIVE_INCLUSION_COPY`, and reusing that one would have
- * been the mistake its own docblock warns about — "a checkbox whose label disagrees
- * with the server's behaviour is worse than no checkbox". The page-context copy
- * promises field-level inclusion for "the specific record you are looking at — and
- * only that record", with an omission fallback. This control has different
- * semantics on both counts: its scope is the investigation (the records selected AND
- * the records directly linked to them), and its failure mode is a refusal that is
- * reported as a refusal, not a quietly omitted field. So the words say that.
- *
- * The page-context copy stays exactly where it is, for the page-context channel.
- */
-export const DIAGNOSTICS_TOOL_CONSENT_COPY = {
-  /** The personal-details tick. */
-  record: {
-    label: "Include the personal details of the records I selected",
-    /**
-     * IT NAMES THE PEOPLE, not only the records (#2785 review). The one-hop rule
-     * bounds which RECORDS may be read; it does not bound how many PEOPLE those
-     * records name, and the first version of this sentence described only the first.
-     * Picking one booking really can put a whole household in the answer: the owner
-     * is a directly linked member, that member's family record projects the names of
-     * their partner, parents and dependents, and their booking summary lists the
-     * recent bookings they own or were a guest on. An operator who reads "the records you
-     * selected — and records directly linked to them" would not expect that, and a
-     * checkbox whose label disagrees with the server's behaviour is worse than no
-     * checkbox. So the words say it.
-     */
-    description:
-      "Off by default, and only for this question. When you tick this, the assistant may read the personal details of the records you selected — and of the records directly linked to them, such as the member who owns a booking you picked. That can name other people: a member's family details include their partner's, parents' and dependents' names, and a member summary lists recent bookings they own or were a guest on. Without this tick those reads are refused, and the answer says so rather than guessing.",
-    /** What the operator is told when a read was refused for want of this tick. */
-    refusedNotice:
-      "Personal detail omitted. To see it, select the record it belongs to and tick “Include the personal details of the records I selected”.",
-  },
-  /** The people-search tick (owner decision, #2378 Q2, 11 Aug 2026). */
-  search: {
-    label: "Let the assistant search for people and records",
-    /**
-     * IT SAYS THAT THE LISTS CARRY NAMES (#2785 review). The two ticks are
-     * independent by design and neither implies the other — but that design only
-     * holds up if the operator can see it: leaving the personal-details box unticked
-     * while ticking this one produces member lists with real first and last names,
-     * and the earlier wording ("lists of members, bookings and payments") let a
-     * cautious operator believe the first box had refused exactly that.
-     */
-    description:
-      "Off by default, and only for this question. Leave it off and you choose every record yourself; the assistant can then only read the ones you picked and what is directly linked to them. Tick it and the assistant may also run searches that return lists of members, bookings and payments — and those lists carry names, so this is a separate way for personal details to reach the answer even with the box above unticked.",
-    /** What the operator is told when a search was refused for want of this tick. */
-    refusedNotice:
-      "The assistant tried to search for records and was refused, because searching was not allowed for this question.",
-  },
-} as const;

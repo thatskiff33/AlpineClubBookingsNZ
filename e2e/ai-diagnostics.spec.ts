@@ -182,13 +182,23 @@ test("a seeded booking row becomes the subject, and the refusal is honest", asyn
   await expect(panel(page)).toBeVisible();
   await expect(page.getByTestId("diagnostics-input")).toBeVisible();
 
-  // Both consent ticks start unticked, on every question (owner decision D9).
+  // The panel says which record it is asking about: choosing one is what lets the
+  // assistant read its state (owner decision, 18 Dec 2026, ALP-945).
+  await expect(page.getByTestId("diagnostics-subject")).toContainText(
+    /Asking about: the booking for /,
+  );
+  await expect(page.getByTestId("diagnostics-subject-clear")).toBeVisible();
+
+  // Both consent ticks start unticked.
   await expect(page.getByTestId("diagnostics-consent-search")).not.toBeChecked();
   await expect(page.getByTestId("diagnostics-consent-record")).not.toBeChecked();
 
   // Ask for real. The route runs its gates against the real database and the real
   // registry; a demo deployment has no diagnostics credential, so a gate refuses.
-  await page.getByTestId("diagnostics-consent-search").check();
+  // `click`, not `check`: a ticked box is replaced by its badge, so there is no
+  // checked box left for `check` to confirm.
+  await page.getByTestId("diagnostics-consent-search").click();
+  await expect(page.getByTestId("diagnostics-consent-search-badge")).toBeVisible();
   await page
     .getByTestId("diagnostics-input")
     .fill("why will this booking not confirm?");
@@ -219,9 +229,11 @@ test("a seeded booking row becomes the subject, and the refusal is honest", asyn
   expect(copy).not.toMatch(/reload|refresh the page/i);
   await expect(panel(page).getByText(body.message as string)).toBeVisible();
 
-  // And the permission the operator granted for THAT question is gone again, even
-  // though the question never ran. The worst version of getting this wrong is a
-  // retry silently reusing a tick from a question that was refused.
+  // The tick HOLDS for the conversation, refused question or not, and it holds in
+  // the open: the badge is still there, and its own Clear turns it back into an
+  // unticked box (owner decision, 18 Dec 2026, ALP-945, relaxing D9).
+  await expect(page.getByTestId("diagnostics-consent-search-badge")).toBeVisible();
+  await page.getByTestId("diagnostics-consent-search-clear").click();
   await expect(page.getByTestId("diagnostics-consent-search")).not.toBeChecked();
 });
 

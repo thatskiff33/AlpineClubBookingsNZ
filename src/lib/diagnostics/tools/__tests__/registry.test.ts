@@ -1921,6 +1921,118 @@ describe("ADR-004 §1 consent declarations (#2785)", () => {
   );
 
   /**
+   * WHICH SEARCH HITS MAY JOIN A QUESTION (owner decision, 18 Dec 2026, ALP-945).
+   *
+   * With the search tick on, the hit of an EXACT search may be read by the per-record
+   * tools — and it is the assistant, not the operator, that chose it. So the list of
+   * modes that count as exact is pinned here mode by mode. Adding one is a decision
+   * about how far text the assistant read can steer it, and it has to be made in the
+   * diff, not inherited from a new enum value.
+   */
+  const SEARCH_HIT_CENSUS: Readonly<
+    Record<
+      string,
+      { field: string; kind: string; armArgKey: string; exactArms: readonly string[] }
+    >
+  > = {
+    [DIAGNOSTICS_BOOKING_SEARCH_TOOL_ID]: {
+      field: "bookingRef",
+      kind: "booking",
+      armArgKey: "kind",
+      exactArms: ["booking_id", "booking_reference"],
+    },
+    [DIAGNOSTICS_MEMBER_SEARCH_TOOL_ID]: {
+      field: "memberRef",
+      kind: "member",
+      armArgKey: "kind",
+      exactArms: ["member_id", "email_exact"],
+    },
+    [DIAGNOSTICS_FINANCE_PAYMENT_SEARCH_TOOL_ID]: {
+      field: "paymentRef",
+      kind: "payment",
+      armArgKey: "referenceKind",
+      exactArms: [
+        "payment_id",
+        "booking_id",
+        "booking_reference",
+        "stripe_payment_intent",
+        "stripe_charge",
+        "stripe_refund",
+        "xero_invoice_id",
+        "xero_invoice_number",
+      ],
+    },
+  };
+
+  /** The modes of each search whose hits must NEVER join, and why they are not exact. */
+  const NEVER_JOINING_ARMS: Readonly<Record<string, readonly string[]>> = {
+    // An owner and a span of lodge nights each name every booking that matches.
+    [DIAGNOSTICS_BOOKING_SEARCH_TOOL_ID]: ["owner_member_id", "lodge_nights"],
+    // A name prefix and a mobile number name whoever shares them.
+    [DIAGNOSTICS_MEMBER_SEARCH_TOOL_ID]: ["name_prefix", "mobile"],
+    // An internet-banking reference is text the payer typed.
+    [DIAGNOSTICS_FINANCE_PAYMENT_SEARCH_TOOL_ID]: ["bank_reference"],
+  };
+
+  it("pins which searches let a hit join, and by which exact modes (ALP-945)", () => {
+    const declaring = DIAGNOSTICS_TOOLS.filter(
+      (tool) => tool.searchHitRefs !== undefined,
+    );
+    expect(declaring.map((tool) => tool.id).sort()).toEqual(
+      Object.keys(SEARCH_HIT_CENSUS).sort(),
+    );
+    for (const tool of declaring) {
+      expect(tool.operatorOnly, tool.id).toBe(true);
+      expect(tool.searchHitRefs, tool.id).toEqual(SEARCH_HIT_CENSUS[tool.id]);
+    }
+    // The amount search has no exact mode at all: an amount names every payment of
+    // that size, so it declares nothing and its hits never join.
+    const searches = DIAGNOSTICS_TOOLS.filter((tool) => tool.operatorOnly === true);
+    expect(
+      searches
+        .filter((tool) => tool.searchHitRefs === undefined)
+        .map((tool) => tool.id),
+    ).toEqual([DIAGNOSTICS_FINANCE_AMOUNT_SEARCH_TOOL_ID]);
+  });
+
+  it("accounts for EVERY mode of a joining search as exact or never-joining (ALP-945)", () => {
+    // A mode added to a search's enum lands in neither list and fails here, so it
+    // cannot start joining — or silently not join — without being classified.
+    for (const [id, census] of Object.entries(SEARCH_HIT_CENSUS)) {
+      const tool = findDiagnosticsTool(id);
+      expect(tool, id).toBeDefined();
+      if (!tool) continue;
+      const property = tool.inputSchema.properties[census.armArgKey] as
+        | { enum?: unknown }
+        | undefined;
+      const accepted = property?.enum;
+      expect(Array.isArray(accepted), id).toBe(true);
+      expect([...(accepted as string[])].sort(), id).toEqual(
+        [...census.exactArms, ...(NEVER_JOINING_ARMS[id] ?? [])].sort(),
+      );
+    }
+  });
+
+  it.each(Object.keys(SEARCH_HIT_CENSUS))(
+    "%s projects the hit's own record id in the field it declares (ALP-945)",
+    (id) => {
+      const tool = findDiagnosticsTool(id);
+      expect(tool, id).toBeDefined();
+      if (!tool?.searchHitRefs) return;
+      // An id in every column comes back in the declared field, so the declaration
+      // names a field the projection really has…
+      const projected = tool.project(rowHoldingEverywhere(WIDEST_RECORD_ID));
+      expect(projected[tool.searchHitRefs.field], id).toBe(WIDEST_RECORD_ID);
+      // …and text in every column does not come back id-shaped, so nothing a person
+      // typed can be absorbed as a record.
+      const typed = tool.project(rowHoldingEverywhere(TYPED_TEXT_PROBE));
+      expect(String(typed[tool.searchHitRefs.field]), id).not.toMatch(
+        /^[a-z0-9]{20,40}$/,
+      );
+    },
+  );
+
+  /**
    * The registry-side half of the record-scope forcing function (#2785 delta review).
    *
    * `defineDiagnosticsTool` enforces the rule from the entry's ZOD schema at

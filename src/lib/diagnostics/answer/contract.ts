@@ -6,7 +6,7 @@
  * only; the schema and every server-side decision stay behind `route.ts`.
  *
  * THE CLIENT SENDS SELECTORS, NEVER FACTS. Everything in the request is either the
- * operator's own words, one of their two per-question ticks, or a pointer to the page
+ * operator's own words, one of their two consent ticks, or a pointer to the page
  * they are on. There is no field for a record's contents, a permission, an actor, a
  * role or a consent decision — those are established server-side on every request, and
  * a field that carried one would be a field an attacker could set. The owner's 3 Aug
@@ -14,11 +14,17 @@
  * only. The server must revalidate them, re-check current permissions and re-fetch only
  * the approved bounded projection."
  *
- * THE TICKS ARE PER REQUEST, AND THE WIRE SHAPE IS WHY THAT IS ENFORCEABLE (owner
- * decision D9, 12 Aug 2026). Both live on the request body, not in a cookie, a session
- * or a server-held conversation. The identical question tomorrow, or the next turn of
- * this conversation, carries whatever the operator ticked THEN — because there is
+ * THE TICKS ARE GRANTED PER REQUEST, AND THE WIRE SHAPE IS WHY THAT IS ENFORCEABLE
+ * (owner decision D9, 12 Aug 2026). Both live on the request body, not in a cookie, a
+ * session or a server-held conversation. The identical question tomorrow, or the next
+ * turn of this conversation, carries whatever the panel sends THEN — because there is
  * nowhere else for the value to have been kept.
+ *
+ * WHAT CHANGED ON 18 DEC 2026 (owner decision, ALP-945) IS THE PANEL, NOT THE WIRE.
+ * D9 also had the panel untick both boxes after every question. The owner relaxed
+ * that: a ticked box now stays ticked for the conversation, shown as a badge that
+ * clears it, and the panel sends it with each question. The server still keeps
+ * nothing and still decides each request on what that request carries.
  */
 
 import { adminMenuPath } from "@/lib/admin-menu-path";
@@ -63,8 +69,9 @@ export interface DiagnosticsAskRequest {
   /** In-memory conversation from the browser. Replayed as untrusted data only. */
   transcript: DiagnosticsAskTurn[];
   /**
-   * The operator's two per-question ticks. Both default OFF at every layer, and both
-   * cover THIS request only.
+   * The operator's two ticks. Both default OFF at every layer, and the server grants
+   * them for THIS request only: the panel holds a ticked box for the conversation
+   * (ALP-945) by sending it again with each question.
    */
   allowPeopleSearch: boolean;
   allowRecordPersonalDetails: boolean;
@@ -155,10 +162,21 @@ export interface DiagnosticsAskProvenance {
   hasCaveat: boolean;
   /** Something could not be read for want of an admin AREA. */
   hasPermissionWithheld: boolean;
-  /** Something was not read because the record was not included / details not ticked. */
+  /**
+   * Names, email addresses or typed text were not read because the personal-details
+   * box was not ticked (owner decision, 18 Dec 2026, ALP-945).
+   */
+  hasPersonalDetailsWithheld: boolean;
+  /** Something was not read because the record it is about is not part of the question. */
   hasConsentWithheld: boolean;
   /** A search was refused because the people-search tick was off. */
   hasSearchWithheld: boolean;
+  /**
+   * How many records an exact search added to this question (ALP-945). A count,
+   * never which: the line says the assistant read records the operator did not
+   * choose, and names none of them.
+   */
+  searchJoinedCount: number;
   /** At least one source returned only part of a longer result. */
   hasPartialEvidence: boolean;
   /** Evidence was read earlier in this conversation and may have moved on. */

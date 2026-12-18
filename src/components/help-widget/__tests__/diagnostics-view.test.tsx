@@ -6,15 +6,18 @@
  * Two of these tests are the UI half of a server-side security decision, and they are
  * the reason this file exists rather than a screenshot:
  *
- *  - D9: both consent ticks appear on EVERY question and start unticked. AID-7a grants
- *    both permissions per REQUEST, so a tick that survived a send would be the UI
- *    claiming an authority the gate never gave it.
+ *  - The ticks (owner decision, 18 Dec 2026, ALP-945, relaxing D9): both start
+ *    unticked, and a ticked one HOLDS for the conversation. The server still grants
+ *    per request, so a held tick has to be sent again with every question and has to
+ *    be on screen, as a badge with its own Clear, for as long as it is held. A tick
+ *    that held without a badge would be a permission nobody can see.
  *  - D10: the collapsed provenance line always carries the caveat.
  */
 
 import { fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { DiagnosticsRecordButton } from "@/components/help-widget/diagnostics-record-button";
 import { HelpWidget } from "@/components/help-widget/help-widget";
 import {
   HelpWidgetProvider,
@@ -23,6 +26,11 @@ import {
 } from "@/components/help-widget/help-widget-context";
 import type { HelpPageContent } from "@/lib/help/types";
 import type { DiagnosticsAskResponse } from "@/lib/diagnostics/answer/contract";
+import {
+  DIAGNOSTICS_CONSENT_COPY,
+  DIAGNOSTICS_SUBJECT_COPY,
+  diagnosticsRecordButtonLabel,
+} from "@/lib/diagnostics/consent-copy";
 
 const mocks = vi.hoisted(() => ({ pathname: "/admin/bookings/abc" }));
 vi.mock("next/navigation", () => ({ usePathname: () => mocks.pathname }));
@@ -44,8 +52,10 @@ function answered(overrides: Partial<DiagnosticsAskResponse> = {}) {
       line: "Read from Booking blockers, just now.",
       hasCaveat: false,
       hasPermissionWithheld: false,
+      hasPersonalDetailsWithheld: false,
       hasConsentWithheld: false,
       hasSearchWithheld: false,
+      searchJoinedCount: 0,
       hasPartialEvidence: false,
       hasStaleEvidence: false,
       withheldAreas: [],
@@ -133,8 +143,24 @@ describe("the tab exists only where the server granted it (#2378, Q6)", () => {
   });
 });
 
-describe("the consent ticks are per question (#2378, D9)", () => {
-  it("both start unticked", () => {
+const BUDGET_REFUSAL = {
+  ok: true,
+  status: 200,
+  json: async () => ({
+    status: "blocked",
+    reason: "budget_exhausted",
+    message: "Diagnostics has reached this month's spending limit.",
+  }),
+};
+
+/** The two ticks, by the name each test id and each request field uses. */
+const TICKS = [
+  { tick: "search", field: "allowPeopleSearch", other: "allowRecordPersonalDetails" },
+  { tick: "record", field: "allowRecordPersonalDetails", other: "allowPeopleSearch" },
+] as const;
+
+describe("the consent ticks hold for the conversation (ALP-945, relaxing D9)", () => {
+  it("both start unticked, under a legend that says how long a tick lasts", () => {
     renderWidget();
     openDiagnostics();
     expect(
@@ -143,33 +169,126 @@ describe("the consent ticks are per question (#2378, D9)", () => {
     expect(
       (screen.getByTestId("diagnostics-consent-record") as HTMLInputElement).checked,
     ).toBe(false);
+    expect(screen.getByText(DIAGNOSTICS_CONSENT_COPY.legend)).toBeTruthy();
+    // No badge claims a permission nobody gave.
+    expect(screen.queryByTestId("diagnostics-consent-search-badge")).toBeNull();
+    expect(screen.queryByTestId("diagnostics-consent-record-badge")).toBeNull();
   });
 
-  it("sends exactly what was ticked, and RESETS both afterwards", async () => {
+  it.each(TICKS)(
+    "keeps the $tick tick across a send and a follow-up",
+    async ({ tick, field, other }) => {
+      renderWidget();
+      openDiagnostics();
+
+      fireEvent.click(screen.getByTestId(`diagnostics-consent-${tick}`));
+      await ask("who is on this booking?");
+      expect(sentBody(0)[field]).toBe(true);
+      expect(sentBody(0)[other]).toBe(false);
+      expect(sentBody(0).pathname).toBe("/admin/bookings/abc");
+
+      // THE RULE. The answer has arrived and the tick is still on, in the open: the
+      // box is gone and a badge with its own Clear stands in its place.
+      await screen.findByTestId("diagnostics-message-assistant");
+      expect(screen.getByTestId(`diagnostics-consent-${tick}-badge`).textContent).toContain(
+        DIAGNOSTICS_CONSENT_COPY[tick].badge,
+      );
+      expect(screen.queryByTestId(`diagnostics-consent-${tick}`)).toBeNull();
+
+      // The server grants per request, so the follow-up has to carry it again — and
+      // still must not carry the tick nobody gave.
+      await ask("and who paid?", 2);
+      expect(sentBody(1)[field]).toBe(true);
+      expect(sentBody(1)[other]).toBe(false);
+      expect(screen.getByTestId(`diagnostics-consent-${tick}-badge`)).toBeTruthy();
+    },
+  );
+
+  it.each(TICKS)(
+    "clears the $tick tick on its OWN badge, and leaves the other one on",
+    async ({ tick, field, other }) => {
+      const otherTick = tick === "search" ? "record" : "search";
+      renderWidget();
+      openDiagnostics();
+      fireEvent.click(screen.getByTestId("diagnostics-consent-search"));
+      fireEvent.click(screen.getByTestId("diagnostics-consent-record"));
+
+      const clear = screen.getByTestId(`diagnostics-consent-${tick}-clear`);
+      // Two buttons that both say "Clear" are told apart by their accessible names.
+      expect(clear.getAttribute("aria-label")).toBe(
+        DIAGNOSTICS_CONSENT_COPY[tick].clearLabel,
+      );
+      fireEvent.click(clear);
+
+      // Back to an unticked box, and the other badge has not moved.
+      expect(
+        (screen.getByTestId(`diagnostics-consent-${tick}`) as HTMLInputElement).checked,
+      ).toBe(false);
+      expect(screen.queryByTestId(`diagnostics-consent-${tick}-badge`)).toBeNull();
+      expect(screen.getByTestId(`diagnostics-consent-${otherTick}-badge`)).toBeTruthy();
+
+      await ask("who is on this booking?");
+      expect(sentBody(0)[field]).toBe(false);
+      expect(sentBody(0)[other]).toBe(true);
+    },
+  );
+
+  it("clears BOTH ticks on Start again, and the next question carries neither", async () => {
+    renderWidget();
+    openDiagnostics();
+    fireEvent.click(screen.getByTestId("diagnostics-consent-search"));
+    fireEvent.click(screen.getByTestId("diagnostics-consent-record"));
+    await ask("who is on this booking?");
+    await screen.findByTestId("diagnostics-message-assistant");
+
+    fireEvent.click(screen.getByRole("button", { name: "Start again" }));
+
+    expect(screen.queryByTestId("diagnostics-consent-search-badge")).toBeNull();
+    expect(screen.queryByTestId("diagnostics-consent-record-badge")).toBeNull();
+    expect(screen.queryByTestId("diagnostics-message-assistant")).toBeNull();
+
+    await ask("why is this pending?", 2);
+    expect(sentBody(1).allowPeopleSearch).toBe(false);
+    expect(sentBody(1).allowRecordPersonalDetails).toBe(false);
+    expect(sentBody(1).transcript).toEqual([]);
+  });
+
+  it("offers Start again as soon as a tick is held, before any question", () => {
+    // A held tick with no turn yet is still something to clear, and "Start again
+    // clears both" is the sentence the docs give the operator.
+    renderWidget();
+    openDiagnostics();
+    const startAgain = screen.getByRole("button", {
+      name: "Start again",
+    }) as HTMLButtonElement;
+    expect(startAgain.disabled).toBe(true);
+
+    fireEvent.click(screen.getByTestId("diagnostics-consent-record"));
+    expect(startAgain.disabled).toBe(false);
+
+    fireEvent.click(startAgain);
+    expect(screen.queryByTestId("diagnostics-consent-record-badge")).toBeNull();
+    expect(startAgain.disabled).toBe(true);
+  });
+
+  it("keeps keyboard focus on the control that replaced the one just used", async () => {
+    // Ticking a box removes it and Clear removes the badge. Without the swap a
+    // keyboard operator's focus falls to <body> on the control they just used.
     renderWidget();
     openDiagnostics();
 
     fireEvent.click(screen.getByTestId("diagnostics-consent-search"));
-    fireEvent.change(screen.getByTestId("diagnostics-input"), {
-      target: { value: "who is on this booking?" },
-    });
-    fireEvent.click(screen.getByTestId("diagnostics-send"));
-
-    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
-    const body = JSON.parse(
-      (fetch as unknown as { mock: { calls: [string, { body: string }][] } }).mock
-        .calls[0][1].body,
-    );
-    expect(body.allowPeopleSearch).toBe(true);
-    expect(body.allowRecordPersonalDetails).toBe(false);
-    expect(body.pathname).toBe("/admin/bookings/abc");
-
-    // THE RULE. The server granted people-search for THAT request only, so the box
-    // must be empty again before the next one.
     await waitFor(() =>
-      expect(
-        (screen.getByTestId("diagnostics-consent-search") as HTMLInputElement).checked,
-      ).toBe(false),
+      expect(document.activeElement).toBe(
+        screen.getByTestId("diagnostics-consent-search-clear"),
+      ),
+    );
+
+    fireEvent.click(screen.getByTestId("diagnostics-consent-search-clear"));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByTestId("diagnostics-consent-search"),
+      ),
     );
   });
 
@@ -211,39 +330,151 @@ describe("the consent ticks are per question (#2378, D9)", () => {
     expect(screen.queryByText(/Check your connection/)).toBeNull();
   });
 
-  it("resets the ticks even when the question was REFUSED", async () => {
-    // The worst version of getting this wrong: the operator retries, and a permission
-    // they granted for a question that never ran is silently reused for the next one.
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue({
-        ok: true,
-        status: 200,
-        json: async () => ({
-          status: "blocked",
-          reason: "budget_exhausted",
-          message: "Diagnostics has reached this month's spending limit.",
-        }),
-      }),
-    );
+  it("keeps a held tick when the question was REFUSED, where the operator can see it", async () => {
+    // D9 reset here so a permission given for a question that never ran was not
+    // reused silently. It is now reused in the open: the badge is still on screen,
+    // so the operator retrying can see what the retry will carry, and clear it.
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(BUDGET_REFUSAL));
     renderWidget();
     openDiagnostics();
 
     fireEvent.click(screen.getByTestId("diagnostics-consent-search"));
-    fireEvent.change(screen.getByTestId("diagnostics-input"), {
-      target: { value: "who is on this booking?" },
-    });
-    fireEvent.click(screen.getByTestId("diagnostics-send"));
+    await ask("who is on this booking?");
 
+    // A spent budget disables the input for the rest of the session.
     await waitFor(() =>
       expect(
-        (screen.getByTestId("diagnostics-consent-search") as HTMLInputElement).checked,
-      ).toBe(false),
+        (screen.getByTestId("diagnostics-input") as HTMLTextAreaElement).disabled,
+      ).toBe(true),
     );
-    // And a spent budget disables the input for the rest of the session.
+    expect(screen.getByTestId("diagnostics-consent-search-badge")).toBeTruthy();
+    // And Clear still works with the box disabled.
+    fireEvent.click(screen.getByTestId("diagnostics-consent-search-clear"));
+    expect(screen.queryByTestId("diagnostics-consent-search-badge")).toBeNull();
+  });
+});
+
+/** A stand-in for a wired list: two rows, each offering its own record. */
+function renderWidgetWithRows() {
+  const tree = () => (
+    <HelpWidgetProvider>
+      <DiagnosticsRecordButton recordId="bk-one" subject="booking BK-1041" />
+      <DiagnosticsRecordButton recordId="bk-two" subject="booking BK-1042" />
+      <HelpWidget
+        surface="admin"
+        llmEnabled={false}
+        resolveHelp={() => CONTENT}
+        diagnostics={{ moduleEnabled: true }}
+      />
+    </HelpWidgetProvider>
+  );
+  const { rerender } = render(tree());
+  return { rerender: () => rerender(tree()) };
+}
+
+describe("the panel says which record the next question is about (ALP-945)", () => {
+  it("shows no subject until a record is chosen", () => {
+    mocks.pathname = "/admin/bookings";
+    renderWidget();
+    openDiagnostics();
+    expect(screen.queryByTestId("diagnostics-subject")).toBeNull();
+  });
+
+  it("names the chosen row in the row's own words, and says what choosing it allows", async () => {
+    mocks.pathname = "/admin/bookings";
+    renderWidgetWithRows();
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: diagnosticsRecordButtonLabel("booking BK-1042"),
+      }),
+    );
+
+    const subject = await screen.findByTestId("diagnostics-subject");
+    expect(subject.textContent).toContain(
+      `${DIAGNOSTICS_SUBJECT_COPY.prefix} booking BK-1042`,
+    );
+    // Choosing is the consent, so the chip says what was just allowed.
+    expect(subject.textContent).toContain(DIAGNOSTICS_SUBJECT_COPY.hint);
     expect(
-      (screen.getByTestId("diagnostics-input") as HTMLTextAreaElement).disabled,
-    ).toBe(true);
+      screen.getByTestId("diagnostics-subject-clear").getAttribute("aria-label"),
+    ).toBe(DIAGNOSTICS_SUBJECT_COPY.clearLabel("booking BK-1042"));
+  });
+
+  it("keeps the row's words in the browser: the request carries the id alone", async () => {
+    mocks.pathname = "/admin/bookings";
+    renderWidgetWithRows();
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: diagnosticsRecordButtonLabel("booking BK-1042"),
+      }),
+    );
+    await screen.findByTestId("diagnostics-subject");
+    await ask("why is this stuck?");
+    expect(sentBody().recordId).toBe("bk-two");
+    expect(JSON.stringify(sentBody())).not.toContain("BK-1042");
+  });
+
+  it("stops asking about the record on Clear, without touching a held tick", async () => {
+    mocks.pathname = "/admin/bookings";
+    renderWidgetWithRows();
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: diagnosticsRecordButtonLabel("booking BK-1041"),
+      }),
+    );
+    await screen.findByTestId("diagnostics-subject");
+    fireEvent.click(screen.getByTestId("diagnostics-consent-record"));
+
+    fireEvent.click(screen.getByTestId("diagnostics-subject-clear"));
+    expect(screen.queryByTestId("diagnostics-subject")).toBeNull();
+    // The record and the tick are separate controls, each with its own Clear.
+    expect(screen.getByTestId("diagnostics-consent-record-badge")).toBeTruthy();
+
+    await ask("why is this list short?");
+    expect(sentBody().recordId).toBeUndefined();
+    expect(sentBody().allowRecordPersonalDetails).toBe(true);
+  });
+
+  it("keeps a held tick when a DIFFERENT record is chosen, and shows both", async () => {
+    // What the personal-details description warns about: the tick covers a record
+    // chosen later in the conversation. The badge is the control, so it must still
+    // be on screen beside the new subject.
+    mocks.pathname = "/admin/bookings";
+    renderWidgetWithRows();
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: diagnosticsRecordButtonLabel("booking BK-1041"),
+      }),
+    );
+    await screen.findByTestId("diagnostics-subject");
+    fireEvent.click(screen.getByTestId("diagnostics-consent-record"));
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: diagnosticsRecordButtonLabel("booking BK-1042"),
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("diagnostics-subject").textContent).toContain(
+        "booking BK-1042",
+      ),
+    );
+    expect(screen.getByTestId("diagnostics-consent-record-badge")).toBeTruthy();
+  });
+
+  it("names a record the ADDRESS carries, with no Clear", () => {
+    // The owner's answer: a member's own page is the selection, and the way to stop
+    // asking about that member is to leave their page.
+    mocks.pathname = "/admin/members/clxmember0000000000000001";
+    renderWidget();
+    openDiagnostics();
+    const subject = screen.getByTestId("diagnostics-subject");
+    expect(subject.textContent).toContain(
+      `${DIAGNOSTICS_SUBJECT_COPY.prefix} ${DIAGNOSTICS_SUBJECT_COPY.pageRecord("member")}`,
+    );
+    expect(screen.queryByTestId("diagnostics-subject-clear")).toBeNull();
+    // The member's id is in the address; it is not repeated into the panel.
+    expect(subject.textContent).not.toContain("clxmember0000000000000001");
   });
 });
 

@@ -30,9 +30,16 @@
  * selector; `resolveDiagnosticsPageContext` then re-validates that selector, re-reads
  * the caller's authority and re-fetches the record. This module cannot widen anyone's
  * access because nothing downstream trusts its output.
+ *
+ * THE BROWSER MAY RUN IT TOO, TO LABEL ITS OWN PANEL (ALP-945), which is why this
+ * module no longer imports `server-only`. The Diagnostics panel shows "Asking about:
+ * the member on this page" when the address names a record, and it finds that out
+ * here rather than with a second matcher that could disagree with this one
+ * (`INV-SSOT`). Nothing the browser derives this way is SENT: the request body has
+ * no route key and no record kind, so the argument above is untouched — the server
+ * still matches the address itself and still picks the kind. The registry this reads
+ * is already imported by client pages, so no new data reaches the bundle.
  */
-
-import "server-only";
 
 import {
   DIAGNOSTICS_PAGE_CONTEXT_ROUTES,

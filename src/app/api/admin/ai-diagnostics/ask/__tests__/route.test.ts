@@ -51,7 +51,10 @@ vi.mock("@/lib/ai-diagnostics-usage", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/ai-diagnostics-usage")),
   isDiagnosticsMeteringHealthy: mocks.meteringHealthy,
 }));
-vi.mock("@/lib/diagnostics/page-context/authorize", () => ({
+// PARTIAL: the route's provenance line asks the REAL registry what this caller's
+// areas reach (`summariseDiagnosticsWithheld`), and that reads the real area predicate.
+vi.mock("@/lib/diagnostics/page-context/authorize", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/diagnostics/page-context/authorize")),
   readFreshAdminPermissionMatrix: mocks.freshMatrix,
 }));
 vi.mock("@/lib/diagnostics/page-context/resolve", () => ({
@@ -66,12 +69,15 @@ vi.mock("@/lib/diagnostics/knowledge/load", () => ({
 vi.mock("@/lib/observability-bridge", () => ({ reportAiError: vi.fn() }));
 
 import { POST } from "../route";
+import { DIAGNOSTICS_PROVENANCE_CAVEATS } from "@/lib/diagnostics/answer/provenance";
 import { DIAGNOSTICS_PAGE_CONTEXT_BOUNDS } from "@/lib/diagnostics/page-context/types";
+import { DIAGNOSTICS_NO_TOOLS_AVAILABLE_NOTICE } from "@/lib/diagnostics/tools/definitions";
 
 const OK_SUMMARY = {
   complete: true,
   hasWithheldEvidence: false,
   withheldAreas: [],
+  hasPersonalDetailsWithheld: false,
   hasConsentWithheld: false,
   hasSearchWithheld: false,
   hasAuthoritativeBlocker: false,
@@ -542,6 +548,127 @@ describe("a good answer carries its provenance (#2378, D10)", () => {
     });
     expect(typeof json.provenance.line).toBe("string");
     expect(json.provenance.line.length).toBeGreaterThan(0);
+  });
+});
+
+describe("the line says which control would have allowed a read (ALP-945)", () => {
+  const NO_RECORD = {
+    schemaVersion: 1,
+    status: "resolved",
+    reason: null,
+    route: { key: "admin.bookings", pathname: "/admin/bookings", label: "Bookings" },
+    selection: {},
+    record: null,
+    omissions: [],
+    observedAt: "2026-08-13T00:00:00.000Z",
+    audit: {},
+  };
+  const ALL_AREAS = {
+    bookings: "view",
+    membership: "view",
+    finance: "view",
+    lodge: "view",
+    content: "view",
+    support: "view",
+  };
+
+  it("names the record button and the search tick when the question had no record", async () => {
+    // Nothing was refused — the per-record tools were never offered — so before this
+    // the answer was silent about why it read no record at all.
+    mocks.freshMatrix.mockResolvedValue({ ok: true, matrix: ALL_AREAS });
+    mocks.resolveContext.mockResolvedValue(NO_RECORD);
+    const json = await (
+      await POST(request(body({ pathname: "/admin/bookings" })))
+    ).json();
+    expect(json.provenance.line).toContain(
+      DIAGNOSTICS_PROVENANCE_CAVEATS.noRecordChosenButtonOrSearch,
+    );
+    // It is a hint, not a hole in the answer: a general question needs no record.
+    expect(json.provenance.hasCaveat).toBe(false);
+  });
+
+  it("does not send the operator to a record button on a page that has none", async () => {
+    mocks.freshMatrix.mockResolvedValue({ ok: true, matrix: ALL_AREAS });
+    mocks.resolveContext.mockResolvedValue({ ...NO_RECORD, route: null });
+    const json = await (
+      await POST(request(body({ pathname: "/admin/health" })))
+    ).json();
+    expect(json.provenance.line).toContain(
+      DIAGNOSTICS_PROVENANCE_CAVEATS.noRecordChosenSearch,
+    );
+    expect(json.provenance.line).not.toContain(
+      DIAGNOSTICS_PROVENANCE_CAVEATS.noRecordChosenButtonOrSearch,
+    );
+  });
+
+  it("says nothing about a record once one was chosen", async () => {
+    mocks.freshMatrix.mockResolvedValue({ ok: true, matrix: ALL_AREAS });
+    const json = await (await POST(request())).json();
+    for (const caveat of Object.values(DIAGNOSTICS_PROVENANCE_CAVEATS)) {
+      expect(json.provenance.line).not.toContain(caveat);
+    }
+  });
+
+  it("says so when the caller's access reaches no diagnostics data at all", async () => {
+    // `lodge:edit` alone reaches no diagnostics tool.
+    mocks.freshMatrix.mockResolvedValue({
+      ok: true,
+      matrix: {
+        bookings: "none",
+        membership: "none",
+        finance: "none",
+        lodge: "edit",
+        content: "none",
+        support: "none",
+      },
+    });
+    mocks.resolveContext.mockResolvedValue(NO_RECORD);
+    const json = await (await POST(request())).json();
+    expect(json.provenance.line).toBe(DIAGNOSTICS_NO_TOOLS_AVAILABLE_NOTICE);
+    expect(json.provenance.hasCaveat).toBe(true);
+    // And it never tells a caller with no search tool to tick search.
+    expect(json.provenance.line).not.toContain("tick");
+  });
+
+  it("counts the records a search added, from the ledger the loop used", async () => {
+    mocks.freshMatrix.mockResolvedValue({ ok: true, matrix: ALL_AREAS });
+    mocks.resolveContext.mockResolvedValue(NO_RECORD);
+    mocks.runAnswer.mockImplementation(async ({ consent }) => {
+      // What `invoke.ts` does after an exact search returns: the ledger this
+      // question was given is the one that grows.
+      consent.absorbSearchHits({
+        tool: {
+          searchHitRefs: {
+            field: "bookingRef",
+            kind: "booking",
+            armArgKey: "kind",
+            exactArms: ["booking_reference"],
+          },
+        },
+        acceptedArgs: { kind: "booking_reference" },
+        rows: [{ bookingRef: "clx0123456789abcdefgh" }],
+      });
+      return {
+        ok: true,
+        answer: "Found it.",
+        truncated: false,
+        sources: [],
+        summary: OK_SUMMARY,
+        roundsUsed: 2,
+      };
+    });
+    const json = await (
+      await POST(request(body({ pathname: "/admin/bookings", allowPeopleSearch: true })))
+    ).json();
+    expect(json.provenance.searchJoinedCount).toBe(1);
+    expect(json.provenance.line).toContain("1 record found by search");
+
+    // With the tick off the same hit joins nothing, and the line says nothing.
+    const off = await (
+      await POST(request(body({ pathname: "/admin/bookings" })))
+    ).json();
+    expect(off.provenance.searchJoinedCount).toBe(0);
+    expect(off.provenance.line).not.toContain("found by search");
   });
 });
 

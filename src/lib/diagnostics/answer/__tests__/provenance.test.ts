@@ -14,7 +14,16 @@
 import { describe, expect, it } from "vitest";
 
 import { summariseDiagnosticCase, type DiagnosticCase } from "../../case/case";
-import { buildDiagnosticsProvenance } from "../provenance";
+import {
+  DIAGNOSTICS_CONSENT_COPY,
+  DIAGNOSTICS_RECORD_BUTTON_LABEL,
+} from "../../consent-copy";
+import { DIAGNOSTICS_NO_TOOLS_AVAILABLE_NOTICE } from "../../tools/definitions";
+import {
+  DIAGNOSTICS_PROVENANCE_CAVEATS,
+  buildDiagnosticsProvenance,
+  diagnosticsSearchJoinedCaveat,
+} from "../provenance";
 import type { DiagnosticsAskSource } from "../contract";
 import {
   DIAGNOSTICS_EVIDENCE_STATES,
@@ -171,7 +180,34 @@ describe("the caveat is never dropped from the collapsed line (#2378, D10)", () 
       now: NOW,
     });
     expect(provenance.hasConsentWithheld).toBe(true);
-    expect(provenance.line).toContain("did not include it");
+    expect(provenance.hasPersonalDetailsWithheld).toBe(false);
+    // The control that would allow it, by the name on the control (ALP-945).
+    expect(provenance.line).toContain(DIAGNOSTICS_PROVENANCE_CAVEATS.recordNotIncluded);
+    expect(provenance.line).toContain(`“${DIAGNOSTICS_RECORD_BUTTON_LABEL}”`);
+    expect(provenance.line).not.toContain(DIAGNOSTICS_CONSENT_COPY.record.label);
+    expect(provenance.withheldAreas).toEqual([]);
+  });
+
+  it("names the PERSONAL-DETAILS tick when names were held back (ALP-945)", () => {
+    // The record was part of the question and its state was read; a tool that returns
+    // names was refused. The line has to say which box would have let it run, in the
+    // words on the box.
+    const provenance = buildDiagnosticsProvenance({
+      sources: [source("ok"), source("personal_details_required")],
+      summary: summariseDiagnosticCase(
+        caseWith([{ state: "ok" }, { state: "personal_details_required" }]),
+      ),
+      roundsUsed: 2,
+      now: NOW,
+    });
+    expect(provenance.hasCaveat).toBe(true);
+    expect(provenance.hasPersonalDetailsWithheld).toBe(true);
+    expect(provenance.hasConsentWithheld).toBe(false);
+    expect(provenance.line).toContain(
+      DIAGNOSTICS_PROVENANCE_CAVEATS.personalDetailsWithheld,
+    );
+    expect(provenance.line).toContain(`“${DIAGNOSTICS_CONSENT_COPY.record.label}”`);
+    expect(provenance.line).not.toContain(DIAGNOSTICS_RECORD_BUTTON_LABEL);
     expect(provenance.withheldAreas).toEqual([]);
   });
 
@@ -183,7 +219,8 @@ describe("the caveat is never dropped from the collapsed line (#2378, D10)", () 
       now: NOW,
     });
     expect(provenance.hasSearchWithheld).toBe(true);
-    expect(provenance.line).toContain("search was not allowed");
+    expect(provenance.line).toContain(DIAGNOSTICS_PROVENANCE_CAVEATS.searchWithheld);
+    expect(provenance.line).toContain(`“${DIAGNOSTICS_CONSENT_COPY.search.label}”`);
     expect(provenance.withheldAreas).toEqual([]);
   });
 
@@ -254,8 +291,170 @@ describe("the caveat is never dropped from the collapsed line (#2378, D10)", () 
       now: NOW,
     });
     expect(provenance.line).toContain("admin access");
-    expect(provenance.line).toContain("search was not allowed");
+    expect(provenance.line).toContain(DIAGNOSTICS_PROVENANCE_CAVEATS.searchWithheld);
     expect(provenance.line).toContain("longer result");
+  });
+});
+
+describe("the line names the control that would have allowed a read (ALP-945)", () => {
+  const EMPTY = summariseDiagnosticCase(caseWith([]));
+
+  function withheld(
+    overrides: Partial<{
+      noDataAccess: boolean;
+      noRecordChosen: boolean;
+      searchOff: boolean;
+      pageTakesRecord: boolean;
+    }>,
+  ) {
+    return {
+      noDataAccess: false,
+      noRecordChosen: false,
+      searchOff: false,
+      pageTakesRecord: false,
+      ...overrides,
+    };
+  }
+
+  it("names every control by the shared label, never a retyped one", () => {
+    // The mutation this pins: a caveat that hard-codes its own wording for a control
+    // sends the operator looking for a box that is not on the screen.
+    const tick = `“${DIAGNOSTICS_CONSENT_COPY.record.label}”`;
+    const search = `“${DIAGNOSTICS_CONSENT_COPY.search.label}”`;
+    const button = `“${DIAGNOSTICS_RECORD_BUTTON_LABEL}”`;
+    const caveats = DIAGNOSTICS_PROVENANCE_CAVEATS;
+    expect(caveats.personalDetailsWithheld).toContain(tick);
+    expect(caveats.recordNotIncluded).toContain(button);
+    expect(caveats.searchWithheld).toContain(search);
+    expect(caveats.noRecordChosenButtonOrSearch).toContain(button);
+    expect(caveats.noRecordChosenButtonOrSearch).toContain(search);
+    expect(caveats.noRecordChosenButton).toContain(button);
+    expect(caveats.noRecordChosenButton).not.toContain(search);
+    expect(caveats.noRecordChosenSearch).toContain(search);
+    expect(caveats.noRecordChosenElsewhere).not.toContain(search);
+    // And the only quoted names anywhere in them are those three.
+    for (const caveat of Object.values(caveats)) {
+      for (const quoted of caveat.match(/“[^”]*”/g) ?? []) {
+        expect([tick, search, button], caveat).toContain(quoted);
+      }
+    }
+  });
+
+  it("says which control would have given a record-less question a record", () => {
+    const cases = [
+      {
+        given: { pageTakesRecord: true, searchOff: true },
+        expected: DIAGNOSTICS_PROVENANCE_CAVEATS.noRecordChosenButtonOrSearch,
+      },
+      {
+        given: { pageTakesRecord: true, searchOff: false },
+        expected: DIAGNOSTICS_PROVENANCE_CAVEATS.noRecordChosenButton,
+      },
+      {
+        given: { pageTakesRecord: false, searchOff: true },
+        expected: DIAGNOSTICS_PROVENANCE_CAVEATS.noRecordChosenSearch,
+      },
+      {
+        given: { pageTakesRecord: false, searchOff: false },
+        expected: DIAGNOSTICS_PROVENANCE_CAVEATS.noRecordChosenElsewhere,
+      },
+    ];
+    for (const { given, expected } of cases) {
+      const provenance = buildDiagnosticsProvenance({
+        sources: [],
+        summary: EMPTY,
+        roundsUsed: 1,
+        withheld: withheld({ noRecordChosen: true, ...given }),
+        now: NOW,
+      });
+      expect(provenance.line, JSON.stringify(given)).toBe(
+        `No live data was read — this answer is based on the deployed code and the page you are on — ${expected}.`,
+      );
+      // A HINT, NOT A HOLE. Asking a general question with no record is the ordinary
+      // case; a warning mark on every such answer teaches operators to ignore it.
+      expect(provenance.hasCaveat, JSON.stringify(given)).toBe(false);
+    }
+  });
+
+  it("says nothing about choosing a record when the question had one", () => {
+    const provenance = buildDiagnosticsProvenance({
+      sources: [source("ok")],
+      summary: summariseDiagnosticCase(caseWith([{ state: "ok" }])),
+      roundsUsed: 1,
+      withheld: withheld({ searchOff: true, pageTakesRecord: true }),
+      now: NOW,
+    });
+    expect(provenance.hasCaveat).toBe(false);
+    expect(provenance.line).toBe("Read from Booking blockers, just now.");
+  });
+
+  it("says the caller's access reaches no data, and sends them to no tick", () => {
+    const provenance = buildDiagnosticsProvenance({
+      sources: [],
+      summary: EMPTY,
+      roundsUsed: 1,
+      // Flags a no-access caller cannot actually have, to pin that the line ignores
+      // them rather than pointing at a control that cannot help.
+      withheld: withheld({
+        noDataAccess: true,
+        noRecordChosen: true,
+        searchOff: true,
+        pageTakesRecord: true,
+      }),
+      now: NOW,
+    });
+    expect(provenance.hasCaveat).toBe(true);
+    expect(provenance.line).toBe(DIAGNOSTICS_NO_TOOLS_AVAILABLE_NOTICE);
+  });
+
+  it("counts the records a search added, and never says which", () => {
+    const one = buildDiagnosticsProvenance({
+      sources: [source("ok")],
+      summary: summariseDiagnosticCase(caseWith([{ state: "ok" }])),
+      roundsUsed: 2,
+      searchJoinedCount: 1,
+      now: NOW,
+    });
+    expect(one.searchJoinedCount).toBe(1);
+    expect(one.line).toBe(
+      `Read from Booking blockers, just now — ${diagnosticsSearchJoinedCaveat(1)}.`,
+    );
+    expect(diagnosticsSearchJoinedCaveat(1)).toContain("1 record found by search");
+    expect(diagnosticsSearchJoinedCaveat(3)).toContain("3 records found by search");
+    // Telling the operator the assistant read something they did not choose is
+    // information, not a defect in the answer.
+    expect(one.hasCaveat).toBe(false);
+
+    const none = buildDiagnosticsProvenance({
+      sources: [source("ok")],
+      summary: summariseDiagnosticCase(caseWith([{ state: "ok" }])),
+      roundsUsed: 1,
+      searchJoinedCount: 0,
+      now: NOW,
+    });
+    expect(none.searchJoinedCount).toBe(0);
+    expect(none.line).not.toContain("found by search");
+  });
+
+  it("never carries a record id or a tool id into the line", () => {
+    const provenance = buildDiagnosticsProvenance({
+      sources: [
+        source("personal_details_required", { toolId: "diagnostics.booking_summary" }),
+        source("consent_required", { toolId: "diagnostics.member_summary" }),
+      ],
+      summary: summariseDiagnosticCase(
+        caseWith([
+          { state: "personal_details_required" },
+          { state: "consent_required" },
+        ]),
+      ),
+      roundsUsed: 2,
+      searchJoinedCount: 2,
+      withheld: withheld({ searchOff: true, pageTakesRecord: true }),
+      now: NOW,
+    });
+    expect(provenance.line).not.toMatch(/diagnostics\./);
+    expect(provenance.line).not.toMatch(/[a-z0-9]{20,40}/);
   });
 });
 

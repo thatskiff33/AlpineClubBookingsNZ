@@ -55,6 +55,23 @@ export function diagnosticsRecordButtonLabel(subject: string): string {
 }
 
 /**
+ * The panel's "Asking about" chip: which record the next question is about.
+ *
+ * It is the visible half of "choosing a record is consent to read its state" — the
+ * operator can see what they chose, and clear it. `hint` says what choosing it
+ * allows and what still needs a tick, in the words of the tick's own label.
+ */
+export const DIAGNOSTICS_SUBJECT_COPY = {
+  prefix: "Asking about:",
+  hint: "Choosing it is enough for the assistant to read its state: statuses, dates, amounts and record ids. No tick needed.",
+  clear: "Clear",
+  /** A record the ADDRESS names, such as a member's own page. It has no Clear. */
+  pageRecord: (kind: string): string => `the ${kind} on this page`,
+  /** The Clear button's accessible name. */
+  clearLabel: (subject: string): string => `Stop asking about ${subject}`,
+} as const;
+
+/**
  * Operator-facing copy for the two conversation ticks (ADR-004 §1).
  *
  * `label` is the checkbox. `description` is the helper under it. `badge` is what the
@@ -95,12 +112,16 @@ export const DIAGNOSTICS_CONSENT_COPY = {
      * while ticking this one produces member lists with real first and last names.
      *
      * AND IT SAYS WHO CHOOSES (ALP-945). With this on, a record found by its exact
-     * reference, id or email address joins the question as if the operator had chosen
-     * it, and the assistant picks which. That is the owner's accepted trade, and it
-     * is only an informed one if the checkbox says so.
+     * reference, id or email address joins the question, and the assistant picks
+     * which. That is the owner's accepted trade, and it is only an informed one if
+     * the checkbox says so. It also says the two bounds: the count, and that a found
+     * record follows no links.
      */
-    description: `Off by default, and once ticked it stays on for this conversation until you clear it. Leave it off and you choose every record yourself; the assistant can then only read the ones you picked and what is directly linked to them. Tick it and the assistant may also run searches that return lists of members, bookings and payments — and those lists carry names, so this is a separate way for personal details to reach the answer even with the box above unticked. A record it finds by an exact reference, id or email address can then be read as if you had chosen it: the assistant decides which, and at most ${DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX} join one question.`,
+    description: `Off by default, and once ticked it stays on for this conversation until you clear it. Leave it off and you choose every record yourself; the assistant can then only read the ones you picked and what is directly linked to them. Tick it and the assistant may also run searches that return lists of members, bookings and payments — and those lists carry names, so this is a separate way for personal details to reach the answer even with the box above unticked. A record it finds by an exact reference, id or email address can then be read too: the assistant decides which, at most ${DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX} join one question, and nothing linked to a record it found can be read from it.`,
     badge: "Search: on for this conversation",
     clearLabel: "Clear search for this conversation",
   },
+  /** The visible text of each badge's clear button; `clearLabel` is its full name. */
+  clear: "Clear",
+
 } as const;

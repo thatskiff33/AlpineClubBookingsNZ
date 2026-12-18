@@ -36,6 +36,7 @@ import { buildPageContextUserTurn } from "@/lib/diagnostics/page-context/render"
 import { resolveDiagnosticsPageContext } from "@/lib/diagnostics/page-context/resolve";
 import { DIAGNOSTICS_PAGE_CONTEXT_BOUNDS } from "@/lib/diagnostics/page-context/types";
 import { createDiagnosticsConsentLedger } from "@/lib/diagnostics/tools/consent";
+import { summariseDiagnosticsWithheld } from "@/lib/diagnostics/tools/definitions";
 import type { DiagnosticsConsentRecordRef } from "@/lib/diagnostics/tools/consent";
 import { createDiagnosticsToolSession } from "@/lib/diagnostics/tools/session";
 import { DIAGNOSTICS_ANSWER_BOUNDS } from "@/lib/diagnostics/answer/prompt";
@@ -75,7 +76,7 @@ import { DIAGNOSTICS_ANSWER_BOUNDS } from "@/lib/diagnostics/answer/prompt";
  *                     admin's own freshly-read authority, before anything reads a
  *                     record. Client values are selectors, never facts.
  *  11. CONSENT        this question's ledger, seeded ONLY from what step 10 actually
- *                     resolved and from the operator's two per-request ticks.
+ *                     resolved and from the two ticks this request carries.
  *  12. ANSWER         the bounded loop.
  *
  * NOTHING HERE PERSISTS A CONVERSATION (owner decision Q5). The transcript arrives in
@@ -152,6 +153,11 @@ const bodySchema = z
      * unticked" from "this client does not know the control exists". They are the two
      * controls this product's privacy argument rests on, and the request is required
      * to state both.
+     *
+     * STILL GRANTED PER REQUEST. The owner's decision of 18 Dec 2026 (ALP-945) lets
+     * the PANEL keep a ticked box ticked for the conversation; it sends the value
+     * again with each question. Nothing here remembers a tick, so the schema is
+     * unchanged.
      */
     allowPeopleSearch: z.boolean(),
     allowRecordPersonalDetails: z.boolean(),
@@ -519,6 +525,11 @@ export async function POST(request: Request) {
   //     NOTHING, which is the fail-closed direction: the operator's ticks then apply to
   //     an empty investigation and every per-record entry refuses, which is exactly
   //     what should happen when the server could not establish what they are looking at.
+  //
+  //     SEEDING IS THE CONSENT TO READ THAT RECORD'S STATE (owner decision, 18 Dec
+  //     2026, ALP-945): choosing a record, or being on a member's own page, is enough
+  //     for statuses, dates, amounts and record ids. The personal-details tick is
+  //     still what allows names, email addresses and typed text.
   const selectedRecords: DiagnosticsConsentRecordRef[] =
     pageContext.status === "resolved" && pageContext.record
       ? [
@@ -561,10 +572,20 @@ export async function POST(request: Request) {
     pageContextBlock,
   });
 
+  // WHAT WAS HELD BACK, READ AFTER THE LOOP (ALP-945). The joined count only exists
+  // once the searches have run. Reading the withheld summary here too is the same
+  // answer as reading it before the loop: only a search adds a record mid-question,
+  // and with search on "no record was chosen" was already false.
   const provenance = buildDiagnosticsProvenance({
     sources: result.sources,
     summary: result.summary,
     roundsUsed: result.roundsUsed,
+    withheld: summariseDiagnosticsWithheld(
+      matrix,
+      consent,
+      Boolean(matched?.route.recordKind),
+    ),
+    searchJoinedCount: consent.searchJoinedCount,
   });
 
   if (!result.ok) {

@@ -109,6 +109,7 @@ const OK_SUMMARY = {
   complete: true,
   hasWithheldEvidence: false,
   withheldAreas: [],
+  hasPersonalDetailsWithheld: false,
   hasConsentWithheld: false,
   hasSearchWithheld: false,
   hasAuthoritativeBlocker: false,

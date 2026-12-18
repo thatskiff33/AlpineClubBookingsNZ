@@ -24,6 +24,10 @@
  * codes are what a caller branches on.
  */
 
+import {
+  DIAGNOSTICS_CONSENT_COPY,
+  DIAGNOSTICS_RECORD_BUTTON_LABEL,
+} from "../consent-copy";
 import type {
   DiagnosticsToolFailureReason,
   DiagnosticsToolResult,
@@ -99,29 +103,42 @@ export const DIAGNOSTICS_EVIDENCE_STATES = [
    */
   "provider_check_required",
   /**
-   * The evidence exists and this caller may well be permitted to read it, but this
-   * question's inclusion does not cover it, so it was not retrieved (AID-7a, #2785;
-   * ADR-004 §1).
+   * The record IS part of this question, but the evidence asked for can carry a name,
+   * an email address or typed text and the personal-details box was not ticked, so it
+   * was not retrieved (ADR-004 §1; split out by the owner's decision of 18 Dec 2026,
+   * ALP-945).
+   *
+   * ITS OWN STATE, BECAUSE ITS REMEDY IS ONE CONTROL. Until ALP-945 this and
+   * `consent_required` were one state with four causes, and its sentence had to name
+   * both controls and assert neither. The executor now refuses for the record first
+   * and for the tick second, each with its own reason, so this state has exactly one
+   * cause and its sentence — and the provenance caveat built from it — names exactly
+   * one control, by the label the checkbox itself carries.
+   *
+   * Ordered BEFORE `consent_required` because it is the lesser withholding: the record
+   * was readable, and its state was.
+   */
+  "personal_details_required",
+  /**
+   * The evidence exists and this caller may well be permitted to read it, but the
+   * record it is about is not part of this question, so it was not retrieved (AID-7a,
+   * #2785; ADR-004 §1).
    *
    * IT SITS BESIDE `permission_denied` AND NOT INSIDE IT. Both are withheld rather
    * than absent — `isWithheldEvidenceState` covers both — but the operator's next move
-   * is completely different, and it is the one thing they can fix themselves: select
-   * the record, or tick the personal-details box. Folding it into `permission_denied`
-   * would tell an administrator who holds every relevant area to go and ask a Full
-   * Admin for access, which is both false and unactionable. That is also why
-   * `summariseDiagnosticCase` keeps consent refusals OUT of `withheldAreas`: naming an
-   * area there would say an area was denied when none was.
+   * is completely different, and it is one they can make themselves: choose the
+   * record. Folding it into `permission_denied` would tell an administrator who holds
+   * every relevant area to go and ask a Full Admin for access, which is both false and
+   * unactionable. That is also why `summariseDiagnosticCase` keeps consent refusals
+   * OUT of `withheldAreas`: naming an area there would say an area was denied when
+   * none was.
    *
-   * ITS POPULATION IS FOUR CAUSES, WHICH IS WHY ITS SENTENCE ASSERTS NONE OF THEM
-   * (#2785 delta review). Gate 4b refuses when no record could be resolved, when the
-   * record is outside this investigation, and when the operator DID select the record
-   * and left the personal-details box unticked — and `record_not_included` maps here
-   * too. The first version of the description said "this question does not include the
-   * record it is about", which is flatly false of the third case: the operator can see
-   * the record is included, and being sent back to the record picker leaves the one
-   * control that would fix it unnamed. So the sentence names both controls and claims
-   * neither, the same correction `actor_blocked` got when it stopped naming areas that
-   * unlock nothing.
+   * ONE CAUSE SINCE ALP-945 (owner decision, 18 Dec 2026): the record the tool was
+   * asked about is not in the investigation — it was not chosen, is not directly
+   * linked to a chosen record, and was not found by an exact search — or the arguments
+   * named no record the investigation can hold. The unticked personal-details box is
+   * `personal_details_required` above, so this sentence can say what is true and name
+   * the one control that fixes it.
    */
   "consent_required",
   /**
@@ -189,17 +206,14 @@ export const DIAGNOSTICS_EVIDENCE_STATE_DESCRIPTIONS: Record<
     "The evidence was retrieved but does not settle the question either way.",
   provider_check_required:
     "This is what the platform last recorded, not a live answer from the provider. Settling it needs a check in Stripe's or Xero's own console, which Diagnostics deliberately cannot make.",
-  // Worded to be true of ALL FOUR causes that land here, because the state cannot tell
-  // them apart and a sentence that picks one is wrong for the others (#2785 delta
-  // review): the record may not be included, or it may be included with the
-  // personal-details box left unticked. Naming both controls and asserting neither
-  // cause is the honest version — the earlier "this question does not include the
-  // record it is about" told an operator looking at their own selected record that
-  // they had not selected it.
-  consent_required:
-    "The evidence behind this was not retrieved: either this question does not include the record it is about, or it does not allow that record's personal details to be read. Select the record, and tick “Include the personal details of the records I selected” if what you asked for needs them.",
-  search_consent_required:
-    "The assistant was not allowed to search for people or records on this question, so it did not look. Tick “Let the assistant search for people and records” if you want it to.",
+  // EACH OF THE THREE NAMES ONE CONTROL, BY THE CONTROL'S OWN LABEL (owner decision,
+  // 18 Dec 2026, ALP-945; `INV-SSOT`). The labels are imported from `consent-copy.ts`,
+  // the same constants the panel renders, so a sentence here cannot send an operator
+  // to a checkbox that is called something else. Before ALP-945 the first two were one
+  // state whose sentence had to name both controls and assert neither cause.
+  personal_details_required: `The record is part of this question, but names, email addresses and typed text were not read. Tick “${DIAGNOSTICS_CONSENT_COPY.record.label}” if what you asked for needs them.`,
+  consent_required: `The evidence behind this was not retrieved, because the record it is about is not part of this question. Choose that record with its “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button to include it.`,
+  search_consent_required: `The assistant was not allowed to search for people or records, so it did not look. Tick “${DIAGNOSTICS_CONSENT_COPY.search.label}” if you want it to.`,
   permission_denied:
     "Your admin access does not include the area this evidence comes from, so it was not retrieved and was not inferred from anywhere else.",
   actor_blocked:
@@ -255,10 +269,12 @@ export const DIAGNOSTICS_EVIDENCE_STATE_DESCRIPTIONS: Record<
  *    configured wrongly and nothing has drifted — mapping it to
  *    `evidence_unavailable` would tell an operator the evidence could not be
  *    gathered, when the truthful answer is that it was not attempted yet.
- *  - `record_not_included` becomes `consent_required`, the same state as
- *    `sensitive_consent_required`. The refusals differ in what the entry would have
- *    returned — codes and instants versus personal details — but the operator's move
- *    is identical (select the record), and the case layer names remedies.
+ *  - `record_not_included` becomes `consent_required` and
+ *    `sensitive_consent_required` becomes `personal_details_required` — two states
+ *    since ALP-945 (owner decision, 18 Dec 2026), because the executor now gives each
+ *    reason exactly one cause and the operator's move differs: choose the record for
+ *    the first, tick the personal-details box for the second. They were one state
+ *    while the first reason could also mean an unticked box.
  */
 const EVIDENCE_STATE_FOR_FAILURE: Record<
   DiagnosticsToolFailureReason,
@@ -272,7 +288,7 @@ const EVIDENCE_STATE_FOR_FAILURE: Record<
   actor_blocked: "actor_blocked",
   actor_read_failed: "temporarily_unavailable",
   permission_denied: "permission_denied",
-  sensitive_consent_required: "consent_required",
+  sensitive_consent_required: "personal_details_required",
   record_not_included: "consent_required",
   operator_action_required: "search_consent_required",
   database_not_configured: "not_configured",
@@ -341,9 +357,10 @@ export function worstEvidenceState(
  * investigation that hit one of these is INCOMPLETE, and saying so is the honest
  * answer — not filling the gap from a source the caller does hold.
  *
- * `consent_required` and `search_consent_required` are withheld too (AID-7a, #2785):
- * the evidence exists and was deliberately not retrieved. What separates them from
- * the other two is WHOSE decision withheld it and what fixes it — see
+ * `personal_details_required`, `consent_required` and `search_consent_required` are
+ * withheld too (AID-7a, #2785): the evidence exists and was deliberately not
+ * retrieved. What separates them from the other two is WHOSE decision withheld it and
+ * what fixes it — see `isPersonalDetailsWithheldEvidenceState`,
  * `isConsentWithheldEvidenceState` and `isSearchWithheldEvidenceState`.
  */
 export function isWithheldEvidenceState(
@@ -352,14 +369,30 @@ export function isWithheldEvidenceState(
   return (
     state === "permission_denied" ||
     state === "actor_blocked" ||
+    state === "personal_details_required" ||
     state === "consent_required" ||
     state === "search_consent_required"
   );
 }
 
 /**
- * True when the state means the evidence was withheld by the OPERATOR'S OWN
- * inclusion decision rather than by a permission (AID-7a, #2785).
+ * True when the state means names, email addresses or typed text were withheld
+ * because the personal-details box was not ticked, on a record that IS part of the
+ * question (owner decision, 18 Dec 2026, ALP-945).
+ *
+ * Its own predicate for the reason its siblings below have one: a caller reporting
+ * withheld evidence has to name a remedy, and this one is a tick — not a record, not
+ * a search and not an area.
+ */
+export function isPersonalDetailsWithheldEvidenceState(
+  state: DiagnosticsEvidenceState,
+): boolean {
+  return state === "personal_details_required";
+}
+
+/**
+ * True when the state means the evidence was withheld because the RECORD it is about
+ * is not part of the question, rather than by a permission (AID-7a, #2785).
  *
  * It exists as a named predicate rather than a `=== "consent_required"` written out
  * at each call site so the case layer and this vocabulary cannot drift: a caller that
@@ -382,7 +415,7 @@ export function isConsentWithheldEvidenceState(
  *
  * The third member of the same family as `isConsentWithheldEvidenceState`, and it
  * exists for the same reason: a caller reporting withheld evidence has to name a
- * remedy, and there are now three different ones. This one is a tick, not an area
+ * remedy, and there are now four different ones. This one is a tick, not an area
  * and not a record — so `summariseDiagnosticCase` keeps it out of `withheldAreas`
  * exactly as it keeps consent refusals out, and surfaces it as `hasSearchWithheld`.
  */

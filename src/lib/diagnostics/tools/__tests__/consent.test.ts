@@ -11,13 +11,16 @@ import { describe, expect, it } from "vitest";
 
 import {
   DIAGNOSTICS_CONSENT_LEDGER_MAX_ENTRIES,
-  DIAGNOSTICS_TOOL_CONSENT_COPY,
   consentedRecordForToolCall,
   createDiagnosticsConsentLedger,
   createEmptyDiagnosticsConsentLedger,
   declaresConsentRecord,
   type DiagnosticsConsentToolDeclaration,
 } from "../consent";
+import {
+  DIAGNOSTICS_CONSENT_COPY,
+  DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX,
+} from "../../consent-copy";
 import { RECORD_ID } from "../packs/finance-shared";
 import { DIAGNOSTICS_CONSENT_RECORD_KINDS } from "../types";
 
@@ -529,6 +532,219 @@ describe("consent ledger — absorbing related records (#2785)", () => {
   });
 });
 
+describe("consent ledger — records found by an exact search (ALP-945)", () => {
+  /** The booking search's real declaration shape. */
+  const BOOKING_SEARCH: DiagnosticsConsentToolDeclaration = {
+    searchHitRefs: {
+      field: "bookingRef",
+      kind: "booking",
+      armArgKey: "kind",
+      exactArms: ["booking_id", "booking_reference"],
+    },
+  };
+  const BOOKING_B = "ckbooking0000000000000002";
+  const BOOKING_C = "ckbooking0000000000000003";
+  const BOOKING_D = "ckbooking0000000000000004";
+
+  function searching(
+    selectedRecords: { kind: "booking" | "member" | "payment"; id: string }[] = [],
+  ) {
+    return createDiagnosticsConsentLedger({
+      recordConsentGranted: false,
+      peopleSearchGranted: true,
+      selectedRecords,
+    });
+  }
+
+  it("joins the hit of an exact search, with its own origin and no source record", () => {
+    const ledger = searching();
+    const outcome = ledger.absorbSearchHits({
+      tool: BOOKING_SEARCH,
+      acceptedArgs: { kind: "booking_reference", term: "7KQ2M9XA" },
+      rows: [{ bookingRef: BOOKING_B, ownerLastName: "Smith" }],
+    });
+    expect(outcome).toEqual({ absorbed: 1, capReached: false });
+    expect(ledger.entries()).toEqual([
+      { kind: "booking", id: BOOKING_B, origin: "search_joined", derivedFrom: null },
+    ]);
+    expect(ledger.searchJoinedCount).toBe(1);
+  });
+
+  it("joins nothing from a mode the entry did not declare exact", () => {
+    const ledger = searching();
+    for (const kind of ["owner_member_id", "lodge_nights", "toString", ""]) {
+      const outcome = ledger.absorbSearchHits({
+        tool: BOOKING_SEARCH,
+        acceptedArgs: { kind, term: "x" },
+        rows: [{ bookingRef: BOOKING_B }],
+      });
+      expect(outcome, kind).toEqual({ absorbed: 0, capReached: false });
+    }
+    // A missing, non-string or getter-backed mode is not an exact mode either.
+    for (const acceptedArgs of [
+      {},
+      { kind: 1 },
+      { kind: ["booking_id"] },
+      Object.defineProperty({}, "kind", { get: () => "booking_id", enumerable: true }),
+      null,
+    ]) {
+      expect(
+        ledger.absorbSearchHits({
+          tool: BOOKING_SEARCH,
+          acceptedArgs,
+          rows: [{ bookingRef: BOOKING_B }],
+        }).absorbed,
+      ).toBe(0);
+    }
+    expect(ledger.size).toBe(0);
+  });
+
+  it("joins nothing from an entry that declares no hit field", () => {
+    const ledger = searching();
+    const outcome = ledger.absorbSearchHits({
+      tool: {},
+      acceptedArgs: { kind: "booking_id" },
+      rows: [{ bookingRef: BOOKING_B }],
+    });
+    expect(outcome).toEqual({ absorbed: 0, capReached: false });
+    // And only the DECLARED field is read: another id in the row is not a hit.
+    ledger.absorbSearchHits({
+      tool: BOOKING_SEARCH,
+      acceptedArgs: { kind: "booking_id" },
+      rows: [{ ownerMemberRef: MEMBER_M }],
+    });
+    expect(ledger.size).toBe(0);
+  });
+
+  it("joins nothing while the search tick is off", () => {
+    // The personal-details tick is not the search tick, and a chosen record does not
+    // stand in for it either.
+    const ledger = createDiagnosticsConsentLedger({
+      recordConsentGranted: true,
+      peopleSearchGranted: false,
+      selectedRecords: [{ kind: "booking", id: BOOKING_A }],
+    });
+    const outcome = ledger.absorbSearchHits({
+      tool: BOOKING_SEARCH,
+      acceptedArgs: { kind: "booking_id", term: BOOKING_B },
+      rows: [{ bookingRef: BOOKING_B }],
+    });
+    expect(outcome).toEqual({ absorbed: 0, capReached: false });
+    expect(ledger.has("booking", BOOKING_B)).toBe(false);
+
+    // Which is what keeps a ledger that grants nothing unable to gain an entry.
+    const empty = createEmptyDiagnosticsConsentLedger();
+    empty.absorbSearchHits({
+      tool: BOOKING_SEARCH,
+      acceptedArgs: { kind: "booking_id", term: BOOKING_B },
+      rows: [{ bookingRef: BOOKING_B }],
+    });
+    expect(empty.size).toBe(0);
+  });
+
+  it("joins only id-shaped values", () => {
+    const ledger = searching();
+    const outcome = ledger.absorbSearchHits({
+      tool: BOOKING_SEARCH,
+      acceptedArgs: { kind: "booking_reference", term: "7KQ2M9XA" },
+      rows: [
+        { bookingRef: "(unparseable)" },
+        { bookingRef: "" },
+        { bookingRef: "7KQ2M9XA" },
+        { bookingRef: "Jane Smith" },
+        { bookingRef: 42 },
+        { bookingRef: null },
+        Object.defineProperty({}, "bookingRef", {
+          get: () => BOOKING_B,
+          enumerable: true,
+        }),
+      ],
+    });
+    expect(outcome).toEqual({ absorbed: 0, capReached: false });
+    expect(ledger.size).toBe(0);
+  });
+
+  it(`stops at ${DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX} joined records, counted across searches`, () => {
+    expect(DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX).toBe(3);
+    const ledger = searching();
+    const first = ledger.absorbSearchHits({
+      tool: BOOKING_SEARCH,
+      acceptedArgs: { kind: "booking_reference", term: "one" },
+      rows: [{ bookingRef: BOOKING_A }, { bookingRef: BOOKING_B }],
+    });
+    expect(first).toEqual({ absorbed: 2, capReached: false });
+    const second = ledger.absorbSearchHits({
+      tool: BOOKING_SEARCH,
+      acceptedArgs: { kind: "booking_id", term: "two" },
+      rows: [{ bookingRef: BOOKING_C }, { bookingRef: BOOKING_D }],
+    });
+    expect(second).toEqual({ absorbed: 1, capReached: true });
+    expect(ledger.searchJoinedCount).toBe(3);
+    expect(ledger.has("booking", BOOKING_D)).toBe(false);
+
+    // A member search does not get its own allowance: the cap is per question.
+    const third = ledger.absorbSearchHits({
+      tool: {
+        searchHitRefs: {
+          field: "memberRef",
+          kind: "member",
+          armArgKey: "kind",
+          exactArms: ["email_exact"],
+        },
+      },
+      acceptedArgs: { kind: "email_exact", term: "x@example.test" },
+      rows: [{ memberRef: MEMBER_M }],
+    });
+    expect(third).toEqual({ absorbed: 0, capReached: true });
+    expect(ledger.has("member", MEMBER_M)).toBe(false);
+  });
+
+  it("leaves a record the operator chose as theirs, and charges it nothing", () => {
+    const ledger = searching([{ kind: "booking", id: BOOKING_A }]);
+    const outcome = ledger.absorbSearchHits({
+      tool: BOOKING_SEARCH,
+      acceptedArgs: { kind: "booking_id", term: BOOKING_A },
+      rows: [{ bookingRef: BOOKING_A }],
+    });
+    expect(outcome).toEqual({ absorbed: 0, capReached: false });
+    expect(ledger.originOf("booking", BOOKING_A)).toBe("operator_selected");
+    expect(ledger.searchJoinedCount).toBe(0);
+  });
+
+  it("is a dead end: nothing is derived from a searched record", () => {
+    // Rule 3 holds for a searched record exactly as it does for a derived one. The
+    // searched booking's owner is a member nobody chose and no exact search found.
+    const ledger = searching();
+    ledger.absorbSearchHits({
+      tool: BOOKING_SEARCH,
+      acceptedArgs: { kind: "booking_id", term: BOOKING_B },
+      rows: [{ bookingRef: BOOKING_B }],
+    });
+    const hop = ledger.absorbRelatedRecordRefs({
+      tool: BLOCK_STATE,
+      acceptedArgs: { bookingId: BOOKING_B },
+      rows: [{ bookingId: BOOKING_B, ownerMemberRef: MEMBER_M }],
+    });
+    expect(hop).toEqual({ absorbed: 0, capReached: false });
+    expect(ledger.has("member", MEMBER_M)).toBe(false);
+  });
+
+  it("binds to one question like any ledger that can grant something", () => {
+    // A search-only ledger starts with no entries, and must still refuse a second
+    // question's session: what it joined was joined for the first one.
+    const ledger = searching();
+    const first = {};
+    expect(ledger.bindToLoopSession(first)).toBe(true);
+    ledger.absorbSearchHits({
+      tool: BOOKING_SEARCH,
+      acceptedArgs: { kind: "booking_id", term: BOOKING_B },
+      rows: [{ bookingRef: BOOKING_B }],
+    });
+    expect(ledger.bindToLoopSession({})).toBe(false);
+    expect(ledger.bindToLoopSession(first)).toBe(true);
+  });
+});
+
 describe("consent ledger — contracts with the rest of the substrate (#2785)", () => {
   it("holds exactly the identifier shape the per-record entries accept", () => {
     // The ledger restates `RECORD_ID` rather than importing it (packs import from
@@ -574,18 +790,48 @@ describe("consent ledger — contracts with the rest of the substrate (#2785)", 
     // record with an omission fallback, and this control has an investigation scope
     // and refuses rather than omitting. A label that disagrees with the server is
     // worse than no label.
-    const record = DIAGNOSTICS_TOOL_CONSENT_COPY.record;
-    expect(record.description).toContain("only for this question");
+    const record = DIAGNOSTICS_CONSENT_COPY.record;
+    // What the tick is FOR since ALP-945: names, emails and typed text — and that a
+    // record's state needs no tick at all.
+    expect(record.description).toContain("names, email addresses and typed text");
+    expect(record.description).toContain("choosing a record is enough");
     expect(record.description).toContain("directly linked");
     expect(record.description).toContain("refused");
-    expect(record.refusedNotice).toContain("Personal detail omitted");
 
-    const search = DIAGNOSTICS_TOOL_CONSENT_COPY.search;
+    const search = DIAGNOSTICS_CONSENT_COPY.search;
     expect(search.description).toContain("Off by default");
-    expect(search.description).toContain("only for this question");
     for (const copy of [record.label, record.description, search.label, search.description]) {
       expect(copy.length).toBeGreaterThan(20);
     }
+  });
+
+  it("tells the operator that a tick HOLDS, and what a held tick reaches (ALP-945)", () => {
+    // Owner decision, 18 Dec 2026: both ticks hold for the conversation. A tick that
+    // outlives the question it was ticked for covers records chosen later, and the
+    // sentence the operator reads before ticking has to say so.
+    const { record, search } = DIAGNOSTICS_CONSENT_COPY;
+    for (const description of [record.description, search.description]) {
+      expect(description).toContain("stays on for this conversation");
+      expect(description).toContain("until you clear it");
+      expect(description).not.toContain("only for this question");
+    }
+    expect(record.description).toContain("records you choose later");
+    expect(record.description).toContain("found by an exact search");
+    expect(record.badge).toContain("on for this conversation");
+    expect(search.badge).toContain("on for this conversation");
+  });
+
+  it("tells the operator WHO chooses a searched record, and the two bounds (ALP-945)", () => {
+    // With search on it is the assistant that picks which exactly-searched record to
+    // read. That is the owner's accepted trade, and only an informed one if the
+    // checkbox says it — with the same number the ledger enforces.
+    const search = DIAGNOSTICS_CONSENT_COPY.search;
+    expect(search.description).toContain("the assistant decides which");
+    expect(search.description).toContain(
+      `at most ${DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX} join one question`,
+    );
+    expect(search.description).toContain("exact reference, id or email address");
+    expect(search.description).toContain("nothing linked to a record it found");
   });
 
   it("tells the operator that one record can name other people (#2785 review)", () => {
@@ -594,7 +840,7 @@ describe("consent ledger — contracts with the rest of the substrate (#2785)", 
     // member summary lists every booking they own or were a guest on — so an operator
     // who ticks this after selecting one booking has to be told that before they tick
     // it, not after they read the answer.
-    const record = DIAGNOSTICS_TOOL_CONSENT_COPY.record;
+    const record = DIAGNOSTICS_CONSENT_COPY.record;
     expect(record.description).toContain("other people");
     expect(record.description).toContain("family");
     expect(record.description).toContain("dependents");
@@ -604,7 +850,7 @@ describe("consent ledger — contracts with the rest of the substrate (#2785)", 
     // The two ticks are independent by design, which means ticking search alone ships
     // members' first and last names to the provider with the personal-details box
     // still unticked. The design is fine; a control that does not say so is not.
-    const search = DIAGNOSTICS_TOOL_CONSENT_COPY.search;
+    const search = DIAGNOSTICS_CONSENT_COPY.search;
     expect(search.description).toContain("names");
     expect(search.description.toLowerCase()).toContain("unticked");
   });
