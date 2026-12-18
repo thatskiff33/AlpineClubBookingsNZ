@@ -13,7 +13,8 @@ AI Diagnostics is a **separate, admin-only, read-only** investigation product, n
 the member-facing Page help assistant (see
 [ADR-001](decisions/ADR-001-separate-admin-only-diagnostics-product.md)). It ships
 **off by default**; nothing below runs for a deployment that has not enabled the
-module, stored the dedicated key, set a budget, and provisioned the SELECT-only role.
+module, stored the dedicated key and set a budget. The SELECT-only role is not part
+of that: every deploy sets it up, and without it only record lookups are refused.
 
 ## The request path, end to end
 
@@ -116,7 +117,9 @@ read, projection, size, audit. Two properties matter most:
 Tools read the domain through **two** read-only seams, never the application's
 own database role:
 
-- **The SELECT-only database role.** Reads run as `AI_DIAGNOSTICS_DATABASE_URL` —
+- **The SELECT-only database role.** Reads run as `ai_diagnostics_ro`, with a
+  password derived from the app's own (or as the role an operator's own
+  `AI_DIAGNOSTICS_DATABASE_URL` names) —
   a dedicated non-superuser role with a column-level `SELECT` allowlist — inside a
   `BEGIN READ ONLY` transaction under a statement timeout. The application asks the
   **server** what the role actually holds and refuses every tool call unless the

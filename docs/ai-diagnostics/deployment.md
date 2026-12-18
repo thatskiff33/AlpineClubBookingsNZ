@@ -625,6 +625,9 @@ again, or [set the role up by hand](#setting-the-role-up-by-hand).
 new colour starts, while the old colour is still serving. When a release changes the
 column list, the old colour's own check no longer matches, so its record lookups refuse
 until cutover. Each refusal is per call and fail-closed, and nothing else is affected.
+An old colour on a release from before the deploy set the role up is the one exception:
+that code counts the role in whole-product readiness, so it answers no question until
+cutover.
 
 Re-provisioning also **narrows**. PostgreSQL's `REVOKE` reference states that revoking
 a privilege on a table also revokes the corresponding column privileges, so a release

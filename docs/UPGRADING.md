@@ -328,7 +328,10 @@ releases asked for, such as
 From now on, during a deploy that changes the role's columns or follows a change to
 the app's database password, the old colour's record lookups can be refused until
 cutover, because the role already holds the new grants and password. Each refusal is
-per lookup, and nothing else is affected. See
+per lookup, and nothing else is affected. On the upgrade to this release itself the
+old colour still runs the earlier code, which answers no question at all while the
+role does not match what it expects, so there AI Diagnostics as a whole can be
+refused on the old colour until cutover. See
 [AI Diagnostics deployment → Provisioning](ai-diagnostics/deployment.md#provisioning).
 
 ### The Stripe fee and payout poster's tables, switched off (#4997)

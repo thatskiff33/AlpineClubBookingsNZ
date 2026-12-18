@@ -266,7 +266,13 @@ on the next run.
 - **Backups** keep working: the nightly `pg_dump` runs as the application role,
   which can read every table. A dump now carries `OWNER TO tac_migrator` and the
   grants. It restores with them **as the operator** on a cluster where the roles
-  exist. On a new cluster, run step 2 against the empty database first.
+  exist. On a new cluster, run step 2 against the empty database first. A dump also
+  carries grants to `ai_diagnostics_ro`, the
+  [AI Diagnostics read-only role](#ai-diagnostics-read-only-role) every deploy
+  creates, so on a cluster no deploy has run against, create that role first
+  (`CREATE ROLE ai_diagnostics_ro NOLOGIN;` is enough; the next deploy sets it up).
+  Otherwise PostgreSQL refuses those grants, and a restore that stops on the first
+  error stops there.
 - **Restore validation** (the optional shadow database on Admin → Help & system → Database Backups) never
   needs a superuser. Give it a dedicated role that owns only the shadow database:
 
@@ -291,7 +297,7 @@ on the next run.
 - **AI Diagnostics provisioning** needs the operator connection. The deploy's own
   step already uses it (`tac`, see
   [AI Diagnostics' read-only role](#ai-diagnostics-read-only-role)) and derives the
-  role's password from `APP_DB_PASSWORD` once that is set. Provisioning by hand
+  role's password from `APP_DB_PASSWORD` once that is set. When provisioning by hand
   (`pnpm run diagnostics:provision-role`), set `AI_DIAGNOSTICS_PROVISION_DATABASE_URL`
   to it once `DATABASE_URL` is no longer a superuser. Its `TEMPORARY` revoke no longer
   affects the migration or application role: provisioning grants both `TEMPORARY`
