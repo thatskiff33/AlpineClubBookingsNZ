@@ -2821,8 +2821,9 @@ SQL
 # deploy-ai-diagnostics-role-script-contract.test.ts pins the Compose line.
 #
 # TEMPORARY: provisioning revokes it from PUBLIC (the only way to deny it to the
-# new role) and grants it back to the roles named here: the operator, and the
-# application and migration roles src/lib/database-roles.ts gives it to.
+# new role) and grants it back to the roles named here: the operator, the
+# application and migration roles src/lib/database-roles.ts gives it to, and any
+# an operator lists in AI_DIAGNOSTICS_DB_PRESERVE_TEMP_ROLES in .env.
 provision_ai_diagnostics_role() {
   local switch
   local db_password
@@ -2832,7 +2833,10 @@ provision_ai_diagnostics_role() {
   local explicit_url
   local release
   local preserve
+  local extra_preserve
   local role
+  local name
+  local file_value
   local status=0
   local still_works="Everything else is deployed and working, and AI Diagnostics still answers questions that need no record lookup; the AI Diagnostics page shows the role's state."
   local switch_off="To stop this step, set AI_DIAGNOSTICS_DB_PROVISION=off in .env."
@@ -2848,13 +2852,17 @@ provision_ai_diagnostics_role() {
   app_user="$(compose_env_file_value APP_DB_USER 2>/dev/null || true)"
   app_password="$(compose_env_file_value APP_DB_PASSWORD 2>/dev/null || true)"
   migration_user="$(compose_env_file_value MIGRATION_DB_USER 2>/dev/null || true)"
+  extra_preserve="$(compose_env_file_value AI_DIAGNOSTICS_DB_PRESERVE_TEMP_ROLES 2>/dev/null || true)"
   explicit_url="$(compose_env_file_value AI_DIAGNOSTICS_DATABASE_URL 2>/dev/null || true)"
   release="$(resolve_expected_release 2>/dev/null || true)"
   [ -n "$app_user" ] || app_user="tac"
   [ -n "$app_password" ] || app_password="$db_password"
 
   preserve="tac"
-  for role in "$app_user" "$migration_user"; do
+  local -a extra_roles=()
+  IFS=',' read -r -a extra_roles <<< "$extra_preserve" || true
+  for role in "$app_user" "$migration_user" "${extra_roles[@]}"; do
+    role="${role// /}"
     [ -n "$role" ] || continue
     case ",${preserve}," in
       *",${role},"*) ;;
@@ -2863,11 +2871,16 @@ provision_ai_diagnostics_role() {
   done
 
   # Compose prefers a value exported in this shell over .env, so the app would be
-  # handed the shell's connection while this step sets up the one in .env. Said,
-  # not refused, and neither value is shown: each holds a password.
-  if [ -n "${AI_DIAGNOSTICS_DATABASE_URL+x}" ] && [ "$AI_DIAGNOSTICS_DATABASE_URL" != "$explicit_url" ]; then
-    record_warmup_warning "AI Diagnostics: AI_DIAGNOSTICS_DATABASE_URL is exported in the deploy's shell and differs from .env. The read-only role was set up from .env, but Docker Compose hands the app the shell value, so record lookups may be refused. Run 'unset AI_DIAGNOSTICS_DATABASE_URL' and deploy again. ${switch_off}"
-  fi
+  # handed a connection built from the shell's value while this step sets up the
+  # one .env describes, and the two derived passwords would differ. Said, not
+  # refused, and no value is shown: each holds or builds a password.
+  for name in AI_DIAGNOSTICS_DATABASE_URL DB_PASSWORD APP_DB_USER APP_DB_PASSWORD; do
+    [ -n "${!name+x}" ] || continue
+    file_value="$(compose_env_file_value "$name" 2>/dev/null || true)"
+    if [ "${!name}" != "$file_value" ]; then
+      record_warmup_warning "AI Diagnostics: ${name} is exported in the deploy's shell and differs from .env. The read-only role was set up from .env, but Docker Compose builds the app's connection from the shell value, so record lookups may be refused. Run 'unset ${name}' and deploy again. ${switch_off}"
+    fi
+  done
 
   (
     export AI_DIAGNOSTICS_PROVISION_DATABASE_URL="postgresql://tac:${db_password}@postgres:5432/tacbookings"

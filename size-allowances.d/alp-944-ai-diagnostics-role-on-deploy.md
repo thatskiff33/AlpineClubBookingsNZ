@@ -6,7 +6,7 @@ The connection-string rules moved out of `database.ts` into the new
 the code it changes.
 
 file: src/lib/diagnostics/tools/database.ts
-lines: 1229
+lines: 1219
 reason: the privilege probe now also reads the deploy's note on the role and
   reports `recordLookups` and `provisioned` beside the state it already
   derives; both come from the same one-row probe query and the same cache,

@@ -108,6 +108,14 @@ const DEPLOY_WEAK_OPERATOR_PASSWORD = "aid944-operator-password-not-a-secret";
 /** A role with an attribute no diagnostics role may hold, named by mistake. */
 const DEPLOY_ELEVATED_ROLE = "aid944_elevated";
 const DEPLOY_ELEVATED_PASSWORD = "aid944-t00-much-pw-not-a-secret";
+/** An existing login other roles belong to (a shared reporting login), named by mistake. */
+const DEPLOY_SHARED_ROLE = "aid944_shared_reports";
+const DEPLOY_SHARED_PASSWORD = "aid944-shared-pw-not-a-secret";
+/** A member of it, who would inherit whatever it was granted. */
+const DEPLOY_SHARED_MEMBER = "aid944_analyst";
+/** A group role (NOLOGIN), named by mistake. */
+const DEPLOY_GROUP_ROLE = "aid944_group_nologin";
+const DEPLOY_GROUP_PASSWORD = "aid944-group-pw-not-a-secret";
 
 function quoteTestRoleIdentifier(value: string): string {
   return `"${value.replaceAll('"', '""')}"`;
@@ -576,6 +584,9 @@ describe("diagnostics privilege proof DB safety guard (#2374)", () => {
           DEPLOY_ROLE,
           DEPLOY_EXPLICIT_ROLE,
           DEPLOY_ELEVATED_ROLE,
+          DEPLOY_SHARED_MEMBER,
+          DEPLOY_SHARED_ROLE,
+          DEPLOY_GROUP_ROLE,
           DEPLOY_WEAK_OPERATOR_ROLE,
           DEPLOY_APP_ROLE,
         ]) {
@@ -2711,6 +2722,9 @@ describe("diagnostics privilege proof DB safety guard (#2374)", () => {
           DEPLOY_ROLE,
           DEPLOY_EXPLICIT_ROLE,
           DEPLOY_ELEVATED_ROLE,
+          DEPLOY_SHARED_MEMBER,
+          DEPLOY_SHARED_ROLE,
+          DEPLOY_GROUP_ROLE,
           DEPLOY_WEAK_OPERATOR_ROLE,
           DEPLOY_APP_ROLE,
         ]) {
@@ -2726,6 +2740,16 @@ describe("diagnostics privilege proof DB safety guard (#2374)", () => {
         );
         await admin.query(
           `CREATE ROLE ${quoteTestRoleIdentifier(DEPLOY_ELEVATED_ROLE)} LOGIN CREATEDB PASSWORD '${DEPLOY_ELEVATED_PASSWORD}'`,
+        );
+        await admin.query(
+          `CREATE ROLE ${quoteTestRoleIdentifier(DEPLOY_SHARED_ROLE)} LOGIN PASSWORD '${DEPLOY_SHARED_PASSWORD}'`,
+        );
+        await admin.query(`CREATE ROLE ${quoteTestRoleIdentifier(DEPLOY_SHARED_MEMBER)} NOLOGIN`);
+        await admin.query(
+          `GRANT ${quoteTestRoleIdentifier(DEPLOY_SHARED_ROLE)} TO ${quoteTestRoleIdentifier(DEPLOY_SHARED_MEMBER)}`,
+        );
+        await admin.query(
+          `CREATE ROLE ${quoteTestRoleIdentifier(DEPLOY_GROUP_ROLE)} NOLOGIN PASSWORD '${DEPLOY_GROUP_PASSWORD}'`,
         );
       }, 60_000);
 
@@ -3016,6 +3040,8 @@ describe("diagnostics privilege proof DB safety guard (#2374)", () => {
           DEPLOY_ELEVATED_ROLE,
           DEPLOY_ELEVATED_PASSWORD,
         ],
+        ["a login other roles belong to", DEPLOY_SHARED_ROLE, DEPLOY_SHARED_PASSWORD],
+        ["a group role that cannot log in", DEPLOY_GROUP_ROLE, DEPLOY_GROUP_PASSWORD],
       ] as const)(
         "never repairs %s into a read-only one because .env named it by mistake",
         async (_label, role, password) => {

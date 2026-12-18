@@ -43,6 +43,7 @@ import { Client } from "pg";
 import {
   buildScramSha256Verifier,
   type DiagnosticsDatabaseConfigProblem,
+  isSameRoleName,
   isScramSafePassword,
   resolveDiagnosticsDatabaseUrl,
 } from "../../src/lib/diagnostics/tools/derived-credential";
@@ -351,13 +352,16 @@ const EXPLICIT_URL_PROBLEMS: Record<DiagnosticsDatabaseConfigProblem, string> = 
 
 /**
  * Whether an EXISTING role an operator named looks like somebody else's: it
- * holds an attribute no diagnostics role may hold, owns a relation, or can write
- * to one. Provisioning strips a role to SELECT-only, which is a repair for a
+ * holds an attribute no diagnostics role may hold, cannot log in (a group role),
+ * has other roles as members (who would inherit whatever it is granted), owns a
+ * relation, or can write to one. Provisioning strips a role to SELECT-only, which is a repair for a
  * diagnostics role and damage to any other, so such a role is left alone.
  */
 const EXISTING_ROLE_SQL = `
 SELECT
   (r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls) AS elevated,
+  (NOT r.rolcanlogin
+    OR EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.roleid = r.oid))       AS shared,
   EXISTS (SELECT 1 FROM pg_catalog.pg_class c WHERE c.relowner = r.oid)                   AS owns_relations,
   EXISTS (
     SELECT 1
@@ -519,10 +523,7 @@ async function deploy(): Promise<number> {
   // Provisioning strips the role it is given down to SELECT-only. Never the
   // deploy's own user, and never a role the deploy says must keep TEMPORARY
   // (the application and migration roles), whatever `.env` names.
-  const protectedRoles = [operatorRole, ...preserveTempForRoles].map((role) =>
-    role.toLowerCase(),
-  );
-  if (protectedRoles.includes(roleName.toLowerCase())) {
+  if ([operatorRole, ...preserveTempForRoles].some((role) => isSameRoleName(role, roleName))) {
     return decline(roleName, "names a role the application or the deploy itself uses");
   }
 
@@ -537,6 +538,9 @@ async function deploy(): Promise<number> {
   const client = new Client({
     connectionString: operatorUrl,
     connectionTimeoutMillis: 15_000,
+    // Past the server-side statement timeout below, so a server that answers
+    // is always heard first; this only catches one that has gone silent.
+    query_timeout: 150_000,
   });
   let sawWarning = false;
   client.on("notice", (notice) => {
@@ -578,6 +582,17 @@ async function deploy(): Promise<number> {
     );
   }
 
+  // Kept out of the server's own log: the statements below carry the role's
+  // SCRAM verifier, which is as costly to guess against as the app's own and is
+  // no business of a log reader. Only a superuser may change these; for any
+  // other deploy user this is refused, harmlessly, outside the transaction.
+  try {
+    await client.query("SET log_statement = 'none'");
+    await client.query("SET log_min_error_statement = 'panic'");
+  } catch {
+    // Not a superuser: the server's logging settings stand.
+  }
+
   try {
     await client.query("BEGIN");
     // A deploy waits for nobody: a lock this step cannot get, or a statement that
@@ -588,13 +603,17 @@ async function deploy(): Promise<number> {
     const existing = await client.query(EXISTING_ROLE_SQL, [roleName]);
     const existed = existing.rows.length > 0;
     const found = existing.rows[0] as
-      | { elevated: boolean; owns_relations: boolean; can_write: boolean }
+      | { elevated: boolean; shared: boolean; owns_relations: boolean; can_write: boolean }
       | undefined;
-    if (explicit && found && (found.elevated || found.owns_relations || found.can_write)) {
+    if (
+      explicit &&
+      found &&
+      (found.elevated || found.shared || found.owns_relations || found.can_write)
+    ) {
       await client.query("ROLLBACK");
       return decline(
         roleName,
-        "names an existing role that can do more than read (it owns or can write to tables, or may create roles or databases), so it is not a diagnostics role to repair",
+        "names an existing role that is not a diagnostics role to repair (it owns or can write to tables, may create roles or databases, cannot log in, or other roles belong to it)",
       );
     }
 
@@ -658,6 +677,13 @@ if (process.argv.includes("--deploy")) {
   // This mode's contract is one line, so they are heard and dropped.
   process.removeAllListeners("warning");
   process.on("warning", () => {});
+  // The last word on "never holds a release up": however the database behaves,
+  // this step ends, and says so in its one line. Exiting closes the connection,
+  // so the server rolls back whatever was in flight.
+  setTimeout(() => {
+    console.log("AI Diagnostics read-only role: not set up. The step took too long and was stopped; nothing was changed.");
+    process.exit(DEPLOY_EXIT.notSetUp);
+  }, 240_000).unref();
   deploy()
     .catch(() => {
       console.log("AI Diagnostics read-only role: not set up. The provisioning step stopped unexpectedly.");

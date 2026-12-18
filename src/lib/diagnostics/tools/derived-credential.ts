@@ -23,8 +23,9 @@
  * from ever connecting as the application, and nothing here changes that: the
  * derived connection names a DIFFERENT role (`ai_diagnostics_ro`) with a
  * DIFFERENT password. The application's password is only the key material. HKDF
- * is one-way, so holding the diagnostics password does not give anybody the
- * application's; and somebody who already holds the application's password
+ * is one-way, so holding the diagnostics password does not give anybody a
+ * strong application password (a weak one can be guessed offline, as it can
+ * from the application role's own stored verifier); and somebody who already holds the application's password
  * gains nothing from deriving a weaker credential than the one in their hand.
  *
  * A connection string an operator writes in `AI_DIAGNOSTICS_DATABASE_URL` still
@@ -196,7 +197,13 @@ export type DiagnosticsDatabaseUrlResolution =
       problem: DiagnosticsDatabaseConfigProblem;
     };
 
-function isSameRoleName(left: string, right: string): boolean {
+/**
+ * "The same role", in one place for every comparison of role names: the
+ * app-role-reuse check here, the `current_user` match in `database.ts` and the
+ * deploy's protected-role refusal. PostgreSQL folds an unquoted identifier to
+ * lower case, so a capitalised name in one string still names the same role.
+ */
+export function isSameRoleName(left: string, right: string): boolean {
   return left.toLowerCase() === right.toLowerCase();
 }
 

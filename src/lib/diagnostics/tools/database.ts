@@ -52,6 +52,7 @@ import { reportAiError } from "@/lib/observability-bridge";
 
 import {
   type DiagnosticsDatabaseConfigProblem,
+  isSameRoleName,
   resolveDiagnosticsDatabaseUrl,
 } from "./derived-credential";
 import {
@@ -557,17 +558,6 @@ function declaredWholeRelationGrantKeys(): string[] {
   return SELECT_GRANTS.filter((grant) => grant.columns === undefined).map(
     (grant) => `${grant.schema}.${grant.relation}`,
   );
-}
-
-/**
- * PostgreSQL folds an unquoted identifier to lower case, and an operator who
- * capitalises the role in one connection string and not the other has still named
- * the same role. Used by both role comparisons — the configured-vs-application
- * check above and the configured-vs-`current_user` check below — so "the same
- * role" means one thing in this module.
- */
-function isSameRoleName(left: string, right: string): boolean {
-  return left.toLowerCase() === right.toLowerCase();
 }
 
 interface PoolCacheEntry {

@@ -130,7 +130,9 @@ connects as the application.
 - **Anyone with the application's database password can compute the diagnostics
   password.** That grants nothing new: the diagnostics role can do strictly less than
   the application's own role, which that person already holds. The derivation is
-  one-way, so the diagnostics password does not reveal the application's.
+  one-way, so the diagnostics password does not reveal a strong application password;
+  a weak one could be guessed offline from the diagnostics role's stored verifier,
+  which is why the deploy keeps its statements out of the server log where it can.
 - Rotating the application's database password rotates the derived one at the next
   deploy.
 - **Blue/green stated limit.** The role is re-granted after the migrate and before

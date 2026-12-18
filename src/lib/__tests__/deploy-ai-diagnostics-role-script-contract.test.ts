@@ -280,6 +280,35 @@ describe("provision_ai_diagnostics_role (ALP-944)", () => {
     expect(run.containerEnv.AI_DIAGNOSTICS_DATABASE_URL).toBe(EXPLICIT_URL);
   });
 
+  it("keeps TEMPORARY for the roles an operator lists in .env too, once each", () => {
+    // Every deploy now revokes TEMPORARY from PUBLIC; a reporting login that
+    // relied on it must be nameable, or the deploy silently takes it away.
+    const run = runDeployStep(
+      `${SPLIT_ROLES_ENV}AI_DIAGNOSTICS_DB_PRESERVE_TEMP_ROLES="club_reports, tac_app,,restore_check"\n`,
+    );
+
+    expect(run.returned).toBe("0");
+    expect(run.containerEnv.AI_DIAGNOSTICS_DB_PRESERVE_TEMP_ROLES).toBe(
+      "tac,tac_app,tac_migrator,club_reports,restore_check",
+    );
+  });
+
+  it.each(["DB_PASSWORD", "APP_DB_PASSWORD", "APP_DB_USER"])(
+    "warns, without the value, when %s exported in the shell differs from .env",
+    (name) => {
+      // Compose builds the app's DATABASE_URL from the shell's value; this step
+      // reads .env, so the two derived passwords would differ.
+      const shellValue = "shell-value-that-is-not-in-env-alp944";
+      const run = runDeployStep(SPLIT_ROLES_ENV, {}, { [name]: shellValue });
+
+      expect(run.returned).toBe("0");
+      expect(run.errTrapFired).toBe(false);
+      expect(run.warnings).toHaveLength(1);
+      expect(run.warnings[0]).toContain(`${name} is exported in the deploy's shell`);
+      expectNoSecret(run.visible, [shellValue]);
+    },
+  );
+
   it.each(["off", "OFF", " off ", '"off"'])(
     "does nothing at all when .env says AI_DIAGNOSTICS_DB_PROVISION=%s",
     (value) => {

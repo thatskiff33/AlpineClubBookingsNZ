@@ -387,8 +387,9 @@ roles that should keep it.
 
 The stock Compose stack is unaffected — its app role is a superuser and bypasses
 privilege checks entirely. The deploy's step lists the operator, application and
-migration roles itself (`APP_DB_USER` and `MIGRATION_DB_USER` when set), granting
-back only those that exist. **Provisioning by hand, a fork whose application role is
+migration roles itself (`APP_DB_USER` and `MIGRATION_DB_USER` when set), plus any
+listed in `AI_DIAGNOSTICS_DB_PRESERVE_TEMP_ROLES` in `.env`, granting back only those
+that exist. **Provisioning by hand, a fork whose application role is
 not a superuser must list that role (and whoever runs migrations) in
 `AI_DIAGNOSTICS_DB_PRESERVE_TEMP_ROLES`**, or those roles lose the ability to create
 temporary tables.

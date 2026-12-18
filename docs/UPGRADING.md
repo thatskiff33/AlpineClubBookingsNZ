@@ -320,6 +320,10 @@ releases asked for, such as
   `AI_DIAGNOSTICS_DB_PROVISION=off` in `.env` switches the step off.
 - **The role no longer decides whether questions are answered.** A missing or wrong
   role refuses only record lookups, and the page's **Record lookups** row says why.
+- **Only if you added database logins of your own** (a reporting or restore-check
+  login) that create temporary tables: list them, comma-separated, in
+  `AI_DIAGNOSTICS_DB_PRESERVE_TEMP_ROLES` in `.env` before deploying. The step revokes
+  `TEMPORARY` from `PUBLIC` and grants it back to the app's own roles and those listed.
 
 From now on, during a deploy that changes the role's columns or follows a change to
 the app's database password, the old colour's record lookups can be refused until
