@@ -17,8 +17,8 @@
  *   already (`INV-INT-025`: the row stays FAILED).
  *
  * Two sections name the rows a treasurer acts on. Only a fee is ever re-dated
- * and only a payout or return is ever held (owner, 11 Nov 2026), so each
- * section takes its own kinds and no other.
+ * and only a payout or return is ever held (owner, 11 Nov 2026). `stateOf` is
+ * the one place that says so: each section is the rows in its state.
  */
 import type { Prisma, StripeXeroPostingKind } from "@prisma/client";
 import { calendarDateOfDateOnlyInstant, requireInstant } from "@/lib/club-time";
@@ -87,11 +87,11 @@ export function buildStripeClearingXero(input: { facts: readonly ClearingXeroFac
   });
 
   const ranged = input.facts.flatMap((fact) => postings.get(key(fact)) ?? []);
-  const redatedFees = ranged.filter((posting) => isFee(posting) && stateOf(posting) === "POSTED_REDATED").map((posting) => {
+  const redatedFees = ranged.filter((posting) => stateOf(posting) === "POSTED_REDATED").map((posting) => {
     const facts = LINK_FACTS.parse(posting.facts);
     return { stripeId: posting.stripeId, stripeDate: dayOf(posting), amountCents: posting.amountCents, lockDate: facts.lockDay ?? null, sentDated: facts.documentDate };
   });
-  const heldTransfers = ranged.filter((posting) => !isFee(posting) && stateOf(posting) === "HELD_PERIOD_LOCKED").map((posting) => {
+  const heldTransfers = ranged.filter((posting) => stateOf(posting) === "HELD_PERIOD_LOCKED").map((posting) => {
     const held = stripeXeroHeldFactsOf(posting.operation.responsePayload);
     return { kind: posting.kind, stripeId: posting.stripeId, stripeDate: dayOf(posting), amountCents: posting.amountCents, lockDate: held?.lockDay ?? null };
   });
