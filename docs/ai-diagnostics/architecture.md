@@ -169,12 +169,18 @@ Two independent layers decide what an investigation may see:
   data this question may touch (`src/lib/diagnostics/tools/consent.ts`,
   [ADR-004](decisions/ADR-004-sensitive-context-retention-redaction-audit-metadata.md)).
   It is seeded **only** from the record the server itself resolved from the page
-  context and from the operator's two per-question ticks — a personal-details tick
-  and a people-search tick — both of which **reset after every send**. It extends
-  one hop out by absorbing the projected fields an entry declares. An entry that
-  reads a named record refuses when the operator did not put that record in scope
-  (`record_not_included`); a model-invoked people search refuses without the search
-  tick. The durable `AuditLog` row records the decision, never the content.
+  context and from the operator's two ticks — a personal-details tick and a
+  people-search tick — which the panel **holds for the conversation** and sends
+  again with each question (owner decision, 18 December 2026, ALP-945; they used to
+  reset after every send). It extends one hop out by absorbing the projected fields
+  an entry declares — which a state read does with no tick at all (owner decision,
+  19 December 2026) — and, with the search tick on, admits up to three records an
+  **exact** search found, with no hop from them. An entry that reads a named record
+  refuses when that record is not in scope (`record_not_included`); one whose rows
+  carry names or typed text also needs the personal-details tick
+  (`sensitive_consent_required`), while one that returns identifiers only does
+  not; a model-invoked people search refuses without the search tick. The durable
+  `AuditLog` row records the decision, never the content.
 
 Only **approved metadata** is ever retained: tool id, areas checked, auth outcome,
 row/byte/timing counts, and non-reversible hashes of the accepted arguments and of

@@ -46,7 +46,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { FROZEN_TEST_CLOCK_BASE_ISO } from "./helpers/clock";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { restoreDumpWithoutOwnershipOrPrivileges } from "@/lib/backup-restore-validation";
-import { APPEND_ONLY_FORBIDDEN_TABLE_PRIVILEGES, APPEND_ONLY_SCHEMA_MIGRATION, buildDatabaseRolesSql } from "@/lib/database-roles";
+import { APPEND_ONLY_FORBIDDEN_TABLE_PRIVILEGES, APPEND_ONLY_RELATIONS, APPEND_ONLY_SCHEMA_MIGRATION, buildDatabaseRolesSql } from "@/lib/database-roles";
 import { readSetupDatabaseRole } from "@/lib/setup-readiness-db";
 import { MEMBER_MONEY_RELATIONS } from "@/lib/member-money-tables";
 import { buildAiDiagnosticsRoleSql } from "@/lib/diagnostics/tools/provision-role";
@@ -548,7 +548,10 @@ async function privilegeSnapshot(database: string, { includeDatabaseAcl = true }
           await client.query(readFileSync(path.join(REPO_ROOT, `prisma/migrations/${APPEND_ONLY_SCHEMA_MIGRATION}/migration.sql`), "utf8"));
         });
         expect(deployGrantsCheck(database)).toBe("");
-        const insertOnly = [...MEMBER_MONEY_RELATIONS, "StripeBalanceTransactionEvidence", "StripeXeroPosting"];
+        // Every append-only relation, from the one list. BookingLedgerLine and
+        // AuditLog were narrowed by provisioning in the template; the rest were
+        // dropped above and narrowed by their own migrations.
+        const insertOnly = [...APPEND_ONLY_RELATIONS];
         const { rows } = await withClient(urlFor(database), (client) => client.query(
           `SELECT t.name, has_table_privilege($1, to_regclass(format('public.%I', t.name)), 'SELECT')
                     AND has_table_privilege($1, to_regclass(format('public.%I', t.name)), 'INSERT') AS inserts,

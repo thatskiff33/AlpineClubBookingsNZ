@@ -40,17 +40,26 @@ type Registration = { id: number; extras: HelpWidgetExtras };
  * The record an operator has explicitly chosen to investigate (AID-7, #2378, owner
  * decision D11).
  *
- * IT IS AN ID AND NOTHING ELSE. No kind, no fields, no label. The kind comes from the
- * route the SERVER matches, which is what keeps "a member id sent on a booking route
- * can only ever fail to find a booking" true; the record is then re-resolved
+ * WHAT IS SENT IS AN ID AND NOTHING ELSE. No kind, no fields, no label. The kind comes
+ * from the route the SERVER matches, which is what keeps "a member id sent on a booking
+ * route can only ever fail to find a booking" true; the record is then re-resolved
  * server-side under the operator's own authority before a single field is read. So the
  * worst a wrong selection can do is select a record the server refuses.
+ *
+ * `subject` NEVER LEAVES THE BROWSER (ALP-945). It is the row's own accessible name —
+ * "the booking for … from 12 Jan" — kept so the panel can show the operator WHICH
+ * record they chose, now that choosing one is what lets the assistant read its state.
+ * The page that rendered the row already showed them those words.
  *
  * THE NONCE IS WHAT MAKES THE SECOND CLICK WORK. Choosing the same row again after
  * closing the panel must reopen it, and an id-only value would be `===` to the one
  * already held and change nothing. It counts choices, not records.
  */
-export type DiagnosticsRecordSelection = { id: string; nonce: number };
+export type DiagnosticsRecordSelection = {
+  id: string;
+  nonce: number;
+  subject: string;
+};
 
 /**
  * The filter state a registered admin list ACTUALLY APPLIED (#2816, owner decision
@@ -95,7 +104,7 @@ type HelpWidgetContextValue = {
   setHint: (group: string | null) => void;
   /** The record chosen for investigation, or null. */
   diagnosticsRecord: DiagnosticsRecordSelection | null;
-  selectDiagnosticsRecord: (recordId: string) => void;
+  selectDiagnosticsRecord: (recordId: string, subject: string) => void;
   clearDiagnosticsRecord: () => void;
   /** Whether this admin may use Diagnostics at all, published by the widget. */
   diagnosticsAvailable: boolean;
@@ -109,7 +118,7 @@ const HelpWidgetContext = createContext<HelpWidgetContextValue | null>(null);
 
 /** Stable no-ops, so the provider-less hooks return the same object shape forever. */
 const NOOP = () => {};
-const NOOP_SELECT: (recordId: string) => void = () => {};
+const NOOP_SELECT: (recordId: string, subject: string) => void = () => {};
 
 function mergeRegistrations(registrations: Registration[]): HelpWidgetExtras {
   const sections: HelpSection[] = [];
@@ -132,9 +141,16 @@ export function HelpWidgetProvider({ children }: { children: ReactNode }) {
   const nextId = useRef(0);
   const nextNonce = useRef(0);
 
-  const selectDiagnosticsRecord = useCallback((recordId: string) => {
-    setDiagnosticsRecord({ id: recordId, nonce: (nextNonce.current += 1) });
-  }, []);
+  const selectDiagnosticsRecord = useCallback(
+    (recordId: string, subject: string) => {
+      setDiagnosticsRecord({
+        id: recordId,
+        nonce: (nextNonce.current += 1),
+        subject,
+      });
+    },
+    [],
+  );
 
   const clearDiagnosticsRecord = useCallback(() => {
     setDiagnosticsRecord(null);
@@ -245,7 +261,7 @@ export function useDiagnosticsRecord(): {
   record: DiagnosticsRecordSelection | null;
   /** True only where the widget itself said this admin may use Diagnostics. */
   available: boolean;
-  select: (recordId: string) => void;
+  select: (recordId: string, subject: string) => void;
   clear: () => void;
 } {
   const ctx = useContext(HelpWidgetContext);

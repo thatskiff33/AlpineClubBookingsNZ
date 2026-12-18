@@ -19,7 +19,7 @@ panel with two tabs:
 > product** sharing the same doorway — an admin-only, read-only investigation
 > assistant that answers "why is this booking stuck?" from live evidence, rather
 > than "what does this page do?" from the curated corpus. It has its own model, its
-> own budget, its own per-question consent, and its own settings page at
+> own budget, its own consent ticks, and its own settings page at
 > **Admin → Help & system → AI Diagnostics**. Nothing on this page applies to it: see
 > [`../ai-diagnostics/ux.md`](../ai-diagnostics/ux.md) and its
 > [hub](../ai-diagnostics/README.md). The rest of this guide is about the help
