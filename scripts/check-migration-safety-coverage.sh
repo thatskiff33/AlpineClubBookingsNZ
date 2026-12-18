@@ -361,6 +361,15 @@ migration_names_from_paths() {
   ' | sort -u
 }
 
+# git, asked for a list of paths in the migrations work tree. core.quotepath is
+# switched off because git otherwise prints a path holding a non-ASCII byte in
+# quotes with octal escapes, which migration_names_from_paths would not recognise
+# as lying under the migrations directory: the folder would drop out of the list
+# silently, and a list missing the base's newest migration reads as a pass.
+git_migration_paths() {
+  git -c core.quotepath=off -C "$migrations_git_root" "$@"
+}
+
 # Whether the comparison against the base could be made, for check 6 to act on:
 #   unreadable    the default, and what every failure below leaves behind;
 #   no-work-tree  there is no branch to ask, and check 4 said so and skipped;
@@ -433,11 +442,11 @@ else
     added_paths="$(
       {
         if [ -n "$migrations_prefix" ]; then
-          git -C "$migrations_git_root" diff --name-only --diff-filter=A --no-renames "$base_sha" -- "$migrations_prefix" 2>/dev/null || true
-          git -C "$migrations_git_root" ls-files --others --exclude-standard -- "$migrations_prefix" 2>/dev/null || true
+          git_migration_paths diff --name-only --diff-filter=A --no-renames "$base_sha" -- "$migrations_prefix" 2>/dev/null || true
+          git_migration_paths ls-files --others --exclude-standard -- "$migrations_prefix" 2>/dev/null || true
         else
-          git -C "$migrations_git_root" diff --name-only --diff-filter=A --no-renames "$base_sha" 2>/dev/null || true
-          git -C "$migrations_git_root" ls-files --others --exclude-standard 2>/dev/null || true
+          git_migration_paths diff --name-only --diff-filter=A --no-renames "$base_sha" 2>/dev/null || true
+          git_migration_paths ls-files --others --exclude-standard 2>/dev/null || true
         fi
       } | sort -u
     )"
@@ -667,6 +676,12 @@ fi
 #   every database and a sibling's earlier or later stamp cannot fail a child.
 #   The check fires when main is merged into the epic bringing a newer
 #   migration, and on the epic -> main pull request.
+#
+#   What that second choice costs: two merges to main judged in ONE run (the
+#   later merge cancelled the earlier one's run, so the base is the commit before
+#   both) are not compared with each other either, so an out-of-order pair passes
+#   there. docs/BLUE_GREEN_MIGRATION_POLICY.md, "Stamp order is enforced too",
+#   states the limit.
 stamp_order_unreadable_reason="the same-release expand/contract check resolves the base for both checks and says above why it could not: fix that and re-run."
 case "$base_comparison" in
   no-work-tree)
@@ -676,21 +691,20 @@ case "$base_comparison" in
     # The pathspec is left off when the migrations directory is the top of the
     # work tree, where its git name is empty and an empty pathspec is an error.
     base_migration_paths=""
-    if ! base_migration_paths="$(git -C "$migrations_git_root" ls-tree -r --name-only "$base_sha" ${migrations_prefix:+-- "$migrations_prefix"} 2>/dev/null)"; then
+    if ! base_migration_paths="$(git_migration_paths ls-tree -r --name-only "$base_sha" ${migrations_prefix:+-- "$migrations_prefix"} 2>/dev/null)"; then
       base_comparison="unreadable"
       stamp_order_unreadable_reason="git could not list the files of the merge base ${base_sha} (git ls-tree failed), so that commit may be missing from this clone: git fetch origin and re-run."
     fi
 
     if [ "$base_comparison" = "ready" ]; then
       # Sorted by folder name, as Prisma orders them, so the last is the newest.
-      # No migrations on the base at all is a real answer, not a failure: there
-      # is nothing for an added migration to sort before.
+      # No migrations on the base at all is a real answer, not a failure: the
+      # newest is then the empty name, which every added folder sorts after.
       newest_base_migration="$(printf '%s\n' "$base_migration_paths" | migration_names_from_paths "$migrations_prefix" | tail -n 1)"
 
       stamp_order_failures=0
       while IFS= read -r added_migration; do
         [ -n "$added_migration" ] || continue
-        [ -n "$newest_base_migration" ] || continue
         # Two comparisons, and both must hold. Stamp against stamp, strictly, so
         # an equal stamp does not pass on the strength of its name. And folder
         # name against folder name, because that is the order Prisma really

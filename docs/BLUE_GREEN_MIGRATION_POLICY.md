@@ -195,13 +195,20 @@ pull request as its merge with the current base branch, so there the merge base
 is that tip and a stale branch fails. A local run on a stale branch passes until
 the branch merges the base branch in.
 
-One case it reports late rather than prevents. Branch protection does not
-require a branch to be up to date with `main`
+One case it does not prevent, and can miss. Branch protection does not require
+a branch to be up to date with `main`
 ([CONTRIBUTING.md](../CONTRIBUTING.md#branch-protection)), so two pull requests
 that were each green against the `main` they saw can still merge out of order.
-`main`'s own run after the second merge fails then, exactly as it does for a
-duplicate stamp. A folder already on `main` may already be recorded by a
-database under that name, so ask the owner before renaming it.
+`main`'s own run after the second merge fails then, but only when the run for
+the first merge finished this gate: the second merge is then judged from the
+first, and its migration sorts before the first's. When the second merge
+cancelled the first's run, both are judged together from the last judged `main`
+commit (INV-OPS-021), each against that commit's newest and not against each
+other, and the wrong order passes. The duplicate-stamp check has no such gap,
+because it reads the whole tree. So after two migration pull requests merge
+close together, compare their stamps with the order they merged in. A folder
+already on `main` may already be recorded by a database under that name, so ask
+the owner before renaming it.
 
 For a child of `epic/<n>` the merge base with `origin/main` is the last `main`
 commit the epic contains, and every epic migration counts as added. Added

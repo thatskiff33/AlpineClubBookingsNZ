@@ -76,8 +76,8 @@ type Fixture = {
   branch: (name: string) => void;
 };
 
-/** A git repository shaped like this one: prisma/migrations plus a ledger TSV. */
-function newFixture(): Fixture {
+/** A throwaway git repository this suite can commit in, removed after the run. */
+function newRepository(): string {
   const root = mkdtempSync(path.join(tmpdir(), "acb-samerelease-"));
   ROOTS.push(root);
   git(root, "init", "--quiet", "-b", "main");
@@ -88,6 +88,12 @@ function newFixture(): Fixture {
   // The fixture's own content must not be rewritten on checkout: this repository
   // pins migration SQL to LF (#2399) and a throwaway repo has no .gitattributes.
   git(root, "config", "core.autocrlf", "false");
+  return root;
+}
+
+/** A git repository shaped like this one: prisma/migrations plus a ledger TSV. */
+function newFixture(): Fixture {
+  const root = newRepository();
 
   const migrationsDir = path.join(root, "prisma", "migrations");
   const ledgerPath = path.join(root, "safety.tsv");
@@ -504,6 +510,9 @@ describe("same-release expand/contract check (#3002)", () => {
 
       expect(result.status, result.stderr).toBe(0);
       expect(result.stderr).toContain("Same-release expand/contract check SKIPPED");
+      // Check 6 reads the same base, so it has nothing to compare either, and it
+      // says so itself rather than leaving a reader to infer it.
+      expect(result.stderr).toContain("Migration stamp order check SKIPPED");
       expect(result.stderr).toContain("Ledger well-formedness check passed");
       expect(result.stderr).toContain("Migration safety coverage check passed");
     },
@@ -934,6 +943,88 @@ describe("migration stamp order check", () => {
       expect(result.status, result.stderr).not.toBe(0);
       expect(result.stderr).toContain(STAMP_ORDER_FAILED);
       expect(result.stderr).toContain("added migration    : 20990102000000_stale_stamp");
+    },
+  );
+
+  it(
+    "passes when the base holds no migrations at all",
+    { timeout: MIGRATION_GATE_TIMEOUT_MS },
+    () => {
+      // A real answer, and a different one from a base that could not be read:
+      // with nothing on the base there is nothing to sort before.
+      const fixture = newFixture();
+      fixture.commit("a repository before its first migration");
+      fixture.branch("base-main");
+
+      fixture.addMigration("20990101000000_the_first_one");
+      fixture.commit("the first migration");
+
+      const result = runGate(fixture, "base-main");
+
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stderr).toContain(
+        "Migration stamp order check passed for 1 migration(s) added since base-main (newest on the base: none).",
+      );
+    },
+  );
+
+  it(
+    "reads the base's migrations when the migrations directory is the top of the work tree",
+    { timeout: MIGRATION_GATE_TIMEOUT_MS },
+    () => {
+      // Here git names the migrations directory with an empty prefix, and an
+      // empty pathspec is an error to git. Listing the base must not turn that
+      // into "the base has no migrations", which would pass the stale stamp.
+      const root = newRepository();
+      const ledgerPath = path.join(root, "safety.tsv");
+      writeFileSync(ledgerPath, [LEDGER_HEADER, BASELINE_ROW].join("\n") + "\n", "utf8");
+      const addMigration = (name: string) => {
+        mkdirSync(path.join(root, name), { recursive: true });
+        writeFileSync(path.join(root, name, "migration.sql"), "SELECT 1;\n", "utf8");
+      };
+
+      addMigration("20990103000000_newest_on_base");
+      git(root, "add", "-A");
+      git(root, "commit", "--quiet", "-m", "what has already shipped");
+      git(root, "branch", "base-main");
+
+      addMigration("20990102000000_stale_stamp");
+      git(root, "add", "-A");
+      git(root, "commit", "--quiet", "-m", "a stamp reserved before the newest one merged");
+
+      const result = runGate({ migrationsDir: root, ledgerPath }, "base-main");
+
+      expect(result.status, result.stderr).not.toBe(0);
+      expect(result.stderr).toContain(STAMP_ORDER_FAILED);
+      expect(result.stderr).toContain("added migration    : 20990102000000_stale_stamp");
+      expect(result.stderr).toContain("newest on the base : 20990103000000_newest_on_base");
+    },
+  );
+
+  it(
+    "still sees a migration on the base whose folder name git would print in quotes",
+    { timeout: MIGRATION_GATE_TIMEOUT_MS },
+    () => {
+      // git prints a path holding a non-ASCII byte as a quoted string with octal
+      // escapes unless told not to. Read that way, the base's newest migration
+      // would not be recognised as a migration at all, the base would look
+      // empty, and the stale stamp below would pass.
+      const fixture = newFixture();
+      fixture.addMigration("20990103000000_caf\u00e9_newest_on_base");
+      fixture.commit("what has already shipped");
+      fixture.branch("base-main");
+
+      fixture.addMigration("20990102000000_stale_stamp");
+      fixture.commit("a stamp reserved before the newest one merged");
+
+      const result = runGate(fixture, "base-main");
+
+      expect(result.status, result.stderr).not.toBe(0);
+      expect(result.stderr).toContain(STAMP_ORDER_FAILED);
+      expect(result.stderr).toContain("added migration    : 20990102000000_stale_stamp");
+      // The stamp only: how a file system spells the accented letter is its own
+      // business (macOS decomposes it), and not what this test is about.
+      expect(result.stderr).toContain("newest on the base : 20990103000000_caf");
     },
   );
 
