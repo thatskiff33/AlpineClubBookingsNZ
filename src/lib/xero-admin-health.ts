@@ -31,7 +31,7 @@ import {
   countStaleRunningXeroOperations,
 } from "@/lib/xero-stale-operations";
 import { adminHref } from "@/lib/admin-hubs";
-import { refundNoteGapStanding } from "@/lib/xero-refund-note-gap-standing";
+import { REFUND_NOTE_GAP_PAYMENT_WHERE, refundNoteGapStanding } from "@/lib/xero-refund-note-gap-standing";
 import { XERO_CRON_JOB_NAMES } from "@/lib/xero-cron-jobs";
 
 const MEMBERSHIP_SYNC_CURSOR_RESOURCE = "MEMBERSHIP_INVOICE_SYNC";
@@ -331,6 +331,12 @@ export async function getMissingXeroInvoiceBookings(options?: {
  * owes none. The self-heal and the repair tool size their card ask from
  * `uncoveredCents` directly, less the paid-another-way share.
  *
+ * A payment with no note-eligible cash measures no cash, no coverage and no
+ * gap, so the list and the self-heal leave it out (#2902). It still reports
+ * what an officer resolved by hand (`resolvedInXeroCents`, and any amount that
+ * could not be read), which the booking page says as done with no note owed
+ * (`INV-INT-025`: done is not absent).
+ *
  * #3924 round 8 (`INV-PAY-122`): it also says how much of that gap is the bank
  * cash of "Paid another way" closes their own notes do not yet cover
  * (`paidAnotherWayUncoveredCents`, by the same coverage). A caller that sizes a
@@ -358,23 +364,26 @@ export async function readRefundCreditNoteGap(payment: {
   neverReceivedExcludedCents: number;
 }> {
   // #2902: cash evidence first — an account-credit-only cancellation resolves
-  // to zero cash and is excluded before any coverage query runs. #3635 round-3
-  // R1: the cash a note may answer, so a refund of a late capture Xero never
-  // received is not a gap - the self-heal must not raise it a day later.
+  // to zero cash and is excluded before any coverage is summed, so no gap is
+  // ever measured for it. #3635 round-3 R1: the cash a note may answer, so a
+  // refund of a late capture Xero never received is not a gap - the self-heal
+  // must not raise it a day later.
   const { eligibleCashCents, lateCaptureExcludedCents, neverReceivedExcludedCents } = await resolveRefundNoteEligibleCash(payment);
+  // Read either way: what an officer resolved by hand is reported even where
+  // no note is owed (`INV-INT-025`).
+  const resolved = await readResolvedRefundCreditNoteCoverage(payment.id);
   if (eligibleCashCents <= 0) {
     return {
       cashRefundCents: 0,
       coveredCents: 0,
-      resolvedInXeroCents: 0,
+      resolvedInXeroCents: resolved.coveredCents,
       uncoveredCents: 0,
       paidAnotherWayUncoveredCents: 0,
-      unreadableResolvedOperationIds: [],
+      unreadableResolvedOperationIds: resolved.unreadableOperationIds,
       lateCaptureExcludedCents,
       neverReceivedExcludedCents,
     };
   }
-  const resolved = await readResolvedRefundCreditNoteCoverage(payment.id);
   const coveredCents = await sumRefundCreditNoteCoverageCents(payment.id, resolved);
   const uncoveredCents = Math.max(0, eligibleCashCents - coveredCents);
   return {
@@ -401,9 +410,7 @@ export async function getRefundsMissingXeroCreditNotes(options?: {
 
   const payments = await prisma.payment.findMany({
     where: {
-      source: "STRIPE",
-      refundedAmountCents: { gt: 0 },
-      xeroInvoiceId: { not: null },
+      ...REFUND_NOTE_GAP_PAYMENT_WHERE,
       updatedAt: { lt: graceThreshold },
     },
     select: {

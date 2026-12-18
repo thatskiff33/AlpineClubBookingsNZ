@@ -12,7 +12,7 @@ import {
 import { adminHref } from "@/lib/admin-hubs";
 import { findResolvedBookingInvoiceCreate } from "@/lib/xero-resolved-in-xero-fences";
 import { readRefundCreditNoteGap } from "@/lib/xero-admin-health";
-import { refundNoteGapStanding } from "@/lib/xero-refund-note-gap-standing";
+import { isRefundNoteGapPayment, refundNoteGapStanding } from "@/lib/xero-refund-note-gap-standing";
 import { explainXeroFailure } from "@/lib/xero-failure-explanation";
 
 /**
@@ -23,7 +23,10 @@ import { explainXeroFailure } from "@/lib/xero-failure-explanation";
  * the mismatch is visible without scanning the dashboard.
  *
  * Read-only: detection mirrors the stuck-state queries and makes no provider
- * calls.
+ * calls. For refund credit notes that is literal: which payments are asked
+ * (`isRefundNoteGapPayment`) and how the measured gap reads
+ * (`refundNoteGapStanding`) are the missing-notes list's own rule, in
+ * `xero-refund-note-gap-standing.ts`.
  */
 
 type BookingProviderMismatchId =
@@ -68,7 +71,6 @@ type MismatchBooking = {
     source: PaymentSource;
     refundedAmountCents: number;
     xeroInvoiceId: string | null;
-    xeroRefundCreditNoteId: string | null;
   } | null;
 };
 
@@ -104,16 +106,31 @@ const defaultDependencies: BookingProviderMismatchDependencies = {
  * Xero, so nothing here will raise the document - instead of "pending", which
  * implies the outbox will catch up. The same fence helpers the enqueues and the
  * health lists read decide it, so the surfaces cannot disagree.
+ *
+ * `closing` is what the officer is told after "treated as done". The default
+ * fits a document the club is owed and does not hold.
  */
-function resolvedInXeroRow(document: string, paymentId: string): BookingProviderMismatch {
+function resolvedInXeroRow(
+  document: string,
+  paymentId: string,
+  closing = `The club's records hold no Xero ${document} for it. If the resolve was a mistake, raise it by hand in Xero.`,
+): BookingProviderMismatch {
   return {
     id: "xero-resolved-in-xero",
     label: `Xero ${document} resolved by hand`,
-    description: `An officer marked this booking's Xero ${document} operation resolved in Xero, so it is treated as done and nothing here will raise it again. The club's records hold no Xero ${document} for it. If the resolve was a mistake, raise it by hand in Xero.`,
+    description: `An officer marked this booking's Xero ${document} operation resolved in Xero, so it is treated as done and nothing here will raise it again. ${closing}`,
     href: buildXeroRecordActivityUrl("Payment", paymentId),
     linkLabel: "Review Xero activity",
   };
 }
+
+/**
+ * A refund note resolved by hand on a payment with no note-eligible cash
+ * (`resolved-by-hand-none-owed`). No note is owed, so this must never say
+ * "raise it by hand": that would ask an officer for a fictitious note (#2902).
+ */
+const NO_REFUND_NOTE_OWED_CLOSING =
+  "The club's records hold no Xero refund credit note for it, and the app owes none: this payment's refunded money went to the member's account credit or was card money the booking's Xero invoice never received. If a note was made by hand in Xero, check it there.";
 
 /**
  * #4278: the stored reason in plain English (`explainXeroFailure`, the same
@@ -296,7 +313,6 @@ export async function getBookingProviderMismatches(
           source: true,
           refundedAmountCents: true,
           xeroInvoiceId: true,
-          xeroRefundCreditNoteId: true,
         },
       },
     },
@@ -367,38 +383,48 @@ export async function getBookingProviderMismatches(
       }
     }
 
-    // The gate below reads the refunded-amount mirror, which counts account
-    // credit as well as card refunds (`INV-PAY-050`), so it only decides
-    // whether to ask. `refundNoteGapStanding` reads the answer: "pending" only
-    // for refunded card cash no note covers, so a cancellation paid wholly to
-    // account credit shows nothing. #3635 round 4 (`INV-INT-025`): a refund
-    // note an officer raised by hand and resolved covers its recorded amount.
-    // The booking says "resolved by hand" only when nothing is left uncovered;
-    // a later refund beyond it is still "pending", so the hand-made note never
-    // hides it.
-    const refundGap =
-      booking.payment.source === "STRIPE" &&
-      booking.payment.refundedAmountCents > 0 &&
-      booking.payment.xeroInvoiceId !== null &&
-      booking.payment.xeroRefundCreditNoteId === null
-        ? await deps.readRefundCreditNoteGap({
+    // The same payments the missing-notes list asks (`isRefundNoteGapPayment`),
+    // whether or not the payment already names a refund note: one payment can
+    // have several per-refund notes (#1162), so a later refund whose note
+    // never arrived shows here as it does on the list. That gate reads the
+    // refunded-amount mirror, which counts account credit as well as card
+    // refunds (`INV-PAY-050`), so it only decides whether to ask.
+    // `refundNoteGapStanding` reads the answer: "pending" only for refunded
+    // card cash no note covers, so a cancellation paid wholly to account
+    // credit shows nothing. #3635 round 4 (`INV-INT-025`): a refund note an
+    // officer raised by hand and resolved covers its recorded amount. The
+    // booking says "resolved by hand" only when nothing is left uncovered; a
+    // later refund beyond it is still "pending", so the hand-made note never
+    // hides it. Done is not absent, so a resolve is reported even where the
+    // payment has no note-eligible cash - worded as owing no note.
+    const refundNoteStanding = isRefundNoteGapPayment(booking.payment)
+      ? refundNoteGapStanding(
+          await deps.readRefundCreditNoteGap({
             id: booking.payment.id,
             bookingId: booking.id,
             refundedAmountCents: booking.payment.refundedAmountCents,
-          })
-        : null;
-    const refundNoteStanding = refundGap ? refundNoteGapStanding(refundGap) : "nothing-outstanding";
-    if (refundNoteStanding === "resolved-by-hand") {
-      mismatches.push(resolvedInXeroRow("refund credit note", booking.payment.id));
-    } else if (refundNoteStanding === "note-pending") {
-      mismatches.push({
-        id: "xero-credit-note-pending",
-        label: "Refunded, Xero credit note pending",
-        description:
-          "A Stripe refund has been recorded but the matching Xero credit note has not been created yet, so the accounting ledger is behind the money movement.",
-        href: buildXeroRecordActivityUrl("Payment", booking.payment.id),
-        linkLabel: "Review Xero activity",
-      });
+          }),
+        )
+      : "nothing-outstanding";
+    switch (refundNoteStanding) {
+      case "note-pending":
+        mismatches.push({
+          id: "xero-credit-note-pending",
+          label: "Refunded, Xero credit note pending",
+          description:
+            "A Stripe refund has been recorded but the matching Xero credit note has not been created yet, so the accounting ledger is behind the money movement.",
+          href: buildXeroRecordActivityUrl("Payment", booking.payment.id),
+          linkLabel: "Review Xero activity",
+        });
+        break;
+      case "resolved-by-hand":
+        mismatches.push(resolvedInXeroRow("refund credit note", booking.payment.id));
+        break;
+      case "resolved-by-hand-none-owed":
+        mismatches.push(resolvedInXeroRow("refund credit note", booking.payment.id, NO_REFUND_NOTE_OWED_CLOSING));
+        break;
+      case "nothing-outstanding":
+        break;
     }
   }
 
