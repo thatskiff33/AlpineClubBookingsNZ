@@ -14,6 +14,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { AdminPermissionArea } from "@/lib/admin-permissions";
+import { DIAGNOSTICS_RECORD_LOOKUP_LIMITS } from "@/lib/ai-diagnostics-blockers";
 
 import { DIAGNOSTICS_TOOL_CONSENT_COPY } from "../../tools/consent";
 import {
@@ -160,16 +161,19 @@ describe("evidence states (#2375)", () => {
     expect(evidenceStateForToolResult(success([]))).toBe("not_found");
   });
 
-  it("separates `not_configured` from `not_ready`, which are different operator actions", () => {
-    expect(evidenceStateForToolResult(failure("database_not_configured"))).toBe(
-      "not_configured",
-    );
-    expect(evidenceStateForToolResult(failure("database_role_unsafe"))).toBe(
-      "not_ready",
-    );
-    expect(evidenceStateForToolResult(failure("database_grants_missing"))).toBe(
-      "not_ready",
-    );
+  it("gives every state of the read-only role ONE evidence state, which does not say Diagnostics is down (ALP-944)", () => {
+    for (const reason of DIAGNOSTICS_RECORD_LOOKUP_LIMITS) {
+      expect(evidenceStateForToolResult(failure(reason))).toBe(
+        "record_lookups_unavailable",
+      );
+    }
+    const sentence =
+      DIAGNOSTICS_EVIDENCE_STATE_DESCRIPTIONS.record_lookups_unavailable;
+    expect(sentence).toMatch(/record lookup was not run/);
+    expect(sentence).toMatch(/rest of Diagnostics still works/);
+    // The two states this replaced claimed the whole product was unready.
+    expect(DIAGNOSTICS_EVIDENCE_STATES).not.toContain("not_ready");
+    expect(DIAGNOSTICS_EVIDENCE_STATES).not.toContain("not_configured");
   });
 
   it("distinguishes an empty result, a truncated one and a full one", () => {

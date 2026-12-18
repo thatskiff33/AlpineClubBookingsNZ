@@ -24,20 +24,20 @@
  * Exposure contract (mirrors #2079): the API key is NEVER returned to a client,
  * logged, or put in an audit row. Setup surfaces read metadata-only state.
  *
- * Fail-closed readiness: diagnostics is usable only when the module is ON AND a
- * usable dedicated key is stored AND a positive monthly budget is set AND the
- * dedicated SELECT-only database role is provisioned and VERIFIED least-privilege.
- * Any of those missing — or any DB fault while resolving them — resolves to NOT
- * ready.
+ * Fail-closed readiness: a question may be asked only when the module is ON AND
+ * a usable dedicated key is stored AND a positive monthly budget is set. Any of
+ * those missing — or any DB fault while resolving them — resolves to NOT ready.
  *
- * The database gate arrived with AID-5 (#2374). It is a readiness gate and not
- * merely a warning because epic #2369 and ADR-007 both make the separate
- * non-superuser credential MANDATORY: the product's whole evidence path is
- * supposed to be structurally incapable of writing, and a deployment that has not
- * provisioned the role has not established that. The module ships default-off, so
- * no existing deployment changes behaviour — an operator turning Diagnostics on
- * runs `pnpm run diagnostics:provision-role` as part of setup, which is exactly the
- * documented step ADR-007 §3 calls for, and this endpoint is what tells them so.
+ * THE READ-ONLY DATABASE ROLE IS NOT ONE OF THOSE GATES (ALP-944; owner decision
+ * of 18 Dec 2026, recorded in the ADR-007 addendum). It was one from AID-5
+ * (#2374) until then, and a role nobody had provisioned switched the whole
+ * product off, including the answers that never read a record. ADR-007 is
+ * unchanged where it matters: a record lookup still happens only over the
+ * separate, server-verified SELECT-only role, and is refused when that role is
+ * absent or wrong. What moved is where the refusal lands. `invoke.ts` refuses
+ * that one lookup (gate 6); readiness reports the same reason as `recordLookups`
+ * beside a `ready` that does not depend on it. Every deploy creates or repairs
+ * the role, so the state an operator sees here is normally "set up by the deploy".
  */
 
 import {
@@ -51,12 +51,16 @@ import {
 } from "@/lib/integration-credentials";
 import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
-import { DIAGNOSTICS_BLOCKER_CODES } from "@/lib/ai-diagnostics-blockers";
+import {
+  DIAGNOSTICS_BLOCKER_CODES,
+  type DiagnosticsRecordLookupLimit,
+} from "@/lib/ai-diagnostics-blockers";
 import { loadDiagnosticsBudgetCents } from "@/lib/ai-diagnostics-usage";
 import {
   checkDiagnosticsDatabaseReadiness,
   type DiagnosticsDatabaseState,
 } from "@/lib/diagnostics/tools/database";
+import type { AiDiagnosticsProvisionRecord } from "@/lib/diagnostics/tools/provision-role";
 import { loadEffectiveModuleFlagsStrict } from "@/lib/module-settings";
 
 /**
@@ -180,7 +184,11 @@ export async function readDiagnosticsModuleFlag(): Promise<DiagnosticsModuleFlag
   }
 }
 
-export interface DiagnosticsReadiness {
+/**
+ * Whether a question may be asked: the module, the dedicated key and the budget,
+ * and nothing about the database role.
+ */
+export interface DiagnosticsAskReadiness {
   /** True ONLY when every gate passes; fail-closed on any fault. */
   ready: boolean;
   /**
@@ -192,14 +200,26 @@ export interface DiagnosticsReadiness {
   moduleEnabled: DiagnosticsModuleFlagState;
   keyState: DiagnosticsKeyState;
   monthlyBudgetCents: number;
-  /**
-   * VERIFIED state of the dedicated SELECT-only role (AID-5, #2374) — the server
-   * is asked what privileges the role actually holds, not merely whether the
-   * environment variable is set.
-   */
-  databaseState: DiagnosticsDatabaseState;
   /** Ordered, plain-English reasons the product is not ready (empty when ready). */
   blockers: DiagnosticsBlocker[];
+}
+
+/** Ask readiness, plus what the status surfaces say about the read-only role. */
+export interface DiagnosticsReadiness extends DiagnosticsAskReadiness {
+  /**
+   * VERIFIED state of the dedicated SELECT-only role (AID-5, #2374) — the server
+   * is asked what privileges the role actually holds, not merely whether a
+   * connection string exists. Reported, never a gate on `ready`.
+   */
+  databaseState: DiagnosticsDatabaseState;
+  /** When, and by which release, a deploy last set the role up. Null if none did. */
+  databaseProvisioned: AiDiagnosticsProvisionRecord | null;
+  /**
+   * Null when record lookups work; otherwise the reason one would be refused
+   * with right now. Answers from the code, and every tool that does not read the
+   * database through the role, are unaffected either way.
+   */
+  recordLookups: DiagnosticsRecordLookupLimit | null;
 }
 
 /**
@@ -212,8 +232,12 @@ export interface DiagnosticsReadiness {
  *
  * This deliberately does NOT itself reserve budget or check rate limits; those
  * are per-call gates. Readiness is the stable "is this product set up" signal
- * the admin surface and the eventual product route consult before offering the
- * ask box.
+ * the ask route consults before spending.
+ *
+ * IT DOES NOT ASK THE DATABASE ROLE ANYTHING, and must not start to. That probe
+ * can take seconds when the database is slow, and no question should wait on, or
+ * be refused over, evidence it may never use. `getDiagnosticsReadiness` below is
+ * the status-surface view that adds the role's state.
  *
  * `modules.aiDiagnostics` is TRI-STATE (#2803). Pass `null` when you could not read
  * the flag — `readDiagnosticsModuleFlag` above is the one caller-side reader that
@@ -222,20 +246,18 @@ export interface DiagnosticsReadiness {
  * operator to switch on a module that was already on. It still blocks, because a
  * module state nobody could establish is not a module state that authorises spend.
  */
-export async function getDiagnosticsReadiness(modules: {
+export async function getDiagnosticsAskReadiness(modules: {
   aiDiagnostics: DiagnosticsModuleFlagState;
-}): Promise<DiagnosticsReadiness> {
+}): Promise<DiagnosticsAskReadiness> {
   // `null` — the caller could not read the flag — is preserved as `null` rather
   // than collapsed by a `=== true` test, which is exactly how the unknown case used
   // to become an assertion that the module was off (#2803).
   const moduleEnabled: DiagnosticsModuleFlagState =
     modules.aiDiagnostics === null ? null : modules.aiDiagnostics === true;
   try {
-    const [setup, monthlyBudgetCents, database] = await Promise.all([
+    const [setup, monthlyBudgetCents] = await Promise.all([
       getDiagnosticsSetupState(),
       loadDiagnosticsBudgetCents(),
-      // Never throws; "we could not tell" resolves to `unverified`, which blocks.
-      checkDiagnosticsDatabaseReadiness(),
     ]);
 
     const blockers: DiagnosticsBlocker[] = [];
@@ -252,32 +274,54 @@ export async function getDiagnosticsReadiness(modules: {
       blockers.push("credential_needs_reentry");
     }
     if (monthlyBudgetCents <= 0) blockers.push("budget_not_set");
-    if (database.state === "not_configured") {
-      blockers.push("database_not_configured");
-    } else if (database.state === "under_provisioned") {
-      blockers.push("database_grants_missing");
-    } else if (database.state !== "verified") {
-      blockers.push("database_role_unsafe");
-    }
 
     return {
       ready: blockers.length === 0,
       moduleEnabled,
       keyState: setup.state,
       monthlyBudgetCents,
-      databaseState: database.state,
       blockers,
     };
   } catch {
-    // Fail closed: if we cannot resolve the credential state, the budget or the
-    // database role we cannot prove the product is configured, so it is not ready.
+    // Fail closed: if we cannot resolve the credential state or the budget we
+    // cannot prove the product is configured, so it is not ready.
     return {
       ready: false,
       moduleEnabled,
       keyState: "not_configured",
       monthlyBudgetCents: 0,
-      databaseState: "unverified",
       blockers: ["resolve_error"],
     };
   }
+}
+
+/**
+ * Ask readiness plus the read-only role's state, for the surfaces that DESCRIBE
+ * the product: the status page, the readiness endpoint and the
+ * `diagnostics.readiness` tool. The role's state rides beside the verdict and
+ * never changes it — `ready` and `blockers` are `getDiagnosticsAskReadiness`'s,
+ * untouched, so a status page cannot say "not ready" over something the ask
+ * route would let through.
+ */
+export async function getDiagnosticsReadiness(modules: {
+  aiDiagnostics: DiagnosticsModuleFlagState;
+}): Promise<DiagnosticsReadiness> {
+  const [ask, database] = await Promise.all([
+    getDiagnosticsAskReadiness(modules),
+    // Documented as never throwing; the catch is so that a fault in the role
+    // check can never take the ask verdict down with it. Unknown is reported as
+    // what it is for a lookup: refused.
+    checkDiagnosticsDatabaseReadiness().catch(() => ({
+      state: "unverified" as const,
+      roleName: null,
+      recordLookups: "database_role_unsafe" as const,
+      provisioned: null,
+    })),
+  ]);
+  return {
+    ...ask,
+    databaseState: database.state,
+    databaseProvisioned: database.provisioned,
+    recordLookups: database.recordLookups,
+  };
 }

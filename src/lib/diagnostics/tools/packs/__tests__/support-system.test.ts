@@ -199,7 +199,12 @@ describe("AID-6A readiness evidence (#2375)", () => {
       keyState: "needs_reentry",
       monthlyBudgetCents: 5_000,
       databaseState: "over_privileged",
-      blockers: ["credential_needs_reentry", "database_role_unsafe"],
+      databaseProvisioned: {
+        at: "2026-06-30T21:15:00.000Z",
+        release: "release-944",
+      },
+      recordLookups: "database_role_unsafe",
+      blockers: ["credential_needs_reentry"],
     });
 
     const rows = await readDiagnosticsReadinessEvidence();
@@ -216,9 +221,35 @@ describe("AID-6A readiness evidence (#2375)", () => {
       credentialState: "needs_reentry",
       monthlyBudgetCents: 5_000,
       databaseRoleState: "over_privileged",
-      blockerCodes: "credential_needs_reentry,database_role_unsafe",
-      blockerCount: 2,
+      databaseRoleSetUpAt: "2026-06-30T21:15:00.000Z",
+      databaseRoleSetUpRelease: "release-944",
+      // Beside the blockers, never among them (ALP-944): the role's state limits
+      // record lookups and nothing else.
+      recordLookups: "database_role_unsafe",
+      blockerCodes: "credential_needs_reentry",
+      blockerCount: 1,
     });
+  });
+
+  it("says record lookups are available in a word, rather than leaving the field empty (ALP-944)", async () => {
+    readinessMock.mockResolvedValue({
+      ready: true,
+      moduleEnabled: true,
+      keyState: "saved",
+      monthlyBudgetCents: 5_000,
+      databaseState: "verified",
+      // Verified with no note: the role was set up by hand, not by a deploy.
+      databaseProvisioned: null,
+      recordLookups: null,
+      blockers: [],
+    });
+
+    const rows = await readDiagnosticsReadinessEvidence();
+    const projected = entry(DIAGNOSTICS_READINESS_TOOL_ID).project(rows[0]);
+
+    expect(projected.recordLookups).toBe("available");
+    expect(projected.databaseRoleSetUpAt).toBeNull();
+    expect(projected.databaseRoleSetUpRelease).toBeNull();
   });
 
   it("carries an UNREADABLE module flag through as unknown, not as off (#2803)", async () => {

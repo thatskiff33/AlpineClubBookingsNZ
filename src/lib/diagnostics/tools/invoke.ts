@@ -18,8 +18,11 @@
  *                   operator included in THIS investigation (ADR-004 §1).
  *   5. METERING     AID-2's circuit breaker must be closed (ADR-005 §5).
  *   6. CREDENTIAL   for a `select_only_sql` entry, the dedicated SELECT-only role
- *                   must be configured AND verified least-privilege by the server
- *                   (ADR-007).
+ *                   must be there to connect as AND verified least-privilege by
+ *                   the server (ADR-007). This is the ONE place the role's state
+ *                   is enforced (ALP-944): it refuses this record lookup, with a
+ *                   reason that names the role and what repairs it, and it no
+ *                   longer decides whether a question can be asked at all.
  *   7. READ         one statement, inside BEGIN READ ONLY, under a statement
  *                   timeout, with the executor's own SQL-level row cap — or, for a
  *                   `server_owned` entry, the entry's fixed first-party read under
@@ -43,7 +46,10 @@
  * role. The credential gate is SKIPPED for a `server_owned` entry because it does
  * not govern it — and skipping it is required, not merely permitted: the canonical
  * readiness answer has to stay reportable in exactly the case where that credential
- * is the thing that is broken.
+ * is the thing that is broken. Since ALP-944 the same holds one level up: the ask
+ * route does not consult the role either, so with the role absent or refused a
+ * question is still answered from the code and from every `server_owned` entry,
+ * and only the record lookups it asks for come back refused.
  *
  * NO INJECTABLE DEPENDENCIES. This module imports its collaborators directly
  * rather than accepting them as parameters. A `deps` argument would be a seam a
@@ -879,8 +885,9 @@ export async function invokeDiagnosticsTool(
         });
       }
 
-      // 6. CREDENTIAL. Absent, malformed, app-role-reusing, unverifiable or
-      //    over-privileged all refuse here — no fallback to `DATABASE_URL`.
+      // 6. CREDENTIAL. Not set up yet, malformed, app-role-reusing, unverifiable or
+      //    over-privileged all refuse here — and never by falling back to the
+      //    application's own role.
       const database = await getDiagnosticsDatabase();
       if (!database.ok) {
         return await fail(database.reason, {

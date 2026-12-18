@@ -313,8 +313,9 @@ describe("getDiagnosticsDatabase — the verified pool (#2374, ADR-007)", () => 
     );
   });
 
-  it("refuses without connecting when the credential is not configured", async () => {
+  it("refuses without connecting when there is nothing to connect with", async () => {
     delete process.env[AI_DIAGNOSTICS_DATABASE_URL_ENV];
+    delete process.env.DATABASE_URL;
     const handle = await getDiagnosticsDatabase();
     expect(handle.ok).toBe(false);
     if (!handle.ok) {
@@ -322,6 +323,69 @@ describe("getDiagnosticsDatabase — the verified pool (#2374, ADR-007)", () => 
       expect(handle.problem).toBe("not_set");
     }
     expect(pools).toHaveLength(0);
+  });
+
+  it("with no connection string written, connects as the DERIVED role — never the application's (ALP-944)", async () => {
+    delete process.env[AI_DIAGNOSTICS_DATABASE_URL_ENV];
+    const handle = await getDiagnosticsDatabase();
+    expect(handle.ok).toBe(true);
+    expect(pools).toHaveLength(1);
+    const connectionString = String(pools[0].options.connectionString);
+    expect(connectionString).toMatch(
+      /^postgresql:\/\/ai_diagnostics_ro:[0-9a-f]{64}@db:5432\/tacbookings\?connection_limit=\d+$/,
+    );
+    expect(connectionString).not.toContain("apppass");
+    expect(connectionString).not.toContain("tac:");
+  });
+
+  it.each(["28P01", "28000"])(
+    "reports a refused login (SQLSTATE %s) as not set up, quietly — the role is not there yet",
+    async (code) => {
+      // The ordinary state between switching the feature on and the next deploy:
+      // there is a derived connection string and no role behind it yet. That is not
+      // an unsafe role and not an alert; it is "the next deploy sets this up".
+      fixture.probeError = Object.assign(
+        new Error("password authentication failed for user \"ai_diagnostics_ro\""),
+        { code },
+      );
+      const handle = await getDiagnosticsDatabase();
+      expect(handle).toEqual({
+        ok: false,
+        reason: "database_not_configured",
+        problem: "login_refused",
+      });
+      expect(reportAiErrorMock).not.toHaveBeenCalled();
+      expect(loggerMock.warn).toHaveBeenCalledTimes(1);
+      // The SQLSTATE and nothing from the driver.
+      expect(JSON.stringify(loggerMock.warn.mock.calls)).not.toContain(
+        "password authentication failed",
+      );
+      // Not cached: the call after a deploy has repaired the role succeeds.
+      fixture.probeError = null;
+      expect((await getDiagnosticsDatabase()).ok).toBe(true);
+    },
+  );
+
+  it("carries the deploy's note on the handle, parsed — and nothing that is not exactly its format", async () => {
+    fixture.privilegeRow = {
+      ...SAFE_PRIVILEGE_ROW,
+      provision_note:
+        "ai_diagnostics_provisioned at=2026-06-30T21:15:00.000Z release=release-944",
+    };
+    const noted = await getDiagnosticsDatabase();
+    expect(noted.ok && noted.provisioned).toEqual({
+      at: "2026-06-30T21:15:00.000Z",
+      release: "release-944",
+    });
+
+    await closeDiagnosticsDatabase();
+    fixture.privilegeRow = {
+      ...SAFE_PRIVILEGE_ROW,
+      provision_note: "set up by hand; password is hunter2",
+    };
+    const handWritten = await getDiagnosticsDatabase();
+    expect(handWritten.ok).toBe(true);
+    expect(handWritten.ok && handWritten.provisioned).toBeNull();
   });
 
   it("refuses without connecting when the credential reuses the application role", async () => {
@@ -478,6 +542,8 @@ describe("getDiagnosticsDatabase — the verified pool (#2374, ADR-007)", () => 
     expect(await checkDiagnosticsDatabaseReadiness()).toEqual({
       state: "over_privileged",
       roleName: null,
+      recordLookups: "database_role_unsafe",
+      provisioned: null,
     });
   });
 
@@ -528,7 +594,12 @@ describe("getDiagnosticsDatabase — the verified pool (#2374, ADR-007)", () => 
     const readiness = await withDeadlineElapsed(() =>
       checkDiagnosticsDatabaseReadiness(),
     );
-    expect(readiness).toEqual({ state: "unverified", roleName: null });
+    expect(readiness).toEqual({
+      state: "unverified",
+      roleName: null,
+      recordLookups: "database_role_unsafe",
+      provisioned: null,
+    });
   });
 
   it("refuses when the privilege probe cannot be run at all", async () => {
@@ -590,11 +661,27 @@ describe("getDiagnosticsDatabase — the verified pool (#2374, ADR-007)", () => 
 describe("checkDiagnosticsDatabaseReadiness — VERIFY, never trust (#2374)", () => {
   it("reports not_configured without contacting anything", async () => {
     delete process.env[AI_DIAGNOSTICS_DATABASE_URL_ENV];
+    delete process.env.DATABASE_URL;
     expect(await checkDiagnosticsDatabaseReadiness()).toEqual({
       state: "not_configured",
       roleName: null,
+      recordLookups: "database_not_configured",
+      provisioned: null,
     });
     expect(pools).toHaveLength(0);
+  });
+
+  it("reports not_configured when the role is not there to log in as yet", async () => {
+    delete process.env[AI_DIAGNOSTICS_DATABASE_URL_ENV];
+    fixture.probeError = Object.assign(new Error("no such role"), {
+      code: "28000",
+    });
+    expect(await checkDiagnosticsDatabaseReadiness()).toEqual({
+      state: "not_configured",
+      roleName: null,
+      recordLookups: "database_not_configured",
+      provisioned: null,
+    });
   });
 
   it.each([
@@ -610,10 +697,18 @@ describe("checkDiagnosticsDatabaseReadiness — VERIFY, never trust (#2374)", ()
   });
 
   it("reports over_privileged when the server says the role is not SELECT-only", async () => {
-    fixture.privilegeRow = { ...SAFE_PRIVILEGE_ROW, is_superuser: true };
+    fixture.privilegeRow = {
+      ...SAFE_PRIVILEGE_ROW,
+      is_superuser: true,
+      provision_note:
+        "ai_diagnostics_provisioned at=2026-06-30T21:15:00.000Z release=unknown",
+    };
     expect(await checkDiagnosticsDatabaseReadiness()).toEqual({
       state: "over_privileged",
       roleName: null,
+      recordLookups: "database_role_unsafe",
+      // Set up by a deploy and drifted since: the note still says when.
+      provisioned: { at: "2026-06-30T21:15:00.000Z", release: null },
     });
   });
 
@@ -622,6 +717,8 @@ describe("checkDiagnosticsDatabaseReadiness — VERIFY, never trust (#2374)", ()
     expect(await checkDiagnosticsDatabaseReadiness()).toEqual({
       state: "under_provisioned",
       roleName: null,
+      recordLookups: "database_grants_missing",
+      provisioned: null,
     });
   });
 
@@ -630,6 +727,8 @@ describe("checkDiagnosticsDatabaseReadiness — VERIFY, never trust (#2374)", ()
     expect(await checkDiagnosticsDatabaseReadiness()).toEqual({
       state: "unverified",
       roleName: null,
+      recordLookups: "database_role_unsafe",
+      provisioned: null,
     });
   });
 
@@ -637,6 +736,8 @@ describe("checkDiagnosticsDatabaseReadiness — VERIFY, never trust (#2374)", ()
     expect(await checkDiagnosticsDatabaseReadiness()).toEqual({
       state: "verified",
       roleName: "ai_diagnostics_ro",
+      recordLookups: null,
+      provisioned: null,
     });
   });
 

@@ -89,7 +89,12 @@ const DEPLOYER_ROLE = "aid5_probe_deployer";
 const DEPLOY_ROLE = "ai_diagnostics_ro";
 /** A role an operator named themselves in `AI_DIAGNOSTICS_DATABASE_URL`. */
 const DEPLOY_EXPLICIT_ROLE = "aid944_explicit_ro";
-const DEPLOY_EXPLICIT_PASSWORD = "aid944-explicit-password-not-a-secret";
+/**
+ * The deploy-step passwords share no 8-character run with any role name, because
+ * the no-secret check below looks for every such run of a password in the output,
+ * and the output is SUPPOSED to name the role.
+ */
+const DEPLOY_EXPLICIT_PASSWORD = "aid944-0wn-r0le-pw-not-a-secret";
 /**
  * Stands in for the application's own database role. It HAS a password, which the
  * scratch superuser URL need not: the deploy derives the diagnostics password from
@@ -102,7 +107,7 @@ const DEPLOY_WEAK_OPERATOR_ROLE = "aid944_no_createrole";
 const DEPLOY_WEAK_OPERATOR_PASSWORD = "aid944-operator-password-not-a-secret";
 /** A role with an attribute no diagnostics role may hold, named by mistake. */
 const DEPLOY_ELEVATED_ROLE = "aid944_elevated";
-const DEPLOY_ELEVATED_PASSWORD = "aid944-elevated-password-not-a-secret";
+const DEPLOY_ELEVATED_PASSWORD = "aid944-t00-much-pw-not-a-secret";
 
 function quoteTestRoleIdentifier(value: string): string {
   return `"${value.replaceAll('"', '""')}"`;

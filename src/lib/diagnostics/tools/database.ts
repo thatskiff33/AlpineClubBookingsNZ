@@ -23,8 +23,17 @@
  * holds no write privilege on any relation, can read nothing outside the declared
  * `SELECT` allowlist, and has no TEMP, no CREATE, no membership in ANY other role,
  * no `SECURITY DEFINER` routine privilege and no file-reading function privilege. A
- * deployment that has not run the provisioning step gets a loud refusal, never a
- * superuser fallback.
+ * deployment whose role is absent or wrong gets a refusal for that one record
+ * lookup, never a superuser fallback.
+ *
+ * WHERE THE CONNECTION STRING COMES FROM (ALP-944). An operator may write one in
+ * `AI_DIAGNOSTICS_DATABASE_URL`. With none written, it is worked out from the
+ * application's own `DATABASE_URL`: the same server and database, the role
+ * `ai_diagnostics_ro`, and a password derived one-way from the application's.
+ * Every deploy creates or repairs the role to match. That is a DIFFERENT role
+ * with a DIFFERENT password, never the application's, and every check in this
+ * file runs on it exactly as on a hand-written string. The rule itself lives in
+ * `derived-credential.ts`, which the deploy's provisioning step shares.
  *
  * WHAT THIS MODULE NEVER DOES: it never accepts SQL from a caller outside the
  * server-owned registry, never interpolates a value into SQL (every argument is
@@ -37,72 +46,33 @@ import "server-only";
 
 import { Pool, type PoolClient, type QueryResult } from "pg";
 
+import type { DiagnosticsRecordLookupLimit } from "@/lib/ai-diagnostics-blockers";
 import logger from "@/lib/logger";
 import { reportAiError } from "@/lib/observability-bridge";
 
-import { FORBIDDEN_PREDEFINED_ROLES, SELECT_GRANTS } from "./provision-role";
+import {
+  type DiagnosticsDatabaseConfigProblem,
+  resolveDiagnosticsDatabaseUrl,
+} from "./derived-credential";
+import {
+  type AiDiagnosticsProvisionRecord,
+  buildCanWriteRelationSql,
+  FORBIDDEN_PREDEFINED_ROLES,
+  parseAiDiagnosticsProvisionNote,
+  SELECT_GRANTS,
+} from "./provision-role";
 import { DIAGNOSTICS_TOOL_BOUNDS } from "./types";
 
 /**
- * The environment variable holding the dedicated SELECT-only connection string.
- * Deployment-local (ADR-006): it never travels in a config bundle, and there is
- * deliberately NO fallback to `DATABASE_URL`.
+ * The environment variable an operator may write a SELECT-only connection string
+ * of their own in. Deployment-local (ADR-006): it never travels in a config
+ * bundle. Left empty, the connection string is derived (see the header); the
+ * application's own role is never used either way.
  */
 export const AI_DIAGNOSTICS_DATABASE_URL_ENV = "AI_DIAGNOSTICS_DATABASE_URL";
 
 /** Marks the diagnostics backends in `pg_stat_activity` for an operator. */
 export const DIAGNOSTICS_APPLICATION_NAME = "ai-diagnostics-select-only";
-
-export type DiagnosticsDatabaseConfigProblem =
-  /** The env var is absent or blank. */
-  | "not_set"
-  /** The env var is not a parseable postgres:// URL. */
-  | "malformed_url"
-  /** The URL carries no username, so the role cannot be checked at all. */
-  | "missing_role"
-  /** Byte-identical to `DATABASE_URL`, or the same role as the application. */
-  | "reuses_application_role"
-  /** The URL carries a query parameter that would override what we vetted. */
-  | "unsafe_url_parameters";
-
-/**
- * Query parameters this module REFUSES on the diagnostics URL, because `pg` lets
- * one of them override the very thing the gate above checked.
- *
- * `pg` builds its connection from `pg-connection-string`, which copies every
- * query parameter into the config and only then falls back to the URL's own
- * userinfo (`config.user = config.user || decodeURIComponent(result.username)`),
- * and `ConnectionParameters` merges the parsed connection string OVER the pool's
- * explicit options. Measured against pg 8.22.0: with
- * `postgresql://ai_diagnostics_ro:pw@host/db?user=tac_app&password=…` the driver
- * connects as `tac_app` while `URL.username` — the name this gate compares
- * against `DATABASE_URL` — still reads `ai_diagnostics_ro`. `host`/`port` do the
- * same to the SERVER, and `statement_timeout=0`/`options=-c…` do it to the bounds
- * the pool sets.
- *
- * Refusing the parameters rather than re-parsing with the driver's own parser
- * keeps this function dependency-free (`pg-connection-string` is a transitive
- * dependency, not a declared one) and makes the equivalence exact: with no `user`
- * parameter present, the driver's effective user IS `URL.username`. The connected
- * role is then re-checked against the server's `current_user` anyway — see
- * `DiagnosticsRolePrivilegeReport.matchesConfiguredRole`.
- *
- * Everything else an operator legitimately writes — `sslmode`, `sslrootcert`,
- * `connection_limit`, `application_name` is deliberately NOT here because the
- * pool sets it and an override is cosmetic — is untouched.
- */
-export const REFUSED_DIAGNOSTICS_URL_PARAMETERS: readonly string[] = [
-  "user",
-  "password",
-  "host",
-  "port",
-  "options",
-  "statement_timeout",
-  "query_timeout",
-  "lock_timeout",
-  "idle_in_transaction_session_timeout",
-  "replication",
-];
 
 export type DiagnosticsDatabaseConfigResult =
   | { ok: true; url: string; roleName: string }
@@ -115,58 +85,20 @@ function readEnv(name: string): string | undefined {
 }
 
 /**
- * Resolve and vet the diagnostics connection string WITHOUT connecting. Pure
- * enough to unit-test exhaustively, which matters: this is the check that stops a
- * deployment from pointing diagnostics at its superuser by copy-paste.
- *
- * The role comparison is case-insensitive on purpose. PostgreSQL role names are
- * case-sensitive only when they were created quoted; an operator who writes
- * `TAC` in one URL and `tac` in the other has still reused the application role,
- * and "the check did not fire because of capitalisation" is not a failure mode
- * worth keeping.
+ * Resolve and vet the diagnostics connection string WITHOUT connecting: the one
+ * an operator wrote, or the derived one when none is written. The precedence and
+ * every check are `resolveDiagnosticsDatabaseUrl`'s, which the deploy's
+ * provisioning step calls too, so the role a deploy sets up is the role this
+ * module goes on to use.
  */
 export function resolveDiagnosticsDatabaseConfig(): DiagnosticsDatabaseConfigResult {
-  const raw = readEnv(AI_DIAGNOSTICS_DATABASE_URL_ENV);
-  if (!raw) return { ok: false, problem: "not_set" };
-
-  let parsed: URL;
-  try {
-    parsed = new URL(raw);
-  } catch {
-    return { ok: false, problem: "malformed_url" };
-  }
-  if (!["postgres:", "postgresql:"].includes(parsed.protocol)) {
-    return { ok: false, problem: "malformed_url" };
-  }
-
-  // Before the role is read at all: a parameter that would make the driver
-  // connect as somebody else turns every check below into theatre.
-  for (const parameter of parsed.searchParams.keys()) {
-    if (REFUSED_DIAGNOSTICS_URL_PARAMETERS.includes(parameter.toLowerCase())) {
-      return { ok: false, problem: "unsafe_url_parameters" };
-    }
-  }
-
-  const roleName = decodeURIComponent(parsed.username);
-  if (!roleName) return { ok: false, problem: "missing_role" };
-
-  const applicationUrl = readEnv("DATABASE_URL");
-  if (applicationUrl) {
-    if (applicationUrl === raw) {
-      return { ok: false, problem: "reuses_application_role" };
-    }
-    try {
-      const applicationRole = decodeURIComponent(new URL(applicationUrl).username);
-      if (applicationRole && isSameRoleName(applicationRole, roleName)) {
-        return { ok: false, problem: "reuses_application_role" };
-      }
-    } catch {
-      // An unparseable DATABASE_URL is the application's problem, not ours; the
-      // byte-equality check above already caught the copy-paste case.
-    }
-  }
-
-  return { ok: true, url: raw, roleName };
+  const resolved = resolveDiagnosticsDatabaseUrl({
+    explicitUrl: readEnv(AI_DIAGNOSTICS_DATABASE_URL_ENV),
+    appDatabaseUrl: readEnv("DATABASE_URL"),
+  });
+  return resolved.ok
+    ? { ok: true, url: resolved.url, roleName: resolved.roleName }
+    : { ok: false, problem: resolved.problem };
 }
 
 /**
@@ -352,6 +284,22 @@ export interface DiagnosticsRolePrivilegeReport {
   executableSecurityDefinerRoutines: number;
 }
 
+/**
+ * What one probe round trip brings back: the privilege report, which IS the
+ * verdict, and beside it the note the deploy's provisioning step leaves on the
+ * role (`COMMENT ON ROLE`), which is NOT. The note is kept out of the report on
+ * purpose — every field of the report decides whether the role is used, and the
+ * note decides nothing; it only lets the status page say when the role was last
+ * set up and by which release. Only the parsed timestamp and release id are kept:
+ * a comment that is not exactly the provisioner's own format reads as null, so
+ * arbitrary server text never travels from here. Null too for a role set up by
+ * hand.
+ */
+interface DiagnosticsRoleProbe {
+  report: DiagnosticsRolePrivilegeReport;
+  provisioned: AiDiagnosticsProvisionRecord | null;
+}
+
 /** True only when every checked privilege is absent. */
 export function isDiagnosticsRolePrivilegeSafe(
   report: DiagnosticsRolePrivilegeReport,
@@ -481,14 +429,7 @@ SELECT
     JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname = 'public'
       AND c.relkind = ANY (ARRAY['r','v','m','f','p'])
-      AND (
-        pg_catalog.has_table_privilege(current_user, c.oid, 'INSERT')
-        OR pg_catalog.has_table_privilege(current_user, c.oid, 'UPDATE')
-        OR pg_catalog.has_table_privilege(current_user, c.oid, 'DELETE')
-        OR pg_catalog.has_table_privilege(current_user, c.oid, 'TRUNCATE')
-        OR pg_catalog.has_any_column_privilege(current_user, c.oid, 'INSERT')
-        OR pg_catalog.has_any_column_privilege(current_user, c.oid, 'UPDATE')
-      )
+      AND ${buildCanWriteRelationSql("current_user", "c.oid")}
   )::int                                                              AS writable_relations,
   (
     SELECT count(*)
@@ -583,7 +524,8 @@ SELECT
     WHERE n.nspname = 'public'
       AND p.prosecdef
       AND pg_catalog.has_function_privilege(current_user, p.oid, 'EXECUTE')
-  )::int                                                              AS executable_security_definer_routines
+  )::int                                                              AS executable_security_definer_routines,
+  pg_catalog.shobj_description(r.oid, 'pg_authid')                    AS provision_note
 FROM pg_catalog.pg_roles r
 WHERE r.rolname = current_user
 `;
@@ -630,7 +572,7 @@ interface PoolCacheEntry {
   url: string;
   pool: Pool;
   /** The in-flight or settled privilege verdict for this pool. */
-  privileges: Promise<DiagnosticsRolePrivilegeReport>;
+  privileges: Promise<DiagnosticsRoleProbe>;
   /**
    * When the probe above was STARTED (not when it settled). The TTL is measured
    * from the start so a slow probe cannot extend its own freshness window.
@@ -672,7 +614,7 @@ function createPool(url: string): Pool {
 async function readRolePrivileges(
   pool: Pool,
   configuredRoleName: string,
-): Promise<DiagnosticsRolePrivilegeReport> {
+): Promise<DiagnosticsRoleProbe> {
   const result = await pool.query(ROLE_PRIVILEGE_SQL, [
     [...FORBIDDEN_PREDEFINED_ROLES],
     [...FORBIDDEN_SERVER_FILE_FUNCTIONS],
@@ -685,7 +627,7 @@ async function readRolePrivileges(
     throw new Error("Diagnostics role privilege probe returned no row.");
   }
   const roleName = String(row.role_name ?? "");
-  return {
+  const report: DiagnosticsRolePrivilegeReport = {
     roleName,
     matchesConfiguredRole:
       roleName.length > 0 && isSameRoleName(roleName, configuredRoleName),
@@ -722,6 +664,10 @@ async function readRolePrivileges(
       row.executable_security_definer_routines ?? 0,
     ),
   };
+  return {
+    report,
+    provisioned: parseAiDiagnosticsProvisionNote(row.provision_note),
+  };
 }
 
 /**
@@ -733,7 +679,7 @@ async function readRolePrivileges(
 function startRolePrivilegeProbe(
   pool: Pool,
   configuredRoleName: string,
-): Promise<DiagnosticsRolePrivilegeReport> {
+): Promise<DiagnosticsRoleProbe> {
   const probe = readRolePrivileges(pool, configuredRoleName);
   void probe.catch(() => {});
   return probe;
@@ -782,16 +728,41 @@ async function awaitWithDeadline<T>(
  * every single invocation in `authorize.ts`.
  */
 export type DiagnosticsDatabaseHandle =
-  | { ok: true; pool: Pool; roleName: string }
+  | {
+      ok: true;
+      pool: Pool;
+      roleName: string;
+      /** When, and by which release, a deploy last set the role up. Null if none did. */
+      provisioned: AiDiagnosticsProvisionRecord | null;
+    }
   | {
       ok: false;
-      reason:
-        | "database_not_configured"
-        | "database_role_unsafe"
-        | "database_grants_missing";
-      problem?: DiagnosticsDatabaseConfigProblem;
+      reason: DiagnosticsRecordLookupLimit;
+      /**
+       * `login_refused`: there is a connection string and the server was reached,
+       * and it refused the login — the role does not exist yet, or its password no
+       * longer matches. That is the ordinary state of a deployment between
+       * switching the feature on and its next deploy, so it is reported as "not set
+       * up", not as an unsafe role.
+       */
+      problem?: DiagnosticsDatabaseConfigProblem | "login_refused";
       report?: DiagnosticsRolePrivilegeReport;
+      /** The deploy's note, when the server was asked and the role carries one. */
+      provisioned?: AiDiagnosticsProvisionRecord | null;
     };
+
+/**
+ * The server refused the login itself: `28P01` (wrong password — also what a
+ * password-authenticated server answers for a role that does not exist, so as not
+ * to reveal which) or `28000` (no such role, or the role may not log in).
+ */
+function isLoginRefused(err: unknown): boolean {
+  const code =
+    typeof err === "object" && err !== null
+      ? String((err as { code?: unknown }).code ?? "")
+      : "";
+  return code === "28P01" || code === "28000";
+}
 
 export async function getDiagnosticsDatabase(): Promise<DiagnosticsDatabaseHandle> {
   const config = resolveDiagnosticsDatabaseConfig();
@@ -862,16 +833,31 @@ export async function getDiagnosticsDatabase(): Promise<DiagnosticsDatabaseHandl
   };
 
   let report: DiagnosticsRolePrivilegeReport;
+  let provisioned: AiDiagnosticsProvisionRecord | null;
   try {
-    report = await awaitWithDeadline(
+    ({ report, provisioned } = await awaitWithDeadline(
       probe,
       DIAGNOSTICS_TOOL_BOUNDS.privilegeProbeTimeoutMs,
       "Diagnostics role privilege probe did not answer in time.",
-    );
+    ));
   } catch (err) {
     // Cannot prove the role is safe ⇒ do not use it. Drop the cache so the next
     // call re-probes rather than inheriting a permanent failure.
     discardEntry();
+    if (isLoginRefused(err)) {
+      // Not an alert. Nothing was read and nothing is wrong with the app: the role
+      // has not been created yet or its password has moved on, and the next deploy
+      // puts either right. The SQLSTATE only, as everywhere else in this file.
+      logger.warn(
+        { sqlState: (err as { code?: unknown }).code },
+        "The diagnostics read-only role could not log in; record lookups are unavailable until the next deploy sets it up",
+      );
+      return {
+        ok: false,
+        reason: "database_not_configured",
+        problem: "login_refused",
+      };
+    }
     reportAiError({
       tag: "diagnostics-select-only-privileges",
       message: "Failed to verify the diagnostics SELECT-only role privileges",
@@ -915,10 +901,11 @@ export async function getDiagnosticsDatabase(): Promise<DiagnosticsDatabaseHandl
         ? "database_grants_missing"
         : "database_role_unsafe",
       report,
+      provisioned,
     };
   }
 
-  return { ok: true, pool: entry.pool, roleName: report.roleName };
+  return { ok: true, pool: entry.pool, roleName: report.roleName, provisioned };
 }
 
 /**
@@ -928,15 +915,22 @@ export async function getDiagnosticsDatabase(): Promise<DiagnosticsDatabaseHandl
  * the privilege report — a readiness response is JSON an admin browser receives.
  */
 export type DiagnosticsDatabaseState =
-  /** `AI_DIAGNOSTICS_DATABASE_URL` is absent. Nothing was contacted. */
+  /**
+   * There is nothing to connect with yet: no connection string could be worked
+   * out, or the database refused the login because the role does not exist yet or
+   * its password no longer matches. The next deploy sets it up.
+   */
   | "not_configured"
-  /** Present but unusable as configured: malformed, no role, or the app's role. */
+  /**
+   * `AI_DIAGNOSTICS_DATABASE_URL` is written but unusable as written: malformed,
+   * no role, a redirecting parameter, or the app's own role.
+   */
   | "misconfigured"
-  /** Present, but the server could not be asked — so the role is NOT trusted. */
+  /** The server could not be asked — so the role is NOT trusted. */
   | "unverified"
   /**
-   * Present and reachable, and the server's answer is not acceptable: the role
-   * holds a privilege ADR-007 forbids, can read a relation — or a COLUMN of a
+   * Reachable, and the server's answer is not acceptable: the role holds a
+   * privilege ADR-007 forbids, can read a relation — or a COLUMN of a
    * column-restricted relation — that the allowlist does not declare, or is not even
    * the role the connection string names.
    */
@@ -953,12 +947,21 @@ export interface DiagnosticsDatabaseReadiness {
   state: DiagnosticsDatabaseState;
   /** Set only when the server reported it (state `verified`). */
   roleName: string | null;
+  /**
+   * Null when record lookups work; otherwise EXACTLY the reason a record lookup
+   * would be refused with right now (`invoke.ts`, gate 6). It is the handle's own
+   * reason, not a second mapping of `state`, so the status page cannot say one
+   * thing while a tool call says another.
+   */
+  recordLookups: DiagnosticsRecordLookupLimit | null;
+  /** When, and by which release, a deploy last set the role up. Null if none did. */
+  provisioned: AiDiagnosticsProvisionRecord | null;
 }
 
 /**
  * VERIFY the diagnostics credential for the readiness surface, rather than trust
- * that the environment variable is set (issue #2374's acceptance criterion is
- * explicit about the difference).
+ * that a connection string exists (issue #2374's acceptance criterion is explicit
+ * about the difference).
  *
  * It deliberately goes through `getDiagnosticsDatabase`, so readiness and tool
  * invocation share ONE implementation of the check and ONE cached probe (aged out
@@ -966,36 +969,60 @@ export interface DiagnosticsDatabaseReadiness {
  * exactly how a readiness surface ends up reporting green while the executor
  * refuses. Never throws, and never HANGS either: the probe carries both a
  * client-side `query_timeout` and an explicit deadline, so "we could not tell" is
- * `unverified`, which is a blocker, not a pass — and not a request that never
+ * `unverified`, which refuses record lookups — and not a request that never
  * returns.
+ *
+ * WHAT THIS ANSWER DOES NOT DECIDE (ALP-944): whether a question may be asked.
+ * The role serves record lookups and nothing else, so its state is reported
+ * beside ask readiness, never folded into it.
  */
 export async function checkDiagnosticsDatabaseReadiness(): Promise<DiagnosticsDatabaseReadiness> {
   try {
     const handle = await getDiagnosticsDatabase();
-    if (handle.ok) return { state: "verified", roleName: handle.roleName };
-    if (handle.reason === "database_not_configured") {
+    if (handle.ok) {
       return {
-        state: handle.problem === "not_set" ? "not_configured" : "misconfigured",
-        roleName: null,
+        state: "verified",
+        roleName: handle.roleName,
+        recordLookups: null,
+        provisioned: handle.provisioned,
       };
     }
+    const limited = (
+      state: DiagnosticsDatabaseState,
+    ): DiagnosticsDatabaseReadiness => ({
+      state,
+      roleName: null,
+      recordLookups: handle.reason,
+      // A role that is refused may still carry a deploy's note, and "the deploy
+      // set this up on the 3rd and it has drifted since" is worth saying.
+      provisioned: handle.provisioned ?? null,
+    });
+    if (handle.reason === "database_not_configured") {
+      return limited(
+        handle.problem === "not_set" || handle.problem === "login_refused"
+          ? "not_configured"
+          : "misconfigured",
+      );
+    }
     if (handle.reason === "database_grants_missing") {
-      return { state: "under_provisioned", roleName: null };
+      return limited("under_provisioned");
     }
     // `database_role_unsafe` covers both "the server said no" (a report is
     // present) and "we could not ask" (it is not). They are different operator
     // actions — repair the role vs. fix connectivity — so they stay distinct.
-    return {
-      state: handle.report ? "over_privileged" : "unverified",
-      roleName: null,
-    };
+    return limited(handle.report ? "over_privileged" : "unverified");
   } catch (err) {
     reportAiError({
       tag: "diagnostics-select-only-readiness",
       message: "Failed to resolve diagnostics SELECT-only database readiness",
       err,
     });
-    return { state: "unverified", roleName: null };
+    return {
+      state: "unverified",
+      roleName: null,
+      recordLookups: "database_role_unsafe",
+      provisioned: null,
+    };
   }
 }
 

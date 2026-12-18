@@ -145,10 +145,19 @@ export const DIAGNOSTICS_EVIDENCE_STATES = [
   "actor_blocked",
   /** No tool in this deployment can answer that question. */
   "unsupported",
-  /** The feature is not set up in this deployment (credential, budget, role). */
-  "not_configured",
-  /** Configured, but a readiness gate is currently failing. */
-  "not_ready",
+  /**
+   * The read-only database role is absent, short of a permission or not confirmed
+   * read-only, so this one record lookup was not run (ALP-944).
+   *
+   * ONE STATE FOR ALL THREE CAUSES, where there used to be `not_configured` and
+   * `not_ready`. Those said "this part of diagnostics is not set up" and "diagnostics
+   * is not currently ready" — the second flatly untrue now that the role's state no
+   * longer decides whether Diagnostics can answer at all, and the split bought the
+   * operator nothing: the move for every cause is the same (the next deploy creates
+   * or repairs the role), and the cause itself is named on the AI Diagnostics page
+   * and by the readiness tool, from `DIAGNOSTICS_RECORD_LOOKUP_LIMIT_DESCRIPTIONS`.
+   */
+  "record_lookups_unavailable",
   /** A bound was hit: too many rows, too many bytes, or the call allowance. */
   "limit_exceeded",
   /** A transient fault. Retrying later is reasonable. */
@@ -205,10 +214,11 @@ export const DIAGNOSTICS_EVIDENCE_STATE_DESCRIPTIONS: Record<
   actor_blocked:
     "Your admin account is currently locked out, so no evidence was retrieved.",
   unsupported: "Diagnostics has no tool that can answer that.",
-  not_configured:
-    "This part of diagnostics is not set up in this deployment yet.",
-  not_ready:
-    "Diagnostics is configured but not currently ready, so this evidence was not retrieved.",
+  // Says what still works as well as what did not, because the wrong reading of this
+  // state is "Diagnostics is down" — it is not, and the assistant must go on answering
+  // from the system's own evidence and from how the product works (ALP-944).
+  record_lookups_unavailable:
+    "This record lookup was not run, because the read-only database role Diagnostics uses for record lookups is not ready in this deployment. Nothing about the record is known from it. The rest of Diagnostics still works, and the AI Diagnostics page says what the role needs.",
   limit_exceeded:
     "This question asks for more than diagnostics is allowed to retrieve at once. Narrow it.",
   temporarily_unavailable:
@@ -231,9 +241,11 @@ export const DIAGNOSTICS_EVIDENCE_STATE_DESCRIPTIONS: Record<
  *  - `unknown_tool` becomes `unsupported`, not `tool_failed`. To the operator it
  *    means "diagnostics cannot do that", which is a true and useful statement; to
  *    the audit trail it stays `unknown_tool`, which is the forensic detail.
- *  - `database_not_configured` and `database_role_unsafe` split into
- *    `not_configured` and `not_ready`. Both are operator actions, but one is "you
- *    have not set this up" and the other is "you set it up and it has drifted".
+ *  - `database_not_configured`, `database_grants_missing` and `database_role_unsafe`
+ *    all become `record_lookups_unavailable` (ALP-944). They were split across
+ *    `not_configured` and `not_ready` while the role's state was a whole-product
+ *    readiness gate; now it limits one kind of tool, per call, and the three causes
+ *    share one remedy — the next deploy creates or repairs the role.
  *  - `call_budget_exhausted` and `result_too_large` both become `limit_exceeded`:
  *    the operator's move for either is to ask a narrower question.
  *  - `metering_unavailable`, `actor_read_failed` and `audit_unavailable` become
@@ -275,9 +287,9 @@ const EVIDENCE_STATE_FOR_FAILURE: Record<
   sensitive_consent_required: "consent_required",
   record_not_included: "consent_required",
   operator_action_required: "search_consent_required",
-  database_not_configured: "not_configured",
-  database_role_unsafe: "not_ready",
-  database_grants_missing: "not_ready",
+  database_not_configured: "record_lookups_unavailable",
+  database_role_unsafe: "record_lookups_unavailable",
+  database_grants_missing: "record_lookups_unavailable",
   query_failed: "tool_failed",
   evidence_unavailable: "evidence_unavailable",
   evidence_database_busy: "temporarily_unavailable",
