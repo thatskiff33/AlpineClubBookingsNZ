@@ -254,8 +254,8 @@ field, `personalDetail`:
 | `names_or_free_text` | a name, an email address, or text somebody typed (a bank reference, a room label) | yes |
 
 One function decides what the class means at the gate, `requiresPersonalDetailsTick`
-in `define.ts`; the executor, the audit field and the definition filter all ask it and
-none reads the field directly (`INV-SSOT`). An entry that leaves the class out does
+in `personal-detail.ts`: the executor's gate asks it, the audit row records what that
+gate decided, and nothing reads the field directly (`INV-SSOT`). An entry that leaves the class out does
 not build, and the function fails closed (tick required) for anything undeclared.
 
 | `identifiers_only` (9) | `names_or_free_text` (7) |

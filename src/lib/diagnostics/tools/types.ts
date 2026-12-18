@@ -483,59 +483,6 @@ export interface DiagnosticsRelatedRecordRef {
   kind: DiagnosticsConsentRecordKind;
 }
 
-/**
- * What KIND of personal data a per-record entry's projection hands back (owner
- * decision, 18 Dec 2026, ALP-945).
- *
- * The owner's rule is that CHOOSING A RECORD IS CONSENT TO READ ITS STATE, and the
- * personal-details tick is kept only for what actually identifies a person in words:
- *
- *  - `identifiers_only` — the projection returns record ids, closed status codes,
- *    dates, counts and amounts ABOUT an identifiable person, and nothing a person
- *    typed and no name or address. Selecting the record is enough to read it.
- *  - `names_or_free_text` — the projection can return a name, an email address or
- *    text somebody typed (a bank reference, a room label). The tick is still required.
- *
- * ONE PLACE DECIDES WHAT THE CLASS MEANS AT THE GATE: `requiresPersonalDetailsTick` in
- * `define.ts`. The executor, the audit field and the definition filter all ask it and
- * none of them reads this value directly (`INV-SSOT`). The registry census
- * (`registry.test.ts`, "ALP-945") pins which entry is in which class AND drives every
- * projection with a row that holds a name everywhere, so an entry cannot be moved to
- * `identifiers_only` while its projection still hands a name back.
- */
-export const DIAGNOSTICS_PERSONAL_DETAIL_CLASSES = [
-  "identifiers_only",
-  "names_or_free_text",
-] as const;
-
-export type DiagnosticsPersonalDetailClass =
-  (typeof DIAGNOSTICS_PERSONAL_DETAIL_CLASSES)[number];
-
-/**
- * A SEARCH entry's statement of which of its hits may JOIN the investigation (owner
- * decision, 18 Dec 2026, ALP-945: "any exact search the assistant runs").
- *
- * Declared by the entry, for the same reason `DiagnosticsRelatedRecordRef` is: which
- * projected column carries the hit's own record id, and which of the search's modes
- * names ONE record exactly, are facts about the tool that a reviewer reads with it —
- * never something inferred from a field name or from what came back.
- *
- * THE EXACT ARMS ARE THE BOUND. A booking reference, a record id or a whole email
- * address identifies one record; a name prefix, a mobile number, an owner, a span of
- * lodge nights, a bank reference or an amount identifies a crowd. Only a hit from a
- * call whose `armArgKey` argument is one of `exactArms` can join, so a search that
- * returns a list of strangers never widens what the assistant may read.
- */
-export interface DiagnosticsSearchHitRefs {
-  /** The key in the entry's own PROJECTED row holding the hit's own record id. */
-  field: string;
-  kind: DiagnosticsConsentRecordKind;
-  /** The ACCEPTED argument that selects the search mode. */
-  armArgKey: string;
-  /** The values of that argument that are exact identifiers. Never empty. */
-  exactArms: readonly string[];
-}
-
 /** A projected scalar. Deliberately not `unknown`: a tool returns flat scalars. */
 export type DiagnosticsToolFieldValue = string | number | boolean | null;
 

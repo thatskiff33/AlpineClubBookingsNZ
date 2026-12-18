@@ -76,10 +76,10 @@ import { getDiagnosticsDatabase, runDiagnosticsReadOnlyQuery } from "./database"
 import {
   diagnosticsAuditArgsHash,
   isValidDiagnosticsToolId,
-  requiresPersonalDetailsTick,
   type DiagnosticsToolEntry,
   type DiagnosticsToolRawRow,
 } from "./define";
+import { requiresPersonalDetailsTick } from "./personal-detail";
 import { findDiagnosticsTool } from "./registry";
 import type { DiagnosticsToolSession } from "./session";
 import {

@@ -25,10 +25,10 @@ import {
   DIAGNOSTICS_TOOL_EVIDENCE_SOURCES,
   FORBIDDEN_TOOL_SQL_PATTERNS,
   isValidDiagnosticsToolId,
-  requiresPersonalDetailsTick,
   type DiagnosticsSelectOnlyToolEntry,
   type DiagnosticsToolEntry,
 } from "../define";
+import { requiresPersonalDetailsTick } from "../personal-detail";
 import {
   DIAGNOSTICS_BACKGROUND_JOB_HEALTH_TOOL_ID,
   DIAGNOSTICS_DEPLOYMENT_TOOL_ID,
@@ -1768,7 +1768,7 @@ describe("ADR-004 §1 consent declarations (#2785)", () => {
    * Selecting a record is now the operator's consent to read that record's STATE. The
    * tick is kept only for an entry that returns a name, an email address or text
    * somebody typed. Each per-record personal entry says which it is with
-   * `personalDetail`, and `requiresPersonalDetailsTick` in `define.ts` is the ONE
+   * `personalDetail`, and `requiresPersonalDetailsTick` in `personal-detail.ts` is the ONE
    * predicate the gate, the audit row and the offer list read (`INV-SSOT`).
    *
    * THE CLASSIFICATION IS MEASURED HERE, NOT TRUSTED. A declaration is a sentence an

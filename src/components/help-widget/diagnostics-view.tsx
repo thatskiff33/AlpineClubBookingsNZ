@@ -166,6 +166,137 @@ const BADGE_CLASS =
 /** Sized to sit inside a one-line badge; the rest is the `Button` primitive's. */
 const CLEAR_BUTTON_CLASS = "h-7 shrink-0 px-2";
 
+/** Written out, not built from the tick's name, so a search for a test id finds it. */
+const CONSENT_TICK_TEST_IDS = {
+  record: {
+    box: "diagnostics-consent-record",
+    badge: "diagnostics-consent-record-badge",
+    clear: "diagnostics-consent-record-clear",
+  },
+  search: {
+    box: "diagnostics-consent-search",
+    badge: "diagnostics-consent-search-badge",
+    clear: "diagnostics-consent-search-clear",
+  },
+} as const satisfies Record<ConsentTick, { box: string; badge: string; clear: string }>;
+
+/** The "Asking about" line: the record the next question is about, and its Clear. */
+function DiagnosticsSubjectRow({
+  subject,
+  onClear,
+}: {
+  subject: { label: string };
+  /** Absent for a record the address names: leaving the page is the way out. */
+  onClear?: () => void;
+}) {
+  return (
+    <div
+      data-testid="diagnostics-subject"
+      className="flex items-start justify-between gap-2 rounded-md border border-border p-2 text-xs"
+    >
+      <p className="min-w-0">
+        <span className="font-medium text-foreground">
+          {DIAGNOSTICS_SUBJECT_COPY.prefix}
+        </span>{" "}
+        <span className="break-words text-foreground">{subject.label}</span>
+        <span className="mt-0.5 block text-muted-foreground">
+          {DIAGNOSTICS_SUBJECT_COPY.hint}
+        </span>
+      </p>
+      {onClear ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={onClear}
+          aria-label={DIAGNOSTICS_SUBJECT_COPY.clearLabel(subject.label)}
+          data-testid="diagnostics-subject-clear"
+          className={CLEAR_BUTTON_CLASS}
+        >
+          {DIAGNOSTICS_SUBJECT_COPY.clear}
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+/** One conversation tick: its box while it is off, its badge and Clear while it is on. */
+function DiagnosticsConsentTick({
+  tick,
+  held,
+  onTick,
+  onClear,
+}: {
+  tick: ConsentTick;
+  held: boolean;
+  onTick: (checked: boolean) => void;
+  onClear: () => void;
+}) {
+  const copy = DIAGNOSTICS_CONSENT_COPY[tick];
+  const testIds = CONSENT_TICK_TEST_IDS[tick];
+  const boxId = useId();
+  const boxRef = useRef<HTMLInputElement | null>(null);
+  const clearRef = useRef<HTMLButtonElement | null>(null);
+  /** Set when the operator toggled this tick by hand, so focus has to follow it. */
+  const toggledByHandRef = useRef(false);
+
+  // A BOX AND ITS BADGE SWAP PLACES, SO FOCUS HAS TO SWAP WITH THEM (WCAG 2.4.3).
+  // Ticking a box removes it from the page and Clear removes the badge; without
+  // this a keyboard operator's focus falls to <body> on the very control they just
+  // used. Only a toggle made BY HAND moves focus — "Start again" clears both ticks
+  // from somewhere else and must not drag focus up to a checkbox.
+  useEffect(() => {
+    if (!toggledByHandRef.current) return;
+    toggledByHandRef.current = false;
+    (held ? clearRef.current : boxRef.current)?.focus();
+  }, [held]);
+
+  if (held) {
+    return (
+      <div data-testid={testIds.badge} className={BADGE_CLASS}>
+        <span className="font-medium text-foreground">{copy.badge}</span>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          ref={clearRef}
+          onClick={() => {
+            toggledByHandRef.current = true;
+            onClear();
+          }}
+          aria-label={copy.clearLabel}
+          data-testid={testIds.clear}
+          className={CLEAR_BUTTON_CLASS}
+        >
+          {DIAGNOSTICS_CONSENT_COPY.clear}
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <div className="flex items-start gap-2">
+      <input
+        id={boxId}
+        ref={boxRef}
+        type="checkbox"
+        checked={false}
+        onChange={(event) => {
+          toggledByHandRef.current = true;
+          onTick(event.target.checked);
+        }}
+        data-testid={testIds.box}
+        className="mt-0.5 h-4 w-4 shrink-0 rounded border-border focus-visible:ring-2 focus-visible:ring-ring"
+      />
+      <label htmlFor={boxId} className="text-xs">
+        <span className="font-medium text-foreground">{copy.label}</span>
+        <span className="mt-0.5 block text-muted-foreground">
+          {copy.description}
+        </span>
+      </label>
+    </div>
+  );
+}
+
 export function DiagnosticsView({
   chat,
   pathname,
@@ -188,16 +319,8 @@ export function DiagnosticsView({
   publishedView?: DiagnosticsAskRequest["view"];
 }) {
   const [draft, setDraft] = useState("");
-  const searchTickId = useId();
   /** Ties the "your filters travel" notice to the question box for a screen reader. */
   const viewDisclosureId = useId();
-  const recordTickId = useId();
-  const recordTickRef = useRef<HTMLInputElement | null>(null);
-  const recordClearRef = useRef<HTMLButtonElement | null>(null);
-  const searchTickRef = useRef<HTMLInputElement | null>(null);
-  const searchClearRef = useRef<HTMLButtonElement | null>(null);
-  /** The tick the operator just toggled by hand, whose focus has to follow it. */
-  const toggledTickRef = useRef<ConsentTick | null>(null);
   const threadEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const resetButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -232,27 +355,6 @@ export function DiagnosticsView({
       inputRef.current?.focus();
     }
   }, [chat.pending, chat.budgetExhausted]);
-
-  // A BOX AND ITS BADGE SWAP PLACES, SO FOCUS HAS TO SWAP WITH THEM (WCAG 2.4.3).
-  // Ticking a box removes it from the page and Clear removes the badge; without
-  // this a keyboard operator's focus falls to <body> on the very control they just
-  // used. Only a toggle made BY HAND moves focus — "Start again" clears both ticks
-  // from somewhere else and must not drag focus up to a checkbox.
-  useEffect(() => {
-    const toggled = toggledTickRef.current;
-    toggledTickRef.current = null;
-    if (toggled === "record") {
-      (chat.allowRecordPersonalDetails
-        ? recordClearRef.current
-        : recordTickRef.current
-      )?.focus();
-    } else if (toggled === "search") {
-      (chat.allowPeopleSearch
-        ? searchClearRef.current
-        : searchTickRef.current
-      )?.focus();
-    }
-  }, [chat.allowRecordPersonalDetails, chat.allowPeopleSearch]);
 
   const stillWorking =
     chat.pending && chat.elapsedMs >= DIAGNOSTICS_STILL_WORKING_AFTER_MS;
@@ -427,33 +529,10 @@ export function DiagnosticsView({
             choice is on screen for as long as it is held, with the way to undo it
             beside it. The label is the row's own name and stays in the browser. */}
         {subject ? (
-          <div
-            data-testid="diagnostics-subject"
-            className="flex items-start justify-between gap-2 rounded-md border border-border p-2 text-xs"
-          >
-            <p className="min-w-0">
-              <span className="font-medium text-foreground">
-                {DIAGNOSTICS_SUBJECT_COPY.prefix}
-              </span>{" "}
-              <span className="break-words text-foreground">{subject.label}</span>
-              <span className="mt-0.5 block text-muted-foreground">
-                {DIAGNOSTICS_SUBJECT_COPY.hint}
-              </span>
-            </p>
-            {subject.clearable && onClearRecord ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={onClearRecord}
-                aria-label={DIAGNOSTICS_SUBJECT_COPY.clearLabel(subject.label)}
-                data-testid="diagnostics-subject-clear"
-                className={CLEAR_BUTTON_CLASS}
-              >
-                {DIAGNOSTICS_SUBJECT_COPY.clear}
-              </Button>
-            ) : null}
-          </div>
+          <DiagnosticsSubjectRow
+            subject={subject}
+            onClear={subject.clearable ? onClearRecord : undefined}
+          />
         ) : null}
 
         {/* THE TWO CONVERSATION TICKS. The labels, descriptions and badges are the
@@ -466,103 +545,18 @@ export function DiagnosticsView({
             {DIAGNOSTICS_CONSENT_COPY.legend}
           </legend>
 
-          {chat.allowRecordPersonalDetails ? (
-            <div
-              data-testid="diagnostics-consent-record-badge"
-              className={BADGE_CLASS}
-            >
-              <span className="font-medium text-foreground">
-                {DIAGNOSTICS_CONSENT_COPY.record.badge}
-              </span>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                ref={recordClearRef}
-                onClick={() => {
-                  toggledTickRef.current = "record";
-                  chat.clearRecordPersonalDetails();
-                }}
-                aria-label={DIAGNOSTICS_CONSENT_COPY.record.clearLabel}
-                data-testid="diagnostics-consent-record-clear"
-                className={CLEAR_BUTTON_CLASS}
-              >
-                {DIAGNOSTICS_CONSENT_COPY.clear}
-              </Button>
-            </div>
-          ) : (
-            <div className="flex items-start gap-2">
-              <input
-                id={recordTickId}
-                ref={recordTickRef}
-                type="checkbox"
-                checked={false}
-                onChange={(event) => {
-                  toggledTickRef.current = "record";
-                  chat.setAllowRecordPersonalDetails(event.target.checked);
-                }}
-                data-testid="diagnostics-consent-record"
-                className="mt-0.5 h-4 w-4 shrink-0 rounded border-border focus-visible:ring-2 focus-visible:ring-ring"
-              />
-              <label htmlFor={recordTickId} className="text-xs">
-                <span className="font-medium text-foreground">
-                  {DIAGNOSTICS_CONSENT_COPY.record.label}
-                </span>
-                <span className="mt-0.5 block text-muted-foreground">
-                  {DIAGNOSTICS_CONSENT_COPY.record.description}
-                </span>
-              </label>
-            </div>
-          )}
-
-          {chat.allowPeopleSearch ? (
-            <div
-              data-testid="diagnostics-consent-search-badge"
-              className={BADGE_CLASS}
-            >
-              <span className="font-medium text-foreground">
-                {DIAGNOSTICS_CONSENT_COPY.search.badge}
-              </span>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                ref={searchClearRef}
-                onClick={() => {
-                  toggledTickRef.current = "search";
-                  chat.clearPeopleSearch();
-                }}
-                aria-label={DIAGNOSTICS_CONSENT_COPY.search.clearLabel}
-                data-testid="diagnostics-consent-search-clear"
-                className={CLEAR_BUTTON_CLASS}
-              >
-                {DIAGNOSTICS_CONSENT_COPY.clear}
-              </Button>
-            </div>
-          ) : (
-            <div className="flex items-start gap-2">
-              <input
-                id={searchTickId}
-                ref={searchTickRef}
-                type="checkbox"
-                checked={false}
-                onChange={(event) => {
-                  toggledTickRef.current = "search";
-                  chat.setAllowPeopleSearch(event.target.checked);
-                }}
-                data-testid="diagnostics-consent-search"
-                className="mt-0.5 h-4 w-4 shrink-0 rounded border-border focus-visible:ring-2 focus-visible:ring-ring"
-              />
-              <label htmlFor={searchTickId} className="text-xs">
-                <span className="font-medium text-foreground">
-                  {DIAGNOSTICS_CONSENT_COPY.search.label}
-                </span>
-                <span className="mt-0.5 block text-muted-foreground">
-                  {DIAGNOSTICS_CONSENT_COPY.search.description}
-                </span>
-              </label>
-            </div>
-          )}
+          <DiagnosticsConsentTick
+            tick="record"
+            held={chat.allowRecordPersonalDetails}
+            onTick={chat.setAllowRecordPersonalDetails}
+            onClear={chat.clearRecordPersonalDetails}
+          />
+          <DiagnosticsConsentTick
+            tick="search"
+            held={chat.allowPeopleSearch}
+            onTick={chat.setAllowPeopleSearch}
+            onClear={chat.clearPeopleSearch}
+          />
         </fieldset>
 
         {/* THE DISCLOSURE (owner decision, 13 Aug 2026): the operator's current

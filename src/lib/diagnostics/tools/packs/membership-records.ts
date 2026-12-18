@@ -573,7 +573,7 @@ const memberSubscriptionState = defineDiagnosticsTool<MemberIdArgs>({
   surfacesPersonalData: true,
   // IDENTIFIERS ONLY (owner decision, 18 Dec 2026, ALP-945): refs, codes, dates and
   // cents, so choosing the member is enough to read this and the personal-details
-  // tick is not needed. `requiresPersonalDetailsTick` in `define.ts` reads this class.
+  // tick is not needed. `requiresPersonalDetailsTick` in `personal-detail.ts` reads this class.
   personalDetail: "identifiers_only",
   // No related ref: subscription rows carry the season, the status and the Xero
   // invoice number, and a Xero invoice is a provider record.

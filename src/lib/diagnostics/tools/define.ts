@@ -49,6 +49,13 @@ import { z } from "zod";
 import type { AdminPermissionArea } from "@/lib/admin-permissions";
 
 import {
+  assertPersonalDetailIsDeclared,
+  assertSearchHitRefsAreExact,
+  closedStringEnumOf,
+  type DiagnosticsPersonalDetailClass,
+  type DiagnosticsSearchHitRefs,
+} from "./personal-detail";
+import {
   READ_ONLY_SEAM_EXEMPTION_IDS,
   isReadOnlySeamExemptionId,
   type DiagnosticsReadOnlySeamDeclaration,
@@ -58,9 +65,7 @@ import {
   DIAGNOSTICS_TOOL_BOUNDS,
   DIAGNOSTICS_TOOL_ID_PATTERN,
   type DiagnosticsConsentRecordKind,
-  type DiagnosticsPersonalDetailClass,
   type DiagnosticsRelatedRecordRef,
-  type DiagnosticsSearchHitRefs,
   type DiagnosticsToolRow,
 } from "./types";
 
@@ -122,22 +127,9 @@ interface DiagnosticsToolSpecBase<TArgs> {
   surfacesPersonalData: boolean;
   /**
    * WHAT KIND of personal data this per-record entry's projection hands back (owner
-   * decision, 18 Dec 2026, ALP-945) — see `DiagnosticsPersonalDetailClass`.
-   *
-   * REQUIRED on every entry that surfaces personal data AND names its record, and
-   * refused on every other entry, so the class is a decision somebody made in the
-   * diff and never a default: `assertConsentDeclarationIsComplete` throws for a
-   * per-record personal entry that leaves it out. `identifiers_only` means choosing
-   * the record is enough to read it; `names_or_free_text` keeps the personal-details
-   * tick. Nothing reads this field to decide that except
-   * `requiresPersonalDetailsTick`, below.
-   *
-   * MOVING AN ENTRY TO `identifiers_only` IS A PRIVACY DECISION. Read its `project`
-   * function first: every field has to come from an identifier, code, date, count or
-   * amount helper, and none from `personNameOrNull`, `emailOrNull`,
-   * `untrustedTextOrNull` or a label helper over text a person typed. The registry
-   * census drives each such projection with a row holding a name in every column and
-   * fails if one comes back.
+   * decision, 18 Dec 2026, ALP-945). REQUIRED on every entry that surfaces personal
+   * data AND names its record, refused on every other. Moving an entry to
+   * `identifiers_only` is a privacy decision: see `DiagnosticsPersonalDetailClass`.
    */
   personalDetail?: DiagnosticsPersonalDetailClass;
   /**
@@ -210,15 +202,7 @@ interface DiagnosticsToolSpecBase<TArgs> {
   /**
    * For a SEARCH entry: which projected field holds each hit's own record id, and
    * which of the search's modes name one record exactly (owner decision, 18 Dec 2026,
-   * ALP-945) — see `DiagnosticsSearchHitRefs`.
-   *
-   * A hit of an exact-mode call joins the investigation, capped per question by the
-   * ledger (`DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX`), so the per-record entries can
-   * read the record the search found. VALID ON `operatorOnly` ENTRIES ONLY, and the
-   * modes must be values the mode argument's own `inputSchema` enum accepts: a search
-   * is already gated on the operator's search tick, and nothing else may add a record
-   * the operator did not choose. A search with no exact mode — an amount search, say —
-   * declares nothing, and its hits never join.
+   * ALP-945). Valid on `operatorOnly` entries only: see `DiagnosticsSearchHitRefs`.
    */
   searchHitRefs?: DiagnosticsSearchHitRefs;
   /**
@@ -645,99 +629,10 @@ function assertConsentDeclarationIsComplete<TArgs>(
       );
     }
   }
-  // THE PERSONAL-DETAIL CLASS IS REQUIRED EXACTLY WHERE THE TICK CAN APPLY (owner
-  // decision, 18 Dec 2026, ALP-945). A per-record personal entry that leaves it out
-  // would fall to whatever `requiresPersonalDetailsTick` does with `undefined`; that
-  // is fail-closed, but a class nobody chose is not a reviewed one, so the registry
-  // refuses to build instead. On any other entry the class would be a statement with
-  // no gate behind it — a search is governed by gate 4a, and an entry that surfaces
-  // no personal data has no tick to need.
-  const needsPersonalDetail = spec.surfacesPersonalData && hasRecord;
-  if (needsPersonalDetail !== (spec.personalDetail !== undefined)) {
-    throw new Error(
-      needsPersonalDetail
-        ? `Diagnostics tool ${spec.id} surfaces personal data about one named record but declares no personalDetail. Say whether its projection is identifiers_only (choosing the record is enough) or names_or_free_text (the personal-details tick is required).`
-        : `Diagnostics tool ${spec.id} declares personalDetail but is not a per-record entry that surfaces personal data, so no personal-details tick applies to it. Remove the declaration.`,
-    );
-  }
-  if (spec.searchHitRefs !== undefined) {
-    assertSearchHitRefsAreExact(spec, isSearch);
-  }
-}
-
-/**
- * A search's `searchHitRefs` must be about a search, and its exact modes must be
- * modes the entry really has (owner decision, 18 Dec 2026, ALP-945).
- *
- * Read from `inputSchema` for the reason `assertConsentRecordKindMapIsExhaustive`
- * reads it: that is the reviewed list of values the model can send. A mode that is
- * not on it could never be invoked, so declaring it exact would be a claim about
- * nothing — and a typo in a mode name would silently stop that mode's hits joining,
- * which nobody would notice until an operator asked why.
- */
-function assertSearchHitRefsAreExact<TArgs>(
-  spec: DiagnosticsToolSpec<TArgs>,
-  isSearch: boolean,
-): void {
-  const declaration = spec.searchHitRefs;
-  if (!declaration) return;
-  if (!isSearch) {
-    throw new Error(
-      `Diagnostics tool ${spec.id} declares searchHitRefs but is not an operatorOnly search. Only a search, which the operator's search tick already gates, may add a record the operator did not choose to the investigation.`,
-    );
-  }
-  const accepted = closedStringEnumOf(spec, declaration.armArgKey);
-  if (!accepted) {
-    throw new Error(
-      `Diagnostics tool ${spec.id} declares searchHitRefs on "${declaration.armArgKey}", but that argument's inputSchema declares no closed string enum. A search mode that is not a closed list cannot be declared exact.`,
-    );
-  }
-  if (declaration.exactArms.length === 0) {
-    throw new Error(
-      `Diagnostics tool ${spec.id} declares searchHitRefs with no exact mode. Omit it rather than declaring nothing.`,
-    );
-  }
-  const unknown = declaration.exactArms.filter(
-    (arm) => !accepted.includes(arm),
-  );
-  if (unknown.length > 0) {
-    throw new Error(
-      `Diagnostics tool ${spec.id} declares searchHitRefs modes its "${declaration.armArgKey}" argument does not accept: ${unknown.join(", ")}.`,
-    );
-  }
-}
-
-/**
- * THE ONE PLACE THAT DECIDES whether reading through an entry needs the operator's
- * personal-details tick (owner decision, 18 Dec 2026, ALP-945; `INV-SSOT`).
- *
- * `invoke.ts` gate 4b refuses on it, the audit's `sensitiveInclusion` is derived from
- * it, and `definitions.ts` asks it too — so the gate, the trail and the offer cannot
- * disagree about which entries the tick is for.
- *
- *  - an entry that surfaces no personal data never needs it;
- *  - a SEARCH never needs it: gate 4a and the search tick govern a search, and the two
- *    ticks are independent by the owner's Q2 decision (#2378, 11 Aug 2026);
- *  - a per-record entry needs it UNLESS it is declared `identifiers_only`.
- *
- * FAIL-CLOSED ON THE UNDECLARED CASE. `defineDiagnosticsTool` refuses to build a
- * per-record personal entry with no class, so `undefined` cannot reach here from the
- * registry — but an entry built some other way (a test fixture, a future definer)
- * that says nothing is treated as returning names, not as returning none.
- *
- * IT DOES NOT DECIDE WHETHER THE RECORD MAY BE READ AT ALL. That is the ledger's
- * question — is this record part of the investigation — and it is asked of every
- * per-record entry, tick or no tick.
- */
-export function requiresPersonalDetailsTick(
-  tool: Pick<
-    DiagnosticsToolEntry,
-    "surfacesPersonalData" | "consentRecordArgKey" | "personalDetail"
-  >,
-): boolean {
-  if (!tool.surfacesPersonalData) return false;
-  if (tool.consentRecordArgKey === undefined) return false;
-  return tool.personalDetail !== "identifiers_only";
+  // Owner decision, 18 Dec 2026 (ALP-945): the personal-details class and a search's
+  // exact modes are declared, never defaulted. The rules live in `personal-detail.ts`.
+  assertPersonalDetailIsDeclared(spec, hasRecord);
+  assertSearchHitRefsAreExact(spec, isSearch);
 }
 
 /**
@@ -928,29 +823,6 @@ function assertConsentRecordScopeIsDeclared<TArgs>(
         : `its required argument(s) ${recordIdKeys.join(", ")} accept an exact identifier`
     } — but names no consent record, declares no operatorOnly search, and carries no consentRecordExemption. ADR-004 §1 bounds every per-record read to the operator's investigation, whether or not the rows carry personal data, so declare a record kind + consentRecordArgKey, or say in a consentRecordExemption why what it names is not a record an operator could include.`,
   );
-}
-
-/**
- * The closed list of string values an argument's hand-written `inputSchema` accepts,
- * or null when it declares none. Shared by the two declarations that are checked
- * against an argument's own enum — the per-argument kind map and a search's exact
- * modes — so both read "what the model can send" from the same list.
- */
-function closedStringEnumOf<TArgs>(
-  spec: DiagnosticsToolSpec<TArgs>,
-  argKey: string,
-): string[] | null {
-  const property: unknown = spec.inputSchema.properties[argKey];
-  const values =
-    typeof property === "object" &&
-    property !== null &&
-    "enum" in property &&
-    Array.isArray((property as { enum: unknown }).enum)
-      ? (property as { enum: unknown[] }).enum.filter(
-          (value): value is string => typeof value === "string",
-        )
-      : null;
-  return values && values.length > 0 ? values : null;
 }
 
 /**

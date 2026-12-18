@@ -205,7 +205,7 @@ The xero_invoice_missing blocker is deliberately WIDER than xeroState: it asks w
   // IDENTIFIERS ONLY (owner decision, 18 Dec 2026, ALP-945): refs, codes, cents and
   // one CLOSED server label (`paymentDisplayLabel`, the display-status classifier's
   // own wording, never payer text). Choosing the booking is enough to read this; the
-  // personal-details tick is not needed. `requiresPersonalDetailsTick` in `define.ts`
+  // personal-details tick is not needed. `requiresPersonalDetailsTick` in `personal-detail.ts`
   // reads this class, and the registry census proves the projection returns no name.
   personalDetail: "identifiers_only",
   consentRecordKind: "booking",

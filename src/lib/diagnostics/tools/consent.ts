@@ -61,7 +61,7 @@
  *
  *  - BEING IN THE LEDGER IS ENOUGH TO READ A RECORD'S STATE. The personal-details
  *    tick now gates only the entries that can return a name, an email address or
- *    typed text (`requiresPersonalDetailsTick` in `define.ts` is the one place that
+ *    typed text (`requiresPersonalDetailsTick` in `personal-detail.ts` is the one place that
  *    decides which). Rules 1-4 are untouched: which records the ledger holds is
  *    still decided exactly as before.
  *  - A HIT OF AN EXACT SEARCH MAY JOIN, with origin `search_joined`. This is the one
@@ -88,11 +88,11 @@
  */
 
 import { DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX } from "../consent-copy";
+import type { DiagnosticsSearchHitRefs } from "./personal-detail";
 import {
   DIAGNOSTICS_CONSENT_RECORD_KINDS,
   type DiagnosticsConsentRecordKind,
   type DiagnosticsRelatedRecordRef,
-  type DiagnosticsSearchHitRefs,
   type DiagnosticsToolRow,
 } from "./types";
 

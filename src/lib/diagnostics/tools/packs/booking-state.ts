@@ -351,7 +351,7 @@ WHAT THIS DOES NOT COVER. A NEW-BOOKING policy-exception request lives in a diff
   // IDENTIFIERS ONLY (owner decision, 18 Dec 2026, ALP-945): every field above is a
   // record ref, a closed code, a date, a count, a boolean or an instant, so choosing
   // the booking is enough to read this and the personal-details tick is not needed.
-  // `requiresPersonalDetailsTick` in `define.ts` is what reads this class; the
+  // `requiresPersonalDetailsTick` in `personal-detail.ts` is what reads this class; the
   // registry census pins it and proves the projection hands back no name.
   personalDetail: "identifiers_only",
   // ADR-004 §1's consent record (AID-7a, #2785). The related ref is the reason the

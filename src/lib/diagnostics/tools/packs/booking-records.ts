@@ -647,7 +647,7 @@ const bookingSummary = defineDiagnosticsTool<BookingIdArgs>({
   // IDENTIFIERS ONLY (owner decision, 18 Dec 2026, ALP-945): refs, codes, dates,
   // counts and cents. Choosing the booking is enough to read this; the
   // personal-details tick is kept for the entries below that return a name.
-  // `requiresPersonalDetailsTick` in `define.ts` is what reads this class.
+  // `requiresPersonalDetailsTick` in `personal-detail.ts` is what reads this class.
   personalDetail: "identifiers_only",
   // ADR-004 §1's consent record (AID-7a, #2785): this entry is about ONE booking,
   // named by its `bookingId` argument. The owner is projected as a real member id
