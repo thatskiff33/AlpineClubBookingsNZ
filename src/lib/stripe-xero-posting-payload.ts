@@ -9,6 +9,7 @@
  * `StripeXeroPosting` row the operation's `localId` names, so no Stripe id sits
  * in a payload (`INV-INT-026`).
  */
+import { z } from "zod";
 import { isCalendarDate } from "@/lib/club-time";
 import { asRecord } from "@/lib/xero-json";
 import type { QueuedOutboxExpectedOperation } from "@/lib/xero-operation-outbox-payload";
@@ -96,12 +97,26 @@ export const STRIPE_XERO_POSTING_CODES = {
 } as const;
 export type StripeXeroPostingCode = (typeof STRIPE_XERO_POSTING_CODES)[keyof typeof STRIPE_XERO_POSTING_CODES];
 
-/** A posting the handler stopped, with the code the operation records (`namedXeroErrorCode`). */
+/** What a period-locked hold records beside its message: the lock Xero had then, for the clearing report (PR 2b). */
+const HELD_FACTS = z.object({ stripeDate: z.string(), lockDay: z.string().nullable() });
+export type StripeXeroHeldFacts = z.infer<typeof HELD_FACTS>;
+
+/**
+ * A posting the handler stopped, with the code the operation records
+ * (`namedXeroErrorCode`). The operation stores the error as its response, so
+ * `facts`, when given, is stored with it (`stripeXeroHeldFactsOf` reads it).
+ */
 export class StripeXeroPostingStop extends Error {
   override readonly name = "StripeXeroPostingStop";
-  constructor(readonly code: StripeXeroPostingCode, message: string) {
+  constructor(readonly code: StripeXeroPostingCode, message: string, readonly facts?: StripeXeroHeldFacts) {
     super(message);
   }
+}
+
+/** The held facts in a failed operation's stored response, or null when it recorded none. */
+export function stripeXeroHeldFactsOf(responsePayload: unknown): StripeXeroHeldFacts | null {
+  const parsed = z.object({ facts: HELD_FACTS }).safeParse(responsePayload);
+  return parsed.success ? parsed.data.facts : null;
 }
 
 export function isStripeXeroPostingStop(error: unknown): error is StripeXeroPostingStop {

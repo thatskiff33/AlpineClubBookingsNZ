@@ -14,7 +14,8 @@
  *  3. A locked period: the fee is re-dated to the first open day with the
  *     Stripe date in its reference; the payout is held with no Xero call, Retry
  *     while locked sends nothing, and Retry after unlocking sends it once on its
- *     own date.
+ *     own date. The clearing report lists the fee as re-dated and the payout
+ *     as held, each with the lock date Xero had then (PR 2b).
  *  4. The lock moved after the cached check: one refusal, a forced re-read, one
  *     re-dated fee.
  *  5. A reply lost after Xero applied the write, past Xero's key window: Retry
@@ -73,6 +74,7 @@ const TENANT = "test-tenant";
 let prisma: PrismaClient;
 let sweep: typeof import("@/lib/stripe-balance-evidence-sync");
 let poster: typeof import("@/lib/xero-stripe-provider-postings");
+let report: typeof import("@/lib/stripe-clearing-report");
 let outbox: typeof import("@/lib/xero-operation-outbox");
 let retry: typeof import("@/lib/xero-operation-retry");
 let organisation: typeof import("@/lib/xero-organisation");
@@ -136,6 +138,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     role = declareEnvironmentRoleForSuite("non-production");
     sweep = await import("@/lib/stripe-balance-evidence-sync");
     poster = await import("@/lib/xero-stripe-provider-postings");
+    report = await import("@/lib/stripe-clearing-report");
     outbox = await import("@/lib/xero-operation-outbox");
     retry = await import("@/lib/xero-operation-retry");
     organisation = await import("@/lib/xero-organisation");
@@ -248,6 +251,14 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     expect(held).toMatchObject({ status: "FAILED", lastErrorCode: "XERO_PERIOD_LOCKED" });
     expect(held.lastErrorMessage).toContain("Period locked");
 
+    // The clearing report's two Xero sections, read from what the poster stored: the fee in one, the payout in the other.
+    const day = 86_400_000;
+    const range = { from: new Date(NOW.getTime() - day), to: new Date(NOW.getTime() + day) };
+    const lockedReport = (await report.readStripeClearingReport(range)).xero;
+    expect(lockedReport.redatedFees.rows).toEqual([{ stripeId: txn.id, stripeDate: TODAY, amountCents: 656, lockDate: "2026-07-04", sentDated: "2026-07-05" }]);
+    expect(lockedReport.heldTransfers.rows).toEqual([{ kind: "PAYOUT", stripeId: payout.id, stripeDate: ARRIVAL, amountCents: payout.amount, lockDate: "2026-07-04" }]);
+    expect(lockedReport.items.filter((item) => item.stripeId.startsWith(P)).map((item) => [item.kind, item.state]).sort()).toEqual([["FEE", "POSTED_REDATED"], ["PAYOUT", "HELD_PERIOD_LOCKED"]]);
+
     // Retry while still locked: held again, still no call that creates anything.
     await retry.retryXeroSyncOperation(held.id, CLUB_FORMAT_TEST);
     await send();
@@ -260,6 +271,9 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     await send();
     expect(await operationOf(payout.id)).toMatchObject({ status: "SUCCEEDED" });
     expect(transfers()).toEqual([expect.objectContaining({ date: ARRIVAL, reference: `${payout.id} ${ARRIVAL}` })]);
+    const sentReport = (await report.readStripeClearingReport(range)).xero;
+    expect(sentReport.heldTransfers.rows).toEqual([]);
+    expect(sentReport.items.find((item) => item.stripeId === payout.id)).toMatchObject({ state: "POSTED" });
   });
 
   it("re-dates a fee once after Xero refuses a lock its cached read did not see", async () => {
