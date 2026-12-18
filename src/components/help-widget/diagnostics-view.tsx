@@ -224,13 +224,12 @@ function DiagnosticsSubjectRow({
 function DiagnosticsConsentTick({
   tick,
   held,
-  onTick,
-  onClear,
+  onChange,
 }: {
   tick: ConsentTick;
   held: boolean;
-  onTick: (checked: boolean) => void;
-  onClear: () => void;
+  /** The box turns it on; the badge's Clear turns it off. */
+  onChange: (held: boolean) => void;
 }) {
   const copy = DIAGNOSTICS_CONSENT_COPY[tick];
   const testIds = CONSENT_TICK_TEST_IDS[tick];
@@ -262,7 +261,7 @@ function DiagnosticsConsentTick({
           ref={clearRef}
           onClick={() => {
             toggledByHandRef.current = true;
-            onClear();
+            onChange(false);
           }}
           aria-label={copy.clearLabel}
           data-testid={testIds.clear}
@@ -282,7 +281,7 @@ function DiagnosticsConsentTick({
         checked={false}
         onChange={(event) => {
           toggledByHandRef.current = true;
-          onTick(event.target.checked);
+          onChange(event.target.checked);
         }}
         data-testid={testIds.box}
         className="mt-0.5 h-4 w-4 shrink-0 rounded border-border focus-visible:ring-2 focus-visible:ring-ring"
@@ -548,14 +547,12 @@ export function DiagnosticsView({
           <DiagnosticsConsentTick
             tick="record"
             held={chat.allowRecordPersonalDetails}
-            onTick={chat.setAllowRecordPersonalDetails}
-            onClear={chat.clearRecordPersonalDetails}
+            onChange={chat.setAllowRecordPersonalDetails}
           />
           <DiagnosticsConsentTick
             tick="search"
             held={chat.allowPeopleSearch}
-            onTick={chat.setAllowPeopleSearch}
-            onClear={chat.clearPeopleSearch}
+            onChange={chat.setAllowPeopleSearch}
           />
         </fieldset>
 

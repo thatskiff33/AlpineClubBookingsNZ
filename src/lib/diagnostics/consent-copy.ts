@@ -34,8 +34,8 @@
  * SMALL ON PURPOSE. With the search tick on it is the assistant, not the operator,
  * that chooses which exactly-searched record to read, and the text it reads on the
  * way — a guest name, a bank reference — is text somebody else wrote. The cap is what
- * bounds how far that text can steer it: three records' state per question, and no
- * further, because a searched record follows no links. It lives here, beside the
+ * bounds how far that text can steer it: that many records' state per question, and
+ * no further, because a searched record follows no links. It lives here, beside the
  * sentence that tells the operator the number, so the two cannot drift.
  */
 export const DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX = 3;
@@ -54,6 +54,9 @@ export function diagnosticsRecordButtonLabel(subject: string): string {
   return `${DIAGNOSTICS_RECORD_BUTTON_LABEL} ${subject}`;
 }
 
+/** The visible text of every Clear button in the panel: the chip's and each badge's. */
+const CLEAR = "Clear";
+
 /**
  * The panel's "Asking about" chip: which record the next question is about.
  *
@@ -64,7 +67,7 @@ export function diagnosticsRecordButtonLabel(subject: string): string {
 export const DIAGNOSTICS_SUBJECT_COPY = {
   prefix: "Asking about:",
   hint: "Choosing it is enough for the assistant to read its state: statuses, dates, amounts and record ids. No tick needed.",
-  clear: "Clear",
+  clear: CLEAR,
   /** A record the ADDRESS names, such as a member's own page. It has no Clear. */
   pageRecord: (kind: string): string => `the ${kind} on this page`,
   /** The Clear button's accessible name. */
@@ -122,5 +125,5 @@ export const DIAGNOSTICS_CONSENT_COPY = {
     clearLabel: "Clear search for this conversation",
   },
   /** The visible text of each badge's clear button; `clearLabel` is its full name. */
-  clear: "Clear",
+  clear: CLEAR,
 } as const;

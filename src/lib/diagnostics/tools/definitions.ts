@@ -91,8 +91,10 @@ function isOfferableUnderConsent(
     return consent.size > 0 || consent.peopleSearchGranted;
   }
   // Unreachable from the shipped registry — `define.ts` refuses a personal-data
-  // entry that is neither per-record nor a search — and fail-closed if it ever is.
-  if (tool.surfacesPersonalData) return consent.recordConsentGranted;
+  // entry that is neither per-record nor a search — and never offered if it ever
+  // is. Not a second reading of the personal-details tick: only
+  // `requiresPersonalDetailsTick` decides what that tick is for (`INV-SSOT`).
+  if (tool.surfacesPersonalData) return false;
   return true;
 }
 

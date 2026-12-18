@@ -104,14 +104,13 @@ export interface UseDiagnosticsChat {
   elapsedMs: number;
   /**
    * The two ticks, and their setters. Both hold for the conversation: a send does
-   * not change them, each has its own clear action, and `reset` clears both.
+   * not change them, each badge's Clear sets its own to false, and `reset` clears
+   * both.
    */
   allowPeopleSearch: boolean;
   setAllowPeopleSearch: (value: boolean) => void;
-  clearPeopleSearch: () => void;
   allowRecordPersonalDetails: boolean;
   setAllowRecordPersonalDetails: (value: boolean) => void;
-  clearRecordPersonalDetails: () => void;
   /** Set once the monthly budget is reported spent — the input stays disabled. */
   budgetExhausted: boolean;
 }
@@ -347,12 +346,6 @@ export function useDiagnosticsChat(): UseDiagnosticsChat {
     ],
   );
 
-  const clearPeopleSearch = useCallback(() => setAllowPeopleSearch(false), []);
-  const clearRecordPersonalDetails = useCallback(
-    () => setAllowRecordPersonalDetails(false),
-    [],
-  );
-
   // "Start again" ends the conversation, and the ticks were given for it.
   const reset = useCallback(() => {
     setMessages([]);
@@ -369,10 +362,8 @@ export function useDiagnosticsChat(): UseDiagnosticsChat {
     elapsedMs,
     allowPeopleSearch,
     setAllowPeopleSearch,
-    clearPeopleSearch,
     allowRecordPersonalDetails,
     setAllowRecordPersonalDetails,
-    clearRecordPersonalDetails,
     budgetExhausted,
   };
 }

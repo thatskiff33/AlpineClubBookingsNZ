@@ -32,11 +32,14 @@
  *
  * ADR-004's PER-INVOCATION OPT-IN IS ENFORCED (AID-7a, #2785). Setting
  * `surfacesPersonalData: true` records that a row can identify a person, and it is
- * now what makes `invoke.ts` gate 4b require the operator's personal-details tick
- * for that entry. Every entry below therefore also declares WHICH record it is
- * about (`consentRecordKind` + `consentRecordArgKey`), because the gate refuses an
- * entry whose record it cannot identify, and `defineDiagnosticsTool` refuses to
- * define one that surfaces personal data and names neither a record nor a search.
+ * what makes `invoke.ts` gate 4b ask whether the record is part of the
+ * investigation. Whether the entry ALSO needs the operator's personal-details tick
+ * is its `personalDetail` class (owner decision, 18 Dec 2026, ALP-945): only an
+ * entry that can return a name, an email address or typed text does. Every entry
+ * below therefore also declares WHICH record it is about (`consentRecordKind` +
+ * `consentRecordArgKey`), because the gate refuses an entry whose record it cannot
+ * identify, and `defineDiagnosticsTool` refuses to define one that surfaces
+ * personal data and names neither a record nor a search.
  * It sits on top of the controls that were always here: the fixed `bookings:view`
  * requirement, the exact-id argument shape, the column allowlist, the column
  * GRANT, and the audit row.

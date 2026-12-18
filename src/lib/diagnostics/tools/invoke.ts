@@ -816,7 +816,7 @@ export async function invokeDiagnosticsTool(
       // "the model tried to pivot to a record the operator never included" — the
       // injection signal the ledger exists to produce — and "the operator forgot to
       // tick a box", which an incident responder could not otherwise tell apart. It
-      // adds no identifier: origin is a three-value closed enum.
+      // adds no identifier: origin is a closed enum.
       consentRecordOrigin = origin;
       // TWO REFUSALS, TWO REASONS, in this order (owner decision, 18 Dec 2026,
       // ALP-945). First the record: is it part of this investigation at all? That
@@ -1073,7 +1073,8 @@ export async function invokeDiagnosticsTool(
     //
     //     TWO WAYS IN, and an entry can only ever take one of them: a per-record
     //     entry's declared related refs, and — since the owner's decision of 18 Dec
-    //     2026 (ALP-945) — the hits of an EXACT search, at most three a question.
+    //     2026 (ALP-945) — the hits of an EXACT search, capped per question
+    //     (`DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX`).
     //     `define.ts` refuses an entry that is both a search and a per-record read.
     //
     //     GUARDED, because the audit row is already written by this point. A throw
