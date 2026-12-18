@@ -24,6 +24,15 @@ export interface PaymentDisplayStatusInput {
    * that issued credit then reads neutrally rather than "Credit Issued".
    */
   ownerCreditHidden?: boolean;
+  /**
+   * ALP-941: `bookingPaymentTaken`'s answer for this booking, as a yes or no.
+   * REQUIRED, with no default: every surface that shows the badge asks the one
+   * rule, so none can say a payment was kept, or refunded, beside a headline
+   * saying none was taken. A cancelled booking settled wholly by account
+   * credit holds a $0 SUCCEEDED payment; a never-paid Internet Banking payment
+   * can be folded to PARTIALLY_REFUNDED by a Xero credit note (#3924).
+   */
+  paymentTaken: boolean;
 }
 
 export interface PaymentDisplayStatus {
@@ -33,6 +42,17 @@ export interface PaymentDisplayStatus {
 }
 
 const CANCELLATION_CREDIT_PREFIX = "Cancellation refund for booking";
+
+/**
+ * What a cancelled booking's outcome says when no payment was taken: the
+ * badge's detail here, and the Cancellation Outcome card's line for a booking
+ * with no payment row at all (`INV-SSOT`).
+ */
+export const NO_ORIGINAL_PAYMENT_CAPTURED_SENTENCE =
+  "No original payment was captured for this booking, so nothing needed to be returned.";
+
+/** A payment that has not taken money yet; cancelled in one of these, the booking was "Cancelled Before Payment". */
+const NOT_YET_PAID_STATUSES: ReadonlySet<string> = new Set(["PENDING", "FAILED", "PROCESSING"]);
 
 function humanizeStatus(status: string): string {
   return status
@@ -69,13 +89,59 @@ export function getCancellationSettlementBreakdown(
   };
 }
 
+/** A row of the finance payments list, as much of it as its status badge reads. */
+export interface PaymentListRowForDisplay {
+  status: string;
+  refundedAmountCents: number;
+  /** `bookingPaymentTaken`'s answer for the row's booking, worked out by the payments service. */
+  paymentTaken: boolean;
+  booking: { status: string; creditsFromCancellation: CancellationCreditEntry[] };
+}
+
+/**
+ * The finance payments list's status badge for one of its rows (ALP-941). The
+ * screen and the test that holds it to diagnostics both build the badge here,
+ * so neither can leave out the row's `paymentTaken`.
+ */
+export function getPaymentListRowDisplayStatus(row: PaymentListRowForDisplay): PaymentDisplayStatus {
+  return getPaymentDisplayStatus({
+    bookingStatus: row.booking.status,
+    paymentStatus: row.status,
+    refundedAmountCents: row.refundedAmountCents,
+    credits: row.booking.creditsFromCancellation,
+    paymentTaken: row.paymentTaken,
+  });
+}
+
 export function getPaymentDisplayStatus({
   bookingStatus,
   paymentStatus,
   refundedAmountCents,
   credits = [],
   ownerCreditHidden = false,
+  paymentTaken,
 }: PaymentDisplayStatusInput): PaymentDisplayStatus {
+  const cancelled = bookingStatus === "CANCELLED";
+  if (cancelled && NOT_YET_PAID_STATUSES.has(paymentStatus)) {
+    return {
+      label: "Cancelled Before Payment",
+      toneStatus: paymentStatus,
+      detail: "No successful original payment was captured for this booking.",
+    };
+  }
+
+  // ALP-941: asked before any refund or "retained" wording, whatever the
+  // payment's status. Those claim a payment was taken and returned or kept;
+  // told that none was, say that instead, in the words the outcome uses with
+  // no payment row.
+  if (cancelled && !paymentTaken) {
+    return {
+      label: "Cancelled - No Payment Taken",
+      toneStatus: paymentStatus,
+      detail: NO_ORIGINAL_PAYMENT_CAPTURED_SENTENCE,
+    };
+  }
+
   const { accountCreditCents, refundToOriginalMethodCents } =
     getCancellationSettlementBreakdown(refundedAmountCents, credits);
 
@@ -121,30 +187,11 @@ export function getPaymentDisplayStatus({
     };
   }
 
-  if (
-    bookingStatus === "CANCELLED" &&
-    paymentStatus === "SUCCEEDED" &&
-    refundedAmountCents === 0
-  ) {
+  if (cancelled && paymentStatus === "SUCCEEDED" && refundedAmountCents === 0) {
     return {
       label: "Cancelled - No Refund",
       toneStatus: "SUCCEEDED",
       detail: "Original payment was retained under the cancellation policy.",
-    };
-  }
-
-  if (
-    bookingStatus === "CANCELLED" &&
-    (
-      paymentStatus === "PENDING" ||
-      paymentStatus === "FAILED" ||
-      paymentStatus === "PROCESSING"
-    )
-  ) {
-    return {
-      label: "Cancelled Before Payment",
-      toneStatus: paymentStatus,
-      detail: "No successful original payment was captured for this booking.",
     };
   }
 

@@ -40,6 +40,11 @@ import {
   type DiagnosticsRecordLookupLimit,
 } from "@/lib/ai-diagnostics-blockers";
 
+import {
+  DIAGNOSTICS_CONSENT_COPY,
+  DIAGNOSTICS_INCLUDE_RECORD_SENTENCE,
+} from "../consent-copy";
+
 /**
  * Result/registry format version. A consumer pins the exact value so it can
  * never silently read a shape it does not understand (same discipline as the
@@ -293,15 +298,21 @@ export type DiagnosticsToolFailureReason =
   /** The caller lacks `view` on at least one area the tool declares. */
   | "permission_denied"
   /**
-   * The entry surfaces personal data (`surfacesPersonalData: true`) and the record
-   * it was asked about is not one the operator consented to for this investigation
-   * (AID-7a, #2785; ADR-004 §1).
+   * The record the entry was asked about IS part of this investigation, but the entry
+   * can return a name, an email address or typed text and the operator has not ticked
+   * the personal-details box (AID-7a, #2785; ADR-004 §1; narrowed by the owner's
+   * decision of 18 Dec 2026, ALP-945).
+   *
+   * ONE CAUSE, SO ONE REMEDY. Until ALP-945 this reason also covered a record outside
+   * the investigation and arguments that named no record, and its sentence could
+   * only tell the operator to do everything. Those two are `record_not_included` now,
+   * for every per-record entry, so a caveat built from this reason can name the one
+   * control that would have allowed the read: the personal-details tick.
    *
    * DISTINCT FROM `permission_denied`, and the distinction is the whole point: the
-   * caller may well hold every area the entry declares. What is missing is the
-   * operator's own per-request inclusion of THAT record, which ADR-004 §1 requires
-   * on top of the permission check. Reporting it as a permission denial would send
-   * an operator to a Full Admin to be granted access they already have.
+   * caller may well hold every area the entry declares. Reporting it as a permission
+   * denial would send an operator to a Full Admin to be granted access they already
+   * have.
    *
    * It is ADR-004 §1's SECOND branch — "an explicit 'personal detail omitted —
    * include the record to see it'" — taken at the whole-result level rather than
@@ -310,18 +321,18 @@ export type DiagnosticsToolFailureReason =
    */
   | "sensitive_consent_required"
   /**
-   * The entry reads ONE NAMED RECORD but surfaces no personal fields, and the record
-   * it was asked about is not one this investigation covers (#2785 review).
+   * The entry reads ONE NAMED RECORD, and the record it was asked about is not one
+   * this investigation covers (#2785 review; widened to the personal-data entries by
+   * ALP-945, 18 Dec 2026).
    *
-   * A SECOND REASON RATHER THAN A WIDER FIRST ONE. `booking_audit_history`,
-   * `payment_refund_state`, `xero_invoice_linkage` and the two audit-history entries
-   * return stable codes, amounts and instants — no names — so telling their operator
-   * "that diagnostics tool reads personal details" would be false, and a durable row
-   * counted as a personal-inclusion refusal would overstate what was refused. What
-   * they DO have in common with the personal-data entries is the bound ADR-004 §1
-   * puts on the investigation: evidence about one identified subject flows only for
-   * subjects the operator put in scope. The remedy is the same (select the record),
-   * the sentence is honest, and an auditor can still count the two apart.
+   * A SECOND REASON RATHER THAN A WIDER FIRST ONE. The bound ADR-004 §1 puts on the
+   * investigation is the same for every per-record entry, whatever its rows carry:
+   * evidence about one identified subject flows only for subjects the operator put
+   * in scope — by choosing them, by a direct link from a record they chose, or by an
+   * exact search they allowed. The remedy is the same too (choose the record), so
+   * the reason is. Whether the refused entry was a personal-data one is still
+   * recorded, on the durable row's `sensitiveInclusion`, so an auditor can count
+   * the two apart.
    *
    * It also carries the entries whose record KIND an argument chooses and whose
    * chosen subject is not a kind the ledger can hold at all — a manual refund task,
@@ -337,9 +348,10 @@ export type DiagnosticsToolFailureReason =
    * Two invocations are allowed and everything else refuses here: an
    * `invocationChannel: "operator_action"` call (which would render to the operator's
    * browser and send nothing to the provider), and a model tool call on a request
-   * where the operator ticked the per-request people-search box (owner decision,
-   * #2378, 11 Aug 2026). The tick is per request, defaults off and is never
-   * persisted, so an otherwise identical later request refuses again.
+   * that carried the operator's people-search tick (owner decision, #2378, 11 Aug
+   * 2026). The tick defaults off and the server never persists it: the panel holds it
+   * for the conversation (owner decision, 18 Dec 2026, ALP-945) and sends it with
+   * each question, so a request that arrives without it refuses again.
    *
    * The `operator_action` channel is TEST-ONLY today (AID-8 F5): no production caller
    * passes it, so in practice this state is reached whenever the model asks for a
@@ -502,22 +514,29 @@ export interface DiagnosticsToolAudit {
    *
    *  - `not_applicable` — the identified entry does not surface personal data. A
    *    per-record entry that was refused because the investigation does not cover its
-   *    record (`record_not_included`) is still `not_applicable`: no personal
-   *    inclusion decision was needed, and `failureReason` is what says it was refused;
+   *    record (`record_not_included`) is still `not_applicable` when it surfaces none:
+   *    no personal inclusion decision was needed, and `failureReason` is what says it
+   *    was refused;
    *  - `not_reached` — the invocation was refused before the consent gates ran, or no
    *    entry was identified at all (so whether it is sensitive is unknown);
    *  - `granted` — the inclusion was authorised. For a per-record entry that means
-   *    the operator ticked personal details AND this investigation covers the record;
-   *    for a SEARCH it means the operator ticked people-search, or ran the search
-   *    themselves via an `invocationChannel: "operator_action"` call (a test-only
-   *    channel today — AID-8 F5 — with no production caller), which is their own
-   *    inclusion act and is why such a row can honestly read `granted` beside
-   *    `peopleSearchTick: "withheld"`;
+   *    this investigation covers the record AND, where the entry can return a name,
+   *    an email address or typed text, the operator ticked personal details. AN
+   *    `identifiers_only` ENTRY NEEDS NO TICK (owner decision, 18 Dec 2026, ALP-945):
+   *    choosing the record is the operator's inclusion of it, so such a row honestly
+   *    reads `granted` beside `recordConsentTick: "withheld"` — the same shape a
+   *    search the operator ran themselves already has. For a SEARCH it means the
+   *    operator ticked people-search, or ran the search themselves via an
+   *    `invocationChannel: "operator_action"` call (a test-only channel today — AID-8
+   *    F5 — with no production caller), which is their own inclusion act and is why
+   *    such a row can honestly read `granted` beside `peopleSearchTick: "withheld"`;
    *  - `refused` — the inclusion was not authorised and the invocation was refused
-   *    for that reason: `sensitive_consent_required` for a per-record entry,
-   *    `operator_action_required` for a search the operator did not allow the model
-   *    to run. Both are ADR-004 §1 refusals of personal data; `failureReason`
-   *    separates them, and an auditor counting §1 refusals wants both.
+   *    for that reason: `sensitive_consent_required` for a per-record entry whose
+   *    record IS covered but whose names need the unticked box, `record_not_included`
+   *    for a personal-data entry asked about a record the investigation does not
+   *    cover, `operator_action_required` for a search the operator did not allow the
+   *    model to run. All are ADR-004 §1 refusals of personal data; `failureReason`
+   *    separates them, and an auditor counting §1 refusals wants all of them.
    *
    * Four values rather than three on purpose: collapsing `not_reached` into
    * `not_applicable` would put "this entry is not sensitive" on a row where nobody
@@ -546,9 +565,17 @@ export interface DiagnosticsToolAudit {
   consentRecordKind: DiagnosticsConsentRecordKind | null;
   /**
    * How the record this invocation was about came to be in the investigation — the
-   * operator picked it, or the server derived it from a declared projected field of
-   * an earlier consented call. Null when this investigation does not cover that
-   * record at all, and null when no record was resolved or the gate never ran.
+   * operator picked it (`operator_selected`), the server derived it from a declared
+   * projected field of an earlier consented call (`derived`), or it was a hit of an
+   * EXACT search the assistant ran while the search tick was on (`search_joined`;
+   * owner decision, 18 Dec 2026, ALP-945). Null when this investigation does not
+   * cover that record at all, and null when no record was resolved or the gate never
+   * ran.
+   *
+   * `search_joined` IS THE ONE ORIGIN THE OPERATOR DID NOT CHOOSE, which is exactly
+   * why it is its own value: an auditor asking "which records did the assistant pick
+   * for itself" filters on it, with no new column and no migration — the audit
+   * details are a JSON object and this is one more value of a field already in it.
    *
    * IT IS RECORDED ON A REFUSAL TOO (#2785 review), and that is what makes the three
    * causes of a consent refusal separable in the durable log. Read with
@@ -559,8 +586,9 @@ export interface DiagnosticsToolAudit {
    *  - a kind with origin `null` — a real record this investigation does NOT cover.
    *    On a `model_tool_use` row this is the pivot the ledger exists to catch: the
    *    model asked about a record the operator never included;
-   *  - a kind with a real origin, beside `recordConsentTick: "withheld"` — a record
-   *    the operator DID include, refused only for the unticked personal-details box.
+   *  - a kind with a real origin, beside `recordConsentTick: "withheld"` and
+   *    `failureReason: "sensitive_consent_required"` — a record the investigation DOES
+   *    cover, refused only for the unticked personal-details box.
    *
    * Before this the first two and the third were one row, so "the model tried to
    * reach outside the investigation" and "the operator forgot to tick a box" were
@@ -571,10 +599,12 @@ export interface DiagnosticsToolAudit {
    * `argsHash` together are the forensic record that a deliberate act occurred
    * without adding an identifier to a durable row.
    */
-  consentRecordOrigin: "operator_selected" | "derived" | null;
+  consentRecordOrigin: "operator_selected" | "derived" | "search_joined" | null;
   /**
-   * The per-request personal-details tick as it stood for this invocation (ADR-004
-   * §1). Recorded on EVERY row for the same reason `peopleSearchTick` is: it is
+   * The personal-details tick as it stood for this invocation (ADR-004 §1). The
+   * panel holds it for the conversation (owner decision, 18 Dec 2026, ALP-945) but it
+   * is still SENT, and granted, per request — so this is the box as that request
+   * carried it. Recorded on EVERY row for the same reason `peopleSearchTick` is: it is
    * request-level state, and answering "was the assistant allowed to read personal
    * details during this question" from the rows that happen to be personal-data reads
    * would answer it only where the permission was used.
@@ -696,22 +726,20 @@ export const DIAGNOSTICS_TOOL_FAILURE_MESSAGES: Record<
     "Your permissions could not be checked just now, so no diagnostics tool was run.",
   permission_denied:
     "You do not have view access to the area this diagnostics tool reads, so it was not run.",
-  // ADR-004 §1's "personal detail omitted — include the record to see it", said in
-  // plain English and naming the control the operator can actually reach. It never
-  // names the record it was asked about: the whole point is that the record was not
-  // included, and echoing an id back would put an unincluded identifier on screen.
-  // It names BOTH controls and asserts NEITHER cause (#2785 delta review). One reason
-  // covers three conditions — no record to resolve, a record outside the
-  // investigation, and a record the operator DID select with the personal-details box
-  // unticked — so a sentence that says "this question does not include the record"
-  // tells an operator looking at their own selected record that they never selected
-  // it, and sends them back to the picker instead of to the tick.
-  sensitive_consent_required:
-    "That diagnostics tool reads personal details, and this question does not both include the record it was asked about and allow that record's personal details to be read, so it was not run. Select that record and tick the personal-details box to see those details.",
-  record_not_included:
-    "That diagnostics tool reads one specific record, and this question does not include the record it was asked about, so it was not run. Select that record to see its history.",
+  // ADR-004 §1's "personal detail omitted", said in plain English and naming the
+  // control the operator can actually reach. Neither sentence names the record it was
+  // asked about: echoing an id back would put an unincluded identifier on screen.
+  // EACH NAMES ONE CONTROL, by its shared label (owner decision, 18 Dec 2026,
+  // ALP-945; `INV-SSOT`). The two reasons used to overlap, so the first sentence had
+  // to name both controls and assert neither cause; now each reason has one cause.
+  // `record_not_included` SAYS "ON A LIST THAT SHOWS ONE" because this sentence is fixed
+  // per reason and cannot know the page: a member's own page has no record button, and
+  // the sentence must not tell an operator there to press one. The provenance line,
+  // which does know the page, picks its wording by it.
+  sensitive_consent_required: `That diagnostics tool can return names, email addresses or typed text, and those are only read when “${DIAGNOSTICS_CONSENT_COPY.record.label}” is ticked. It was not ticked, so the tool was not run.`,
+  record_not_included: `That diagnostics tool reads one specific record, and the record it was asked about is not part of this question, so it was not run. ${DIAGNOSTICS_INCLUDE_RECORD_SENTENCE}`,
   operator_action_required:
-    "Searching for people or records needs your explicit go-ahead for this question, and it was not given, so that search was not run.",
+    `Searching for people or records is only allowed when “${DIAGNOSTICS_CONSENT_COPY.search.label}” is ticked. It was not ticked, so that search was not run.`,
   // The status page's own sentence about the role, plus what happened (ALP-944).
   database_not_configured: `${DIAGNOSTICS_RECORD_LOOKUP_LIMIT_DESCRIPTIONS.database_not_configured}${RECORD_LOOKUP_NOT_RUN}`,
   database_role_unsafe: `${DIAGNOSTICS_RECORD_LOOKUP_LIMIT_DESCRIPTIONS.database_role_unsafe}${RECORD_LOOKUP_NOT_RUN}`,

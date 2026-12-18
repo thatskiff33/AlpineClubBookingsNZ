@@ -152,7 +152,7 @@ repository-wide documents each one extends are linked in the right-hand column.
 | **Page context** | [`page-context.md`](page-context.md) — the typed selector, the route registry, the permission-checked server re-fetch, the personal-detail opt-in, and the evidence block (AID-4 #2373, **delivered**) | [ADR-002](decisions/ADR-002-admission-and-per-tool-authorization-lattice.md), [ADR-003](decisions/ADR-003-untrusted-evidence-classes.md), [ADR-004](decisions/ADR-004-sensitive-context-retention-redaction-audit-metadata.md) |
 | **Security / privacy** | This hub's [threat model](threat-model.md) and [ADRs](decisions/) (AID-1, this issue); release hardening notes (AID-8 #2379) | [`SECURITY.md`](../SECURITY.md), [`SECURITY-ATTACK-SURFACE.md`](../SECURITY-ATTACK-SURFACE.md), [`agents/PROMPT_INJECTION_GUIDE.md`](../agents/PROMPT_INJECTION_GUIDE.md) |
 | **Deployment / operator** | [`deployment.md`](deployment.md) — setup order, provisioning and rotating the SELECT-only DB role, the credential, budget/limits, and reading readiness (AID-2 #2371 / AID-5 #2374, **delivered**); the generic private deployment overlay is **delivered** through #2861 / PR #2866, and the provider disclosure through #5243; there is no retention setting — retention is arranged with the provider on the club's account (owner decision on #5243) | [`../../DEPLOYMENT.md`](../../DEPLOYMENT.md), [`adopters/upstream-contributions.md`](../adopters/upstream-contributions.md) |
-| **UX** | [`ux.md`](ux.md) — the two surfaces, the Diagnostics tab, the per-question consent ticks, choosing the record under investigation, the nineteen failure states, and keyboard/screen-reader/narrow-viewport behaviour (AID-7 #2378, **delivered**) | [`UX_FLOW_MAP.md`](../UX_FLOW_MAP.md) |
+| **UX** | [`ux.md`](ux.md) — the two surfaces, the Diagnostics tab, the two consent ticks that hold for the conversation, choosing the record under investigation, the failure states, and keyboard/screen-reader/narrow-viewport behaviour (AID-7 #2378, **delivered**) | [`UX_FLOW_MAP.md`](../UX_FLOW_MAP.md) |
 | **E2E test matrix** | [`e2e-matrix.md`](e2e-matrix.md) — the security verification matrix: admission, per-tool auth, fresh revocation, consent, injection inertness across every channel, SELECT-only reads and the server_owned seam, no-mutation, secret/PII leakage, budget/rate/recovery, and the deployment artifact — each with its test files and proof tier, and the live browser/model gaps stated plainly (AID-8 #2379, **delivered**) | [`END_TO_END_TEST_MATRIX.md`](../END_TO_END_TEST_MATRIX.md) |
 | **Operator help** | Operator guidance for the Diagnostics surface (AID-7 #2378 / AID-8 #2379) | [`guides/ai-help.md`](../guides/ai-help.md) |
 
@@ -575,17 +575,30 @@ truthfully across the packs and gated nothing. AID-7a closed it.
 An entry that surfaces personal data now either names the record it reads or
 declares itself a record **search**, and `defineDiagnosticsTool` refuses to define
 one that does neither — the registry does not build. The executor then refuses a
-per-record read whose record the operator did not include
+per-record read of a record outside the investigation (`record_not_included`),
+refuses an entry whose rows name people when the personal-details tick is off
 (`sensitive_consent_required`), and refuses a model-invoked search on a request with
 no people-search tick (`operator_action_required`). The record bound applies to an
 entry that reads one named record even when its rows carry no personal field at all
 — a booking's audit history is codes and instants, and it is still evidence about a
-subject the operator has to have put in scope (`record_not_included`); what the
-personal-details tick adds is the entries whose rows name people. Consent itself is a server-held
+subject the operator has to have put in scope. Consent itself is a server-held
 per-request ledger, seeded only from the operator's server-revalidated selections and
 extended only by absorbing the projected fields an entry declares, one hop out. The
 durable audit row records the decision. See [`tools.md`](tools.md) → "Consent is an
 investigation, not a single record" and ADR-004's implementation note.
+
+**Relaxed by the owner on 18 December 2026 (Sekreton ALP-945).** Choosing a record
+is now the consent to read its **state**: an entry classed `identifiers_only`
+(statuses, dates, amounts, counts and record ids) runs for a record in the
+investigation with the tick off — the chosen record and, one step only, the records
+directly linked to it (owner decision, 19 December 2026, quoted in ADR-004 §1) —
+and the tick is kept for the entries classed `names_or_free_text`. Both ticks hold for the conversation in the panel, each shown
+as a badge with its own Clear; the server still grants per request. With the search
+tick on, up to three records found by an **exact** search join the question, with no
+hop from them (the lane's reading of the owner's "GO broader"). A refused read names the one control that would have allowed it. The
+class table is in [`tools.md`](tools.md#the-personal-details-class); what is still
+refused, and why, is in
+[ADR-004](decisions/ADR-004-sensitive-context-retention-redaction-audit-metadata.md#still-refused-and-why).
 
 Everything that bounded the packs before still runs first: the fresh AND-ed area
 check, the exact-identifier argument shapes, the fixed projections, the column
@@ -681,7 +694,7 @@ somebody is typing; a save re-reads rather than trusting what was typed.
 ### Asking, and what the operator sees
 
 Asking happens in the Help bubble. The surface itself — the tab, the two
-per-question consent ticks, the resizable panel, the nineteen failure states and the
+consent ticks that hold for the conversation, the resizable panel, the failure states and the
 keyboard/screen-reader behaviour — is documented once, in [`ux.md`](ux.md). What
 follows here is the part that is a security argument rather than a screen.
 

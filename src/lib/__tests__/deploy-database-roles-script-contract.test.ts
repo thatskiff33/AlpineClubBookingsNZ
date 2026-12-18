@@ -20,7 +20,7 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { DEPLOY_GRANTS_CHECK_SQL } from "@/lib/database-roles";
+import { APPEND_ONLY_RELATIONS, DEPLOY_GRANTS_CHECK_SQL } from "@/lib/database-roles";
 
 import { deployShellSource, shellFunctionSource } from "./helpers/deploy-script";
 
@@ -202,12 +202,24 @@ describe("verify_least_privilege_role_grants", () => {
     expect(drifted.stderr).toContain("fail the least-privilege grants check: HandMadeTable");
     expect(drifted.stderr).toContain("not owned by tac_migrator, not readable by tac_app");
     expect(drifted.stderr).toContain("db:provision-roles --apply");
+    // The failure message says what append-only means and points at the one
+    // list (INV-SSOT). A table it named by hand would go stale as the list
+    // grows, as its older three-item summary did.
+    expect(drifted.stderr).toContain("APPEND_ONLY_RELATIONS in src/lib/database-roles.ts");
+    expect(APPEND_ONLY_RELATIONS.length, "an empty list would make the loop below prove nothing").toBeGreaterThan(0);
+    for (const relation of APPEND_ONLY_RELATIONS) {
+      expect(drifted.stderr, `the failure message must not name ${relation} by hand`).not.toContain(relation);
+    }
 
     const unreachable = runWith(stub("", 2));
     expect(unreachable.status).toBe(1);
     expect(unreachable.stderr).toContain("Could not check the least-privilege role grants");
   });
 
+  // Also the census that ties the script's append-only table list to
+  // APPEND_ONLY_RELATIONS (INV-SSOT): DEPLOY_GRANTS_CHECK_SQL builds its IN list
+  // from the constant, so a table added to the constant only, or dropped from
+  // the script only, fails here. Do not add a second list-equality test.
   it("carries exactly DEPLOY_GRANTS_CHECK_SQL, the one definition (N3)", () => {
     const block = script.slice(
       script.indexOf("# BEGIN least-privilege-grants-check"),

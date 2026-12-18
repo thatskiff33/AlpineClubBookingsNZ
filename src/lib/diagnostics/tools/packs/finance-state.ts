@@ -199,8 +199,15 @@ The xero_invoice_missing blocker is deliberately WIDER than xeroState: it asks w
   rowLimit: 1,
   byteLimit: FINANCE_SINGLE_ROW_BYTE_LIMIT,
   // No name, no email, no member id — but a booking reference plus a credit
-  // balance is per-person financial information, and ADR-004's opt-in applies.
+  // balance is per-person financial information, so the flag is true and
+  // `invoke.ts` gate 4b bounds this entry to a booking the investigation covers.
   surfacesPersonalData: true,
+  // IDENTIFIERS ONLY (owner decision, 18 Dec 2026, ALP-945): refs, codes, cents and
+  // one CLOSED server label (`paymentDisplayLabel`, the display-status classifier's
+  // own wording, never payer text). Choosing the booking is enough to read this; the
+  // personal-details tick is not needed. `requiresPersonalDetailsTick` in `personal-detail.ts`
+  // reads this class, and the registry census proves the projection returns no name.
+  personalDetail: "identifiers_only",
   consentRecordKind: "booking",
   consentRecordArgKey: "bookingId",
   // The payment record this booking's money sits in, projected as the Payment row's

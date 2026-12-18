@@ -139,6 +139,7 @@ entry comes from a function this codebase already has:
 | Whether an upward change is still owing | `isAdditionalPaymentOwed` | `additional-payment-chase.ts` |
 | Whether the **screen** expects an invoice | `isXeroInvoiceExpectedPaymentStatus` | `admin-operational-state.ts` |
 | Whether the **booking lifecycle** expects one | `isSettledBookingStatus` | `booking-payment-state.ts` |
+| Whether a payment was taken for the booking | `bookingPaymentTaken` | `payment-net-collected.ts` |
 | The payment's display status | `getPaymentDisplayStatus` | `payment-status-display.ts` |
 | How a cancellation was settled | `deriveSettlementKind` | `admin-operational-state.ts` |
 | Xero sync activity for a record | `buildXeroActivityByRecord` | `admin-operational-state.ts` |
@@ -332,12 +333,28 @@ Since AID-7a (#2785) that declaration is **enforced** rather than aspirational. 
 per-record entry also names the record it reads — `payment_summary` and
 `payment_attempt_ledger` are keyed on `paymentId`, `xero_contact_linkage` on
 `memberId`, `booking_finance_state` on `bookingId` — and the executor refuses the
-invocation with `sensitive_consent_required` unless the operator included that
-record in this investigation. The two search entries are declared `operatorOnly`
+invocation with `record_not_included` unless the operator included that
+record in this investigation. Since the owner's decision of 18 December 2026
+(Sekreton ALP-945) the personal-details tick is a separate question, asked only of
+the entries whose rows carry a name or typed text (`sensitive_consent_required`):
+
+| entry | `personalDetail` | personal-details tick |
+| --- | --- | --- |
+| `booking_finance_state`, `xero_contact_linkage` | `identifiers_only` | not needed — choosing the record is enough |
+| `payment_diagnostic_summary`, `payment_attempt_ledger` | `names_or_free_text` | needed — the payer-typed bank reference |
+
+The class is the one in [`tools.md`](tools.md#the-personal-details-class). The two
+search entries are declared `operatorOnly`
 instead: they run as an `operator_action` invocation, or as a model tool call
 only on a request where the operator ticked people-search. (The `operator_action`
 channel is test-only today — AID-8 F5, see `tools.md` — so in practice these are
-reached only via a model tool call with the box ticked.) `payment_summary` declares
+reached only via a model tool call with the box ticked.) `finance_payment_search`
+also declares `searchHitRefs`: a hit from an exact mode — a payment id, booking id,
+booking reference, Stripe PaymentIntent, charge or refund id, or Xero invoice id or
+number — joins the **payment** to the question, at most three per question and
+with no hop from it. A `bank_reference` hit never joins, because the payer typed
+it; `finance_payment_amount_search` joins nothing, because an amount names no one
+record. `payment_summary` declares
 its projected `bookingId`, and `booking_finance_state` its projected `paymentRef`, as
 related-record refs, so an investigation opened on either one can follow the money to
 the other. The provider references beside them (Stripe ids, Xero invoice numbers,

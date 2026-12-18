@@ -14,6 +14,7 @@
  * broken fixture and prove it actually bites.
  */
 
+import { findBracketedSpans } from "@/lib/email-template-markup-scan";
 import { compareOrdinal } from "@/lib/ordinal-order";
 
 export interface EmailTemplateDefaults {
@@ -269,10 +270,9 @@ export function findBracketAnnotations(
     for (const field of ["defaultSubject", "defaultBody"] as const) {
       // Token braces are the only legitimate markup; anything bracketed is an
       // authoring note, because the render path has no syntax of its own.
-      const matches = entry[field].match(/\[[^\]]*\]/g);
-      if (matches) {
-        findings.push({ key, field, detail: matches.join(" | ") });
-      }
+      const notes = findBracketedSpans(entry[field]);
+      if (notes.length === 0) continue;
+      findings.push({ key, field, detail: notes.join(" | ") });
     }
   }
   return findings;

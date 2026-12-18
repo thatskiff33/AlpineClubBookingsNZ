@@ -1,0 +1,2 @@
+- **The real-database test of append-only tables now reads the one list the code keeps.**
+  The test that checks the application can add to, but never change, the append-only tables kept its own copy of the list, which left out the booking ledger and the audit log. It now uses the same list as provisioning and the deploy grants check, so a table added later is checked without a second edit. There is nothing to do after upgrading.

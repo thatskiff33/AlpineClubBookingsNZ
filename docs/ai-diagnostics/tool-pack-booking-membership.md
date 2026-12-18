@@ -1623,11 +1623,24 @@ AID-7a (#2785) closed it. Each entry now also declares what consent is **about**
 - the fourteen per-record entries name the record they read —
   `consentRecordKind: "booking"` with `consentRecordArgKey: "bookingId"`, or
   `"member"` with `"memberId"` — and the executor refuses the invocation unless the
-  operator included that record in this investigation. For the twelve that surface
-  personal data the refusal is `sensitive_consent_required` and the operator's
-  personal-details tick is required as well; for the two audit-history entries,
-  which surface none, it is `record_not_included` and the record scope is the whole
-  of it;
+  operator included that record in this investigation (`record_not_included`).
+  Since the owner's decision of 18 December 2026 (Sekreton ALP-945) the
+  personal-details tick is a second, separate question, asked only of the entries
+  whose rows carry a name, an email address or typed text
+  (`sensitive_consent_required`). Each of the twelve that surface personal data
+  declares which it is, in `personalDetail`; the two audit-history entries surface
+  none and declare nothing:
+
+  | entry | `personalDetail` | personal-details tick |
+  | --- | --- | --- |
+  | `booking_diagnostic_summary`, `booking_linked_state`, `booking_exception_request_state`, `booking_block_state`, `booking_capacity_by_night` | `identifiers_only` | not needed — choosing the booking is enough |
+  | `member_subscription_state`, `member_eligibility_state` | `identifiers_only` | not needed — choosing the member is enough |
+  | `booking_party_state`, `booking_bed_allocation_state` | `names_or_free_text` | needed — guest and occupant names |
+  | `member_diagnostic_summary`, `member_family_state`, `member_booking_summary` | `names_or_free_text` | needed — names, email addresses |
+
+  The class is the one in [`tools.md`](tools.md#the-personal-details-class), and
+  `registry.test.ts` drives every `identifiers_only` projection with a row holding a
+  name in every column and fails if one comes back;
 - `booking_search` and `member_search` are declared `operatorOnly` instead. They
   return bounded LISTS of bookings and people, which is how a model would otherwise
   choose a subject for itself, so they run as an `operator_action` invocation
@@ -1635,7 +1648,13 @@ AID-7a (#2785) closed it. Each entry now also declares what consent is **about**
   on a request where the operator ticked people-search. Unticked, they refuse with
   `operator_action_required`. (The `operator_action` channel is test-only today —
   AID-8 F5, see `tools.md` — so in practice these are reached only via a model tool
-  call with the box ticked.)
+  call with the box ticked.) Each also declares `searchHitRefs`: a hit from an
+  **exact** mode joins the question, at most three per question and with no hop
+  from it (ALP-945). For `booking_search` the exact modes are `booking_id` and
+  `booking_reference`, and `owner_member_id` and `lodge_nights` never join; for
+  `member_search` they are `member_id` and `email_exact`, and `name_prefix` and
+  `mobile` never join. See
+  [`tools.md`](tools.md#a-record-found-by-an-exact-search-may-join-the-question);
 - eight entries in this pack declare `relatedRecordRefs`, the projected fields an
   investigation may follow (ten registry-wide, the other two being
   `payment_summary` and `booking_finance_state` in the finance pack). Five are on
@@ -1690,7 +1709,8 @@ Incident response is unchanged from AID-6A: the audit trail for tool use is
 the areas checked, the allow/deny outcome, the stable failure reason,
 non-reversible hashes of the accepted arguments and of the result, row and byte
 counts, duration, round index and the observed-at instant — and, since AID-7a (#2785), the invocation channel, the ADR-004 §1
-inclusion decision, the KIND and provenance of the consented record, and the
+inclusion decision, the KIND and provenance of the consented record (operator
+selected, derived or, since ALP-945, found by an exact search), and the
 people-search tick — and never the arguments, the results, the question or the
 answer.
 

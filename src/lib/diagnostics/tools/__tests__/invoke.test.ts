@@ -32,6 +32,10 @@ import {
 } from "../consent";
 import { invokeDiagnosticsTool } from "../invoke";
 import {
+  DIAGNOSTICS_BOOKING_PARTY_TOOL_ID,
+  DIAGNOSTICS_BOOKING_SUMMARY_TOOL_ID,
+} from "../packs/booking-records";
+import {
   DIAGNOSTICS_CORRELATION_CATEGORY_SETS,
   DIAGNOSTICS_MEMBERSHIP_CORRELATION_TOOL_ID,
   DIAGNOSTICS_SUPPORT_CORRELATION_TOOLS,
@@ -804,18 +808,18 @@ describe("the consent gates, on the entries that actually ship (#2785)", () => {
 
   it("refuses a real per-record entry when the operator included no record", async () => {
     const result = await invoke({
-      toolId: "diagnostics.booking_diagnostic_summary",
+      toolId: DIAGNOSTICS_BOOKING_SUMMARY_TOOL_ID,
       args: { bookingId: BOOKING_A },
     });
     expect(result.status).toBe("error");
     if (result.status !== "error") return;
-    expect(result.reason).toBe("sensitive_consent_required");
+    expect(result.reason).toBe("record_not_included");
     expect(runQueryMock).not.toHaveBeenCalled();
 
     // …and runs for the same operator once that record is included, so the refusal
     // above is the consent gate and not something else refusing first.
     const allowed = await invoke({
-      toolId: "diagnostics.booking_diagnostic_summary",
+      toolId: DIAGNOSTICS_BOOKING_SUMMARY_TOOL_ID,
       args: { bookingId: BOOKING_A },
       consent: createDiagnosticsConsentLedger({
         recordConsentGranted: true,
@@ -824,6 +828,36 @@ describe("the consent gates, on the entries that actually ship (#2785)", () => {
       }),
     });
     expect(allowed.status).toBe("ok");
+  });
+
+  it("reads a real STATE entry for a chosen record with no tick, and refuses a real NAMES entry (ALP-945)", async () => {
+    // Owner decision, 18 Dec 2026, against the registry that ships: choosing the
+    // booking is enough for its summary — ids, statuses, dates and amounts — and the
+    // party list, which carries guests' names, still waits for the tick.
+    const chosenNoTick = () =>
+      createDiagnosticsConsentLedger({
+        recordConsentGranted: false,
+        peopleSearchGranted: false,
+        selectedRecords: [{ kind: "booking", id: BOOKING_A }],
+      });
+
+    const state = await invoke({
+      toolId: DIAGNOSTICS_BOOKING_SUMMARY_TOOL_ID,
+      args: { bookingId: BOOKING_A },
+      consent: chosenNoTick(),
+    });
+    expect(state.status).toBe("ok");
+    expect(runQueryMock).toHaveBeenCalledTimes(1);
+
+    const names = await invoke({
+      toolId: DIAGNOSTICS_BOOKING_PARTY_TOOL_ID,
+      args: { bookingId: BOOKING_A },
+      consent: chosenNoTick(),
+    });
+    expect(names.status).toBe("error");
+    if (names.status !== "error") return;
+    expect(names.reason).toBe("sensitive_consent_required");
+    expect(runQueryMock).toHaveBeenCalledTimes(1);
   });
 
   it("refuses a real search entry to the model until the operator ticks", async () => {

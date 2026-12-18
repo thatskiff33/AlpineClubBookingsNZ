@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DiagnosticsRecordButton } from "@/components/help-widget/diagnostics-record-button";
 import { HelpWidget } from "@/components/help-widget/help-widget";
 import { HelpWidgetProvider } from "@/components/help-widget/help-widget-context";
+import { diagnosticsRecordButtonLabel } from "@/lib/diagnostics/consent-copy";
 import type { HelpPageContent } from "@/lib/help/types";
 
 const mocks = vi.hoisted(() => ({ pathname: "/admin/bookings" }));
@@ -62,8 +63,10 @@ function renderAdmin(
 }
 
 function buttonFor(subject: string) {
+  // The shared name: the provenance line quotes the same words when it sends an
+  // operator to this button (ALP-945).
   return screen.getByRole("button", {
-    name: `Ask diagnostics about ${subject}`,
+    name: diagnosticsRecordButtonLabel(subject),
   });
 }
 
