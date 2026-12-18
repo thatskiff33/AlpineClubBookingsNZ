@@ -593,6 +593,9 @@ const EXPECTED_ROUTE_AREAS: Record<string, AdminPermissionArea> = {
   "/api/admin/xero/refund-notes/retire-not-found": "finance",
   "/api/admin/xero/search-contacts": "finance",
   "/api/admin/xero/status": "finance",
+  // #4997 PR 2b: the Stripe fee and payout posting settings; finance:view reads
+  // and previews, finance:edit saves the start date and the supplier contact.
+  "/api/admin/xero/stripe-postings": "finance",
   "/api/admin/xero/sync-contacts": "finance",
   "/api/admin/xero/sync-memberships": "finance",
   "/api/admin/xero/sync-now": "finance",

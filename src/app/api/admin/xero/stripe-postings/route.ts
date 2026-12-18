@@ -1,0 +1,84 @@
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+
+import { parseJsonRequestBody } from "@/lib/api-json";
+import { isCalendarDate } from "@/lib/club-time";
+import { calendarDateSchema } from "@/lib/edit-financial-review-context";
+import logger from "@/lib/logger";
+import { isSingletonUpsertContention } from "@/lib/prisma-errors";
+import { checkRateLimit, rateLimitedResponse } from "@/lib/rate-limit";
+import { requireAdmin } from "@/lib/session-guards";
+import {
+  previewStripeXeroPostings,
+  readStripeXeroPostingSettingsView,
+  saveStripeXeroPostingSettings,
+} from "@/lib/stripe-xero-posting-settings";
+
+/**
+ * The Stripe fee and payout posting settings (#4997 PR 2b; `INV-INT-053`),
+ * behind the "Stripe fees and payouts" card on the Xero page.
+ *
+ * `GET` is `finance:view`: what is stored and what posting still needs, plus,
+ * when `?postFrom=` is sent, the preview of what would post from that date. It
+ * writes nothing. `PUT` is `finance:edit`: the start date (the switch) and the
+ * Stripe supplier contact. Every rule on what may be saved is the settings
+ * module's; this route only checks the body's shape and who is asking.
+ *
+ * Each read may call Xero (the contact, the lock date, the chart, the tax
+ * rates), so reads are counted per officer, as `xero/search-contacts` is: one
+ * officer, or one tab looping, cannot spend the club's Xero minute budget.
+ * Contention on the one settings row answers 503 (`isSingletonUpsertContention`).
+ */
+
+const limiter = { id: "xero-stripe-postings", limit: 30, windowSeconds: 60 };
+
+const saveSchema = z.object({
+  /** Null switches posting off. */
+  postFrom: calendarDateSchema.nullable(),
+  stripeContactId: z.string().trim().max(100).nullable(),
+  confirmed: z.boolean().optional(),
+  previewDigest: z.string().max(128).nullable().optional(),
+}).strict();
+
+export async function GET(request: NextRequest) {
+  const guard = await requireAdmin({ permission: { area: "finance", level: "view" } });
+  if (!guard.ok) return guard.response;
+  const limit = await checkRateLimit(limiter, guard.session.user.id);
+  if (!limit.success) return rateLimitedResponse(limit);
+
+  const postFrom = request.nextUrl.searchParams.get("postFrom");
+  if (postFrom !== null && !isCalendarDate(postFrom)) {
+    return NextResponse.json({ error: "Choose a real date to preview from." }, { status: 400 });
+  }
+  const settings = await readStripeXeroPostingSettingsView();
+  if (postFrom === null) return NextResponse.json({ settings });
+  const stripeContactId = request.nextUrl.searchParams.get("stripeContactId")?.trim() || null;
+  return NextResponse.json({ settings, preview: await previewStripeXeroPostings({ postFrom, stripeContactId }) });
+}
+
+export async function PUT(request: Request) {
+  const guard = await requireAdmin({ permission: { area: "finance", level: "edit" } });
+  if (!guard.ok) return guard.response;
+
+  const jsonBody = await parseJsonRequestBody(request, { error: "Invalid JSON" });
+  if (!jsonBody.ok) return jsonBody.response;
+  const parsed = saveSchema.safeParse(jsonBody.body);
+  if (!parsed.success) return NextResponse.json({ error: "Invalid request" }, { status: 400 });
+
+  try {
+    const result = await saveStripeXeroPostingSettings({
+      postFrom: parsed.data.postFrom,
+      stripeContactId: parsed.data.stripeContactId,
+      confirmed: parsed.data.confirmed === true,
+      previewDigest: parsed.data.previewDigest ?? null,
+      actingMemberId: guard.session.user.id,
+      request,
+    });
+    if (!result.ok) return NextResponse.json({ error: result.error, reasons: result.reasons }, { status: result.status });
+    return NextResponse.json({ changed: result.changed, postFrom: result.postFrom, stripeContactId: result.stripeContactId });
+  } catch (error) {
+    if (!isSingletonUpsertContention(error)) throw error;
+    logger.warn({ err: error }, "Stripe fee and payout posting settings save hit write contention");
+    return NextResponse.json({ error: "Another update is in progress — try again shortly." }, { status: 503 });
+  }
+}

@@ -455,6 +455,8 @@ const PERMANENT_ROUTES: ReadonlyArray<{
       "GET /api/admin/xero/tax-categories",
       "PUT /api/admin/xero/tax-categories",
       "DELETE /api/admin/xero/tax-categories",
+      "GET /api/admin/xero/stripe-postings",
+      "PUT /api/admin/xero/stripe-postings",
       "GET /api/admin/xero/chart-of-accounts",
       "GET /api/admin/xero/items",
       "GET /api/admin/xero/contact-groups",
