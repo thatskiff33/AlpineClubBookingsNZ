@@ -339,8 +339,8 @@ async function handlePaymentIntentSucceeded(
   // its own handler before the per-booking path below.
   if (route.kind === "group_settlement") {
     const applied = await applyGroupSettlementSucceeded({
-      id: paymentIntent.id,
-      amount: paymentIntent.amount,
+      id: paymentIntent.id, amount: paymentIntent.amount,
+      created: paymentIntent.created, latest_charge: paymentIntent.latest_charge,
     }, format);
     if (
       applied.outcome === "not_found" ||

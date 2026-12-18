@@ -469,6 +469,10 @@ const DECLARED_FILES: Record<string, string> = {
     "bookingOwnerDebtor maps the booking's owner, member or organisation, through bookingOwnerProviderMetadata onto the receivable's debtor; one helper for the doors and the receipts",
   "src/lib/member-money/internal/booking-receipts.ts":
     "a receipt's debtor is the booking's owner (read once, without the booking row lock), and a collection applies to the obligation of the debtor its receivable line names, member or organisation",
+  "src/lib/member-money/internal/group-receipt.ts":
+    "each frozen share credits its booking owner's receivable through bookingOwnerDebtor, including an organisation owner",
+  "src/lib/member-money/internal/organiser-extra-receipt.ts":
+    "the later invoice credits the current booking owner through bookingOwnerDebtor, without locking the booking row",
   // #4516 (Ledger M4c): a refund debt, its cash and its successor name the booking's owner as debtor, as receipts do.
   "src/lib/member-money/internal/refund-obligations.ts":
     "a refund debt's debtor is the booking's owner, member or organisation, read under the door's lock tier (booking row, or plainly for a Payment-row-only writer)",
