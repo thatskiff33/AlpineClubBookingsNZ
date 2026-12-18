@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { journalKeysOfStripeClearingLegs, type StripeClearingLeg } from "@/lib/member-money";
+import { describe, expect, it, vi } from "vitest";
+import { journalKeysOfStripeClearingLegs, memberMoneyEventKeys, readStripeClearingLegs, type StripeClearingLeg } from "@/lib/member-money";
 import { buildStripeClearingReport, type ClearingTransaction, type StripeClearingReportInput } from "@/lib/stripe-clearing-report";
 
 // The report's arithmetic over hand-built evidence and journal legs (#5069); the snapshot read is proven on
@@ -54,7 +54,7 @@ function scenario(captureLegCents = 5000): StripeClearingReportInput {
     context: {
       ...journalKeysOfStripeClearingLegs(legs),
       unrecognisedPaymentIds: new Set(["intent-link"]),
-      disputeIds: new Set(),
+      groupReceiptKeys: new Map(), disputeIds: new Set(),
     },
     payouts: [
       { id: "payout-1", amountCents: 2810, currency: "nzd", status: "PAID", automatic: true, arrivalDate: new Date("2026-07-03T00:00:00.000Z"), stripeCreatedAt: at(12),
@@ -174,7 +174,7 @@ describe("buildStripeClearingReport (#5069)", () => {
       ],
       coverage: { earliest: at(-48), newest: at(20) },
       sweep: { lastGoodRunAt: at(25), refusedIds: [] },
-      context: { ...journalKeysOfStripeClearingLegs(legs), unrecognisedPaymentIds: new Set(), disputeIds: new Set() },
+      context: { ...journalKeysOfStripeClearingLegs(legs), unrecognisedPaymentIds: new Set(), groupReceiptKeys: new Map(), disputeIds: new Set() },
       payouts: [],
     };
     const report = buildStripeClearingReport(input);
@@ -219,5 +219,28 @@ describe("buildStripeClearingReport (#5069)", () => {
     });
     expect(set.coding.INPUT_GST).toEqual({ mappingKey: "stripeFeeInputGst", code: "820" });
     expect(set.coding.BANK.note).toMatch(/Not a setting yet/);
+  });
+});
+
+
+describe("group receipt clearing recognition (#4518 finding 8)", () => {
+  it("reads the group cash debit as a capture and matches the report to that receipt", async () => {
+    const group = memberMoneyEventKeys.groupReceipt("settlement-1");
+    const legs = await readStripeClearingLegs({ memberMoneyLine: { findMany: vi.fn().mockResolvedValue([
+      { side: "DEBIT", amountCents: 5000, journal: { currency: "NZD", event: { eventKey: group, effectiveAt: at(10) }, reverses: null } },
+    ]) } } as never);
+    expect(legs[0]?.kind).toBe("CAPTURE");
+    const input = scenario();
+    const result = buildStripeClearingReport({ ...input, legs, payouts: [],
+      transactions: [txn("txn-group", "charge", 5000, 190, { paymentIntentId: "pi-group" })],
+      context: { ...input.context, ...journalKeysOfStripeClearingLegs(legs), groupReceiptKeys: new Map([["pi-group", group]]) },
+    });
+    expect(result.currencies[0]?.journal).toMatchObject({ capturesCents: 5000, otherCents: 0 });
+    expect(result.currencies[0]?.listed).toEqual([expect.objectContaining({
+      transactionId: "txn-group", class: "MEMBER_CAPTURE_JOURNALLED", category: "FEE_ON_JOURNALLED_ITEM", listedCents: -190,
+    })]);
+    expect(result.currencies[0]?.journalOnlyLegs).toEqual([]);
+    expect(result.currencies[0]?.proof.disagreements).toEqual([]);
+    expect(result.currencies[0]?.proof.differenceCents).toBe(0);
   });
 });

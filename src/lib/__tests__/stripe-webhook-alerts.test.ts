@@ -2036,6 +2036,8 @@ describe("Stripe webhook Xero alerting", () => {
         object: {
           id: intentId,
           amount: 50000,
+          created: 1781485200,
+          latest_charge: { created: 1781485500 },
           payment_method: "pm_group",
           metadata: { type: "group_settlement", groupBookingId: "group-1" },
         },
@@ -2065,6 +2067,8 @@ describe("Stripe webhook Xero alerting", () => {
     expect(mockApplyGroupSettlementSucceeded).toHaveBeenCalledWith({
       id: "pi_group_stale",
       amount: 50000,
+      created: 1781485200,
+      latest_charge: { created: 1781485500 },
     }, CLUB_FORMAT_TEST);
     // Full refund with a deterministic per-intent idempotency key.
     expect(mockProcessRefund).toHaveBeenCalledTimes(1);

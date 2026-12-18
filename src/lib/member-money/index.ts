@@ -43,6 +43,8 @@ export { releaseMemberMoneyRefundReservation } from "./internal/post";
 // M4b operator commands use the same adapter and read-only census as the receipt doors.
 export { postBookingReceipts } from "./internal/booking-receipts";
 export { receiptPopulationPaymentIds, readBookingReceiptCensus } from "./internal/receipt-census";
+// M6a: independent, read-only organiser receipt comparison; historical gaps remain M9's to post.
+export { groupSettlementPopulationIds, readGroupSettlementCensus, type GroupSettlementCensusClass, type GroupSettlementCensusFinding } from "./internal/group-receipt-census";
 
 // M4c operator command: the refund census, the exact reconciliation of stranded reservations and the OPERATOR release.
 export { isRefundReservationOpen, readBookingRefundCensus, reconcileMadeRefundReservations, releaseReservationByOperator, type RefundCensusFinding } from "./internal/refund-census";
@@ -55,4 +57,4 @@ export { classifyHandBacks, heldCaptureReturnOwedCents, heldHandBackOwedCents, r
 // M4c: the one test for a refused card refund reservation, for the senders' callers (runner, webhook holds).
 export { isCardRefundReservationRefusal } from "./internal/refund-refusal";
 // M8 PR 1b (#5069): every Stripe clearing leg with its event, for the read-only clearing report.
-export { countStripeFeeInputGstDatedBetween, journalHoldsInputGstLegs, journalKeysOfStripeClearingLegs, readStripeClearingLegs, readStripeFeeInputGstCents, type StripeClearingLeg } from "./internal/stripe-clearing-read";
+export { countStripeFeeInputGstDatedBetween, journalHoldsInputGstLegs, journalKeysOfStripeClearingLegs, readStripeClearingLegs, readStripeFeeInputGstCents, readStripeGroupReceiptKeys, type StripeClearingLeg } from "./internal/stripe-clearing-read";
