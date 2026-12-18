@@ -1750,7 +1750,7 @@ describe("applyGroupSettlementSucceeded", () => {
     expect(mocks.settlementUpdate).not.toHaveBeenCalled();
   });
 
-  it("flips every confirmed child to PAID and records the settlement", async () => {
+  it.each([1, 0])("commits the paid children only if the final settlement claim wins (count %i)", async (count) => {
     mocks.settlementFindUnique
       // First call: top-level lookup by intent id (with organiser + dates).
       .mockResolvedValueOnce({
@@ -1798,8 +1798,13 @@ describe("applyGroupSettlementSucceeded", () => {
         },
       ]);
 
-    const result = await applyGroupSettlementSucceeded({ id: "pi_1", amount: 9000 }, CLUB_FORMAT_TEST);
-
+    mocks.settlementUpdateMany.mockResolvedValueOnce({ count });
+    const attempt = applyGroupSettlementSucceeded({ id: "pi_1", amount: 9000 }, CLUB_FORMAT_TEST);
+    if (!count) {
+      await expect(attempt).rejects.toThrow("lost its final payment claim");
+      return;
+    }
+    const result = await attempt;
     expect(result.outcome).toBe("settled");
     expect(result.settledBookingIds).toEqual(["child-1", "child-2"]);
     expect(mocks.paymentUpsert).toHaveBeenCalledTimes(2);

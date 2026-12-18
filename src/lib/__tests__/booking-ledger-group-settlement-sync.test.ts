@@ -13,12 +13,14 @@ const mocks = vi.hoisted(() => ({
   createMany: vi.fn(async ({ data }: { data: unknown[] }) => ({ count: data.length })),
   findFirst: vi.fn(async (): Promise<{ id: string } | null> => ({ id: "share-line" })),
   postBookingLedgerJournal: vi.fn(async () => null),
+  postGroupSettlementReceipt: vi.fn(async (..._args: unknown[]) => 0),
   postUnjournaledBookingCreditApplications: vi.fn(async () => {}),
   lockUnjournaledCreditApplicationMembers: vi.fn(async () => {}),
 }));
 // #4627: the journal half runs on PostgreSQL (`booking-ledger-journal.realdb.test.ts`), not on these fake stores.
 vi.mock("@/lib/member-money/doors", () => ({
   postBookingLedgerJournal: mocks.postBookingLedgerJournal,
+  postGroupSettlementReceipt: mocks.postGroupSettlementReceipt,
   postUnjournaledBookingCreditApplications: mocks.postUnjournaledBookingCreditApplications,
   lockUnjournaledCreditApplicationMembers: mocks.lockUnjournaledCreditApplicationMembers,
 }));
@@ -159,6 +161,12 @@ describe("postGroupSettlementLedgerLines", () => {
     expect(mocks.lockUnjournaledCreditApplicationMembers).toHaveBeenCalledExactlyOnceWith(store, journal, ["good", "bad"]);
     expect(mocks.lockUnjournaledCreditApplicationMembers.mock.invocationCallOrder[0]!)
       .toBeLessThan(mocks.postBookingLedgerJournal.mock.invocationCallOrder[0]!);
+    expect(mocks.postGroupSettlementReceipt).toHaveBeenCalledTimes(1);
+    expect(mocks.postGroupSettlementReceipt.mock.calls[0]?.slice(0, 3)).toEqual([
+      store, journal, { id: "gs1", source: "STRIPE", amountCents: 4_500 },
+    ]);
+    expect(mocks.postGroupSettlementReceipt.mock.invocationCallOrder[0]!)
+      .toBeGreaterThan(mocks.postBookingLedgerJournal.mock.invocationCallOrder.at(-1)!);
     expect(mocks.postUnjournaledBookingCreditApplications).toHaveBeenCalledTimes(2);
     expect(mocks.postUnjournaledBookingCreditApplications).toHaveBeenCalledWith(store, journal, "good");
     expect(mocks.postUnjournaledBookingCreditApplications).toHaveBeenCalledWith(store, journal, "bad");
