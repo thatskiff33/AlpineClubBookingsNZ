@@ -377,25 +377,39 @@ appeal could still be approved for.
   all carry the smaller amount; the audit entry also records the amount it was
   dismissed at. The app never raises this task's amount again, even if the
   other money is later freed (say the other refund task is dismissed). How the
-  rest is settled depends on how the booking was paid:
-  - **In cash or by an off-Xero bank transfer (marked paid by hand):** settle
-    the rest with the treasurer. A refund appeal on such a booking cannot be
+  rest is settled depends on how the booking was paid. Where a further refund
+  appeal is the route, the member, or a Full Admin for them, uses **Request
+  Refund Appeal** on the cancelled booking's page, and an admin approves it
+  under **Refunds & Credits**. It can be approved for whatever the payment
+  then has free, the same limit this reopen used, and it cannot be made while
+  another appeal on the booking is still waiting.
+  - **Marked paid by hand (cash or an off-Xero bank transfer):** settle the
+    rest with the treasurer. A refund appeal on such a booking cannot be
     approved: the app refuses the approval and says to settle any further
     refund with the treasurer.
-  - **By the group organiser, by internet banking, for a joiner's booking
-    (not marked paid by hand):** a further refund appeal on the cancelled
-    booking. The member, or a Full Admin for them, uses **Request Refund
-    Appeal** on the booking's page, and an admin approves it under **Refunds
-    & Credits**, which raises a bank-transfer refund task for the organiser.
-    It can be approved for whatever the payment then has free, the same limit
-    this reopen used, and it cannot be made while another appeal on the
-    booking is still waiting.
-  - **By a card payment the cardholder disputed:** a further refund appeal
-    can be made and approved the same way, to the same limit, but while the
-    dispute is open or lost the app sends no card refund for it: the refund
-    stops and goes to the treasurer, so settle the rest with the treasurer.
-    An appeal approved after the dispute is won is refunded to the card as
-    usual.
+  - **By internet banking, not marked paid by hand:** a further refund
+    appeal. Approving it raises a bank-transfer refund task for the member,
+    or for the group organiser on a joiner's booking the organiser paid for.
+    Any part a card payment on the booking can carry is refunded to that
+    card instead.
+  - **By card, with a dispute open or lost on the payment:** a further refund
+    appeal can be approved, but the app sends no card refund for it: the
+    refund stops and goes to the treasurer, so settle the rest with the
+    treasurer.
+  - **By card, with no dispute open or lost on the payment now** (it was
+    won, or closed with no money taken): a further refund appeal, refunded
+    to the card. The app refunds only what the payment's card records can
+    carry. Where that is less than the amount approved, because part of the
+    payment was made another way or Stripe holds no record of part of it,
+    the app refunds the smaller amount, which can be nothing. It does not
+    refuse the approval or raise a task for the difference, so check the
+    refund that was made and have the treasurer settle any shortfall by
+    hand.
+
+  A card payment that was neither disputed when the booking was cancelled
+  nor marked paid by hand, and a joiner's booking the group organiser paid
+  for by card, never get a cancellation's own refund task, so nothing here
+  applies to them.
 - **None of it still free:** the reopen is refused and nothing changes. The
   app says: "This refund can no longer be put back on the queue: since it was
   dismissed, the money it would return has been refunded or promised back
