@@ -1,5 +1,4 @@
-import Link from "next/link";
-import { WebsiteLogo } from "@/components/website-logo";
+import { WebsiteHeaderBar } from "@/components/website-header-bar";
 import { WebsiteNavLinks } from "@/components/website-nav-links";
 import { WebsiteHeaderCtas } from "@/components/website-header-ctas";
 import {
@@ -69,36 +68,24 @@ export async function WebsiteHeader({
   };
 
   return (
-    <header className="sticky top-0 z-50 w-full border-b border-brand-gold/15 bg-brand-charcoal/95 text-brand-snow shadow-[0_16px_40px_-28px_rgba(47,47,43,0.9)] backdrop-blur">
-      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
-        {/* Branding */}
-        <Link
-          href="/"
-          className="flex items-center gap-2 font-bold text-brand-snow transition-opacity hover:opacity-85"
-        >
-          <WebsiteLogo
-            label={clubName}
-            logoUrl={logoUrl}
-            logoDataUrl={logoDataUrl}
-            className="max-h-10 max-w-40"
-            textClassName="max-w-48 text-brand-snow"
-          />
-        </Link>
+    <WebsiteHeaderBar
+      clubName={clubName}
+      logoUrl={logoUrl}
+      logoDataUrl={logoDataUrl}
+    >
+      {/* Desktop nav links */}
+      <WebsiteNavLinks navLinks={navLinks} />
 
-        {/* Desktop nav links */}
-        <WebsiteNavLinks navLinks={navLinks} />
+      {/* Desktop CTAs — picked in the browser (#2352 D2) */}
+      <WebsiteHeaderCtas {...ctaVariants} />
 
-        {/* Desktop CTAs — picked in the browser (#2352 D2) */}
-        <WebsiteHeaderCtas {...ctaVariants} />
-
-        <WebsiteMobileMenu
-          clubName={clubName}
-          logoUrl={logoUrl}
-          logoDataUrl={logoDataUrl}
-          navLinks={navLinks}
-          {...ctaVariants}
-        />
-      </div>
-    </header>
+      <WebsiteMobileMenu
+        clubName={clubName}
+        logoUrl={logoUrl}
+        logoDataUrl={logoDataUrl}
+        navLinks={navLinks}
+        {...ctaVariants}
+      />
+    </WebsiteHeaderBar>
   );
 }
