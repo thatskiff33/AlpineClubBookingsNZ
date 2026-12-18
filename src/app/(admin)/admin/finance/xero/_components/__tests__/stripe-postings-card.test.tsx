@@ -137,7 +137,8 @@ describe("while posting is not released", () => {
   it("loads read-only, says why posting cannot be switched on, and shows what posting needs", async () => {
     render(<StripePostingsCard />)
     expect(await screen.findByText("Off (no start date)")).toBeInTheDocument()
-    expect(screen.getByText(new RegExp(STRIPE_XERO_POSTING_NOT_RELEASED_MESSAGE.replace(/[.]/g, "\\.")))).toHaveTextContent(
+    // Matched as text, never as a pattern built from the message.
+    expect(screen.getByText(STRIPE_XERO_POSTING_NOT_RELEASED_MESSAGE, { exact: false })).toHaveTextContent(
       "You can choose the contact and run the preview now.",
     )
     expect(screen.queryByLabelText("Start date")).not.toBeInTheDocument()
