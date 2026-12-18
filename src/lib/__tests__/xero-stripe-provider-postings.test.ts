@@ -26,6 +26,7 @@ const h = vi.hoisted(() => {
     payoutPage: [] as string[],
     returnPage: [] as string[],
     inserted: true,
+    released: true,
   };
   const rawQueries: Array<{ sql: string; values: unknown[] }> = [];
   const prisma = {
@@ -93,6 +94,8 @@ const h = vi.hoisted(() => {
 });
 
 vi.mock("@/lib/prisma", () => ({ prisma: h.prisma }));
+// The capture gate (#4997 PR 2b) is open here, so every path below runs; its own cases close it.
+vi.mock("@/lib/stripe-xero-posting-release", () => ({ stripeXeroPostingReleased: () => h.state.released }));
 vi.mock("@/lib/club-tax-settings", async (importActual) => ({
   clubTaxPeriodOn: ((await importActual()) as typeof import("@/lib/club-tax-settings")).clubTaxPeriodOn,
   loadClubTaxSchedule: vi.fn(async () => [{ gstRegistered: true, effectiveFrom: "2010-10-01" }]),
@@ -191,12 +194,39 @@ beforeEach(() => {
     payoutPage: [],
     returnPage: [],
     inserted: true,
+    released: true,
   });
   h.readStripeFeeTaxTreatment.mockResolvedValue("STRIPE_FEES");
   h.stripeFeeDateTaxTreatment.mockReturnValue({ registered: true, xeroTaxType: "OUTPUT2" });
   h.readStripeFeeInputGstCents.mockResolvedValue(null);
   h.createXeroSpendReceive.mockImplementation(async (body: { date: string; kind: string }) => spendDoc({ date: body.date, type: body.kind }));
   h.createXeroBankTransfer.mockImplementation(async () => transferDoc());
+});
+
+describe("the capture gate: posting is not released until the Xero sandbox capture is recorded", () => {
+  it("queues nothing though a start date is set, and reads no settings row or Stripe fact", async () => {
+    h.state.released = false;
+    h.state.evidence.set("txn_1", evidence("txn_1"));
+    h.state.feePages = [["txn_1"]];
+    expect(await poster.enqueueStripeXeroPostings()).toEqual({ outcome: "disabled" });
+    expect(h.prisma.stripeXeroPostingSettings.findUnique).not.toHaveBeenCalled();
+    expect(h.rawQueries).toHaveLength(0);
+    expect(h.startXeroSyncOperation).not.toHaveBeenCalled();
+  });
+
+  it("cancels an operation already queued as POSTING_SWITCHED_OFF, with no Xero call", async () => {
+    h.state.released = false;
+    feePosting();
+    await poster.runStripeXeroPostingOperation(claim, FEE, "post-1");
+    payoutPosting();
+    await poster.runStripeXeroPostingOperation(claim, PAYOUT, "post-2");
+    expect(cancelWrites().map(([args]) => args.data.lastErrorCode)).toEqual(["POSTING_SWITCHED_OFF", "POSTING_SWITCHED_OFF"]);
+    expect(h.getXeroLockDates).not.toHaveBeenCalled();
+    expect(h.findXeroSpendReceiveByReference).not.toHaveBeenCalled();
+    expect(h.findXeroBankTransfersByReference).not.toHaveBeenCalled();
+    expect(h.createXeroSpendReceive).not.toHaveBeenCalled();
+    expect(h.createXeroBankTransfer).not.toHaveBeenCalled();
+  });
 });
 
 describe("a reason to cancel after an earlier send whose answer was lost", () => {

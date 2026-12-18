@@ -27,6 +27,9 @@
  *     posting was switched off): Retry looks the reference up first and adopts
  *     what Xero holds, so a returned payout still gets exactly one return.
  * 10. A kind whose account or contact is unset queues nothing until it is set.
+ * 11. The capture gate closed (as it ships, #4997 PR 2b): a start date set in
+ *     the row queues nothing, and a posting queued earlier is cancelled with no
+ *     Xero call. Every other case runs with the gate mocked open.
  *
  * Ordinary Vitest runs skip the file. Sekreton's `kept-change-realdb` check
  * runs it against a disposable loopback PostgreSQL; it cleans its own rows.
@@ -46,6 +49,13 @@ vi.mock("@/lib/xero-api-usage", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/xero-api-usage")),
   recordXeroApiUsage: async () => undefined,
   xeroDailyBudgetAllowsDeferrableCall: async () => true,
+}));
+
+// The capture gate is open for these cases, so the poster runs; case 11 closes it.
+const gate = vi.hoisted(() => ({ released: true }));
+vi.mock("@/lib/stripe-xero-posting-release", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/stripe-xero-posting-release")),
+  stripeXeroPostingReleased: () => gate.released,
 }));
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
@@ -142,6 +152,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     xero = new XeroFake(P);
     session = xeroTransport(xero);
     xeroOverride.setXeroClientForTests({ tenantId: session.tenantId, xero: session.xero as XeroClient });
+    gate.released = true;
     organisation.resetXeroLockDatesCacheForTests();
     taxRates.resetXeroTaxRatesCacheForTests();
     await seed();
@@ -381,6 +392,32 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     await evidence();
     expect(await poster.enqueueStripeXeroPostings()).toMatchObject({ queued: { fees: 0, payouts: 0, payoutReturns: 0 } });
     expect(await prisma.stripeXeroPosting.count({ where: { stripeId: { startsWith: P } } })).toBe(2);
+  });
+
+  it("posts nothing while the capture gate is closed: a start date in the row queues nothing, and a queued posting is cancelled with no Xero call", async () => {
+    const intent = stripe.createIntent("intent", "member-a", 10_000);
+    stripe.capture("capture", intent.id, 10_000);
+    await evidence();
+    // Queued while open, as a row a released build left behind would be.
+    await poster.enqueueStripeXeroPostings();
+    const txn = await prisma.stripeBalanceTransactionEvidence.findFirstOrThrow({ where: { ...ours, type: "charge" } });
+    expect(await operationOf(txn.id)).toMatchObject({ status: "PENDING" });
+
+    gate.released = false;
+    const api = session.xero.accountingApi;
+    const calls = [vi.spyOn(api, "getOrganisations"), vi.spyOn(api, "getBankTransactions"), vi.spyOn(api, "createBankTransactions")];
+    await send();
+    expect(await operationOf(txn.id)).toMatchObject({ status: "CANCELLED", lastErrorCode: "POSTING_SWITCHED_OFF" });
+    for (const call of calls) expect(call).not.toHaveBeenCalled();
+    expect(spends()).toEqual([]);
+
+    // The row still names a start date and a contact; the next pass queues nothing all the same.
+    const second = stripe.createIntent("second", "member-a", 5_000);
+    stripe.capture("second-capture", second.id, 5_000);
+    await evidence();
+    expect(await prisma.stripeXeroPostingSettings.findUniqueOrThrow({ where: { id: "default" } })).toMatchObject({ postFrom: new Date(`${TODAY}T00:00:00.000Z`) });
+    expect(await poster.enqueueStripeXeroPostings()).toEqual({ outcome: "disabled" });
+    expect(await prisma.stripeXeroPosting.count({ where: { stripeId: { startsWith: P } } })).toBe(1);
   });
 
   it("adopts a transfer whose reply was lost though Stripe failed the payout since, and returns it exactly once", async () => {
