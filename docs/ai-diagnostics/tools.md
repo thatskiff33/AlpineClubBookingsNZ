@@ -623,12 +623,13 @@ and a model shown one with no state will confidently narrate whichever is most
 plausible:
 
 `not_found` (we looked and there is nothing) · `permission_denied` (the caller was
-not permitted, and nothing inferred it from elsewhere) · `not_configured` (this
-deployment has not set it up) · `evidence_unavailable` (the source could not be
-reached). `result_truncated`, `ambiguous`, `stale`, `indeterminate`,
-`limit_exceeded`, `actor_blocked`, `consent_required`, `personal_details_required`,
-`search_consent_required`, `unsupported`, `not_ready`, `temporarily_unavailable`,
-`provider_check_required` and `tool_failed` complete the list.
+not permitted, and nothing inferred it from elsewhere) · `record_lookups_unavailable`
+(the read-only database role is not ready, so the lookup was not run) ·
+`evidence_unavailable` (the source could not be reached). `result_truncated`,
+`ambiguous`, `stale`, `indeterminate`, `limit_exceeded`, `actor_blocked`,
+`consent_required`, `personal_details_required`, `search_consent_required`,
+`unsupported`, `temporarily_unavailable`, `provider_check_required` and `tool_failed`
+complete the list.
 
 `consent_required` and `search_consent_required` are AID-7a's (#2785);
 `personal_details_required` is ALP-945's. All three are **withheld** evidence, like
