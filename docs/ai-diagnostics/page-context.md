@@ -308,15 +308,31 @@ credentials, review notes, and raw provider payloads.
 
 By default the assistant is told the **state** of the record you are looking at
 — is this booking confirmed, how many nights, which lodge — and nothing that
-identifies a person. If you need the assistant to talk about the person, tick
-**"Include this record's personal details"**. That includes the identifying
-fields of **that one record only**, and only if you already have permission to
-see them. When you leave it off, the assistant is explicitly told "personal
+identifies a person. Choosing the record is enough for that (owner decision,
+18 Dec 2026, ALP-945); the panel shows it as "Asking about: …". If you need the
+assistant to talk about the person, tick
+**"Include the personal details of the records I selected"**. That includes the
+identifying fields of the page's record, and only if you already have permission
+to see them. When you leave it off, the assistant is explicitly told "personal
 detail omitted", so it says so rather than guessing.
 
-The exact wording lives in `DIAGNOSTICS_SENSITIVE_INCLUSION_COPY`
-(`src/lib/diagnostics/page-context/types.ts`) so the Diagnostics shell (AID-7,
-#2378) renders the same words the server enforces.
+There is **one** personal-details tick, and it is the same one the tool channel
+uses: `ask/route.ts` passes it here as `includeSensitiveRecord`. It holds for the
+conversation, shown as a badge with its own Clear, so it also applies to the next
+page's record until it is cleared
+([`ux.md`](ux.md#the-two-ticks-hold-for-the-conversation)).
+
+The exact wording lives in `DIAGNOSTICS_CONSENT_COPY`
+(`src/lib/diagnostics/consent-copy.ts`), the one module every layer that names a
+control reads. `DIAGNOSTICS_SENSITIVE_INCLUSION_COPY` (`page-context/types.ts`)
+builds this channel's omission notice from that label. Before ALP-945 this channel
+carried its own wording, "Include this record's personal details", for a checkbox
+the panel never rendered.
+
+`match.ts` no longer imports `server-only`: the panel runs the same matcher to
+label its "Asking about" line for a record the address names, rather than keep a
+second matcher that could disagree. Nothing it derives is sent — the request has
+no route key and no record kind, so the server still picks the kind.
 
 ## The evidence block
 

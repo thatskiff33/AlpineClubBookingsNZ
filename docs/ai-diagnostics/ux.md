@@ -49,12 +49,17 @@ under "Where your data goes". See the
    the bubble on
    Diagnostics. On `/admin/members/[id]` the address already names the record, so no
    control is needed.
-3. They tick either, both or neither consent box, type a question, and send.
-4. The answer arrives with a one-line provenance summary under it, which expands.
+3. The panel shows **Asking about:** and the record. Choosing it is enough for the
+   assistant to read that record's state; no tick is needed for that.
+4. They tick either, both or neither consent box, type a question, and send. A
+   ticked box stays on for the conversation and shows as a badge.
+5. The answer arrives with a one-line provenance summary under it, which expands.
+   If something was held back, that line names the control that would allow it.
 
 What travels with a question is the **pathname**, the operator's chosen **record id**
 (a selector the server re-resolves; the kind always comes from the route the server
-matches), the replayed transcript, and the two ticks.
+matches), the replayed transcript, and the two ticks. A held tick is sent again with
+every question, because the server grants it per request and keeps nothing.
 
 ### The question also carries what the page is filtered to (#2816)
 
@@ -106,18 +111,75 @@ remembered per browser.
 The Diagnostics tab is **exempt from the route-change tab reset**. Page guide is
 page-specific and genuinely stale after a navigation; an open investigation is not.
 
-### The two ticks are per QUESTION
+### Choosing a record is the consent to read its state
 
-Both appear on every question and both start unticked (owner decision D9): one to
-include the selected record's personal details, one to let the assistant search for
-people and records. AID-7a grants each per REQUEST, so a tick that looked
-session-wide would be the UI claiming an authority the server gate does not give it.
-They reset after every send **including a failed one** — the worst version of getting
-this wrong is an operator retrying and silently reusing a permission they granted for
-a question that never ran.
+Owner decision, 18 Dec 2026 (ALP-945), relaxing D9. A record the operator chose — a
+row's stethoscope, or being on a member's own page — may have its **state** read with
+no tick: statuses, dates, amounts, counts and record ids. The panel shows the choice
+for as long as it holds one:
 
-The labels are the server's own words, imported rather than retyped, because a
-checkbox whose label disagrees with the server's behaviour is worse than no checkbox.
+> **Asking about:** the booking for … from 12 Jan — [Clear]
+
+The words are the row's own accessible name and never leave the browser; the request
+still carries the id alone. **Clear** drops a chosen row, so the next question is
+about the page. A record the ADDRESS names (`/admin/members/[id]`) reads "the member
+on this page" and has **no Clear** (owner's answer): the way to stop asking about that
+member is to leave their page.
+
+Which tools count as state-only is decided in one place, the registry's
+`personalDetail` class ([`tools.md`](tools.md#the-personal-details-class)).
+
+### The two ticks hold for the CONVERSATION
+
+Both start unticked. One includes **names, email addresses and typed text** for the
+records in the question; one lets the assistant search for people and records. Until
+18 Dec 2026 both reset after every send (D9). The owner removed that: a ticked box
+now stays on until the operator clears it.
+
+- A ticked box is **replaced by a badge** — "Personal details: on for this
+  conversation", "Search: on for this conversation" — with its own **Clear**. Clear
+  turns it back into an unticked box. A permission that outlives the question it was
+  given for is therefore never out of sight.
+- **Start again clears both**, with the conversation. It is live as soon as there is
+  a turn or a held tick.
+- **Changing page or record does not clear a tick.** A held personal-details tick
+  covers a record chosen three questions later, and a record the assistant found by
+  search. The tick's own description says so before the operator ticks it.
+- A tick survives a refused or failed question too. D9 reset there so a permission was
+  not reused silently; it is now reused in the open, behind its badge.
+- A reload loses the conversation and both ticks: they live in tab memory only. The
+  server still grants per request and stores nothing.
+
+The labels, descriptions and badges are the server's own words, imported from
+`src/lib/diagnostics/consent-copy.ts` rather than retyped, because a checkbox whose
+label disagrees with the server's behaviour is worse than no checkbox. The provenance
+line quotes the same constants.
+
+### With search on, the assistant chooses which searched record to read
+
+A record the assistant finds by an **exact** search — a booking reference or id, a
+member id or exact email address, a payment id or provider reference — joins the
+question and can then be read like a chosen record. At most **3** join one question,
+nothing linked to a found record can be read from it, and it joins for that question
+only. Hits from a name, mobile, owner, lodge-night, bank-reference or amount search
+never join. The search tick's description says all of this.
+
+### When something was held back, the answer names the control
+
+The collapsed provenance line says which ONE control would have allowed a read, using
+the control's own label:
+
+| what happened | the line says |
+|---|---|
+| names, emails or typed text were refused | tick "Include the personal details of the records I selected" |
+| a record outside the question was refused | choose it with its "Ask diagnostics about" button |
+| a search was refused | tick "Let the assistant search for people and records" |
+| no record was chosen, so per-record tools were not offered | choose one with its button, or tick search — whichever of the two applies on that page and for that operator |
+| the operator's areas reach no diagnostics data tool | ask a Full Admin; it never suggests a tick that could not help |
+| records joined through search | "N records found by search joined this question" |
+
+The no-record sentence and the joined count are information, not a failure: neither
+marks the line as carrying a caveat.
 
 ## Failure states
 
@@ -139,8 +201,9 @@ says where the state is produced and what the operator is told to do next.
 | 11 | bounded result / partial evidence | evidence state `result_truncated` | `hasPartialEvidence` on the collapsed line: only part of a longer result |
 | 12 | stale page context | the bubble's moved-screen notice (+ `hasStaleEvidence`, which the loop keeps wired but nothing produces — each question gathers its own evidence, so a retrieval is never itself stale) | the LAST question was asked from another screen; answers from here on are about this one |
 | 13 | record not found vs not authorised | evidence states `not_found` and `permission_denied`, kept separate | a denial names the missing AREA; an empty result says nothing matched. Neither is inferred from a source the caller does happen to hold |
-| 14 | people search not enabled | evidence state `search_consent_required` | `hasSearchWithheld` — tick the search box if you want it to look |
-| 15 | record / sensitive consent not granted | evidence state `consent_required` | `hasConsentWithheld` — names both controls and asserts neither cause, because four causes land here |
+| 14 | people search not enabled | evidence state `search_consent_required` | `hasSearchWithheld` — names the search tick by its label |
+| 15 | record not part of the question | evidence state `consent_required` (tool reason `record_not_included`) | `hasConsentWithheld` — choose the record with its stethoscope button. The tick has no say here |
+| 15a | personal details not ticked | evidence state `personal_details_required` (tool reason `sensitive_consent_required`) | `hasPersonalDetailsWithheld` — the record was in the question; names, emails and typed text were not read. Names the personal-details tick by its label |
 | 16 | runtime evidence unavailable, deployed evidence available | evidence state `evidence_unavailable` beside `ok` sources | the answer still lands, with the gap named in the collapsed line |
 | 17 | session expired / access changed mid-conversation | the client, on a 401/403 | "your session no longer allows this — sign in again". Never rendered as a network fault |
 | 18 | transport failure | the client, when no response arrives at all | "check your connection" — the one state where that sentence is true |
@@ -181,7 +244,9 @@ rejected, is a security argument and lives in the hub under
 
 What an operator needs to know about it:
 
-- Pressing it on a second row simply moves the subject to that row.
+- Pressing it on a second row simply moves the subject to that row, and the
+  "Asking about" line follows. A held tick stays held.
+- **Clear** beside "Asking about" drops the row without leaving the page.
 - Pressing the same row again reopens the panel if it was closed.
 - **Navigating away drops the subject**, while the conversation stays. The next
   question is about the screen in front of them. This is deliberate: the server works
@@ -201,7 +266,8 @@ which #2378 sets as a requirement rather than a nicety.
 | keyboard only | every control is a real `button`, `input` or `textarea`; the panel resize is keyboard-operable through the preset cycle, with drag as an addition rather than the only way |
 | focus | focus moves into the panel on open and returns to the launcher on close; every control carries a visible focus ring |
 | the row control | its accessible name names the ROW — "Ask diagnostics about the booking for …" — because a table of identical "Ask diagnostics" buttons is unusable with a screen reader |
-| the consent ticks | real checkboxes in a `fieldset` with a `legend` reading "For this question only", each with its own label and description |
+| the consent ticks | real checkboxes in a `fieldset` with a `legend` reading "For this conversation", each with its own label and description. A ticked box becomes a badge whose Clear button has its own accessible name ("Clear search for this conversation"), so two buttons that both read "Clear" are told apart. Focus moves to the Clear when a box is ticked and back to the box when it is cleared |
+| the subject | "Asking about: …" is plain text beside a Clear button named "Stop asking about …" |
 | progress | `role="status"` + `aria-live="polite"`, announced without interrupting; the elapsed counter is `aria-hidden` so the sentence is heard once rather than a new number every second |
 | provenance | the collapsed line is a `button` with `aria-expanded`; the caveat is IN the collapsed line, so it reaches a screen-reader user without them opening anything |
 | narrow screens | below the `sm:` breakpoint the panel is a bottom sheet and a dragged pixel width is ignored, because it would fight the layout rather than help it; on iOS the panel lifts by the on-screen keyboard's height so the focused control stays visible |

@@ -164,7 +164,7 @@ typed result carrying **no rows**.
 | 3 | **Authorize** | the caller's freshly re-read matrix lacks `view` on **any** area the tool declares, or their account is locked out |
 | 4 | **Arguments** | the entry's `.strict()` schema rejects them, or they carry a reserved key |
 | 4a | **Channel** | the entry is a record **search** (`operatorOnly`) and this is neither the operator's own record-picker action nor a request on which they ticked people-search |
-| 4b | **Consent** | the entry reads about **one named record** and this investigation does not cover that record, or the entry also surfaces personal data and the operator did not tick personal details (ADR-004 §1) |
+| 4b | **Consent** | first, the entry reads about **one named record** and this investigation does not cover that record (`record_not_included`); then, the entry can return a name, an email address or typed text and the operator did not tick personal details (`sensitive_consent_required`). An entry classed `identifiers_only` runs for a covered record with the tick off (ADR-004 §1; owner decision, 18 Dec 2026) |
 | 5 | **Metering** | AID-2's metering circuit breaker is open |
 | 6 | **Credential** | (`select_only_sql` only) the dedicated role is absent, malformed, carries a connection parameter that would redirect it, is the app's own role, is unverifiable, under-provisioned, or over-privileged (including table-wide SELECT on a column declaration) |
 | 7 | **Read** | the entry's parameters do not match the `$n` its SQL references, the statement fails, or the statement timeout cancels it — or, for a `server_owned` entry, its source refuses or misses its deadline |
@@ -213,9 +213,18 @@ a role was revoked between the definition list and the call — is authorized an
 denied on its own merits.
 
 The same is true of the consent filtering added in AID-7a (#2785): search entries
-are withheld from the model on a request with no people-search tick, and
-personal-data entries are withheld where no inclusion was given, but gates 4a and 4b
-refuse the invocation regardless. Those refusals are the control.
+are withheld from the model on a request with no people-search tick, and per-record
+entries are withheld where the question has no record and no search that could find
+one, but gates 4a and 4b refuse the invocation regardless. Those refusals are the
+control.
+
+Since ALP-945 the personal-details tick **no longer filters** the list. An entry that
+returns names used to be hidden while the box was unticked, so the model never asked,
+nothing was refused, and the answer could not say a name had been left out. It is
+offered now and refused by gate 4b, and that refusal is what puts "tick personal
+details" in the provenance line. `summariseDiagnosticsWithheld` turns what the filter
+did hold back into closed flags — never tool ids — so the line can also say "no record
+was chosen" and name the control for it.
 
 ## Consent is an investigation, not a single record
 
@@ -228,9 +237,35 @@ The **record scope** binds every entry that reads about one identified subject �
 `booking_audit_history` returns nothing but codes and instants and is bound by it
 just as `booking_party_state` is, because "what happened to this booking" is
 per-record evidence whatever the row carries. The **personal-details tick** binds
-only the entries that surface personal fields, because that is what the operator's
-checkbox says. So a booking's audit history is readable for a booking in the
+only the entries that can return a name, an email address or typed text. So a
+booking's audit history, blockers and money state are readable for a booking in the
 investigation without the tick, and the owner's name is not.
+
+### The personal-details class
+
+Owner decision, 18 Dec 2026 (ALP-945): **choosing a record is consent to read its
+state**, and the tick is kept only for what identifies a person in words. Every
+per-record entry that surfaces personal data declares which it is, in one registry
+field, `personalDetail`:
+
+| class | the projection returns | tick needed |
+|---|---|---|
+| `identifiers_only` | record ids, closed status codes, dates, counts and amounts about an identifiable person; no name, no address, nothing a person typed | no — the record being in the question is enough |
+| `names_or_free_text` | a name, an email address, or text somebody typed (a bank reference, a room label) | yes |
+
+One function decides what the class means at the gate, `requiresPersonalDetailsTick`
+in `define.ts`; the executor, the audit field and the definition filter all ask it and
+none reads the field directly (`INV-SSOT`). An entry that leaves the class out does
+not build, and the function fails closed (tick required) for anything undeclared.
+
+| `identifiers_only` (9) | `names_or_free_text` (7) |
+|---|---|
+| `booking_block_state`, `booking_capacity_by_night`, `member_eligibility_state`, `booking_finance_state`, `booking_diagnostic_summary`, `booking_linked_state`, `booking_exception_request_state`, `member_subscription_state`, `xero_contact_linkage` | `booking_party_state`, `booking_bed_allocation_state`, `member_diagnostic_summary`, `member_family_state`, `member_booking_summary`, `payment_diagnostic_summary`, `payment_attempt_ledger` |
+
+`registry.test.ts` pins both lists and drives every `identifiers_only` projection with
+a row holding a name in every column, so an entry cannot change class while its
+projection still hands a name back. **Moving an entry to `identifiers_only` is a
+privacy decision**: read its `project` function first.
 
 An entry whose record KIND is itself an argument — `{subject, recordId}`,
 `{localModel, localId}` — declares `consentRecordKindByArg`, a map from every value
@@ -262,7 +297,8 @@ Four rules keep the investigation bounded:
 3. **One hop.** Absorption only runs for a call whose own record the operator
    selected. A derived record can be read — that is the point — but not used to
    derive further, so the reachable set is the operator's selections plus their
-   direct links, not a walk of the club's membership graph.
+   direct links, not a walk of the club's membership graph. A record found by search
+   (below) is a dead end too: nothing is derived from it.
 4. **One question, never persisted.** Nothing is written to a database, a cookie or
    a session — and, since the #2785 review, that is not left to a caller to
    remember: the ledger binds itself to the first tool session it serves and refuses
@@ -283,9 +319,50 @@ the operator ticked an explicit **people-search** box.
 > an operator-action invoker is ever wired, its authorization and consent must be
 > re-verified on that path rather than assumed from those tests. Until then, in
 > practice these entries are reached only via a model tool call with the box ticked. That tick is off by default,
-covers one request, is never persisted, and is recorded in the audit row. The two
-ticks are independent: an included record does not permit searching, and a permitted
-search does not include a record.
+is granted per request, is never persisted server-side, and is recorded in the audit
+row. The panel holds a ticked box for the conversation and sends it again with each
+question ([`ux.md`](ux.md#the-two-ticks-hold-for-the-conversation)).
+
+### A record found by an exact search may join the question
+
+Owner decision, 18 Dec 2026 (ALP-945). The owner's words on search hits were "GO
+broader"; the lane's reading, confirmed with the owner, is "any exact search the
+assistant runs". So with the search tick on, a hit of an **exact** search mode joins
+the ledger with origin `search_joined` and can be read like a chosen record.
+`absorbSearchHits` is the only way in, and it holds five bounds:
+
+- **Declared, not inferred.** A search entry names one projected field, one record
+  kind and its exact modes in `searchHitRefs`. An entry that declares nothing joins
+  nothing.
+- **Exact modes only**, written out as an allow-list so a mode added later joins
+  nothing until somebody decides it should:
+
+  | search | hits join for | hits never join for |
+  |---|---|---|
+  | `booking_search` → booking | `booking_id`, `booking_reference` | `owner_member_id`, `lodge_nights` |
+  | `member_search` → member | `member_id`, `email_exact` | `name_prefix`, `mobile` |
+  | `finance_payment_search` → payment | `payment_id`, `booking_id`, `booking_reference`, `stripe_payment_intent`, `stripe_charge`, `stripe_refund`, `xero_invoice_id`, `xero_invoice_number` | `bank_reference` |
+  | `finance_payment_amount_search` | nothing — an amount names every payment of that size | every mode |
+
+  The finance search joins the **payment**, not its booking.
+- **Id-shaped values only**, the same shape rule as every other ledger entry.
+- **At most 3 per question** (`DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX`), counted across
+  every search in the question. The fourth hit is not joined.
+- **No hop, one question.** Nothing linked to a joined record can be read from it, and
+  it is gone with the request's ledger. A record the operator chose is never demoted
+  to `search_joined` when a search also finds it.
+
+Reading a joined record's names still needs the personal-details tick. The two ticks
+stay independent in the other direction: an included record does not permit searching.
+
+**What this accepts.** With search on, the assistant — not the operator — chooses
+which exactly-searched record to read, and text it read on the way was written by
+somebody else. Stored text can therefore steer it to read up to three other records'
+state per question, and their names while the personal-details tick is held. The
+bounds above, the caller's own areas and inert answer rendering (ADR-008) are what
+contain that; the owner accepted the rest
+([ADR-004](decisions/ADR-004-sensitive-context-retention-redaction-audit-metadata.md),
+[threat model](threat-model.md)).
 
 ## Bounds
 
@@ -532,31 +609,37 @@ plausible:
 not permitted, and nothing inferred it from elsewhere) · `not_configured` (this
 deployment has not set it up) · `evidence_unavailable` (the source could not be
 reached). `result_truncated`, `ambiguous`, `stale`, `indeterminate`,
-`limit_exceeded`, `actor_blocked`, `consent_required`, `search_consent_required`,
-`unsupported`, `not_ready`, `temporarily_unavailable`, `provider_check_required` and
-`tool_failed` complete the list.
+`limit_exceeded`, `actor_blocked`, `consent_required`, `personal_details_required`,
+`search_consent_required`, `unsupported`, `not_ready`, `temporarily_unavailable`,
+`provider_check_required` and `tool_failed` complete the list.
 
-`consent_required` and `search_consent_required` are AID-7a's (#2785). Both are
-**withheld** evidence, like `permission_denied` and `actor_blocked`, and both are
-kept separate from those two because the operator's move is the one thing they can
-fix themselves — and separate from each other because the move differs: select the
-record or tick personal details, versus tick people-search. `consent_required`'s
-sentence names **both** of its own controls and asserts neither cause, because four
-refusals land on it and the state cannot tell them apart: an earlier version said
-"this question does not include the record it is about", which is false for the
-operator who selected the record and left the personal-details box unticked, and it
-sent them back to the record picker while the control that would fix it went unnamed
-(#2785 delta review). A refused search must not be reported as
-`unsupported`: "Diagnostics has no tool that can answer that" is the opposite of the
-truth when the tool exists and one tick would run it.
+`consent_required` and `search_consent_required` are AID-7a's (#2785);
+`personal_details_required` is ALP-945's. All three are **withheld** evidence, like
+`permission_denied` and `actor_blocked`, and are kept separate from those two because
+the operator's move is the one thing they can fix themselves — and separate from each
+other because the move differs:
+
+| state | from the tool reason | the one control its sentence names |
+|---|---|---|
+| `consent_required` | `record_not_included` | the record's "Ask diagnostics about" button |
+| `personal_details_required` | `sensitive_consent_required` | the personal-details tick, by its label |
+| `search_consent_required` | `operator_action_required` | the search tick, by its label |
+
+Before ALP-945 the first two shared `consent_required`, whose sentence had to name
+both controls and assert neither cause. Gate 4b now refuses for the record first and
+the tick second, so each state has one cause and each sentence names one control. The
+labels come from `consent-copy.ts`, the same constants the panel renders. A refused
+search must not be reported as `unsupported`: "Diagnostics has no tool that can answer
+that" is the opposite of the truth when the tool exists and one tick would run it.
 
 `withheldAreas` is derived from `permission_denied` sources **only**. Its fallback
 names a source's own required areas when the source reports no missing ones, and
-three withheld states report none — a consent refusal, a search refusal and a
-locked-out actor. For a blocked account no area unlocks anything at all, so listing
-the entry's areas there told the operator to go and be granted four permissions that
-change nothing. `summariseDiagnosticCase` reports `hasConsentWithheld` and
-`hasSearchWithheld` instead, and both name a control rather than an area.
+four withheld states report none — a record refusal, a personal-details refusal, a
+search refusal and a locked-out actor. For a blocked account no area unlocks anything
+at all, so listing the entry's areas there told the operator to go and be granted four
+permissions that change nothing. `summariseDiagnosticCase` reports
+`hasConsentWithheld`, `hasPersonalDetailsWithheld` and `hasSearchWithheld` instead,
+and each names a control rather than an area.
 
 `provider_check_required` is AID-6C's (#2377), and the executor does not produce it:
 it means the stored evidence was retrieved and settling the question needs a **live**
@@ -633,8 +716,10 @@ the canonical JSON of the projected rows, row count, byte count, duration, round
 index, observed-at, and the six consent fields AID-7a (#2785) added —
 `invocationChannel` (`operator_action` / `model_tool_use`), `sensitiveInclusion`
 (`not_applicable` / `not_reached` / `granted` / `refused`), `consentRecordKind`,
-`consentRecordOrigin` (`operator_selected` / `derived` / null), `recordConsentTick`
-and `peopleSearchTick`.
+`consentRecordOrigin` (`operator_selected` / `derived` / `search_joined` / null),
+`recordConsentTick` and `peopleSearchTick`. `search_joined` is ALP-945's: one new
+value in an existing closed enum, stored in the same JSON metadata — no new column
+and no migration.
 
 The consent fields exist because without them a `surfacesPersonalData` read taken
 **with** the operator's inclusion was indistinguishable in the durable log from one
@@ -647,8 +732,12 @@ row could not do while the origin was recorded only on the success path (#2785
 review). A refusal with **no kind** resolved nothing to check; a **kind with a null
 origin** is a real record this investigation does not cover — on a `model_tool_use`
 row, the pivot outside the operator's investigation that the ledger exists to catch;
-a **kind with a real origin** beside `recordConsentTick: "withheld"` is the
-operator's own record, refused only for the unticked box. Both ticks are recorded on
+a **kind with a real origin** beside `recordConsentTick: "withheld"` and
+`sensitiveInclusion: "refused"` is a record in the investigation, refused only for
+the unticked box. Since ALP-945 the same origin and withheld tick beside
+`sensitiveInclusion: "granted"` is a **state read of a chosen record with no tick** —
+allowed, and visible as such. An origin of `search_joined` says the assistant, not the
+operator, brought the record in. Both ticks are recorded on
 **every** row, because "was the assistant allowed to read personal details / look
 people up during this question" is request-level state that the rows which did not
 use it must also answer.
@@ -688,17 +777,16 @@ longer than it was, an administrator who waited it out is owed the difference. T
 current value is in the ladder table above rather than restated here — restating it is
 how this very sentence came to say "twenty seconds" after the number became eight.
 
-The last three are AID-7a's (#2785). `sensitive_consent_required` stays distinct
-from `permission_denied` because the caller may hold every area the entry declares —
-what is missing is the operator's own inclusion of that record — and reporting it as
-a permission denial would send an administrator to a Full Admin for access they
-already have. `record_not_included` is the same refusal for an entry that reads one
-named record and surfaces **no** personal field: it shares the `consent_required`
-state because the remedy is identical, and it is its own reason because telling that
-operator "this tool reads personal details" would be false and because an auditor
-counting personal-inclusion refusals would otherwise over-count.
-`operator_action_required` maps to `search_consent_required` — its own state, added
-by this issue's review, pointing at the people-search tick.
+The last three are AID-7a's (#2785), and ALP-945 gave each ONE cause.
+`record_not_included` is the record: the entry names no record this investigation
+covers, whether or not it surfaces personal data. It maps to `consent_required`.
+`sensitive_consent_required` is the tick: the record is covered, the entry can return
+names, emails or typed text, and the personal-details box is off. It maps to
+`personal_details_required`. Both stay distinct from `permission_denied` because the
+caller may hold every area the entry declares, and reporting either as a permission
+denial would send an administrator to a Full Admin for access they already have.
+`operator_action_required` maps to `search_consent_required`, pointing at the
+people-search tick.
 
 `evidence_unavailable` is AID-6A's, and it stays distinct from `query_failed` because
 the operator's next step differs: `query_failed` points at the diagnostics role and a
@@ -759,8 +847,15 @@ The checklist a reviewer should hold you to:
    verifies the granted columns against the allowlist, so a grant that widens to the
    whole table fails readiness closed.
 7. `surfacesPersonalData` is true if any projected field identifies a person. Since
-   AID-7a (#2785) that flag is **enforced**, not merely declared: it is what makes
-   the operator's personal-details tick a requirement for the entry. Separately —
+   AID-7a (#2785) that flag is **enforced**, not merely declared. A per-record entry
+   that sets it must also declare `personalDetail`
+   ([the class](#the-personal-details-class)): `names_or_free_text` keeps the
+   personal-details tick, `identifiers_only` lets a chosen record be read without it.
+   Leaving it out does not build. Choose `identifiers_only` only after reading the
+   projection field by field, and add the entry to the census in `registry.test.ts`.
+   A **search** entry whose exact modes should let a hit join the question declares
+   `searchHitRefs` and lists those modes; the census there must account for every
+   mode as joining or never-joining. Separately —
    and whatever that flag says — an entry that reads **one named record** must say
    which: `consentRecordKind` + `consentRecordArgKey`, or `consentRecordKindByArg` +
    `consentRecordArgKey` when the kind is itself an argument, or `operatorOnly: true`
