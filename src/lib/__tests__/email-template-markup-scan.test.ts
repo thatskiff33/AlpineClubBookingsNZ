@@ -57,7 +57,10 @@ describe("template markup findings", () => {
     ["< b>", [], false],
     ["Bunks <3, and 5 > 4", [], false],
     ["<é>", [], false],
-    ["<K>", [], false],
+    // Not letters from A to Z, though ignoring case can fold them to one: the
+    // Kelvin sign and the long s.
+    ["<\u212A>", [], false],
+    ["<\u017F>", [], false],
     ["<b", [], false],
     ["> then <b", [], false],
     ["</ b> then <i", [], false],
@@ -153,12 +156,13 @@ describe("template markup checks on a long field", () => {
     });
   });
 
-  // The notes before the run are still found, once for each field.
+  // The note before the run is still found, once in the subject and once in
+  // the body.
   it("reads a note followed by a run of unclosed square brackets in linear time", () => {
-    expectLinearRead([`[note]${"[".repeat(length - 6)}`], {
-      rawHtmlFields: [],
-      bracketAnnotations: ["[note]", "[note]"],
-    });
+    expectLinearRead(
+      [`[note]${"[".repeat(length - 6)}`, `[note]${"[a".repeat(length / 2 - 3)}`],
+      { rawHtmlFields: [], bracketAnnotations: ["[note]", "[note]"] },
+    );
   });
 
   it("reads a run of unclosed tag starts in time linear in its length", () => {
@@ -166,7 +170,7 @@ describe("template markup checks on a long field", () => {
       [
         "<a".repeat(length / 2),
         "<A".repeat(length / 2),
-        "</a".repeat(length / 3 + 1).slice(0, length),
+        "</a".repeat(Math.ceil(length / 3)).slice(0, length),
         `>${"<a".repeat(length / 2)}`.slice(0, length),
       ],
       { rawHtmlFields: [], bracketAnnotations: [] },
