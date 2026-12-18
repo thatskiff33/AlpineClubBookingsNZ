@@ -16,7 +16,10 @@ import { formatCents } from "@/lib/utils";
  * after it. Now a row either carries a real time - the booking's payment
  * event - or says its date is unknown and takes the earliest it can have
  * happened as its place: the payment's creation, or the creation of the
- * additional request it answers.
+ * additional request it answers. A payment an officer recorded by hand does
+ * store when (`manuallyMarkedPaidAt`, cleared if the record is reversed), so
+ * its row takes that time when no event gives one: "date unknown" is only for
+ * a row with no real time stored.
  */
 export function primaryPaymentFallbackItems(
   {
@@ -25,7 +28,7 @@ export function primaryPaymentFallbackItems(
     hasPrimaryPaymentSuccess,
     hasPrimaryPaymentFailure,
   }: {
-    payment: { status: string; amountCents: number; createdAt: Date } | null;
+    payment: { status: string; amountCents: number; createdAt: Date; manuallyMarkedPaidAt?: Date | null } | null;
     /** `bookingPaymentTaken`'s answer and the payment event's time; see `buildBookingHistoryItems`. */
     paymentTaken: { amountCents: number; paidAt: Date | null } | null;
     hasPrimaryPaymentSuccess: boolean;
@@ -36,11 +39,13 @@ export function primaryPaymentFallbackItems(
   const items: BookingHistoryItem[] = [];
 
   if (payment && paymentTaken && !hasPrimaryPaymentSuccess) {
+    // The event's time first: it is the day the headline names.
+    const paidAt = paymentTaken.paidAt ?? payment.manuallyMarkedPaidAt ?? null;
     items.push({
       id: "payment-fallback-success",
       category: "Payment",
-      ...(paymentTaken.paidAt
-        ? { occurredAt: paymentTaken.paidAt, title: "Payment recorded" }
+      ...(paidAt
+        ? { occurredAt: paidAt, title: "Payment recorded" }
         : { occurredAt: payment.createdAt, title: "Payment on record (date unknown)", dateUnknown: true }),
       detail: "A successful payment is attached to this booking.",
       amountDisplay: formatCents(paymentTaken.amountCents, format),

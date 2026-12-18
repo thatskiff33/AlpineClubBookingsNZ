@@ -24,6 +24,14 @@ export interface PaymentDisplayStatusInput {
    * that issued credit then reads neutrally rather than "Credit Issued".
    */
   ownerCreditHidden?: boolean;
+  /**
+   * ALP-941: `bookingPaymentTaken`'s answer for this booking, as a yes or no.
+   * The booking page passes it, so its badge cannot say a payment was kept
+   * beside a headline saying none was taken: a cancelled booking settled
+   * wholly by account credit holds a $0 SUCCEEDED payment. A surface that has
+   * not asked the rule leaves it out and keeps the status-only wording.
+   */
+  paymentTaken?: boolean;
 }
 
 export interface PaymentDisplayStatus {
@@ -75,6 +83,7 @@ export function getPaymentDisplayStatus({
   refundedAmountCents,
   credits = [],
   ownerCreditHidden = false,
+  paymentTaken,
 }: PaymentDisplayStatusInput): PaymentDisplayStatus {
   const { accountCreditCents, refundToOriginalMethodCents } =
     getCancellationSettlementBreakdown(refundedAmountCents, credits);
@@ -126,6 +135,15 @@ export function getPaymentDisplayStatus({
     paymentStatus === "SUCCEEDED" &&
     refundedAmountCents === 0
   ) {
+    // ALP-941: "retained" claims a payment was taken and kept. Told that none
+    // was, say that instead, in the words the outcome uses with no payment row.
+    if (paymentTaken === false) {
+      return {
+        label: "Cancelled - No Payment Taken",
+        toneStatus: "SUCCEEDED",
+        detail: "No original payment was captured for this booking, so nothing needed to be returned.",
+      };
+    }
     return {
       label: "Cancelled - No Refund",
       toneStatus: "SUCCEEDED",

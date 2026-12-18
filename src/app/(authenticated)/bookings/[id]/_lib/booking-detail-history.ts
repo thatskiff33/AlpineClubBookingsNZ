@@ -216,6 +216,7 @@ export async function loadBookingDetailHistory({
             booking.payment.transactions[0]?.createdAt ?? null,
           askCause: additionalAskCause(booking.payment.transactions),
           createdAt: booking.payment.createdAt,
+          manuallyMarkedPaidAt: booking.payment.manuallyMarkedPaidAt,
         }
       : null,
     // ALP-941: the same answer the headline was handed, with the time of the

@@ -32,6 +32,21 @@ describe("bookingPaymentTaken (ALP-941, INV-SSOT)", () => {
     // The reported booking: paid, then every cent sent back. Money WAS taken.
     ["a payment refunded in full", OWN_BOOKING, payment({ status: "REFUNDED", refundedAmountCents: 12_000 }), 12_000],
     ["a payment refunded in part", OWN_BOOKING, payment({ status: "PARTIALLY_REFUNDED", refundedAmountCents: 3_000 }), 12_000],
+    // Internet Banking: SUCCEEDED is taken at its word; a refunded status
+    // counts with a captured ledger row behind it (the never-paid case below
+    // has none).
+    [
+      "a settled Internet Banking payment",
+      OWN_BOOKING,
+      payment({ status: "SUCCEEDED", source: "INTERNET_BANKING", capturedRows: 1 }),
+      12_000,
+    ],
+    [
+      "an Internet Banking payment refunded in full, with a captured ledger row",
+      OWN_BOOKING,
+      payment({ status: "REFUNDED", source: "INTERNET_BANKING", refundedAmountCents: 12_000, capturedRows: 1 }),
+      12_000,
+    ],
     // #3949: a joiner's mirror of the organiser's Internet Banking payment has
     // no ledger row of its own, and is still money paid for this booking.
     [

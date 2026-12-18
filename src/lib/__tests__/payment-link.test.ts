@@ -600,7 +600,7 @@ describe("getPaymentLinkContext", () => {
 
     expect(context.state).toBe("cancelled_post_payment");
     expect(context.narrative.message).toBe(
-      "This booking for 1 Aug 2026 to 3 Aug 2026 was cancelled. A payment of $1.00 had been recorded for it. Ask the club if you need to know what was returned.",
+      "This booking for 1 Aug 2026 to 3 Aug 2026 was cancelled. A payment of $1.00 had been recorded for it. Ask the club if you need to know what happened to it.",
     );
     expect(context.narrative.message).not.toContain("cancellation details");
     expect(context.narrative.message).not.toContain("No payment had been taken");

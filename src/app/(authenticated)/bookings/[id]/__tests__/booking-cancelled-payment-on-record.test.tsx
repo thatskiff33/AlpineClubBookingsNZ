@@ -61,10 +61,11 @@ type PaymentOverrides = Partial<{
   amountCents: number;
   refundedAmountCents: number;
   capturedRows: number;
+  manuallyMarkedPaidAt: Date | null;
 }>;
 
 /** A cancelled booking; by default its $1.00 card payment was refunded in full. */
-function cancelledBooking(payment: PaymentOverrides | null = {}, booking: Partial<{ organiserSettled: boolean; parentBookingId: string | null }> = {}) {
+function cancelledBooking(payment: PaymentOverrides | null = {}, booking: Partial<{ status: string; organiserSettled: boolean; parentBookingId: string | null }> = {}) {
   return {
     id: "booking-1",
     status: "CANCELLED",
@@ -96,6 +97,7 @@ function cancelledBooking(payment: PaymentOverrides | null = {}, booking: Partia
           transactions: [],
           createdAt: CREATED,
           updatedAt: LAST_EDIT,
+          manuallyMarkedPaidAt: payment.manuallyMarkedPaidAt ?? null,
           creditAppliedCents: 0,
           changeFeeCents: null,
           _count: { transactions: payment.capturedRows ?? 0 },
@@ -149,7 +151,7 @@ describe("a cancelled booking that was paid and refunded, with no payment event 
     // ...and now the headline does too.
     expect(headline).not.toContain("No payment had been taken");
     expect(headline).toBe(
-      "This booking for 1 Aug 2026 to 3 Aug 2026 was cancelled. A payment of $1.00 had been recorded for it. The booking's cancellation details show what was returned.",
+      "This booking for 1 Aug 2026 to 3 Aug 2026 was cancelled. A payment of $1.00 had been recorded for it. The booking's cancellation details show what happened to it.",
     );
     expect(history.bookingNarrative.state).toBe("cancelled_post_payment");
   });
@@ -192,7 +194,7 @@ describe("a cancelled booking that was paid and refunded, with no payment event 
 
     expect(payment.originalPaymentCaptured).toBe(true);
     expect(headline).toBe(
-      "This booking for 1 Aug 2026 to 3 Aug 2026 was cancelled on 12 Apr 2026. A payment of $1.00 had been recorded for it. The booking's cancellation details show what was returned.",
+      "This booking for 1 Aug 2026 to 3 Aug 2026 was cancelled on 12 Apr 2026. A payment of $1.00 had been recorded for it. The booking's cancellation details show what happened to it.",
     );
   });
 
@@ -270,5 +272,66 @@ describe("a cancelled booking that was paid and refunded, with no payment event 
     expect(payment.originalPaymentCaptured).toBe(false);
     expect(headline).toContain("No payment had been taken, so there is nothing to refund.");
     expect(history.bookingHistory.map((item) => item.title)).toEqual(["Booking cancelled", "Booking created"]);
+  });
+});
+
+// The review of 18 Dec 2026: three more places on the same page that answered
+// "was a payment taken?" for themselves. Each is now handed the rule's answer.
+describe("the rest of the booking page is told the same answer (ALP-941)", () => {
+  // Settled wholly by account credit: a $0 SUCCEEDED payment, nothing refunded.
+  it("a credit-only cancellation's badge never says a payment was retained beside a headline saying none was taken", async () => {
+    const { headline, outcome, payment } = await page(cancelledBooking({ status: "SUCCEEDED", amountCents: 0, refundedAmountCents: 0 }));
+
+    expect(payment.originalPaymentCaptured).toBe(false);
+    expect(headline).toContain("No payment had been taken, so there is nothing to refund.");
+    expect(outcome).toContain("Cancelled - No Payment Taken");
+    expect(outcome).toContain("No original payment was captured for this booking, so nothing needed to be returned.");
+    expect(outcome).not.toMatch(/retained under the cancellation policy|Cancelled - No Refund/);
+  });
+
+  it("CONTROL: a payment the cancellation policy kept in full is still badged as retained", async () => {
+    const { headline, outcome, payment } = await page(cancelledBooking({ status: "SUCCEEDED", refundedAmountCents: 0, capturedRows: 1 }));
+
+    expect(payment.originalPaymentCaptured).toBe(true);
+    expect(outcome).toContain("Cancelled - No Refund");
+    expect(outcome).toContain("Original payment was retained under the cancellation policy.");
+    // "What happened to it", not "what was returned": nothing was.
+    expect(headline).toBe(
+      "This booking for 1 Aug 2026 to 3 Aug 2026 was cancelled. A payment of $1.00 had been recorded for it. The booking's cancellation details show what happened to it.",
+    );
+  });
+
+  it("a booking released, brought back, paid and then cancelled never reads 'No payment was taken' above its original payment", async () => {
+    mocks.bookingEvents.mockResolvedValue([
+      { id: "e-bump", type: BookingEventType.BUMPED, occurredAt: new Date("2026-04-10T06:00:00.000Z"), amountCents: null, reason: null, snapshot: { flagged: false } },
+      { id: "e-cancel", type: BookingEventType.CANCELLED, occurredAt: CANCELLED, amountCents: null, reason: null, snapshot: null },
+    ]);
+
+    const { headline, outcome, payment } = await page(cancelledBooking());
+
+    expect(payment.originalPaymentCaptured).toBe(true);
+    expect(outcome).toMatch(/Original payment:<\/span>\s*(<!-- -->)?\s*\$1\.00/);
+    expect(headline).not.toMatch(/no payment/i);
+    expect(headline).toContain("A payment of $1.00 had been recorded for it. The booking's cancellation details show what happened to it.");
+  });
+
+  it("a paid booking with no payment event never reads 'No payment was required'", async () => {
+    const paid = cancelledBooking({ status: "SUCCEEDED", refundedAmountCents: 0, capturedRows: 1 }, { status: "PAID" });
+    mocks.auditLogs.mockResolvedValue([]);
+
+    const { headline, history } = await page(paid);
+
+    expect(headline).toBe("Thanks Ada, your stay from 1 Aug 2026 to 3 Aug 2026 is confirmed. A payment of $1.00 is recorded for it.");
+    expect(history.bookingHistory.map((item) => item.title)).toEqual(["Payment on record (date unknown)", "Booking created"]);
+  });
+
+  it("a payment an officer recorded by hand is dated by when it was recorded, not 'date unknown'", async () => {
+    const recordedAt = new Date("2026-04-11T05:00:00.000Z");
+    const { history, timeline } = await page(cancelledBooking({ source: "INTERNET_BANKING", capturedRows: 1, manuallyMarkedPaidAt: recordedAt }));
+
+    expect(history.bookingHistory.map((item) => item.title)).toEqual(["Booking cancelled", "Payment recorded", "Booking created"]);
+    expect(history.bookingHistory[1]?.occurredAt).toEqual(recordedAt);
+    expect(timeline).toContain(CLUB.instantDateTime(recordedAt));
+    expect(timeline).not.toContain("Date unknown");
   });
 });

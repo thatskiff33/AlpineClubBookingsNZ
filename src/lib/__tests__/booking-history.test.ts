@@ -348,6 +348,51 @@ describe("buildBookingHistoryItems", () => {
       expect(items.filter((item) => item.dateUnknown).map((item) => item.id)).toEqual(["payment-fallback-success"]);
     });
 
+    // An officer's hand-recorded payment stores when it was recorded.
+    it("with no payment event but a hand-recorded time, is dated by that, not 'date unknown'", () => {
+      const items = buildBookingHistoryItems({
+        audience: "member",
+        createdAt: CREATED,
+        payment: { ...LAST_EDIT_FREE_PAYMENT, manuallyMarkedPaidAt: new Date("2026-04-11T05:00:00Z") },
+        paymentTaken: { amountCents: 100, paidAt: null },
+        modifications: [],
+        ...CANCELLED_AND_APPEALED,
+      }, CLUB_FORMAT_TEST);
+
+      const row = items.find((item) => item.id === "payment-fallback-success");
+      expect(row).toMatchObject({ title: "Payment recorded", amountDisplay: "$1.00" });
+      expect(row?.dateUnknown).toBeUndefined();
+      expect(row?.occurredAt.toISOString()).toBe("2026-04-11T05:00:00.000Z");
+      expect(items.filter((item) => item.dateUnknown)).toEqual([]);
+    });
+
+    it("prefers the payment event's time, the day the headline names, to the hand-recorded one", () => {
+      const items = buildBookingHistoryItems({
+        audience: "member",
+        createdAt: CREATED,
+        payment: { ...LAST_EDIT_FREE_PAYMENT, manuallyMarkedPaidAt: new Date("2026-04-11T05:00:00Z") },
+        paymentTaken: { amountCents: 100, paidAt: new Date("2026-04-11T03:00:00Z") },
+        modifications: [],
+        ...CANCELLED_AND_APPEALED,
+      }, CLUB_FORMAT_TEST);
+
+      expect(items.find((item) => item.id === "payment-fallback-success")?.occurredAt.toISOString())
+        .toBe("2026-04-11T03:00:00.000Z");
+    });
+
+    it("a hand-recorded time dates nothing when no payment was taken", () => {
+      const items = buildBookingHistoryItems({
+        audience: "member",
+        createdAt: CREATED,
+        payment: { ...LAST_EDIT_FREE_PAYMENT, manuallyMarkedPaidAt: new Date("2026-04-11T05:00:00Z") },
+        paymentTaken: null,
+        modifications: [],
+        ...CANCELLED_AND_APPEALED,
+      }, CLUB_FORMAT_TEST);
+
+      expect(items.find((item) => item.id === "payment-fallback-success")).toBeUndefined();
+    });
+
     it("with the booking's payment event, is dated by it and keeps its title", () => {
       const items = buildBookingHistoryItems({
         audience: "member",

@@ -16,9 +16,11 @@
  * - never says "you paid" or "your card": the reader may be a joiner whose
  *   share the group organiser paid (owner decision, 18 Dec 2026).
  *
- * `buildCancelledNarrative` in `booking-narrative.ts` is the one caller and
- * decides when this applies. Pure, like that module: every value arrives
- * already formatted.
+ * `booking-narrative.ts` decides when this applies: `buildCancelledNarrative`
+ * for the whole narrative, and its released (bumped) and confirmed branches
+ * for the sentence alone (`paymentOnRecordSentence`), so every headline that
+ * names a payment it has no event for says it in these words. Pure, like that
+ * module: every value arrives already formatted.
  */
 import type { BookingNarrative } from "@/lib/booking-narrative";
 
@@ -44,13 +46,29 @@ export function cancelledPaymentOnRecordNarrative({
   nextStep: string;
 }): BookingNarrative {
   const cancelled = cancelledOn ? `was cancelled on ${cancelledOn}` : "was cancelled";
-  const whatWasReturned = cancellationDetailsShown
-    ? "The booking's cancellation details show what was returned."
-    : "Ask the club if you need to know what was returned.";
   return {
     state: "cancelled_post_payment",
     headline: "Booking cancelled",
-    message: `This booking for ${range} ${cancelled}. A payment of ${amount} had been recorded for it. ${whatWasReturned}`,
+    message: `This booking for ${range} ${cancelled}. ${paymentOnRecordSentence(amount, "had been")} ${whatHappenedToItSentence(cancellationDetailsShown)}`,
     nextStep,
   };
+}
+
+/**
+ * "A payment of {amount} {is|had been} recorded for it." The one sentence a
+ * headline uses for a payment the record proves and no event describes:
+ * "had been" on a booking that has ended, "is" on a live one.
+ */
+export function paymentOnRecordSentence(amount: string, tense: "is" | "had been"): string {
+  return `A payment of ${amount} ${tense} recorded for it.`;
+}
+
+/**
+ * Where to find what became of that payment. "What happened to it", not "what
+ * was returned": the cancellation policy may have kept all of it.
+ */
+export function whatHappenedToItSentence(cancellationDetailsShown: boolean): string {
+  return cancellationDetailsShown
+    ? "The booking's cancellation details show what happened to it."
+    : "Ask the club if you need to know what happened to it.";
 }

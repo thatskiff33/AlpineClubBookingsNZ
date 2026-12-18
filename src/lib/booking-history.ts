@@ -47,6 +47,8 @@ interface BookingHistoryPayment {
     and four rows below used to be dated by it.
   */
   createdAt: Date;
+  /** ALP-941: when an officer recorded this payment by hand, if one did - the one stored time for a payment's money. */
+  manuallyMarkedPaidAt?: Date | null;
 }
 
 interface BookingHistoryRefundRequest {

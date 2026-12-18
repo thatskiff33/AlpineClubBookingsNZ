@@ -135,6 +135,40 @@ describe("getPaymentDisplayStatus", () => {
 
     expect(result.label).toBe("Cancelled - No Refund");
   });
+
+  // ALP-941: a cancelled booking settled wholly by account credit holds a $0
+  // SUCCEEDED payment with nothing refunded. No payment was taken, so none
+  // was "retained"; the booking page's headline says none was taken.
+  it("never says a payment was retained when it is told none was taken", () => {
+    const base = { bookingStatus: "CANCELLED", paymentStatus: "SUCCEEDED", refundedAmountCents: 0 };
+    const notTaken = getPaymentDisplayStatus({ ...base, paymentTaken: false });
+    expect(notTaken).toEqual({
+      label: "Cancelled - No Payment Taken",
+      toneStatus: "SUCCEEDED",
+      detail: "No original payment was captured for this booking, so nothing needed to be returned.",
+    });
+    expect(`${notTaken.label} ${notTaken.detail}`).not.toMatch(/retained|no refund/i);
+
+    // Told a payment was taken, or not told (a surface that has not asked the rule): unchanged.
+    for (const paymentTaken of [true, undefined]) {
+      expect(getPaymentDisplayStatus({ ...base, paymentTaken })).toEqual({
+        label: "Cancelled - No Refund",
+        toneStatus: "SUCCEEDED",
+        detail: "Original payment was retained under the cancellation policy.",
+      });
+    }
+  });
+
+  it("leaves every other badge alone when told no payment was taken", () => {
+    const cases = [
+      { bookingStatus: "PAID", paymentStatus: "SUCCEEDED", refundedAmountCents: 0 },
+      { bookingStatus: "CANCELLED", paymentStatus: "PENDING", refundedAmountCents: 0 },
+      { bookingStatus: "CANCELLED", paymentStatus: "REFUNDED", refundedAmountCents: 5000 },
+    ];
+    for (const input of cases) {
+      expect(getPaymentDisplayStatus({ ...input, paymentTaken: false })).toEqual(getPaymentDisplayStatus(input));
+    }
+  });
 });
 
 // #3991: a viewer who cannot see the booking owner's account credit (a linked

@@ -13,6 +13,14 @@ import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
  * a payment event, the outcome looked at the payment, and the timeline looked
  * at the payment's status alone.
  *
+ * A limit, on purpose: this scan sees a surface that reads the payment's
+ * capture status or calls a capture predicate. It cannot see one that answers
+ * from a booking event instead ("no payment event, so no payment"), which is
+ * how the headline went wrong. The behaviour tests hold that:
+ * `booking-narrative.test.ts` for each sentence, and the page-level
+ * `booking-cancelled-payment-on-record.test.tsx` for the headline, outcome,
+ * badge and timeline against each other.
+ *
  * This reads source from disk, so `test:related` cannot select it: run it with
  * `pnpm run test:named`.
  */
