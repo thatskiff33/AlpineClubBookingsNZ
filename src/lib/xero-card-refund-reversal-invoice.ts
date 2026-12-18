@@ -51,6 +51,7 @@ import {
 import { createXeroPaymentForInvoice } from "@/lib/xero-invoice-payments";
 import { getXeroErrorBodyMessage } from "@/lib/xero-error-shape";
 import { getEffectiveXeroLockDate, getXeroLockDates } from "@/lib/xero-organisation";
+import { firstOpenXeroDocumentDate } from "@/lib/xero-period-lock-guard";
 import { asArray, asRecord, readString } from "@/lib/xero-json";
 import { parseRefundMethod } from "@/lib/xero-refund-method";
 import {
@@ -67,17 +68,6 @@ export {
   CARD_REFUND_REVERSAL_PAYMENT_ROLE,
   XERO_OUTBOX_CARD_REFUND_REVERSAL_INVOICE_TYPE,
 };
-
-/** The club day of the close, or the first open day after a lock on or after it. */
-export function cardRefundReversalDocumentDate(
-  closedOn: string,
-  lockDay: string | null,
-): { date: string; redated: boolean } {
-  if (lockDay && closedOn <= lockDay) {
-    return { date: addCalendarDays(requireCalendarDate(lockDay), 1), redated: true };
-  }
-  return { date: closedOn, redated: false };
-}
 
 export function cardRefundReversalDescription(bookingId: string): string {
   return `Failed card refund's money returned to the Stripe account — booking ${storedShortBookingId(bookingId)}`;
@@ -250,7 +240,7 @@ async function chooseDocumentDate(
 ): Promise<{ date: string; redated: boolean; lockKnown: boolean }> {
   try {
     const lock = getEffectiveXeroLockDate(await providers.getXeroLockDates());
-    const chosen = cardRefundReversalDocumentDate(closedOn, lock ? formatDateOnly(lock) : null);
+    const chosen = firstOpenXeroDocumentDate(closedOn, lock ? formatDateOnly(lock) : null);
     return { ...chosen, lockKnown: true };
   } catch (error) {
     logger.warn({ err: error, closedOn }, "Could not read the Xero lock date for a failed-card-refund reversal; the close day will be tried");

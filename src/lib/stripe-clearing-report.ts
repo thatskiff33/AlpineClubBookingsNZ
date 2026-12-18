@@ -43,7 +43,8 @@
 import type { PrismaClient, StripePayoutStatus } from "@prisma/client";
 import { calendarDateOfDateOnlyInstant, requireInstant } from "@/lib/club-time";
 import { journalHoldsInputGstLegs, journalKeysOfStripeClearingLegs, MEMBER_MONEY_ACCOUNTS, readStripeClearingLegs, type StripeClearingLeg } from "@/lib/member-money";
-import { isProposedMemberMoneyMappingKey, resolveMappingCode } from "@/lib/xero-account-mapping-keys";
+import { resolveMappingCode } from "@/lib/xero-account-mapping-keys";
+import { isProposedMemberMoneyMappingKey } from "@/lib/member-money-proposed-mapping-keys";
 import { prisma } from "@/lib/prisma";
 import { formatCentsPlain } from "@/lib/utils";
 import { withReadOnlySnapshot } from "@/lib/read-only-snapshot";
@@ -326,7 +327,7 @@ type SnapshotClient = Parameters<Parameters<typeof withReadOnlySnapshot>[1]>[0];
 /**
  * The Xero coding of each leg kind, by the registry's mapping key for that account (`MEMBER_MONEY_ACCOUNTS`) and the
  * club's stored mapping, resolved by the one rule the senders use (`resolveMappingCode`). A proposed key is not a
- * setting yet (BANK's `memberReceiptsBankAccount`, registered by the step that first sends a payout to Xero).
+ * setting yet. BANK's `memberReceiptsBankAccount` became one with the interim Xero poster (#4997).
  */
 function codingForFeeTax(input: StripeClearingReportInput): StripeClearingCoding {
   const current = input.coding.INPUT_GST;

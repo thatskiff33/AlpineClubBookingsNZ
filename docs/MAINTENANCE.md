@@ -413,6 +413,20 @@ Follow the [index verification procedure](E2E_PLAYWRIGHT.md#ci) before updating 
 `deployment-image-contracts.test.ts` rejects drift.
 The deploy's Caddy helpers read Compose directly, so they need no copied pin.
 
+CI's own image builds and checks pull from public mirrors, never Docker Hub,
+whose anonymous rate limit can fail a shared runner (Sekreton ALP-940).
+`scripts/ci/ci-images.mjs` derives each mirror reference from the production
+pin when the job runs, so the image builds, the Caddy proof and the
+first-install smoke follow a Node, Caddy or PostgreSQL bump in `Dockerfile` or
+`docker-compose.yml` with no second edit there. The staging and CI service
+copies of the PostgreSQL pin, in the paragraph above, still need theirs. ECR
+Public must already serve the new digest: check it with the same index
+verification procedure before merging the bump, because a pull the mirror
+cannot serve fails the job and nothing falls back. Two references are written
+out and refreshed by hand:
+`BUILDKIT_IMAGE` in that script (the `buildx-stable-1` tag of `moby/buildkit`)
+and `SEMGREP_IMAGE`, both on `mirror.gcr.io` at the upstream index digest.
+
 For Semgrep (`SEMGREP_IMAGE` in `ci.yml`) and the backup drill (`PG_IMAGE` in
 `scripts/backup-restore-drill.sh`), resolve the existing tag's registry manifest
 index digest, preserving its version and platform coverage. Use the digest of
@@ -2615,7 +2629,8 @@ one), GST on Stripe fees (`stripeFeeInputGst`, used only when the club posts
 that tax separately; otherwise the report says later fees keep the tax on
 the Stripe fees leg, and that a fee already posted to this account still
 needs its Xero code) and
-Bank (`memberReceiptsBankAccount`, not a setting yet). Check them with
+Bank (`memberReceiptsBankAccount`, the Stripe Payouts Bank Account, a setting
+since #4997). Check them with
 the treasurer before any export sends fees or payouts to Xero.
 
 `payouts` lists each payout created in the range: what it carried (captures,

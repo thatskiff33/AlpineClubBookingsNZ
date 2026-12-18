@@ -509,13 +509,14 @@ async function privilegeSnapshot(database: string, { includeDatabaseAcl = true }
         const database = DATABASES.journal;
         await admin.query(`CREATE DATABASE "${database}" TEMPLATE "${DATABASES.fresh}"`);
         // The release before these append-only tables, provisioned: take the
-        // journal, the M4a reservation tables, the M13 export manifest and the
-        // Stripe evidence table away, then apply those migrations as the migrator. StripePayout is
+        // journal, the M4a reservation tables, the M13 export manifest, the
+        // Stripe evidence table and the Stripe Xero posting record (#4997) away,
+        // then apply those migrations as the migrator. StripePayout is
         // dropped with them so its migration can be reapplied; it stays mutable.
         await withClient(urlFor(database), (client) => client.query(`
           DROP TABLE ${MEMBER_MONEY_RELATIONS.map((name) => `"${name}"`).join(", ")} CASCADE;
-          DROP TABLE IF EXISTS "StripeBalanceTransactionEvidence", "StripePayout" CASCADE;
-          DROP TYPE IF EXISTS "StripePayoutStatus";
+          DROP TABLE IF EXISTS "StripeBalanceTransactionEvidence", "StripePayout", "StripeXeroPosting", "StripeXeroPostingSettings" CASCADE;
+          DROP TYPE IF EXISTS "StripePayoutStatus", "StripeXeroPostingKind";
           -- #5473: the GST safeguard's document role uses the journal's role enum.
           ALTER TABLE "XeroTaxOverrideMismatch" DROP COLUMN "documentRole";
           DROP FUNCTION IF EXISTS member_money_require_complete(), member_money_batch_errors(text),
@@ -531,7 +532,7 @@ async function privilegeSnapshot(database: string, { includeDatabaseAcl = true }
             '20261127010000_member_money_journal', '20261210080000_member_money_applications',
             '20261211010000_stripe_balance_evidence', '20261221030000_member_money_export_manifest',
             '20261222050000_member_money_export_supplementary', '20270105100000_member_money_export_combined_group_role',
-            '${APPEND_ONLY_SCHEMA_MIGRATION}', '${TAX_OVERRIDE_ROLE_MIGRATION}')`));
+            '20270105100100_member_money_export_coverage_release', '${TAX_OVERRIDE_ROLE_MIGRATION}', '${APPEND_ONLY_SCHEMA_MIGRATION}')`));
         expect(deployGrantsCheck(database)).toBe("");
         // Applied as prisma migrate deploy applies them: each file, as the migration role.
         await withClient(urlFor(database, "migrator"), async (client) => {
@@ -541,11 +542,13 @@ async function privilegeSnapshot(database: string, { includeDatabaseAcl = true }
           await client.query(readFileSync(path.join(REPO_ROOT, "prisma/migrations/20261221030000_member_money_export_manifest/migration.sql"), "utf8"));
           await client.query(readFileSync(path.join(REPO_ROOT, "prisma/migrations/20261222050000_member_money_export_supplementary/migration.sql"), "utf8"));
           await client.query(readFileSync(path.join(REPO_ROOT, "prisma/migrations/20270105100000_member_money_export_combined_group_role/migration.sql"), "utf8"));
-          await client.query(readFileSync(path.join(REPO_ROOT, `prisma/migrations/${APPEND_ONLY_SCHEMA_MIGRATION}/migration.sql`), "utf8"));
+          await client.query(readFileSync(path.join(REPO_ROOT, "prisma/migrations/20270105100100_member_money_export_coverage_release/migration.sql"), "utf8"));
           await client.query(readFileSync(path.join(REPO_ROOT, `prisma/migrations/${TAX_OVERRIDE_ROLE_MIGRATION}/migration.sql`), "utf8"));
+          // #4997: the newest append-only relation, the Stripe Xero posting record.
+          await client.query(readFileSync(path.join(REPO_ROOT, `prisma/migrations/${APPEND_ONLY_SCHEMA_MIGRATION}/migration.sql`), "utf8"));
         });
         expect(deployGrantsCheck(database)).toBe("");
-        const insertOnly = [...MEMBER_MONEY_RELATIONS, "StripeBalanceTransactionEvidence"];
+        const insertOnly = [...MEMBER_MONEY_RELATIONS, "StripeBalanceTransactionEvidence", "StripeXeroPosting"];
         const { rows } = await withClient(urlFor(database), (client) => client.query(
           `SELECT t.name, has_table_privilege($1, to_regclass(format('public.%I', t.name)), 'SELECT')
                     AND has_table_privilege($1, to_regclass(format('public.%I', t.name)), 'INSERT') AS inserts,
