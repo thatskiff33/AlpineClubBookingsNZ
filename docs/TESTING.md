@@ -491,8 +491,9 @@ stay owned that is not measured.
   green. `MUTATION_TARGET_GLOBS` in `scripts/lib/money-modules.mjs` names the
   modules: the pure ledger planners (confirmation, edit, cancellation,
   settlement, credit), the balance and posting-key helpers, the write door's
-  validators, and the cancellation, refund-method and edit-refund hand-back
-  arithmetic. They are the ones a fast unit test can kill; the Prisma-facing
+  validators, the cancellation, refund-method and edit-refund hand-back
+  arithmetic, and the rule that reads whether a Xero refund credit note is
+  still owed. They are the ones a fast unit test can kill; the Prisma-facing
   `*-sync.ts` modules are exercised by real-database suites a mutation run has
   no database for. `MUTATION_TEST_FILES` names the suites it runs, through
   `vitest.stryker.config.mts`.
