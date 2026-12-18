@@ -43,6 +43,17 @@
  * removes only this project's volume. It refuses to start over an existing
  * `.env`, which it would otherwise overwrite and delete.
  *
+ * ## Where PostgreSQL comes from
+ *
+ * The postgres service runs the image `docker-compose.yml` pins, same tag and
+ * digest, pulled from ECR Public rather than Docker Hub, which rate-limits a
+ * shared runner (Sekreton ALP-940, `ci-images.mjs`). The smoke asks Compose for
+ * the pin, writes a one-line override outside the checkout and names both
+ * files in COMPOSE_FILE, which Compose reads from the environment, so the
+ * doc's commands still run exactly as written. Before anything starts it asks
+ * Compose again and stops unless the answer is that one reference, which it
+ * prints. `docker-compose.yml` is not changed, and no staging setting is used.
+ *
  * Set MIGRATE_IMAGE to an image already built from the Dockerfile's builder
  * stage (CI builds it from the same cache as the app image); unset, the
  * documented commands build it.
@@ -50,8 +61,11 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 import { isMainModule } from "../lib/is-main-module.mjs";
+import { ecrLibraryImage } from "./ci-images.mjs";
 
 export const DEPLOYMENT_DOC = "DEPLOYMENT.md";
 export const FIRST_BOOTSTRAP_HEADING = "## First Bootstrap";
@@ -220,13 +234,35 @@ function redact(text) {
 }
 
 /**
+ * The Compose files every command here reads: the production file, then the
+ * registry override `pointPostgresAtEcrPublic` adds.
+ */
+const composeFiles = ["docker-compose.yml"];
+
+/**
+ * The one environment every command the smoke starts runs in, teardown
+ * included: its own project, and its file list. Compose reads both from the
+ * environment, so the doc's commands need no flag added.
+ *
+ * @param {Record<string, string>} [extraEnv]
+ */
+function composeEnv(extraEnv = {}) {
+  return {
+    ...process.env,
+    COMPOSE_PROJECT_NAME: SMOKE_PROJECT,
+    COMPOSE_FILE: composeFiles.join(path.delimiter),
+    ...extraEnv,
+  };
+}
+
+/**
  * @param {string} command
  * @param {Record<string, string>} [extraEnv]
  */
 function run(command, extraEnv = {}) {
   console.log(`\n$ ${redact(command)}`);
   const result = spawnSync("bash", ["-ec", command], {
-    env: { ...process.env, COMPOSE_PROJECT_NAME: SMOKE_PROJECT, ...extraEnv },
+    env: composeEnv(extraEnv),
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
   });
@@ -239,10 +275,44 @@ function psql(sql) {
   const result = spawnSync(
     "docker",
     ["compose", "exec", "-T", "postgres", "psql", "-U", "tac", "-d", "tacbookings", "-v", "ON_ERROR_STOP=1", "-tAc", sql],
-    { env: { ...process.env, COMPOSE_PROJECT_NAME: SMOKE_PROJECT }, encoding: "utf8" },
+    { env: composeEnv(), encoding: "utf8" },
   );
   if (result.status !== 0) throw new Error(`psql failed: ${result.stderr}`);
   return result.stdout.trim();
+}
+
+/** The one image Compose resolves for the postgres service from `composeFiles`. */
+function postgresImage() {
+  const result = spawnSync("docker", ["compose", "config", "--images", "postgres"], {
+    env: composeEnv(),
+    encoding: "utf8",
+  });
+  if (result.status !== 0) throw new Error(`docker compose config failed: ${redact(result.stderr ?? "")}`);
+  const images = result.stdout.split("\n").filter(Boolean);
+  if (images.length !== 1) {
+    throw new Error(`Compose resolves ${images.length} images for the postgres service; expected exactly one.`);
+  }
+  return images[0];
+}
+
+/**
+ * Points the postgres service at ECR Public's copy of the image
+ * `docker-compose.yml` pins, for every command after this one. Throws, with
+ * nothing started, unless Compose then resolves exactly that reference: there
+ * is no second registry to fall back to.
+ *
+ * @param {string} directory where the override file goes, outside the checkout
+ */
+function pointPostgresAtEcrPublic(directory) {
+  const image = ecrLibraryImage("postgres", postgresImage());
+  const override = path.join(directory, "postgres-image.yml");
+  fs.writeFileSync(override, `services:\n  postgres:\n    image: ${image}\n`);
+  composeFiles.push(override);
+  const resolved = postgresImage();
+  if (resolved !== image) {
+    throw new Error(`Compose resolves the postgres image as ${resolved}, not ${image}.`);
+  }
+  console.log(`First-install smoke postgres image: ${resolved}`);
 }
 
 /**
@@ -401,7 +471,14 @@ function main() {
 
   /** @type {string[]} */
   const seedOutput = [];
+  // Created last before the `try`, so nothing can throw between here and the
+  // `finally` that removes it.
+  const overrideDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "first-install-smoke-"));
   try {
+    // After .env exists, because Compose reads it to resolve the file, and
+    // before the doc's first command starts anything.
+    pointPostgresAtEcrPublic(overrideDirectory);
+
     // Everything before the seed, in the doc's order.
     for (const step of STEPS) {
       if (step.name === "seed") break;
@@ -456,8 +533,10 @@ function main() {
       "no seed password appears in the seed's output",
     );
   } finally {
+    // The override is still in COMPOSE_FILE here, so it outlives the teardown.
     run("docker compose down -v --remove-orphans");
     fs.rmSync(".env", { force: true });
+    fs.rmSync(overrideDirectory, { recursive: true, force: true });
   }
 }
 

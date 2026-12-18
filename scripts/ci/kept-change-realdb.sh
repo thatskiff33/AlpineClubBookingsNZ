@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Disposable, loopback-only PostgreSQL proof for #4324, #3403, #4930, #4069, #5239, #5298, #5297, #5391, #4910, #5419, #5517, #5204, #5268, #5290, #5470, #5466, #5562, #5346, #5527, #5628, #5553, #5343, #5707, #5721, #5478, #5473, #5355, #5069, #4520, #3911, #3879 and #5310 in Sekreton.
+# Disposable, loopback-only PostgreSQL proof for #4324, #3403, #4930, #4069, #5239, #5298, #5297, #5391, #4910, #5419, #5517, #5204, #5268, #5290, #5470, #5466, #5562, #5346, #5527, #5628, #5553, #5343, #5707, #5721, #5478, #5473, #5355, #5069, #4520, #3911, #3879, #5310 and #4997 in Sekreton.
 set -euo pipefail
 
 # The cluster start lives in one sourced helper (INV-SSOT); it sets pg_dir,
@@ -125,6 +125,8 @@ files=(
   src/lib/__tests__/stripe-clearing-report.realdb.test.ts
   # #4520: Stripe fees and payouts posted once from that evidence, and the report balanced after them.
   src/lib/__tests__/stripe-provider-postings.realdb.test.ts
+  # #4997: the interim Stripe fee and payout poster, from that evidence to the Xero fake: once, re-dated fees, held payouts.
+  src/lib/__tests__/xero-stripe-provider-postings.realdb.test.ts
 )
 # An explicit report plus the existing validator rejects green describe.skip.
 pnpm exec vitest run --maxWorkers=1 --reporter=json --outputFile="$race_dir/report.json" "${files[@]}"

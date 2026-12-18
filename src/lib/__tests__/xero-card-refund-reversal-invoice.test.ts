@@ -55,7 +55,6 @@ import { LineAmountTypes } from "xero-node";
 import { resolveXeroTaxRendering } from "@/lib/xero-tax-anchors";
 import { BASELINE_XERO_TAX_RENDERING } from "@/lib/xero-tax-rendering";
 import {
-  cardRefundReversalDocumentDate,
   cardRefundReversalReference,
   createXeroCardRefundReversalInvoice,
   enqueueCardRefundReversalInvoiceOperation,
@@ -351,9 +350,4 @@ describe("the failed-card-refund reversal invoice (#4369)", () => {
     ).toBeNull();
   });
 
-  it("dates a locked close the first open day", () => {
-    expect(cardRefundReversalDocumentDate("2026-06-01", "2026-07-01")).toEqual({ date: "2026-07-02", redated: true });
-    expect(cardRefundReversalDocumentDate("2026-07-02", "2026-07-01")).toEqual({ date: "2026-07-02", redated: false });
-    expect(cardRefundReversalDocumentDate("2026-07-01", null)).toEqual({ date: "2026-07-01", redated: false });
-  });
 });

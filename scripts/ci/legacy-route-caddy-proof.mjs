@@ -5,7 +5,9 @@
 // What it does:
 //   1. Reads the Caddy image, tag AND digest, from the `caddy` service in
 //      `docker-compose.yml`, the one place it is pinned, so the proof always
-//      runs the image production runs.
+//      runs the image production runs. It pulls that digest from ECR Public,
+//      not Docker Hub, whose anonymous rate limit can fail a runner's pull
+//      (Sekreton ALP-940, `ci-images.mjs`); the log line names the reference.
 //   2. Copies the committed snippet into a temporary directory, changing only
 //      the app's address (`forward_auth app:3000`, a Compose service name in
 //      production) to the auth stub. Every cookie rule is used as committed.
@@ -40,6 +42,7 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { isMainModule } from "../lib/is-main-module.mjs";
+import { ecrLibraryImage } from "./ci-images.mjs";
 
 export const SNIPPET_PATH = "deploy/caddy/legacy-routes-on.caddy";
 export const COMPOSE_PATH = "docker-compose.yml";
@@ -218,7 +221,7 @@ function send(cookie, ports) {
 
 async function main() {
   const root = process.cwd();
-  const image = caddyImageFromCompose(readFileSync(path.join(root, COMPOSE_PATH), "utf8"));
+  const image = ecrLibraryImage("caddy", caddyImageFromCompose(readFileSync(path.join(root, COMPOSE_PATH), "utf8")));
   const config = proofConfig(readFileSync(path.join(root, SNIPPET_PATH), "utf8"));
   const work = mkdtempSync(path.join(tmpdir(), "legacy-route-proof-"));
   writeFileSync(path.join(work, "legacy-routes-on.caddy"), config.snippet);
@@ -246,7 +249,7 @@ async function main() {
   let failures = 0;
   let started = false;
   try {
-    console.log(`Caddy image (from ${COMPOSE_PATH}): ${image}`);
+    console.log(`Caddy image (the ${COMPOSE_PATH} pin, pulled from ECR Public): ${image}`);
     const version = docker(["run", "--rm", image, "caddy", "version"]);
     if (version.status !== 0) throw new Error(`could not run the Caddy image:\n${version.stderr}`);
     console.log(`Caddy version: ${version.stdout.trim()}`);
