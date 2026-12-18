@@ -574,12 +574,12 @@ after-commit re-enqueue nor an officer's retry raises it.
 The M6a door (`postOrganiserExtraReceipts`) reads the booking's owner without
 the Booking row lock, as the M4b door does. Member merge takes no `lock(1)` and
 never waits for a Payment row, so one can commit beside an earlier call. Before
-posting, the
-door moves any balance a merge left on a former owner for the payment's
-later-invoice receipts and their reversals, under either receipt key. The receipt catch-up's `--execute` makes the same
-repair through `postBookingReceipts` under the Payment row alone, without
-`lock(1)`. It writes only exact residue transfers, each keyed by its event, so a
-replay or a race with the door posts each once.
+posting, the door moves any balance a merge left on a former owner for the
+payment's later-invoice receipts and their reversals, under either receipt key.
+The receipt catch-up's `--execute` makes the same repair through
+`postBookingReceipts` under the Payment row alone, without `lock(1)`. It writes
+only exact residue transfers, each keyed by its event, so a replay or a race
+with the door posts each once.
 The group cancel records each child's refund on its payment rows under the
 child's claim (global, then the Payment row in `applyLocalRefundAllocation`).
 These new sites are registered under `INV-LOCK-003`; no new advisory namespace
