@@ -21,6 +21,7 @@ import {
 } from "@/lib/media-image";
 import { MAX_WEBP_CHUNK_HOPS } from "@/lib/image-metadata-webp";
 import { orientationOnlyExif } from "@/lib/image-metadata-exif";
+import { readJpegFrameSize } from "@/lib/image-metadata-jpeg";
 
 function buildPng(width: number, height: number): Buffer {
   const buf = Buffer.alloc(33);
@@ -1049,6 +1050,29 @@ describe("extractImageDimensions — a JPEG, by the cleaner's segment walk (#566
     const shortFrame = Buffer.from([0xff, 0xc0, 0x00, 0x02]);
 
     expect(extractImageDimensions(Buffer.concat([SOI, shortFrame, JPEG_SOS_EOI]), "image/jpeg")).toBeNull();
+  });
+
+  // `measureImageStart` wraps the size read in a try, so only a direct call
+  // shows a read past the end of the bytes.
+  it("reads every cut-off start and corrupted byte of a JPEG without throwing", async () => {
+    const photo = await sharp({ create: { width: 6, height: 4, channels: 3, background: "red" } })
+      .withMetadata({ orientation: 6 })
+      .jpeg()
+      .toBuffer();
+    const frame = photo.indexOf(Buffer.from([0xff, 0xc0]));
+    const frameEnd = frame + 2 + photo.readUInt16BE(frame + 2);
+
+    for (let length = 0; length <= photo.length; length += 1) {
+      const expected = length < 2 ? null : length < frameEnd ? "not-reached" : { width: 6, height: 4 };
+      expect(readJpegFrameSize(photo.subarray(0, length)), `first ${length} bytes`).toEqual(expected);
+    }
+    for (let at = 0; at < frameEnd; at += 1) {
+      for (const value of [0x00, 0xff, 0x7f, 0x80]) {
+        const corrupted = Buffer.from(photo);
+        corrupted[at] = value;
+        expect(() => readJpegFrameSize(corrupted)).not.toThrow();
+      }
+    }
   });
 
   it("asks for more of a file whose start ends inside the frame header", () => {

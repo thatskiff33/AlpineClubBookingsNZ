@@ -238,10 +238,12 @@ function extractSvgDimensions(bytes: Buffer): ImageDimensions | null {
  * The width and height a file stores. Only a JPEG answers `"not-reached"`:
  * its frame header may lie past the end of `bytes`.
  */
+type StoredDimensionsReading = ReturnType<typeof readJpegFrameSize>;
+
 function extractStoredDimensions(
   bytes: Buffer,
   contentType: AllowedMediaImageContentType,
-): ImageDimensions | "not-reached" | null {
+): StoredDimensionsReading {
   switch (contentType) {
     case "image/png":
       return extractPngDimensions(bytes);
@@ -301,7 +303,7 @@ export function measureImageStart(
   bytes: Buffer,
   contentType: AllowedMediaImageContentType,
 ): ImageStartMeasurement {
-  let reading: ImageDimensions | "not-reached" | null;
+  let reading: StoredDimensionsReading;
   try {
     reading = extractStoredDimensions(bytes, contentType);
   } catch {
