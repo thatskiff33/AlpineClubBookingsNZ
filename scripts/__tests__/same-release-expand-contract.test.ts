@@ -16,6 +16,7 @@ import {
   bashGateArgs,
 } from "../../src/lib/__tests__/helpers/bash-fixture-path";
 import { MIGRATION_GATE_TIMEOUT_MS } from "../../src/lib/__tests__/helpers/migration-gate-timeouts";
+import { readMainPushRange } from "../lib/main-push-budget";
 
 /**
  * The two checks of `scripts/check-migration-safety-coverage.sh` that read git.
@@ -140,16 +141,20 @@ function newFixture(): Fixture {
   };
 }
 
-/** Run the real gate against a fixture. `base` is passed as `--base`. */
+/**
+ * Run the real gate against a fixture. `base` is passed as `--base`, and
+ * `extraArgs` after it (`--main-push`).
+ */
 function runGate(
   fixture: Pick<Fixture, "migrationsDir" | "ledgerPath">,
   base: string,
+  extraArgs: string[] = [],
 ): { status: number | null; stderr: string } {
   const result = spawnSync(
     "bash",
     bashGateArgs(
       "scripts/check-migration-safety-coverage.sh",
-      ["--base", base],
+      ["--base", base, ...extraArgs],
       bashFixtureEnv({
         MIGRATIONS_DIR: fixture.migrationsDir,
         MIGRATION_SAFETY_LEDGER: fixture.ledgerPath,
@@ -1073,8 +1078,8 @@ describe("migration stamp order check", () => {
       fixture.commit("a sibling merges a later stamp into main");
       git(fixture.root, "checkout", "--quiet", "feature");
 
-      // Not yet part of what this branch builds on. CI never sees this state: a
-      // pull request is tested as its merge with the current base branch.
+      // Not yet part of what this branch builds on. CI tests a pull request as
+      // the merge GitHub built for it, which is the state after the merge below.
       const beforeMerge = runGate(fixture, "main");
       expect(beforeMerge.status, beforeMerge.stderr).toBe(0);
       expect(beforeMerge.stderr).toContain(
@@ -1092,6 +1097,473 @@ describe("migration stamp order check", () => {
       );
     },
   );
+
+  it(
+    "FAILS, rather than counting nothing as added, when git cannot compare the checkout with the base",
+    { timeout: MIGRATION_GATE_TIMEOUT_MS },
+    () => {
+      // The base's own files list fine here; only the comparison breaks. An
+      // empty answer from a git that exited non-zero would read as "this change
+      // adds no migrations" and pass the stale stamp below.
+      const fixture = newFixture();
+      fixture.addMigration("20990103000000_newest_on_base");
+      fixture.commit("what has already shipped");
+      fixture.branch("base-main");
+
+      fixture.addMigration("20990102000000_stale_stamp");
+      fixture.commit("a stamp reserved before the newest one merged");
+
+      // A setting only `git diff` reads, and refuses.
+      git(fixture.root, "config", "diff.renameLimit", "not-a-number");
+
+      const result = runGate(fixture, "base-main");
+
+      expect(result.status, result.stderr).not.toBe(0);
+      expect(result.stderr).toContain("git diff failed");
+      expect(result.stderr).toContain(
+        "Migration stamp order check FAILED: the base could not be read",
+      );
+      expect(result.stderr).not.toContain("Migration stamp order check passed");
+      expect(result.stderr).not.toContain("Same-release expand/contract check passed");
+    },
+  );
+
+  it(
+    "FAILS when git cannot list the untracked files",
+    { timeout: MIGRATION_GATE_TIMEOUT_MS },
+    () => {
+      // The untracked files are half of the added set. The base's files still
+      // list from the object store; the index is what is unreadable here.
+      const fixture = newFixture();
+      fixture.addMigration("20990103000000_newest_on_base");
+      fixture.commit("what has already shipped");
+      fixture.branch("base-main");
+
+      fixture.addMigration("20990102000000_stale_stamp");
+      writeFileSync(path.join(fixture.root, ".git", "index"), "not an index", "utf8");
+
+      const result = runGate(fixture, "base-main");
+
+      expect(result.status, result.stderr).not.toBe(0);
+      expect(result.stderr).toContain("git ls-files failed");
+      expect(result.stderr).toContain(
+        "Migration stamp order check FAILED: the base could not be read",
+      );
+      expect(result.stderr).not.toContain("Migration stamp order check passed");
+    },
+  );
+
+  it(
+    "FAILS on a shallow clone, in its own words",
+    { timeout: MIGRATION_GATE_TIMEOUT_MS },
+    () => {
+      // A depth-1 clone hands back HEAD as the merge base, so nothing would
+      // count as added. The expand/contract check refuses it; this one must not
+      // stay silent beside that refusal.
+      const fixture = newFixture();
+      fixture.addMigration("20990101000000_only_commit");
+      fixture.commit("one commit");
+
+      const cloneRoot = mkdtempSync(path.join(tmpdir(), "acb-samerelease-shallow-"));
+      ROOTS.push(cloneRoot);
+      const clone = path.join(cloneRoot, "clone");
+      execFileSync(
+        "git",
+        ["clone", "--quiet", "--depth", "1", pathToFileURL(fixture.root).href, clone],
+        { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+      );
+
+      const result = runGate(
+        {
+          migrationsDir: path.join(clone, "prisma", "migrations"),
+          ledgerPath: path.join(clone, "safety.tsv"),
+        },
+        "HEAD",
+      );
+
+      expect(result.status, result.stderr).not.toBe(0);
+      expect(result.stderr).toContain(
+        "Migration stamp order check FAILED: the base could not be read",
+      );
+      expect(result.stderr).not.toContain("Migration stamp order check passed");
+    },
+  );
+
+  it(
+    "counts a renamed folder as added under its new name",
+    { timeout: MIGRATION_GATE_TIMEOUT_MS },
+    () => {
+      // A re-stamp is a rename, and git would pair the two names off as one
+      // rename and report neither as added. The new name is what Prisma sorts.
+      const fixture = newFixture();
+      fixture.addMigration("20990101000000_older");
+      fixture.addMigration("20990103000000_newest_on_base");
+      fixture.commit("what has already shipped");
+      fixture.branch("base-main");
+
+      git(
+        fixture.root,
+        "mv",
+        "prisma/migrations/20990101000000_older",
+        "prisma/migrations/20990102000000_older_restamped",
+      );
+      fixture.commit("re-stamped, and still before the newest");
+
+      const stillEarly = runGate(fixture, "base-main");
+      expect(stillEarly.status, stillEarly.stderr).not.toBe(0);
+      expect(stillEarly.stderr).toContain(STAMP_ORDER_FAILED);
+      expect(stillEarly.stderr).toContain(
+        "added migration    : 20990102000000_older_restamped",
+      );
+
+      git(
+        fixture.root,
+        "mv",
+        "prisma/migrations/20990102000000_older_restamped",
+        "prisma/migrations/20990104000000_older_restamped",
+      );
+      fixture.commit("re-stamped after the newest");
+
+      const lateEnough = runGate(fixture, "base-main");
+      expect(lateEnough.status, lateEnough.stderr).toBe(0);
+      expect(lateEnough.stderr).toContain(
+        "Migration stamp order check passed for 1 migration(s) added since base-main (newest on the base: 20990103000000_newest_on_base).",
+      );
+    },
+  );
+
+  it(
+    "ignores a deleted migration, and still measures against it when it was the base's newest",
+    { timeout: MIGRATION_GATE_TIMEOUT_MS },
+    () => {
+      const fixture = newFixture();
+      fixture.addMigration("20990101000000_older");
+      fixture.addMigration("20990103000000_newest_on_base");
+      fixture.commit("what has already shipped");
+      fixture.branch("base-main");
+
+      rmSync(path.join(fixture.migrationsDir, "20990103000000_newest_on_base"), {
+        force: true,
+        recursive: true,
+      });
+      fixture.commit("the change deletes the base's newest migration");
+
+      // Nothing added, so nothing to fail. The newest is read from the base.
+      const deletionOnly = runGate(fixture, "base-main");
+      expect(deletionOnly.status, deletionOnly.stderr).toBe(0);
+      expect(deletionOnly.stderr).toContain(
+        "Migration stamp order check passed for 0 migration(s) added since base-main (newest on the base: 20990103000000_newest_on_base).",
+      );
+
+      // Deleting it does not make room for an earlier stamp: a deployed
+      // database has already recorded the deleted migration.
+      fixture.addMigration("20990102000000_stale_stamp");
+      fixture.commit("and adds one stamped before it");
+
+      const withEarlierStamp = runGate(fixture, "base-main");
+      expect(withEarlierStamp.status, withEarlierStamp.stderr).not.toBe(0);
+      expect(withEarlierStamp.stderr).toContain(STAMP_ORDER_FAILED);
+      expect(withEarlierStamp.stderr).toContain(
+        "newest on the base : 20990103000000_newest_on_base",
+      );
+    },
+  );
+
+  it(
+    "ignores migration_lock.toml, added or changed, on the change and on the base",
+    { timeout: MIGRATION_GATE_TIMEOUT_MS },
+    () => {
+      // A file directly inside the migrations directory is not a migration. As
+      // a name it would sort after every timestamp, so read as one it would be
+      // the base's newest and nothing could ever be stamped late enough.
+      const fixture = newFixture();
+      fixture.addMigration("20990103000000_newest_on_base");
+      fixture.commit("what has already shipped");
+      fixture.branch("base-main");
+
+      const lockFile = path.join(fixture.migrationsDir, "migration_lock.toml");
+      writeFileSync(lockFile, 'provider = "postgresql"\n', "utf8");
+      fixture.commit("the change adds the lock file");
+
+      const lockAdded = runGate(fixture, "base-main");
+      expect(lockAdded.status, lockAdded.stderr).toBe(0);
+      expect(lockAdded.stderr).toContain(
+        "Migration stamp order check passed for 0 migration(s) added since base-main (newest on the base: 20990103000000_newest_on_base).",
+      );
+
+      fixture.branch("base-with-lock");
+      writeFileSync(lockFile, '# edited\nprovider = "postgresql"\n', "utf8");
+      fixture.addMigration("20990104000000_added_after");
+      fixture.commit("the change edits the lock file and adds a migration");
+
+      const lockOnBase = runGate(fixture, "base-with-lock");
+      expect(lockOnBase.status, lockOnBase.stderr).toBe(0);
+      expect(lockOnBase.stderr).toContain(
+        "Migration stamp order check passed for 1 migration(s) added since base-with-lock (newest on the base: 20990103000000_newest_on_base).",
+      );
+    },
+  );
+
+  it(
+    "does not treat a rollback.sql added to an older migration as an added migration",
+    { timeout: MIGRATION_GATE_TIMEOUT_MS },
+    () => {
+      // The folder is older than the base's newest, and it is not new: only its
+      // own migration.sql makes a folder a migration this change adds.
+      const fixture = newFixture();
+      fixture.addMigration("20990101000000_older");
+      fixture.addMigration("20990103000000_newest_on_base");
+      fixture.commit("what has already shipped");
+      fixture.branch("base-main");
+
+      fixture.addFileToMigration("20990101000000_older", "rollback.sql", "SELECT 1;\n");
+      fixture.commit("a reverse script for a migration that already shipped");
+
+      const result = runGate(fixture, "base-main");
+
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stderr).toContain(
+        "Migration stamp order check passed for 0 migration(s) added since base-main (newest on the base: 20990103000000_newest_on_base).",
+      );
+    },
+  );
+
+  describe("--main-push, how a push to main is judged", () => {
+    const MAIN_PUSH_FAILED =
+      "Migration stamp order check FAILED: the changes main took since the base could not be judged one at a time (--main-push).";
+    const JUDGED_TOGETHER = "cannot be told apart as merges and were judged together, as one change.";
+
+    /** A branch cut from `from`, holding one commit that adds `migrations`. */
+    const branchAdding = (fixture: Fixture, name: string, from: string, migrations: string[]) => {
+      git(fixture.root, "checkout", "--quiet", "-b", name, from);
+      for (const migration of migrations) fixture.addMigration(migration);
+      fixture.commit(`${name} adds ${migrations.join(" and ")}`);
+    };
+
+    /** Merge `name` into main with a merge commit, as the merge button does. */
+    const mergeIntoMain = (fixture: Fixture, name: string) => {
+      git(fixture.root, "checkout", "--quiet", "main");
+      git(fixture.root, "merge", "--quiet", "--no-ff", "--no-edit", name);
+      return git(fixture.root, "rev-parse", "HEAD").trim();
+    };
+
+    /** main with one migration, tagged as the last commit a run judged. */
+    const mainWithOneMigration = (): Fixture => {
+      const fixture = newFixture();
+      fixture.addMigration("20990101000000_newest_when_last_judged");
+      fixture.commit("main, the last commit a run judged");
+      fixture.branch("last-judged");
+      return fixture;
+    };
+
+    it(
+      "FAILS two merges judged in one run when the second is stamped before the first",
+      { timeout: MIGRATION_GATE_TIMEOUT_MS },
+      () => {
+        // Two pull requests, each green against the main it saw. The second
+        // merge cancelled the first one's run, so one run judges both from the
+        // commit before them.
+        const fixture = mainWithOneMigration();
+        branchAdding(fixture, "first-to-merge", "last-judged", ["20990105000000_first_to_merge"]);
+        branchAdding(fixture, "second-to-merge", "last-judged", ["20990103000000_second_to_merge"]);
+        const firstMerge = mergeIntoMain(fixture, "first-to-merge");
+        const secondMerge = mergeIntoMain(fixture, "second-to-merge");
+
+        // Taken together, both sort after the last judged commit's newest: this
+        // is the pair the whole-range comparison cannot see.
+        const together = runGate(fixture, "last-judged");
+        expect(together.status, together.stderr).toBe(0);
+
+        const oneAtATime = runGate(fixture, "last-judged", ["--main-push"]);
+        expect(oneAtATime.status, oneAtATime.stderr).not.toBe(0);
+        expect(oneAtATime.stderr).toContain(STAMP_ORDER_FAILED);
+        expect(oneAtATime.stderr).toContain("added migration    : 20990103000000_second_to_merge");
+        expect(oneAtATime.stderr).toContain("newest on the base : 20990105000000_first_to_merge");
+        expect(oneAtATime.stderr).toContain(
+          `compared against   : ${firstMerge} (main as it stood before ${secondMerge}, which added it)`,
+        );
+        // The first merge was in order, and is not blamed.
+        expect(oneAtATime.stderr).not.toContain("added migration    : 20990105000000_first_to_merge");
+        expect(oneAtATime.stderr).not.toContain("Migration stamp order check passed");
+      },
+    );
+
+    it(
+      "passes merges in order, and never compares what one merge brings within itself",
+      { timeout: MIGRATION_GATE_TIMEOUT_MS },
+      () => {
+        // The second merge is an epic: two children, the later one stamped
+        // before its sibling. It reaches main as one merge and one deploy, so
+        // only the commit before the merge is its base.
+        const fixture = mainWithOneMigration();
+        branchAdding(fixture, "pull-request", "last-judged", ["20990102000000_pull_request"]);
+        branchAdding(fixture, "epic", "last-judged", ["20990105000000_epic_child_one"]);
+        fixture.addMigration("20990103000000_epic_child_two");
+        fixture.commit("epic child two, stamped before its sibling");
+        mergeIntoMain(fixture, "pull-request");
+        mergeIntoMain(fixture, "epic");
+
+        const result = runGate(fixture, "last-judged", ["--main-push"]);
+
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.stderr).toContain(
+          "Migration stamp order check passed for 3 migration(s) added since last-judged (newest on the base: 20990101000000_newest_when_last_judged). The 2 change(s) main took since the base were each judged on their own as well.",
+        );
+      },
+    );
+
+    it(
+      "says a finding once when the whole range and a single merge both make it",
+      { timeout: MIGRATION_GATE_TIMEOUT_MS },
+      () => {
+        const fixture = mainWithOneMigration();
+        branchAdding(fixture, "stale", "last-judged", ["20990100000000_before_the_base"]);
+        mergeIntoMain(fixture, "stale");
+
+        const result = runGate(fixture, "last-judged", ["--main-push"]);
+
+        expect(result.status, result.stderr).not.toBe(0);
+        expect(result.stderr.split(STAMP_ORDER_FAILED)).toHaveLength(2);
+      },
+    );
+
+    it(
+      "takes a run of commits pushed straight to main as one change",
+      { timeout: MIGRATION_GATE_TIMEOUT_MS },
+      () => {
+        // git cannot say where one direct push ended and the next began, so the
+        // two commits are one change, as the size ratchets take them, and the
+        // second one's earlier stamp is not held against the first.
+        const fixture = mainWithOneMigration();
+        branchAdding(fixture, "pull-request", "last-judged", ["20990102000000_pull_request"]);
+        mergeIntoMain(fixture, "pull-request");
+        fixture.addMigration("20990107000000_pushed_first");
+        fixture.commit("pushed straight to main");
+        fixture.addMigration("20990106000000_pushed_second");
+        fixture.commit("pushed straight to main, same push");
+
+        const result = runGate(fixture, "last-judged", ["--main-push"]);
+
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.stderr).toContain(
+          "The 2 change(s) main took since the base were each judged on their own as well.",
+        );
+
+        // A merge after the run is a change of its own, and is held against it.
+        branchAdding(fixture, "late", "last-judged", ["20990105000000_stamped_before_the_run"]);
+        mergeIntoMain(fixture, "late");
+
+        const withTheMerge = runGate(fixture, "last-judged", ["--main-push"]);
+        expect(withTheMerge.status, withTheMerge.stderr).not.toBe(0);
+        expect(withTheMerge.stderr).toContain(
+          "added migration    : 20990105000000_stamped_before_the_run",
+        );
+        expect(withTheMerge.stderr).toContain("newest on the base : 20990107000000_pushed_first");
+      },
+    );
+
+    it(
+      "judges the range together, and says so, when the base is not on HEAD's first-parent history",
+      { timeout: MIGRATION_GATE_TIMEOUT_MS },
+      () => {
+        // A branch that has merged main in, judged from main: main's tip is the
+        // merge's second parent, so the commits since it are not a line of
+        // merges into main. The size ratchets judge such a range as one change
+        // too. The whole-range comparison still runs, and still fails a stale
+        // stamp.
+        const fixture = mainWithOneMigration();
+        branchAdding(fixture, "feature", "last-judged", ["20990107000000_feature"]);
+        git(fixture.root, "checkout", "--quiet", "main");
+        fixture.addMigration("20990105000000_sibling_merged_since");
+        fixture.commit("a sibling merges into main");
+        git(fixture.root, "checkout", "--quiet", "feature");
+        git(fixture.root, "merge", "--quiet", "--no-edit", "main");
+
+        const result = runGate(fixture, "main", ["--main-push"]);
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.stderr).toContain(JUDGED_TOGETHER);
+        expect(result.stderr).not.toContain("each judged on their own");
+
+        fixture.addMigration("20990104000000_stale_stamp");
+        fixture.commit("stamped before the sibling");
+
+        const stale = runGate(fixture, "main", ["--main-push"]);
+        expect(stale.status, stale.stderr).not.toBe(0);
+        expect(stale.stderr).toContain(STAMP_ORDER_FAILED);
+        expect(stale.stderr).toContain("added migration    : 20990104000000_stale_stamp");
+      },
+    );
+
+    it(
+      "splits a range into the same changes the size ratchets do",
+      { timeout: MIGRATION_GATE_TIMEOUT_MS },
+      () => {
+        // What one change is, is scripts/lib/main-push-budget.ts's rule. The
+        // gate restates it in bash because it runs before dependencies are
+        // installed, so the two are run over one history at each stage of it.
+        const splitByTheGate = (fixture: Fixture, base: string): number | "together" | null => {
+          const { stderr } = runGate(fixture, base, ["--main-push"]);
+          if (stderr.includes(JUDGED_TOGETHER)) return "together";
+          const counted = /The (\d+) change\(s\) main took since the base/.exec(stderr);
+          return counted ? Number(counted[1]) : null;
+        };
+        const splitByTheRatchets = (fixture: Fixture, base: string): number | "together" | null => {
+          const range = readMainPushRange(fixture.root, base);
+          if (range.kind === "changes") return range.changes.length;
+          if (range.kind === "unreadable") return null;
+          return range.note === null ? 1 : "together";
+        };
+
+        const fixture = mainWithOneMigration();
+        branchAdding(fixture, "first", "last-judged", ["20990102000000_first"]);
+        mergeIntoMain(fixture, "first");
+        expect(splitByTheGate(fixture, "last-judged")).toBe(1);
+        expect(splitByTheRatchets(fixture, "last-judged")).toBe(1);
+
+        fixture.addMigration("20990103000000_pushed_first");
+        fixture.commit("pushed straight to main");
+        fixture.addMigration("20990104000000_pushed_second");
+        fixture.commit("pushed straight to main, same push");
+        expect(splitByTheGate(fixture, "last-judged")).toBe(2);
+        expect(splitByTheRatchets(fixture, "last-judged")).toBe(2);
+
+        branchAdding(fixture, "second", "last-judged", ["20990105000000_second"]);
+        mergeIntoMain(fixture, "second");
+        fixture.addMigration("20990106000000_pushed_after");
+        fixture.commit("pushed straight to main, after the merge");
+        expect(splitByTheGate(fixture, "last-judged")).toBe(4);
+        expect(splitByTheRatchets(fixture, "last-judged")).toBe(4);
+
+        // From a base down a side branch that a merge brought in.
+        expect(splitByTheGate(fixture, "second")).toBe("together");
+        expect(splitByTheRatchets(fixture, "second")).toBe("together");
+      },
+    );
+
+    it(
+      "FAILS when git cannot read what one of the merges added",
+      { timeout: MIGRATION_GATE_TIMEOUT_MS },
+      () => {
+        const fixture = mainWithOneMigration();
+        branchAdding(fixture, "first-to-merge", "last-judged", ["20990103000000_first_to_merge"]);
+        branchAdding(fixture, "second-to-merge", "last-judged", ["20990105000000_second_to_merge"]);
+        const firstMerge = mergeIntoMain(fixture, "first-to-merge");
+        mergeIntoMain(fixture, "second-to-merge");
+
+        // The first merge's files, gone from this clone. The base and the
+        // checkout still compare, so only the one-at-a-time pass needs them.
+        const tree = git(fixture.root, "rev-parse", `${firstMerge}^{tree}`).trim();
+        rmSync(path.join(fixture.root, ".git", "objects", tree.slice(0, 2), tree.slice(2)));
+
+        const result = runGate(fixture, "last-judged", ["--main-push"]);
+
+        expect(result.status, result.stderr).not.toBe(0);
+        expect(result.stderr).toContain(MAIN_PUSH_FAILED);
+        expect(result.stderr).toContain("git diff failed");
+        expect(result.stderr).not.toContain("Migration stamp order check passed");
+      },
+    );
+  });
 });
 
 /**

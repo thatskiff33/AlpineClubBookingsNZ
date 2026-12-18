@@ -191,24 +191,35 @@ did. The fix is to rename the folder with a later timestamp and update any
 `docs/BLUE_GREEN_MIGRATION_SAFETY.tsv` row and test fixture that names it.
 
 It is measured at the merge base, not at the tip of the base branch. CI tests a
-pull request as its merge with the current base branch, so there the merge base
-is that tip and a stale branch fails. A local run on a stale branch passes until
-the branch merges the base branch in.
+pull request as the merge commit GitHub built for it, so there the merge base is
+the base branch as it stood when that merge was built: a branch cut before a
+sibling merged fails, and a sibling that merges after the run started is not in
+the comparison. A local run on a stale branch passes until the branch merges the
+base branch in.
 
-One case it does not prevent, and can miss. Branch protection does not require
-a branch to be up to date with `main`
-([CONTRIBUTING.md](../CONTRIBUTING.md#branch-protection)), so two pull requests
-that were each green against the `main` they saw can still merge out of order.
-`main`'s own run after the second merge fails then, but only when the run for
-the first merge finished this gate: the second merge is then judged from the
-first, and its migration sorts before the first's. When the second merge
-cancelled the first's run, both are judged together from the last judged `main`
-commit (INV-OPS-021), each against that commit's newest and not against each
-other, and the wrong order passes. The duplicate-stamp check has no such gap,
-because it reads the whole tree. So after two migration pull requests merge
-close together, compare their stamps with the order they merged in. A folder
-already on `main` may already be recorded by a database under that name, so ask
-the owner before renaming it.
+So a pull request's check cannot prevent every wrong order, and `main`'s own run
+catches what it misses. Branch protection does not require a branch to be up to
+date with `main` ([CONTRIBUTING.md](../CONTRIBUTING.md#branch-protection)), so
+two pull requests that were each green against the `main` they saw can still
+merge with the later one stamped earlier. On a push to `main` CI passes
+`--main-push`, and the script then also judges each change `main` took since the
+last judged commit (INV-OPS-021) on its own: what that change added, against the
+newest migration `main` held just before it. A merge stamped before the one that
+landed ahead of it fails, whether the earlier merge's run finished or was
+cancelled and both are judged in one run. A change is what the size ratchets
+take as one ([MAINTENANCE.md](MAINTENANCE.md#file-size-budget-ratchet)): a merge commit on
+`main`'s first-parent history, or a run of commits pushed straight to `main`
+between merges. What one change brings is never compared within itself, so an
+epic landing as one merge passes.
+
+That is detection after the merge, not prevention. The run goes red once, and
+the next push is judged from that commit, so read the failure when it appears.
+The folder is already on `main` and a database may have recorded it under that
+name, so ask the owner before renaming it. Two limits remain. A base that is not
+on `main`'s first-parent history cannot be split into changes: the range is then
+judged together, as before, and the run says so. And the flag is only for a push
+to `main`: a pull request's commits and an epic's children are one deploy, so
+they are never taken one at a time.
 
 For a child of `epic/<n>` the merge base with `origin/main` is the last `main`
 commit the epic contains, and every epic migration counts as added. Added
@@ -344,7 +355,7 @@ The deploy gate only inspects migrations still pending against the target databa
 - a migration the change ADDS is a `phase=contract` whose `previous_expand_release` names a migration the change also adds — an expand and its own contract in one deploy (#3002). It compares against `--base`, default `origin/main`, and fails closed rather than guessing when it cannot read that base. See "The expand/contract half is ENFORCED" above for the acknowledgement marker that covers a deliberate windowed drop,
 - any ledger row's `previous_expand_release` names a migration that does not exist — a typo there silently disables the check above for that row,
 - a new migration reuses an existing timestamp prefix. Prisma orders migrations by folder name, so a duplicate prefix sorts ambiguously. The historical duplicate prefixes that predate this gate are grandfathered in the script; any new collision fails CI, or
-- a migration the change ADDS does not sort strictly after the newest migration already on the base. It uses the same `--base` and the same added set as the expand/contract check, and fails closed in the same cases. The failure names the added folder and the base's newest one; re-stamp the added folder with a later timestamp. See "Stamp order is enforced too" above for why it is measured at the merge base and how it treats an epic's children.
+- a migration the change ADDS does not sort strictly after the newest migration already on the base. It uses the same `--base` and the same added set as the expand/contract check, and fails closed in the same cases. The failure names the added folder and the base's newest one; re-stamp the added folder with a later timestamp. On a push to `main` it also judges each change `main` took since the last judged commit on its own (`--main-push`). See "Stamp order is enforced too" above for why it is measured at the merge base and how it treats an epic's children.
 
 Add the ledger row (and, for destructive changes, follow the expand/contract sequence above) in the same pull request that adds the migration.
 
