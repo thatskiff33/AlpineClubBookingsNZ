@@ -208,6 +208,10 @@ describe("verify_least_privilege_role_grants", () => {
     expect(unreachable.stderr).toContain("Could not check the least-privilege role grants");
   });
 
+  // Also the census that ties the script's append-only table list to
+  // APPEND_ONLY_RELATIONS (INV-SSOT): DEPLOY_GRANTS_CHECK_SQL builds its IN list
+  // from the constant, so a table added to the constant only, or dropped from
+  // the script only, fails here. Do not add a second list-equality test.
   it("carries exactly DEPLOY_GRANTS_CHECK_SQL, the one definition (N3)", () => {
     const block = script.slice(
       script.indexOf("# BEGIN least-privilege-grants-check"),

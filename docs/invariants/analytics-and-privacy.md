@@ -363,7 +363,7 @@ stay `admin`; reopening is a fresh owner decision).
 
 What an AI Diagnostics question sends to the third-party AI model provider from
 the operator's own screen, and which controls do — and do not — govern it. Owner
-decision of 13 August 2026 (#2816). The two per-question consent ticks are NOT
+decision of 13 August 2026 (#2816). The two consent ticks are NOT
 the gate on the page's view state: a Diagnostics operator's **applied page
 filters and typed free-text search travel to the provider on every Diagnostics
 question, ungated by either tick**.
@@ -387,7 +387,7 @@ question, ungated by either tick**.
 
 - **The two ticks govern a different boundary.** The **record-details tick**
   (`allowRecordPersonalDetails` → the selector's `includeSensitiveRecord`) governs
-  whether the identifying fields of the one selected record are re-read and
+  whether a question's records' names, emails and typed text are read and
   disclosed; the **people-search tick** (`allowPeopleSearch`) governs whether the
   answer loop's tools may search for people and records. Neither governs the
   page-filter/search view context. A control sitting directly above something it

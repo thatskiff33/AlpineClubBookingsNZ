@@ -1283,7 +1283,7 @@
       "count": 2
     },
     "design-system/no-raw-input": {
-      "count": 2
+      "count": 1
     }
   },
   "src/components/help-widget/help-chat-thread.tsx": {

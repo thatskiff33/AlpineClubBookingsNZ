@@ -67,6 +67,7 @@ import "server-only";
 import { z } from "zod";
 
 import { BOOKING_REFERENCE_SHAPE, SHORT_BOOKING_ID_LENGTH } from "@/lib/booking-reference";
+import { DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX } from "../../consent-copy";
 import { defineDiagnosticsTool, type DiagnosticsToolEntry } from "../define";
 import {
   AMOUNT_CENTS,
@@ -329,7 +330,7 @@ const referenceSearch = defineDiagnosticsTool<ReferenceSearchArgs>({
   id: DIAGNOSTICS_FINANCE_PAYMENT_SEARCH_TOOL_ID,
   source: "select_only_sql",
   label: "Find a booking payment by reference",
-  description: `Finds a booking's payment record from ONE exact reference — a payment id, a booking id, the eight-character booking reference a member sees, a Stripe PaymentIntent, charge or refund id, an internet-banking reference, or a Xero invoice id or number. Use it FIRST: every other finance tool needs the exact payment or booking id this returns. Exact matches only — there are no partial, wildcard or blank searches, and it returns at most ${FINANCE_SEARCH_ROW_LIMIT} rows, newest first. Each row carries the payment and booking ids, the booking reference, the payment status and source, the amounts in integer cents, whether a Stripe or Xero linkage exists, the Xero invoice number, the internet-banking reference, whether it was settled by hand, and when it was created and last changed. It returns no member name, email address or phone number. ${FINANCE_DESCRIPTION_TAIL}`,
+  description: `Finds a booking's payment record from ONE exact reference — a payment id, a booking id, the eight-character booking reference a member sees, a Stripe PaymentIntent, charge or refund id, an internet-banking reference, or a Xero invoice id or number. A payment found by any of these except an internet-banking reference can then be read by the other finance tools — at most ${DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX} records found by search per question, counting every search; a payment found by an internet-banking reference CANNOT, and neither can a payment this search did not return. It is the PAYMENT that joins, not its booking. Exact matches only — there are no partial, wildcard or blank searches, and it returns at most ${FINANCE_SEARCH_ROW_LIMIT} rows, newest first. Each row carries the payment and booking ids, the booking reference, the payment status and source, the amounts in integer cents, whether a Stripe or Xero linkage exists, the Xero invoice number, the internet-banking reference, whether it was settled by hand, and when it was created and last changed. It returns no member name, email address or phone number. ${FINANCE_DESCRIPTION_TAIL}`,
   requiredAreas: ["finance"],
   evidenceScope: `Booking payment records matching ONE exact reference. ${SEARCH_SCOPE_TAIL} ${STORED_EVIDENCE_DISCLOSURE}`,
   argsSchema: referenceSearchArgsSchema,
@@ -348,6 +349,27 @@ const referenceSearch = defineDiagnosticsTool<ReferenceSearchArgs>({
   // internet-banking reference into the exact payment id every other finance tool
   // needs. See `operatorOnly` in `define.ts` for the gate.
   operatorOnly: true,
+  // Every arm but one names a record by an identifier the platform or a provider
+  // minted, so its hit joins the question (owner decision, 18 Dec 2026, ALP-945).
+  // An internet-banking reference is text the PAYER typed — a surname, as often as
+  // not — and a hit found by one is a record nobody named. WRITTEN OUT rather than
+  // "every kind but bank_reference", so a kind added later joins nothing until
+  // somebody decides it should.
+  searchHitRefs: {
+    field: "paymentRef",
+    kind: "payment",
+    armArgKey: "referenceKind",
+    exactArms: [
+      "payment_id",
+      "booking_id",
+      "booking_reference",
+      "stripe_payment_intent",
+      "stripe_charge",
+      "stripe_refund",
+      "xero_invoice_id",
+      "xero_invoice_number",
+    ],
+  },
 });
 
 const amountSearchArgsSchema = z
