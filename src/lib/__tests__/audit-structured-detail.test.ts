@@ -710,6 +710,7 @@ describe("who the recovered detail reaches (#2704 with #2695)", () => {
       createdAt: new Date("2026-06-01T00:00:00.000Z"),
       audience: "member",
       payment: null,
+      paymentTaken: null,
       modifications: [],
       refundRequests: [],
       auditLogs: [

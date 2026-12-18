@@ -65,7 +65,7 @@ import {
 } from "lucide-react";
 import {
   getCancellationSettlementBreakdown,
-  getPaymentDisplayStatus,
+  getPaymentListRowDisplayStatus,
   type CancellationCreditEntry,
 } from "@/lib/payment-status-display";
 import Link from "next/link";
@@ -238,6 +238,8 @@ interface PaymentRow {
     latestOperationAt: string | null;
   };
   settlementKind: string;
+  /** ALP-941: `bookingPaymentTaken`'s answer for the row's booking, worked out by the payments service. */
+  paymentTaken: boolean;
   /** #4911: the cardholder disputes on this payment, newest first. */
   disputes?: Array<{ stripeDisputeId: string; status: StripeDisputeStatus; amountCents: number }>;
   booking: {
@@ -1168,12 +1170,7 @@ export default function PaymentsPage() {
                 p.id,
                 currentPaymentsPath
               );
-              const displayStatus = getPaymentDisplayStatus({
-                bookingStatus: p.booking.status,
-                paymentStatus: p.status,
-                refundedAmountCents: p.refundedAmountCents,
-                credits: p.booking.creditsFromCancellation,
-              });
+              const displayStatus = getPaymentListRowDisplayStatus(p);
               const settlement = getCancellationSettlementBreakdown(
                 p.refundedAmountCents,
                 p.booking.creditsFromCancellation

@@ -9,6 +9,7 @@ import { isDepositSettledPayment } from "@/lib/deposit-settle";
 import {
   isManualSettleFromPaymentStatus,
   MANUAL_CAPTURED_PAYMENT_REFUSAL, bookingAmountOwedCents } from "@/lib/booking-payment-state";
+import { manualPaymentStatusRefusal } from "@/lib/manual-payment-status-refusal";
 import { CAPTURED_NOT_FULLY_REFUNDED_TRANSACTION_STATUS_LIST } from "@/lib/payment-transaction-status";
 import { isAdditionalAmountUncollected } from "@/lib/unpaid-finished-stays";
 import type { BookingManualPaymentState } from "@/components/admin/booking-manual-payment-controls";
@@ -145,7 +146,7 @@ export async function getBookingManualPaymentState(
   } else if (booking.status === BookingStatus.PAID) {
     markPaidBlockedReason = "This booking is already paid.";
   } else if (!PAYABLE_STATUSES.includes(booking.status)) {
-    markPaidBlockedReason = `This booking cannot be paid from status ${booking.status}.`;
+    markPaidBlockedReason = manualPaymentStatusRefusal(booking.status);
   } else if (booking.organiserSettled) {
     markPaidBlockedReason =
       "This booking was settled as part of a group booking — record the payment against the group settlement instead.";
