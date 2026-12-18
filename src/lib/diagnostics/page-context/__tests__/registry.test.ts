@@ -21,7 +21,9 @@ import {
 import type { StuckStateSeverity } from "@/lib/stuck-state-dashboard";
 
 import { stripComments } from "@/lib/__tests__/support/strip-comments";
+import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
+import { DIAGNOSTICS_MEMBER_NO_BUTTON_HINT } from "../../consent-copy";
 import {
   DIAGNOSTICS_PAGE_CONTEXT_ROUTES,
   DIAGNOSTICS_PAGE_ERROR_CODES,
@@ -276,5 +278,92 @@ describe("every registry pathname is a page an operator can stand on (#2812)", (
         `${row.key} names ${row.pathname}, whose page.tsx never returns JSX — a redirect/notFound shim or null-only page no operator is ever on (#2812's bug, generalised)`,
       ).toBe(true);
     }
+  });
+});
+
+describe("a row's record button is declared where a page renders one (ALP-945)", { timeout: CENSUS_TIMEOUT_MS }, () => {
+  /**
+   * The answer's provenance line sends an operator to the "Ask diagnostics about"
+   * button only on a page whose row says it has one (`recordButton`). A record kind
+   * does not say that — the members list declares one and renders no button — so the
+   * line used to point at a control that was not on the screen.
+   *
+   * A census, because the button is rendered by pages and panels this registry never
+   * imports: every source file that renders `DiagnosticsRecordButton` is listed here
+   * beside the row it belongs to, and the rows that claim a button are exactly those.
+   * Adding the button to another list fails the first assertion until its row is
+   * named, and the second until that row declares it.
+   */
+  const RECORD_BUTTON_SOURCES: Record<string, string> = {
+    "src/app/(admin)/admin/booking-desk/bookings/page.tsx": "admin.bookings",
+    "src/app/(admin)/admin/booking-desk/waitlist/page.tsx": "admin.waitlist",
+    "src/app/(admin)/admin/finance/payments/page.tsx": "admin.payments",
+    "src/components/admin/booking-requests/booking-approvals-panel.tsx":
+      "admin.booking-requests",
+  };
+
+  function sourcesRendering(tag: string): string[] {
+    const found: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (entry.name === "__tests__" || entry.name === "node_modules") continue;
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walk(full);
+        } else if (entry.name.endsWith(".tsx")) {
+          const source = stripComments(fs.readFileSync(full, "utf8"));
+          if (source.includes(tag)) {
+            found.push(path.relative(process.cwd(), full).split(path.sep).join("/"));
+          }
+        }
+      }
+    };
+    walk(path.join(process.cwd(), "src"));
+    return found.sort();
+  }
+
+  it("lists every source that renders the button, beside its row", () => {
+    expect(sourcesRendering("<DiagnosticsRecordButton")).toEqual(
+      Object.keys(RECORD_BUTTON_SOURCES).sort(),
+    );
+  });
+
+  it("declares the button on exactly those rows, and only where a row takes a record", () => {
+    const declared = DIAGNOSTICS_PAGE_CONTEXT_ROUTES.filter(
+      (row) => row.recordButton,
+    );
+    expect(declared.map((row) => row.key).sort()).toEqual(
+      [...new Set(Object.values(RECORD_BUTTON_SOURCES))].sort(),
+    );
+    for (const row of declared) {
+      expect(row.recordKind, row.key).not.toBeNull();
+      // A record the address names needs no button, and its page has none.
+      expect(row.pathname, row.key).not.toMatch(/\[[^\]]+\]/);
+    }
+  });
+
+  it("leaves the member as the one record kind with no button on any list", () => {
+    // The sentences that send an operator to the record button end with
+    // `DIAGNOSTICS_MEMBER_NO_BUTTON_HINT`: "a member has no button: ask from that
+    // member's own page". This is that claim, read from the rows. Give the members
+    // list a button, or add a kind that has none, and the hint has to change with it.
+    const kinds = new Set(
+      DIAGNOSTICS_PAGE_CONTEXT_ROUTES.flatMap((row) =>
+        row.recordKind ? [row.recordKind] : [],
+      ),
+    );
+    const withButton = new Set(
+      DIAGNOSTICS_PAGE_CONTEXT_ROUTES.filter((row) => row.recordButton).map(
+        (row) => row.recordKind,
+      ),
+    );
+    expect([...kinds].filter((kind) => !withButton.has(kind))).toEqual(["member"]);
+    // And the member does have the page the hint sends the operator to.
+    expect(
+      DIAGNOSTICS_PAGE_CONTEXT_ROUTES.some(
+        (row) => row.recordKind === "member" && /\[[^\]]+\]/.test(row.pathname),
+      ),
+    ).toBe(true);
+    expect(DIAGNOSTICS_MEMBER_NO_BUTTON_HINT).toContain("member");
   });
 });

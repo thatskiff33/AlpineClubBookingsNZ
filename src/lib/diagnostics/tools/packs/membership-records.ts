@@ -215,15 +215,15 @@
  * from a closed server-owned map anyway.
  *
  * ADR-004's PER-INVOCATION OPT-IN FOR PERSONAL DATA IS ENFORCED (AID-7a, #2785).
- * `surfacesPersonalData` is set truthfully on every entry below, and it is now the
- * trigger for `invoke.ts` gate 4b: such an entry runs only when the operator ticked
- * personal details AND this investigation covers the record it names. Each entry
- * therefore also declares which record that is, and `member_record_audit_history`
- * — which surfaces no personal fields — declares one too, because reading ONE named
- * record's history is bounded by the investigation whether or not the row carries a
- * name. That sits on top of what always bounded this pack: the AND-ed area check,
- * the fixed statements, the column grant, the per-session call ceiling and the
- * audit row.
+ * `surfacesPersonalData` is set truthfully on every entry below, and it is the
+ * trigger for `invoke.ts` gate 4b: such an entry runs only when this investigation
+ * covers the record it names and — for a `names_or_free_text` entry (ALP-945) —
+ * the operator ticked personal details. Each entry therefore also declares which
+ * record that is, and `member_record_audit_history` — which surfaces no personal
+ * fields — declares one too: reading ONE named record's history is bounded by the
+ * investigation whether or not the row carries a name. That sits on top of what
+ * always bounded this pack: the AND-ed area check, the fixed statements, the column
+ * grant, the per-session call ceiling and the audit row.
  */
 
 import "server-only";
@@ -472,8 +472,11 @@ const memberSummary = defineDiagnosticsTool<MemberIdArgs>({
   // be `hutLeaderEligible`, which has its own answer in the lodge tools.
   //
   // A name, an email address and a member id, so ADR-004 §1's personal-details
-  // tick is required here (`invoke.ts` gate 4b, AID-7a #2785).
+  // tick is required here (`invoke.ts` gate 4b, AID-7a #2785) — and still is after
+  // the owner's 18 Dec 2026 decision (ALP-945), which kept the tick for exactly
+  // this: choosing the member lets the assistant read their state, not their name.
   surfacesPersonalData: true,
+  personalDetail: "names_or_free_text",
   consentRecordKind: "member",
   consentRecordArgKey: "memberId",
   // The parents this member is a dependent of. `familyGroupRef` and
@@ -566,8 +569,12 @@ const memberSubscriptionState = defineDiagnosticsTool<MemberIdArgs>({
   // TEN fields. No name, no email address, no operator identity and no free
   // text — but the entry is keyed on a member id the caller supplied, and a
   // subscription row is a fact about a person's membership standing, so the
-  // declaration is true and ADR-004 §1's personal-details tick is required here.
+  // declaration is true.
   surfacesPersonalData: true,
+  // IDENTIFIERS ONLY (owner decision, 18 Dec 2026, ALP-945): refs, codes, dates and
+  // cents, so choosing the member is enough to read this and the personal-details
+  // tick is not needed. `requiresPersonalDetailsTick` in `personal-detail.ts` reads this class.
+  personalDetail: "identifiers_only",
   // No related ref: subscription rows carry the season, the status and the Xero
   // invoice number, and a Xero invoice is a provider record.
   consentRecordKind: "member",
@@ -761,8 +768,10 @@ const memberFamilyState = defineDiagnosticsTool<MemberIdArgs>({
   byteLimit: AID6B_BYTE_LIMIT,
   // Names, member ids and a member-supplied family-group name on every row —
   // OTHER PEOPLE's names, which is why the operator's tick copy says so in as many
-  // words. ADR-004 §1's personal-details tick is required here (gate 4b).
+  // words. ADR-004 §1's personal-details tick is required here (gate 4b), and stays
+  // required after the owner's 18 Dec 2026 decision (ALP-945).
   surfacesPersonalData: true,
+  personalDetail: "names_or_free_text",
   consentRecordKind: "member",
   consentRecordArgKey: "memberId",
   // Every row IS a family link — a partner, a parent or a dependent of the
@@ -935,8 +944,11 @@ const memberBookingSummary = defineDiagnosticsTool<MemberIdArgs>({
   byteLimit: AID6B_BYTE_LIMIT,
   // No person's name is projected — a lodge name is club-set text — but the entry
   // is keyed on a member id and every row is a fact about where that person slept.
-  // ADR-004 §1's personal-details tick is required here (gate 4b).
   surfacesPersonalData: true,
+  // TYPED TEXT, so the tick stays (ALP-945): `lodgeName` is whatever the club typed
+  // as the lodge's name and it comes back through the name helper as written. The
+  // class describes what the projection CAN return, not what a tidy club stores.
+  personalDetail: "names_or_free_text",
   consentRecordKind: "member",
   consentRecordArgKey: "memberId",
   // The bookings this member owns or is a guest on.

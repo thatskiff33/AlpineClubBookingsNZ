@@ -49,6 +49,13 @@ import { z } from "zod";
 import type { AdminPermissionArea } from "@/lib/admin-permissions";
 
 import {
+  assertPersonalDetailIsDeclared,
+  assertSearchHitRefsAreExact,
+  closedStringEnumOf,
+  type DiagnosticsPersonalDetailClass,
+  type DiagnosticsSearchHitRefs,
+} from "./personal-detail";
+import {
   READ_ONLY_SEAM_EXEMPTION_IDS,
   isReadOnlySeamExemptionId,
   type DiagnosticsReadOnlySeamDeclaration,
@@ -119,6 +126,13 @@ interface DiagnosticsToolSpecBase<TArgs> {
   /** True when a projected field can identify a person (ADR-004 §1 opt-in). */
   surfacesPersonalData: boolean;
   /**
+   * WHAT KIND of personal data this per-record entry's projection hands back (owner
+   * decision, 18 Dec 2026, ALP-945). REQUIRED on every entry that surfaces personal
+   * data AND names its record, refused on every other. Moving an entry to
+   * `identifiers_only` is a privacy decision: see `DiagnosticsPersonalDetailClass`.
+   */
+  personalDetail?: DiagnosticsPersonalDetailClass;
+  /**
    * The KIND of record this entry is about, when it is about exactly one and the
    * kind is the same on every invocation (AID-7a, #2785). With
    * `consentRecordArgKey` it is what lets the consent gate ask "did the operator
@@ -185,6 +199,12 @@ interface DiagnosticsToolSpecBase<TArgs> {
    * without any reviewer ever having weighed that as a consent decision.
    */
   relatedRecordRefs?: readonly DiagnosticsRelatedRecordRef[];
+  /**
+   * For a SEARCH entry: which projected field holds each hit's own record id, and
+   * which of the search's modes name one record exactly (owner decision, 18 Dec 2026,
+   * ALP-945). Valid on `operatorOnly` entries only: see `DiagnosticsSearchHitRefs`.
+   */
+  searchHitRefs?: DiagnosticsSearchHitRefs;
   /**
    * The REVIEWED reason an entry that takes a record-id-shaped required argument
    * nonetheless declares no consent record (#2785 delta review).
@@ -371,6 +391,10 @@ interface DiagnosticsToolEntryBase {
     kinds: Readonly<Record<string, DiagnosticsConsentRecordKind | null>>;
   };
   relatedRecordRefs?: readonly DiagnosticsRelatedRecordRef[];
+  /** See the spec field: names and typed text, or identifiers only. */
+  personalDetail?: DiagnosticsPersonalDetailClass;
+  /** See the spec field: which exact-search hits may join the investigation. */
+  searchHitRefs?: DiagnosticsSearchHitRefs;
   /** See the spec field: why this record-id-taking entry names no consent record. */
   consentRecordExemption?: string;
   /** See the spec field: a record SEARCH, gated on an operator act or their tick. */
@@ -605,6 +629,10 @@ function assertConsentDeclarationIsComplete<TArgs>(
       );
     }
   }
+  // Owner decision, 18 Dec 2026 (ALP-945): the personal-details class and a search's
+  // exact modes are declared, never defaulted. The rules live in `personal-detail.ts`.
+  assertPersonalDetailIsDeclared(spec, hasRecord);
+  assertSearchHitRefsAreExact(spec, isSearch);
 }
 
 /**
@@ -813,17 +841,8 @@ function assertConsentRecordKindMapIsExhaustive<TArgs>(
 ): void {
   const declaration = spec.consentRecordKindByArg;
   if (!declaration) return;
-  const property: unknown = spec.inputSchema.properties[declaration.argKey];
-  const values =
-    typeof property === "object" &&
-    property !== null &&
-    "enum" in property &&
-    Array.isArray((property as { enum: unknown }).enum)
-      ? ((property as { enum: unknown[] }).enum.filter(
-          (value): value is string => typeof value === "string",
-        ) as string[])
-      : null;
-  if (!values || values.length === 0) {
+  const values = closedStringEnumOf(spec, declaration.argKey);
+  if (!values) {
     throw new Error(
       `Diagnostics tool ${spec.id} declares consentRecordKindByArg on "${declaration.argKey}", but that argument's inputSchema declares no closed string enum. A kind selector that is not a closed list cannot be mapped exhaustively.`,
     );
@@ -867,6 +886,8 @@ export function defineDiagnosticsTool<TArgs>(
     consentRecordArgKey: spec.consentRecordArgKey,
     consentRecordKindByArg: spec.consentRecordKindByArg,
     relatedRecordRefs: spec.relatedRecordRefs,
+    personalDetail: spec.personalDetail,
+    searchHitRefs: spec.searchHitRefs,
     consentRecordExemption: spec.consentRecordExemption,
     operatorOnly: spec.operatorOnly,
     lowEntropyArgKeys: spec.lowEntropyArgKeys,

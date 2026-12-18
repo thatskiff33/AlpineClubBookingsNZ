@@ -641,6 +641,8 @@ export function HelpWidget({
                 pathname={pathname}
                 moduleEnabled={diagnostics.moduleEnabled}
                 recordId={diagnosticsRecord?.id}
+                recordSubject={diagnosticsRecord?.subject}
+                onClearRecord={clearDiagnosticsRecord}
                 publishedView={diagnosticsViewState ?? undefined}
               />
             ) : tab === "ask" ? (

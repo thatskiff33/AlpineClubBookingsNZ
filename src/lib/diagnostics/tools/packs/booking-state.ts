@@ -344,11 +344,16 @@ WHAT THIS DOES NOT COVER. A NEW-BOOKING policy-exception request lives in a diff
   byteLimit: AID6B_SINGLE_ROW_BYTE_LIMIT,
   // No name and no email — but the booking's owner member id identifies a person to
   // anyone who can resolve it, and the booking reference plus nights is per-person
-  // information. ADR-004's per-invocation opt-in applies, and this flag is what
-  // applies it: `invoke.ts` gate 4b refuses this entry unless the operator ticked
-  // personal details AND this investigation covers the booking it names (AID-7a,
-  // #2785). The declaration below says which record that is.
+  // information, so the flag is true and `invoke.ts` gate 4b bounds this entry to a
+  // booking this investigation covers (AID-7a, #2785). The declaration below says
+  // which record that is.
   surfacesPersonalData: true,
+  // IDENTIFIERS ONLY (owner decision, 18 Dec 2026, ALP-945): every field above is a
+  // record ref, a closed code, a date, a count, a boolean or an instant, so choosing
+  // the booking is enough to read this and the personal-details tick is not needed.
+  // `requiresPersonalDetailsTick` in `personal-detail.ts` is what reads this class; the
+  // registry census pins it and proves the projection hands back no name.
+  personalDetail: "identifiers_only",
   // ADR-004 §1's consent record (AID-7a, #2785). The related ref is the reason the
   // ledger exists: this entry's OWN scope text says the subscription blocker's
   // absence "says nothing about the owner's subscription; member_eligibility_state
@@ -446,9 +451,12 @@ ALLOCATION IS NOT CAPACITY. allocatedBedNights counts the bed-allocation rows th
   // refused capacity read is worse than a clipped listing that says it clipped.
   byteLimit: AID6B_WIDE_BYTE_LIMIT,
   // A booking reference and a set of nights is per-person information even without
-  // a name, so ADR-004 §1's personal-details tick is required here — see
-  // `booking_block_state` for how the flag and the declaration below drive gate 4b.
+  // a name, so the flag is true — see `booking_block_state` for how it and the
+  // declaration below drive gate 4b.
   surfacesPersonalData: true,
+  // Nights, counts and codes only: choosing the booking is enough (ALP-945; see
+  // `booking_block_state`).
+  personalDetail: "identifiers_only",
   // No related ref: this entry projects the booking, the lodge and per-night bed
   // counts, and a lodge is not a record kind consent is expressed in.
   consentRecordKind: "booking",
@@ -548,9 +556,13 @@ This is a MEMBER-scoped answer. Whether they are present on a particular night, 
   rowLimit: 1,
   byteLimit: AID6B_SINGLE_ROW_BYTE_LIMIT,
   // No name, no email, no phone — but a member id plus a membership and
-  // subscription standing is per-person information, so ADR-004 §1's
-  // personal-details tick is required here. See `booking_block_state`.
+  // subscription standing is per-person information, so the flag is true. See
+  // `booking_block_state`.
   surfacesPersonalData: true,
+  // Ids, codes, dates and one CLOSED server label (`lifecycleLabel`, the lifecycle
+  // classifier's own wording, never member text): choosing the member is enough
+  // (ALP-945; see `booking_block_state`).
+  personalDetail: "identifiers_only",
   // The member named by the argument, and nothing linked: every other projected
   // field is a state, a code or a count about that same person.
   consentRecordKind: "member",
