@@ -2792,7 +2792,7 @@ SQL
   fi
   if [ -n "$offending" ]; then
     echo "After the migrate, these relations fail the least-privilege grants check: $offending" >&2
-    echo "Each one is not owned by $migration_user, not readable by $app_user, a view $app_user could write through, or an append-only relation (BookingLedgerLine, AuditLog, the member-money journal) $app_user could change beyond INSERT." >&2
+    echo "Each one is not owned by $migration_user, not readable by $app_user, a view $app_user could write through, or an append-only relation $app_user could change beyond INSERT. An append-only relation holds records that are corrected by adding a row, never by rewriting one; the list is APPEND_ONLY_RELATIONS in src/lib/database-roles.ts." >&2
     echo "Re-run 'pnpm run db:provision-roles --apply' as the operator (DEPLOYMENT.md \"Least-privilege database roles\"), then deploy again." >&2
     return 1
   fi
