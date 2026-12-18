@@ -1212,11 +1212,11 @@ audit row; of two racing saves one is saved and the other answers 409, or
 503 when the database refuses the write as contended
 (`isSingletonUpsertContention`), never a blend. The preview's digest is a compare, not a claim:
 a fee that arrives after it only joins what the next pass queues. Against the
-poster: the claim is unchanged from PR 2a. A pass or handler reads the switch
-through `readStripeXeroPostingSwitch` (which also answers off until the
-capture release) at the start of each pass and after each claim, so a switch-off
-saved mid-run stops the next send, and a start date saved mid-run is picked
-up by the next pass. Neighbours reconciled: #5834 (PR 2a, the poster and its
+poster: the claim is unchanged from PR 2a. The switch is read only through
+`readStripeXeroPostingSwitch` (which also answers off until the capture
+release): by the enqueue pass once, at its start, and by the handler after it
+claims each operation, before any send. So a switch-off saved mid-run stops
+the next send, and a start date saved mid-run is picked up by the next pass. Neighbours reconciled: #5834 (PR 2a, the poster and its
 tables), #5792 (`saveStripeFeeTaxTreatment`, a different row). Proven by
 `stripe-xero-posting-settings.test.ts` and
 `xero-stripe-provider-postings.realdb.test.ts`.

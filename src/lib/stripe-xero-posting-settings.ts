@@ -181,6 +181,8 @@ async function readStartBlockers(input: { postFrom: CalendarDate; stripeContactI
 
   // Fees are read from the stored balance records, so a start before the oldest of them would silently post less
   // than the treasurer was shown the date for. The first sweep reaches back days, not to any date asked for.
+  // The oldest record's own day is allowed though a sweep may hold only its later hours (the guide says to check):
+  // refusing it would bar a club's first Stripe day, which no earlier record can ever vouch for.
   const [sweep, oldest, zone] = await Promise.all([
     readLastEvidenceSweep(),
     prisma.stripeBalanceTransactionEvidence.aggregate({ _min: { stripeCreatedAt: true } }),

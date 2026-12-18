@@ -469,8 +469,9 @@ needs finance edit.
    missing), the **Stripe Bank Account**, **Stripe Fees** and **Stripe Payouts
    Bank Account** mappings on **Xero Setup**, the tax categories a
    GST-registered club's fees use (Exempt, and Sales tax on expenses when
-   Stripe's GST is recorded as input GST), the Stripe supplier contact, and a finished read of Stripe's balance records,
-   which the payments job makes by itself.
+   Stripe's GST is recorded as input GST), the Stripe supplier contact, and a
+   finished read of Stripe's balance records, which the payments job makes by
+   itself.
 2. **Choose the Stripe supplier contact.** Choose **Edit**, search your Xero
    contacts for Stripe and pick it. Every fee names this contact. Create it in
    Xero first if it is not there. This saves without a start date.
@@ -484,6 +485,8 @@ needs finance edit.
    a day on or after the start date would be counted twice, so choose a date
    you have not yet entered. The date cannot be earlier than the oldest Stripe
    record the app holds; the preview names that day if the date is too early.
+   The app may hold only the later part of that oldest day. If you start on
+   it, check Stripe for fees earlier that day and enter those by hand.
 5. **Read the preview.** **Show what would post** counts the fees, payouts and
    payout returns from that date, with their totals and Xero's lock date, and
    lists two groups to act on:
