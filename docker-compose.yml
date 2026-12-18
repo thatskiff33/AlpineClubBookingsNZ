@@ -137,14 +137,15 @@ x-app-environment: &app-environment
   # admin-managed DB-first (Admin > Email Messages / EmailMessageSetting).
   EMAIL_FROM: ${EMAIL_FROM}
   CRON_SECRET: ${CRON_SECRET}
-  # AI Diagnostics (#2374, ADR-007): a DEDICATED non-superuser SELECT-only role for
-  # the diagnostics tool substrate. Deliberately NOT derived from DATABASE_URL —
-  # `tac` above is a SUPERUSER, and the whole point of this credential is that the
-  # database itself makes a diagnostics read incapable of writing or of reading the
-  # encrypted credential store. Empty by default (the module ships off); provision
-  # with `pnpm run diagnostics:provision-role` and set it in the Compose .env.
-  # The app refuses every diagnostics read unless the server confirms the role is
-  # least-privilege, so an empty or wrong value degrades safely.
+  # AI Diagnostics (#2374, ADR-007 and its 18 Dec 2026 addendum): record lookups run
+  # as a DEDICATED non-superuser SELECT-only role, never as `tac` above (a
+  # SUPERUSER), so the database itself makes a diagnostics read incapable of writing
+  # or of reading the encrypted credential store. Usually EMPTY: every deploy creates
+  # or repairs the role `ai_diagnostics_ro`, whose password is derived from the app's
+  # own database password, and the app derives the same connection from DATABASE_URL.
+  # Set it only to name a role and password of your own; the deploy then repairs that
+  # role. The app refuses every record lookup unless the server confirms the role is
+  # least-privilege, so a missing or wrong role degrades safely.
   AI_DIAGNOSTICS_DATABASE_URL: ${AI_DIAGNOSTICS_DATABASE_URL:-}
   SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-}
   SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}

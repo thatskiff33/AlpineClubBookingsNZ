@@ -1,6 +1,6 @@
 # AI Diagnostics deployment and operator guide
 
-How a deployment turns AI Diagnostics on, and what it must provision first. AI
+How a deployment turns AI Diagnostics on, and what the deploy sets up for it. AI
 Diagnostics is an **optional, admin-only, default-off** module (epic
 [#2369](README.md)). Once it is on, find it at **Admin → Help & system → AI
 Diagnostics** (`/admin/system/ai-diagnostics`).
@@ -84,8 +84,10 @@ latent misconfiguration that would previously have gone unnoticed.
 
 ## Setup order
 
-1. **Provision the SELECT-only database role** (below) and set
-   `AI_DIAGNOSTICS_DATABASE_URL`.
+1. **Nothing to do for the SELECT-only database role.** Every deploy creates or
+   repairs it, and the app works out how to connect to it, so nobody edits `.env`
+   ([Provisioning](#provisioning)). Only record lookups use it; questions are
+   answered without it.
 2. **Enable the `aiDiagnostics` module.** This spends nothing by itself: readiness
    stays fail-closed, and no question is answered, until the key and a budget above
    zero are both saved. It comes before the key because the AI Diagnostics page,
@@ -107,9 +109,12 @@ so setup can be completed before the paid product is switched on). It spends
 nothing and returns no secret value.
 
 Readiness is **fail-closed**: `ready` is true only when the module is on, the
-dedicated key is stored and decryptable, the monthly budget is positive, and the
-SELECT-only role is **verified** least-privilege. Any fault while resolving those
-returns `ready: false` with a `resolve_error` blocker rather than throwing.
+dedicated key is stored and decryptable, and the monthly budget is positive. Any
+fault while resolving those returns `ready: false` with a `resolve_error` blocker
+rather than throwing. The SELECT-only role's state is reported **beside** that
+verdict and never changes it (`getDiagnosticsAskReadiness` in
+`src/lib/ai-diagnostics-config.ts`): a role that is missing or wrong refuses each
+record lookup, and nothing else ([Reading readiness](#reading-readiness)).
 
 `moduleEnabled` is **tri-state**: `true`, `false`, or `null` when the club's module
 settings could not be read at all — reported with a `module_flags_unreadable` blocker
@@ -129,12 +134,17 @@ PostgreSQL **superuser**. Diagnostics runs data-retrieval tools; if those ran on
 encrypted credential store, write, or escalate.
 [ADR-007](decisions/ADR-007-least-privilege-select-only-database-credential.md)
 therefore requires a **separate, non-superuser, SELECT-only** role, and the
-application **refuses to run any diagnostics read** without one. There is no
-fallback to `DATABASE_URL`.
+application **refuses every record lookup** (a `select_only_sql` tool call) without
+one. There is no fallback to the application's own role. When
+`AI_DIAGNOSTICS_DATABASE_URL` is empty, the app works out the role's connection
+from its own `DATABASE_URL`: the same server and database, the role
+`ai_diagnostics_ro`, and a password derived from the application's
+([Provisioning](#provisioning)). That names a different role with a different
+password; it never connects as the application.
 
 The refusal is not a configuration check that trusts the URL. The application asks
 the **server** what the connected role actually is and actually holds, and refuses
-every tool call unless the answer is the least-privilege shape ADR-007 requires:
+every record lookup unless the answer is the least-privilege shape ADR-007 requires:
 
 - it is the same role the connection string names (`current_user`, not the URL's
   claim);
@@ -169,7 +179,7 @@ That answer is **re-read from the server at least once a minute**, not cached fo
 life of the container. A role that was hand-edited back towards write access stops
 being accepted within a minute, and the readiness screen changes with it — no restart
 required. If the server cannot be asked, the role is not trusted: the state becomes
-`unverified` and every tool call is refused. It never hangs waiting, either.
+`unverified` and every record lookup is refused. It never hangs waiting, either.
 
 The connection string is also refused outright if it carries a query parameter that
 would override what was checked — `user`, `password`, `host`, `port`, `options`,
@@ -183,30 +193,101 @@ Ordinary parameters such as `sslmode` and `connection_limit` are unaffected.
 
 ### Provisioning
 
+**Every deploy creates or repairs the role; nobody runs a command or edits `.env`**
+(owner decision of 18 Dec 2026, recorded in the
+[ADR-007 addendum](decisions/ADR-007-least-privilege-select-only-database-credential.md#addendum-18-dec-2026-the-deploy-provisions-the-role)).
+In step 13 of `scripts/run-production-blue-green-deploy.sh`, straight after the
+migrations and the least-privilege grants check and before the new colour starts,
+`provision_ai_diagnostics_role` runs
+`scripts/diagnostics/provision-ai-diagnostics-role.ts --deploy` in the `migrate`
+container. It connects as the operator (`tac`, with `DB_PASSWORD`) and runs the
+same statements as the manual mode below, in one transaction.
+
+**Which role, and which password.** The one the app will use, worked out by the same
+function the app calls (`resolveDiagnosticsDatabaseUrl` in
+`src/lib/diagnostics/tools/derived-credential.ts`):
+
+- `AI_DIAGNOSTICS_DATABASE_URL` empty (the usual case): the role `ai_diagnostics_ro`,
+  whose password is HKDF-SHA256 of the application's database password under a fixed
+  label. The deploy reads that password the way `docker-compose.yml` builds the app's
+  `DATABASE_URL` (`APP_DB_PASSWORD`, else `DB_PASSWORD`); the running app derives the
+  same connection string from its own `DATABASE_URL`, on the same server and
+  database. Nothing about it is stored in `.env`.
+- `AI_DIAGNOSTICS_DATABASE_URL` set: the role and password it names, which keeps
+  working after an upgrade. Removing the line is optional; the deploy then switches to
+  the derived role.
+
+The deploy hands PostgreSQL a SCRAM-SHA-256 verifier rather than the password, so the
+password is never in a statement. It also writes a comment on the role with the time
+and the release, which the AI Diagnostics page shows as "Set up by the deploy on
+*date*, release *id*". The comment is only shown; whether the role is safe is decided
+by the privilege check every time.
+
+**It never fails a deploy.** The step prints exactly one outcome line, never a
+connection string, password or statement. Anything but success adds one line under
+the **DEPLOY COMPLETED WITH WARNINGS** banner at the end of the deploy, and the
+role's state shows on the AI Diagnostics page:
+
+| Outcome | What it means | What to do |
+| --- | --- | --- |
+| `created.` or `re-checked and repaired.` | The role holds exactly this release's grants. | Nothing. |
+| The deploy's database user may not create roles | That user lacks `CREATEROLE`, or may not change the role's grants. | Set the role up by hand (below) with a connection that may, then set `AI_DIAGNOSTICS_DB_PROVISION=off` so later deploys stop warning. |
+| Left alone because of `AI_DIAGNOSTICS_DATABASE_URL` | The line in `.env` is malformed, names no role, the application's own role or a role the deploy uses, carries a redirecting parameter, points at another server or database, has a role name the SQL cannot use, has a password under 20 characters or not printable ASCII, or names an existing role that can do more than read. The step's own line says which. | Remove the line from `.env` and deploy again, or correct it. |
+| Not set up, for any other reason | A connection or database failure; the step's line gives a SQLSTATE at most. Nothing was changed. | The next deploy tries again. |
+
+A warning also appears when `AI_DIAGNOSTICS_DATABASE_URL` is exported in the deploy's
+shell with a different value from `.env`, because Compose would hand the app the shell
+value: `unset` it and deploy again.
+
+**Switching the step off.** Set `AI_DIAGNOSTICS_DB_PROVISION=off` in `.env` (read by
+the deploy script, not passed to any container). The deploy prints one line in step 13
+saying the role was left as it is, adds no warning, and you look after the role
+yourself.
+
+#### Setting the role up by hand
+
+The manual mode is unchanged. Use it on a deployment that does not use the blue/green
+deploy script, with the step switched off, or when the deploy's database user may not
+create roles. It does not derive a password: you choose one and then set
+`AI_DIAGNOSTICS_DATABASE_URL` yourself.
+
+A club server has no Node or pnpm on the host, so run it in the `migrate` container,
+the way [`DEPLOYMENT.md`](../../DEPLOYMENT.md#switching-a-deployment-over-bluegreen)
+runs `db:provision-roles`. Export the values first; Docker reads each bare `-e NAME`
+from that environment, so no password appears on the command line:
+
+```bash
+export AI_DIAGNOSTICS_PROVISION_DATABASE_URL="postgresql://tac:<your-operator-password>@postgres:5432/tacbookings"
+export AI_DIAGNOSTICS_DB_PASSWORD=<a long random secret>   # openssl rand -hex 32
+# and, only if you need them: export AI_DIAGNOSTICS_DB_ROLE=… AI_DIAGNOSTICS_DB_PRESERVE_TEMP_ROLES=…
+docker compose --profile migrate run --rm --no-deps \
+  -e AI_DIAGNOSTICS_PROVISION_DATABASE_URL -e AI_DIAGNOSTICS_DB_PASSWORD \
+  -e AI_DIAGNOSTICS_DB_ROLE -e AI_DIAGNOSTICS_DB_PRESERVE_TEMP_ROLES \
+  migrate ./node_modules/.bin/tsx scripts/diagnostics/provision-ai-diagnostics-role.ts
+```
+
+From a checkout with dependencies installed, the same thing is:
+
 ```bash
 AI_DIAGNOSTICS_DB_PASSWORD='<a long random secret>' pnpm run diagnostics:provision-role
 ```
 
 Preview the exact statements without connecting (the password literal is replaced
-with a placeholder, so nothing secret is printed):
+with a placeholder, so nothing secret is printed) by adding `--dry-run` to either.
 
-```bash
-pnpm run diagnostics:provision-role --dry-run
-```
-
-The script needs a connection that may create roles: the application's own
-`DATABASE_URL` in the stock Compose stack, or `AI_DIAGNOSTICS_PROVISION_DATABASE_URL`
-for a deployment that keeps a separate DBA credential. A deployment that uses the
+The script needs a connection that may create roles: `AI_DIAGNOSTICS_PROVISION_DATABASE_URL`
+set to the operator connection, or the application's own `DATABASE_URL` when that is
+still the superuser. A deployment that uses the
 [least-privilege database roles](../../DEPLOYMENT.md#least-privilege-database-roles)
-(#4453) must use the latter, set to the operator connection: its `DATABASE_URL` is
-no longer a superuser. Those roles leave this one exactly as provisioned here.
+(#4453) must use the former: its `DATABASE_URL` is no longer a superuser. Those roles
+leave this one exactly as provisioned here.
 
 | Variable | Required | Meaning |
 | --- | --- | --- |
 | `AI_DIAGNOSTICS_DB_PASSWORD` | yes (not for `--dry-run`) | The new role's password. Minimum 20 characters, no backslash (it could end the SQL literal early on a server with `standard_conforming_strings` off; refused since #4453). Never printed or logged. |
 | `AI_DIAGNOSTICS_PROVISION_DATABASE_URL` | no | Connection that may create roles. Defaults to `DATABASE_URL`. |
 | `AI_DIAGNOSTICS_DB_ROLE` | no | Role name. Defaults to `ai_diagnostics_ro`. Refused if it equals the provisioning role, or if it is not a supported identifier (below). |
-| `AI_DIAGNOSTICS_DB_PRESERVE_TEMP_ROLES` | no | Comma-separated roles that must keep `TEMPORARY` on the database (see below). Defaults to the provisioning role, so a deployment whose **application** role name is unsupported must set this explicitly. |
+| `AI_DIAGNOSTICS_DB_PRESERVE_TEMP_ROLES` | no | Comma-separated roles that must keep `TEMPORARY` on the database (see below). Defaults to the provisioning role, so a deployment whose **application** role name is unsupported must set this explicitly. The deploy's step passes the operator, application and migration roles. |
 
 **Supported identifiers.** Every role and database name the script interpolates must
 be letters, digits and underscores only, starting with a letter or underscore, at most
@@ -224,8 +305,8 @@ Then set the connection string in the deployment environment (the Compose `.env`
 AI_DIAGNOSTICS_DATABASE_URL=postgresql://ai_diagnostics_ro:<your-password>@postgres:5432/tacbookings?connection_limit=3
 ```
 
-Compose passes it through to the app containers. Leave it empty and Diagnostics
-stays not-ready; there is no unsafe default.
+Compose passes it through to the app containers. Later deploys keep that role
+repaired with that password unless the step is switched off.
 
 ### What provisioning does
 
@@ -280,8 +361,8 @@ Diagnostics read" is answered by reading one file.
   in `public` — the one shape that would run with its owner's privileges. This
   schema's functions are all ordinary trigger functions, so the count is zero.
 
-**It is safe to re-run, and re-running is the intended path** for rotating the
-password and for picking up a new table grant. Because it is declarative, a re-run
+**It is safe to re-run, and every deploy re-runs it**, which is how a new table
+grant and a rotated password reach the role. Because it is declarative, a re-run
 also **removes** a grant, or a role membership, somebody added by hand — that is
 deliberate.
 
@@ -305,10 +386,12 @@ therefore requires `REVOKE TEMPORARY … FROM PUBLIC` and granting it back to th
 roles that should keep it.
 
 The stock Compose stack is unaffected — its app role is a superuser and bypasses
-privilege checks entirely. **A fork whose application role is not a superuser must
-list that role (and whoever runs migrations) in
-`AI_DIAGNOSTICS_DB_PRESERVE_TEMP_ROLES`** before provisioning, or those roles lose
-the ability to create temporary tables.
+privilege checks entirely. The deploy's step lists the operator, application and
+migration roles itself (`APP_DB_USER` and `MIGRATION_DB_USER` when set), granting
+back only those that exist. **Provisioning by hand, a fork whose application role is
+not a superuser must list that role (and whoever runs migrations) in
+`AI_DIAGNOSTICS_DB_PRESERVE_TEMP_ROLES`**, or those roles lose the ability to create
+temporary tables.
 
 ### What is deliberately not done
 
@@ -455,11 +538,13 @@ relation is one a shipped statement actually reads.
 The operator CLI prints the declared grants, columns and all, on every run and on
 `--dry-run`.
 
-**Upgrading to the AID-6B release is a two-step operation: deploy, then re-run
-`pnpm run diagnostics:provision-role`.** This release adds thirteen relations and
-widens `Member` from two columns to twenty-four, so until it is re-run the
-*previous* release's grants no longer match the declared allowlist and **every
-SQL-backed tool refuses, by design**.
+**Upgrading to the AID-6B release needed a second step: deploy, then re-run
+`pnpm run diagnostics:provision-role`.** Since ALP-944 every deploy runs it; the rest
+of this note still describes what readiness says about a role that has not been
+re-provisioned, for example with the deploy's step switched off. This release adds
+thirteen relations and widens `Member` from two columns to twenty-four, so until the
+role is re-provisioned the *previous* release's grants no longer match the declared
+allowlist and **every SQL-backed tool refuses, by design**.
 
 Which state readiness reports in the meantime depends on the stale role, and the
 precedence is worth knowing before an operator reads it as a smaller problem than it
@@ -485,53 +570,58 @@ the state is `over_privileged`. `under_provisioned` is reported only from an AID
 role, whose nine `AuditLog` columns this release leaves untouched and which is
 therefore a strict subset. Neither state is an incident: both refuse every SQL-backed
 tool, fail closed. Escalate as privilege drift only if the state is still
-`over_privileged` AFTER re-provisioning. That is
-ADR-007's deliberate friction, and it is the same step AID-6A and AID-6C each
-required. The three `server_owned` entries in AID-6B do not read through this
-credential and are unaffected, so a deployment that has not been re-provisioned can
-still be misread as partly working: check readiness rather than a single tool.
+`over_privileged` AFTER re-provisioning. The three `server_owned` entries in AID-6B do
+not read through this credential and are unaffected, so a deployment whose role has
+not been re-provisioned can still be misread as fully working: check `recordLookups`
+in readiness rather than a single tool.
 
-**The tool packs are now reachable, and the SELECT grant is what an operator
-provisions to let them read.** An earlier release note here said the packs shipped
-"dormant" with "no production call site" because there was no `/admin/ai-diagnostics`
-page — that was true up to AID-6C and is **false now**. AID-7 (#2378) shipped the
-surface: the admin page at `src/app/(admin)/admin/system/ai-diagnostics/page.tsx`, the ask
-route at `src/app/api/admin/ai-diagnostics/ask/route.ts`, and the bounded answer loop
+**The tool packs are now reachable, and the SELECT grant is what lets them read.** An
+earlier release note here said the packs shipped "dormant" with "no production call
+site" because there was no `/admin/ai-diagnostics` page — that was true up to AID-6C
+and is **false now**. AID-7 (#2378) shipped the surface: the admin page at
+`src/app/(admin)/admin/system/ai-diagnostics/page.tsx`, the ask route at
+`src/app/api/admin/ai-diagnostics/ask/route.ts`, and the bounded answer loop
 (`src/lib/diagnostics/answer/loop.ts`), which calls `invokeDiagnosticsTool` on every
 tool round the model asks for. An admin reaches it from the Help bubble on any admin
-screen. So when Diagnostics is enabled and provisioned, the packs are live, not
-dormant.
+screen. So when Diagnostics is enabled and its role is provisioned, the packs are
+live, not dormant.
 
 **What has NOT changed is the fail-closed framing, and it is the reason this is
-still safe.** The module ships **default-off**; every tool reads only through the
-dedicated **SELECT-only** role, verified least-privilege against the server on a
+still safe.** The module ships **default-off**; every record lookup reads only through
+the dedicated **SELECT-only** role, verified least-privilege against the server on a
 one-minute clock; and turning the product on is an explicit **owner action** —
-enable the module, store the dedicated key, set a positive budget, and run
-`pnpm run diagnostics:provision-role`. Until an operator does all four, the ask route
-refuses before a provider is ever contacted (readiness is fail-closed), and every
-tool call refuses independently of readiness because the credential gate is the
-control. Enabling the module alone authorises no spend and no read.
+enable the module, store the dedicated key and set a positive budget. Until an
+operator does all three, the ask route refuses before a provider is ever contacted
+(readiness is fail-closed). The role is the deploy's job, and every record lookup
+refuses on its own whenever the role is absent or wrong, because the credential gate
+is the control. Enabling the module alone authorises no spend and no read.
 
-So on an upgrade the **grant is still the production change to reason about**: after
-`pnpm run diagnostics:provision-role`, `ai_diagnostics_ro` holds SELECT on the
-thirteen relations AID-6B added and on a `Member` widened from two columns to
-twenty-four. The difference from the earlier note is only that a provisioned,
-enabled deployment can now *use* that grant through the shipped UI — which is the
-whole point of the release — rather than holding it against a feature that cannot
-yet reach it.
+So on an upgrade the **grant is still the production change to reason about**: once
+the role is re-provisioned, `ai_diagnostics_ro` holds SELECT on the thirteen relations
+AID-6B added and on a `Member` widened from two columns to twenty-four. Since the
+deploy applies it, the place to reason about it is the reviewed change to
+`SELECT_GRANTS`.
 
 ### Adding a relation grant later
 
 A tool pack (AID-6A/B/C) that needs a new relation adds its grant to `SELECT_GRANTS`
 in the same pull request as the tool — by **column** unless every column of the
-relation is appropriate diagnostics evidence. Upgrading to that release is therefore a
-two-step operation: deploy, then **re-run `pnpm run diagnostics:provision-role`**.
-ADR-007's deliberate friction is exactly this — a new relation becoming readable by
-Diagnostics is a visible, reviewed, operator action, not a side effect.
+relation is appropriate diagnostics evidence. The deploy that ships it re-provisions
+the role, so there is no second command. ADR-007's deliberate friction is that
+reviewed change in public code: a new relation becoming readable by Diagnostics is
+still visible and reviewed, never a side effect. Before ALP-944 an operator also
+re-ran the provisioning by hand after deploying.
 
-**Until you re-run it, the new tools will not work**: readiness reports
-`under_provisioned` (the role is safe but can read less than the allowlist declares) and
-the affected tool calls are refused. That is the intended failure, not a bug.
+**If the deploy's step was switched off or reported a warning, the new tools will not
+work**: readiness reports `under_provisioned` (the role is safe but can read less than
+the allowlist declares), `recordLookups` is `database_grants_missing`, and the
+affected record lookups are refused. That is the intended failure, not a bug. Deploy
+again, or [set the role up by hand](#setting-the-role-up-by-hand).
+
+**During the blue/green switch** the role holds the new release's grants before the
+new colour starts, while the old colour is still serving. When a release changes the
+column list, the old colour's own check no longer matches, so its record lookups refuse
+until cutover. Each refusal is per call and fail-closed, and nothing else is affected.
 
 Re-provisioning also **narrows**. PostgreSQL's `REVOKE` reference states that revoking
 a privilege on a table also revokes the corresponding column privileges, so a release
@@ -541,22 +631,49 @@ leaving the wider grant in place. The real-PostgreSQL proof asserts it by hand-g
 
 ### Rotating the password
 
-Re-run the script with a new `AI_DIAGNOSTICS_DB_PASSWORD`, then update
-`AI_DIAGNOSTICS_DATABASE_URL` and restart the app containers. The script re-asserts
-every restriction at the same time.
+**The derived password follows the application's.** With `AI_DIAGNOSTICS_DATABASE_URL`
+empty, rotate the application's database password as
+[`DEPLOYMENT.md`](../../DEPLOYMENT.md#switching-a-deployment-over-bluegreen) describes
+("Rotating a password"); the next deploy stores the new derived password before the
+new colour starts. There is no separate diagnostics password to rotate. Until cutover
+the old colour derives from the old application password, so its new diagnostics
+connections are refused at login and its record lookups refuse, per call.
+
+**With `AI_DIAGNOSTICS_DATABASE_URL` set**, change the password in it and deploy; the
+step sets the role's password to the new one, with the same window for the old colour.
+With the step switched off, re-run the manual mode with a new
+`AI_DIAGNOSTICS_DB_PASSWORD`, update `AI_DIAGNOSTICS_DATABASE_URL` and restart the app
+containers. Every run re-asserts every restriction at the same time.
 
 ## Reading readiness
 
-`GET /api/admin/ai-diagnostics/readiness` reports metadata only. The
-`databaseState` field says what to do next:
+`GET /api/admin/ai-diagnostics/readiness` reports metadata only. `ready` and
+`blockers` say whether a question can be asked (module, key and budget). Three fields
+beside them describe the SELECT-only role and **never change `ready`**:
+
+- `recordLookups`: `null` when record lookups work, otherwise the code each record
+  lookup is refused with right now (gate 6 in `src/lib/diagnostics/tools/invoke.ts`).
+  The wording is `DIAGNOSTICS_RECORD_LOOKUP_LIMIT_DESCRIPTIONS` in
+  `src/lib/ai-diagnostics-blockers.ts`, quoted by the AI Diagnostics page, the refused
+  call and the `diagnostics.readiness` tool alike.
+- `databaseState`: the detail behind it.
+- `databaseProvisioned`: when, and by which release, a deploy last set the role up
+  (`{ at, release }`), or `null` if none has.
+
+| `recordLookups` | Meaning | Operator action |
+| --- | --- | --- |
+| `null` | Record lookups work. | Nothing. |
+| `database_not_configured` | No usable connection for the role: it has not been set up yet, its password no longer matches, or `AI_DIAGNOSTICS_DATABASE_URL` is unusable as written. | Deploy (the step creates or repairs it), unless it is switched off or the deploy warned about `AI_DIAGNOSTICS_DATABASE_URL`. |
+| `database_grants_missing` | The role is safe but lacks grants this release needs. | Deploy again, or set it up by hand. |
+| `database_role_unsafe` | The role could not be confirmed as read-only: the server could not be asked, or it can do more than read. It is not used. | Read `databaseState`; the next deploy re-checks and repairs it. |
 
 | `databaseState` | Meaning | Operator action |
 | --- | --- | --- |
-| `not_configured` | `AI_DIAGNOSTICS_DATABASE_URL` is not set. Nothing was contacted. | Provision the role and set the variable. |
-| `misconfigured` | Set, but unusable as configured: not a valid `postgres://` URL, no username, it names the **same role** as `DATABASE_URL`, or it carries one of the refused query parameters above. | Fix the connection string; it must be the dedicated role, with no overriding parameters. |
-| `unverified` | Set, but the server could not be asked — unreachable host, bad password, connection limit, or no answer inside the probe deadline. The role is **not** trusted. | Fix connectivity or credentials, then re-check. |
-| `under_provisioned` | Reachable and otherwise safe, but missing at least one declared relation or column grant. | Re-run `pnpm run diagnostics:provision-role`, then re-check readiness. |
-| `over_privileged` | Reachable, and the role holds a privilege ADR-007 forbids, can read an undeclared relation or column, or is not the configured role. | Re-run provisioning and investigate privilege drift. If the role name does not match `current_user`, fix the string. |
+| `not_configured` | No connection string could be worked out (the app's `DATABASE_URL` has no password, or a parameter that redirects it), or the server refused the login because the role does not exist yet or its password no longer matches. | Deploy; if it persists, read the deploy's AI Diagnostics line. |
+| `misconfigured` | `AI_DIAGNOSTICS_DATABASE_URL` is written but unusable: not a valid `postgres://` URL, no username, the **same role** as `DATABASE_URL`, or one of the refused query parameters above. | Remove the line so the deploy uses the derived role, or correct it; then deploy. |
+| `unverified` | The server could not be asked — unreachable host, connection limit, or no answer inside the probe deadline. The role is **not** trusted. | Fix connectivity, then re-check. |
+| `under_provisioned` | Reachable and otherwise safe, but missing at least one declared relation or column grant. | Deploy again, or set it up by hand; then re-check readiness. |
+| `over_privileged` | Reachable, and the role holds a privilege ADR-007 forbids, can read an undeclared relation or column, or is not the configured role. | Deploy again and investigate privilege drift if it persists. A role named in `AI_DIAGNOSTICS_DATABASE_URL` that can write or create is left alone by the deploy. If the role name does not match `current_user`, fix the string. |
 | `verified` | The server itself confirmed the named role is a non-superuser that can only `SELECT`, and only from the declared allowlist. | Nothing. |
 
 The response never contains the connection string, the password, or the role name.
@@ -571,11 +688,11 @@ deliberately distinct:
 | `module_off` | The module settings were read, and AI Diagnostics is switched **off** in Admin → Club settings → Modules. | Switch the module on. |
 | `module_flags_unreadable` | The module settings could not be **read**, so whether the module is on is unknown (`moduleEnabled: null`). | Do **not** switch anything on — it may already be on. Investigate the settings read: a transient database timeout, or a deploy window where the running code expects a `ClubModuleSettings` column the database does not have yet. |
 
-Every state except `verified` blocks readiness, and every diagnostics tool call is
-refused independently of readiness — the credential gate is the control, and readiness
-is the operator-facing explanation of it. Both read the same server answer and age it
-out on the same one-minute clock, so the screen cannot report green while the executor
-refuses.
+No `databaseState` blocks readiness (until ALP-944 every state but `verified` did, so a
+role nobody had provisioned switched the whole product off). Each record lookup is
+refused on its own at the credential gate, which is the control; `recordLookups` is the
+operator-facing explanation of it. Both read the same server answer and age it out on
+the same one-minute clock, so the page cannot say "Working" while the executor refuses.
 
 ## Connection budget
 

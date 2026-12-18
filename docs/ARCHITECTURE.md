@@ -3989,18 +3989,20 @@ admin-permission requirement; the model chooses an entry by id and supplies
 arguments a `.strict()` schema has already accepted, which become positional
 parameters and nothing else. No code path concatenates caller text into SQL.
 
-**Reads run as a dedicated non-superuser role**, `AI_DIAGNOSTICS_DATABASE_URL`,
-never the application's Prisma client — the Compose app role is a PostgreSQL
-superuser, so reusing it would put a diagnostics query one bug away from the
-encrypted credential store (ADR-007). The credential is refused unless it is
+**Record lookups run as a dedicated non-superuser role** (`ai_diagnostics_ro`, or
+the one `AI_DIAGNOSTICS_DATABASE_URL` names), never the application's Prisma
+client — the Compose app role is a PostgreSQL superuser, so reusing it would put a
+diagnostics query one bug away from the encrypted credential store (ADR-007). The credential is refused unless it is
 present, parseable, and demonstrably not the application role; and the *role* is
 refused unless the server itself confirms it holds no superuser, `CREATEDB`,
 `CREATEROLE`, `REPLICATION`, `BYPASSRLS`, database `TEMPORARY`/`CREATE`, schema
 `CREATE`, file-reading function privilege, or escalating predefined-role
-membership. Provisioning is an operator step
-(`pnpm run diagnostics:provision-role`), not a migration: a database role is cluster
-state, needs a secret the schema must never contain, and its `SELECT` allowlist is
-declared in public code so "which tables can Diagnostics read" is answerable by
+membership. Provisioning is a deploy step
+(`scripts/diagnostics/provision-ai-diagnostics-role.ts --deploy`, after the
+migrations; `pnpm run diagnostics:provision-role` by hand), not a migration: a
+database role is cluster state, needs a secret the schema must never contain (the
+deploy derives it from the application's database password), and its `SELECT`
+allowlist is declared in public code so "which tables can Diagnostics read" is answerable by
 reading one file. The delivered support, booking/membership and finance packs
 (AID-6A/B/C, #2375–#2377) declare **26 relations and 243 columns**, every grant by
 column. `AuditLog` is limited to nine stable-code/correlation columns; credentials,

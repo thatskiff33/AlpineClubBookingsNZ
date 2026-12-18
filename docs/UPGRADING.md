@@ -301,6 +301,32 @@ What you do, after the deploy, only if the club takes card payments:
 
 A club with Stripe not configured has nothing to do: the task runs nothing.
 
+### AI Diagnostics' read-only database role is set up by every deploy
+
+Nothing to do after upgrading. Every deploy now creates or repairs the read-only
+database role AI Diagnostics uses for record lookups, in step 13 right after the
+migrations, and the role's password is derived from the app's own database password
+(owner decision of 18 Dec 2026). This replaces the manual re-provisioning step earlier
+releases asked for, such as
+[Re-provision the AI Diagnostics role after the upgrade (#5402)](#re-provision-the-ai-diagnostics-role-after-the-upgrade-5402).
+
+- **`AI_DIAGNOSTICS_DATABASE_URL` already in `.env`:** it keeps working, and the deploy
+  now repairs that role with that password. Removing the line is optional; the next
+  deploy then sets up the derived role instead.
+- **Never set up:** the first deploy creates the role; no `.env` change is needed.
+- **The step never fails a deploy.** A role it could not set up, or left alone, is
+  one line under the "DEPLOY COMPLETED WITH WARNINGS" banner at the end of the
+  deploy, and its state shows on **Admin → Help & system → AI Diagnostics**.
+  `AI_DIAGNOSTICS_DB_PROVISION=off` in `.env` switches the step off.
+- **The role no longer decides whether questions are answered.** A missing or wrong
+  role refuses only record lookups, and the page's **Record lookups** row says why.
+
+From now on, during a deploy that changes the role's columns or follows a change to
+the app's database password, the old colour's record lookups can be refused until
+cutover, because the role already holds the new grants and password. Each refusal is
+per lookup, and nothing else is affected. See
+[AI Diagnostics deployment → Provisioning](ai-diagnostics/deployment.md#provisioning).
+
 ---
 
 ## v0.14.0 → v0.15.0
@@ -496,7 +522,10 @@ date back; re-check `/privacy` after any import.
 ### Re-provision the AI Diagnostics role after the upgrade (#5402)
 
 **Who needs it.** A deployment that has AI Diagnostics turned on with its
-read-only database role (`AI_DIAGNOSTICS_DATABASE_URL`). Others can skip this.
+read-only database role (`AI_DIAGNOSTICS_DATABASE_URL`). Others can skip this. A
+release that includes
+[AI Diagnostics' read-only database role is set up by every deploy](#ai-diagnostics-read-only-database-role-is-set-up-by-every-deploy)
+does this for you.
 
 **What changes.** The booking search no longer reports a waitlist position,
 because positions are now read from the live queue and the stored column is

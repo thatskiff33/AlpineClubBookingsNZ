@@ -753,11 +753,11 @@ The checklist a reviewer should hold you to:
    field set for every row. A `Date` is not a flat scalar: a SQL entry formats its
    timestamps as text in SQL, and a server-owned one calls `.toISOString()`.
 6. Add the relation's grant to `SELECT_GRANTS` in `provision-role.ts` in the **same**
-   pull request — never a blanket `ALL TABLES IN SCHEMA` grant — and an operator
-   re-provisions as part of that upgrade. Grant **columns**, not the relation, unless
+   pull request — never a blanket `ALL TABLES IN SCHEMA` grant; the deploy that ships
+   it re-provisions the role. Grant **columns**, not the relation, unless
    every column of it is appropriate diagnostics evidence; the runtime self-check
    verifies the granted columns against the allowlist, so a grant that widens to the
-   whole table fails readiness closed.
+   whole table refuses every record lookup, fail closed.
 7. `surfacesPersonalData` is true if any projected field identifies a person. Since
    AID-7a (#2785) that flag is **enforced**, not merely declared: it is what makes
    the operator's personal-details tick a requirement for the entry. Separately —
