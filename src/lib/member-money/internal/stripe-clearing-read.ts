@@ -1,4 +1,4 @@
-import type { MemberMoneySide, Prisma } from "@prisma/client";
+import { PaymentSource, type MemberMoneySide, type Prisma } from "@prisma/client";
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import { eventKeyPrefixOf, memberMoneyEventKeys } from "./keys";
 
@@ -8,7 +8,8 @@ import { eventKeyPrefixOf, memberMoneyEventKeys } from "./keys";
  * inside the report's read-only snapshot.
  *
  * `kind` says what moved clearing, decided here beside the key builders so no
- * caller parses an event key: an R06 capture (`capture:<intent>`), an R12
+ * caller parses an event key: an R06 capture (`capture:<intent>`), a group
+ * receipt (`group-receipt:<settlement>`), an R12
  * refund (`refund:<refund>`), an R16 fee (`stripe-fee:<txn>`, #4520), an R17
  * payout or its return (`stripe-payout:<txn>`, `stripe-payout-return:<txn>`), or
  * anything else (a reversal of any, a capture keyed by its row, a kept capture). `reversesEventKey` names the event a
@@ -29,6 +30,7 @@ export interface StripeClearingLeg {
 /** Each prefix names one kind; none is a prefix of another (`stripe-payout:` is not of `stripe-payout-return:`). */
 const KIND_OF_PREFIX: ReadonlyArray<[string, StripeClearingLeg["kind"]]> = [
   [eventKeyPrefixOf(memberMoneyEventKeys.capture), "CAPTURE"],
+  [eventKeyPrefixOf(memberMoneyEventKeys.groupReceipt), "CAPTURE"],
   [eventKeyPrefixOf(memberMoneyEventKeys.refund), "REFUND"],
   [eventKeyPrefixOf(memberMoneyEventKeys.stripeFee), "FEE"],
   [eventKeyPrefixOf(memberMoneyEventKeys.stripePayout), "PAYOUT"],
@@ -81,6 +83,25 @@ export async function countStripeFeeInputGstDatedBetween(
   });
 }
 
+/**
+ * #4997: the input-GST cents a Stripe fee's R16 posted, in Stripe's sign (a
+ * debit, GST claimed on a fee Stripe kept, is positive; a credit, GST given back
+ * with a fee Stripe returned, negative), or null when the journal holds no R16
+ * for that balance transaction. The Xero fee poster claims exactly this, so
+ * Xero and the journal never disagree about a fee's GST.
+ */
+export async function readStripeFeeInputGstCents(
+  db: Pick<Prisma.TransactionClient, "memberMoneyEvent">,
+  balanceTransactionId: string,
+): Promise<number | null> {
+  const event = await db.memberMoneyEvent.findUnique({
+    where: { eventKey: memberMoneyEventKeys.stripeFee(balanceTransactionId) },
+    select: { journal: { select: { lines: { where: { account: "INPUT_GST" }, select: { side: true, amountCents: true } } } } },
+  });
+  if (!event?.journal) return null;
+  return event.journal.lines.reduce((sum, line) => sum + (line.side === "DEBIT" ? line.amountCents : -line.amountCents), 0);
+}
+
 export async function readStripeClearingLegs(db: Pick<Prisma.TransactionClient, "memberMoneyLine">): Promise<StripeClearingLeg[]> {
   const lines = await db.memberMoneyLine.findMany({
     where: { account: "STRIPE_CLEARING" },
@@ -103,4 +124,23 @@ export async function readStripeClearingLegs(db: Pick<Prisma.TransactionClient, 
     const kind = reversesEventKey ? "OTHER" : KIND_OF_PREFIX.find(([prefix]) => eventKey.startsWith(prefix))?.[1] ?? "OTHER";
     return { eventKey, reversesEventKey, kind, effectiveAt: journal.event.effectiveAt, currency: journal.currency, side, amountCents };
   });
+}
+
+/**
+ * The mapping from a group's current Stripe intent to its receipt key; existence is checked by the caller. It has
+ * one SQL twin, which cannot call it: the `GroupBookingSettlement` `EXISTS` clause in the candidate query of
+ * `readStripeProviderFactCandidates` (`provider-facts.ts`). `stripe-clearing-report.realdb.test.ts` pins that the
+ * two agree for both settlement sources; `stripe-provider-facts.test.ts` pins the clause's text.
+ */
+export async function readStripeGroupReceiptKeys(
+  db: Pick<Prisma.TransactionClient, "groupBookingSettlement">,
+  ids: readonly string[],
+): Promise<ReadonlyMap<string, string>> {
+  if (ids.length === 0) return new Map();
+  const settlements = await db.groupBookingSettlement.findMany({
+    where: { stripePaymentIntentId: { in: [...new Set(ids)] }, source: PaymentSource.STRIPE },
+    select: { id: true, stripePaymentIntentId: true },
+  });
+  return new Map(settlements.flatMap((row) => row.stripePaymentIntentId
+    ? [[row.stripePaymentIntentId, memberMoneyEventKeys.groupReceipt(row.id)] as const] : []));
 }

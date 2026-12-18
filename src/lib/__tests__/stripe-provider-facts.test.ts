@@ -51,6 +51,7 @@ describe("readStripeProviderFactCandidates payout start", () => {
     const db = {
       $queryRaw: async () => [{ id: "txn-1", kind: "FEE" }],
       stripeBalanceTransactionEvidence: { findMany: async () => [row] },
+      groupBookingSettlement: { findMany: async () => [] },
       memberMoneyEvent: { findMany: async ({ where }: { where: { eventKey: { in: string[] } } }) => {
         expect(where.eventKey.in).toContain(capture);
         return [{ eventKey: capture, journal: { reversedBy: { id: "rev" } } }];
@@ -59,6 +60,27 @@ describe("readStripeProviderFactCandidates payout start", () => {
     const result = await readStripeProviderFactCandidates(db as never, { limit: 10, currency: "NZD", payoutsFrom: row.stripeCreatedAt });
     expect(result.journalledEventKeys).toEqual(new Set([capture]));
     expect(result.reversedEventKeys).toEqual(new Set([capture]));
+  });
+
+  it("selects a group receipt fee and includes its journal key without a per-child capture", async () => {
+    const group = memberMoneyEventKeys.groupReceipt("settlement-1");
+    const row = { id: "txn-group", paymentIntentId: "pi-group", stripeRefundId: null };
+    const db = {
+      $queryRaw: vi.fn().mockResolvedValue([{ id: row.id, kind: "FEE" }]),
+      stripeBalanceTransactionEvidence: { findMany: vi.fn().mockResolvedValue([row]) },
+      groupBookingSettlement: { findMany: vi.fn().mockResolvedValue([{ id: "settlement-1", stripePaymentIntentId: "pi-group" }]) },
+      memberMoneyEvent: { findMany: vi.fn().mockResolvedValue([{ eventKey: group, journal: { reversedBy: null } }]) },
+    };
+    const result = await readStripeProviderFactCandidates(db as never, { limit: 10, currency: "NZD", payoutsFrom: null });
+    const [strings, ...values] = db.$queryRaw.mock.calls[0] as unknown as [TemplateStringsArray, ...unknown[]];
+    const sql = strings.join("") + values.map(sqlText).join("");
+    expect(sql).toContain('FROM "GroupBookingSettlement" s');
+    expect(sql).toContain('s."stripePaymentIntentId" = e."paymentIntentId"');
+    expect(sql).toContain("group-receipt:");
+    expect(db.memberMoneyEvent.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { eventKey: { in: expect.arrayContaining([group]) } },
+    }));
+    expect(result.journalledEventKeys).toEqual(new Set([group]));
   });
 
   it("leaves out ids this run already skipped or refused", async () => {

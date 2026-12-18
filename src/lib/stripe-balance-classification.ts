@@ -6,7 +6,8 @@
  *
  * Pure but for `readStripeClassificationIds`, its one read, and by Stripe id only: a transaction is matched to the journal through
  * the event key its own ids name (`capture:<intent>` for an R06 capture,
- * `refund:<refund>` for an R12 refund, from `memberMoneyEventKeys`), to a
+ * `refund:<refund>` for an R12 refund, from `memberMoneyEventKeys`), or through
+ * a group settlement's current intent to its group receipt, to a
  * payment the app did not create through an `UnrecognisedStripePayment` row's
  * intent or charge id, and to a dispute through Stripe's reporting category or
  * a `StripeDispute` row's id. Never by amount or time: two transactions of the
@@ -31,7 +32,7 @@
  * (`stripe-fee:<txn>`), reported beside the class as `fee`. The classes are
  * unchanged.
  */
-import { memberMoneyEventKeys } from "@/lib/member-money";
+import { memberMoneyEventKeys, readStripeGroupReceiptKeys } from "@/lib/member-money";
 import type { Prisma } from "@prisma/client";
 import type { StripeBalanceEvidenceRow } from "@/lib/stripe-balance-evidence";
 
@@ -62,6 +63,8 @@ export interface StripeBalanceClassificationContext {
   unrecognisedPaymentIds: ReadonlySet<string>;
   /** `StripeDispute.stripeDisputeId`s. */
   disputeIds: ReadonlySet<string>;
+  /** Group receipt event keys by the settlement's current Stripe PaymentIntent. */
+  groupReceiptKeys: ReadonlyMap<string, string>;
 }
 
 /**
@@ -94,16 +97,19 @@ export const STRIPE_TRANSACTION_TYPES = {
   payoutFailure: [...PAYOUT_FAILURE_TYPES] as readonly string[],
 };
 
+/** The reporting categories that make a transaction a dispute's, for a reader that leaves disputes out in SQL (#4997). */
+export const STRIPE_DISPUTE_REPORTING_CATEGORIES: readonly string[] = [...DISPUTE_CATEGORIES];
+
 /**
- * The `UnrecognisedStripePayment` and `StripeDispute` ids among `ids` (intent, charge or source ids), as the
+ * The group receipt keys, `UnrecognisedStripePayment` and `StripeDispute` ids among `ids` (intent, charge or source ids), as the
  * classification context holds them: the one read the clearing report and the fee and payout postings share.
  */
 export async function readStripeClassificationIds(
-  db: Pick<Prisma.TransactionClient, "unrecognisedStripePayment" | "stripeDispute">,
+  db: Pick<Prisma.TransactionClient, "unrecognisedStripePayment" | "stripeDispute" | "groupBookingSettlement">,
   ids: readonly string[],
-): Promise<Pick<StripeBalanceClassificationContext, "unrecognisedPaymentIds" | "disputeIds">> {
+): Promise<Pick<StripeBalanceClassificationContext, "unrecognisedPaymentIds" | "disputeIds" | "groupReceiptKeys">> {
   const wanted = [...new Set(ids)];
-  if (wanted.length === 0) return { unrecognisedPaymentIds: new Set(), disputeIds: new Set() };
+  if (wanted.length === 0) return { unrecognisedPaymentIds: new Set(), disputeIds: new Set(), groupReceiptKeys: new Map() };
   const unrecognised = await db.unrecognisedStripePayment.findMany({
     where: { OR: [{ stripePaymentIntentId: { in: wanted } }, { stripeChargeId: { in: wanted } }] }, select: { stripePaymentIntentId: true, stripeChargeId: true },
   });
@@ -111,6 +117,7 @@ export async function readStripeClassificationIds(
   return {
     unrecognisedPaymentIds: new Set(unrecognised.flatMap((row) => [row.stripePaymentIntentId, row.stripeChargeId].filter((id): id is string => Boolean(id)))),
     disputeIds: new Set(disputes.map((row) => row.stripeDisputeId)),
+    groupReceiptKeys: await readStripeGroupReceiptKeys(db, wanted),
   };
 }
 
@@ -148,6 +155,8 @@ export function classifyStripeBalanceTransaction(
   if (CHARGE_TYPES.has(type)) {
     const capture = keyOf(memberMoneyEventKeys.capture, paymentIntentId);
     if (capture && context.journalledEventKeys.has(capture)) return is("MEMBER_CAPTURE_JOURNALLED", { eventKey: capture, reversal: false });
+    const groupReceipt = paymentIntentId ? context.groupReceiptKeys.get(paymentIntentId) : undefined;
+    if (groupReceipt && context.journalledEventKeys.has(groupReceipt)) return is("MEMBER_CAPTURE_JOURNALLED", { eventKey: groupReceipt, reversal: false });
     if (unrecognised) return is("UNRECOGNISED_PAYMENT");
     return is(capture ? "MEMBER_CAPTURE_NOT_JOURNALLED" : "OTHER");
   }

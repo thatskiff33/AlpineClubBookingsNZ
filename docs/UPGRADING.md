@@ -327,6 +327,21 @@ cutover, because the role already holds the new grants and password. Each refusa
 per lookup, and nothing else is affected. See
 [AI Diagnostics deployment → Provisioning](ai-diagnostics/deployment.md#provisioning).
 
+### The Stripe fee and payout poster's tables, switched off (#4997)
+
+What changes: migration `20270114010000_stripe_xero_postings` adds the poster's
+switch (`StripeXeroPostingSettings`, off with no row or no start date) and its insert-only
+posting record (`StripeXeroPosting`), and the payments cron gains a
+`stripe-xero-postings` task that reports the poster as off. The Stripe Payouts
+Bank Account mapping (`memberReceiptsBankAccount`) appears on the Xero setup
+screen. Nothing is sent to Xero: no screen in this release turns the poster
+on. The draining colour never reads the new tables.
+
+What you do: nothing beyond the normal deploy. The migration narrows its own
+insert-only table, so a least-privilege install needs no provisioning step; if
+the deploy's grants check ever names `StripeXeroPosting`, re-run
+`pnpm run db:provision-roles --apply` and deploy again.
+
 ---
 
 ## v0.14.0 → v0.15.0

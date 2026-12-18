@@ -270,6 +270,9 @@ export const PRIVACY_RETENTION_CLASSIFICATION = {
   StripePayout: "non-personal",
   // The fee and payout posting switch names no person: on or off, and when payouts start (#4520).
   StripeProviderPostingSettings: "non-personal",
+  // #4997: the Xero poster's switch records who last changed it; a posting names only Stripe ids.
+  StripeXeroPostingSettings: "personal",
+  StripeXeroPosting: "non-personal",
   // ALP-653: an AI app's own registration names no person; a connection, its
   // codes and tokens are one member's; the settings carry who last saved them.
   McpClient: "non-personal",

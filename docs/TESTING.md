@@ -293,8 +293,13 @@ account:
    whether a line keeps a tax amount a cent away from Xero's own rounding,
    whether Xero trims a reference, the reference length limits, and whether
    the access token's `scope` claim lists the grant (`xero-granted-scopes.ts`
-   reads it). Until then `spendMoney`, `bankTransfer`, `lockedPeriodError` and
-   `reusedKeyError` are synthetic, and the refusal wording is invented.
+   reads it). Also record the organisation read (`GET /Organisation`) with a
+   period lock date and an end-of-year lock date set, to pin the wire shape of
+   `PeriodLockDate` and `EndOfYearLockDate` the poster's lock check reads
+   (#4997 PR 2), and whether an Exempt-mapped rate is accepted on a Spend Money
+   line. Until then `spendMoney`, `bankTransfer`, `lockedPeriodError` and
+   `reusedKeyError` are synthetic, the refusal wording is invented, and the
+   transport's organisation and tax-rate answers are synthetic too.
 3. Sanitise: keep only the fields the synthetic file pins, replace every
    provider id with the alias the fake mints (`invoice-1`, `intent-1`, and so
    on), and remove every name, email, tenant id, account id and token.
@@ -486,8 +491,9 @@ stay owned that is not measured.
   green. `MUTATION_TARGET_GLOBS` in `scripts/lib/money-modules.mjs` names the
   modules: the pure ledger planners (confirmation, edit, cancellation,
   settlement, credit), the balance and posting-key helpers, the write door's
-  validators, and the cancellation, refund-method and edit-refund hand-back
-  arithmetic. They are the ones a fast unit test can kill; the Prisma-facing
+  validators, the cancellation, refund-method and edit-refund hand-back
+  arithmetic, and the rule that reads whether a Xero refund credit note is
+  still owed. They are the ones a fast unit test can kill; the Prisma-facing
   `*-sync.ts` modules are exercised by real-database suites a mutation run has
   no database for. `MUTATION_TEST_FILES` names the suites it runs, through
   `vitest.stryker.config.mts`.

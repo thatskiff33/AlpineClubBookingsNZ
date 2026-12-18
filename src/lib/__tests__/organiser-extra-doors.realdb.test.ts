@@ -1,3 +1,14 @@
+import { readGroupSettlementCensus } from "@/lib/member-money/internal/group-receipt-census";
+import { memberMoneyEventKeys, postMemberMoneyEvent } from "@/lib/member-money";
+import { postOrganiserExtraReceipts, postMemberMergeTransfer } from "@/lib/member-money/doors";
+import { collectReceiptCredit, postBookingReceipts, readMergedDebtorBalances } from "@/lib/member-money/internal/booking-receipts";
+import { reverseMemberMoneyJournal } from "@/lib/member-money/internal/post";
+import { readMemberMoneyApplicationState } from "@/lib/member-money/internal/application-read";
+import { memberMoneyApplicationTotals } from "@/lib/member-money/internal/application-state";
+import { syncBookingLedgerSettlements } from "@/lib/booking-ledger-settlement-sync";
+import { ORGANISER_EXTRA_RECEIPT_REASON } from "@/lib/organiser-extra-state";
+import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
+import { memberMoneyTestContext, MEMBER_MONEY_TEST_TAX_ANCHOR } from "./support/member-money-fixtures";
 /**
  * Real-PostgreSQL proof for #4299 (`INV-PAY-148`, review finding F1): an edit
  * that raises the price of a place the group organiser paid for by Internet
@@ -27,6 +38,12 @@ import { raceSession } from "@/lib/__tests__/support/race-session-double";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
+
+vi.hoisted(() => {
+  if (process.env.RUN_CONCURRENCY_RACE_TESTS === "1" && process.env.CONCURRENCY_RACE_DATABASE_URL) {
+    process.env.DATABASE_URL = process.env.CONCURRENCY_RACE_DATABASE_URL;
+  }
+});
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -134,7 +151,6 @@ async function expectOrganiserBilledOnce(result: { additionalAmountCents: number
   () => {
     beforeAll(async () => {
       assertSafeRaceDbUrl(RACE_DB_URL, "organiser extra doors");
-      process.env.DATABASE_URL = RACE_DB_URL;
       ({ prisma } = (await import("@/lib/prisma")) as unknown as { prisma: PrismaClient });
       batchService = await import("@/lib/booking-batch-modification-service");
       dateService = await import("@/lib/booking-date-modification-service");
@@ -291,6 +307,307 @@ async function expectOrganiserBilledOnce(result: { additionalAmountCents: number
       await syncCash({ invoiceID: `${P}-extra`, amountPaid: 5, amountDue: 55, total: 60 });
       expect(await prisma.xeroSyncOperation.count({ where: { localId: { in: [BOOKING_ID, increase.id] }, entityType: "REVIEW" } })).toBe(0);
       expect((await prisma.payment.findUniqueOrThrow({ where: { bookingId: BOOKING_ID } })).amountCents).toBe(before.amountCents - 1_500);
+    });
+
+    describe("M6a extra receipt journal", () => {
+      const invoiceId = `${P}-journal-extra`;
+      const context = memberMoneyTestContext();
+      const booking = { bookingId: BOOKING_ID, lodgeId: LODGE_ID };
+      const debtor = { kind: "MEMBER" as const, memberId: JOINER_ID };
+      const invoice = (cents: number) => ({ invoiceID: invoiceId, amountPaid: cents / 100, amountDue: (20_000 - cents) / 100, total: 200 });
+      const rows = () => prisma.paymentTransaction.findMany({ where: { payment: { bookingId: BOOKING_ID }, reason: ORGANISER_EXTRA_RECEIPT_REASON }, orderBy: [...LEDGER_ROWS_OLDEST_FIRST] });
+      const journal = (key: string) => prisma.memberMoneyEvent.findUniqueOrThrow({ where: { eventKey: key }, include: { journal: { include: { reversedBy: true, lines: true, applications: true } } } });
+      const receipt = (id: string) => journal(memberMoneyEventKeys.organiserExtraReceipt(id));
+      const totals = () => prisma.$transaction(async (tx) => memberMoneyApplicationTotals(await readMemberMoneyApplicationState(tx, BOOKING_ID)));
+      async function active(chargeCents = 10_000) {
+        await prisma.$transaction((tx) => postMemberMoneyEvent(tx, context, {
+          kind: "CHARGE", eventKey: memberMoneyEventKeys.bookingCharge(BOOKING_ID), origin: "APP",
+          source: { kind: "BOOKING", id: BOOKING_ID, version: "test" }, reason: "Synthetic R01 for extra receipt",
+          obligations: [{ key: memberMoneyEventKeys.bookingCharge(BOOKING_ID), kind: "CHARGE", debtor, faceCents: chargeCents, evidence: {} }],
+          legs: [
+            { type: "amount", account: "MEMBER_RECEIVABLE", side: "DEBIT", amountCents: chargeCents, booking, debtor, obligationKey: memberMoneyEventKeys.bookingCharge(BOOKING_ID), evidence: {} },
+            { type: "revenue", account: "BOOKING_REVENUE", side: "CREDIT", grossCents: chargeCents, booking, chargeIdentity: `${BOOKING_ID}:extra-test`, taxAnchorDate: MEMBER_MONEY_TEST_TAX_ANCHOR, evidence: {} },
+          ],
+        }));
+        const modification = await prisma.bookingModification.create({ data: { bookingId: BOOKING_ID, memberId: OFFICER_ID, modificationType: "DATE_CHANGE", previousData: {}, newData: {}, priceDiffCents: 20_000 } });
+        await prisma.xeroObjectLink.create({ data: { localModel: "BookingModification", localId: modification.id, xeroObjectType: "INVOICE", xeroObjectId: invoiceId, role: "SUPPLEMENTARY_INVOICE", metadata: { organiserBilling: true, priceDiffCents: 20_000, changeFeeCents: 0 } } });
+      }
+      async function fundRefund(id: string) {
+        const credit = (await receipt(id)).journal!.lines.find((l) => l.account === "MEMBER_RECEIVABLE")!;
+        const key = memberMoneyEventKeys.refundObligation("hand-back", `${id}-refund`);
+        await prisma.$transaction(async (tx) => {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+          await postMemberMoneyEvent(tx, context, { kind: "REFUND_OBLIGATION", eventKey: key, origin: "APP", source: { kind: "PROVIDER_FACT", id, version: "test-refund" }, reason: "Refund funded from extra receipt",
+            obligations: [{ key, kind: "REFUND", debtor, faceCents: 500, evidence: {} }],
+            legs: [
+              { type: "amount", account: "MEMBER_RECEIVABLE", side: "DEBIT", amountCents: 500, debtor, booking, evidence: {} },
+              { type: "amount", account: "REFUND_PAYABLE", side: "CREDIT", amountCents: 500, debtor, obligationKey: key, booking, evidence: {} },
+            ], applications: [{ key: `${key}:fund`, source: { lineId: credit.id }, obligationKey: key, amountCents: 500 }],
+          });
+        });
+        return key;
+      }
+      const post = (transactionIds: string[], failedTransactionIds: string[] = [], invoiceID = invoiceId) => prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+        return postOrganiserExtraReceipts(tx, context, { paymentId: (await tx.payment.findUniqueOrThrow({ where: { bookingId: BOOKING_ID } })).id, transactionIds, failedTransactionIds, invoice: { invoiceID } });
+      });
+
+      it("posts a positive delta once, caps collection, preserves the bridge and dates from the single Xero payment", async () => {
+        await active(3_000);
+        const body = { ...invoice(10_000), payments: [{ paymentID: `${P}-provider-payment`, amount: 100, date: "2026-06-29" }] };
+        await syncCash(body);
+        const [row] = await rows();
+        const first = await receipt(row!.id);
+        expect(first.journal!.lines.filter((l) => l.account === "BANK").map((l) => l.amountCents)).toEqual([10_000]);
+        expect(first.effectiveDate.toISOString().slice(0, 10)).toBe("2026-06-29");
+        expect(first.effectiveAt.toISOString()).toBe("2026-06-28T12:00:00.000Z");
+        expect(first.journal!.lines[0]!.evidence).toMatchObject({ datedBy: "source-date", xeroPaymentId: `${P}-provider-payment` });
+        expect((await totals()).collected).toBe(3_000);
+        expect(await prisma.memberMoneySourceLink.count({ where: { journalId: first.journal!.id, bookingLedgerLineId: { not: null } } })).toBe(1);
+        await syncCash(body);
+        expect(await rows()).toHaveLength(1);
+        expect((await receipt(row!.id)).journal!.id).toBe(first.journal!.id);
+        expect((await totals()).collected).toBe(3_000);
+      });
+
+      it("reverses collection then receipt for 100 to 60, bridges the reversal and collects the surviving row once", async () => {
+        await active();
+        await syncCash(invoice(10_000));
+        const [old] = await rows();
+        await syncCash(invoice(6_000));
+        const [failed, survivor] = await rows();
+        expect([failed!.id, failed!.status, survivor!.amountCents]).toEqual([old!.id, "FAILED", 6_000]);
+        expect((await receipt(old!.id)).journal!.reversedBy).not.toBeNull();
+        expect((await journal(memberMoneyEventKeys.collect(memberMoneyEventKeys.organiserExtraReceipt(old!.id)))).journal!.reversedBy).not.toBeNull();
+        const reversal = await prisma.bookingLedgerLine.findFirstOrThrow({ where: { bookingId: BOOKING_ID, anchorId: old!.id, reversesLineId: { not: null } } });
+        expect(await prisma.memberMoneySourceLink.count({ where: { bookingLedgerLineId: reversal.id } })).toBe(1);
+        expect((await receipt(survivor!.id)).journal!.reversedBy).toBeNull();
+        expect((await totals()).collected).toBe(6_000);
+        await syncCash(invoice(6_000));
+        expect(await rows()).toHaveLength(2);
+        expect((await totals()).collected).toBe(6_000);
+      });
+
+      it("keeps refund-funded cash and suppresses this reversal's replacement, but posts a later independent positive delta", async () => {
+        await active(1_000);
+        await syncCash(invoice(10_000));
+        const [old] = await rows();
+        await fundRefund(old!.id);
+        await syncCash(invoice(6_000));
+        const [, suppressed] = await rows();
+        expect((await receipt(old!.id)).journal!.reversedBy).toBeNull();
+        expect(await prisma.memberMoneyEvent.count({ where: { eventKey: memberMoneyEventKeys.organiserExtraReceipt(suppressed!.id) } })).toBe(0);
+        await syncCash(invoice(8_000));
+        const later = (await rows())[2]!;
+        expect(later.amountCents).toBe(2_000);
+        expect((await receipt(later.id)).journal!.lines.find((l) => l.account === "BANK")!.amountCents).toBe(2_000);
+      });
+
+      it("funded, then funding withdrawn, then replay with unchanged cash: reverses the kept receipt and receipts the survivor exactly once", async () => {
+        await active(1_000);
+        await syncCash(invoice(10_000));
+        const [old] = await rows();
+        const refundKey = await fundRefund(old!.id);
+        await syncCash(invoice(6_000));
+        const [, survivor] = await rows();
+        const survivorKey = memberMoneyEventKeys.organiserExtraReceipt(survivor!.id);
+        // Unchanged cash while the refund still draws on the kept receipt: nothing moves.
+        await syncCash(invoice(6_000));
+        expect((await receipt(old!.id)).journal!.reversedBy).toBeNull();
+        expect(await prisma.memberMoneyEvent.count({ where: { eventKey: survivorKey } })).toBe(0);
+        // The hand-back is withdrawn: its refund debt reverses, and with it the funding it took from the receipt.
+        const refund = await journal(refundKey);
+        await prisma.$transaction(async (tx) => {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+          await reverseMemberMoneyJournal(tx, context, { reversesJournalId: refund.journal!.id, origin: "APP",
+            source: { kind: "PROVIDER_FACT", id: old!.id, version: "test-refund-withdrawn" }, reason: "Hand-back withdrawn" });
+        });
+        await syncCash(invoice(6_000));
+        expect(await rows()).toHaveLength(2);
+        expect((await receipt(old!.id)).journal!.reversedBy).not.toBeNull();
+        const posted = await receipt(survivor!.id);
+        expect(posted.journal!.reversedBy).toBeNull();
+        expect(posted.journal!.lines.map((l) => [l.account, l.side, l.amountCents]).sort()).toEqual([["BANK", "DEBIT", 6_000], ["MEMBER_RECEIVABLE", "CREDIT", 6_000]]);
+        expect(await prisma.memberMoneySourceLink.count({ where: { journalId: posted.journal!.id, bookingLedgerLineId: { not: null } } })).toBe(1);
+        expect((await totals()).collected).toBe(1_000);
+        const events = () => prisma.memberMoneyEvent.count({ where: { eventKey: { in: [survivorKey, memberMoneyEventKeys.collect(survivorKey)] } } });
+        expect(await events()).toBe(2);
+        const journals = await prisma.memberMoneyJournal.count();
+        await syncCash(invoice(6_000));
+        expect(await rows()).toHaveLength(2);
+        expect((await receipt(survivor!.id)).journal!.id).toBe(posted.journal!.id);
+        expect(await prisma.memberMoneyJournal.count()).toBe(journals);
+        expect((await totals()).collected).toBe(1_000);
+      });
+
+      it("reverses other unfunded rows even when a funded row in the same delta must be kept", async () => {
+        await active(1_000);
+        await syncCash(invoice(6_000));
+        await syncCash(invoice(10_000));
+        const [unfunded, funded] = await rows();
+        await fundRefund(funded!.id);
+        await syncCash(invoice(0));
+        expect((await receipt(unfunded!.id)).journal!.reversedBy).not.toBeNull();
+        expect((await receipt(funded!.id)).journal!.reversedBy).toBeNull();
+        expect((await totals()).collected).toBe(0);
+      });
+
+      it("keeps a failed receipt with no legacy reversal, suppresses its replacement, and still reverses another row", async () => {
+        await active();
+        await syncCash(invoice(4_000));
+        await syncCash(invoice(8_000));
+        const [unfunded, gap] = await rows();
+        const paymentId = unfunded!.paymentId;
+        await prisma.$transaction(async (tx) => {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+          await tx.paymentTransaction.update({ where: { id: unfunded!.id }, data: { status: "FAILED" } });
+          await syncBookingLedgerSettlements({ paymentId, store: tx });
+          // Emulate an older census gap: this failed row has no legacy reversal yet.
+          await tx.paymentTransaction.update({ where: { id: gap!.id }, data: { status: "FAILED" } });
+        });
+        const replacement = await prisma.paymentTransaction.create({ data: { paymentId, source: "INTERNET_BANKING", kind: "ADDITIONAL", status: "SUCCEEDED", amountCents: 2_000, xeroInvoiceId: invoiceId, reason: ORGANISER_EXTRA_RECEIPT_REASON } });
+        // Supply a legacy positive line without filling the failed row's reversal gap.
+        const original = await prisma.bookingLedgerLine.findFirstOrThrow({ where: { bookingId: BOOKING_ID, anchorId: gap!.id, reversesLineId: null } });
+        await prisma.bookingLedgerLine.create({ data: { ...original, id: undefined, anchorId: replacement.id, postingKey: `${replacement.id}:gap`, amountCents: 2_000, unitCents: 2_000 } });
+        await post([replacement.id], [unfunded!.id, gap!.id]);
+        expect((await receipt(unfunded!.id)).journal!.reversedBy).not.toBeNull();
+        expect((await receipt(gap!.id)).journal!.reversedBy).toBeNull();
+        expect(await prisma.memberMoneyEvent.count({ where: { eventKey: memberMoneyEventKeys.organiserExtraReceipt(replacement.id) } })).toBe(0);
+      });
+
+      it("reverses a pre-M6a M4b receipt and its collection", async () => {
+        await active();
+        const payment = await prisma.payment.findUniqueOrThrow({ where: { bookingId: BOOKING_ID } });
+        const row = await prisma.paymentTransaction.create({ data: { paymentId: payment.id, source: "INTERNET_BANKING", kind: "ADDITIONAL", status: "SUCCEEDED", amountCents: 5_000, reason: ORGANISER_EXTRA_RECEIPT_REASON, xeroInvoiceId: invoiceId } });
+        await prisma.payment.update({ where: { id: payment.id }, data: { amountCents: { increment: 5_000 } } });
+        await prisma.$transaction(async (tx) => {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+          await syncBookingLedgerSettlements({ paymentId: payment.id, store: tx });
+          const line = await tx.bookingLedgerLine.findFirstOrThrow({ where: { bookingId: BOOKING_ID, anchorId: row.id, kind: "BANK_RECEIPT" } });
+          const eventKey = memberMoneyEventKeys.receipt(row.id, line.id);
+          const posted = await postMemberMoneyEvent(tx, context, { kind: "RECEIPT", eventKey, origin: "XERO", source: { kind: "PAYMENT", id: row.id, version: line.id }, reason: "Pre-M6a receipt",
+            legs: [
+              { type: "amount", account: "BANK", side: "DEBIT", amountCents: 5_000, booking, evidence: {} },
+              { type: "amount", account: "MEMBER_RECEIVABLE", side: "CREDIT", amountCents: 5_000, booking, debtor, evidence: {} },
+            ] });
+          const sourceLine = await tx.memberMoneyLine.findFirstOrThrow({ where: { journalId: posted.journalId, account: "MEMBER_RECEIVABLE" } });
+          await collectReceiptCredit(tx, context, { booking, debtor, eventKey, eventId: posted.eventId, sourceLine, collectKey: memberMoneyEventKeys.collect(eventKey), source: { kind: "PAYMENT", id: row.id, version: line.id }, applicationId: row.id });
+        });
+        const line = await prisma.bookingLedgerLine.findFirstOrThrow({ where: { anchorId: row.id, kind: "BANK_RECEIPT", reversesLineId: null } });
+        await prisma.groupBookingJoin.create({ data: { groupBookingId: GROUP_ID, bookingId: BOOKING_ID } });
+        const settlement = await prisma.groupBookingSettlement.findUniqueOrThrow({ where: { groupBookingId: GROUP_ID } });
+        const findings = await prisma.$transaction((tx) => readGroupSettlementCensus(tx, settlement.id));
+        expect(findings.filter((finding) => finding.bookingId === BOOKING_ID)).toEqual([
+          { settlementId: settlement.id, bookingId: BOOKING_ID, identity: row.id, kind: "EXTRA_RECEIPT_UNDER_OLD_KEY", cents: 5_000 },
+        ]);
+        await syncCash(invoice(0));
+        const key = memberMoneyEventKeys.receipt(row.id, line.id);
+        expect((await journal(key)).journal!.reversedBy).not.toBeNull();
+        expect((await journal(memberMoneyEventKeys.collect(key))).journal!.reversedBy).not.toBeNull();
+        expect((await totals()).collected).toBe(0);
+      });
+
+      it("reverses a failed row recorded under both keys without reusing a source identity", async () => {
+        await active();
+        await syncCash(invoice(5_000));
+        const [row] = await rows();
+        const line = await prisma.bookingLedgerLine.findFirstOrThrow({ where: { anchorId: row!.id, kind: "BANK_RECEIPT", reversesLineId: null } });
+        const old = memberMoneyEventKeys.receipt(row!.id, line.id);
+        await prisma.$transaction((tx) => postMemberMoneyEvent(tx, context, { kind: "RECEIPT", eventKey: old, origin: "XERO", source: { kind: "PAYMENT", id: row!.id, version: line.id }, reason: "Duplicate pre-M6a receipt",
+          legs: [
+            { type: "amount", account: "BANK", side: "DEBIT", amountCents: 5_000, booking, evidence: {} },
+            { type: "amount", account: "MEMBER_RECEIVABLE", side: "CREDIT", amountCents: 5_000, booking, debtor, evidence: {} },
+          ] }));
+        await syncCash(invoice(0));
+        expect((await journal(old)).journal!.reversedBy).not.toBeNull();
+        expect((await receipt(row!.id)).journal!.reversedBy).not.toBeNull();
+        expect((await totals()).collected).toBe(0);
+      });
+
+      it("rolls back the real cash sync when the journal store refuses", async () => {
+        await active();
+        const before = await prisma.payment.findUniqueOrThrow({ where: { bookingId: BOOKING_ID } });
+        const store = await import("@/lib/member-money/internal/store");
+        const refusal = vi.spyOn(store, "writeMemberMoneyBatch").mockRejectedValueOnce(new Error("forced store refusal"));
+        try {
+          await expect(syncCash(invoice(5_000))).rejects.toThrow("forced store refusal");
+        } finally { refusal.mockRestore(); }
+        expect(await rows()).toHaveLength(0);
+        expect((await prisma.payment.findUniqueOrThrow({ where: { id: before.id } })).amountCents).toBe(before.amountCents);
+        expect(await prisma.bookingLedgerLine.count({ where: { bookingId: BOOKING_ID, kind: "BANK_RECEIPT" } })).toBe(0);
+        await syncCash(invoice(5_000));
+        expect(await rows()).toHaveLength(1);
+        expect((await totals()).collected).toBe(5_000);
+      });
+
+      it("repairs a receipt missed by a member merge on an empty replay of another invoice", async () => {
+        await active();
+        await prisma.$transaction(async (tx) => {
+          await tx.booking.update({ where: { id: BOOKING_ID }, data: { memberId: ORGANISER_ID } });
+          await postMemberMergeTransfer(tx, context, { fromMemberId: JOINER_ID, toMemberId: ORGANISER_ID, actorMemberId: OFFICER_ID });
+        });
+        const payment = await prisma.payment.findUniqueOrThrow({ where: { bookingId: BOOKING_ID } });
+        const row = await prisma.paymentTransaction.create({ data: { paymentId: payment.id, source: "INTERNET_BANKING", kind: "ADDITIONAL", status: "SUCCEEDED", amountCents: 2_000, reason: ORGANISER_EXTRA_RECEIPT_REASON, xeroInvoiceId: invoiceId } });
+        const eventKey = memberMoneyEventKeys.organiserExtraReceipt(row.id);
+        // The merge snapshot has committed, but the writer had already read the former owner.
+        await prisma.$transaction((tx) => postMemberMoneyEvent(tx, context, { kind: "RECEIPT", eventKey, origin: "XERO", source: { kind: "PROVIDER_FACT", id: row.id, version: "stale-owner" }, reason: "Receipt missed by merge snapshot", legs: [
+          { type: "amount", account: "BANK", side: "DEBIT", amountCents: 2_000, booking, evidence: {} },
+          { type: "amount", account: "MEMBER_RECEIVABLE", side: "CREDIT", amountCents: 2_000, booking, debtor, evidence: {} },
+        ] }));
+        await post([], [], `${invoiceId}-other`);
+        const moved = memberMoneyEventKeys.mergeResidue(JOINER_ID, ORGANISER_ID, eventKey);
+        expect((await journal(moved)).journal!.lines.filter((l) => l.account === "MEMBER_RECEIVABLE").map((l) => [l.memberId, l.side, l.amountCents])).toEqual(expect.arrayContaining([[JOINER_ID, "DEBIT", 2_000], [ORGANISER_ID, "CREDIT", 2_000]]));
+        await post([], [], `${invoiceId}-other`);
+        expect(await prisma.memberMoneyEvent.count({ where: { eventKey: moved } })).toBe(1);
+      });
+
+      it("repairs an older M4b receipt and its reversal missed by a member merge, from the door and from the receipt catch-up", async () => {
+        await active();
+        const payment = await prisma.payment.findUniqueOrThrow({ where: { bookingId: BOOKING_ID } });
+        // Each row's receipt sits under the pre-M6a booking-receipt key, posted on the former owner.
+        const receipt = async () => {
+          const row = await prisma.paymentTransaction.create({ data: { paymentId: payment.id, source: "INTERNET_BANKING", kind: "ADDITIONAL", status: "SUCCEEDED", amountCents: 2_000, reason: ORGANISER_EXTRA_RECEIPT_REASON, xeroInvoiceId: invoiceId } });
+          const eventKey = memberMoneyEventKeys.receipt(row.id, `${row.id}-line`);
+          const posted = await prisma.$transaction((tx) => postMemberMoneyEvent(tx, context, { kind: "RECEIPT", eventKey, origin: "XERO", source: { kind: "PAYMENT", id: row.id, version: "stale-owner" }, reason: "Pre-M6a receipt missed by merge snapshot", legs: [
+            { type: "amount", account: "BANK", side: "DEBIT", amountCents: 2_000, booking, evidence: {} },
+            { type: "amount", account: "MEMBER_RECEIVABLE", side: "CREDIT", amountCents: 2_000, booking, debtor, evidence: {} },
+          ] }));
+          return { row, eventKey, journalId: posted.journalId };
+        };
+        const reverse = async (posted: Awaited<ReturnType<typeof receipt>>) => {
+          await prisma.paymentTransaction.update({ where: { id: posted.row.id }, data: { status: "FAILED" } });
+          await prisma.$transaction((tx) => reverseMemberMoneyJournal(tx, context, { reversesJournalId: posted.journalId, origin: "XERO",
+            source: { kind: "PAYMENT", id: posted.row.id, version: "stale-reversal" }, reason: "Reverse pre-M6a receipt" }));
+          return memberMoneyEventKeys.reversal(posted.journalId);
+        };
+        const stale = async (reversed: boolean) => {
+          const posted = await receipt();
+          return [posted.eventKey, ...(reversed ? [await reverse(posted)] : [])];
+        };
+        // The merge's snapshot nets this receipt; only its later reversal lands on the former owner.
+        const netted = await receipt();
+        await prisma.$transaction(async (tx) => {
+          await tx.booking.update({ where: { id: BOOKING_ID }, data: { memberId: ORGANISER_ID } });
+          await postMemberMergeTransfer(tx, context, { fromMemberId: JOINER_ID, toMemberId: ORGANISER_ID, actorMemberId: OFFICER_ID });
+        });
+        const nettedReversal = await reverse(netted);
+        const moved = (keys: string[]) => prisma.memberMoneyEvent.count({ where: { eventKey: { in: keys.map((key) => memberMoneyEventKeys.mergeResidue(JOINER_ID, ORGANISER_ID, key as never)) } } });
+        const strays = () => prisma.$transaction((tx) => readMergedDebtorBalances(tx, BOOKING_ID, ORGANISER_ID));
+        const byDoor = await stale(true);
+        expect((await strays()).get(JOINER_ID)).toBe(2_000);
+        await post([], [], `${invoiceId}-other`);
+        expect(await moved(byDoor)).toBe(2);
+        expect([await moved([netted.eventKey]), await moved([nettedReversal])]).toEqual([0, 1]);
+        expect([...(await strays()).values()].every((cents) => cents === 0)).toBe(true);
+        const byCatchUp = await stale(false);
+        // The booking-receipt hook no longer owns organiser rows: only the catch-up's repair reaches them.
+        await prisma.$transaction((tx) => postBookingReceipts(tx, context, { paymentId: payment.id }));
+        expect(await moved(byCatchUp)).toBe(0);
+        expect((await strays()).get(JOINER_ID)).toBe(-2_000);
+        await prisma.$transaction((tx) => postBookingReceipts(tx, context, { paymentId: payment.id, repairExtraResidue: true }));
+        expect(await moved(byCatchUp)).toBe(1);
+        expect([...(await strays()).values()].every((cents) => cents === 0)).toBe(true);
+      });
     });
 
     it("N3: a reduction with no combined invoice on record saves, and claims no primary invoice the place never has", async () => {

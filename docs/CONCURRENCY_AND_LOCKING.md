@@ -68,6 +68,13 @@ Guarded row claims and leases:
 
 [AI app connections and settings (ALP-653)](#ai-app-connection-writers-alp-653).
 
+Lock-free Stripe writers, each claimed by a unique key
+([one section](#stripe-balance-evidence-and-the-clearing-report-no-lock-the-primary-key-and-a-guarded-status-5069)):
+the evidence sweep and payout-head status writer (#5069); the journal's fee
+and payout postings, `postStripeProviderFacts` (#4520); and the Xero fee and
+payout poster, `enqueueStripeXeroPostings` and its outbox handler
+`runStripeXeroPostingOperation` (#4997).
+
 **Writer classes.**
 
 | Writer class | Read |
@@ -554,7 +561,9 @@ invoice creation and app email delivery happen outside these transactions.
 
 `syncOrganiserExtraInvoiceCash` takes global then the child's Payment row,
 materialises its original combined-invoice share before introducing extra cash
-transactions, and records only the cash delta. Cancellation and reduction
+transactions, and records only the cash delta. The M6a receipt door uses this same
+transaction and row after the legacy settlement sync. Its posting context is
+resolved before the transaction (`INV-LOCK-004`). Cancellation and reduction
 planners reserve waived amounts and invoice-specific refund notes under their
 existing global claims; group cancellation freezes this plan under global and
 re-reads each Payment under its row lock. Raced cash's compensating
@@ -568,6 +577,16 @@ waiver is reserved against it. The supplementary enqueue refuses a change so
 retired under its anchor key, and the create re-asks in a short transaction
 holding that key alone, just before its Xero call, so neither an edit's
 after-commit re-enqueue nor an officer's retry raises it.
+
+The M6a door (`postOrganiserExtraReceipts`) reads the booking's owner without
+the Booking row lock, as the M4b door does. Member merge takes no `lock(1)` and
+never waits for a Payment row, so one can commit beside an earlier call. Before
+posting, the door moves any balance a merge left on a former owner for the
+payment's later-invoice receipts and their reversals, under either receipt key.
+The receipt catch-up's `--execute` makes the same repair through
+`postBookingReceipts` under the Payment row alone, without `lock(1)`. It writes
+only exact residue transfers, each keyed by its event, so a replay or a race
+with the door posts each once.
 The group cancel records each child's refund on its payment rows under the
 child's claim (global, then the Payment row in `applyLocalRefundAllocation`).
 These new sites are registered under `INV-LOCK-003`; no new advisory namespace
@@ -1145,6 +1164,37 @@ run applies on the next run. Under input GST, a fee whose own date falls in an
 unregistered period is posted with the tax still on the fee. An unreadable GST
 schedule refuses a fee fact only; a payout and a payout return still post.
 Already-posted fees are not candidates and are not rewritten.
+
+**The Xero fee and payout poster (#4997, `INV-INT-053`)** is lock-free as well.
+The payments cron's `stripe-xero-postings` task (`enqueueStripeXeroPostings`)
+reads its candidates outside any transaction, then for each fact opens one short
+`prisma.$transaction` that inserts the outbox operation (`PENDING`) and the
+insert-only `StripeXeroPosting` row with `createMany` (`skipDuplicates`). The
+row's unique (kind, Stripe id) key is the claim: a racing or repeated pass
+inserts nothing and throws inside its transaction, rolling its operation back;
+the operation's partial unique index on an active correlation key can refuse
+the race first, with the same answer. `INV-LOCK-001`: no booking, capacity,
+member-night, credit or settlement state is touched, so no `lock(1)`, lodge or
+member key. `INV-LOCK-002`: no key, so no order. `INV-LOCK-003`: no new
+row-lock statement. A return is queued only once its payout's transfer
+operation is `SUCCEEDED`, a terminal status, and its failure evidence is
+immutable, so no payout-head `FOR UPDATE` is needed. The handler
+(`runStripeXeroPostingOperation`) runs after the outbox's status-guarded claim,
+records the date it is about to send under with an `updateMany` on its own
+`RUNNING` claim (a lost claim sends nothing), calls Xero outside any
+transaction, re-reads the payout status and the switch after the claim, and
+writes every outcome under that claim (`INV-INT-029`). Switch-off against send:
+a run that claimed before the switch-off sends; one claimed after cancels,
+unless an earlier run recorded a send whose answer was lost, when it looks the
+reference up first and adopts what Xero holds (the same holds for a payout
+Stripe failed after a lost reply). A pass queues no fee while 200 fee
+operations are `PENDING`, and no transfer while 200 transfer operations are (a
+plain count per kind, no lock: an overshoot is at most one pass's limit).
+Retry against Resolve in Xero on a held payout: the existing guarded Retry and
+resolve claims (`manuallyResolvedAt: null`) decide. Neighbours reconciled: M8's
+sweep and payout-head status writer (#5767) feed it and do not change; #5777
+and #5792 (the fee-tax setting it reads); PR 1 of #4997 (#5798, the wrapper).
+Proven by `xero-stripe-provider-postings.realdb.test.ts`.
 
 ## The lock families
 
@@ -7851,6 +7901,12 @@ confirmation includes), the last merges touching these writers.
 
 ## Member-money applications and refund reservations: the booking's Payment row (#4691)
 
+M6a posts a combined card or bank receipt after the children's charges, inside
+the group settle's existing global and lodge locks. The settle has already
+written the children's Payment rows. Collection uses those same rows, in
+booking-id order, without a new advisory key or Booking row lock. Receipt,
+share links and applications commit or roll back with the settle.
+
 Ledger M4a adds no advisory key (`INV-LOCK-001`, `INV-LOCK-002`). One participant
 joins an existing row lock (`INV-LOCK-003`): `lockMemberMoneyPayment`
 (`src/lib/member-money/internal/application-read.ts`) takes the booking's
@@ -7888,6 +7944,15 @@ cancelled-primary capture take only Payment. The cancelled-primary upsert and
 the formerly unlocked superseded-success write now enclose their legacy write
 and receipt in one Payment-row transaction. No new advisory key or provider call
 is introduced. Settings and timezone resolve before transactions.
+
+M6a moves later-invoice cash out of this hook to its own door, which holds
+`lock(1)` then the Payment row and reads the owner the same way, without locking
+Booking. `postBookingReceipts` no longer posts or reverses those rows. From the
+receipt catch-up's `--execute` only (`repairExtraResidue`), it still moves a
+balance a merge left on a former owner for a later-invoice receipt already
+posted and its reversal: a Payment-row writer without `lock(1)`, as this hook's
+own residue moves are, and exact per event, so the door and the catch-up cannot
+post one move twice.
 
 Each decision the hook acts on is read under the Payment row, never before it:
 

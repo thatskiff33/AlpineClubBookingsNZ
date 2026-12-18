@@ -1,12 +1,11 @@
-import { Prisma, type PrismaClient, type StripeBalanceTransactionEvidence } from "@prisma/client";
+import { PaymentSource, Prisma, type PrismaClient, type StripeBalanceTransactionEvidence } from "@prisma/client";
 import { z } from "zod";
 import { decodeRawRows } from "../../raw-sql-rows";
 import { STRIPE_TRANSACTION_TYPES } from "../../stripe-balance-classification";
-import type { StoredFeeDetail } from "../../stripe-balance-evidence";
 import { eventKeyPrefixOf, memberMoneyEventKeys, type MemberMoneyEventKey } from "./keys";
-import { journalKeysOfStripeClearingLegs } from "./stripe-clearing-read";
+import { journalKeysOfStripeClearingLegs, readStripeGroupReceiptKeys } from "./stripe-clearing-read";
 import { MemberMoneyPlanError, type MemberMoneyAmountLeg, type MemberMoneyPostingContext, type MemberMoneySource } from "./plan";
-import { stripeFeeComponentAccount } from "../../stripe-fee-tax-treatment";
+import { readStripeFeeComponents, stripeFeeComponentAccount, type StripeFeeComponent } from "../../stripe-fee-tax-treatment";
 import { postMemberMoneyEvent } from "./post";
 import type { MemberMoneyPosting } from "./store";
 
@@ -45,12 +44,13 @@ export interface StripeProviderFactCandidates {
   reversedEventKeys: ReadonlySet<string>;
 }
 
-type Db = Pick<PrismaClient, "$queryRaw" | "memberMoneyEvent" | "stripeBalanceTransactionEvidence">;
+type Db = Pick<PrismaClient, "$queryRaw" | "memberMoneyEvent" | "stripeBalanceTransactionEvidence" | "groupBookingSettlement">;
 
 const CANDIDATE_ROW = z.object({ id: z.string(), kind: z.enum(["FEE", "PAYOUT", "PAYOUT_RETURN"]) });
 
 const prefix = {
   capture: eventKeyPrefixOf(memberMoneyEventKeys.capture),
+  groupReceipt: eventKeyPrefixOf(memberMoneyEventKeys.groupReceipt),
   refund: eventKeyPrefixOf(memberMoneyEventKeys.refund),
   fee: eventKeyPrefixOf(memberMoneyEventKeys.stripeFee),
   payout: eventKeyPrefixOf(memberMoneyEventKeys.stripePayout),
@@ -61,7 +61,7 @@ const prefix = {
  * The stored balance transactions in the journal's currency that still need a posting, oldest first, by anti-join on
  * the event key each would post:
  *
- * - a member item's fee, only once its R06 (`capture:<intent>`) or R12 (`refund:<refund>`) is in the journal, so a
+ * - a member item's fee, only once its R06 (`capture:<intent>`), group receipt, or R12 (`refund:<refund>`) is in the journal, so a
  *   fee that arrives before its capture waits for it;
  * - a payout's own transaction, only once its stored head is PAID (a manual payout included), and only when it was
  *   created on or after `payoutsFrom`, the instant frozen the first time the postings were turned on. That instant
@@ -91,7 +91,10 @@ export async function readStripeProviderFactCandidates(
     FROM "StripeBalanceTransactionEvidence" e
     WHERE lower(e.currency) = lower(${currency}::text) ${notThese} AND (
       (e."feeCents" <> 0 AND NOT ${eventExists(prefix.fee, Prisma.sql`e.id`)} AND (
-        (e.type IN (${captureTypes}) AND ${eventExists(prefix.capture, Prisma.sql`e."paymentIntentId"`)})
+        (e.type IN (${captureTypes}) AND (${eventExists(prefix.capture, Prisma.sql`e."paymentIntentId"`)}
+          OR EXISTS (SELECT 1 FROM "GroupBookingSettlement" s
+            WHERE s."stripePaymentIntentId" = e."paymentIntentId" AND s.source = ${PaymentSource.STRIPE}::"PaymentSource"
+              AND ${eventExists(prefix.groupReceipt, Prisma.sql`s.id`)})))
         OR (e.type IN (${refundTypes}) AND ${eventExists(prefix.refund, Prisma.sql`e."stripeRefundId"`)})))
       OR (e.type IN (${payoutTypes})
         AND EXISTS (SELECT 1 FROM "StripePayout" p WHERE p.id = e."payoutId" AND p.status = 'PAID')
@@ -109,10 +112,12 @@ export async function readStripeProviderFactCandidates(
     where: { id: { in: [...kinds.keys()] } }, orderBy: [{ stripeCreatedAt: "asc" }, { id: "asc" }],
   });
   const facts: StripeProviderFact[] = rows.map((row) => ({ ...row, kind: kinds.get(row.id)! }));
-  const memberKeys = facts.filter((fact) => fact.kind === "FEE").flatMap((fact) => [
+  const groupReceiptKeys = await readStripeGroupReceiptKeys(db,
+    facts.filter((fact) => fact.kind === "FEE").flatMap((fact) => fact.paymentIntentId ? [fact.paymentIntentId] : []));
+  const memberKeys = [...groupReceiptKeys.values(), ...facts.filter((fact) => fact.kind === "FEE").flatMap((fact) => [
     builtKey(memberMoneyEventKeys.capture, fact.paymentIntentId),
     builtKey(memberMoneyEventKeys.refund, fact.stripeRefundId),
-  ].filter((key): key is string => key !== null));
+  ].filter((key): key is string => key !== null))];
   const events = memberKeys.length === 0 ? [] : await db.memberMoneyEvent.findMany({
     where: { eventKey: { in: [...new Set(memberKeys)] } },
     select: { eventKey: true, journal: { select: { reversedBy: { select: { id: true } } } } },
@@ -134,23 +139,15 @@ function builtKey(build: (id: string) => string, id: string | null): string | nu
   }
 }
 
-/** A stored `fee_details` component, as the evidence mapping froze it (`StoredFeeDetail`); anything else refuses the fee. */
-function feeComponents(fact: StripeProviderFact): Array<{ type: string; amountCents: number; description: string | null }> {
-  const details = Array.isArray(fact.feeDetails) ? fact.feeDetails : null;
-  const components = (details ?? []).map((detail) => {
-    const { type, amount, description } = (detail ?? {}) as Partial<Record<keyof StoredFeeDetail, unknown>>;
-    return typeof type === "string" && Number.isSafeInteger(amount)
-      ? { type, amountCents: amount as number, description: typeof description === "string" ? description : null }
-      : null;
-  });
-  if (!details || components.some((component) => component === null)) {
-    throw new MemberMoneyPlanError([`balance transaction ${fact.id}'s stored fee_details are not Stripe's components`]);
-  }
-  const present = components.filter((component) => component!.amountCents !== 0) as Array<NonNullable<(typeof components)[number]>>;
-  if (present.reduce((sum, component) => sum + component.amountCents, 0) !== fact.feeCents) {
-    throw new MemberMoneyPlanError([`balance transaction ${fact.id}'s fee_details do not sum to its fee`]);
-  }
-  return present;
+/** A stored `fee_details` component, read by the one parser (`readStripeFeeComponents`); anything else refuses the fee. */
+function feeComponents(fact: StripeProviderFact): StripeFeeComponent[] {
+  const read = readStripeFeeComponents(fact.feeDetails, fact.feeCents);
+  if (read.ok) return read.components;
+  throw new MemberMoneyPlanError([
+    read.problem === "not-components"
+      ? `balance transaction ${fact.id}'s stored fee_details are not Stripe's components`
+      : `balance transaction ${fact.id}'s fee_details do not sum to its fee`,
+  ]);
 }
 
 const sideOf = (cents: number) => (cents > 0 ? "DEBIT" as const : "CREDIT" as const);

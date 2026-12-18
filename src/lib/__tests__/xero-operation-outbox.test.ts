@@ -69,6 +69,9 @@ const mocks = vi.hoisted(() => ({
   recordAdditionalCaptureReceipt: vi.fn(),
   createAdminGrantCreditNote: vi.fn(),
   createOwnMoneyOverpayment: vi.fn(),
+  runStripeFeePosting: vi.fn(),
+  runStripePayoutTransfer: vi.fn(),
+  runStripePayoutReturnTransfer: vi.fn(),
   completeAdminCreditDeductionCorrection: vi.fn(),
   createAgeUpCredit: vi.fn(),
   syncOrganisationContactDetails: vi.fn(),
@@ -314,6 +317,14 @@ vi.mock("@/lib/xero-admin-grant-credit-note", () => ({
 // #5527: the member's-own-money receipt worker, reached through the admin-credit dispatch.
 vi.mock("@/lib/xero-own-money-overpayment", () => ({
   createOwnMoneyOverpayment: mocks.createOwnMoneyOverpayment,
+}));
+// #4997: the Stripe fee and payout poster's handler.
+// One handler for the three types; split here by queue type so the dispatch census sees each routed once.
+vi.mock("@/lib/xero-stripe-provider-postings", () => ({
+  runStripeXeroPostingOperation: (claim: unknown, payload: { queueType: string }, postingId: string) =>
+    (payload.queueType === "STRIPE_FEE_POSTING" ? mocks.runStripeFeePosting
+      : payload.queueType === "STRIPE_PAYOUT_TRANSFER" ? mocks.runStripePayoutTransfer
+      : mocks.runStripePayoutReturnTransfer)(claim, payload, postingId),
 }));
 vi.mock("@/lib/xero-admin-credit-deduction-correction", () => ({
   completeAdminCreditDeductionCorrection: mocks.completeAdminCreditDeductionCorrection,
@@ -2712,7 +2723,9 @@ describe("processQueuedXeroOutboxOperations", () => {
     });
     // #4299, #4369, #4431, #5241, #5245, #5190 and #5204: the pinned types, the organiser extra, the reversal, the admin grant note, the deduction correction, a school's contact details, an age-up credit, and the overpayment return.
     // #5527 adds the member's-own-money receipt.
-    expect(args.where.queueType.in).toHaveLength(26);
+    // #4997 adds the three Stripe fee and payout postings.
+    expect(args.where.queueType.in).toHaveLength(29);
+    expect(args.where.queueType.in).toContain("STRIPE_PAYOUT_RETURN_TRANSFER");
     expect(args.where.queueType.in).toContain("OWN_MONEY_OVERPAYMENT");
     expect(args.where.queueType.in).toContain("AGE_UP_CREDIT");
     expect(args.where.queueType.in).toContain("APPLIED_CREDIT_CASH_RETURN");
@@ -4190,6 +4203,19 @@ describe("processQueuedXeroOutboxOperations dispatch domain (#1272)", () => {
       },
       handler: mocks.syncOrganisationContactDetails,
     },
+    // #4997: the posting record is the anchor; the payload is its queue type alone.
+    STRIPE_FEE_POSTING: {
+      op: { id: "op_stripe_fee_1", localId: "posting_fee_1", localModel: "StripeXeroPosting", requestPayload: { queueType: "STRIPE_FEE_POSTING" } },
+      handler: mocks.runStripeFeePosting,
+    },
+    STRIPE_PAYOUT_TRANSFER: {
+      op: { id: "op_stripe_payout_1", localId: "posting_payout_1", localModel: "StripeXeroPosting", requestPayload: { queueType: "STRIPE_PAYOUT_TRANSFER" } },
+      handler: mocks.runStripePayoutTransfer,
+    },
+    STRIPE_PAYOUT_RETURN_TRANSFER: {
+      op: { id: "op_stripe_return_1", localId: "posting_return_1", localModel: "StripeXeroPosting", requestPayload: { queueType: "STRIPE_PAYOUT_RETURN_TRANSFER" } },
+      handler: mocks.runStripePayoutReturnTransfer,
+    },
   };
 
   beforeEach(() => {
@@ -4226,6 +4252,9 @@ describe("processQueuedXeroOutboxOperations dispatch domain (#1272)", () => {
     mocks.completeAdminCreditDeductionCorrection.mockResolvedValue(undefined);
     mocks.createAgeUpCredit.mockResolvedValue(undefined);
     mocks.syncOrganisationContactDetails.mockResolvedValue(undefined);
+    mocks.runStripeFeePosting.mockResolvedValue(undefined);
+    mocks.runStripePayoutTransfer.mockResolvedValue(undefined);
+    mocks.runStripePayoutReturnTransfer.mockResolvedValue(undefined);
   });
 
   it("has one dispatch fixture for every queue type and no extras", () => {

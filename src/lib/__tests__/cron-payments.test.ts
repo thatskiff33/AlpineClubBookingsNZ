@@ -14,6 +14,7 @@ const {
   mockSweepOnceEverAlerts,
   mockSyncStripeBalanceEvidence,
   mockPostStripeProviderFacts,
+  mockEnqueueStripeXeroPostings,
   mockCronJobRunCreate,
   mockReportCronError,
 } = vi.hoisted(() => ({
@@ -27,6 +28,7 @@ const {
   mockSweepOnceEverAlerts: vi.fn(),
   mockSyncStripeBalanceEvidence: vi.fn(),
   mockPostStripeProviderFacts: vi.fn(),
+  mockEnqueueStripeXeroPostings: vi.fn(),
   mockCronJobRunCreate: vi.fn(),
   mockReportCronError: vi.fn(),
 }));
@@ -99,6 +101,11 @@ vi.mock("@/lib/stripe-provider-postings", () => ({
   postStripeProviderFacts: (...args: unknown[]) => mockPostStripeProviderFacts(...args),
 }));
 
+// #4997: the Stripe fees and payouts queued for Xero.
+vi.mock("@/lib/xero-stripe-provider-postings", () => ({
+  enqueueStripeXeroPostings: (...args: unknown[]) => mockEnqueueStripeXeroPostings(...args),
+}));
+
 vi.mock("@/lib/logger", () => ({
   default: {
     info: vi.fn(),
@@ -145,6 +152,7 @@ describe("POST /api/cron/payments", () => {
     mockSweepOnceEverAlerts.mockResolvedValue({ spooled: 0, released: 0, resent: 0, settled: 0, dropped: 0, failed: 0 });
     mockSyncStripeBalanceEvidence.mockResolvedValue({ outcome: "skipped", reason: "stripe-not-configured" });
     mockPostStripeProviderFacts.mockResolvedValue({ outcome: "journal-inactive", detail: "test" });
+    mockEnqueueStripeXeroPostings.mockResolvedValue({ outcome: "disabled" });
     mockReapStaleWaitingPaymentXeroOutboxOperations.mockResolvedValue({
       reaped: 0,
       released: 0,
@@ -190,6 +198,7 @@ describe("POST /api/cron/payments", () => {
     expect(mockSweepOnceEverAlerts).toHaveBeenCalledOnce();
     expect(mockSyncStripeBalanceEvidence).toHaveBeenCalledOnce();
     expect(mockPostStripeProviderFacts).toHaveBeenCalledOnce();
+    expect(mockEnqueueStripeXeroPostings).toHaveBeenCalledOnce();
     expect(data.internetBankingHoldRelease).toMatchObject({ released: 0, failed: 0 });
     expect(data.xeroOutboxReap).toMatchObject({ reaped: 0 });
     expect(recordedRuns()).toEqual([
@@ -203,6 +212,7 @@ describe("POST /api/cron/payments", () => {
       expect.objectContaining({ jobName: "combined-invoice-cover-release", status: "SUCCESS" }),
       expect.objectContaining({ jobName: "stripe-balance-evidence", status: "SUCCESS" }),
       expect.objectContaining({ jobName: "stripe-provider-postings", status: "SUCCESS" }),
+      expect.objectContaining({ jobName: "stripe-xero-postings", status: "SUCCESS" }),
     ]);
     // A task added to the names module but never run fails here (#5256).
     expect(recordedRuns().map((run) => run.jobName)).toEqual(Object.values(PAYMENTS_CRON_JOB_NAMES));
@@ -243,6 +253,26 @@ describe("POST /api/cron/payments", () => {
     const run = mockCronJobRunCreate.mock.calls
       .map(([arg]) => (arg as { data: { jobName: string; status: string; resultSummary: Record<string, unknown> } }).data)
       .find((recorded) => recorded.jobName === "stripe-balance-evidence");
+    expect(run?.status).toBe("SUCCESS");
+    expect(run?.resultSummary.warning).toMatch(warning);
+  });
+
+  it.each([
+    [{ outcome: "backlogged", pending: 200 }, /^200 Stripe fee and payout postings already wait in the Xero outbox/],
+    [{ outcome: "queued", queued: { fees: 0, payouts: 1, payoutReturns: 0 }, alreadyClaimed: 0, skipped: [], truncated: false,
+      waiting: [{ kind: "fees", missing: ["Stripe Fees account mapping (stripeFees)", "Exempt tax category mapping"] }], backlogged: [] },
+    /^Stripe fees were not queued: Stripe Fees account mapping \(stripeFees\) and Exempt tax category mapping not set\./],
+    [{ outcome: "queued", queued: { fees: 0, payouts: 1, payoutReturns: 0 }, alreadyClaimed: 0, skipped: [], truncated: false, waiting: [],
+      backlogged: [{ kind: "fees", pending: 200 }] }, /^200 Stripe fees already wait in the Xero outbox, so this run queued no more of them\./],
+    [{ outcome: "queued", queued: { fees: 2, payouts: 0, payoutReturns: 0 }, alreadyClaimed: 0, skipped: [], truncated: true, waiting: [], backlogged: [] }, /stopped at its limit/],
+  ])("records a Xero poster pass that met a backlog, an unset setting or its limit as a warning (#4997)", async (pass, warning) => {
+    mockEnqueueStripeXeroPostings.mockResolvedValueOnce(pass);
+    const { POST } = await import("@/app/api/cron/payments/route");
+    const response = await POST(authorisedRequest("http://localhost/api/cron/payments?task=recovery"));
+    expect(response.status).toBe(200);
+    const run = mockCronJobRunCreate.mock.calls
+      .map(([arg]) => (arg as { data: { jobName: string; status: string; resultSummary: Record<string, unknown> } }).data)
+      .find((recorded) => recorded.jobName === "stripe-xero-postings");
     expect(run?.status).toBe("SUCCESS");
     expect(run?.resultSummary.warning).toMatch(warning);
   });
@@ -325,6 +355,7 @@ describe("POST /api/cron/payments", () => {
     ["combined-invoice-cover-release", mockSweepVoidedCombinedGroupInvoiceCover, "combinedInvoiceCoverRelease"],
     ["stripe-balance-evidence", mockSyncStripeBalanceEvidence, "stripeBalanceEvidence"],
     ["stripe-provider-postings", mockPostStripeProviderFacts, "stripeProviderPostings"],
+    ["stripe-xero-postings", mockEnqueueStripeXeroPostings, "stripeXeroPostings"],
   ] as const)(
     "keeps running the other tasks when %s fails, and reports it as failed",
     async (failingJob, failingMock, resultKey) => {

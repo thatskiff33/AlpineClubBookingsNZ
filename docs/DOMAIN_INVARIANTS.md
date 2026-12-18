@@ -146,6 +146,7 @@ File: [`invariants/money.md`](invariants/money.md). Prefix `INV-MONEY`.
 | `INV-MONEY-054` | Each credit lot is one member liability, never below zero |
 | `INV-MONEY-055` | A credit restore is a new lot linked to its applications |
 | `INV-MONEY-056` | Stripe fees and payouts post once, by balance transaction id |
+| `INV-MONEY-057` | Organiser cash is one receipt, never another payment by each child |
 
 ## Booking Dates And Capacity
 
@@ -1015,6 +1016,7 @@ File: [`invariants/integrations.md`](invariants/integrations.md). Prefix
 | `INV-INT-050` | Opt-in category grouping touches only mapped groups, never auto-resyncs |
 | `INV-INT-051` | Both axes plan from one read; no mapping changes nothing written |
 | `INV-INT-052` | A Google or Microsoft bounce mailbox signs in through the club's app |
+| `INV-INT-053` | Stripe fees and payouts post once; locked fees re-date, payouts hold |
 
 ## Operations
 
