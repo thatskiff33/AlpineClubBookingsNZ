@@ -80,6 +80,7 @@ const { prismaMock, txMock, globalClientReads, recordingWindow } = vi.hoisted(
 
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 
+import { netCollectedCaptureEvidenceSelect } from "@/lib/additional-ledger-gap";
 import { prisma } from "@/lib/prisma";
 
 import {
@@ -110,6 +111,8 @@ interface Scenario {
     additionalPaymentStatus?: string | null;
     xeroInvoiceId?: string | null;
     manuallyMarkedPaidAt?: Date | null;
+    /** How many of the payment's ledger rows hold a captured status (ALP-941). */
+    capturedLedgerRows?: number;
   } | null;
   /** Signed `MemberCredit` rows the ledger aggregate should report for the booking. */
   appliedCreditLedgerCents?: number;
@@ -136,6 +139,8 @@ function setup(scenario: Scenario): void {
           memberId: scenario.booking?.memberId ?? MEMBER_ID,
           status: scenario.booking?.status ?? "CONFIRMED",
           finalPriceCents: scenario.booking?.finalPriceCents ?? 10_000,
+          organiserSettled: false,
+          parentBookingId: null,
         };
 
   const payment =
@@ -156,6 +161,7 @@ function setup(scenario: Scenario): void {
               ? "xero-invoice-1"
               : scenario.payment.xeroInvoiceId,
           manuallyMarkedPaidAt: scenario.payment?.manuallyMarkedPaidAt ?? null,
+          _count: { transactions: scenario.payment?.capturedLedgerRows ?? 0 },
         };
 
   vi.mocked(prisma.booking.findUnique).mockResolvedValue(
@@ -842,6 +848,45 @@ describe("booking finance state: the booking LIFECYCLE (#2377)", () => {
     expect(row.uncollected_additional_cents).toBe(2_000);
     expect(blockers(row)).toContain("additional_payment_outstanding");
     expect(row.booking_lifecycle_terminal).toBe(false);
+  });
+
+  // ALP-941 (`INV-SSOT`): the label is handed `bookingPaymentTaken`'s answer,
+  // as the booking page's badge is, so it never says a payment was kept or
+  // refunded when none was taken.
+  it("never says a payment was retained or refunded on a cancelled booking that took none", async () => {
+    // Paid wholly by account credit: a $0 SUCCEEDED payment, nothing refunded.
+    setup({
+      booking: { finalPriceCents: 10_000, status: "CANCELLED" },
+      payment: { amountCents: 0, status: "SUCCEEDED", creditAppliedCents: 10_000 },
+    });
+    expect((await readRow()).payment_display_label).toBe("Cancelled - No Payment Taken");
+
+    // #3924: a never-paid Internet Banking payment a Xero credit note folded
+    // to PARTIALLY_REFUNDED has no captured ledger row.
+    const neverPaid = { amountCents: 10_000, refundedAmountCents: 4_000, status: "PARTIALLY_REFUNDED", source: "INTERNET_BANKING" };
+    setup({ booking: { finalPriceCents: 10_000, status: "CANCELLED" }, payment: neverPaid });
+    expect((await readRow()).payment_display_label).toBe("Cancelled - No Payment Taken");
+
+    // CONTROL: the same payment with a captured ledger row was paid and partly refunded.
+    setup({ booking: { finalPriceCents: 10_000, status: "CANCELLED" }, payment: { ...neverPaid, capturedLedgerRows: 1 } });
+    expect((await readRow()).payment_display_label).toBe("Partially Refunded to Card");
+
+    // CONTROL: a card payment the cancellation policy kept in full.
+    setup({ booking: { finalPriceCents: 10_000, status: "CANCELLED" }, payment: { amountCents: 10_000, status: "SUCCEEDED" } });
+    expect((await readRow()).payment_display_label).toBe("Cancelled - No Refund");
+  });
+
+  it("reads the rule's capture evidence inside the one payment read, as a filtered count", async () => {
+    setup({ booking: {}, payment: {} });
+    await readRow();
+
+    expect(prisma.payment.findUnique).toHaveBeenCalledTimes(1);
+    const select = vi.mocked(prisma.payment.findUnique).mock.calls[0]![0].select as { _count?: unknown };
+    expect(select._count).toEqual(netCollectedCaptureEvidenceSelect._count);
+    expect(vi.mocked(prisma.booking.findUnique).mock.calls[0]![0].select).toMatchObject({
+      organiserSettled: true,
+      parentBookingId: true,
+    });
   });
 
   it("does not contradict itself on a booking CANCELLED before payment", async () => {

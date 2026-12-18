@@ -200,6 +200,8 @@ let markerFinishedAt: Date | null = null;
       });
       return resolveBookingNarrative(
         {
+          paymentTaken: null,
+          cancellationDetailsShown: true,
           club,
           booking: {
             status: "CANCELLED",

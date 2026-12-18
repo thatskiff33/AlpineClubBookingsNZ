@@ -285,7 +285,12 @@ member is told the club will arrange their refund.
    treasurer.
    A task dismissed before these dismissal rules (#4516) can still be
    reopened, except the older booking change's refund above, which is
-   refused as above.
+   refused as above. The app never reopens a cancellation's own refund task
+   for less than it was dismissed at: where a refund appeal approved since has
+   promised some or all of its money (see "A dismissed cancellation task is
+   reopened for the money still free" below), the alert names it as not
+   reopened, with that reason. Where only part is promised, reopening it here
+   puts it back for the smaller amount.
 
 **The same task for a booking change (#3827).** When a member or an officer
 changes a booking that was paid by internet banking or in cash, and the change
@@ -355,6 +360,69 @@ from then on an open task can only be marked paid back (Dismiss is refused) and
 a dismissed one cannot be reopened. If the club decides not to pay an open one
 after all, that changes the cancellation's own figures: take it to the
 treasurer rather than dismissing it.
+
+**A dismissed cancellation task is reopened for the money still free
+(owner decision, 18 Dec 2026).** Dismissing a cancellation's own refund task
+frees its amount, so a refund appeal approved afterwards may promise that same
+money, and the payment cannot pay both. The amount still free is what an
+appeal could still be approved for.
+
+- **All of it still free:** the task goes back on the queue as it was.
+- **Part of it still free:** the task goes back on the queue for that smaller
+  amount, and the app says so, for example: "Put back on the queue for $15.00,
+  not the $22.50 it was dismissed at. Since it was dismissed, the other $7.50
+  has been refunded or promised back another way, so $15.00 is all the
+  booking's payment still has free. Check the booking's payments before paying
+  anything further." The task, the refund the member is owed and the audit log
+  all carry the smaller amount; the audit entry also records the amount it was
+  dismissed at. The app never raises this task's amount again, even if the
+  other money is later freed (say the other refund task is dismissed). How the
+  rest is settled depends on how the booking was paid. Where a further refund
+  appeal is the route, the member, or a Full Admin for them, uses **Request
+  Refund Appeal** on the cancelled booking's page, and an admin approves it
+  under **Refunds & Credits**. It can be approved for whatever the payment
+  then has free, the same limit this reopen used, and it cannot be made while
+  another appeal on the booking is still waiting.
+  - **Marked paid by hand (cash or an off-Xero bank transfer):** settle the
+    rest with the treasurer. A refund appeal on such a booking cannot be
+    approved: the app refuses the approval and says to settle any further
+    refund with the treasurer.
+  - **By internet banking, not marked paid by hand:** a further refund
+    appeal. Approving it raises a bank-transfer refund task for the member,
+    or for the group organiser on a joiner's booking the organiser paid for.
+    Any part a card payment on the booking can carry is refunded to that
+    card instead.
+  - **By card, with a dispute open or lost on the payment:** a further refund
+    appeal can be approved, but the app sends no card refund for it: the
+    refund stops and goes to the treasurer, so settle the rest with the
+    treasurer.
+  - **By card, with no dispute open or lost on the payment now** (it was
+    won, or closed with no money taken): a further refund appeal, refunded
+    to the card. The app refunds only what the payment's card records can
+    carry. Where that is less than the amount approved, because part of the
+    payment was made another way or Stripe holds no record of part of it,
+    the app refunds the smaller amount, which can be nothing. It does not
+    refuse the approval or raise a task for the difference, so check the
+    refund that was made and have the treasurer settle any shortfall by
+    hand.
+
+  Three kinds of booking never get a cancellation's own refund task, so
+  nothing here applies to them: a card payment that was neither disputed
+  when the booking was cancelled nor marked paid by hand; a joiner's booking
+  the group organiser paid for by card; and a member's own booking paid by
+  internet banking and not marked paid by hand, whose cancellation refund
+  always goes to account credit. In the internet-banking case above, the
+  bank-transfer task after a reduced reopen is therefore always the
+  organiser's, on a joiner's booking the organiser paid for. A Stripe Payment
+  Link payment is a card payment.
+- **None of it still free:** the reopen is refused and nothing changes. The
+  app says: "This refund can no longer be put back on the queue: since it was
+  dismissed, the money it would return has been refunded or promised back
+  another way." Check the booking's payments and take it to the treasurer.
+
+On a joiner's booking the group organiser paid for, both messages name the
+organiser. A task on a payment that never took money (nothing can have
+promised its cash) reopens as it was.
 
 **The same task for an approved refund appeal (#3827).** Approving a refund
 appeal on a booking paid by internet banking raises one of these tasks for the

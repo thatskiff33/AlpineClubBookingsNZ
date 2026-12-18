@@ -1318,6 +1318,7 @@ describe("the price a partial promotion produces reaches every surface unchanged
       audience: "member",
       createdAt: new Date("2026-07-01T00:00:00Z"),
       payment: null,
+      paymentTaken: null,
       modifications: [
         {
           id: "mod-1",
@@ -1346,6 +1347,7 @@ describe("the price a partial promotion produces reaches every surface unchanged
       audience: "member",
       createdAt: new Date("2026-07-01T00:00:00Z"),
       payment: null,
+      paymentTaken: null,
       modifications: [
         {
           id: "mod-2",

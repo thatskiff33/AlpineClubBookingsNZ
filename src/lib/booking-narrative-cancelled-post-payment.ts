@@ -29,6 +29,10 @@ import { CAPACITY_RACE_REFUND_EVENT_REASON, isCancelCardRefundEvent, isMadeBefor
 
 const STALLED_CARD_REFUND = "the card refund";
 
+/** The next step every cancelled-booking narrative closes with (`INV-SSOT`). */
+export const REBOOK_NEXT_STEP =
+  "If you'd like to stay another time, you can book again from the bookings page whenever you're ready.";
+
 /** #4097, #4154: a part to check that the club checked and dismissed (`INV-SSOT`). */
 const checkedAndClosed = (amount: string) => `the club checked the ${amount} and closed it`;
 
@@ -378,8 +382,9 @@ export function buildCancelledPostPaymentNarrative(
     // by card (`paidByOrganiserCard`) is refunded to the ORGANISER's card, and
     // never reaches here - its settle writes MEMBER_PAID with no amount
     // (`group-settlement.ts`), so the paid-amount gate above
-    // (`buildCancelledNarrative`'s `paidEvent`) sends it to the pre-payment
-    // narrative. `booking-narrative.test.ts` pins that.
+    // (`buildCancelledNarrative`'s `paidEvent`) sends it past this module, to
+    // the payment-on-record narrative (ALP-941), which names no card and no
+    // refund destination. `booking-narrative.test.ts` pins that.
     const state = cardRefundState ?? "on-its-way";
     const snapshotDueCents = ownCard || state === "paid-another-way" ? snapshot.settledAmountCents : settledAmountCents;
     // #4145: a capacity race's snapshot froze the full charge before #4125; its rows' plans are its most.
@@ -464,7 +469,6 @@ export function buildCancelledPostPaymentNarrative(
     headline: "Booking cancelled",
     // #4125: no policy decided a capacity-race refund - the whole charge goes back.
     message: `${opening} ${capacityRace ? settlementClause.charAt(0).toUpperCase() + settlementClause.slice(1) : `Under the cancellation policy in effect at the time, ${settlementClause}`}. No further payment is required.`,
-    nextStep:
-      "If you'd like to stay another time, you can book again from the bookings page whenever you're ready.",
+    nextStep: REBOOK_NEXT_STEP,
   };
 }

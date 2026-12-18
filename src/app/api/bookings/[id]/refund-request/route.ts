@@ -8,16 +8,12 @@ import { prisma } from "@/lib/prisma";
 import { logAudit } from "@/lib/audit";
 import { getClientIp } from "@/lib/rate-limit-http";
 import { sendAdminRefundRequestAlert } from "@/lib/email";
-import {
-  getRemainingRefundableCents,
-  getRemainingRefundableCentsNetOf,
-} from "@/lib/booking-payment-state";
-import { refundAppealHandedBackCents } from "@/lib/edit-refund-hand-back";
+import { getRemainingRefundableCents } from "@/lib/booking-payment-state";
+import { refundAppealApprovalCeiling } from "@/lib/edit-refund-hand-back";
 import { hasAdminAccess } from "@/lib/access-roles";
 import { deletedBookingRefusalResponse } from "@/lib/deleted-booking-refusal";
 import { clubFormat } from "@/lib/club-format-server";
 import { organiserCardAppealCeilingFor } from "@/lib/organiser-child-refund";
-import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
 import { ORGANISER_CARD_APPEAL_PENDING_MEMBER_NOTE } from "@/lib/group-organiser-paid";
 import { refundAppealRequestSchema } from "@/lib/refund-appeal-request";
 import {
@@ -182,9 +178,7 @@ export async function POST(
   }
   const organiserCardCeiling = organiserCard?.ceilingCents ?? null;
   const maxRefundable =
-    organiserCardCeiling ??
-    getRemainingRefundableCentsNetOf(booking.payment, await refundAppealHandedBackCents(prisma, booking.payment) + // #4872: less the hold-back, as approved
-      (await readSupersededCaptureHeldBack(prisma, booking.payment.id)).totalCents);
+    organiserCardCeiling ?? (await refundAppealApprovalCeiling(prisma, booking.payment)).ceilingCents; // #4872: the approval's own figure
   if (organiserCardCeiling !== null && maxRefundable <= 0) {
     return NextResponse.json(
       {

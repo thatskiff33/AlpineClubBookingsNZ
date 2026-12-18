@@ -22,6 +22,7 @@ import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import logger from "@/lib/logger";
 import { loadEffectiveModuleFlags } from "@/lib/module-settings";
 import { isPaidLikeStatus, loadPaymentLinkRecord } from "@/lib/payment-link";
+import { bookingPaymentTaken } from "@/lib/payment-net-collected";
 import { prisma } from "@/lib/prisma";
 import { clubFormatValues } from "@/lib/club-format-server";
 
@@ -119,6 +120,10 @@ export async function getPaymentLinkContext(
 
   const narrativeInput = {
     club,
+    // ALP-941: the one "was a payment taken?" answer, as on the booking page.
+    paymentTaken: bookingPaymentTaken(booking),
+    // This page shows no cancellation details to point a reader at.
+    cancellationDetailsShown: false,
     // #4097: a card cancel's shortfall parts, so the page says which are done.
     cardShortfallStatuses: booking.status === BookingStatus.CANCELLED ? await readCardShortfallTaskStatuses(booking.id) : {},
     // #4125: a card cancel's refund with no REFUNDED event - still being sent, made, or stalled;

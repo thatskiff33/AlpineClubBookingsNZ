@@ -1,6 +1,7 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import type { BoundClubFormat } from "@/lib/club-format-bound";
+import { NO_ORIGINAL_PAYMENT_CAPTURED_SENTENCE } from "@/lib/payment-status-display";
 import { humanizeStatus, paymentStatusClass } from "@/lib/status-colors";
 import type { BookingDetailRecord } from "../_lib/load-booking-detail";
 import type { BookingDetailPayment } from "../_lib/booking-detail-payment";
@@ -55,8 +56,7 @@ export function BookingCancellationOutcome({
                 {paymentDisplay?.label ?? "Cancelled Before Payment"}
               </Badge>
               <p className="text-sm text-muted-foreground">
-                {paymentDisplay?.detail ??
-                  "No original payment was captured for this booking, so nothing needed to be returned."}
+                {paymentDisplay?.detail ?? NO_ORIGINAL_PAYMENT_CAPTURED_SENTENCE}
               </p>
             </div>
 

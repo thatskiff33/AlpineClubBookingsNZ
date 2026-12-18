@@ -173,6 +173,7 @@ import {
   revokePaymentLinksForBooking,
 } from "@/lib/payment-link";
 import { getPaymentLinkContext } from "@/lib/payment-link-context";
+import { netCollectedCaptureEvidenceSelect } from "@/lib/additional-ledger-gap";
 import { givenCardRefundPaidInPart, type CardRefundReadFakes } from "./support/card-refund-paid-in-part";
 import { reissuePaymentLinkForToken } from "@/lib/payment-link-reissue";
 import { createPaymentIntentForPaymentLink } from "@/lib/payment-link-intent";
@@ -579,6 +580,62 @@ describe("getPaymentLinkContext", () => {
 
     expect(context.state).toBe("cancelled_pre_payment");
     expect(context.narrative.message).toMatch(/cancelled/i);
+  });
+
+  // ALP-941: a cancelled booking whose payment took money, with no payment
+  // event behind it, no longer reads "No payment had been taken". This page
+  // shows no cancellation details, so it points to the club instead.
+  it("says a payment was recorded on a cancelled booking with no payment event, and points to the club", async () => {
+    mockedFindUnique.mockResolvedValue(
+      baseLink({
+        booking: baseBooking({
+          status: BookingStatus.CANCELLED,
+          organiserSettled: false,
+          payment: { status: "REFUNDED", source: "STRIPE", amountCents: 100, refundedAmountCents: 100, _count: { transactions: 0 } },
+        }),
+      }) as never
+    );
+
+    const context = await getPaymentLinkContext(RAW_TOKEN);
+
+    expect(context.state).toBe("cancelled_post_payment");
+    expect(context.narrative.message).toBe(
+      "This booking for 1 Aug 2026 to 3 Aug 2026 was cancelled. A payment of $1.00 had been recorded for it. Ask the club if you need to know what happened to it.",
+    );
+    expect(context.narrative.message).not.toContain("cancellation details");
+    expect(context.narrative.message).not.toContain("No payment had been taken");
+  });
+
+  // #3924: a never-paid Internet Banking invoice a Xero credit note folded to
+  // PARTIALLY_REFUNDED took no money, so it needs the captured-row count.
+  it("still says no payment was taken for a never-paid Internet Banking payment", async () => {
+    mockedFindUnique.mockResolvedValue(
+      baseLink({
+        booking: baseBooking({
+          status: BookingStatus.CANCELLED,
+          organiserSettled: false,
+          payment: { status: "PARTIALLY_REFUNDED", source: "INTERNET_BANKING", amountCents: 100, refundedAmountCents: 40, _count: { transactions: 0 } },
+        }),
+      }) as never
+    );
+
+    const context = await getPaymentLinkContext(RAW_TOKEN);
+
+    expect(context.state).toBe("cancelled_pre_payment");
+    expect(context.narrative.message).toContain("No payment had been taken, so there is nothing to refund.");
+  });
+
+  it("asks the database for the payment's captured-row count, which the payment-taken rule reads", async () => {
+    mockedFindUnique.mockResolvedValue(baseLink() as never);
+
+    await getPaymentLinkContext(RAW_TOKEN);
+
+    const include = mockedFindUnique.mock.calls[0]?.[0] as unknown as {
+      include: { booking: { include: { payment: unknown } } };
+    };
+    expect(include.include.booking.include.payment).toEqual({
+      include: { _count: netCollectedCaptureEvidenceSelect._count },
+    });
   });
 
   // #4097 (`INV-PAY-129`): the parts of a card refund shortfall that are done read as done here too.
