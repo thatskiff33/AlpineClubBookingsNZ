@@ -124,7 +124,7 @@ export const DIAGNOSTICS_CONSENT_COPY = {
      * the checkbox says so. It also says the two bounds: the count, and that a found
      * record follows no links.
      */
-    description: `Off by default, and once ticked it stays on for this conversation until you clear it. Leave it off and you choose every record yourself; the assistant can then only read the ones you picked and what is directly linked to them. Tick it and the assistant may also run searches that return lists of members, bookings and payments — and those lists carry names, so this is a separate way for personal details to reach the answer even with the box above unticked. A record it finds by an exact reference, id or email address can then be read too: the assistant decides which, at most ${DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX} join one question, and nothing linked to a record it found can be read from it.`,
+    description: `Off by default, and once ticked it stays on for this conversation until you clear it. Leave it off and you choose every record yourself; the assistant can then only read the ones you picked and what is directly linked to them. Tick it and the assistant may also run searches that return lists of members, bookings and payments — and those lists carry names, so this is a separate way for personal details to reach the answer even with the box above unticked. A record it finds by an exact reference, id or email address can then be read too: the assistant decides which, and may look one up from a list or from a record it already found, but at most ${DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX} join one question.`,
     badge: "Search: on for this conversation",
     clearLabel: "Clear search for this conversation",
   },

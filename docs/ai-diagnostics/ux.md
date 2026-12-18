@@ -159,10 +159,17 @@ line quotes the same constants.
 
 A record the assistant finds by an **exact** search — a booking reference or id, a
 member id or exact email address, a payment id or provider reference — joins the
-question and can then be read like a chosen record. At most **3** join one question,
-nothing linked to a found record can be read from it, and it joins for that question
-only. Hits from a name, mobile, owner, lodge-night, bank-reference or amount search
-never join. The search tick's description says all of this.
+question and can then be read like a chosen record. A payment search by a booking's
+id or reference joins the payment, not the booking. At most **3** join one question,
+and each joins for that question only.
+
+Hits from a name, mobile, owner, lodge-night, bank-reference or amount search do
+not join, and nothing linked to a found record joins with it. Neither rule puts a
+record out of reach: the assistant can search exactly for an id that a list or a
+found record showed it, and that record then joins as one of the 3. The number is
+the bound
+([ADR-004](decisions/ADR-004-sensitive-context-retention-redaction-audit-metadata.md#what-the-gate-does-not-check)),
+and the search tick's description says so.
 
 ### When something was held back, the answer names the control
 

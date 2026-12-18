@@ -56,17 +56,21 @@ export type DiagnosticsPersonalDetailClass =
  *
  * Declared by the entry, for the same reason `DiagnosticsRelatedRecordRef` is: which
  * projected column carries the hit's own record id, and which of the search's modes
- * names ONE record exactly, are facts about the tool that a reviewer reads with it —
- * never something inferred from a field name or from what came back.
+ * match on an exact identifier, are facts about the tool that a reviewer reads with
+ * it — never something inferred from a field name or from what came back.
  *
- * THE EXACT ARMS ARE THE BOUND. A booking reference, a record id or a whole email
- * address identifies one record; a name prefix, a mobile number, an owner, a span of
- * lodge nights, a bank reference or an amount identifies a crowd. Only a hit from a
- * call whose `armArgKey` argument is one of `exactArms` can join, so a search that
- * returns a list of strangers never widens what the assistant may read.
+ * THE EXACT ARMS DECIDE WHICH CALL MAY ADD A RECORD. A booking reference, a record id
+ * or a whole email address identifies a record, or the few that share it (a
+ * reference is the first eight characters of an id; a dependent can share a parent's
+ * email address); a name prefix, a mobile number, an owner, a span of lodge nights, a
+ * bank reference or an amount identifies a crowd. Only a hit from a call whose
+ * `armArgKey` argument is one of `exactArms` can join, so a list of strangers never
+ * joins as a list.
  *
- * A joined hit is capped per question by the ledger
- * (`DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX`). VALID ON `operatorOnly` ENTRIES ONLY, and
+ * THE CAP DECIDES HOW MANY. A joined hit is capped per question by the ledger
+ * (`DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX`), and that number — not these arms — is the
+ * bound: nothing checks where the identifier came from, so an id a list search showed
+ * can be searched exactly afterwards. VALID ON `operatorOnly` ENTRIES ONLY, and
  * the modes must be values the mode argument's own `inputSchema` enum accepts: a
  * search is already gated on the operator's search tick, and nothing else may add a
  * record the operator did not choose. A search with no exact mode — an amount

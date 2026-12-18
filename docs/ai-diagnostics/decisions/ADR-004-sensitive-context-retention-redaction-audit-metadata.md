@@ -60,9 +60,12 @@ changed, and the one-hop bound did not:
    a held tick again with each question, and a reload loses it.
 4. **A record found by an exact search may join a question**, while the search tick
    is on: at most three per question, from exact search modes only (reference, id,
-   exact email address, provider reference), with no hop from a found record. The
-   owner's words on search hits were "GO broader"; the lane read that as "any
-   exact search the assistant runs", and that reading is what was built.
+   exact email address, provider reference), with no automatic hop from a found
+   record. The owner's words on search hits were "GO broader"; the lane read that
+   as "any exact search the assistant runs", and that reading is what was built.
+   An exact mode can match more than one record — a booking reference is the first
+   eight characters of an id, and a dependent can share a parent's email address —
+   and each match takes one of the three places.
 
 When a read is held back, the answer's provenance line names the one control that
 would have allowed it, using the same label constant the panel renders.
@@ -72,10 +75,10 @@ would have allowed it, using the same label constant the panel renders.
 | still refused | why |
 |---|---|
 | any record that was not chosen, not found by an exact search, and not one hop from a chosen record | the investigation is bounded to what the operator pointed at; without the bound a question about one booking is a walk of the membership graph |
-| any hop from a searched or derived record | one hop is the depth bound; a second hop has no natural stop |
+| any automatic hop from a searched or derived record | one hop is the depth bound; a second hop has no natural stop. A linked record is read only if the operator chooses it or an exact search of its own finds it ([below](#what-the-gate-does-not-check)) |
 | names, email addresses and typed text without the personal-details tick | state explains why a booking is stuck; who the people are is a separate thing to send a provider, and the operator decides it |
 | any search without the search tick | a search returns lists of people, and is how a model would otherwise choose its own subject |
-| hits from name, mobile, owner, lodge-night, bank-reference and amount searches | none names one record: a prefix or an amount matches many, so joining them would be a bulk read by another name |
+| joining the hits of a name, mobile, owner, lodge-night, bank-reference or amount search | none names one record: a prefix or an amount matches many, so joining them would be a bulk read by another name. One of them can still be found again by an exact search, inside the cap ([below](#what-the-gate-does-not-check)) |
 | a fourth searched record in one question | the cap is what bounds how far text somebody else wrote can steer the assistant |
 | anything outside the caller's own areas | ADR-002; inclusion never widens authority |
 
@@ -85,12 +88,38 @@ would have allowed it, using the same label constant the panel renders.
   exactly-searched record to read. Stored text (a guest name, a bank reference) can
   steer it to read up to three other records' state per question, and their names
   while the personal-details tick is held. That is bounded by the exact-mode rule,
-  the cap, zero hops, the caller's own areas and inert answer rendering (ADR-008),
+  the cap, no automatic hop, the caller's own areas and inert answer rendering (ADR-008),
   and is abuse case AC10 in the [threat model](../threat-model.md).
 - **A held tick also covers records chosen or found later** in the conversation.
   The badge is the control, and the tick's description says so before it is ticked.
 - A searched record joins for **one question only**; a follow-up has to find it
   again or the operator has to choose it.
+
+#### What the gate does not check
+
+Written by the review of ALP-945, not by the owner: it states what the code does
+so that nothing above is read as a stronger promise.
+
+**Nothing checks where the assistant got the identifier it searches for.** The
+owner declined a check against what the operator typed, and there is none against
+earlier results either. So with the search tick on:
+
+- a name, mobile, owner or lodge-night search joins nothing, and its rows show
+  record ids; an exact search for one of those ids then joins that record;
+- a searched record follows no link, and its rows show the ids of what it is
+  linked to; an exact search for one of those ids then joins that record.
+
+Each such record costs an exact search of its own and one of the three places, so
+the figure the owner accepted — at most three records nobody chose, per question —
+still holds, and it is the only bound on **which** records those are within the
+caller's own areas. The exact-mode rule and the no-hop rule do not keep any
+particular record out. An operator who wants every read kept to the record they
+chose leaves the search tick off; the tick's description says the assistant "may
+look one up from a list or from a record it already found".
+
+Tightening this would mean tracking what earlier results showed and refusing to
+join on it, which also stops the assistant finding a searched booking's payment.
+That is a new owner decision, not a fix.
 
 ### 2. Redaction before anything leaves the substrate
 

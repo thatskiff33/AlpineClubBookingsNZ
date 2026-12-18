@@ -348,9 +348,14 @@ the ledger with origin `search_joined` and can be read like a chosen record.
 - **Id-shaped values only**, the same shape rule as every other ledger entry.
 - **At most 3 per question** (`DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX`), counted across
   every search in the question. The fourth hit is not joined.
-- **No hop, one question.** Nothing linked to a joined record can be read from it, and
+- **No hop, one question.** Nothing linked to a joined record joins with it, and
   it is gone with the request's ledger. A record the operator chose is never demoted
   to `search_joined` when a search also finds it.
+
+- **The source of the identifier is not checked.** An id that a list search or a
+  joined record showed can be searched exactly and then joins, inside the same 3. The
+  modes above decide which call may add a record; the cap is the bound on how many
+  ([ADR-004](decisions/ADR-004-sensitive-context-retention-redaction-audit-metadata.md#what-the-gate-does-not-check)).
 
 Reading a joined record's names still needs the personal-details tick. The two ticks
 stay independent in the other direction: an included record does not permit searching.

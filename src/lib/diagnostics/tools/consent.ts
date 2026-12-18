@@ -73,6 +73,13 @@
  *    must be id-shaped, and at most `DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX` records
  *    join one question. A joined record follows no links (rule 3), and it lasts for
  *    the one question (rule 4).
+ *  - THE CAP IS THE BOUND ON HOW MANY; THE EXACT MODES ONLY DECIDE WHICH CALL ADDS
+ *    ONE. Nothing checks where the assistant got the identifier it searched for, so
+ *    an id a list search returned, or one shown on a record it already found, can be
+ *    searched exactly and join like any other. A hit of a name or lodge-night search
+ *    is not unreachable; it is unreachable without a second, exact search that
+ *    spends one of the question's places. Never describe the exact-mode rule or
+ *    rule 3 as keeping a particular record out — only the number does that.
  *
  * THE MODEL CAN NEVER WRITE TO IT DIRECTLY. There is no public method that takes an
  * arbitrary identifier. `absorbRelatedRecordRefs` and `absorbSearchHits` are instance
@@ -526,9 +533,11 @@ export class DiagnosticsConsentLedger {
    *    never gain an entry (the exemption in `bindToLoopSession` depends on that);
    *  - the entry must DECLARE which projected field is the hit's own record id;
    *  - THE CALL MUST HAVE USED AN EXACT MODE. A reference, an id or a whole email
-   *    address names one record. A name prefix, a mobile number, an owner, a span of
-   *    lodge nights, a bank reference or an amount names a crowd, and a hit from one
-   *    of those never joins;
+   *    address names a record, or the few that share it: a booking reference is the
+   *    first eight characters of an id, and a dependent can share a parent's email
+   *    address. A name prefix, a mobile number, an owner, a span of lodge nights, a
+   *    bank reference or an amount names a crowd, and a hit from one of those never
+   *    joins;
    *  - the value must be a string of exactly the id shape;
    *  - AT MOST `DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX` JOIN ONE QUESTION, counted across
    *    every search in it. A hit already in the ledger keeps the origin it has and
@@ -537,6 +546,11 @@ export class DiagnosticsConsentLedger {
    * THERE IS DELIBERATELY NO CHECK ON WHAT THE OPERATOR TYPED. The owner was asked
    * whether a hit should join only when its identifier appears in the question, and
    * chose the broader rule; the cap and the exact-mode rule are the bound instead.
+   * NOR IS THERE ONE ON WHERE THE ASSISTANT GOT THE IDENTIFIER. An id from an earlier
+   * result — a row of a list search, a field of a record already found — joins when
+   * it is searched exactly, and takes one of the same places. So the exact-mode rule
+   * makes every extra record cost a search of its own, and the cap is the whole
+   * bound on how many (`consent.test.ts` pins this, so no doc may claim more).
    *
    * A joined record is origin `search_joined`, which `absorbRelatedRecordRefs` does
    * not hop from: it can be read, and it leads nowhere.

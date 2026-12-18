@@ -729,6 +729,31 @@ describe("consent ledger — records found by an exact search (ALP-945)", () => 
     expect(ledger.has("member", MEMBER_M)).toBe(false);
   });
 
+  it("does not ask where the identifier came from: the cap is the bound, not the source", () => {
+    // The owner's "GO broader" was built as "any exact search the assistant runs",
+    // and nothing checks where the assistant got what it searched for. Pinned so no
+    // comment, description or doc claims a list search's hits or a found record's
+    // links are out of reach: each is one exact search away, inside the cap.
+    const ledger = searching();
+    const list = ledger.absorbSearchHits({
+      tool: BOOKING_SEARCH,
+      acceptedArgs: { kind: "lodge_nights" },
+      rows: [{ bookingRef: BOOKING_B }, { bookingRef: BOOKING_C }],
+    });
+    expect(list).toEqual({ absorbed: 0, capReached: false });
+
+    const lookedUp = ledger.absorbSearchHits({
+      tool: BOOKING_SEARCH,
+      acceptedArgs: { kind: "booking_id", recordId: BOOKING_B },
+      rows: [{ bookingRef: BOOKING_B }],
+    });
+    expect(lookedUp).toEqual({ absorbed: 1, capReached: false });
+    expect(ledger.originOf("booking", BOOKING_B)).toBe("search_joined");
+    // The rest of the list stays out until it is searched for too.
+    expect(ledger.has("booking", BOOKING_C)).toBe(false);
+    expect(ledger.searchJoinedCount).toBe(1);
+  });
+
   it("binds to one question like any ledger that can grant something", () => {
     // A search-only ledger starts with no entries, and must still refuse a second
     // question's session: what it joined was joined for the first one.
@@ -831,7 +856,12 @@ describe("consent ledger — contracts with the rest of the substrate (#2785)", 
       `at most ${DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX} join one question`,
     );
     expect(search.description).toContain("exact reference, id or email address");
-    expect(search.description).toContain("nothing linked to a record it found");
+    // And it does not promise more than the gate checks: the number is the bound,
+    // wherever the assistant got the identifier it searched for.
+    expect(search.description).toContain(
+      "may look one up from a list or from a record it already found",
+    );
+    expect(search.description).not.toContain("nothing linked");
   });
 
   it("tells the operator that one record can name other people (#2785 review)", () => {
