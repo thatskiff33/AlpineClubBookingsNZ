@@ -261,6 +261,8 @@ describe("AID-6A readiness evidence (#2375)", () => {
       keyState: "saved",
       monthlyBudgetCents: 20_000,
       databaseState: "verified",
+      databaseProvisioned: null,
+      recordLookups: null,
       blockers: ["module_flags_unreadable"],
     });
 
@@ -296,6 +298,8 @@ describe("AID-6A readiness evidence (#2375)", () => {
       keyState: "saved",
       monthlyBudgetCents: 20_000,
       databaseState: "verified",
+      databaseProvisioned: null,
+      recordLookups: null,
       blockers: ["module_off"],
     });
 
@@ -346,6 +350,8 @@ describe("AID-6A readiness evidence (#2375)", () => {
       keyState: "saved",
       monthlyBudgetCents: 20_000,
       databaseState: "verified",
+      databaseProvisioned: null,
+      recordLookups: null,
       blockers: [],
     });
     const rows = await readDiagnosticsReadinessEvidence();
@@ -360,12 +366,14 @@ describe("AID-6A readiness evidence (#2375)", () => {
     // the credential gate first, so the one question an operator most needs answered —
     // "why is diagnostics refusing?" — would be refused for the same reason.
     readinessMock.mockResolvedValue({
-      ready: false,
+      ready: true,
       moduleEnabled: true,
       keyState: "saved",
       monthlyBudgetCents: 20_000,
       databaseState: "not_configured",
-      blockers: ["database_not_configured"],
+      databaseProvisioned: null,
+      recordLookups: "database_not_configured",
+      blockers: [],
     });
     const rows = await readDiagnosticsReadinessEvidence();
     expect(rows).toHaveLength(1);

@@ -116,6 +116,7 @@ function databaseReady(): void {
     ok: true,
     pool: FAKE_POOL,
     roleName: "ai_diagnostics_ro",
+    provisioned: null,
   });
 }
 

@@ -2532,12 +2532,14 @@ describe("diagnostics privilege proof DB safety guard (#2374)", () => {
             // A CLEAN environment, as the migrate container's is: nothing this
             // process set for the tests above (`AI_DIAGNOSTICS_DATABASE_URL`
             // names the suite's own role) may reach the script by inheritance.
+            // The cast is for the type alone: Next declares `NODE_ENV` as
+            // always present, and this environment deliberately has none.
             env: {
               PATH: process.env.PATH ?? "",
               HOME: process.env.HOME ?? "",
               ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
               ...env,
-            },
+            } as unknown as NodeJS.ProcessEnv,
           },
         );
         const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
