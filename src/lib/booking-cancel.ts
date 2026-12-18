@@ -1872,8 +1872,7 @@ async function performBookingCancellation(
           paymentId: payment.id,
           amountCents: refundAmountCents,
           // #2797: the typed reason replaces reason-string sniffing; the cash/off-Xero cancellation hand-back (B5, #2262).
-          // `raisedAmountCents` mirrors the amount it was raised with. Its one later writer (ALP-907) is the reopen-for-less claim
-          // (`reopenInTransaction`), which lowers it and `amountCents` by the same cents; nothing else amends it (see the schema comment).
+          // `raisedAmountCents` mirrors the amount it was raised with. Only the reopen-for-less claim (ALP-907, `reopenInTransaction`) writes it later, lowering it and `amountCents` by the same cents (schema comment).
           // #5290: and whether the booking had no card to refund, fixed here for the close's bank refund line.
           kind: ManualRefundTaskKind.CANCELLED_BOOKING_HAND_BACK,
           raisedAmountCents: refundAmountCents, reviewContext: await bookingNoCardRefundAtRaiseContext(tx, bookingId),
