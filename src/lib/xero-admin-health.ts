@@ -31,6 +31,7 @@ import {
   countStaleRunningXeroOperations,
 } from "@/lib/xero-stale-operations";
 import { adminHref } from "@/lib/admin-hubs";
+import { refundNoteGapStanding } from "@/lib/xero-refund-note-gap-standing";
 import { XERO_CRON_JOB_NAMES } from "@/lib/xero-cron-jobs";
 
 const MEMBERSHIP_SYNC_CURSOR_RESOURCE = "MEMBERSHIP_INVOICE_SYNC";
@@ -325,6 +326,8 @@ export async function getMissingXeroInvoiceBookings(options?: {
  * later refund beyond it still shows. One home for the self-heal list and the
  * booking page. A resolved note whose amount cannot be read covers nothing
  * here, so the gap stays visible and the enqueue refuses it loudly.
+ * `refundNoteGapStanding` is the only reading of "is a note still owed" from
+ * this gap: all zeros (an account-credit-only cancellation) owes none.
  *
  * #3924 round 8 (`INV-PAY-122`): it also says how much of that gap is the bank
  * cash of "Paid another way" closes their own notes do not yet cover
@@ -442,7 +445,7 @@ export async function getRefundsMissingXeroCreditNotes(options?: {
   const formatted: RefundMissingCreditNote[] = [];
   for (const payment of candidates) {
     const gap = await readRefundCreditNoteGap(payment);
-    if (gap.uncoveredCents <= 0) {
+    if (refundNoteGapStanding(gap) !== "note-pending") {
       continue;
     }
     formatted.push({
