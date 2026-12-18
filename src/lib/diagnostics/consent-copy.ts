@@ -11,18 +11,28 @@
  * record's personal details" — for a checkbox that does not exist, so an operator
  * told to tick it could not find it.
  *
- * WHAT CHANGED ON 18 DEC 2026. Three things, all the owner's:
+ * WHAT CHANGED ON 18 DEC 2026. Three things. The first two are the owner's decisions;
+ * the bounds of the third are the lane's reading of the owner's answer, and say so:
  *
  *  1. CHOOSING A RECORD IS CONSENT TO READ ITS STATE. The stethoscope on a row, or
  *     being on a member's own page, is enough for the assistant to read statuses,
- *     dates, amounts and record ids for that record.
+ *     dates, amounts and record ids for that record. AND, ONE STEP ONLY, FOR THE
+ *     RECORDS DIRECTLY LINKED TO IT (owner decision, 19 Dec 2026, recorded in
+ *     ADR-004 §1): with no tick at all the assistant may read the state of a
+ *     booking's owner, payment and linked bookings. Names, email addresses and
+ *     typed text still need the personal-details tick.
  *  2. THE PERSONAL-DETAILS TICK IS ONLY FOR NAMES, EMAIL ADDRESSES AND TYPED TEXT, and
  *     BOTH TICKS HOLD FOR THE CONVERSATION. They used to reset after every question
  *     (D9, 12 Aug 2026). Each ticked box now shows as a badge that clears it, and
  *     "Start again" clears both.
  *  3. A RECORD FOUND BY AN EXACT SEARCH MAY JOIN THE QUESTION, at most
  *     `DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX` of them, and only while the search tick is
- *     on.
+ *     on. The owner's answer on search was the free text "GO broader". The lane read
+ *     it as the broader option it had put to the owner — "Any exact search result:
+ *     any result from an exact reference, id or email search joins, up to three,
+ *     with no further hop" — and that option's text set the cap of three, exact
+ *     modes only and no further hop. That a searched record lasts for one question
+ *     is the lane's choice, not the owner's.
  *
  * The descriptions below say all three in the operator's terms, because a checkbox
  * whose label disagrees with the server's behaviour is worse than no checkbox.
@@ -62,11 +72,12 @@ const CLEAR = "Clear";
  *
  * It is the visible half of "choosing a record is consent to read its state" — the
  * operator can see what they chose, and clear it. `hint` says what choosing it
- * allows and what still needs a tick, in the words of the tick's own label.
+ * allows with no tick — the record's state and, one step only, the state of what is
+ * directly linked to it (owner decision, 19 Dec 2026) — and what still needs one.
  */
 export const DIAGNOSTICS_SUBJECT_COPY = {
   prefix: "Asking about:",
-  hint: "Choosing it is enough for the assistant to read its state: statuses, dates, amounts and record ids. No tick needed.",
+  hint: "With no tick, the assistant reads this record's state — statuses, dates, amounts and record ids — and, one step only, the state of records directly linked to it. Names, email addresses and typed text need the personal-details tick.",
   clear: CLEAR,
   /** A record the ADDRESS names, such as a member's own page. It has no Clear. */
   pageRecord: (kind: string): string => `the ${kind} on this page`,
@@ -120,9 +131,10 @@ export const DIAGNOSTICS_CONSENT_COPY = {
      *
      * AND IT SAYS WHO CHOOSES (ALP-945). With this on, a record found by its exact
      * reference, id or email address joins the question, and the assistant picks
-     * which. That is the owner's accepted trade, and it is only an informed one if
-     * the checkbox says so. It also says the two bounds: the count, and that a found
-     * record follows no links.
+     * which. That is the trade the owner's "GO broader" accepted, as the lane read
+     * it (see the header), and it is only an informed one if the checkbox says so.
+     * It also says the two bounds: the count, and that a found record follows no
+     * links.
      */
     description: `Off by default, and once ticked it stays on for this conversation until you clear it. Leave it off and you choose every record yourself; the assistant can then only read the ones you picked and what is directly linked to them. Tick it and the assistant may also run searches that return lists of members, bookings and payments — and those lists carry names, so this is a separate way for personal details to reach the answer even with the box above unticked. A record it finds by an exact reference, id or email address can then be read too: the assistant decides which, and may look one up from a list or from a record it already found, but at most ${DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX} join one question.`,
     badge: "Search: on for this conversation",

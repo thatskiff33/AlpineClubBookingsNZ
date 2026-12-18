@@ -40,10 +40,11 @@ Inclusion never overrides ADR-002: a tool still fails closed unless the caller
 holds the governing `area:view`, and unrestricted bulk PII export is not a
 capability Diagnostics offers at any permission level.
 
-#### What counts as explicit inclusion (owner decision, 18 December 2026)
+#### What counts as explicit inclusion (owner decisions, 18 and 19 December 2026)
 
 The owner relaxed how inclusion is given, not that it is required. Four things
-changed, and the one-hop bound did not:
+changed. The one-hop bound still decides **which** records are in a question, and
+what it reaches with no tick is now wider, by a decision of its own (item 1):
 
 1. **Choosing a record is the inclusion of that record's state.** Pressing a row's
    stethoscope, or being on a member's own page, lets the assistant read that
@@ -51,6 +52,21 @@ changed, and the one-hop bound did not:
    shows "Asking about: …" for as long as it holds a record, with a Clear for a
    chosen row. A record the address names has no Clear; leaving the page is the
    way out.
+
+   **The same holds one step out, with no tick at all.** A read of the chosen
+   record's state brings in the records directly linked to it, and their state can
+   then be read too: for a chosen booking, its owner's membership eligibility,
+   subscription status and Xero contact link, its payment, and its parent or linked
+   bookings. These reads return identifiers, dates, codes, counts and amounts only.
+   Before 18 December every such read needed the personal-details tick, so this is
+   a widening, and the owner decided it separately:
+
+   > DECIDED, 19 Dec 2026 (owner, decision pop-up in the Sekreton lane session): "Yes, one step (Recommended)". With no tick at all, the assistant may read the state of records directly linked to the one chosen, one step only (identifiers-only reads). Names, emails and typed text still need the personal-details tick.
+
+   That is a decision pop-up record, posted by the lane on
+   [pull request #5860](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5860#issuecomment-7845491654).
+   It settles only this question. One step means one: a linked record brings in
+   nothing further.
 2. **The personal-details tick is kept for names, email addresses and typed text.**
    Which tool is which is declared once per registry entry (`personalDetail`) and
    read through one function (`requiresPersonalDetailsTick`).
@@ -61,8 +77,12 @@ changed, and the one-hop bound did not:
 4. **A record found by an exact search may join a question**, while the search tick
    is on: at most three per question, from exact search modes only (reference, id,
    exact email address, provider reference), with no automatic hop from a found
-   record. The owner's words on search hits were "GO broader"; the lane read that
-   as "any exact search the assistant runs", and that reading is what was built.
+   record. **These bounds are the lane's reading, not the owner's wording.** The
+   owner's recorded answer on search was the free text "GO broader", to a question
+   whose broader option read "Any exact search result: any result from an exact reference, id or email search joins, up to three, with no further hop". The lane read "GO broader" as that
+   option, and the option's text is what set the cap of three, exact modes only and
+   no further hop. That a searched record lasts for one question only is the lane's
+   choice.
    An exact mode can match more than one record — a booking reference is the first
    eight characters of an id, and a dependent can share a parent's email address —
    and each match takes one of the three places.
@@ -82,9 +102,15 @@ would have allowed it, using the same label constant the panel renders.
 | a fourth searched record in one question | the cap is what bounds how far text somebody else wrote can steer the assistant |
 | anything outside the caller's own areas | ADR-002; inclusion never widens authority |
 
-#### What the owner accepted
+#### What was accepted, and by whom
 
-- With search on, **the assistant — not the operator — chooses** which
+- By the owner (19 December 2026, quoted in full above): with no tick at all, the
+  assistant reads the **state** of records directly linked to the chosen one, one
+  step only. So choosing one booking sends a provider the state of its owner's
+  membership and of its payment, without the operator ticking anything. Names,
+  email addresses and typed text are not part of that.
+- By the owner's "GO broader", as the lane read it: with search on, **the
+  assistant — not the operator — chooses** which
   exactly-searched record to read. Stored text (a guest name, a bank reference) can
   steer it to read up to three other records' state per question, and their names
   while the personal-details tick is held. That is bounded by the exact-mode rule,
@@ -92,8 +118,8 @@ would have allowed it, using the same label constant the panel renders.
   and is abuse case AC10 in the [threat model](../threat-model.md).
 - **A held tick also covers records chosen or found later** in the conversation.
   The badge is the control, and the tick's description says so before it is ticked.
-- A searched record joins for **one question only**; a follow-up has to find it
-  again or the operator has to choose it.
+- The lane's choice, not the owner's: a searched record joins for **one question
+  only**; a follow-up has to find it again or the operator has to choose it.
 
 #### What the gate does not check
 
@@ -101,8 +127,8 @@ Written by the review of ALP-945, not by the owner: it states what the code does
 so that nothing above is read as a stronger promise.
 
 **Nothing checks where the assistant got the identifier it searches for.** The
-owner declined a check against what the operator typed, and there is none against
-earlier results either. So with the search tick on:
+option the lane read "GO broader" as has no check against what the operator typed,
+and there is none against earlier results either. So with the search tick on:
 
 - a name, mobile, owner or lodge-night search joins nothing, and its rows show
   record ids; an exact search for one of those ids then joins that record;
@@ -110,12 +136,13 @@ earlier results either. So with the search tick on:
   linked to; an exact search for one of those ids then joins that record.
 
 Each such record costs an exact search of its own and one of the three places, so
-the figure the owner accepted — at most three records nobody chose, per question —
-still holds, and it is the only bound on **which** records those are within the
+the figure in the option the lane built — at most three records nobody chose, per
+question — still holds, and it is the only bound on **which** records those are within the
 caller's own areas. The exact-mode rule and the no-hop rule do not keep any
-particular record out. An operator who wants every read kept to the record they
-chose leaves the search tick off; the tick's description says the assistant "may
-look one up from a list or from a record it already found".
+particular record out. An operator who leaves the search tick off keeps every read
+to the record they chose and, one step only, the state of what is directly linked
+to it; the tick's description says the assistant "may look one up from a list or
+from a record it already found".
 
 Tightening this would mean tracking what earlier results showed and refusing to
 join on it, which also stops the assistant finding a searched booking's payment.

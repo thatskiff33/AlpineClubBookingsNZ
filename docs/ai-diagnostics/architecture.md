@@ -173,7 +173,8 @@ Two independent layers decide what an investigation may see:
   people-search tick — which the panel **holds for the conversation** and sends
   again with each question (owner decision, 18 December 2026, ALP-945; they used to
   reset after every send). It extends one hop out by absorbing the projected fields
-  an entry declares, and, with the search tick on, admits up to three records an
+  an entry declares — which a state read does with no tick at all (owner decision,
+  19 December 2026) — and, with the search tick on, admits up to three records an
   **exact** search found, with no hop from them. An entry that reads a named record
   refuses when that record is not in scope (`record_not_included`); one whose rows
   carry names or typed text also needs the personal-details tick

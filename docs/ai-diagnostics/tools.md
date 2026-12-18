@@ -299,6 +299,15 @@ Four rules keep the investigation bounded:
    derive further, so the reachable set is the operator's selections plus their
    direct links, not a walk of the club's membership graph. A record found by search
    (below) is a dead end too: nothing is derived from it.
+
+   **With no tick at all, that one step is readable** (owner decision, 19 Dec 2026).
+   An `identifiers_only` read of a chosen record runs without the tick and absorbs
+   its declared links, so the state of a booking's owner, payment and linked
+   bookings can be read with nothing ticked. Before ALP-945 those reads needed the
+   tick. The decision, in full:
+   "DECIDED, 19 Dec 2026 (owner, decision pop-up in the Sekreton lane session): "Yes, one step (Recommended)". With no tick at all, the assistant may read the state of records directly linked to the one chosen, one step only (identifiers-only reads). Names, emails and typed text still need the personal-details tick."
+   ([pull request #5860](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5860#issuecomment-7845491654);
+   [ADR-004 §1](decisions/ADR-004-sensitive-context-retention-redaction-audit-metadata.md#what-counts-as-explicit-inclusion-owner-decisions-18-and-19-december-2026)).
 4. **One question, never persisted.** Nothing is written to a database, a cookie or
    a session — and, since the #2785 review, that is not left to a caller to
    remember: the ledger binds itself to the first tool session it serves and refuses
@@ -325,9 +334,12 @@ question ([`ux.md`](ux.md#the-two-ticks-hold-for-the-conversation)).
 
 ### A record found by an exact search may join the question
 
-Owner decision, 18 Dec 2026 (ALP-945). The owner's words on search hits were "GO
-broader"; the lane's reading, confirmed with the owner, is "any exact search the
-assistant runs". So with the search tick on, a hit of an **exact** search mode joins
+Built from the owner's decision of 18 Dec 2026 (ALP-945), **as the lane read it**.
+The owner's recorded answer on search was the free text "GO broader", to a question
+whose broader option read "Any exact search result: any result from an exact reference, id or email search joins, up to three, with no further hop". The lane read "GO
+broader" as that option, and the option's text set the cap of three, exact modes
+only and no further hop. That a searched record lasts for one question is the lane's
+choice. So with the search tick on, a hit of an **exact** search mode joins
 the ledger with origin `search_joined` and can be read like a chosen record.
 `absorbSearchHits` is the only way in, and it holds five bounds:
 
@@ -365,7 +377,7 @@ which exactly-searched record to read, and text it read on the way was written b
 somebody else. Stored text can therefore steer it to read up to three other records'
 state per question, and their names while the personal-details tick is held. The
 bounds above, the caller's own areas and inert answer rendering (ADR-008) are what
-contain that; the owner accepted the rest
+contain that; the rest is what the owner's "GO broader" accepted, as the lane read it
 ([ADR-004](decisions/ADR-004-sensitive-context-retention-redaction-audit-metadata.md),
 [threat model](threat-model.md)).
 

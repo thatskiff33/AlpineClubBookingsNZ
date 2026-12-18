@@ -31,8 +31,9 @@ import {
  * failed", and that is exactly what an unconfigured deployment exercises for free.
  *
  * So these specs prove: the tab exists only where the server granted it, the
- * stethoscope names a real seeded booking, the consent ticks start unticked and
- * reset, the refusal is the server's own copy, and it never tells anybody to reload.
+ * stethoscope names a real seeded booking, the consent ticks start unticked, hold
+ * as badges and clear on the badge, the refusal is the server's own copy, and it
+ * never tells anybody to reload.
  */
 
 test.use({ storageState: storageStatePath(E2E_ADMIN.email) });

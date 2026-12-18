@@ -62,8 +62,20 @@
  *  - BEING IN THE LEDGER IS ENOUGH TO READ A RECORD'S STATE. The personal-details
  *    tick now gates only the entries that can return a name, an email address or
  *    typed text (`requiresPersonalDetailsTick` in `personal-detail.ts` is the one place that
- *    decides which). Rules 1-4 are untouched: which records the ledger holds is
- *    still decided exactly as before.
+ *    decides which). The TEXT of rules 1-4 is untouched, but what they reach is
+ *    not: before ALP-945 every per-record entry flagged `surfacesPersonalData`
+ *    needed the tick, so those reads neither ran nor absorbed a link without it.
+ *    Now a chosen record's state is read with NO TICK AT ALL, and that read absorbs
+ *    its declared links (rule 3), so the state of records one step from the chosen
+ *    one is readable with no tick too.
+ *    That reach is an owner decision in its own right, recorded on the pull
+ *    request (https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5860#issuecomment-7845491654):
+ *
+ *      DECIDED, 19 Dec 2026 (owner, decision pop-up in the Sekreton lane session):
+ *      "Yes, one step (Recommended)". With no tick at all, the assistant may read
+ *      the state of records directly linked to the one chosen, one step only
+ *      (identifiers-only reads). Names, emails and typed text still need the
+ *      personal-details tick.
  *  - A HIT OF AN EXACT SEARCH MAY JOIN, with origin `search_joined`. This is the one
  *    relaxation of rule 1: with the search tick on, the assistant — not the operator
  *    — chooses which exactly-searched record to read. `absorbSearchHits` bounds it

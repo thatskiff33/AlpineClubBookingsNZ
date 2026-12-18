@@ -587,11 +587,12 @@ investigation, not a single record" and ADR-004's implementation note.
 **Relaxed by the owner on 18 December 2026 (Sekreton ALP-945).** Choosing a record
 is now the consent to read its **state**: an entry classed `identifiers_only`
 (statuses, dates, amounts, counts and record ids) runs for a record in the
-investigation with the tick off, and the tick is kept for the entries classed
-`names_or_free_text`. Both ticks hold for the conversation in the panel, each shown
+investigation with the tick off — the chosen record and, one step only, the records
+directly linked to it (owner decision, 19 December 2026, quoted in ADR-004 §1) —
+and the tick is kept for the entries classed `names_or_free_text`. Both ticks hold for the conversation in the panel, each shown
 as a badge with its own Clear; the server still grants per request. With the search
 tick on, up to three records found by an **exact** search join the question, with no
-hop from them. A refused read names the one control that would have allowed it. The
+hop from them (the lane's reading of the owner's "GO broader"). A refused read names the one control that would have allowed it. The
 class table is in [`tools.md`](tools.md#the-personal-details-class); what is still
 refused, and why, is in
 [ADR-004](decisions/ADR-004-sensitive-context-retention-redaction-audit-metadata.md#still-refused-and-why).

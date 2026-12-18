@@ -49,8 +49,10 @@ under "Where your data goes". See the
    the bubble on
    Diagnostics. On `/admin/members/[id]` the address already names the record, so no
    control is needed.
-3. The panel shows **Asking about:** and the record. Choosing it is enough for the
-   assistant to read that record's state; no tick is needed for that.
+3. The panel shows **Asking about:** and the record. With no tick, the assistant
+   reads that record's state and, one step only, the state of records directly
+   linked to it. Names, email addresses and typed text need the personal-details
+   tick.
 4. They tick either, both or neither consent box, type a question, and send. A
    ticked box stays on for the conversation and shows as a badge.
 5. The answer arrives with a one-line provenance summary under it, which expands.
@@ -126,6 +128,14 @@ about the page. A record the ADDRESS names (`/admin/members/[id]`) reads "the me
 on this page" and has **no Clear** (owner's answer): the way to stop asking about that
 member is to leave their page.
 
+**With no tick at all, the same holds one step out** (owner decision, 19 Dec 2026):
+the assistant may read the state of records directly linked to the chosen one — a
+booking's owner's eligibility, subscription and Xero contact link, its payment, its
+parent or linked bookings — and nothing beyond that step. Names, email addresses and
+typed text still need the personal-details tick. The chip's hint says this in a
+sentence, and the decision is quoted in
+[ADR-004 §1](decisions/ADR-004-sensitive-context-retention-redaction-audit-metadata.md#what-counts-as-explicit-inclusion-owner-decisions-18-and-19-december-2026).
+
 Which tools count as state-only is decided in one place, the registry's
 `personalDetail` class ([`tools.md`](tools.md#the-personal-details-class)).
 
@@ -161,7 +171,10 @@ A record the assistant finds by an **exact** search — a booking reference or i
 member id or exact email address, a payment id or provider reference — joins the
 question and can then be read like a chosen record. A payment search by a booking's
 id or reference joins the payment, not the booking. At most **3** join one question,
-and each joins for that question only.
+and each joins for that question only. The owner's answer on search was "GO
+broader"; the cap, the exact modes and the one-question lifetime are the lane's
+reading and choice
+([ADR-004 §1](decisions/ADR-004-sensitive-context-retention-redaction-audit-metadata.md#what-counts-as-explicit-inclusion-owner-decisions-18-and-19-december-2026)).
 
 Hits from a name, mobile, owner, lodge-night, bank-reference or amount search do
 not join, and nothing linked to a found record joins with it. Neither rule puts a
