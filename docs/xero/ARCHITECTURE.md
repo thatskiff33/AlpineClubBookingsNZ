@@ -1761,8 +1761,37 @@ typing it in and Stripe clearing in Xero comes back down. `INV-INT-053`.
 - **Switch.** `StripeXeroPostingSettings`: the club date `postFrom` (the
   cutover from hand entry, and the switch: no date, nothing is queued) and the
   Stripe supplier contact. Off with no row. Nothing dated before `postFrom` posts, so a history
-  back-fill (M9) never does. The admin screen that writes it is the next
-  pull request; until then nothing turns it on.
+  back-fill (M9) never does.
+- **Release.** `STRIPE_XERO_SANDBOX_CAPTURE` (`stripe-xero-posting-release.ts`)
+  is `null` until the pull request that commits the owner's recorded Xero
+  sandbox capture sets it to that file's `reviewedIn` and `capturedOn`
+  (`provider-contracts.test.ts` fails a value the recorded file does not
+  back). While it is `null`, `readStripeXeroPostingSwitch` answers off
+  whatever is stored, so neither the enqueue pass nor the handler posts, and
+  the save refuses a start date. The lock was this lane's choice, to keep
+  unrecorded provider behaviour from posting to a club's books.
+- **Settings.** The **Stripe fees and payouts** card on Finance → Xero
+  (`stripe-postings-card.tsx`, `api/admin/xero/stripe-postings`: finance view
+  to read and preview, finance edit to save) is the only writer, through
+  `saveStripeXeroPostingSettings` (`stripe-xero-posting-settings.ts`). A new
+  or changed start date is saved only when, in this order: posting is
+  released; nothing blocks it (Xero connected with the bank-transactions
+  scope, every prerequisite set, each mapped account still in the chart as
+  the right kind, the contact active, Xero's tax settings agreeing, a
+  finished evidence sweep, the date no earlier than the oldest stored Stripe
+  record, a readable lock date); the confirmation is ticked; and the preview's
+  digest, recomputed at save, is the one the treasurer read (else 409).
+  Clearing the date, or changing the contact while it is clear, needs none of
+  that. Each save writes a `STRIPE_XERO_POSTING_SETTINGS_SAVED` audit row in
+  the same serializable transaction, which re-reads the row and refuses a
+  save another one overtook. The three account mappings stay on Xero Setup.
+- **Preview.** `previewStripeXeroPostings` counts what the enqueue pass would
+  claim from a date, through the same reader
+  (`readEligibleStripeXeroFacts`, `stripe-xero-posting-eligibility.ts`) and
+  the same two date rules (`planStripeFeeDocument`, `planStripePayoutSend`):
+  fees, payouts and returns with totals and date range, Xero's lock date, the
+  fees that would be re-dated and the payouts that would be held. It reads at
+  most 2,000 facts and says when the counts are a floor. It writes nothing.
 - **Documents.** Each fee is one Spend Money from `stripeBankAccount`,
   coded to `stripeFees` (a fee Stripe gave back is Receive Money). Each paid
   automatic payout is one transfer of the whole payout from
@@ -1830,8 +1859,18 @@ typing it in and Stripe clearing in Xero comes back down. `INV-INT-053`.
   payload hash; an adopted payout transfer also records a null hash. Ledger
   M13 adopts these documents by the link and the Stripe id, never by date.
 
+- **Health.** While posting is on, `checkXero` is an error for an unset
+  prerequisite, a connection without the bank-transactions scope, a payout or
+  return held for a locked period, and any other failed posting
+  (`readStripeXeroPostingHealth`). A posting resolved in Xero is not counted.
+- **Report.** The clearing report's `xero` block
+  (`stripe-clearing-report-xero.ts`) gives each fee, payout and return in the
+  range one state from its posting record, operation and link, and lists the
+  fees re-dated past a lock and the payouts held for one
+  ([`MAINTENANCE.md`](../MAINTENANCE.md#report-the-stripe-clearing-account-m8-5069)).
+
 Proven on the Stripe and Xero fakes only until the owner's sandbox capture
-(`docs/TESTING.md`).
+(`docs/TESTING.md`); posting stays locked until that capture is recorded.
 
 ## Flow 2 — Inbound reconciliation (webhooks + incremental cursors)
 

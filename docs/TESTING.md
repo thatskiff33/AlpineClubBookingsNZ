@@ -300,6 +300,14 @@ account:
    line. Until then `spendMoney`, `bankTransfer`, `lockedPeriodError` and
    `reusedKeyError` are synthetic, the refusal wording is invented, and the
    transport's organisation and tax-rate answers are synthetic too.
+   **This capture releases Stripe fee and payout posting.**
+   `STRIPE_XERO_SANDBOX_CAPTURE` (`src/lib/stripe-xero-posting-release.ts`) is
+   `null`, and while it is no club can save a start date and a stored one
+   posts nothing. The pull request that commits the recorded file sets the
+   constant to that file's own `reviewedIn` and `capturedOn`, in the same
+   commit; `provider-contracts.test.ts` fails a value the recorded file does
+   not back, and a recorded file with the constant still `null` leaves
+   posting locked. Nothing else may set it.
 3. Sanitise: keep only the fields the synthetic file pins, replace every
    provider id with the alias the fake mints (`invoice-1`, `intent-1`, and so
    on), and remove every name, email, tenant id, account id and token.

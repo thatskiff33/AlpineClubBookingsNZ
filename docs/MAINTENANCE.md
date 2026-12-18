@@ -2633,6 +2633,26 @@ Bank (`memberReceiptsBankAccount`, the Stripe Payouts Bank Account, a setting
 since #4997). Check them with
 the treasurer before any export sends fees or payouts to Xero.
 
+`xero` says what the Stripe fee and payout poster (#4997) did with each fee,
+payout and payout return in the range. It never changes the verdict or the
+exit code.
+
+- `items`: one row per fee-bearing transaction, payout and payout return, with
+  a `state`: `NOT_QUEUED` (no posting record: posting is off, the item is
+  before the start date or is one the poster never sends, such as a dispute's
+  fee, a manual payout or another currency, or the next pass has not run),
+  `QUEUED`, `POSTED`, `POSTED_REDATED`, `HELD_PERIOD_LOCKED`,
+  `RESOLVED_IN_XERO`, `FAILED` or `CANCELLED`. A failed or cancelled row
+  carries its `code`.
+- `redatedFees`: each fee Xero's lock date covered, sent dated the first open
+  day instead, with Stripe's date, the lock date and the date it was sent
+  under. Check each for a hand-typed twin in the locked period.
+- `heldTransfers`: each payout or return the lock date covered, not sent, with
+  the lock date read when it was held (`null` on one held before this
+  release). Unlock the period in Xero and press Retry, or use Resolve in Xero
+  with the hand entry's date and amount in the reason
+  ([guide](guides/xero.md#post-stripe-fees-and-payouts-to-xero)).
+
 `payouts` lists each payout created in the range: what it carried (captures,
 refunds, fees, other and the payout, `leftInClearingCents` zero when it carried
 exactly what it swept) or, for a manual payout, one Stripe has not finished

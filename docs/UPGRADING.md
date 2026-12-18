@@ -316,6 +316,23 @@ insert-only table, so a least-privilege install needs no provisioning step; if
 the deploy's grants check ever names `StripeXeroPosting`, re-run
 `pnpm run db:provision-roles --apply` and deploy again.
 
+### The Stripe fees and payouts card, with posting still locked (#4997)
+
+What changes: Finance → Xero gains a **Stripe fees and payouts** card. It
+holds the start date that switches posting on and the Stripe supplier contact,
+and previews what would post. No migration: it writes the settings table the
+section above added. **Posting cannot be switched on in this release.** The
+start date is disabled, the save refuses one, and a start date stored by any
+other route posts nothing, until a later release records the Xero sandbox
+capture that checks these documents (`docs/TESTING.md`). The Xero health check
+gains lines for posting problems, which report nothing while posting is off.
+The Stripe clearing report gains an `xero` block; its verdict and exit codes
+are unchanged.
+
+What you do: nothing is required. A treasurer can choose the Stripe supplier
+contact and run the preview now
+([guide](guides/xero.md#post-stripe-fees-and-payouts-to-xero)).
+
 ---
 
 ## v0.14.0 → v0.15.0
