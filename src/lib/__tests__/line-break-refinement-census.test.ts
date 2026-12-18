@@ -9,7 +9,8 @@
  * another module under another name. Stripping line breaks (`.transform`, or a
  * `.replace` on the way to judging something else) is a different rule and
  * passes. How the scan decides, and what it cannot see, is in
- * `support/line-break-refinement-scan.ts`.
+ * `support/line-break-refinement-scan.ts`. The scan has its own, wider, idea of
+ * a line break, and a case here holds it to everything `noCrlf` rejects.
  *
  * Run it by name (`pnpm run test:named`): it reads source from disk, so
  * `test:related` cannot select it from a diff.
@@ -26,6 +27,7 @@ import {
   type SchemaSources,
 } from "./support/line-break-refinement-scan";
 import { productionSourceFiles, resolveSpecifier } from "./support/static-import-graph";
+import { noCrlf } from "@/lib/zod-helpers";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
 const ROOT = process.cwd();
@@ -82,6 +84,16 @@ describe("a refinement that tests for a line break itself is reported (#5484)", 
       shape: "a zod 4 check",
       schema: String.raw`z.string().check((ctx) => { if (/\r|\n/.test(ctx.value)) ctx.issues.push({ code: "custom", message: "One line", input: ctx.value }); });`,
       reads: String.raw`.check() reads /\r|\n/`,
+    },
+    {
+      shape: "a zod 4 check that is not the first one handed over",
+      schema: String.raw`z.string().check(z.trim(), (ctx) => { if (ctx.value.includes("\n")) ctx.issues.push({ code: "custom", message: "One line", input: ctx.value }); });`,
+      reads: String.raw`.check() reads "\n"`,
+    },
+    {
+      shape: "a string format, whose predicate comes after its name",
+      schema: String.raw`z.stringFormat("one-line", (value) => !/[\r\n]/.test(value));`,
+      reads: String.raw`.stringFormat() reads /[\r\n]/`,
     },
     {
       shape: "a custom schema",
@@ -141,6 +153,22 @@ describe("a refinement that tests for a line break itself is reported (#5484)", 
     ]);
   });
 
+  it("follows the default a schema factory gives its predicate or pattern", () => {
+    const found = scan({
+      [ROUTE]: lines(
+        `import { z } from "zod";`,
+        String.raw`function textField(message: string, isValid = (value: string) => !/[\r\n]/.test(value)) { return z.string().refine(isValid, message); }`,
+        String.raw`function lineField({ message, pattern = /^[^\r\n]*$/ }: { message: string; pattern?: RegExp }) { return z.string().regex(pattern, message); }`,
+        `export const schema = z.object({ name: textField("One line"), phone: lineField({ message: "One line" }) });`,
+      ),
+    });
+
+    expect(inlineCopies(found)).toEqual([
+      String.raw`${ROUTE}:2 .refine() reads /[\r\n]/ at ${ROUTE}:2`,
+      String.raw`${ROUTE}:3 .regex() reads /^[^\r\n]*$/ at ${ROUTE}:3`,
+    ]);
+  });
+
   it("reports a local helper that only borrows the shared helper's name", () => {
     const found = scan({
       [ROUTE]: lines(
@@ -190,6 +218,29 @@ describe("a refinement that tests for a line break itself is reported (#5484)", 
       String.raw`${ROUTE}:5 .refine() reads /[\r\n]/ at ${RULES}:1`,
       String.raw`${ROUTE}:6 .refine() reads /[\r\n]/ at ${RULES}:1`,
       String.raw`${ROUTE}:7 .refine() reads "\n" at ${RULES}:3`,
+    ]);
+  });
+
+  it("follows a whole module of rules that a barrel re-exports under one name", () => {
+    const found = scan({
+      [RULES]: String.raw`export const oneLine = (value: string) => !/[\r\n]/.test(value);`,
+      "src/lib/rules/starred.ts": `export * as starred from "../text-rules";`,
+      "src/lib/rules/index.ts": lines(
+        `import * as named from "../text-rules";`,
+        `export { named };`,
+        `export * from "./starred";`,
+      ),
+      [ROUTE]: lines(
+        `import { z } from "zod";`,
+        `import { named, starred as rules } from "@/lib/rules/index";`,
+        `export const viaImport = z.string().refine(named.oneLine, "One line");`,
+        `export const viaExport = z.string().refine(rules.oneLine, "One line");`,
+      ),
+    });
+
+    expect(inlineCopies(found)).toEqual([
+      String.raw`${ROUTE}:3 .refine() reads /[\r\n]/ at ${RULES}:1`,
+      String.raw`${ROUTE}:4 .refine() reads /[\r\n]/ at ${RULES}:1`,
     ]);
   });
 });
@@ -290,6 +341,20 @@ describe("namesLineBreak", () => {
     ["prose", "cannot contain line breaks"],
   ])("ignores %s", (_shape, text) => {
     expect(namesLineBreak(text)).toBe(false);
+  });
+});
+
+describe("the scan's idea of a line break covers the shared helper's (#5484, INV-SSOT-004)", () => {
+  // The scan keeps its own, wider, pattern for what a copy looks like. If
+  // `noCrlf` is widened past it, a copy of only the new part would go unseen.
+  it("recognises every character noCrlf rejects, written out or as a regex escape", () => {
+    const rejected = Array.from({ length: 0x10000 }, (_, code) => code)
+      .filter((code) => !noCrlf(String.fromCharCode(code)));
+    const escaped = (code: number) => `\\u${code.toString(16).padStart(4, "0")}`;
+
+    expect(rejected.length).toBeGreaterThan(0);
+    expect(rejected.filter((code) => !namesLineBreak(String.fromCharCode(code))).map(escaped)).toEqual([]);
+    expect(rejected.filter((code) => !namesLineBreak(`/${escaped(code)}/`)).map(escaped)).toEqual([]);
   });
 });
 

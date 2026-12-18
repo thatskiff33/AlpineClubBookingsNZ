@@ -10,8 +10,9 @@
  * name or none (INV-SSOT-004), so the scan keys on what the refinement READS:
  *
  * - every call to a refinement door (`.refine`, `.superRefine`, and zod 4's
- *   `.check`, `.regex` and `z.custom`) has its first argument followed through
- *   the names it mentions: constants, functions, destructured bindings, imports
+ *   `.check`, `.regex`, `z.custom` and `z.stringFormat`) has the argument that
+ *   holds its predicate or pattern followed through the names it mentions:
+ *   constants, functions, parameter defaults, destructured bindings, imports
  *   and re-exports, across modules and under any alias;
  * - the walk stops at `noCrlf` itself, the one place the test may live;
  * - a regex or string that names a carriage return, line feed or Unicode line
@@ -26,25 +27,39 @@
  * module, nothing type-checked), so a parameter or local that shadows a
  * module-level name is not mistaken for it.
  *
- * What it cannot see: a class member or a value built at runtime; a character
- * code (`charCodeAt(i) === 10`); a rewrite compared with its input
- * (`v.replace(/\n/g, "") === v`); a `.transform` that raises an issue itself;
- * and a pattern that excludes line breaks without naming one (`/^.*$/`, or an
- * allow-list of characters, which is a different rule). Review still owns those.
+ * What it cannot see: a class member or a value built at runtime; a predicate
+ * or pattern a schema factory is handed by its caller (only a parameter's own
+ * default is read); a character code (`charCodeAt(i) === 10`); a rewrite
+ * compared with its input (`v.replace(/\n/g, "") === v`); a `.transform` that
+ * raises an issue itself; and a pattern that excludes line breaks without
+ * naming one (`/^.*$/`, or an allow-list of characters, which is a different
+ * rule). Review still owns those.
  *
- * What it over-reports: a refinement that reads a line break for some other
- * rule, such as splitting a multi-line field to judge each line. The scan cannot
- * tell that from the reject rule, and reporting is the safe direction
- * (INV-SSOT-004). None exists today; the first one gets a reasoned exemption in
- * the census.
+ * What it over-reports: a refinement that reads a line break for anything else,
+ * itself or in a helper it calls, such as splitting a multi-line field to judge
+ * each line or joining its messages with one. The scan cannot tell that from
+ * the reject rule, and reporting is the safe direction (INV-SSOT-004). None
+ * exists today; the first one gets a reasoned exemption in the census.
  */
 import ts from "typescript";
 
 /** The one definition of the "no line breaks" test: the only place a walk may end on one. */
 export const LINE_BREAK_REFINEMENT_HOME = { file: "src/lib/zod-helpers.ts", name: "noCrlf" } as const;
 
-/** The schema methods that reject a value on a predicate or pattern the author supplies. */
-const REFINEMENT_DOORS: ReadonlySet<string> = new Set(["refine", "superRefine", "check", "regex", "custom"]);
+/**
+ * The schema calls that reject a value on a predicate or pattern the author
+ * supplies, each with the `slice` range of the arguments that hold it: the
+ * first, except that `.check` takes any number of checks and `z.stringFormat`
+ * takes the format's name first.
+ */
+const REFINEMENT_DOORS: ReadonlyMap<string, readonly [start: number, end?: number]> = new Map([
+  ["refine", [0, 1]],
+  ["superRefine", [0, 1]],
+  ["regex", [0, 1]],
+  ["custom", [0, 1]],
+  ["check", [0]],
+  ["stringFormat", [1, 2]],
+]);
 
 /**
  * Rewrites, whose arguments are not a test: stripping or folding line breaks is
@@ -57,9 +72,13 @@ const REWRITE_METHODS: ReadonlySet<string> = new Set(["replace", "replaceAll"]);
  * called as a member, `.refine(` or `["refine"](`, the two shapes `calledMember`
  * reads.
  */
-const DOOR_CALL = new RegExp(`(?:\\.|\\[\\s*["'\`])\\s*(?:${[...REFINEMENT_DOORS].join("|")})\\b`);
+const DOOR_CALL = new RegExp(`(?:\\.|\\[\\s*["'\`])\\s*(?:${[...REFINEMENT_DOORS.keys()].join("|")})\\b`);
 
-/** A carriage return, line feed, or Unicode line or paragraph separator. */
+/**
+ * A carriage return, line feed, or Unicode line or paragraph separator: wider
+ * than `noCrlf`, so a copy with a wider rule is found too. The census fails if
+ * `noCrlf` comes to reject a character these two patterns do not know.
+ */
 const LINE_BREAK = /[\r\n\u2028\u2029]/;
 /** One of those named by escape in a regex source: `\r`, `\n`, `\cJ`, `\x0A`, `\u000D`, `\u{2028}`. */
 const LINE_BREAK_ESCAPE = /\\(?:[rn]|c[JMjm]|x0[aAdD]|u000[aAdD]|u202[89]|u\{0*(?:[aAdD]|202[89])\})/;
@@ -217,18 +236,24 @@ export function scanLineBreakRefinements(sources: SchemaSources): LineBreakRefin
     visit(node);
   };
 
-  /** Follow the export `name` of `file`; null is a package, which holds no copy of ours. */
-  const followExport = (file: string | null, name: string, walk: Walk): void => {
+  /**
+   * Follow the export `name` of `file`, and `member` when a property is read
+   * off it; null is a package, which holds no copy of ours.
+   */
+  const followExport = (file: string | null, name: string, walk: Walk, member?: string): void => {
     if (file === null) return;
-    const key = `${file}#${name}`;
+    const key = `${file}#${name}#${member ?? ""}`;
     if (walk.seen.has(key)) return;
     walk.seen.add(key);
     const unit = load(file);
     const exports = unit.checker.getSymbolAtLocation(unit.source)?.exports;
     const named = exports?.get(ts.escapeLeadingUnderscores(name));
+    for (const declaration of named?.declarations ?? []) followDeclaration(declaration, unit, walk, member);
+    if (named) return;
     // `export * from` forwards any name the module does not export itself.
-    const found = named ?? exports?.get(ts.InternalSymbolName.ExportStar);
-    for (const declaration of found?.declarations ?? []) followDeclaration(declaration, unit, walk, name);
+    for (const star of exports?.get(ts.InternalSymbolName.ExportStar)?.declarations ?? []) {
+      if (ts.isExportDeclaration(star)) followExport(importedFile(unit, star.moduleSpecifier), name, walk, member);
+    }
   };
 
   const importedFile = (unit: Module, specifier: ts.Expression | undefined): string | null =>
@@ -236,7 +261,7 @@ export function scanLineBreakRefinements(sources: SchemaSources): LineBreakRefin
 
   /**
    * Read what a declaration binds. `member` is the property read off the name
-   * (`helpers.oneLine`), or the export wanted from an `export *`.
+   * (`helpers.oneLine`): the export wanted when the name is a whole module.
    */
   const followDeclaration = (declaration: ts.Declaration, unit: Module, walk: Walk, member?: string): void => {
     if (isSharedHelper(declaration, unit)) {
@@ -245,29 +270,35 @@ export function scanLineBreakRefinements(sources: SchemaSources): LineBreakRefin
       if (declaration.initializer) collect(declaration.initializer, unit, walk);
     } else if (ts.isFunctionDeclaration(declaration)) {
       collect(declaration, unit, walk);
+    } else if (ts.isParameter(declaration)) {
+      // The value is the caller's; only a default is written here.
+      if (declaration.initializer) collect(declaration.initializer, unit, walk);
     } else if (ts.isBindingElement(declaration)) {
-      // `const { oneLine } = helpers`: read the whole right-hand side. A
-      // destructured parameter has none, and its value is the caller's.
+      // `const { oneLine } = helpers`: read the whole right-hand side, and the
+      // element's own default. A destructured parameter has no right-hand side.
+      if (declaration.initializer) collect(declaration.initializer, unit, walk);
       let root: ts.Node = declaration;
       while (ts.isBindingElement(root) || ts.isObjectBindingPattern(root) || ts.isArrayBindingPattern(root)) root = root.parent;
       if (ts.isVariableDeclaration(root) && root.initializer) collect(root.initializer, unit, walk);
     } else if (ts.isImportSpecifier(declaration)) {
       const from = importedFile(unit, declaration.parent.parent.parent.moduleSpecifier);
-      followExport(from, (declaration.propertyName ?? declaration.name).text, walk);
+      followExport(from, (declaration.propertyName ?? declaration.name).text, walk, member);
     } else if (ts.isImportClause(declaration)) {
-      followExport(importedFile(unit, declaration.parent.moduleSpecifier), "default", walk);
+      followExport(importedFile(unit, declaration.parent.moduleSpecifier), "default", walk, member);
     } else if (ts.isNamespaceImport(declaration)) {
       if (member) followExport(importedFile(unit, declaration.parent.parent.moduleSpecifier), member, walk);
+    } else if (ts.isNamespaceExport(declaration)) {
+      // `export * as rules from "./rules"`, read as `rules.oneLine` by an importer.
+      if (member) followExport(importedFile(unit, declaration.parent.moduleSpecifier), member, walk);
     } else if (ts.isExportSpecifier(declaration)) {
       const exported = declaration.parent.parent;
       if (exported.moduleSpecifier) {
-        followExport(importedFile(unit, exported.moduleSpecifier), (declaration.propertyName ?? declaration.name).text, walk);
+        const name = (declaration.propertyName ?? declaration.name).text;
+        followExport(importedFile(unit, exported.moduleSpecifier), name, walk, member);
       } else {
         const local = unit.checker.getExportSpecifierLocalTargetSymbol(declaration);
-        for (const target of local?.declarations ?? []) followDeclaration(target, unit, walk);
+        for (const target of local?.declarations ?? []) followDeclaration(target, unit, walk, member);
       }
-    } else if (ts.isExportDeclaration(declaration)) {
-      if (member) followExport(importedFile(unit, declaration.moduleSpecifier), member, walk);
     } else if (ts.isExportAssignment(declaration)) {
       collect(declaration.expression, unit, walk);
     }
@@ -280,10 +311,10 @@ export function scanLineBreakRefinements(sources: SchemaSources): LineBreakRefin
     const unit = load(file, text);
     const visit = (node: ts.Node): void => {
       const door = ts.isCallExpression(node) ? calledMember(node) : undefined;
-      const subject = ts.isCallExpression(node) ? node.arguments[0] : undefined;
-      if (door && subject && REFINEMENT_DOORS.has(door.name)) {
+      const holding = door && REFINEMENT_DOORS.get(door.name);
+      if (ts.isCallExpression(node) && door && holding) {
         const walk: Walk = { copies: new Map(), shared: false, seen: new Set() };
-        collect(subject, unit, walk);
+        for (const subject of node.arguments.slice(...holding)) collect(subject, unit, walk);
         if (walk.shared || walk.copies.size > 0) {
           found.push({
             file,
