@@ -57,8 +57,7 @@ import {
 } from "@/lib/stripe-balance-classification";
 import { balanceTransactionEvidence } from "@/lib/stripe-balance-evidence";
 import { isStripeReadable, listPayoutBalanceTransactions, retrievePayout } from "@/lib/stripe-balance-read";
-import { STRIPE_EVIDENCE_OVERLAP_MS } from "@/lib/stripe-balance-evidence-sync";
-import { PAYMENTS_CRON_JOB_NAMES } from "@/lib/payments-cron-jobs";
+import { STRIPE_EVIDENCE_OVERLAP_MS, STRIPE_EVIDENCE_SWEPT_RUN_WHERE } from "@/lib/stripe-balance-evidence-sync";
 import { stripeFeeTaxCodingNote, type StripeFeeTaxTreatment } from "@/lib/stripe-fee-tax-treatment";
 import { readStripeFeeTaxTreatment } from "@/lib/stripe-fee-tax-treatment-settings";
 
@@ -356,8 +355,7 @@ async function readStripeClearingCoding(tx: SnapshotClient): Promise<StripeClear
  * more than the overlap after it ended). The back-fill command records no run; the newest stored row covers it.
  */
 async function readSweepRecord(tx: SnapshotClient, { from, to }: { from: Date; to: Date }): Promise<StripeClearingReportInput["sweep"]> {
-  const jobName = PAYMENTS_CRON_JOB_NAMES.stripeBalanceEvidence;
-  const swept = { jobName, status: "SUCCESS", resultSummary: { path: ["outcome"], equals: "swept" } } as const;
+  const swept = STRIPE_EVIDENCE_SWEPT_RUN_WHERE;
   const last = await tx.cronJobRun.findFirst({ where: swept, orderBy: { startedAt: "desc" }, select: { startedAt: true } });
   const refusing = await tx.cronJobRun.findMany({
     where: { AND: [swept, { resultSummary: { path: ["refusedCount"], gt: 0 } }], startedAt: { gte: from, lt: new Date(to.getTime() + STRIPE_EVIDENCE_OVERLAP_MS) } },

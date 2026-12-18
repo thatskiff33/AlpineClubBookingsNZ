@@ -34,14 +34,13 @@ import { xeroTaxCategoryLabel } from "@/lib/xero-tax-categories";
 import { loadXeroTaxCategoryMappings, mappedTaxTypeFor } from "@/lib/xero-tax-category-mappings";
 
 /** The three account mappings the poster sends to; each keeps its Xero Setup writer. */
-export const STRIPE_XERO_POSTER_ACCOUNT_KEYS = ["stripeBankAccount", "stripeFees", "memberReceiptsBankAccount"] as const;
-export type StripeXeroPosterAccountKey = (typeof STRIPE_XERO_POSTER_ACCOUNT_KEYS)[number];
+export type StripeXeroPosterAccountKey = "stripeBankAccount" | "stripeFees" | "memberReceiptsBankAccount";
 
 /** One thing posting needs, which kinds wait for it, and whether it is set. */
 export interface StripeXeroPrerequisite {
   name: string;
-  /** The account mapping this is, when it is one. */
-  accountKey?: StripeXeroPosterAccountKey;
+  /** The account mapping this is, when it is one, and the code it resolves to (null while unset). */
+  account?: { key: StripeXeroPosterAccountKey; code: string | null };
   neededBy: readonly ("fees" | "transfers")[];
   met: boolean;
 }
@@ -54,10 +53,10 @@ export interface StripeXeroPrerequisite {
  * rate Xero no longer accepts is still held at send (`xero-tax-category-hold.ts`).
  */
 export async function readStripeXeroPostingPrerequisites(stripeContactId: string | null, postFrom: CalendarDate): Promise<StripeXeroPrerequisite[]> {
-  const account = async (key: StripeXeroPosterAccountKey, neededBy: StripeXeroPrerequisite["neededBy"]): Promise<StripeXeroPrerequisite> => ({
-    name: `${MAPPING_LABELS[key]} account mapping (${key})`, accountKey: key, neededBy,
-    met: Boolean((await getResolvedAccountMapping(key, prisma, { throwOnReadError: true })).code),
-  });
+  const account = async (key: StripeXeroPosterAccountKey, neededBy: StripeXeroPrerequisite["neededBy"]): Promise<StripeXeroPrerequisite> => {
+    const code = (await getResolvedAccountMapping(key, prisma, { throwOnReadError: true })).code || null;
+    return { name: `${MAPPING_LABELS[key]} account mapping (${key})`, account: { key, code }, neededBy, met: code !== null };
+  };
   const [stripeBank, fees, payoutBank, schedule, treatment, taxMappings] = await Promise.all([
     account("stripeBankAccount", ["fees", "transfers"]), account("stripeFees", ["fees"]), account("memberReceiptsBankAccount", ["transfers"]),
     loadClubTaxSchedule(prisma), readStripeFeeTaxTreatment(), loadXeroTaxCategoryMappings(),
