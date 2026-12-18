@@ -336,4 +336,19 @@ describe("ci.yml's wiring of the resolver", () => {
       .map(([key]) => key);
     expect(readers.sort()).toEqual(["migration-drift", "verify"]);
   });
+
+  it("the migration gate is told it is a push to main by the resolved base, and by nothing else", () => {
+    // `--main-push` makes the stamp order check judge each change main took on
+    // its own. The resolver writes its output only for a push to main, so the
+    // flag follows that output: dropped, two merges judged in one run are no
+    // longer compared with each other; keyed on anything else, a pull request
+    // or an epic push could get it and have its own commits compared.
+    const step = ((workflow.jobs["migration-drift"]?.steps ?? []) as Step[]).find(
+      (candidate) => candidate.name === "Check migration safety ledger coverage",
+    );
+    expect((step?.env as Record<string, string> | undefined)?.MIGRATION_SAFETY_MAIN_PUSH_BASE).toBe("${{ steps.main-push-base.outputs.sha }}");
+    expect(step?.run).toBe(
+      'bash scripts/check-migration-safety-coverage.sh --base "$MIGRATION_SAFETY_BASE" ${MIGRATION_SAFETY_MAIN_PUSH_BASE:+--main-push}',
+    );
+  });
 });

@@ -5,7 +5,8 @@ import { isCancellationOwnHandBack, isJournalHandBackTask, type HandBackFacts } 
 import { cancelCardShortfallPart, isEditRefundHandBackTask, isNonCancellationHandBackTask, isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
 import { lockMemberCreditLedger, requireMemberCreditRecipient } from "@/lib/member-credit";
 import {
-  postHandBackCloseOut, postHandBackPayment, postRefundObligation, restoreHandBackObligation, reverseHandBackCloseOut, withdrawRefundObligation,
+  lowerReopenedHandBackObligation, postHandBackCloseOut, postHandBackPayment, postRefundObligation, restoreHandBackObligation, reverseHandBackCloseOut,
+  withdrawRefundObligation,
   type BookingJournalContext,
 } from "@/lib/member-money/doors";
 import { memberMoneyEventKeys } from "@/lib/member-money";
@@ -426,23 +427,33 @@ export async function withdrawReducedHandBackDebt(tx: Prisma.TransactionClient, 
  * declined it (`CLUB_KEEPS`) has its close-out reversed first (`reverseHandBackCloseOut`), which leaves its R05 live
  * and open again, so the restore then finds nothing withdrawn and posts nothing more; one dismissed as raised in error
  * had its R05 withdrawn like any other dismissal, and is restored the same way.
+ *
+ * ALP-907 (owner decision, 18 Dec 2026, `INV-PAY-118`): `reopenedForLess` is an officer's reopen of a cancellation's
+ * own hand-back for the smaller amount its payment still has free. `task` is the task as dismissed. A debt its
+ * dismissal reversed whole is posted again at the smaller amount; one the restore leaves live (a kept hand-back's, or
+ * a reduced one's restored rest) is lowered to it (`lowerReopenedHandBackObligation`), so the journal owes what the
+ * reopened task does and no more.
  */
 export async function restoreReopenedHandBackDebt(tx: Prisma.TransactionClient, journal: BookingJournalContext, input: {
   task: HandBackFacts & { id: string; bookingId: string; amountCents: number | null; dismissalOutcome: ManualRefundTaskDismissalOutcome | null };
   origin: "OFFICER" | "STRIPE";
   actorMemberId: string | null;
+  reopenedForLess?: { amountCents: number; actorMemberId: string } | null;
 }): Promise<void> {
-  const { task } = input;
+  const { task, reopenedForLess } = input;
   if (!isJournalHandBackTask(task) || task.amountCents === null) return;
   if (task.dismissalOutcome === "CLUB_KEEPS") await reverseHandBackCloseOut(tx, journal, { bookingId: task.bookingId, taskId: task.id, actorMemberId: input.actorMemberId });
-  await restoreHandBackObligation(tx, journal, {
-    bookingId: task.bookingId, taskId: task.id, amountCents: task.amountCents, origin: input.origin, actorMemberId: input.actorMemberId,
+  const restored = await restoreHandBackObligation(tx, journal, {
+    bookingId: task.bookingId, taskId: task.id, amountCents: reopenedForLess?.amountCents ?? task.amountCents, origin: input.origin, actorMemberId: input.actorMemberId,
     reason: input.origin === "STRIPE"
       ? "Disputed card payment's hand-back reopened: Stripe reports the lost dispute won, so the club owes the member again"
       : isDisputeLossHandBack(task)
         ? "Disputed card payment's hand-back put back on the queue by an officer: the refund is owed again"
         : "Hand-back put back on the queue by an officer: the refund is owed again",
   });
+  if (!reopenedForLess || restored === "reposted") return;
+  await lowerReopenedHandBackObligation(tx, journal, { bookingId: task.bookingId, taskId: task.id, ...reopenedForLess,
+    reason: "Hand-back put back on the queue for less: only that much of its payment's cash is still free" });
 }
 
 /**

@@ -78,7 +78,31 @@ not already attributed to open card-refund slices by
 helpers and count each obligation once. The deduction order is:
 
 1. what the payment took (`netCollectedPaymentTookMoney`) less its recorded
-   refunds — card refunds, credit to account and completed hand-backs alike;
+   refunds — card refunds, credit to account and completed hand-backs alike.
+   The yes-or-no form of this for one booking is `bookingPaymentTaken`
+   (ALP-941), in the same module: the booking page's headline, the payment
+   row of its Transaction History, the "Original payment" line of its
+   Cancellation Outcome and the payment-link page are handed its answer, so
+   none can say "no payment had been taken" beside another that shows one.
+   That covers a released (bumped) booking's "No payment was taken" and a
+   confirmed booking's "No payment was required", each said only when the
+   rule says none was taken. The status badge (`getPaymentDisplayStatus`)
+   takes the answer as a required input, and asks it first: a cancelled
+   booking the rule says took no payment is badged "Cancelled - No Payment
+   Taken" whatever the payment's status, before any "retained" or refund
+   wording. That covers a booking settled wholly by account credit (a $0
+   payment) and a never-paid Internet Banking payment a Xero credit note
+   moved to "partially refunded" (#3924). All three surfaces that show the
+   badge supply it from this rule: the booking page, the finance payments
+   page (its list service, from the capture evidence it already loads for
+   Net Collected) and the diagnostics finance evidence (a filtered count
+   inside its one payment read). A booking cancelled while its payment was
+   still pending, failed or processing keeps "Cancelled Before Payment".
+
+   The rule decides the headline only when no payment event names an amount.
+   When one does, the headline tells that event's story even if the payment
+   record says nothing was captured (a hand-recorded payment later reversed):
+   that direction is a separate task, ALP-948;
 2. less open hand-backs (`openTaskOwedCents`), never a group organiser's
    (`isGroupOrganiserHandBackTask`, `INV-PAY-124`);
 3. less card refunds started and not yet paid, failed or owed — a

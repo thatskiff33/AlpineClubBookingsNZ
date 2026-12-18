@@ -11,8 +11,7 @@ import { matchesWhere } from "@/lib/__tests__/support/prisma-where";
 import {
   openNonCancellationHandBackCents,
   raiseRefundRequestHandBack,
-  refundableCashForRefundAppeal,
-  refundAppealHandedBackCents,
+  refundAppealApprovalCeiling,
   refundAppealHandedBackParts,
   totalRefundAppealHandedBackCents,
 } from "@/lib/edit-refund-hand-back";
@@ -32,6 +31,18 @@ import {
 } from "@/lib/manual-refund-task-settlement-rules";
 import { isRefundOutsideBookingSettlement } from "@/lib/refund-event-outside-settlement";
 import { refundRequestApprovedRefundSentence } from "@/lib/booking-modified-email-copy";
+
+/** #4872: a live superseded capture's hold-back on the payment (none unless a test says). */
+const heldBack = vi.hoisted(() => ({ cents: 0, read: vi.fn() }));
+vi.mock("@/lib/superseded-capture-hold-back", () => ({
+  readSupersededCaptureHeldBack: async (...args: unknown[]) => {
+    heldBack.read(...args);
+    return { byTransaction: new Map(), totalCents: heldBack.cents };
+  },
+}));
+
+/** The approval ceiling alone (`refundAppealApprovalCeiling`). */
+const approvalCeilingCents = async (...args: Parameters<typeof refundAppealApprovalCeiling>) => (await refundAppealApprovalCeiling(...args)).ceilingCents;
 
 function tx(count = 1, source = "INTERNET_BANKING") {
   return {
@@ -255,7 +266,7 @@ describe("the refund appeal ceiling (INV-PAY-118)", () => {
 
   it("server: subtracts every open hand-back and the late-cash credit, read BEFORE the payment", async () => {
     const store = capStore(4000, 3000);
-    await expect(refundableCashForRefundAppeal(store as never, payment)).resolves.toBe(3000);
+    await expect(approvalCeilingCents(store as never, payment)).resolves.toBe(3000);
     // A cancellation hand-back completing between the reads (no lock(1)) is
     // then counted twice - the cap errs low - never not at all.
     const paymentRead = store.payment.findUnique.mock.invocationCallOrder[0];
@@ -275,14 +286,30 @@ describe("the refund appeal ceiling (INV-PAY-118)", () => {
     });
   });
 
-  it("server: never below zero; zero for an uncaptured or missing payment", async () => {
-    await expect(refundableCashForRefundAppeal(capStore(9000, 9000) as never, payment)).resolves.toBe(0);
+  it("server: never below zero; zero for an uncaptured payment", async () => {
+    await expect(approvalCeilingCents(capStore(9000, 9000) as never, payment)).resolves.toBe(0);
     await expect(
-      refundableCashForRefundAppeal(capStore(0, 0, { ...payment, status: "PENDING" }) as never, payment),
+      approvalCeilingCents(capStore(0, 0, { ...payment, status: "PENDING" }) as never, payment),
     ).resolves.toBe(0);
-    const store = capStore(0, 0);
-    await expect(refundableCashForRefundAppeal(store as never, null)).resolves.toBe(0);
-    expect(store.manualRefundTask.aggregate).not.toHaveBeenCalled();
+  });
+
+  // #4872 (`INV-PAY-150`): a live superseded capture's hold-back comes off the ceiling, read before the payment,
+  // and goes back to the approval for its card plan.
+  it("server: less a live superseded capture's hold-back, read before the payment", async () => {
+    heldBack.cents = 2500;
+    try {
+      const store = capStore(4000, 3000);
+      const ceiling = await refundAppealApprovalCeiling(store as never, payment);
+      expect(ceiling.ceilingCents).toBe(500);
+      expect(ceiling.heldBack.totalCents).toBe(2500);
+      expect(ceiling.handedBack).toEqual({ handBackCents: 4000, lateCashCreditCents: 3000, cardRefundOwedCents: 0 });
+      expect(heldBack.read).toHaveBeenCalledWith(store, "pay-1");
+      expect(heldBack.read.mock.invocationCallOrder.at(-1)).toBeLessThan(store.payment.findUnique.mock.invocationCallOrder.at(-1)!);
+      heldBack.cents = 9000;
+      await expect(approvalCeilingCents(capStore(0, 0) as never, payment)).resolves.toBe(1000);
+    } finally {
+      heldBack.cents = 0;
+    }
   });
 
   /** The screen's ceiling alone (`refundAppealCeilingParts`). */
@@ -320,7 +347,7 @@ describe("the refund appeal ceiling (INV-PAY-118)", () => {
       memberCredit: { aggregate: vi.fn(async () => ({ _sum: { amountCents: null } })) },
       payment: { findUnique: vi.fn(async () => ({ ...payment, recoveryOperations: [owingOperation], refunds: [] })) },
     };
-    await expect(refundableCashForRefundAppeal(store as never, payment)).resolves.toBe(7500);
+    await expect(approvalCeilingCents(store as never, payment)).resolves.toBe(7500);
     // Two payment reads: the card-refund debt (its recovery rows), then the
     // payment the ceiling is taken from - the debt first, with the other sums.
     const [debtRead, paymentRead] = store.payment.findUnique.mock.calls as unknown as Array<[{ select: Record<string, unknown> }]>;
@@ -341,7 +368,7 @@ describe("the refund appeal ceiling (INV-PAY-118)", () => {
     const parts = await refundAppealHandedBackParts(store as never, payment);
     expect(parts).toEqual({ handBackCents: 1000, lateCashCreditCents: 500, cardRefundOwedCents: 2500 });
     expect(totalRefundAppealHandedBackCents(parts)).toBe(4000);
-    await expect(refundAppealHandedBackCents(store as never, payment)).resolves.toBe(4000);
+    expect(totalRefundAppealHandedBackCents(await refundAppealHandedBackParts(store as never, payment))).toBe(4000);
   });
 
   /**
@@ -365,7 +392,7 @@ describe("the refund appeal ceiling (INV-PAY-118)", () => {
 
   it("server: the ceiling is this payment's refundable cash, after what it already refunded, less what is handed back", async () => {
     // $100 captured, $10 refunded: $90 refundable, less $20 open and $5 late-cash credit.
-    await expect(refundableCashForRefundAppeal(selectingStore({ refundedAmountCents: 1000 }) as never, payment)).resolves.toBe(6500);
+    await expect(approvalCeilingCents(selectingStore({ refundedAmountCents: 1000 }) as never, payment)).resolves.toBe(6500);
   });
 
   it("#4124 server: the card debt is this payment's, capped at what it can still refund", async () => {

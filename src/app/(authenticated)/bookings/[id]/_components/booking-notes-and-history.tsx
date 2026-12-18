@@ -74,7 +74,7 @@ export function BookingNotesAndHistory({
                       {item.title}
                     </span>
                     <span className="text-xs text-muted-foreground">
-                      {club.instantDateTime(item.occurredAt)}
+                      {item.dateUnknown ? "Date unknown" : club.instantDateTime(item.occurredAt)}
                     </span>
                   </div>
                   {item.detail ? (

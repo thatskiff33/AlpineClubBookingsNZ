@@ -67,12 +67,9 @@ vi.mock("@/lib/email", () => ({
   sendBookingConfirmedEmail: vi.fn(async () => undefined),
   sendBookingPendingEmail: vi.fn(async () => undefined),
 }));
-// The refund ceiling's reads beyond the payment row: nothing held back.
-vi.mock("@/lib/edit-refund-hand-back", () => ({ refundAppealHandedBackCents: vi.fn(async () => 0) }));
+// The refund ceiling: nothing handed or held back, so the cancelled booking's $45.00 still to refund.
+vi.mock("@/lib/edit-refund-hand-back", () => ({ refundAppealApprovalCeiling: vi.fn(async () => ({ ceilingCents: 4500 })) }));
 vi.mock("@/lib/organiser-child-refund", () => ({ organiserCardAppealCeilingFor: vi.fn(async () => null) }));
-vi.mock("@/lib/superseded-capture-hold-back", () => ({
-  readSupersededCaptureHeldBack: vi.fn(async () => ({ byTransaction: new Map(), totalCents: 0 })),
-}));
 
 import { DELETE as deleteDraft } from "@/app/api/bookings/[id]/route";
 import { DELETE as clearArrival, PUT as setArrival } from "@/app/api/bookings/[id]/arrival-time/route";

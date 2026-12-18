@@ -2796,7 +2796,8 @@ _Legacy: settles tasks raised before #4317._
     OPEN hand-back, any kind, late-cash member credit, and card refunds still
     owed (`openCardRefundOwedCents`, #4124), read under `lock(1)` and the
     Payment row. None moves `refundedAmountCents`. Edits and cancels exclude
-    the cancellation's own task.
+    the cancellation's own task, whose reopen it caps (less `#4872`'s
+    hold-back).
   - **Dismissal asks why** (`INV-PAY-175`), never "the club keeps it" (a
     lane decision, #5740; Q3 covers an edit's).
   - **A cash-settled payment is still refused**: a dismissed cancellation
@@ -2831,8 +2832,8 @@ _Legacy: settles tasks raised before #4317._
   - **The mirror is capture evidence** (`paymentShowsCaptureEvidence`, Net
     Collected's included): never read as unpaid or flipped FAILED.
   - **Refused:** a review on a cancelled child, and a charge-direction review
-    on any, each in its own words. Dismissal and reopening are unchanged;
-    their refusals name the organiser.
+    on any, each in its own words. Dismissal and reopening answers, cash
+    caps included, name the organiser.
   - **The group cancel's plan and replay** subtract every paid-back mirror
     write (`mirrorPlanShareWritten`), and plan nothing for an unclaimed child.
   - **The task's reason, dialog and alert, and the member's emails, name the
@@ -5022,7 +5023,11 @@ backed credit), **`INV-PAY-168`** (what finance sees).
   claim writes nothing. "Not now" takes no lock.
 - **Reopen** reverses a close-out or restores a withdrawn debt, clearing the
   outcome and set-aside; every closure claim clears the set-aside, a
-  completion the outcome. An older server's reopen (OPEN, outcome set) is
+  completion the outcome. An edit's (`INV-PAY-117`) or appeal's
+  (`INV-PAY-118`) reopens only within the free cash; past it a cancellation's
+  own reopens for that cash, task, debt and audit reduced, refused at none or
+  by a late win. Uncapped: a cancellation's own with no capture, and a card
+  shortfall's two parts. An older server's reopen (OPEN, outcome set) is
   finished by the next closure door before its claim.
 - **Netting** reads OPEN tasks: "not now" still counts.
 - Pinned by `hand-back-dismiss-reasons.test.ts`,

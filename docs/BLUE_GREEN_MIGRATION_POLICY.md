@@ -124,8 +124,11 @@ data, then run the **previous release's** Prisma client against the migrated
 schema. That is the technique both `windowed` rows above were verified with
 rather than asserted, and with a whole epic in one deploy it is the only way to
 prove the compatibility claim. Migration prefixes are reserved per child in the
-epic body up front, and the duplicate-prefix check runs on every merge into the
-integration branch rather than only at pull-request time.
+epic body up front, and the duplicate-prefix and stamp-order checks run on every
+merge into the integration branch rather than only at pull-request time. A
+reservation is only a plan: the stamp-order check ("Stamp order is enforced
+too", below) decides whether a stamp is still late enough when the migration is
+added.
 
 ### The expand/contract half is ENFORCED, not merely written here
 
@@ -173,6 +176,58 @@ and nothing else in the repository validated it. It applies to any row naming a
 previous release rather than only a contract one — "if you name it, it must
 exist" is a rule a reader can hold — and the failure offers the near-miss sharing
 the same timestamp.
+
+### Stamp order is enforced too, against the same base
+
+The same script also fails when a migration the change adds does not sort
+strictly after the newest migration on the merge base, by timestamp and by
+folder name. It uses the base and the added set the expand/contract check
+resolves, so it has the same reach and fails closed in the same cases. Prisma
+applies migrations in folder-name order and skips the ones a database has
+already recorded, so a migration stamped earlier than one already shipped would
+run after it on a deployed database and before it on a fresh one. This is what
+catches a stamp reserved before a sibling merged, or a branch cut before one
+did. The fix is to rename the folder with a later timestamp and update any
+`docs/BLUE_GREEN_MIGRATION_SAFETY.tsv` row and test fixture that names it.
+
+It is measured at the merge base, not at the tip of the base branch. CI tests a
+pull request as the merge commit GitHub built for it, so there the merge base is
+the base branch as it stood when that merge was built: a branch cut before a
+sibling merged fails, and a sibling that merges after the run started is not in
+the comparison. A local run on a stale branch passes until the branch merges the
+base branch in.
+
+So a pull request's check cannot prevent every wrong order, and `main`'s own run
+catches what it misses. Branch protection does not require a branch to be up to
+date with `main` ([CONTRIBUTING.md](../CONTRIBUTING.md#branch-protection)), so
+two pull requests that were each green against the `main` they saw can still
+merge with the later one stamped earlier. On a push to `main` CI passes
+`--main-push`, and the script then also judges each change `main` took since the
+last judged commit (INV-OPS-021) on its own: what that change added, against the
+newest migration `main` held just before it. A merge stamped before the one that
+landed ahead of it fails, whether the earlier merge's run finished or was
+cancelled and both are judged in one run. A change is what the size ratchets
+take as one ([MAINTENANCE.md](MAINTENANCE.md#file-size-budget-ratchet)): a merge
+commit on `main`'s first-parent history, or a run of commits pushed straight to
+`main` between merges. What one change brings is never compared within itself,
+so an epic landing as one merge passes.
+
+That is detection after the merge, not prevention. The run goes red once, and
+the next push is judged from that commit, so read the failure when it appears.
+The folder is already on `main` and a database may have recorded it under that
+name, so ask the owner before renaming it. Two limits remain. A base that is not
+on `main`'s first-parent history cannot be split into changes: the range is then
+judged together, as before, and the run says so. And the flag is only for a push
+to `main`: a pull request's commits and an epic's children are one deploy, so
+they are never taken one at a time.
+
+For a child of `epic/<n>` the merge base with `origin/main` is the last `main`
+commit the epic contains, and every epic migration counts as added. Added
+migrations are compared with the base's newest only, never with each other, so a
+sibling's earlier or later stamp cannot fail a child: the epic reaches `main` as
+one deploy, and its migrations run in the same order on every database. The
+check fires when `main` is merged into the epic bringing a newer migration, and
+on the `epic → main` pull request; the epic re-stamps then.
 
 ### Rehearsing an epic's deploy
 
@@ -296,10 +351,11 @@ The rare reviewed exception is a name-keyed allowlist, `SESSION_CLOCK_DML_ACKNOW
 The deploy gate only inspects migrations still pending against the target database, so a regex-matching migration committed without a ledger entry stays invisible until a deploy aborts before cutover (that is exactly how a fork upgrading from `v0.9.0` was hard-blocked — see issue #1359). CI's `migration-drift` job therefore runs `scripts/check-migration-safety-coverage.sh` on every pull request. It is read-only and needs no database, and it fails the build when:
 
 - any row in `docs/BLUE_GREEN_MIGRATION_SAFETY.tsv` declares an `old_code_compatible` outside `yes`/`no`/`windowed`, names no migration, or repeats a migration already named on an earlier row. This runs over the whole ledger and does not depend on which migrations are in scope below, so a mistyped `windowed` fails the pull request rather than the deploy,
-- a committed migration at or after the ledger baseline (the earliest migration named in the ledger) matches the hot-table/breaking regexes but has no well-formed `docs/BLUE_GREEN_MIGRATION_SAFETY.tsv` entry — or is declared `windowed` and ships no `rollback.sql` beside its `migration.sql`, or
+- a committed migration at or after the ledger baseline (the earliest migration named in the ledger) matches the hot-table/breaking regexes but has no well-formed `docs/BLUE_GREEN_MIGRATION_SAFETY.tsv` entry — or is declared `windowed` and ships no `rollback.sql` beside its `migration.sql`,
 - a migration the change ADDS is a `phase=contract` whose `previous_expand_release` names a migration the change also adds — an expand and its own contract in one deploy (#3002). It compares against `--base`, default `origin/main`, and fails closed rather than guessing when it cannot read that base. See "The expand/contract half is ENFORCED" above for the acknowledgement marker that covers a deliberate windowed drop,
-- any ledger row's `previous_expand_release` names a migration that does not exist — a typo there silently disables the check above for that row, or
-- a new migration reuses an existing timestamp prefix. Prisma orders migrations by folder name, so a duplicate prefix sorts ambiguously. The historical duplicate prefixes that predate this gate are grandfathered in the script; any new collision fails CI. Always stamp a new migration with a timestamp later than every committed migration.
+- any ledger row's `previous_expand_release` names a migration that does not exist — a typo there silently disables the check above for that row,
+- a new migration reuses an existing timestamp prefix. Prisma orders migrations by folder name, so a duplicate prefix sorts ambiguously. The historical duplicate prefixes that predate this gate are grandfathered in the script; any new collision fails CI, or
+- a migration the change ADDS does not sort strictly after the newest migration already on the base. It uses the same `--base` and the same added set as the expand/contract check, and fails closed in the same cases. The failure names the added folder and the base's newest one; re-stamp the added folder with a later timestamp. On a push to `main` it also judges each change `main` took since the last judged commit on its own (`--main-push`). See "Stamp order is enforced too" above for why it is measured at the merge base and how it treats an epic's children.
 
 Add the ledger row (and, for destructive changes, follow the expand/contract sequence above) in the same pull request that adds the migration.
 

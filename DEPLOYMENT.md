@@ -125,7 +125,7 @@ cannot remove its ledger lines either (below).
 | --- | --- | --- | --- |
 | Operator | `tac` (`POSTGRES_USER`) | people: provisioning, restores, repairs | everything (superuser) |
 | Migration | `tac_migrator` | the `migrate` service | own every object in schema `public`; run `prisma migrate deploy`; create temporary tables |
-| Application | `tac_app` | both web slots and the cron leader | SELECT, INSERT, UPDATE, DELETE on ordinary tables; only SELECT on views; only **INSERT and SELECT** on `BookingLedgerLine`, `AuditLog` and the member-money journal tables; only SELECT on `_prisma_migrations`; temporary tables |
+| Application | `tac_app` | both web slots and the cron leader | SELECT, INSERT, UPDATE, DELETE on ordinary tables; only SELECT on views; only **INSERT and SELECT** on the append-only tables, whose records are corrected by adding a row and never by rewriting one (`BookingLedgerLine` and `AuditLog` are two examples; the list is `APPEND_ONLY_RELATIONS` in `src/lib/database-roles.ts`); only SELECT on `_prisma_migrations`; temporary tables |
 | Audit retention | `tac_audit_retention` | the nightly audit retention job, on the cron leader only | SELECT and DELETE on `AuditLog`; UPDATE of `ipAddress` and `userAgent`, which a trigger lets it set only to empty |
 
 None of the three new roles is a superuser, may create roles or databases, or is a
@@ -217,9 +217,10 @@ stack in [Staging](#staging)), then repeat on production.
    migrate, the deploy script checks the grants: every relation in `public` is
    owned by the migration role and readable by the application role, no view is
    writable by the application role, and the application role can only INSERT
-   and SELECT each append-only relation (`BookingLedgerLine`, `AuditLog` and the
-   member-money journal). If any of that fails, it stops before the new colour
-   starts and tells you to re-run `--apply`.
+   and SELECT each append-only table (every table in `APPEND_ONLY_RELATIONS`,
+   `src/lib/database-roles.ts`; the roles table above says what makes a table
+   append-only). If any of that fails, it stops before the new colour starts
+   and tells you to re-run `--apply`.
 5. **Check**: the next `data-pruning` cron run succeeds, and
    `psql -U tac -d tacbookings -c "\du"` lists the three roles without
    `Superuser`.

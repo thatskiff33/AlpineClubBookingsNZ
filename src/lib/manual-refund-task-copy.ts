@@ -422,6 +422,24 @@ export const DISPUTED_HAND_BACK_NOTHING_TO_REDUCE =
 export const DISPUTED_HAND_BACK_FULLY_LOST_REDUCTION_REFUSAL =
   "The lost card dispute now covers all of this refund: dismiss it instead.";
 
+/** What the officer is told when a dismissed money task goes back on the queue as it was dismissed. */
+export const REOPENED_MESSAGE =
+  "Put back on the queue. It is an open money question again, so a further price change to this booking is held until it is settled.";
+
+/**
+ * ALP-907 (owner decision, 18 Dec 2026; `INV-PAY-118`, `INV-PAY-137`): what the officer is told when a dismissed
+ * cancellation refund went back on the queue for less than it was dismissed at: both amounts, and why. It names the
+ * group organiser where the refund goes to them (`bankTransferRefundPayee`).
+ */
+export function reopenedForLessMessage(reopen: { dismissedCents: number; reopenedCents: number; payee: BankTransferRefundPayee }, format: ClubFormat): string {
+  const money = (cents: number) => formatCents(cents, format);
+  const gone = money(reopen.dismissedCents - reopen.reopenedCents);
+  const reopened = `Put back on the queue for ${money(reopen.reopenedCents)}, not the ${money(reopen.dismissedCents)} it was dismissed at.`;
+  return reopen.payee === "organiser"
+    ? `${reopened} Since it was dismissed, the other ${gone} it would return to the group organiser has been refunded or promised back another way, so ${money(reopen.reopenedCents)} is all the group booking's payment still has free. Check the group booking's payments before paying anything further.`
+    : `${reopened} Since it was dismissed, the other ${gone} has been refunded or promised back another way, so ${money(reopen.reopenedCents)} is all the booking's payment still has free. Check the booking's payments before paying anything further.`;
+}
+
 /** The reduce action's confirmation and its toast: what the refund was, what it is reduced by and what is still owed. */
 export function disputedHandBackReductionSummary(cents: { wasCents: number; reducedByCents: number; stillOwedCents: number }, format: ClubFormat): string {
   return `Was ${formatCents(cents.wasCents, format)}. Reduced by ${formatCents(cents.reducedByCents, format)}, the lost card dispute: the cardholder already has that back through their bank. Still owed ${formatCents(cents.stillOwedCents, format)}.`;

@@ -9,6 +9,8 @@ import logger from "@/lib/logger";
 import { requireAdmin } from "@/lib/session-guards";
 import { transactionContendedResponse } from "@/lib/transaction-contended-response";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
+import { clubFormatValues } from "@/lib/club-format-server";
+import { REOPENED_MESSAGE, reopenedForLessMessage } from "@/lib/manual-refund-task-copy";
 import {
   MANUAL_PAYMENT_NOTE_MAX,
   reopenManualRefundTask,
@@ -24,7 +26,8 @@ import { requireRecentAuth } from "@/lib/require-recent-auth";
  *
  * It takes and pays no money and calls no provider; it does undo the journal
  * record its dismissal posted (#5355). Every rule about WHICH closures may
- * be reopened, and why a completion may never be, lives in
+ * be reopened, why a completion may never be, and when a cancellation refund
+ * goes back for less than it was dismissed at (ALP-907), lives in
  * `manual-refund-task-reopen.ts` rather than here.
  *
  * The note is REQUIRED and is validated there, not by this schema, so the
@@ -68,6 +71,8 @@ export async function POST(
     );
   }
 
+  // The club's format (#3565), resolved once per request, before the transaction.
+  const format = await clubFormatValues();
   try {
     const task = await reopenManualRefundTask({
       taskId: id,
@@ -79,8 +84,8 @@ export async function POST(
     return NextResponse.json({
       success: true,
       task,
-      message:
-        "Put back on the queue. It is an open money question again, so a further price change to this booking is held until it is settled.",
+      // ALP-907: a cancellation refund that went back for less says so, with both amounts and why.
+      message: task.reopenedForLess ? reopenedForLessMessage(task.reopenedForLess, format) : REOPENED_MESSAGE,
     });
   } catch (error) {
     if (error instanceof ManualBookingPaymentError) {

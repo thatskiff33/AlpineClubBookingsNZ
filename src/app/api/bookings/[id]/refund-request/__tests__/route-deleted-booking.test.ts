@@ -56,8 +56,12 @@ vi.mock("@/lib/prisma", () => ({
     // no late-cash credit.
     manualRefundTask: { aggregate: async () => ({ _sum: { amountCents: null } }) },
     memberCredit: { aggregate: async () => ({ _sum: { amountCents: null } }) },
-    // #4124: no open card-refund debt on the payment.
-    payment: { findUnique: async () => null },
+    // #4124: no open card-refund debt on the payment; the ceiling's own payment read
+    // (`refundAppealApprovalCeiling`) finds the booking's payment as loaded.
+    payment: {
+      findUnique: async (args: { select?: Record<string, unknown> }) =>
+        args.select?.recoveryOperations ? null : ((await mocks.bookingFindUnique()) as { payment?: unknown } | null)?.payment ?? null,
+    },
   },
 }));
 vi.mock("@/lib/audit", () => ({
