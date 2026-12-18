@@ -1,0 +1,6 @@
+- **A booking's admin tools card now reports missing and hand-resolved Xero refund credit notes in two cases it used to miss.**
+  The card checked a refunded card payment for a missing Xero refund credit note only while the payment had no refund credit note at all. A booking refunded more than once could have a credit note for its first refund and none for a later one, and the card showed nothing, although the nightly missing-notes check and its alert reported the gap. The card now checks every refunded, invoiced card payment the nightly check does, so that booking shows "Refunded, Xero credit note pending".
+
+  The card also stayed silent when an officer had marked a refund credit note "resolved in Xero" on a payment the app owes no refund credit note for: one whose refunded money all went to the member's account credit, or was card money the booking's Xero invoice never received. It now shows "Xero refund credit note resolved by hand" there, and says that no note is owed instead of asking anyone to raise one.
+
+  The nightly missing-notes check, its alert and the automatic repair are unchanged. No money amounts, bookings or Xero records change. There is nothing to do after upgrading.
