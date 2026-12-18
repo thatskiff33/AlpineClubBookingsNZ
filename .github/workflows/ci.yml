@@ -200,7 +200,11 @@ jobs:
       contents: read
       security-events: write # upload Semgrep SARIF to GitHub code scanning
     env:
-      SEMGREP_IMAGE: semgrep/semgrep:1.161.0@sha256:326e5f41cc972bb423b764a14febbb62bbad29ee1c01820805d077dd868fea48
+      # Sekreton ALP-940: pulled through Google's public mirror of Docker Hub,
+      # at the upstream digest, so Docker Hub's anonymous rate limit cannot
+      # fail the scan. There is no fallback: a pull the mirror cannot serve
+      # fails the job.
+      SEMGREP_IMAGE: mirror.gcr.io/semgrep/semgrep:1.161.0@sha256:326e5f41cc972bb423b764a14febbb62bbad29ee1c01820805d077dd868fea48
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -212,6 +216,7 @@ jobs:
       # which reads exactly like a rule that found nothing.
       - name: Test the repository's own Semgrep rules against their fixtures
         run: |
+          echo "Semgrep image: ${SEMGREP_IMAGE}"
           docker run --rm \
             -v "$PWD:/src:ro" \
             -w /src \
@@ -2122,10 +2127,22 @@ jobs:
         if: steps.scope.outputs.needed != 'false'
         run: bash scripts/ci/reclaim-runner-disk.sh
 
+      # Sekreton ALP-940: both builds below read `$RUNNER_TEMP/Dockerfile.ci`,
+      # the production Dockerfile with only its two Node `FROM` lines moved to
+      # ECR Public at the same digest, so neither pulls Node from Docker Hub
+      # without signing in. The script logs the full reference and refuses a
+      # Dockerfile it does not recognise; the publish job below still builds
+      # from `./Dockerfile`.
+      - name: Choose the registry the image builds pull from
+        id: ci-images
+        if: steps.scope.outputs.needed != 'false'
+        run: node scripts/ci/ci-images.mjs dockerfile
+
       - name: Build Docker image
         if: steps.scope.outputs.needed != 'false'
         run: |
           docker build \
+            --file "$RUNNER_TEMP/Dockerfile.ci" \
             --build-arg GIT_COMMIT_SHA="${GIT_COMMIT_SHA}" \
             --build-arg KNOWLEDGE_BUNDLE_OBSERVED_AT="${KNOWLEDGE_BUNDLE_OBSERVED_AT}" \
             --build-arg RELEASE_ID="${GIT_COMMIT_SHA}" \
@@ -2218,6 +2235,7 @@ jobs:
         if: steps.scope.outputs.needed != 'false'
         run: |
           docker build \
+            --file "$RUNNER_TEMP/Dockerfile.ci" \
             --target builder \
             --build-arg GIT_COMMIT_SHA="${GIT_COMMIT_SHA}" \
             --build-arg KNOWLEDGE_BUNDLE_OBSERVED_AT="${KNOWLEDGE_BUNDLE_OBSERVED_AT}" \

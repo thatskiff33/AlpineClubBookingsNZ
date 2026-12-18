@@ -83,16 +83,33 @@ jobs:
         id: scope
         run: node scripts/ci/e2e-scope.mjs
 
+      # Sekreton ALP-940, following #5854: this job pulled the Node base image
+      # and BuildKit from Docker Hub without signing in, and Docker Hub's 429
+      # for a busy runner address failed it. The script writes
+      # `$RUNNER_TEMP/Dockerfile.ci`, the production Dockerfile with only its
+      # two Node `FROM` lines moved to ECR Public at the same digest, and hands
+      # the pinned BuildKit image on Google's mirror to the next step. It logs
+      # both references in full, and refuses a Dockerfile it does not
+      # recognise. Nothing falls back to Docker Hub: a pull the chosen registry
+      # cannot serve fails this job.
+      - name: Choose the registries the image build pulls from
+        id: ci-images
+        if: steps.scope.outputs.needed != 'false'
+        run: node scripts/ci/ci-images.mjs dockerfile buildkit
+
       # #5675: on a hosted runner `cleanup` is false, which skips the builder's
       # teardown in the post step. The matrix shards `needs:` this job, so they
       # start only when it ends, and removing a builder on a runner that is
       # about to be discarded held them back most of a minute after the image
       # was already uploaded. A self-hosted runner is kept between jobs, so
       # there the teardown still runs and no builder is left behind.
+      # `driver-opts` names the BuildKit image; without it, or with an empty
+      # value, the action pulls `moby/buildkit` from Docker Hub.
       - name: Set up Docker Buildx
         if: steps.scope.outputs.needed != 'false'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
         with:
+          driver-opts: image=${{ steps.ci-images.outputs.buildkit-image }}
           cleanup: ${{ runner.environment != 'github-hosted' }}
 
       # A hosted runner's ~14 GB no longer fits this image comfortably
@@ -112,7 +129,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
-          file: ./Dockerfile
+          file: ${{ runner.temp }}/Dockerfile.ci
           load: true
           push: false
           tags: tacbookings-e2e-app:ci
@@ -174,20 +191,22 @@ jobs:
       # layer cache. Its build args must match the build above exactly,
       # NODE_OPTIONS and SKIP_BUILD_TYPECHECK included, or the `next build`
       # layer misses and runs again.
+      # A failed cache WRITE must not fail the job, and `ignore-error=true` on
+      # `cache-to` says exactly that. The step used to carry
+      # `continue-on-error: true`, which also forgave a failed image pull.
       - name: Export the layer cache
         if: steps.scope.outputs.needed != 'false' && github.event_name == 'push'
-        continue-on-error: true
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
-          file: ./Dockerfile
+          file: ${{ runner.temp }}/Dockerfile.ci
           push: false
           outputs: type=cacheonly
           build-args: |
             RELEASE_ID=${{ github.sha }}
             NODE_OPTIONS=${{ env.NODE_BUILD_OPTIONS }}
             SKIP_BUILD_TYPECHECK=1
-          cache-to: type=gha,mode=max,scope=alpineclubbookingsnz-e2e
+          cache-to: type=gha,mode=max,scope=alpineclubbookingsnz-e2e,ignore-error=true
 
   # Deliberately NO secrets in this job: its dump is an artifact anyone can
   # download from a public repository. Credentials are seeded on each runner,
