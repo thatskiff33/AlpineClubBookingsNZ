@@ -3072,7 +3072,9 @@ credentials remain build-time settings.
 
 Optional (#4453). These variables split the Compose stack's single superuser connection into
 separate roles: a migration role that owns the schema, and an application role that may
-only INSERT and SELECT the booking ledger and the audit log. Create the roles first with
+only INSERT and SELECT the append-only tables, whose records are corrected by adding a row
+and never by rewriting one (the booking ledger and the audit log are two examples; the list
+is `APPEND_ONLY_RELATIONS` in `src/lib/database-roles.ts`). Create the roles first with
 `pnpm run db:provision-roles --apply`. The procedure, and what changes for backups and
 restores, is in [`DEPLOYMENT.md` → "Least-privilege database roles"](DEPLOYMENT.md#least-privilege-database-roles).
 Each one left empty keeps today's behaviour.
