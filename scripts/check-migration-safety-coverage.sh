@@ -361,13 +361,19 @@ migration_names_from_paths() {
   ' | sort -u
 }
 
-# git, asked for a list of paths in the migrations work tree. core.quotepath is
-# switched off because git otherwise prints a path holding a non-ASCII byte in
-# quotes with octal escapes, which migration_names_from_paths would not recognise
-# as lying under the migrations directory: the folder would drop out of the list
-# silently, and a list missing the base's newest migration reads as a pass.
+# git, asked for a list of paths under the migrations directory: the one way
+# this script asks, so each list is narrowed and spelled the same way.
+#
+# core.quotepath is switched off because git otherwise prints a path holding a
+# non-ASCII byte in quotes with octal escapes, which migration_names_from_paths
+# would not recognise as lying under the migrations directory: the folder would
+# drop out of the list silently, and a list missing the base's newest migration
+# reads as a pass.
+#
+# The pathspec is left off when the migrations directory is the top of the work
+# tree: its git name is then empty, and an empty pathspec is an error to git.
 git_migration_paths() {
-  git -c core.quotepath=off -C "$migrations_git_root" "$@"
+  git -c core.quotepath=off -C "$migrations_git_root" "$@" ${migrations_prefix:+-- "$migrations_prefix"}
 }
 
 # Whether the comparison against the base could be made, for check 6 to act on:
@@ -441,13 +447,8 @@ else
     # commit that would carry it.
     added_paths="$(
       {
-        if [ -n "$migrations_prefix" ]; then
-          git_migration_paths diff --name-only --diff-filter=A --no-renames "$base_sha" -- "$migrations_prefix" 2>/dev/null || true
-          git_migration_paths ls-files --others --exclude-standard -- "$migrations_prefix" 2>/dev/null || true
-        else
-          git_migration_paths diff --name-only --diff-filter=A --no-renames "$base_sha" 2>/dev/null || true
-          git_migration_paths ls-files --others --exclude-standard 2>/dev/null || true
-        fi
+        git_migration_paths diff --name-only --diff-filter=A --no-renames "$base_sha" 2>/dev/null || true
+        git_migration_paths ls-files --others --exclude-standard 2>/dev/null || true
       } | sort -u
     )"
 
@@ -682,24 +683,29 @@ fi
 #   both) are not compared with each other either, so an out-of-order pair passes
 #   there. docs/BLUE_GREEN_MIGRATION_POLICY.md, "Stamp order is enforced too",
 #   states the limit.
-stamp_order_unreadable_reason="the same-release expand/contract check resolves the base for both checks and says above why it could not: fix that and re-run."
+
+# A check that could not make its comparison fails rather than reporting nothing:
+# with no newest migration to compare against, silence would read as a pass.
+stamp_order_base_failure() {
+  echo "Migration stamp order check FAILED: the base could not be read, so there is no newest migration on it to compare the added migrations against." >&2
+  echo "  ${1}" >&2
+  failures=1
+}
+
 case "$base_comparison" in
   no-work-tree)
     echo "Migration stamp order check SKIPPED: there is no git work tree to read the base's migrations from (see the notice above)." >&2
     ;;
   ready)
-    # The pathspec is left off when the migrations directory is the top of the
-    # work tree, where its git name is empty and an empty pathspec is an error.
+    # Exit status, not output, says whether the base was read: no migrations on
+    # the base at all is a real answer, and it comes back as success with nothing
+    # printed. The newest is then the empty name, which every added folder sorts
+    # after.
     base_migration_paths=""
-    if ! base_migration_paths="$(git_migration_paths ls-tree -r --name-only "$base_sha" ${migrations_prefix:+-- "$migrations_prefix"} 2>/dev/null)"; then
-      base_comparison="unreadable"
-      stamp_order_unreadable_reason="git could not list the files of the merge base ${base_sha} (git ls-tree failed), so that commit may be missing from this clone: git fetch origin and re-run."
-    fi
-
-    if [ "$base_comparison" = "ready" ]; then
+    if ! base_migration_paths="$(git_migration_paths ls-tree -r --name-only "$base_sha" 2>/dev/null)"; then
+      stamp_order_base_failure "git could not list the files of the merge base ${base_sha} (git ls-tree failed), so that commit may be missing from this clone: git fetch origin and re-run."
+    else
       # Sorted by folder name, as Prisma orders them, so the last is the newest.
-      # No migrations on the base at all is a real answer, not a failure: the
-      # newest is then the empty name, which every added folder sorts after.
       newest_base_migration="$(printf '%s\n' "$base_migration_paths" | migration_names_from_paths "$migrations_prefix" | tail -n 1)"
 
       stamp_order_failures=0
@@ -736,17 +742,11 @@ case "$base_comparison" in
       fi
     fi
     ;;
+  *)
+    # "unreadable", and anything this script does not know how to read as ready.
+    stamp_order_base_failure "the same-release expand/contract check resolves the base for both checks and says above why it could not: fix that and re-run."
+    ;;
 esac
-
-# Not a third arm of the case above: the base can also turn out unreadable INSIDE
-# the ready arm, when git cannot list the base's tree. Either way there is no
-# newest migration to compare against, and a check that could not make its
-# comparison fails rather than reporting nothing.
-if [ "$base_comparison" = "unreadable" ]; then
-  echo "Migration stamp order check FAILED: the base could not be read, so there is no newest migration on it to compare the added migrations against." >&2
-  echo "  ${stamp_order_unreadable_reason}" >&2
-  failures=1
-fi
 
 if [ "$failures" = "0" ]; then
   echo "Migration safety coverage check passed." >&2
