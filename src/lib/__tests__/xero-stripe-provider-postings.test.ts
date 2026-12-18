@@ -652,6 +652,16 @@ describe("the enqueue pass", () => {
     });
   });
 
+  it("says the rest may wait when payouts fill the limit exactly, so the fees were never read", async () => {
+    paidPayout("po_1");
+    h.state.payoutPage = ["po_1"];
+    feeRow("txn_1");
+    h.state.feePages = [["txn_1"]];
+    expect(await poster.enqueueStripeXeroPostings({ limit: 1 })).toMatchObject({ queued: { fees: 0, payouts: 1, payoutReturns: 0 }, truncated: true });
+    // Only the payout page was read: neither the returns nor the fees.
+    expect(h.rawQueries).toHaveLength(1);
+  });
+
   it("leaves disputes out in SQL, by reporting category and by a recorded dispute", async () => {
     await poster.enqueueStripeXeroPostings();
     const feeQuery = h.rawQueries.find((query) => query.sql.includes('"StripeBalanceTransactionEvidence" e\n      WHERE'))!;

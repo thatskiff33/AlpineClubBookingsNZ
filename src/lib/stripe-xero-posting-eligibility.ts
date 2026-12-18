@@ -101,7 +101,9 @@ const ID_ROW = z.object({ id: z.string() });
  * `room` is asked again before each page and each fact, because taking one
  * changes it. `skip` hears each fact read and left alone, with the reason (a
  * manual payout, another currency, no arrival date). A kind switched off here
- * (`transfers`, `fees`) is not read at all.
+ * (`transfers`, `fees`) is not read at all. `truncated` says more may be
+ * eligible than was handed over: a page ran past the room, or the room ran out
+ * before a kind was read.
  *
  * A return is read only once its payout's transfer operation SUCCEEDED, so a
  * payout resolved in Xero, or never sent, gets no return.
@@ -142,7 +144,8 @@ export async function readEligibleStripeXeroFacts(input: {
   // Returns: a payout the bank returned, once the app's transfer of it SUCCEEDED; never for one resolved in Xero.
   // A row that brings no money back is left out in SQL, so a skipped row never fills the page ahead of real returns.
   const failureTypes = Prisma.join(STRIPE_TRANSACTION_TYPES.payoutFailure);
-  const returnPage = input.transfers && room() > 0 ? decodeRawRows(await prisma.$queryRaw`
+  const returnsRead = input.transfers && room() > 0;
+  const returnPage = returnsRead ? decodeRawRows(await prisma.$queryRaw`
     SELECT e.id FROM "StripeBalanceTransactionEvidence" e
     JOIN "StripeXeroPosting" x ON x.kind = 'PAYOUT' AND x."stripeId" = e."payoutId"
     JOIN "XeroSyncOperation" o ON o.id = x."operationId" AND o.status = 'SUCCEEDED'
@@ -164,12 +167,15 @@ export async function readEligibleStripeXeroFacts(input: {
   }
 
   // Fees: every fee-bearing transaction in the club's currency from the start, by anti-join on its posting record.
-  // A dispute's (#4911) is left out in SQL as well as by the class below, so the `excluded` list holds only a
-  // row the two disagree on and stays empty in practice: no pass re-reads disputes or grows an unbounded list.
+  // `excluded` names every row a page read, so the next page never returns one again: a row the class below skips,
+  // and every row for a caller whose `take` writes no posting record (the preview, which only counts). A dispute's
+  // (#4911) is left out in SQL as well as by the class, so skips are few and no pass re-reads disputes.
   const disputeCategories = Prisma.join(STRIPE_DISPUTE_REPORTING_CATEGORIES);
   const excluded: string[] = [];
+  let feesRead = false;
   let feesTruncated = false;
   while (input.fees && room() > 0) {
+    feesRead = true;
     const notThese = excluded.length === 0 ? Prisma.empty : Prisma.sql`AND e.id NOT IN (${Prisma.join(excluded)})`;
     const page = decodeRawRows(await prisma.$queryRaw`
       SELECT e.id FROM "StripeBalanceTransactionEvidence" e
@@ -205,5 +211,8 @@ export async function readEligibleStripeXeroFacts(input: {
     if (!feesTruncated) break;
   }
 
-  return { truncated: feesTruncated || payoutsTruncated || returnsTruncated };
+  // An earlier kind that fills the room exactly leaves a later one unread. Whether more waits there is unknown, so
+  // the answer says it may: a preview never reads "no fees" off fees it did not look at.
+  const unread = (input.transfers && !returnsRead) || (input.fees && !feesRead);
+  return { truncated: feesTruncated || payoutsTruncated || returnsTruncated || unread };
 }
