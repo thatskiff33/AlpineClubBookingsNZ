@@ -21,11 +21,15 @@
  * 6. A CREDIT'S TWO ROUTES exclude each other: racing the invoice reservation
  *    against the lot claim, exactly one wins, and the table's check refuses a
  *    credit that carries both.
+ * 7. ANOTHER SUITE'S LEFTOVER MEMBER does not decide any of the above (#5667).
+ *    Every whole-club case seeds one who raises a billing exception, and the
+ *    exceptions are read for this suite's members only.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
  * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions
  * (#1881), which imports this file so CI reaches it; it owns and cleans its own
- * `race-5190pr3-` fixtures and restores the club singletons it changes.
+ * `race-5190pr3-` fixtures and its one leftover member, and restores the club
+ * singletons it changes.
  *
  * To run directly against a throwaway scratch database:
  *   RUN_CONCURRENCY_RACE_TESTS=1 \
@@ -35,6 +39,8 @@
 import type { AgeTier, MembershipLockoutSettings } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Invoice } from "xero-node";
+
+import { billingExceptionsFor } from "./support/whole-club-billing-exceptions";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -48,7 +54,9 @@ const DEARER_TYPE_ID = `${PREFIX}type-dearer`;
 const CHEAPER_TYPE_ID = `${PREFIX}type-cheaper`;
 /** The officer's own type owes nothing, so the whole-club run has nothing to say about them. */
 const OFFICER_TYPE_ID = `${PREFIX}type-officer`;
-const TYPE_IDS = [DEARER_TYPE_ID, CHEAPER_TYPE_ID, OFFICER_TYPE_ID];
+/** Members must pay, and it has no fee: the run names its member instead of billing them. */
+const UNPRICED_TYPE_ID = `${PREFIX}type-unpriced`;
+const TYPE_IDS = [DEARER_TYPE_ID, CHEAPER_TYPE_ID, OFFICER_TYPE_ID, UNPRICED_TYPE_ID];
 const SEASON_YEAR = 2026;
 const YEAR_END_MONTH = 3;
 /** The run's day, and the birthday two weeks before it: ten months left, June included. */
@@ -68,6 +76,12 @@ const MAPPING_KEY = "subscriptionIncome";
 const ELLA = `${PREFIX}ella`;
 const TOM = `${PREFIX}tom`;
 const CARA = `${PREFIX}cara`;
+/**
+ * Stands for a member another suite left in the shared race database (#5667):
+ * outside `PREFIX` on purpose, so nothing here that reads "this suite's
+ * members" can count them. This file still seeds and removes them.
+ */
+const LEFTOVER_MEMBER_ID = "race-5667-leftover-member";
 
 /** Standalone fail-closed copy: importing this file must not register another suite. */
 function assertSafeRaceDbUrl(url: string): void {
@@ -115,6 +129,9 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
   { timeout: RACE_TEST_TIMEOUT_MS },
   () => {
     const owned = { startsWith: PREFIX };
+    const ownsMember = (memberId: string) => memberId.startsWith(PREFIX);
+    /** The leftover member's rows: seeded by this file, though not under `PREFIX`. */
+    const ownedOrLeftover = [{ memberId: owned }, { memberId: LEFTOVER_MEMBER_ID }];
 
     async function ownedChargeIds(): Promise<string[]> {
       const rows = await prisma.membershipSubscriptionCharge.findMany({
@@ -152,9 +169,9 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
       await prisma.membershipSubscriptionChargeComponent.deleteMany({ where: { chargeId: { in: chargeIds } } });
       await prisma.membershipSubscriptionChargeCoverage.deleteMany({ where: { chargeId: { in: chargeIds } } });
       await prisma.membershipSubscriptionCharge.deleteMany({ where: { id: { in: chargeIds } } });
-      await prisma.membershipBillingException.deleteMany({ where: { memberId: owned } });
+      await prisma.membershipBillingException.deleteMany({ where: { OR: ownedOrLeftover } });
       await prisma.memberSubscription.deleteMany({ where: { memberId: owned } });
-      await prisma.seasonalMembershipAssignment.deleteMany({ where: { memberId: owned } });
+      await prisma.seasonalMembershipAssignment.deleteMany({ where: { OR: ownedOrLeftover } });
       await prisma.membershipAnnualFeeComponent.deleteMany({
         where: { OR: [{ membershipAnnualFee: { membershipTypeId: { in: TYPE_IDS } } }, { membershipAnnualFeeId: FULL_CHILD_FEE_ID }] },
       });
@@ -162,7 +179,7 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
         where: { OR: [{ membershipTypeId: { in: TYPE_IDS } }, { id: FULL_CHILD_FEE_ID }] },
       });
       await prisma.membershipType.deleteMany({ where: { id: { in: TYPE_IDS } } });
-      await prisma.member.deleteMany({ where: { id: owned } });
+      await prisma.member.deleteMany({ where: { OR: [{ id: owned }, { id: LEFTOVER_MEMBER_ID }] } });
     }
 
     async function createMember(id: string, ageTier: AgeTier, dateOfBirth: Date | null = null) {
@@ -203,11 +220,26 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
     const bornToTurn = (age: number) => new Date(`${2026 - age}-06-15T00:00:00.000Z`);
 
     /**
+     * An adult who must pay on a type with no fee, so every whole-club run
+     * raises a billing exception for them and bills them nothing.
+     */
+    async function seedLeftoverMember() {
+      await createMember(LEFTOVER_MEMBER_ID, "ADULT");
+      await prisma.membershipType.create({
+        data: { id: UNPRICED_TYPE_ID, key: UNPRICED_TYPE_ID, name: "Race 5190 Unpriced", subscriptionBehavior: "REQUIRED" },
+      });
+      await prisma.seasonalMembershipAssignment.create({
+        data: { memberId: LEFTOVER_MEMBER_ID, seasonYear: SEASON_YEAR, membershipTypeId: UNPRICED_TYPE_ID, createdAt: ROLLED_FORWARD },
+      });
+    }
+
+    /**
      * Ella turns adult on the dearer type (a top-up), Tom ages into owing on
      * it (a part-season charge) and Cara turns adult on the cheaper type (a
-     * credit).
+     * credit). The leftover member is there before any run.
      */
     async function seedClub() {
+      await seedLeftoverMember();
       await createMember(OFFICER_ID, "ADULT");
       await prisma.membershipType.create({
         data: { id: OFFICER_TYPE_ID, key: OFFICER_TYPE_ID, name: "Race 5190 Officer", subscriptionBehavior: "NOT_REQUIRED" },
@@ -229,7 +261,9 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
 
     /**
      * A top-up is only raised by a whole-club run, which bills every member in
-     * the database. Refuse rather than bill another suite's leftovers.
+     * the database. Refuse rather than bill another suite's leftovers. Its
+     * exceptions name those leftovers too, so they are read through
+     * `ownExceptions`, never whole.
      */
     async function wholeClubPreview() {
       const preview = await billing.buildSubscriptionBillingPreview({
@@ -248,7 +282,16 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
       return preview;
     }
 
-    function confirm(preview: Awaited<ReturnType<typeof wholeClubPreview>>) {
+    type WholeClubPreview = Awaited<ReturnType<typeof wholeClubPreview>>;
+
+    /** What a run raised about this suite's members, whoever else is in the database. */
+    const ownExceptions = (preview: WholeClubPreview) => billingExceptionsFor(preview, ownsMember);
+
+    /** The exceptions a confirm left open against this suite's members. */
+    const ownOpenExceptionRows = () =>
+      prisma.membershipBillingException.count({ where: { memberId: owned, status: "OPEN" } });
+
+    function confirm(preview: WholeClubPreview) {
       return billing.confirmSubscriptionBillingPreview({
         preview,
         expectedConfirmationToken: preview.confirmationToken,
@@ -444,8 +487,11 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
         [ELLA, "TOP_UP", 5_000],
       ]);
 
+      // Nothing held an invoice back. The confirm's own count of that takes in
+      // every member in the shared database (#5667), so read what it left open
+      // against these three instead.
       const confirmed = await confirm(preview);
-      expect(confirmed.exceptionCount).toBe(0);
+      expect(await ownOpenExceptionRows()).toBe(0);
 
       // Tom, who aged into owing: one charge for the ten months from his
       // birthday, and no adjustment.
@@ -523,13 +569,42 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
       const again = await wholeClubPreview();
       expect(again.entries).toEqual([]);
       expect(again.ageUpAdjustments).toEqual([]);
-      expect(again.exceptions).toEqual([]);
+      expect(ownExceptions(again)).toEqual([]);
       await confirm(again);
       expect(await counts()).toEqual(afterFirstRun);
 
       // ...and so does a double-submit of the first confirmation.
       await confirm(preview);
       expect(await counts()).toEqual(afterFirstRun);
+    });
+
+    it("a member another suite left behind raises an exception in the whole-club run, and none of it counts as this suite's (#5667)", async () => {
+      await seedClub();
+      const preview = await wholeClubPreview();
+
+      // The run does name the leftover member, which is what the whole list
+      // and the confirm's count used to pick up.
+      expect(billingExceptionsFor(preview, (memberId) => memberId === LEFTOVER_MEMBER_ID)).toEqual([
+        expect.objectContaining({ code: "MISSING_FEE_SCHEDULE", memberId: LEFTOVER_MEMBER_ID, membershipTypeId: UNPRICED_TYPE_ID }),
+      ]);
+      // This suite's two adjusted members carry only the joined-date warning an
+      // officer's confirm bills through. The leftover member is named, never
+      // billed or adjusted: `wholeClubPreview` has checked that.
+      expect(ownExceptions(preview).map((item) => `${item.code} ${item.memberId}`).sort()).toEqual([
+        `AGE_UP_CHECK_JOINED_DATE ${CARA}`,
+        `AGE_UP_CHECK_JOINED_DATE ${ELLA}`,
+      ]);
+
+      await confirm(preview);
+      // The confirm leaves the leftover member's exception open, and none against this suite's.
+      expect(
+        await prisma.membershipBillingException.findMany({
+          where: { memberId: LEFTOVER_MEMBER_ID },
+          select: { code: true, status: true, seasonYear: true },
+        }),
+      ).toEqual([{ code: "MISSING_FEE_SCHEDULE", status: "OPEN", seasonYear: SEASON_YEAR }]);
+      expect(await ownOpenExceptionRows()).toBe(0);
+      expect(await counts()).toEqual({ charges: 4, coverage: 3, adjustments: 2, chargeOperations: 4, creditOperations: 1 });
     });
 
     it("a top-up holds its member back only once its invoice is issued and unpaid; a credit never does", async () => {
@@ -608,7 +683,7 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
       const before = await counts();
       const next = await wholeClubPreview();
       expect(next.ageUpAdjustments).toEqual([]);
-      expect(next.exceptions).toEqual([
+      expect(ownExceptions(next)).toEqual([
         expect.objectContaining({
           code: "AGE_UP_SETTLE_IN_XERO",
           memberId: ELLA,
@@ -859,8 +934,11 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
       // Nothing says when they joined this season: counted from the birthday,
       // and the preview tells the officer to check the date before confirming.
       expect(chargeFor(unrecorded)).toMatchObject({ coveredMonths: 10, chargedAmountCents: 10_000 });
-      expect(preview.exceptions.filter((item) => item.code === "AGE_UP_CHECK_JOINED_DATE").map((item) => item.memberId))
-        .toEqual([unrecorded]);
+      expect(
+        billingExceptionsFor(preview, ownsMember)
+          .filter((item) => item.code === "AGE_UP_CHECK_JOINED_DATE")
+          .map((item) => item.memberId),
+      ).toEqual([unrecorded]);
     });
   },
 );
