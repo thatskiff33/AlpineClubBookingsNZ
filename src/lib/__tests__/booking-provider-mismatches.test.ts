@@ -25,7 +25,6 @@ function bookingRecord(overrides: Record<string, unknown> = {}) {
       source: "STRIPE",
       refundedAmountCents: 0,
       xeroInvoiceId: null,
-      xeroRefundCreditNoteId: null,
     },
     ...overrides,
   };
@@ -128,7 +127,6 @@ describe("getBookingProviderMismatches", () => {
           source: "STRIPE",
           refundedAmountCents: 4500,
           xeroInvoiceId: "inv-1",
-          xeroRefundCreditNoteId: null,
         },
       },
     });
@@ -140,7 +138,7 @@ describe("getBookingProviderMismatches", () => {
 
   describe("a refund note is pending only for refunded card cash no note covers", () => {
     // The gate the booking page reads before it asks for the gap: a cancelled
-    // card payment with an invoice, money handed back, and no note on the payment.
+    // card payment with an invoice and money handed back.
     const cancelledWithoutRefundNote = {
       status: "CANCELLED",
       payment: {
@@ -148,7 +146,6 @@ describe("getBookingProviderMismatches", () => {
         source: "STRIPE",
         refundedAmountCents: 19500,
         xeroInvoiceId: "inv-1",
-        xeroRefundCreditNoteId: null,
       },
     };
 
@@ -198,7 +195,6 @@ describe("getBookingProviderMismatches", () => {
           source: "STRIPE",
           refundedAmountCents: 4500,
           xeroInvoiceId: "inv-1",
-          xeroRefundCreditNoteId: null,
         },
       },
     });
@@ -210,23 +206,121 @@ describe("getBookingProviderMismatches", () => {
     ]);
   });
 
-  it("does not flag a refund whose credit note exists", async () => {
-    const deps = makeDeps({
-      booking: {
-        status: "CANCELLED",
-        payment: {
-          id: "payment-1",
-          source: "STRIPE",
-          refundedAmountCents: 4500,
-          xeroInvoiceId: "inv-1",
-          xeroRefundCreditNoteId: "cn-1",
-        },
+  describe("a payment that already names a refund note is asked like any other (#1162)", () => {
+    // One payment can have several per-refund notes, so the note its field
+    // names says nothing about a later refund. The missing-notes list stopped
+    // reading that field in #1162; the booking page asks the same payments.
+    const namesRefundNote = {
+      status: "CANCELLED",
+      payment: {
+        id: "payment-1",
+        source: "STRIPE",
+        refundedAmountCents: 8000,
+        xeroInvoiceId: "inv-1",
+        xeroRefundCreditNoteId: "cn-1",
       },
+    };
+
+    it("shows nothing once the gap it read says its notes cover the whole card refund", async () => {
+      const deps = makeDeps({
+        refundGap: { cashRefundCents: 8000, coveredCents: 8000, uncoveredCents: 0, resolvedInXeroCents: 0 },
+        booking: namesRefundNote,
+      });
+
+      expect(await getBookingProviderMismatches("booking-1", { deps })).toEqual([]);
+      expect(deps.readRefundCreditNoteGap).toHaveBeenCalledWith({
+        id: "payment-1",
+        bookingId: "booking-1",
+        refundedAmountCents: 8000,
+      });
     });
 
-    const mismatches = await getBookingProviderMismatches("booking-1", { deps });
+    it("says pending for a later card refund whose note never arrived", async () => {
+      const deps = makeDeps({
+        refundGap: { cashRefundCents: 8000, coveredCents: 5000, uncoveredCents: 3000, resolvedInXeroCents: 0 },
+        booking: namesRefundNote,
+      });
 
-    expect(mismatches).toEqual([]);
+      const mismatches = await getBookingProviderMismatches("booking-1", { deps });
+
+      expect(mismatches.map((mismatch) => mismatch.id)).toEqual(["xero-credit-note-pending"]);
+    });
+
+    it("says resolved by hand where a hand-resolved note covers the rest", async () => {
+      const deps = makeDeps({
+        refundGap: { cashRefundCents: 8000, coveredCents: 8000, uncoveredCents: 0, resolvedInXeroCents: 3000 },
+        booking: namesRefundNote,
+      });
+
+      const mismatches = await getBookingProviderMismatches("booking-1", { deps });
+
+      expect(mismatches.map((mismatch) => mismatch.id)).toEqual(["xero-resolved-in-xero"]);
+    });
+  });
+
+  describe("a hand-resolved refund note says whether a note was ever owed (`INV-INT-025`)", () => {
+    const cancelled = {
+      status: "CANCELLED",
+      payment: {
+        id: "payment-1",
+        source: "STRIPE",
+        refundedAmountCents: 5000,
+        xeroInvoiceId: "inv-1",
+      },
+    };
+
+    it("reports the resolve on a payment with no note-eligible cash, without telling the officer to raise a note", async () => {
+      // The refunded money all went to account credit, or was card money the
+      // booking's invoice never received (`INV-PAY-050`, `INV-PAY-110`), so
+      // there is no note to raise: "raise it by hand" would ask for a
+      // fictitious one.
+      const deps = makeDeps({
+        refundGap: { cashRefundCents: 0, coveredCents: 0, uncoveredCents: 0, resolvedInXeroCents: 5000 },
+        booking: cancelled,
+      });
+
+      const mismatches = await getBookingProviderMismatches("booking-1", { deps });
+
+      expect(mismatches).toEqual([
+        {
+          id: "xero-resolved-in-xero",
+          label: "Xero refund credit note resolved by hand",
+          description: expect.stringContaining("the app owes none"),
+          href: servedAdminPathname("/admin/xero/records/Payment/payment-1"),
+          linkLabel: "Review Xero activity",
+        },
+      ]);
+      expect(mismatches[0].description).toMatch(/resolved in Xero/);
+      expect(mismatches[0].description).not.toMatch(/raise it by hand/i);
+    });
+
+    it("keeps the by-hand remedy where the hand-made note answers real card cash", async () => {
+      const deps = makeDeps({
+        refundGap: { cashRefundCents: 5000, coveredCents: 5000, uncoveredCents: 0, resolvedInXeroCents: 5000 },
+        booking: cancelled,
+      });
+
+      const mismatches = await getBookingProviderMismatches("booking-1", { deps });
+
+      expect(mismatches.map((mismatch) => mismatch.label)).toEqual(["Xero refund credit note resolved by hand"]);
+      expect(mismatches[0].description).toMatch(/raise it by hand/);
+      expect(mismatches[0].description).not.toContain("the app owes none");
+    });
+  });
+
+  // The stub's default gap is an uncovered refund, so a payment wrongly asked
+  // would show "pending" as well as calling the reader.
+  it.each([
+    ["was not paid by card", { source: "INTERNET_BANKING", refundedAmountCents: 4500, xeroInvoiceId: "inv-1" }],
+    ["has nothing handed back", { source: "STRIPE", refundedAmountCents: 0, xeroInvoiceId: "inv-1" }],
+    ["was never invoiced in Xero", { source: "STRIPE", refundedAmountCents: 4500, xeroInvoiceId: null }],
+  ])("MUTATION: never reads the refund-note gap of a payment that %s", async (_case, payment) => {
+    const deps = makeDeps({
+      booking: { status: "CANCELLED", payment: { id: "payment-1", ...payment } },
+    });
+
+    expect(await getBookingProviderMismatches("booking-1", { deps })).toEqual([]);
+    expect(deps.readRefundCreditNoteGap).not.toHaveBeenCalled();
   });
 
   it("flags an undelivered waitlist offer email needing operator action", async () => {

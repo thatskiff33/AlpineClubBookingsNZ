@@ -419,10 +419,38 @@ describe("getRefundsMissingXeroCreditNotes link-coverage pre-filter (#4936)", ()
 });
 
 describe("the booking page over the real refund-note gap", () => {
-  it("shows no pending refund note for a card-paid booking cancelled wholly to account credit", async () => {
-    // The booking page's gate reads the refunded-amount mirror, which counts
-    // account credit (`INV-PAY-050`); the gap reader then finds no card cash
-    // (#2902). Composed, so neither half can pass on a stub of the other.
+  // A card-paid booking cancelled wholly to account credit. The booking page's
+  // gate reads the refunded-amount mirror, which counts account credit
+  // (`INV-PAY-050`); the gap reader then finds no card cash (#2902). Composed,
+  // so neither half can pass on a stub of the other.
+  const creditOnlyPayment = { id: "pay_credit_only", bookingId: "book_credit", refundedAmountCents: 19500 };
+  const creditOnlyBooking = {
+    id: "book_credit",
+    status: "CANCELLED",
+    deletedAt: null,
+    waitlistOfferedAt: null,
+    waitlistOfferExpiresAt: null,
+    noEmails: false,
+    member: { email: "ana@example.com" },
+    organisation: null,
+    payment: {
+      id: creditOnlyPayment.id,
+      source: "STRIPE",
+      refundedAmountCents: creditOnlyPayment.refundedAmountCents,
+      xeroInvoiceId: "inv_1",
+    },
+  };
+  const bookingPageMismatches = () =>
+    getBookingProviderMismatches("book_credit", {
+      deps: {
+        db: { booking: { findUnique: async () => creditOnlyBooking } },
+        loadEffectiveModuleFlags: (async () => ({ xeroIntegration: true, waitlist: true })) as never,
+        getBookingInvoiceSyncFault: async () => null,
+        readRefundCreditNoteGap,
+      },
+    });
+
+  beforeEach(() => {
     mocks.resolveEvidence.mockResolvedValue({
       cashRefundCents: 0,
       countedRefundCents: 0,
@@ -430,38 +458,55 @@ describe("the booking page over the real refund-note gap", () => {
       accountCreditCents: 19500,
       source: "legacy-mirror",
     });
-    const booking = {
-      id: "book_credit",
-      status: "CANCELLED",
-      deletedAt: null,
-      waitlistOfferedAt: null,
-      waitlistOfferExpiresAt: null,
-      noEmails: false,
-      member: { email: "ana@example.com" },
-      organisation: null,
-      payment: {
-        id: "pay_credit_only",
-        source: "STRIPE",
-        refundedAmountCents: 19500,
-        xeroInvoiceId: "inv_1",
-        xeroRefundCreditNoteId: null,
-      },
-    };
+  });
 
-    const mismatches = await getBookingProviderMismatches("book_credit", {
-      deps: {
-        db: { booking: { findUnique: async () => booking } },
-        loadEffectiveModuleFlags: (async () => ({ xeroIntegration: true, waitlist: true })) as never,
-        getBookingInvoiceSyncFault: async () => null,
-        readRefundCreditNoteGap,
-      },
-    });
-
-    expect(mismatches).toEqual([]);
+  it("shows no pending refund note for a card-paid booking cancelled wholly to account credit", async () => {
+    expect(await bookingPageMismatches()).toEqual([]);
     expect(mocks.resolveEvidence).toHaveBeenCalledWith(
       expect.objectContaining({ id: "pay_credit_only", refundedAmountCents: 19500 }),
       expect.anything(),
     );
+    expect(mocks.sumCovered).not.toHaveBeenCalled();
+  });
+
+  it("reports a refund note an officer resolved by hand there, while the list and the self-heal still leave the payment out (`INV-INT-025`, #2902)", async () => {
+    mocks.readResolvedRefundCreditNoteCoverage.mockResolvedValue({
+      coveredCents: 5000,
+      correlationKeys: ["payment:pay_credit_only:refund-credit-note:5000:v2"],
+      operationIds: ["op_note"],
+      unreadableOperationIds: ["op_unreadable"],
+      countedRows: [],
+    });
+
+    // Done is not absent: the page says an officer resolved it, and that no
+    // note is owed, rather than nothing at all or "raise it by hand".
+    const mismatches = await bookingPageMismatches();
+    expect(mismatches.map((mismatch) => [mismatch.id, mismatch.label])).toEqual([
+      ["xero-resolved-in-xero", "Xero refund credit note resolved by hand"],
+    ]);
+    expect(mismatches[0].description).toContain("the app owes none");
+    expect(mismatches[0].description).not.toMatch(/raise it by hand/i);
+
+    // The reader reports the resolved amount and still measures no cash and no
+    // gap, so nothing sizes a note from it; an amount it could not read is
+    // still named.
+    expect(await readRefundCreditNoteGap(creditOnlyPayment)).toMatchObject({
+      cashRefundCents: 0,
+      coveredCents: 0,
+      uncoveredCents: 0,
+      resolvedInXeroCents: 5000,
+      unreadableResolvedOperationIds: ["op_unreadable"],
+    });
+
+    mocks.findMany.mockResolvedValue([
+      {
+        ...creditOnlyPayment,
+        updatedAt: new Date("2026-06-19T00:00:00.000Z"),
+        booking: { member: { firstName: "Ana", lastName: "Ito", email: "ana@example.com" } },
+      },
+    ]);
+    expect(await getRefundsMissingXeroCreditNotes()).toEqual({ count: 0, payments: [] });
+    // No coverage is summed for a payment with no note-eligible cash.
     expect(mocks.sumCovered).not.toHaveBeenCalled();
   });
 });
