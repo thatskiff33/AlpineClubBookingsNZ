@@ -6121,7 +6121,15 @@ read, re-reads the task, then takes its Payment row and re-reads the disputes:
 the order of its Dismiss and Reduce (`lock(1)`, booking row, Payment row).
 **#5480:** every journal hand-back takes that booking row the same way, since
 any one's restored R05 reads its debtor under it; an appeal's then takes its
-Payment row for the ceiling, the completion's order. Its
+Payment row for the ceiling, the completion's order. **ALP-907:** a
+cancellation's own hand-back on a payment that took money reads the appeal's
+ceiling and a superseded capture's hold-back under the Payment row its
+dispute-loss branch already took, before the claim: no new acquisition. Past
+that ceiling it goes back for the ceiling (owner decision, 18 Dec 2026;
+refused only at 0, and always at the late-win door): the reduced amount is
+written by the same status-guarded claim, and its debt is restored, or lowered
+(`lowerReopenedHandBackObligation`, which re-takes the Payment row the restore
+just took), only after that claim wins. Its
 restored R05 reads its debtor under that booking row, so the reopen never adds
 a Payment → booking edge, and it takes the booking row before its audit row's
 Member key share, as member merge (which never waits for a Payment row, #4823)
@@ -9067,7 +9075,9 @@ ceiling nets the payment's open card refund debts (`INV-PAY-118`,
 then reads the payment. Two readers hold the money decision and take the
 Payment row (`lockPaymentForRefundedTotal`) after `lock(1)` and BEFORE those
 reads: the approval (`PUT /api/admin/refund-requests/[id]#1`) and the reopen
-of a dismissed appeal task (`reopenInTransaction#1`, for that task only).
+of a dismissed appeal task or (ALP-907) a cancellation's own hand-back
+(`reopenInTransaction#1`), both through one reader,
+`refundAppealApprovalCeiling` (#4872's hold-back included).
 `lock(1)`, then the Payment row, is the order every holder of both already
 takes (`INV-LOCK-002`; the paid cancel, "Paid another way", the organiser
 child refund recorder), and no holder of the Payment row takes `lock(1)` after
