@@ -583,9 +583,6 @@ export async function POST(request: Request) {
     withheld: summariseDiagnosticsWithheld(
       matrix,
       consent,
-      // Not `recordKind`: the members list takes a record and has no button to
-      // choose one with, and the line must not send an operator to a control that
-      // is not on their screen.
       matched?.route.recordButton === true,
     ),
     searchJoinedCount: consent.searchJoinedCount,

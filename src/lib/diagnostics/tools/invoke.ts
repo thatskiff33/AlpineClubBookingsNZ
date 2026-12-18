@@ -1073,8 +1073,7 @@ export async function invokeDiagnosticsTool(
     //
     //     TWO WAYS IN, and an entry can only ever take one of them: a per-record
     //     entry's declared related refs, and — since the owner's decision of 18 Dec
-    //     2026 (ALP-945) — the hits of an EXACT search, capped per question
-    //     (`DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX`).
+    //     2026 (ALP-945) — the hits of an EXACT search, capped per question.
     //     `define.ts` refuses an entry that is both a search and a per-record read.
     //
     //     GUARDED, because the audit row is already written by this point. A throw

@@ -348,11 +348,7 @@ export function DiagnosticsView({
     const settled = wasPendingRef.current && !chat.pending;
     wasPendingRef.current = chat.pending;
     if (!settled) return;
-    if (chat.budgetExhausted) {
-      resetButtonRef.current?.focus();
-    } else {
-      inputRef.current?.focus();
-    }
+    (chat.budgetExhausted ? resetButtonRef : inputRef).current?.focus();
   }, [chat.pending, chat.budgetExhausted]);
 
   // CLEAR REMOVES THE CHIP IT SITS IN, SO FOCUS GOES WHERE THE NEXT QUESTION IS

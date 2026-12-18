@@ -217,15 +217,13 @@
  * ADR-004's PER-INVOCATION OPT-IN FOR PERSONAL DATA IS ENFORCED (AID-7a, #2785).
  * `surfacesPersonalData` is set truthfully on every entry below, and it is the
  * trigger for `invoke.ts` gate 4b: such an entry runs only when this investigation
- * covers the record it names and — for an entry whose `personalDetail` class is
- * `names_or_free_text` (owner decision, 18 Dec 2026, ALP-945) — the operator ticked
- * personal details. Each entry
- * therefore also declares which record that is, and `member_record_audit_history`
- * — which surfaces no personal fields — declares one too, because reading ONE named
- * record's history is bounded by the investigation whether or not the row carries a
- * name. That sits on top of what always bounded this pack: the AND-ed area check,
- * the fixed statements, the column grant, the per-session call ceiling and the
- * audit row.
+ * covers the record it names and — for a `names_or_free_text` entry (ALP-945) —
+ * the operator ticked personal details. Each entry therefore also declares which
+ * record that is, and `member_record_audit_history` — which surfaces no personal
+ * fields — declares one too: reading ONE named record's history is bounded by the
+ * investigation whether or not the row carries a name. That sits on top of what
+ * always bounded this pack: the AND-ed area check, the fixed statements, the column
+ * grant, the per-session call ceiling and the audit row.
  */
 
 import "server-only";
