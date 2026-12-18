@@ -10,6 +10,8 @@ import { StripeFake } from "./stripe-fake";
 import { setXeroClientForTests, resetXeroClientForTests } from "@/lib/xero-test-client-override";
 import { getAuthenticatedXeroClient, resetXeroRateLimitStateForTests, withXeroRetry, XeroDailyLimitError, getXeroErrorSearchText } from "@/lib/xero-api-client";
 import { isXeroConnected } from "@/lib/xero-token-store";
+import { getEffectiveXeroLockDate, getXeroLockDates, resetXeroLockDatesCacheForTests } from "@/lib/xero-organisation";
+import { formatDateOnly } from "@/lib/date-only";
 import { getStripe, getPaymentIntent, processRefund } from "@/lib/stripe";
 import { setStripeClientForTests, resetStripeClientForTests } from "@/lib/stripe-test-client-override";
 import { assertCaptureNotDisputed } from "@/lib/stripe-dispute-hold";
@@ -22,6 +24,12 @@ import { listBalanceTransactionsSince, listPayoutBalanceTransactions, listPayout
 vi.mock("@/lib/stripe-dispute-hold", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/stripe-dispute-hold")),
   assertCaptureNotDisputed: vi.fn(async () => undefined),
+}));
+
+// #4997: the organisation read goes through `callXeroApi`, whose usage row needs a database this file has not got.
+vi.mock("@/lib/xero-api-usage", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/xero-api-usage")),
+  recordXeroApiUsage: async () => undefined,
 }));
 
 const invoice = (contactID: string): Invoice => ({ type: Invoice.TypeEnum.ACCREC, status: Invoice.StatusEnum.AUTHORISED, contact: { contactID }, lineAmountTypes: LineAmountTypes.Inclusive, lineItems: [{ description: "Stay", quantity: 2, unitAmount: 40 }] });
@@ -283,6 +291,28 @@ describe("provider transport mapping", () => {
     await expect(getAuthenticatedXeroClient()).rejects.toThrow("test-only");
     await expect(getStripe()).rejects.toThrow("test-only");
     await expect(isXeroConnected()).rejects.toThrow("test-only");
+  });
+
+  it("reports both lock dates through the organisation read, and refuses a bank transfer on or before the later one (#4997)", async () => {
+    const fake = new XeroFake();
+    setXeroClientForTests(xeroTransport(fake));
+    resetXeroLockDatesCacheForTests();
+    expect(await getXeroLockDates(true)).toEqual({ periodLockDate: null, endOfYearLockDate: null });
+
+    fake.setLockDate("2026-10-31");
+    fake.setEndOfYearLockDate("2026-03-31");
+    const locks = await getXeroLockDates(true);
+    expect(locks.periodLockDate && formatDateOnly(locks.periodLockDate)).toBe("2026-10-31");
+    expect(locks.endOfYearLockDate && formatDateOnly(locks.endOfYearLockDate)).toBe("2026-03-31");
+    expect(formatDateOnly(getEffectiveXeroLockDate(locks)!)).toBe("2026-10-31");
+
+    // The end-of-year lock alone also refuses, when it is the later one.
+    fake.setLockDate(null);
+    fake.setEndOfYearLockDate("2026-11-30");
+    const transfer = { fromBankAccountCode: "606", toBankAccountCode: "090", amountCents: 1_000, reference: "po_1 2026-11-30" };
+    expect(() => fake.createBankTransfer("t-1", { ...transfer, date: "2026-11-30" })).toThrow("lock date (2026-11-30)");
+    expect(fake.createBankTransfer("t-2", { ...transfer, date: "2026-12-01" })).toMatchObject({ date: "2026-12-01" });
+    resetXeroLockDatesCacheForTests();
   });
 
   it("never falls back to a network SDK for unsupported operations", () => {

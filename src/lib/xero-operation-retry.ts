@@ -34,6 +34,7 @@ import { XERO_OUTBOX_ADMIN_GRANT_CREDIT_NOTE_TYPE } from "@/lib/admin-grant-cred
 import { organisationContactDetailsRetryLabel } from "@/lib/organisation-contact-details-payload";
 import { ageUpCreditRetryLabel } from "@/lib/age-up-credit-payload";
 import { ownMoneyOverpaymentRetryLabel } from "@/lib/own-money-overpayment-payload";
+import { stripeXeroPostingRetryLabel } from "@/lib/stripe-xero-posting-payload";
 import { getModificationNetAmountCents } from "@/lib/xero-booking-repair-analysis";
 import {
   ENTRANCE_FEE_RETRY_UNREADABLE_MESSAGE,
@@ -884,7 +885,7 @@ export function getXeroOperationRetryMeta(operation: RetryableOperation): XeroOp
     return { supported: true, reason: null };
   }
   if (
-    (isAdminGrantCreditNoteRetry(operation) || ageUpCreditRetryLabel(operation) || ownMoneyOverpaymentRetryLabel(operation)) && // #5190 PR 3, #5527
+    (isAdminGrantCreditNoteRetry(operation) || ageUpCreditRetryLabel(operation) || ownMoneyOverpaymentRetryLabel(operation) || stripeXeroPostingRetryLabel(operation)) && // #5190 PR 3, #5527, #4997
     (operation.status === "FAILED" || operation.status === "PARTIAL")
   ) {
     return { supported: true, reason: null };
@@ -1311,7 +1312,7 @@ export async function retryXeroSyncOperation(
   }
 
   // #5245: a school's contact details row goes back to the outbox too, which reads the details fresh.
-  const storedPayloadRequeue = organisationContactDetailsRetryLabel(operation) ?? ageUpCreditRetryLabel(operation) ?? ownMoneyOverpaymentRetryLabel(operation) ?? (isAdminGrantCreditNoteRetry(operation) ? "admin grant credit note" : null);
+  const storedPayloadRequeue = organisationContactDetailsRetryLabel(operation) ?? ageUpCreditRetryLabel(operation) ?? ownMoneyOverpaymentRetryLabel(operation) ?? stripeXeroPostingRetryLabel(operation) ?? (isAdminGrantCreditNoteRetry(operation) ? "admin grant credit note" : null); // #4997: a held Stripe posting re-reads the lock and payout in the outbox
   if (storedPayloadRequeue) {
     await requeueOutboxRowForRetry(operation, null, ["FAILED", "PARTIAL"], storedPayloadRequeue);
     return { message: `Queued ${storedPayloadRequeue} retry.` };

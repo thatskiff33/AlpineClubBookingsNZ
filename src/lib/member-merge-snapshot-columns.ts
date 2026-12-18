@@ -331,6 +331,7 @@ export const MEMBER_MERGE_SNAPSHOT_SCALAR_COLUMNS: readonly string[] = [
   "SiteBanner.createdByMemberId",
   "SiteBanner.updatedByMemberId",
   "SiteContent.updatedByMemberId",
+  "StripeXeroPostingSettings.updatedByMemberId",
   "XeroGroupingSettings.updatedByMemberId",
   "XeroMemberGroupingDryRun.createdByMemberId",
   "XeroSyncOperation.createdByMemberId",

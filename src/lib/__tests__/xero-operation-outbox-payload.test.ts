@@ -311,6 +311,9 @@ describe("xero operation outbox payload parsing", () => {
       "APPLIED_CREDIT_CASH_RETURN",
       "AGE_UP_CREDIT",
       "OWN_MONEY_OVERPAYMENT",
+      "STRIPE_FEE_POSTING",
+      "STRIPE_PAYOUT_TRANSFER",
+      "STRIPE_PAYOUT_RETURN_TRANSFER",
     ]);
     expect(new Set(XERO_OUTBOX_QUEUE_TYPES).size).toBe(
       XERO_OUTBOX_QUEUE_TYPES.length
@@ -459,12 +462,31 @@ describe("xero operation outbox payload parsing", () => {
       ["APPLIED_CREDIT_CASH_RETURN", "ALLOCATION"],
       ["AGE_UP_CREDIT", "CREDIT_NOTE"],
       ["OWN_MONEY_OVERPAYMENT", "BANK_TRANSACTION"],
+      ["STRIPE_FEE_POSTING", "BANK_TRANSACTION"],
+      ["STRIPE_PAYOUT_TRANSFER", "BANK_TRANSFER"],
+      ["STRIPE_PAYOUT_RETURN_TRANSFER", "BANK_TRANSFER"],
     ]);
     for (const queueType of XERO_OUTBOX_QUEUE_TYPES) {
       expect(getQueuedOutboxExpectedOperation(queueType).entityType).toBe(
         expectedEntityTypes.get(queueType)
       );
     }
+  });
+});
+
+describe("Stripe Xero posting payloads (#4997)", () => {
+  it("reads the queue type and a chosen document date only, so no Stripe id rides the payload", () => {
+    expect(readQueuedOutboxPayload({ queueType: "STRIPE_FEE_POSTING", stripeChargeId: "ch_1" })).toEqual({ queueType: "STRIPE_FEE_POSTING" });
+    expect(readQueuedOutboxPayload({ queueType: "STRIPE_PAYOUT_TRANSFER", sentDocumentDate: "2026-11-05" })).toEqual({
+      queueType: "STRIPE_PAYOUT_TRANSFER", sentDocumentDate: "2026-11-05",
+    });
+    // A stored date that is not a real day is corruption: the row is not read as sendable.
+    expect(readQueuedOutboxPayload({ queueType: "STRIPE_FEE_POSTING", sentDocumentDate: "2026-02-30" })).toBeNull();
+  });
+
+  it("anchors each type on its posting record", () => {
+    expect(getQueuedOutboxExpectedOperation("STRIPE_FEE_POSTING")).toEqual({ entityType: "BANK_TRANSACTION", operationType: "CREATE", localModels: ["StripeXeroPosting"] });
+    expect(getQueuedOutboxExpectedOperation("STRIPE_PAYOUT_RETURN_TRANSFER")).toEqual({ entityType: "BANK_TRANSFER", operationType: "CREATE", localModels: ["StripeXeroPosting"] });
   });
 });
 

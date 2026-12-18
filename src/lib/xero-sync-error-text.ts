@@ -1,5 +1,6 @@
 import { isCreditNoteSpentOutsideAppError } from "@/lib/xero-credit-note-spent-outside-app";
 import { isXeroCashCreditRefusalError } from "@/lib/xero-cash-credit-refusal";
+import { isStripeXeroPostingStop } from "@/lib/stripe-xero-posting-payload";
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 import { redactSensitiveText } from "@/lib/redact-sensitive-json";
 
@@ -24,6 +25,8 @@ export function xeroSyncErrorText(error: unknown): string {
  */
 export function namedXeroErrorCode(error: unknown): string | null {
   if (isCreditNoteSpentOutsideAppError(error)) return error.code;
+  // #4997: a Stripe posting held for a Xero lock, or stopped for a reference conflict, names why.
+  if (isStripeXeroPostingStop(error)) return error.code;
   return isXeroCashCreditRefusalError(error) ? error.code : null;
 }
 

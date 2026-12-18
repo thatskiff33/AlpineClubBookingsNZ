@@ -1,8 +1,6 @@
 import type { MemberMoneyAccount } from "@prisma/client";
-import type {
-  AccountMappingKey,
-  ProposedMemberMoneyMappingKey,
-} from "../../xero-account-mapping-keys";
+import type { AccountMappingKey } from "../../xero-account-mapping-keys";
+import type { ProposedMemberMoneyMappingKey } from "../../member-money-proposed-mapping-keys";
 
 /**
  * Stable economic identities. A mapping key is either a registered settings key

@@ -1,12 +1,12 @@
 import type { Prisma } from "@prisma/client";
-import { ClubTaxTreatmentUnavailableError, clubTaxPeriodOn, loadClubTaxSchedule, type ClubTaxSchedule } from "../../club-tax-settings";
+import { loadClubTaxSchedule, type ClubTaxSchedule } from "../../club-tax-settings";
 import { clubCalendarDateOf, requireInstant, type ClubTimeZone, type Instant } from "../../club-time";
 import { getClubFormat } from "../../club-format-settings";
 import { readClubTimeZoneOutsideRequest } from "../../club-time-zone-runtime";
 import { prisma } from "../../prisma";
 import { clubChargeCurrencyCodeOrThrow } from "../../stripe-charge-currency";
 import { stripeFeeTaxTreatmentOn } from "../../stripe-fee-tax-treatment";
-import { readStripeFeeTaxTreatment } from "../../stripe-fee-tax-treatment-settings";
+import { readStripeFeeTaxTreatment, stripeFeeDateTaxTreatment } from "../../stripe-fee-tax-treatment-settings";
 import logger from "../../logger";
 import { bookingJournalInactiveReason, type BookingJournalContext } from "./journal-activity";
 import { MemberMoneyPlanError, type MemberMoneyPostingContext } from "./plan";
@@ -107,12 +107,7 @@ export type StripeProviderFactClock =
 type LoadedSchedule = ClubTaxSchedule | { unreadable: string };
 
 function feeDateIsGstRegistered(schedule: ClubTaxSchedule, effectiveAt: Instant, zone: ClubTimeZone): boolean {
-  try {
-    return clubTaxPeriodOn(schedule, clubCalendarDateOf(effectiveAt, zone)).gstRegistered;
-  } catch (error) {
-    if (error instanceof ClubTaxTreatmentUnavailableError) return false;
-    throw error;
-  }
+  return stripeFeeDateTaxTreatment(schedule, clubCalendarDateOf(effectiveAt, zone)).registered;
 }
 
 export async function resolveStripeProviderFactClock(): Promise<StripeProviderFactClock> {
