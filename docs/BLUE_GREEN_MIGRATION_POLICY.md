@@ -207,10 +207,10 @@ last judged commit (INV-OPS-021) on its own: what that change added, against the
 newest migration `main` held just before it. A merge stamped before the one that
 landed ahead of it fails, whether the earlier merge's run finished or was
 cancelled and both are judged in one run. A change is what the size ratchets
-take as one ([MAINTENANCE.md](MAINTENANCE.md#file-size-budget-ratchet)): a merge commit on
-`main`'s first-parent history, or a run of commits pushed straight to `main`
-between merges. What one change brings is never compared within itself, so an
-epic landing as one merge passes.
+take as one ([MAINTENANCE.md](MAINTENANCE.md#file-size-budget-ratchet)): a merge
+commit on `main`'s first-parent history, or a run of commits pushed straight to
+`main` between merges. What one change brings is never compared within itself,
+so an epic landing as one merge passes.
 
 That is detection after the merge, not prevention. The run goes red once, and
 the next push is judged from that commit, so read the failure when it appears.
