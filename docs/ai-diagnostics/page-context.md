@@ -135,22 +135,22 @@ token list on a route **defaults to empty, and an empty list refuses the field**
 — so adding a page starts from "no tabs, no steps, no statuses, no error codes,
 no filters, no record" and widens one field at a time.
 
-| Route key | Page | Areas required (all of them) | Record kind |
-| --- | --- | --- | --- |
-| `admin.dashboard` | `/admin/dashboard` | `overview` | — |
-| `admin.bookings` | `/admin/bookings` | `bookings` | booking |
-| `admin.booking-requests` | `/admin/booking-requests` | `bookings` | booking |
-| `admin.waitlist` | `/admin/waitlist` | `bookings` | booking |
-| `admin.bed-allocation` | `/admin/bed-allocation` | `bookings` **and** `lodge` | — |
-| `admin.members` | `/admin/members` | `membership` | member |
-| `admin.member-detail` | `/admin/members/[id]` | `membership` | member |
-| `admin.payments` | `/admin/payments` | `finance` | payment |
-| `admin.stuck-states` | `/admin/stuck-states` | `support` | — |
-| `admin.setup` | `/admin/setup` | `support` | — |
-| `admin.setup-finance` | `/admin/setup/finance` | `finance` | — |
-| `admin.health` | `/admin/health` | `support` | — |
+| Route key | Page | Areas required (all of them) | Record kind | Record button |
+| --- | --- | --- | --- | --- |
+| `admin.dashboard` | `/admin/dashboard` | `overview` | — | — |
+| `admin.bookings` | `/admin/bookings` | `bookings` | booking | yes |
+| `admin.booking-requests` | `/admin/booking-requests` | `bookings` | booking | yes, on the approvals tab |
+| `admin.waitlist` | `/admin/waitlist` | `bookings` | booking | yes |
+| `admin.bed-allocation` | `/admin/bed-allocation` | `bookings` **and** `lodge` | — | — |
+| `admin.members` | `/admin/members` | `membership` | member | — |
+| `admin.member-detail` | `/admin/members/[id]` | `membership` | member | — (the address names the member) |
+| `admin.payments` | `/admin/payments` | `finance` | payment | yes |
+| `admin.stuck-states` | `/admin/stuck-states` | `support` | — | — |
+| `admin.setup` | `/admin/setup` | `support` | — | — |
+| `admin.setup-finance` | `/admin/setup/finance` | `finance` | — | — |
+| `admin.health` | `/admin/health` | `support` | — | — |
 
-Five drift guards keep this table honest, all in
+Six drift guards keep this table honest, all in
 `src/lib/diagnostics/page-context/__tests__/registry.test.ts`:
 
 - **Every pathname is a page an operator can stand on (#2812).** Each row's
@@ -175,6 +175,12 @@ Five drift guards keep this table honest, all in
   hand-written TypeScript union rather than a generated enum, so the registry pins
   the forward direction with `satisfies` at compile time and the test pins the
   reverse — a fourth severity cannot be added without this list gaining it.
+- **The record button column tracks the pages (ALP-945).** A row says
+  `recordButton` only when a page or panel of that route renders the "Ask
+  diagnostics about" button, and every source that renders one is listed beside
+  its row. The answer's provenance line reads this before it tells an operator to
+  use the button, so the members list — which takes a member and has no button —
+  is never sent to one.
 
 **Filter keys are the page's real query parameters**, and a deliberate subset of
 them: pagination and sort keys are excluded because they say nothing about why a
@@ -191,7 +197,7 @@ allowlists `checkInFrom`/`checkInTo`/`checkOutFrom`/`checkOutTo` and not the leg
 `from`/`to` pair the page still accepts — see "Where the view state comes from"
 below.
 
-Unlike the four guards above, the filter keys are **not** pinned by a test. Each
+Unlike the guards above, the filter keys are **not** pinned by a test. Each
 page reads its parameters its own way — a typed `searchParams` object on a server
 page, `useSearchParams().get(...)` on a client one, a zod query schema on an API
 route — so any assertion strong enough to catch drift would have to parse page
@@ -308,15 +314,31 @@ credentials, review notes, and raw provider payloads.
 
 By default the assistant is told the **state** of the record you are looking at
 — is this booking confirmed, how many nights, which lodge — and nothing that
-identifies a person. If you need the assistant to talk about the person, tick
-**"Include this record's personal details"**. That includes the identifying
-fields of **that one record only**, and only if you already have permission to
-see them. When you leave it off, the assistant is explicitly told "personal
+identifies a person. Choosing the record is enough for that (owner decision,
+18 Dec 2026, ALP-945); the panel shows it as "Asking about: …". If you need the
+assistant to talk about the person, tick
+**"Include the personal details of the records I selected"**. That includes the
+identifying fields of the page's record, and only if you already have permission
+to see them. When you leave it off, the assistant is explicitly told "personal
 detail omitted", so it says so rather than guessing.
 
-The exact wording lives in `DIAGNOSTICS_SENSITIVE_INCLUSION_COPY`
-(`src/lib/diagnostics/page-context/types.ts`) so the Diagnostics shell (AID-7,
-#2378) renders the same words the server enforces.
+There is **one** personal-details tick, and it is the same one the tool channel
+uses: `ask/route.ts` passes it here as `includeSensitiveRecord`. It holds for the
+conversation, shown as a badge with its own Clear, so it also applies to the next
+page's record until it is cleared
+([`ux.md`](ux.md#the-two-ticks-hold-for-the-conversation)).
+
+The exact wording lives in `DIAGNOSTICS_CONSENT_COPY`
+(`src/lib/diagnostics/consent-copy.ts`), the one module every layer that names a
+control reads. `DIAGNOSTICS_SENSITIVE_INCLUSION_COPY` (`page-context/types.ts`)
+builds this channel's omission notice from that label. Before ALP-945 this channel
+carried its own wording, "Include this record's personal details", for a checkbox
+the panel never rendered.
+
+`match.ts` no longer imports `server-only`: the panel runs the same matcher to
+label its "Asking about" line for a record the address names, rather than keep a
+second matcher that could disagree. Nothing it derives is sent — the request has
+no route key and no record kind, so the server still picks the kind.
 
 ## The evidence block
 
