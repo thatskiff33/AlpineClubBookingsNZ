@@ -9,6 +9,7 @@ import {
   buildXeroActivityByRecord,
   deriveSettlementKind,
   deriveXeroState,
+  emptyXeroActivitySummary,
   isXeroInvoiceExpectedPaymentStatus,
   matchesSettlementFilter,
   matchesXeroStateFilter,
@@ -623,16 +624,7 @@ export async function listAdminPayments(query: AdminPaymentsQuery): Promise<Json
       .map((payment) => ({
         ...payment,
         lastUpdatedAt: activityByPaymentId.get(payment.id) ?? payment.updatedAt,
-        xeroActivity:
-          filteredCandidateById.get(payment.id)?.xeroActivity ??
-          {
-            failed: 0,
-            partial: 0,
-            pending: 0,
-            latestOperationId: null,
-            latestOperationStatus: null,
-            latestOperationAt: null,
-          },
+        xeroActivity: filteredCandidateById.get(payment.id)?.xeroActivity ?? emptyXeroActivitySummary(),
         xeroState: filteredCandidateById.get(payment.id)?.xeroState ?? "none",
         settlementKind: filteredCandidateById.get(payment.id)?.settlementKind ?? "none",
         paymentTaken: filteredCandidateById.get(payment.id)?.paymentTaken ?? false, // every page row is a candidate

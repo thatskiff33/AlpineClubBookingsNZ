@@ -89,6 +89,30 @@ export function getCancellationSettlementBreakdown(
   };
 }
 
+/** A row of the finance payments list, as much of it as its status badge reads. */
+export interface PaymentListRowForDisplay {
+  status: string;
+  refundedAmountCents: number;
+  /** `bookingPaymentTaken`'s answer for the row's booking, worked out by the payments service. */
+  paymentTaken: boolean;
+  booking: { status: string; creditsFromCancellation: CancellationCreditEntry[] };
+}
+
+/**
+ * The finance payments list's status badge for one of its rows (ALP-941). The
+ * screen and the test that holds it to diagnostics both build the badge here,
+ * so neither can leave out the row's `paymentTaken`.
+ */
+export function getPaymentListRowDisplayStatus(row: PaymentListRowForDisplay): PaymentDisplayStatus {
+  return getPaymentDisplayStatus({
+    bookingStatus: row.booking.status,
+    paymentStatus: row.status,
+    refundedAmountCents: row.refundedAmountCents,
+    credits: row.booking.creditsFromCancellation,
+    paymentTaken: row.paymentTaken,
+  });
+}
+
 export function getPaymentDisplayStatus({
   bookingStatus,
   paymentStatus,

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   getCancellationSettlementBreakdown,
   getPaymentDisplayStatus,
+  getPaymentListRowDisplayStatus,
   NO_ORIGINAL_PAYMENT_CAPTURED_SENTENCE,
 } from "@/lib/payment-status-display";
 
@@ -247,5 +248,35 @@ describe("getPaymentDisplayStatus with the owner's credit hidden (#3991)", () =>
     const cardOnly = (hidden?: boolean) =>
       getPaymentDisplayStatus({ bookingStatus: "CANCELLED", paymentStatus: "REFUNDED", refundedAmountCents: 5000, ownerCreditHidden: hidden, paymentTaken: true });
     expect(cardOnly(true)).toEqual(cardOnly(false));
+  });
+});
+
+// ALP-941: the finance payments list's badge is built from one of its rows here,
+// so the screen cannot leave a field out, `paymentTaken` least of all.
+describe("getPaymentListRowDisplayStatus", () => {
+  const row = (paymentTaken: boolean) => ({
+    status: "PARTIALLY_REFUNDED",
+    refundedAmountCents: 7000,
+    paymentTaken,
+    booking: {
+      status: "CANCELLED",
+      creditsFromCancellation: [
+        { amountCents: 5000, description: "Cancellation refund for booking abc123", type: "CANCELLATION_REFUND", restoredFromBookingId: null },
+      ],
+    },
+  });
+
+  it("MUTATION: is the badge for the row's own status, refund, credits and payment-taken answer", () => {
+    expect(getPaymentListRowDisplayStatus(row(true))).toEqual(
+      getPaymentDisplayStatus({
+        bookingStatus: "CANCELLED",
+        paymentStatus: "PARTIALLY_REFUNDED",
+        refundedAmountCents: 7000,
+        credits: row(true).booking.creditsFromCancellation,
+        paymentTaken: true,
+      }),
+    );
+    expect(getPaymentListRowDisplayStatus(row(true)).label).toBe("Partial Credit + Card Refund");
+    expect(getPaymentListRowDisplayStatus(row(false)).label).toBe("Cancelled - No Payment Taken");
   });
 });

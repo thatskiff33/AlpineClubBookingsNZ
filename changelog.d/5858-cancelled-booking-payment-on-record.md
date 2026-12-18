@@ -3,6 +3,10 @@
 
   The same answer now reaches three more places on the booking page. A booking that was released when its dates filled up, then brought back, paid and cancelled no longer says "No payment was taken". A paid booking with no stored payment event, or a group joiner the organiser paid for, no longer says "No payment was required"; it reads "A payment of $X is recorded for it". And a cancelled booking settled wholly by account credit is badged "Cancelled - No Payment Taken", not "Original payment was retained under the cancellation policy".
 
+  That badge now reads the same on the booking page, the finance payments page and in diagnostics, and it holds whatever the payment's status. A cancelled booking whose Internet Banking payment was never paid, but which a Xero credit note had marked partially refunded, no longer reads "Partially Refunded to Card" beside a headline saying no payment had been taken. A booking cancelled while its payment was still pending or had failed keeps "Cancelled Before Payment".
+
+  The "Payment received" and "Booking confirmed" messages no longer use a dash: "Thanks {name}, we've received your payment of $X" and "Nothing more to do. We'll see you at the lodge."
+
   This rule decides the headline only when the booking has no payment event that names an amount. The opposite case, a payment event on a booking whose payment record says nothing was captured (a hand-recorded payment later reversed), is not changed here; it is a separate task (ALP-948).
 
   Transaction History no longer dates a payment by the last time its record was edited, which could put "Payment recorded" above a cancellation that came months later. The row now shows the time of the booking's payment event or, for a payment an officer recorded by hand, the time it was recorded. Where no time was stored it reads "Payment on record (date unknown)", shows "Date unknown" and takes its place in the list from when the payment record was created, so it stays below a later cancellation. The failed-payment and additional-payment rows that had the same fault are treated the same way.

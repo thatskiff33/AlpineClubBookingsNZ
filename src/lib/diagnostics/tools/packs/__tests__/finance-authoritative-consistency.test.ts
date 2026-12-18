@@ -75,7 +75,7 @@ const { prismaMock } = vi.hoisted(() => {
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 
 import { adminPaymentsQuerySchema, listAdminPayments } from "@/lib/admin-payments-service";
-import { getPaymentDisplayStatus } from "@/lib/payment-status-display";
+import { getPaymentListRowDisplayStatus, type PaymentListRowForDisplay } from "@/lib/payment-status-display";
 import { prisma } from "@/lib/prisma";
 
 import { readBookingFinanceStateEvidence } from "../finance-evidence";
@@ -315,7 +315,8 @@ describe("AID-6C: the diagnostic and Admin > Payments agree (#2377)", () => {
 
   // ALP-941 (`INV-SSOT`): the badge is `getPaymentDisplayStatus` on both, and
   // each hands it `bookingPaymentTaken`'s answer. The screen draws its badge in
-  // the browser from the row's `paymentTaken`; the diagnostic returns the label.
+  // the browser with `getPaymentListRowDisplayStatus` over the row, `paymentTaken`
+  // included; the diagnostic returns the label.
   it.each<[string, Fixture, string]>([
     [
       "a cancellation paid wholly by account credit",
@@ -343,13 +344,8 @@ describe("AID-6C: the diagnostic and Admin > Payments agree (#2377)", () => {
     const diagnostic = await diagnosticRow();
 
     expect(typeof screen.paymentTaken).toBe("boolean");
-    const screenBadge = getPaymentDisplayStatus({
-      bookingStatus: fixture.bookingStatus,
-      paymentStatus: fixture.paymentStatus,
-      refundedAmountCents: fixture.refundedAmountCents ?? 0,
-      credits: [],
-      paymentTaken: screen.paymentTaken as boolean,
-    });
+    // The screen's own builder, over the row the service returned.
+    const screenBadge = getPaymentListRowDisplayStatus(screen as unknown as PaymentListRowForDisplay);
     expect(screenBadge.label).toBe(label);
     expect(diagnostic.payment_display_label).toBe(label);
   });

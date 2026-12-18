@@ -293,8 +293,7 @@ const BOOKING_SELECT = {
   memberId: true,
   status: true,
   finalPriceCents: true,
-  // ALP-941: whose payment it is, which `bookingPaymentTaken` asks (#3949).
-  organiserSettled: true,
+  organiserSettled: true, // ALP-941: these two say whose payment it is, which `bookingPaymentTaken` asks (#3949)
   parentBookingId: true,
 } as const;
 
@@ -302,7 +301,7 @@ const BOOKING_SELECT = {
 const PAYMENT_SELECT = {
   id: true,
   status: true,
-  source: true,
+  ...netCollectedCaptureEvidenceSelect, // `source`, and ALP-941's capture evidence: a filtered count inside this one read
   amountCents: true,
   refundedAmountCents: true,
   creditAppliedCents: true,
@@ -310,9 +309,6 @@ const PAYMENT_SELECT = {
   additionalPaymentStatus: true,
   xeroInvoiceId: true,
   manuallyMarkedPaidAt: true,
-  // ALP-941: the rule's capture evidence, a filtered count inside this one
-  // payment read (`netCollectedCaptureEvidenceSelect`); no ledger rows loaded.
-  _count: netCollectedCaptureEvidenceSelect._count,
 } as const;
 
 /**
@@ -693,9 +689,7 @@ async function assembleBookingFinanceState(
     paymentStatus: payment?.status ?? "PENDING",
     refundedAmountCents,
     credits,
-    // ALP-941 (`INV-SSOT`): the one rule the booking page and the payments
-    // screen ask, so the label here is the label they show.
-    paymentTaken: bookingPaymentTaken({ ...booking, payment }) !== null,
+    paymentTaken: bookingPaymentTaken({ ...booking, payment }) !== null, // ALP-941 (`INV-SSOT`): the rule the booking page and the payments screen ask
   });
   const settlementKind = deriveSettlementKind({
     refundedAmountCents,

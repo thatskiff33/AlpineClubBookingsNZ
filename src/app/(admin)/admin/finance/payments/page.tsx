@@ -65,7 +65,7 @@ import {
 } from "lucide-react";
 import {
   getCancellationSettlementBreakdown,
-  getPaymentDisplayStatus,
+  getPaymentListRowDisplayStatus,
   type CancellationCreditEntry,
 } from "@/lib/payment-status-display";
 import Link from "next/link";
@@ -1170,13 +1170,7 @@ export default function PaymentsPage() {
                 p.id,
                 currentPaymentsPath
               );
-              const displayStatus = getPaymentDisplayStatus({
-                bookingStatus: p.booking.status,
-                paymentStatus: p.status,
-                refundedAmountCents: p.refundedAmountCents,
-                credits: p.booking.creditsFromCancellation,
-                paymentTaken: p.paymentTaken,
-              });
+              const displayStatus = getPaymentListRowDisplayStatus(p);
               const settlement = getCancellationSettlementBreakdown(
                 p.refundedAmountCents,
                 p.booking.creditsFromCancellation

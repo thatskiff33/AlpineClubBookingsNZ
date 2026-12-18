@@ -139,6 +139,7 @@ entry comes from a function this codebase already has:
 | Whether an upward change is still owing | `isAdditionalPaymentOwed` | `additional-payment-chase.ts` |
 | Whether the **screen** expects an invoice | `isXeroInvoiceExpectedPaymentStatus` | `admin-operational-state.ts` |
 | Whether the **booking lifecycle** expects one | `isSettledBookingStatus` | `booking-payment-state.ts` |
+| Whether a payment was taken for the booking | `bookingPaymentTaken` | `payment-net-collected.ts` |
 | The payment's display status | `getPaymentDisplayStatus` | `payment-status-display.ts` |
 | How a cancellation was settled | `deriveSettlementKind` | `admin-operational-state.ts` |
 | Xero sync activity for a record | `buildXeroActivityByRecord` | `admin-operational-state.ts` |

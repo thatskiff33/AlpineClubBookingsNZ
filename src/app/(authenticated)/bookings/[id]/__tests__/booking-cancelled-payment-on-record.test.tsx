@@ -12,6 +12,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { BookingEventType } from "@prisma/client";
+import { NO_ORIGINAL_PAYMENT_CAPTURED_SENTENCE } from "@/lib/payment-status-display";
 
 const mocks = vi.hoisted(() => ({
   auditLogs: vi.fn(),
@@ -271,10 +272,13 @@ describe("a cancelled booking that was paid and refunded, with no payment event 
   });
 
   it("a booking with no payment at all still reads as no payment taken", async () => {
-    const { headline, payment, history } = await page(cancelledBooking(null));
+    const { headline, outcome, payment, history } = await page(cancelledBooking(null));
 
     expect(payment.originalPaymentCaptured).toBe(false);
     expect(headline).toContain("No payment had been taken, so there is nothing to refund.");
+    // With no payment row there is no badge to ask; the card says the badge's own sentence (`INV-SSOT`).
+    expect(payment.paymentDisplay).toBeNull();
+    expect(outcome).toContain(NO_ORIGINAL_PAYMENT_CAPTURED_SENTENCE);
     expect(history.bookingHistory.map((item) => item.title)).toEqual(["Booking cancelled", "Booking created"]);
   });
 });
