@@ -206,6 +206,7 @@ describe("verify_least_privilege_role_grants", () => {
     // list (INV-SSOT). A table it named by hand would go stale as the list
     // grows, as its older three-item summary did.
     expect(drifted.stderr).toContain("APPEND_ONLY_RELATIONS in src/lib/database-roles.ts");
+    expect(APPEND_ONLY_RELATIONS.length, "an empty list would make the loop below prove nothing").toBeGreaterThan(0);
     for (const relation of APPEND_ONLY_RELATIONS) {
       expect(drifted.stderr, `the failure message must not name ${relation} by hand`).not.toContain(relation);
     }
