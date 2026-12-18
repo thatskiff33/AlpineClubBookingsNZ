@@ -52,9 +52,11 @@ import {
   type BookingLedgerPosting,
 } from "@/lib/booking-ledger-write";
 import logger from "@/lib/logger";
+import type { CalendarDate } from "@/lib/club-time";
 import {
   lockUnjournaledCreditApplicationMembers,
   postBookingLedgerJournal,
+  postGroupSettlementReceipt,
   postUnjournaledBookingCreditApplications,
   type BookingJournalContext,
 } from "@/lib/member-money/doors";
@@ -75,12 +77,15 @@ export async function postGroupSettlementLedgerLines({
   journal,
   settlement,
   children,
+  receiptDate,
 }: {
   store: Prisma.TransactionClient;
   /** #4627: the group settle's journal context, resolved before its transaction. */
   journal: BookingJournalContext;
   settlement: GroupSettlementForPosting;
   children: ReadonlyArray<{ id: string; lodgeId: string } & GroupSettlementChildWorth>;
+  /** Xero's payment day or Stripe's capture instant. */
+  receiptDate?: CalendarDate | Date | null;
 }): Promise<number> {
   if (children.length === 0) return 0;
   const bookings = await store.booking.findMany({
@@ -179,6 +184,7 @@ export async function postGroupSettlementLedgerLines({
     await postBookingLedgerJournal(store, journal, { ...confirmation, event: { kind: "confirmation" } });
     await postUnjournaledBookingCreditApplications(store, journal, confirmation.bookingId);
   }
+  await postGroupSettlementReceipt(store, journal, settlement, shares, receiptDate);
   return written;
 }
 

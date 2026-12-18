@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { memberMoneyEventKeys } from "@/lib/member-money";
 import {
   classifyStripeBalanceTransaction,
+  readStripeClassificationIds,
   type StripeBalanceClassificationContext,
   type StripeBalanceFacts,
 } from "@/lib/stripe-balance-classification";
@@ -12,6 +13,7 @@ const context: StripeBalanceClassificationContext = {
   reversedEventKeys: new Set([memberMoneyEventKeys.refund("refund-reversed")]),
   unrecognisedPaymentIds: new Set(["intent-link", "charge-link"]),
   disputeIds: new Set(["dispute-known"]),
+  groupReceiptKeys: new Map(),
 };
 
 const facts = (patch: Partial<StripeBalanceFacts>): StripeBalanceFacts =>
@@ -73,5 +75,31 @@ describe("classifyStripeBalanceTransaction (#5069)", () => {
       .toEqual({ class: "PAYOUT_FAILURE", journal: { eventKey: "stripe-payout-return:txn-return-posted", reversal: false }, fee: null });
     // A payout's R17 key is not its return's: a return is never matched to the payout it returns.
     expect(classify({ id: "txn-payout-posted", type: "payout_failure", reportingCategory: "payout_reversal" }).journal).toBeNull();
+  });
+});
+
+
+describe("group Stripe receipts (#4518 finding 8)", () => {
+  it("maps only the settlement's current intent, then requires its receipt to be journalled", async () => {
+    const groupKey = memberMoneyEventKeys.groupReceipt("settlement-1");
+    const settlements = vi.fn().mockResolvedValue([{ id: "settlement-1", stripePaymentIntentId: "pi-group" }]);
+    const ids = await readStripeClassificationIds({
+      groupBookingSettlement: { findMany: settlements },
+      unrecognisedStripePayment: { findMany: vi.fn().mockResolvedValue([]) },
+      stripeDispute: { findMany: vi.fn().mockResolvedValue([]) },
+    } as never, ["pi-group", "pi-group", "pi-old"]);
+    expect(settlements).toHaveBeenCalledWith({
+      where: { stripePaymentIntentId: { in: ["pi-group", "pi-old"] }, source: "STRIPE" },
+      select: { id: true, stripePaymentIntentId: true },
+    });
+    expect(ids.groupReceiptKeys).toEqual(new Map([["pi-group", groupKey]]));
+    const groupContext = { ...context, ...ids, journalledEventKeys: new Set([groupKey]), unrecognisedPaymentIds: new Set(["pi-group"]) };
+    expect(classifyStripeBalanceTransaction(facts({ paymentIntentId: "pi-group" }), groupContext))
+      .toEqual({ class: "MEMBER_CAPTURE_JOURNALLED", journal: { eventKey: groupKey, reversal: false }, fee: null });
+    expect(classifyStripeBalanceTransaction(facts({ paymentIntentId: "pi-old" }), groupContext).journal).toBeNull();
+    expect(classifyStripeBalanceTransaction(facts({ paymentIntentId: "pi-group" }), { ...groupContext,
+      journalledEventKeys: new Set(), unrecognisedPaymentIds: new Set() }).class).toBe("MEMBER_CAPTURE_NOT_JOURNALLED");
+    expect(classifyStripeBalanceTransaction(facts({ type: "refund", paymentIntentId: "pi-group", stripeRefundId: "re-group" }),
+      { ...groupContext, unrecognisedPaymentIds: new Set() }).class).toBe("MEMBER_REFUND_NOT_JOURNALLED");
   });
 });

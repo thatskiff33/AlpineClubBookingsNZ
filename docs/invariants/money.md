@@ -1383,3 +1383,31 @@ fails.
 Pins: `stripe-provider-postings.realdb.test.ts`, `member-money-plan.test.ts`,
 `stripe-clearing-report.test.ts`, `stripe-fee-tax-treatment.test.ts`,
 `stripe-provider-fact-clock.test.ts`.
+
+## INV-MONEY-057
+
+A combined organiser payment debits cash once. Each positive frozen share
+credits the child's receivable and links its legacy settlement line. A later
+organiser invoice records each new cash row once, not as the child's payment.
+Collection is capped by the remaining charge. An unfunded reversal undoes the
+collection before the receipt. If cash must be kept, that reversal's replacement
+rows are withheld; the sync that later reverses the kept receipt receipts each
+once, once no failed row on the invoice still keeps a receipt. It releases only
+rows after the payment's first row receipted under `organiser-extra-receipt`, so
+it never posts cash from before M6a. A row the door withholds before its first
+receipt on the payment is not released; the census lists it and M9 posts it. The
+group census reports missing coverage and open charges with unapplied shares.
+Non-reconciling shares have no legacy lines; the booking-ledger census (#3854)
+reports those.
+
+While a failed row on the invoice keeps its receipt for good, for example
+because a hand-back funded from it was paid, the invoice's withheld rows stay
+withheld for good. The census lists them and M9 posts them.
+
+Two rules are choices M9 (#4521) may revisit, not structural: historical cash is
+not posted (owner decision, 18 Dec 2026, #4518), and missing or inconsistent
+receipt facts are skipped and reported while the payment still settles (owner
+decision, 18 Dec 2026, #4518). Rows withheld for good fall under the second.
+
+Pins: `booking-ledger-group-settlement.realdb.test.ts`, `organiser-extra-doors.realdb.test.ts`,
+`member-money-group-receipts.test.ts`.
