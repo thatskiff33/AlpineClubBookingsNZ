@@ -140,9 +140,10 @@ the figure in the option the lane built — at most three records nobody chose, 
 question — still holds, and it is the only bound on **which** records those are within the
 caller's own areas. The exact-mode rule and the no-hop rule do not keep any
 particular record out. An operator who leaves the search tick off keeps every read
-to the record they chose and, one step only, the state of what is directly linked
-to it; the tick's description says the assistant "may look one up from a list or
-from a record it already found".
+to the record they chose and, one step only, what is directly linked to it (the
+linked records' names only with the personal-details tick); the tick's description
+says the assistant "may look one up from a list or from a record it already
+found".
 
 Tightening this would mean tracking what earlier results showed and refusing to
 join on it, which also stops the assistant finding a searched booking's payment.

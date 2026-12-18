@@ -141,8 +141,9 @@ describe("which record a question is about is one rule for the route and the pan
   });
 
   it("takes no chosen row on a page whose route takes no record", () => {
-    // A row chosen on a list stays registered while the operator moves on. On a
-    // static page the server drops it, so the panel must not say it is the subject.
+    // The widget clears a chosen row when the operator changes page, so this is the
+    // backstop: an id offered on a static page, by any route, is one the server
+    // drops, and the panel must not say it is the subject.
     expect(
       selectDiagnosticsQuestionRecord(
         matchDiagnosticsPageRoute(staticRoute!.pathname),
