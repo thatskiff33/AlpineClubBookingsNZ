@@ -12,6 +12,7 @@ import {
 import { adminHref } from "@/lib/admin-hubs";
 import { findResolvedBookingInvoiceCreate } from "@/lib/xero-resolved-in-xero-fences";
 import { readRefundCreditNoteGap } from "@/lib/xero-admin-health";
+import { refundNoteGapStanding } from "@/lib/xero-refund-note-gap-standing";
 import { explainXeroFailure } from "@/lib/xero-failure-explanation";
 
 /**
@@ -366,10 +367,15 @@ export async function getBookingProviderMismatches(
       }
     }
 
-    // #3635 round 4 (`INV-INT-025`): a refund note an officer raised by hand
-    // and resolved covers its recorded amount. The booking says "resolved by
-    // hand" only when nothing is left uncovered; a later refund beyond it is
-    // still "pending", so the hand-made note never hides it.
+    // The gate below reads the refunded-amount mirror, which counts account
+    // credit as well as card refunds (`INV-PAY-050`), so it only decides
+    // whether to ask. `refundNoteGapStanding` reads the answer: "pending" only
+    // for refunded card cash no note covers, so a cancellation paid wholly to
+    // account credit shows nothing. #3635 round 4 (`INV-INT-025`): a refund
+    // note an officer raised by hand and resolved covers its recorded amount.
+    // The booking says "resolved by hand" only when nothing is left uncovered;
+    // a later refund beyond it is still "pending", so the hand-made note never
+    // hides it.
     const refundGap =
       booking.payment.source === "STRIPE" &&
       booking.payment.refundedAmountCents > 0 &&
@@ -381,12 +387,10 @@ export async function getBookingProviderMismatches(
             refundedAmountCents: booking.payment.refundedAmountCents,
           })
         : null;
-    if (refundGap && refundGap.uncoveredCents <= 0 && refundGap.resolvedInXeroCents > 0) {
+    const refundNoteStanding = refundGap ? refundNoteGapStanding(refundGap) : "nothing-outstanding";
+    if (refundNoteStanding === "resolved-by-hand") {
       mismatches.push(resolvedInXeroRow("refund credit note", booking.payment.id));
-    } else if (
-      refundGap &&
-      (refundGap.resolvedInXeroCents === 0 || refundGap.uncoveredCents > 0)
-    ) {
+    } else if (refundNoteStanding === "note-pending") {
       mismatches.push({
         id: "xero-credit-note-pending",
         label: "Refunded, Xero credit note pending",

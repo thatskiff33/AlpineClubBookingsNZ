@@ -1,4 +1,4 @@
-import { xeroCalendarDate } from "@/lib/xero-provider-dates";
+import { paidInvoiceReceiptDate } from "@/lib/xero-provider-dates";
 import { storedShortBookingId } from "@/lib/booking-reference";
 import { bookingWorthCents } from "@/lib/booking-payment-state";
 import { type Invoice } from "xero-node";
@@ -291,8 +291,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
   const invoiceCash = quantifyXeroInvoiceCashCents(invoice, appAllocated);
   // #3979: the invoice's total and the credit notes Xero lists as applied to it.
   const invoiceFacts = paidInvoiceFacts(invoice);
-  const receiptDate = xeroCalendarDate(invoice.fullyPaidOnDate)
-    ?? (invoice.payments?.length === 1 ? xeroCalendarDate(invoice.payments[0]?.date) : null);
+  const receiptDate = paidInvoiceReceiptDate(invoice);
 
   const payments = await prisma.payment.findMany({
     where: paymentFilter,
@@ -1936,6 +1935,7 @@ export async function syncGroupSettlementForPaidInvoice(invoice: Invoice, format
   try {
     const applied = await applyGroupSettlementSucceededFromInvoice(invoiceId, format, {
       collectedCents: cash.knownCents,
+      receiptDate: paidInvoiceReceiptDate(invoice),
     });
     if (applied.outcome === "settled") {
       result.settledGroupSettlements = 1;

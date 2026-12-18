@@ -21,7 +21,8 @@
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { memberMoneyEventKeys, postMemberMoneyEvent } from "@/lib/member-money";
+import { memberMoneyEventKeys, postMemberMoneyEvent, readStripeGroupReceiptKeys } from "@/lib/member-money";
+import { readStripeProviderFactCandidates } from "@/lib/member-money/internal/provider-facts";
 import { enableStripeProviderPostings } from "@/lib/stripe-provider-posting-settings";
 import { postBookingReceipts } from "@/lib/member-money/doors";
 import { syncBookingLedgerSettlements } from "@/lib/booking-ledger-settlement-sync";
@@ -65,6 +66,8 @@ async function clean(): Promise<void> {
   await db.stripePayout.deleteMany({ where: { id: { startsWith: PREFIX } } });
   await db.cronJobRun.deleteMany({ where: { id: { startsWith: PREFIX } } });
   await releaseMemberMoneyEventsForTeardown(db, PREFIX);
+  await db.groupBookingSettlement.deleteMany({ where: { id: { startsWith: PREFIX } } });
+  await db.groupBooking.deleteMany({ where: { id: { startsWith: PREFIX } } });
   await cleanHistories(db, PREFIX);
   await db.stripeProviderPostingSettings.deleteMany({ where: { id: "default" } });
 }
@@ -202,4 +205,54 @@ async function clean(): Promise<void> {
     // The coverage was read after the insert, in the same snapshot, and does not see it either.
     expect(result.coverage.newest).not.toBe(late.stripeCreatedAt instanceof Date ? late.stripeCreatedAt.toISOString() : late.stripeCreatedAt);
   });
+
+  it("matches a group's single card receipt, posts its fee once, and counts it as capture clearing (#4518)", async () => {
+    const groupId = `${PREFIX}group`;
+    const settlementId = `${PREFIX}settlement`;
+    const intent = `${PREFIX}group-intent`;
+    const groupKey = memberMoneyEventKeys.groupReceipt(settlementId);
+    await db.groupBooking.create({ data: { id: groupId, organiserBookingId: BOOKING,
+      organiserMemberId: names.memberId, joinCode: groupId, paymentMode: "ORGANISER_PAYS" } });
+    await db.groupBookingSettlement.create({ data: { id: settlementId, groupBookingId: groupId,
+      source: "STRIPE", stripePaymentIntentId: intent, amountCents: 5000, status: "SUCCEEDED", paidAt: AT } });
+    await db.stripeBalanceTransactionEvidence.create({ data: evidence("txn-group", {
+      amountCents: 5000, feeCents: 190, netCents: 4810, paymentIntentId: intent,
+      feeDetails: [{ type: "stripe_fee", amount: 190, currency: "nzd", description: "Group processing fee", application: null }],
+    }) });
+    // As with the synthetic R06 above, exercise matching using the real R15 key and cash leg.
+    await db.$transaction((tx) => postMemberMoneyEvent(tx, context, {
+      kind: "RECEIPT", eventKey: groupKey, origin: "STRIPE", reason: "Synthetic R15 group cash",
+      source: { kind: "PROVIDER_FACT", id: settlementId, version: "test" },
+      legs: [
+        { type: "amount", account: "STRIPE_CLEARING", side: "DEBIT", amountCents: 5000, evidence: {} },
+        { type: "amount", account: "EXTERNAL_CONTROL", side: "CREDIT", amountCents: 5000, evidence: {} },
+      ],
+    }));
+    for (const source of ["INTERNET_BANKING", "STRIPE"] as const) {
+      await db.groupBookingSettlement.update({ where: { id: settlementId }, data: { source } });
+      const keys = await readStripeGroupReceiptKeys(db, [intent]);
+      const candidates = await readStripeProviderFactCandidates(db, { limit: 1000, currency: "NZD", payoutsFrom: null });
+      expect(keys.get(intent)).toBe(source === "STRIPE" ? groupKey : undefined);
+      expect(candidates.facts.some((fact) => fact.paymentIntentId === intent)).toBe(keys.has(intent));
+    }
+    const before = await report.readStripeClearingReport({ from: FROM, to: TO });
+    const nzd = before.currencies.find((entry) => entry.currency === "NZD")!;
+    expect(nzd.listed.find((item) => item.transactionId === `${PREFIX}txn-group`)).toMatchObject({
+      class: "MEMBER_CAPTURE_JOURNALLED", category: "FEE_ON_JOURNALLED_ITEM", listedCents: -190,
+    });
+    expect(nzd.journalOnlyLegs.map((leg) => leg.eventKey)).not.toContain(groupKey);
+    expect(nzd.journal.capturesCents).toBeGreaterThanOrEqual(15000);
+    expect(nzd.journal.otherCents).toBe(0);
+    await postings.postStripeProviderFacts();
+    await postings.postStripeProviderFacts();
+    const feeKey = memberMoneyEventKeys.stripeFee(`${PREFIX}txn-group`);
+    expect(await db.memberMoneyEvent.count({ where: { eventKey: feeKey } })).toBe(1);
+    const after = await report.readStripeClearingReport({ from: FROM, to: TO });
+    const afterNzd = after.currencies.find((entry) => entry.currency === "NZD")!;
+    expect(afterNzd.listed.filter((item) => item.transactionId === `${PREFIX}txn-group`)).toEqual([]);
+    expect(afterNzd.proof.disagreements).toEqual([]);
+    expect(afterNzd.proof.differenceCents).toBe(0);
+    expect(await db.memberMoneyEvent.count({ where: { eventKey: memberMoneyEventKeys.capture(intent) } })).toBe(0);
+  });
+
 });

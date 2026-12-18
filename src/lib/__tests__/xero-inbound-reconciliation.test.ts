@@ -5511,7 +5511,7 @@ describe("processStoredXeroInboundEvents", () => {
     expect(mocks.applyGroupSettlementFromInvoice).toHaveBeenCalledWith(
       "inv_settle_1",
       CLUB_FORMAT_TEST,
-      { collectedCents: 24690 },
+      { collectedCents: 24690, receiptDate: "2026-07-02" },
     );
   });
 
@@ -5588,7 +5588,7 @@ describe("processStoredXeroInboundEvents", () => {
     expect(mocks.applyGroupSettlementFromInvoice).toHaveBeenCalledWith(
       "inv_settle_retry",
       CLUB_FORMAT_TEST,
-      { collectedCents: 24690 },
+      { collectedCents: 24690, receiptDate: "2026-07-02" },
     );
     expect(mocks.inboundUpdate).toHaveBeenCalledWith({
       where: { id: "evt_settle_retry" },

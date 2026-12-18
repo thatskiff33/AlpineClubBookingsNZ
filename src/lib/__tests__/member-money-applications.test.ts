@@ -140,9 +140,18 @@ describe("M4a applications", () => {
 });
 describe("M4a stable keys", () => {
   it("gives each event builder a distinct namespace, accepts colon-nested Stripe keys verbatim", () => {
-    const built = [keys.bookingCharge("x"), keys.modification("x"), keys.cancellation("x", 0), keys.reviewClose("x", "x"), keys.backPost("x"), keys.chargeRestatement("x"), keys.merge("x", "x"), keys.reversal("x"), keys.capture("x"), keys.receipt("x", "x"), keys.collect(keys.capture("x")), keys.chargeOpen("x"), keys.refundFunding("x:a"), keys.refund("x"), keys.refundAnswer("x"), keys.paidAnotherWay("x"), keys.handBackPaid("x"), keys.handBackReduced("x", ["dp_1"]), keys.handBackRestWithdrawn("x"), keys.cardRefundRepairLowered("x", ["closed"]), keys.refundCloseOut("x"), keys.keptCapture("x"), keys.successor(keys.refundObligation("review", "x"), "x", "x"), keys.mergeResidue("x", "x", keys.capture("x")), keys.mergeFollow(keys.capture("x"), "x"), keys.refundSuccessorClose(keys.reversal("x"), keys.refundObligation("review", "x")),
+    const built = [keys.groupReceipt("x"), keys.groupCollect("x", "x"), keys.organiserExtraReceipt("x"), keys.collect(keys.organiserExtraReceipt("x")), keys.bookingCharge("x"), keys.modification("x"), keys.cancellation("x", 0), keys.reviewClose("x", "x"), keys.backPost("x"), keys.chargeRestatement("x"), keys.merge("x", "x"), keys.reversal("x"), keys.capture("x"), keys.receipt("x", "x"), keys.collect(keys.capture("x")), keys.chargeOpen("x"), keys.refundFunding("x:a"), keys.refund("x"), keys.refundAnswer("x"), keys.paidAnotherWay("x"), keys.handBackPaid("x"), keys.handBackReduced("x", ["dp_1"]), keys.handBackRestWithdrawn("x"), keys.cardRefundRepairLowered("x", ["closed"]), keys.refundCloseOut("x"), keys.keptCapture("x"), keys.successor(keys.refundObligation("review", "x"), "x", "x"), keys.mergeResidue("x", "x", keys.capture("x")), keys.mergeFollow(keys.capture("x"), "x"), keys.refundSuccessorClose(keys.reversal("x"), keys.refundObligation("review", "x")),
       ...(["cancellation", "modification", "refund-request", "review", "capture-return", "hand-back"] as const).map((scope) => keys.refundObligation(scope, "x"))];
     expect(new Set(built).size).toBe(built.length);
+    expect(keys.groupReceipt("s")).toBe("group-receipt:s");
+    expect(keys.groupCollect("s", "b")).toBe("group-collect:s:b");
+    expect(keys.groupCollect("s", "a")).not.toBe(keys.groupCollect("s", "b"));
+    expect(keys.organiserExtraReceipt("t")).toBe("organiser-extra-receipt:t");
+    for (const bad of ["", " s", "s:t", "s|t"]) {
+      expect(() => keys.groupReceipt(bad)).toThrow();
+      expect(() => keys.groupCollect("s", bad)).toThrow();
+      expect(() => keys.organiserExtraReceipt(bad)).toThrow();
+    }
     expect(keys.refund("re_1")).toBe("refund:re_1");
     expect(keys.capture("pi_1")).toBe("capture:pi_1");
     expect(keys.refundFunding("prefix:slice:100")).toBe("refund-funding|prefix:slice:100");
