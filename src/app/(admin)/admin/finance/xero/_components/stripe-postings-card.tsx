@@ -302,6 +302,30 @@ function PreviewResult({ preview }: { preview: StripeXeroPostingPreview }) {
   )
 }
 
+function PostingNeeds({ checks }: { checks: Draft["checks"] }) {
+  const headingId = useId()
+  return (
+    <div className="space-y-2">
+      <p className="font-medium" id={headingId}>What posting needs</p>
+      <ul className="space-y-1" aria-labelledby={headingId}>
+        {checks.map((check) => (
+          <li key={check.name} className="flex gap-2">
+            <span aria-hidden="true" className={check.met ? "text-success" : "text-danger"}>{check.met ? "✓" : "✗"}</span>
+            <span>
+              <span className="sr-only">{check.met ? "Done: " : "Missing: "}</span>
+              {check.name}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p>
+        <Link href={xeroMappingHref()} className="font-medium underline">Open Xero Setup</Link>
+        {" "}to map the accounts. The tax categories are mapped on this page.
+      </p>
+    </div>
+  )
+}
+
 export function StripePostingsCard() {
   // Tri-state: `undefined` while the session resolves keeps Edit and Save disabled and the banner empty.
   const canEdit = useAdminAreaEditAccess("finance")
@@ -504,24 +528,7 @@ export function StripePostingsCard() {
                 </div>
               )}
 
-              <div className="space-y-2">
-                <p className="font-medium" id={`${fieldId}-needs`}>What posting needs</p>
-                <ul className="space-y-1" aria-labelledby={`${fieldId}-needs`}>
-                  {draft.checks.map((check) => (
-                    <li key={check.name} className="flex gap-2">
-                      <span aria-hidden="true" className={check.met ? "text-success" : "text-danger"}>{check.met ? "✓" : "✗"}</span>
-                      <span>
-                        <span className="sr-only">{check.met ? "Done: " : "Missing: "}</span>
-                        {check.name}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-                <p>
-                  <Link href={xeroMappingHref()} className="font-medium underline">Open Xero Setup</Link>
-                  {" "}to map the accounts. The tax categories are mapped on this page.
-                </p>
-              </div>
+              <PostingNeeds checks={draft.checks} />
 
               <div className="space-y-1">
                 <p className="font-medium">GST on Stripe fees</p>
