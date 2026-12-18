@@ -40,6 +40,7 @@ import clubTaxSchedule from "./20261223020000_club_tax_schedule";
 import addAiAppsToStarterPrivacy from "./20270101020000_add_ai_apps_to_starter_privacy";
 import memberMoneyExportCoverageRelease from "./20270105100100_member_money_export_coverage_release";
 import xeroItemCodeMappingMembershipTypeFk from "./20270109010000_xero_item_code_mapping_membership_type_fk";
+import stripeXeroPostings from "./20270114010000_stripe_xero_postings";
 import type { DataMigrationVerification } from "./types";
 
 /**
@@ -102,4 +103,5 @@ export const DATA_MIGRATION_VERIFICATIONS: DataMigrationVerification[] = [
   addAiAppsToStarterPrivacy,
   memberMoneyExportCoverageRelease,
   xeroItemCodeMappingMembershipTypeFk,
+  stripeXeroPostings,
 ];

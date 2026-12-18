@@ -518,6 +518,17 @@ public images without secrets. CI also pulls PostgreSQL before job steps:
 two services in `migration-drift`, one each in `advisory-lock-races`,
 `data-migration-verification` and every shard of `realdb-all`.
 
+The app image build pulls nothing from Docker Hub either (Sekreton ALP-940).
+`scripts/ci/ci-images.mjs` writes `$RUNNER_TEMP/Dockerfile.ci`, the production
+`Dockerfile` with only its two Node `FROM` lines moved to
+`public.ecr.aws/docker/library/node` at the same digest, and gives Buildx a
+pinned BuildKit image on `mirror.gcr.io`. The `E2E app image` job, the rollover
+proof and the image security gate build from that file; the publish job and
+production still build from `Dockerfile`. The step's log names each reference
+in full (the `CI app image base` and `CI BuildKit image` lines). The script refuses a
+Dockerfile shape it does not recognise, so a new stage or a `COPY --from=<image>`
+needs the script and its test extended first.
+
 The registry change is for availability only; the digest pins the content.
 Before a bump, use `docker buildx imagetools inspect <repository>:<new-tag>`
 at each source. Compare the top-level index digest (not the `linux/amd64`

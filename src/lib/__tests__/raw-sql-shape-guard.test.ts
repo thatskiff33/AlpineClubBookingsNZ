@@ -125,6 +125,15 @@ const RAW_READ_INVENTORY: Record<string, number> = {
   // returns only ids and kinds, decoded by `decodeRawRows`; the rows are read
   // through the model. Each probe uses `MemberMoneyEvent.eventKey`'s unique index.
   "src/lib/member-money/internal/provider-facts.ts": 1,
+  // #4997: the Stripe fee and payout poster's three candidate reads (fees,
+  // payouts, payout returns). Id-only anti-joins: `StripeXeroPosting.stripeId`
+  // names a balance transaction or a payout by Stripe's id, polymorphic, so no
+  // relation exists to join on; the return read reaches its payout's
+  // `XeroSyncOperation` through `operationId`, which has no relation either.
+  // Each returns ids only, decoded by `decodeRawRows`; the rows are then read
+  // through the model. No row lock. Each probe is served by the unique
+  // (kind, stripeId) index and the operation's primary key.
+  "src/lib/xero-stripe-provider-postings.ts": 3,
   // #4042: a group organiser hand-back's alert lease reads the database's own
   // `now()` - no Prisma model exposes the server clock, and stamping the lease
   // with each replica's clock would let a skewed one take over a live lease.

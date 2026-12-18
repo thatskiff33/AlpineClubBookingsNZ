@@ -258,6 +258,15 @@ export const MODEL_LEVEL_EXCLUSIONS: Record<string, string> = {
     "choose. A fresh import keeps the target's own switch and treatment, and a " +
     "target with none stays off with the tax inside the fee (fail-closed) — " +
     "instance-local",
+  StripeXeroPostingSettings:
+    "whether THIS install sends Stripe fees and payouts to ITS Xero organisation, " +
+    "the club date that sending starts from, and the Xero contact id its Spend " +
+    "Money names (#4997). The date is the cutover from this treasurer's hand " +
+    "entries and the contact id belongs to one Xero organisation: importing " +
+    "either would start posting into a target's Xero, possibly over periods its " +
+    "treasurer already entered by hand, or name a contact that organisation does " +
+    "not have. A fresh import keeps the target's own switch, and a target with " +
+    "none stays off (fail-closed) — instance-local",
 };
 
 /**

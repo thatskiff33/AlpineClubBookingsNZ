@@ -15,7 +15,8 @@
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { buildStructuredAuditLogCreateArgs, getAuditRequestContext } from "@/lib/audit";
-import { ClubTaxTreatmentUnavailableError, clubTaxPeriodOn, loadClubTaxSchedule } from "@/lib/club-tax-settings";
+import { ClubTaxTreatmentUnavailableError, clubTaxPeriodOn, clubTaxTreatmentOn, loadClubTaxSchedule, type ClubTaxSchedule, type ClubTaxTreatment } from "@/lib/club-tax-settings";
+import type { CalendarDate } from "@/lib/club-time";
 import { clubCalendarDateOf, requireInstant } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { prisma } from "@/lib/prisma";
@@ -37,6 +38,21 @@ export async function readStripeFeeTaxTreatment(db: TreatmentDb = prisma): Promi
     select: { feeTaxTreatment: true },
   });
   return row && isStripeFeeTaxTreatment(row.feeTaxTreatment) ? row.feeTaxTreatment : DEFAULT_STRIPE_FEE_TAX_TREATMENT;
+}
+
+/**
+ * The club's tax treatment on a Stripe fee's own club date (#4520, #4997): the
+ * one rule the journal's R16 and the Xero poster both read registration by. A
+ * date the schedule does not cover counts as not registered, so the tax stays
+ * on the fee rather than being claimed for a period nobody recorded.
+ */
+export function stripeFeeDateTaxTreatment(schedule: ClubTaxSchedule, date: CalendarDate): ClubTaxTreatment {
+  try {
+    return clubTaxTreatmentOn(schedule, date);
+  } catch (error) {
+    if (error instanceof ClubTaxTreatmentUnavailableError) return { registered: false };
+    throw error;
+  }
 }
 
 export const STRIPE_FEE_TAX_UNCHANGED_MESSAGE =

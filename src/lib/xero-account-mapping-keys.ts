@@ -201,6 +201,24 @@ export const XERO_ACCOUNT_MAPPING_DEFINITIONS = [
     // account a club books card fees to, such as Bank Fees, as OVERHEADS.
     accepts: [{ accountClass: "EXPENSE" }],
     defaultCode: null,
+    // #4997: the interim Stripe fee and payout poster reads it, and queues no fee while it is unset.
+    whileUnset:
+      "Stripe fees are not queued for Xero, even with Stripe fee and payout posting on; they wait, and are sent from the posting start date once it is set",
+  },
+  {
+    // #4997 (interim Stripe fee and payout poster), registered from the ledger's
+    // proposed keys: the BANK account the journal's R17 posts a payout to, and
+    // the account each Stripe payout is transferred into in Xero. No default and
+    // no fallback: the app cannot know which bank account Stripe pays into, and
+    // a transfer to the wrong one is a bank line the treasurer cannot match.
+    key: "memberReceiptsBankAccount",
+    label: "Stripe Payouts Bank Account",
+    description:
+      "The club's bank account that Stripe pays its payouts into. When Stripe fee and payout posting is on, each payout is recorded in Xero as a transfer from the Stripe Bank Account to this one, so the treasurer matches the bank statement line to that transfer.",
+    accepts: [{ accountClass: "ASSET", accountTypes: ["BANK"] }],
+    defaultCode: null,
+    whileUnset:
+      "Stripe payouts and payout returns are not queued for Xero, even with Stripe fee and payout posting on; they wait, and are sent from the posting start date once it is set",
   },
   {
     key: "stripeFeeInputGst",
@@ -246,34 +264,6 @@ export const XERO_ACCOUNT_MAPPING_DEFINITIONS = [
 
 export type AccountMappingKey =
   (typeof XERO_ACCOUNT_MAPPING_DEFINITIONS)[number]["key"];
-
-/**
- * Account-mapping keys the member-money ledger design PROPOSES (#4513, M1),
- * named once so the journal's account chart can point at them. They are
- * NOT settings: none is in `XERO_ACCOUNT_MAPPING_DEFINITIONS`, so none reaches
- * the picker, the API allowlist, the seed, the setup checklist or any other
- * list derived from it. Each is registered as a full definition by the ledger
- * step that first reads it (docs/design/member-money-ledger.md, section 2),
- * and leaves this list in that same change.
- */
-export const PROPOSED_MEMBER_MONEY_MAPPING_KEYS = [
-  "memberReceivable",
-  "memberReceiptsBankAccount",
-  "memberCashAccount",
-  "memberCreditLiability",
-  "memberRefundPayable",
-  "joiningFeeIncome",
-  "memberFeesIncome",
-  "memberGstPayable",
-  "memberExternalControl",
-  "memberOpeningControl",
-] as const;
-
-export type ProposedMemberMoneyMappingKey =
-  (typeof PROPOSED_MEMBER_MONEY_MAPPING_KEYS)[number];
-/** Whether a ledger mapping key is still only proposed, not yet a setting (#4520). */
-export const isProposedMemberMoneyMappingKey = (key: string): key is ProposedMemberMoneyMappingKey =>
-  (PROPOSED_MEMBER_MONEY_MAPPING_KEYS as readonly string[]).includes(key);
 
 /**
  * Keys on the same table that carry ONLY an item code — they select a Xero

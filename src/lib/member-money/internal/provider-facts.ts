@@ -2,11 +2,10 @@ import { Prisma, type PrismaClient, type StripeBalanceTransactionEvidence } from
 import { z } from "zod";
 import { decodeRawRows } from "../../raw-sql-rows";
 import { STRIPE_TRANSACTION_TYPES } from "../../stripe-balance-classification";
-import type { StoredFeeDetail } from "../../stripe-balance-evidence";
 import { eventKeyPrefixOf, memberMoneyEventKeys, type MemberMoneyEventKey } from "./keys";
 import { journalKeysOfStripeClearingLegs } from "./stripe-clearing-read";
 import { MemberMoneyPlanError, type MemberMoneyAmountLeg, type MemberMoneyPostingContext, type MemberMoneySource } from "./plan";
-import { stripeFeeComponentAccount } from "../../stripe-fee-tax-treatment";
+import { readStripeFeeComponents, stripeFeeComponentAccount, type StripeFeeComponent } from "../../stripe-fee-tax-treatment";
 import { postMemberMoneyEvent } from "./post";
 import type { MemberMoneyPosting } from "./store";
 
@@ -134,23 +133,15 @@ function builtKey(build: (id: string) => string, id: string | null): string | nu
   }
 }
 
-/** A stored `fee_details` component, as the evidence mapping froze it (`StoredFeeDetail`); anything else refuses the fee. */
-function feeComponents(fact: StripeProviderFact): Array<{ type: string; amountCents: number; description: string | null }> {
-  const details = Array.isArray(fact.feeDetails) ? fact.feeDetails : null;
-  const components = (details ?? []).map((detail) => {
-    const { type, amount, description } = (detail ?? {}) as Partial<Record<keyof StoredFeeDetail, unknown>>;
-    return typeof type === "string" && Number.isSafeInteger(amount)
-      ? { type, amountCents: amount as number, description: typeof description === "string" ? description : null }
-      : null;
-  });
-  if (!details || components.some((component) => component === null)) {
-    throw new MemberMoneyPlanError([`balance transaction ${fact.id}'s stored fee_details are not Stripe's components`]);
-  }
-  const present = components.filter((component) => component!.amountCents !== 0) as Array<NonNullable<(typeof components)[number]>>;
-  if (present.reduce((sum, component) => sum + component.amountCents, 0) !== fact.feeCents) {
-    throw new MemberMoneyPlanError([`balance transaction ${fact.id}'s fee_details do not sum to its fee`]);
-  }
-  return present;
+/** A stored `fee_details` component, read by the one parser (`readStripeFeeComponents`); anything else refuses the fee. */
+function feeComponents(fact: StripeProviderFact): StripeFeeComponent[] {
+  const read = readStripeFeeComponents(fact.feeDetails, fact.feeCents);
+  if (read.ok) return read.components;
+  throw new MemberMoneyPlanError([
+    read.problem === "not-components"
+      ? `balance transaction ${fact.id}'s stored fee_details are not Stripe's components`
+      : `balance transaction ${fact.id}'s fee_details do not sum to its fee`,
+  ]);
 }
 
 const sideOf = (cents: number) => (cents > 0 ? "DEBIT" as const : "CREDIT" as const);
