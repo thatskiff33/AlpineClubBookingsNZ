@@ -4,6 +4,7 @@ import { stripGifMetadata } from "@/lib/image-metadata-gif";
 import {
   orientationSwapsSides,
   type FileStartReading,
+  type ImageDimensions,
   type OrientationReading,
 } from "@/lib/image-metadata-exif";
 import {
@@ -119,8 +120,6 @@ export function detectImageContentType(
 
   return null;
 }
-
-export type ImageDimensions = { width: number; height: number };
 
 function readUInt32BE(bytes: Buffer, offset: number): number {
   return bytes.readUInt32BE(offset);

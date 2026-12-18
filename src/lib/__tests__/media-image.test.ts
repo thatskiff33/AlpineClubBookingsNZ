@@ -1000,6 +1000,7 @@ describe("stripImageMetadata", () => {
 // (#5669), so a recorded size always describes a file the cleaner would keep.
 describe("extractImageDimensions — a JPEG, by the cleaner's segment walk (#5669)", () => {
   const SOI = Buffer.from([0xff, 0xd8]);
+  const EOI = Buffer.from([0xff, 0xd9]);
   const FILL = Buffer.from([0xff, 0xff, 0xff]);
 
   it("reads the size of a JPEG with FF fill bytes before its markers, as the cleaner keeps it", async () => {
@@ -1046,10 +1047,105 @@ describe("extractImageDimensions — a JPEG, by the cleaner's segment walk (#566
     expect(extractImageDimensions(huffmanFirst, "image/jpeg")).toEqual({ width: 16, height: 16 });
   });
 
+  // The table is written out, not built from the reader's own rule: `C0`-`CF`
+  // are the sixteen frame-header markers bar three that share the range, the
+  // Huffman table (`C4`), the reserved `C8` and the arithmetic conditioning
+  // table (`CC`) (T.81 table B.1). Those three are stepped over to the frame
+  // header that follows.
+  it.each([
+    ["C0", "frame header"],
+    ["C1", "frame header"],
+    ["C2", "frame header"],
+    ["C3", "frame header"],
+    ["C4", "stepped over"],
+    ["C5", "frame header"],
+    ["C6", "frame header"],
+    ["C7", "frame header"],
+    ["C8", "stepped over"],
+    ["C9", "frame header"],
+    ["CA", "frame header"],
+    ["CB", "frame header"],
+    ["CC", "stepped over"],
+    ["CD", "frame header"],
+    ["CE", "frame header"],
+    ["CF", "frame header"],
+  ] as const)("marker FF %s ahead of a 16x16 frame header is: %s", (marker, kind) => {
+    // Precision, then a height of 200 and a width of 300, as a frame header lays them out.
+    const segment = jpegAppSegment(Number.parseInt(marker, 16), Buffer.from([8, 0x00, 0xc8, 0x01, 0x2c, 1, 1, 0x11, 0]));
+    const bytes = Buffer.concat([SOI, segment, JPEG_SOF0, JPEG_SOS_EOI]);
+
+    expect(readJpegFrameSize(bytes)).toEqual(
+      kind === "frame header" ? { width: 300, height: 200 } : { width: 16, height: 16 },
+    );
+  });
+
   it("finds no size in a frame header too short to hold one", () => {
     const shortFrame = Buffer.from([0xff, 0xc0, 0x00, 0x02]);
 
     expect(extractImageDimensions(Buffer.concat([SOI, shortFrame, JPEG_SOS_EOI]), "image/jpeg")).toBeNull();
+  });
+
+  // The width's second byte is the last a size needs: precision, two bytes of
+  // height, two of width, after the two length bytes. One byte short, that byte
+  // would be the next marker's `FF`, outside the frame header.
+  it("reads a size from the shortest frame header that holds one, and none from one a byte shorter", () => {
+    const holdsASize = jpegAppSegment(0xc0, Buffer.from([8, 0x00, 0xc8, 0x01, 0x2c]));
+    const oneByteShort = jpegAppSegment(0xc0, Buffer.from([8, 0x00, 0xc8, 0x01]));
+    expect([holdsASize.readUInt16BE(2), oneByteShort.readUInt16BE(2)]).toEqual([7, 6]);
+
+    expect(readJpegFrameSize(Buffer.concat([SOI, holdsASize, JPEG_SOS_EOI]))).toEqual({ width: 300, height: 200 });
+    expect(readJpegFrameSize(Buffer.concat([SOI, oneByteShort, JPEG_SOS_EOI]))).toBeNull();
+    // The cleaner goes by the same reading: it keeps only a frame header the
+    // size reader can measure.
+    expect(stripImageMetadata(Buffer.concat([SOI, holdsASize, JPEG_SOS_EOI]), "image/jpeg").ok).toBe(true);
+    expect(stripImageMetadata(Buffer.concat([SOI, oneByteShort, JPEG_SOS_EOI]), "image/jpeg").ok).toBe(false);
+  });
+
+  // The size read ends at the first scan or end of image, as the search for an
+  // Orientation does: a frame header beyond either is not this picture's.
+  it.each([
+    ["a scan and the end of the image", Buffer.from([0xff, 0xda, 0x00, 0x02, 0x01, 0x77, 0xff, 0xd9])],
+    ["a scan header alone", Buffer.from([0xff, 0xda, 0x00, 0x02])],
+    ["the end of the image", EOI],
+  ])("finds no size in a frame header that follows %s", (_name, before) => {
+    const bytes = Buffer.concat([SOI, before, JPEG_SOF0]);
+
+    expect(readJpegFrameSize(bytes)).toBeNull();
+    expect(measureImageStart(bytes, "image/jpeg")).toEqual({ dimensions: null, complete: true });
+  });
+
+  // Before #5669 the size reader searched on past a scan, so the member-photo
+  // size check measured a frame header behind one. It no longer does, so the
+  // cleaner must not keep such a file: a frame header it kept from beyond the
+  // scan would be stored unmeasured.
+  it("refuses a JPEG whose first scan or frame header gives the size reader no size, however large the frame behind it", async () => {
+    const scan = Buffer.from([0xff, 0xda, 0x00, 0x02, 0x01, 0x77]);
+    const hugeFrame = jpegAppSegment(0xc0, Buffer.from([8, 0xff, 0xff, 0xff, 0xff, 1, 1, 0x11, 0]));
+    const scanFirst = Buffer.concat([SOI, scan, hugeFrame, scan, EOI]);
+    // The size reader also stops, with no size, at a frame header too short
+    // to hold one, so the cleaner keeps nothing from behind that either.
+    const shortFrame = Buffer.from([0xff, 0xc0, 0x00, 0x02]);
+    const shortFrameThenScan = Buffer.concat([SOI, shortFrame, scan, hugeFrame, scan, EOI]);
+    const shortFrameThenFrame = Buffer.concat([SOI, shortFrame, hugeFrame, scan, EOI]);
+
+    for (const bytes of [scanFirst, shortFrameThenScan, shortFrameThenFrame]) {
+      expect(extractImageDimensions(bytes, "image/jpeg")).toBeNull();
+      expect(stripImageMetadata(bytes, "image/jpeg").ok).toBe(false);
+    }
+    // The same segments in a picture's order are kept, and measured.
+    const frameFirst = Buffer.concat([SOI, hugeFrame, scan, EOI]);
+    expect(stripImageMetadata(frameFirst, "image/jpeg").ok).toBe(true);
+    expect(extractImageDimensions(frameFirst, "image/jpeg")).toEqual({ width: 65535, height: 65535 });
+
+    // sharp is the independent oracle that nothing readable is refused: a real
+    // photo with its frame header moved behind its first scan is not a picture.
+    const photo = await sharp({ create: { width: 6, height: 4, channels: 3, background: "red" } }).jpeg().toBuffer();
+    const frame = photo.indexOf(Buffer.from([0xff, 0xc0]));
+    const frameEnd = frame + 2 + photo.readUInt16BE(frame + 2);
+    const moved = Buffer.concat([photo.subarray(0, frame), photo.subarray(frameEnd, -2), photo.subarray(frame, frameEnd), EOI]);
+    await expect(sharp(moved).metadata()).rejects.toThrow();
+    expect(stripImageMetadata(moved, "image/jpeg").ok).toBe(false);
+    expect(stripImageMetadata(photo, "image/jpeg").ok).toBe(true);
   });
 
   // `measureImageStart` wraps the size read in a try, so only a direct call

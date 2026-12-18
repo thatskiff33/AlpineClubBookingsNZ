@@ -66,6 +66,7 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 import { GET, POST, DELETE } from "@/app/api/members/[id]/photo/route";
+import { IMAGE_NOT_CLEAN_MESSAGE } from "@/lib/media-image";
 
 const TARGET_ID = "member-target";
 
@@ -176,6 +177,23 @@ const OVERSIZED_JPEG_AFTER_FILL_BYTES = (() => {
     Buffer.from([0xff, 0xda, 0x00, 0x02, 0x01, 0x77]), // SOS + scan data
     Buffer.from([0xff, 0xd9]),
   ]);
+})();
+
+// A JPEG whose 16384×16384 frame header sits behind its first scan, where the
+// size check does not look: it reads to the first scan, as the cleaner's walk
+// does (#5669). Before that the size reader searched on past the scan and this
+// was refused as oversized. The cleaner now refuses it instead: a scan with no
+// frame header ahead of it is not a picture.
+const OVERSIZED_JPEG_FRAME_AFTER_SCAN_BYTES = (() => {
+  const sof0 = Buffer.alloc(11);
+  sof0.writeUInt16BE(0xffc0, 0);
+  sof0.writeUInt16BE(9, 2);
+  sof0.writeUInt8(8, 4);
+  sof0.writeUInt16BE(16384, 5); // height
+  sof0.writeUInt16BE(16384, 7); // width
+  sof0.writeUInt8(1, 9);
+  const scan = Buffer.from([0xff, 0xda, 0x00, 0x02, 0x01, 0x77]); // SOS + scan data
+  return Buffer.concat([Buffer.from([0xff, 0xd8]), scan, sof0, scan, Buffer.from([0xff, 0xd9])]);
 })();
 
 // A renderable JPEG that STILL sniffs as image/jpeg (FF D8 FF…) and still parses
@@ -951,6 +969,21 @@ describe("POST /api/members/[id]/photo — upload", () => {
 
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({ error: "Photo dimensions are outside the accepted range" });
+    expect(mocks.mediaImageCreate).not.toHaveBeenCalled();
+  });
+
+  it("rejects a JPEG whose oversized frame header follows its first scan (decode-bomb backstop) with 400", async () => {
+    wireMemberLookups({ photoImageId: null });
+    mocks.auth.mockResolvedValue(ownerSession);
+
+    const file = new File([OVERSIZED_JPEG_FRAME_AFTER_SCAN_BYTES], "bomb.jpg", {
+      type: "image/jpeg",
+    });
+    const response = await POST(uploadRequest(TARGET_ID, file), params(TARGET_ID));
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: IMAGE_NOT_CLEAN_MESSAGE });
+    expect(mocks.transaction).not.toHaveBeenCalled();
     expect(mocks.mediaImageCreate).not.toHaveBeenCalled();
   });
 

@@ -51,6 +51,13 @@ export function readExifOrientation(tiff: Buffer): number | null {
 export type FileStartReading<T> = T | null | "not-reached";
 
 /**
+ * A picture's width and height in pixels. Defined beside `FileStartReading`,
+ * below every format's reader, so the JPEG size reader and `image-metadata`
+ * name one type without importing each other for it.
+ */
+export type ImageDimensions = { width: number; height: number };
+
+/**
  * What a format's Orientation reader found (#5360): the Orientation (2-8), or
  * `null` for upright or none.
  */

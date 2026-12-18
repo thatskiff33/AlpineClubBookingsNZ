@@ -1,10 +1,10 @@
 import { must } from "@/lib/indexed-access";
-import type { ImageDimensions } from "@/lib/image-metadata";
 import {
   EXIF_APP1_PREFIX,
   orientationOnlyExif,
   readExifOrientation,
   type FileStartReading,
+  type ImageDimensions,
   type OrientationReading,
 } from "@/lib/image-metadata-exif";
 
@@ -67,6 +67,27 @@ function startsWithJpegSoi(bytes: Buffer): boolean {
   return bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xd8;
 }
 
+/** Start-of-frame markers (SOF0-SOF15): `C0`-`CF` bar DHT, JPG and DAC. */
+function isJpegFrameHeader(marker: number): boolean {
+  return marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+}
+
+/**
+ * The width and height a frame header declares: `undefined` for any other
+ * segment, `null` for a frame header too short to hold a size. One reading for
+ * the size reader and the cleaner, which refuses a frame header with no size
+ * here and keeps a scan only behind one that has.
+ */
+function jpegFrameSize(bytes: Buffer, segment: JpegSegment): ImageDimensions | null | undefined {
+  if (!isJpegFrameHeader(segment.marker)) return undefined;
+  // Marker (2), length (2), sample precision (1), then height and width.
+  if (segment.end < segment.start + 9) return null;
+  return {
+    width: bytes.readUInt16BE(segment.start + 7),
+    height: bytes.readUInt16BE(segment.start + 5),
+  };
+}
+
 /** The TIFF data of an EXIF APP1 segment, or `null` for any other segment. */
 function jpegExifTiff(bytes: Buffer, segment: JpegSegment): Buffer | null {
   return segment.marker === 0xe1 &&
@@ -88,7 +109,10 @@ function jpegExifTiff(bytes: Buffer, segment: JpegSegment): Buffer | null {
  * holding only its Orientation, so a phone portrait keeps its rotation; `FF`
  * fill bytes before a marker are accepted and dropped. Fail-CLOSED: bytes come back
  * ONLY on the primary-EOI-terminated path; any malformed/nonstandard structure
- * returns `null` so the caller refuses the upload.
+ * returns `null` so the caller refuses the upload. That includes a scan with no
+ * frame header ahead of it and a frame header too short to hold a size
+ * (#5669), neither of which is a picture: `readJpegFrameSize` stops at both
+ * with no size, and a frame header kept from beyond them would go unmeasured.
  */
 export function stripJpegMetadata(bytes: Buffer): Buffer | null {
   if (!startsWithJpegSoi(bytes)) return null;
@@ -97,6 +121,8 @@ export function stripJpegMetadata(bytes: Buffer): Buffer | null {
   // Whether the EXIF APP1 that counts has been passed: the first one, before
   // the first scan.
   let exifDecided = false;
+  // Whether a frame header (SOFn) has been passed: a scan needs one before it.
+  let frameSeen = false;
   for (;;) {
     const step = jpegMarkerAt(bytes, offset);
     if (step.kind === "truncated" || step.kind === "unwalkable") return null; // fail-closed
@@ -114,6 +140,9 @@ export function stripJpegMetadata(bytes: Buffer): Buffer | null {
       // real marker (an 0xff not part of 0xff00 byte-stuffing or an RSTn
       // 0xd0-0xd7), then continue so a following EOI truncates any trailer and a
       // following scan (progressive JPEG) is handled normally.
+      // A scan before any frame header is not a picture, and the size reader
+      // stops here: a frame header kept from beyond it would go unmeasured.
+      if (!frameSeen) return null;
       exifDecided = true;
       if (step.start + 4 > bytes.length) return null;
       const sosLen = bytes.readUInt16BE(step.start + 2);
@@ -137,6 +166,11 @@ export function stripJpegMetadata(bytes: Buffer): Buffer | null {
 
     // Length-prefixed marker segment (APPn, COM, DQT, DHT, SOFn, DRI, …).
     const { marker, start, end } = step;
+    const frameSize = jpegFrameSize(bytes, step);
+    // The size reader gives no size at such a frame header, so nothing behind
+    // it is kept either.
+    if (frameSize === null) return null;
+    if (frameSize) frameSeen = true;
     const segLen = end - start - 2;
     // Allow-list, not deny-list: metadata lives across many APPn markers (APP1
     // EXIF/XMP, APP13 IPTC/Photoshop, APP12 Ducky, vendor APP3-APP11), any of
@@ -226,11 +260,6 @@ export function readJpegOrientation(bytes: Buffer): OrientationReading {
   });
 }
 
-/** Start-of-frame markers (SOF0-SOF15): `C0`-`CF` bar DHT, JPG and DAC. */
-function isJpegFrameHeader(marker: number): boolean {
-  return marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
-}
-
 /**
  * The stored width and height of a JPEG (#5669): those of its first frame
  * header before the first scan, found by `readBeforeFirstScan`, so a size is
@@ -238,13 +267,5 @@ function isJpegFrameHeader(marker: number): boolean {
  * a structure it cannot walk, or a frame header too short to hold a size.
  */
 export function readJpegFrameSize(bytes: Buffer): FileStartReading<ImageDimensions> {
-  return readBeforeFirstScan(bytes, (segment) => {
-    if (!isJpegFrameHeader(segment.marker)) return undefined;
-    // Marker (2), length (2), sample precision (1), then height and width.
-    if (segment.end < segment.start + 9) return null;
-    return {
-      width: bytes.readUInt16BE(segment.start + 7),
-      height: bytes.readUInt16BE(segment.start + 5),
-    };
-  });
+  return readBeforeFirstScan(bytes, (segment) => jpegFrameSize(bytes, segment));
 }
