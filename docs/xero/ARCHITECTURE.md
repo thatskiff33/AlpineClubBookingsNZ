@@ -1787,6 +1787,9 @@ typing it in and Stripe clearing in Xero comes back down. `INV-INT-053`.
   since switched on. Each save writes a `STRIPE_XERO_POSTING_SETTINGS_SAVED` audit row in
   the same serializable transaction, which re-reads the row and refuses a
   save another one overtook. The three account mappings stay on Xero Setup.
+  The route takes only a GUID as the contact id, since the id becomes part of
+  a Xero address, and a Xero answer about any other contact reads as the
+  contact missing.
 - **Preview.** `previewStripeXeroPostings` counts what the enqueue pass would
   claim from a date, through the same reader
   (`readEligibleStripeXeroFacts`, `stripe-xero-posting-eligibility.ts`) and
