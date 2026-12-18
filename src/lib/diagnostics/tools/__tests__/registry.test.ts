@@ -2293,6 +2293,90 @@ describe("ADR-004 §1 consent declarations (#2785)", () => {
       }),
     ).not.toThrow();
 
+    // THE PERSONAL-DETAIL CLASS (owner decision, 18 Dec 2026, ALP-945). A per-record
+    // personal entry must say which side of the tick it is on, and nothing else may.
+    expect(() =>
+      defineDiagnosticsTool({
+        ...base,
+        surfacesPersonalData: true,
+        consentRecordKind: "booking",
+        consentRecordArgKey: "bookingId",
+      }),
+    ).toThrow(/declares no personalDetail/);
+    expect(() =>
+      defineDiagnosticsTool({
+        ...base,
+        surfacesPersonalData: false,
+        consentRecordKind: "booking",
+        consentRecordArgKey: "bookingId",
+        personalDetail: "identifiers_only",
+      }),
+    ).toThrow(/no personal-details tick applies/);
+    expect(() =>
+      defineDiagnosticsTool({
+        ...base,
+        surfacesPersonalData: true,
+        operatorOnly: true,
+        personalDetail: "names_or_free_text",
+      }),
+    ).toThrow(/no personal-details tick applies/);
+
+    // SEARCH HITS THAT MAY JOIN (ALP-945). Only a search may declare them, only on a
+    // closed mode argument, and only for modes that argument really accepts.
+    const search = {
+      ...base,
+      surfacesPersonalData: true,
+      operatorOnly: true as const,
+      argsSchema: z
+        .object({ kind: z.enum(["booking_id", "name_prefix"]), value: z.string() })
+        .strict(),
+      inputSchema: {
+        type: "object" as const,
+        properties: {
+          kind: { type: "string", enum: ["booking_id", "name_prefix"] },
+          value: { type: "string" },
+        },
+        additionalProperties: false as const,
+      },
+    };
+    const hitRefs = {
+      field: "bookingRef",
+      kind: "booking" as const,
+      armArgKey: "kind",
+      exactArms: ["booking_id"],
+    };
+    expect(() =>
+      defineDiagnosticsTool({
+        ...base,
+        surfacesPersonalData: true,
+        consentRecordKind: "booking",
+        consentRecordArgKey: "bookingId",
+        personalDetail: "identifiers_only",
+        searchHitRefs: { ...hitRefs, armArgKey: "bookingId" },
+      }),
+    ).toThrow(/not an operatorOnly search/);
+    expect(() =>
+      defineDiagnosticsTool({
+        ...search,
+        searchHitRefs: { ...hitRefs, armArgKey: "value" },
+      }),
+    ).toThrow(/no closed string enum/);
+    expect(() =>
+      defineDiagnosticsTool({
+        ...search,
+        searchHitRefs: { ...hitRefs, exactArms: [] },
+      }),
+    ).toThrow(/no exact mode/);
+    expect(() =>
+      defineDiagnosticsTool({
+        ...search,
+        searchHitRefs: { ...hitRefs, exactArms: ["booking_id", "email_exact"] },
+      }),
+    ).toThrow(/does not accept: email_exact/);
+    expect(() =>
+      defineDiagnosticsTool({ ...search, searchHitRefs: hitRefs }),
+    ).not.toThrow();
+
     // The well-formed shapes still define.
     expect(() =>
       defineDiagnosticsTool({
@@ -2300,6 +2384,7 @@ describe("ADR-004 §1 consent declarations (#2785)", () => {
         surfacesPersonalData: true,
         consentRecordKind: "booking",
         consentRecordArgKey: "bookingId",
+        personalDetail: "names_or_free_text",
       }),
     ).not.toThrow();
     expect(() =>

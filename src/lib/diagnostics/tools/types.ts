@@ -471,6 +471,59 @@ export interface DiagnosticsRelatedRecordRef {
   kind: DiagnosticsConsentRecordKind;
 }
 
+/**
+ * What KIND of personal data a per-record entry's projection hands back (owner
+ * decision, 18 Dec 2026, ALP-945).
+ *
+ * The owner's rule is that CHOOSING A RECORD IS CONSENT TO READ ITS STATE, and the
+ * personal-details tick is kept only for what actually identifies a person in words:
+ *
+ *  - `identifiers_only` — the projection returns record ids, closed status codes,
+ *    dates, counts and amounts ABOUT an identifiable person, and nothing a person
+ *    typed and no name or address. Selecting the record is enough to read it.
+ *  - `names_or_free_text` — the projection can return a name, an email address or
+ *    text somebody typed (a bank reference, a room label). The tick is still required.
+ *
+ * ONE PLACE DECIDES WHAT THE CLASS MEANS AT THE GATE: `requiresPersonalDetailsTick` in
+ * `define.ts`. The executor, the audit field and the definition filter all ask it and
+ * none of them reads this value directly (`INV-SSOT`). The registry census
+ * (`registry.test.ts`, "ALP-945") pins which entry is in which class AND drives every
+ * projection with a row that holds a name everywhere, so an entry cannot be moved to
+ * `identifiers_only` while its projection still hands a name back.
+ */
+export const DIAGNOSTICS_PERSONAL_DETAIL_CLASSES = [
+  "identifiers_only",
+  "names_or_free_text",
+] as const;
+
+export type DiagnosticsPersonalDetailClass =
+  (typeof DIAGNOSTICS_PERSONAL_DETAIL_CLASSES)[number];
+
+/**
+ * A SEARCH entry's statement of which of its hits may JOIN the investigation (owner
+ * decision, 18 Dec 2026, ALP-945: "any exact search the assistant runs").
+ *
+ * Declared by the entry, for the same reason `DiagnosticsRelatedRecordRef` is: which
+ * projected column carries the hit's own record id, and which of the search's modes
+ * names ONE record exactly, are facts about the tool that a reviewer reads with it —
+ * never something inferred from a field name or from what came back.
+ *
+ * THE EXACT ARMS ARE THE BOUND. A booking reference, a record id or a whole email
+ * address identifies one record; a name prefix, a mobile number, an owner, a span of
+ * lodge nights, a bank reference or an amount identifies a crowd. Only a hit from a
+ * call whose `armArgKey` argument is one of `exactArms` can join, so a search that
+ * returns a list of strangers never widens what the assistant may read.
+ */
+export interface DiagnosticsSearchHitRefs {
+  /** The key in the entry's own PROJECTED row holding the hit's own record id. */
+  field: string;
+  kind: DiagnosticsConsentRecordKind;
+  /** The ACCEPTED argument that selects the search mode. */
+  armArgKey: string;
+  /** The values of that argument that are exact identifiers. Never empty. */
+  exactArms: readonly string[];
+}
+
 /** A projected scalar. Deliberately not `unknown`: a tool returns flat scalars. */
 export type DiagnosticsToolFieldValue = string | number | boolean | null;
 
@@ -502,22 +555,29 @@ export interface DiagnosticsToolAudit {
    *
    *  - `not_applicable` — the identified entry does not surface personal data. A
    *    per-record entry that was refused because the investigation does not cover its
-   *    record (`record_not_included`) is still `not_applicable`: no personal
-   *    inclusion decision was needed, and `failureReason` is what says it was refused;
+   *    record (`record_not_included`) is still `not_applicable` when it surfaces none:
+   *    no personal inclusion decision was needed, and `failureReason` is what says it
+   *    was refused;
    *  - `not_reached` — the invocation was refused before the consent gates ran, or no
    *    entry was identified at all (so whether it is sensitive is unknown);
    *  - `granted` — the inclusion was authorised. For a per-record entry that means
-   *    the operator ticked personal details AND this investigation covers the record;
-   *    for a SEARCH it means the operator ticked people-search, or ran the search
-   *    themselves via an `invocationChannel: "operator_action"` call (a test-only
-   *    channel today — AID-8 F5 — with no production caller), which is their own
-   *    inclusion act and is why such a row can honestly read `granted` beside
-   *    `peopleSearchTick: "withheld"`;
+   *    this investigation covers the record AND, where the entry can return a name,
+   *    an email address or typed text, the operator ticked personal details. AN
+   *    `identifiers_only` ENTRY NEEDS NO TICK (owner decision, 18 Dec 2026, ALP-945):
+   *    choosing the record is the operator's inclusion of it, so such a row honestly
+   *    reads `granted` beside `recordConsentTick: "withheld"` — the same shape a
+   *    search the operator ran themselves already has. For a SEARCH it means the
+   *    operator ticked people-search, or ran the search themselves via an
+   *    `invocationChannel: "operator_action"` call (a test-only channel today — AID-8
+   *    F5 — with no production caller), which is their own inclusion act and is why
+   *    such a row can honestly read `granted` beside `peopleSearchTick: "withheld"`;
    *  - `refused` — the inclusion was not authorised and the invocation was refused
-   *    for that reason: `sensitive_consent_required` for a per-record entry,
-   *    `operator_action_required` for a search the operator did not allow the model
-   *    to run. Both are ADR-004 §1 refusals of personal data; `failureReason`
-   *    separates them, and an auditor counting §1 refusals wants both.
+   *    for that reason: `sensitive_consent_required` for a per-record entry whose
+   *    record IS covered but whose names need the unticked box, `record_not_included`
+   *    for a personal-data entry asked about a record the investigation does not
+   *    cover, `operator_action_required` for a search the operator did not allow the
+   *    model to run. All are ADR-004 §1 refusals of personal data; `failureReason`
+   *    separates them, and an auditor counting §1 refusals wants all of them.
    *
    * Four values rather than three on purpose: collapsing `not_reached` into
    * `not_applicable` would put "this entry is not sensitive" on a row where nobody
@@ -546,9 +606,17 @@ export interface DiagnosticsToolAudit {
   consentRecordKind: DiagnosticsConsentRecordKind | null;
   /**
    * How the record this invocation was about came to be in the investigation — the
-   * operator picked it, or the server derived it from a declared projected field of
-   * an earlier consented call. Null when this investigation does not cover that
-   * record at all, and null when no record was resolved or the gate never ran.
+   * operator picked it (`operator_selected`), the server derived it from a declared
+   * projected field of an earlier consented call (`derived`), or it was a hit of an
+   * EXACT search the assistant ran while the search tick was on (`search_joined`;
+   * owner decision, 18 Dec 2026, ALP-945). Null when this investigation does not
+   * cover that record at all, and null when no record was resolved or the gate never
+   * ran.
+   *
+   * `search_joined` IS THE ONE ORIGIN THE OPERATOR DID NOT CHOOSE, which is exactly
+   * why it is its own value: an auditor asking "which records did the assistant pick
+   * for itself" filters on it, with no new column and no migration — the audit
+   * details are a JSON object and this is one more value of a field already in it.
    *
    * IT IS RECORDED ON A REFUSAL TOO (#2785 review), and that is what makes the three
    * causes of a consent refusal separable in the durable log. Read with
@@ -559,8 +627,9 @@ export interface DiagnosticsToolAudit {
    *  - a kind with origin `null` — a real record this investigation does NOT cover.
    *    On a `model_tool_use` row this is the pivot the ledger exists to catch: the
    *    model asked about a record the operator never included;
-   *  - a kind with a real origin, beside `recordConsentTick: "withheld"` — a record
-   *    the operator DID include, refused only for the unticked personal-details box.
+   *  - a kind with a real origin, beside `recordConsentTick: "withheld"` and
+   *    `failureReason: "sensitive_consent_required"` — a record the investigation DOES
+   *    cover, refused only for the unticked personal-details box.
    *
    * Before this the first two and the third were one row, so "the model tried to
    * reach outside the investigation" and "the operator forgot to tick a box" were
@@ -571,10 +640,12 @@ export interface DiagnosticsToolAudit {
    * `argsHash` together are the forensic record that a deliberate act occurred
    * without adding an identifier to a durable row.
    */
-  consentRecordOrigin: "operator_selected" | "derived" | null;
+  consentRecordOrigin: "operator_selected" | "derived" | "search_joined" | null;
   /**
-   * The per-request personal-details tick as it stood for this invocation (ADR-004
-   * §1). Recorded on EVERY row for the same reason `peopleSearchTick` is: it is
+   * The personal-details tick as it stood for this invocation (ADR-004 §1). The
+   * panel holds it for the conversation (owner decision, 18 Dec 2026, ALP-945) but it
+   * is still SENT, and granted, per request — so this is the box as that request
+   * carried it. Recorded on EVERY row for the same reason `peopleSearchTick` is: it is
    * request-level state, and answering "was the assistant allowed to read personal
    * details during this question" from the rows that happen to be personal-data reads
    * would answer it only where the permission was used.

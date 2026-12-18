@@ -641,9 +641,14 @@ const bookingSummary = defineDiagnosticsTool<BookingIdArgs>({
   rowLimit: 1,
   byteLimit: AID6B_SINGLE_ROW_BYTE_LIMIT,
   // No name is projected, but `ownerMemberRef` identifies a person to anyone who
-  // can resolve it. This flag is what makes ADR-004 §1's personal-details tick a
-  // requirement for this entry at `invoke.ts` gate 4b (AID-7a, #2785).
+  // can resolve it, so the flag is true and `invoke.ts` gate 4b bounds this entry to
+  // a booking this investigation covers (AID-7a, #2785).
   surfacesPersonalData: true,
+  // IDENTIFIERS ONLY (owner decision, 18 Dec 2026, ALP-945): refs, codes, dates,
+  // counts and cents. Choosing the booking is enough to read this; the
+  // personal-details tick is kept for the entries below that return a name.
+  // `requiresPersonalDetailsTick` in `define.ts` is what reads this class.
+  personalDetail: "identifiers_only",
   // ADR-004 §1's consent record (AID-7a, #2785): this entry is about ONE booking,
   // named by its `bookingId` argument. The owner is projected as a real member id
   // and the parent booking as a real booking id, so an investigation the operator
@@ -708,6 +713,9 @@ const bookingLinkedState = defineDiagnosticsTool<BookingIdArgs>({
   // A booking reference plus lodge nights is still personal data even without a
   // name. ADR-004's declaration must describe the evidence actually returned.
   surfacesPersonalData: true,
+  // Refs, codes and dates only: choosing the booking is enough (ALP-945; see
+  // `booking_summary`).
+  personalDetail: "identifiers_only",
   // Every row IS a directly linked booking — `relationType` says how — so the
   // linked booking's own id is the one related ref here.
   consentRecordKind: "booking",
@@ -953,11 +961,13 @@ const bookingPartyState = defineDiagnosticsTool<BookingIdArgs>({
   // ordinary ceiling, and gate 9 REFUSES rather than trims.
   byteLimit: AID6B_WIDE_BYTE_LIMIT,
   // Every row carries a person's given and family name, and a member guest's
-  // row carries their member id. This flag is what makes ADR-004 §1's
-  // personal-details tick a requirement here (`invoke.ts` gate 4b), on top of the
-  // `bookings:view` requirement, the exact booking id, the column allowlist and
-  // the column grant.
+  // row carries their member id.
   surfacesPersonalData: true,
+  // NAMES, so ADR-004 §1's personal-details tick is still a requirement here
+  // (`invoke.ts` gate 4b; owner decision, 18 Dec 2026, ALP-945), on top of the
+  // `bookings:view` requirement, the exact booking id, the column allowlist and
+  // the column grant. Choosing the booking is NOT enough to read its party.
+  personalDetail: "names_or_free_text",
   // The party of the consented booking: `guestMemberRef` is the member id of a
   // guest who is a member (null for a non-member guest, which the ledger drops).
   // `guestRef` is the BookingGuest row's own id and is NOT a consent record kind.
@@ -1146,9 +1156,12 @@ const bookingBedAllocationState = defineDiagnosticsTool<BookingIdArgs>({
   rowLimit: AID6B_ALLOCATION_ROW_LIMIT,
   byteLimit: AID6B_WIDE_BYTE_LIMIT,
   // No name and no member id — but a booking-guest id resolves to a named person
-  // through `booking_party_state`, so the flag is set conservatively, and setting
-  // it is what requires ADR-004 §1's personal-details tick here (gate 4b).
+  // through `booking_party_state`, so the flag is set conservatively.
   surfacesPersonalData: true,
+  // TYPED TEXT, so the tick stays (ALP-945): the room and bed labels are whatever
+  // the club's admins typed when they set the lodge up, and `lodgeLabelOrNull` hands
+  // that text back. Nothing stops a label being somebody's name.
+  personalDetail: "names_or_free_text",
   // No related ref: the only identifier projected is `guestRef`, the BookingGuest
   // row's own id, which is not a record kind consent is expressed in.
   consentRecordKind: "booking",
@@ -1302,9 +1315,11 @@ const bookingExceptionRequestState = defineDiagnosticsTool<BookingIdArgs>({
   // ONE member id per row: `requestedByMemberRef`, who asked. Who DECIDED is not
   // projected and `reviewedByMemberId` is not granted — the docblock above gives the
   // reason, and this comment said "two member ids" from a draft in which it was.
-  // Setting this flag is what requires ADR-004 §1's personal-details tick here
-  // (`invoke.ts` gate 4b).
+  // A member id is per-person information, so the flag is true.
   surfacesPersonalData: true,
+  // Refs, codes, dates and counts only — the request's typed reason is not
+  // projected — so choosing the booking is enough (ALP-945; see `booking_summary`).
+  personalDetail: "identifiers_only",
   consentRecordKind: "booking",
   consentRecordArgKey: "bookingId",
   // The member who asked for the exception. `requestRef`, `supersededByRequestRef`
