@@ -25,6 +25,7 @@ import {
   DIAGNOSTICS_TOOL_EVIDENCE_SOURCES,
   FORBIDDEN_TOOL_SQL_PATTERNS,
   isValidDiagnosticsToolId,
+  requiresPersonalDetailsTick,
   type DiagnosticsSelectOnlyToolEntry,
   type DiagnosticsToolEntry,
 } from "../define";
@@ -1759,6 +1760,165 @@ describe("ADR-004 §1 consent declarations (#2785)", () => {
     );
     expect(webhook && declaresConsentRecord(webhook)).toBe(false);
   });
+
+  /**
+   * WHICH PER-RECORD ENTRIES STILL NEED THE PERSONAL-DETAILS TICK (owner decision,
+   * 18 Dec 2026, ALP-945 — it relaxes D9).
+   *
+   * Selecting a record is now the operator's consent to read that record's STATE. The
+   * tick is kept only for an entry that returns a name, an email address or text
+   * somebody typed. Each per-record personal entry says which it is with
+   * `personalDetail`, and `requiresPersonalDetailsTick` in `define.ts` is the ONE
+   * predicate the gate, the audit row and the offer list read (`INV-SSOT`).
+   *
+   * THE CLASSIFICATION IS MEASURED HERE, NOT TRUSTED. A declaration is a sentence an
+   * author wrote; the projection is what the model is handed. So each
+   * `identifiers_only` entry is given a raw row whose EVERY column holds a name, then
+   * an email address, and must hand none of it back — which fails the entry the day
+   * somebody adds a `personNameOrNull`, `emailOrNull`, `untrustedTextOrNull` or
+   * `lodgeLabelOrNull` field to it without moving it back under the tick.
+   */
+  const PER_RECORD_PERSONAL_TOOLS = DIAGNOSTICS_TOOLS.filter(
+    (tool) => tool.surfacesPersonalData && declaresConsentRecord(tool),
+  );
+
+  const IDENTIFIERS_ONLY_TOOL_IDS = [
+    DIAGNOSTICS_BOOKING_BLOCK_STATE_TOOL_ID,
+    DIAGNOSTICS_BOOKING_CAPACITY_TOOL_ID,
+    DIAGNOSTICS_MEMBER_ELIGIBILITY_TOOL_ID,
+    DIAGNOSTICS_BOOKING_FINANCE_STATE_TOOL_ID,
+    DIAGNOSTICS_BOOKING_SUMMARY_TOOL_ID,
+    DIAGNOSTICS_BOOKING_LINKED_STATE_TOOL_ID,
+    DIAGNOSTICS_BOOKING_EXCEPTION_REQUEST_TOOL_ID,
+    DIAGNOSTICS_MEMBER_SUBSCRIPTION_STATE_TOOL_ID,
+    DIAGNOSTICS_XERO_CONTACT_LINKAGE_TOOL_ID,
+  ];
+
+  const NAMES_OR_FREE_TEXT_TOOL_IDS = [
+    DIAGNOSTICS_BOOKING_PARTY_TOOL_ID,
+    DIAGNOSTICS_BOOKING_BED_ALLOCATION_TOOL_ID,
+    DIAGNOSTICS_MEMBER_SUMMARY_TOOL_ID,
+    DIAGNOSTICS_MEMBER_FAMILY_STATE_TOOL_ID,
+    DIAGNOSTICS_MEMBER_BOOKING_SUMMARY_TOOL_ID,
+    DIAGNOSTICS_PAYMENT_SUMMARY_TOOL_ID,
+    DIAGNOSTICS_PAYMENT_ATTEMPT_LEDGER_TOOL_ID,
+  ];
+
+  // Text a person could have typed. The `&` keeps the first out of every identifier,
+  // code and server-label shape the packs project; the second is an address.
+  const TYPED_TEXT_PROBE = "Jane Probe & Co";
+  const EMAIL_PROBE = "jane.probe@example.org";
+  // Letters and one space: the shape `serverLabelOrNull` admits, because the real
+  // server-owned labels ("Active", "Awaiting payment") are that shape too.
+  const PLAIN_NAME_PROBE = "Jane Probe";
+
+  /**
+   * The fields of an `identifiers_only` entry that go through `serverLabelOrNull`.
+   *
+   * PINNED BY NAME, because that helper's allowlist is a character class and a
+   * person's name fits it. What makes each of these safe is where its VALUE comes
+   * from, which no projection test can see: `lifecycle.label` and
+   * `displayStatus.label` are chosen by first-party code from a closed catalogue
+   * (`booking-evidence.ts`, `finance-evidence.ts`), never read from a column a member
+   * or an admin can type into. A new entry here is that argument made again, in the
+   * diff.
+   */
+  const CLOSED_SERVER_LABEL_FIELDS: Readonly<Record<string, readonly string[]>> = {
+    [DIAGNOSTICS_MEMBER_ELIGIBILITY_TOOL_ID]: ["lifecycleLabel"],
+    [DIAGNOSTICS_BOOKING_FINANCE_STATE_TOOL_ID]: ["paymentDisplayLabel"],
+  };
+
+  /** A raw row whose every column, whatever it is called, holds `value`. */
+  function rowHoldingEverywhere(value: string): Record<string, unknown> {
+    return new Proxy({}, { get: () => value });
+  }
+
+  function fieldsEchoing(
+    tool: DiagnosticsToolEntry,
+    probe: string,
+    needle: string,
+  ): string[] {
+    return Object.entries(tool.project(rowHoldingEverywhere(probe)))
+      .filter(([, value]) => typeof value === "string" && value.includes(needle))
+      .map(([field]) => field);
+  }
+
+  it("classifies every per-record personal entry, and nothing else (ALP-945)", () => {
+    expect(PER_RECORD_PERSONAL_TOOLS.length).toBe(
+      IDENTIFIERS_ONLY_TOOL_IDS.length + NAMES_OR_FREE_TEXT_TOOL_IDS.length,
+    );
+    for (const tool of DIAGNOSTICS_TOOLS) {
+      const perRecordPersonal =
+        tool.surfacesPersonalData && declaresConsentRecord(tool);
+      // A classification on a search entry or a non-personal entry would be a
+      // declaration no gate reads, so it is refused rather than ignored.
+      expect(tool.personalDetail !== undefined, tool.id).toBe(perRecordPersonal);
+      if (!perRecordPersonal) {
+        expect(requiresPersonalDetailsTick(tool), tool.id).toBe(false);
+      }
+    }
+  });
+
+  it("pins the entries that read on SELECTION ALONE — identifiers only (ALP-945)", () => {
+    // A census, not a ceiling: a tenth has to be added here in the same diff, and the
+    // probe below then measures it. Removing one puts it back under the tick, which
+    // is always safe.
+    const identifiersOnly = PER_RECORD_PERSONAL_TOOLS.filter(
+      (tool) => tool.personalDetail === "identifiers_only",
+    );
+    expect(identifiersOnly.map((tool) => tool.id).sort()).toEqual(
+      [...IDENTIFIERS_ONLY_TOOL_IDS].sort(),
+    );
+    for (const tool of identifiersOnly) {
+      expect(requiresPersonalDetailsTick(tool), tool.id).toBe(false);
+    }
+  });
+
+  it("pins the entries that KEEP the tick — names, emails or typed text (ALP-945)", () => {
+    const namesOrFreeText = PER_RECORD_PERSONAL_TOOLS.filter(
+      (tool) => tool.personalDetail === "names_or_free_text",
+    );
+    expect(namesOrFreeText.map((tool) => tool.id).sort()).toEqual(
+      [...NAMES_OR_FREE_TEXT_TOOL_IDS].sort(),
+    );
+    for (const tool of namesOrFreeText) {
+      expect(requiresPersonalDetailsTick(tool), tool.id).toBe(true);
+    }
+  });
+
+  it.each(IDENTIFIERS_ONLY_TOOL_IDS)(
+    "%s hands back no name, email or typed text, whatever its row holds (ALP-945)",
+    (id) => {
+      const tool = findDiagnosticsTool(id);
+      expect(tool, id).toBeDefined();
+      if (!tool) return;
+      expect(fieldsEchoing(tool, TYPED_TEXT_PROBE, "Jane"), id).toEqual([]);
+      expect(fieldsEchoing(tool, EMAIL_PROBE, "@"), id).toEqual([]);
+      // The plain name gets through `serverLabelOrNull` and nothing else, so the only
+      // fields it may come back in are the pinned closed-catalogue labels.
+      expect(fieldsEchoing(tool, PLAIN_NAME_PROBE, "Jane").sort(), id).toEqual(
+        [...(CLOSED_SERVER_LABEL_FIELDS[id] ?? [])].sort(),
+      );
+    },
+  );
+
+  it.each(NAMES_OR_FREE_TEXT_TOOL_IDS)(
+    "%s really does hand back a name, an email or typed text (ALP-945)",
+    (id) => {
+      // The other direction, so the tick is not asked for out of habit: an entry kept
+      // under it has to project something the owner's rule names. If this fails
+      // because a field was removed, the entry is `identifiers_only` now — move it,
+      // and the probe above then holds it to that.
+      const tool = findDiagnosticsTool(id);
+      expect(tool, id).toBeDefined();
+      if (!tool) return;
+      const echoed = [
+        ...fieldsEchoing(tool, TYPED_TEXT_PROBE, "Jane"),
+        ...fieldsEchoing(tool, EMAIL_PROBE, "@"),
+      ];
+      expect(echoed.length, id).toBeGreaterThan(0);
+    },
+  );
 
   /**
    * The registry-side half of the record-scope forcing function (#2785 delta review).
