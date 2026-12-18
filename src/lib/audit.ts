@@ -14,6 +14,7 @@ import logger from "@/lib/logger";
 import { isAuditCategory, type AuditCategory } from "./audit-categories";
 import { getClientIp } from "./rate-limit-http";
 import type { AuditRetentionClass } from "@/lib/audit-retention-classes";
+import { containsHtmlTag } from "@/lib/html-tag-scan";
 import { isDietaryKeyName } from "@/lib/member-dietary-field";
 import {
   resolveDeclaredMemberText,
@@ -378,13 +379,10 @@ function isSensitiveMetadataKey(key: string): boolean {
   );
 }
 
+// A value past 500 characters that holds an HTML tag: the rendered HTML
+// emails [REDACTED_LONG_HTML] keeps out of the audit log.
 function isLongHtml(value: string): boolean {
-  if (value.length <= 500) return false;
-  // Same test as /<\/?[a-z][\s\S]*>/i (a tag opener with a ">" somewhere
-  // after it), done in linear time: that regex backtracks quadratically on
-  // long strings of repeated "<a" (CodeQL js/polynomial-redos).
-  const opener = /<\/?[a-z]/i.exec(value);
-  return opener !== null && value.lastIndexOf(">") > opener.index;
+  return value.length > 500 && containsHtmlTag(value);
 }
 
 function isLikelyPaymentCardNumber(value: string): boolean {

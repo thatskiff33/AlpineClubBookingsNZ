@@ -7,6 +7,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 import { sanitizeAuditArchiveText } from "@/lib/audit";
 import { validateBookingMessageContent } from "@/lib/booking-message-definitions";
 import { validateEmailTemplateContent } from "@/lib/email-message-renderer";
+import { linearReadBudgetMs, realElapsedMs } from "@/lib/__tests__/helpers/clock";
 
 // "Does this text hold an HTML tag", as each of the three places that ask it
 // defined it before they shared one helper. These are the reference.
@@ -123,5 +124,24 @@ describe("the three checks that ask whether text holds an HTML tag", () => {
       }
     }
     expect(disagreements).toEqual([]);
+  });
+});
+
+describe("the booking message check on a long message", () => {
+  // The pattern this check used read to the end of the message from every
+  // `<a`: about 50 ms at 20,000 characters and 1,240 ms at 100,000. At 20,000
+  // that is only 2.5 times the budget, which a faster machine could close, so
+  // the run is 100,000. Nothing stops the check at 4,000 characters: the
+  // length error is added and the tag check still reads the whole message.
+  it("reads a run of unclosed tag starts in time linear in its length", () => {
+    const run = "<a".repeat(50_000);
+    const startedAt = process.hrtime.bigint();
+    const result = validateBookingMessageContent(run);
+    const elapsed = realElapsedMs(startedAt);
+    expect(result).toEqual({
+      ok: false,
+      errors: ["Message body must be 4000 characters or fewer."],
+    });
+    expect(elapsed).toBeLessThan(linearReadBudgetMs(run.length));
   });
 });
