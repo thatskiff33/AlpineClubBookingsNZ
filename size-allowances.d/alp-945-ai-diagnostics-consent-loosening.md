@@ -10,14 +10,14 @@ gate, registry entry and call site needs to state the owner's decision where it
 is enforced.
 
 file: src/app/api/admin/ai-diagnostics/ask/route.ts
-lines: 613
+lines: 605
 reason: the route is where the consent ledger is seeded and where the answer's
   provenance is assembled, so the comment saying a tick is still granted per
   request, and the two fields that report what was held back and how many
   searched records joined, have to sit at those two points.
 
 function: src/app/api/admin/ai-diagnostics/ask/route.ts#POST
-lines: 366
+lines: 355
 reason: the same growth as the file's; the handler is one ordered list of
   fail-closed gates and the two additions belong at gates 11 and 12, which a
   split would separate from the gates they follow.
@@ -30,7 +30,7 @@ reason: the spec and the built entry each need the two new fields
   long explanation moved to `personal-detail.ts`.
 
 file: src/lib/diagnostics/tools/types.ts
-lines: 757
+lines: 761
 reason: the growth is the audit row's field comments and the two refusal
   sentences, which now name the control by its shared label; they document
   fields declared here, and the new types went to `personal-detail.ts` instead.
