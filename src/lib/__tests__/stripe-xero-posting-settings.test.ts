@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { adminMenuPath } from "@/lib/admin-menu-path";
-import { requireCalendarDate } from "@/lib/club-time";
+import { calendarDateOfDateOnlyInstant, requireCalendarDate, requireInstant } from "@/lib/club-time";
 import type { StripeXeroPostingFact, StripeXeroPrerequisite } from "@/lib/stripe-xero-posting-eligibility";
 import { STRIPE_XERO_POSTING_NOT_RELEASED_MESSAGE } from "@/lib/stripe-xero-posting-release";
 
@@ -85,7 +85,7 @@ vi.mock("@/lib/stripe-xero-posting-release", async (importActual) => ({
 vi.mock("@/lib/stripe-xero-posting-eligibility", async (importActual) => {
   const actual = (await importActual()) as typeof import("@/lib/stripe-xero-posting-eligibility");
   return {
-    missingStripeXeroPrerequisites: actual.missingStripeXeroPrerequisites,
+    unsetStripeXeroPrerequisites: actual.unsetStripeXeroPrerequisites,
     stripeDateOf: actual.stripeDateOf,
     readEligibleStripeXeroFacts: h.readEligibleStripeXeroFacts,
     readStripeXeroPostingPrerequisites: h.readStripeXeroPostingPrerequisites,
@@ -124,13 +124,20 @@ const CHART = [
   { code: "404", name: "Bank Fees", type: "OVERHEADS", class: "EXPENSE" },
   { code: "090", name: "Cheque", type: "BANK", class: "ASSET" },
 ];
+const CHANGED_ELSEWHERE = "These settings were changed by someone else after this page read them. Nothing was saved. Reload the page to see them, then try again.";
 const request = () => new Request("http://localhost/api/admin/xero/stripe-postings", { method: "PUT" });
 const dateOnly = (day: string) => new Date(`${day}T00:00:00.000Z`);
+
+/** What a screen that has just read the stored row sends as `loaded`. */
+const loadedNow = () => ({
+  postFrom: h.state.row?.postFrom ? calendarDateOfDateOnlyInstant(requireInstant(h.state.row.postFrom)) : null,
+  stripeContactId: h.state.row?.stripeContactId ?? null,
+});
 
 /** A save that switches posting on from `POST_FROM`, with the tick on and the digest of a preview just read. */
 async function switchOn(overrides: Partial<Parameters<typeof settings.saveStripeXeroPostingSettings>[0]> = {}) {
   const previewDigest = (await settings.previewStripeXeroPostings({ postFrom: POST_FROM, stripeContactId: CONTACT })).digest;
-  return settings.saveStripeXeroPostingSettings({ postFrom: POST_FROM, stripeContactId: CONTACT, confirmed: true, previewDigest, actingMemberId: "member-treasurer", request: request(), ...overrides });
+  return settings.saveStripeXeroPostingSettings({ postFrom: POST_FROM, stripeContactId: CONTACT, confirmed: true, previewDigest, loaded: loadedNow(), actingMemberId: "member-treasurer", request: request(), ...overrides });
 }
 
 function expectNothingWritten() {
@@ -295,7 +302,7 @@ describe("saving: switching posting on", () => {
     ];
     expect(await switchOn({ stripeContactId: null })).toMatchObject({
       ok: false, status: 400,
-      reasons: ["Set these first: stripeBankAccount account mapping; Stripe supplier contact; memberReceiptsBankAccount account mapping."],
+      reasons: ["Set these first: stripeBankAccount account mapping; memberReceiptsBankAccount account mapping; Stripe supplier contact."],
     });
     expectNothingWritten();
   });
@@ -388,14 +395,40 @@ describe("saving: switching posting on", () => {
 
   it("refuses with 409 when another save landed while this one was being checked", async () => {
     h.state.rowInTransaction = { postFrom: dateOnly("2026-06-20"), stripeContactId: CONTACT };
-    expect(await switchOn()).toMatchObject({ ok: false, status: 409, reasons: ["These settings were changed by someone else while this save was being checked. Nothing was saved; read them again."] });
+    expect(await switchOn()).toMatchObject({ ok: false, status: 409, reasons: [CHANGED_ELSEWHERE] });
+    expectNothingWritten();
+  });
+});
+
+describe("saving: only over the settings the screen read", () => {
+  const save = (input: { postFrom: typeof POST_FROM | null; stripeContactId: string | null; loaded: ReturnType<typeof loadedNow> }) =>
+    settings.saveStripeXeroPostingSettings({ ...input, confirmed: false, previewDigest: null, actingMemberId: "member-treasurer", request: request() });
+
+  it("refuses with 409 a screen left open while someone else switched posting on: its stale empty date switches nothing off", async () => {
+    // The screen read "off, no contact"; since then another officer saved a start date and a contact.
+    h.state.row = { postFrom: dateOnly(POST_FROM), stripeContactId: CONTACT };
+    const result = await save({ postFrom: null, stripeContactId: "contact-new", loaded: { postFrom: null, stripeContactId: null } });
+    expect(result).toEqual({ ok: false, status: 409, error: CHANGED_ELSEWHERE, reasons: [CHANGED_ELSEWHERE] });
+    expectNothingWritten();
+  });
+
+  it("refuses a screen that read another contact, and saves the same change from one that read the row as it is", async () => {
+    h.state.row = { postFrom: null, stripeContactId: CONTACT };
+    expect(await save({ postFrom: null, stripeContactId: null, loaded: { postFrom: null, stripeContactId: "contact-old" } })).toMatchObject({ ok: false, status: 409 });
+    expectNothingWritten();
+    expect(await save({ postFrom: null, stripeContactId: null, loaded: loadedNow() })).toMatchObject({ ok: true, changed: true });
+  });
+
+  it("answers a save that is already what is stored as unchanged, whatever the screen read: a repeated save is not a conflict", async () => {
+    h.state.row = { postFrom: null, stripeContactId: CONTACT };
+    expect(await save({ postFrom: null, stripeContactId: CONTACT, loaded: { postFrom: null, stripeContactId: null } })).toEqual({ ok: true, changed: false, postFrom: null, stripeContactId: CONTACT });
     expectNothingWritten();
   });
 });
 
 describe("saving: what needs none of the checks", () => {
   const save = (input: { postFrom: typeof POST_FROM | null; stripeContactId: string | null }) =>
-    settings.saveStripeXeroPostingSettings({ ...input, confirmed: false, previewDigest: null, actingMemberId: "member-treasurer", request: request() });
+    settings.saveStripeXeroPostingSettings({ ...input, confirmed: false, previewDigest: null, loaded: loadedNow(), actingMemberId: "member-treasurer", request: request() });
 
   beforeEach(() => {
     // Everything a start date needs is missing, and posting is not released.
@@ -428,7 +461,7 @@ describe("saving: what needs none of the checks", () => {
 
 describe("saving: a new contact while the start date stays", () => {
   const save = (stripeContactId: string | null) =>
-    settings.saveStripeXeroPostingSettings({ postFrom: POST_FROM, stripeContactId, confirmed: false, previewDigest: null, actingMemberId: "member-treasurer", request: request() });
+    settings.saveStripeXeroPostingSettings({ postFrom: POST_FROM, stripeContactId, confirmed: false, previewDigest: null, loaded: loadedNow(), actingMemberId: "member-treasurer", request: request() });
 
   beforeEach(() => {
     h.state.row = { postFrom: dateOnly(POST_FROM), stripeContactId: CONTACT };

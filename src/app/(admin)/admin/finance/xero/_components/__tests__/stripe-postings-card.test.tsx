@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { ADMIN_VIEW_ONLY_SECTION_HEADING } from "@/components/admin/view-only-action"
 import { fireEvent, render, screen, waitFor, within } from "@/lib/__tests__/support/club-time-render"
+import { STRIPE_FEE_INPUT_GST_ADVISER_NOTE } from "@/lib/stripe-fee-tax-treatment"
 import { STRIPE_XERO_POSTING_NOT_RELEASED_MESSAGE } from "@/lib/stripe-xero-posting-release"
 import type { StripeXeroPostingPreview, StripeXeroPostingSettingsView } from "@/lib/stripe-xero-posting-settings"
 
@@ -28,7 +29,7 @@ vi.mock("next-auth/react", () => ({ useSession: () => session.value }))
 import { StripePostingsCard } from "../stripe-postings-card"
 
 const GROSS_SENTENCE =
-  "Until #4621 is built, record each Stripe payment the app did not create (Payment Links, Checkout pages, dashboard charges) in Xero at its gross amount: the app posts its fee."
+  "The app posts the fee of every Stripe payment but records only the payments it created, so record each other Stripe payment (Payment Links, Checkout pages, dashboard charges) in Xero at its gross amount."
 
 const fetchMock = vi.fn()
 
@@ -96,7 +97,7 @@ function serve(options: {
         }
       }
     } else if (url.searchParams.has("postFrom")) {
-      reply = options.preview?.(url) ?? ok({ settings, preview: previewOf({ postFrom: url.searchParams.get("postFrom")!, stripeContactId: url.searchParams.get("stripeContactId") }) })
+      reply = options.preview?.(url) ?? ok({ preview: previewOf({ postFrom: url.searchParams.get("postFrom")!, stripeContactId: url.searchParams.get("stripeContactId") }) })
     } else {
       reply = ok({ settings })
     }
@@ -155,7 +156,8 @@ describe("while posting is not released", () => {
     expect(save).toBeEnabled()
     fireEvent.click(save)
     expect(await screen.findByText("Stripe fee and payout posting settings saved.")).toBeInTheDocument()
-    expect(calls("PUT").map((call) => call.body)).toEqual([{ postFrom: null, stripeContactId: "contact-1" }])
+    // `loaded` is what the card read, so the server can refuse a save over settings changed since.
+    expect(calls("PUT").map((call) => call.body)).toEqual([{ postFrom: null, stripeContactId: "contact-1", loaded: { postFrom: null, stripeContactId: null } }])
     expect(screen.getByText("Stripe Payments")).toBeInTheDocument()
     expect(screen.queryByLabelText("Start date")).not.toBeInTheDocument()
   })
@@ -168,6 +170,10 @@ describe("while posting is not released", () => {
     fireEvent.change(screen.getByLabelText("Preview from"), { target: { value: "2026-07-01" } })
     fireEvent.click(show)
     expect(await screen.findByText(/42 fees, \$118\.40 in total, dated 2026-07-01 to 2026-07-18/)).toBeInTheDocument()
+    // One line is announced; the preview itself is not inside the live region, so it is not read out whole.
+    const announced = screen.getByText("The preview from 2026-07-01 is ready, below.")
+    expect(announced.closest('[role="status"]')).not.toBeNull()
+    expect(screen.getByTestId("stripe-postings-preview").closest('[role="status"]')).toBeNull()
     const preview = calls("GET").find((call) => call.url.searchParams.has("postFrom"))!
     expect(preview.url.searchParams.get("postFrom")).toBe("2026-07-01")
     // Nothing to tick: a preview alone saves nothing.
@@ -205,7 +211,7 @@ describe("once posting is released", () => {
     fireEvent.click(save)
     expect(await screen.findByText("Stripe fee and payout posting settings saved.")).toBeInTheDocument()
     expect(calls("PUT").map((call) => call.body)).toEqual([
-      { postFrom: "2026-07-01", stripeContactId: "contact-1", confirmed: true, previewDigest: "digest-1" },
+      { postFrom: "2026-07-01", stripeContactId: "contact-1", loaded: { postFrom: null, stripeContactId: "contact-1" }, confirmed: true, previewDigest: "digest-1" },
     ])
     expect(screen.getByText("On: fees and payouts dated 2026-07-01 or later post to Xero")).toBeInTheDocument()
   })
@@ -230,7 +236,7 @@ describe("once posting is released", () => {
   it("lists why a start date cannot be saved, and offers no confirmation to tick", async () => {
     serve({
       settings: RELEASED_WITH_CONTACT,
-      preview: (url) => ok({ settings: RELEASED_WITH_CONTACT, preview: previewOf({ postFrom: url.searchParams.get("postFrom")!, blockers: ["Set these first: Stripe fees account mapping (STRIPE_FEES)."] }) }),
+      preview: (url) => ok({ preview: previewOf({ postFrom: url.searchParams.get("postFrom")!, blockers: ["Set these first: Stripe fees account mapping (STRIPE_FEES)."] }) }),
     })
     render(<StripePostingsCard />)
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }))
@@ -264,19 +270,35 @@ describe("once posting is released", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clear the start date" }))
     fireEvent.click(screen.getByRole("button", { name: "Save" }))
     expect(await screen.findByText("Off (no start date)")).toBeInTheDocument()
-    expect(calls("PUT").map((call) => call.body)).toEqual([{ postFrom: null, stripeContactId: "contact-1" }])
+    expect(calls("PUT").map((call) => call.body)).toEqual([{ postFrom: null, stripeContactId: "contact-1", loaded: { postFrom: "2026-07-01", stripeContactId: "contact-1" } }])
+  })
+
+  it.each([
+    ["a prerequisite is missing", { checks: [{ name: "Stripe fees account mapping (STRIPE_FEES)", met: false }] }],
+    ["the contact is no longer active", { stripeContact: { id: "contact-1", name: "Stripe Payments", state: "inactive" as const } }],
+  ])("does not say plain On when %s", async (_why, overrides) => {
+    serve({ settings: { ...RELEASED_WITH_CONTACT, postFrom: "2026-07-01", ...overrides } })
+    render(<StripePostingsCard />)
+    expect(await screen.findByText("On from 2026-07-01, but something posting needs is missing: see below")).toBeInTheDocument()
+    expect(screen.queryByText(/^On: fees and payouts/)).not.toBeInTheDocument()
   })
 })
 
 describe("the rest of the card", () => {
   it("shows the fee GST treatment in force, the adviser sentence and the way to the GST page, with no tax control", async () => {
-    serve({ settings: settingsOf({ feeTaxTreatment: "INPUT_GST" }) })
     render(<StripePostingsCard />)
-    expect(await screen.findByText(/recorded as input GST, separate from the fee/)).toBeInTheDocument()
-    expect(screen.getByText(/Check with the club's adviser before turning input GST on\./)).toBeInTheDocument()
+    expect(await screen.findByText(/stays inside the Stripe fees expense/)).toHaveTextContent(STRIPE_FEE_INPUT_GST_ADVISER_NOTE)
     expect(screen.getByRole("link", { name: "Change it on the GST page" })).toHaveAttribute("href", "/admin/finance/gst")
     fireEvent.click(screen.getByRole("button", { name: "Edit" }))
     expect(screen.queryByRole("radio")).not.toBeInTheDocument()
+  })
+
+  it("drops the adviser sentence once input GST is already on: there is nothing left to turn on", async () => {
+    serve({ settings: settingsOf({ feeTaxTreatment: "INPUT_GST" }) })
+    render(<StripePostingsCard />)
+    expect(await screen.findByText(/recorded as input GST, separate from the fee/)).toBeInTheDocument()
+    expect(screen.queryByText(/Check with the club's adviser/)).not.toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "Change it on the GST page" })).toBeInTheDocument()
   })
 
   it("says so when the chosen contact is no longer active in Xero", async () => {
@@ -305,6 +327,11 @@ describe("the rest of the card", () => {
     expect(await screen.findByText("Could not load the Stripe fee and payout posting settings.")).toBeInTheDocument()
     expect(screen.queryByText(/ECONNREFUSED/)).not.toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Edit" })).toBeDisabled()
+    // The card is not a dead end: the read can be tried again in place.
+    serve()
+    fireEvent.click(screen.getByRole("button", { name: "Try loading again" }))
+    expect(await screen.findByText("Off (no start date)")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Edit" })).toBeEnabled()
   })
 })
 

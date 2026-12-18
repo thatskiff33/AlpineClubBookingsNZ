@@ -18,26 +18,31 @@ import {
  * The Stripe fee and payout posting settings (#4997 PR 2b; `INV-INT-053`),
  * behind the "Stripe fees and payouts" card on the Xero page.
  *
- * `GET` is `finance:view`: what is stored and what posting still needs, plus,
- * when `?postFrom=` is sent, the preview of what would post from that date. It
- * writes nothing. `PUT` is `finance:edit`: the start date (the switch) and the
+ * `GET` is `finance:view`: what is stored and what posting still needs or,
+ * when `?postFrom=` is sent, the preview of what would post from that date
+ * instead. It writes nothing. `PUT` is `finance:edit`: the start date (the switch) and the
  * Stripe supplier contact. Every rule on what may be saved is the settings
  * module's; this route only checks the body's shape and who is asking.
  *
  * Each read may call Xero (the contact, the lock date, the chart, the tax
- * rates), so reads are counted per officer, as `xero/search-contacts` is: one
- * officer, or one tab looping, cannot spend the club's Xero minute budget.
+ * rates) and so may a save, so both are counted per officer under one limit,
+ * as `xero/search-contacts` is: one officer, or one tab looping, cannot spend
+ * the club's Xero minute budget.
  * Contention on the one settings row answers 503 (`isSingletonUpsertContention`).
  */
 
 const limiter = { id: "xero-stripe-postings", limit: 30, windowSeconds: 60 };
 
+const contactIdSchema = z.string().trim().max(100);
+
 const saveSchema = z.object({
   /** Null switches posting off. */
   postFrom: calendarDateSchema.nullable(),
-  stripeContactId: z.string().trim().max(100).nullable(),
+  stripeContactId: contactIdSchema.nullable(),
   confirmed: z.boolean().optional(),
   previewDigest: z.string().max(128).nullable().optional(),
+  /** What the officer's screen read before editing: the writer refuses a save over anything else. */
+  loaded: z.object({ postFrom: calendarDateSchema.nullable(), stripeContactId: contactIdSchema.nullable() }).strict(),
 }).strict();
 
 export async function GET(request: NextRequest) {
@@ -50,15 +55,17 @@ export async function GET(request: NextRequest) {
   if (postFrom !== null && !isCalendarDate(postFrom)) {
     return NextResponse.json({ error: "Choose a real date to preview from." }, { status: 400 });
   }
-  const settings = await readStripeXeroPostingSettingsView();
-  if (postFrom === null) return NextResponse.json({ settings });
-  const stripeContactId = request.nextUrl.searchParams.get("stripeContactId")?.trim() || null;
-  return NextResponse.json({ settings, preview: await previewStripeXeroPostings({ postFrom, stripeContactId }) });
+  if (postFrom === null) return NextResponse.json({ settings: await readStripeXeroPostingSettingsView() });
+  const contact = contactIdSchema.safeParse(request.nextUrl.searchParams.get("stripeContactId") ?? "");
+  if (!contact.success) return NextResponse.json({ error: "Choose the contact again." }, { status: 400 });
+  return NextResponse.json({ preview: await previewStripeXeroPostings({ postFrom, stripeContactId: contact.data || null }) });
 }
 
 export async function PUT(request: Request) {
   const guard = await requireAdmin({ permission: { area: "finance", level: "edit" } });
   if (!guard.ok) return guard.response;
+  const limit = await checkRateLimit(limiter, guard.session.user.id);
+  if (!limit.success) return rateLimitedResponse(limit);
 
   const jsonBody = await parseJsonRequestBody(request, { error: "Invalid JSON" });
   if (!jsonBody.ok) return jsonBody.response;
@@ -71,12 +78,16 @@ export async function PUT(request: Request) {
       stripeContactId: parsed.data.stripeContactId,
       confirmed: parsed.data.confirmed === true,
       previewDigest: parsed.data.previewDigest ?? null,
+      loaded: parsed.data.loaded,
       actingMemberId: guard.session.user.id,
       request,
     });
     if (!result.ok) return NextResponse.json({ error: result.error, reasons: result.reasons }, { status: result.status });
     return NextResponse.json({ changed: result.changed, postFrom: result.postFrom, stripeContactId: result.stripeContactId });
   } catch (error) {
+    // P2002 counts as contention here: the transaction writes the one constant-id settings row and an audit row,
+    // and an audit row's only unique key is its generated id. So P2002 can only be the upsert's create arm losing
+    // to a concurrent first save, which wrote nothing of this one.
     if (!isSingletonUpsertContention(error)) throw error;
     logger.warn({ err: error }, "Stripe fee and payout posting settings save hit write contention");
     return NextResponse.json({ error: "Another update is in progress — try again shortly." }, { status: 503 });

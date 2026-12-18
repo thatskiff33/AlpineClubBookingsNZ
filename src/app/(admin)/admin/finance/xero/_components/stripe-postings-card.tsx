@@ -18,7 +18,7 @@ import { adminHref } from "@/lib/admin-hubs"
 import { xeroMappingHref } from "@/lib/admin-hubs/xero-setup"
 import { ApiRefusalError, apiErrorMessageFromBody, readApiErrorBody } from "@/lib/api-error-message"
 import type { ClubFormat } from "@/lib/club-format"
-import { STRIPE_FEE_TAX_TREATMENT_SUMMARY, isStripeFeeTaxTreatment, type StripeFeeTaxTreatment } from "@/lib/stripe-fee-tax-treatment"
+import { STRIPE_FEE_INPUT_GST_ADVISER_NOTE, STRIPE_FEE_TAX_TREATMENT_SUMMARY, isStripeFeeTaxTreatment, type StripeFeeTaxTreatment } from "@/lib/stripe-fee-tax-treatment"
 import { STRIPE_XERO_POSTING_NOT_RELEASED_MESSAGE } from "@/lib/stripe-xero-posting-release"
 import type {
   StripeXeroContactView,
@@ -121,6 +121,10 @@ function ContactLine({ contact }: { contact: StripeXeroContactView | null }) {
 function statusOf(draft: Draft): string {
   if (draft.postFrom === "") return "Off (no start date)"
   if (!draft.released) return `Off: a start date of ${draft.postFrom} is stored, but nothing posts in this release`
+  // "On" alone would claim more than the list below it does when something posting needs has since gone.
+  if (draft.checks.some((check) => !check.met) || draft.contact?.state === "inactive" || draft.contact?.state === "missing") {
+    return `On from ${draft.postFrom}, but something posting needs is missing: see below`
+  }
   return `On: fees and payouts dated ${draft.postFrom} or later post to Xero`
 }
 
@@ -169,8 +173,11 @@ function ContactPicker({ disabled, onChoose }: { disabled: boolean; onChoose: (c
     <div className="space-y-2">
       <Label htmlFor={id}>Search Xero contacts</Label>
       <Input id={id} type="search" value={query} disabled={disabled} placeholder="Type at least two letters" onChange={(event) => setQuery(event.target.value)} />
-      {problem ? <p className="text-sm text-danger">{problem}</p> : null}
-      {results?.length === 0 ? <p className="text-sm text-muted-foreground">No active Xero contact matches.</p> : null}
+      <div role="status">
+        {problem ? <p className="text-sm text-danger">{problem}</p> : null}
+        {results?.length === 0 ? <p className="text-sm text-muted-foreground">No active Xero contact matches.</p> : null}
+        {results && results.length > 0 ? <p className="sr-only">{`${results.length} matching ${results.length === 1 ? "contact" : "contacts"}, listed below.`}</p> : null}
+      </div>
       {results && results.length > 0 ? (
         <ul className="space-y-1" aria-label="Matching Xero contacts">
           {results.map((contact) => (
@@ -314,6 +321,8 @@ export function StripePostingsCard() {
         body: JSON.stringify({
           postFrom: draft.postFrom === "" ? null : draft.postFrom,
           stripeContactId: draft.contact?.id ?? null,
+          // What this card read: the server refuses a save over settings someone else has changed since.
+          loaded: { postFrom: saved?.postFrom || null, stripeContactId: saved?.contact?.id ?? null },
           ...(startChanged ? { confirmed: true, previewDigest: preview?.data.digest ?? null } : {}),
         }),
       })
@@ -409,8 +418,10 @@ export function StripePostingsCard() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4 text-sm">
-          {section.loading || !loaded ? (
-            <p>{section.loading ? "Loading the Stripe fee and payout posting settings." : null}</p>
+          {section.loading ? (
+            <p role="status">Loading the Stripe fee and payout posting settings.</p>
+          ) : !loaded ? (
+            <Button type="button" variant="outline" onClick={() => void section.reload()}>Try loading again</Button>
           ) : (
             <>
               {!draft.released ? (
@@ -489,8 +500,8 @@ export function StripePostingsCard() {
               <div className="space-y-1">
                 <p className="font-medium">GST on Stripe fees</p>
                 <p>
-                  {STRIPE_FEE_TAX_TREATMENT_SUMMARY[draft.feeTaxTreatment]} Check with the club&apos;s adviser before turning
-                  input GST on.{" "}
+                  {STRIPE_FEE_TAX_TREATMENT_SUMMARY[draft.feeTaxTreatment]}{" "}
+                  {draft.feeTaxTreatment === "STRIPE_FEES" ? `${STRIPE_FEE_INPUT_GST_ADVISER_NOTE} ` : null}
                   <Link href={adminHref("gst")} className="font-medium underline">Change it on the GST page</Link>
                 </p>
               </div>
@@ -504,17 +515,20 @@ export function StripePostingsCard() {
                       <Input id={`${fieldId}-preview-from`} type="date" className="w-auto" value={previewFrom} onChange={(event) => setPreviewFrom(event.target.value)} />
                     </div>
                   ) : null}
-                  <Button type="button" variant="outline" disabled={previewDate === "" || previewBusy || section.saving} onClick={() => void showPreview()}>
+                  <Button type="button" variant="outline" aria-busy={previewBusy} disabled={previewDate === "" || previewBusy || section.saving} onClick={() => void showPreview()}>
                     {previewBusy ? "Working it out…" : "Show what would post"}
                   </Button>
                 </div>
                 {previewsStartDate && draft.postFrom === "" ? (
                   <p className="text-muted-foreground">Choose a start date to preview it.</p>
                 ) : null}
+                {/* The announcement is one line; the preview itself is ordinary content, not read out whole each time. */}
                 <div role="status">
                   {previewError ? <p className="text-danger">{previewError}</p> : null}
-                  {shown ? <PreviewResult preview={shown} /> : null}
+                  {previewBusy ? <p className="sr-only">Working out what would post.</p> : null}
+                  {shown ? <p className="sr-only">{`The preview from ${shown.postFrom} is ready, below.`}</p> : null}
                 </div>
+                {shown ? <PreviewResult preview={shown} /> : null}
                 {section.editing && startChanged && !shown ? (
                   <p className="text-muted-foreground">A new start date is saved only against its preview. Show what would post, then confirm it.</p>
                 ) : null}
@@ -528,8 +542,9 @@ export function StripePostingsCard() {
                       onCheckedChange={(checked) => section.setDraft({ confirmed: checked === true })}
                     />
                     <Label htmlFor={`${fieldId}-confirm`}>
-                      I have read the preview. Until #4621 is built, record each Stripe payment the app did not create
-                      (Payment Links, Checkout pages, dashboard charges) in Xero at its gross amount: the app posts its fee.
+                      I have read the preview. The app posts the fee of every Stripe payment but records only the
+                      payments it created, so record each other Stripe payment (Payment Links, Checkout pages, dashboard
+                      charges) in Xero at its gross amount.
                     </Label>
                   </div>
                 ) : null}

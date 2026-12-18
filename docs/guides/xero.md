@@ -483,7 +483,7 @@ needs finance edit.
    and payouts by hand from the date on. A fee or payout already typed in for
    a day on or after the start date would be counted twice, so choose a date
    you have not yet entered. The date cannot be earlier than the oldest Stripe
-   record the app holds; the card says which day that is.
+   record the app holds; the preview names that day if the date is too early.
 5. **Read the preview.** **Show what would post** counts the fees, payouts and
    payout returns from that date, with their totals and Xero's lock date, and
    lists two groups to act on:
@@ -499,10 +499,10 @@ needs finance edit.
    If something still stops the date being saved, the preview lists it and
    offers no confirmation.
 6. **Tick the confirmation and save.** The tick records that you have read the
-   preview. Until #4621 is built, also record each Stripe payment the app did
-   not create (Payment Links, Checkout pages, dashboard charges) in Xero at
-   its **gross** amount: the app posts that payment's fee, so entering it net
-   of the fee would take the fee off twice. If what would post has changed
+   preview. The app does not yet record Stripe payments it did not create
+   (Payment Links, Checkout pages, dashboard charges), so keep recording each
+   of those in Xero at its **gross** amount: the app posts that payment's fee,
+   so entering it net of the fee would take the fee off twice. If what would post has changed
    since you read the preview, the save says so; read the new preview and save
    again. Changing the date discards the preview and the tick.
 

@@ -1204,7 +1204,8 @@ lock-free too: the only writer of the one `StripeXeroPostingSettings` row.
 settlement state, so no `lock(1)`, lodge or member key; `INV-LOCK-002`: no
 key, so no order; `INV-LOCK-003`: no new row-lock statement. Every Xero read
 (the scope grant, chart, contact, tax settings, lock date) and the preview's
-candidate read run before the transaction (`INV-LOCK-004`). The write is one
+candidate read run before the transaction (`INV-LOCK-004`). A save names the settings its screen read, and one over anything else answers
+409, so a screen left open never undoes a later save. The write is one
 serializable transaction that re-reads the row, refuses with 409 when it is
 not the row the checks were made against, then upserts it and inserts the
 audit row; of two racing saves one is saved and the other answers 409, or

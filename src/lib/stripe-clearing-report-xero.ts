@@ -42,6 +42,7 @@ export interface ClearingXeroPosting {
   amountCents: number;
   /** A `@db.Date` column: its UTC midnight encodes the club day (INV-DATE-010). */
   stripeDate: Date;
+  /** `responsePayload` is read only for a hold, and is null on every other row. */
   operation: { status: string; lastErrorCode: string | null; manuallyResolvedAt: Date | null; responsePayload: unknown };
   /** The link's `metadata`, written by the poster when Xero took the document; null before then. */
   facts: unknown;
@@ -127,10 +128,18 @@ export async function readStripeClearingXeroPostings(tx: Prisma.TransactionClien
       where: { OR: (["FEE", "PAYOUT", "PAYOUT_RETURN"] as const).map((kind) => ({ kind, stripeId: { in: page.filter((fact) => fact.kind === kind).map((fact) => fact.stripeId) } })) },
       select: { id: true, kind: true, stripeId: true, amountCents: true, stripeDate: true, operationId: true },
     });
+    const operationIds = rows.map((row) => row.operationId);
     const operations = await tx.xeroSyncOperation.findMany({
-      where: { id: { in: rows.map((row) => row.operationId) } },
-      select: { id: true, status: true, lastErrorCode: true, manuallyResolvedAt: true, responsePayload: true },
+      where: { id: { in: operationIds } },
+      select: { id: true, status: true, lastErrorCode: true, manuallyResolvedAt: true },
     });
+    // Only a hold's stored response is read (for its lock date), so only those are fetched: every other row's is
+    // Xero's whole answer. `stateOf` still decides what is held; this only narrows what is carried.
+    const holds = await tx.xeroSyncOperation.findMany({
+      where: { id: { in: operationIds }, lastErrorCode: STRIPE_XERO_POSTING_CODES.periodLocked },
+      select: { id: true, responsePayload: true },
+    });
+    const responseOf = new Map(holds.map((hold) => [hold.id, hold.responsePayload]));
     const links = await tx.xeroObjectLink.findMany({
       where: { localModel: STRIPE_XERO_POSTING_LOCAL_MODEL, localId: { in: rows.map((row) => row.id) }, active: true },
       select: { localId: true, metadata: true },
@@ -141,7 +150,10 @@ export async function readStripeClearingXeroPostings(tx: Prisma.TransactionClien
       const operation = operationOf.get(row.operationId);
       // The enqueue writes both rows in one transaction, so a record without its operation is a broken store, not a state.
       if (!operation) throw new Error(`Stripe Xero posting ${row.id} names operation ${row.operationId}, which does not exist.`);
-      read.push({ kind: row.kind, stripeId: row.stripeId, amountCents: row.amountCents, stripeDate: row.stripeDate, operation, facts: factsOf.get(row.id) ?? null });
+      read.push({
+        kind: row.kind, stripeId: row.stripeId, amountCents: row.amountCents, stripeDate: row.stripeDate,
+        operation: { ...operation, responsePayload: responseOf.get(operation.id) ?? null }, facts: factsOf.get(row.id) ?? null,
+      });
     }
   }
   return read;

@@ -1782,7 +1782,9 @@ typing it in and Stripe clearing in Xero comes back down. `INV-INT-053`.
   record, a readable lock date); the confirmation is ticked; and the preview's
   digest, recomputed at save, is the one the treasurer read (else 409).
   Clearing the date, or changing the contact while it is clear, needs none of
-  that. Each save writes a `STRIPE_XERO_POSTING_SETTINGS_SAVED` audit row in
+  that. Every save names the settings its screen read and answers 409 over
+  any others, so a card left open cannot switch off what someone else has
+  since switched on. Each save writes a `STRIPE_XERO_POSTING_SETTINGS_SAVED` audit row in
   the same serializable transaction, which re-reads the row and refuses a
   save another one overtook. The three account mappings stay on Xero Setup.
 - **Preview.** `previewStripeXeroPostings` counts what the enqueue pass would

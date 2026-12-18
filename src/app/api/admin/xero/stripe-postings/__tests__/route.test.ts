@@ -41,7 +41,8 @@ const URL = "http://localhost/api/admin/xero/stripe-postings";
 const get = (query = "") => new NextRequest(`${URL}${query}`);
 const put = (body: unknown) => new NextRequest(URL, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const VIEW = { released: true, postFrom: null, stripeContact: null, checks: [], feeTaxTreatment: "STRIPE_FEES" };
-const SWITCH_ON = { postFrom: "2026-06-01", stripeContactId: "contact-stripe", confirmed: true, previewDigest: "a".repeat(64) };
+const LOADED = { postFrom: null, stripeContactId: "contact-stripe" };
+const SWITCH_ON = { postFrom: "2026-06-01", stripeContactId: "contact-stripe", confirmed: true, previewDigest: "a".repeat(64), loaded: LOADED };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -61,10 +62,17 @@ describe("GET /api/admin/xero/stripe-postings", () => {
     expect(h.preview).not.toHaveBeenCalled();
   });
 
-  it("previews the start date and contact asked for", async () => {
+  it("previews the start date and contact asked for, without reading the settings (and Xero's contact) again", async () => {
     const response = await GET(get("?postFrom=2026-06-01&stripeContactId=contact-stripe"));
-    expect(await response.json()).toEqual({ settings: VIEW, preview: { digest: "d" } });
+    expect(await response.json()).toEqual({ preview: { digest: "d" } });
     expect(h.preview).toHaveBeenCalledWith({ postFrom: "2026-06-01", stripeContactId: "contact-stripe" });
+    expect(h.view).not.toHaveBeenCalled();
+  });
+
+  it("refuses a contact id longer than any Xero id before previewing", async () => {
+    const response = await GET(get(`?postFrom=2026-06-01&stripeContactId=${"c".repeat(101)}`));
+    expect(response.status).toBe(400);
+    expect(h.preview).not.toHaveBeenCalled();
   });
 
   it("previews with no contact when none is sent, and refuses a start date that is not a real day", async () => {
@@ -109,8 +117,8 @@ describe("PUT /api/admin/xero/stripe-postings", () => {
   });
 
   it("reads a missing tick as not ticked and a missing digest as none, and a null start date as switching off", async () => {
-    await PUT(put({ postFrom: null, stripeContactId: null }));
-    expect(h.save).toHaveBeenCalledWith(expect.objectContaining({ postFrom: null, stripeContactId: null, confirmed: false, previewDigest: null }));
+    await PUT(put({ postFrom: null, stripeContactId: null, loaded: LOADED }));
+    expect(h.save).toHaveBeenCalledWith(expect.objectContaining({ postFrom: null, stripeContactId: null, confirmed: false, previewDigest: null, loaded: LOADED }));
   });
 
   it.each([
@@ -128,11 +136,21 @@ describe("PUT /api/admin/xero/stripe-postings", () => {
     [{ ...SWITCH_ON, postFrom: "2026-02-30" }],
     [{ ...SWITCH_ON, postFrom: "1 June" }],
     [{ ...SWITCH_ON, enabled: true }],
-    [{ stripeContactId: "contact-stripe" }],
+    [{ stripeContactId: "contact-stripe", loaded: LOADED }],
+    // Without what the screen read, the writer could not tell a stale screen from a current one.
+    [{ postFrom: null, stripeContactId: null }],
+    [{ ...SWITCH_ON, loaded: { postFrom: "June", stripeContactId: null } }],
     [{ ...SWITCH_ON, confirmed: "yes" }],
   ])("refuses a malformed body: %j", async (body) => {
     const response = await PUT(put(body));
     expect(response.status).toBe(400);
+    expect(h.save).not.toHaveBeenCalled();
+  });
+
+  it("counts a save against the same budget as the reads, and saves nothing once it is spent", async () => {
+    h.rate.mockResolvedValue({ success: false });
+    expect((await PUT(put(SWITCH_ON))).status).toBe(429);
+    expect(h.rate).toHaveBeenCalledWith({ id: "xero-stripe-postings", limit: 30, windowSeconds: 60 }, "treasurer");
     expect(h.save).not.toHaveBeenCalled();
   });
 

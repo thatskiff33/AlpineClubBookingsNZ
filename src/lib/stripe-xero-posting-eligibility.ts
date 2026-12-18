@@ -73,6 +73,11 @@ export function missingStripeXeroPrerequisites(prerequisites: readonly StripeXer
   return { fees: missing("fees"), transfers: missing("transfers") };
 }
 
+/** Every unset prerequisite, whichever kind waits for it: what a start date needs set and what the health line names. */
+export function unsetStripeXeroPrerequisites(prerequisites: readonly StripeXeroPrerequisite[]): string[] {
+  return prerequisites.filter((item) => !item.met).map((item) => item.name);
+}
+
 /** The club day of a Stripe instant: the date in the reference (`INV-CONFIG-002`). */
 export function stripeDateOf(at: Date, zone: ClubTimeZone): string {
   return xeroDocumentDateFromInstant(requireInstant(at), zone);

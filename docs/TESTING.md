@@ -307,7 +307,10 @@ account:
    constant to that file's own `reviewedIn` and `capturedOn`, in the same
    commit; `provider-contracts.test.ts` fails a value the recorded file does
    not back, and a recorded file with the constant still `null` leaves
-   posting locked. Nothing else may set it.
+   posting locked. Nothing else may set it. A start date the card did not
+   save (it refuses one until then) would post from that release with no
+   preview read, so that pull request's upgrade note tells an operator to
+   check the card shows none.
 3. Sanitise: keep only the fields the synthetic file pins, replace every
    provider id with the alias the fake mints (`invoice-1`, `intent-1`, and so
    on), and remove every name, email, tenant id, account id and token.

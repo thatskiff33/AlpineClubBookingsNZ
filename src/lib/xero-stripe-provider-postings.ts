@@ -302,14 +302,23 @@ async function checkpointDocumentDate(claim: XeroOperationClaim, queueType: Stri
   return written.count === 1;
 }
 
-/** Xero's effective lock day, or null when none is set or it could not be read (Xero then enforces its own lock). */
-async function readLockDay(forceRefresh: boolean): Promise<string | null> {
+/** Xero's effective lock day, or that it could not be read. */
+export type StripeXeroLockRead = { state: "read"; day: string | null } | { state: "unreadable" };
+
+/** THE one reading of the lock day: the handler sends by it and the settings preview counts by it. */
+export async function readStripeXeroLock(forceRefresh = false): Promise<StripeXeroLockRead> {
   try {
     const lock = getEffectiveXeroLockDate(await getXeroLockDates(forceRefresh));
-    return lock ? formatDateOnly(lock) : null;
+    return { state: "read", day: lock ? formatDateOnly(lock) : null };
   } catch {
-    return null;
+    return { state: "unreadable" };
   }
+}
+
+/** The lock day to send by: null when none is set or it could not be read (Xero then enforces its own lock). */
+async function readLockDay(forceRefresh: boolean): Promise<string | null> {
+  const lock = await readStripeXeroLock(forceRefresh);
+  return lock.state === "read" ? lock.day : null;
 }
 
 /** A mapped account code the poster cannot run without, named by the mapping registry's own label. */

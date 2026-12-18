@@ -27,8 +27,8 @@ export const STRIPE_FEE_TAX_TREATMENT_SUMMARY: Record<StripeFeeTaxTreatment, str
   INPUT_GST: "Stripe's GST on its fee is recorded as input GST, separate from the fee.",
 };
 
-/** Said wherever input GST can be chosen or is shown (#4997). */
-export const STRIPE_FEE_INPUT_GST_ADVISER_NOTE = "Check with the club's adviser before turning this on.";
+/** Said wherever input GST can be chosen: the GST card's option and the Stripe fee and payout posting card (#4997). */
+export const STRIPE_FEE_INPUT_GST_ADVISER_NOTE = "Check with the club's adviser before turning input GST on.";
 
 /** Stripe's own name for the GST it adds to a fee, stored on `fee_details`. */
 const STRIPE_FEE_TAX_COMPONENT_TYPE = "tax";

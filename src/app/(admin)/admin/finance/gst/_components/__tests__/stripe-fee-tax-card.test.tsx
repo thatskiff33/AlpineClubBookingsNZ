@@ -62,7 +62,7 @@ describe("the Stripe fee GST choice", () => {
     fireEvent.click(screen.getByRole("button", { name: "Edit" }))
     fireEvent.click(screen.getByRole("radio", { name: "Post the tax as input GST" }))
     expect(screen.getByRole("radio", { name: "Post the tax as input GST" })).toHaveAccessibleDescription(
-      /Check with the club's adviser before turning this on\.$/,
+      /Check with the club's adviser before turning input GST on\.$/,
     )
     const save = screen.getByRole("button", { name: "Save" })
     expect(save).toBeDisabled()

@@ -26,12 +26,11 @@ import { adminMenuPath } from "@/lib/admin-menu-path";
 import { buildStructuredAuditLogCreateArgs, getAuditRequestContext } from "@/lib/audit";
 import { calendarDateOfDateOnlyInstant, clubCalendarDateOf, dateOnlyInstantOf, requireCalendarDate, requireInstant, type CalendarDate } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
-import { formatDateOnly } from "@/lib/date-only";
 import { prisma } from "@/lib/prisma";
 import { STRIPE_EVIDENCE_SWEPT_RUN_WHERE } from "@/lib/stripe-balance-evidence-sync";
 import type { StripeFeeTaxTreatment } from "@/lib/stripe-fee-tax-treatment";
 import { readStripeFeeTaxTreatment } from "@/lib/stripe-fee-tax-treatment-settings";
-import { missingStripeXeroPrerequisites, readEligibleStripeXeroFacts, readStripeXeroPostingPrerequisites, stripeDateOf } from "@/lib/stripe-xero-posting-eligibility";
+import { readEligibleStripeXeroFacts, readStripeXeroPostingPrerequisites, stripeDateOf, unsetStripeXeroPrerequisites } from "@/lib/stripe-xero-posting-eligibility";
 import { STRIPE_XERO_POSTING_CODES, STRIPE_XERO_QUEUE_TYPES, XERO_OUTBOX_STRIPE_FEE_TYPE, XERO_OUTBOX_STRIPE_PAYOUT_TYPE } from "@/lib/stripe-xero-posting-payload";
 import { planStripeFeeDocument, planStripePayoutSend } from "@/lib/stripe-xero-posting-plan";
 import { STRIPE_XERO_POSTING_NOT_RELEASED_MESSAGE, stripeXeroPostingReleased } from "@/lib/stripe-xero-posting-release";
@@ -42,8 +41,7 @@ import { XERO_BANK_TRANSACTIONS_OAUTH_SCOPE } from "@/lib/xero-config";
 import { isActiveXeroContactStatus } from "@/lib/xero-contact-status";
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 import { readXeroScopeGrant, xeroReconnectForScopesMessage, type XeroScopeGrant } from "@/lib/xero-granted-scopes";
-import { getEffectiveXeroLockDate, getXeroLockDates } from "@/lib/xero-organisation";
-import { readStripeXeroPostingSwitch, STRIPE_XERO_POSTING_SETTINGS_ID } from "@/lib/xero-stripe-provider-postings";
+import { readStripeXeroLock, readStripeXeroPostingSwitch, STRIPE_XERO_POSTING_SETTINGS_ID, type StripeXeroLockRead } from "@/lib/xero-stripe-provider-postings";
 import { readXeroTaxHealth } from "@/lib/xero-tax-health";
 
 const WORKFLOW = "stripeXeroPostingSettings";
@@ -105,16 +103,9 @@ function contactBlocker(contact: StripeXeroContactView): Blocker | null {
   return { text: `The Stripe supplier contact ${contact.name ? `"${contact.name}"` : "chosen"} is not active in Xero. Choose an active contact.`, retry: false };
 }
 
-/** Xero's effective lock day, or that it could not be read: the preview never treats "unread" as "no lock". */
-export type StripeXeroLockRead = { state: "read"; day: string | null } | { state: "unreadable" };
-
-async function readLock(): Promise<StripeXeroLockRead> {
-  try {
-    const lock = getEffectiveXeroLockDate(await getXeroLockDates());
-    return { state: "read", day: lock ? formatDateOnly(lock) : null };
-  } catch {
-    return { state: "unreadable" };
-  }
+/** The latest finished sweep of Stripe's balance records: the fees and payouts are read from what it stored. */
+function readLastEvidenceSweep() {
+  return prisma.cronJobRun.findFirst({ where: STRIPE_EVIDENCE_SWEPT_RUN_WHERE, orderBy: { startedAt: "desc" }, select: { startedAt: true } });
 }
 
 // ---------------------------------------------------------------------------
@@ -181,8 +172,7 @@ async function readStartBlockers(input: { postFrom: CalendarDate; stripeContactI
   else if (grant.state === "unknown") refuse("The Xero connection's permissions could not be read, so the app cannot tell whether it may post bank transactions. Reconnect Xero, then try again.");
 
   const prerequisites = await readStripeXeroPostingPrerequisites(input.stripeContactId, input.postFrom);
-  const missing = missingStripeXeroPrerequisites(prerequisites);
-  const unset = [...new Set([...missing.fees, ...missing.transfers])];
+  const unset = unsetStripeXeroPrerequisites(prerequisites);
   if (unset.length > 0) refuse(`Set these first: ${unset.join("; ")}.`);
 
   if (connected) {
@@ -203,7 +193,7 @@ async function readStartBlockers(input: { postFrom: CalendarDate; stripeContactI
   // Fees are read from the stored balance records, so a start before the oldest of them would silently post less
   // than the treasurer was shown the date for. The first sweep reaches back days, not to any date asked for.
   const [sweep, oldest, zone] = await Promise.all([
-    prisma.cronJobRun.findFirst({ where: STRIPE_EVIDENCE_SWEPT_RUN_WHERE, orderBy: { startedAt: "desc" }, select: { startedAt: true } }),
+    readLastEvidenceSweep(),
     prisma.stripeBalanceTransactionEvidence.aggregate({ _min: { stripeCreatedAt: true } }),
     readClubTimeZoneOutsideRequest(),
   ]);
@@ -225,7 +215,8 @@ async function readStartBlockers(input: { postFrom: CalendarDate; stripeContactI
 
 async function buildPreview(input: { postFrom: CalendarDate; stripeContactId: string | null }): Promise<{ preview: StripeXeroPostingPreview; blockers: Blocker[] }> {
   const grant = await readXeroScopeGrant([XERO_BANK_TRANSACTIONS_OAUTH_SCOPE]);
-  const lock: StripeXeroLockRead = grant.state === "not-connected" ? { state: "unreadable" } : await readLock();
+  // The preview never treats "unread" as "no lock": an unreadable lock is a blocker, and part of the digest.
+  const lock: StripeXeroLockRead = grant.state === "not-connected" ? { state: "unreadable" } : await readStripeXeroLock();
   const lockDay = lock.state === "read" ? lock.day : null;
 
   const fees = emptyGroup();
@@ -299,7 +290,7 @@ export async function readStripeXeroPostingSettingsView(): Promise<StripeXeroPos
     readXeroScopeGrant([XERO_BANK_TRANSACTIONS_OAUTH_SCOPE]),
     readClubTimeZoneOutsideRequest(),
     readStripeFeeTaxTreatment(),
-    prisma.cronJobRun.findFirst({ where: STRIPE_EVIDENCE_SWEPT_RUN_WHERE, orderBy: { startedAt: "desc" }, select: { startedAt: true } }),
+    readLastEvidenceSweep(),
   ]);
   // With no start date stored, the checklist is what a start today would need.
   const prerequisites = await readStripeXeroPostingPrerequisites(stored.stripeContactId, stored.postFrom ?? clubCalendarDateOf(requireInstant(new Date()), zone));
@@ -338,6 +329,9 @@ function refusedFor(blockers: readonly Blocker[]): StripeXeroPostingSaveResult {
   return refused(blockers.every((blocker) => blocker.retry) ? 503 : 400, blockers.map((blocker) => blocker.text));
 }
 
+const SETTINGS_CHANGED_ELSEWHERE =
+  "These settings were changed by someone else after this page read them. Nothing was saved. Reload the page to see them, then try again.";
+
 export interface StripeXeroPostingSettingsInput {
   /** Null switches posting off. */
   postFrom: CalendarDate | null;
@@ -346,6 +340,8 @@ export interface StripeXeroPostingSettingsInput {
   confirmed: boolean;
   /** The digest of the preview the treasurer read; read only when the start date is new or changed. */
   previewDigest: string | null;
+  /** The settings the officer's screen read before editing: a save over anything else is refused. */
+  loaded: { postFrom: CalendarDate | null; stripeContactId: string | null };
   actingMemberId: string;
   request: Request;
 }
@@ -357,14 +353,17 @@ export interface StripeXeroPostingSettingsInput {
  * this order: released, nothing missing, ticked, preview still current. A new
  * contact under an unchanged start date must be an active Xero contact, since
  * the next fee names it. Clearing the date, and any contact while it is clear,
- * is always saved. The row is re-read inside the transaction: a save that
- * landed while this one was being checked refuses it, so no check is applied to
- * settings other than the ones written over.
+ * is always saved, but only over the settings the officer's screen read: a
+ * screen left open while someone else saved answers 409, so a stale "no start
+ * date" never switches posting off. The row is re-read inside the transaction:
+ * a save that landed while this one was being checked refuses it too, so no
+ * check is applied to settings other than the ones written over.
  */
 export async function saveStripeXeroPostingSettings(input: StripeXeroPostingSettingsInput, db: PrismaClient = prisma): Promise<StripeXeroPostingSaveResult> {
   const stored = await readStoredSettings(db);
   const next: StoredSettings = { postFrom: input.postFrom, stripeContactId: input.stripeContactId?.trim() || null };
   if (next.postFrom === stored.postFrom && next.stripeContactId === stored.stripeContactId) return { ok: true, changed: false, ...stored };
+  if (input.loaded.postFrom !== stored.postFrom || (input.loaded.stripeContactId?.trim() || null) !== stored.stripeContactId) return refused(409, [SETTINGS_CHANGED_ELSEWHERE]);
 
   if (next.postFrom !== null && next.postFrom !== stored.postFrom) {
     if (!stripeXeroPostingReleased()) return refused(400, [STRIPE_XERO_POSTING_NOT_RELEASED_MESSAGE]);
@@ -388,7 +387,7 @@ async function writeStripeXeroPostingSettings(
   const { stored, next } = input;
   const current = await readStoredSettings(tx);
   if (current.postFrom !== stored.postFrom || current.stripeContactId !== stored.stripeContactId) {
-    return refused(409, ["These settings were changed by someone else while this save was being checked. Nothing was saved; read them again."]);
+    return refused(409, [SETTINGS_CHANGED_ELSEWHERE]);
   }
   const data = { postFrom: next.postFrom === null ? null : dateOnlyInstantOf(next.postFrom), stripeContactId: next.stripeContactId, updatedByMemberId: input.actingMemberId };
   await tx.stripeXeroPostingSettings.upsert({ where: { id: STRIPE_XERO_POSTING_SETTINGS_ID }, create: { id: STRIPE_XERO_POSTING_SETTINGS_ID, ...data }, update: data });
@@ -432,8 +431,7 @@ export async function readStripeXeroPostingHealth(): Promise<{ problems: string[
     prisma.xeroSyncOperation.groupBy({ by: ["lastErrorCode"], _count: { _all: true }, where: { status: "FAILED", manuallyResolvedAt: null, queueType: { in: [...STRIPE_XERO_QUEUE_TYPES] } } }),
   ]);
   const problems: string[] = [];
-  const missing = missingStripeXeroPrerequisites(prerequisites);
-  const unset = [...new Set([...missing.fees, ...missing.transfers])];
+  const unset = unsetStripeXeroPrerequisites(prerequisites);
   if (unset.length > 0) problems.push(`Stripe fee and payout posting is on but cannot post until these are set: ${unset.join("; ")}.`);
   const reconnect = grant.state === "missing" ? xeroReconnectForScopesMessage(grant.missing) : null;
   if (reconnect) problems.push(reconnect);
