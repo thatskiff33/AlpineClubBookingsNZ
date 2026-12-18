@@ -9,10 +9,10 @@ const mocks = vi.hoisted(() => ({
   checkDiagnosticsDatabaseReadiness: vi.fn(),
 }));
 
-// AID-5 (#2374): the readiness aggregate now VERIFIES the dedicated SELECT-only
-// role. Mocked here because the real function opens a `pg` pool; the real thing is
-// proven against an actual PostgreSQL in
-// `ai-diagnostics-select-only-role.realdb.test.ts`.
+// AID-5 (#2374): the readiness aggregate VERIFIES the dedicated SELECT-only role
+// and reports it; since ALP-944 the role no longer decides `ready`. Mocked here
+// because the real function opens a `pg` pool; the real thing is proven against
+// an actual PostgreSQL in `ai-diagnostics-select-only-role.realdb.test.ts`.
 vi.mock("@/lib/diagnostics/tools/database", () => ({
   checkDiagnosticsDatabaseReadiness: mocks.checkDiagnosticsDatabaseReadiness,
 }));
@@ -38,6 +38,7 @@ vi.mock("@/lib/integration-credentials", () => ({
 import {
   DIAGNOSTICS_CREDENTIAL_KEYS,
   DIAGNOSTICS_PROVIDER,
+  getDiagnosticsAskReadiness,
   getDiagnosticsReadiness,
   getOperationalDiagnosticsApiKey,
   readDiagnosticsModuleFlag,
@@ -45,6 +46,8 @@ import {
 import {
   DIAGNOSTICS_BLOCKER_CODES,
   DIAGNOSTICS_BLOCKER_DESCRIPTIONS,
+  DIAGNOSTICS_RECORD_LOOKUP_LIMITS,
+  DIAGNOSTICS_RECORD_LOOKUP_LIMIT_DESCRIPTIONS,
 } from "@/lib/ai-diagnostics-blockers";
 import { ANTHROPIC_PROVIDER } from "@/lib/ai-assistant-config";
 
@@ -58,6 +61,8 @@ beforeEach(() => {
   mocks.checkDiagnosticsDatabaseReadiness.mockResolvedValue({
     state: "verified",
     roleName: "ai_diagnostics_ro",
+    recordLookups: null,
+    provisioned: { at: "2026-06-30T21:15:00.000Z", release: "release-944" },
   });
 });
 
@@ -87,14 +92,19 @@ describe("dedicated credential — NO sharing with page-help", () => {
 });
 
 describe("getDiagnosticsReadiness — fail-closed gate", () => {
-  it("is READY only when module on + key saved + positive budget + VERIFIED SELECT-only role", async () => {
+  it("is READY when module on + key saved + positive budget, and reports the role beside it", async () => {
     const r = await getDiagnosticsReadiness({ aiDiagnostics: true });
-    expect(r).toMatchObject({
+    expect(r).toEqual({
       ready: true,
       moduleEnabled: true,
       keyState: "saved",
       monthlyBudgetCents: 1000,
       databaseState: "verified",
+      databaseProvisioned: {
+        at: "2026-06-30T21:15:00.000Z",
+        release: "release-944",
+      },
+      recordLookups: null,
       blockers: [],
     });
   });
@@ -133,51 +143,62 @@ describe("getDiagnosticsReadiness — fail-closed gate", () => {
     const r = await getDiagnosticsReadiness({ aiDiagnostics: true });
     expect(r.ready).toBe(false);
     expect(r.blockers).toEqual(["resolve_error"]);
-    // Even the catch-all reports an UNVERIFIED role — never a verified one.
-    expect(r.databaseState).toBe("unverified");
   });
 
-  // AID-5 (#2374): the dedicated SELECT-only role is mandatory (ADR-007), and
-  // readiness must VERIFY it rather than trust that the env var is set. Every
-  // non-verified state blocks, and the state is reported distinctly so an operator
-  // knows whether to provision, repair or fix connectivity.
-  it("is NOT ready when the SELECT-only role is not configured at all", async () => {
-    mocks.checkDiagnosticsDatabaseReadiness.mockResolvedValue({
-      state: "not_configured",
-      roleName: null,
-    });
-    const r = await getDiagnosticsReadiness({ aiDiagnostics: true });
-    expect(r.ready).toBe(false);
-    expect(r.databaseState).toBe("not_configured");
-    expect(r.blockers).toContain("database_not_configured");
-    // The absent-role case is NOT reported as an unsafe role: different fix.
-    expect(r.blockers).not.toContain("database_role_unsafe");
-  });
-
+  // ALP-944 (owner decision, 18 Dec 2026): the read-only database role is still
+  // mandatory for a RECORD LOOKUP (ADR-007) and still verified with the server,
+  // but it no longer decides whether the product can be asked anything. Every
+  // state leaves `ready` to the module, the key and the budget, and is reported
+  // as `recordLookups`: the reason a lookup would be refused with, or null.
   it.each([
-    ["misconfigured", "malformed URL, no role, or the application's own role"],
-    ["unverified", "the server could not be asked, so the role is not trusted"],
-    ["over_privileged", "the server says the role is not SELECT-only"],
-  ])("is NOT ready when the SELECT-only role is %s (%s)", async (state) => {
-    mocks.checkDiagnosticsDatabaseReadiness.mockResolvedValue({
-      state,
-      roleName: null,
-    });
+    ["not_configured", "database_not_configured"],
+    ["misconfigured", "database_not_configured"],
+    ["unverified", "database_role_unsafe"],
+    ["over_privileged", "database_role_unsafe"],
+    ["under_provisioned", "database_grants_missing"],
+    ["verified", null],
+  ] as const)(
+    "stays READY with the role %s, and names the record-lookup limit (%s)",
+    async (state, recordLookups) => {
+      mocks.checkDiagnosticsDatabaseReadiness.mockResolvedValue({
+        state,
+        roleName: null,
+        recordLookups,
+        provisioned: null,
+      });
+      const r = await getDiagnosticsReadiness({ aiDiagnostics: true });
+      expect(r.ready).toBe(true);
+      expect(r.blockers).toEqual([]);
+      expect(r.databaseState).toBe(state);
+      expect(r.recordLookups).toBe(recordLookups);
+      expect(r.databaseProvisioned).toBeNull();
+    },
+  );
+
+  it("still reports the role when the database check itself fails, without blocking", async () => {
+    mocks.checkDiagnosticsDatabaseReadiness.mockRejectedValue(
+      new Error("pool exploded"),
+    );
     const r = await getDiagnosticsReadiness({ aiDiagnostics: true });
-    expect(r.ready).toBe(false);
-    expect(r.databaseState).toBe(state);
-    expect(r.blockers).toContain("database_role_unsafe");
+    expect(r.ready).toBe(true);
+    expect(r.blockers).toEqual([]);
+    // Unknown is never reported as usable: a lookup would be refused.
+    expect(r.databaseState).toBe("unverified");
+    expect(r.recordLookups).toBe("database_role_unsafe");
   });
 
-  it("reports a missing-grants blocker for an under-provisioned role", async () => {
-    mocks.checkDiagnosticsDatabaseReadiness.mockResolvedValue({
-      state: "under_provisioned",
-      roleName: null,
+  it("decides whether a question may be asked WITHOUT asking the database role", async () => {
+    // The ask route's gate. A probe of the role can take seconds when the
+    // database is slow, and no question should wait on evidence it may not use.
+    const r = await getDiagnosticsAskReadiness({ aiDiagnostics: true });
+    expect(r).toEqual({
+      ready: true,
+      moduleEnabled: true,
+      keyState: "saved",
+      monthlyBudgetCents: 1000,
+      blockers: [],
     });
-    const r = await getDiagnosticsReadiness({ aiDiagnostics: true });
-    expect(r.ready).toBe(false);
-    expect(r.blockers).toContain("database_grants_missing");
-    expect(r.blockers).not.toContain("database_role_unsafe");
+    expect(mocks.checkDiagnosticsDatabaseReadiness).not.toHaveBeenCalled();
   });
 
   it("reports UNKNOWN, not off, when the module flags cannot be read (#2803)", async () => {
@@ -254,6 +275,7 @@ describe("getDiagnosticsReadiness — fail-closed gate", () => {
     expect(r.moduleEnabled).toBeNull();
     expect(r.blockers).toEqual(["resolve_error"]);
     expect(r.databaseState).toBe("unverified");
+    expect(r.recordLookups).toBe("database_role_unsafe");
   });
 
   it("never reports a role name on the readiness response (metadata only)", async () => {
@@ -283,6 +305,26 @@ describe("the readiness blocker catalogue is closed and complete (#2803)", () =>
     expect(DIAGNOSTICS_BLOCKER_CODES).not.toContain("none");
   });
 
+  it("keeps the read-only role's states OUT of the blocker catalogue (ALP-944)", () => {
+    // A blocker stops every question. The role stops only a record lookup, so
+    // its three codes live in their own closed list with their own sentences,
+    // the one wording the page, the per-call refusal and the MCP tool all use.
+    expect([...DIAGNOSTICS_RECORD_LOOKUP_LIMITS].sort()).toEqual([
+      "database_grants_missing",
+      "database_not_configured",
+      "database_role_unsafe",
+    ]);
+    for (const code of DIAGNOSTICS_RECORD_LOOKUP_LIMITS) {
+      expect(DIAGNOSTICS_BLOCKER_CODES as readonly string[]).not.toContain(code);
+      const description = DIAGNOSTICS_RECORD_LOOKUP_LIMIT_DESCRIPTIONS[code];
+      expect(description?.trim().length, code).toBeGreaterThan(40);
+      expect(description, code).not.toContain(code);
+      // Each names the role and says the deploy is what sets it right.
+      expect(description, code).toMatch(/read-only database role/);
+      expect(description, code).toMatch(/next deploy/);
+    }
+  });
+
   it("says in as many words that unreadable is not off", () => {
     // The one sentence this whole change exists for. If it ever softens, the model
     // is free to render the unknown state as "the module is off" again.
@@ -303,6 +345,8 @@ describe("the readiness blocker catalogue is closed and complete (#2803)", () =>
     mocks.checkDiagnosticsDatabaseReadiness.mockResolvedValue({
       state: "not_configured",
       roleName: null,
+      recordLookups: "database_not_configured",
+      provisioned: null,
     });
 
     const r = await getDiagnosticsReadiness({
@@ -313,7 +357,6 @@ describe("the readiness blocker catalogue is closed and complete (#2803)", () =>
       "module_off",
       "credential_not_configured",
       "budget_not_set",
-      "database_not_configured",
     ]);
     const declared = r.blockers.map((code) =>
       DIAGNOSTICS_BLOCKER_CODES.indexOf(code),
