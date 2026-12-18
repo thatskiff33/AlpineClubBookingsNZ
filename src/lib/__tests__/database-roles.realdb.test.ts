@@ -548,6 +548,9 @@ async function privilegeSnapshot(database: string, { includeDatabaseAcl = true }
           await client.query(readFileSync(path.join(REPO_ROOT, `prisma/migrations/${APPEND_ONLY_SCHEMA_MIGRATION}/migration.sql`), "utf8"));
         });
         expect(deployGrantsCheck(database)).toBe("");
+        // Every append-only relation, from the one list. BookingLedgerLine and
+        // AuditLog were narrowed by provisioning in the template; the rest were
+        // dropped above and narrowed by their own migrations.
         const insertOnly = [...APPEND_ONLY_RELATIONS];
         const { rows } = await withClient(urlFor(database), (client) => client.query(
           `SELECT t.name, has_table_privilege($1, to_regclass(format('public.%I', t.name)), 'SELECT')
