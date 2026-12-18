@@ -53,7 +53,7 @@
 import { randomUUID } from "node:crypto";
 import type { Prisma, StripeXeroPostingKind } from "@prisma/client";
 import { loadClubTaxSchedule } from "@/lib/club-tax-settings";
-import { calendarDateOfDateOnlyInstant, dateOnlyInstantOf, requireCalendarDate, requireInstant } from "@/lib/club-time";
+import { calendarDateOfDateOnlyInstant, dateOnlyInstantOf, requireCalendarDate, requireInstant, type CalendarDate } from "@/lib/club-time";
 import { formatDateOnly } from "@/lib/date-only";
 import { readStripeFeeInputGstCents } from "@/lib/member-money";
 import { prisma } from "@/lib/prisma";
@@ -139,12 +139,23 @@ export type StripeXeroPostingSwitch =
  * enqueue pass and the handler read the switch only here, so a start date set
  * by any other route queues nothing and cancels what is queued.
  */
-export async function readStripeXeroPostingSwitch(db: Pick<Prisma.TransactionClient, "stripeXeroPostingSettings"> = prisma): Promise<StripeXeroPostingSwitch> {
+export async function readStripeXeroPostingSwitch(db: StripeXeroPostingSettingsDb = prisma): Promise<StripeXeroPostingSwitch> {
   if (!stripeXeroPostingReleased()) return { enabled: false };
+  const { postFrom, stripeContactId } = await readStoredStripeXeroPostingSettings(db);
+  return postFrom === null ? { enabled: false } : { enabled: true, postFrom, stripeContactId };
+}
+
+type StripeXeroPostingSettingsDb = Pick<Prisma.TransactionClient, "stripeXeroPostingSettings">;
+
+/**
+ * The row as stored, whatever the release says: the one decoding of it. Only
+ * the settings module (`stripe-xero-posting-settings.ts`) acts on this; whether
+ * anything posts is `readStripeXeroPostingSwitch`'s to say.
+ */
+export async function readStoredStripeXeroPostingSettings(db: StripeXeroPostingSettingsDb = prisma): Promise<{ postFrom: CalendarDate | null; stripeContactId: string | null }> {
   const row = await db.stripeXeroPostingSettings.findUnique({ where: { id: STRIPE_XERO_POSTING_SETTINGS_ID }, select: { postFrom: true, stripeContactId: true } });
-  if (!row?.postFrom) return { enabled: false };
   // A `@db.Date` column: its UTC midnight encodes the club date (INV-DATE-010).
-  return { enabled: true, postFrom: calendarDateOfDateOnlyInstant(requireInstant(row.postFrom)), stripeContactId: row.stripeContactId };
+  return { postFrom: row?.postFrom ? calendarDateOfDateOnlyInstant(requireInstant(row.postFrom)) : null, stripeContactId: row?.stripeContactId ?? null };
 }
 
 // ---------------------------------------------------------------------------

@@ -24,7 +24,7 @@ import { createHash } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { adminMenuPath } from "@/lib/admin-menu-path";
 import { buildStructuredAuditLogCreateArgs, getAuditRequestContext } from "@/lib/audit";
-import { calendarDateOfDateOnlyInstant, clubCalendarDateOf, dateOnlyInstantOf, requireCalendarDate, requireInstant, type CalendarDate } from "@/lib/club-time";
+import { clubToday, dateOnlyInstantOf, requireCalendarDate, type CalendarDate } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { prisma } from "@/lib/prisma";
 import { STRIPE_EVIDENCE_SWEPT_RUN_WHERE } from "@/lib/stripe-balance-evidence-sync";
@@ -41,7 +41,7 @@ import { XERO_BANK_TRANSACTIONS_OAUTH_SCOPE } from "@/lib/xero-config";
 import { isActiveXeroContactStatus } from "@/lib/xero-contact-status";
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 import { readXeroScopeGrant, xeroReconnectForScopesMessage, type XeroScopeGrant } from "@/lib/xero-granted-scopes";
-import { readStripeXeroLock, readStripeXeroPostingSwitch, STRIPE_XERO_POSTING_SETTINGS_ID, type StripeXeroLockRead } from "@/lib/xero-stripe-provider-postings";
+import { readStoredStripeXeroPostingSettings as readStoredSettings, readStripeXeroLock, readStripeXeroPostingSwitch, STRIPE_XERO_POSTING_SETTINGS_ID, type StripeXeroLockRead } from "@/lib/xero-stripe-provider-postings";
 import { readXeroTaxHealth } from "@/lib/xero-tax-health";
 
 const WORKFLOW = "stripeXeroPostingSettings";
@@ -51,18 +51,7 @@ export const STRIPE_XERO_PREVIEW_LIMIT = 2000;
 /** The most rows either list shows; its count still covers every row read. */
 const PREVIEW_LIST_LIMIT = 100;
 
-type SettingsDb = Pick<Prisma.TransactionClient, "stripeXeroPostingSettings">;
-
-interface StoredSettings {
-  postFrom: CalendarDate | null;
-  stripeContactId: string | null;
-}
-
-async function readStoredSettings(db: SettingsDb): Promise<StoredSettings> {
-  const row = await db.stripeXeroPostingSettings.findUnique({ where: { id: STRIPE_XERO_POSTING_SETTINGS_ID }, select: { postFrom: true, stripeContactId: true } });
-  // A `@db.Date` column: its UTC midnight encodes the club date (INV-DATE-010).
-  return { postFrom: row?.postFrom ? calendarDateOfDateOnlyInstant(requireInstant(row.postFrom)) : null, stripeContactId: row?.stripeContactId ?? null };
-}
+type StoredSettings = Awaited<ReturnType<typeof readStoredSettings>>;
 
 // ---------------------------------------------------------------------------
 // What Xero says: the contact and the lock date
@@ -203,7 +192,7 @@ async function readStartBlockers(input: { postFrom: CalendarDate; stripeContactI
     const oldestDay = stripeDateOf(oldest._min.stripeCreatedAt, zone);
     if (input.postFrom < oldestDay) refuse(`The start date is before the oldest Stripe record the app holds (${oldestDay}). Choose ${oldestDay} or later.`);
   } else {
-    const today = clubCalendarDateOf(requireInstant(new Date()), zone);
+    const today = clubToday(zone);
     if (input.postFrom < today) refuse(`The app holds no Stripe records yet, so the start date cannot be before today (${today}).`);
   }
 
@@ -293,7 +282,7 @@ export async function readStripeXeroPostingSettingsView(): Promise<StripeXeroPos
     readLastEvidenceSweep(),
   ]);
   // With no start date stored, the checklist is what a start today would need.
-  const prerequisites = await readStripeXeroPostingPrerequisites(stored.stripeContactId, stored.postFrom ?? clubCalendarDateOf(requireInstant(new Date()), zone));
+  const prerequisites = await readStripeXeroPostingPrerequisites(stored.stripeContactId, stored.postFrom ?? clubToday(zone));
   const contactId = stored.stripeContactId;
   const stripeContact = contactId === null ? null
     : grant.state === "not-connected" ? { id: contactId, name: null, state: "unreadable" as const }
