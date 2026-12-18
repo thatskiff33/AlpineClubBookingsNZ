@@ -97,6 +97,12 @@ const DIRECT_FOCUS_EXCLUSIONS: ReadonlyArray<{
     reason:
       "a row-level save FAILURE focuses that row's own invalid select — a failure position, not the reveal on Edit",
   },
+  {
+    file: "src/app/(admin)/admin/finance/xero/_components/stripe-postings-card.tsx",
+    count: 3,
+    reason:
+      "#4997: Clear the start date, Remove the contact and a chosen contact's button each unmount when pressed, so each moves focus to the field it emptied — inside the open editor, not the reveal on Edit",
+  },
 ];
 
 /**
