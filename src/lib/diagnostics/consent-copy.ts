@@ -123,5 +123,4 @@ export const DIAGNOSTICS_CONSENT_COPY = {
   },
   /** The visible text of each badge's clear button; `clearLabel` is its full name. */
   clear: "Clear",
-
 } as const;
