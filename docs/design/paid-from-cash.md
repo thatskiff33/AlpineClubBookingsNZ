@@ -84,8 +84,20 @@ helpers and count each obligation once. The deduction order is:
    row of its Transaction History, the "Original payment" line of its
    Cancellation Outcome and the payment-link page are handed its answer, so
    none can say "no payment had been taken" beside another that shows one.
-   The outcome's status badge (`getPaymentDisplayStatus`) is not one of them:
-   it words where a refund went from the payment's status;
+   That covers a released (bumped) booking's "No payment was taken" and a
+   confirmed booking's "No payment was required", each said only when the
+   rule says none was taken. The outcome's status badge
+   (`getPaymentDisplayStatus`) is handed the answer on the booking page too,
+   for one wording: a cancelled booking's "Original payment was retained" is
+   never said when no payment was taken (a booking settled wholly by account
+   credit holds a $0 payment). The badge's refund wording still comes from
+   the payment's status, and the finance payments page, which shares the
+   function, does not ask the rule.
+
+   The rule decides the headline only when no payment event names an amount.
+   When one does, the headline tells that event's story even if the payment
+   record says nothing was captured (a hand-recorded payment later reversed):
+   that direction is a separate task, ALP-948;
 2. less open hand-backs (`openTaskOwedCents`), never a group organiser's
    (`isGroupOrganiserHandBackTask`, `INV-PAY-124`);
 3. less card refunds started and not yet paid, failed or owed — a
