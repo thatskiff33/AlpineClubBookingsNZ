@@ -376,13 +376,26 @@ appeal could still be approved for.
   anything further." The task, the refund the member is owed and the audit log
   all carry the smaller amount; the audit entry also records the amount it was
   dismissed at. The app never raises this task's amount again, even if the
-  other money is later freed (say the other refund task is dismissed). The
-  route for the rest is a further refund appeal on the cancelled booking: the
-  member, or a Full Admin for them, uses **Request Refund Appeal** on the
-  booking's page, and an admin approves it under **Refunds & Credits**. It can
-  be approved for whatever the payment then has free, the same limit this
-  reopen used, and it cannot be made while another appeal on the booking is
-  still waiting.
+  other money is later freed (say the other refund task is dismissed). How the
+  rest is settled depends on how the booking was paid:
+  - **In cash or by an off-Xero bank transfer (marked paid by hand):** settle
+    the rest with the treasurer. A refund appeal on such a booking cannot be
+    approved: the app refuses the approval and says to settle any further
+    refund with the treasurer.
+  - **By the group organiser, by internet banking, for a joiner's booking
+    (not marked paid by hand):** a further refund appeal on the cancelled
+    booking. The member, or a Full Admin for them, uses **Request Refund
+    Appeal** on the booking's page, and an admin approves it under **Refunds
+    & Credits**, which raises a bank-transfer refund task for the organiser.
+    It can be approved for whatever the payment then has free, the same limit
+    this reopen used, and it cannot be made while another appeal on the
+    booking is still waiting.
+  - **By a card payment the cardholder disputed:** a further refund appeal
+    can be made and approved the same way, to the same limit, but while the
+    dispute is open or lost the app sends no card refund for it: the refund
+    stops and goes to the treasurer, so settle the rest with the treasurer.
+    An appeal approved after the dispute is won is refunded to the card as
+    usual.
 - **None of it still free:** the reopen is refused and nothing changes. The
   app says: "This refund can no longer be put back on the queue: since it was
   dismissed, the money it would return has been refunded or promised back
