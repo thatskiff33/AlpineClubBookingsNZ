@@ -153,6 +153,8 @@ describe("while posting is not released", () => {
     const save = screen.getByRole("button", { name: "Save" })
     expect(save).toBeDisabled()
     await chooseContact()
+    // The button chosen is gone with the list, so focus goes back to the search box.
+    expect(screen.getByLabelText("Search Xero contacts")).toHaveFocus()
     expect(save).toBeEnabled()
     fireEvent.click(save)
     expect(await screen.findByText("Stripe fee and payout posting settings saved.")).toBeInTheDocument()
@@ -268,6 +270,7 @@ describe("once posting is released", () => {
     expect(await screen.findByText("On: fees and payouts dated 2026-07-01 or later post to Xero")).toBeInTheDocument()
     fireEvent.click(screen.getByRole("button", { name: "Edit" }))
     fireEvent.click(screen.getByRole("button", { name: "Clear the start date" }))
+    expect(screen.getByLabelText("Start date")).toHaveFocus()
     fireEvent.click(screen.getByRole("button", { name: "Save" }))
     expect(await screen.findByText("Off (no start date)")).toBeInTheDocument()
     expect(calls("PUT").map((call) => call.body)).toEqual([{ postFrom: null, stripeContactId: "contact-1", loaded: { postFrom: "2026-07-01", stripeContactId: "contact-1" } }])
@@ -319,6 +322,21 @@ describe("the rest of the card", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Edit" })).toHaveFocus())
     expect(screen.getByText("Off (no start date)")).toBeInTheDocument()
     expect(screen.getByRole("region", { name: "Stripe fees and payouts" })).toBeInTheDocument()
+  })
+
+  it("moves focus to the contact search when a button that removes itself is pressed and the start date is locked", async () => {
+    serve({ settings: settingsOf({ postFrom: "2026-07-01", stripeContact: { id: "contact-1", name: "Stripe Payments", state: "active" } }) })
+    render(<StripePostingsCard />)
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }))
+    const search = screen.getByLabelText("Search Xero contacts")
+    fireEvent.click(screen.getByRole("button", { name: "Remove the contact" }))
+    expect(screen.queryByRole("button", { name: "Remove the contact" })).not.toBeInTheDocument()
+    expect(search).toHaveFocus()
+    search.blur()
+    // The start date is disabled while posting is not released, so it cannot take focus.
+    fireEvent.click(screen.getByRole("button", { name: "Clear the start date" }))
+    expect(screen.queryByRole("button", { name: "Clear the start date" })).not.toBeInTheDocument()
+    expect(search).toHaveFocus()
   })
 
   it("keeps Edit unavailable when the settings did not load", async () => {

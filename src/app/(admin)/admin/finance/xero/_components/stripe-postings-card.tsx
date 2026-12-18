@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { useEffect, useId, useState } from "react"
+import { useEffect, useId, useRef, useState, type RefObject } from "react"
 
 import { PolicyFeedback } from "@/components/admin/booking-policies/policy-feedback"
 import { AdminViewOnlySectionBanner, ViewOnlyActionButton } from "@/components/admin/view-only-action"
@@ -128,7 +128,8 @@ function statusOf(draft: Draft): string {
   return `On: fees and payouts dated ${draft.postFrom} or later post to Xero`
 }
 
-function ContactPicker({ disabled, onChoose }: { disabled: boolean; onChoose: (contact: StripeXeroContactView) => void }) {
+/** `searchRef` is the search box: choosing a contact unmounts the button pressed, so focus goes back there. */
+function ContactPicker({ disabled, searchRef, onChoose }: { disabled: boolean; searchRef: RefObject<HTMLInputElement | null>; onChoose: (contact: StripeXeroContactView) => void }) {
   const id = useId()
   const [query, setQuery] = useState("")
   const [results, setResults] = useState<Array<{ contactId: string; name: string }> | null>(null)
@@ -172,7 +173,7 @@ function ContactPicker({ disabled, onChoose }: { disabled: boolean; onChoose: (c
   return (
     <div className="space-y-2">
       <Label htmlFor={id}>Search Xero contacts</Label>
-      <Input id={id} type="search" value={query} disabled={disabled} placeholder="Type at least two letters" onChange={(event) => setQuery(event.target.value)} />
+      <Input id={id} ref={searchRef} type="search" value={query} disabled={disabled} placeholder="Type at least two letters" onChange={(event) => setQuery(event.target.value)} />
       <div role="status">
         {problem ? <p className="text-sm text-danger">{problem}</p> : null}
         {results?.length === 0 ? <p className="text-sm text-muted-foreground">No active Xero contact matches.</p> : null}
@@ -191,6 +192,7 @@ function ContactPicker({ disabled, onChoose }: { disabled: boolean; onChoose: (c
                 onClick={() => {
                   onChoose({ id: contact.contactId, name: contact.name, state: "active" })
                   setQuery("")
+                  searchRef.current?.focus()
                 }}
               >
                 {contact.name}
@@ -309,6 +311,10 @@ export function StripePostingsCard() {
   const [previewError, setPreviewError] = useState("")
   /** The date the preview runs from wherever the start date itself cannot be typed. */
   const [previewFrom, setPreviewFrom] = useState("")
+  // "Clear the start date" and "Remove the contact" unmount themselves when pressed: focus moves to the field each
+  // one emptied, or to the contact search while the start date is locked, never to nowhere.
+  const startRef = useRef<HTMLInputElement>(null)
+  const contactSearchRef = useRef<HTMLInputElement>(null)
 
   const section = useSectionEditState<Draft>({
     initial: EMPTY,
@@ -323,7 +329,7 @@ export function StripePostingsCard() {
           stripeContactId: draft.contact?.id ?? null,
           // What this card read: the server refuses a save over settings someone else has changed since.
           loaded: { postFrom: saved?.postFrom || null, stripeContactId: saved?.contact?.id ?? null },
-          ...(startChanged ? { confirmed: true, previewDigest: preview?.data.digest ?? null } : {}),
+          ...(startChanged ? { confirmed: draft.confirmed, previewDigest: preview?.data.digest ?? null } : {}),
         }),
       })
       const payload = (await readApiErrorBody(response)) as { postFrom?: unknown; stripeContactId?: unknown } | null
@@ -446,6 +452,7 @@ export function StripePostingsCard() {
                     <div className="flex flex-wrap items-center gap-2">
                       <Input
                         id={`${fieldId}-start`}
+                        ref={startRef}
                         type="date"
                         className="w-auto"
                         value={draft.postFrom}
@@ -454,7 +461,17 @@ export function StripePostingsCard() {
                         onChange={(event) => section.setDraft({ postFrom: event.target.value, confirmed: false })}
                       />
                       {draft.postFrom !== "" ? (
-                        <Button type="button" variant="outline" size="sm" disabled={section.saving} onClick={() => section.setDraft({ postFrom: "", confirmed: false })}>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={section.saving}
+                          onClick={() => {
+                            section.setDraft({ postFrom: "", confirmed: false })
+                            const next = draft.released ? startRef : contactSearchRef
+                            next.current?.focus()
+                          }}
+                        >
                           Clear the start date
                         </Button>
                       ) : null}
@@ -468,9 +485,18 @@ export function StripePostingsCard() {
                   <div className="space-y-2">
                     <p className="font-medium">Stripe supplier contact</p>
                     <p><ContactLine contact={draft.contact} /></p>
-                    <ContactPicker disabled={section.saving} onChoose={(contact) => section.setDraft({ contact, confirmed: false })} />
+                    <ContactPicker disabled={section.saving} searchRef={contactSearchRef} onChoose={(contact) => section.setDraft({ contact, confirmed: false })} />
                     {draft.contact ? (
-                      <Button type="button" variant="outline" size="sm" disabled={section.saving} onClick={() => section.setDraft({ contact: null, confirmed: false })}>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={section.saving}
+                        onClick={() => {
+                          section.setDraft({ contact: null, confirmed: false })
+                          contactSearchRef.current?.focus()
+                        }}
+                      >
                         Remove the contact
                       </Button>
                     ) : null}
