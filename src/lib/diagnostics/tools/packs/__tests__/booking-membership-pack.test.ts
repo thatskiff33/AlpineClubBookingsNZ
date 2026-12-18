@@ -92,6 +92,7 @@ import {
   auditCategoryReaderAreas,
 } from "@/lib/audit-categories";
 
+import { DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX } from "../../../consent-copy";
 import { canonicalStringify, sha256Hex } from "../../../knowledge/hash";
 import {
   FORBIDDEN_TOOL_SQL_PATTERNS,
@@ -3825,5 +3826,53 @@ describe("AID-6B booking/membership pack: the audit subject maps (#2376)", () =>
       // The retired claim, which the transaction made false.
       expect(scope, id).not.toContain("multiple READ COMMITTED statements");
     }
+  });
+});
+
+describe("the searches tell the model what a hit lets it read next (ALP-945)", () => {
+  // The descriptions used to say "Use it FIRST: every other booking tool needs the
+  // exact booking id this returns" — true of the arguments, and false of the gate,
+  // which refused every record the operator had not chosen. So the model searched,
+  // was refused, and narrated the refusal. Since the owner's decision of 18 Dec 2026
+  // a hit of an EXACT search can be read, and the description has to say exactly
+  // which hits, how many, and which never can.
+  it("says a booking found by id or reference can be read, and one found any other way cannot", () => {
+    const description = entry(DIAGNOSTICS_BOOKING_SEARCH_TOOL_ID).description;
+    expect(description).not.toContain("Use it FIRST");
+    expect(description).toContain(
+      "A booking found by its exact record id or its booking reference can then be read by the other booking tools",
+    );
+    expect(description).toContain(
+      `at most ${DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX} records found by search per question`,
+    );
+    expect(description).toContain(
+      "a booking found by its owner or by lodge nights CANNOT",
+    );
+    expect(description).toContain("a booking this search did not return");
+  });
+
+  it("says a member found by id or exact email can be read, and one found by name or mobile cannot", () => {
+    const description = entry(DIAGNOSTICS_MEMBER_SEARCH_TOOL_ID).description;
+    expect(description).not.toContain("Use it FIRST");
+    expect(description).toContain(
+      "A member found by their exact record id or their exact email address can then be read by the other membership tools",
+    );
+    expect(description).toContain(
+      `at most ${DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX} records found by search per question`,
+    );
+    expect(description).toContain(
+      "a member found by a name prefix or a mobile number CANNOT",
+    );
+  });
+
+  it("declares exactly the modes its description promises", () => {
+    expect(entry(DIAGNOSTICS_BOOKING_SEARCH_TOOL_ID).searchHitRefs?.exactArms).toEqual([
+      "booking_id",
+      "booking_reference",
+    ]);
+    expect(entry(DIAGNOSTICS_MEMBER_SEARCH_TOOL_ID).searchHitRefs?.exactArms).toEqual([
+      "member_id",
+      "email_exact",
+    ]);
   });
 });

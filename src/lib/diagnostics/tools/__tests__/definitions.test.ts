@@ -32,7 +32,7 @@ import {
 import {
   DIAGNOSTICS_NO_TOOLS_AVAILABLE_NOTICE,
   listDiagnosticsToolDefinitions,
-  listWithheldDiagnosticsToolIds,
+  summariseDiagnosticsWithheld,
 } from "../definitions";
 import { DIAGNOSTICS_SUBSTRATE_PROBE_TOOL_ID, DIAGNOSTICS_TOOLS } from "../registry";
 
@@ -53,6 +53,23 @@ const CONSENTED = createDiagnosticsConsentLedger({
   peopleSearchGranted: true,
   selectedRecords: [{ kind: "booking", id: SELECTED_BOOKING }],
 });
+
+/**
+ * The registry ids NOT offered to this caller: the complement of the offered list.
+ * Production reports what was withheld as closed flags (`summariseDiagnosticsWithheld`,
+ * pinned below), never as ids, so the id view lives here with the tests that need it.
+ */
+function listWithheldDiagnosticsToolIds(
+  permissions: AdminPermissionMatrix,
+  consent: Parameters<typeof listDiagnosticsToolDefinitions>[1],
+): string[] {
+  const offered = new Set(
+    listDiagnosticsToolDefinitions(permissions, consent).map(
+      (definition) => definition.name,
+    ),
+  );
+  return DIAGNOSTICS_TOOLS.map((tool) => tool.id).filter((id) => !offered.has(id));
+}
 
 function matrix(
   overrides: Partial<Record<keyof AdminPermissionMatrix, AdminPermissionLevel>> = {},
@@ -291,85 +308,155 @@ describe("consent also decides what is worth OFFERING (#2785)", () => {
     for (const id of SEARCH_TOOL_IDS) expect(on, id).toContain(id);
   });
 
-  it("withholds the personal-data tools until the operator ticks inclusion", () => {
-    const off = listDiagnosticsToolDefinitions(ALL_AREAS, ledger(false, true)).map(
+  it("offers the personal-data per-record tools with the tick OFF, once a record is held (ALP-945)", () => {
+    // The tick used to filter these out, and the answer then had no way to say a
+    // name was left out: nothing was asked for, so nothing was refused. They are
+    // offered now and gate 4b refuses them, which is what puts "tick personal
+    // details" in the provenance line (`invoke-consent.test.ts` pins the refusal).
+    const off = listDiagnosticsToolDefinitions(ALL_AREAS, ledger(false, false)).map(
       (definition) => definition.name,
     );
-    for (const id of PERSONAL_DATA_TOOL_IDS) expect(off, id).not.toContain(id);
-    // …while the non-sensitive entries stay on offer, so an operator who ticked
-    // nothing still gets a working assistant for the questions that need no consent.
+    for (const id of PERSONAL_DATA_TOOL_IDS) expect(off, id).toContain(id);
+    for (const id of NON_PERSONAL_PER_RECORD_TOOL_IDS) expect(off, id).toContain(id);
     expect(off).toContain(DIAGNOSTICS_SUBSTRATE_PROBE_TOOL_ID);
-
-    const on = listDiagnosticsToolDefinitions(ALL_AREAS, ledger(true, true)).map(
-      (definition) => definition.name,
-    );
-    for (const id of PERSONAL_DATA_TOOL_IDS) expect(on, id).toContain(id);
   });
 
-  it("offers NO per-record tool while the investigation holds no record (#2785 review)", () => {
-    // Both boxes ticked, nothing selected — the shape of "why did Jane Smith's
-    // subscription lapse?" with no record picked. Search results are never absorbed
-    // into the ledger (the operator chooses the subjects, not the model), so every
-    // per-record entry offered here is one the model would spend a call on and be
-    // refused for, mid-loop, on the ids the search just returned. The searches stay
-    // on offer; the per-record reads arrive the moment the investigation has a record.
+  it("offers NO per-record tool while the question has no record and no way to find one", () => {
+    // The personal-details box ticked, nothing selected, search off. Every
+    // per-record entry would refuse whatever id the model named, so none is offered
+    // and the round is not spent proposing refusals (#2785 review).
     const empty = createDiagnosticsConsentLedger({
       recordConsentGranted: true,
-      peopleSearchGranted: true,
+      peopleSearchGranted: false,
       selectedRecords: [],
     });
     const offered = listDiagnosticsToolDefinitions(ALL_AREAS, empty).map(
       (definition) => definition.name,
     );
     for (const id of PER_RECORD_TOOL_IDS) expect(offered, id).not.toContain(id);
-    for (const id of SEARCH_TOOL_IDS) expect(offered, id).toContain(id);
+    for (const id of SEARCH_TOOL_IDS) expect(offered, id).not.toContain(id);
     expect(offered).toContain(DIAGNOSTICS_SUBSTRATE_PROBE_TOOL_ID);
 
     // Non-vacuity: one selected record and the same ticks, and they are all back.
-    const withRecord = listDiagnosticsToolDefinitions(ALL_AREAS, ledger(true, true)).map(
+    const withRecord = listDiagnosticsToolDefinitions(ALL_AREAS, ledger(true, false)).map(
       (definition) => definition.name,
     );
     for (const id of PER_RECORD_TOOL_IDS) expect(withRecord, id).toContain(id);
   });
 
-  it("offers a per-record entry that surfaces no personal data without the tick (#2785 review)", () => {
-    // The record scope and the personal-details tick are different conditions. A
-    // booking's audit history is codes and instants, so it needs the record in the
-    // investigation and not the tick — and the entries that DO surface personal
-    // details still need both.
-    const untickedButSelected = createDiagnosticsConsentLedger({
+  it("offers the per-record tools with NO record once search is on, because an exact search can add one (ALP-945)", () => {
+    // "Why is booking 7KQ2M9XA stuck?" with nothing selected and search ticked. An
+    // exact search hit joins the question, so the per-record reads have to be on
+    // offer in the same round the search runs in. Gate 4b still refuses any record
+    // the search did not return.
+    const searching = createDiagnosticsConsentLedger({
       recordConsentGranted: false,
-      peopleSearchGranted: false,
-      selectedRecords: [{ kind: "booking", id: SELECTED_BOOKING }],
+      peopleSearchGranted: true,
+      selectedRecords: [],
     });
-    const offered = listDiagnosticsToolDefinitions(ALL_AREAS, untickedButSelected).map(
+    const offered = listDiagnosticsToolDefinitions(ALL_AREAS, searching).map(
       (definition) => definition.name,
     );
-    for (const id of NON_PERSONAL_PER_RECORD_TOOL_IDS) {
-      expect(offered, id).toContain(id);
-    }
-    for (const id of PERSONAL_DATA_TOOL_IDS) expect(offered, id).not.toContain(id);
+    for (const id of PER_RECORD_TOOL_IDS) expect(offered, id).toContain(id);
+    for (const id of SEARCH_TOOL_IDS) expect(offered, id).toContain(id);
   });
 
-  it("reports the consent-withheld ids as withheld", () => {
-    const withheld = listWithheldDiagnosticsToolIds(ALL_AREAS, ledger(false, false));
-    for (const id of [...SEARCH_TOOL_IDS, ...PERSONAL_DATA_TOOL_IDS]) {
-      expect(withheld, id).toContain(id);
-    }
-    expect(withheld).not.toContain(DIAGNOSTICS_SUBSTRATE_PROBE_TOOL_ID);
+  it("is COURTESY: with a record and no ticks, only the searches are withheld", () => {
+    expect(
+      listWithheldDiagnosticsToolIds(ALL_AREAS, ledger(false, false)).sort(),
+    ).toEqual([...SEARCH_TOOL_IDS].sort());
+  });
+});
+
+describe("what was withheld is reported as closed flags, never tool ids (ALP-945)", () => {
+  const ALL_AREAS = Object.fromEntries(
+    ADMIN_PERMISSION_AREAS.map((area) => [area.key, "view"]),
+  ) as AdminPermissionMatrix;
+
+  function ledger(input: { search: boolean; selected: boolean }) {
+    return createDiagnosticsConsentLedger({
+      recordConsentGranted: false,
+      peopleSearchGranted: input.search,
+      selectedRecords: input.selected
+        ? [{ kind: "booking", id: SELECTED_BOOKING }]
+        : [],
+    });
+  }
+
+  it("says no record was chosen, and that search is off, when both are true", () => {
+    expect(
+      summariseDiagnosticsWithheld(
+        ALL_AREAS,
+        ledger({ search: false, selected: false }),
+        true,
+      ),
+    ).toEqual({
+      noDataAccess: false,
+      noRecordChosen: true,
+      searchOff: true,
+      pageHasRecordButton: true,
+    });
   });
 
-  it("is COURTESY: the offered list and the withheld list still partition the registry", () => {
-    // The invariant that makes the two lists trustworthy as a pair, now that two
-    // independent filters feed them. `invoke.ts` remains the control either way.
-    const consent = ledger(false, false);
-    const offered = listDiagnosticsToolDefinitions(ALL_AREAS, consent).map(
-      (definition) => definition.name,
+  it("stops saying no record was chosen once one is, while search stays reported as off", () => {
+    expect(
+      summariseDiagnosticsWithheld(
+        ALL_AREAS,
+        ledger({ search: false, selected: true }),
+        true,
+      ),
+    ).toEqual({
+      noDataAccess: false,
+      noRecordChosen: false,
+      searchOff: true,
+      pageHasRecordButton: true,
+    });
+  });
+
+  it("reports nothing withheld with search on, record or not", () => {
+    for (const selected of [true, false]) {
+      expect(
+        summariseDiagnosticsWithheld(
+          ALL_AREAS,
+          ledger({ search: true, selected }),
+          false,
+        ),
+      ).toEqual({
+        noDataAccess: false,
+        noRecordChosen: false,
+        searchOff: false,
+        pageHasRecordButton: false,
+      });
+    }
+  });
+
+  it("never sends a caller to a control whose tools their areas do not reach", () => {
+    // `lodge:edit` alone reaches no diagnostics tool at all. Telling this operator
+    // to tick search, or to choose a record, would send them to a control that
+    // cannot help: the honest report is that they have no data access.
+    const lodgeOnly = matrix({ lodge: "edit" });
+    expect(
+      summariseDiagnosticsWithheld(
+        lodgeOnly,
+        ledger({ search: false, selected: false }),
+        true,
+      ),
+    ).toEqual({
+      noDataAccess: true,
+      noRecordChosen: false,
+      searchOff: false,
+      pageHasRecordButton: true,
+    });
+  });
+
+  it("carries no tool id in any shape", () => {
+    const summary = summariseDiagnosticsWithheld(
+      ALL_AREAS,
+      ledger({ search: false, selected: false }),
+      true,
     );
-    const withheld = listWithheldDiagnosticsToolIds(ALL_AREAS, consent);
-    expect([...offered, ...withheld].sort()).toEqual(
-      DIAGNOSTICS_TOOLS.map((tool) => tool.id).sort(),
-    );
-    expect(offered.filter((id) => withheld.includes(id))).toEqual([]);
+    for (const value of Object.values(summary)) {
+      expect(typeof value).toBe("boolean");
+    }
   });
 });

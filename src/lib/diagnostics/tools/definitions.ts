@@ -19,10 +19,15 @@
  *
  * THE SAME IS TRUE OF THE CONSENT FILTERING added in AID-7a (#2785). A search entry
  * is withheld on a request whose operator did not tick the people-search box, and a
- * personal-data entry is withheld where no record consent was given — but an
- * invocation naming either one is refused by `invoke.ts` gates 4a/4b regardless, and
- * those refusals are the control. This is here so the model does not spend a round
- * proposing tools that were always going to refuse.
+ * per-record entry is withheld where the question has no record and no way to find
+ * one — but an invocation naming either one is refused by `invoke.ts` gates 4a/4b
+ * regardless, and those refusals are the control. This is here so the model does not
+ * spend a round proposing tools that were always going to refuse.
+ *
+ * WHAT WAS WITHHELD IS ALSO REPORTED (owner decision, 18 Dec 2026, ALP-945).
+ * `summariseDiagnosticsWithheld` turns the same filter into closed flags the
+ * provenance line reads, so an answer that had no record to look at says which
+ * control would have given it one.
  *
  * The shape returned is the Anthropic tool-definition shape (`name`,
  * `description`, `input_schema`), built from server-owned registry text. No
@@ -62,20 +67,34 @@ function isOfferable(
   consent: DiagnosticsConsentLedger,
 ): boolean {
   if (!hasAllAreaViews(matrix, tool.requiredAreas)) return false;
+  return isOfferableUnderConsent(tool, consent);
+}
+
+/** The consent half of `isOfferable`, for a caller who already holds the areas. */
+function isOfferableUnderConsent(
+  tool: DiagnosticsToolEntry,
+  consent: DiagnosticsConsentLedger,
+): boolean {
   if (tool.operatorOnly === true) return consent.peopleSearchGranted;
-  // AN EMPTY INVESTIGATION OFFERS NO PER-RECORD ENTRY, whatever the tick says
-  // (#2785 review). Search results are never absorbed into the ledger — rule 1 is
-  // that the operator chooses the subjects, not the model — so on a request with
-  // both boxes ticked and NO record selected, every per-record entry is guaranteed
-  // to refuse the ids a search just returned. Offering them anyway spent the round
-  // proposing refusals and then narrating them, which is the exact failure this
-  // filter exists to avoid. `size` counts operator selections and anything derived
-  // from them, so the moment the investigation has a record they are offered again.
+  // A PER-RECORD ENTRY IS OFFERED ONCE THE QUESTION CAN HAVE A RECORD: the ledger
+  // already holds one, or search is on and an exact search can add one (owner
+  // decision, 18 Dec 2026, ALP-945). With neither, every per-record entry is
+  // guaranteed to refuse whatever id the model names, and offering them spent the
+  // round proposing refusals — the failure this filter exists to avoid (#2785 review).
+  //
+  // THE PERSONAL-DETAILS TICK NO LONGER FILTERS (ALP-945). An entry that returns
+  // names used to be withheld while the box was unticked, which was tidy and silent:
+  // the model never asked, nothing was refused, and the answer could not say that a
+  // name was left out. It is offered now, refused by gate 4b, and that refusal is
+  // what puts "tick personal details" in the provenance line.
   if (declaresConsentRecord(tool)) {
-    if (consent.size === 0) return false;
-    return tool.surfacesPersonalData ? consent.recordConsentGranted : true;
+    return consent.size > 0 || consent.peopleSearchGranted;
   }
-  if (tool.surfacesPersonalData) return consent.recordConsentGranted;
+  // Unreachable from the shipped registry — `define.ts` refuses a personal-data
+  // entry that is neither per-record nor a search — and never offered if it ever
+  // is. Not a second reading of the personal-details tick: only
+  // `requiresPersonalDetailsTick` decides what that tick is for (`INV-SSOT`).
+  if (tool.surfacesPersonalData) return false;
   return true;
 }
 
@@ -103,14 +122,58 @@ export function listDiagnosticsToolDefinitions(
   }));
 }
 
-/** The registry ids withheld from this caller. Audit/diagnostic use only. */
-export function listWithheldDiagnosticsToolIds(
+/**
+ * What this question could NOT be offered, as closed flags (owner decision, 18 Dec
+ * 2026, ALP-945).
+ *
+ * FLAGS, NEVER TOOL IDS. The provenance line turns each into a sentence that names
+ * the control that would have allowed the read; a list of withheld tool ids would
+ * invite an operator to ask for them by name and be refused.
+ */
+export interface DiagnosticsWithheldSummary {
+  /** The caller holds no area that any diagnostics data tool reads. */
+  noDataAccess: boolean;
+  /**
+   * Per-record tools this caller may run were not offered, because the question has
+   * no record and search is off. The remedy is choosing a record, or allowing search.
+   */
+  noRecordChosen: boolean;
+  /** Search tools this caller may run were not offered, because search is off. */
+  searchOff: boolean;
+  /**
+   * Whether the page the question was asked from has a record button on its rows
+   * (the page registry's `recordButton`). The caveat only sends the operator to that
+   * button on a page that has one.
+   */
+  pageHasRecordButton: boolean;
+}
+
+/**
+ * Summarise what `isOfferable` withheld from this question, for the provenance line.
+ *
+ * Built from the SAME filter the definition list uses, so the line cannot claim a
+ * control would help when the tools behind it are ones the caller's areas never
+ * reach: a caller with no access to any search tool is never told to tick search.
+ */
+export function summariseDiagnosticsWithheld(
   matrix: AdminPermissionMatrix,
   consent: DiagnosticsConsentLedger,
-): string[] {
-  return DIAGNOSTICS_TOOLS.filter(
-    (tool) => !isOfferable(tool, matrix, consent),
-  ).map((tool) => tool.id);
+  pageHasRecordButton: boolean,
+): DiagnosticsWithheldSummary {
+  const permitted = DIAGNOSTICS_TOOLS.filter((tool) =>
+    hasAllAreaViews(matrix, tool.requiredAreas),
+  );
+  const withheld = permitted.filter(
+    (tool) => !isOfferableUnderConsent(tool, consent),
+  );
+  return {
+    noDataAccess: permitted.length === 0,
+    noRecordChosen: withheld.some(
+      (tool) => tool.operatorOnly !== true && declaresConsentRecord(tool),
+    ),
+    searchOff: withheld.some((tool) => tool.operatorOnly === true),
+    pageHasRecordButton,
+  };
 }
 
 /**

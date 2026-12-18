@@ -127,6 +127,15 @@ export interface DiagnosticsPageContextRoute {
    * booking, never read a member.
    */
   recordKind: DiagnosticsRecordKind | null;
+  /**
+   * True when this page's rows carry the "Ask diagnostics about" button
+   * (`DiagnosticsRecordButton`), so an operator can CHOOSE a record here. A record
+   * kind alone does not say that: the members list declares one and has no button,
+   * because a member is chosen by opening their own page. The answer's provenance
+   * line reads this before it sends an operator to the button (ALP-945), and
+   * `registry.test.ts` pins it against the pages that render one.
+   */
+  recordButton: boolean;
   tabs: readonly string[];
   steps: readonly string[];
   statuses: readonly string[];
@@ -139,16 +148,17 @@ const EMPTY: readonly string[] = [];
 function route(
   input: Omit<
     DiagnosticsPageContextRoute,
-    "tabs" | "steps" | "statuses" | "errorCodes" | "filterKeys"
+    "recordButton" | "tabs" | "steps" | "statuses" | "errorCodes" | "filterKeys"
   > &
     Partial<
       Pick<
         DiagnosticsPageContextRoute,
-        "tabs" | "steps" | "statuses" | "errorCodes" | "filterKeys"
+        "recordButton" | "tabs" | "steps" | "statuses" | "errorCodes" | "filterKeys"
       >
     >,
 ): DiagnosticsPageContextRoute {
   return {
+    recordButton: false,
     tabs: EMPTY,
     steps: EMPTY,
     statuses: EMPTY,
@@ -173,6 +183,7 @@ const ROUTES: readonly DiagnosticsPageContextRoute[] = [
     label: "Bookings list",
     requiredAreas: ["bookings"],
     recordKind: "booking",
+    recordButton: true,
     statuses: BOOKING_STATUS_TOKENS,
     errorCodes: DIAGNOSTICS_PAGE_ERROR_CODES,
     // THE FOUR PRECISE DATE KEYS, and deliberately NOT the legacy `from`/`to`
@@ -210,6 +221,8 @@ const ROUTES: readonly DiagnosticsPageContextRoute[] = [
     label: "Booking requests and approvals",
     requiredAreas: ["bookings"],
     recordKind: "booking",
+    // On the approvals tab's rows; the page's other tabs have none.
+    recordButton: true,
     tabs: BOOKING_REQUESTS_TABS,
     // NO status vocabulary, deliberately (review finding, 13 Aug 2026). The dead
     // row carried BOOKING_STATUS_TOKENS, but this page's own `?status=` values are
@@ -228,6 +241,7 @@ const ROUTES: readonly DiagnosticsPageContextRoute[] = [
     label: "Waitlist",
     requiredAreas: ["bookings"],
     recordKind: "booking",
+    recordButton: true,
     statuses: BOOKING_STATUS_TOKENS,
     errorCodes: DIAGNOSTICS_PAGE_ERROR_CODES,
     // The waitlist has no lodge dimension: its only operator-set filters are the
@@ -272,6 +286,7 @@ const ROUTES: readonly DiagnosticsPageContextRoute[] = [
     label: "Payments",
     requiredAreas: ["finance"],
     recordKind: "payment",
+    recordButton: true,
     statuses: PAYMENT_STATUS_TOKENS,
     errorCodes: DIAGNOSTICS_PAGE_ERROR_CODES,
     // The page has no `from`/`to`: it filters on an activity window

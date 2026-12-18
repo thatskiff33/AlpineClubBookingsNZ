@@ -54,6 +54,7 @@
 
 import { z } from "zod";
 
+import { DIAGNOSTICS_RECORD_ID_PATTERN } from "./match";
 import { DIAGNOSTICS_PAGE_CONTEXT_BOUNDS } from "./types";
 import {
   getDiagnosticsPageContextRoute,
@@ -66,13 +67,6 @@ import {
  * tricks; a key is looked up in a closed server-side table or rejected.
  */
 const ROUTE_KEY_PATTERN = /^[a-z0-9]+(?:[.-][a-z0-9]+)*$/;
-
-/**
- * An opaque record id. Alphanumeric plus `_`/`-` only, so it can never carry a
- * wrapper delimiter, whitespace, a path separator, or a quote into anything
- * downstream.
- */
-const RECORD_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
 
 /** A view token (tab, step, status, error code). Lowercase and punctuation-poor. */
 const TOKEN_PATTERN = /^[a-z0-9][a-z0-9._-]*$/;
@@ -130,7 +124,7 @@ const recordIdSchema = z
   .string()
   .min(1)
   .max(DIAGNOSTICS_PAGE_CONTEXT_BOUNDS.recordIdMaxChars)
-  .regex(RECORD_ID_PATTERN)
+  .regex(DIAGNOSTICS_RECORD_ID_PATTERN)
   .refine(noControlCharacters, { message: CONTROL_CHARACTER_MESSAGE });
 
 const tokenSchema = z

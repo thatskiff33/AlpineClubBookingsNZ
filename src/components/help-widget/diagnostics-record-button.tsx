@@ -2,6 +2,8 @@
 
 import { Stethoscope } from "lucide-react";
 
+import { diagnosticsRecordButtonLabel } from "@/lib/diagnostics/consent-copy";
+
 import { useDiagnosticsRecord } from "./help-widget-context";
 
 /**
@@ -30,6 +32,12 @@ import { useDiagnosticsRecord } from "./help-widget-context";
  * re-resolved server-side under the operator's own authority before a field is read,
  * so the worst a wrong id can do is select a record the server refuses.
  *
+ * CHOOSING IS THE CONSENT TO READ THAT RECORD'S STATE (owner decision, 18 Dec 2026,
+ * ALP-945): its statuses, dates, amounts and record ids need no tick. So the panel
+ * shows what was chosen — "Asking about: …", with a Clear — and the row's `subject`
+ * is handed to it for that. It stays in the browser; the request still carries the
+ * id alone.
+ *
  * IT HIDES ITSELF WHEN DIAGNOSTICS IS NOT AVAILABLE, off the widget's own published
  * answer rather than a permission check of its own — see
  * `usePublishDiagnosticsAvailable`. Every list page re-deriving "may this admin
@@ -45,9 +53,10 @@ export function DiagnosticsRecordButton({
   recordId: string;
   /**
    * What the operator would call this row — "booking BK-1042", "the payment from
-   * J. Smith". It is the ACCESSIBLE NAME only and never leaves the browser: a row of
-   * identical "Ask diagnostics" buttons is unusable with a screen reader, which is
-   * the accessibility requirement #2378 sets for the evidence-heavy surfaces.
+   * J. Smith". It is the ACCESSIBLE NAME and the panel's "Asking about" chip, and it
+   * never leaves the browser: a row of identical "Ask diagnostics" buttons is
+   * unusable with a screen reader, which is the accessibility requirement #2378
+   * sets for the evidence-heavy surfaces.
    */
   subject: string;
 }) {
@@ -61,13 +70,13 @@ export function DiagnosticsRecordButton({
   return (
     <button
       type="button"
-      onClick={() => select(recordId)}
+      onClick={() => select(recordId, subject)}
       data-testid="diagnostics-record-button"
-      title={`Ask diagnostics about ${subject}`}
+      title={diagnosticsRecordButtonLabel(subject)}
       className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       <Stethoscope aria-hidden="true" className="h-4 w-4" />
-      <span className="sr-only">Ask diagnostics about {subject}</span>
+      <span className="sr-only">{diagnosticsRecordButtonLabel(subject)}</span>
     </button>
   );
 }

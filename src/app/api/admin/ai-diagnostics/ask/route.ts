@@ -31,11 +31,15 @@ import { buildDiagnosticsProvenance } from "@/lib/diagnostics/answer/provenance"
 import { loadKnowledgeBundle } from "@/lib/diagnostics/knowledge/load";
 import { renderSourceEvidenceBlock, retrieveExcerpts } from "@/lib/diagnostics/knowledge/retrieve";
 import { readFreshAdminPermissionMatrix } from "@/lib/diagnostics/page-context/authorize";
-import { matchDiagnosticsPageRoute } from "@/lib/diagnostics/page-context/match";
+import {
+  matchDiagnosticsPageRoute,
+  selectDiagnosticsQuestionRecord,
+} from "@/lib/diagnostics/page-context/match";
 import { buildPageContextUserTurn } from "@/lib/diagnostics/page-context/render";
 import { resolveDiagnosticsPageContext } from "@/lib/diagnostics/page-context/resolve";
 import { DIAGNOSTICS_PAGE_CONTEXT_BOUNDS } from "@/lib/diagnostics/page-context/types";
 import { createDiagnosticsConsentLedger } from "@/lib/diagnostics/tools/consent";
+import { summariseDiagnosticsWithheld } from "@/lib/diagnostics/tools/definitions";
 import type { DiagnosticsConsentRecordRef } from "@/lib/diagnostics/tools/consent";
 import { createDiagnosticsToolSession } from "@/lib/diagnostics/tools/session";
 import { DIAGNOSTICS_ANSWER_BOUNDS } from "@/lib/diagnostics/answer/prompt";
@@ -75,7 +79,7 @@ import { DIAGNOSTICS_ANSWER_BOUNDS } from "@/lib/diagnostics/answer/prompt";
  *                     admin's own freshly-read authority, before anything reads a
  *                     record. Client values are selectors, never facts.
  *  11. CONSENT        this question's ledger, seeded ONLY from what step 10 actually
- *                     resolved and from the operator's two per-request ticks.
+ *                     resolved and from the two ticks this request carries.
  *  12. ANSWER         the bounded loop.
  *
  * NOTHING HERE PERSISTS A CONVERSATION (owner decision Q5). The transcript arrives in
@@ -152,6 +156,11 @@ const bodySchema = z
      * unticked" from "this client does not know the control exists". They are the two
      * controls this product's privacy argument rests on, and the request is required
      * to state both.
+     *
+     * STILL GRANTED PER REQUEST. The owner's decision of 18 Dec 2026 (ALP-945) lets
+     * the PANEL keep a ticked box ticked for the conversation; it sends the value
+     * again with each question. Nothing here remembers a tick, so the schema is
+     * unchanged.
      */
     allowPeopleSearch: z.boolean(),
     allowRecordPersonalDetails: z.boolean(),
@@ -379,23 +388,12 @@ export async function POST(request: Request) {
   //    The resolver is still called, with no route, so the evidence block says what
   //    could not be established rather than silently omitting the section.
   const matched = matchDiagnosticsPageRoute(pathname);
-  // The URL's own record wins over the one the page registered: an operator on a
-  // detail page is unambiguously asking about that record, and a stale registration
-  // from a list they were on before must not override it. `recordId` is offered only
-  // where the matched route declares a kind for it — sending one for a static page
-  // would be selecting a record the route can never be about.
-  //
-  // An ILL-FORMED id is dropped rather than passed through, because the selector
-  // parser downstream rejects its WHOLE selector on a malformed id — so an operator
-  // sitting on a bogus `/admin/members/foo.bar` would lose the entire page context
-  // instead of degrading to "route matched, no record". Dropping it here keeps the
-  // context and lets the evidence block say the record could not be established.
-  // The pattern matches the selector parser's own (`page-context/parse.ts`).
-  const wellFormed = (id: string | undefined) =>
-    id && /^[A-Za-z0-9_-]+$/.test(id) ? id : undefined;
-  const selectedRecordId =
-    wellFormed(matched?.recordId) ??
-    (matched?.route.recordKind ? wellFormed(recordId) : undefined);
+  // WHICH RECORD THE QUESTION IS ABOUT is `selectDiagnosticsQuestionRecord`'s one
+  // rule, which the panel's "Asking about" chip reads too (`INV-SSOT`): the URL's own
+  // record wins over a chosen row, a chosen id counts only where the matched route
+  // declares a kind for it, and an ill-formed id is dropped rather than costing the
+  // operator their whole page context.
+  const selectedRecordId = selectDiagnosticsQuestionRecord(matched, recordId)?.id;
   // THE VIEW IS FILTERED TO THE MATCHED ROUTE'S OWN ALLOWLISTS HERE (#2816),
   // by the same degrade-don't-reject reasoning as the record id above: the
   // selector parser's rejection is TOTAL, so one stray query parameter — a
@@ -519,6 +517,11 @@ export async function POST(request: Request) {
   //     NOTHING, which is the fail-closed direction: the operator's ticks then apply to
   //     an empty investigation and every per-record entry refuses, which is exactly
   //     what should happen when the server could not establish what they are looking at.
+  //
+  //     SEEDING IS THE CONSENT TO READ THAT RECORD'S STATE (owner decision, 18 Dec
+  //     2026, ALP-945): choosing a record, or being on a member's own page, is enough
+  //     for statuses, dates, amounts and record ids. The personal-details tick is
+  //     still what allows names, email addresses and typed text.
   const selectedRecords: DiagnosticsConsentRecordRef[] =
     pageContext.status === "resolved" && pageContext.record
       ? [
@@ -561,10 +564,20 @@ export async function POST(request: Request) {
     pageContextBlock,
   });
 
+  // WHAT WAS HELD BACK, READ AFTER THE LOOP (ALP-945). The joined count only exists
+  // once the searches have run. Reading the withheld summary here too is the same
+  // answer as reading it before the loop: only a search adds a record mid-question,
+  // and with search on "no record was chosen" was already false.
   const provenance = buildDiagnosticsProvenance({
     sources: result.sources,
     summary: result.summary,
     roundsUsed: result.roundsUsed,
+    withheld: summariseDiagnosticsWithheld(
+      matrix,
+      consent,
+      matched?.route.recordButton === true,
+    ),
+    searchJoinedCount: consent.searchJoinedCount,
   });
 
   if (!result.ok) {
