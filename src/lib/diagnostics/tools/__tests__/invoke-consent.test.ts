@@ -110,6 +110,20 @@ const PER_RECORD = entry({
   id: "diagnostics.per_record_fixture",
   consentRecordKind: "booking",
   consentRecordArgKey: "bookingId",
+  personalDetail: "names_or_free_text",
+  relatedRecordRefs: [{ field: "ownerMemberRef", kind: "member" }],
+});
+
+/**
+ * The same shape, classed as returning ids, statuses, dates and amounts only — a
+ * verdict tool like `booking_block_state` (ALP-945). It still surfaces personal data
+ * in ADR-004's sense: a member id identifies a person to anyone who can resolve it.
+ */
+const PER_RECORD_IDENTIFIERS = entry({
+  id: "diagnostics.per_record_identifiers_fixture",
+  consentRecordKind: "booking",
+  consentRecordArgKey: "bookingId",
+  personalDetail: "identifiers_only",
   relatedRecordRefs: [{ field: "ownerMemberRef", kind: "member" }],
 });
 
@@ -195,7 +209,8 @@ describe("gate 4b — ADR-004 §1 record consent (#2785)", () => {
     const result = await run({ tool: PER_RECORD });
     expect(result.status).toBe("error");
     if (result.status !== "error") return;
-    expect(result.reason).toBe("sensitive_consent_required");
+    // The record first: nothing was chosen, so there is no record to have ticked for.
+    expect(result.reason).toBe("record_not_included");
     // No rows, no database work, and the refusal reached the durable log.
     expect(getDatabaseMock).not.toHaveBeenCalled();
     expect(runQueryMock).not.toHaveBeenCalled();
@@ -212,8 +227,9 @@ describe("gate 4b — ADR-004 §1 record consent (#2785)", () => {
     });
     expect(other.status).toBe("error");
     if (other.status === "error") {
-      expect(other.reason).toBe("sensitive_consent_required");
+      expect(other.reason).toBe("record_not_included");
     }
+    expect(runQueryMock).not.toHaveBeenCalled();
 
     // The same entry, the same operator, the same permissions — one record apart.
     const included = await run({
@@ -224,7 +240,7 @@ describe("gate 4b — ADR-004 §1 record consent (#2785)", () => {
     expect(included.status).toBe("ok");
   });
 
-  it("refuses when the tick is off even for a record that was selected", async () => {
+  it("refuses a NAMES entry when the tick is off even for a record that was selected", async () => {
     const untickedButSelected = createDiagnosticsConsentLedger({
       recordConsentGranted: false,
       peopleSearchGranted: false,
@@ -235,6 +251,94 @@ describe("gate 4b — ADR-004 §1 record consent (#2785)", () => {
     if (result.status === "error") {
       expect(result.reason).toBe("sensitive_consent_required");
     }
+    expect(runQueryMock).not.toHaveBeenCalled();
+    expect(lastAuditMetadata()).toMatchObject({
+      sensitiveInclusion: "refused",
+      recordConsentTick: "withheld",
+      consentRecordOrigin: "operator_selected",
+    });
+  });
+
+  it("reads an IDENTIFIERS-ONLY entry for a selected record with the tick OFF (ALP-945)", async () => {
+    // Owner decision, 18 Dec 2026: choosing a record is consent to read its state.
+    // The verdict tools return ids, statuses, dates and amounts, so the selection is
+    // enough and the personal-details tick is not asked for.
+    const untickedButSelected = createDiagnosticsConsentLedger({
+      recordConsentGranted: false,
+      peopleSearchGranted: false,
+      selectedRecords: [{ kind: "booking", id: BOOKING_A }],
+    });
+    const asked = question(untickedButSelected);
+    const result = await run({ ...asked, tool: PER_RECORD_IDENTIFIERS });
+    expect(result.status).toBe("ok");
+    if (result.status === "ok") {
+      expect(result.rows).toEqual([{ ownerMemberRef: MEMBER_M }]);
+    }
+    // The durable row says the read was included AND that the tick was off, so the
+    // trail shows it was the selection, not the box, that allowed it.
+    expect(lastAuditMetadata()).toMatchObject({
+      sensitiveInclusion: "granted",
+      recordConsentTick: "withheld",
+      consentRecordKind: "booking",
+      consentRecordOrigin: "operator_selected",
+    });
+
+    // THE RECORD BOUND IS UNTOUCHED: the same entry, a booking nobody chose.
+    const other = await run({
+      ...asked,
+      tool: PER_RECORD_IDENTIFIERS,
+      args: { bookingId: BOOKING_B },
+    });
+    expect(other.status).toBe("error");
+    if (other.status === "error") {
+      expect(other.reason).toBe("record_not_included");
+    }
+    expect(runQueryMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the one hop for an identifiers-only read, tick off (ALP-945)", async () => {
+    // The selected booking's owner is one hop away, and reading the booking's state
+    // puts that member in the question — for an identifiers-only read of the member.
+    // A names read of the same member still needs the tick.
+    const untickedButSelected = createDiagnosticsConsentLedger({
+      recordConsentGranted: false,
+      peopleSearchGranted: false,
+      selectedRecords: [{ kind: "booking", id: BOOKING_A }],
+    });
+    const asked = question(untickedButSelected);
+    await run({ ...asked, tool: PER_RECORD_IDENTIFIERS });
+    expect(asked.consent.originOf("member", MEMBER_M)).toBe("derived");
+
+    const memberNames = entry({
+      id: "diagnostics.member_names_fixture",
+      requiredAreas: ["membership"],
+      consentRecordKind: "member",
+      consentRecordArgKey: "memberId",
+      personalDetail: "names_or_free_text",
+    });
+    const names = await run({
+      ...asked,
+      tool: memberNames,
+      args: { memberId: MEMBER_M },
+    });
+    expect(names.status).toBe("error");
+    if (names.status === "error") {
+      expect(names.reason).toBe("sensitive_consent_required");
+    }
+
+    const memberState = entry({
+      id: "diagnostics.member_state_fixture",
+      requiredAreas: ["membership"],
+      consentRecordKind: "member",
+      consentRecordArgKey: "memberId",
+      personalDetail: "identifiers_only",
+    });
+    const state = await run({
+      ...asked,
+      tool: memberState,
+      args: { memberId: MEMBER_M },
+    });
+    expect(state.status).toBe("ok");
   });
 
   it("refuses when the entry names a record but the arguments carry none", async () => {
@@ -247,8 +351,9 @@ describe("gate 4b — ADR-004 §1 record consent (#2785)", () => {
     });
     expect(result.status).toBe("error");
     if (result.status === "error") {
-      expect(result.reason).toBe("sensitive_consent_required");
+      expect(result.reason).toBe("record_not_included");
     }
+    expect(runQueryMock).not.toHaveBeenCalled();
   });
 
   it("does not gate an entry that is about no particular record", async () => {
@@ -448,6 +553,7 @@ describe("the investigation widens only through a successful, audited call (#278
       requiredAreas: ["membership"],
       consentRecordKind: "member",
       consentRecordArgKey: "memberId",
+      personalDetail: "names_or_free_text",
     });
     const second = await run({
       ...asked,
@@ -493,6 +599,230 @@ describe("the investigation widens only through a successful, audited call (#278
     });
     const result = await run({ tool: PER_RECORD, consent });
     expect(result.status).toBe("ok");
+  });
+});
+
+describe("a record found by an EXACT search joins the question (ALP-945)", () => {
+  /**
+   * A search fixture with one exact mode and one that is not, and a projection that
+   * hands back whatever ids the stubbed read returned.
+   */
+  const EXACT_SEARCH = entry({
+    id: "diagnostics.exact_search_fixture",
+    operatorOnly: true,
+    project: (row) => ({ bookingRef: String(row.booking_ref ?? "") }),
+    searchHitRefs: {
+      field: "bookingRef",
+      kind: "booking",
+      armArgKey: "kind",
+      exactArms: ["booking_reference"],
+    },
+  });
+
+  const BOOKING_C = "ckbooking0000000000000003";
+  const BOOKING_D = "ckbooking0000000000000004";
+
+  function searching(selected: { kind: "booking" | "member"; id: string }[] = []) {
+    return createDiagnosticsConsentLedger({
+      recordConsentGranted: false,
+      peopleSearchGranted: true,
+      selectedRecords: selected,
+    });
+  }
+
+  function searchReturns(ids: string[]) {
+    runQueryMock.mockResolvedValueOnce({
+      ok: true,
+      rows: ids.map((id) => ({ booking_ref: id })),
+      durationMs: 3,
+    });
+  }
+
+  it("lets a per-record tool read the hit of an exact search, and records how it got there", async () => {
+    const asked = question(searching());
+    searchReturns([BOOKING_B]);
+    const search = await run({
+      ...asked,
+      tool: EXACT_SEARCH,
+      args: { kind: "booking_reference", term: "7KQ2M9XA" },
+    });
+    expect(search.status).toBe("ok");
+    expect(asked.consent.originOf("booking", BOOKING_B)).toBe("search_joined");
+    expect(asked.consent.searchJoinedCount).toBe(1);
+
+    const read = await run({
+      ...asked,
+      tool: PER_RECORD_IDENTIFIERS,
+      args: { bookingId: BOOKING_B },
+    });
+    expect(read.status).toBe("ok");
+    // One new value in an existing closed enum is the whole audit change.
+    expect(lastAuditMetadata()).toMatchObject({
+      consentRecordKind: "booking",
+      consentRecordOrigin: "search_joined",
+      peopleSearchTick: "granted",
+    });
+  });
+
+  it("does NOT join a hit from a search mode that is not exact", async () => {
+    // A name prefix, an owner, a span of lodge nights: the term names a crowd, so
+    // nothing it returns may be read as if the operator had chosen it.
+    const asked = question(searching());
+    searchReturns([BOOKING_B]);
+    const search = await run({
+      ...asked,
+      tool: EXACT_SEARCH,
+      args: { kind: "lodge_nights", term: "x" },
+    });
+    expect(search.status).toBe("ok");
+    expect(asked.consent.has("booking", BOOKING_B)).toBe(false);
+    expect(asked.consent.searchJoinedCount).toBe(0);
+
+    const read = await run({
+      ...asked,
+      tool: PER_RECORD_IDENTIFIERS,
+      args: { bookingId: BOOKING_B },
+    });
+    expect(read.status).toBe("error");
+    if (read.status === "error") expect(read.reason).toBe("record_not_included");
+  });
+
+  it("joins at most three searched records per question, across searches", async () => {
+    const asked = question(searching());
+    searchReturns([BOOKING_A, BOOKING_B]);
+    await run({
+      ...asked,
+      tool: EXACT_SEARCH,
+      args: { kind: "booking_reference", term: "one" },
+    });
+    searchReturns([BOOKING_C, BOOKING_D]);
+    await run({
+      ...asked,
+      tool: EXACT_SEARCH,
+      args: { kind: "booking_reference", term: "two" },
+    });
+    expect(asked.consent.searchJoinedCount).toBe(3);
+    expect(asked.consent.has("booking", BOOKING_C)).toBe(true);
+    // The fourth hit is the one the cap exists for.
+    expect(asked.consent.has("booking", BOOKING_D)).toBe(false);
+
+    const fourth = await run({
+      ...asked,
+      tool: PER_RECORD_IDENTIFIERS,
+      args: { bookingId: BOOKING_D },
+    });
+    expect(fourth.status).toBe("error");
+    if (fourth.status === "error") {
+      expect(fourth.reason).toBe("record_not_included");
+    }
+  });
+
+  it("never joins a value that is not shaped like a record id", async () => {
+    // A projected field carrying text — a reference somebody typed, an empty
+    // string — is not a record, whatever the entry declared.
+    const asked = question(searching());
+    searchReturns(["Jane Smith", "", "7KQ2M9XA", "ck booking 1"]);
+    const search = await run({
+      ...asked,
+      tool: EXACT_SEARCH,
+      args: { kind: "booking_reference", term: "7KQ2M9XA" },
+    });
+    expect(search.status).toBe("ok");
+    expect(asked.consent.size).toBe(0);
+    expect(asked.consent.searchJoinedCount).toBe(0);
+  });
+
+  it("follows NO link from a searched record", async () => {
+    // The hop is for records the operator chose. A searched booking's owner is a
+    // member nobody chose and no exact search found, so reading the booking must not
+    // put that member in the question.
+    const asked = question(searching());
+    searchReturns([BOOKING_B]);
+    await run({
+      ...asked,
+      tool: EXACT_SEARCH,
+      args: { kind: "booking_reference", term: "7KQ2M9XA" },
+    });
+
+    const read = await run({
+      ...asked,
+      tool: PER_RECORD_IDENTIFIERS,
+      args: { bookingId: BOOKING_B },
+    });
+    expect(read.status).toBe("ok");
+    expect(asked.consent.has("member", MEMBER_M)).toBe(false);
+
+    const memberState = entry({
+      id: "diagnostics.member_state_fixture",
+      requiredAreas: ["membership"],
+      consentRecordKind: "member",
+      consentRecordArgKey: "memberId",
+      personalDetail: "identifiers_only",
+    });
+    const hop = await run({
+      ...asked,
+      tool: memberState,
+      args: { memberId: MEMBER_M },
+    });
+    expect(hop.status).toBe("error");
+    if (hop.status === "error") expect(hop.reason).toBe("record_not_included");
+
+    // Non-vacuity: the SAME read of a booking the operator chose does take the hop.
+    const chosen = question(searching([{ kind: "booking", id: BOOKING_A }]));
+    await run({ ...chosen, tool: PER_RECORD_IDENTIFIERS });
+    expect(chosen.consent.originOf("member", MEMBER_M)).toBe("derived");
+  });
+
+  it("still needs the personal-details tick to read a searched record's names", async () => {
+    const asked = question(searching());
+    searchReturns([BOOKING_B]);
+    await run({
+      ...asked,
+      tool: EXACT_SEARCH,
+      args: { kind: "booking_reference", term: "7KQ2M9XA" },
+    });
+    const names = await run({
+      ...asked,
+      tool: PER_RECORD,
+      args: { bookingId: BOOKING_B },
+    });
+    expect(names.status).toBe("error");
+    if (names.status === "error") {
+      expect(names.reason).toBe("sensitive_consent_required");
+    }
+  });
+
+  it("joins nothing when the search ran as the operator's own action with the tick off", async () => {
+    // The tick is what the checkbox tells the operator lets a found record join. A
+    // search that ran some other way widens nothing.
+    const asked = question(
+      createDiagnosticsConsentLedger({
+        recordConsentGranted: true,
+        peopleSearchGranted: false,
+        selectedRecords: [{ kind: "booking", id: BOOKING_A }],
+      }),
+    );
+    searchReturns([BOOKING_B]);
+    const search = await run({
+      ...asked,
+      tool: EXACT_SEARCH,
+      args: { kind: "booking_reference", term: "7KQ2M9XA" },
+      invocationChannel: "operator_action",
+    });
+    expect(search.status).toBe("ok");
+    expect(asked.consent.has("booking", BOOKING_B)).toBe(false);
+  });
+
+  it("does not demote a record the operator chose when a search also finds it", async () => {
+    const asked = question(searching([{ kind: "booking", id: BOOKING_A }]));
+    searchReturns([BOOKING_A]);
+    await run({
+      ...asked,
+      tool: EXACT_SEARCH,
+      args: { kind: "booking_reference", term: "7KQ2M9XA" },
+    });
+    expect(asked.consent.originOf("booking", BOOKING_A)).toBe("operator_selected");
+    expect(asked.consent.searchJoinedCount).toBe(0);
   });
 });
 
@@ -612,19 +942,21 @@ describe("the durable row records the consent decision (#2785)", () => {
   });
 
   it("keeps the THREE causes of a consent refusal apart (#2785 delta review)", async () => {
-    // All three refuse with `sensitive_consent_required` and
-    // `sensitiveInclusion: "refused"`, and `argsHash` is non-reversible by design, so
-    // if the row does not separate them nothing does. The one that matters is the
-    // middle one: on a `model_tool_use` row, "a record this investigation does not
-    // cover" is the pivot the ledger exists to catch — prompt-injected text in a
-    // booking note leading the model to a member the operator never selected — and it
-    // used to be indistinguishable from an operator who left a box unticked.
+    // All three record `sensitiveInclusion: "refused"`, and `argsHash` is
+    // non-reversible by design, so if the row does not separate them nothing does.
+    // The one that matters is the middle one: on a `model_tool_use` row, "a record
+    // this investigation does not cover" is the pivot the ledger exists to catch —
+    // prompt-injected text in a booking note leading the model to a member the
+    // operator never selected. Since ALP-945 the failure REASON separates the record
+    // causes from the unticked box as well; the kind and origin still separate the
+    // first two from each other.
 
     // 1. Nothing to resolve: the arguments name no record the ledger can hold.
     const noRecord = question(consentTo([{ kind: "booking", id: BOOKING_A }]));
     await run({ ...noRecord, tool: PER_RECORD, args: { somethingElse: "x" } });
     expect(lastAuditMetadata()).toMatchObject({
-      failureReason: "sensitive_consent_required",
+      failureReason: "record_not_included",
+      sensitiveInclusion: "refused",
       consentRecordKind: null,
       consentRecordOrigin: null,
       recordConsentTick: "granted",
@@ -634,7 +966,8 @@ describe("the durable row records the consent decision (#2785)", () => {
     const outside = question(consentTo([{ kind: "booking", id: BOOKING_A }]));
     await run({ ...outside, tool: PER_RECORD, args: { bookingId: BOOKING_B } });
     expect(lastAuditMetadata()).toMatchObject({
-      failureReason: "sensitive_consent_required",
+      failureReason: "record_not_included",
+      sensitiveInclusion: "refused",
       consentRecordKind: "booking",
       consentRecordOrigin: null,
       recordConsentTick: "granted",
@@ -650,6 +983,7 @@ describe("the durable row records the consent decision (#2785)", () => {
     await run({ tool: PER_RECORD, consent: untickedButSelected });
     expect(lastAuditMetadata()).toMatchObject({
       failureReason: "sensitive_consent_required",
+      sensitiveInclusion: "refused",
       consentRecordKind: "booking",
       consentRecordOrigin: "operator_selected",
       recordConsentTick: "withheld",
@@ -675,6 +1009,7 @@ describe("the durable row records the consent decision (#2785)", () => {
       requiredAreas: ["membership"],
       consentRecordKind: "member",
       consentRecordArgKey: "memberId",
+      personalDetail: "names_or_free_text",
     });
     await run({ ...asked, tool: memberTool, args: { memberId: MEMBER_M } });
     expect(lastAuditMetadata()).toMatchObject({

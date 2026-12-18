@@ -14,8 +14,10 @@
  *   4a. CHANNEL     a SEARCH entry (`operatorOnly`) runs only as the operator's own
  *                   action, or on a request where the operator ticked the
  *                   people-search box (ADR-004 §1; owner decision #2378 Q2).
- *   4b. CONSENT     an entry that surfaces personal data runs only for a record the
- *                   operator included in THIS investigation (ADR-004 §1).
+ *   4b. CONSENT     an entry about one record runs only for a record that is part
+ *                   of THIS investigation, and one that can return names, email
+ *                   addresses or typed text also needs the personal-details tick
+ *                   (ADR-004 §1; owner decision, 18 Dec 2026, ALP-945).
  *   5. METERING     AID-2's circuit breaker must be closed (ADR-005 §5).
  *   6. CREDENTIAL   for a `select_only_sql` entry, the dedicated SELECT-only role
  *                   must be configured AND verified least-privilege by the server
@@ -77,6 +79,7 @@ import {
   type DiagnosticsToolEntry,
   type DiagnosticsToolRawRow,
 } from "./define";
+import { requiresPersonalDetailsTick } from "./personal-detail";
 import { findDiagnosticsTool } from "./registry";
 import type { DiagnosticsToolSession } from "./session";
 import {
@@ -773,9 +776,11 @@ export async function invokeDiagnosticsTool(
     //     and `payment_refund_state` are asked about the same payment, and it would be
     //     incoherent to refuse the first for a payment outside the investigation and
     //     answer the second. The PERSONAL-DETAILS TICK binds only the entries that
-    //     surface personal fields, because that is what the operator's checkbox says.
-    //     So a booking's audit history is readable for a booking in the investigation
-    //     without the tick, and the owner's name is not.
+    //     can return a name, an email address or typed text, because that is what the
+    //     operator's checkbox says (owner decision, 18 Dec 2026, ALP-945; before it
+    //     the tick bound every entry that surfaced personal data of any kind). So a
+    //     booking's status, dates and amounts are readable for a booking in the
+    //     investigation without the tick, and the owner's name is not.
     //
     //     IT DOES NOT DEPEND ON THE CHANNEL. An `operator_action` invocation of a
     //     per-record entry is gated exactly as a model one is — no caller in this
@@ -806,32 +811,43 @@ export async function invokeDiagnosticsTool(
       // because `origin` was only kept on the success path. With it kept here, the
       // row separates them: no resolvable record is `consentRecordKind: null`; a
       // record outside the investigation is a kind with a null origin; a record the
-      // operator DID select, refused for the unticked box, is a kind with a real
+      // investigation DOES cover, refused for the unticked box, is a kind with a real
       // origin beside `recordConsentTick: "withheld"`. That is the difference between
       // "the model tried to pivot to a record the operator never included" — the
       // injection signal the ledger exists to produce — and "the operator forgot to
       // tick a box", which an incident responder could not otherwise tell apart. It
-      // adds no identifier: origin is a two-value closed enum.
+      // adds no identifier: origin is a closed enum.
       consentRecordOrigin = origin;
-      const tickWithheld = tool.surfacesPersonalData && !recordConsentGranted;
-      if (!record || origin === null || tickWithheld) {
-        // The reason follows the ENTRY, so the sentence an operator reads is true of
-        // the tool that was refused: only an entry that really does surface personal
-        // details is reported as a personal-details refusal.
+      // TWO REFUSALS, TWO REASONS, in this order (owner decision, 18 Dec 2026,
+      // ALP-945). First the record: is it part of this investigation at all? That
+      // is asked of every per-record entry and the tick has no say in it. Only then
+      // the tick, and only for the entries `requiresPersonalDetailsTick` says can
+      // return a name, an email address or typed text. Each reason has ONE cause, so
+      // the provenance line can name the one control that would have allowed the
+      // read: the stethoscope for the first, the personal-details box for the second.
+      // The old single reason covered both and could only tell an operator to do both.
+      if (!record || origin === null) {
         if (tool.surfacesPersonalData) consentDecision = "refused";
-        return await fail(
-          tool.surfacesPersonalData
-            ? "sensitive_consent_required"
-            : "record_not_included",
-          {
-            toolId: tool.id,
-            areasChecked: tool.requiredAreas,
-            authOutcome: "allowed",
-            argsHash,
-            roundIndex,
-          },
-        );
+        return await fail("record_not_included", {
+          toolId: tool.id,
+          areasChecked: tool.requiredAreas,
+          authOutcome: "allowed",
+          argsHash,
+          roundIndex,
+        });
       }
+      if (requiresPersonalDetailsTick(tool) && !recordConsentGranted) {
+        consentDecision = "refused";
+        return await fail("sensitive_consent_required", {
+          toolId: tool.id,
+          areasChecked: tool.requiredAreas,
+          authOutcome: "allowed",
+          argsHash,
+          roundIndex,
+        });
+      }
+      // An `identifiers_only` entry reaches here with the tick off: the record is in
+      // the investigation, and choosing it is the operator's inclusion of its state.
       if (tool.surfacesPersonalData) consentDecision = "granted";
     } else if (tool.surfacesPersonalData) {
       // An ALLOWED SEARCH, reached two ways: the operator ticked people-search, or
@@ -1055,6 +1071,11 @@ export async function invokeDiagnosticsTool(
     //     from an operator-selected record, id-shaped values only) — this is the
     //     placement, not the policy.
     //
+    //     TWO WAYS IN, and an entry can only ever take one of them: a per-record
+    //     entry's declared related refs, and — since the owner's decision of 18 Dec
+    //     2026 (ALP-945) — the hits of an EXACT search, capped per question.
+    //     `define.ts` refuses an entry that is both a search and a per-record read.
+    //
     //     GUARDED, because the audit row is already written by this point. A throw
     //     from a caller-supplied ledger must not turn a read the durable log records
     //     as a success into an `internal_error` for the caller — the two would then
@@ -1062,6 +1083,11 @@ export async function invokeDiagnosticsTool(
     //     investigation simply does not widen.
     try {
       input.consent.absorbRelatedRecordRefs({
+        tool,
+        acceptedArgs: binding.args,
+        rows,
+      });
+      input.consent.absorbSearchHits({
         tool,
         acceptedArgs: binding.args,
         rows,

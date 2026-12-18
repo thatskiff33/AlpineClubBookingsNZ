@@ -45,6 +45,8 @@
 
 import type { AdminPermissionArea } from "@/lib/admin-permissions";
 
+import { DIAGNOSTICS_CONSENT_COPY } from "../consent-copy";
+
 /**
  * Selector/context format version. Bump only on a breaking shape change; a
  * consumer pins the exact value so it can never silently read a shape it does
@@ -263,17 +265,18 @@ export interface DiagnosticsPageContext {
 
 /**
  * Operator-facing copy for the sensitive-record opt-in (ADR-004 §1). It lives
- * here, next to the contract it explains, so the Diagnostics UI (AID-7, #2378)
- * renders the SAME words the resolver enforces — a checkbox whose label
- * disagrees with the server's behaviour is worse than no checkbox.
+ * here, next to the contract it explains, so the resolver reports an omission in
+ * the SAME words the Diagnostics panel renders — a notice that names a checkbox
+ * the panel does not have is worse than no notice.
+ *
+ * THE LABEL IS THE PANEL'S OWN, read from `consent-copy.ts` (ALP-945, `INV-SSOT`).
+ * This channel used to carry a wording of its own, "Include this record's personal
+ * details", for a box that was never rendered: the one personal-details tick the
+ * operator has is the tool channel's, and `ask/route.ts` passes that same tick here.
  */
 export const DIAGNOSTICS_SENSITIVE_INCLUSION_COPY = {
-  /** Checkbox label. */
-  label: "Include this record's personal details",
-  /** Helper text under the checkbox. */
-  description:
-    "Off by default. When you tick this, the specific record you are looking at — and only that record — has its identifying details (such as a person's name) included in the question sent to the AI provider. Everything else stays non-identifying.",
+  /** The checkbox this channel's opt-in is. */
+  label: DIAGNOSTICS_CONSENT_COPY.record.label,
   /** The notice returned, and shown, whenever the opt-in was NOT given. */
-  omittedNotice:
-    "Personal detail omitted. Tick “Include this record's personal details” to include the identifying fields for this record.",
+  omittedNotice: `Personal detail omitted. Tick “${DIAGNOSTICS_CONSENT_COPY.record.label}” to include the identifying fields for this record.`,
 } as const;
