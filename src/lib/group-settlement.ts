@@ -35,9 +35,10 @@ import {
 import { bookingOwner } from "@/lib/booking-owner";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { prisma } from "@/lib/prisma";
-import { clubToday, dateOnlyInstantOf } from "@/lib/club-time";
+import { clubToday, dateOnlyInstantOf, type CalendarDate } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { GROUP_SETTLEMENT_INTENT_TYPE } from "@/lib/stripe-app-intent-metadata";
+import { receiptCaptureTime } from "@/lib/stripe-capture-date";
 import {
   cancelPaymentIntentIfCancellable,
   createPaymentIntent,
@@ -319,10 +320,7 @@ export async function createGroupSettlementIntent(
     !settlementHasRefundHistory
   ) {
     if (existingIntent.status === "succeeded") {
-      const applied = await applyGroupSettlementSucceeded({
-        id: existingIntent.id,
-        amount: existingIntent.amount,
-      }, format);
+      const applied = await applyGroupSettlementSucceeded(existingIntent, format);
       return {
         outcome:
           applied.outcome === "settled" ||
@@ -367,10 +365,7 @@ export async function createGroupSettlementIntent(
       existingIntent ??
       (await getPaymentIntent(group.settlement.stripePaymentIntentId));
     if (existing.status === "succeeded") {
-      const applied = await applyGroupSettlementSucceeded({
-        id: existing.id,
-        amount: existing.amount,
-      }, format);
+      const applied = await applyGroupSettlementSucceeded(existing, format);
       if (
         applied.outcome === "settled" ||
         applied.outcome === "already_settled"
@@ -1035,11 +1030,9 @@ async function settleConfirmedChildrenAndNotify(
      * total as it stands then, never the caller's pre-lock copy.
      */
     collectedCents: number;
-    /**
-     * #3642: for an invoice payment, the invoice that was paid. The settle is
-     * refused unless the settlement is still bound to exactly this invoice.
-     */
+    /** #3642: refuse unless the settlement is still bound to the paid invoice. */
     paidInvoiceId?: string;
+    receiptDate?: CalendarDate | Date | null;
     /**
      * #3642: for a card payment, the intent that captured. The settle is
      * refused unless the settlement is still a card settlement on exactly this
@@ -1293,11 +1286,11 @@ async function settleConfirmedChildrenAndNotify(
       settledIds.push(child.id);
     }
     // #3854: each child's confirmation and share post in this claim, keyed.
-    await postGroupSettlementLedgerLines({ store: tx, journal, settlement: { id: settlement.id, source: options.source, amountCents: recordedCents }, children });
+    await postGroupSettlementLedgerLines({ store: tx, journal, settlement: { id: settlement.id, source: options.source, amountCents: recordedCents }, children, receiptDate: options.receiptDate });
 
     // Status-guarded settlement SUCCEEDED claim (#1881): never overwrite a
     // settlement a concurrent reaper/refund already moved to a terminal state.
-    await tx.groupBookingSettlement.updateMany({
+    const claimed = await tx.groupBookingSettlement.updateMany({
       where: {
         id: settlement.id,
         status: {
@@ -1310,6 +1303,7 @@ async function settleConfirmedChildrenAndNotify(
       },
       data: { status: PaymentStatus.SUCCEEDED, paidAt: new Date() },
     });
+    if (claimed.count !== 1) throw new Error("Group settlement lost its final payment claim");
 
     // #3672 (`INV-PAY-109`, owner option B): the organiser has paid the bill
     // they were shown and is never billed for anyone else. A joiner who joined
@@ -1480,7 +1474,7 @@ async function settleConfirmedChildrenAndNotify(
  * SUCCEEDED. Idempotent across webhook redelivery.
  */
 export async function applyGroupSettlementSucceeded(
-  paymentIntent: {
+  paymentIntent: Parameters<typeof receiptCaptureTime>[0] & {
     id: string;
     amount: number;
   },
@@ -1548,6 +1542,7 @@ export async function applyGroupSettlementSucceeded(
     enqueueChildInvoices: true,
     format,
     collectedCents: paymentIntent.amount,
+    receiptDate: receiptCaptureTime(paymentIntent),
     paidIntentId: paymentIntent.id,
   });
 }
@@ -1566,7 +1561,7 @@ export async function applyGroupSettlementSucceededFromInvoice(
    * #3642: the paid invoice's cash, in cents. Required: an invoice payment is
    * never applied without comparing what arrived with the settlement's total.
    */
-  payment: { collectedCents: number },
+  payment: { collectedCents: number; receiptDate?: CalendarDate | null },
 ): Promise<GroupSettlementAppliedResult> {
   const settlement = await prisma.groupBookingSettlement.findFirst({
     where: { xeroInvoiceId },
@@ -1593,7 +1588,7 @@ export async function applyGroupSettlementSucceededFromInvoice(
     stripeCustomerId: null,
     enqueueChildInvoices: false,
     format,
-    collectedCents: payment.collectedCents,
+    collectedCents: payment.collectedCents, receiptDate: payment.receiptDate,
     paidInvoiceId: xeroInvoiceId,
   });
 }

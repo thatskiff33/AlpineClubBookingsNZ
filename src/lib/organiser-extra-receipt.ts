@@ -12,6 +12,7 @@ import { LEDGER_ROWS_NEWEST_FIRST, LEDGER_ROWS_OLDEST_FIRST } from "@/lib/paymen
 import { ORGANISER_SHARE_RECEIPT_REASON, ORGANISER_EXTRA_RECEIPT_REASON, organiserExtraPaidPriceCents, readOrganiserExtraState, type OrganiserExtraInvoice } from "@/lib/organiser-extra-state";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { NO_APP_CASH_ALLOCATIONS } from "@/lib/xero-inbound/invoice-cash-evidence";
+import { postOrganiserExtraReceipts, resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 
 export async function syncOrganiserExtraInvoiceCash(invoice: Invoice): Promise<void> {
   if (!invoice.invoiceID) return;
@@ -21,6 +22,7 @@ export async function syncOrganiserExtraInvoiceCash(invoice: Invoice): Promise<v
   const cashCents = cash.knownCents;
   if (!cash.complete || cashCents < 0) throw new Error("Organiser extra invoice has no readable cash figure");
   const links = await prisma.xeroObjectLink.findMany({ where: { xeroObjectType: "INVOICE", xeroObjectId: invoice.invoiceID, localModel: "BookingModification", role: "SUPPLEMENTARY_INVOICE", active: true }, select: { localId: true, metadata: true } });
+  const context = await resolveBookingMoneyPostingContext();
   for (const link of links) {
     if (asRecord(link.metadata)?.organiserBilling !== true) continue;
     await prisma.$transaction(async (tx) => {
@@ -54,9 +56,14 @@ export async function syncOrganiserExtraInvoiceCash(invoice: Invoice): Promise<v
           });
         }
       }
-      const receipt = async (amountCents: number) => tx.paymentTransaction.create({
-        data: { paymentId, kind: "ADDITIONAL", source: "INTERNET_BANKING", amountCents, status: "SUCCEEDED", xeroInvoiceId: invoice.invoiceID, xeroInvoiceNumber: invoice.invoiceNumber ?? null, reason: ORGANISER_EXTRA_RECEIPT_REASON },
-      });
+      const transactionIds: string[] = [];
+      const failedTransactionIds: string[] = [];
+      const receipt = async (amountCents: number) => {
+        const row = await tx.paymentTransaction.create({
+          data: { paymentId, kind: "ADDITIONAL", source: "INTERNET_BANKING", amountCents, status: "SUCCEEDED", xeroInvoiceId: invoice.invoiceID, xeroInvoiceNumber: invoice.invoiceNumber ?? null, reason: ORGANISER_EXTRA_RECEIPT_REASON },
+        });
+        transactionIds.push(row.id);
+      };
       if (delta > 0) await receipt(delta);
       // N2: what was refunded from this invoice's cash is the netting's own record, not the
       // receipt rows - a refund lands on the combined share's row first (F2).
@@ -75,6 +82,7 @@ export async function syncOrganiserExtraInvoiceCash(invoice: Invoice): Promise<v
         for (const row of previous) {
           if (reversedCents <= 0) break;
           await tx.paymentTransaction.update({ where: { id: row.id }, data: { status: "FAILED" } });
+          failedTransactionIds.push(row.id);
           const survivingCents = Math.max(0, row.amountCents - reversedCents);
           reversedCents = Math.max(0, reversedCents - row.amountCents);
           if (survivingCents > 0) await receipt(survivingCents);
@@ -86,6 +94,7 @@ export async function syncOrganiserExtraInvoiceCash(invoice: Invoice): Promise<v
         await tx.payment.update({ where: { id: payment.id }, data: { amountCents: { increment: delta } } });
         await syncBookingLedgerSettlements({ paymentId, store: tx });
       }
+      await postOrganiserExtraReceipts(tx, context, { paymentId, transactionIds, failedTransactionIds, invoice });
     }, LOCK1_HOLDER_TRANSACTION_BUDGET);
   }
 }

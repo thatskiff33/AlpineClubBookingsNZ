@@ -1,12 +1,11 @@
 import type { Prisma } from "@prisma/client";
-import { ORGANISER_SHARE_RECEIPT_REASON } from "../../organiser-extra-state";
 import { isCapturedTransactionStatus } from "../../payment-transaction-status";
 import { memberMoneyApplicationTotals, type ApplicationState, type ApplicationTotals } from "./application-state";
 import { memberMoneyEventKeys } from "./keys";
 import { readMemberMoneyApplicationState } from "./application-read";
 import { bookingOwnerDebtor, readBookingLiveChargeCents } from "./booking-journal-read";
 import { CAPTURE_CASH_ACCOUNTS, CAPTURE_KINDS } from "../../booking-ledger-capture-kinds";
-import { bookingReceiptEventKey, bookingReceiptRow, readMergedDebtorBalances } from "./booking-receipts";
+import { bookingReceiptEventKey, bookingReceiptRow, isBookingReceiptTransaction, readMergedDebtorBalances } from "./booking-receipts";
 
 export type ReceiptCensusClass = "UNBRIDGED_SETTLEMENT_LINE" | "RECEIPT_WITHOUT_EVENT" | "RECEIPT_AMOUNT_DRIFT"
   | "OVER_COLLECTED" | "UNAPPLIED_RECEIPT_ON_OPEN_CHARGE" | "MERGED_DEBTOR_BALANCE" | "COLLECTION_ON_REVERSED_RECEIPT";
@@ -67,7 +66,7 @@ export async function readBookingReceiptCensus(tx: Db, paymentId: string): Promi
   const findings: ReceiptCensusFinding[] = [];
   const add = (kind: ReceiptCensusClass, identity: string, cents: number) => findings.push({ kind, identity, bookingId, cents });
   const lines = await tx.bookingLedgerLine.findMany({ where: { bookingId, side: "SETTLEMENT", kind: { in: [...CAPTURE_KINDS] } } });
-  for (const row of payment.transactions.filter((r) => r.reason !== ORGANISER_SHARE_RECEIPT_REASON && isCapturedTransactionStatus(r.status) && r.amountCents > 0)) {
+  for (const row of payment.transactions.filter((r) => isBookingReceiptTransaction(r) && isCapturedTransactionStatus(r.status) && r.amountCents > 0)) {
     const line = lines.find((l) => l.anchorId === row.id && l.reversesLineId === null && !lines.some((r) => r.reversesLineId === l.id));
     if (!line) { add("UNBRIDGED_SETTLEMENT_LINE", row.id, row.amountCents); add("RECEIPT_WITHOUT_EVENT", row.id, row.amountCents); continue; }
     const eventKey = bookingReceiptEventKey(row, line);
