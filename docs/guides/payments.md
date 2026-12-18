@@ -406,10 +406,15 @@ appeal could still be approved for.
     refund that was made and have the treasurer settle any shortfall by
     hand.
 
-  A card payment that was neither disputed when the booking was cancelled
-  nor marked paid by hand, and a joiner's booking the group organiser paid
-  for by card, never get a cancellation's own refund task, so nothing here
-  applies to them.
+  Three kinds of booking never get a cancellation's own refund task, so
+  nothing here applies to them: a card payment that was neither disputed
+  when the booking was cancelled nor marked paid by hand; a joiner's booking
+  the group organiser paid for by card; and a member's own booking paid by
+  internet banking and not marked paid by hand, whose cancellation refund
+  always goes to account credit. In the internet-banking case above, the
+  bank-transfer task after a reduced reopen is therefore always the
+  organiser's, on a joiner's booking the organiser paid for. A Stripe Payment
+  Link payment is a card payment.
 - **None of it still free:** the reopen is refused and nothing changes. The
   app says: "This refund can no longer be put back on the queue: since it was
   dismissed, the money it would return has been refunded or promised back
