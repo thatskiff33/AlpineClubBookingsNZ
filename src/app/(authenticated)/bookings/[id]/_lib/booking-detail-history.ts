@@ -7,6 +7,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import { buildBookingHistoryItems } from "@/lib/booking-history";
 import { loadRateMembershipLabelResolver } from "@/lib/rate-membership-label";
 import {
+  paymentEventTime,
   resolveBookingNarrative,
   type NarrativeEvent,
 } from "@/lib/booking-narrative";
@@ -16,6 +17,7 @@ import {
 } from "@/lib/duplicate-capture-refund-event";
 import { settlementMarkerTimelineEntries } from "@/lib/manual-settlement-reversal-event";
 import { readBookingAmountOwed } from "@/lib/booking-amount-owed";
+import { bookingPaymentTaken } from "@/lib/payment-net-collected";
 import { readCancelledCardRefund, readCardShortfallTaskStatuses } from "@/lib/cancel-card-refund-shortfall-status";
 import type { BookingDetailRecord } from "./load-booking-detail";
 import type { BookingDetailViewer } from "./booking-detail-viewer";
@@ -117,12 +119,28 @@ export async function loadBookingDetailHistory({
     `linked_guest` audience below. The amount owed is the same for everyone.
   */
   const amountOwed = await readBookingAmountOwed(booking);
+  // ALP-941: asked once here, and handed to the headline and the timeline, so
+  // neither can disagree with the Cancellation Outcome's "Original payment"
+  // line about this booking.
+  const paymentTaken = bookingPaymentTaken(booking);
+  const narrativeEvents = bookingEvents.map(
+    (event): NarrativeEvent => ({
+      type: event.type,
+      occurredAt: event.occurredAt,
+      amountCents: event.amountCents,
+      reason: event.reason,
+      snapshot: event.snapshot,
+    })
+  );
 
   const bookingNarrative = resolveBookingNarrative({
     // The event stamps in the narrative are real instants and read in the
     // club's zone; its stay dates are @db.Date lodge nights and do not (#3123).
     club,
     ownerCreditHidden: !canSeeOwnerCredit,
+    paymentTaken,
+    // This page shows the Cancellation Outcome beside the headline.
+    cancellationDetailsShown: true,
     // #4097: a card cancel's shortfall tasks, so the narrative says where each part stands.
     cardShortfallStatuses: booking.status === "CANCELLED" ? await readCardShortfallTaskStatuses(booking.id) : {},
     additionalCollectionPending,
@@ -140,15 +158,7 @@ export async function loadBookingDetailHistory({
       adminReviewNotes: booking.adminReviewNotes,
       adminReviewReason: booking.adminReviewReason,
     },
-    events: bookingEvents.map(
-      (event): NarrativeEvent => ({
-        type: event.type,
-        occurredAt: event.occurredAt,
-        amountCents: event.amountCents,
-        reason: event.reason,
-        snapshot: event.snapshot,
-      })
-    ),
+    events: narrativeEvents,
   }, format);
 
   // #2008 — the #1992 duplicate-capture auto-refund is an ADMIN-ONLY history
@@ -206,9 +216,12 @@ export async function loadBookingDetailHistory({
             booking.payment.transactions[0]?.createdAt ?? null,
           askCause: additionalAskCause(booking.payment.transactions),
           createdAt: booking.payment.createdAt,
-          updatedAt: booking.payment.updatedAt,
+          manuallyMarkedPaidAt: booking.payment.manuallyMarkedPaidAt,
         }
       : null,
+    // ALP-941: the same answer the headline was handed, with the time of the
+    // paid fact the headline opens with - the only stored time for it.
+    paymentTaken: paymentTaken && { ...paymentTaken, paidAt: paymentEventTime(narrativeEvents) },
     modifications: booking.modifications,
     refundRequests: booking.refundRequests,
     auditLogs: bookingAuditLogs,

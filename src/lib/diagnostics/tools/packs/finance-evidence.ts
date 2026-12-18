@@ -128,6 +128,8 @@ import {
   deriveBookingAppliedCreditCents,
   getMemberCreditBalance,
 } from "@/lib/member-credit";
+import { netCollectedCaptureEvidenceSelect } from "@/lib/additional-ledger-gap";
+import { bookingPaymentTaken } from "@/lib/payment-net-collected";
 import {
   getPaymentDisplayStatus,
   type CancellationCreditEntry,
@@ -291,13 +293,15 @@ const BOOKING_SELECT = {
   memberId: true,
   status: true,
   finalPriceCents: true,
+  organiserSettled: true, // ALP-941: these two say whose payment it is, which `bookingPaymentTaken` asks (#3949)
+  parentBookingId: true,
 } as const;
 
 /** The payment columns this source reads. */
 const PAYMENT_SELECT = {
   id: true,
   status: true,
-  source: true,
+  ...netCollectedCaptureEvidenceSelect, // `source`, and ALP-941's capture evidence: a filtered count inside this one read
   amountCents: true,
   refundedAmountCents: true,
   creditAppliedCents: true,
@@ -685,6 +689,7 @@ async function assembleBookingFinanceState(
     paymentStatus: payment?.status ?? "PENDING",
     refundedAmountCents,
     credits,
+    paymentTaken: bookingPaymentTaken({ ...booking, payment }) !== null, // ALP-941 (`INV-SSOT`): the rule the booking page and the payments screen ask
   });
   const settlementKind = deriveSettlementKind({
     refundedAmountCents,

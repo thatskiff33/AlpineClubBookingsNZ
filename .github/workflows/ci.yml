@@ -1270,10 +1270,27 @@ jobs:
 
       # Fails fast (no database or dependency install needed) if any migration matching
       # the blue/green hot-table/breaking regexes lacks a safety-ledger entry, if
-      # a new migration reuses an existing timestamp prefix, or — since #3002 —
-      # if a migration this change adds is a CONTRACT whose `previous_expand_release`
-      # names an expand this change also adds. Catches finding F8 (#1359) at PR
-      # time instead of at a fork's production deploy.
+      # a new migration reuses an existing timestamp prefix, if — since #3002 —
+      # a migration this change adds is a CONTRACT whose `previous_expand_release`
+      # names an expand this change also adds, or if a migration this change adds
+      # does not sort after the newest migration already on the base (the stamp
+      # order check). Catches finding F8 (#1359) at PR time instead of at a fork's
+      # production deploy.
+      #
+      # ONE BASE REF SERVES BOTH CHECKS THAT READ GIT: check 4 (expand/contract)
+      # and check 6 (stamp order). The stamp order check compares each added
+      # migration with the newest one on the merge base, never with another added
+      # one, so an epic sibling's stamp cannot fail a child.
+      #
+      # `--main-push` IS ADDED ON A PUSH TO MAIN, AND ONLY THERE. That base can
+      # sit several merges back (a newer merge cancels main's running CI), and
+      # each of those merges was its own deploy, so there the stamp order check
+      # also judges each change main took on its own: a merge stamped before the
+      # one that landed ahead of it fails even when both are judged in one run.
+      # It is the size ratchets' flag and split (#5686). The flag is keyed on
+      # the resolver's own output, which the step above writes for a push to
+      # main and for nothing else, so no second copy of "is this a push to
+      # main" lives here.
       #
       # THE BASE REF IS WHAT GIVES CHECK 4 ITS EPIC-WIDE REACH. On a pull request
       # the default `origin/main` is right in a way worth stating: for a child
@@ -1289,7 +1306,8 @@ jobs:
       - name: Check migration safety ledger coverage
         env:
           MIGRATION_SAFETY_BASE: ${{ (github.event_name == 'push' && github.event.created == false && !startsWith(github.ref, 'refs/heads/epic/')) && (steps.main-push-base.outputs.sha || github.event.before) || 'origin/main' }}
-        run: bash scripts/check-migration-safety-coverage.sh --base "$MIGRATION_SAFETY_BASE"
+          MIGRATION_SAFETY_MAIN_PUSH_BASE: ${{ steps.main-push-base.outputs.sha }}
+        run: bash scripts/check-migration-safety-coverage.sh --base "$MIGRATION_SAFETY_BASE" ${MIGRATION_SAFETY_MAIN_PUSH_BASE:+--main-push}
 
       # #2418: a data-REWRITING migration (backfill, repair, value transform)
       # must ship a verification fixture that the data-migration-verification

@@ -6,15 +6,14 @@ import {
 import {
   type BookingAmountOwed,
   bookingWorthCents,
-  hasCapturedPayment,
   recordedChangeFeeCents,
 } from "@/lib/booking-payment-state";
 import { refundAppealCeilingParts } from "@/lib/manual-refund-task-settlement-rules";
 import { isBookingOwnAmountOwed } from "@/lib/booking-status";
 import { isSwitchableToInternetBanking } from "@/lib/booking-payment-flow";
 import {
+  bookingPaymentTaken,
   getNetCollectedCashParts,
-  netCollectedPaymentTookMoney,
 } from "@/lib/payment-net-collected";
 import { savedPaymentMethodForBooking } from "@/lib/saved-payment-method";
 import type { BookingDetailRecord } from "./load-booking-detail";
@@ -62,6 +61,15 @@ export function resolveBookingDetailPayment({
         booking.creditsFromCancellation
       )
     : null;
+  // #3924: a payment of money (`hasCapturedPayment`) that Net Collected's
+  // capture rule also says took it (`netCollectedPaymentTookMoney`), the rule
+  // the retained line below reads - not the status alone. A never-paid
+  // Internet Banking payment a Xero credit note folded to PARTIALLY_REFUNDED
+  // has no captured ledger row and took no money. #3949: the rule is told
+  // whose payment it is, for an organiser's settle mirror. ALP-941: both
+  // halves are `bookingPaymentTaken`, the answer the headline and the
+  // timeline are handed too, and the status badge below.
+  const originalPaymentCaptured = bookingPaymentTaken(booking) !== null;
   const paymentDisplay = booking.payment
     ? getPaymentDisplayStatus({
         bookingStatus: booking.status,
@@ -70,6 +78,7 @@ export function resolveBookingDetailPayment({
         credits: booking.creditsFromCancellation,
         // #3991: no "Credit Issued" badge for a viewer kept from the owner's credit.
         ownerCreditHidden: !canSeeOwnerCredit,
+        paymentTaken: originalPaymentCaptured,
       })
     : null;
   const internetBankingPayment =
@@ -98,15 +107,6 @@ export function resolveBookingDetailPayment({
     // #4357 (`INV-PAY-119`): a $0 booking still owing a recorded change fee
     // can switch too.
     bookingWorthCents({ finalPriceCents: booking.finalPriceCents, changeFeeCents: booking.payment?.changeFeeCents ?? null }) > 0;
-  // #3924: a payment of money (`hasCapturedPayment`) that Net Collected's
-  // capture rule also says took it (`netCollectedPaymentTookMoney`), the rule
-  // the retained line below reads - not the status alone. A never-paid
-  // Internet Banking payment a Xero credit note folded to PARTIALLY_REFUNDED
-  // has no captured ledger row and took no money.
-  const originalPaymentCaptured =
-    booking.payment !== null &&
-    hasCapturedPayment(booking.payment) &&
-    netCollectedPaymentTookMoney({ ...booking.payment, booking }); // #3949: whose payment, for an organiser's settle mirror
   // #3811: what the club kept of what was paid is this booking's cash part of
   // Net Collected (`getNetCollectedCashParts`), so it can never read higher
   // than Net Collected counts: an open hand-back refund is taken off straight

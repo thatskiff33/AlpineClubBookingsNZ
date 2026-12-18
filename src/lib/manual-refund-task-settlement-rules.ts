@@ -454,7 +454,7 @@ export function sumOpenNonCancellationHandBackCents(
  *
  * The relation fragment below is the first half for a read that loads the
  * payment anyway; the booking's `creditsFromCancellation` is the second.
- * `refundableCashForRefundAppeal` is the server's figure; this is the screen's.
+ * `refundAppealApprovalCeiling` is the server's figure; this is the screen's.
  */
 export const OPEN_HAND_BACKS_FOR_REFUND_APPEAL_SELECT = {
   where: { status: "OPEN", kind: "CANCELLED_BOOKING_HAND_BACK" satisfies ManualRefundTaskKind },
