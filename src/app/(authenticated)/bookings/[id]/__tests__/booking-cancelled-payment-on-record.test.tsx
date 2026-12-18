@@ -253,8 +253,8 @@ describe("a cancelled booking that was paid and refunded, with no payment event 
   });
 
   // #3924: a never-paid Internet Banking invoice a Xero credit note folded to
-  // PARTIALLY_REFUNDED took no money. The headline, the outcome's original
-  // payment line and the timeline still say so.
+  // PARTIALLY_REFUNDED took no money. The headline, the outcome's badge and
+  // original payment line, and the timeline still say so.
   it("a never-paid Internet Banking payment still reads as no payment taken on all three", async () => {
     const neverPaid = cancelledBooking({ status: "PARTIALLY_REFUNDED", source: "INTERNET_BANKING", refundedAmountCents: 40 });
 
@@ -262,6 +262,10 @@ describe("a cancelled booking that was paid and refunded, with no payment event 
 
     expect(payment.originalPaymentCaptured).toBe(false);
     expect(outcome).toContain("No original payment captured");
+    // The badge too: nothing was taken, so nothing was "refunded to card".
+    expect(payment.paymentDisplay?.label).toBe("Cancelled - No Payment Taken");
+    expect(outcome).toContain("Cancelled - No Payment Taken");
+    expect(outcome).not.toMatch(/Refunded to Card|Returned to the original payment method\./);
     expect(headline).toContain("No payment had been taken, so there is nothing to refund.");
     expect(history.bookingHistory.map((item) => item.title)).toEqual(["Booking cancelled", "Booking created"]);
   });

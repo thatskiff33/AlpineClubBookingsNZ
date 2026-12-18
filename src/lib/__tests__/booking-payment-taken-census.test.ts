@@ -50,7 +50,7 @@ const CAPTURED_STATUS_READ = new RegExp(
 
 /** The surfaces that say whether a payment was taken. They are told; they never ask. */
 const TOLD_NOT_ASKING = (file: string) =>
-  RULE_CALLERS.includes(file) ||
+  PAGE_RULE_CALLERS.includes(file) ||
   file === "src/lib/payment-link.ts" ||
   /^src\/lib\/booking-narrative[\w-]*\.ts$/.test(file) ||
   /^src\/lib\/booking-history[\w-]*\.ts$/.test(file) ||
@@ -70,11 +70,23 @@ function surfacesWorkingItOutThemselves(files: readonly SourceFile[]): string[] 
 
 const RULE_HOME = "src/lib/payment-net-collected.ts";
 /** One call each: the booking page's payment card, its history loader, and the payment-link page. */
-const RULE_CALLERS = [
+const PAGE_RULE_CALLERS = [
   "src/app/(authenticated)/bookings/[id]/_lib/booking-detail-history.ts",
   "src/app/(authenticated)/bookings/[id]/_lib/booking-detail-payment.ts",
   "src/lib/payment-link-context.ts",
 ];
+/**
+ * One call each, for the status badge (`getPaymentDisplayStatus`, whose
+ * `paymentTaken` is required): the finance payments screen's service and the
+ * diagnostics finance tool. They are not in the scan above: each also reads
+ * the payment's status for its own figures (filters, captured cents), which
+ * are different questions.
+ */
+const BADGE_RULE_CALLERS = [
+  "src/lib/admin-payments-service.ts",
+  "src/lib/diagnostics/tools/packs/finance-evidence.ts",
+];
+const RULE_CALLERS = [...PAGE_RULE_CALLERS, ...BADGE_RULE_CALLERS].sort();
 
 function ruleCallers(files: readonly SourceFile[]): string[] {
   return files
@@ -137,7 +149,7 @@ describe("INV-SSOT: one rule for 'a payment was taken for this booking' (ALP-941
     expect(surfacesWorkingItOutThemselves(files)).toEqual([]);
   }, CENSUS_TIMEOUT_MS);
 
-  it("the rule lives in one module and is asked by exactly three callers", () => {
+  it("the rule lives in one module and is asked by exactly five callers", () => {
     const home = files.find(({ file }) => file === RULE_HOME);
     expect(stripComments(home?.source ?? "")).toMatch(/export function bookingPaymentTaken\s*\(/);
     expect(ruleCallers(files)).toEqual(RULE_CALLERS);
@@ -167,7 +179,7 @@ describe("INV-SSOT: one rule for 'a payment was taken for this booking' (ALP-941
       .filter(([, source]) => surfacesWorkingItOutThemselves([{ file: "src/lib/booking-history.ts", source }]).length === 1)
       .map(([name]) => name);
     expect(caught).toEqual(Object.keys(mutations));
-    const loaders = [...RULE_CALLERS, "src/lib/payment-link.ts"];
+    const loaders = [...PAGE_RULE_CALLERS, "src/lib/payment-link.ts"];
     expect(surfacesWorkingItOutThemselves(loaders.map((file) => ({
       file,
       source: `const historyPayment = bookingPaymentTaken(booking); ${mutations["status-literal"]}`,

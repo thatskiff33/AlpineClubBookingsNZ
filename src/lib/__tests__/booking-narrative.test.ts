@@ -1074,7 +1074,20 @@ describe("a confirmed booking with a payment on record and no payment event that
     const paid = event(BookingEventType.MEMBER_PAID, "2026-05-02T00:00:00.000Z", { amountCents: 12000 });
     const result = confirmed("PAID", [paid], { amountCents: 12000 });
     expect(result.headline).toBe("Payment received");
-    expect(result.message).toContain("we've received your payment of $120.00 on 2 May 2026");
+    expect(result.message).toBe(
+      "Thanks Sam, we've received your payment of $120.00 on 2 May 2026. Your stay from 1 Aug 2026 to 3 Aug 2026 is confirmed.",
+    );
+  });
+
+  it("writes the paid headline and its next step in plain sentences, with no dash", () => {
+    const paid = event(BookingEventType.MEMBER_PAID, "2026-05-02T00:00:00.000Z", { amountCents: 12000 });
+    const stories = [confirmed("PAID", [paid], { amountCents: 12000 }), confirmed("PAID", [], { amountCents: 12000 }), confirmed("PAID", [], null)];
+    for (const story of stories) {
+      expect(story.nextStep).toBe(
+        "Nothing more to do. We'll see you at the lodge. You can view the full booking details any time from your bookings page.",
+      );
+      expect(`${story.headline} ${story.message} ${story.nextStep}`).not.toMatch(/[\u2013\u2014]/);
+    }
   });
 });
 

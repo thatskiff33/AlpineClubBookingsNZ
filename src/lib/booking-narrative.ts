@@ -246,6 +246,10 @@ function asBumpSnapshot(value: unknown): BumpEventSnapshot | null {
   return null;
 }
 
+/** What a paid or confirmed booking is told to do next: nothing. One sentence for both paid headlines. */
+const PAID_NEXT_STEP =
+  "Nothing more to do. We'll see you at the lodge. You can view the full booking details any time from your bookings page.";
+
 function buildPaidNarrative(
   booking: NarrativeBooking,
   events: NarrativeEvent[],
@@ -261,9 +265,8 @@ function buildPaidNarrative(
     return {
       state: "paid",
       headline: "Payment received",
-      message: `Thanks ${booking.firstName} — we've received your payment of ${formatCents(amountCents, format)} on ${club.instantDate(paidEvent.occurredAt)}. Your stay from ${range} is confirmed.`,
-      nextStep: additionalCollectionPending ? "See the additional-payment information below." :
-        "Nothing more to do — we'll see you at the lodge. You can view the full booking details any time from your bookings page.",
+      message: `Thanks ${booking.firstName}, we've received your payment of ${formatCents(amountCents, format)} on ${club.instantDate(paidEvent.occurredAt)}. Your stay from ${range} is confirmed.`,
+      nextStep: additionalCollectionPending ? "See the additional-payment information below." : PAID_NEXT_STEP,
     };
   }
 
@@ -277,8 +280,7 @@ function buildPaidNarrative(
     state: "paid",
     headline: "Booking confirmed",
     message: `Thanks ${booking.firstName}, your stay from ${range} is confirmed.${paymentSentence}`,
-    nextStep: additionalCollectionPending ? "See the additional-payment information below." :
-      "Nothing more to do — we'll see you at the lodge. You can view the full booking details any time from your bookings page.",
+    nextStep: additionalCollectionPending ? "See the additional-payment information below." : PAID_NEXT_STEP,
   };
 }
 

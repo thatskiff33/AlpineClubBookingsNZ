@@ -238,6 +238,8 @@ interface PaymentRow {
     latestOperationAt: string | null;
   };
   settlementKind: string;
+  /** ALP-941: `bookingPaymentTaken`'s answer for the row's booking, worked out by the payments service. */
+  paymentTaken: boolean;
   /** #4911: the cardholder disputes on this payment, newest first. */
   disputes?: Array<{ stripeDisputeId: string; status: StripeDisputeStatus; amountCents: number }>;
   booking: {
@@ -1173,6 +1175,7 @@ export default function PaymentsPage() {
                 paymentStatus: p.status,
                 refundedAmountCents: p.refundedAmountCents,
                 credits: p.booking.creditsFromCancellation,
+                paymentTaken: p.paymentTaken,
               });
               const settlement = getCancellationSettlementBreakdown(
                 p.refundedAmountCents,

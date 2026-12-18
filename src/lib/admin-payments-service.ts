@@ -24,7 +24,7 @@ import {
   summarizeNetCollectedWithLedgerGap,
 } from "@/lib/additional-ledger-gap";
 import { getPaymentNetOfRefundsCents } from "@/lib/booking-payment-state";
-import { sumRefundedAndCreditedCents, type NetCollectedBookingFields, type NetCollectedPaymentRow } from "@/lib/payment-net-collected";
+import { bookingPaymentTaken, sumRefundedAndCreditedCents, type NetCollectedBookingFields, type NetCollectedPaymentRow } from "@/lib/payment-net-collected";
 import logger from "@/lib/logger";
 import { parseDecimalDollarsToCents } from "@/lib/money-input";
 import { prisma } from "@/lib/prisma";
@@ -154,6 +154,8 @@ type EnrichedPaymentCandidate = PaymentCandidate & {
   xeroActivity: XeroActivitySummary;
   xeroState: XeroState;
   settlementKind: SettlementKind;
+  /** ALP-941: `bookingPaymentTaken`'s answer, for the screen's status badge. */
+  paymentTaken: boolean;
 };
 
 function jsonResult(body: unknown, init?: ResponseInit): JsonRouteResult {
@@ -532,6 +534,9 @@ export async function listAdminPayments(query: AdminPaymentsQuery): Promise<Json
             refundedAmountCents: payment.refundedAmountCents,
             credits: payment.booking.creditsFromCancellation,
           }),
+          // ALP-941 (`INV-SSOT`): the one rule the booking page asks, from the
+          // capture evidence this query already loads for Net Collected.
+          paymentTaken: bookingPaymentTaken({ ...payment.booking, payment }) !== null,
         };
       })
       .filter((payment) => {
@@ -630,6 +635,7 @@ export async function listAdminPayments(query: AdminPaymentsQuery): Promise<Json
           },
         xeroState: filteredCandidateById.get(payment.id)?.xeroState ?? "none",
         settlementKind: filteredCandidateById.get(payment.id)?.settlementKind ?? "none",
+        paymentTaken: filteredCandidateById.get(payment.id)?.paymentTaken ?? false, // every page row is a candidate
         disputes: disputesByBookingId.get(payment.bookingId) ?? [],
         cancellationSettlement: getCancellationSettlementBreakdown(payment.refundedAmountCents, payment.booking.creditsFromCancellation), // ALP-721: the screen's card-refund and account-credit split, so an AI app reads the same figures
       }));
