@@ -276,7 +276,7 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
         ...preview.ageUpAdjustments.map((item) => item.memberId),
       ];
       expect(
-        touched.filter((id) => !id.startsWith(PREFIX)),
+        touched.filter((id) => !ownsMember(id)),
         "a foreign member in the race database would be billed by this suite's whole-club run",
       ).toEqual([]);
       return preview;
@@ -335,16 +335,24 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
         select: { queueType: true, status: true, entityType: true },
       });
 
+    /** Rows this suite's members own: a count over a whole table would take in other suites' rows (#5667). */
     async function counts() {
       const chargeIds = await ownedChargeIds();
+      const adjustments = await prisma.memberSubscriptionAgeUpAdjustment.findMany({ where: { memberId: owned }, select: { id: true } });
       return {
         charges: chargeIds.length,
         coverage: await prisma.membershipSubscriptionChargeCoverage.count({ where: { chargeId: { in: chargeIds } } }),
-        adjustments: await prisma.memberSubscriptionAgeUpAdjustment.count({ where: { memberId: owned } }),
+        adjustments: adjustments.length,
         chargeOperations: await prisma.xeroSyncOperation.count({
           where: { localModel: "MembershipSubscriptionCharge", localId: { in: chargeIds } },
         }),
-        creditOperations: await prisma.xeroSyncOperation.count({ where: { queueType: "AGE_UP_CREDIT" } }),
+        creditOperations: await prisma.xeroSyncOperation.count({
+          where: {
+            queueType: "AGE_UP_CREDIT",
+            localModel: "MemberSubscriptionAgeUpAdjustment",
+            localId: { in: adjustments.map(({ id }) => id) },
+          },
+        }),
       };
     }
 
@@ -865,6 +873,7 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
     it("a member approved after their in-season birthday is billed from joining, not from the birthday", async () => {
       // Children at season start who reach the owing tier on 15 June 2026. The
       // run is on 1 February 2027, the day an approval brought three of them in.
+      await seedLeftoverMember();
       await createMember(OFFICER_ID, "ADULT");
       await prisma.membershipType.create({
         data: { id: OFFICER_TYPE_ID, key: OFFICER_TYPE_ID, name: "Race 5190 Officer", subscriptionBehavior: "NOT_REQUIRED" },

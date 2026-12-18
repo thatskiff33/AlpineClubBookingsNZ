@@ -19,8 +19,12 @@ import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
  * The census is per file: a realdb file with any build the scan cannot see a
  * member scope on may not name `exceptions` or `exceptionCount` at all. It
  * does not follow values, so a scoped preview in the same file goes through
- * the helper too. It sees a direct call in the realdb file only: a whole-club
- * run reached through a route handler or another module's wrapper is outside it.
+ * the helper too.
+ *
+ * Its limits. It sees a direct call in the realdb file only: a whole-club run
+ * reached through a route handler or another module's wrapper is outside it.
+ * It sees a read only where the field is named: a snapshot or a `toEqual` on
+ * the whole preview or confirm result is not one.
  */
 const REPO_ROOT = resolve(__dirname, "../../..");
 const AGE_UP_SUITE = "src/lib/__tests__/subscription-age-up.realdb.test.ts";
@@ -49,20 +53,31 @@ describe("a whole-club billing preview's exceptions are read for the suite's own
     ).toEqual([]);
   }, CENSUS_TIMEOUT_MS);
 
-  it("counts a build as scoped only when its own argument names memberIds", () => {
+  it("counts a build as scoped only when its own argument writes memberIds out as a list with something in it", () => {
     expect(scan(build("{ seasonYear, memberIds: [A] }")).wholeClubBuilds).toEqual([]);
-    expect(scan(build("{ seasonYear, memberIds }")).wholeClubBuilds).toEqual([]);
-    expect(scan("const preview = await buildSubscriptionBillingPreview({ memberIds: ids });").wholeClubBuilds).toEqual([]);
+    expect(scan(build("{ seasonYear, memberIds: [...MEMBER_IDS, JOINER_ID] }")).wholeClubBuilds).toEqual([]);
+    expect(scan("const preview = await buildSubscriptionBillingPreview({ memberIds: [A] });").wholeClubBuilds).toEqual([]);
+    expect(scan('const preview = await billing["buildSubscriptionBillingPreview"]({ memberIds: [A] });').wholeClubBuilds).toEqual([]);
 
     expect(scan(build("{ seasonYear }")).wholeClubBuilds).toEqual([1]);
     expect(scan(build("{ seasonYear, memberIds: undefined }")).wholeClubBuilds).toEqual([1]);
     expect(scan(build("{ seasonYear, memberIds: [] }")).wholeClubBuilds).toEqual([1]);
     expect(scan(build("{ seasonYear, memberIds: null }")).wholeClubBuilds).toEqual([1]);
-    // What the scan cannot see fails closed.
+    expect(scan('const preview = await billing["buildSubscriptionBillingPreview"]({ seasonYear });').wholeClubBuilds).toEqual([1]);
+  });
+
+  it("counts what it cannot see as whole-club", () => {
+    // A variable could hold undefined or an empty list: a wrapper passing its optional argument through.
+    expect(scan(build("{ seasonYear, memberIds: ids }")).wholeClubBuilds).toEqual([1]);
+    expect(scan(build("{ seasonYear, memberIds }")).wholeClubBuilds).toEqual([1]);
+    expect(scan(build("{ seasonYear, memberIds: all ? undefined : [A] }")).wholeClubBuilds).toEqual([1]);
     expect(scan(build("input")).wholeClubBuilds).toEqual([1]);
     expect(scan(build("{ ...input, memberIds: [A] }")).wholeClubBuilds).toEqual([1]);
+    // The builder passed as a value or renamed: its calls no longer carry the name.
     expect(scan("const run = billing.buildSubscriptionBillingPreview;").wholeClubBuilds).toEqual([1]);
     expect(scan("const { buildSubscriptionBillingPreview: run } = billing;").wholeClubBuilds).toEqual([1]);
+    expect(scan('import { buildSubscriptionBillingPreview as run } from "@/lib/membership-subscription-billing";').wholeClubBuilds).toEqual([1]);
+    expect(scan('vi.spyOn(billing, "buildSubscriptionBillingPreview");').wholeClubBuilds).toEqual([1]);
   });
 
   it("does not count bringing the builder into the file, a type, a comment or a string as a build", () => {

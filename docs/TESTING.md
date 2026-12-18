@@ -2407,9 +2407,15 @@ proved rather than assumed.
 
 `whole-club-billing-preview-scope-census.test.ts` enforces this per file: a
 realdb file with a build the scan cannot see a member scope on may not name
-`exceptions` or `exceptionCount` directly. It sees a direct call in the realdb
-file only. A whole-club run reached through a route handler or another
-module's wrapper is outside it, and the same rule applies there by review.
+`exceptions` or `exceptionCount` directly. A build counts as scoped only when
+`memberIds` is written out in the call as a list with something in it; a
+variable could be empty, so it counts as whole-club.
+
+The census has two limits, and the same rule applies there by review. It sees
+a direct call in the realdb file only: a whole-club run reached through a route
+handler or another module's wrapper is outside it. And it sees a read only
+where the field is named: a snapshot, or a `toEqual` on the whole preview or
+confirm result, is not one.
 
 ### Realdb timeout policy
 
