@@ -375,8 +375,14 @@ appeal could still be approved for.
   booking's payment still has free. Check the booking's payments before paying
   anything further." The task, the refund the member is owed and the audit log
   all carry the smaller amount; the audit entry also records the amount it was
-  dismissed at. The app does not raise the amount again if the other money is
-  later freed: take that to the treasurer.
+  dismissed at. The app never raises this task's amount again, even if the
+  other money is later freed (say the other refund task is dismissed). The
+  route for the rest is a further refund appeal on the cancelled booking: the
+  member, or a Full Admin for them, uses **Request Refund Appeal** on the
+  booking's page, and an admin approves it under **Refunds & Credits**. It can
+  be approved for whatever the payment then has free, the same limit this
+  reopen used, and it cannot be made while another appeal on the booking is
+  still waiting.
 - **None of it still free:** the reopen is refused and nothing changes. The
   app says: "This refund can no longer be put back on the queue: since it was
   dismissed, the money it would return has been refunded or promised back
