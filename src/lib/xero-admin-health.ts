@@ -326,8 +326,10 @@ export async function getMissingXeroInvoiceBookings(options?: {
  * later refund beyond it still shows. One home for the self-heal list and the
  * booking page. A resolved note whose amount cannot be read covers nothing
  * here, so the gap stays visible and the enqueue refuses it loudly.
- * `refundNoteGapStanding` is the only reading of "is a note still owed" from
- * this gap: all zeros (an account-credit-only cancellation) owes none.
+ * `refundNoteGapStanding` is the only standing reading of this gap, for the
+ * booking page and the list: all zeros (an account-credit-only cancellation)
+ * owes none. The self-heal and the repair tool size their card ask from
+ * `uncoveredCents` directly, less the paid-another-way share.
  *
  * #3924 round 8 (`INV-PAY-122`): it also says how much of that gap is the bank
  * cash of "Paid another way" closes their own notes do not yet cover
