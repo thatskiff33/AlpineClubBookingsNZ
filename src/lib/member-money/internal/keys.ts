@@ -76,6 +76,9 @@ export const memberMoneyEventKeys = {
   /** D4 for credit: one transfer of the merged-away member's lots per merge of two members. */
   mergeCredit: (fromMemberId: string, toMemberId: string) =>
     key(`merge-credit:${part(fromMemberId, "merged-away member id")}:${part(toMemberId, "surviving member id")}`),
+  groupReceipt: (id: string) => key(`group-receipt:${part(id, "settlement")}`),
+  groupCollect: (id: string, bookingId: string) => key(`group-collect:${part(id, "settlement")}:${part(bookingId, "booking")}`),
+  organiserExtraReceipt: (id: string) => key(`organiser-extra-receipt:${part(id, "transaction")}`),
   capture: (id: string) => key(`capture:${part(id, "capture intent")}`),
   /**
    * #4520 (M8 PR 2): R16, the fee Stripe kept on one balance transaction, all its `fee_details` components in one

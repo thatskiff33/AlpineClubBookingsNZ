@@ -1,6 +1,8 @@
 import { NextRequest } from "next/server";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PrismaClient } from "@prisma/client";
+import { postOrganiserExtraReceipts } from "@/lib/member-money/doors";
+import { ORGANISER_EXTRA_RECEIPT_REASON } from "@/lib/organiser-extra-state";
 import { postBookingReceipts, postHandBackObligation, postMemberMergeTransfer, postRefundObligation, withdrawRefundObligation } from "@/lib/member-money/doors";
 import { buildLateCaptureApprovalRefundRecoveryIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { HAND_BACK_CENSUS_CLASSES, memberMoneyEventKeys, postMemberMoneyEvent, readBookingReceiptCensus, readBookingRefundCensus } from "@/lib/member-money";
@@ -49,7 +51,7 @@ let resolution: typeof import("@/lib/manual-refund-task-resolution");
 let sequence = 0;
 
 /** A booking paid $100.00 by internet banking, its R01 and receipt in the journal, cancelled keeping $20.00. */
-async function cancelledBankBooking() {
+async function cancelledBankBooking(extra?: "M6a" | "M4b") {
   const id = `${PREFIX}${++sequence}`;
   const where = { bookingId: id, lodgeId: names.lodgeId };
   await createHistoryBooking(db, names, id, { payment: { amountCents: 10_000, source: "INTERNET_BANKING" } });
@@ -60,11 +62,15 @@ async function cancelledBankBooking() {
       { type: "amount", account: "MEMBER_RECEIVABLE", side: "DEBIT", amountCents: 10_000, booking: where, debtor: { kind: "MEMBER", memberId: names.memberId }, obligationKey: memberMoneyEventKeys.bookingCharge(id), evidence: {} },
       { type: "revenue", account: "BOOKING_REVENUE", side: "CREDIT", grossCents: 10_000, booking: where, chargeIdentity: `booking:${id}:test`, taxAnchorDate: MEMBER_MONEY_TEST_TAX_ANCHOR, evidence: {} },
     ] }));
-  const row = await db.paymentTransaction.create({ data: { paymentId: `${id}-payment`, source: "INTERNET_BANKING", kind: "PRIMARY", status: "SUCCEEDED", amountCents: 10_000 } });
+  const row = await db.paymentTransaction.create({ data: { paymentId: `${id}-payment`, source: "INTERNET_BANKING", kind: "PRIMARY", status: "SUCCEEDED", amountCents: 10_000,
+    xeroInvoiceId: extra ? `${id}-invoice` : null, reason: extra === "M6a" ? ORGANISER_EXTRA_RECEIPT_REASON : null } });
   await db.$transaction(async (tx) => {
-    await tx.payment.update({ where: { id: `${id}-payment` }, data: { status: "SUCCEEDED", manuallyMarkedPaidAt: new Date(context.effectiveAt), manuallyMarkedPaidByMemberId: names.officerId } });
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+    await tx.payment.update({ where: { id: `${id}-payment` }, data: { status: "SUCCEEDED", ...(!extra && { manuallyMarkedPaidAt: new Date(context.effectiveAt), manuallyMarkedPaidByMemberId: names.officerId }) } });
     await syncBookingLedgerSettlements({ paymentId: `${id}-payment`, store: tx });
-    await postBookingReceipts(tx, context, { paymentId: `${id}-payment`, decision: { transactionIds: [row.id], collect: true } });
+    if (extra === "M6a") await postOrganiserExtraReceipts(tx, context, { paymentId: `${id}-payment`, transactionIds: [row.id], invoice: { invoiceID: `${id}-invoice` } });
+    else await postBookingReceipts(tx, context, { paymentId: `${id}-payment`, decision: { transactionIds: [row.id], collect: true } });
+    if (extra === "M4b") await tx.paymentTransaction.update({ where: { id: row.id }, data: { reason: ORGANISER_EXTRA_RECEIPT_REASON } });
   });
   await db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
@@ -165,6 +171,13 @@ async function cleanup() {
     if (!db) return;
     await cleanup();
   }, 60_000);
+
+  it.each(["M4b", "M6a"] as const)("Mark paid funds the hand-back from the extra row's %s receipt", async (generation) => {
+    const id = await cancelledBankBooking(generation);
+    const task = await raiseHandBack(id);
+    await markPaid(task);
+    expect(await family(id, memberMoneyEventKeys.refundObligation("hand-back", task))).toMatchObject({ funded: 8_000, paid: 8_000 });
+  });
 
   it("a refused dismissal leaves the task OPEN and its R05 open, writing nothing; Mark paid then posts R14 applied to that R05", async () => {
     const id = await cancelledBankBooking();

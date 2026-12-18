@@ -87,6 +87,7 @@ describe("syncGroupSettlementForPaidInvoice (#3642)", () => {
 
     expect(mocks.applyFromInvoice).toHaveBeenCalledWith("xinv_1", CLUB_FORMAT_TEST, {
       collectedCents: 60000,
+      receiptDate: "2026-07-02",
     });
     expect(result).toMatchObject({ settledGroupSettlements: 1, settledChildBookings: 2 });
   });

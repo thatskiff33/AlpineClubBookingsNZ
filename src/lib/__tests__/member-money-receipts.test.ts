@@ -13,7 +13,7 @@ import { bookingReceiptEventKey, readMergedDebtorBalances, receiptFactContext, t
 import { memberMoneyApplicationKeys } from "@/lib/member-money/internal/keys";
 import type { BookingJournalContext } from "@/lib/member-money/internal/journal-activity";
 import { readBookingReceiptCensus, receiptPopulationPaymentIds } from "@/lib/member-money/internal/receipt-census";
-import { ORGANISER_SHARE_RECEIPT_REASON } from "@/lib/organiser-extra-state";
+import { ORGANISER_EXTRA_RECEIPT_REASON, ORGANISER_SHARE_RECEIPT_REASON } from "@/lib/organiser-extra-state";
 import { MemberMoneyMemoryDb } from "./support/member-money-memory-db";
 import { memberMoneyTestContext, MEMBER_MONEY_TEST_TAX_ANCHOR } from "./support/member-money-fixtures";
 
@@ -182,6 +182,20 @@ describe("M4b receipt hook: posting", () => {
     expect(await postBookingReceipts(outside.tx, context, { paymentId: "missing" })).toBe(0);
     expect(b.db.rows("memberMoneyEvent", { kind: "RECEIPT" })).toEqual([]);
   });
+
+  it.each([ORGANISER_SHARE_RECEIPT_REASON, ORGANISER_EXTRA_RECEIPT_REASON])(
+    "excludes organiser reason %s from both booking posting and its census",
+    async (reason) => {
+      const b = await setup();
+      const cash = b.cash(2_000, "BANK_RECEIPT", { reason });
+      expect(await b.post({ transactionIds: [cash.row.id], collect: true })).toBe(0);
+      expect(b.db.rows("memberMoneyEvent", { kind: "RECEIPT" })).toEqual([]);
+      expect(await b.census()).toEqual([]);
+      // A missing legacy line must not make an organiser transaction an ordinary receipt either.
+      b.db.tables.bookingLedgerLine = [];
+      expect(await b.census()).toEqual([]);
+    },
+  );
 
   // #5290: card money Stripe has no record of is still a receipt, keyed by its row, so a hand-back can be funded from it.
   it("keys a card line by its intent, or by its row when the transaction names no intent", async () => {

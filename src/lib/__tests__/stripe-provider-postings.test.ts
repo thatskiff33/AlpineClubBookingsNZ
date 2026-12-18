@@ -19,7 +19,7 @@ vi.mock("@/lib/member-money/doors", () => ({
 }));
 vi.mock("@/lib/stripe-balance-classification", async () => {
   const actual = (await vi.importActual("@/lib/stripe-balance-classification")) as typeof import("@/lib/stripe-balance-classification");
-  return { ...actual, readStripeClassificationIds: async () => ({ unrecognisedPaymentIds: new Set(), disputeIds: new Set() }) };
+  return { ...actual, readStripeClassificationIds: async () => ({ unrecognisedPaymentIds: new Set(), groupReceiptKeys: new Map([["pi-group", "group-receipt:settlement-1"]]), disputeIds: new Set() }) };
 });
 
 import { MemberMoneyPlanError, MemberMoneyPostingConflictError, memberMoneyEventKeys } from "@/lib/member-money";
@@ -84,6 +84,22 @@ describe("postStripeProviderFacts while the switch is off (#4520)", () => {
     mockPost.mockResolvedValue({ replayed: false });
     await expect(postStripeProviderFacts()).resolves.toMatchObject({ outcome: "posted", posted: { payouts: 1 } });
     expect(contextAt).toHaveBeenCalledWith(expect.anything(), "PAYOUT");
+  });
+
+  it("posts a group capture's fee against its one receipt, then replays without another fee", async () => {
+    const group = memberMoneyEventKeys.groupReceipt("settlement-1");
+    const fact = { id: "fee-group", type: "charge", reportingCategory: "charge", amountCents: 5000,
+      feeCents: 190, netCents: 4810, currency: "nzd", feeDetails: [], sourceId: null,
+      paymentIntentId: "pi-group", stripeRefundId: null, payoutId: null,
+      stripeCreatedAt: new Date("2026-07-01T00:00:00.000Z"), kind: "FEE" } as StripeProviderFact;
+    mockSwitch.mockResolvedValue({ enabled: true, payoutsFrom: null });
+    mockClock.mockResolvedValue({ inactive: null, currency: "NZD", contextAt: () => ({ currency: "NZD" }) });
+    mockRead.mockResolvedValue({ facts: [fact], truncated: false, journalledEventKeys: new Set([group]), reversedEventKeys: new Set() });
+    mockPost.mockResolvedValueOnce({ replayed: false }).mockResolvedValueOnce({ replayed: true });
+    await expect(postStripeProviderFacts()).resolves.toMatchObject({ outcome: "posted", posted: { fees: 1 }, skipped: [] });
+    await expect(postStripeProviderFacts()).resolves.toMatchObject({ outcome: "posted", posted: { fees: 0 }, skipped: [] });
+    expect(mockPost).toHaveBeenCalledTimes(2);
+    expect(mockPost).toHaveBeenCalledWith(expect.anything(), expect.anything(), fact);
   });
 
   it("does not count a replay as a new posting", async () => {

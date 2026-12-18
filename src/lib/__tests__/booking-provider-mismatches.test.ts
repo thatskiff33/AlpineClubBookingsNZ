@@ -45,7 +45,12 @@ function makeDeps(overrides: {
   /** #3635: an officer resolved the create in Xero. Defaults to none. */
   resolvedInvoiceCreate?: boolean;
   /** #3635 round 4: the refund-note gap; defaults to "nothing resolved". */
-  refundGap?: { uncoveredCents: number; resolvedInXeroCents: number };
+  refundGap?: {
+    cashRefundCents?: number;
+    coveredCents?: number;
+    uncoveredCents: number;
+    resolvedInXeroCents: number;
+  };
 }) {
   const booking =
     overrides.booking === null ? null : bookingRecord(overrides.booking ?? {});
@@ -131,6 +136,49 @@ describe("getBookingProviderMismatches", () => {
     const mismatches = await getBookingProviderMismatches("booking-1", { deps });
 
     expect(mismatches.map((mismatch) => mismatch.id)).toEqual([expected]);
+  });
+
+  describe("a refund note is pending only for refunded card cash no note covers", () => {
+    // The gate the booking page reads before it asks for the gap: a cancelled
+    // card payment with an invoice, money handed back, and no note on the payment.
+    const cancelledWithoutRefundNote = {
+      status: "CANCELLED",
+      payment: {
+        id: "payment-1",
+        source: "STRIPE",
+        refundedAmountCents: 19500,
+        xeroInvoiceId: "inv-1",
+        xeroRefundCreditNoteId: null,
+      },
+    };
+
+    it.each([
+      [
+        // `INV-PAY-050`: the refunded-amount mirror counts account credit too,
+        // so the gate passes although no card money went back (#2902).
+        "the whole cancellation went to account credit",
+        { cashRefundCents: 0, coveredCents: 0, uncoveredCents: 0, resolvedInXeroCents: 0 },
+      ],
+      [
+        "live notes cover the card refund and only the payment's note field is empty",
+        { cashRefundCents: 19500, coveredCents: 19500, uncoveredCents: 0, resolvedInXeroCents: 0 },
+      ],
+    ])("shows nothing when %s", async (_case, refundGap) => {
+      const deps = makeDeps({ refundGap, booking: cancelledWithoutRefundNote });
+
+      expect(await getBookingProviderMismatches("booking-1", { deps })).toEqual([]);
+    });
+
+    it("still says pending for a part card refund no note covers", async () => {
+      const deps = makeDeps({
+        refundGap: { cashRefundCents: 5000, coveredCents: 0, uncoveredCents: 5000, resolvedInXeroCents: 0 },
+        booking: cancelledWithoutRefundNote,
+      });
+
+      const mismatches = await getBookingProviderMismatches("booking-1", { deps });
+
+      expect(mismatches.map((mismatch) => mismatch.id)).toEqual(["xero-credit-note-pending"]);
+    });
   });
 
   it("stays quiet for a paid booking with invoice evidence", async () => {

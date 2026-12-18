@@ -561,7 +561,9 @@ invoice creation and app email delivery happen outside these transactions.
 
 `syncOrganiserExtraInvoiceCash` takes global then the child's Payment row,
 materialises its original combined-invoice share before introducing extra cash
-transactions, and records only the cash delta. Cancellation and reduction
+transactions, and records only the cash delta. The M6a receipt door uses this same
+transaction and row after the legacy settlement sync. Its posting context is
+resolved before the transaction (`INV-LOCK-004`). Cancellation and reduction
 planners reserve waived amounts and invoice-specific refund notes under their
 existing global claims; group cancellation freezes this plan under global and
 re-reads each Payment under its row lock. Raced cash's compensating
@@ -575,6 +577,16 @@ waiver is reserved against it. The supplementary enqueue refuses a change so
 retired under its anchor key, and the create re-asks in a short transaction
 holding that key alone, just before its Xero call, so neither an edit's
 after-commit re-enqueue nor an officer's retry raises it.
+
+The M6a door (`postOrganiserExtraReceipts`) reads the booking's owner without
+the Booking row lock, as the M4b door does. Member merge takes no `lock(1)` and
+never waits for a Payment row, so one can commit beside an earlier call. Before
+posting, the door moves any balance a merge left on a former owner for the
+payment's later-invoice receipts and their reversals, under either receipt key.
+The receipt catch-up's `--execute` makes the same repair through
+`postBookingReceipts` under the Payment row alone, without `lock(1)`. It writes
+only exact residue transfers, each keyed by its event, so a replay or a race
+with the door posts each once.
 The group cancel records each child's refund on its payment rows under the
 child's claim (global, then the Payment row in `applyLocalRefundAllocation`).
 These new sites are registered under `INV-LOCK-003`; no new advisory namespace
@@ -7897,6 +7909,12 @@ confirmation includes), the last merges touching these writers.
 
 ## Member-money applications and refund reservations: the booking's Payment row (#4691)
 
+M6a posts a combined card or bank receipt after the children's charges, inside
+the group settle's existing global and lodge locks. The settle has already
+written the children's Payment rows. Collection uses those same rows, in
+booking-id order, without a new advisory key or Booking row lock. Receipt,
+share links and applications commit or roll back with the settle.
+
 Ledger M4a adds no advisory key (`INV-LOCK-001`, `INV-LOCK-002`). One participant
 joins an existing row lock (`INV-LOCK-003`): `lockMemberMoneyPayment`
 (`src/lib/member-money/internal/application-read.ts`) takes the booking's
@@ -7934,6 +7952,15 @@ cancelled-primary capture take only Payment. The cancelled-primary upsert and
 the formerly unlocked superseded-success write now enclose their legacy write
 and receipt in one Payment-row transaction. No new advisory key or provider call
 is introduced. Settings and timezone resolve before transactions.
+
+M6a moves later-invoice cash out of this hook to its own door, which holds
+`lock(1)` then the Payment row and reads the owner the same way, without locking
+Booking. `postBookingReceipts` no longer posts or reverses those rows. From the
+receipt catch-up's `--execute` only (`repairExtraResidue`), it still moves a
+balance a merge left on a former owner for a later-invoice receipt already
+posted and its reversal: a Payment-row writer without `lock(1)`, as this hook's
+own residue moves are, and exact per event, so the door and the catch-up cannot
+post one move twice.
 
 Each decision the hook acts on is read under the Payment row, never before it:
 

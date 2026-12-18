@@ -82,6 +82,7 @@
  * enough to move the day.
  */
 
+import type { Invoice } from "xero-node";
 import {
   calendarDateOfDateOnlyInstant,
   clubCalendarDateOf,
@@ -227,6 +228,11 @@ export function xeroCalendarDate(value: unknown): CalendarDate | null {
  */
 export function xeroCalendarDateText(value: unknown): string | null {
   return xeroCalendarDate(value);
+}
+
+export function paidInvoiceReceiptDate(invoice: Invoice): CalendarDate | null {
+  return xeroCalendarDate(invoice.fullyPaidOnDate)
+    ?? (invoice.payments?.length === 1 ? xeroCalendarDate(invoice.payments[0]?.date) : null);
 }
 
 /**
