@@ -19,14 +19,31 @@
  *
  * WHAT THE LINE MAY NEVER SAY. No record ids, no personal fields, no tool arguments,
  * no row contents. It names WHERE evidence came from and WHAT was missing from it —
- * `DIAGNOSTICS_EVIDENCE_STATE_DESCRIPTIONS` and the registry's own tool labels are the
+ * the registry's own tool labels and the control labels in `consent-copy.ts` are the
  * only text sources, and both are server-owned.
+ *
+ * WHEN SOMETHING WAS HELD BACK, THE LINE NAMES THE CONTROL THAT WOULD ALLOW IT (owner
+ * decision, 18 Dec 2026, ALP-945). "Some evidence was not read because this question
+ * did not include it" was honest and left the operator to work out which of three
+ * controls it meant. Each caveat now quotes one control by the label constant the
+ * panel renders (`INV-SSOT`): the personal-details tick, the record button, the
+ * search tick. A caveat that retyped a label would drift from the checkbox the day
+ * either was reworded.
  */
 
 import "server-only";
 
 import type { DiagnosticCaseSummary } from "../case/case";
 import type { DiagnosticsEvidenceState } from "../case/states";
+import {
+  DIAGNOSTICS_CONSENT_COPY,
+  DIAGNOSTICS_MEMBER_NO_BUTTON_HINT,
+  DIAGNOSTICS_RECORD_BUTTON_LABEL,
+} from "../consent-copy";
+import {
+  DIAGNOSTICS_NO_TOOLS_AVAILABLE_NOTICE,
+  type DiagnosticsWithheldSummary,
+} from "../tools/definitions";
 import { diagnosticsToolRequiresProviderCheck } from "../tools/registry";
 import type { DiagnosticsAskProvenance, DiagnosticsAskSource } from "./contract";
 import { must } from "@/lib/indexed-access";
@@ -99,10 +116,47 @@ function agoPhrase(observedAt: string, now: Date): string {
   return hours === 1 ? "an hour ago" : `${hours} hours ago`;
 }
 
+/**
+ * The caveats that name a consent control, each built from that control's shared
+ * label. Exported so the tests compare the line against the same constants rather
+ * than against a retyped sentence.
+ */
+export const DIAGNOSTICS_PROVENANCE_CAVEATS = {
+  personalDetailsWithheld: `names, email addresses and typed text were not read — tick “${DIAGNOSTICS_CONSENT_COPY.record.label}” to include them`,
+  /** A record outside the question was refused, on a page whose rows have record buttons. */
+  recordNotIncluded: `a record that is not part of this question was not read — choose it with its “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button to include it (${DIAGNOSTICS_MEMBER_NO_BUTTON_HINT})`,
+  /** The same refusal, asked from a page with no record button to send the operator to. */
+  recordNotIncludedElsewhere: `a record that is not part of this question was not read — to include it, ask from a list that has an “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button for it (${DIAGNOSTICS_MEMBER_NO_BUTTON_HINT})`,
+  searchWithheld: `a search was not run — tick “${DIAGNOSTICS_CONSENT_COPY.search.label}” to allow it`,
+  /** No record on the question: the page has record buttons, and search could be ticked. */
+  noRecordChosenButtonOrSearch: `no record was chosen, so no record's data was read — choose one with its “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button, or tick “${DIAGNOSTICS_CONSENT_COPY.search.label}”`,
+  /** No record on the question, and this caller has no search to tick. */
+  noRecordChosenButton: `no record was chosen, so no record's data was read — choose one with its “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button`,
+  /** No record on the question, asked from a page with no record button. */
+  noRecordChosenSearch: `no record was chosen, so no record's data was read — tick “${DIAGNOSTICS_CONSENT_COPY.search.label}”, or ask from a list that has an “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button`,
+  /** No record, no record button on this page, and this caller has no search to tick. */
+  noRecordChosenElsewhere: `no record was chosen, so no record's data was read — ask from a list that has an “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button`,
+} as const;
+
+/** "1 record found by search joined this question", pluralised. */
+export function diagnosticsSearchJoinedCaveat(count: number): string {
+  return count === 1
+    ? "1 record found by search joined this question"
+    : `${count} records found by search joined this question`;
+}
+
 export interface BuildDiagnosticsProvenanceInput {
   sources: readonly DiagnosticsAskSource[];
   summary: DiagnosticCaseSummary;
   roundsUsed: number;
+  /**
+   * What the definition list withheld from this question before the model saw it
+   * (ALP-945). Optional so a caller with no question-level state — a blocked request
+   * that never built a ledger — still gets an honest line about what it does have.
+   */
+  withheld?: DiagnosticsWithheldSummary;
+  /** How many records an exact search added to this question's ledger (ALP-945). */
+  searchJoinedCount?: number;
   /** Injected so the phrasing is deterministic under test. */
   now?: Date;
 }
@@ -125,7 +179,10 @@ export function buildDiagnosticsProvenance(
   const read = readSources(sources);
 
   const hasPermissionWithheld = input.summary.withheldAreas.length > 0;
+  const hasPersonalDetailsWithheld = input.summary.hasPersonalDetailsWithheld;
   const hasConsentWithheld = input.summary.hasConsentWithheld;
+  const withheld = input.withheld;
+  const searchJoinedCount = Math.max(0, Math.trunc(input.searchJoinedCount ?? 0));
   const hasSearchWithheld = input.summary.hasSearchWithheld;
   const hasPartialEvidence = sources.some((source) => isPartialState(source.state));
   const hasStaleEvidence = sources.some((source) => isStaleState(source.state));
@@ -143,8 +200,14 @@ export function buildDiagnosticsProvenance(
   // Anything withheld at all — including a locked-out actor, which
   // `summariseDiagnosticCase` counts in `hasWithheldEvidence` but in none of the three
   // specific flags, so testing only those three would drop it from the line.
+  //
+  // `noDataAccess` is a caveat too (ALP-945): every data tool was withheld for want of
+  // an area, before the model could ask for one. `noRecordChosen` deliberately is NOT:
+  // asking a general question with no record is the ordinary case, the line says so in
+  // words, and a warning mark on every such answer would teach operators to ignore it.
   const hasCaveat =
     input.summary.hasWithheldEvidence ||
+    withheld?.noDataAccess === true ||
     hasPartialEvidence ||
     hasStaleEvidence ||
     hasProviderCheckRequired ||
@@ -156,11 +219,19 @@ export function buildDiagnosticsProvenance(
     );
 
   const parts: string[] = [];
+  // The opening sentence is itself the caveat when the caller's areas reach no data
+  // tool: it says what the answer rests on and who can change that.
+  const opensWithNoDataAccess =
+    read.length === 0 && sources.length === 0 && withheld?.noDataAccess === true;
 
   if (read.length === 0) {
     parts.push(
       sources.length === 0
-        ? "No live data was read — this answer is based on the deployed code and the page you are on"
+        ? opensWithNoDataAccess
+          ? // The registry's own sentence, verbatim and whole. Its full stop is dropped
+            // because the line adds its own.
+            DIAGNOSTICS_NO_TOOLS_AVAILABLE_NOTICE.replace(/\.$/, "")
+          : "No live data was read — this answer is based on the deployed code and the page you are on"
         : "No live data could be read for this answer",
     );
   } else {
@@ -180,20 +251,52 @@ export function buildDiagnosticsProvenance(
     parts.push(`Read from ${named}, ${agoPhrase(latest, now)}`);
   }
 
-  // THE CAVEATS. Each names its own remedy's subject, because the three have three
-  // different fixes and `states.ts` is emphatic that merging them misdirects the
-  // operator: an area is asked for, a record is selected, a tick is ticked.
+  // THE CAVEATS. Each names its own remedy's subject, because they have different
+  // fixes and `states.ts` is emphatic that merging them misdirects the operator: an
+  // area is asked for, a record is chosen, a tick is ticked.
   const caveats: string[] = [];
   if (hasPermissionWithheld) {
     caveats.push(
       `some evidence could not be read with your admin access (${input.summary.withheldAreas.join(", ")})`,
     );
   }
+  if (hasPersonalDetailsWithheld) {
+    caveats.push(DIAGNOSTICS_PROVENANCE_CAVEATS.personalDetailsWithheld);
+  }
   if (hasConsentWithheld) {
-    caveats.push("some evidence was not read because this question did not include it");
+    // ONLY A PAGE THAT HAS THE BUTTON IS TOLD TO PRESS IT (ALP-945 review). A member's
+    // own page seeds its record from the address and has no row buttons, so "choose
+    // it with its button" there names a control that is not on the screen. A caller
+    // with no page state gets the wording that is true on every page.
+    caveats.push(
+      withheld?.pageHasRecordButton === true
+        ? DIAGNOSTICS_PROVENANCE_CAVEATS.recordNotIncluded
+        : DIAGNOSTICS_PROVENANCE_CAVEATS.recordNotIncludedElsewhere,
+    );
   }
   if (hasSearchWithheld) {
-    caveats.push("a search was not allowed on this question");
+    caveats.push(DIAGNOSTICS_PROVENANCE_CAVEATS.searchWithheld);
+  }
+  // NOTHING WAS REFUSED, BECAUSE NOTHING COULD BE ASKED FOR (ALP-945). With no record
+  // on the question and search off, the per-record tools are not offered at all, so
+  // no refusal ever reaches the case — and an answer from the deployed code alone
+  // used to give the operator no hint that choosing a record would have got them a
+  // real one. It names only controls this caller and this page actually have.
+  if (withheld?.noRecordChosen && !withheld.noDataAccess) {
+    caveats.push(
+      withheld.pageHasRecordButton
+        ? withheld.searchOff
+          ? DIAGNOSTICS_PROVENANCE_CAVEATS.noRecordChosenButtonOrSearch
+          : DIAGNOSTICS_PROVENANCE_CAVEATS.noRecordChosenButton
+        : withheld.searchOff
+          ? DIAGNOSTICS_PROVENANCE_CAVEATS.noRecordChosenSearch
+          : DIAGNOSTICS_PROVENANCE_CAVEATS.noRecordChosenElsewhere,
+    );
+  }
+  // A COUNT, NEVER WHICH. With search on it is the assistant that picks which
+  // exactly-searched record to read, so the operator is told that it did.
+  if (searchJoinedCount > 0) {
+    caveats.push(diagnosticsSearchJoinedCaveat(searchJoinedCount));
   }
   if (hasPartialEvidence) {
     caveats.push("part of a longer result was left out");
@@ -214,7 +317,7 @@ export function buildDiagnosticsProvenance(
   // A withheld source that is none of the above — a locked-out actor, an unconfigured
   // deployment, a tool that failed. Named generically rather than left silent: D10's
   // rule is about the EXISTENCE of a caveat reaching the collapsed line.
-  if (caveats.length === 0 && hasCaveat) {
+  if (caveats.length === 0 && hasCaveat && !opensWithNoDataAccess) {
     caveats.push("some evidence could not be gathered");
   }
 
@@ -227,8 +330,10 @@ export function buildDiagnosticsProvenance(
     line,
     hasCaveat,
     hasPermissionWithheld,
+    hasPersonalDetailsWithheld,
     hasConsentWithheld,
     hasSearchWithheld,
+    searchJoinedCount,
     hasPartialEvidence,
     hasStaleEvidence,
     hasProviderCheckRequired,

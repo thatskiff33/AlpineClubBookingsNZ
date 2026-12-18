@@ -33,6 +33,7 @@ import { describe, expect, it } from "vitest";
 import { AUDIT_CORRELATION_DOMAIN_AREAS } from "@/lib/audit-categories";
 import * as paymentRecoveryKeys from "@/lib/payment-recovery-keys";
 
+import { DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX } from "../../../consent-copy";
 import { SELECT_GRANTS } from "../../provision-role";
 import { renderToolResultEvidenceBlock } from "../../render";
 import {
@@ -1356,5 +1357,35 @@ describe("AID-6C finance pack: the recovery scenario catalogue (#4076)", () => {
     expect(sqlCases).toEqual(
       RECOVERY_SCENARIO_CATALOGUE.map(({ prefix, code }) => [prefix, code]),
     );
+  });
+});
+
+describe("the payment search tells the model what a hit lets it read next (ALP-945)", () => {
+  const find = (id: string) => DIAGNOSTICS_TOOLS.find((entry) => entry.id === id);
+
+  it("says which hits can be read by the other finance tools, how many, and which cannot", () => {
+    const search = find(DIAGNOSTICS_FINANCE_PAYMENT_SEARCH_TOOL_ID);
+    expect(search?.description).toContain(
+      "A payment found by any of these except an internet-banking reference can then be read by the other finance tools",
+    );
+    expect(search?.description).toContain(
+      `at most ${DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX} records found by search per question`,
+    );
+    expect(search?.description).toContain(
+      "a payment found by an internet-banking reference CANNOT",
+    );
+    // The search returns a booking id too. Only the payment joins.
+    expect(search?.description).toContain("It is the PAYMENT that joins, not its booking");
+    expect(search?.searchHitRefs?.field).toBe("paymentRef");
+    expect(search?.searchHitRefs?.kind).toBe("payment");
+    // The payer typed the internet-banking reference; a hit found by it names nobody.
+    expect(search?.searchHitRefs?.exactArms).not.toContain("bank_reference");
+  });
+
+  it("lets no hit of the amount search join", () => {
+    // An amount names every payment of that size.
+    const amount = find(DIAGNOSTICS_FINANCE_AMOUNT_SEARCH_TOOL_ID);
+    expect(amount?.operatorOnly).toBe(true);
+    expect(amount?.searchHitRefs).toBeUndefined();
   });
 });

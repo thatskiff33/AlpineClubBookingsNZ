@@ -15,7 +15,11 @@ import { describe, expect, it } from "vitest";
 
 import type { AdminPermissionArea } from "@/lib/admin-permissions";
 
-import { DIAGNOSTICS_TOOL_CONSENT_COPY } from "../../tools/consent";
+import {
+  DIAGNOSTICS_CONSENT_COPY,
+  DIAGNOSTICS_MEMBER_NO_BUTTON_HINT,
+  DIAGNOSTICS_RECORD_BUTTON_LABEL,
+} from "../../consent-copy";
 import {
   DIAGNOSTICS_TOOL_FAILURE_MESSAGES,
   DIAGNOSTICS_TOOL_SCHEMA_VERSION,
@@ -34,6 +38,7 @@ import {
   DIAGNOSTICS_EVIDENCE_STATE_DESCRIPTIONS,
   evidenceStateForToolResult,
   isConsentWithheldEvidenceState,
+  isPersonalDetailsWithheldEvidenceState,
   isSearchWithheldEvidenceState,
   isWithheldEvidenceState,
   worstEvidenceState,
@@ -207,6 +212,7 @@ describe("evidence states (#2375)", () => {
     const withheld = [
       "permission_denied",
       "actor_blocked",
+      "personal_details_required",
       "consent_required",
       "search_consent_required",
     ];
@@ -227,7 +233,7 @@ describe("evidence states (#2375)", () => {
     // and telling an operator who holds every relevant area to go and do that is both
     // false and unactionable — so `isConsentWithheldEvidenceState` is the finer test
     // every caller naming a remedy has to make.
-    expect(evidenceStateForToolResult(failure("sensitive_consent_required"))).toBe(
+    expect(evidenceStateForToolResult(failure("record_not_included"))).toBe(
       "consent_required",
     );
     expect(isWithheldEvidenceState("consent_required")).toBe(true);
@@ -260,36 +266,76 @@ describe("evidence states (#2375)", () => {
     ).toContain("search");
   });
 
-  it("names both consent controls and asserts neither cause (#2785 delta review)", () => {
-    // Four causes land on this one state — no record could be resolved, the record is
-    // outside the investigation, the operator selected the record and left the
-    // personal-details box unticked, and the non-personal `record_not_included` — and
-    // the state cannot tell them apart. The first version of this sentence asserted
-    // one of them ("this question does not include the record it is about"), which
-    // reads as a flat falsehood to the operator who can see the record they selected,
-    // and sends them back to the record picker while the control that would actually
-    // fix it goes unnamed. So it names both and claims neither.
-    const description = DIAGNOSTICS_EVIDENCE_STATE_DESCRIPTIONS.consent_required;
-    expect(description).toContain("either");
-    expect(description).toContain("Select the record");
-    // The tick is named with the words the operator will actually see on it, so the
-    // sentence and the checkbox cannot drift apart.
-    expect(description).toContain(DIAGNOSTICS_TOOL_CONSENT_COPY.record.label);
-    // And the executor's own message for the reason underneath says the same thing:
-    // the two are read by the same operator, one in the transcript and one in the
-    // evidence block.
-    const message =
-      DIAGNOSTICS_TOOL_FAILURE_MESSAGES.sensitive_consent_required;
-    expect(message).toContain("personal-details box");
-    expect(message).not.toMatch(/this question does not include the record/);
+  it("gives the unticked personal-details box its OWN state (ALP-945)", () => {
+    // Until the owner's decision of 18 Dec 2026 this and `consent_required` were one
+    // state with four causes, and its sentence had to name both controls and assert
+    // neither. The record is now checked first and the tick second, so each refusal
+    // has one cause, one state and one remedy.
+    expect(evidenceStateForToolResult(failure("sensitive_consent_required"))).toBe(
+      "personal_details_required",
+    );
+    expect(isWithheldEvidenceState("personal_details_required")).toBe(true);
+    expect(
+      isPersonalDetailsWithheldEvidenceState("personal_details_required"),
+    ).toBe(true);
+    expect(isConsentWithheldEvidenceState("personal_details_required")).toBe(false);
+    for (const state of DIAGNOSTICS_EVIDENCE_STATES) {
+      if (state === "personal_details_required") continue;
+      expect(isPersonalDetailsWithheldEvidenceState(state), state).toBe(false);
+    }
   });
 
-  it("sends a per-record refusal of a NON-personal entry to the same remedy (#2785 review)", () => {
-    // `record_not_included` and `sensitive_consent_required` differ in what the entry
-    // would have returned — codes and instants versus personal details — and the
-    // operator's move for both is identical: select the record.
+  it("names the ONE control each withholding needs, in the control's own words (ALP-945)", () => {
+    // Each sentence quotes the label the operator will actually see, read from the
+    // one module that owns it, so the sentence and the control cannot drift apart —
+    // and no sentence sends the operator to a control that would not help.
+    const descriptions = DIAGNOSTICS_EVIDENCE_STATE_DESCRIPTIONS;
+    const tick = DIAGNOSTICS_CONSENT_COPY.record.label;
+    const button = DIAGNOSTICS_RECORD_BUTTON_LABEL;
+    const search = DIAGNOSTICS_CONSENT_COPY.search.label;
+
+    expect(descriptions.personal_details_required).toContain(tick);
+    expect(descriptions.personal_details_required).not.toContain(button);
+    expect(descriptions.consent_required).toContain(button);
+    expect(descriptions.consent_required).not.toContain(tick);
+    expect(descriptions.search_consent_required).toContain(search);
+
+    // The executor's own messages for the reasons underneath say the same thing: the
+    // two are read by the same operator, one in the transcript and one in the
+    // evidence block.
+    const messages = DIAGNOSTICS_TOOL_FAILURE_MESSAGES;
+    expect(messages.sensitive_consent_required).toContain(tick);
+    expect(messages.sensitive_consent_required).not.toContain(button);
+    expect(messages.record_not_included).toContain(button);
+    expect(messages.record_not_included).not.toContain(tick);
+    expect(messages.operator_action_required).toContain(search);
+
+    // A member has no record button on any list, so both sentences also say how a
+    // member is included: without it they send the operator to a button that does
+    // not exist.
+    expect(descriptions.consent_required).toContain(DIAGNOSTICS_MEMBER_NO_BUTTON_HINT);
+    expect(messages.record_not_included).toContain(DIAGNOSTICS_MEMBER_NO_BUTTON_HINT);
+  });
+
+  it("says a record refusal is about the RECORD whatever the entry returns (#2785 review)", () => {
+    // `record_not_included` is the refusal for a record outside the question, for a
+    // names entry and an identifiers entry alike: the operator's move is the same.
     expect(evidenceStateForToolResult(failure("record_not_included"))).toBe(
       "consent_required",
+    );
+  });
+
+  it("orders the unticked box as the lesser withholding", () => {
+    // The record was read; only its names were not. That is better than a record that
+    // could not be read at all, so a case holding both reports the record refusal.
+    expect(
+      worstEvidenceState("personal_details_required", "consent_required"),
+    ).toBe("consent_required");
+    expect(worstEvidenceState("ok", "personal_details_required")).toBe(
+      "personal_details_required",
+    );
+    expect(worstEvidenceState("personal_details_required", "not_found")).toBe(
+      "personal_details_required",
     );
   });
 
@@ -532,7 +578,7 @@ describe("diagnostic case (#2375)", () => {
     const diagnosticCase = createDiagnosticCase("booking.cannot_confirm");
     recordCaseEvidence(
       diagnosticCase,
-      failure("sensitive_consent_required", {
+      failure("record_not_included", {
         toolId: "diagnostics.booking_block_state",
         areasChecked: ["bookings", "membership"],
       }),
@@ -542,8 +588,31 @@ describe("diagnostic case (#2375)", () => {
     expect(summary.complete).toBe(false);
     expect(summary.hasWithheldEvidence).toBe(true);
     expect(summary.hasConsentWithheld).toBe(true);
+    expect(summary.hasPersonalDetailsWithheld).toBe(false);
     expect(summary.withheldAreas).toEqual([]);
     expect(summary.states).toEqual(["consent_required"]);
+  });
+
+  it("keeps an unticked personal-details box out of `withheldAreas` too (ALP-945)", () => {
+    // The same bug in the new state: the caller holds every area, and the summary
+    // must name the tick, not an area nobody denied them.
+    const diagnosticCase = createDiagnosticCase("booking.cannot_confirm");
+    recordCaseEvidence(
+      diagnosticCase,
+      failure("sensitive_consent_required", {
+        toolId: "diagnostics.booking_summary",
+        areasChecked: ["bookings", "membership"],
+      }),
+    );
+
+    const summary = summariseDiagnosticCase(diagnosticCase);
+    expect(summary.complete).toBe(false);
+    expect(summary.hasWithheldEvidence).toBe(true);
+    expect(summary.hasPersonalDetailsWithheld).toBe(true);
+    expect(summary.hasConsentWithheld).toBe(false);
+    expect(summary.hasSearchWithheld).toBe(false);
+    expect(summary.withheldAreas).toEqual([]);
+    expect(summary.states).toEqual(["personal_details_required"]);
   });
 
   it("reports a consent refusal and a permission denial as the different things they are", () => {
@@ -556,7 +625,7 @@ describe("diagnostic case (#2375)", () => {
     );
     recordCaseEvidence(
       diagnosticCase,
-      failure("sensitive_consent_required", {
+      failure("record_not_included", {
         toolId: "diagnostics.member_eligibility_state",
         areasChecked: ["membership"],
       }),

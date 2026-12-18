@@ -21,12 +21,14 @@ import {
  * avoid that UX cost." The panel SIZE is remembered per browser; the conversation is
  * not, and the difference is that one of them is evidence about people.
  *
- * THE TWO TICKS RESET AFTER EVERY QUESTION (owner decision D9, 12 Aug 2026). This is
- * the single most load-bearing line in the file, so it is stated plainly: the server
- * grants both permissions PER REQUEST, and a tick that stayed on would be the UI
- * claiming an authority the gate does not give it. The friction of re-ticking is the
- * decision, not a side effect of it — and it is also honest, because the operator
- * really is granting it again.
+ * THE TWO TICKS HOLD FOR THE CONVERSATION (owner decision, 18 Dec 2026, ALP-945,
+ * relaxing D9 of 12 Aug 2026). They used to reset after every question; re-ticking
+ * on each follow-up was the friction the owner removed. A ticked box now stays
+ * ticked until the operator clears it — by its own badge, or by "Start again",
+ * which clears both — and this hook sends it with every question until then.
+ *
+ * THE SERVER STILL GRANTS PER REQUEST and keeps nothing: the tick lives here, in tab
+ * memory, exactly as long as the conversation does. A reload loses both.
  */
 
 export type DiagnosticsMessageRole = "operator" | "assistant";
@@ -100,7 +102,11 @@ export interface UseDiagnosticsChat {
   pending: boolean;
   /** Milliseconds the in-flight question has been running. 0 when idle. */
   elapsedMs: number;
-  /** The two per-question ticks, and their setters. Both reset after every send. */
+  /**
+   * The two ticks, and their setters. Both hold for the conversation: a send does
+   * not change them, each badge's Clear sets its own to false, and `reset` clears
+   * both.
+   */
   allowPeopleSearch: boolean;
   setAllowPeopleSearch: (value: boolean) => void;
   allowRecordPersonalDetails: boolean;
@@ -214,9 +220,9 @@ export function useDiagnosticsChat(): UseDiagnosticsChat {
       const trimmed = question.trim();
       if (!trimmed || pendingRef.current || budgetExhausted) return;
 
-      // The ticks are captured for THIS request before anything can change them, and
-      // cleared below whatever the outcome. Reading them off state inside the response
-      // handler would re-read whatever the operator had toggled while waiting.
+      // The ticks are captured for THIS request before anything can change them: an
+      // operator who clears a badge while the answer is on its way changes the NEXT
+      // question, not this one.
       const askedWithPeopleSearch = allowPeopleSearch;
       const askedWithPersonalDetails = allowRecordPersonalDetails;
 
@@ -325,12 +331,10 @@ export function useDiagnosticsChat(): UseDiagnosticsChat {
       } finally {
         pendingRef.current = false;
         setPending(false);
-        // BOTH TICKS RESET, on every path including a failure (owner decision D9).
-        // Leaving them set after a refusal would be the worst version: the operator
-        // retries, and a permission they granted for a question that never ran is
-        // silently reused for the next one.
-        setAllowPeopleSearch(false);
-        setAllowRecordPersonalDetails(false);
+        // NEITHER TICK IS TOUCHED HERE, on any path (owner decision, 18 Dec 2026,
+        // ALP-945). D9 reset both after every send so a permission was never reused
+        // silently; they are now reused in the open, each one a badge on the panel
+        // with its own Clear, for as long as the conversation runs.
       }
     },
     [
@@ -342,6 +346,7 @@ export function useDiagnosticsChat(): UseDiagnosticsChat {
     ],
   );
 
+  // "Start again" ends the conversation, and the ticks were given for it.
   const reset = useCallback(() => {
     setMessages([]);
     setBudgetExhausted(false);

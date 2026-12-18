@@ -95,6 +95,7 @@ import { z } from "zod";
 import { deletedAccountSql } from "@/lib/deleted-account";
 
 import { BOOKING_REFERENCE_SHAPE, SHORT_BOOKING_ID_LENGTH } from "@/lib/booking-reference";
+import { DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX } from "../../consent-copy";
 import { defineDiagnosticsTool, type DiagnosticsToolEntry } from "../define";
 import {
   AID6B_BYTE_LIMIT,
@@ -391,7 +392,7 @@ const bookingSearch = defineDiagnosticsTool<BookingSearchArgs>({
   id: DIAGNOSTICS_BOOKING_SEARCH_TOOL_ID,
   source: "select_only_sql",
   label: "Find a booking",
-  description: `Finds a booking one of four ways: by its exact record id, by the eight-character booking reference a member sees on their confirmation, by the exact record id of the member who OWNS it, or by a lodge plus a first night and a short window (1d, 7d or 30d — 7d by default). Use it FIRST: every other booking tool needs the exact booking id this returns. Exact matches only — there are no partial, wildcard or blank searches, and it returns at most ${AID6B_SEARCH_ROW_LIMIT} rows, latest nights first. Each row carries the booking id and reference, the owner's member id (not their name — that needs membership access), the lodge id and name, the status, the check-in and check-out nights, the number of guests, the final price in integer cents, whether the party includes non-members, whether it is a linked child booking, the review and hosting-review state, the STORED whole-lodge-hold flag as it was requested, the admin-capacity-hold and capacity-override flags, and when it was deleted, created and last changed. The booking reference is NOT unique — if several rows come back, ask the operator which booking they mean rather than choosing one. ${AID6B_DESCRIPTION_TAIL}`,
+  description: `Finds a booking one of four ways: by its exact record id, by the eight-character booking reference a member sees on their confirmation, by the exact record id of the member who OWNS it, or by a lodge plus a first night and a short window (1d, 7d or 30d — 7d by default). A booking found by its exact record id or its booking reference can then be read by the other booking tools — at most ${DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX} records found by search per question, counting every search; a booking found by its owner or by lodge nights CANNOT, and neither can a booking this search did not return. Exact matches only — there are no partial, wildcard or blank searches, and it returns at most ${AID6B_SEARCH_ROW_LIMIT} rows, latest nights first. Each row carries the booking id and reference, the owner's member id (not their name — that needs membership access), the lodge id and name, the status, the check-in and check-out nights, the number of guests, the final price in integer cents, whether the party includes non-members, whether it is a linked child booking, the review and hosting-review state, the STORED whole-lodge-hold flag as it was requested, the admin-capacity-hold and capacity-override flags, and when it was deleted, created and last changed. The booking reference is NOT unique — if several rows come back, ask the operator which booking they mean rather than choosing one. ${AID6B_DESCRIPTION_TAIL}`,
   requiredAreas: ["bookings"],
   evidenceScope: `Bookings matching ONE exact identifier, or present at one lodge across a short window of nights. The lodge-night search is an OVERLAP test — it returns every booking PRESENT on those nights, including one that checked in earlier — and it is LIFECYCLE-INDEPENDENT: cancelled, bumped, waitlisted, draft and soft-deleted bookings all overlap those nights and are all returned. It is therefore NOT the population the capacity engine counts and must never be used to reason about how full a lodge is; diagnostics.booking_capacity_by_night is the authority for occupancy, spare beds and effective holds. A booking reference is only the first eight characters of the booking id and is NOT unique, so more than one row can legitimately match. wholeLodgeHoldFlagStored is the STORED REQUEST on the row and never a current effect: a cancelled, bumped, waitlisted or deleted booking can carry the flag and hold nothing, so never call it an active exclusive hold; diagnostics.booking_capacity_by_night reports the effective figure. ${AID6B_SCOPE_TAIL} ${AID6B_UNTRUSTED_EVIDENCE_DISCLOSURE}`,
   argsSchema: bookingSearchArgsSchema,
@@ -472,6 +473,16 @@ const bookingSearch = defineDiagnosticsTool<BookingSearchArgs>({
   // may run it only on a request where the operator ticked the people-search box
   // (owner decision, #2378 Q2, 11 Aug 2026).
   operatorOnly: true,
+  // A hit of an EXACT arm joins the question (owner decision, 18 Dec 2026, ALP-945):
+  // the term named one booking — or the few sharing a reference — so reading it is
+  // what the operator asked for. An owner or lodge-night search returns a LIST the
+  // term did not name, and none of it joins.
+  searchHitRefs: {
+    field: "bookingRef",
+    kind: "booking",
+    armArgKey: "kind",
+    exactArms: ["booking_id", "booking_reference"],
+  },
   /**
    * TWO OF THE FOUR BOOKING SEARCH ARMS ALSO MUST NOT REACH A DURABLE DIGEST, and
    * an earlier revision of this pack said the opposite for a reason that was
@@ -737,7 +748,7 @@ const memberSearch = defineDiagnosticsTool<MemberSearchArgs>({
   id: DIAGNOSTICS_MEMBER_SEARCH_TOOL_ID,
   source: "select_only_sql",
   label: "Find a member",
-  description: `Finds a member one of four ways: by their exact record id, by their exact email address, by the START of their given or family name (at least ${AID6B_MIN_NAME_SEARCH_CHARS} characters, case-insensitive), or by their mobile number. Use it FIRST: every other membership tool needs the exact member id this returns. There is NO member-number search, because this platform stores no member number — the record id, the email address and the Xero contact link are the identifiers it has. At most ${AID6B_SEARCH_ROW_LIMIT} rows, family name then given name then id. Each row carries the member id, the given and family name, the age tier, whether the account is active, can log in, is cancelled or is archived, whether an email address and a phone number are ON FILE (the values themselves are NOT returned by a search — use the member summary for one selected member), whether a Xero contact is linked, whether a parent link exists, whether an induction is required of them, the joined date and the created and last-changed instants. A name prefix matches families — if several rows come back, ask the operator which member they mean rather than choosing one. ${AID6B_DESCRIPTION_TAIL}`,
+  description: `Finds a member one of four ways: by their exact record id, by their exact email address, by the START of their given or family name (at least ${AID6B_MIN_NAME_SEARCH_CHARS} characters, case-insensitive), or by their mobile number. A member found by their exact record id or their exact email address can then be read by the other membership tools — at most ${DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX} records found by search per question, counting every search; a member found by a name prefix or a mobile number CANNOT, and neither can a member this search did not return. There is NO member-number search, because this platform stores no member number — the record id, the email address and the Xero contact link are the identifiers it has. At most ${AID6B_SEARCH_ROW_LIMIT} rows, family name then given name then id. Each row carries the member id, the given and family name, the age tier, whether the account is active, can log in, is cancelled or is archived, whether an email address and a phone number are ON FILE (the values themselves are NOT returned by a search — use the member summary for one selected member), whether a Xero contact is linked, whether a parent link exists, whether an induction is required of them, the joined date and the created and last-changed instants. A name prefix matches families — if several rows come back, ask the operator which member they mean rather than choosing one. ${AID6B_DESCRIPTION_TAIL}`,
   requiredAreas: ["membership"],
   evidenceScope: `Members matching ONE exact identifier, or whose given or family name STARTS WITH the term. It searches the whole membership roll including inactive, cancelled and archived members, because a question about a member who cannot book is usually a question about one of those. A search row deliberately reports only WHETHER an email address and a phone number are on file, never the values. There is no member number in this platform, so a member who quotes one is quoting something else — probably a Xero contact number or an invoice number, which are finance records this tool does not search. lifecycleDeleted is TRUE only when the member record carries the anonymisation marker an approved deletion writes, so it means the account was ERASED and there is no longer a person behind it: never suggest reactivating or contacting such a member. It is NOT an inference from inactivity. An ordinary inactive, cancelled or archived member is a reversible administrative state and lifecycleDeleted is FALSE for all three, so read isActive, isCancelled and isArchived for those. diagnostics.member_eligibility_state tests both deletion markers and gives the platform's own authoritative lifecycle label. joinedDate is a CALENDAR DAY and the column holds one - it is a PostgreSQL DATE, so the day reported is the day stored, with no time of day and no timezone in it. It is not a lodge night: it is the day the membership record began, and it must never be compared against a booking night or narrated as a moment. ${AID6B_SCOPE_TAIL} ${AID6B_UNTRUSTED_EVIDENCE_DISCLOSURE}`,
   argsSchema: memberSearchArgsSchema,
@@ -815,6 +826,15 @@ const memberSearch = defineDiagnosticsTool<MemberSearchArgs>({
   // A SEARCH over PEOPLE — the most direct route from a name, a mobile or an email
   // to a member id there is. Same gate as `booking_search`.
   operatorOnly: true,
+  // Only the two arms whose term IS one member's identifier join the question
+  // (ALP-945). A name prefix matches families and a mobile is shared within them:
+  // neither names the record, so neither may add one the operator did not choose.
+  searchHitRefs: {
+    field: "memberRef",
+    kind: "member",
+    armArgKey: "kind",
+    exactArms: ["member_id", "email_exact"],
+  },
   /**
    * THREE OF THE FOUR SEARCH TERMS MUST NEVER REACH A DURABLE DIGEST, and this is
    * the only entry in either pack that needs the declaration.
