@@ -185,9 +185,11 @@ const EXAMPLE_RAW_ROWS: Record<string, Record<string, unknown>> = {
     credential_state: "needs_reentry",
     monthly_budget_cents: 50_000,
     database_role_state: "over_privileged",
-    blocker_codes:
-      "module_disabled,credential_needs_reentry,database_not_configured,database_role_unsafe,budget_exhausted",
-    blocker_count: 5,
+    database_role_set_up_at: "2026-08-03T03:04:05.678Z",
+    database_role_set_up_release: "v0.13.0-rc.4+build.20260803",
+    record_lookups: "database_role_unsafe",
+    blocker_codes: "module_disabled,credential_needs_reentry,budget_exhausted",
+    blocker_count: 3,
   },
   [DIAGNOSTICS_DEPLOYMENT_TOOL_ID]: {
     release_id: "v0.13.0-rc.4+build.20260803",
