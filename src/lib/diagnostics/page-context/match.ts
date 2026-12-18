@@ -140,3 +140,56 @@ export function matchDiagnosticsPageRoute(
 
   return null;
 }
+
+/**
+ * An opaque record id. Alphanumeric plus `_`/`-` only, so it can never carry a
+ * wrapper delimiter, whitespace, a path separator, or a quote into anything
+ * downstream. The selector parser (`parse.ts`) checks its own `recordId` against
+ * this same pattern, so the two cannot drift (`INV-SSOT`).
+ */
+export const DIAGNOSTICS_RECORD_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
+
+/** The one record a question is about, and which channel named it. */
+export interface DiagnosticsQuestionRecord {
+  id: string;
+  kind: NonNullable<DiagnosticsPageContextRoute["recordKind"]>;
+  /** `address`: the pathname's own id. `chosen`: a row the operator chose. */
+  from: "address" | "chosen";
+}
+
+/**
+ * Which record a question asked from a matched route is about (`INV-SSOT`).
+ *
+ * ONE RULE, READ BY BOTH ENDS. The ask route uses it to pick the id it passes to the
+ * page-context resolver; the panel uses it to label its "Asking about" chip. Before
+ * this function the panel retyped the precedence without the two conditions below,
+ * so its chip could name a record the server would have dropped.
+ *
+ * The address's own record wins over a chosen one: an operator on a detail page is
+ * unambiguously asking about that record, and a stale choice from a list they were
+ * on before must not override it. A chosen id is offered only where the matched
+ * route declares a kind for it — sending one for a static page would be selecting a
+ * record the route can never be about.
+ *
+ * An ILL-FORMED id is dropped rather than passed through, because the selector
+ * parser downstream rejects its WHOLE selector on a malformed id — so an operator
+ * sitting on a bogus `/admin/members/foo.bar` would lose the entire page context
+ * instead of degrading to "route matched, no record". Dropping it here keeps the
+ * context and lets the evidence block say the record could not be established.
+ *
+ * Like the matcher above, this decides nothing about access: the resolver
+ * re-validates the id, re-reads the caller's authority and re-fetches the record.
+ */
+export function selectDiagnosticsQuestionRecord(
+  matched: MatchedDiagnosticsRoute | null,
+  chosenRecordId: string | undefined,
+): DiagnosticsQuestionRecord | null {
+  const kind = matched?.route.recordKind;
+  if (!kind) return null;
+  const wellFormed = (id: string | undefined) =>
+    id && DIAGNOSTICS_RECORD_ID_PATTERN.test(id) ? id : undefined;
+  const fromAddress = wellFormed(matched.recordId);
+  if (fromAddress) return { id: fromAddress, kind, from: "address" };
+  const chosen = wellFormed(chosenRecordId);
+  return chosen ? { id: chosen, kind, from: "chosen" } : null;
+}

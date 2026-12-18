@@ -10,7 +10,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { matchDiagnosticsPageRoute } from "../match";
+import { matchDiagnosticsPageRoute, selectDiagnosticsQuestionRecord } from "../match";
 import { DIAGNOSTICS_PAGE_CONTEXT_ROUTES } from "../registry";
 
 /** A registered route that takes a record, discovered rather than hard-coded. */
@@ -103,5 +103,67 @@ describe("matching is exact (#2378)", () => {
       expect(matched, `${route.key} (${route.pathname}) did not match`).not.toBeNull();
       expect(matched!.route.key).toBe(route.key);
     }
+  });
+});
+
+describe("which record a question is about is one rule for the route and the panel (ALP-945)", () => {
+  /** A list route: it takes a record, and the address names none. */
+  const listRoute = DIAGNOSTICS_PAGE_CONTEXT_ROUTES.find(
+    (route) => route.recordKind !== null && !route.pathname.includes("["),
+  );
+  const detail = (id: string) => recordRoute!.pathname.replace(/\[[^\]]+\]/, id);
+
+  it("lets the address's own record win over a chosen row", () => {
+    // The mutation this pins: preferring the chosen id lets a stale choice from a
+    // list re-point a question asked from another record's own page.
+    const record = selectDiagnosticsQuestionRecord(
+      matchDiagnosticsPageRoute(detail("clxaddress0000000000001")),
+      "clxchosen00000000000001",
+    );
+    expect(record).toEqual({
+      id: "clxaddress0000000000001",
+      kind: recordRoute!.recordKind,
+      from: "address",
+    });
+  });
+
+  it("takes a chosen row on a list, with the SERVER's kind", () => {
+    expect(listRoute).toBeDefined();
+    const record = selectDiagnosticsQuestionRecord(
+      matchDiagnosticsPageRoute(listRoute!.pathname),
+      "clxchosen00000000000001",
+    );
+    expect(record).toEqual({
+      id: "clxchosen00000000000001",
+      kind: listRoute!.recordKind,
+      from: "chosen",
+    });
+  });
+
+  it("takes no chosen row on a page whose route takes no record", () => {
+    // A row chosen on a list stays registered while the operator moves on. On a
+    // static page the server drops it, so the panel must not say it is the subject.
+    expect(
+      selectDiagnosticsQuestionRecord(
+        matchDiagnosticsPageRoute(staticRoute!.pathname),
+        "clxchosen00000000000001",
+      ),
+    ).toBeNull();
+    expect(selectDiagnosticsQuestionRecord(null, "clxchosen00000000000001")).toBeNull();
+  });
+
+  it("drops an ill-formed id from either channel rather than passing it on", () => {
+    const list = matchDiagnosticsPageRoute(listRoute!.pathname);
+    for (const id of ["foo.bar", "a b", "a/b", "<x>", ""]) {
+      expect(selectDiagnosticsQuestionRecord(list, id), id).toBeNull();
+    }
+    // An ill-formed address id is no record; the route still matched, and a
+    // well-formed chosen row is then what the question is about.
+    const bogus = matchDiagnosticsPageRoute(detail("foo.bar"));
+    expect(bogus?.recordId).toBe("foo.bar");
+    expect(selectDiagnosticsQuestionRecord(bogus, undefined)).toBeNull();
+    expect(selectDiagnosticsQuestionRecord(bogus, "clxchosen00000000000001")?.from).toBe(
+      "chosen",
+    );
   });
 });

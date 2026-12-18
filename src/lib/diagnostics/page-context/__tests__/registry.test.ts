@@ -21,6 +21,7 @@ import {
 import type { StuckStateSeverity } from "@/lib/stuck-state-dashboard";
 
 import { stripComments } from "@/lib/__tests__/support/strip-comments";
+import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
 import {
   DIAGNOSTICS_PAGE_CONTEXT_ROUTES,
@@ -279,7 +280,7 @@ describe("every registry pathname is a page an operator can stand on (#2812)", (
   });
 });
 
-describe("a row's record button is declared where a page renders one (ALP-945)", () => {
+describe("a row's record button is declared where a page renders one (ALP-945)", { timeout: CENSUS_TIMEOUT_MS }, () => {
   /**
    * The answer's provenance line sends an operator to the "Ask diagnostics about"
    * button only on a page whose row says it has one (`recordButton`). A record kind

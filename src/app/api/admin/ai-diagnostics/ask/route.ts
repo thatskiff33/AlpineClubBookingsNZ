@@ -31,7 +31,10 @@ import { buildDiagnosticsProvenance } from "@/lib/diagnostics/answer/provenance"
 import { loadKnowledgeBundle } from "@/lib/diagnostics/knowledge/load";
 import { renderSourceEvidenceBlock, retrieveExcerpts } from "@/lib/diagnostics/knowledge/retrieve";
 import { readFreshAdminPermissionMatrix } from "@/lib/diagnostics/page-context/authorize";
-import { matchDiagnosticsPageRoute } from "@/lib/diagnostics/page-context/match";
+import {
+  matchDiagnosticsPageRoute,
+  selectDiagnosticsQuestionRecord,
+} from "@/lib/diagnostics/page-context/match";
 import { buildPageContextUserTurn } from "@/lib/diagnostics/page-context/render";
 import { resolveDiagnosticsPageContext } from "@/lib/diagnostics/page-context/resolve";
 import { DIAGNOSTICS_PAGE_CONTEXT_BOUNDS } from "@/lib/diagnostics/page-context/types";
@@ -385,23 +388,12 @@ export async function POST(request: Request) {
   //    The resolver is still called, with no route, so the evidence block says what
   //    could not be established rather than silently omitting the section.
   const matched = matchDiagnosticsPageRoute(pathname);
-  // The URL's own record wins over the one the page registered: an operator on a
-  // detail page is unambiguously asking about that record, and a stale registration
-  // from a list they were on before must not override it. `recordId` is offered only
-  // where the matched route declares a kind for it — sending one for a static page
-  // would be selecting a record the route can never be about.
-  //
-  // An ILL-FORMED id is dropped rather than passed through, because the selector
-  // parser downstream rejects its WHOLE selector on a malformed id — so an operator
-  // sitting on a bogus `/admin/members/foo.bar` would lose the entire page context
-  // instead of degrading to "route matched, no record". Dropping it here keeps the
-  // context and lets the evidence block say the record could not be established.
-  // The pattern matches the selector parser's own (`page-context/parse.ts`).
-  const wellFormed = (id: string | undefined) =>
-    id && /^[A-Za-z0-9_-]+$/.test(id) ? id : undefined;
-  const selectedRecordId =
-    wellFormed(matched?.recordId) ??
-    (matched?.route.recordKind ? wellFormed(recordId) : undefined);
+  // WHICH RECORD THE QUESTION IS ABOUT is `selectDiagnosticsQuestionRecord`'s one
+  // rule, which the panel's "Asking about" chip reads too (`INV-SSOT`): the URL's own
+  // record wins over a chosen row, a chosen id counts only where the matched route
+  // declares a kind for it, and an ill-formed id is dropped rather than costing the
+  // operator their whole page context.
+  const selectedRecordId = selectDiagnosticsQuestionRecord(matched, recordId)?.id;
   // THE VIEW IS FILTERED TO THE MATCHED ROUTE'S OWN ALLOWLISTS HERE (#2816),
   // by the same degrade-don't-reject reasoning as the record id above: the
   // selector parser's rejection is TOTAL, so one stray query parameter — a

@@ -122,7 +122,10 @@ function agoPhrase(observedAt: string, now: Date): string {
  */
 export const DIAGNOSTICS_PROVENANCE_CAVEATS = {
   personalDetailsWithheld: `names, email addresses and typed text were not read — tick “${DIAGNOSTICS_CONSENT_COPY.record.label}” to include them`,
+  /** A record outside the question was refused, on a page whose rows have record buttons. */
   recordNotIncluded: `a record that is not part of this question was not read — choose it with its “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button to include it`,
+  /** The same refusal, asked from a page with no record button to send the operator to. */
+  recordNotIncludedElsewhere: `a record that is not part of this question was not read — to include it, ask from a list that has an “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button for it`,
   searchWithheld: `a search was not run — tick “${DIAGNOSTICS_CONSENT_COPY.search.label}” to allow it`,
   /** No record on the question: the page has record buttons, and search could be ticked. */
   noRecordChosenButtonOrSearch: `no record was chosen, so no record's data was read — choose one with its “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button, or tick “${DIAGNOSTICS_CONSENT_COPY.search.label}”`,
@@ -260,7 +263,15 @@ export function buildDiagnosticsProvenance(
     caveats.push(DIAGNOSTICS_PROVENANCE_CAVEATS.personalDetailsWithheld);
   }
   if (hasConsentWithheld) {
-    caveats.push(DIAGNOSTICS_PROVENANCE_CAVEATS.recordNotIncluded);
+    // ONLY A PAGE THAT HAS THE BUTTON IS TOLD TO PRESS IT (ALP-945 review). A member's
+    // own page seeds its record from the address and has no row buttons, so "choose
+    // it with its button" there names a control that is not on the screen. A caller
+    // with no page state gets the wording that is true on every page.
+    caveats.push(
+      withheld?.pageHasRecordButton === true
+        ? DIAGNOSTICS_PROVENANCE_CAVEATS.recordNotIncluded
+        : DIAGNOSTICS_PROVENANCE_CAVEATS.recordNotIncludedElsewhere,
+    );
   }
   if (hasSearchWithheld) {
     caveats.push(DIAGNOSTICS_PROVENANCE_CAVEATS.searchWithheld);

@@ -15,7 +15,10 @@ import {
   DIAGNOSTICS_CONSENT_COPY,
   DIAGNOSTICS_SUBJECT_COPY,
 } from "@/lib/diagnostics/consent-copy";
-import { matchDiagnosticsPageRoute } from "@/lib/diagnostics/page-context/match";
+import {
+  matchDiagnosticsPageRoute,
+  selectDiagnosticsQuestionRecord,
+} from "@/lib/diagnostics/page-context/match";
 import { DIAGNOSTICS_PAGE_CONTEXT_BOUNDS } from "@/lib/diagnostics/page-context/types";
 
 import { DiagnosticsProvenance } from "./diagnostics-provenance";
@@ -136,25 +139,29 @@ function movedScreenNotice(
 /**
  * What the next question is about, for the "Asking about" chip.
  *
- * THE SAME PRECEDENCE THE SERVER APPLIES: a record the address names wins over a
- * chosen row, because that is the record the route will seed. It is worked out with
- * the server's own matcher so the chip cannot name a subject the server would not
- * use — and it is display only: nothing here is sent.
+ * THE SERVER'S OWN RULE, NOT A COPY OF IT: `selectDiagnosticsQuestionRecord` is the
+ * function the ask route calls to pick the record it seeds, so the chip cannot name a
+ * subject the server would not use — a record the address names wins over a chosen
+ * row, a chosen row counts only on a page whose route takes a record, and an
+ * ill-formed id is no subject at all. Display only: nothing here is sent.
  */
 function investigationSubject(
   pathname: string,
   recordId: string | undefined,
   recordSubject: string | undefined,
 ): { label: string; clearable: boolean } | null {
-  const matched = matchDiagnosticsPageRoute(pathname);
-  if (matched?.recordId && matched.route.recordKind) {
+  const record = selectDiagnosticsQuestionRecord(
+    matchDiagnosticsPageRoute(pathname),
+    recordId,
+  );
+  if (!record) return null;
+  if (record.from === "address") {
     return {
-      label: DIAGNOSTICS_SUBJECT_COPY.pageRecord(matched.route.recordKind),
+      label: DIAGNOSTICS_SUBJECT_COPY.pageRecord(record.kind),
       clearable: false,
     };
   }
-  if (recordId && recordSubject) return { label: recordSubject, clearable: true };
-  return null;
+  return recordSubject ? { label: recordSubject, clearable: true } : null;
 }
 
 type ConsentTick = "record" | "search";

@@ -211,8 +211,11 @@ export const DIAGNOSTICS_EVIDENCE_STATE_DESCRIPTIONS: Record<
   // the same constants the panel renders, so a sentence here cannot send an operator
   // to a checkbox that is called something else. Before ALP-945 the first two were one
   // state whose sentence had to name both controls and assert neither cause.
+  // `consent_required` SAYS "ON A LIST THAT SHOWS ONE": the sentence is fixed per state
+  // and is read on pages with no record button too (a member's own page), where
+  // "choose it with its button" would name a control that is not on the screen.
   personal_details_required: `The record is part of this question, but names, email addresses and typed text were not read. Tick “${DIAGNOSTICS_CONSENT_COPY.record.label}” if what you asked for needs them.`,
-  consent_required: `The evidence behind this was not retrieved, because the record it is about is not part of this question. Choose that record with its “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button to include it.`,
+  consent_required: `The evidence behind this was not retrieved, because the record it is about is not part of this question. To include that record, choose it with its “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button on a list that shows one.`,
   search_consent_required: `The assistant was not allowed to search for people or records, so it did not look. Tick “${DIAGNOSTICS_CONSENT_COPY.search.label}” if you want it to.`,
   permission_denied:
     "Your admin access does not include the area this evidence comes from, so it was not retrieved and was not inferred from anywhere else.",

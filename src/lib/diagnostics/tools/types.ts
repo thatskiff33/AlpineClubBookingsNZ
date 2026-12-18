@@ -730,8 +730,12 @@ export const DIAGNOSTICS_TOOL_FAILURE_MESSAGES: Record<
   // EACH NAMES ONE CONTROL, by its shared label (owner decision, 18 Dec 2026,
   // ALP-945; `INV-SSOT`). The two reasons used to overlap, so the first sentence had
   // to name both controls and assert neither cause; now each reason has one cause.
+  // `record_not_included` SAYS "ON A LIST THAT SHOWS ONE" because this sentence is fixed
+  // per reason and cannot know the page: a member's own page has no record button, and
+  // the sentence must not tell an operator there to press one. The provenance line,
+  // which does know the page, picks its wording by it.
   sensitive_consent_required: `That diagnostics tool can return names, email addresses or typed text, and those are only read when “${DIAGNOSTICS_CONSENT_COPY.record.label}” is ticked. It was not ticked, so the tool was not run.`,
-  record_not_included: `That diagnostics tool reads one specific record, and the record it was asked about is not part of this question, so it was not run. Choose that record with its “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button to include it.`,
+  record_not_included: `That diagnostics tool reads one specific record, and the record it was asked about is not part of this question, so it was not run. To include that record, choose it with its “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button on a list that shows one.`,
   operator_action_required:
     `Searching for people or records is only allowed when “${DIAGNOSTICS_CONSENT_COPY.search.label}” is ticked. It was not ticked, so that search was not run.`,
   database_not_configured:

@@ -511,6 +511,21 @@ describe("the panel says which record the next question is about (ALP-945)", () 
     // The member's id is in the address; it is not repeated into the panel.
     expect(subject.textContent).not.toContain("clxmember0000000000000001");
   });
+
+  it("names no subject where the server would use none", async () => {
+    // The chip reads the server's own rule (`selectDiagnosticsQuestionRecord`). A
+    // row's button on a page whose route takes no record offers an id the ask route
+    // drops, so a chip there would name a subject the question is not about.
+    mocks.pathname = "/admin/dashboard";
+    renderWidgetWithRows();
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: diagnosticsRecordButtonLabel("booking BK-1042"),
+      }),
+    );
+    await screen.findByTestId("diagnostics-input");
+    expect(screen.queryByTestId("diagnostics-subject")).toBeNull();
+  });
 });
 
 describe("the answer carries its provenance (#2378, D10)", () => {

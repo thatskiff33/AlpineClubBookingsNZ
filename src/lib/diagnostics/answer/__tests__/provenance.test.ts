@@ -18,6 +18,7 @@ import {
   DIAGNOSTICS_CONSENT_COPY,
   DIAGNOSTICS_RECORD_BUTTON_LABEL,
 } from "../../consent-copy";
+import { matchDiagnosticsPageRoute } from "../../page-context/match";
 import { DIAGNOSTICS_NO_TOOLS_AVAILABLE_NOTICE } from "../../tools/definitions";
 import {
   DIAGNOSTICS_PROVENANCE_CAVEATS,
@@ -177,6 +178,13 @@ describe("the caveat is never dropped from the collapsed line (#2378, D10)", () 
       sources: [source("consent_required")],
       summary: summariseDiagnosticCase(caseWith([{ state: "consent_required" }])),
       roundsUsed: 1,
+      // Asked from a list whose rows have the button, so the line may name it.
+      withheld: {
+        noDataAccess: false,
+        noRecordChosen: false,
+        searchOff: false,
+        pageHasRecordButton: true,
+      },
       now: NOW,
     });
     expect(provenance.hasConsentWithheld).toBe(true);
@@ -325,6 +333,11 @@ describe("the line names the control that would have allowed a read (ALP-945)", 
     const caveats = DIAGNOSTICS_PROVENANCE_CAVEATS;
     expect(caveats.personalDetailsWithheld).toContain(tick);
     expect(caveats.recordNotIncluded).toContain(button);
+    expect(caveats.recordNotIncluded).toContain("choose it with its");
+    expect(caveats.recordNotIncludedElsewhere).toContain(button);
+    // The page has no such button, so this one must not tell the operator to press it.
+    expect(caveats.recordNotIncludedElsewhere).not.toContain("choose it with its");
+    expect(caveats.recordNotIncludedElsewhere).toContain("ask from a list that has");
     expect(caveats.searchWithheld).toContain(search);
     expect(caveats.noRecordChosenButtonOrSearch).toContain(button);
     expect(caveats.noRecordChosenButtonOrSearch).toContain(search);
@@ -338,6 +351,52 @@ describe("the line names the control that would have allowed a read (ALP-945)", 
         expect([tick, search, button], caveat).toContain(quoted);
       }
     }
+  });
+
+  it("sends the operator to a record's button only on a page that has one", () => {
+    // A member's own page seeds its record from the address and its rows have no
+    // record button, so a refused read of ANOTHER record there used to end "choose it
+    // with its “Ask diagnostics about” button" — a control that is not on that screen.
+    // The flag is read from the registry row, as the ask route reads it.
+    const refused = summariseDiagnosticCase(caseWith([{ state: "consent_required" }]));
+    const lineFrom = (pathname: string) => {
+      const row = matchDiagnosticsPageRoute(pathname)?.route;
+      expect(row, pathname).toBeDefined();
+      return {
+        hasButton: row?.recordButton === true,
+        line: buildDiagnosticsProvenance({
+          sources: [source("consent_required")],
+          summary: refused,
+          roundsUsed: 1,
+          withheld: withheld({ pageHasRecordButton: row?.recordButton === true }),
+          now: NOW,
+        }).line,
+      };
+    };
+
+    const memberPage = lineFrom("/admin/members/clxmember0000000000000001");
+    expect(memberPage.hasButton).toBe(false);
+    expect(memberPage.line).toContain(
+      DIAGNOSTICS_PROVENANCE_CAVEATS.recordNotIncludedElsewhere,
+    );
+    expect(memberPage.line).not.toContain(DIAGNOSTICS_PROVENANCE_CAVEATS.recordNotIncluded);
+
+    const bookingsList = lineFrom("/admin/bookings");
+    expect(bookingsList.hasButton).toBe(true);
+    expect(bookingsList.line).toContain(DIAGNOSTICS_PROVENANCE_CAVEATS.recordNotIncluded);
+    expect(bookingsList.line).not.toContain(
+      DIAGNOSTICS_PROVENANCE_CAVEATS.recordNotIncludedElsewhere,
+    );
+
+    // With no page state at all, the wording that is true on every page.
+    expect(
+      buildDiagnosticsProvenance({
+        sources: [source("consent_required")],
+        summary: refused,
+        roundsUsed: 1,
+        now: NOW,
+      }).line,
+    ).toContain(DIAGNOSTICS_PROVENANCE_CAVEATS.recordNotIncludedElsewhere);
   });
 
   it("says which control would have given a record-less question a record", () => {
