@@ -340,9 +340,9 @@ narrows them itself, as `20261127010000_member_money_journal` did at M1: it revo
 UPDATE, DELETE, TRUNCATE, TRIGGER and REFERENCES from every role but their owner, so
 the post-migrate check passes as it stands. On a single-role install, or one whose
 app connects as the owner, it revokes nothing, and nothing changes. If the check
-ever names a journal table, re-running `pnpm run db:provision-roles --apply`
-(step 2 above) is the repair. A deployment still using the operator as its app connection has not
-established least privilege.
+ever names a member-money table, re-running `pnpm run db:provision-roles --apply`
+(step 2 above) is the repair. A deployment still using the operator as its app
+connection has not established least privilege.
 
 Run `pnpm run member-money:verify` with the application `DATABASE_URL`. If running
 through a separate read-only/operator connection, set `APP_DB_USER` to the actual
