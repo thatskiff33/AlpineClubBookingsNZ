@@ -110,10 +110,16 @@ export async function postOrganiserExtraReceipts(tx: Db, context: BookingJournal
   // failed row on the invoice keeps a receipt, it also receipts each captured row after the first failed row that
   // ever held one. Older unreceipted rows are history, and a call that reverses nothing back-posts no row (M9).
   const firstReceiptedFailure = rows.findIndex((r) => r.status === "FAILED" && postedKeys.get(r.id)?.length);
-  const released = retained.size === 0 && reversals.length > 0;
+  // Only this door can have withheld a row, so only a row after the payment's first row it receipted itself (its
+  // own key) is released. Ledger row order, not a clock: one transaction's rows share `createdAt` (INV-PAY-133).
+  // The R01 is no such mark, being older than this door. Earlier cash, and a payment with no such row, wait for M9.
+  const ledgerOrder = new Map(existing.map((row, index) => [row.id, index]));
+  const firstDoorReceipt = existing.findIndex((r) => postedKeys.get(r.id)?.includes(memberMoneyEventKeys.organiserExtraReceipt(r.id)));
+  const released = retained.size === 0 && reversals.length > 0 && firstDoorReceipt >= 0;
+  const withheld = (row: { id: string }, index: number) => released && index > firstReceiptedFailure && ledgerOrder.get(row.id)! > firstDoorReceipt;
   for (const [index, row] of rows.entries()) {
     if (row.status === "FAILED" || row.amountCents <= 0) continue;
-    if (!input.transactionIds.includes(row.id) && !(released && index > firstReceiptedFailure)) continue;
+    if (!input.transactionIds.includes(row.id) && !withheld(row, index)) continue;
     const line = lines.find((l) => l.anchorId === row.id && !l.reversedBy);
     const eventKey: MemberMoneyEventKey = memberMoneyEventKeys.organiserExtraReceipt(row.id);
     // Cash the M4b hook already recorded under its booking-receipt key is not new cash either.

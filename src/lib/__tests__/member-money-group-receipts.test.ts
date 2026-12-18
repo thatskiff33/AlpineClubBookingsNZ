@@ -316,6 +316,41 @@ describe("M6a later organiser-invoice receipts", () => {
     expect(await g.census()).toEqual([]);
   });
 
+  it("back-posts no row from before this door when an old-key failed receipt reverses, and the census still lists it", async () => {
+    const g = await child();
+    const old = g.extra("a", 3_000);
+    await postOldKeyReceipt(g, old);
+    // Never receipted and never withheld by this door: it predates it. History, which only M9 back-posts.
+    const history = g.extra("a", 500);
+    const historic = [["EXTRA_RECEIPT_WITHOUT_EVENT", "a", history.id, 500], ["EXTRA_RECEIPT_UNBRIDGED", "a", history.line.id, 500]];
+    // This door's first receipt on the payment: cash after it is cash the door could have withheld.
+    const current = g.extra("a", 700);
+    expect(await g.sync("a", [current.id])).toBe(2);
+    g.fail(old, "a", false);
+    const survivor = g.extra("a", 2_500);
+    expect(await g.sync("a", [survivor.id], { failed: [old.id] })).toBe(0);
+    g.fail(old, "a");
+    // The old receipt's reversal, then the withheld survivor's receipt and collection: not the historical row.
+    expect(await g.sync("a", [])).toBe(3);
+    expect(g.reversed(keys.receipt(old.id, old.line.id))).toBe(true);
+    expect(g.event(keys.organiserExtraReceipt(survivor.id))).not.toBeNull();
+    expect(g.event(keys.organiserExtraReceipt(history.id))).toBeNull();
+    expect(g.collected("a")).toBe(9_200);
+    expect(await g.findings()).toEqual(historic);
+  });
+
+  it("releases nothing on a payment this door has never receipted: its unreceipted rows wait for M9", async () => {
+    const g = await child();
+    const old = g.extra("a", 3_000);
+    await postOldKeyReceipt(g, old);
+    const history = g.extra("a", 500);
+    g.fail(old, "a");
+    expect(await g.sync("a", [], { failed: [old.id] })).toBe(1);
+    expect(g.reversed(keys.receipt(old.id, old.line.id))).toBe(true);
+    expect(g.event(keys.organiserExtraReceipt(history.id))).toBeNull();
+    expect(await g.findings()).toEqual([["EXTRA_RECEIPT_WITHOUT_EVENT", "a", history.id, 500], ["EXTRA_RECEIPT_UNBRIDGED", "a", history.line.id, 500]]);
+  });
+
   it("reverses both receipts of a failed row recorded under both keys, each from its own source", async () => {
     const g = await child();
     const cash = g.extra("a", 3_000);
