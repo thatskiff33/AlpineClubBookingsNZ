@@ -15,7 +15,9 @@ import { ApiRefusalError, apiErrorMessageFromBody, readApiErrorBody } from "@/li
 import {
   DEFAULT_STRIPE_FEE_TAX_TREATMENT,
   isStripeFeeTaxTreatment,
+  STRIPE_FEE_INPUT_GST_ADVISER_NOTE,
   STRIPE_FEE_TAX_HISTORY_UNREADABLE_MESSAGE,
+  STRIPE_FEE_TAX_TREATMENT_SUMMARY,
   type StripeFeeTaxTreatment,
 } from "@/lib/stripe-fee-tax-treatment"
 
@@ -55,14 +57,9 @@ const CHOICES: readonly { value: StripeFeeTaxTreatment; title: string; detail: s
   {
     value: "INPUT_GST",
     title: "Post the tax as input GST",
-    detail: "That GST is recorded on its own. The fee itself stays on the Stripe fees expense. A club not registered for GST cannot record input GST here.",
+    detail: `That GST is recorded on its own. The fee itself stays on the Stripe fees expense. A club not registered for GST cannot record input GST here. ${STRIPE_FEE_INPUT_GST_ADVISER_NOTE}`,
   },
 ]
-
-const CURRENT: Record<StripeFeeTaxTreatment, string> = {
-  STRIPE_FEES: "Stripe's GST on its fee stays inside the Stripe fees expense.",
-  INPUT_GST: "Stripe's GST on its fee is recorded as input GST, separate from the fee.",
-}
 
 export function StripeFeeTaxCard() {
   const canEdit = useFullAdminEditAccess()
@@ -153,7 +150,7 @@ export function StripeFeeTaxCard() {
           {section.loading || !draft?.loaded ? (
             <p>{section.loading ? "Loading the Stripe fee GST choice." : null}</p>
           ) : !section.editing ? (
-            <p>{CURRENT[draft.treatment]}</p>
+            <p>{STRIPE_FEE_TAX_TREATMENT_SUMMARY[draft.treatment]}</p>
           ) : (
             <fieldset className="space-y-3">
               <legend className="sr-only">Where the GST on Stripe&apos;s fee is recorded</legend>

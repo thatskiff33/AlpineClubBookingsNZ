@@ -45,6 +45,7 @@ vi.mock("../_components/panels", async () => {
     MissingContactsPanel: stub,
     OperationsPanel: stub,
     SyncResultsPanel: stub,
+    StripePostingsCard: stub,
     TaxCategoryMappingCard: stub,
     UsagePanel: stub,
   };

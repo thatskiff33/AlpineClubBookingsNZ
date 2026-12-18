@@ -17,6 +17,7 @@ import {
   MembershipSyncPanel,
   MissingContactsPanel,
   OperationsPanel,
+  StripePostingsCard,
   SyncResultsPanel,
   TaxCategoryMappingCard,
   UsagePanel,
@@ -147,6 +148,8 @@ export default function XeroPage() {
         <>
           {/* The club's tax categories mapped to this Xero organisation's rates (#5209); only meaningful once connected. */}
           <TaxCategoryMappingCard />
+          {/* Stripe's fees and payouts posted to Xero (#4997): the start date, the supplier contact and the preview. */}
+          <StripePostingsCard />
           <HealthAndDiagnosticsPanels
             connected={connected}
             shortCode={orgShortCode}
