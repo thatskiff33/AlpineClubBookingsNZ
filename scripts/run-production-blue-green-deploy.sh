@@ -2814,11 +2814,13 @@ SQL
 # function prints is written here; the script it runs prints one line of its own
 # and never a connection string (scripts/diagnostics/provision-ai-diagnostics-role.ts).
 #
-# THE APP'S CONNECTION IS REBUILT HERE the way docker-compose.yml builds it for
-# the app (`${APP_DB_USER:-tac}` and `${APP_DB_PASSWORD:-${DB_PASSWORD}}`), read
-# with Compose's own .env grammar, because the role's password is derived from
-# the application's: the script must be handed the password the app will hold.
-# deploy-ai-diagnostics-role-script-contract.test.ts pins the Compose line.
+# THE APP'S CONNECTION IS READ, NOT REBUILT. The role's password is derived
+# from the application's, so the script must be handed the DATABASE_URL the new
+# colour will hold, and whatever AI_DIAGNOSTICS_DATABASE_URL it will hold too.
+# Both come from the render step 3 took (`resolved_service_env_value`, #4275):
+# Compose has already applied `${APP_DB_USER:-tac}`, the password default, a
+# value exported in the deploy's shell and any overlay, so this step and the app
+# cannot disagree about which connection string is in use.
 #
 # TEMPORARY: provisioning revokes it from PUBLIC (the only way to deny it to the
 # new role) and grants it back to the roles named here: the operator, the
@@ -2827,16 +2829,12 @@ SQL
 provision_ai_diagnostics_role() {
   local switch
   local db_password
-  local app_user
-  local app_password
-  local migration_user
+  local app_url
   local explicit_url
   local release
   local preserve
   local extra_preserve
   local role
-  local name
-  local file_value
   local status=0
   local still_works="Everything else is deployed and working, and AI Diagnostics still answers questions that need no record lookup; the AI Diagnostics page shows the role's state."
   local switch_off="To stop this step, set AI_DIAGNOSTICS_DB_PROVISION=off in .env."
@@ -2849,19 +2847,18 @@ provision_ai_diagnostics_role() {
   fi
 
   db_password="$(compose_env_file_value DB_PASSWORD 2>/dev/null || true)"
-  app_user="$(compose_env_file_value APP_DB_USER 2>/dev/null || true)"
-  app_password="$(compose_env_file_value APP_DB_PASSWORD 2>/dev/null || true)"
-  migration_user="$(compose_env_file_value MIGRATION_DB_USER 2>/dev/null || true)"
   extra_preserve="$(compose_env_file_value AI_DIAGNOSTICS_DB_PRESERVE_TEMP_ROLES 2>/dev/null || true)"
-  explicit_url="$(compose_env_file_value AI_DIAGNOSTICS_DATABASE_URL 2>/dev/null || true)"
+  app_url="$(resolved_service_env_value "$TARGET_SERVICE" DATABASE_URL 2>/dev/null || true)"
+  explicit_url="$(resolved_service_env_value "$TARGET_SERVICE" AI_DIAGNOSTICS_DATABASE_URL 2>/dev/null || true)"
   release="$(resolve_expected_release 2>/dev/null || true)"
-  [ -n "$app_user" ] || app_user="tac"
-  [ -n "$app_password" ] || app_password="$db_password"
 
   preserve="tac"
   local -a extra_roles=()
   IFS=',' read -r -a extra_roles <<< "$extra_preserve" || true
-  for role in "$app_user" "$migration_user" "${extra_roles[@]}"; do
+  for role in \
+    "$(compose_env_file_value APP_DB_USER 2>/dev/null || true)" \
+    "$(compose_env_file_value MIGRATION_DB_USER 2>/dev/null || true)" \
+    "${extra_roles[@]}"; do
     role="${role// /}"
     [ -n "$role" ] || continue
     case ",${preserve}," in
@@ -2870,21 +2867,9 @@ provision_ai_diagnostics_role() {
     esac
   done
 
-  # Compose prefers a value exported in this shell over .env, so the app would be
-  # handed a connection built from the shell's value while this step sets up the
-  # one .env describes, and the two derived passwords would differ. Said, not
-  # refused, and no value is shown: each holds or builds a password.
-  for name in AI_DIAGNOSTICS_DATABASE_URL DB_PASSWORD APP_DB_USER APP_DB_PASSWORD; do
-    [ -n "${!name+x}" ] || continue
-    file_value="$(compose_env_file_value "$name" 2>/dev/null || true)"
-    if [ "${!name}" != "$file_value" ]; then
-      record_warmup_warning "AI Diagnostics: ${name} is exported in the deploy's shell and differs from .env. The read-only role was set up from .env, but Docker Compose builds the app's connection from the shell value, so record lookups may be refused. Run 'unset ${name}' and deploy again. ${switch_off}"
-    fi
-  done
-
   (
     export AI_DIAGNOSTICS_PROVISION_DATABASE_URL="postgresql://tac:${db_password}@postgres:5432/tacbookings"
-    export AI_DIAGNOSTICS_APP_DATABASE_URL="postgresql://${app_user}:${app_password}@postgres:5432/tacbookings"
+    export AI_DIAGNOSTICS_APP_DATABASE_URL="$app_url"
     export AI_DIAGNOSTICS_DATABASE_URL="$explicit_url"
     export AI_DIAGNOSTICS_DB_PRESERVE_TEMP_ROLES="$preserve"
     export RELEASE_ID="$release"
@@ -2904,7 +2889,7 @@ provision_ai_diagnostics_role() {
       record_warmup_warning "AI Diagnostics: the read-only database role was not set up, because the deploy's database user may not create roles or change their grants. ${still_works} To set the role up by hand, see docs/ai-diagnostics/deployment.md. ${switch_off}"
       ;;
     4)
-      record_warmup_warning "AI Diagnostics: the read-only database role was left alone, because of what AI_DIAGNOSTICS_DATABASE_URL in .env names (the step's own line above says what). ${still_works} Remove that line from .env to let the deploy create and look after the role itself. ${switch_off}"
+      record_warmup_warning "AI Diagnostics: the read-only database role was left alone, because of what AI_DIAGNOSTICS_DATABASE_URL names (the step's own line above says what). ${still_works} Remove that line from .env, and unset it if it is exported in the deploy's shell, to let the deploy create and look after the role itself. ${switch_off}"
       ;;
     *)
       record_warmup_warning "AI Diagnostics: the read-only database role could not be set up (the step ended with status ${status}; its own line above says why, if it got that far). ${still_works} The next deploy tries again. ${switch_off}"

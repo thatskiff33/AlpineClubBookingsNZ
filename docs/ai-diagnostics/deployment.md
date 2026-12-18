@@ -209,9 +209,9 @@ function the app calls (`resolveDiagnosticsDatabaseUrl` in
 
 - `AI_DIAGNOSTICS_DATABASE_URL` empty (the usual case): the role `ai_diagnostics_ro`,
   whose password is HKDF-SHA256 of the application's database password under a fixed
-  label. The deploy reads that password the way `docker-compose.yml` builds the app's
-  `DATABASE_URL` (`APP_DB_PASSWORD`, else `DB_PASSWORD`); the running app derives the
-  same connection string from its own `DATABASE_URL`, on the same server and
+  label. The deploy hands the step the `DATABASE_URL` Compose rendered for the new
+  colour (built from `APP_DB_PASSWORD`, else `DB_PASSWORD`); the running app derives
+  the same connection string from that same `DATABASE_URL`, on the same server and
   database. Nothing about it is stored in `.env`.
 - `AI_DIAGNOSTICS_DATABASE_URL` set: the role and password it names, which keeps
   working after an upgrade. Removing the line is optional; the deploy then switches to
@@ -235,9 +235,9 @@ role's state shows on the AI Diagnostics page:
 | Left alone because of `AI_DIAGNOSTICS_DATABASE_URL` | The line in `.env` is malformed, names no role, the application's own role or a role the deploy uses, carries a redirecting parameter, points at another server or database, has a role name the SQL cannot use, has a password under 20 characters or not printable ASCII, or names an existing role that can do more than read. The step's own line says which. | Remove the line from `.env` and deploy again, or correct it. |
 | Not set up, for any other reason | A connection or database failure; the step's line gives a SQLSTATE at most. Nothing was changed. | The next deploy tries again. |
 
-A warning also appears when `AI_DIAGNOSTICS_DATABASE_URL` is exported in the deploy's
-shell with a different value from `.env`, because Compose would hand the app the shell
-value: `unset` it and deploy again.
+Compose prefers a value exported in the deploy's shell over `.env`. The step is given
+what Compose rendered for the new colour, so if `AI_DIAGNOSTICS_DATABASE_URL` is
+exported there, that is the value the step and the app both use.
 
 **Switching the step off.** Set `AI_DIAGNOSTICS_DB_PROVISION=off` in `.env` (read by
 the deploy script, not passed to any container). The deploy prints one line in step 13

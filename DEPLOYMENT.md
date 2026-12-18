@@ -1332,10 +1332,10 @@ under the **DEPLOY COMPLETED WITH WARNINGS** banner at the end of the deploy. Th
 role's state also shows on **Admin → Help & system → AI Diagnostics**, where questions
 are still answered and only record lookups are refused.
 
-The step reads `.env` only. A `DB_PASSWORD`, `APP_DB_USER`, `APP_DB_PASSWORD` or
-`AI_DIAGNOSTICS_DATABASE_URL` exported in the deploy's shell, and different from `.env`,
-is one warning line too (no value shown), because Compose would build the app's
-connection from the shell's value and record lookups would be refused.
+The step is handed the `DATABASE_URL` and `AI_DIAGNOSTICS_DATABASE_URL` the new colour
+will receive, read from the one Compose render the deploy takes at step 3. So a value
+exported in the deploy's shell, or set in an overlay, reaches the step exactly as it
+reaches the app, and the two cannot work out different passwords.
 
 To deny the read-only role temporary tables, the step revokes `TEMPORARY` on the
 database from `PUBLIC` and grants it back to the operator, application and migration

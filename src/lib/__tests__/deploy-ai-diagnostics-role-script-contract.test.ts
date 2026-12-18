@@ -5,7 +5,8 @@
  *
  * The deploy script's function is RUN, copied out of the script into a throwaway
  * bash harness (`shellFunctionSource`) the way the sibling suites do, against a
- * temporary `.env` and a stub `docker` first on `PATH`. The stub records the
+ * temporary `.env`, the Compose render step 3 would have taken, and a stub
+ * `docker` first on `PATH`. The stub records the
  * arguments it was given, and (to a file of its own, which is not the deploy's
  * output) the environment it inherited, then exits however the case asks. What
  * the real script does with that environment against PostgreSQL is proven by
@@ -44,6 +45,10 @@ const HELPERS = [
   "compose_env_file_value",
   "strip_matching_quotes",
   "printable_deploy_value",
+  "compose_service_environment_entries",
+  "compose_service_environment_value",
+  "compose_render_scalar",
+  "resolved_service_env_value",
   "resolve_expected_release",
   "record_warmup_warning",
 ];
@@ -79,6 +84,41 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
+/**
+ * What `docker compose config` would have rendered for the web slots: the one
+ * place the function reads the app's two connection strings from. Each value is
+ * written as the render would spell it (YAML quotes and `$$` included).
+ */
+interface ComposeRender {
+  /** The new colour's `DATABASE_URL`. */
+  databaseUrl: string;
+  /** The new colour's `AI_DIAGNOSTICS_DATABASE_URL`; `""` when nobody set one. */
+  diagnosticsUrl?: string;
+}
+
+const TARGET_SERVICE = "app_green";
+
+function composeRenderSource(render: ComposeRender): string {
+  return [
+    "name: tacbookings",
+    "services:",
+    // The OTHER colour, and a service that is not a web slot: neither is read.
+    "  app_blue:",
+    "    environment:",
+    '      AI_DIAGNOSTICS_DATABASE_URL: postgresql://wrong_colour:wrong-colour-password-alp944@postgres:5432/tacbookings',
+    "      DATABASE_URL: postgresql://wrong_colour:wrong-colour-password-alp944@postgres:5432/tacbookings",
+    `  ${TARGET_SERVICE}:`,
+    "    environment:",
+    `      AI_DIAGNOSTICS_DATABASE_URL: ${render.diagnosticsUrl ?? '""'}`,
+    `      DATABASE_URL: ${render.databaseUrl}`,
+    "    image: tacbookings:test",
+    "  migrate:",
+    "    environment:",
+    "      DATABASE_URL: postgresql://tac_migrator:migrator-db-password-alp944-not-a-secret@postgres:5432/tacbookings",
+    "",
+  ].join("\n");
+}
+
 interface StubDocker {
   /** What the container "exits" with. Docker's own failures are 125 and up. */
   exit?: number;
@@ -105,12 +145,14 @@ interface DeployStepRun {
 
 function runDeployStep(
   envFile: string,
+  render: ComposeRender | null,
   stub: StubDocker = {},
-  exported: Record<string, string> = {},
 ): DeployStepRun {
   const dir = mkdtempSync(path.join(tmpdir(), "deploy-ai-diagnostics-role-"));
   dirs.push(dir);
   writeFileSync(path.join(dir, ".env"), envFile);
+  const renderFile = path.join(dir, "compose-render.yml");
+  writeFileSync(renderFile, render ? composeRenderSource(render) : "");
 
   const bin = path.join(dir, "bin");
   mkdirSync(bin);
@@ -136,16 +178,20 @@ function runDeployStep(
     "set -Eeuo pipefail",
     // The deploy runs under `trap fail ERR`: a command this step lets fail
     // outside a condition would abort the whole deploy, whatever it returns.
-    "trap 'echo ERR-TRAP-FIRED' ERR",
+    "trap 'echo ERR-TRAP-FIRED; exit 97' ERR",
     'MIGRATE_SERVICE="migrate"',
+    `TARGET_SERVICE="${TARGET_SERVICE}"`,
+    `RESOLVED_COMPOSE_CONFIG="$(cat "${renderFile}")"`,
     'APP_IMAGE=""',
     'WARMUP_WARNINGS=""',
     ...[...HELPERS, FUNCTION].map((name) => shellFunctionSource(script, name)),
-    "returned=0",
-    `${FUNCTION} || returned=$?`,
-    'printf \'RETURNED=%s\\n\' "$returned"',
+    // Called BARE, as the deploy calls it. On the left of `||` bash would switch
+    // `set -e` and the ERR trap off for everything inside the function, and a
+    // command failing in there would pass unseen.
+    FUNCTION,
+    'printf \'RETURNED=%s\\n\' "$?"',
     'printf \'%s\\n\' "$WARMUP_WARNINGS" | while IFS= read -r line; do [ -z "$line" ] || printf \'WARNING=%s\\n\' "$line"; done',
-    ...PASSED_VARIABLES.filter((name) => !(name in exported)).map(
+    ...PASSED_VARIABLES.map(
       (name) => `[ -z "\${${name}+x}" ] || printf 'LEFT-EXPORTED=%s\\n' "${name}"`,
     ),
   ].join("\n");
@@ -157,7 +203,6 @@ function runDeployStep(
       NODE_ENV: "test",
       PATH: `${bin}:${process.env.PATH ?? ""}`,
       DEPLOY_COMMIT_SHA: RELEASE,
-      ...exported,
     },
   });
 
@@ -202,8 +247,11 @@ function derivedPasswordFor(appUrl: string): string {
   return derived!.password;
 }
 
-const STOCK_APP_URL = `postgresql://tac:${OPERATOR_PASSWORD}@postgres:5432/tacbookings`;
-const SPLIT_APP_URL = `postgresql://tac_app:${APP_PASSWORD}@postgres:5432/tacbookings`;
+// As docker-compose.yml builds them for a web slot, pool settings included.
+const STOCK_APP_URL = `postgresql://tac:${OPERATOR_PASSWORD}@postgres:5432/tacbookings?connection_limit=10&pool_timeout=10`;
+const SPLIT_APP_URL = `postgresql://tac_app:${APP_PASSWORD}@postgres:5432/tacbookings?connection_limit=10&pool_timeout=10`;
+const STOCK_RENDER: ComposeRender = { databaseUrl: STOCK_APP_URL };
+const SPLIT_RENDER: ComposeRender = { databaseUrl: SPLIT_APP_URL };
 const OPERATOR_URL = `postgresql://tac:${OPERATOR_PASSWORD}@postgres:5432/tacbookings`;
 
 const EXPECTED_DOCKER_CALL = [
@@ -214,7 +262,7 @@ const EXPECTED_DOCKER_CALL = [
 
 describe("provision_ai_diagnostics_role (ALP-944)", () => {
   it("runs the provisioning script in the migrate container, naming each variable and giving none a value", () => {
-    const run = runDeployStep(SPLIT_ROLES_ENV, {
+    const run = runDeployStep(SPLIT_ROLES_ENV, SPLIT_RENDER, {
       prints: `AI Diagnostics read-only role ${DEFAULT_AI_DIAGNOSTICS_ROLE_NAME}: created.`,
     });
 
@@ -230,8 +278,8 @@ describe("provision_ai_diagnostics_role (ALP-944)", () => {
     );
   });
 
-  it("hands the container the operator's connection, the app's own, and every role that must keep TEMPORARY", () => {
-    const run = runDeployStep(SPLIT_ROLES_ENV);
+  it("hands the container the operator's connection, the new colour's own, and every role that must keep TEMPORARY", () => {
+    const run = runDeployStep(SPLIT_ROLES_ENV, SPLIT_RENDER);
 
     expect(run.containerEnv).toEqual({
       AI_DIAGNOSTICS_PROVISION_DATABASE_URL: OPERATOR_URL,
@@ -247,37 +295,54 @@ describe("provision_ai_diagnostics_role (ALP-944)", () => {
     expect(run.leftExported).toEqual([]);
   });
 
-  it("builds the app's connection the way docker-compose.yml does when no separate roles are set", () => {
-    const run = runDeployStep(STOCK_ENV);
+  it("names only the operator to keep TEMPORARY when no separate roles are set", () => {
+    const run = runDeployStep(STOCK_ENV, STOCK_RENDER);
 
     expect(run.containerEnv).toMatchObject({
       AI_DIAGNOSTICS_PROVISION_DATABASE_URL: OPERATOR_URL,
       AI_DIAGNOSTICS_APP_DATABASE_URL: STOCK_APP_URL,
       AI_DIAGNOSTICS_DB_PRESERVE_TEMP_ROLES: "tac",
     });
+  });
 
-    // The app derives its diagnostics password from ITS `DATABASE_URL`; the deploy
-    // derives it from the URL above. They agree only while both are built from the
-    // same three `.env` values, so this pins the line the function mirrors.
-    const compose = readFileSync(path.resolve(process.cwd(), "docker-compose.yml"), "utf8");
-    expect(compose).toContain(
-      "DATABASE_URL: postgresql://${APP_DB_USER:-tac}:${APP_DB_PASSWORD:-${DB_PASSWORD:?DB_PASSWORD is required}}@postgres:5432/tacbookings?connection_limit=10&pool_timeout=10",
-    );
-    expect(derivedPasswordFor(STOCK_APP_URL)).toBe(
-      derivedPasswordFor(`${STOCK_APP_URL}?connection_limit=10&pool_timeout=10`),
+  it("takes the app's connection from what Compose rendered for the new colour, not from .env", () => {
+    // The app derives its diagnostics password from ITS `DATABASE_URL`. Compose
+    // builds that from `.env`, a value exported in the deploy's shell and any
+    // overlay, so the render is the only place that says what the app will hold.
+    // Here it disagrees with `.env`, and carries a password Compose had to quote.
+    const run = runDeployStep(SPLIT_ROLES_ENV, {
+      databaseUrl:
+        '"postgresql://tac_app:shell-pa$$word-\\"alp944\\"-not-in-env@postgres:5432/tacbookings?connection_limit=10&pool_timeout=10"',
+    });
+
+    expect(run.returned).toBe("0");
+    expect(run.errTrapFired).toBe(false);
+    expect(run.warnings).toEqual([]);
+    expect(run.containerEnv.AI_DIAGNOSTICS_APP_DATABASE_URL).toBe(
+      'postgresql://tac_app:shell-pa$word-"alp944"-not-in-env@postgres:5432/tacbookings?connection_limit=10&pool_timeout=10',
     );
   });
 
-  it("passes the connection an operator wrote in .env, and only the one in .env", () => {
+  it("passes the diagnostics connection the new colour will be given, whatever .env says", () => {
     const run = runDeployStep(
-      `${SPLIT_ROLES_ENV}AI_DIAGNOSTICS_DATABASE_URL="${EXPLICIT_URL}"\n`,
-      {},
-      // A value left exported in the operator's shell is not what `.env` says.
-      { AI_DIAGNOSTICS_DATABASE_URL: "postgresql://shell_role:shell-password-alp944@postgres:5432/tacbookings" },
+      // Compose prefers a value exported in the deploy's shell over this line.
+      `${SPLIT_ROLES_ENV}AI_DIAGNOSTICS_DATABASE_URL="postgresql://env_role:env-file-password-alp944@postgres:5432/tacbookings"\n`,
+      { ...SPLIT_RENDER, diagnosticsUrl: EXPLICIT_URL },
     );
 
     expect(run.returned).toBe("0");
     expect(run.containerEnv.AI_DIAGNOSTICS_DATABASE_URL).toBe(EXPLICIT_URL);
+  });
+
+  it("still returns 0, and leaves the saying-so to the script, when the render gave it nothing", () => {
+    // Step 3 refuses a deploy it cannot render, so this is a harness-only state;
+    // the function must not be the thing that turns it into a failed deploy.
+    const run = runDeployStep(SPLIT_ROLES_ENV, null, { exit: 1 });
+
+    expect(run.returned).toBe("0");
+    expect(run.errTrapFired).toBe(false);
+    expect(run.containerEnv.AI_DIAGNOSTICS_APP_DATABASE_URL).toBe("");
+    expect(run.warnings).toHaveLength(1);
   });
 
   it("keeps TEMPORARY for the roles an operator lists in .env too, once each", () => {
@@ -285,6 +350,7 @@ describe("provision_ai_diagnostics_role (ALP-944)", () => {
     // relied on it must be nameable, or the deploy silently takes it away.
     const run = runDeployStep(
       `${SPLIT_ROLES_ENV}AI_DIAGNOSTICS_DB_PRESERVE_TEMP_ROLES="club_reports, tac_app,,restore_check"\n`,
+      SPLIT_RENDER,
     );
 
     expect(run.returned).toBe("0");
@@ -293,28 +359,14 @@ describe("provision_ai_diagnostics_role (ALP-944)", () => {
     );
   });
 
-  it.each(["DB_PASSWORD", "APP_DB_PASSWORD", "APP_DB_USER"])(
-    "warns, without the value, when %s exported in the shell differs from .env",
-    (name) => {
-      // Compose builds the app's DATABASE_URL from the shell's value; this step
-      // reads .env, so the two derived passwords would differ.
-      const shellValue = "shell-value-that-is-not-in-env-alp944";
-      const run = runDeployStep(SPLIT_ROLES_ENV, {}, { [name]: shellValue });
-
-      expect(run.returned).toBe("0");
-      expect(run.errTrapFired).toBe(false);
-      expect(run.warnings).toHaveLength(1);
-      expect(run.warnings[0]).toContain(`${name} is exported in the deploy's shell`);
-      expectNoSecret(run.visible, [shellValue]);
-    },
-  );
-
   it.each(["off", "OFF", " off ", '"off"'])(
     "does nothing at all when .env says AI_DIAGNOSTICS_DB_PROVISION=%s",
     (value) => {
-      const run = runDeployStep(`${SPLIT_ROLES_ENV}AI_DIAGNOSTICS_DB_PROVISION=${value}\n`, {
-        exit: 1,
-      });
+      const run = runDeployStep(
+        `${SPLIT_ROLES_ENV}AI_DIAGNOSTICS_DB_PROVISION=${value}\n`,
+        SPLIT_RENDER,
+        { exit: 1 },
+      );
 
       expect(run.returned).toBe("0");
       expect(run.errTrapFired).toBe(false);
@@ -329,7 +381,11 @@ describe("provision_ai_diagnostics_role (ALP-944)", () => {
     ["on", "anything but off still runs the step"],
     ["", "an empty value still runs the step"],
   ])("runs when .env says AI_DIAGNOSTICS_DB_PROVISION=%s (%s)", (value) => {
-    const run = runDeployStep(`${SPLIT_ROLES_ENV}AI_DIAGNOSTICS_DB_PROVISION=${value}\n`);
+    const run = runDeployStep(
+      `${SPLIT_ROLES_ENV}AI_DIAGNOSTICS_DB_PROVISION=${value}\n`,
+      SPLIT_RENDER,
+    );
+    expect(run.returned).toBe("0");
     expect(run.dockerCalls).toEqual([EXPECTED_DOCKER_CALL]);
   });
 
@@ -343,7 +399,7 @@ describe("provision_ai_diagnostics_role (ALP-944)", () => {
   ] as const)(
     "never fails the deploy when the container exits %i: it returns 0 and records one warning",
     (exit, wording) => {
-      const run = runDeployStep(SPLIT_ROLES_ENV, { exit });
+      const run = runDeployStep(SPLIT_ROLES_ENV, SPLIT_RENDER, { exit });
 
       expect(run.returned).toBe("0");
       expect(run.errTrapFired).toBe(false);
@@ -357,33 +413,33 @@ describe("provision_ai_diagnostics_role (ALP-944)", () => {
   );
 
   it.each([
-    ["the stock single-role stack", STOCK_ENV, STOCK_APP_URL, {}],
-    ["separate roles", SPLIT_ROLES_ENV, SPLIT_APP_URL, {}],
+    ["the stock single-role stack", STOCK_ENV, STOCK_RENDER, {}],
+    ["separate roles", SPLIT_ROLES_ENV, SPLIT_RENDER, {}],
     [
-      "separate roles and a connection named in .env",
+      "separate roles and a connection of the operator's own",
       `${SPLIT_ROLES_ENV}AI_DIAGNOSTICS_DATABASE_URL=${EXPLICIT_URL}\n`,
-      SPLIT_APP_URL,
+      { ...SPLIT_RENDER, diagnosticsUrl: EXPLICIT_URL },
       {},
     ],
-    ["a container that fails", SPLIT_ROLES_ENV, SPLIT_APP_URL, { exit: 1 }],
-    ["an operator who may not create roles", SPLIT_ROLES_ENV, SPLIT_APP_URL, { exit: 3 }],
+    ["a container that fails", SPLIT_ROLES_ENV, SPLIT_RENDER, { exit: 1 }],
+    ["an operator who may not create roles", SPLIT_ROLES_ENV, SPLIT_RENDER, { exit: 3 }],
     [
       "the step switched off",
       `${SPLIT_ROLES_ENV}AI_DIAGNOSTICS_DB_PROVISION=off\nAI_DIAGNOSTICS_DATABASE_URL=${EXPLICIT_URL}\n`,
-      SPLIT_APP_URL,
+      { ...SPLIT_RENDER, diagnosticsUrl: EXPLICIT_URL },
       {},
     ],
   ] as const)(
     "shows no password or connection string anywhere a person or a log reads, with %s",
-    (_label, envFile, appUrl, stub) => {
-      const run = runDeployStep(envFile, stub);
+    (_label, envFile, render, stub) => {
+      const run = runDeployStep(envFile, render, stub);
 
       expect(run.returned).toBe("0");
       expectNoSecret(run.visible, [
         OPERATOR_PASSWORD,
         APP_PASSWORD,
         EXPLICIT_PASSWORD,
-        derivedPasswordFor(appUrl),
+        derivedPasswordFor(render.databaseUrl),
       ]);
       expect(run.visible).not.toMatch(/postgres(ql)?:\/\//);
     },
