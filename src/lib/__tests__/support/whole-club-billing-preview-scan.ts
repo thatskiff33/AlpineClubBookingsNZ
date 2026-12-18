@@ -2,6 +2,8 @@ import ts from "typescript";
 
 import type * as billing from "@/lib/membership-subscription-billing";
 
+import { propertyName, unwrap } from "../../../../scripts/audit/ts-call-site-scan";
+
 /**
  * Where a realdb suite builds a whole-club subscription billing preview, and
  * where it reads a preview's `exceptions` or a confirm's `exceptionCount`
@@ -54,13 +56,11 @@ function inType(node: ts.Node): boolean {
 function namesMembers(argument: ts.Expression | undefined): boolean {
   if (!argument || !ts.isObjectLiteralExpression(argument)) return false;
   if (argument.properties.some(ts.isSpreadAssignment)) return false;
-  return argument.properties.some(
-    (property) =>
-      ts.isPropertyAssignment(property) &&
-      property.name.getText() === SCOPE &&
-      ts.isArrayLiteralExpression(property.initializer) &&
-      property.initializer.elements.length > 0,
-  );
+  return argument.properties.some((property) => {
+    if (!ts.isPropertyAssignment(property) || propertyName(property.name) !== SCOPE) return false;
+    const members = unwrap(property.initializer);
+    return ts.isArrayLiteralExpression(members) && members.elements.length > 0;
+  });
 }
 
 /** True when this mention of the builder, by name or as a string, is a build the scan cannot see a member scope on. */
