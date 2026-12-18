@@ -1769,7 +1769,8 @@ describe("ADR-004 §1 consent declarations (#2785)", () => {
    * tick is kept only for an entry that returns a name, an email address or text
    * somebody typed. Each per-record personal entry says which it is with
    * `personalDetail`, and `requiresPersonalDetailsTick` in `personal-detail.ts` is the ONE
-   * predicate the gate, the audit row and the offer list read (`INV-SSOT`).
+   * predicate that reads it: the executor's gate asks it, and nothing reads the field
+   * directly (`INV-SSOT`).
    *
    * THE CLASSIFICATION IS MEASURED HERE, NOT TRUSTED. A declaration is a sentence an
    * author wrote; the projection is what the model is handed. So each
