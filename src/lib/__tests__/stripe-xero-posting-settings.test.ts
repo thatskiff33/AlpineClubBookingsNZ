@@ -464,7 +464,7 @@ describe("the health line", () => {
     expect(await settings.readStripeXeroPostingHealth()).toEqual({ problems: [] });
     expect(h.prisma.xeroSyncOperation.groupBy).toHaveBeenCalledWith({
       by: ["lastErrorCode"], _count: { _all: true },
-      where: { status: "FAILED", queueType: { in: ["STRIPE_FEE_POSTING", "STRIPE_PAYOUT_TRANSFER", "STRIPE_PAYOUT_RETURN_TRANSFER"] } },
+      where: { status: "FAILED", manuallyResolvedAt: null, queueType: { in: ["STRIPE_FEE_POSTING", "STRIPE_PAYOUT_TRANSFER", "STRIPE_PAYOUT_RETURN_TRANSFER"] } },
     });
   });
 

@@ -428,7 +428,8 @@ export async function readStripeXeroPostingHealth(): Promise<{ problems: string[
   const [prerequisites, grant, failed] = await Promise.all([
     readStripeXeroPostingPrerequisites(posting.stripeContactId, requireCalendarDate(posting.postFrom)),
     readXeroScopeGrant([XERO_BANK_TRANSACTIONS_OAUTH_SCOPE]),
-    prisma.xeroSyncOperation.groupBy({ by: ["lastErrorCode"], _count: { _all: true }, where: { status: "FAILED", queueType: { in: [...STRIPE_XERO_QUEUE_TYPES] } } }),
+    // `manuallyResolvedAt: null`: a posting resolved in Xero stays FAILED but is done (`INV-INT-025`).
+    prisma.xeroSyncOperation.groupBy({ by: ["lastErrorCode"], _count: { _all: true }, where: { status: "FAILED", manuallyResolvedAt: null, queueType: { in: [...STRIPE_XERO_QUEUE_TYPES] } } }),
   ]);
   const problems: string[] = [];
   const missing = missingStripeXeroPrerequisites(prerequisites);

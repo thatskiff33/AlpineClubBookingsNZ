@@ -6,6 +6,7 @@ import {
 import { prisma } from "@/lib/prisma";
 import { readXeroConnection } from "@/lib/xero-connection";
 import { readXeroTaxHealth } from "@/lib/xero-tax-health";
+import { readStripeXeroPostingHealth } from "@/lib/stripe-xero-posting-settings";
 import { getRuntimeConfigCheck } from "@/lib/runtime-config";
 import { countExhaustedPaymentRecoveryOperations } from "@/lib/payment-recovery-health";
 import { PAYMENT_RECOVERY_CLAIMABLE_LATER_WHERE } from "@/lib/payment-recovery-constants";
@@ -176,6 +177,13 @@ async function checkXero(): Promise<CheckResult> {
     const tax = await withTimeout(readXeroTaxHealth(), CHECK_TIMEOUT_MS).catch(() => null);
     if (tax && tax.problems.length > 0) {
       return { status: "error", latencyMs: Date.now() - start, error: tax.problems.join(" ") };
+    }
+    // #4997: once Stripe fee and payout posting is on, what stops it posting -
+    // an unset mapping, a missing scope, a held payout, a failed posting. The
+    // same rule for a read that fails or times out.
+    const posting = await withTimeout(readStripeXeroPostingHealth(), CHECK_TIMEOUT_MS).catch(() => null);
+    if (posting && posting.problems.length > 0) {
+      return { status: "error", latencyMs: Date.now() - start, error: posting.problems.join(" ") };
     }
     return { status: "ok", latencyMs: Date.now() - start };
   } catch (err) {
