@@ -21,6 +21,8 @@ const mocks = vi.hoisted(() => ({
   readModuleFlag: vi.fn(),
   readiness: vi.fn(),
   fullReadiness: vi.fn(),
+  roleProbe: vi.fn(),
+  roleConnection: vi.fn(),
   apiKey: vi.fn(),
   meteringHealthy: vi.fn(),
   freshMatrix: vi.fn(),
@@ -48,6 +50,14 @@ vi.mock("@/lib/ai-diagnostics-config", () => ({
   getDiagnosticsAskReadiness: mocks.readiness,
   getDiagnosticsReadiness: mocks.fullReadiness,
   getOperationalDiagnosticsApiKey: mocks.apiKey,
+}));
+// PARTIAL: only the two functions that open the read-only role's connection are
+// replaced, so a route that reached past the config module to probe the role
+// itself would still be caught (ALP-944).
+vi.mock("@/lib/diagnostics/tools/database", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/diagnostics/tools/database")),
+  checkDiagnosticsDatabaseReadiness: mocks.roleProbe,
+  getDiagnosticsDatabase: mocks.roleConnection,
 }));
 // PARTIAL, not a replacement: the real module also exports the bounds
 // (`DIAGNOSTICS_MAX_TOOL_ROUNDS`) that `tools/session.ts` reads at module-body time,
@@ -354,6 +364,8 @@ describe("the failure states are first-class and structured (#2378)", () => {
     });
     expect(mocks.readiness).toHaveBeenCalledWith({ aiDiagnostics: true });
     expect(mocks.fullReadiness).not.toHaveBeenCalled();
+    expect(mocks.roleProbe).not.toHaveBeenCalled();
+    expect(mocks.roleConnection).not.toHaveBeenCalled();
     expect(mocks.runAnswer).toHaveBeenCalledTimes(1);
   });
 
