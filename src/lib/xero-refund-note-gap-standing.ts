@@ -2,7 +2,9 @@
  * Where a card payment stands on its Xero refund credit notes, read from the
  * gap `readRefundCreditNoteGap` (`xero-admin-health.ts`) measures. The one
  * reading of "is a note still owed": the booking page and the missing-notes
- * list both ask here, so they cannot disagree.
+ * list both ask here, so one gap never reads two ways. Which payments each
+ * measures is its own: the booking page asks only while the payment names no
+ * refund note.
  *
  * - `note-pending`: refunded card cash no note covers. Only this owes a note.
  *   A note an officer raised by hand and resolved covers its own recorded
