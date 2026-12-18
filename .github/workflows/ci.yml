@@ -1270,10 +1270,17 @@ jobs:
 
       # Fails fast (no database or dependency install needed) if any migration matching
       # the blue/green hot-table/breaking regexes lacks a safety-ledger entry, if
-      # a new migration reuses an existing timestamp prefix, or — since #3002 —
-      # if a migration this change adds is a CONTRACT whose `previous_expand_release`
-      # names an expand this change also adds. Catches finding F8 (#1359) at PR
-      # time instead of at a fork's production deploy.
+      # a new migration reuses an existing timestamp prefix, if — since #3002 —
+      # a migration this change adds is a CONTRACT whose `previous_expand_release`
+      # names an expand this change also adds, or if a migration this change adds
+      # does not sort after the newest migration already on the base (the stamp
+      # order check). Catches finding F8 (#1359) at PR time instead of at a fork's
+      # production deploy.
+      #
+      # ONE BASE REF SERVES BOTH CHECKS THAT READ GIT: check 4 (expand/contract)
+      # and check 6 (stamp order). The stamp order check compares each added
+      # migration with the newest one on the merge base, never with another added
+      # one, so an epic sibling's stamp cannot fail a child.
       #
       # THE BASE REF IS WHAT GIVES CHECK 4 ITS EPIC-WIDE REACH. On a pull request
       # the default `origin/main` is right in a way worth stating: for a child

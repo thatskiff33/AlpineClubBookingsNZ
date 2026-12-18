@@ -6,7 +6,7 @@
 # inspects migrations that are still PENDING against a target database. A
 # regex-matching migration committed without a ledger entry therefore stays
 # invisible until a production/fork deploy hits the gate and aborts before
-# cutover. This script closes that gap by asserting, at PR time, five things:
+# cutover. This script closes that gap by asserting, at PR time, six things:
 #
 #   1. Ledger well-formedness: EVERY row in the ledger names a migration exactly
 #      once and declares old_code_compatible from the closed vocabulary
@@ -44,18 +44,27 @@
 #      dropped word in a hand-typed 40-to-60 character name matched nothing,
 #      check 4 found no pair, and the gate passed over exactly the case it
 #      exists to catch.
+#   6. Migration stamp order: every migration this change ADDS carries a
+#      timestamp later than the newest migration already on the base. Prisma
+#      applies migrations in folder-name order, so one stamped earlier than a
+#      migration that has already shipped runs AFTER it on a deployed database
+#      and BEFORE it on a fresh one - two databases built from the same folders
+#      in different orders. Check 3 only catches an equal stamp. This catches
+#      the stale one: a stamp reserved before a sibling merged, or a branch cut
+#      before one did.
 #
-# Check 4 is the only one that reads git. It compares against a BASE REF, and it
-# FAILS rather than passing when it cannot read that comparison — an unresolvable
-# ref, or a shallow clone that would narrow the diff silently. That is the rule
-# `pnpm run pr:check` and the file-size ratchet already follow.
+# Checks 4 and 6 are the ones that read git. They compare against the same BASE
+# REF, resolved once, and they FAIL rather than passing when they cannot read
+# that comparison — an unresolvable ref, or a shallow clone that would narrow the
+# diff silently. That is the rule `pnpm run pr:check` and the file-size ratchet
+# already follow.
 #
 # Checks 1-3 and 5 are read-only and need no database or git — the script still
 # runs as an early fail-fast step in CI's migration-drift job, and check 5 is
-# live on a developer machine where check 4 skips.
+# live on a developer machine where checks 4 and 6 skip.
 #
 # Arguments:
-#   --base <ref> | --base=<ref>   base ref for check 4 (default origin/main),
+#   --base <ref> | --base=<ref>   base ref for checks 4 and 6 (default origin/main),
 #                                 matching scripts/ci/check-file-size-budget.ts.
 #                                 PASS IT EXPLICITLY ON A `push` EVENT: there
 #                                 `origin/main` IS the commit being tested, the
@@ -67,7 +76,7 @@
 # Overridable via environment (used by the contract tests):
 #   MIGRATIONS_DIR             directory of migration folders (default prisma/migrations)
 #   MIGRATION_SAFETY_LEDGER    ledger TSV path (default docs/BLUE_GREEN_MIGRATION_SAFETY.tsv)
-#   MIGRATION_SAFETY_BASE_REF  base ref for check 4, when passing --base is awkward
+#   MIGRATION_SAFETY_BASE_REF  base ref for checks 4 and 6, when passing --base is awkward
 set -Eeuo pipefail
 
 # Deterministic, locale-independent string comparison for timestamp ordering.
@@ -314,8 +323,9 @@ fi
 # ---------------------------------------------------------------------------
 # 4. An expand and its own contract must not land in one deploy (#3002).
 # ---------------------------------------------------------------------------
-# The only check here that reads git, because "added on this branch" is a
-# question only git can answer.
+# Reads git, because "added on this branch" is a question only git can answer.
+# Check 6 asks the same question, so the base and the added set are resolved
+# here once and check 6 reuses them.
 
 same_release_base_failure() {
   echo "Same-release expand/contract check FAILED: ${1}" >&2
@@ -328,6 +338,35 @@ same_release_base_failure() {
   failures=1
 }
 
+# The folder names of the migrations among a list of repository paths.
+# stdin = paths as git prints them, $1 = the migrations directory as git names it
+# (empty when it is the top of the work tree). A folder counts only through its
+# own migration.sql, so a rollback.sql or a stray file never reads as a
+# migration. One definition for both lists this script takes from git: what the
+# change adds, and what the base already holds.
+migration_names_from_paths() {
+  awk -v prefix="$1" '
+    $0 == "" { next }
+    {
+      rest = $0
+      if (prefix != "") {
+        if (index($0, prefix) != 1) { next }
+        rest = substr($0, length(prefix) + 1)
+      }
+      slash = index(rest, "/")
+      if (slash == 0) { next }
+      if (substr(rest, slash + 1) != "migration.sql") { next }
+      print substr(rest, 1, slash - 1)
+    }
+  ' | sort -u
+}
+
+# Whether the comparison against the base could be made, for check 6 to act on:
+#   unreadable    the default, and what every failure below leaves behind;
+#   no-work-tree  there is no branch to ask, and check 4 said so and skipped;
+#   ready         base_sha, migrations_prefix and added_migrations are set.
+base_comparison="unreadable"
+
 # The work tree holding the migrations directory, or empty when there is none.
 migrations_git_root=""
 if ! migrations_git_root="$(cd "$MIGRATIONS_DIR" 2>/dev/null && git rev-parse --show-toplevel 2>/dev/null)"; then
@@ -339,6 +378,7 @@ if [ -z "$migrations_git_root" ]; then
     # A purpose-built fixture tree. It belongs to no branch, so there is nothing
     # for this check to be about, and saying so beats inventing an answer.
     echo "Same-release expand/contract check SKIPPED: MIGRATIONS_DIR (${MIGRATIONS_DIR}) is in no git work tree, so it has no branch to read 'added on this branch' from." >&2
+    base_comparison="no-work-tree"
   elif [ -n "${CI:-}" ]; then
     same_release_base_failure "prisma/migrations is in no git work tree that this shell's git can read." "run this from a git checkout, with a git the shell can use"
   else
@@ -357,6 +397,7 @@ if [ -z "$migrations_git_root" ]; then
     echo "Same-release expand/contract check SKIPPED: this shell's git cannot read a work tree at ${MIGRATIONS_DIR}." >&2
     echo "  On Windows a WSL bash cannot open a git worktree on /mnt/c; CI runs this check for real." >&2
     echo "  To run it here, use a git-aware shell (Git Bash) rather than WSL bash." >&2
+    base_comparison="no-work-tree"
   fi
 else
   # A shallow clone does NOT fail the resolution below. It resolves the ref and
@@ -401,22 +442,8 @@ else
       } | sort -u
     )"
 
-    added_migrations="$(
-      printf '%s\n' "$added_paths" | awk -v prefix="$migrations_prefix" '
-        $0 == "" { next }
-        {
-          rest = $0
-          if (prefix != "") {
-            if (index($0, prefix) != 1) { next }
-            rest = substr($0, length(prefix) + 1)
-          }
-          slash = index(rest, "/")
-          if (slash == 0) { next }
-          if (substr(rest, slash + 1) != "migration.sql") { next }
-          print substr(rest, 1, slash - 1)
-        }
-      ' | sort -u
-    )"
+    added_migrations="$(printf '%s\n' "$added_paths" | migration_names_from_paths "$migrations_prefix")"
+    base_comparison="ready"
 
     added_count="$(printf '%s\n' "$added_migrations" | grep -c '[^[:space:]]' || true)"
 
@@ -614,6 +641,97 @@ done <<<"$previous_release_rows"
 
 if [ "$previous_release_missing" = "0" ]; then
   echo "previous_expand_release check passed for ${previous_release_checked} row(s) naming a previous release." >&2
+fi
+
+# ---------------------------------------------------------------------------
+# 6. An added migration must sort after the newest migration on the base.
+# ---------------------------------------------------------------------------
+# Prisma applies migrations in folder-name order and skips the ones a database
+# has already recorded. So a new migration stamped EARLIER than one that has
+# already shipped runs after it on a deployed database and before it on a fresh
+# one. Check 3 catches only an equal stamp.
+#
+# Two choices here are deliberate:
+#
+#   Measured at the MERGE BASE, not at the base ref's tip. In CI a pull request
+#   is tested as its merge with the current base branch, so there the merge base
+#   IS that tip and a branch cut before a sibling merged fails. Locally a stale
+#   branch passes until it merges the base branch in, which is the moment the
+#   newer migration becomes part of what this branch would deploy on top of.
+#
+#   Each added migration is compared with the base's newest ONLY, never with
+#   another added one. For a child of epic/<n> the merge base with origin/main
+#   is the last main commit the epic contains, and every epic migration counts
+#   as added (the reach check 4 gets from the same base). The epic reaches main
+#   as one deploy, so the order of siblings among themselves is the same on
+#   every database and a sibling's earlier or later stamp cannot fail a child.
+#   The check fires when main is merged into the epic bringing a newer
+#   migration, and on the epic -> main pull request.
+stamp_order_unreadable_reason="the same-release expand/contract check resolves the base for both checks and says above why it could not: fix that and re-run."
+case "$base_comparison" in
+  no-work-tree)
+    echo "Migration stamp order check SKIPPED: there is no git work tree to read the base's migrations from (see the notice above)." >&2
+    ;;
+  ready)
+    # The pathspec is left off when the migrations directory is the top of the
+    # work tree, where its git name is empty and an empty pathspec is an error.
+    base_migration_paths=""
+    if ! base_migration_paths="$(git -C "$migrations_git_root" ls-tree -r --name-only "$base_sha" ${migrations_prefix:+-- "$migrations_prefix"} 2>/dev/null)"; then
+      base_comparison="unreadable"
+      stamp_order_unreadable_reason="git could not list the files of the merge base ${base_sha} (git ls-tree failed), so that commit may be missing from this clone: git fetch origin and re-run."
+    fi
+
+    if [ "$base_comparison" = "ready" ]; then
+      # Sorted by folder name, as Prisma orders them, so the last is the newest.
+      # No migrations on the base at all is a real answer, not a failure: there
+      # is nothing for an added migration to sort before.
+      newest_base_migration="$(printf '%s\n' "$base_migration_paths" | migration_names_from_paths "$migrations_prefix" | tail -n 1)"
+
+      stamp_order_failures=0
+      while IFS= read -r added_migration; do
+        [ -n "$added_migration" ] || continue
+        [ -n "$newest_base_migration" ] || continue
+        # Two comparisons, and both must hold. Stamp against stamp, strictly, so
+        # an equal stamp does not pass on the strength of its name. And folder
+        # name against folder name, because that is the order Prisma really
+        # applies: a stamp with an extra digit is the later STAMP and still the
+        # earlier FOLDER (a digit sorts before the underscore that ends the
+        # shorter one). Byte order under LC_ALL=C, as check 2 relies on.
+        if [[ "${added_migration%%_*}" > "${newest_base_migration%%_*}" && "$added_migration" > "$newest_base_migration" ]]; then
+          continue
+        fi
+        stamp_order_failures=$((stamp_order_failures + 1))
+        echo "Migration stamp order check FAILED: a migration this change adds does not sort after the newest migration already on the base." >&2
+        echo "  added migration    : ${added_migration}" >&2
+        echo "  newest on the base : ${newest_base_migration}" >&2
+        echo "  compared against   : ${BASE_REF} (merge base ${base_sha})" >&2
+        echo "  WHY: Prisma applies migrations in folder-name order. A database that has already" >&2
+        echo "  run ${newest_base_migration} would apply this one after it; a fresh database" >&2
+        echo "  would apply it before. The same folders, run in two different orders." >&2
+        echo "  WHAT TO DO: rename the folder ${added_migration} so its timestamp is later than" >&2
+        echo "  ${newest_base_migration%%_*}, and update any docs/BLUE_GREEN_MIGRATION_SAFETY.tsv row and any" >&2
+        echo "  test fixture that names it." >&2
+        echo "  IF THIS FOLDER IS ALREADY ON MAIN (this run is for a push to main, not a pull" >&2
+        echo "  request), ask the owner before renaming it: a database that has already run it" >&2
+        echo "  knows it by this name." >&2
+        failures=1
+      done <<<"$added_migrations"
+
+      if [ "$stamp_order_failures" = "0" ]; then
+        echo "Migration stamp order check passed for ${added_count} migration(s) added since ${BASE_REF} (newest on the base: ${newest_base_migration:-none})." >&2
+      fi
+    fi
+    ;;
+esac
+
+# Not a third arm of the case above: the base can also turn out unreadable INSIDE
+# the ready arm, when git cannot list the base's tree. Either way there is no
+# newest migration to compare against, and a check that could not make its
+# comparison fails rather than reporting nothing.
+if [ "$base_comparison" = "unreadable" ]; then
+  echo "Migration stamp order check FAILED: the base could not be read, so there is no newest migration on it to compare the added migrations against." >&2
+  echo "  ${stamp_order_unreadable_reason}" >&2
+  failures=1
 fi
 
 if [ "$failures" = "0" ]; then

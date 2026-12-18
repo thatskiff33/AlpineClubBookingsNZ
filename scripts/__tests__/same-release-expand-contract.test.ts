@@ -18,8 +18,10 @@ import {
 import { MIGRATION_GATE_TIMEOUT_MS } from "../../src/lib/__tests__/helpers/migration-gate-timeouts";
 
 /**
- * Check 4 of `scripts/check-migration-safety-coverage.sh` (#3002): an expand and
- * its own contract may not land in one deploy.
+ * The two checks of `scripts/check-migration-safety-coverage.sh` that read git.
+ * Check 4 (#3002): an expand and its own contract may not land in one deploy.
+ * Check 6: a migration the change adds must sort after the newest migration
+ * already on the base.
  *
  * WHY THESE BUILD THROWAWAY GIT REPOSITORIES. "Added on this branch" is a fact
  * only git holds, so a test that mocked git would assert nothing about the one
@@ -714,6 +716,289 @@ describe("same-release expand/contract check (#3002)", () => {
       );
       expect(result.status).not.toBe(0);
       expect(result.stderr).toContain("unrecognised argument --basse");
+    },
+  );
+});
+
+/**
+ * Check 6: every migration a change ADDS must sort after the newest migration
+ * already on the base.
+ *
+ * Prisma applies migrations in folder-name order and skips the ones a database
+ * has already recorded. A new migration stamped earlier than one that has
+ * already shipped therefore runs after it on a deployed database and before it
+ * on a fresh one. Check 3 catches an equal stamp; nothing caught an earlier one,
+ * which is what a stamp reserved before a sibling merged looks like.
+ *
+ * Every migration here is a bare `SELECT 1;` with no ledger row: that matches no
+ * safety regex, so the ledger checks stay quiet and a failure is this check's.
+ */
+describe("migration stamp order check", () => {
+  const STAMP_ORDER_FAILED =
+    "Migration stamp order check FAILED: a migration this change adds does not sort after the newest migration already on the base.";
+
+  it(
+    "passes when the added migration is stamped after the newest on the base",
+    { timeout: MIGRATION_GATE_TIMEOUT_MS },
+    () => {
+      const fixture = newFixture();
+      fixture.addMigration("20990101000000_older");
+      fixture.addMigration("20990103000000_newest_on_base");
+      fixture.commit("what has already shipped");
+      fixture.branch("base-main");
+
+      fixture.addMigration("20990104000000_added_after");
+      fixture.commit("a migration stamped after everything on the base");
+
+      const result = runGate(fixture, "base-main");
+
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stderr).toContain(
+        "Migration stamp order check passed for 1 migration(s) added since base-main (newest on the base: 20990103000000_newest_on_base).",
+      );
+    },
+  );
+
+  it(
+    "FAILS when the added migration sorts between two already on the base",
+    { timeout: MIGRATION_GATE_TIMEOUT_MS },
+    () => {
+      // Later than the base's OLDEST and earlier than its NEWEST, on purpose: a
+      // check that compared against the wrong end of the list would pass this.
+      const fixture = newFixture();
+      fixture.addMigration("20990101000000_older");
+      fixture.addMigration("20990103000000_newest_on_base");
+      fixture.commit("what has already shipped");
+      fixture.branch("base-main");
+
+      fixture.addMigration("20990102000000_stale_stamp");
+      fixture.commit("a stamp reserved before the newest one merged");
+
+      const result = runGate(fixture, "base-main");
+
+      expect(result.status, result.stderr).not.toBe(0);
+      expect(result.stderr).toContain(STAMP_ORDER_FAILED);
+      // Both folders named, so the reader does not have to go looking.
+      expect(result.stderr).toContain("added migration    : 20990102000000_stale_stamp");
+      expect(result.stderr).toContain("newest on the base : 20990103000000_newest_on_base");
+      expect(result.stderr).toContain("compared against   : base-main (merge base ");
+      // And the fix, including the two places a rename leaves stale.
+      expect(result.stderr).toContain("rename the folder 20990102000000_stale_stamp");
+      expect(result.stderr).toContain("later than");
+      expect(result.stderr).toContain("docs/BLUE_GREEN_MIGRATION_SAFETY.tsv");
+      expect(result.stderr).toContain("test fixture that names it");
+      // It is THIS check that failed: the stamp is unique, so check 3 is quiet.
+      expect(result.stderr).not.toContain("Timestamp hygiene check FAILED");
+    },
+  );
+
+  it(
+    "leaves a stamp EQUAL to an existing one to the timestamp hygiene check, and does not pass it either",
+    { timeout: MIGRATION_GATE_TIMEOUT_MS },
+    () => {
+      const fixture = newFixture();
+      fixture.addMigration("20990101000000_first");
+      fixture.commit("what has already shipped");
+      fixture.branch("base-main");
+
+      // Sorts after `_first` as a folder name. Only the stamp is not later.
+      fixture.addMigration("20990101000000_second");
+      fixture.commit("two siblings picked the same stamp");
+
+      const result = runGate(fixture, "base-main");
+
+      expect(result.status, result.stderr).not.toBe(0);
+      expect(result.stderr).toContain(
+        "Timestamp hygiene check FAILED: migration timestamp prefix 20990101000000 is used by more than one migration.",
+      );
+      // Strictly after: an equal stamp is not a pass on the strength of its name.
+      expect(result.stderr).toContain(STAMP_ORDER_FAILED);
+    },
+  );
+
+  it(
+    "FAILS a stamp with an extra digit, which is the later stamp and the earlier folder",
+    { timeout: MIGRATION_GATE_TIMEOUT_MS },
+    () => {
+      // Prisma orders by folder NAME. `209901010000001_…` is a larger stamp than
+      // `20990101000000`, yet the folder sorts first: its fifteenth character is
+      // a digit, and a digit sorts before the underscore that ends the shorter
+      // stamp. No stamp is shared, so the hygiene check cannot see it.
+      const fixture = newFixture();
+      fixture.addMigration("20990101000000_newest_on_base");
+      fixture.commit("what has already shipped");
+      fixture.branch("base-main");
+
+      fixture.addMigration("209901010000001_one_digit_too_many");
+      fixture.commit("a mistyped stamp");
+
+      const result = runGate(fixture, "base-main");
+
+      expect(result.status, result.stderr).not.toBe(0);
+      expect(result.stderr).toContain(STAMP_ORDER_FAILED);
+      expect(result.stderr).toContain("added migration    : 209901010000001_one_digit_too_many");
+      expect(result.stderr).not.toContain("Timestamp hygiene check FAILED");
+    },
+  );
+
+  it(
+    "passes over a grandfathered duplicate pair the change does not touch",
+    { timeout: MIGRATION_GATE_TIMEOUT_MS },
+    () => {
+      // 20260408060000 is one of the historical shared stamps the script
+      // grandfathers. Old duplicates on the base are not this change's doing.
+      const fixture = newFixture();
+      fixture.addMigration("20260408060000_first_of_pair");
+      fixture.addMigration("20260408060000_second_of_pair");
+      fixture.commit("history from before the gate");
+      fixture.branch("base-main");
+
+      fixture.addMigration("20990101000000_added_after");
+      fixture.commit("a new migration stamped after them");
+
+      const result = runGate(fixture, "base-main");
+
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stderr).toContain(
+        "Migration stamp order check passed for 1 migration(s) added since base-main (newest on the base: 20260408060000_second_of_pair).",
+      );
+    },
+  );
+
+  it(
+    "FAILS, in its own words, when the base cannot be read",
+    { timeout: MIGRATION_GATE_TIMEOUT_MS },
+    () => {
+      // No base means no newest migration to compare against. Saying nothing
+      // would read as a pass for this check, so it reports the failure itself
+      // rather than leaving it to the check that resolved the base.
+      const fixture = newFixture();
+      fixture.addMigration("20990101000000_older");
+      fixture.commit("everything in one commit");
+
+      const result = runGate(fixture, "origin/no-such-ref");
+
+      expect(result.status, result.stderr).not.toBe(0);
+      expect(result.stderr).toContain(
+        "Migration stamp order check FAILED: the base could not be read",
+      );
+      expect(result.stderr).not.toContain("Migration stamp order check passed");
+      expect(result.stderr).not.toContain("Migration stamp order check SKIPPED");
+    },
+  );
+
+  it(
+    "FAILS when the base resolves but its files cannot be listed",
+    { timeout: MIGRATION_GATE_TIMEOUT_MS },
+    () => {
+      // The ref and the merge base both resolve from commit objects alone, so
+      // the base reads as usable until the check asks for its files. A clone
+      // missing that tree must not read as "the base has no migrations", which
+      // would pass the stale stamp below.
+      const fixture = newFixture();
+      fixture.addMigration("20990103000000_newest_on_base");
+      fixture.commit("what has already shipped");
+      fixture.branch("base-main");
+
+      fixture.addMigration("20990102000000_stale_stamp");
+      fixture.commit("a stamp reserved before the newest one merged");
+
+      const baseTree = git(fixture.root, "rev-parse", "base-main^{tree}").trim();
+      rmSync(path.join(fixture.root, ".git", "objects", baseTree.slice(0, 2), baseTree.slice(2)));
+
+      const result = runGate(fixture, "base-main");
+
+      expect(result.status, result.stderr).not.toBe(0);
+      expect(result.stderr).toContain(
+        "Migration stamp order check FAILED: the base could not be read",
+      );
+      expect(result.stderr).toContain("git ls-tree failed");
+      expect(result.stderr).not.toContain("Migration stamp order check passed");
+    },
+  );
+
+  it(
+    "treats an UNCOMMITTED mis-stamped migration as added, so it is caught before the commit",
+    { timeout: MIGRATION_GATE_TIMEOUT_MS },
+    () => {
+      const fixture = newFixture();
+      fixture.addMigration("20990103000000_newest_on_base");
+      fixture.commit("what has already shipped");
+      fixture.branch("base-main");
+
+      // Never committed: the cheapest moment to be told to pick another stamp.
+      fixture.addMigration("20990102000000_stale_stamp");
+
+      const result = runGate(fixture, "base-main");
+
+      expect(result.status, result.stderr).not.toBe(0);
+      expect(result.stderr).toContain(STAMP_ORDER_FAILED);
+      expect(result.stderr).toContain("added migration    : 20990102000000_stale_stamp");
+    },
+  );
+
+  it(
+    "does not fail an epic child stamped earlier than a sibling that already landed",
+    { timeout: MIGRATION_GATE_TIMEOUT_MS },
+    () => {
+      // Against origin/main an epic child's merge base is the last main commit
+      // the epic contains, so every epic migration counts as added. They are
+      // compared with the base's newest, never with each other: the epic reaches
+      // main as one deploy, so the siblings run in the same order everywhere.
+      const fixture = newFixture();
+      fixture.addMigration("20990101000000_newest_on_main");
+      fixture.commit("main, where the epic branched");
+      fixture.branch("base-main");
+
+      fixture.addMigration("20990105000000_sibling_landed_first");
+      fixture.commit("epic child one");
+
+      fixture.addMigration("20990103000000_child_with_earlier_reservation");
+      fixture.commit("epic child two, stamped before its sibling and after main");
+
+      const result = runGate(fixture, "base-main");
+
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stderr).toContain(
+        "Migration stamp order check passed for 2 migration(s) added since base-main (newest on the base: 20990101000000_newest_on_main).",
+      );
+    },
+  );
+
+  it(
+    "measures at the merge base: a newer migration on the base branch fails the change once it is merged in",
+    { timeout: MIGRATION_GATE_TIMEOUT_MS },
+    () => {
+      const fixture = newFixture();
+      fixture.addMigration("20990101000000_shipped_before_the_branch");
+      fixture.commit("main, where the branch was cut");
+
+      git(fixture.root, "checkout", "--quiet", "-b", "feature");
+      fixture.addMigration("20990103000000_feature");
+      fixture.commit("the feature's migration, correct when it was stamped");
+
+      git(fixture.root, "checkout", "--quiet", "main");
+      fixture.addMigration("20990105000000_sibling_merged_since");
+      fixture.commit("a sibling merges a later stamp into main");
+      git(fixture.root, "checkout", "--quiet", "feature");
+
+      // Not yet part of what this branch builds on. CI never sees this state: a
+      // pull request is tested as its merge with the current base branch.
+      const beforeMerge = runGate(fixture, "main");
+      expect(beforeMerge.status, beforeMerge.stderr).toBe(0);
+      expect(beforeMerge.stderr).toContain(
+        "(newest on the base: 20990101000000_shipped_before_the_branch)",
+      );
+
+      git(fixture.root, "merge", "--quiet", "--no-edit", "main");
+
+      const afterMerge = runGate(fixture, "main");
+      expect(afterMerge.status, afterMerge.stderr).not.toBe(0);
+      expect(afterMerge.stderr).toContain(STAMP_ORDER_FAILED);
+      expect(afterMerge.stderr).toContain("added migration    : 20990103000000_feature");
+      expect(afterMerge.stderr).toContain(
+        "newest on the base : 20990105000000_sibling_merged_since",
+      );
     },
   );
 });
