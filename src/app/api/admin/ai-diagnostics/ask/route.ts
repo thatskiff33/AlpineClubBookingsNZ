@@ -340,11 +340,7 @@ export async function POST(request: Request) {
   const canSeeOperationalDetail = matrix.support !== "none";
 
   // 8. READINESS — the same fail-closed verdict the page shows, so the two never
-  //    disagree about whether this product can answer. The module, the key and the
-  //    budget only: the read-only database role is NOT asked here (ALP-944). Its
-  //    state limits record lookups, each of which refuses for itself in
-  //    `invoke.ts`, and a question that needs none must neither wait on that probe
-  //    nor be refused over it.
+  //    disagree. Not the database role: lookups refuse per call (ALP-944).
   const readiness = await getDiagnosticsAskReadiness({ aiDiagnostics: moduleEnabled });
   if (!readiness.ready) {
     // The blocker LIST is support-only (owner decision Q6, tiered readiness), so the

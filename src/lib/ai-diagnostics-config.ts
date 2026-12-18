@@ -60,7 +60,7 @@ import {
   checkDiagnosticsDatabaseReadiness,
   type DiagnosticsDatabaseState,
 } from "@/lib/diagnostics/tools/database";
-import type { AiDiagnosticsProvisionRecord } from "@/lib/diagnostics/tools/provision-role";
+import type { AiDiagnosticsProvisionRecord } from "@/lib/diagnostics/tools/provision-note";
 import { loadEffectiveModuleFlagsStrict } from "@/lib/module-settings";
 
 /**

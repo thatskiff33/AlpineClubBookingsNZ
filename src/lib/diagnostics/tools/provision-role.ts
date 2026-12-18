@@ -814,60 +814,12 @@ export interface AiDiagnosticsRoleProvisionInput {
   selectGrants?: readonly AiDiagnosticsSelectGrant[];
   /**
    * What the deploy records about this run, as a comment on the role (ALP-944):
-   * build it with `formatAiDiagnosticsProvisionNote`. Written in the same
-   * transaction as everything else, so the note is never newer than the grants.
+   * build it with `formatAiDiagnosticsProvisionNote` (`provision-note.ts`).
+   * Written in the same transaction as everything else, so the note is never
+   * newer than the grants.
    * Omitted by the operator CLI's manual mode, which leaves any note as it was.
    */
   provisionNote?: string;
-}
-
-/**
- * The note a deploy leaves on the role it set up (ALP-944), and the only two
- * functions that know its shape. PostgreSQL keeps a role's comment in the shared
- * catalogue, where the role itself can read it back
- * (`shobj_description(oid, 'pg_authid')`), so the status page can say what the
- * last deploy did without a table, a migration or a second connection.
- *
- * NOT A CONTROL. Nothing trusts it: whether the role is safe is decided by the
- * privilege probe in `database.ts`, every time. The note is only ever shown, and
- * only after `parseAiDiagnosticsProvisionNote` has reduced it to a timestamp and
- * a release id of a fixed alphabet — anything else on the role reads as "no
- * note".
- */
-const PROVISION_NOTE_PREFIX = "ai_diagnostics_provisioned";
-const PROVISION_NOTE_UNKNOWN_RELEASE = "unknown";
-const PROVISION_NOTE_PATTERN =
-  /^ai_diagnostics_provisioned at=(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z) release=([A-Za-z0-9._-]{1,64})$/;
-
-/** What a deploy recorded on the role it set up. */
-export interface AiDiagnosticsProvisionRecord {
-  /** When the deploy ran the provisioning, as an ISO-8601 UTC instant. */
-  at: string;
-  /** The release that ran it, or null when the deploy could not say. */
-  release: string | null;
-}
-
-export function formatAiDiagnosticsProvisionNote(input: {
-  at: Date;
-  release: string | undefined;
-}): string {
-  const release =
-    input.release && /^[A-Za-z0-9._-]{1,64}$/.test(input.release)
-      ? input.release
-      : PROVISION_NOTE_UNKNOWN_RELEASE;
-  return `${PROVISION_NOTE_PREFIX} at=${input.at.toISOString()} release=${release}`;
-}
-
-export function parseAiDiagnosticsProvisionNote(
-  value: unknown,
-): AiDiagnosticsProvisionRecord | null {
-  if (typeof value !== "string") return null;
-  const match = PROVISION_NOTE_PATTERN.exec(value);
-  if (!match || Number.isNaN(Date.parse(match[1]))) return null;
-  return {
-    at: match[1],
-    release: match[2] === PROVISION_NOTE_UNKNOWN_RELEASE ? null : match[2],
-  };
 }
 
 /**

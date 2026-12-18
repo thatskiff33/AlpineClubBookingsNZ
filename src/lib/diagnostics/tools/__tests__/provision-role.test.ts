@@ -18,14 +18,16 @@ import {
   buildCanWriteRelationSql,
   DEFAULT_AI_DIAGNOSTICS_ROLE_NAME,
   FORBIDDEN_PREDEFINED_ROLES,
-  formatAiDiagnosticsProvisionNote,
   isSupportedProvisionIdentifier,
-  parseAiDiagnosticsProvisionNote,
   quoteIdentifier,
   quoteLiteral,
   SELECT_GRANTS,
   SUPPORTED_IDENTIFIER_DESCRIPTION,
 } from "../provision-role";
+import {
+  formatAiDiagnosticsProvisionNote,
+  parseAiDiagnosticsProvisionNote,
+} from "../provision-note";
 import { DIAGNOSTICS_TOOLS } from "../registry";
 
 const base = {

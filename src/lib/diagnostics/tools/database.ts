@@ -56,9 +56,11 @@ import {
 } from "./derived-credential";
 import {
   type AiDiagnosticsProvisionRecord,
+  parseAiDiagnosticsProvisionNote,
+} from "./provision-note";
+import {
   buildCanWriteRelationSql,
   FORBIDDEN_PREDEFINED_ROLES,
-  parseAiDiagnosticsProvisionNote,
   SELECT_GRANTS,
 } from "./provision-role";
 import { DIAGNOSTICS_TOOL_BOUNDS } from "./types";

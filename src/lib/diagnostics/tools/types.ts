@@ -346,12 +346,7 @@ export type DiagnosticsToolFailureReason =
    * search the operator did not tick.
    */
   | "operator_action_required"
-  /**
-   * The read-only database role is absent, short of grants, or not provably
-   * least-privilege (ADR-007), so this record lookup was not run. The three codes
-   * and their meanings are the record-lookup limit catalogue's own
-   * (`ai-diagnostics-blockers.ts`), which the readiness surfaces report too.
-   */
+  /** The read-only database role stopped this record lookup (ADR-007, ALP-944). */
   | DiagnosticsRecordLookupLimit
   /** The read failed, or the statement timeout cancelled it. */
   | "query_failed"
@@ -675,7 +670,6 @@ export type DiagnosticsToolResult =
   | DiagnosticsToolSuccess
   | DiagnosticsToolFailure;
 
-/** What a refused record lookup adds to the catalogue's sentence about the role. */
 const RECORD_LOOKUP_NOT_RUN = " So this record lookup was not run.";
 
 /**
@@ -718,10 +712,7 @@ export const DIAGNOSTICS_TOOL_FAILURE_MESSAGES: Record<
     "That diagnostics tool reads one specific record, and this question does not include the record it was asked about, so it was not run. Select that record to see its history.",
   operator_action_required:
     "Searching for people or records needs your explicit go-ahead for this question, and it was not given, so that search was not run.",
-  // The three ways the read-only database role stops a RECORD LOOKUP (ALP-944).
-  // Each is the catalogue's own sentence — the one the status page shows — plus
-  // what happened to this call, so an operator reads the same explanation in both
-  // places and is told what the thing is and what puts it right.
+  // The status page's own sentence about the role, plus what happened (ALP-944).
   database_not_configured: `${DIAGNOSTICS_RECORD_LOOKUP_LIMIT_DESCRIPTIONS.database_not_configured}${RECORD_LOOKUP_NOT_RUN}`,
   database_role_unsafe: `${DIAGNOSTICS_RECORD_LOOKUP_LIMIT_DESCRIPTIONS.database_role_unsafe}${RECORD_LOOKUP_NOT_RUN}`,
   database_grants_missing: `${DIAGNOSTICS_RECORD_LOOKUP_LIMIT_DESCRIPTIONS.database_grants_missing}${RECORD_LOOKUP_NOT_RUN}`,

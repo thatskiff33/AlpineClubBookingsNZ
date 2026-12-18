@@ -6,7 +6,7 @@ import {
   type DiagnosticsRecordLookupLimit,
 } from "@/lib/ai-diagnostics-blockers";
 import { requireInstant } from "@/lib/club-time";
-import type { AiDiagnosticsProvisionRecord } from "@/lib/diagnostics/tools/provision-role";
+import type { AiDiagnosticsProvisionRecord } from "@/lib/diagnostics/tools/provision-note";
 
 /**
  * THE "RECORD LOOKUPS" ROW of the status block (ALP-944).

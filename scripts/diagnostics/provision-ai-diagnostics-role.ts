@@ -50,11 +50,11 @@ import {
   buildAiDiagnosticsRoleSql,
   buildCanWriteRelationSql,
   DEFAULT_AI_DIAGNOSTICS_ROLE_NAME,
-  formatAiDiagnosticsProvisionNote,
   isSupportedProvisionIdentifier,
   SELECT_GRANTS,
   SUPPORTED_IDENTIFIER_DESCRIPTION,
 } from "../../src/lib/diagnostics/tools/provision-role";
+import { formatAiDiagnosticsProvisionNote } from "../../src/lib/diagnostics/tools/provision-note";
 import { DIAGNOSTICS_TOOL_BOUNDS } from "../../src/lib/diagnostics/tools/types";
 
 const DRY_RUN_PASSWORD = "REDACTED-DRY-RUN-PLACEHOLDER";
