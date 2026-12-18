@@ -60,9 +60,11 @@ vi.mock("@/lib/stripe-cash-refund-evidence", () => ({
   resolveStripeCashRefundEvidence: mocks.resolveEvidence,
 }));
 
+import { getBookingProviderMismatches } from "@/lib/booking-provider-mismatches";
 import {
   REFUND_CREDIT_NOTE_GRACE_HOURS,
   getRefundsMissingXeroCreditNotes,
+  readRefundCreditNoteGap,
 } from "@/lib/xero-admin-health";
 
 beforeEach(() => {
@@ -413,5 +415,53 @@ describe("getRefundsMissingXeroCreditNotes link-coverage pre-filter (#4936)", ()
     expect(result.payments.map((payment) => [payment.paymentId, payment.uncoveredCents])).toEqual([
       ["pay_reversed", 3000],
     ]);
+  });
+});
+
+describe("the booking page over the real refund-note gap", () => {
+  it("shows no pending refund note for a card-paid booking cancelled wholly to account credit", async () => {
+    // The booking page's gate reads the refunded-amount mirror, which counts
+    // account credit (`INV-PAY-050`); the gap reader then finds no card cash
+    // (#2902). Composed, so neither half can pass on a stub of the other.
+    mocks.resolveEvidence.mockResolvedValue({
+      cashRefundCents: 0,
+      countedRefundCents: 0,
+      refundLedgerRowCount: 0,
+      accountCreditCents: 19500,
+      source: "legacy-mirror",
+    });
+    const booking = {
+      id: "book_credit",
+      status: "CANCELLED",
+      deletedAt: null,
+      waitlistOfferedAt: null,
+      waitlistOfferExpiresAt: null,
+      noEmails: false,
+      member: { email: "ana@example.com" },
+      organisation: null,
+      payment: {
+        id: "pay_credit_only",
+        source: "STRIPE",
+        refundedAmountCents: 19500,
+        xeroInvoiceId: "inv_1",
+        xeroRefundCreditNoteId: null,
+      },
+    };
+
+    const mismatches = await getBookingProviderMismatches("book_credit", {
+      deps: {
+        db: { booking: { findUnique: async () => booking } },
+        loadEffectiveModuleFlags: (async () => ({ xeroIntegration: true, waitlist: true })) as never,
+        getBookingInvoiceSyncFault: async () => null,
+        readRefundCreditNoteGap,
+      },
+    });
+
+    expect(mismatches).toEqual([]);
+    expect(mocks.resolveEvidence).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "pay_credit_only", refundedAmountCents: 19500 }),
+      expect.anything(),
+    );
+    expect(mocks.sumCovered).not.toHaveBeenCalled();
   });
 });
