@@ -5,7 +5,11 @@ import {
   orientationSwapsSides,
   type OrientationReading,
 } from "@/lib/image-metadata-exif";
-import { readJpegOrientation, stripJpegMetadata } from "@/lib/image-metadata-jpeg";
+import {
+  readJpegFrameSize,
+  readJpegOrientation,
+  stripJpegMetadata,
+} from "@/lib/image-metadata-jpeg";
 import { readPngOrientation, stripPngMetadata } from "@/lib/image-metadata-png";
 import { stripSvgMetadata } from "@/lib/image-metadata-svg";
 import { isSvgPrefix } from "@/lib/image-metadata-svg-prefix";
@@ -138,38 +142,6 @@ function extractGifDimensions(bytes: Buffer): ImageDimensions | null {
   };
 }
 
-function extractJpegDimensions(bytes: Buffer): ImageDimensions | null {
-  let offset = 2; // skip the SOI marker (0xFFD8)
-  while (offset + 9 <= bytes.length) {
-    if (bytes[offset] !== 0xff) {
-      offset += 1;
-      continue;
-    }
-    const marker = must(bytes[offset + 1], "extractJpegDimensions: offset within bytes.length");
-    // Start-of-frame markers (baseline/progressive/etc), excluding DHT/JPG/DAC.
-    const isSofMarker =
-      marker >= 0xc0 &&
-      marker <= 0xcf &&
-      marker !== 0xc4 &&
-      marker !== 0xc8 &&
-      marker !== 0xcc;
-
-    if (isSofMarker) {
-      const height = bytes.readUInt16BE(offset + 5);
-      const width = bytes.readUInt16BE(offset + 7);
-      return { width, height };
-    }
-
-    if (marker === 0xd8 || marker === 0xd9) {
-      break; // SOI/EOI: no frame found
-    }
-
-    const segmentLength = bytes.readUInt16BE(offset + 2);
-    offset += 2 + segmentLength;
-  }
-  return null;
-}
-
 function readUInt24LE(bytes: Buffer, offset: number): number {
   return must(bytes[offset], "readUInt24LE: offset within bytes.length") | (must(bytes[offset + 1], "readUInt24LE: offset+1 within bytes.length") << 8) | (must(bytes[offset + 2], "readUInt24LE: offset+2 within bytes.length") << 16);
 }
@@ -272,7 +244,7 @@ function extractStoredDimensions(
     case "image/gif":
       return extractGifDimensions(bytes);
     case "image/jpeg":
-      return extractJpegDimensions(bytes);
+      return readJpegFrameSize(bytes);
     case "image/webp":
       return extractWebpDimensions(bytes);
     case "image/svg+xml":

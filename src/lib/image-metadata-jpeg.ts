@@ -1,4 +1,5 @@
 import { must } from "@/lib/indexed-access";
+import type { ImageDimensions } from "@/lib/image-metadata";
 import {
   EXIF_APP1_PREFIX,
   orientationOnlyExif,
@@ -11,7 +12,8 @@ import {
  * `@/lib/image-metadata` (#2242; #5244 split it out, made it keep the EXIF
  * Orientation and accept `FF` fill bytes before a marker). Returns the cleaned
  * bytes, or `null` when the structure cannot be walked with confidence, and the
- * caller refuses the upload.
+ * caller refuses the upload. The readers of what the cleaner keeps, a photo's
+ * rotation and its width and height, live here too, on the same walk.
  */
 
 /** One step of a JPEG's marker walk: what sits at an offset. */
@@ -28,9 +30,13 @@ type JpegMarker =
   | { kind: "truncated" };
 
 /**
- * The marker at `offset` (#5360): the one step rule `stripJpegMetadata` and
- * `readJpegOrientation` both walk by. Any run of `FF` fill bytes may precede a
- * marker (T.81 §B.1.1.2); `start` is the last of them, so the fill is dropped.
+ * The marker at `offset` (#5360): the one step rule every walk of a JPEG's
+ * segments goes by. It has three users, all in this file: `stripJpegMetadata`
+ * (the cleaner), `readJpegOrientation` (the rotation) and `readJpegFrameSize`
+ * (the width and height, #5669). It is not exported, so a fourth walk is
+ * written here, by this rule, or not at all. Any run of `FF` fill bytes may
+ * precede a marker (T.81 §B.1.1.2); `start` is the last of them, so the fill
+ * is dropped.
  */
 function jpegMarkerAt(bytes: Buffer, offset: number): JpegMarker {
   if (offset + 2 > bytes.length) return { kind: "truncated" };
@@ -195,6 +201,37 @@ export function readJpegOrientation(bytes: Buffer): OrientationReading {
     if (step.kind !== "segment") return null;
     const exifTiff = jpegExifTiff(bytes, step);
     if (exifTiff) return readExifOrientation(exifTiff);
+    offset = step.end;
+  }
+}
+
+/** Start-of-frame markers (SOF0-SOF15): `C0`-`CF` bar DHT, JPG and DAC. */
+function isJpegFrameHeader(marker: number): boolean {
+  return marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+}
+
+/**
+ * The stored width and height of a JPEG: those of its first frame header
+ * before the first scan, walked by the same `jpegMarkerAt` (#5669), so a size
+ * is only ever read through a structure the cleaner walks too. Only the start
+ * of the file is needed. `null` when no frame header is found: a scan or the
+ * end of the image comes first, the walk meets a structure the cleaner refuses
+ * (there is no resync past it), or `bytes` end before the frame header does.
+ */
+export function readJpegFrameSize(bytes: Buffer): ImageDimensions | null {
+  if (bytes.length < 2 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
+  let offset = 2;
+  for (;;) {
+    const step = jpegMarkerAt(bytes, offset);
+    if (step.kind !== "segment") return null;
+    if (isJpegFrameHeader(step.marker)) {
+      // Marker (2), length (2), sample precision (1), then height and width.
+      if (step.end < step.start + 9) return null;
+      return {
+        width: bytes.readUInt16BE(step.start + 7),
+        height: bytes.readUInt16BE(step.start + 5),
+      };
+    }
     offset = step.end;
   }
 }

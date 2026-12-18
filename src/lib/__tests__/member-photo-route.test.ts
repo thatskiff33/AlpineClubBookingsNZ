@@ -157,6 +157,27 @@ const OVERSIZED_WEBP_BYTES = (() => {
   return buf;
 })();
 
+// A well-formed JPEG declaring a 16384×16384 frame (> MAX_MEMBER_PHOTO_DIMENSION)
+// behind FF fill bytes, which T.81 §B.1.1.2 allows before any marker and the
+// cleaner accepts. The size check must read past the fill as the cleaner does,
+// or the cleaner stores a photo the backstop never measured (#5669).
+const OVERSIZED_JPEG_AFTER_FILL_BYTES = (() => {
+  const sof0 = Buffer.alloc(11);
+  sof0.writeUInt16BE(0xffc0, 0);
+  sof0.writeUInt16BE(9, 2);
+  sof0.writeUInt8(8, 4);
+  sof0.writeUInt16BE(16384, 5); // height
+  sof0.writeUInt16BE(16384, 7); // width
+  sof0.writeUInt8(1, 9);
+  return Buffer.concat([
+    Buffer.from([0xff, 0xd8]),
+    Buffer.from([0xff, 0xff, 0xff]), // fill
+    sof0,
+    Buffer.from([0xff, 0xda, 0x00, 0x02, 0x01, 0x77]), // SOS + scan data
+    Buffer.from([0xff, 0xd9]),
+  ]);
+})();
+
 // A renderable JPEG that STILL sniffs as image/jpeg (FF D8 FF…) and still parses
 // a frame (SOF0 → 16×16), but has NO trailing EOI (FF D9) and carries EXIF/GPS.
 // This is the exact fail-open leak: the old strip returned it unchanged and the
@@ -916,6 +937,20 @@ describe("POST /api/members/[id]/photo — upload", () => {
     const response = await POST(uploadRequest(TARGET_ID, file), params(TARGET_ID));
 
     expect(response.status).toBe(400);
+    expect(mocks.mediaImageCreate).not.toHaveBeenCalled();
+  });
+
+  it("rejects an oversized JPEG whose frame header follows fill bytes (decode-bomb backstop) with 400", async () => {
+    wireMemberLookups({ photoImageId: null });
+    mocks.auth.mockResolvedValue(ownerSession);
+
+    const file = new File([OVERSIZED_JPEG_AFTER_FILL_BYTES], "bomb.jpg", {
+      type: "image/jpeg",
+    });
+    const response = await POST(uploadRequest(TARGET_ID, file), params(TARGET_ID));
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "Photo dimensions are outside the accepted range" });
     expect(mocks.mediaImageCreate).not.toHaveBeenCalled();
   });
 

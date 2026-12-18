@@ -995,6 +995,59 @@ describe("stripImageMetadata", () => {
   });
 });
 
+// The size reader finds the frame header by the cleaner's own segment walk
+// (#5669), so a recorded size always describes a file the cleaner would keep.
+describe("extractImageDimensions — a JPEG, by the cleaner's segment walk (#5669)", () => {
+  const SOI = Buffer.from([0xff, 0xd8]);
+  const FILL = Buffer.from([0xff, 0xff, 0xff]);
+
+  it("reads the size of a JPEG with FF fill bytes before its markers, as the cleaner keeps it", async () => {
+    const photo = await sharp({ create: { width: 6, height: 4, channels: 3, background: "red" } }).jpeg().toBuffer();
+    const frame = photo.indexOf(Buffer.from([0xff, 0xc0]));
+    expect(frame).toBeGreaterThan(2);
+    const bytes = Buffer.concat([SOI, FILL, photo.subarray(2, frame), FILL, photo.subarray(frame)]);
+    // sharp is the independent oracle: the fill is legal and the picture is 6x4.
+    expect(await sharp(bytes).metadata()).toMatchObject({ width: 6, height: 4 });
+
+    const cleaned = stripImageMetadata(bytes, "image/jpeg");
+    expect(cleaned.ok).toBe(true);
+    expect(cleaned.bytes.equals(photo)).toBe(true);
+    expect(extractImageDimensions(bytes, "image/jpeg")).toEqual({ width: 6, height: 4 });
+    expect(extractImageDimensions(cleaned.bytes, "image/jpeg")).toEqual({ width: 6, height: 4 });
+  });
+
+  // No resync: where the walk stops, the cleaner refuses the file, and no size
+  // is read from beyond that point.
+  it.each([
+    ["a byte that is not a marker", Buffer.from([0x00])],
+    ["a marker that carries no length", Buffer.from([0xff, 0x01])],
+    ["a restart marker outside a scan", Buffer.from([0xff, 0xd0])],
+  ])("finds no size past %s, in a file the cleaner refuses", (_name, stray) => {
+    const bytes = Buffer.concat([SOI, stray, JPEG_SOF0, JPEG_SOS_EOI]);
+
+    expect(stripImageMetadata(bytes, "image/jpeg").ok).toBe(false);
+    expect(extractImageDimensions(bytes, "image/jpeg")).toBeNull();
+  });
+
+  it("finds no size in a frame header too short to hold one", () => {
+    const shortFrame = Buffer.from([0xff, 0xc0, 0x00, 0x02]);
+
+    expect(extractImageDimensions(Buffer.concat([SOI, shortFrame, JPEG_SOS_EOI]), "image/jpeg")).toBeNull();
+  });
+
+  it("asks for more of a file whose start ends inside the frame header", () => {
+    const bytes = Buffer.concat([SOI, jpegAppSegment(0xe0, Buffer.from("JFIF\0padding-ahead-of-the-frame")), JPEG_SOF0, JPEG_SOS_EOI]);
+    const frameEnd = bytes.length - JPEG_SOS_EOI.length;
+
+    expect(measureImageStart(bytes.subarray(0, frameEnd - 1), "image/jpeg")).toEqual({ dimensions: null, complete: false });
+    // Through the scan marker, where the search for an Orientation ends too.
+    expect(measureImageStart(bytes.subarray(0, frameEnd + 2), "image/jpeg")).toEqual({
+      dimensions: { width: 16, height: 16 },
+      complete: true,
+    });
+  });
+});
+
 describe("cleanImageForStorage (every image-storing path, #5244)", () => {
   const GPS = Buffer.from("GPS:-41.29,174.78", "latin1");
 
