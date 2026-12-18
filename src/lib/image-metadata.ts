@@ -3,6 +3,7 @@ import { stripAvifMetadata } from "@/lib/image-metadata-avif";
 import { stripGifMetadata } from "@/lib/image-metadata-gif";
 import {
   orientationSwapsSides,
+  type FileStartReading,
   type OrientationReading,
 } from "@/lib/image-metadata-exif";
 import {
@@ -238,7 +239,7 @@ function extractSvgDimensions(bytes: Buffer): ImageDimensions | null {
  * The width and height a file stores. Only a JPEG answers `"not-reached"`:
  * its frame header may lie past the end of `bytes`.
  */
-type StoredDimensionsReading = ReturnType<typeof readJpegFrameSize>;
+type StoredDimensionsReading = FileStartReading<ImageDimensions>;
 
 function extractStoredDimensions(
   bytes: Buffer,

@@ -4,6 +4,7 @@ import {
   EXIF_APP1_PREFIX,
   orientationOnlyExif,
   readExifOrientation,
+  type FileStartReading,
   type OrientationReading,
 } from "@/lib/image-metadata-exif";
 
@@ -16,11 +17,11 @@ import {
  * rotation and its width and height, live here too, on the same walk.
  */
 
-/** One step of a JPEG's marker walk: what sits at an offset. */
+/** A length-prefixed segment, from its `FF` to `end`. */
 type JpegSegment = { kind: "segment"; marker: number; start: number; end: number };
 
+/** One step of a JPEG's marker walk: what sits at an offset. */
 type JpegMarker =
-  /** A length-prefixed segment, from its `FF` to `end`. */
   | JpegSegment
   /** Start of scan: entropy-coded picture data follows its header. */
   | { kind: "scan"; start: number }
@@ -190,24 +191,17 @@ function jpegOrientationSegment(orientation: number): Buffer {
 }
 
 /**
- * What a reader of a JPEG's start found: its value, `"not-reached"` when the
- * bytes end before the walk to it does (more of the file may hold it), or
- * `null` when the file has none.
- */
-type JpegStartReading<T> = T | "not-reached" | null;
-
-/**
  * Walks the segments ahead of a JPEG's first scan, by `jpegMarkerAt`, to the
  * first one `read` answers for (anything but `undefined`): the one walk under
  * `readJpegOrientation` and `readJpegFrameSize`, so both stop where the
- * cleaner would. Only the start of the file is needed. `null` when a scan, the
- * end of the image or a structure the cleaner refuses comes first; there is no
- * resync past it.
+ * cleaner would. Only the start of the file is needed: `"not-reached"` when
+ * `bytes` end before the walk does. `null` when a scan, the end of the image
+ * or a structure the cleaner refuses comes first; there is no resync past it.
  */
 function readBeforeFirstScan<T>(
   bytes: Buffer,
   read: (segment: JpegSegment) => T | null | undefined,
-): JpegStartReading<T> {
+): FileStartReading<T> {
   if (!startsWithJpegSoi(bytes)) return null;
   let offset = 2;
   for (;;) {
@@ -243,7 +237,7 @@ function isJpegFrameHeader(marker: number): boolean {
  * only read from a part of the file the cleaner can walk too. `null` for none,
  * a structure it cannot walk, or a frame header too short to hold a size.
  */
-export function readJpegFrameSize(bytes: Buffer): JpegStartReading<ImageDimensions> {
+export function readJpegFrameSize(bytes: Buffer): FileStartReading<ImageDimensions> {
   return readBeforeFirstScan(bytes, (segment) => {
     if (!isJpegFrameHeader(segment.marker)) return undefined;
     // Marker (2), length (2), sample precision (1), then height and width.
