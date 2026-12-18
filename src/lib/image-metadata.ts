@@ -234,10 +234,14 @@ function extractSvgDimensions(bytes: Buffer): ImageDimensions | null {
   return null;
 }
 
+/**
+ * The width and height a file stores. Only a JPEG answers `"not-reached"`:
+ * its frame header may lie past the end of `bytes`.
+ */
 function extractStoredDimensions(
   bytes: Buffer,
   contentType: AllowedMediaImageContentType,
-): ImageDimensions | null {
+): ImageDimensions | "not-reached" | null {
   switch (contentType) {
     case "image/png":
       return extractPngDimensions(bytes);
@@ -274,9 +278,11 @@ function readOrientation(
 /**
  * An image's size measured from the first bytes of its file. `complete` is
  * false when what decides the DISPLAYED size may lie past the end of `bytes`:
- * a JPEG frame header not yet found, or an EXIF Orientation not yet reached (a
- * WebP keeps it after the picture data). A caller reading part of a file reads
- * more then; on a whole file, an unreached Orientation counts as upright.
+ * a JPEG frame header or an EXIF Orientation not yet reached (a WebP keeps its
+ * Orientation after the picture data). A caller reading part of a file reads
+ * more then; on a whole file, an unreached Orientation counts as upright. A
+ * file whose structure cannot be walked is complete with no size: more of it
+ * would not help (#5669).
  */
 type ImageStartMeasurement = {
   dimensions: ImageDimensions | null;
@@ -295,20 +301,20 @@ export function measureImageStart(
   bytes: Buffer,
   contentType: AllowedMediaImageContentType,
 ): ImageStartMeasurement {
-  let stored: ImageDimensions | null;
+  let reading: ImageDimensions | "not-reached" | null;
   try {
-    stored = extractStoredDimensions(bytes, contentType);
+    reading = extractStoredDimensions(bytes, contentType);
   } catch {
-    return { dimensions: null, complete: contentType !== "image/jpeg" };
+    return { dimensions: null, complete: true };
   }
+  const stored = reading === "not-reached" ? null : reading;
   // No try here: the Orientation readers check every bound before they read
   // and `readExifOrientation` catches its own, so no input makes one throw
   // (pinned by a test over every truncation and corrupted byte).
   const orientation = readOrientation(bytes, contentType);
-  const reached = orientation !== "not-reached";
   return {
     dimensions: orientation === "not-reached" ? stored : displayedDimensions(stored, orientation),
-    complete: reached && (stored !== null || contentType !== "image/jpeg"),
+    complete: orientation !== "not-reached" && reading !== "not-reached",
   };
 }
 

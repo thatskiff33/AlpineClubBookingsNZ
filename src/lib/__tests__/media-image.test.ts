@@ -1027,6 +1027,22 @@ describe("extractImageDimensions — a JPEG, by the cleaner's segment walk (#566
 
     expect(stripImageMetadata(bytes, "image/jpeg").ok).toBe(false);
     expect(extractImageDimensions(bytes, "image/jpeg")).toBeNull();
+    // Final, not a reason to read more of the file: the gallery would read
+    // up to 1 MB more of such a photo each time, for nothing.
+    expect(measureImageStart(bytes, "image/jpeg")).toEqual({ dimensions: null, complete: true });
+  });
+
+  // Every kind of frame header counts, and a Huffman table (`C4`), which sits
+  // among them in the marker range, does not.
+  it("reads a progressive JPEG's frame header, and steps over a Huffman table ahead of one", async () => {
+    const progressive = await sharp({ create: { width: 6, height: 4, channels: 3, background: "red" } })
+      .jpeg({ progressive: true })
+      .toBuffer();
+    expect(progressive.includes(Buffer.from([0xff, 0xc2]))).toBe(true);
+    const huffmanFirst = Buffer.concat([SOI, jpegAppSegment(0xc4, Buffer.from([8, 0, 99, 0, 99, 0])), JPEG_SOF0, JPEG_SOS_EOI]);
+
+    expect(extractImageDimensions(progressive, "image/jpeg")).toEqual({ width: 6, height: 4 });
+    expect(extractImageDimensions(huffmanFirst, "image/jpeg")).toEqual({ width: 16, height: 16 });
   });
 
   it("finds no size in a frame header too short to hold one", () => {
