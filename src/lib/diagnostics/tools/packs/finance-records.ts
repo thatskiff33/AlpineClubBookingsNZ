@@ -256,6 +256,9 @@ const paymentSummary = defineDiagnosticsTool<PaymentIdArgs>({
   // The internet-banking reference is whatever the payer typed into their bank,
   // and payers routinely type their own name.
   surfacesPersonalData: true,
+  // So the personal-details tick stays (owner decision, 18 Dec 2026, ALP-945):
+  // choosing the payment is not enough to read text its payer typed.
+  personalDetail: "names_or_free_text",
   consentRecordKind: "payment",
   consentRecordArgKey: "paymentId",
   // The booking this payment is for. The Stripe/Xero references projected beside it
@@ -364,6 +367,10 @@ const attemptLedger = defineDiagnosticsTool<PaymentIdArgs>({
   rowLimit: ATTEMPT_LEDGER_ROW_LIMIT,
   byteLimit: FINANCE_BYTE_LIMIT,
   surfacesPersonalData: true,
+  // TYPED TEXT, so the tick stays (owner decision, 18 Dec 2026, ALP-945):
+  // `bankReference` is whatever the payer typed into their bank, as on
+  // `payment_diagnostic_summary`.
+  personalDetail: "names_or_free_text",
   // No related ref: `entryRef` is the ledger row's own id, whose kind varies with
   // `entryKind`, and `providerRef` is a provider reference. Neither is a local
   // record this ledger could be asked about.
@@ -964,6 +971,9 @@ const xeroContactLinkage = defineDiagnosticsTool<MemberIdArgs>({
   byteLimit: FINANCE_BYTE_LIMIT,
   // A member id correlated with a Xero contact id is a fact about a person.
   surfacesPersonalData: true,
+  // Refs, provider ids, codes and instants only — no contact name — so choosing the
+  // member is enough (owner decision, 18 Dec 2026, ALP-945).
+  personalDetail: "identifiers_only",
   consentRecordKind: "member",
   consentRecordArgKey: "memberId",
 });
