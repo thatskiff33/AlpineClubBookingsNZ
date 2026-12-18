@@ -125,6 +125,7 @@ export const MUTATION_TARGET_GLOBS = [
   "src/lib/paid-cancellation-money.ts",
   "src/lib/cancel-refund-method.ts",
   "src/lib/edit-refund-hand-back.ts",
+  "src/lib/xero-refund-note-gap-standing.ts",
 ];
 
 /**
@@ -153,4 +154,5 @@ export const MUTATION_TEST_FILES = [
   // drive `edit-refund-hand-back.ts` directly against a fake transaction.
   "src/lib/__tests__/refund-request-hand-back.test.ts",
   "src/lib/__tests__/edit-refund-open-task-netting.test.ts",
+  "src/lib/__tests__/xero-refund-note-gap-standing.test.ts",
 ];
