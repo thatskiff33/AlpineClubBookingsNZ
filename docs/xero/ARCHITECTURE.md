@@ -2895,10 +2895,12 @@ on `manuallyResolvedAt`.
   the payment already names a refund note) and read the answer through
   `refundNoteGapStanding` (`xero-refund-note-gap-standing.ts`). For a payment
   with no note-eligible cash (`INV-PAY-050`, `INV-PAY-110`) the reader still
-  reports the amount resolved by hand, with no cash, coverage or gap: the list
-  and the self-heal leave that payment out as before (#2902), and the booking
-  page says the note was resolved by hand and that none is owed, never "raise
-  it by hand". No new booking invoice is queued
+  reports the amount resolved by hand that can be read, with no cash, coverage
+  or gap: the list and the self-heal leave that payment out as before (#2902),
+  and the booking page says the note was resolved by hand and that none is
+  owed, never "raise it by hand". A resolved row whose amount cannot be read
+  adds nothing to that amount, so the page shows nothing for it; the hardening
+  report (`xero-hardening-report.ts`) names it. No new booking invoice is queued
   while the payment's latest invoice create is resolved, and the
   missing-invoices list behind **Queue all** leaves those out. Single-booking
   force-sync is the one override: it passes `overrideResolvedInXero`, and its

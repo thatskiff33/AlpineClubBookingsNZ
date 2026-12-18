@@ -128,9 +128,11 @@ function resolvedInXeroRow(
  * A refund note resolved by hand on a payment with no note-eligible cash
  * (`resolved-by-hand-none-owed`). No note is owed, so this must never say
  * "raise it by hand": that would ask an officer for a fictitious note (#2902).
+ * Nor does it say the club's records hold no note: coverage is never summed
+ * on this path, and the payment can hold a live note for another refund.
  */
 const NO_REFUND_NOTE_OWED_CLOSING =
-  "The club's records hold no Xero refund credit note for it, and the app owes none: this payment's refunded money went to the member's account credit or was card money the booking's Xero invoice never received. If a note was made by hand in Xero, check it there.";
+  "The app owes no Xero refund credit note for it: this payment's refunded money went to the member's account credit or was card money the booking's Xero invoice never received. If a note was made by hand in Xero, check it there.";
 
 /**
  * #4278: the stored reason in plain English (`explainXeroFailure`, the same

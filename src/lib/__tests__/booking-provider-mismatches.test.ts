@@ -285,7 +285,7 @@ describe("getBookingProviderMismatches", () => {
         {
           id: "xero-resolved-in-xero",
           label: "Xero refund credit note resolved by hand",
-          description: expect.stringContaining("the app owes none"),
+          description: expect.stringContaining("The app owes no Xero refund credit note for it"),
           href: servedAdminPathname("/admin/xero/records/Payment/payment-1"),
           linkLabel: "Review Xero activity",
         },
@@ -304,7 +304,7 @@ describe("getBookingProviderMismatches", () => {
 
       expect(mismatches.map((mismatch) => mismatch.label)).toEqual(["Xero refund credit note resolved by hand"]);
       expect(mismatches[0].description).toMatch(/raise it by hand/);
-      expect(mismatches[0].description).not.toContain("the app owes none");
+      expect(mismatches[0].description).not.toContain("The app owes no");
     });
   });
 

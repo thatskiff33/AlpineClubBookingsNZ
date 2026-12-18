@@ -333,9 +333,12 @@ export async function getMissingXeroInvoiceBookings(options?: {
  *
  * A payment with no note-eligible cash measures no cash, no coverage and no
  * gap, so the list and the self-heal leave it out (#2902). It still reports
- * what an officer resolved by hand (`resolvedInXeroCents`, and any amount that
- * could not be read), which the booking page says as done with no note owed
- * (`INV-INT-025`: done is not absent).
+ * the amount an officer resolved by hand that can be read
+ * (`resolvedInXeroCents`), which the booking page says as done with no note
+ * owed (`INV-INT-025`: done is not absent). A resolved row whose amount cannot
+ * be read is named in `unreadableResolvedOperationIds` and adds nothing to
+ * that amount, so the page shows nothing for it; the hardening report
+ * (`xero-hardening-report.ts`) is where it shows.
  *
  * #3924 round 8 (`INV-PAY-122`): it also says how much of that gap is the bank
  * cash of "Paid another way" closes their own notes do not yet cover

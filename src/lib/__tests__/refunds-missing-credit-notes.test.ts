@@ -484,7 +484,7 @@ describe("the booking page over the real refund-note gap", () => {
     expect(mismatches.map((mismatch) => [mismatch.id, mismatch.label])).toEqual([
       ["xero-resolved-in-xero", "Xero refund credit note resolved by hand"],
     ]);
-    expect(mismatches[0].description).toContain("the app owes none");
+    expect(mismatches[0].description).toContain("The app owes no Xero refund credit note for it");
     expect(mismatches[0].description).not.toMatch(/raise it by hand/i);
 
     // The reader reports the resolved amount and still measures no cash and no
