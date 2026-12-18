@@ -504,6 +504,10 @@ describe("the note a deploy leaves on the role (ALP-944)", () => {
     "set up by hand",
     "ai_diagnostics_provisioned at=yesterday release=r1",
     "ai_diagnostics_provisioned at=2026-13-45T99:99:99.000Z release=r1",
+    // Dates `Date.parse` accepts by rolling them forward, which the AI
+    // Diagnostics page's own date formatting refuses by throwing.
+    "ai_diagnostics_provisioned at=2026-02-30T00:00:00.000Z release=r1",
+    "ai_diagnostics_provisioned at=2026-06-30T24:00:00.000Z release=r1",
     "ai_diagnostics_provisioned at=2026-06-30T21:15:00.000Z release=r1 and a password",
     " ai_diagnostics_provisioned at=2026-06-30T21:15:00.000Z release=r1",
     "ai_diagnostics_provisioned at=2026-06-30T21:15:00.000Z release=<script>",

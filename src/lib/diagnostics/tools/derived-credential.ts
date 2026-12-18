@@ -110,7 +110,8 @@ export const REFUSED_DIAGNOSTICS_URL_PARAMETERS: readonly string[] = [
  */
 const REDIRECTING_URL_PARAMETERS: readonly string[] = ["user", "password", "host", "port"];
 
-function parsePostgresUrl(value: string): URL | null {
+/** A `postgres://` or `postgresql://` connection string, parsed; null for anything else. */
+export function parsePostgresUrl(value: string): URL | null {
   let parsed: URL;
   try {
     parsed = new URL(value);
@@ -120,7 +121,8 @@ function parsePostgresUrl(value: string): URL | null {
   return ["postgres:", "postgresql:"].includes(parsed.protocol) ? parsed : null;
 }
 
-function decodeUrlPart(value: string): string | null {
+/** One percent-decoded part of a connection string; null when it is not decodable. */
+export function decodeUrlPart(value: string): string | null {
   try {
     return decodeURIComponent(value);
   } catch {

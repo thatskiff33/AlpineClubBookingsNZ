@@ -42,9 +42,11 @@ import { Client } from "pg";
 
 import {
   buildScramSha256Verifier,
+  decodeUrlPart,
   type DiagnosticsDatabaseConfigProblem,
   isSameRoleName,
   isScramSafePassword,
+  parsePostgresUrl,
   resolveDiagnosticsDatabaseUrl,
 } from "../../src/lib/diagnostics/tools/derived-credential";
 import {
@@ -82,6 +84,27 @@ function describeDeclaredGrants(): string {
       : `${grant.schema}.${grant.relation} (${grant.columns.length} columns: ${grant.columns.join(", ")})`,
   );
   return `SELECT grants declared: ${parts.join("; ")}.`;
+}
+
+/**
+ * Roles that keep `TEMPORARY` on the database after it is revoked from PUBLIC:
+ * the ones listed in `AI_DIAGNOSTICS_DB_PRESERVE_TEMP_ROLES`, or with nothing
+ * listed, the role this run connects as.
+ */
+function readPreserveTempRoles(connectingRole: string): string[] {
+  return (
+    readEnv("AI_DIAGNOSTICS_DB_PRESERVE_TEMP_ROLES")
+      ?.split(",")
+      .map((value) => value.trim())
+      .filter(Boolean) ?? [connectingRole]
+  );
+}
+
+/** A server notice's severity, and whether it is more than routine chatter. */
+function noticeSeverity(notice: { severity?: string }): { label: string; isWarning: boolean } {
+  const label = String(notice.severity ?? "NOTICE").toUpperCase();
+  // NOTICE, DEBUG and INFO are routine; WARNING and above are not.
+  return { label, isWarning: !["NOTICE", "DEBUG", "INFO"].includes(label) };
 }
 
 function fail(message: string): never {
@@ -162,16 +185,10 @@ function main(): void {
     );
   }
 
-  // Roles that keep `TEMPORARY` on the database after it is revoked from PUBLIC.
   // Defaults to the provisioning role itself, which in the stock stack is also
   // the application role. A fork whose app role differs from its DBA role must
   // list both.
-  const preserveTempForRoles = (
-    readEnv("AI_DIAGNOSTICS_DB_PRESERVE_TEMP_ROLES")
-      ?.split(",")
-      .map((value) => value.trim())
-      .filter(Boolean) ?? [adminRole]
-  );
+  const preserveTempForRoles = readPreserveTempRoles(adminRole);
 
   requireSupportedIdentifier(roleName, "the diagnostics role", "AI_DIAGNOSTICS_DB_ROLE");
   requireSupportedIdentifier(
@@ -258,12 +275,9 @@ async function run(
   const notices: string[] = [];
   let sawWarning = false;
   client.on("notice", (notice) => {
-    const severity = String(notice.severity ?? "NOTICE").toUpperCase();
-    // NOTICE and DEBUG are routine chatter; WARNING and above are not.
-    if (severity !== "NOTICE" && severity !== "DEBUG" && severity !== "INFO") {
-      sawWarning = true;
-    }
-    notices.push(`${severity}: ${notice.message ?? ""}`);
+    const severity = noticeSeverity(notice);
+    if (severity.isWarning) sawWarning = true;
+    notices.push(`${severity.label}: ${notice.message ?? ""}`);
   });
 
   await client.connect();
@@ -375,21 +389,9 @@ FROM pg_catalog.pg_roles r
 WHERE r.rolname = $1
 `;
 
-function parseConnectionUrl(value: string | undefined): URL | null {
-  if (!value) return null;
-  try {
-    return new URL(value);
-  } catch {
-    return null;
-  }
-}
-
+/** A part of a connection string, decoded; empty when it cannot be. */
 function decodePart(value: string): string {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return "";
-  }
+  return decodeUrlPart(value) ?? "";
 }
 
 function isSameServerAndDatabase(left: URL, right: URL): boolean {
@@ -445,8 +447,8 @@ async function deploy(): Promise<number> {
 
   const operatorUrl = readEnv("AI_DIAGNOSTICS_PROVISION_DATABASE_URL");
   const appUrl = readEnv("AI_DIAGNOSTICS_APP_DATABASE_URL");
-  const operator = parseConnectionUrl(operatorUrl);
-  const app = parseConnectionUrl(appUrl);
+  const operator = operatorUrl ? parsePostgresUrl(operatorUrl) : null;
+  const app = appUrl ? parsePostgresUrl(appUrl) : null;
   if (!operatorUrl || !appUrl || !operator || !app) {
     return finish(
       DEPLOY_EXIT.notSetUp,
@@ -489,7 +491,7 @@ async function deploy(): Promise<number> {
   }
   const roleName = resolution.roleName;
 
-  const target = parseConnectionUrl(resolution.url);
+  const target = parsePostgresUrl(resolution.url);
   if (!target || !isSameServerAndDatabase(target, app)) {
     return decline(
       roleName,
@@ -507,12 +509,7 @@ async function deploy(): Promise<number> {
     );
   }
 
-  const preserveTempForRoles = (
-    readEnv("AI_DIAGNOSTICS_DB_PRESERVE_TEMP_ROLES")
-      ?.split(",")
-      .map((value) => value.trim())
-      .filter(Boolean) ?? [operatorRole]
-  );
+  const preserveTempForRoles = readPreserveTempRoles(operatorRole);
   if (!preserveTempForRoles.every(isSupportedProvisionIdentifier)) {
     return finish(
       DEPLOY_EXIT.notSetUp,
@@ -544,10 +541,7 @@ async function deploy(): Promise<number> {
   });
   let sawWarning = false;
   client.on("notice", (notice) => {
-    const severity = String(notice.severity ?? "NOTICE").toUpperCase();
-    if (severity !== "NOTICE" && severity !== "DEBUG" && severity !== "INFO") {
-      sawWarning = true;
-    }
+    if (noticeSeverity(notice).isWarning) sawWarning = true;
   });
   // A connection the server drops mid-run arrives as an event as well as a
   // rejected query; unheard, the event alone would crash the process with a trace.
@@ -584,13 +578,19 @@ async function deploy(): Promise<number> {
 
   // Kept out of the server's own log: the statements below carry the role's
   // SCRAM verifier, which is as costly to guess against as the app's own and is
-  // no business of a log reader. Only a superuser may change these; for any
-  // other deploy user this is refused, harmlessly, outside the transaction.
-  try {
-    await client.query("SET log_statement = 'none'");
-    await client.query("SET log_min_error_statement = 'panic'");
-  } catch {
-    // Not a superuser: the server's logging settings stand.
+  // no business of a log reader. A statement reaches the log three ways: as it
+  // runs, with an error, and for being slow (which a statement waiting on a lock
+  // is). Only a superuser may change these; for any other deploy user each is
+  // refused, harmlessly, outside the transaction, and one refusal must not stop
+  // the next from being tried.
+  for (const setting of [
+    "log_statement = 'none'",
+    "log_min_error_statement = 'panic'",
+    "log_min_duration_statement = -1",
+    "log_min_duration_sample = -1",
+  ]) {
+    // Not a superuser, or a server without the setting: its logging stands.
+    await client.query(`SET ${setting}`).catch(() => {});
   }
 
   try {

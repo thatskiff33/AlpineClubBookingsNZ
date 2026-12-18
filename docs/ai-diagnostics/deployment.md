@@ -218,7 +218,9 @@ function the app calls (`resolveDiagnosticsDatabaseUrl` in
   the derived role.
 
 The deploy hands PostgreSQL a SCRAM-SHA-256 verifier rather than the password, so the
-password is never in a statement. It also writes a comment on the role with the time
+password is never in a statement. Where the connecting role may, it also switches off
+statement, error-statement and slow-statement logging for its own session, so the
+verifier stays out of the server log too. It also writes a comment on the role with the time
 and the release, which the AI Diagnostics page shows as "Set up by the deploy on
 *date*, release *id*". The comment is only shown; whether the role is safe is decided
 by the privilege check every time.

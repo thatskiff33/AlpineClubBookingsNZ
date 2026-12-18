@@ -47,7 +47,12 @@ export function parseAiDiagnosticsProvisionNote(
 ): AiDiagnosticsProvisionRecord | null {
   if (typeof value !== "string") return null;
   const match = PROVISION_NOTE_PATTERN.exec(value);
-  if (!match || Number.isNaN(Date.parse(match[1]))) return null;
+  if (!match) return null;
+  // A real instant, written the way `formatAiDiagnosticsProvisionNote` writes
+  // one. `Date.parse` alone rolls 30 February forward to March, and the page's
+  // own date formatting refuses such a value by throwing.
+  const at = new Date(match[1]);
+  if (Number.isNaN(at.getTime()) || at.toISOString() !== match[1]) return null;
   return {
     at: match[1],
     release: match[2] === PROVISION_NOTE_UNKNOWN_RELEASE ? null : match[2],
