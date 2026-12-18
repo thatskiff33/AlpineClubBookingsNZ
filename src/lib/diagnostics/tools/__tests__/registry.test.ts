@@ -28,6 +28,7 @@ import {
   type DiagnosticsSelectOnlyToolEntry,
   type DiagnosticsToolEntry,
 } from "../define";
+import { requiresPersonalDetailsTick } from "../personal-detail";
 import {
   DIAGNOSTICS_BACKGROUND_JOB_HEALTH_TOOL_ID,
   DIAGNOSTICS_DEPLOYMENT_TOOL_ID,
@@ -1761,6 +1762,278 @@ describe("ADR-004 §1 consent declarations (#2785)", () => {
   });
 
   /**
+   * WHICH PER-RECORD ENTRIES STILL NEED THE PERSONAL-DETAILS TICK (owner decision,
+   * 18 Dec 2026, ALP-945 — it relaxes D9).
+   *
+   * Selecting a record is now the operator's consent to read that record's STATE. The
+   * tick is kept only for an entry that returns a name, an email address or text
+   * somebody typed. Each per-record personal entry says which it is with
+   * `personalDetail`, and `requiresPersonalDetailsTick` in `personal-detail.ts` is the ONE
+   * predicate that reads it: the executor's gate asks it, and nothing reads the field
+   * directly (`INV-SSOT`).
+   *
+   * THE CLASSIFICATION IS MEASURED HERE, NOT TRUSTED. A declaration is a sentence an
+   * author wrote; the projection is what the model is handed. So each
+   * `identifiers_only` entry is given a raw row whose EVERY column holds a name, then
+   * an email address, and must hand none of it back — which fails the entry the day
+   * somebody adds a `personNameOrNull`, `emailOrNull`, `untrustedTextOrNull` or
+   * `lodgeLabelOrNull` field to it without moving it back under the tick.
+   */
+  const PER_RECORD_PERSONAL_TOOLS = DIAGNOSTICS_TOOLS.filter(
+    (tool) => tool.surfacesPersonalData && declaresConsentRecord(tool),
+  );
+
+  const IDENTIFIERS_ONLY_TOOL_IDS = [
+    DIAGNOSTICS_BOOKING_BLOCK_STATE_TOOL_ID,
+    DIAGNOSTICS_BOOKING_CAPACITY_TOOL_ID,
+    DIAGNOSTICS_MEMBER_ELIGIBILITY_TOOL_ID,
+    DIAGNOSTICS_BOOKING_FINANCE_STATE_TOOL_ID,
+    DIAGNOSTICS_BOOKING_SUMMARY_TOOL_ID,
+    DIAGNOSTICS_BOOKING_LINKED_STATE_TOOL_ID,
+    DIAGNOSTICS_BOOKING_EXCEPTION_REQUEST_TOOL_ID,
+    DIAGNOSTICS_MEMBER_SUBSCRIPTION_STATE_TOOL_ID,
+    DIAGNOSTICS_XERO_CONTACT_LINKAGE_TOOL_ID,
+  ];
+
+  const NAMES_OR_FREE_TEXT_TOOL_IDS = [
+    DIAGNOSTICS_BOOKING_PARTY_TOOL_ID,
+    DIAGNOSTICS_BOOKING_BED_ALLOCATION_TOOL_ID,
+    DIAGNOSTICS_MEMBER_SUMMARY_TOOL_ID,
+    DIAGNOSTICS_MEMBER_FAMILY_STATE_TOOL_ID,
+    DIAGNOSTICS_MEMBER_BOOKING_SUMMARY_TOOL_ID,
+    DIAGNOSTICS_PAYMENT_SUMMARY_TOOL_ID,
+    DIAGNOSTICS_PAYMENT_ATTEMPT_LEDGER_TOOL_ID,
+  ];
+
+  // Text a person could have typed. The `&` keeps the first out of every identifier,
+  // code and server-label shape the packs project; the second is an address.
+  const TYPED_TEXT_PROBE = "Jane Probe & Co";
+  const EMAIL_PROBE = "jane.probe@example.org";
+  // Letters and one space: the shape `serverLabelOrNull` admits, because the real
+  // server-owned labels ("Active", "Awaiting payment") are that shape too.
+  const PLAIN_NAME_PROBE = "Jane Probe";
+
+  /**
+   * The fields of an `identifiers_only` entry that go through `serverLabelOrNull`.
+   *
+   * PINNED BY NAME, because that helper's allowlist is a character class and a
+   * person's name fits it. What makes each of these safe is where its VALUE comes
+   * from, which no projection test can see: `lifecycle.label` and
+   * `displayStatus.label` are chosen by first-party code from a closed catalogue
+   * (`booking-evidence.ts`, `finance-evidence.ts`), never read from a column a member
+   * or an admin can type into. A new entry here is that argument made again, in the
+   * diff.
+   */
+  const CLOSED_SERVER_LABEL_FIELDS: Readonly<Record<string, readonly string[]>> = {
+    [DIAGNOSTICS_MEMBER_ELIGIBILITY_TOOL_ID]: ["lifecycleLabel"],
+    [DIAGNOSTICS_BOOKING_FINANCE_STATE_TOOL_ID]: ["paymentDisplayLabel"],
+  };
+
+  /** A raw row whose every column, whatever it is called, holds `value`. */
+  function rowHoldingEverywhere(value: string): Record<string, unknown> {
+    return new Proxy({}, { get: () => value });
+  }
+
+  function fieldsEchoing(
+    tool: DiagnosticsToolEntry,
+    probe: string,
+    needle: string,
+  ): string[] {
+    return Object.entries(tool.project(rowHoldingEverywhere(probe)))
+      .filter(([, value]) => typeof value === "string" && value.includes(needle))
+      .map(([field]) => field);
+  }
+
+  it("classifies every per-record personal entry, and nothing else (ALP-945)", () => {
+    expect(PER_RECORD_PERSONAL_TOOLS.length).toBe(
+      IDENTIFIERS_ONLY_TOOL_IDS.length + NAMES_OR_FREE_TEXT_TOOL_IDS.length,
+    );
+    for (const tool of DIAGNOSTICS_TOOLS) {
+      const perRecordPersonal =
+        tool.surfacesPersonalData && declaresConsentRecord(tool);
+      // A classification on a search entry or a non-personal entry would be a
+      // declaration no gate reads, so it is refused rather than ignored.
+      expect(tool.personalDetail !== undefined, tool.id).toBe(perRecordPersonal);
+      if (!perRecordPersonal) {
+        expect(requiresPersonalDetailsTick(tool), tool.id).toBe(false);
+      }
+    }
+  });
+
+  it("pins the entries that read on SELECTION ALONE — identifiers only (ALP-945)", () => {
+    // A census, not a ceiling: a tenth has to be added here in the same diff, and the
+    // probe below then measures it. Removing one puts it back under the tick, which
+    // is always safe.
+    const identifiersOnly = PER_RECORD_PERSONAL_TOOLS.filter(
+      (tool) => tool.personalDetail === "identifiers_only",
+    );
+    expect(identifiersOnly.map((tool) => tool.id).sort()).toEqual(
+      [...IDENTIFIERS_ONLY_TOOL_IDS].sort(),
+    );
+    for (const tool of identifiersOnly) {
+      expect(requiresPersonalDetailsTick(tool), tool.id).toBe(false);
+    }
+  });
+
+  it("pins the entries that KEEP the tick — names, emails or typed text (ALP-945)", () => {
+    const namesOrFreeText = PER_RECORD_PERSONAL_TOOLS.filter(
+      (tool) => tool.personalDetail === "names_or_free_text",
+    );
+    expect(namesOrFreeText.map((tool) => tool.id).sort()).toEqual(
+      [...NAMES_OR_FREE_TEXT_TOOL_IDS].sort(),
+    );
+    for (const tool of namesOrFreeText) {
+      expect(requiresPersonalDetailsTick(tool), tool.id).toBe(true);
+    }
+  });
+
+  it.each(IDENTIFIERS_ONLY_TOOL_IDS)(
+    "%s hands back no name, email or typed text, whatever its row holds (ALP-945)",
+    (id) => {
+      const tool = findDiagnosticsTool(id);
+      expect(tool, id).toBeDefined();
+      if (!tool) return;
+      expect(fieldsEchoing(tool, TYPED_TEXT_PROBE, "Jane"), id).toEqual([]);
+      expect(fieldsEchoing(tool, EMAIL_PROBE, "@"), id).toEqual([]);
+      // The plain name gets through `serverLabelOrNull` and nothing else, so the only
+      // fields it may come back in are the pinned closed-catalogue labels.
+      expect(fieldsEchoing(tool, PLAIN_NAME_PROBE, "Jane").sort(), id).toEqual(
+        [...(CLOSED_SERVER_LABEL_FIELDS[id] ?? [])].sort(),
+      );
+    },
+  );
+
+  it.each(NAMES_OR_FREE_TEXT_TOOL_IDS)(
+    "%s really does hand back a name, an email or typed text (ALP-945)",
+    (id) => {
+      // The other direction, so the tick is not asked for out of habit: an entry kept
+      // under it has to project something the owner's rule names. If this fails
+      // because a field was removed, the entry is `identifiers_only` now — move it,
+      // and the probe above then holds it to that.
+      const tool = findDiagnosticsTool(id);
+      expect(tool, id).toBeDefined();
+      if (!tool) return;
+      const echoed = [
+        ...fieldsEchoing(tool, TYPED_TEXT_PROBE, "Jane"),
+        ...fieldsEchoing(tool, EMAIL_PROBE, "@"),
+      ];
+      expect(echoed.length, id).toBeGreaterThan(0);
+    },
+  );
+
+  /**
+   * WHICH SEARCH HITS MAY JOIN A QUESTION (owner decision, 18 Dec 2026, ALP-945).
+   *
+   * With the search tick on, the hit of an EXACT search may be read by the per-record
+   * tools — and it is the assistant, not the operator, that chose it. So the list of
+   * modes that count as exact is pinned here mode by mode. Adding one is a decision
+   * about how far text the assistant read can steer it, and it has to be made in the
+   * diff, not inherited from a new enum value.
+   */
+  const SEARCH_HIT_CENSUS: Readonly<
+    Record<
+      string,
+      { field: string; kind: string; armArgKey: string; exactArms: readonly string[] }
+    >
+  > = {
+    [DIAGNOSTICS_BOOKING_SEARCH_TOOL_ID]: {
+      field: "bookingRef",
+      kind: "booking",
+      armArgKey: "kind",
+      exactArms: ["booking_id", "booking_reference"],
+    },
+    [DIAGNOSTICS_MEMBER_SEARCH_TOOL_ID]: {
+      field: "memberRef",
+      kind: "member",
+      armArgKey: "kind",
+      exactArms: ["member_id", "email_exact"],
+    },
+    [DIAGNOSTICS_FINANCE_PAYMENT_SEARCH_TOOL_ID]: {
+      field: "paymentRef",
+      kind: "payment",
+      armArgKey: "referenceKind",
+      exactArms: [
+        "payment_id",
+        "booking_id",
+        "booking_reference",
+        "stripe_payment_intent",
+        "stripe_charge",
+        "stripe_refund",
+        "xero_invoice_id",
+        "xero_invoice_number",
+      ],
+    },
+  };
+
+  /** The modes of each search whose hits must NEVER join, and why they are not exact. */
+  const NEVER_JOINING_ARMS: Readonly<Record<string, readonly string[]>> = {
+    // An owner and a span of lodge nights each name every booking that matches.
+    [DIAGNOSTICS_BOOKING_SEARCH_TOOL_ID]: ["owner_member_id", "lodge_nights"],
+    // A name prefix and a mobile number name whoever shares them.
+    [DIAGNOSTICS_MEMBER_SEARCH_TOOL_ID]: ["name_prefix", "mobile"],
+    // An internet-banking reference is text the payer typed.
+    [DIAGNOSTICS_FINANCE_PAYMENT_SEARCH_TOOL_ID]: ["bank_reference"],
+  };
+
+  it("pins which searches let a hit join, and by which exact modes (ALP-945)", () => {
+    const declaring = DIAGNOSTICS_TOOLS.filter(
+      (tool) => tool.searchHitRefs !== undefined,
+    );
+    expect(declaring.map((tool) => tool.id).sort()).toEqual(
+      Object.keys(SEARCH_HIT_CENSUS).sort(),
+    );
+    for (const tool of declaring) {
+      expect(tool.operatorOnly, tool.id).toBe(true);
+      expect(tool.searchHitRefs, tool.id).toEqual(SEARCH_HIT_CENSUS[tool.id]);
+    }
+    // The amount search has no exact mode at all: an amount names every payment of
+    // that size, so it declares nothing and its hits never join.
+    const searches = DIAGNOSTICS_TOOLS.filter((tool) => tool.operatorOnly === true);
+    expect(
+      searches
+        .filter((tool) => tool.searchHitRefs === undefined)
+        .map((tool) => tool.id),
+    ).toEqual([DIAGNOSTICS_FINANCE_AMOUNT_SEARCH_TOOL_ID]);
+  });
+
+  it("accounts for EVERY mode of a joining search as exact or never-joining (ALP-945)", () => {
+    // A mode added to a search's enum lands in neither list and fails here, so it
+    // cannot start joining — or silently not join — without being classified.
+    for (const [id, census] of Object.entries(SEARCH_HIT_CENSUS)) {
+      const tool = findDiagnosticsTool(id);
+      expect(tool, id).toBeDefined();
+      if (!tool) continue;
+      const property = tool.inputSchema.properties[census.armArgKey] as
+        | { enum?: unknown }
+        | undefined;
+      const accepted = property?.enum;
+      expect(Array.isArray(accepted), id).toBe(true);
+      expect([...(accepted as string[])].sort(), id).toEqual(
+        [...census.exactArms, ...(NEVER_JOINING_ARMS[id] ?? [])].sort(),
+      );
+    }
+  });
+
+  it.each(Object.keys(SEARCH_HIT_CENSUS))(
+    "%s projects the hit's own record id in the field it declares (ALP-945)",
+    (id) => {
+      const tool = findDiagnosticsTool(id);
+      expect(tool, id).toBeDefined();
+      if (!tool?.searchHitRefs) return;
+      // An id in every column comes back in the declared field, so the declaration
+      // names a field the projection really has…
+      const projected = tool.project(rowHoldingEverywhere(WIDEST_RECORD_ID));
+      expect(projected[tool.searchHitRefs.field], id).toBe(WIDEST_RECORD_ID);
+      // …and text in every column does not come back id-shaped, so nothing a person
+      // typed can be absorbed as a record.
+      const typed = tool.project(rowHoldingEverywhere(TYPED_TEXT_PROBE));
+      expect(String(typed[tool.searchHitRefs.field]), id).not.toMatch(
+        /^[a-z0-9]{20,40}$/,
+      );
+    },
+  );
+
+  /**
    * The registry-side half of the record-scope forcing function (#2785 delta review).
    *
    * `defineDiagnosticsTool` enforces the rule from the entry's ZOD schema at
@@ -2133,6 +2406,90 @@ describe("ADR-004 §1 consent declarations (#2785)", () => {
       }),
     ).not.toThrow();
 
+    // THE PERSONAL-DETAIL CLASS (owner decision, 18 Dec 2026, ALP-945). A per-record
+    // personal entry must say which side of the tick it is on, and nothing else may.
+    expect(() =>
+      defineDiagnosticsTool({
+        ...base,
+        surfacesPersonalData: true,
+        consentRecordKind: "booking",
+        consentRecordArgKey: "bookingId",
+      }),
+    ).toThrow(/declares no personalDetail/);
+    expect(() =>
+      defineDiagnosticsTool({
+        ...base,
+        surfacesPersonalData: false,
+        consentRecordKind: "booking",
+        consentRecordArgKey: "bookingId",
+        personalDetail: "identifiers_only",
+      }),
+    ).toThrow(/no personal-details tick applies/);
+    expect(() =>
+      defineDiagnosticsTool({
+        ...base,
+        surfacesPersonalData: true,
+        operatorOnly: true,
+        personalDetail: "names_or_free_text",
+      }),
+    ).toThrow(/no personal-details tick applies/);
+
+    // SEARCH HITS THAT MAY JOIN (ALP-945). Only a search may declare them, only on a
+    // closed mode argument, and only for modes that argument really accepts.
+    const search = {
+      ...base,
+      surfacesPersonalData: true,
+      operatorOnly: true as const,
+      argsSchema: z
+        .object({ kind: z.enum(["booking_id", "name_prefix"]), value: z.string() })
+        .strict(),
+      inputSchema: {
+        type: "object" as const,
+        properties: {
+          kind: { type: "string", enum: ["booking_id", "name_prefix"] },
+          value: { type: "string" },
+        },
+        additionalProperties: false as const,
+      },
+    };
+    const hitRefs = {
+      field: "bookingRef",
+      kind: "booking" as const,
+      armArgKey: "kind",
+      exactArms: ["booking_id"],
+    };
+    expect(() =>
+      defineDiagnosticsTool({
+        ...base,
+        surfacesPersonalData: true,
+        consentRecordKind: "booking",
+        consentRecordArgKey: "bookingId",
+        personalDetail: "identifiers_only",
+        searchHitRefs: { ...hitRefs, armArgKey: "bookingId" },
+      }),
+    ).toThrow(/not an operatorOnly search/);
+    expect(() =>
+      defineDiagnosticsTool({
+        ...search,
+        searchHitRefs: { ...hitRefs, armArgKey: "value" },
+      }),
+    ).toThrow(/no closed string enum/);
+    expect(() =>
+      defineDiagnosticsTool({
+        ...search,
+        searchHitRefs: { ...hitRefs, exactArms: [] },
+      }),
+    ).toThrow(/no exact mode/);
+    expect(() =>
+      defineDiagnosticsTool({
+        ...search,
+        searchHitRefs: { ...hitRefs, exactArms: ["booking_id", "email_exact"] },
+      }),
+    ).toThrow(/does not accept: email_exact/);
+    expect(() =>
+      defineDiagnosticsTool({ ...search, searchHitRefs: hitRefs }),
+    ).not.toThrow();
+
     // The well-formed shapes still define.
     expect(() =>
       defineDiagnosticsTool({
@@ -2140,6 +2497,7 @@ describe("ADR-004 §1 consent declarations (#2785)", () => {
         surfacesPersonalData: true,
         consentRecordKind: "booking",
         consentRecordArgKey: "bookingId",
+        personalDetail: "names_or_free_text",
       }),
     ).not.toThrow();
     expect(() =>

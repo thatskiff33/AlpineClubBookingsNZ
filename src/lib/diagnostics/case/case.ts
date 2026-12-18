@@ -35,6 +35,7 @@ import type { DiagnosticsToolResult } from "../tools/types";
 import {
   evidenceStateForToolResult,
   isConsentWithheldEvidenceState,
+  isPersonalDetailsWithheldEvidenceState,
   isSearchWithheldEvidenceState,
   isWithheldEvidenceState,
   worstEvidenceState,
@@ -216,8 +217,9 @@ export interface DiagnosticCaseSummary {
    * True when at least one source was withheld — for a permission, for a locked-out
    * actor, for a missing record inclusion, or for a search the operator did not
    * allow. The broad "this case is incomplete because something was held back" flag;
-   * `withheldAreas`, `hasConsentWithheld` and `hasSearchWithheld` say which kind, and
-   * a caller must consult them before naming a remedy.
+   * `withheldAreas`, `hasPersonalDetailsWithheld`, `hasConsentWithheld` and
+   * `hasSearchWithheld` say which kind, and a caller must consult them before naming
+   * a remedy.
    */
   hasWithheldEvidence: boolean;
   /**
@@ -226,20 +228,28 @@ export interface DiagnosticCaseSummary {
    *
    * IT IS DERIVED FROM `permission_denied` SOURCES ONLY, and the exclusions are the
    * point (AID-7a, #2785, tightened by its own review). The derivation falls back to
-   * a source's own required `areas` when it reports no `missingAreas`, and three
-   * withheld states report none: a consent refusal, a search refusal and a
-   * locked-out actor. Any of them left in would fill this list with the areas the
+   * a source's own required `areas` when it reports no `missingAreas`, and four
+   * withheld states report none: a personal-details refusal, a record refusal, a
+   * search refusal and a locked-out actor. Any of them left in would fill this list
+   * with the areas the
    * entry happens to require and tell the operator — or the Full Admin they escalate
    * to — that granting those areas would complete the picture. For a blocked actor
    * that is flatly false: the account is locked out of the admin surface entirely,
-   * and no grant changes it. Each of the three has its own remedy, and none of the
-   * three is an area.
+   * and no grant changes it. Each of the four has its own remedy, and none of them
+   * is an area.
    */
   withheldAreas: AdminPermissionArea[];
   /**
-   * True when at least one source was withheld because the operator did not include
-   * the record it is about (ADR-004 §1). The UI names the record and the inclusion
-   * control for this; it must never name an area.
+   * True when at least one source was withheld because it can return a name, an
+   * email address or typed text and the personal-details box was not ticked, on a
+   * record that IS part of the question (owner decision, 18 Dec 2026, ALP-945). The
+   * remedy is that one tick — not a record, and never an area.
+   */
+  hasPersonalDetailsWithheld: boolean;
+  /**
+   * True when at least one source was withheld because the record it is about is not
+   * part of the question (ADR-004 §1). The remedy is choosing the record; it must
+   * never name an area, and since ALP-945 it is never the personal-details tick.
    */
   hasConsentWithheld: boolean;
   /**
@@ -266,17 +276,20 @@ export interface DiagnosticCaseSummary {
  * a verdict, without having to re-read every finding.
  *
  * `hasConsentWithheld` is the same idea for ADR-004 §1 (AID-7a, #2785): it lets the
- * UI say "these personal details were not read because the record was not included"
- * and point at the inclusion control, instead of naming an area nobody denied.
- * `hasSearchWithheld` is its sibling for the people-search tick, and the two are kept
- * apart because their remedies are: one is "select the record", the other is "let the
- * assistant look records up at all".
+ * provenance line say "a record that is not part of this question was not read" and
+ * point at the control that chooses one, instead of naming an area nobody denied.
+ * `hasPersonalDetailsWithheld` and `hasSearchWithheld` are its siblings for the two
+ * ticks, and the three are kept apart because their remedies are: "choose the
+ * record", "tick personal details", and "let the assistant look records up at all".
  */
 export function summariseDiagnosticCase(
   diagnosticCase: DiagnosticCase,
 ): DiagnosticCaseSummary {
   const withheld = diagnosticCase.sources.filter((source) =>
     isWithheldEvidenceState(source.state),
+  );
+  const personalDetailsWithheld = withheld.filter((source) =>
+    isPersonalDetailsWithheldEvidenceState(source.state),
   );
   const consentWithheld = withheld.filter((source) =>
     isConsentWithheldEvidenceState(source.state),
@@ -310,6 +323,7 @@ export function summariseDiagnosticCase(
     ),
     hasWithheldEvidence: withheld.length > 0,
     withheldAreas,
+    hasPersonalDetailsWithheld: personalDetailsWithheld.length > 0,
     hasConsentWithheld: consentWithheld.length > 0,
     hasSearchWithheld: searchWithheld.length > 0,
     hasAuthoritativeBlocker: blockerConfidences.has("authoritative_blocker"),

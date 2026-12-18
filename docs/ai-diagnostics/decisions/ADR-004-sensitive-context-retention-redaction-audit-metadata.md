@@ -5,6 +5,9 @@
 Accepted — the owner-ratified AID-1 foundation merged through PR #2529 on
 2 August 2026.
 
+**Amended 18 December 2026** by owner decision (Sekreton ALP-945), relaxing D9 of
+12 August 2026: §1 below, and one new value in §4's consent-outcome enum.
+
 **Governance:** no implementation child (#2371–#2379) may weaken the contract in
 this ADR without an owner decision recorded on-repo.
 
@@ -36,6 +39,115 @@ detail omitted — include the record to see it".
 Inclusion never overrides ADR-002: a tool still fails closed unless the caller
 holds the governing `area:view`, and unrestricted bulk PII export is not a
 capability Diagnostics offers at any permission level.
+
+#### What counts as explicit inclusion (owner decisions, 18 and 19 December 2026)
+
+The owner relaxed how inclusion is given, not that it is required. Four things
+changed. The one-hop bound still decides **which** records are in a question, and
+what it reaches with no tick is now wider, by a decision of its own (item 1):
+
+1. **Choosing a record is the inclusion of that record's state.** Pressing a row's
+   stethoscope, or being on a member's own page, lets the assistant read that
+   record's statuses, dates, amounts, counts and record ids with no tick. The panel
+   shows "Asking about: …" for as long as it holds a record, with a Clear for a
+   chosen row. A record the address names has no Clear; leaving the page is the
+   way out.
+
+   **The same holds one step out, with no tick at all.** A read of the chosen
+   record's state brings in the records directly linked to it, and their state can
+   then be read too: for a chosen booking, its owner's membership eligibility,
+   subscription status and Xero contact link, its payment, and its parent or linked
+   bookings. These reads return identifiers, dates, codes, counts and amounts only.
+   Before 18 December every such read needed the personal-details tick, so this is
+   a widening, and the owner decided it separately:
+
+   > DECIDED, 19 Dec 2026 (owner, decision pop-up in the Sekreton lane session): "Yes, one step (Recommended)". With no tick at all, the assistant may read the state of records directly linked to the one chosen, one step only (identifiers-only reads). Names, emails and typed text still need the personal-details tick.
+
+   That is a decision pop-up record, posted by the lane on
+   [pull request #5860](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5860#issuecomment-7845491654).
+   It settles only this question. One step means one: a linked record brings in
+   nothing further.
+2. **The personal-details tick is kept for names, email addresses and typed text.**
+   Which tool is which is declared once per registry entry (`personalDetail`) and
+   read through one function (`requiresPersonalDetailsTick`).
+3. **Both ticks hold for the conversation.** They used to reset after every question
+   (D9). A ticked box now shows as a badge with its own Clear; Start again clears
+   both. The server still grants per request and stores nothing — the browser sends
+   a held tick again with each question, and a reload loses it.
+4. **A record found by an exact search may join a question**, while the search tick
+   is on: at most three per question, from exact search modes only (reference, id,
+   exact email address, provider reference), with no automatic hop from a found
+   record. **These bounds are the lane's reading, not the owner's wording.** The
+   owner's recorded answer on search was the free text "GO broader", to a question
+   whose broader option read "Any exact search result: any result from an exact reference, id or email search joins, up to three, with no further hop". The lane read "GO broader" as that
+   option, and the option's text is what set the cap of three, exact modes only and
+   no further hop. That a searched record lasts for one question only is the lane's
+   choice.
+   An exact mode can match more than one record — a booking reference is the first
+   eight characters of an id, and a dependent can share a parent's email address —
+   and each match takes one of the three places.
+
+When a read is held back, the answer's provenance line names the one control that
+would have allowed it, using the same label constant the panel renders.
+
+#### Still refused, and why
+
+| still refused | why |
+|---|---|
+| any record that was not chosen, not found by an exact search, and not one hop from a chosen record | the investigation is bounded to what the operator pointed at; without the bound a question about one booking is a walk of the membership graph |
+| any automatic hop from a searched or derived record | one hop is the depth bound; a second hop has no natural stop. A linked record is read only if the operator chooses it or an exact search of its own finds it ([below](#what-the-gate-does-not-check)) |
+| names, email addresses and typed text without the personal-details tick | state explains why a booking is stuck; who the people are is a separate thing to send a provider, and the operator decides it |
+| any search without the search tick | a search returns lists of people, and is how a model would otherwise choose its own subject |
+| joining the hits of a name, mobile, owner, lodge-night, bank-reference or amount search | none names one record: a prefix or an amount matches many, so joining them would be a bulk read by another name. One of them can still be found again by an exact search, inside the cap ([below](#what-the-gate-does-not-check)) |
+| a fourth searched record in one question | the cap is what bounds how far text somebody else wrote can steer the assistant |
+| anything outside the caller's own areas | ADR-002; inclusion never widens authority |
+
+#### What was accepted, and by whom
+
+- By the owner (19 December 2026, quoted in full above): with no tick at all, the
+  assistant reads the **state** of records directly linked to the chosen one, one
+  step only. So choosing one booking sends a provider the state of its owner's
+  membership and of its payment, without the operator ticking anything. Names,
+  email addresses and typed text are not part of that.
+- By the owner's "GO broader", as the lane read it: with search on, **the
+  assistant — not the operator — chooses** which
+  exactly-searched record to read. Stored text (a guest name, a bank reference) can
+  steer it to read up to three other records' state per question, and their names
+  while the personal-details tick is held. That is bounded by the exact-mode rule,
+  the cap, no automatic hop, the caller's own areas and inert answer rendering (ADR-008),
+  and is abuse case AC10 in the [threat model](../threat-model.md).
+- **A held tick also covers records chosen or found later** in the conversation.
+  The badge is the control, and the tick's description says so before it is ticked.
+- The lane's choice, not the owner's: a searched record joins for **one question
+  only**; a follow-up has to find it again or the operator has to choose it.
+
+#### What the gate does not check
+
+Written by the review of ALP-945, not by the owner: it states what the code does
+so that nothing above is read as a stronger promise.
+
+**Nothing checks where the assistant got the identifier it searches for.** The
+option the lane read "GO broader" as has no check against what the operator typed,
+and there is none against earlier results either. So with the search tick on:
+
+- a name, mobile, owner or lodge-night search joins nothing, and its rows show
+  record ids; an exact search for one of those ids then joins that record;
+- a searched record follows no link, and its rows show the ids of what it is
+  linked to; an exact search for one of those ids then joins that record.
+
+Each such record costs an exact search of its own and one of the three places, so
+the figure in the option the lane built — at most three records nobody chose, per
+question — still holds, and it is the only bound on **which** records those are within the
+caller's own areas. The exact-mode rule and the no-hop rule do not keep any
+particular record out. An operator who leaves the search tick off keeps every read
+to the record they chose and, one step only, what is directly linked to it (the
+linked records' names only with the personal-details tick); the tick's description
+says the assistant "may look one up from a list or from a record it already
+found".
+
+Tightening this would mean tracking what earlier results showed and refusing to
+join on it, which also stops the assistant finding a searched booking's payment.
+That is a new owner decision, not a fix.
 
 ### 2. Redaction before anything leaves the substrate
 
@@ -73,11 +185,13 @@ A Diagnostics audit/metering row may record **only**:
 - **consent outcome** — the per-invocation §1 decision and what it was about:
   which channel invoked the tool, whether the inclusion was not-applicable /
   not-reached / granted / refused, the **kind** of record it concerned, whether the
-  operator selected that record, the server derived it, or this investigation did not
-  cover it at all, and the state of the two per-request ticks (personal details,
-  people search). Every one a closed enum or null, and **never** the record id
-  itself. *(Amended for AID-7a, #2785 — the six fields are named in the
-  implementation note below, which is the only place they are listed.)*;
+  operator selected that record, the server derived it, an exact search found it, or
+  this investigation did not cover it at all, and the state of the two per-request
+  ticks (personal details, people search). Every one a closed enum or null, and
+  **never** the record id itself. *(Amended for AID-7a, #2785 — the six fields are
+  named in the implementation note below, which is the only place they are listed.
+  Amended 18 December 2026 for one new enum value, `search_joined`, in
+  `consentRecordOrigin`: no new field, no new column, no migration.)*;
 - the metering fields of ADR-001 §3 (model, token counts, integer-cent cost,
   success/failure).
 
@@ -100,25 +214,33 @@ omitted — include the record to see it". Field-level omission would mean a sec
 projection for every flagged entry, doubling the surface every pack review has
 already covered, so the tool channel refuses the invocation instead and returns
 exactly that notice as its operator sentence
-(`sensitive_consent_required` → evidence state `consent_required`). The case reports
-itself incomplete. The page-context channel is unchanged and still omits fields.
+(`sensitive_consent_required` → evidence state `personal_details_required`). The
+case reports itself incomplete. The page-context channel is unchanged and still
+omits fields.
 
-**The bound is about RECORDS; the tick is about personal fields.** An entry that
-reads one named record is refused for a record outside the investigation even when
-its rows carry no personal field at all (`record_not_included` → the same
-`consent_required` state), because per-record evidence about an identified subject is
-what §1 bounds. The personal-details tick is the additional condition on the entries
-whose rows name people. A refused **search** has its own state,
+**The bound is about RECORDS; the tick is about names.** An entry that reads one
+named record is refused for a record outside the investigation whatever its rows
+carry (`record_not_included` → `consent_required`), because per-record evidence
+about an identified subject is what §1 bounds. The personal-details tick is the
+additional condition on the entries classed `names_or_free_text`. Since 18 December
+2026 the gate asks the two questions in that order and each refusal has one cause, so
+each evidence state names one control: the record's button, or the tick. An entry
+classed `identifiers_only` runs for a record in the investigation with the tick off,
+and its audit row says so (`sensitiveInclusion: "granted"` beside
+`recordConsentTick: "withheld"`). A refused **search** has its own state,
 `search_consent_required`, naming the tick that would allow it.
 
-**Inclusion is per QUESTION, over a bounded investigation, and enforced as such.** A single
+**The ledger is per QUESTION, over a bounded investigation, and enforced as such.**
+(The ticks hold for the conversation in the browser; the ledger does not.) A single
 `{recordKind, recordId}` consent cannot drive a tool graph whose flagship
 investigation crosses record kinds by the registry's own authored guidance. So
 consent is a server-held ledger (`src/lib/diagnostics/tools/consent.ts`), built for
 one request and discarded with it: seeded only from records the operator selected
 and the server re-resolved under their own authority, extended only by absorbing the
 projected fields an entry **declares** as related-record refs after a successful,
-authorised, audited call, and bounded to **one hop** from an operator selection. The
+authorised, audited call, and bounded to **one hop** from an operator selection.
+Since 18 December 2026 it also admits, with origin `search_joined`, up to three
+records an exact search found — and derives nothing from them. The
 model can never write to it, and it binds itself to the first tool session it serves
 and refuses a second, so a multi-turn loop cannot carry one question's consent into
 the next. This is what epic #2369's owner comment authorises —
@@ -131,7 +253,7 @@ entries return bounded LISTS of people, bookings or payments, which is how a mod
 would otherwise choose a subject for itself. They are declared `operatorOnly` and run
 only as an `operator_action` invocation, or — on the owner's decision of
 11 Aug 2026 (#2378 Q2) — as a model tool call on a request where the operator ticked
-an explicit people-search box, off by default and never persisted. (The
+an explicit people-search box, off by default and never persisted server-side. (The
 `operator_action` channel is test-only today — AID-8 F5, see `tools.md` — with no
 production caller; a future operator-action invoker must re-verify its authorization
 and consent on that path.) The gate is a
@@ -167,7 +289,9 @@ same durable row.
   denied, how much data, how long) without that trail itself becoming a personal
   -data or secret store.
 - Personal data reaches the provider only when an operator deliberately included
-  a specific record and only within their own read authority.
+  a specific record — or, since 18 December 2026, turned search on and so let the
+  assistant include up to three exactly-searched records per question — and only
+  within their own read authority.
 
 ### Negative
 
