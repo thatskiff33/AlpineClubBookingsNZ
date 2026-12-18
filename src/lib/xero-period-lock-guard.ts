@@ -44,7 +44,7 @@ import { ApiError } from "@/lib/api-error";
 // a payment row carrying the Xero invoice id.
 import { hasIssuedPrimaryXeroInvoice } from "@/lib/booking-payment-state";
 import { formatDateOnly, parseDateOnly } from "@/lib/date-only";
-import { clubToday, dateOnlyInstantOf } from "@/lib/club-time";
+import { addCalendarDays, clubToday, dateOnlyInstantOf, requireCalendarDate } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { loadEffectiveModuleFlags } from "@/lib/module-settings";
 import { wouldQueueCheckInDatedInvoiceUpdate } from "@/lib/xero-booking-edit-conditions";
@@ -55,6 +55,30 @@ import {
   getEffectiveXeroLockDate,
   getXeroLockDates,
 } from "@/lib/xero-organisation";
+
+/** Whether a club day falls in Xero's locked period: on or before the effective lock day (#4997). */
+export function isOnOrBeforeXeroLock(day: string, lockDay: string | null): lockDay is string {
+  return lockDay !== null && day <= lockDay;
+}
+
+/**
+ * THE ONE FIRST-OPEN-DAY RULE (#4369, #4997; `INV-SSOT-001`). A document dated
+ * on or before Xero's effective lock day (`getEffectiveXeroLockDate`, both lock
+ * kinds) is dated the day after it instead; any other day stands. Pure: the
+ * caller reads the lock and keeps the real day in its reference. The opposite
+ * of the booking guard below, which refuses the edit instead. Used by the
+ * failed-card-refund reversal invoice and the Stripe fee poster; never for a
+ * payout, which is held rather than re-dated (#4997, owner, 11 Nov 2026).
+ */
+export function firstOpenXeroDocumentDate(
+  day: string,
+  lockDay: string | null,
+): { date: string; redated: boolean } {
+  if (isOnOrBeforeXeroLock(day, lockDay)) {
+    return { date: addCalendarDays(requireCalendarDate(lockDay), 1), redated: true };
+  }
+  return { date: day, redated: false };
+}
 
 /**
  * Which actor sees the guard's error text (#1729). "admin" (the default)

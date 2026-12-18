@@ -269,6 +269,22 @@ describe("stripeFees: the whole expense class (#5567, owner decision 29 Nov 2026
   });
 });
 
+describe("memberReceiptsBankAccount: the bank Stripe pays out to (#4997)", () => {
+  const chart = [
+    { code: "606", name: "Stripe", type: "BANK", class: "ASSET" },
+    { code: "090", name: "Club cheque account", type: "BANK", class: "ASSET" },
+    { code: "610", name: "Accounts receivable", type: "CURRENT", class: "ASSET" },
+  ];
+
+  it("is a setting with no default, accepts only a bank account, and asks to be decided while unset", () => {
+    expect(isAccountMappingKey("memberReceiptsBankAccount")).toBe(true);
+    expect(ACCOUNT_MAPPING_DEFAULTS.memberReceiptsBankAccount).toBeNull();
+    expect(mappingCodeClassViolation("memberReceiptsBankAccount", "090", chart)).toBeNull();
+    expect(mappingCodeClassViolation("memberReceiptsBankAccount", "610", chart)).toContain("type CURRENT");
+    expect(ACCOUNT_MAPPING_KEYS_ASKING_WHILE_UNSET).toEqual(expect.arrayContaining(["memberReceiptsBankAccount", "stripeFees"]));
+  });
+});
+
 describe("stripeFeeInputGst: a GST account, not the bank (#4520)", () => {
   const chart = [
     { code: "606", name: "Business Bank Account", type: "BANK", class: "ASSET" },

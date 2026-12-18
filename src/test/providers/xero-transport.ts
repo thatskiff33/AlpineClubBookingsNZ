@@ -32,13 +32,15 @@ import { XeroFake, XeroNotFoundError, XeroValidationError } from "./xero-fake";
  * deleted group, or removing a contact not in a group, is Xero's 404.
  *
  * Spend Money, Receive Money and bank transfers (#4997) are refused on or
- * before the fake's lock date (`XeroFake.setLockDate`); the organisation read
- * itself stays unmodelled, so a test sets the lock the app reads separately.
+ * before the later of the fake's two lock dates (`XeroFake.setLockDate`,
+ * `setEndOfYearLockDate`), and the organisation read reports both, as Xero's
+ * `PeriodLockDate` and `EndOfYearLockDate`, so the app's lock-date read sees
+ * the lock the fake enforces. The organisation record is otherwise minimal: a
+ * name and the NZD base currency. The tax rates (`XERO_FAKE_TAX_RATES`) are
+ * listed too, with what each may be used for.
  *
  * Not modelled: currencies, auth, rate limits beyond what `failNext` injects,
- * payment dates, the organisation record and email. Anything absent from the
- * method table throws, so the app's organisation read falls back as it does
- * when Xero is unreachable.
+ * payment dates and email. Anything absent from the method table throws.
  */
 type Api = XeroClient["accountingApi"];
 type Args<K extends keyof Api> = Api[K] extends (...args: infer P) => unknown ? P : never;
@@ -46,6 +48,14 @@ type Snapshot = ReturnType<XeroFake["snapshot"]>;
 
 /** The fake organisation's tax rates, in basis points, by Xero tax type. */
 export const XERO_FAKE_TAX_RATES: Readonly<Record<string, number>> = { OUTPUT2: 1500, INPUT2: 1500, NONE: 0 };
+/** What each fake rate may be used for, as Xero's `CanApplyToRevenue` and `CanApplyToExpenses` say (#4997). */
+const XERO_FAKE_TAX_RATE_USE: Readonly<Record<string, { name: string; revenue: boolean; expenses: boolean }>> = {
+  OUTPUT2: { name: "GST on Income", revenue: true, expenses: false },
+  INPUT2: { name: "GST on Expenses", revenue: false, expenses: true },
+  NONE: { name: "No GST", revenue: true, expenses: true },
+};
+/** A calendar date as Xero's JSON writes one: Microsoft's `/Date(ms+0000)/` at UTC midnight. */
+const xeroJsonDate = (date: string | null) => (date === null ? undefined : `/Date(${Date.parse(`${date}T00:00:00Z`)}+0000)/`);
 
 /** A non-2xx reply; xero-node rejects with it serialised (`ApiError.generateError`). */
 export type XeroHttpFailure = { statusCode: number; headers?: Record<string, string>; body?: unknown };
@@ -327,6 +337,17 @@ export function xeroTransport(fake: XeroFake) {
 
   // Each signature is the SDK's positional one, so argument slots are compiler-checked.
   const api = {
+    // #4997: the organisation record, carrying the lock dates the fake enforces.
+    getOrganisations: () => call("Organisations", () => {
+      const { periodLockDate, endOfYearLockDate } = fake.lockDates();
+      return { Organisations: [{ OrganisationID: "test-organisation", Name: "Xero fake organisation", BaseCurrency: "NZD", PeriodLockDate: xeroJsonDate(periodLockDate), EndOfYearLockDate: xeroJsonDate(endOfYearLockDate) }] };
+    }),
+    getTaxRates: () => call("TaxRates", () => ({
+      TaxRates: Object.entries(XERO_FAKE_TAX_RATES).map(([taxType, rate]) => ({
+        TaxType: taxType, Name: XERO_FAKE_TAX_RATE_USE[taxType]!.name, Status: "ACTIVE", EffectiveRate: rate / 100, DisplayTaxRate: rate / 100,
+        CanApplyToRevenue: XERO_FAKE_TAX_RATE_USE[taxType]!.revenue, CanApplyToExpenses: XERO_FAKE_TAX_RATE_USE[taxType]!.expenses,
+      })),
+    })),
     getInvoice: (...[, id]: Args<"getInvoice">) =>
       call("Invoices", () => ({ Invoices: invoices().filter(i => i.InvoiceID === id) })),
     getInvoices: (...[, , where, , iDs, , contactIDs, statuses, page, , , , , pageSize]: Args<"getInvoices">) => call("Invoices", () => {

@@ -1389,3 +1389,38 @@ club's own app registration, never a shared one (`INV-CONFIG-001`).
 Pinned by `bounce-mailbox-oauth.test.ts`, `bounce-mailbox-sign-in.test.ts`,
 `bounce-mailbox-config.test.ts`, `bounce-mailbox-job.test.ts` and the
 sign-in route tests.
+
+## The interim Stripe fee and payout poster (#4997)
+
+### INV-INT-053
+
+Stripe's fees and payouts reach Xero once each, keyed by Stripe's own ids,
+and a locked period re-dates a fee but holds a payout (owner, 11 Nov 2026).
+
+- **Off by default.** No `StripeXeroPostingSettings` row or no `postFrom` (the
+  start date is the switch) queues nothing. It is the poster's own switch, never M8's
+  journal switch; nothing dated before `postFrom` posts, even once queued. A posting cancelled by a switch-off is never re-sent.
+- **What posts.** Every fee on the club's Stripe balance in its currency
+  (members' payments, payments the app did not create, Stripe's own
+  stand-alone fees), dispute fees excepted (#4911); each paid automatic payout
+  as one transfer of the whole payout; each return of a payout the app
+  transferred as one opposite transfer. A manual payout is not posted.
+- **Once.** The insert-only `StripeXeroPosting` row, unique on kind and Stripe
+  id, is inserted with its operation in one transaction and is the only claim.
+  The Xero key is the fact's key, document date and body hash; the reference
+  is `<Stripe id> <Stripe date>`. Before creating, or cancelling after an
+  earlier send, a run looks that exact reference up and adopts what it finds,
+  never by amount or date.
+- **Locks.** A fee on or before Xero's lock is sent dated the first open day
+  (`firstOpenXeroDocumentDate`), re-dated after a definite lock refusal only,
+  at most three times, else `XERO_PERIOD_LOCK_UNEXPLAINED`. A payout or return
+  on or before the lock is never sent and never re-dated:
+  `XERO_PERIOD_LOCKED`, released by Retry or Resolve in Xero.
+- **Tax.** GST comes only from Stripe's `tax` components or the fee's R16,
+  under the club's tax categories (`INV-CONFIG-008`), registration read on the
+  Stripe date.
+- **Outside transactions.** No Xero call in a transaction; no advisory lock.
+
+Pinned by `stripe-xero-posting-plan.test.ts`,
+`xero-stripe-provider-postings.test.ts`, `xero-period-lock-guard.test.ts` and
+`xero-stripe-provider-postings.realdb.test.ts`.

@@ -5,17 +5,10 @@ import { executeOrganiserExtraAdjustment } from "@/lib/organiser-extra-adjustmen
 import { XERO_OUTBOX_ORGANISER_EXTRA_ADJUSTMENT_TYPE } from "@/lib/organiser-extra-adjustment-payload";
 import { PaymentSource, Prisma } from "@prisma/client";
 import logger from "@/lib/logger";
-import {
-  createXeroMembershipCancellationCreditNote,
-  syncXeroMembershipCancellationContact,
-} from "@/lib/membership-cancellation-xero";
+import { createXeroMembershipCancellationCreditNote, syncXeroMembershipCancellationContact } from "@/lib/membership-cancellation-xero";
 import { prisma } from "@/lib/prisma";
 import { resolveRefundNoteEligibleCash } from "@/lib/refund-note-eligible-cash";
-import {
-  cardRefundNoteRowsWhere,
-  paidAnotherWayCloseNoteRowsWhere,
-  readPaidAnotherWayCloseShare,
-} from "@/lib/card-refund-paid-another-way-cash";
+import { cardRefundNoteRowsWhere, paidAnotherWayCloseNoteRowsWhere, readPaidAnotherWayCloseShare } from "@/lib/card-refund-paid-another-way-cash";
 import { claimXeroSyncOperationToRunning } from "@/lib/xero-operation-claim";
 import { neverReceivedSizingStamp } from "@/lib/xero-payment-credit-note-payload";
 import { cardRefundNoteKey } from "@/lib/card-refund-own-note-share";
@@ -78,6 +71,8 @@ import { createXeroSupplementaryInvoice } from "@/lib/xero-supplementary-invoice
 import { createXeroKeptLateCaptureInvoice } from "@/lib/xero-kept-late-capture-invoice";
 import { createXeroCardRefundReversalInvoice } from "@/lib/xero-card-refund-reversal-invoice";
 import { XERO_OUTBOX_CARD_REFUND_REVERSAL_INVOICE_TYPE } from "@/lib/xero-card-refund-reversal-outbox";
+import { isStripeXeroPostingPayload } from "@/lib/stripe-xero-posting-payload";
+import { runStripeXeroPostingOperation } from "@/lib/xero-stripe-provider-postings";
 import { recordAdditionalCaptureReceipt } from "@/lib/additional-capture-xero-receipt";
 import { outboxScanSpacesWaitingReceipts } from "@/lib/additional-capture-receipt-gate";
 import { scanSpacesRefundNotesAwaitingResolve } from "@/lib/xero-refund-note-in-flight";
@@ -2359,9 +2354,10 @@ export async function processQueuedXeroOutboxOperations(options?: {
           syncOperation: claimed,
           createdByMemberId: queuedOperation.createdByMemberId ?? undefined,
         });
-      } else if (payload?.queueType === XERO_OUTBOX_CARD_REFUND_REVERSAL_INVOICE_TYPE) {
-        // #4369: a failed card refund's money back in the Stripe account.
+      } else if (payload?.queueType === XERO_OUTBOX_CARD_REFUND_REVERSAL_INVOICE_TYPE) { // #4369: a failed card refund's money back in the Stripe account.
         await createXeroCardRefundReversalInvoice({ syncOperation: claimed, createdByMemberId: queuedOperation.createdByMemberId ?? undefined });
+      } else if (isStripeXeroPostingPayload(payload) && queuedOperation.localId) { // #4997: a Stripe fee, payout or return, read from its posting record.
+        await runStripeXeroPostingOperation(claimed, payload, queuedOperation.localId);
       } else if (payload?.queueType === XERO_OUTBOX_ADDITIONAL_CAPTURE_RECEIPT_TYPE) {
         // #3953: a change's card capture nothing waited on, recorded against the invoice billing it.
         await recordAdditionalCaptureReceipt({ syncOperation: claimed, createdByMemberId: queuedOperation.createdByMemberId ?? undefined });

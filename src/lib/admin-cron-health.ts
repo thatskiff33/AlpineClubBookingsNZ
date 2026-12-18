@@ -37,6 +37,7 @@ const PAYMENTS_CRON_HEALTH_LABELS: Record<PaymentsCronTask, string> = {
   combinedInvoiceCoverRelease: "Combined group invoice cover release",
   stripeBalanceEvidence: "Stripe balance evidence", // #5069
   stripeProviderPostings: "Stripe fee and payout postings", // #4520
+  stripeXeroPostings: "Stripe fees and payouts queued for Xero", // #4997
   creditReleaseAsks: "Released credit payment requests", // #4253: credit released after a Xero note was spent
 };
 

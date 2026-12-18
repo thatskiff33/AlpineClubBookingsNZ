@@ -84,6 +84,8 @@ export const APPEND_ONLY_RELATIONS = [
   // Not a journal table: provisioning must still refuse UPDATE and DELETE.
   // StripePayout stays off this list because its status changes.
   "StripeBalanceTransactionEvidence",
+  // #4997: one Xero posting per Stripe fact; its unique key is the enqueue claim.
+  "StripeXeroPosting",
 ] as const;
 
 /** Prisma's migration history: the application reads it, only migrations write it. */
@@ -93,7 +95,7 @@ export const MIGRATION_HISTORY_RELATION = "_prisma_migrations";
  * The migration that creates the newest append-only relations. A database whose
  * history lacks it runs an older release, and provisioning asks for this release's migrations first.
  */
-export const APPEND_ONLY_SCHEMA_MIGRATION = "20270105100100_member_money_export_coverage_release";
+export const APPEND_ONLY_SCHEMA_MIGRATION = "20270114010000_stripe_xero_postings";
 
 /**
  * The audit relation the retention role maintains. It may UPDATE only

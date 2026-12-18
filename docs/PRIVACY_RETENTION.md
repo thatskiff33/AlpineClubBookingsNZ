@@ -219,6 +219,7 @@ kinds stay as they were either way:
 | `MembershipBillingException` | Member billing, invoice snapshots and billing decisions | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
 | `MembershipSubscriptionBillingSettings` | Club configuration and last updating officer | While configuration is in use; keep updater attribution for administration | Keep |
 | `XeroGroupingSettings` | Club configuration and last updating officer | While configuration is in use; keep updater attribution for administration | Keep |
+| `StripeXeroPostingSettings` | Club configuration (the Stripe fee and payout poster's switch) and last updating officer | While configuration is in use; keep updater attribution for administration | Keep |
 | `XeroMemberGroupingDryRun` | Provider contact identity, membership and grouping / containment evidence | While provider contact / grouping administration requires it | Keep |
 | `SeasonalMembershipAssignment` | Membership type history and assigning officer | Kept while member / for membership administration; no new automatic deletion for this model | Keep |
 | `MembershipCancellationRequest` | Membership lifecycle decisions, requesters, subjects and reviewers | Kept while member / for membership administration; no new automatic deletion for this model | Keep |

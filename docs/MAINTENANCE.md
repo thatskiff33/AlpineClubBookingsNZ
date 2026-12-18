@@ -2610,7 +2610,8 @@ one), GST on Stripe fees (`stripeFeeInputGst`, used only when the club posts
 that tax separately; otherwise the report says later fees keep the tax on
 the Stripe fees leg, and that a fee already posted to this account still
 needs its Xero code) and
-Bank (`memberReceiptsBankAccount`, not a setting yet). Check them with
+Bank (`memberReceiptsBankAccount`, the Stripe Payouts Bank Account, a setting
+since #4997). Check them with
 the treasurer before any export sends fees or payouts to Xero.
 
 `payouts` lists each payout created in the range: what it carried (captures,
