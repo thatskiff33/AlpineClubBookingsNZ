@@ -638,7 +638,7 @@ other because the move differs:
 
 | state | from the tool reason | the one control its sentence names |
 |---|---|---|
-| `consent_required` | `record_not_included` | the record's "Ask diagnostics about" button |
+| `consent_required` | `record_not_included` | the record's "Ask diagnostics about" button, or for a member that member's own page |
 | `personal_details_required` | `sensitive_consent_required` | the personal-details tick, by its label |
 | `search_consent_required` | `operator_action_required` | the search tick, by its label |
 

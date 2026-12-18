@@ -59,6 +59,24 @@ export const DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX = 3;
  */
 export const DIAGNOSTICS_RECORD_BUTTON_LABEL = "Ask diagnostics about";
 
+/**
+ * How a MEMBER joins a question, said wherever a refused read sends the operator to
+ * the record button. No list renders that button for a member: a member is chosen by
+ * asking from their own page, whose address names them. A sentence that stopped at
+ * "choose it with its button" answered a refused member read with a control that does
+ * not exist. The census in `page-context/__tests__/registry.test.ts` fails when the
+ * record kinds with no button on any list stop being exactly the member.
+ */
+export const DIAGNOSTICS_MEMBER_NO_BUTTON_HINT =
+  "a member has no button: ask from that member's own page";
+
+/**
+ * How to bring a refused record into a question, for the two sentences that are fixed
+ * per refusal reason and per evidence state and so cannot know the page they are read
+ * on (`tools/types.ts`, `case/states.ts`). One sentence here, so the two cannot drift.
+ */
+export const DIAGNOSTICS_INCLUDE_RECORD_SENTENCE = `To include that record, choose it with its “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button on a list that shows one (${DIAGNOSTICS_MEMBER_NO_BUTTON_HINT}).`;
+
 /** The full accessible name of one row's stethoscope button. */
 export function diagnosticsRecordButtonLabel(subject: string): string {
   return `${DIAGNOSTICS_RECORD_BUTTON_LABEL} ${subject}`;

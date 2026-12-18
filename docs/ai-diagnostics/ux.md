@@ -192,7 +192,7 @@ the control's own label:
 | what happened | the line says |
 |---|---|
 | names, emails or typed text were refused | tick "Include the personal details of the records I selected" |
-| a record outside the question was refused | choose it with its "Ask diagnostics about" button |
+| a record outside the question was refused | choose it with its "Ask diagnostics about" button; on a page with no such button, ask from a list that has one. Either way it adds that a member has no button and is asked about from that member's own page |
 | a search was refused | tick "Let the assistant search for people and records" |
 | no record was chosen, so per-record tools were not offered | choose one with its button, or tick search — whichever of the two applies on that page and for that operator |
 | the operator's areas reach no diagnostics data tool | ask a Full Admin; it never suggests a tick that could not help |
@@ -222,7 +222,7 @@ says where the state is produced and what the operator is told to do next.
 | 12 | stale page context | the bubble's moved-screen notice (+ `hasStaleEvidence`, which the loop keeps wired but nothing produces — each question gathers its own evidence, so a retrieval is never itself stale) | the LAST question was asked from another screen; answers from here on are about this one |
 | 13 | record not found vs not authorised | evidence states `not_found` and `permission_denied`, kept separate | a denial names the missing AREA; an empty result says nothing matched. Neither is inferred from a source the caller does happen to hold |
 | 14 | people search not enabled | evidence state `search_consent_required` | `hasSearchWithheld` — names the search tick by its label |
-| 15 | record not part of the question | evidence state `consent_required` (tool reason `record_not_included`) | `hasConsentWithheld` — choose the record with its stethoscope button. The tick has no say here |
+| 15 | record not part of the question | evidence state `consent_required` (tool reason `record_not_included`) | `hasConsentWithheld` — choose the record with its stethoscope button, or for a member ask from that member's own page. The tick has no say here |
 | 15a | personal details not ticked | evidence state `personal_details_required` (tool reason `sensitive_consent_required`) | `hasPersonalDetailsWithheld` — the record was in the question; names, emails and typed text were not read. Names the personal-details tick by its label |
 | 16 | runtime evidence unavailable, deployed evidence available | evidence state `evidence_unavailable` beside `ok` sources | the answer still lands, with the gap named in the collapsed line |
 | 17 | session expired / access changed mid-conversation | the client, on a 401/403 | "your session no longer allows this — sign in again". Never rendered as a network fault |

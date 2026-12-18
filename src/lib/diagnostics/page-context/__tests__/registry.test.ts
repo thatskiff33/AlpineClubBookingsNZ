@@ -23,6 +23,7 @@ import type { StuckStateSeverity } from "@/lib/stuck-state-dashboard";
 import { stripComments } from "@/lib/__tests__/support/strip-comments";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
+import { DIAGNOSTICS_MEMBER_NO_BUTTON_HINT } from "../../consent-copy";
 import {
   DIAGNOSTICS_PAGE_CONTEXT_ROUTES,
   DIAGNOSTICS_PAGE_ERROR_CODES,
@@ -339,5 +340,30 @@ describe("a row's record button is declared where a page renders one (ALP-945)",
       // A record the address names needs no button, and its page has none.
       expect(row.pathname, row.key).not.toMatch(/\[[^\]]+\]/);
     }
+  });
+
+  it("leaves the member as the one record kind with no button on any list", () => {
+    // The sentences that send an operator to the record button end with
+    // `DIAGNOSTICS_MEMBER_NO_BUTTON_HINT`: "a member has no button: ask from that
+    // member's own page". This is that claim, read from the rows. Give the members
+    // list a button, or add a kind that has none, and the hint has to change with it.
+    const kinds = new Set(
+      DIAGNOSTICS_PAGE_CONTEXT_ROUTES.flatMap((row) =>
+        row.recordKind ? [row.recordKind] : [],
+      ),
+    );
+    const withButton = new Set(
+      DIAGNOSTICS_PAGE_CONTEXT_ROUTES.filter((row) => row.recordButton).map(
+        (row) => row.recordKind,
+      ),
+    );
+    expect([...kinds].filter((kind) => !withButton.has(kind))).toEqual(["member"]);
+    // And the member does have the page the hint sends the operator to.
+    expect(
+      DIAGNOSTICS_PAGE_CONTEXT_ROUTES.some(
+        (row) => row.recordKind === "member" && /\[[^\]]+\]/.test(row.pathname),
+      ),
+    ).toBe(true);
+    expect(DIAGNOSTICS_MEMBER_NO_BUTTON_HINT).toContain("member");
   });
 });

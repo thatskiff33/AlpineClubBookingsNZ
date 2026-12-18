@@ -16,6 +16,7 @@ import { describe, expect, it } from "vitest";
 import { summariseDiagnosticCase, type DiagnosticCase } from "../../case/case";
 import {
   DIAGNOSTICS_CONSENT_COPY,
+  DIAGNOSTICS_MEMBER_NO_BUTTON_HINT,
   DIAGNOSTICS_RECORD_BUTTON_LABEL,
 } from "../../consent-copy";
 import { matchDiagnosticsPageRoute } from "../../page-context/match";
@@ -338,6 +339,9 @@ describe("the line names the control that would have allowed a read (ALP-945)", 
     // The page has no such button, so this one must not tell the operator to press it.
     expect(caveats.recordNotIncludedElsewhere).not.toContain("choose it with its");
     expect(caveats.recordNotIncludedElsewhere).toContain("ask from a list that has");
+    // The refused record may be a member, and no list has a button for a member.
+    expect(caveats.recordNotIncluded).toContain(DIAGNOSTICS_MEMBER_NO_BUTTON_HINT);
+    expect(caveats.recordNotIncludedElsewhere).toContain(DIAGNOSTICS_MEMBER_NO_BUTTON_HINT);
     expect(caveats.searchWithheld).toContain(search);
     expect(caveats.noRecordChosenButtonOrSearch).toContain(button);
     expect(caveats.noRecordChosenButtonOrSearch).toContain(search);

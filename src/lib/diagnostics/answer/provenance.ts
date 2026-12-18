@@ -37,6 +37,7 @@ import type { DiagnosticCaseSummary } from "../case/case";
 import type { DiagnosticsEvidenceState } from "../case/states";
 import {
   DIAGNOSTICS_CONSENT_COPY,
+  DIAGNOSTICS_MEMBER_NO_BUTTON_HINT,
   DIAGNOSTICS_RECORD_BUTTON_LABEL,
 } from "../consent-copy";
 import {
@@ -123,9 +124,9 @@ function agoPhrase(observedAt: string, now: Date): string {
 export const DIAGNOSTICS_PROVENANCE_CAVEATS = {
   personalDetailsWithheld: `names, email addresses and typed text were not read — tick “${DIAGNOSTICS_CONSENT_COPY.record.label}” to include them`,
   /** A record outside the question was refused, on a page whose rows have record buttons. */
-  recordNotIncluded: `a record that is not part of this question was not read — choose it with its “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button to include it`,
+  recordNotIncluded: `a record that is not part of this question was not read — choose it with its “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button to include it (${DIAGNOSTICS_MEMBER_NO_BUTTON_HINT})`,
   /** The same refusal, asked from a page with no record button to send the operator to. */
-  recordNotIncludedElsewhere: `a record that is not part of this question was not read — to include it, ask from a list that has an “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button for it`,
+  recordNotIncludedElsewhere: `a record that is not part of this question was not read — to include it, ask from a list that has an “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button for it (${DIAGNOSTICS_MEMBER_NO_BUTTON_HINT})`,
   searchWithheld: `a search was not run — tick “${DIAGNOSTICS_CONSENT_COPY.search.label}” to allow it`,
   /** No record on the question: the page has record buttons, and search could be ticked. */
   noRecordChosenButtonOrSearch: `no record was chosen, so no record's data was read — choose one with its “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button, or tick “${DIAGNOSTICS_CONSENT_COPY.search.label}”`,

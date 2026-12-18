@@ -17,6 +17,7 @@ import type { AdminPermissionArea } from "@/lib/admin-permissions";
 
 import {
   DIAGNOSTICS_CONSENT_COPY,
+  DIAGNOSTICS_MEMBER_NO_BUTTON_HINT,
   DIAGNOSTICS_RECORD_BUTTON_LABEL,
 } from "../../consent-copy";
 import {
@@ -308,6 +309,12 @@ describe("evidence states (#2375)", () => {
     expect(messages.record_not_included).toContain(button);
     expect(messages.record_not_included).not.toContain(tick);
     expect(messages.operator_action_required).toContain(search);
+
+    // A member has no record button on any list, so both sentences also say how a
+    // member is included: without it they send the operator to a button that does
+    // not exist.
+    expect(descriptions.consent_required).toContain(DIAGNOSTICS_MEMBER_NO_BUTTON_HINT);
+    expect(messages.record_not_included).toContain(DIAGNOSTICS_MEMBER_NO_BUTTON_HINT);
   });
 
   it("says a record refusal is about the RECORD whatever the entry returns (#2785 review)", () => {

@@ -26,7 +26,7 @@
 
 import {
   DIAGNOSTICS_CONSENT_COPY,
-  DIAGNOSTICS_RECORD_BUTTON_LABEL,
+  DIAGNOSTICS_INCLUDE_RECORD_SENTENCE,
 } from "../consent-copy";
 import type {
   DiagnosticsToolFailureReason,
@@ -215,7 +215,7 @@ export const DIAGNOSTICS_EVIDENCE_STATE_DESCRIPTIONS: Record<
   // and is read on pages with no record button too (a member's own page), where
   // "choose it with its button" would name a control that is not on the screen.
   personal_details_required: `The record is part of this question, but names, email addresses and typed text were not read. Tick “${DIAGNOSTICS_CONSENT_COPY.record.label}” if what you asked for needs them.`,
-  consent_required: `The evidence behind this was not retrieved, because the record it is about is not part of this question. To include that record, choose it with its “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button on a list that shows one.`,
+  consent_required: `The evidence behind this was not retrieved, because the record it is about is not part of this question. ${DIAGNOSTICS_INCLUDE_RECORD_SENTENCE}`,
   search_consent_required: `The assistant was not allowed to search for people or records, so it did not look. Tick “${DIAGNOSTICS_CONSENT_COPY.search.label}” if you want it to.`,
   permission_denied:
     "Your admin access does not include the area this evidence comes from, so it was not retrieved and was not inferred from anywhere else.",
