@@ -29,7 +29,7 @@ vi.mock("next-auth/react", () => ({ useSession: () => session.value }))
 import { StripePostingsCard } from "../stripe-postings-card"
 
 const GROSS_SENTENCE =
-  "The app posts the fee of every Stripe payment but records only the payments it created, so record each other Stripe payment (Payment Links, Checkout pages, dashboard charges) in Xero at its gross amount."
+  "Until #4621 is built, record each Stripe payment the app did not create (Payment Links, Checkout pages, dashboard charges) in Xero at its gross amount: the app posts its fee."
 
 const fetchMock = vi.fn()
 

@@ -542,9 +542,8 @@ export function StripePostingsCard() {
                       onCheckedChange={(checked) => section.setDraft({ confirmed: checked === true })}
                     />
                     <Label htmlFor={`${fieldId}-confirm`}>
-                      I have read the preview. The app posts the fee of every Stripe payment but records only the
-                      payments it created, so record each other Stripe payment (Payment Links, Checkout pages, dashboard
-                      charges) in Xero at its gross amount.
+                      I have read the preview. Until #4621 is built, record each Stripe payment the app did not create
+                      (Payment Links, Checkout pages, dashboard charges) in Xero at its gross amount: the app posts its fee.
                     </Label>
                   </div>
                 ) : null}
