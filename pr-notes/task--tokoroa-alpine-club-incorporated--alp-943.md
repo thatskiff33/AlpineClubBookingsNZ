@@ -8,4 +8,9 @@ None.
 
 ## Concurrency And Lock Impact
 
-- [x] N/A — no transaction, lifecycle, capacity, settlement, credit, webhook, cron, or concurrency-sensitive writer changed.
+- [ ] N/A — no transaction, lifecycle, capacity, settlement, credit, webhook, cron, or concurrency-sensitive writer changed.
+- Writer class(es), canonical lock key(s), and acquisition order: None. The two touched files sit on sensitive paths, but the change in each is one read-only call to a new pure function; no writer, transaction, lock, provider call, schema or state machine is added or changed.
+- Immutable pre-lock key source and mutable under-lock re-read: Not applicable; nothing is locked or written. Both call sites read `uncoveredCents` and `resolvedInXeroCents` from the gap `readRefundCreditNoteGap` already returned, outside any transaction, as before.
+- Status-guarded claim and proof that a lost claim runs no side effect: Not applicable; there is no claim and no side effect. `getRefundsMissingXeroCreditNotes` lists the same payments as before (`refundNoteGapStanding(gap) !== "note-pending"` is `uncoveredCents <= 0`), so the nightly self-heal that reads the list queues exactly what it queued before; the 7 PostgreSQL suites over that list pass unchanged.
+- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: The last 10 merged PRs touching the two files are #5769, #5760, #5746, #5571, #5336, #5384, #5333, #5304, #5167 and #5153. They changed what the gap measures and who writes refund notes; this PR leaves `readRefundCreditNoteGap` and every writer as they left them and changes only how two readers interpret its result. Of the 18 other branches pushed to the repository when this was written, none touches any file changed here (checked by diffing each against `main`). Open PR numbers could not be listed from the build sandbox, which has no GitHub access.
+- Provider calls inside a transaction (write `None`, or justify the bounded exception from `docs/CONCURRENCY_AND_LOCKING.md`): None.
