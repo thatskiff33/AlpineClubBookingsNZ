@@ -33,7 +33,13 @@ import {
 
 const limiter = { id: "xero-stripe-postings", limit: 30, windowSeconds: 60 };
 
-const contactIdSchema = z.string().trim().max(100);
+/**
+ * A Xero contact id is a GUID. The id becomes part of a Xero address, so nothing else is let through: "." would
+ * turn "this contact" into Xero's contact list, and the card would name whichever contact came first.
+ */
+const contactIdSchema = z.guid();
+/** What the screen read is only compared with what is stored, never sent to Xero, so a hand-stored id still matches. */
+const loadedContactIdSchema = z.string().trim().max(100);
 
 const saveSchema = z.object({
   /** Null switches posting off. */
@@ -42,7 +48,7 @@ const saveSchema = z.object({
   confirmed: z.boolean().optional(),
   previewDigest: z.string().max(128).nullable().optional(),
   /** What the officer's screen read before editing: the writer refuses a save over anything else. */
-  loaded: z.object({ postFrom: calendarDateSchema.nullable(), stripeContactId: contactIdSchema.nullable() }).strict(),
+  loaded: z.object({ postFrom: calendarDateSchema.nullable(), stripeContactId: loadedContactIdSchema.nullable() }).strict(),
 }).strict();
 
 export async function GET(request: NextRequest) {
@@ -56,9 +62,9 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Choose a real date to preview from." }, { status: 400 });
   }
   if (postFrom === null) return NextResponse.json({ settings: await readStripeXeroPostingSettingsView() });
-  const contact = contactIdSchema.safeParse(request.nextUrl.searchParams.get("stripeContactId") ?? "");
+  const contact = contactIdSchema.nullable().safeParse(request.nextUrl.searchParams.get("stripeContactId") || null);
   if (!contact.success) return NextResponse.json({ error: "Choose the contact again." }, { status: 400 });
-  return NextResponse.json({ preview: await previewStripeXeroPostings({ postFrom, stripeContactId: contact.data || null }) });
+  return NextResponse.json({ preview: await previewStripeXeroPostings({ postFrom, stripeContactId: contact.data }) });
 }
 
 export async function PUT(request: Request) {

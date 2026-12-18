@@ -41,8 +41,10 @@ const URL = "http://localhost/api/admin/xero/stripe-postings";
 const get = (query = "") => new NextRequest(`${URL}${query}`);
 const put = (body: unknown) => new NextRequest(URL, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const VIEW = { released: true, postFrom: null, stripeContact: null, checks: [], feeTaxTreatment: "STRIPE_FEES" };
-const LOADED = { postFrom: null, stripeContactId: "contact-stripe" };
-const SWITCH_ON = { postFrom: "2026-06-01", stripeContactId: "contact-stripe", confirmed: true, previewDigest: "a".repeat(64), loaded: LOADED };
+/** A Xero contact id is a GUID; the route lets nothing else through to a Xero URL. */
+const CONTACT = "6d42f03b-181f-43e3-93fb-2025c012de92";
+const LOADED = { postFrom: null, stripeContactId: CONTACT };
+const SWITCH_ON = { postFrom: "2026-06-01", stripeContactId: CONTACT, confirmed: true, previewDigest: "a".repeat(64), loaded: LOADED };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -50,7 +52,7 @@ beforeEach(() => {
   h.rate.mockResolvedValue({ success: true });
   h.view.mockResolvedValue(VIEW);
   h.preview.mockResolvedValue({ digest: "d" });
-  h.save.mockResolvedValue({ ok: true, changed: true, postFrom: "2026-06-01", stripeContactId: "contact-stripe" });
+  h.save.mockResolvedValue({ ok: true, changed: true, postFrom: "2026-06-01", stripeContactId: CONTACT });
 });
 
 describe("GET /api/admin/xero/stripe-postings", () => {
@@ -63,15 +65,17 @@ describe("GET /api/admin/xero/stripe-postings", () => {
   });
 
   it("previews the start date and contact asked for, without reading the settings (and Xero's contact) again", async () => {
-    const response = await GET(get("?postFrom=2026-06-01&stripeContactId=contact-stripe"));
+    const response = await GET(get(`?postFrom=2026-06-01&stripeContactId=${CONTACT}`));
     expect(await response.json()).toEqual({ preview: { digest: "d" } });
-    expect(h.preview).toHaveBeenCalledWith({ postFrom: "2026-06-01", stripeContactId: "contact-stripe" });
+    expect(h.preview).toHaveBeenCalledWith({ postFrom: "2026-06-01", stripeContactId: CONTACT });
     expect(h.view).not.toHaveBeenCalled();
   });
 
-  it("refuses a contact id longer than any Xero id before previewing", async () => {
-    const response = await GET(get(`?postFrom=2026-06-01&stripeContactId=${"c".repeat(101)}`));
+  // "." and ".." would turn Xero's "this contact" address into its contact list, whose first row is someone else.
+  it.each([".", "..", "contact-stripe", `${CONTACT}/history`, "c".repeat(101)])("refuses a contact id that is not a Xero id before previewing: %s", async (id) => {
+    const response = await GET(get(`?postFrom=2026-06-01&stripeContactId=${encodeURIComponent(id)}`));
     expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "Choose the contact again." });
     expect(h.preview).not.toHaveBeenCalled();
   });
 
@@ -112,7 +116,7 @@ describe("PUT /api/admin/xero/stripe-postings", () => {
     const request = put(SWITCH_ON);
     const response = await PUT(request);
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ changed: true, postFrom: "2026-06-01", stripeContactId: "contact-stripe" });
+    expect(await response.json()).toEqual({ changed: true, postFrom: "2026-06-01", stripeContactId: CONTACT });
     expect(h.save).toHaveBeenCalledWith({ ...SWITCH_ON, actingMemberId: "treasurer", request });
   });
 
@@ -136,7 +140,9 @@ describe("PUT /api/admin/xero/stripe-postings", () => {
     [{ ...SWITCH_ON, postFrom: "2026-02-30" }],
     [{ ...SWITCH_ON, postFrom: "1 June" }],
     [{ ...SWITCH_ON, enabled: true }],
-    [{ stripeContactId: "contact-stripe", loaded: LOADED }],
+    [{ stripeContactId: CONTACT, loaded: LOADED }],
+    [{ ...SWITCH_ON, stripeContactId: "." }],
+    [{ ...SWITCH_ON, stripeContactId: "contact-stripe" }],
     // Without what the screen read, the writer could not tell a stale screen from a current one.
     [{ postFrom: null, stripeContactId: null }],
     [{ ...SWITCH_ON, loaded: { postFrom: "June", stripeContactId: null } }],

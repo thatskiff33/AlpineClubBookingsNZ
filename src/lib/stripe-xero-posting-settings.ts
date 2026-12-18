@@ -71,7 +71,8 @@ async function readStripeContact(contactId: string): Promise<StripeXeroContactVi
       operation: "getContact", resourceType: "CONTACT", workflow: WORKFLOW, context: `getContact(${contactId})`,
     });
     const contact = response.body.contacts?.[0];
-    if (!contact) return { id: contactId, name: null, state: "missing" };
+    // Only the contact asked for counts: an answer about any other is not this one's name or standing.
+    if (contact?.contactID?.toLowerCase() !== contactId.toLowerCase()) return { id: contactId, name: null, state: "missing" };
     const status = contact.contactStatus === undefined ? null : String(contact.contactStatus);
     return { id: contactId, name: contact.name ?? null, state: isActiveXeroContactStatus(status) ? "active" : "inactive" };
   } catch (error) {

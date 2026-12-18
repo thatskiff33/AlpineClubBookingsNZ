@@ -327,6 +327,8 @@ describe("saving: switching posting on", () => {
   it.each([
     [{ contactID: CONTACT, name: "Stripe", contactStatus: "ARCHIVED" }, 400, "The Stripe supplier contact \"Stripe\" is not active in Xero. Choose an active contact."],
     [null, 400, "The Stripe supplier contact chosen is not in the connected Xero organisation. Choose another."],
+    // Xero answered, but about another contact: its name and standing are not the chosen one's.
+    [{ contactID: "contact-someone-else", name: "A. Member", contactStatus: "ACTIVE" }, 400, "The Stripe supplier contact chosen is not in the connected Xero organisation. Choose another."],
     ["throws" as const, 503, "The Stripe supplier contact could not be read from Xero. Try again."],
   ])("refuses a contact that is not active in Xero: %j", async (contact, status, reason) => {
     h.state.contact = contact;
