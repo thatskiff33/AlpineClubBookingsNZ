@@ -548,6 +548,22 @@ describe("#2262 guard 1 — the manual settlement runs the ONE settlement body",
     });
   });
 
+  // ALP-941: the refusal names the status as the page does ("Cancelled"),
+  // never the stored enum value.
+  it("409s on a cancelled booking, naming its status in plain words", async () => {
+    mocks.bookingFindUnique.mockImplementation(async (args: { select?: unknown }) =>
+      args.select
+        ? { lodgeId: "lodge-1" }
+        : bookingRow({ status: BookingStatus.CANCELLED })
+    );
+
+    await expect(settle()).rejects.toMatchObject({
+      status: 409,
+      message: "This booking cannot be paid while its status is Cancelled.",
+    });
+    expect(mocks.paymentUpdateMany).not.toHaveBeenCalled();
+  });
+
   it("409s with a zero-owing message naming the paths that CAN settle it", async () => {
     mocks.deriveBookingAppliedCreditCents.mockResolvedValue(12000);
 

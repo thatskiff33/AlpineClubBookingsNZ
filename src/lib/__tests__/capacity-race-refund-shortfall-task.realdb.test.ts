@@ -261,6 +261,8 @@ let CLUB_FORMAT_TEST: (typeof import("@/lib/__tests__/support/club-format-fixtur
       const events = await prisma.bookingEvent.findMany({ where: { bookingId: BOOKING_ID }, select: { type: true, occurredAt: true, amountCents: true, reason: true, snapshot: true } });
       return resolveBookingNarrative(
         {
+          paymentTaken: null,
+          cancellationDetailsShown: true,
           club: bindClubTime(requireClubTimeZone("Pacific/Auckland"), CLUB_FORMAT_TEST),
           booking: { status: "CANCELLED", finalPriceCents: CHARGE_CENTS, amountOwed: { owedCents: 0, dueCents: 0, appliedCreditCents: 0 }, checkIn: D1, checkOut: CHECK_OUT, firstName: "Shortfall", adminReviewStatus: null, adminReviewNotes: null, adminReviewReason: null },
           events,

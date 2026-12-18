@@ -495,7 +495,7 @@ re-run, never offered for retry, never re-minted beside (owner decision,
 - **One predicate.** `isResolvedInXero` (`xero-operation-resolution.ts`); a
   `where` clause spells it on `manuallyResolvedAt`. The mark leaves the row
   `FAILED`/`PARTIAL`, so status alone reads it live; a late success lands
-  and alerts, except where `INV-INT-029` says.
+  and alerts, except per `INV-INT-029`.
 - **Retries refuse it.** `getXeroOperationRetryMeta` refuses first; retry and
   requeue answer 409; the drain cancels that queued row.
 - **Enqueues and the outbox respect it.** A resolved refund note covers its
@@ -508,15 +508,16 @@ re-run, never offered for retry, never re-minted beside (owner decision,
 - **Resolve and retry.** The route refuses while the operation is RUNNING, a
   live copy is queued, or a queued retry is RUNNING or started before the mark
   and completed after it - checked after the mark is written, then withdrawn.
-  Gaps: clock skew between instances, and a caller of
-  `retryXeroSyncOperation` that bypasses the drain.
-- **Applied-credit operations are retry-only.** The route refuses them, and a
+  Gaps: clock skew between instances; a `retryXeroSyncOperation` caller
+  bypassing the drain.
+- **Applied-credit operations are retry-only.** The route refuses them; a
   pre-release mark on one is void on the retry path.
 - **Done is not absent.** `getBlockingOperation` returns `retryable`, `blocked`
   or `resolved`; a resolved row never outranks a live one, nor is dropped.
   `buildRetryAction` takes only `retryable`. The repair tool and booking page
   report `RESOLVED_IN_XERO_BY_OFFICER` (info, no action) where no document is
-  recorded; the tool also for a note allocated by hand.
+  recorded; the tool also for a hand-allocated note, the page also where none
+  is owed.
 
 Pinned by `xero-operation-retry.test.ts`, `xero-operation-queue.test.ts`,
 `xero-operation-routes.test.ts`, `xero-operations-panel-failed-default.test.tsx`,

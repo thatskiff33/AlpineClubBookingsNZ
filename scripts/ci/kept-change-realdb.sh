@@ -99,6 +99,8 @@ files=(
   src/lib/__tests__/xero-hut-fee-item-code-clear.realdb.test.ts
   # #5355: the four-way Dismiss of a bank or cash hand-back: each answer, reopen, netting and races.
   src/lib/__tests__/hand-back-dismiss-reasons.realdb.test.ts
+  # ALP-907: a dismissed cancellation hand-back reopens only for the cash an appeal has not since promised.
+  src/lib/__tests__/cancel-hand-back-reopen-cap.realdb.test.ts
   # #5355: the hand-back suites whose dismissal now needs a reason.
   src/lib/__tests__/member-money-hand-backs.realdb.test.ts
   # #5553: two refund notes recording one debt at once; the loser retries and records ALREADY_COVERED.

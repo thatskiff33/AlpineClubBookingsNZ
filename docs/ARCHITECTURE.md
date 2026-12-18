@@ -1198,10 +1198,12 @@ Beside "Paid another way" each dead card refund offers "Try the card again"
 `INV-PAY-149`).
 `src/lib/booking-provider-mismatches.ts` answers the same provider-divergence
 questions for a single booking (paid while the club's records hold no Xero invoice;
-refunded cash no Xero credit note covers on a payment that names no refund
-note, read by `refundNoteGapStanding` in
-`src/lib/xero-refund-note-gap-standing.ts` so a cancellation paid wholly to
-account credit shows nothing; waitlist offer whose email needs operator action)
+refunded cash no Xero credit note covers, asked of the payments the
+missing-notes list asks (`isRefundNoteGapPayment`) and read by
+`refundNoteGapStanding`, both in `src/lib/xero-refund-note-gap-standing.ts`, so
+a cancellation paid wholly to account credit shows nothing and a refund note
+resolved by hand where none is owed is reported as that; waitlist offer whose
+email needs operator action)
 and feeds the amber "Provider state out of step" block on the
 booking detail Admin tools card — read-only detection mirroring the
 stuck-state queries.

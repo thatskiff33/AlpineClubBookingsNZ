@@ -45,8 +45,14 @@ vi.mock("@/lib/prisma", () => ({
     memberCredit: {
       aggregate: (...args: unknown[]) => mocks.memberCreditAggregate(...args),
     },
-    // #4124: the card-debt read; no open card-refund debt unless a test says.
-    payment: { findUnique: (...args: unknown[]) => mocks.cardDebtPaymentFindUnique(...args) },
+    // #4124: the card-debt read; no open card-refund debt unless a test says. The ceiling's own payment read
+    // (`refundAppealApprovalCeiling`, no card-refund rows selected) finds the booking's payment as loaded.
+    payment: {
+      findUnique: async (args: { select?: Record<string, unknown> }) =>
+        args.select?.recoveryOperations
+          ? mocks.cardDebtPaymentFindUnique(args)
+          : ((await mocks.bookingFindUnique()) as { payment?: unknown } | null)?.payment ?? null,
+    },
   },
 }));
 
