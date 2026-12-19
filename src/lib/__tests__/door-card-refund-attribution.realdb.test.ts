@@ -257,6 +257,78 @@ async function doorThenEqualAppeal(bookingId: string, door: { cents: number; str
     expect(await refundsOwed(bookingId)).toBe(0);
   }, 300_000);
 
+  // ALP-1006 fix round, the remaining order: the runner claims the cancellation's row and its replay is held at
+  // Stripe while the door's inline call is answered. The door's close (fenced on the plan it sent, not the claim)
+  // marks and closes the row; the runner, answered with the same refund, then loses its mark and its close. The
+  // loss is the expected race, so it is no warning, and it writes nothing: one refund, one REFUNDED event.
+  it("the cancellation's close lands while the runner holds its row: the door marks and closes it, the runner writes nothing", async () => {
+    const bookingId = await cardBooking();
+    const fragment = bookingCancelRefundStripeKeyPrefix(bookingId);
+    const rowKey = { startsWith: "booking_cancel_refund_recovery_" };
+    const gates = refundGates();
+    const inline = gates.hold(fragment);
+    const { cancelBooking } = await import("@/lib/booking-cancel");
+    const cancel = cancelBooking(bookingId, NAMES.officerId, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "card");
+    await inline.reached;
+
+    const replayed = gates.hold(fragment);
+    const { processPaymentRecoveryOperations } = await import("@/lib/payment-recovery");
+    const runner = processPaymentRecoveryOperations({ limit: 50 });
+    await replayed.reached;
+    expect(await doorRow(bookingId, rowKey)).toMatchObject({ status: "PROCESSING" });
+
+    const { default: logger } = await import("@/lib/logger");
+    const warn = vi.spyOn(logger, "warn");
+    try {
+      inline.release();
+      expect((await cancel).status).toBe(200);
+      const closed = await doorRow(bookingId, rowKey);
+      expect(closed).toMatchObject({ status: "SUCCEEDED" });
+      expect((closed.allocationPlan as Array<{ madeRefundId?: string }>).every((slice) => slice.madeRefundId)).toBe(true);
+
+      replayed.release();
+      await runner;
+      expect(await doorRow(bookingId, rowKey)).toEqual(closed);
+      // MUTATION (ALP-1006 fix round): a lost mark or close on a settled door's row warned, for the expected race.
+      const lost = ([, message]: unknown[]) => typeof message === "string" && (message.includes("was not marked") || message.includes("completion matched no live claim"));
+      expect(warn.mock.calls.filter(lost)).toEqual([]);
+    } finally {
+      warn.mockRestore();
+    }
+    expect(await prisma.bookingEvent.count({ where: { bookingId, type: "REFUNDED" } })).toBe(1);
+    expect(await prisma.paymentRefund.count({ where: { payment: { bookingId } } })).toBe(1);
+    expect(await payment(bookingId)).toMatchObject({ refundedAmountCents: 20_000 });
+    expect(await refundsOwed(bookingId)).toBe(0);
+  }, 300_000);
+
+  // ALP-1006 fix round: the runner first on an EDIT row, as above for the cancellation - the runner marks and closes
+  // the edit's row while the inline call is held; the door's close then loses its compare-and-set and writes nothing.
+  it("the runner marks and closes the edit's row while its inline refund is held: the door's close writes nothing", async () => {
+    const bookingId = await cardBooking();
+    const rowKey = { startsWith: "payment_recovery_modification_refund_" };
+    const gates = refundGates();
+    const inline = gates.hold(`_${bookingId}_`);
+    const { modifyBookingDates } = await import("@/lib/booking-date-modification-service");
+    const edit = modifyBookingDates({
+      bookingId, actor: { id: NAMES.officerId, role: Role.ADMIN },
+      input: { checkIn: "2027-08-01", checkOut: "2027-08-02", settlementMethod: "card" }, ipAddress: "127.0.0.1",
+    });
+    await inline.reached;
+
+    const { processPaymentRecoveryOperations } = await import("@/lib/payment-recovery");
+    await processPaymentRecoveryOperations({ limit: 50 });
+    const closed = await doorRow(bookingId, rowKey);
+    expect(closed).toMatchObject({ status: "SUCCEEDED", amountCents: 10_000 });
+    expect((closed.allocationPlan as Array<{ madeRefundId?: string }>).every((slice) => slice.madeRefundId)).toBe(true);
+
+    inline.release();
+    await edit;
+    expect(await doorRow(bookingId, rowKey)).toEqual(closed);
+    expect(await prisma.paymentRefund.count({ where: { payment: { bookingId } } })).toBe(1);
+    expect(await payment(bookingId)).toMatchObject({ refundedAmountCents: 10_000 });
+    expect(await refundsOwed(bookingId)).toBe(0);
+  }, 300_000);
+
   it("the edit's refund, made after an equal appeal's row was raised: the cap still counts the appeal", async () => {
     const bookingId = await cardBooking();
     const { modifyBookingDates } = await import("@/lib/booking-date-modification-service");

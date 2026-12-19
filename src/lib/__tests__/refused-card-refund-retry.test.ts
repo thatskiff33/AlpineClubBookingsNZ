@@ -25,6 +25,7 @@ import {
 import { isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 import { lastErrorSuggestsStripeMayHaveRefunded } from "@/lib/card-refund-paid-another-way";
 import { PartialRefundError } from "@/lib/payment-transactions";
+import logger from "@/lib/logger";
 import {
   firstRefusals,
   inlineRefundAfterAttempt,
@@ -667,6 +668,30 @@ describe("a re-send's slice is marked made on success (#4312 round 7)", () => {
       where: { id: "op_1", allocationPlan: { equals: [already, resent] } },
       data: { allocationPlan: [already, { ...resent, madeRefundId: "re_resent" }] },
     });
+  });
+
+  // ALP-1006 fix round: on a settled door's row the door's own close can mark and close the row while the runner holds
+  // it (the close is fenced on the plan, not the claim), so the runner's mark losing its compare-and-set is the
+  // expected race there: debug, not a warning. Any other row's lost mark still warns. Keyed on the one settled-door
+  // list (`isSettledPrePersistedDoorKey`).
+  it.each(MARKS_EVERY_SLICE)("MUTATION: %s - a mark that loses to the door's close is logged at debug, never warned", async (key) => {
+    const warn = vi.spyOn(logger, "warn");
+    const debug = vi.spyOn(logger, "debug");
+    updateMany.mockResolvedValueOnce({ count: 0 });
+    await refundPlanOrRetryRefusals({ operation: holding(key), plan: [first], format: CLUB_FORMAT_TEST, refund: async () => ({ refunds: [made(first, "re_first")] }) });
+    const lostMark = ([, message]: unknown[]) => typeof message === "string" && message.includes("was not marked");
+    expect(warn.mock.calls.filter(lostMark)).toEqual([]);
+    expect(debug.mock.calls.filter(lostMark)).toHaveLength(1);
+    warn.mockRestore();
+    debug.mockRestore();
+  });
+
+  it("CONTROL: another door's lost re-send mark still warns", async () => {
+    const warn = vi.spyOn(logger, "warn");
+    updateMany.mockResolvedValueOnce({ count: 0 });
+    await refundPlanOrRetryRefusals({ operation: holding(OTHER_DOOR), plan: [resent], format: CLUB_FORMAT_TEST, refund: async () => ({ refunds: [made(resent, "re_resent")] }) });
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ operationId: "op_1" }), expect.stringContaining("was not marked"));
+    warn.mockRestore();
   });
 
   // The mark is the runner's own write after Stripe answered. Failing it (a database error, or a crash between the

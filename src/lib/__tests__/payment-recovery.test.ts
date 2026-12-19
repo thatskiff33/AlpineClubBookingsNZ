@@ -3695,6 +3695,29 @@ describe("payment recovery worker", () => {
       expect(closed()).toBe(true);
     });
 
+    // ALP-1006 fix round: a settled door's close (the appeal's, the cancellation's, the edit's) can mark and close the
+    // row while the runner holds it - its close is fenced on the plan it sent, not the claim. The runner's mark and
+    // its close then both lose: the expected race, logged at debug, not warned. Keyed on the one settled-door list.
+    it.each([
+      ["an edit's", "payment_recovery_modification_refund_mod-1", "mod_dates_refund_booking-1_mod-1"],
+      ["an approved appeal's", "refund_request_refund_rq-1", "refund_request_refund_rq-1"],
+    ])("MUTATION: %s row the door closed first: the lost mark and the lost close are debug, not warnings", async (_label, idempotencyKey, stripeKeyPrefix) => {
+      const slice = { paymentTransactionId: "txn-1", amountCents: 1500 };
+      queueOperation({ idempotencyKey, stripeKeyPrefix, amountCents: 1500, allocationPlan: [slice], attempts: 1 });
+      mockRefundPaymentTransactions.mockResolvedValue({ refunds: [refusedRefund(slice, "succeeded")], totalRefundedAmountCents: 1500 });
+      const claim = mockPaymentRecoveryUpdateMany.getMockImplementation();
+      mockPaymentRecoveryUpdateMany.mockImplementation((args: { data: Record<string, unknown> }) =>
+        "allocationPlan" in args.data || args.data.status === PaymentRecoveryOperationStatus.SUCCEEDED
+          ? Promise.resolve({ count: 0 })
+          : (claim?.(args) ?? Promise.resolve({ count: 1 })));
+
+      await processPaymentRecoveryOperations({ limit: 1 });
+
+      const lost = ([, message]: unknown[]) => typeof message === "string" && (message.includes("was not marked") || message.includes("completion matched no live claim"));
+      expect(vi.mocked(logger.warn).mock.calls.filter(lost)).toEqual([]);
+      expect(vi.mocked(logger.debug).mock.calls.filter(lost)).toHaveLength(2);
+    });
+
     it("a second refusal moves the slice on again, never back to a key already refused", async () => {
       const moved = { paymentTransactionId: "txn-1", amountCents: 1500, stripeKeySuffix: "refused1" };
       queueOperation({ idempotencyKey: "booking_modification_refund_mod-1", amountCents: 1500, allocationPlan: [moved], attempts: 2 });

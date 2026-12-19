@@ -2194,6 +2194,18 @@ describe("cancelBooking credit refunds", () => {
 
   });
 
+  // ALP-1006 fix round (`INV-SSOT`): no answer from Stripe is not a refund made - the shared settle's rule, which
+  // used to live only in the edit door. The row stays open for the runner; it is never closed with nothing marked.
+  it("MUTATION: an empty answer to the plan sent leaves the pre-persisted row open for the runner, never closed", async () => {
+    mocks.calculateRefundAmount.mockReturnValueOnce({ refundAmountCents: 50, refundPercentage: 100 });
+    mocks.refundPaymentTransactions.mockResolvedValueOnce({ refunds: [], totalRefundedAmountCents: 0 });
+
+    await cancelBooking("booking_1", "member_1", "MEMBER", "127.0.0.1", CLUB_FORMAT_TEST, "card");
+
+    expect(mocks.markBookingCancellationRefundRecoverySucceeded).not.toHaveBeenCalled();
+    expect(mocks.recordBookingCancellationRefundRecoveryInlineError).not.toHaveBeenCalled();
+  });
+
   it("CONTROL: closes the pre-persisted recovery op when Stripe answers the card refund pending (#4083)", async () => {
     mocks.calculateRefundAmount.mockReturnValueOnce({ refundAmountCents: 50, refundPercentage: 100 });
     mocks.refundPaymentTransactions.mockResolvedValueOnce({

@@ -28,20 +28,32 @@ vi.mock("@/lib/pre-persisted-refund-close", async (importOriginal) => ({
   recordPrePersistedRefundInlineError: helpers.recordError,
 }));
 
-import { buildRefundRequestRefundRecoveryIdempotencyKey } from "@/lib/payment-recovery-keys";
+import {
+  buildBookingCancellationRefundIdempotencyKey,
+  buildBookingModificationRefundRecoveryIdempotencyKey,
+  buildRefundRequestRefundRecoveryIdempotencyKey,
+} from "@/lib/payment-recovery-keys";
+import logger from "@/lib/logger";
 import { settlePrePersistedCardRefundRow } from "@/lib/pre-persisted-refund-settle";
 import { settleRefundRequestCardRefundRow } from "@/lib/refund-request-card-refund";
-import { type RefundAttempt, RefusedCardRefundError } from "@/lib/refused-card-refund-retry";
+import {
+  isSettledPrePersistedDoorKey,
+  type RefundAttempt,
+  RefusedCardRefundError,
+  SETTLED_PRE_PERSISTED_DOORS,
+  type SettledPrePersistedDoor,
+} from "@/lib/refused-card-refund-retry";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 const a = { paymentTransactionId: "txn_a", amountCents: 3000 };
 const b = { paymentTransactionId: "txn_b", amountCents: 2000 };
 const plan = [a, b];
-const key = "door_row_key";
+// ALP-1006 fix round: the settle builds the row's key itself, with the door's own builder.
+const key = buildBookingCancellationRefundIdempotencyKey("booking_1");
 const root = { client: "root" };
 const made = (slice: typeof a) => ({ slice, status: "succeeded", refundId: `re_${slice.paymentTransactionId}`, paymentIntentId: "pi_1" });
 const settle = (attempt: RefundAttempt, extra: Partial<Parameters<typeof settlePrePersistedCardRefundRow>[0]> = {}) =>
-  settlePrePersistedCardRefundRow({ door: "cancellation", bookingId: "booking_1", idempotencyKey: key, plan, attempt, format: CLUB_FORMAT_TEST, ...extra });
+  settlePrePersistedCardRefundRow({ door: "cancellation", bookingId: "booking_1", rowKeyOf: "booking_1", plan, attempt, format: CLUB_FORMAT_TEST, ...extra });
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -129,11 +141,56 @@ describe("settlePrePersistedCardRefundRow", () => {
     expect(helpers.logError).toHaveBeenCalledWith(expect.objectContaining({ idempotencyKey: key }), expect.stringContaining("inline card refund failure"));
   });
 
+  // ALP-1006 fix round (`INV-SSOT`): "Stripe gave no answer is not a refund made" is the settle's rule, for every
+  // door - it used to live only in the edit door, and the cancellation and the appeal would have closed the row
+  // SUCCEEDED with nothing marked. The row is left open for the runner, whose replay of the same keys Stripe answers.
+  it.each(Object.keys(SETTLED_PRE_PERSISTED_DOORS) as SettledPrePersistedDoor[])(
+    "MUTATION: %s - an empty answer to a plan it sent is not a refund made: the row is left open, unsettled, nothing written",
+    async (door) => {
+      expect(await settle({ refunds: [] }, { door })).toEqual({ outcome: "unsettled" });
+
+      expect(helpers.closeDoorRow).not.toHaveBeenCalled();
+      expect(helpers.closeRow).not.toHaveBeenCalled();
+      expect(helpers.markAttempt).not.toHaveBeenCalled();
+      expect(helpers.recordError).not.toHaveBeenCalled();
+      expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(expect.objectContaining({ door }), expect.stringContaining("no answer"));
+    },
+  );
+
   it("never throws: a write that fails leaves the row open for the runner's replay", async () => {
     helpers.keepRefused.mockRejectedValue(new Error("database gone"));
 
     await expect(settle({ refunds: [made(a), made(b)] })).resolves.toEqual({ outcome: "unsettled" });
     expect(helpers.closeRow).not.toHaveBeenCalled();
+  });
+});
+
+// ALP-1006 fix round: the door's close marks because of `door`, the runner marks because the row's key starts with a
+// settled door's prefix. The settle takes the id the door's key is built from, never a key, and builds the key with
+// that door's own builder - so a door cannot close a row under another door's (or no settled door's) prefix, which
+// the runner would then close unmarked.
+describe("the settle builds each door's row key with the door's own builder", () => {
+  const builders: Record<SettledPrePersistedDoor, (id: string) => string> = {
+    "refund-request": buildRefundRequestRefundRecoveryIdempotencyKey,
+    cancellation: buildBookingCancellationRefundIdempotencyKey,
+    "booking-modification": buildBookingModificationRefundRecoveryIdempotencyKey,
+  };
+
+  it.each(Object.keys(builders) as SettledPrePersistedDoor[])("MUTATION: %s - the key closed is the door's own, and one the runner marks", async (door) => {
+    await settle({ refunds: [made(a), made(b)] }, { door, rowKeyOf: "row_1" });
+
+    const built = builders[door]("row_1");
+    expect(SETTLED_PRE_PERSISTED_DOORS[door].rowKey("row_1")).toBe(built);
+    expect(built.startsWith(SETTLED_PRE_PERSISTED_DOORS[door].prefix)).toBe(true);
+    expect(isSettledPrePersistedDoorKey(built)).toBe(true);
+    expect(helpers.closeDoorRow).toHaveBeenCalledWith(expect.objectContaining({ door, idempotencyKey: built }), expect.any(Function));
+    expect(helpers.closeRow).toHaveBeenCalledWith(expect.objectContaining({ idempotencyKey: built }));
+  });
+
+  it("a key cannot be handed to the settle: only the id its door's builder takes", () => {
+    // @ts-expect-error - the settle builds the key; a door cannot pass one under another prefix.
+    void (() => settlePrePersistedCardRefundRow({ door: "cancellation", bookingId: "b", idempotencyKey: "duplicate_capture_b_pi", plan, attempt: { refunds: [] }, format: CLUB_FORMAT_TEST }));
+    expect(isSettledPrePersistedDoorKey("duplicate_capture_b_pi")).toBe(false);
   });
 });
 
@@ -147,5 +204,12 @@ describe("settleRefundRequestCardRefundRow", () => {
       expect.any(Function),
     );
     expect(helpers.closeRow).toHaveBeenCalledExactlyOnceWith({ idempotencyKey: appealKey, sentPlan: plan, madeBy: [made(a), made(b)], store: root });
+  });
+
+  it("MUTATION (ALP-1006 fix round): an empty answer leaves the appeal's row open for the runner, never closed", async () => {
+    await settleRefundRequestCardRefundRow({ bookingId: "booking_1", refundRequestId: "request_1", plan, attempt: { refunds: [] }, format: CLUB_FORMAT_TEST });
+
+    expect(helpers.closeDoorRow).not.toHaveBeenCalled();
+    expect(helpers.closeRow).not.toHaveBeenCalled();
   });
 });

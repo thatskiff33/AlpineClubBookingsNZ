@@ -177,6 +177,17 @@ describe("executeBookingModificationRefund consumes the pre-persisted plan", () 
     expect(h.enqueue).not.toHaveBeenCalled();
   });
 
+  // #4070, ALP-1006 fix round (`INV-SSOT`): no answer from Stripe is not a refund made. The rule is the shared
+  // settle's now, not this door's copy: the row is left open for the runner, unsettled, and the member told pending.
+  it("MUTATION: an empty answer to the plan sent leaves the row open for the runner, never closed", async () => {
+    h.refund.mockResolvedValue({ refunds: [] });
+    expect(await execute()).toEqual({ stripeRefundId: undefined, refundDestination: "own_card_pending" });
+    expect(h.close).not.toHaveBeenCalled();
+    expect(h.keepRefused).not.toHaveBeenCalled();
+    expect(h.updateMany).not.toHaveBeenCalled();
+    expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(expect.objectContaining({ door: "booking-modification" }), expect.stringContaining("no answer"));
+  });
+
   it("a lost close leaves the pre-persisted row for replay without planning or enqueueing", async () => {
     h.close.mockResolvedValue({ count: 0 });
     expect((await execute()).refundDestination).toBe("own");
