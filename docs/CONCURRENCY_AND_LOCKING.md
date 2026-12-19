@@ -8932,15 +8932,27 @@ Stripe call:
   the same refunds and closes the row; the runner's mark and close then lose.
   The runner's mark is fenced on the plan, not the claim, so a stale attempt
   the reaper took the row from can also lose its mark to another plan-fenced
-  writer. So a lost mark or close on these rows is read back
-  (`settledDoorCloseWon`, a plain read outside any transaction): debug only
-  when the row is `SUCCEEDED` with the same refunds marked (the door's close
-  won); otherwise it warns, as on main. A runner that marks first moves the plan, so
+  writer. So the runner reads the row back (`settledDoorCloseWon`, a plain
+  read outside any transaction) only after its own mark on these rows lost,
+  with the plan that mark would have written. A lost mark is debug only when
+  the row is `SUCCEEDED` with every slice marked by exactly those refunds
+  (the door's close won); otherwise it warns, as a lost re-send mark did on
+  main. The runner's close of an appeal's or an edit's row is debug only when
+  its own mark lost and that same read-back passes: the door's close cannot
+  have won if the runner's mark wrote. When its mark wrote, or there was
+  nothing to mark, a lost close warns - as on main for the edit, and now also
+  for the appeal, whose lost close main logged at debug whatever the row
+  showed. The cancellation's replay close (`closeCancellationRefundAfterReplay`)
+  stays debug, as on main. A stalled attempt whose row the treasurer closed
+  "Paid another way" still marks the unchanged plan and loses its close: that
+  warns, and the double payment is detected by the paid-twice check
+  (`card-refund-paid-twice.ts`), the backstop either way. A runner that marks first moves the plan, so
   the door's close then loses and is read back: the runner closes the row and
   records the cancel's REFUNDED event (`closeCancellationRefundAfterReplay`),
   with no actor. Both orders, on a cancellation's and an edit's row, are
   proven on PostgreSQL in `door-card-refund-attribution.realdb.test.ts`; the
-  read-back's two branches, and the appeal's row, in the mocked
+  read-back's branches, the "Paid another way" close that warns, and the
+  appeal's row, in the mocked
   `refused-card-refund-retry.test.ts` and `payment-recovery.test.ts`. Two
   runners racing a mark (a stalled attempt reaped and the row claimed again)
   are reasoned, not raced on PostgreSQL: both send the same keys, so Stripe

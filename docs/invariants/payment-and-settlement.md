@@ -2793,18 +2793,18 @@ _Legacy: settles tasks raised before #4317._
     `INV-ADDPAY-020`'s one note and refund-note coverage (#4265).
   - **An appeal's ceiling nets everything already handed back**
     (`refundAppealHandedBackParts`; screens `refundAppealCeilingParts`): every
-    OPEN hand-back, any kind, late-cash member credit, and card refunds
+    OPEN hand-back, any kind, late-cash member credit, and card refunds still
     owed (`openCardRefundOwedCents`, #4124; an appeal's from its claim's
-    commit, ALP-921; read too low, so the ceiling too high, after four
-    doors' unmarked closes or an old runner's, ALP-1012), read under `lock(1)` and the Payment row. None moves `refundedAmountCents`. Edits and cancels exclude
+    commit, ALP-921; under-read, so the ceiling over-reads, after unmarked
+    closes, ALP-1012), read under `lock(1)` and the Payment row. None moves `refundedAmountCents`. Edits and cancels exclude
     the cancellation's own task, whose reopen it caps (less `#4872`'s
     hold-back).
-  - **Dismissal asks why** (`INV-PAY-175`), never "the club keeps it"
-    (#5740; Q3 covers an edit's).
+  - **Dismissal asks why** (`INV-PAY-175`), never "the club keeps it" (a
+    lane decision, #5740; Q3 covers an edit's).
   - **A cash-settled payment is still refused**: a dismissed cancellation
     hand-back reads refundable again, so an appeal could re-promise it.
   - **The member is told the club WILL refund by bank transfer**
-    (`refundRequestApprovedRefundSentence`).
+    (`refundRequestApprovedRefundSentence`); card wording is unchanged.
 
 ## INV-PAY-137
 
