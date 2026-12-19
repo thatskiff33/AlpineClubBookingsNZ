@@ -126,7 +126,7 @@ describe("the advisory-lock race protocol's own CI job (#5672)", () => {
     // The same image as the race service `migration-drift` still carries (and
     // `deployment-image-contracts.test.ts` ties every one to the compose image).
     const drift = (jobs["migration-drift"]?.services ?? {}) as Record<string, { image?: string }>;
-    expect(race?.image).toMatch(/^public\.ecr\.aws\/docker\/library\/postgres:16-alpine@sha256:[a-f0-9]{64}$/);
+    expect(race?.image).toMatch(/^mirror\.gcr\.io\/library\/postgres:16-alpine@sha256:[a-f0-9]{64}$/);
     expect(race?.image).toBe(drift["concurrency-race-postgres"]?.image);
   });
 
