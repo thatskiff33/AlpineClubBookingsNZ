@@ -395,16 +395,17 @@ async function promised(bookingId: string): Promise<number> {
       closeSpy.mockRestore();
     }
 
-    // A's row closes marked with its refund, so B, still held, still owes its $150.00.
-    const rowA = await recoveryRow(appealA);
-    expect(rowA).toMatchObject({ status: "SUCCEEDED" });
-    expect((rowA!.allocationPlan as Array<{ madeRefundId?: string }>).every((slice) => slice.madeRefundId)).toBe(true);
+    // A's row closes, so B, still held, must still owe its $150.00. Unmarked, A's refund is read as B's: the ceiling
+    // then reads $250.00 and C is approved, $550.00 promised on $400.00 (the mutation probe's red).
+    expect(await recoveryRow(appealA)).toMatchObject({ status: "SUCCEEDED" });
     expect(await ceiling(bookingId)).toBe(10_000);
     expect(await owed(bookingId)).toEqual({ heldCashCents: PAID_CENTS - 30_000, refundsOwedCents: 15_000 });
     const answerC = await putApproval(appealC, 25_000);
     expect(answerC.status).toBe(400);
     expect(answerC.body.error).toContain("exceeds maximum refundable of $100.00");
     expect(await recoveryRow(appealC)).toBeNull();
+    // What keeps it A's: each slice marked with the refund that made it, in the close.
+    expect(((await recoveryRow(appealA))!.allocationPlan as Array<{ madeRefundId?: string }>).every((slice) => slice.madeRefundId)).toBe(true);
 
     heldB.release();
     expect((await approvalB).status).toBe(200);
