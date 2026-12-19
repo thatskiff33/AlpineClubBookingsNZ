@@ -39,17 +39,22 @@ const limiter = { id: "xero-stripe-postings", limit: 30, windowSeconds: 60 };
  */
 const contactIdSchema = z.guid();
 /** What the screen read is only compared with what is stored, never sent to Xero, so a hand-stored id still matches. */
-const loadedContactIdSchema = z.string().trim().max(100);
+const loadedContactIdSchema = z.string().max(100);
 
 const saveSchema = z.object({
   /** Null switches posting off. */
   postFrom: calendarDateSchema.nullable(),
-  stripeContactId: contactIdSchema.nullable(),
+  stripeContactId: loadedContactIdSchema.nullable(),
   confirmed: z.boolean().optional(),
   previewDigest: z.string().max(128).nullable().optional(),
   /** What the officer's screen read before editing: the writer refuses a save over anything else. */
   loaded: z.object({ postFrom: calendarDateSchema.nullable(), stripeContactId: loadedContactIdSchema.nullable() }).strict(),
-}).strict();
+}).strict().refine(
+  // A contact id must be a Xero id, with one exception: switching posting off keeps the contact the screen read, so
+  // an id stored by hand never stands between the officer and switching off. With no start date it reaches no Xero call.
+  (body) => body.stripeContactId === null || contactIdSchema.safeParse(body.stripeContactId).success
+    || (body.postFrom === null && body.stripeContactId === body.loaded.stripeContactId),
+);
 
 export async function GET(request: NextRequest) {
   const guard = await requireAdmin({ permission: { area: "finance", level: "view" } });

@@ -235,6 +235,7 @@ function PreviewResult({ preview }: { preview: StripeXeroPostingPreview }) {
         </p>
       ) : null}
       <p className="text-muted-foreground">{lockLine(preview.lock)}</p>
+      <p className="text-muted-foreground">{`GST on the fees: ${STRIPE_FEE_TAX_TREATMENT_SUMMARY[preview.feeTaxTreatment]}`}</p>
       {preview.redatedFeeCount > 0 ? (
         <div className="space-y-1">
           <p id={redatedId} className="font-medium">{`Fees to be re-dated (${preview.redatedFeeCount}): check each for a hand-typed twin`}</p>

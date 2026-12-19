@@ -37,6 +37,7 @@ const h = vi.hoisted(() => {
     facts: [] as StripeXeroPostingFact[],
     truncated: false,
     failedOps: [] as Array<{ queueType: string; lastErrorCode: string | null; _count: { _all: number } }>,
+    feeTaxTreatment: "STRIPE_FEES" as "STRIPE_FEES" | "INPUT_GST",
   };
   const prisma = {
     stripeXeroPostingSettings: {
@@ -93,7 +94,7 @@ vi.mock("@/lib/stripe-xero-posting-eligibility", async (importActual) => {
   };
 });
 vi.mock("@/lib/club-time-zone-runtime", () => ({ readClubTimeZoneOutsideRequest: vi.fn(async () => "Pacific/Auckland") }));
-vi.mock("@/lib/stripe-fee-tax-treatment-settings", () => ({ readStripeFeeTaxTreatment: vi.fn(async () => "STRIPE_FEES") }));
+vi.mock("@/lib/stripe-fee-tax-treatment-settings", () => ({ readStripeFeeTaxTreatment: vi.fn(async () => h.state.feeTaxTreatment) }));
 vi.mock("@/lib/xero-granted-scopes", async (importActual) => ({
   ...((await importActual()) as typeof import("@/lib/xero-granted-scopes")),
   readXeroScopeGrant: vi.fn(async () => h.state.grant),
@@ -153,6 +154,7 @@ beforeEach(() => {
     chart: { kind: "chart", accounts: CHART }, contact: { contactID: CONTACT, name: "Stripe", contactStatus: "ACTIVE" },
     taxHealth: { checked: true, problems: [] }, lastSweepAt: new Date("2026-06-30T00:00:00.000Z"),
     oldestEvidenceAt: new Date("2026-05-01T00:00:00.000Z"), lockDay: null, facts: [], truncated: false, failedOps: [],
+    feeTaxTreatment: "STRIPE_FEES",
   });
 });
 
@@ -219,7 +221,7 @@ describe("the preview", () => {
     expect((await settings.previewStripeXeroPostings({ postFrom: POST_FROM, stripeContactId: CONTACT })).heldTransfers).toEqual([{ stripeId: "txn_r", stripeDate: "2026-06-10", amountCents: 5_000, kind: "payout return" }]);
   });
 
-  it("gives the same digest for the same answer and a new one when the date, contact, counts, totals or lock day move", async () => {
+  it("gives the same digest for the same answer and a new one when the date, contact, counts, totals, lock day or fee GST treatment move", async () => {
     h.state.facts = [fee("txn_1", 300, "2026-06-10")];
     const digestOf = async (postFrom = POST_FROM, contact: string | null = CONTACT) => (await settings.previewStripeXeroPostings({ postFrom, stripeContactId: contact })).digest;
     const first = await digestOf();
@@ -235,7 +237,10 @@ describe("the preview", () => {
     h.state.facts = [fee("txn_1", 300, "2026-06-10")];
     h.state.lockDay = "2026-06-05";
     seen.add(await digestOf());
-    expect(seen.size).toBe(7);
+    // The fees would post under another treatment than the one the treasurer confirmed beside the preview.
+    h.state.feeTaxTreatment = "INPUT_GST";
+    seen.add(await digestOf());
+    expect(seen.size).toBe(8);
   });
 
   it("says so when Xero's lock date cannot be read, rather than previewing as if nothing were locked", async () => {

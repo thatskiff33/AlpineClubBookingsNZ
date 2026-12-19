@@ -125,6 +125,18 @@ describe("PUT /api/admin/xero/stripe-postings", () => {
     expect(h.save).toHaveBeenCalledWith(expect.objectContaining({ postFrom: null, stripeContactId: null, confirmed: false, previewDigest: null, loaded: LOADED }));
   });
 
+  it("switches posting off over a contact id stored by hand, keeping that id, but never lets one in otherwise", async () => {
+    const handStored = { postFrom: "2026-06-01", stripeContactId: "contact-stripe" };
+    const response = await PUT(put({ postFrom: null, stripeContactId: "contact-stripe", loaded: handStored }));
+    expect(response.status).toBe(200);
+    expect(h.save).toHaveBeenCalledWith(expect.objectContaining({ postFrom: null, stripeContactId: "contact-stripe", loaded: handStored }));
+    h.save.mockClear();
+    // Kept while switching on, or new while switching off: either would reach Xero later, so it must be a Xero id.
+    expect((await PUT(put({ ...SWITCH_ON, stripeContactId: "contact-stripe", loaded: handStored }))).status).toBe(400);
+    expect((await PUT(put({ postFrom: null, stripeContactId: "contact-other", loaded: handStored }))).status).toBe(400);
+    expect(h.save).not.toHaveBeenCalled();
+  });
+
   it.each([
     [400, "Set these first: Stripe supplier contact."],
     [409, "What would post has changed since the preview was read. Read the new preview, then save again."],

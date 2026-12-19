@@ -117,6 +117,8 @@ export interface StripeXeroPostingPreview {
   payouts: StripeXeroPreviewGroup;
   payoutReturns: StripeXeroPreviewGroup;
   lock: StripeXeroLockRead;
+  /** The fee GST treatment the fees would post under: a change of it after the preview is a different preview. */
+  feeTaxTreatment: StripeFeeTaxTreatment;
   /** Fees dated on or before the lock, which post on the first open day after it. */
   redatedFees: Array<{ stripeId: string; stripeDate: string; amountCents: number; documentDate: string }>;
   redatedFeeCount: number;
@@ -127,7 +129,7 @@ export interface StripeXeroPostingPreview {
   truncated: boolean;
   /** Why a save of this start date would be refused now; empty when it would not be. */
   blockers: string[];
-  /** What a save must send back: it changes when the date, contact, counts, totals or lock day do. */
+  /** What a save must send back: it changes when the date, contact, counts, totals, lock day or fee GST treatment do. */
   digest: string;
 }
 
@@ -210,6 +212,7 @@ async function buildPreview(input: { postFrom: CalendarDate; stripeContactId: st
   // The preview never treats "unread" as "no lock": an unreadable lock is a blocker, and part of the digest.
   const lock: StripeXeroLockRead = grant.state === "not-connected" ? { state: "unreadable" } : await readStripeXeroLock();
   const lockDay = lock.state === "read" ? lock.day : null;
+  const feeTaxTreatment = await readStripeFeeTaxTreatment();
 
   const fees = emptyGroup();
   const payouts = emptyGroup();
@@ -245,11 +248,11 @@ async function buildPreview(input: { postFrom: CalendarDate; stripeContactId: st
 
   const blockers = await readStartBlockers({ ...input, grant, lock });
   const digest = createHash("sha256")
-    .update(JSON.stringify([input.postFrom, input.stripeContactId, fees, payouts, payoutReturns, lock, redatedFeeCount, heldTransferCount, truncated]))
+    .update(JSON.stringify([input.postFrom, input.stripeContactId, fees, payouts, payoutReturns, lock, feeTaxTreatment, redatedFeeCount, heldTransferCount, truncated]))
     .digest("hex");
   return {
     preview: {
-      postFrom: input.postFrom, stripeContactId: input.stripeContactId, fees, payouts, payoutReturns, lock,
+      postFrom: input.postFrom, stripeContactId: input.stripeContactId, fees, payouts, payoutReturns, lock, feeTaxTreatment,
       redatedFees, redatedFeeCount, heldTransfers, heldTransferCount, truncated, blockers: blockers.map((blocker) => blocker.text), digest,
     },
     blockers,
@@ -355,7 +358,7 @@ export async function saveStripeXeroPostingSettings(input: StripeXeroPostingSett
   const stored = await readStoredSettings(db);
   const next: StoredSettings = { postFrom: input.postFrom, stripeContactId: input.stripeContactId?.trim() || null };
   if (next.postFrom === stored.postFrom && next.stripeContactId === stored.stripeContactId) return { ok: true, changed: false, ...stored };
-  if (input.loaded.postFrom !== stored.postFrom || (input.loaded.stripeContactId?.trim() || null) !== stored.stripeContactId) return refused(409, [SETTINGS_CHANGED_ELSEWHERE]);
+  if (input.loaded.postFrom !== stored.postFrom || input.loaded.stripeContactId !== stored.stripeContactId) return refused(409, [SETTINGS_CHANGED_ELSEWHERE]);
 
   if (next.postFrom !== null && next.postFrom !== stored.postFrom) {
     if (!stripeXeroPostingReleased()) return refused(400, [STRIPE_XERO_POSTING_NOT_RELEASED_MESSAGE]);

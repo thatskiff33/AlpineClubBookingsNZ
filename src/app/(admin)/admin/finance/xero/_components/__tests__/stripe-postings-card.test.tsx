@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { ADMIN_VIEW_ONLY_SECTION_HEADING } from "@/components/admin/view-only-action"
 import { fireEvent, render, screen, waitFor, within } from "@/lib/__tests__/support/club-time-render"
-import { STRIPE_FEE_INPUT_GST_ADVISER_NOTE } from "@/lib/stripe-fee-tax-treatment"
+import { STRIPE_FEE_INPUT_GST_ADVISER_NOTE, STRIPE_FEE_TAX_TREATMENT_SUMMARY } from "@/lib/stripe-fee-tax-treatment"
 import { STRIPE_XERO_POSTING_NOT_RELEASED_MESSAGE } from "@/lib/stripe-xero-posting-release"
 import type { StripeXeroPostingPreview, StripeXeroPostingSettingsView } from "@/lib/stripe-xero-posting-settings"
 
@@ -66,6 +66,7 @@ function previewOf(overrides: Partial<StripeXeroPostingPreview> = {}): StripeXer
     payouts: { count: 3, totalCents: 940000, earliest: "2026-07-03", latest: "2026-07-17" },
     payoutReturns: { count: 0, totalCents: 0, earliest: null, latest: null },
     lock: { state: "read", day: "2026-07-04" },
+    feeTaxTreatment: "INPUT_GST",
     redatedFees: [{ stripeId: "txn_redated", stripeDate: "2026-07-02", amountCents: 656, documentDate: "2026-07-05" }],
     redatedFeeCount: 1,
     heldTransfers: [{ stripeId: "po_held", stripeDate: "2026-07-03", amountCents: 250000, kind: "payout" }],
@@ -208,6 +209,8 @@ describe("once posting is released", () => {
     expect(await screen.findByText(/42 fees, \$118\.40 in total/)).toBeInTheDocument()
     expect(screen.getByText(/3 payouts, \$9,400\.00 in total, dated 2026-07-03 to 2026-07-17/)).toBeInTheDocument()
     expect(screen.getByText("Xero's lock date now: 2026-07-04.")).toBeInTheDocument()
+    // The treatment the preview was worked out under, not the one the card loaded with: the save is checked against it.
+    expect(screen.getByText(`GST on the fees: ${STRIPE_FEE_TAX_TREATMENT_SUMMARY.INPUT_GST}`)).toBeInTheDocument()
     const redated = screen.getByRole("table", { name: "Fees to be re-dated (1): check each for a hand-typed twin" })
     expect(within(redated).getByRole("row", { name: /txn_redated 2026-07-02 2026-07-05 \$6\.56/ })).toBeInTheDocument()
     const held = screen.getByRole("table", { name: 'Payouts to be held as "period locked" (1)' })
