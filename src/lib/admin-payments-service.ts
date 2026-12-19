@@ -565,11 +565,11 @@ export async function listAdminPayments(query: AdminPaymentsQuery): Promise<Json
             invoiceLinked,
             activity: xeroActivity,
           }),
-          // ALP-1001: a payment that took no money is never a card refund.
+          // ALP-1001: a payment that took no money is never a card refund; ALP-1009: nor is one not paid by card.
           settlementKind: deriveSettlementKind({
             refundedAmountCents: payment.refundedAmountCents,
             credits: payment.booking.creditsFromCancellation,
-            paymentTaken,
+            paymentTaken, paymentSource: payment.source,
           }),
           paymentTaken,
           appliedCreditCents: bookingNetAppliedCreditCents(payment.booking.creditsApplied),

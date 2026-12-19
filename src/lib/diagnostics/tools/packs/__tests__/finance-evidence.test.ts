@@ -888,7 +888,8 @@ describe("booking finance state: the booking LIFECYCLE (#2377)", () => {
     // CONTROL: the same payment with a captured ledger row was paid and partly refunded.
     setup({ booking: { finalPriceCents: 10_000, status: "CANCELLED" }, payment: { ...neverPaid, capturedLedgerRows: 1 } });
     const paidRow = await readRow();
-    expect(paidRow.payment_display_label).toBe("Partially Refunded to Card");
+    // ALP-1009: an Internet Banking payment's refund names no card.
+    expect(paidRow.payment_display_label).toBe("Partially Refunded");
     expect(paidRow.refunded_amount_cents).toBe(4_000);
     expect(paidRow.refunded_returned_cents).toBe(4_000);
     expect(paidRow.payment_taken).toBe(true);

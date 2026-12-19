@@ -263,7 +263,7 @@ export function instantOrNull(value: unknown): string | null {
 
 /**
  * A SERVER-OWNED operator-facing label — today, only the payment display status
- * from `payment-status-display.ts` ("Paid", "Credit Issued + Card Refund",
+ * from `payment-status-display.ts` ("Paid", "Credit Issued + Refund",
  * "Cancelled Before Payment").
  *
  * It is server-owned, so it is not untrusted in the way a bank reference is; it is

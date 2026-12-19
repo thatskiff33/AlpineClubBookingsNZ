@@ -140,7 +140,7 @@ const bookingFinanceState = defineDiagnosticsTool<BookingFinanceArgs>({
   // two figures from ONE instant rather than a variance the read itself invented.
   readOnlySeam: { threadsOwnReads: true },
   label: "Authoritative booking finance state",
-  description: `Returns this platform's OWN authoritative answer for ONE booking's money — the same figures and classifications ${adminMenuPath("payments")} shows, not a second calculation. It gives the amount due, the account credit applied (from the credit LEDGER, not the copy stored on the payment), the amount actually captured, the amount refunded, what is outstanding NET of refunds, any uncollected additional payment that is still worth collecting, how much is still refundable, the member's credit balance, the payment display status, the settlement kind, the Xero state, whether the booking has reached a terminal status, and stable blocker codes in the order they should be acted on. Two fields are signed variances that are ZERO on a healthy booking: ledgerVarianceCents (the stored amounts do not add up to the final price) and creditLedgerVarianceCents (the payment's credit column disagrees with the credit ledger). A non-zero variance is a real discrepancy no screen surfaces. Needs BOTH finance and bookings access. All amounts are integer cents. ${FINANCE_DESCRIPTION_TAIL}`,
+  description: `Returns this platform's OWN authoritative answer for ONE booking's money — the same figures and classifications ${adminMenuPath("payments")} shows, not a second calculation. It gives the amount due, the account credit applied (from the credit LEDGER, not the copy stored on the payment), the amount actually captured, the amount refunded, what is outstanding NET of refunds, any uncollected additional payment that is still worth collecting, how much is still refundable, the member's credit balance, the payment display status, the settlement kind (cardRefund is a card payment's refund only; any other payment's refund is otherRefund), the Xero state, whether the booking has reached a terminal status, and stable blocker codes in the order they should be acted on. Two fields are signed variances that are ZERO on a healthy booking: ledgerVarianceCents (the stored amounts do not add up to the final price) and creditLedgerVarianceCents (the payment's credit column disagrees with the credit ledger). A non-zero variance is a real discrepancy no screen surfaces. Needs BOTH finance and bookings access. All amounts are integer cents. ${FINANCE_DESCRIPTION_TAIL}`,
   requiredAreas: ["finance", "bookings"],
   evidenceScope: `The authoritative finance state of ONE booking, computed by the same code the admin payments screen uses. It covers the booking's OWN payment only: a group booking settled by an organiser, a membership subscription charge and an entrance-fee invoice are separate records this tool does not read.
 
@@ -174,6 +174,9 @@ The xero_invoice_missing blocker is deliberately WIDER than xeroState: it asks w
     // A server-owned label from a closed set in `payment-status-display.ts`; it
     // carries spaces and a `+`, so it is not a code and is not validated as one.
     paymentDisplayLabel: serverLabelOrNull(row.payment_display_label) ?? "unknown",
+    // `deriveSettlementKind`'s code. ALP-1009: `cardRefund` is a card
+    // payment's refund only; an Internet Banking payment's refund is
+    // `otherRefund` (bank or cash hand-back, account credit or a credit note).
     settlementKind: stableCodeOrNull(row.settlement_kind),
     xeroState: stableCodeOrNull(row.xero_state),
     amountDueCents: centsOrZero(row.amount_due_cents),
