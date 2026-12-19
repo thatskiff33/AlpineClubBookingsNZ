@@ -673,8 +673,13 @@ describe("Admin Payments API", () => {
     );
     // ALP-1008: the refund tile is money returned. The never-paid cancelled
     // booking's $30.00 mirror and the never-paid live booking's $50.00 folded
-    // credit note are not counted; 15_000 + 12_000 remain.
-    expect(body.summary.refundedCents).toBe(27_000);
+    // credit note (no captured ledger row) are not counted; 15_000 + 12_000 remain.
+    const returnedCents = NET_COLLECTED_SCOPE_PAYMENTS.filter((payment) => payment.capturedLedgerRows > 0).reduce(
+      (sum, payment) => sum + payment.refundedAmountCents,
+      0,
+    );
+    expect(returnedCents).toBe(27_000);
+    expect(body.summary.refundedCents).toBe(returnedCents);
     expect(body.summary.count).toBe(8);
     // Beside it, as at today and club-wide (owner, 7 Oct 2026).
     expect(body.summary.refundsOwedCents).toBe(
@@ -822,6 +827,52 @@ describe("Admin Payments API", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.data.map((row: { id: string }) => row.id)).toEqual(["paid-refund", "never-paid"]);
+  });
+
+  it("MUTATION: Settlement sort counts issued cancellation credit once, as the Settlement column shows it", async () => {
+    mockedAuth.mockResolvedValue({ user: { id: "a1", role: "ADMIN", accessRoles: [{ role: "ADMIN" }] } } as any);
+
+    // INV-PAY-050: the stored refunded total already holds the account credit
+    // a cancellation issued, so row A's column reads card + credit = its stored total.
+    const splitCredit = { amountCents: 6_000, description: "Cancellation refund for booking b-split" };
+    const split = makePaymentCandidate({
+      id: "split",
+      bookingId: "b-split",
+      status: "REFUNDED",
+      amountCents: 10_000,
+      refundedAmountCents: 10_000,
+      booking: { ...makePaymentCandidate().booking, id: "b-split", status: "CANCELLED", creditsFromCancellation: [splitCredit] },
+    });
+    const fullCard = makePaymentCandidate({
+      id: "full-card",
+      bookingId: "b-full-card",
+      status: "REFUNDED",
+      amountCents: 15_000,
+      refundedAmountCents: 15_000,
+      booking: { ...makePaymentCandidate().booking, id: "b-full-card", status: "CANCELLED" },
+    });
+
+    vi.mocked(prisma.payment.findMany)
+      .mockResolvedValueOnce([split, fullCard] as any)
+      .mockResolvedValueOnce([
+        makePaymentRow({ id: "full-card", bookingId: "b-full-card", amountCents: 15_000, refundedAmountCents: 15_000, status: "REFUNDED" }),
+        makePaymentRow({
+          id: "split",
+          bookingId: "b-split",
+          amountCents: 10_000,
+          refundedAmountCents: 10_000,
+          status: "REFUNDED",
+          booking: { ...makePaymentRow().booking, id: "b-split", status: "CANCELLED", creditsFromCancellation: [splitCredit] },
+        }),
+      ] as any);
+
+    const res = await getPayments(
+      new NextRequest("http://localhost/api/admin/payments?sortBy=settlement&sortDir=desc&page=1&pageSize=10"),
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    // $150.00 returned outranks $100.00 returned; counting the $60.00 credit twice would rank $160.00 first.
+    expect(body.data.map((row: { id: string }) => row.id)).toEqual(["full-card", "split"]);
   });
 
   it("applies member, check-in, amount, and sort filters", async () => {
