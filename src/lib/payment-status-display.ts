@@ -1,3 +1,7 @@
+import type { PaymentSource } from "@prisma/client";
+
+import { CARD_PAYMENT_SOURCE } from "@/lib/payment-source";
+
 import {
   isCancellationCreditRestoreRow,
   type CreditRestoreEvidence,
@@ -43,6 +47,13 @@ export interface PaymentDisplayStatusInput {
    * only when none was applied.
    */
   appliedCreditCents: number;
+  /**
+   * ALP-1009: where the payment came from, or null with no payment row.
+   * REQUIRED, with no default: only a card payment's refund may be worded as
+   * "to Card" (`refundWentToCard`). Every surface showing the badge has the
+   * payment row to hand.
+   */
+  paymentSource: PaymentSource | null;
 }
 
 export interface PaymentDisplayStatus {
@@ -195,6 +206,85 @@ export function refundedCentsReturned(payment: { refundedAmountCents: number; pa
   return payment.paymentTaken ? payment.refundedAmountCents : 0;
 }
 
+/**
+ * ALP-1009: THE ONE TEST of whether a payment's refund went back to a card
+ * (`INV-SSOT`). Only a Stripe payment is refunded to a card. A paid Internet
+ * Banking payment reaches REFUNDED or PARTIALLY_REFUNDED by a bank or cash
+ * hand-back, account credit (a member's own cancellation, an edit's reduction)
+ * or a Xero credit note, so it is never "to Card". Null means no payment row,
+ * and so no card refund. The badge, the payments list's chip, line and filter
+ * label, and the settlement kind all ask it.
+ *
+ * The card source is `CARD_PAYMENT_SOURCE` from the client-safe leaf
+ * `payment-source.ts`, not `PaymentSource.STRIPE`: the payments page is a
+ * client component, and a runtime `@prisma/client` import would pull the
+ * client into the browser bundle.
+ */
+export function refundWentToCard(source: PaymentSource | null): boolean {
+  return source === CARD_PAYMENT_SOURCE;
+}
+
+/** The payments list's wording for a refunded amount: its Settlement chip, its line, and its filter option. */
+export interface RefundMethodWording {
+  chip: string;
+  line: string;
+  filter: string;
+}
+
+/** The list's words for a card payment's refund (settlement kind `cardRefund`). */
+export const CARD_REFUND_WORDING: RefundMethodWording = { chip: "Card refund", line: "Card refund", filter: "Card refund" };
+/**
+ * The list's words for any other payment's refund (settlement kind
+ * `otherRefund`). It may be an edit's account credit or a Xero credit note
+ * with no money moving, and the list line has no sentence beside it, so it
+ * says "Refund or credit", the page's "Refunded / Credited" vocabulary.
+ */
+export const OTHER_REFUND_WORDING: RefundMethodWording = {
+  chip: "Refund or credit",
+  line: "Refund or credit",
+  filter: "Refund or credit (not to card)",
+};
+
+/** ALP-1009: how the payments list names a refund of a payment from `source`, by `refundWentToCard`. */
+export function refundMethodWording(source: PaymentSource | null): RefundMethodWording {
+  return refundWentToCard(source) ? CARD_REFUND_WORDING : OTHER_REFUND_WORDING;
+}
+
+/**
+ * ALP-1009: the badge's refund wording. A card refund names the card. Any
+ * other refund says only "Refunded", and its sentence lists what the club may
+ * have done, because the code cannot tell a bank transfer from cash (ALP-991),
+ * and a credit note can lower what is owed without money moving, so it never
+ * says the money was "returned".
+ */
+const REFUND_WORDING = {
+  card: {
+    refundOnly: { full: "Refunded to Card", partial: "Partially Refunded to Card", detail: "Returned to the original payment method." },
+    withCredit: {
+      full: "Credit Issued + Card Refund",
+      partial: "Partial Credit + Card Refund",
+      detail: "Returned partly as member credit and partly to the original payment method.",
+    },
+  },
+  other: {
+    refundOnly: {
+      full: "Refunded",
+      partial: "Partially Refunded",
+      detail:
+        "Not refunded to a card. The club handed it back by bank transfer or in cash, gave account credit, or recorded a Xero credit note.",
+    },
+    withCredit: {
+      full: "Credit Issued + Refund",
+      partial: "Partial Credit + Refund",
+      detail:
+        "Partly held as member credit. The rest was not refunded to a card: the club handed it back by bank transfer or in cash, gave account credit, or recorded a Xero credit note.",
+    },
+  },
+} as const satisfies Record<
+  "card" | "other",
+  Record<"refundOnly" | "withCredit", { full: string; partial: string; detail: string }>
+>;
+
 /** A row of the finance payments list, as much of it as its status badge reads. */
 export interface PaymentListRowForDisplay {
   status: string;
@@ -203,6 +293,8 @@ export interface PaymentListRowForDisplay {
   paymentTaken: boolean;
   /** ALP-1001: the credit applied to the row's booking, net (`bookingNetAppliedCreditCents`), worked out by the payments service. */
   appliedCreditCents: number;
+  /** ALP-1009: the payment's source, which decides whether a refund is worded as to a card. */
+  source: PaymentSource | null;
   booking: { status: string; creditsFromCancellation: CancellationCreditEntry[] };
 }
 
@@ -219,6 +311,7 @@ export function getPaymentListRowDisplayStatus(row: PaymentListRowForDisplay): P
     credits: row.booking.creditsFromCancellation,
     paymentTaken: row.paymentTaken,
     appliedCreditCents: row.appliedCreditCents,
+    paymentSource: row.source,
   });
 }
 
@@ -230,6 +323,7 @@ export function getPaymentDisplayStatus({
   ownerCreditHidden = false,
   paymentTaken,
   appliedCreditCents,
+  paymentSource,
 }: PaymentDisplayStatusInput): PaymentDisplayStatus {
   const cancelled = bookingStatus === "CANCELLED";
   if (cancelled && NOT_YET_PAID_STATUSES.has(paymentStatus)) {
@@ -278,36 +372,31 @@ export function getPaymentDisplayStatus({
       };
     }
 
+    const refundWording = REFUND_WORDING[refundWentToCard(paymentSource) ? "card" : "other"];
+    const full = paymentStatus === "REFUNDED";
+
     if (accountCreditCents > 0 && refundToOriginalMethodCents > 0) {
+      const { withCredit } = refundWording;
       return {
-        label:
-          paymentStatus === "REFUNDED"
-            ? "Credit Issued + Card Refund"
-            : "Partial Credit + Card Refund",
+        label: full ? withCredit.full : withCredit.partial,
         toneStatus: paymentStatus,
-        detail:
-          "Returned partly as member credit and partly to the original payment method.",
+        detail: withCredit.detail,
       };
     }
 
     if (accountCreditCents > 0) {
       return {
-        label:
-          paymentStatus === "REFUNDED"
-            ? "Credit Issued"
-            : "Partial Credit Issued",
+        label: full ? "Credit Issued" : "Partial Credit Issued",
         toneStatus: paymentStatus,
         detail: "Held as member credit for a future booking.",
       };
     }
 
+    const { refundOnly } = refundWording;
     return {
-      label:
-        paymentStatus === "REFUNDED"
-          ? "Refunded to Card"
-          : "Partially Refunded to Card",
+      label: full ? refundOnly.full : refundOnly.partial,
       toneStatus: paymentStatus,
-      detail: "Returned to the original payment method.",
+      detail: refundOnly.detail,
     };
   }
 

@@ -1081,7 +1081,7 @@ Payments is a read-only ledger (aside from Generate Invoice). Its controls:
 | Status | Filter by payment status | All | Pending, Processing, Succeeded, Failed, Refunded/Credited, Partially Refunded/Credited |
 | Source | Filter by payment method | All sources | Stripe or Internet Banking |
 | Xero | Filter by Xero invoice/activity state | All Xero states | Invoice linked/missing, failed/partial/pending activity |
-| Settlement | Filter by cancellation-settlement kind | All settlements | None, Card refund, Account credit, Mixed, Restored credit |
+| Settlement | Filter by cancellation-settlement kind | All settlements | None, Card refund, Refund or credit (not to card), Account credit, Mixed, Restored credit |
 | Updated range | Filter by last-updated date | last 3 months | NZ date-only, club time zone |
 | Amount exact / min / max | Filter by amount | empty | A plain number such as `90.00` |
 | Check-in range | Filter by booking check-in | empty | NZ date-only |

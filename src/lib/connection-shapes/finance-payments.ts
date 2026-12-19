@@ -16,6 +16,7 @@ import type {
   toAutoRefundedManualRefundTaskPayload,
 } from "@/lib/manual-refund-task-queue-payload";
 import type { AdminAdjustmentRequestListItem } from "@/lib/member-credit";
+import type { SettlementKind } from "@/lib/admin-operational-state";
 import type { OwnMoneyDocumentNotice, OwnMoneyReceiptAccountCodes } from "@/lib/admin-credit-grant-account";
 
 // The approval sends back only the snapshot, so a connection never needs a row's or Xero's ids.
@@ -46,7 +47,16 @@ export const ADMIN_PAYMENTS_CONNECTION_SHAPE = connectionShapeFor<{
     additionalPaymentStatus: string | null;
     lastUpdatedAt: Date;
     xeroState: string;
-    settlementKind: string;
+    /**
+     * What the payment's settlement was (`deriveSettlementKind`): `none`;
+     * `cardRefund`, a refund of a card payment; `otherRefund`, a refund of
+     * any other payment, by bank or cash hand-back, account credit or a Xero
+     * credit note; `accountCredit`, cancellation credit; `restoredCredit`,
+     * applied credit given back; `mixed`, more than one of those. ALP-1009: a
+     * paid Internet Banking payment's refund moved from `cardRefund` to
+     * `otherRefund`.
+     */
+    settlementKind: SettlementKind;
     cancellationSettlement: {
       accountCreditCents: number;
       restoredAppliedCreditCents: number;
