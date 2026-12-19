@@ -402,6 +402,8 @@ const EXAMPLE_RAW_ROWS: Record<string, Record<string, unknown>> = {
     credit_applied_cents: 1_234_567,
     amount_paid_cents: 1_234_567,
     refunded_amount_cents: 1_234_567,
+    refunded_returned_cents: 1_234_567,
+    payment_taken: true,
     outstanding_cents: -1_234_567,
     uncollected_additional_cents: 1_234_567,
     remaining_refundable_cents: 1_234_567,

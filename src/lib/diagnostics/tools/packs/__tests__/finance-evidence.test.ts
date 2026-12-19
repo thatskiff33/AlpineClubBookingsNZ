@@ -88,6 +88,7 @@ import {
   DIAGNOSTICS_READ_ONLY_TRANSACTION_TIMEOUT_MS,
 } from "../../read-only-transaction";
 import { readBookingFinanceStateEvidence } from "../finance-evidence";
+import { DIAGNOSTICS_BOOKING_FINANCE_STATE_TOOL_ID, DIAGNOSTICS_FINANCE_STATE_TOOLS } from "../finance-state";
 
 const BOOKING_ID = "clzbooking0000000000000001";
 const PAYMENT_ID = "clzpayment0000000000000001";
@@ -219,6 +220,13 @@ async function readRow(): Promise<Record<string, unknown>> {
   const rows = await readBookingFinanceStateEvidence({ bookingId: BOOKING_ID });
   expect(rows).toHaveLength(1);
   return rows[0] as Record<string, unknown>;
+}
+
+/** The booking finance state tool's output for a row: what a diagnostics reader sees. */
+function projectFinanceState(row: Record<string, unknown>): Record<string, unknown> {
+  const tool = DIAGNOSTICS_FINANCE_STATE_TOOLS.find((entry) => entry.id === DIAGNOSTICS_BOOKING_FINANCE_STATE_TOOL_ID);
+  if (!tool) throw new Error("booking finance state tool is not registered");
+  return tool.project(row);
 }
 
 function blockers(row: Record<string, unknown>): string[] {
@@ -865,11 +873,30 @@ describe("booking finance state: the booking LIFECYCLE (#2377)", () => {
     // to PARTIALLY_REFUNDED has no captured ledger row.
     const neverPaid = { amountCents: 10_000, refundedAmountCents: 4_000, status: "PARTIALLY_REFUNDED", source: "INTERNET_BANKING" };
     setup({ booking: { finalPriceCents: 10_000, status: "CANCELLED" }, payment: neverPaid });
-    expect((await readRow()).payment_display_label).toBe("Cancelled - No Payment Taken");
+    const neverPaidRow = await readRow();
+    expect(neverPaidRow.payment_display_label).toBe("Cancelled - No Payment Taken");
+    // ALP-1008: the stored mirror stays, and money returned is 0 when none was taken.
+    expect(neverPaidRow.refunded_amount_cents).toBe(4_000);
+    expect(neverPaidRow.refunded_returned_cents).toBe(0);
+    expect(neverPaidRow.payment_taken).toBe(false);
+    expect(projectFinanceState(neverPaidRow)).toMatchObject({
+      refundedAmountCents: neverPaid.refundedAmountCents,
+      refundedReturnedCents: 0,
+      paymentTaken: false,
+    });
 
     // CONTROL: the same payment with a captured ledger row was paid and partly refunded.
     setup({ booking: { finalPriceCents: 10_000, status: "CANCELLED" }, payment: { ...neverPaid, capturedLedgerRows: 1 } });
-    expect((await readRow()).payment_display_label).toBe("Partially Refunded to Card");
+    const paidRow = await readRow();
+    expect(paidRow.payment_display_label).toBe("Partially Refunded to Card");
+    expect(paidRow.refunded_amount_cents).toBe(4_000);
+    expect(paidRow.refunded_returned_cents).toBe(4_000);
+    expect(paidRow.payment_taken).toBe(true);
+    expect(projectFinanceState(paidRow)).toMatchObject({
+      refundedAmountCents: neverPaid.refundedAmountCents,
+      refundedReturnedCents: neverPaid.refundedAmountCents,
+      paymentTaken: true,
+    });
 
     // CONTROL: a card payment the cancellation policy kept in full.
     setup({ booking: { finalPriceCents: 10_000, status: "CANCELLED" }, payment: { amountCents: 10_000, status: "SUCCEEDED" } });
