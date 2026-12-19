@@ -112,3 +112,14 @@ leg. Leave it unset while the tax stays inside the fee. The Stripe clearing
 report names the account. When the journal already holds an input-GST leg and
 new fees keep the tax on the Stripe fees leg, it says so, and that a fee
 already posted to input GST still needs the code.
+
+The same choice decides the tax on each Stripe fee the app sends to Xero. The
+**Stripe fees and payouts** card on **Finance → Xero** shows the choice in
+force and links back here; it cannot change it. For a fee dated in a
+GST-registered period: while the tax stays inside the fee, it goes to Xero as
+Exempt with no tax, unless the journal already recorded input GST for that fee;
+recorded as input GST, or already recorded so in the journal, it goes as Sales
+tax on expenses with that tax amount. A fee dated in a period the club was not
+GST-registered for goes with no tax type. Check with the club's adviser before
+turning input GST on. See
+[Post Stripe fees and payouts to Xero](xero.md#post-stripe-fees-and-payouts-to-xero).

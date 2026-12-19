@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_STRIPE_FEE_REDATES, stripeXeroCorrelationKeys } from "@/lib/stripe-xero-posting-plan";
-import { STRIPE_XERO_POSTING_ROLES, StripeXeroPostingStop, type StripeXeroPostingPayload } from "@/lib/stripe-xero-posting-payload";
+import { STRIPE_XERO_HELD_WHILE_ON, STRIPE_XERO_POSTING_ROLES, STRIPE_XERO_WHILE_OFF, StripeXeroPostingStop, type StripeXeroPostingPayload } from "@/lib/stripe-xero-posting-payload";
 import { XeroPeriodLockedRefusal } from "@/lib/xero-bank-transactions";
 import { XeroTaxCategoryUnavailableError } from "@/lib/xero-tax-categories";
 
@@ -26,6 +26,7 @@ const h = vi.hoisted(() => {
     payoutPage: [] as string[],
     returnPage: [] as string[],
     inserted: true,
+    released: true,
   };
   const rawQueries: Array<{ sql: string; values: unknown[] }> = [];
   const prisma = {
@@ -93,6 +94,8 @@ const h = vi.hoisted(() => {
 });
 
 vi.mock("@/lib/prisma", () => ({ prisma: h.prisma }));
+// The capture gate (#4997 PR 2b) is open here, so every path below runs; its own cases close it.
+vi.mock("@/lib/stripe-xero-posting-release", () => ({ stripeXeroPostingReleased: () => h.state.released }));
 vi.mock("@/lib/club-tax-settings", async (importActual) => ({
   clubTaxPeriodOn: ((await importActual()) as typeof import("@/lib/club-tax-settings")).clubTaxPeriodOn,
   loadClubTaxSchedule: vi.fn(async () => [{ gstRegistered: true, effectiveFrom: "2010-10-01" }]),
@@ -191,12 +194,39 @@ beforeEach(() => {
     payoutPage: [],
     returnPage: [],
     inserted: true,
+    released: true,
   });
   h.readStripeFeeTaxTreatment.mockResolvedValue("STRIPE_FEES");
   h.stripeFeeDateTaxTreatment.mockReturnValue({ registered: true, xeroTaxType: "OUTPUT2" });
   h.readStripeFeeInputGstCents.mockResolvedValue(null);
   h.createXeroSpendReceive.mockImplementation(async (body: { date: string; kind: string }) => spendDoc({ date: body.date, type: body.kind }));
   h.createXeroBankTransfer.mockImplementation(async () => transferDoc());
+});
+
+describe("the capture gate: posting is not released until the Xero sandbox capture is recorded", () => {
+  it("queues nothing though a start date is set, and reads no settings row or Stripe fact", async () => {
+    h.state.released = false;
+    h.state.evidence.set("txn_1", evidence("txn_1"));
+    h.state.feePages = [["txn_1"]];
+    expect(await poster.enqueueStripeXeroPostings()).toEqual({ outcome: "disabled" });
+    expect(h.prisma.stripeXeroPostingSettings.findUnique).not.toHaveBeenCalled();
+    expect(h.rawQueries).toHaveLength(0);
+    expect(h.startXeroSyncOperation).not.toHaveBeenCalled();
+  });
+
+  it("cancels an operation already queued as POSTING_SWITCHED_OFF, with no Xero call", async () => {
+    h.state.released = false;
+    feePosting();
+    await poster.runStripeXeroPostingOperation(claim, FEE, "post-1");
+    payoutPosting();
+    await poster.runStripeXeroPostingOperation(claim, PAYOUT, "post-2");
+    expect(cancelWrites().map(([args]) => args.data.lastErrorCode)).toEqual(["POSTING_SWITCHED_OFF", "POSTING_SWITCHED_OFF"]);
+    expect(h.getXeroLockDates).not.toHaveBeenCalled();
+    expect(h.findXeroSpendReceiveByReference).not.toHaveBeenCalled();
+    expect(h.findXeroBankTransfersByReference).not.toHaveBeenCalled();
+    expect(h.createXeroSpendReceive).not.toHaveBeenCalled();
+    expect(h.createXeroBankTransfer).not.toHaveBeenCalled();
+  });
 });
 
 describe("a reason to cancel after an earlier send whose answer was lost", () => {
@@ -494,7 +524,11 @@ describe("a payout's and a return's transfer", () => {
   it("holds a payout dated in a locked period, never sending or re-dating it", async () => {
     payoutPosting();
     h.state.lockDays = ["2026-10-31"];
-    await expect(poster.runStripeXeroPostingOperation(claim, PAYOUT, "post-2")).rejects.toMatchObject({ code: "XERO_PERIOD_LOCKED" });
+    // The stored message is shown beside Retry after the switch may have changed, so it gives both answers.
+    await expect(poster.runStripeXeroPostingOperation(claim, PAYOUT, "post-2")).rejects.toMatchObject({
+      code: "XERO_PERIOD_LOCKED",
+      message: `Period locked: this Stripe payout is dated 2026-10-30 and Xero is locked to 2026-10-31, so it was not sent. While posting is on: ${STRIPE_XERO_HELD_WHILE_ON} ${STRIPE_XERO_WHILE_OFF}`,
+    });
     expect(checkpoints()).toHaveLength(0);
     expect(h.createXeroBankTransfer).not.toHaveBeenCalled();
   });
@@ -596,6 +630,31 @@ describe("the enqueue pass", () => {
     expect(h.rawQueries).toHaveLength(1);
   });
 
+  it.each([
+    ["switched off", { postFrom: null, stripeContactId: "contact-1" }],
+    ["its start date moved past the next fee", { postFrom: day("2026-11-01"), stripeContactId: "contact-1" }],
+  ])("stops claiming when posting is %s during the pass, and rolls that claim back", async (_why, after) => {
+    feeRow("txn_1");
+    feeRow("txn_2");
+    feeRow("txn_3");
+    h.state.feePages = [["txn_1", "txn_2", "txn_3"]];
+    // The first claim commits; a save lands before the second claim's transaction reads the switch.
+    h.prisma.stripeXeroPosting.createMany.mockImplementationOnce(async () => {
+      h.state.settings = after;
+      return { count: 1 };
+    });
+    expect(await poster.enqueueStripeXeroPostings()).toMatchObject({ queued: { fees: 1, payouts: 0, payoutReturns: 0 }, stoppedBySwitch: true, truncated: false });
+    expect(h.startXeroSyncOperation).toHaveBeenCalledTimes(1);
+    expect(h.prisma.stripeXeroPosting.createMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("still claims a payout's return after the start date moved past its date: the handler would send it", async () => {
+    h.state.settings = { postFrom: day("2026-12-01"), stripeContactId: "contact-1" };
+    h.state.evidence.set("txn_fail", evidence("txn_fail", { type: "payout_failure", amountCents: 19_000, feeCents: 0, payoutId: "po_1" }));
+    h.state.returnPage = ["txn_fail"];
+    expect(await poster.enqueueStripeXeroPostings()).toMatchObject({ queued: { fees: 0, payouts: 0, payoutReturns: 1 }, stoppedBySwitch: false });
+  });
+
   it("pages fees past the ones it leaves, stops at its limit and says the rest wait", async () => {
     feeRow("txn_dispute", { reportingCategory: "dispute" });
     feeRow("txn_1");
@@ -620,6 +679,16 @@ describe("the enqueue pass", () => {
     expect(await poster.enqueueStripeXeroPostings()).toMatchObject({
       queued: { fees: poster.STRIPE_XERO_POSTING_BACKLOG_LIMIT - 1, payouts: 1, payoutReturns: 0 }, truncated: true,
     });
+  });
+
+  it("says the rest may wait when payouts fill the limit exactly, so the fees were never read", async () => {
+    paidPayout("po_1");
+    h.state.payoutPage = ["po_1"];
+    feeRow("txn_1");
+    h.state.feePages = [["txn_1"]];
+    expect(await poster.enqueueStripeXeroPostings({ limit: 1 })).toMatchObject({ queued: { fees: 0, payouts: 1, payoutReturns: 0 }, truncated: true });
+    // Only the payout page was read: neither the returns nor the fees.
+    expect(h.rawQueries).toHaveLength(1);
   });
 
   it("leaves disputes out in SQL, by reporting category and by a recorded dispute", async () => {

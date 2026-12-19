@@ -595,6 +595,7 @@ export const AUDIT_WRITE_SITES: Readonly<Record<string, AuditWriteSiteLedgerEntr
   "src/lib/stripe-webhook-service.ts::handlePaymentIntentCanceled#0": {"category":"payment","sink":"logAudit","action":"(dynamic) isAdditionalPayment ? \"booking.modification.payment.canceled\" : \"booking.payment.canceled\"","reviewed":["2581-applied"]},
   "src/lib/stripe-webhook-service.ts::handlePaymentIntentFailed#0": {"category":"payment","sink":"logAudit","action":"(dynamic) isAdditionalPayment ? \"booking.modification.payment.failed\" : \"booking.payment.failed\"","reviewed":["2581-applied"]},
   "src/lib/stripe-webhook-service.ts::refundSupersededGroupSettlementIntent#0": {"category":"payment","sink":"logAudit","action":"group.settlement.superseded_intent_refunded","reviewed":["2581-applied"]},
+  "src/lib/stripe-xero-posting-settings.ts::writeStripeXeroPostingSettings#0": {"category":"admin","sink":"auditLog.create","action":"STRIPE_XERO_POSTING_SETTINGS_SAVED"},
   "src/lib/superseded-additional-refund.ts::writeRecordsOnce#0": {"category":"payment","sink":"logAudit","action":"booking.payment.superseded_payment_refunded"},
   "src/lib/superseded-additional-refund.ts::writeRecordsOnce#1": {"category":"payment","sink":"logAudit","action":"booking.payment.superseded_refund_notice_failed"},
   "src/lib/token-email-recovery.ts::recordTokenEmailRecovery#0": {"category":"communication","sink":"createAuditLog","action":"(dynamic) TOKEN_EMAIL_RECOVERY_ACTION"},
