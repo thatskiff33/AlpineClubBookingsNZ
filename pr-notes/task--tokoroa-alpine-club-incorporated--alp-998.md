@@ -4,7 +4,7 @@
 
 ## Plan Deviation
 
-None. The failing-tests commit also carries the two `detail` to `notes` test pins the plan placed with the source commit, because they sit beside the new finder case in the same file.
+None. The failing-tests commit also carries the two `detail` to `notes` test pins the plan placed with the source commit, because they sit beside the new finder case in the same file. `size-allowances.d/alp-998-bracket-note-list.md` was added after the fast-censuses job failed: `email-message-token-contract.ts` was already over its 700-line budget, so the new type is compacted to three lines (736 to 739) and declared there.
 
 ## Concurrency And Lock Impact
 
