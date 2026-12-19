@@ -421,7 +421,7 @@ const NOT_EMAIL_TOKEN_READERS: Readonly<Record<string, string>> = {
   "src/app/(authenticated)/bookings/[id]/page.tsx":
     "Loads the map and passes it to page renderers and BookingStatusSection. Builds no email templateData.",
   "src/app/(authenticated)/bookings/[id]/_lib/booking-detail-messages.ts":
-    "Renders five member-page strings; booking-payment-cards.tsx and booking-status-banners.tsx put them on screen. Builds no email templateData.",
+    "Renders five member-page strings; booking-payment-cards.tsx, booking-status-banners.tsx, and booking-lifecycle-actions.tsx put them on screen. Builds no email templateData.",
   "src/app/(public)/pay/[token]/page.tsx":
     "Renders the payment-link sentence into a <p>. Builds no email templateData.",
   "src/app/(authenticated)/book/_hooks/use-booking-wizard.ts":
