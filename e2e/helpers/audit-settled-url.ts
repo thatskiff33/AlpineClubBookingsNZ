@@ -30,7 +30,9 @@ type SettledAudit<R> =
 // old page and partly the new one, so that attempt is discarded, whether it
 // succeeded or threw, and the audit runs again at the new URL. A page still
 // moving after the last retry returns an error naming every URL it was seen
-// on, ending at `url`, which the fixture reports like any other audit error.
+// on, ending at `url`, which the fixture reports like any other audit error,
+// unless its last move took it off the web: that is `notAuditable`, as on any
+// attempt.
 // A closed page returns `closed` only when there is nothing to keep: the audit
 // threw, or the page moved and cannot be audited again.
 export async function auditSettledUrl<R>(
