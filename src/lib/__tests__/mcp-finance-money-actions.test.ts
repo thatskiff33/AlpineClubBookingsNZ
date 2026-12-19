@@ -291,6 +291,12 @@ describe("list_payments", () => {
   // booking's cancellation did not return. The AI-app payment shape does not:
   // the lane's choice, the more private and reversible option, not an owner
   // decision. A shape that named it would send it to the AI provider.
+  //
+  // Limit: the service's answer is mocked, so this proves only that this key
+  // and this value are absent. A differently named key that the shape let
+  // through would not be caught here. (A check against the shape's own key list
+  // would not close the gap: it moves with the shape.) The diagnostics absence
+  // test builds a real row and does not have this gap.
   it("MUTATION: never carries the applied credit a cancellation kept", async () => {
     const [row] = PAYMENTS_BODY.data;
     const body = {
