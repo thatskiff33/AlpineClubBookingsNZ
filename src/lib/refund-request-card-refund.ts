@@ -15,7 +15,9 @@
  * the row here, as the cancellation does:
  *
  * - every slice made: the row is closed `SUCCEEDED`, only on the plan sent
- *   (`closeDoorRow`, `closePrePersistedRefundRow`);
+ *   (`closeDoorRow`, `closePrePersistedRefundRow`), each slice marked with the
+ *   refund that made it in the same write (#5877 review M1), so that refund is
+ *   never read as another, newer appeal's of the same amount;
  * - a slice refused: the row stays open, re-planned on the refused slices'
  *   next keys, and the officers are alerted once
  *   (`keepRefusedPrePersistedRefundOwed`);
@@ -116,7 +118,8 @@ export async function settleRefundRequestCardRefundRow({
         format,
         context: { refundRequestId },
       },
-      async (key) => (await closePrePersistedRefundRow({ idempotencyKey: key, sentPlan: plan })).count === 1,
+      // #5877 review M1: each slice marked with the refund that made it, in the close's own compare-and-set.
+      async (key) => (await closePrePersistedRefundRow({ idempotencyKey: key, sentPlan: plan, madeBy: attempt.refunds })).count === 1,
     );
   } catch (err) {
     logger.error({ err, refundRequestId, bookingId }, "Failed to settle an approved appeal's card refund row after its inline attempt; the recovery runner replays it");

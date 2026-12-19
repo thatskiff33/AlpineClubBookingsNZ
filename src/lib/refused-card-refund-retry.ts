@@ -45,7 +45,7 @@ import logger from "@/lib/logger";
 import { cardRefundSliceFailedRefundIds, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import { alertPaymentRecoveryOfficers } from "@/lib/payment-recovery-alert";
 import { UNTOUCHED_PRE_PERSISTED_ROW } from "@/lib/payment-recovery-constants";
-import { buildBookingCancellationRefundIdempotencyKey, nextRefusedRefundKeySuffix } from "@/lib/payment-recovery-keys";
+import { buildBookingCancellationRefundIdempotencyKey, isRefundRequestRefundRecoveryKey, nextRefusedRefundKeySuffix } from "@/lib/payment-recovery-keys";
 import { isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 import { PartialRefundError, type RefundAllocationSlice } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
@@ -536,8 +536,10 @@ async function markResentSlices(
   operation: Pick<PaymentRecoveryOperation, "id" | "idempotencyKey">,
   plan: ReadonlyArray<RefundAllocationSlice>,
   answered: ReadonlyArray<AnsweredRefund>,
+  /** #5877 review M1: an approved appeal's row marks every slice this attempt made, as its inline close does. */
+  everyMade = false,
 ): Promise<void> {
-  const resent = plan.map((slice) => !slice.madeRefundId && cardRefundSliceFailedRefundIds(operation, slice).length > 0);
+  const resent = plan.map((slice) => !slice.madeRefundId && (everyMade || cardRefundSliceFailedRefundIds(operation, slice).length > 0));
   if (!resent.includes(true)) return; // nothing re-sent: not even the answers are read
   const made = planAfterAttempt(plan, answered);
   const marked = plan.map((slice, index) => {
@@ -575,7 +577,8 @@ async function moveRefusedSlicesOrMarkResent(
 
 /**
  * The recovery runner's refund of a frozen plan. Returns when Stripe made every
- * slice, each slice sent for a failed refund marked with the refund it made
+ * slice, each slice sent for a failed refund - and, on an approved appeal's
+ * row, every slice (#5877 review M1) - marked with the refund it made
  * (`markResentSlices`); otherwise moves what it refused to fresh keys and throws, so the
  * attempt fails and is retried (or, retries spent, dies owed).
  *
@@ -625,7 +628,10 @@ export async function refundPlanOrRetryRefusals({
   }
   const refused = refusedRefundSlices(answered);
   if (refused.length === 0) {
-    await markResentSlices(operation, plan, answered);
+    // #5877 review M1 (ALP-921): an approved appeal's row is written before Stripe answers, so another appeal's
+    // row of the same charge and amount can be raised while this refund is in flight. Marked, this refund fills
+    // this row's slice, never that newer row's (`attributeRecordedRefunds`). The other doors' rows are unchanged.
+    await markResentSlices(operation, plan, answered, isRefundRequestRefundRecoveryKey(operation.idempotencyKey));
     return plan[0]?.madeRefundId ?? answered[0]?.refundId ?? null;
   }
   await alertIfFirst(await moveRefusedSlicesOrMarkResent(operation, plan, answered), answered);

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { parseJsonRequestBody } from "@/lib/api-json";
-import { PaymentSource } from "@prisma/client";
+import { PaymentSource, type Prisma } from "@prisma/client";
 import { bookingOwner } from "@/lib/booking-owner";
 import { requireAdmin } from "@/lib/session-guards";
 import { transactionContendedResponse } from "@/lib/transaction-contended-response";
@@ -155,6 +155,32 @@ export async function PUT(
     // a 50 task OPEN), and (#4124) of card refunds still owed. Read under
     // `lock(1)` and the Payment row; claimed in the same transaction.
     const journal = await resolveBookingMoneyPostingContext(); // #4516 (`INV-LOCK-004`): before the transaction
+    // #1792: resolve the member email BEFORE the audit so the notify choice can
+    // be recorded honestly. Only stamp notifyMember:false when there was an
+    // email to suppress; otherwise there was nothing to opt out of.
+    const memberEmail = bookingOwner(booking).member.email || refundRequest.member.email;
+    const notifyAuditFields =
+      memberEmail && notifyMember === false ? { notifyMember: false } : {};
+    // #5877 review M2: the approval's audit row is written in the claim's own
+    // transaction, so a crash after the commit - before Stripe is asked, its
+    // refund then made by the recovery runner - still leaves the approval on
+    // the audit log. What Stripe then made or left unmade is the card refund's
+    // recovery row's (or the organiser-card debt's) to record, not this row's.
+    const auditApproval = (tx: Prisma.TransactionClient, metadata: Record<string, unknown>) =>
+      createAuditLog({
+        action: "refund-request.approve",
+        memberId: session.user.id,
+        targetId: id,
+        subjectMemberId: bookingOwner(booking).memberId,
+        entityType: "RefundRequest",
+        entityId: id,
+        category: "payment",
+        outcome: "success",
+        summary: "Refund appeal approved",
+        details: `Approved refund appeal for ${money.cents(approvedAmountCents)} on booking ${booking.id}`,
+        metadata: { bookingId: booking.id, approvedAmountCents, ...metadata, ...notifyAuditFields },
+        ipAddress: getClientIp(req),
+      }, tx);
     const notesEachRefund = await notesEachCardRefund(payment); // #4312: the replay notes each refund it makes; read before the row is written
     const capped = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
@@ -223,6 +249,8 @@ export async function PUT(
           childPayment: lockedPayment,
           amountCents: approvedAmountCents,
         });
+        // #3956: refunded to the group organiser's card through this debt.
+        await auditApproval(tx, { bankTransferCents: 0, organiserCardRefundOperationId: debt.id });
         return {
           kind: "claimed" as const,
           refundPlan: [],
@@ -301,6 +329,8 @@ export async function PUT(
       // #4516 (M4c): the card part's concession and its R05, under the lock(1) and Payment row held above.
       await postRefundObligation(tx, journal, { bookingId: booking.id, scope: "refund-request", id, amountCents: plan.plannedAmountCents,
         origin: "OFFICER", actorMemberId: session.user.id, debtorRead: "booking-row", concession: true });
+      // #3827 (D-3813-7): the part raised as a bank-transfer officer task; the card part, owed on its row from here.
+      await auditApproval(tx, { bankTransferCents, cardRefundPlannedCents: plan.plannedAmountCents });
       return {
         kind: "claimed" as const,
         refundPlan: plan.slices,
@@ -474,6 +504,9 @@ export async function PUT(
     // refund row, once Stripe has answered. #4312 (`INV-ADDPAY-047`): on a bank
     // transfer each refund the attempt made is noted on its own record, and
     // the recovery replay notes those it makes (`queueRefundRequestCardNotes`).
+    // #5877 review M2: on a card payment the replay queues the card part's note
+    // too, sized by what Stripe has made, so a crash before this line loses no
+    // note; the two collide on one row (`replayNotingEachRefund`).
     const cardNoteCents = organiserChildDebtId ? 0 : approvedAmountCents - bankTransferCents;
     try {
       const queuedCreditNote = organiserChildDebtId
@@ -495,10 +528,6 @@ export async function PUT(
       );
     }
 
-    // #1792: resolve the member email BEFORE the audit so the notify choice can
-    // be recorded honestly. Only stamp notifyMember:false when there was an
-    // email to suppress; otherwise there was nothing to opt out of.
-    const memberEmail = bookingOwner(booking).member.email || refundRequest.member.email;
     // #3369: the owner where there is a member to name, and otherwise the
     // person who ASKED for the refund — who is always a member, because
     // `RefundRequest.memberId` is the requester and stays required. A school's
@@ -507,34 +536,6 @@ export async function PUT(
       (bookingOwner(booking).member.email
         ? bookingOwner(booking).member.id
         : refundRequest.member.id) ?? refundRequest.member.id;
-    const notifyAuditFields =
-      memberEmail && notifyMember === false ? { notifyMember: false } : {};
-
-    await createAuditLog({
-      action: "refund-request.approve",
-      memberId: session.user.id,
-      targetId: id,
-      subjectMemberId: bookingOwner(booking).memberId,
-      entityType: "RefundRequest",
-      entityId: id,
-      category: "payment",
-      outcome: "success",
-      summary: "Refund appeal approved",
-      details: `Approved refund appeal for ${money.cents(approvedAmountCents)} on booking ${booking.id}`,
-      metadata: {
-        bookingId: booking.id,
-        approvedAmountCents,
-        // #3827 (D-3813-7): the part raised as a bank-transfer officer task.
-        bankTransferCents,
-        // #3956: refunded to the group organiser's card through this debt.
-        ...(organiserChildDebtId
-          ? { organiserCardRefundOperationId: organiserChildDebtId, organiserCardRefundMade: organiserCardRefundMade }
-          : {}),
-        ...cardRefund, // #4117: what the card refund left unmade; the list reads it when no row was written
-        ...notifyAuditFields,
-      },
-      ipAddress: getClientIp(req),
-    });
 
     // #3956: where the refund goes to the organiser's card, the joiner is told
     // so - made, or on its way while Stripe has not answered.

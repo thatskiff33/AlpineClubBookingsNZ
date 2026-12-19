@@ -69,6 +69,19 @@ describe("closePrePersistedRefundRow (#4144)", () => {
     expect(closeArgs().data).toMatchObject({ status: "SUCCEEDED", nextRetryAt: null, lastError: null, processingStartedAt: null });
   });
 
+  it("MUTATION (#5877 M1): given Stripe's answers, the same compare-and-set marks each made slice with its refund", async () => {
+    const answer = (slice: RefundAllocationSlice, refundId: string) => ({ status: "succeeded", slice, refundId, paymentIntentId: "pi_1" });
+    await closePrePersistedRefundRow({ idempotencyKey: "op_key", sentPlan: [a, b], madeBy: [answer(a, "re_a"), answer(b, "re_b")] });
+    expect(updateMany).toHaveBeenCalledTimes(1);
+    expect(closeArgs().where).toEqual({ idempotencyKey: "op_key", status: { not: "SUCCEEDED" }, allocationPlan: { equals: [a, b] } });
+    expect(closeArgs().data).toMatchObject({ status: "SUCCEEDED", allocationPlan: [{ ...a, madeRefundId: "re_a" }, { ...b, madeRefundId: "re_b" }] });
+  });
+
+  it("without answers the plan is left as sent", async () => {
+    await closePrePersistedRefundRow({ idempotencyKey: "op_key", sentPlan: [a] });
+    expect(closeArgs().data).not.toHaveProperty("allocationPlan");
+  });
+
   it("an empty plan is a row raised with none, as the enqueue stores it", async () => {
     await closePrePersistedRefundRow({ idempotencyKey: "op_key", sentPlan: [] });
     // `toBe`: DbNull has no fields of its own, so a structural match would accept any value.

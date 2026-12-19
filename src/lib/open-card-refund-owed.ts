@@ -461,7 +461,11 @@ export function operationWindowTakes(
  * inline refund carries only the remainder, or marks what was made - an edit's
  * enqueues the amount less what was made; and a cancellation and (since
  * ALP-921) an approved refund request persist their plan before their first
- * Stripe call, then mark each slice made (#4102).
+ * Stripe call. A cancellation marks the slices made only when the attempt
+ * fails partway or is refused (#4102); an approved refund request marks every
+ * slice made, on any outcome - its inline close and its runner's success write
+ * the mark (#5877 review M1), as another appeal's row of the same charge and
+ * amount can be raised while its refund is in flight.
  *
  * A MARKED SLICE (`madeRefundId`, #4083, #4102) is filled first, by the
  * recorded refund with exactly that Stripe id, whenever Stripe made it - a

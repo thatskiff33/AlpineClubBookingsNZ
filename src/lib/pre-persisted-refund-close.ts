@@ -40,7 +40,7 @@ import logger from "@/lib/logger";
 import { isUntouchedPrePersistedRow } from "@/lib/payment-recovery-constants";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
-import { sentPlanRowWhere, untouchedPrePersistedRowWhere } from "@/lib/refused-card-refund-retry";
+import { planAfterAttempt, sentPlanRowWhere, untouchedPrePersistedRowWhere } from "@/lib/refused-card-refund-retry";
 
 type CloseStore = Prisma.TransactionClient | typeof prisma;
 
@@ -52,19 +52,33 @@ export type DoorCloseArgs = {
   store?: CloseStore;
 };
 
-/** The one `SUCCEEDED` close of a door's own pre-persisted row, fenced as above. */
+/**
+ * The one `SUCCEEDED` close of a door's own pre-persisted row, fenced as above.
+ *
+ * ALP-921 (#5877 review M1): given the answers Stripe made the sent plan with
+ * (`madeBy`), the same compare-and-set marks each made slice with its refund
+ * (`madeRefundId`, `planAfterAttempt`), so "Refunds owed" fills the slice with
+ * exactly that refund (`attributeRecordedRefunds`). Unmarked, a closed row's
+ * refund is matched by amount to the NEWEST row with a same-sized slice raised
+ * before Stripe made it - another appeal's row written while this refund was in
+ * flight - which then reads as paid while its own refund is unmade.
+ */
 export async function closePrePersistedRefundRow({
   idempotencyKey,
   sentPlan,
+  madeBy,
   untouchedOnly = false,
   store = prisma,
 }: DoorCloseArgs & {
   /** #4126: close only a row no worker has touched (the late-capture approval). */
   untouchedOnly?: boolean;
+  /** ALP-921: Stripe's answers to the sent plan, marked on the row as it closes. Omitted, the plan is left as sent. */
+  madeBy?: ReadonlyArray<Parameters<typeof planAfterAttempt>[1][number]>;
 }): Promise<Prisma.BatchPayload> {
   return store.paymentRecoveryOperation.updateMany({
     where: untouchedOnly ? untouchedPrePersistedRowWhere(idempotencyKey, sentPlan) : sentPlanRowWhere(idempotencyKey, sentPlan),
     data: {
+      ...(madeBy ? { allocationPlan: planAfterAttempt(sentPlan, madeBy) as unknown as Prisma.InputJsonValue } : {}),
       status: PaymentRecoveryOperationStatus.SUCCEEDED,
       nextRetryAt: null,
       lastError: null,

@@ -636,6 +636,7 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
         expect.objectContaining({
           metadata: expect.objectContaining({ approvedAmountCents: 2500, bankTransferCents: 2500 }),
         }),
+        expect.anything(), // #5877 review M2: in the claim's transaction
       );
     });
 
@@ -735,6 +736,7 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
       );
       expect(mocks.createAuditLog).toHaveBeenCalledWith(
         expect.objectContaining({ metadata: expect.objectContaining({ bankTransferCents: 0 }) }),
+        expect.anything(),
       );
     });
 
@@ -1042,7 +1044,14 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
       expect(status).toBe(200);
       const told = { cardRefundOwedCents: owed, cardRefundQueued: true, cardRefundRefusedCents: refused, cardRefundUnansweredCents: unanswered };
       expect(body).toMatchObject(told);
-      expect(mocks.createAuditLog).toHaveBeenCalledWith(expect.objectContaining({ metadata: expect.objectContaining(told) }));
+      // #5877 review M2: the audit row is the claim's, written before Stripe is asked: it records the card part
+      // planned, and what Stripe then made or left unmade is the row's to record.
+      expect(mocks.createAuditLog).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ metadata: expect.objectContaining({ cardRefundPlannedCents: 2500, bankTransferCents: 0 }) }),
+        expect.anything(),
+      );
+      expect(mocks.createAuditLog.mock.invocationCallOrder[0]).toBeLessThan(mocks.refundPaymentTransactions.mock.invocationCallOrder[0]!);
+      expect(JSON.stringify(mocks.createAuditLog.mock.calls)).not.toContain("cardRefundOwedCents");
       expect(JSON.stringify(mocks.createAuditLog.mock.calls)).not.toContain("cardRefundUnqueued");
       // The refund is owed on the row and will be made, so the card part's note queues whole, as before.
       expect(mocks.enqueueXeroRefundCreditNoteOperation).toHaveBeenCalledWith("payment_1", 2500, expect.anything());

@@ -2302,7 +2302,7 @@ async function processBookingModificationRefundOperation(
   // Round 7 (#4104): any other row notes a late capture's refund, and one its slice sent again for a failure noted on its
   // own record (the slice marked made with it) - `charge.refunded`'s rule for the same refund (`queueAnsweringRefundNotes`).
   const notesEachRefund = refundRequestRecoveryNotesEachRefund(operation);
-  const notes = { paymentId: operation.paymentId, operationId: operation.id, notesEachRefund, plan };
+  const notes = { paymentId: operation.paymentId, operationId: operation.id, notesEachRefund, plan, cardPart: isRefundRequestRefundRecoveryKey(operation.idempotencyKey) }; // #5877 M2
   const refundId = await replayNotingEachRefund(notes, (send) => refundPlanOrRetryRefusals({ operation, plan, format, refund: (allocation) =>
     send(() => refundPaymentTransactions({
       format,

@@ -52,7 +52,9 @@ describe("settleRefundRequestCardRefundRow", () => {
       expect.any(Function),
     );
     // MUTATION: closing with no `sentPlan` (an unfenced close) would mark a row a later failure re-planned as paid.
-    expect(helpers.closeRow).toHaveBeenCalledExactlyOnceWith({ idempotencyKey: key, sentPlan: plan });
+    // MUTATION (#5877 M1): closing without Stripe's answers leaves the slices unmarked, and a newer appeal's row of the
+    // same charge and amount then takes this refund as its own.
+    expect(helpers.closeRow).toHaveBeenCalledExactlyOnceWith({ idempotencyKey: key, sentPlan: plan, madeBy: [made(a), made(b)] });
     expect(helpers.markAttempt).not.toHaveBeenCalled();
     expect(helpers.recordError).not.toHaveBeenCalled();
   });

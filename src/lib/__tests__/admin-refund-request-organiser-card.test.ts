@@ -220,10 +220,11 @@ describe("approving a refund appeal on a booking the group organiser paid for by
           approvedAmountCents: 5_000,
           bankTransferCents: 0,
           organiserCardRefundOperationId: "debt_1",
-          organiserCardRefundMade: true,
         }),
       }),
+      expect.anything(), // #5877 review M2: written in the claim's transaction, before the refund is run
     );
+    expect(mocks.createAuditLog.mock.invocationCallOrder[0]).toBeLessThan(mocks.runOrganiserChildRefundDebtNow.mock.invocationCallOrder[0]!);
   });
 
   it("tells the joiner the refund went to the organiser's card, and the organiser that it is being refunded to theirs", async () => {

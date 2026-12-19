@@ -146,7 +146,8 @@ export async function queueRefundRequestCardNotes(params: {
   payment: { id: string; source: PaymentSource };
   cardNoteCents: number;
   plan: ReadonlyArray<{ madeRefundId?: string }>;
-  createdByMemberId: string;
+  /** The approving officer; omitted by the recovery replay (#5877 review M2). */
+  createdByMemberId?: string;
   /**
    * ALP-921: the answer the approval read before it wrote its recovery row, so
    * the row and these notes agree even if the cutover marker finishes while
@@ -161,6 +162,26 @@ export async function queueRefundRequestCardNotes(params: {
   const made = params.plan.flatMap((slice) => (slice.madeRefundId ? [slice.madeRefundId] : []));
   const queued = await queueCardRefundOwnNotes({ paymentId: params.payment.id, stripeRefundIds: made, createdByMemberId: params.createdByMemberId });
   return { queueOperationId: queued[0] ?? null };
+}
+
+/**
+ * #5877 review M2 (ALP-921): the card part's one note, from the recovery
+ * replay of an approved appeal's row on a card payment. The row is written in
+ * the approval's claim, before Stripe is asked, so a crash after that commit
+ * leaves the runner to make the refund - and the approval's own note
+ * (`queueRefundRequestCardNotes`) unqueued. The replay asks for it once it has
+ * made a refund. A card payment's note is sized by what Stripe has refunded
+ * less what notes already cover, and keyed on that total
+ * (`enqueueXeroRefundCreditNoteOperation`), so a replay after the approval
+ * queued it, or a second replay, finds nothing more to note or the same row.
+ * Only a card payment: an older bank-transfer approval's single note is not
+ * sized that way, and since the cutover a bank transfer's replay notes each
+ * refund (`notesEachRefund`).
+ */
+async function queueRefundRequestCardPartNote(paymentId: string, cardNoteCents: number): Promise<void> {
+  const payment = await prisma.payment.findUnique({ where: { id: paymentId }, select: { id: true, source: true } });
+  if (payment?.source !== PaymentSource.STRIPE) return;
+  await queueRefundRequestCardNotes({ payment, cardNoteCents, plan: [], notesEachRefund: false });
 }
 
 /**
@@ -184,12 +205,24 @@ export async function queueRefundRequestCardNotes(params: {
  * late capture's or that its slices sent again for an own-noted failure
  * (`queueAnsweringRefundNotes`), by the rule `charge.refunded` applies to the
  * same refund - so the two writers never disagree.
+ *
+ * An approved appeal's row on a card payment (`cardPart`, #5877 review M2)
+ * also asks for the card part's one note (`queueRefundRequestCardPartNote`),
+ * sized at the plan's total, once any refund is made.
  */
 export async function replayNotingEachRefund<T>(
-  input: { paymentId: string; operationId: string; notesEachRefund: boolean; plan: ReadonlyArray<{ madeRefundId?: string }> },
+  input: {
+    paymentId: string;
+    operationId: string;
+    notesEachRefund: boolean;
+    plan: ReadonlyArray<{ madeRefundId?: string; amountCents?: number }>;
+    /** #5877 review M2: an approved appeal's row whose approval left its card part's one note (not `notesEachRefund`). */
+    cardPart?: boolean;
+  },
   run: (send: SendNotingRefunds) => Promise<T>,
   queue: typeof queueCardRefundOwnNotes = queueCardRefundOwnNotes,
   queueAnswering: typeof queueAnsweringRefundNotes = queueAnsweringRefundNotes,
+  queueCardPart: typeof queueRefundRequestCardPartNote = queueRefundRequestCardPartNote,
 ): Promise<T> {
   const ids = input.plan.flatMap((slice) => (slice.madeRefundId ? [slice.madeRefundId] : []));
   const made = (refunds: ReadonlyArray<MadeRefund>) => {
@@ -213,6 +246,12 @@ export async function replayNotingEachRefund<T>(
       await (input.notesEachRefund ? queue : queueAnswering)({ paymentId: input.paymentId, stripeRefundIds: ids }).catch((err: unknown) =>
         logger.error({ err, operationId: input.operationId, paymentId: input.paymentId }, "Could not queue the Xero notes of a recovery replay's card refunds (#4312)"),
       );
+      if (input.cardPart && !input.notesEachRefund) {
+        const cents = input.plan.reduce((sum, slice) => sum + (slice.amountCents ?? 0), 0);
+        await queueCardPart(input.paymentId, cents).catch((err: unknown) =>
+          logger.error({ err, operationId: input.operationId, paymentId: input.paymentId }, "Could not queue the Xero note of an approved appeal's card refund after its recovery replay (#5877)"),
+        );
+      }
     }
   }
 }

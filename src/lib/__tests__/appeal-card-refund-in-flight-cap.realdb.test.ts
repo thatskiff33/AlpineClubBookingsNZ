@@ -11,6 +11,10 @@
  * - Case A: a second appeal on the same card payment is approved while the first's refund is held.
  * - Case B: a disputed card payment's cancellation hand-back (`cancelRefundDisposition` hands a disputed capture to
  *   the treasurer), dismissed, the dispute then won, is reopened while the appeal's refund is held.
+ * - M1 (#5877 review): two equal appeals, the first's refund made after the second's row was raised; the cap read
+ *   while the second is held, between the first's refund being recorded and its row closing, and after.
+ * - L4 and M2 (#5877 review): the runner's same-key call held while the inline attempt closes the row; and the
+ *   card part's Xero note when only the runner makes the refund.
  *
  * Before the fix both readers counted the held refund's cash as free and promised it again. Now each is refused and
  * nothing is raised. The rest prove the money goes back exactly once: a refund Stripe makes (row closed, refunded
@@ -90,35 +94,77 @@ async function putApproval(requestId: string, cents: number): Promise<{ status: 
 
 type RefundArgs = Parameters<NonNullable<typeof stripeRaceHooks.refund>>[0];
 
-/** Stripe's answer for one key: the same refund id for the same key, as Stripe replays an idempotent request. */
-const stripeRefund = (args: RefundArgs, status = "succeeded") => ({
-  id: `re_${args.idempotencyKey}`.slice(0, 200), object: "refund", amount: args.amountCents, currency: "nzd", status,
-  created: 1_782_864_000, payment_intent: args.paymentIntentId, charge: `ch_${args.paymentIntentId}`, metadata: args.metadata ?? {},
-});
+/** When Stripe made each key's refund, in whole seconds: a replay of the key is answered with the original. */
+const madeAtByKey = new Map<string, number>();
 
 /**
- * Stripe holding its answer to the first call for `requestId` until `release()`; `reached` resolves once that call
- * is in flight. Every other call, including a replay of the same key, is answered at once. `calls` lists the keys.
+ * Stripe's answer for one key: the same refund id, and the same `created`, for the same key, as Stripe replays an
+ * idempotent request. #5877 review M1: `created` follows the order the calls are answered in, on the clock the rows'
+ * `createdAt` is stamped by (the host's; the test's own clock is frozen), so a refund answered after another appeal's
+ * row was raised reads as made after it, and a wrong attribution can show.
  */
-function holdFirstRefundOf(requestId: string, status = "succeeded") {
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => { release = resolve; });
-  let reachedResolve!: () => void;
-  const reached = new Promise<void>((resolve) => { reachedResolve = resolve; });
+async function stripeRefund(args: RefundArgs, status = "succeeded") {
+  const key = args.idempotencyKey ?? "";
+  if (!madeAtByKey.has(key)) {
+    const [{ seconds }] = await prisma.$queryRaw<[{ seconds: number }]>`SELECT floor(extract(epoch FROM clock_timestamp()))::int AS seconds`;
+    madeAtByKey.set(key, seconds);
+  }
+  return {
+    id: `re_${key}`.slice(0, 200), object: "refund", amount: args.amountCents, currency: "nzd", status,
+    created: madeAtByKey.get(key), payment_intent: args.paymentIntentId, charge: `ch_${args.paymentIntentId}`, metadata: args.metadata ?? {},
+  };
+}
+
+type Hold = { reached: Promise<void>; release: () => void };
+
+/**
+ * Stripe's refund calls, each answered at once unless a hold is waiting for it: `hold(fragment)` holds the NEXT call
+ * whose key contains `fragment` until `release()`, and `reached` resolves once that call is in flight. A key's first
+ * answer fixes its `created`, so a held call is made when it is released. `calls` lists every key asked.
+ */
+function refundGates(status = "succeeded") {
+  const waiting: Array<{ fragment: string; arrive: () => void; gate: Promise<void> }> = [];
   const calls: string[] = [];
-  let held = false;
   stripeRaceHooks.refund = async (args) => {
     const key = args.idempotencyKey ?? "";
     calls.push(key);
-    if (!held && key.includes(requestId)) {
-      held = true;
-      reachedResolve();
-      await gate;
+    const index = waiting.findIndex((each) => key.includes(each.fragment));
+    if (index >= 0) {
+      const [hold] = waiting.splice(index, 1);
+      hold!.arrive();
+      await hold!.gate;
     }
     return stripeRefund(args, status);
   };
-  return { release, reached, calls };
+  return {
+    calls,
+    hold(fragment: string): Hold {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      let arrive!: () => void;
+      const reached = new Promise<void>((resolve) => { arrive = resolve; });
+      waiting.push({ fragment, arrive, gate });
+      return { reached, release };
+    },
+  };
 }
+
+/** Stripe holding its answer to the first call for `requestId`; every other call, a replay of its key included, is answered at once. */
+function holdFirstRefundOf(requestId: string, status = "succeeded") {
+  const gates = refundGates(status);
+  return { ...gates.hold(requestId), calls: gates.calls };
+}
+
+/** The approval cap's ceiling for the payment, read as the next approval would read it (`refundAppealApprovalCeiling`). */
+async function ceiling(bookingId: string): Promise<number> {
+  const { refundAppealApprovalCeiling } = await import("@/lib/edit-refund-hand-back");
+  const paid = await payment(bookingId);
+  return prisma.$transaction(async (tx) => (await refundAppealApprovalCeiling(tx, { id: paid.id, bookingId })).ceilingCents);
+}
+
+/** The card refund notes queued on the payment. */
+const cardNotes = async (bookingId: string) =>
+  prisma.xeroSyncOperation.findMany({ where: { localModel: "Payment", localId: (await payment(bookingId)).id, entityType: "CREDIT_NOTE" }, select: { requestPayload: true } });
 
 const payment = (bookingId: string) =>
   prisma.payment.findUniqueOrThrow({ where: { bookingId }, select: { id: true, amountCents: true, refundedAmountCents: true } });
@@ -259,10 +305,8 @@ async function promised(bookingId: string): Promise<number> {
     expect(await prisma.paymentRefund.count({ where: { payment: { bookingId } } })).toBe(1);
     expect(await payment(bookingId)).toMatchObject({ refundedAmountCents: 25_000 });
     expect(await owed(bookingId)).toEqual({ heldCashCents: PAID_CENTS - 25_000, refundsOwedCents: 0 });
-    // One Xero note for the card part: the approval's. A card payment's replay queues none of its own.
-    const paid = await payment(bookingId);
-    const notes = await prisma.xeroSyncOperation.findMany({ where: { localModel: "Payment", localId: paid.id, entityType: "CREDIT_NOTE" }, select: { requestPayload: true } });
-    expect(notes).toHaveLength(1);
+    // One Xero note for the card part: the replay's and the approval's ask for the same note (#5877 review M2).
+    expect(await cardNotes(bookingId)).toHaveLength(1);
   }, 300_000);
 
   it("Stripe refuses the appeal's refund: the approval stands and the amount is still owed once, on its next key", async () => {
@@ -306,5 +350,134 @@ async function promised(bookingId: string): Promise<number> {
     stripeRaceHooks.refund = async (args) => stripeRefund(args);
     expect((await putApproval(appeal, 10_000)).status).toBe(200);
     expect(await payment(bookingId)).toMatchObject({ refundedAmountCents: 10_000 });
+  }, 300_000);
+  // #5877 review M1: two appeals of the same amount on one charge hold the same slice. The first's refund, made
+  // after the second's row was raised, must stay the first's: read as the second's, the second reads as paid while
+  // its own refund is unmade, and the cap frees its cash for a third appeal.
+  it("M1: two equal appeals, the first's refund made after the second's row: the cap still counts the second, and a third is refused", async () => {
+    const bookingId = await cardBooking();
+    await prisma.booking.update({ where: { id: bookingId }, data: { status: "CANCELLED" } });
+    const appealA = await fileAppeal(bookingId, "a", 15_000);
+    const appealB = await fileAppeal(bookingId, "b", 15_000);
+    const appealC = await fileAppeal(bookingId, "c", 25_000);
+    const gates = refundGates();
+    const heldA = gates.hold(appealA);
+    const heldB = gates.hold(appealB);
+
+    const approvalA = putApproval(appealA, 15_000);
+    await heldA.reached;
+    const approvalB = putApproval(appealB, 15_000);
+    await heldB.reached;
+    expect(await recoveryRow(appealB)).toMatchObject({ status: "PENDING", amountCents: 15_000 });
+    expect(await ceiling(bookingId)).toBe(10_000);
+
+    // A's refund is recorded, then its close is held: the capped read between the two.
+    const close = await import("@/lib/pre-persisted-refund-close");
+    const realClose = close.closePrePersistedRefundRow;
+    let closing!: () => void;
+    const closeReached = new Promise<void>((resolve) => { closing = resolve; });
+    let letClose!: () => void;
+    const closeGate = new Promise<void>((resolve) => { letClose = resolve; });
+    const closeSpy = vi.spyOn(close, "closePrePersistedRefundRow").mockImplementationOnce(async (args) => {
+      closing();
+      await closeGate;
+      return realClose(args);
+    });
+    try {
+      heldA.release();
+      await closeReached;
+      expect(await payment(bookingId)).toMatchObject({ refundedAmountCents: 15_000 });
+      expect(await recoveryRow(appealA)).toMatchObject({ status: "PENDING" });
+      expect(await ceiling(bookingId)).toBe(10_000);
+      letClose();
+      expect((await approvalA).status).toBe(200);
+    } finally {
+      closeSpy.mockRestore();
+    }
+
+    // A's row closes marked with its refund, so B, still held, still owes its $150.00.
+    const rowA = await recoveryRow(appealA);
+    expect(rowA).toMatchObject({ status: "SUCCEEDED" });
+    expect((rowA!.allocationPlan as Array<{ madeRefundId?: string }>).every((slice) => slice.madeRefundId)).toBe(true);
+    expect(await ceiling(bookingId)).toBe(10_000);
+    expect(await owed(bookingId)).toEqual({ heldCashCents: PAID_CENTS - 30_000, refundsOwedCents: 15_000 });
+    const answerC = await putApproval(appealC, 25_000);
+    expect(answerC.status).toBe(400);
+    expect(answerC.body.error).toContain("exceeds maximum refundable of $100.00");
+    expect(await recoveryRow(appealC)).toBeNull();
+
+    heldB.release();
+    expect((await approvalB).status).toBe(200);
+    expect(await payment(bookingId)).toMatchObject({ refundedAmountCents: 30_000 });
+    expect(await owed(bookingId)).toEqual({ heldCashCents: PAID_CENTS - 30_000, refundsOwedCents: 0 });
+    expect(await promised(bookingId)).toBe(30_000);
+  }, 300_000);
+
+  // #5877 review L4: the other ordering of the runner against the inline attempt. The runner's call is held, the
+  // inline answer lands first and closes the row while the runner still holds its claim; the runner's answer then
+  // arrives, and neither its mark nor its fenced completion writes anything.
+  it("L4: the inline attempt closes the row while the runner's same-key call is held; the runner then writes nothing", async () => {
+    const bookingId = await cardBooking();
+    await prisma.booking.update({ where: { id: bookingId }, data: { status: "CANCELLED" } });
+    const appeal = await fileAppeal(bookingId, "1", 25_000);
+    const gates = refundGates();
+    const inline = gates.hold(appeal);
+    const approval = putApproval(appeal, 25_000);
+    await inline.reached;
+
+    const runnerCall = gates.hold(appeal);
+    const { processPaymentRecoveryOperations } = await import("@/lib/payment-recovery");
+    const runner = processPaymentRecoveryOperations({ limit: 50 });
+    await runnerCall.reached;
+    expect(await prisma.paymentRecoveryOperation.findUniqueOrThrow({ where: { idempotencyKey: buildRefundRequestRefundRecoveryIdempotencyKey(appeal) }, select: { status: true } }))
+      .toEqual({ status: "PROCESSING" });
+
+    inline.release();
+    expect((await approval).status).toBe(200);
+    const closed = await prisma.paymentRecoveryOperation.findUniqueOrThrow({ where: { idempotencyKey: buildRefundRequestRefundRecoveryIdempotencyKey(appeal) } });
+    expect(closed).toMatchObject({ status: "SUCCEEDED", processingStartedAt: null });
+
+    runnerCall.release();
+    await runner;
+    expect(await prisma.paymentRecoveryOperation.findUniqueOrThrow({ where: { idempotencyKey: buildRefundRequestRefundRecoveryIdempotencyKey(appeal) } })).toEqual(closed);
+    const keys = gates.calls.filter((key) => key.includes(appeal));
+    expect(keys).toHaveLength(2);
+    expect(new Set(keys).size).toBe(1);
+    expect(await prisma.paymentRefund.count({ where: { payment: { bookingId } } })).toBe(1);
+    expect(await payment(bookingId)).toMatchObject({ refundedAmountCents: 25_000 });
+    expect(await owed(bookingId)).toEqual({ heldCashCents: PAID_CENTS - 25_000, refundsOwedCents: 0 });
+  }, 300_000);
+
+  // #5877 review M2: the approval's own note is sized by what Stripe has made, so when its attempt makes nothing (a
+  // crash before Stripe is asked, or a throw before any answer) the card part's note is left to the runner's replay.
+  it("M2: the inline attempt makes nothing and the runner makes the refund: the card part's note is queued once, by the replay", async () => {
+    const bookingId = await cardBooking();
+    await prisma.booking.update({ where: { id: bookingId }, data: { status: "CANCELLED" } });
+    const appeal = await fileAppeal(bookingId, "1", 20_000);
+    let inlineTried = false;
+    stripeRaceHooks.refund = async (args) => {
+      if (!inlineTried) {
+        inlineTried = true;
+        throw new Error("Stripe unreachable before the refund was asked");
+      }
+      return stripeRefund(args);
+    };
+    expect((await putApproval(appeal, 20_000)).status).toBe(200);
+    expect(await payment(bookingId)).toMatchObject({ refundedAmountCents: 0 });
+    expect(await cardNotes(bookingId)).toHaveLength(0);
+    expect(await prisma.auditLog.count({ where: { action: "refund-request.approve", entityId: appeal } })).toBe(1);
+
+    const { processPaymentRecoveryOperations } = await import("@/lib/payment-recovery");
+    await processPaymentRecoveryOperations({ limit: 50 });
+    expect(await recoveryRow(appeal)).toMatchObject({ status: "SUCCEEDED" });
+    expect(await payment(bookingId)).toMatchObject({ refundedAmountCents: 20_000 });
+    const notes = await cardNotes(bookingId);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]!.requestPayload).toMatchObject({ refundAmountCents: 20_000 });
+
+    // A second replay asks again and finds the same note.
+    await prisma.paymentRecoveryOperation.update({ where: { idempotencyKey: buildRefundRequestRefundRecoveryIdempotencyKey(appeal) }, data: { status: "PENDING", nextRetryAt: new Date(0), succeededAt: null } });
+    await processPaymentRecoveryOperations({ limit: 50 });
+    expect(await cardNotes(bookingId)).toHaveLength(1);
   }, 300_000);
 });
