@@ -72,11 +72,12 @@ describe("singleFileProgram (INV-SSOT-001)", () => {
   // other source file under `src/` or `scripts/` that holds the word
   // `noResolve`, which every hand-built copy of this program did. It also
   // reports a file that only mentions the word in a comment or a string; none
-  // does today, and one that must can be added to the exemptions above with its
-  // reason. It does not catch a program built some other way (`noLib` and a
-  // custom host with no `noResolve`, say): that is a different kind of program,
-  // and nothing here stops one being written.
-  it("is the only place a program with imports left unresolved is built", () => {
+  // does today. One that must mention it is exempted the way `HELPER` and
+  // `THIS_TEST` are: a named path constant with a comment giving the reason,
+  // left out by the filter below. It does not catch a single-file program built
+  // without the option (`noLib` and a custom host alone, say): that is the same
+  // kind of program, and this text match cannot see it.
+  it("finds the word noResolve in no file but the helper and this test", () => {
     const offenders = sourceFiles()
       .filter((file) => file !== HELPER && file !== THIS_TEST)
       .filter((file) => readFileSync(join(ROOT, file), "utf8").includes("noResolve"));
