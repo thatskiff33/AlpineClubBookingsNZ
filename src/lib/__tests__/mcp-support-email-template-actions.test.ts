@@ -67,6 +67,9 @@ import { NextRequest } from "next/server";
 import { findMcpAction } from "@/lib/mcp/catalogue";
 import { EMAIL_TEMPLATE_LIST_CONNECTION_SHAPE } from "@/lib/connection-shapes/support-messages";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
+import { hasExport } from "@/lib/step-up-route-census-ast";
+import ts from "typescript";
+import { Prisma } from "@prisma/client";
 
 const STAMP = new Date("2026-06-30T00:00:00.000Z");
 const TEMPLATE = EMAIL_TEMPLATE_DEFINITIONS[0]!;
@@ -299,11 +302,15 @@ describe("templates printing the club's bank-transfer instructions (ALP-724)", (
     expect(missingClassifiedBookingMessageExports()).toEqual([]);
   });
 
-  it("classifies every runtime export of each allow-listed reader as a wording wrapper or not", () => {
-    expect(allowListedFilesMissingExportClassification()).toEqual([]);
-    expect(unclassifiedAllowListedExports()).toEqual([]);
-    expect(missingClassifiedAllowListedExports()).toEqual([]);
+  it("classifies every runtime export of each declared token builder and allow-listed reader as a wording wrapper or not", () => {
+    expect(filesMissingExportClassification()).toEqual([]);
+    expect(unclassifiedFileExports()).toEqual([]);
+    expect(missingClassifiedFileExports()).toEqual([]);
     expect(wordingWrappersNamedDefault()).toEqual([]);
+  });
+
+  it("names, for each declared token builder, only tokens the refusal already knows", () => {
+    expect(undeclaredBuilderTokens()).toEqual([]);
   });
 
   // Walks every production file under src/, so it carries the shared census budget.
@@ -313,6 +320,12 @@ describe("templates printing the club's bank-transfer instructions (ALP-724)", (
     // A module reading or rendering booking-message wording outside the booking-message modules
     // could put it into an email token. Each such token must sit in
     // EMAIL_TOKENS_RENDERING_BOOKING_MESSAGES, or the refusal above cannot see it.
+    // The rule is closed under "one more hop": every file this finds is a home module, a
+    // declared token builder or an allow-listed reader, and every runtime export of each is
+    // classified (the case above). Each wording wrapper among those exports joins the matcher,
+    // so every caller of a wrapper is found in turn and must itself be declared or allow-listed,
+    // with its own exports classified. A new wrapper anywhere in the chain therefore fails here
+    // until its callers are accounted for.
     // After comment-strip, intended hits are value imports, calls, aliases, re-exports, and
     // identifier string literals (fail closed). Type-only imports of these function names would
     // also hit. `wizard-error-actions.tsx` is one such type-only import, allow-listed below.
@@ -407,7 +420,107 @@ describe("templates printing the club's bank-transfer instructions (ALP-724)", (
       rmSync(fixtureRoot, { recursive: true, force: true });
     }
   });
+
+  it("fails the census when a fixture module puts a declared builder's offer on another email token", { timeout: CENSUS_TIMEOUT_MS }, () => {
+    withFixtureFiles(
+      {
+        "payment-details-token.ts": [
+          'import { loadBankTransferOffer } from "@/lib/credit-release-bank-transfer";',
+          "",
+          "export async function paymentDetailsTokens(invoiceNumber: string) {",
+          "  const offer = await loadBankTransferOffer(invoiceNumber);",
+          '  return { paymentDetails: offer?.instructions ?? "" };',
+          "}",
+          "",
+        ].join("\n"),
+      },
+      (fixtureRoot) => {
+        const readers = findBookingMessageWordingReaders(fixtureRoot);
+        expect(readers).toEqual(["payment-details-token.ts"]);
+        expect(censusMismatches(readers).undeclared).toEqual(["payment-details-token.ts"]);
+      },
+    );
+  });
+
+  it("finds a module that reads the override table and names nothing else", { timeout: CENSUS_TIMEOUT_MS }, () => {
+    withFixtureFiles(
+      {
+        "override-reader.ts": [
+          'import { prisma } from "@/lib/prisma";',
+          "",
+          "export async function savedWording() {",
+          "  return prisma.bookingMessageOverride.findMany();",
+          "}",
+          "",
+        ].join("\n"),
+      },
+      (fixtureRoot) => {
+        expect(findBookingMessageWordingReaders(fixtureRoot)).toEqual(["override-reader.ts"]);
+      },
+    );
+  });
+
+  it("matches the override table by a real Prisma delegate the settings module reads", () => {
+    const modelName = OVERRIDE_TABLE.charAt(0).toUpperCase() + OVERRIDE_TABLE.slice(1);
+    expect(Object.values(Prisma.ModelName)).toContain(modelName);
+    const settingsSource = stripComments(readFileSync(join(process.cwd(), "src/lib/booking-message-settings.ts"), "utf8"));
+    expect(settingsSource).toMatch(new RegExp(`\\bprisma\\.${escapeRegExp(OVERRIDE_TABLE)}\\.`));
+  });
 });
+
+describe("runtimeExportNames, the census's export reader", () => {
+  const namesOf = (source: string, fileName = "exports.ts"): string[] => {
+    let names: string[] = [];
+    withFixtureFiles({ [fileName]: source }, (fixtureRoot) => {
+      names = runtimeExportNames(join(fixtureRoot, fileName));
+    });
+    return names;
+  };
+
+  it("names a renamed export by its exported name", () => {
+    expect(namesOf("const a = 1;\nexport { a as b };\n")).toEqual(["b"]);
+  });
+
+  it("throws on export * from, whose names it cannot list", () => {
+    expect(() => namesOf('export * from "./elsewhere";\n')).toThrow(/export \*/);
+  });
+
+  it("names export default as default", () => {
+    expect(namesOf("export default function Page() { return null; }\n")).toEqual(["default"]);
+    expect(namesOf("const value = 1;\nexport default value;\n")).toEqual(["default"]);
+  });
+
+  it("names every declarator of a multi-declarator const", () => {
+    expect(namesOf("export const a = 1, b = () => 2;\n")).toEqual(["a", "b"]);
+  });
+
+  it("ignores type-only exports", () => {
+    expect(
+      namesOf(
+        [
+          "type Hidden = string;",
+          "export type Shape = { a: string };",
+          "export interface Thing { b: number }",
+          "export type { Hidden };",
+          "const kept = 1;",
+          "export { type Hidden as Alias, kept };",
+          "",
+        ].join("\n"),
+      ),
+    ).toEqual(["kept"]);
+  });
+});
+
+/** Writes fixture files under a fresh OS temp directory and removes it afterwards. */
+function withFixtureFiles(files: Readonly<Record<string, string>>, run: (fixtureRoot: string) => void): void {
+  const fixtureRoot = mkdtempSync(join(tmpdir(), "booking-message-census-fixture-"));
+  try {
+    for (const [name, content] of Object.entries(files)) writeFileSync(join(fixtureRoot, name), content);
+    run(fixtureRoot);
+  } finally {
+    rmSync(fixtureRoot, { recursive: true, force: true });
+  }
+}
 
 /**
  * Runtime exports that return or render booking-message wording. The matcher is
@@ -443,6 +556,8 @@ const NOT_WORDING_EXPORTS = [
 /**
  * Prisma's override table holds the club's saved wording. A module that reads
  * it names none of the wording exports, so the matcher includes this name too.
+ * Raw SQL against the table ("BookingMessageOverride" in a query string) is not
+ * seen by this census.
  */
 const OVERRIDE_TABLE = "bookingMessageOverride";
 
@@ -451,10 +566,19 @@ const HOME_MODULES = [
   "src/lib/booking-message-settings.ts",
 ] as const;
 
-const DECLARED_TOKEN_BUILDERS = [
+/**
+ * Files that put booking-message wording on an email token, each with the
+ * tokens it fills. Every token named here must be declared in
+ * EMAIL_TOKENS_RENDERING_BOOKING_MESSAGES, which the refusal reads.
+ */
+const DECLARED_TOKEN_BUILDERS: Readonly<Record<string, readonly string[]>> = {
   // Declares `bankTransferNote` in EMAIL_TOKENS_RENDERING_BOOKING_MESSAGES.
-  "src/lib/credit-release-bank-transfer.ts",
-] as const;
+  "src/lib/credit-release-bank-transfer.ts": ["bankTransferNote"],
+  // sendAdditionalPaymentReminderEmail puts bankTransferNoteText(offer) on `bankTransferNote`.
+  "src/lib/email/booking.ts": ["bankTransferNote"],
+  // sampleValue previews `bankTransferNote` with bankTransferNoteText(SAMPLE_BANK_TRANSFER_OFFER).
+  "src/lib/email-message-registry.ts": ["bankTransferNote"],
+};
 
 /**
  * Readers that load or render booking-message wording without building an email
@@ -491,25 +615,160 @@ const NOT_EMAIL_TOKEN_READERS: Readonly<Record<string, string>> = {
     "Renders invoice-sent and internet-banking copy into JSX. Builds no email templateData.",
   "src/components/switch-to-internet-banking-button.tsx":
     "Default confirm-dialog sentence for the button. Builds no email templateData.",
+  "src/lib/credit-release-reminder-gate.ts":
+    "Calls loadBankTransferOffer and returns the offer in its gate to the reminder senders. Builds no email templateData.",
+  "src/lib/additional-payment-resend-service.ts":
+    "Passes gate.bankTransfer to sendAdditionalPaymentReminderEmail (email/booking.ts, a declared builder). Builds no email templateData.",
+  "src/lib/cron-additional-payment-reminders.ts":
+    "Passes prepared.bankTransfer to sendAdditionalPaymentReminderEmail (email/booking.ts, a declared builder). Builds no email templateData.",
+  "src/lib/email-templates/booking-reminders.ts":
+    "Puts bankTransferNoteHtml(offer) into the built-in HTML of credit-released-payment-request, code the club cannot edit. That template's editable body carries the offer only through {{bankTransferNote}}. Builds no email templateData.",
   "src/lib/email-template-payment-instructions.ts":
     "Reads carriesPaymentInstructions from BOOKING_MESSAGE_DEFINITION_BY_KEY to decide which templates a connection may not edit. Builds no email templateData.",
 };
 
-type AllowListedExportRole = "wording-wrapper" | "returns-no-wording";
+type ExportRole = "wording-wrapper" | "returns-no-wording";
 
-type AllowListedExportClassification = {
-  readonly role: AllowListedExportRole;
+type ExportClassification = {
+  readonly role: ExportRole;
   readonly reason: string;
 };
 
+const SENDS_EMAIL_RETURNS_OUTCOME: ExportClassification = {
+  role: "returns-no-wording",
+  reason: "Sends one email and returns its send outcome. Returns no wording to callers.",
+};
+
 /**
- * Every runtime export of each allow-listed file. A wording wrapper is added to
- * the matcher so its callers are found. A new export fails until it is named
- * here (`INV-SSOT`). Types are erased, so they never appear here.
+ * Every runtime export of each declared token builder and each allow-listed
+ * file. A wording wrapper is added to the matcher so its callers are found. A
+ * new export fails until it is named here (`INV-SSOT`). Types are erased, so
+ * they never appear here.
  */
-const ALLOW_LISTED_FILE_EXPORTS: Readonly<
-  Record<string, Readonly<Record<string, AllowListedExportClassification>>>
-> = {
+const CLASSIFIED_FILE_EXPORTS: Readonly<Record<string, Readonly<Record<string, ExportClassification>>>> = {
+  "src/lib/credit-release-bank-transfer.ts": {
+    EMAIL_TOKENS_RENDERING_BOOKING_MESSAGES: {
+      role: "returns-no-wording",
+      reason: "Map of email token names to booking-message keys. Carries no message wording.",
+    },
+    loadBankTransferOffer: {
+      role: "wording-wrapper",
+      reason: "Returns the club's rendered bank-transfer instructions. Callers must be declared or allow-listed.",
+    },
+    bankTransferNoteText: {
+      role: "wording-wrapper",
+      reason: "Formats an offer's instructions as the bankTransferNote text. Callers must be declared or allow-listed.",
+    },
+    bankTransferNoteHtml: {
+      role: "wording-wrapper",
+      reason: "Formats an offer's instructions as an HTML paragraph. Callers must be declared or allow-listed.",
+    },
+    SAMPLE_BANK_TRANSFER_OFFER: {
+      role: "returns-no-wording",
+      reason: "Fixed placeholder account for the editor's preview. Not the club's saved wording.",
+    },
+  },
+  "src/lib/email/booking.ts": {
+    sendBookingConfirmedEmail: SENDS_EMAIL_RETURNS_OUTCOME,
+    sendBookingPendingEmail: SENDS_EMAIL_RETURNS_OUTCOME,
+    sendBookingPolicyExceptionApprovedEmail: SENDS_EMAIL_RETURNS_OUTCOME,
+    sendBookingPolicyExceptionRefusedEmail: SENDS_EMAIL_RETURNS_OUTCOME,
+    sendBookingBumpedEmail: SENDS_EMAIL_RETURNS_OUTCOME,
+    sendBookingGuestsCancelledEmail: SENDS_EMAIL_RETURNS_OUTCOME,
+    sendBookingCancelledEmail: SENDS_EMAIL_RETURNS_OUTCOME,
+    sendSplitGuestPortionCancelledEmail: SENDS_EMAIL_RETURNS_OUTCOME,
+    sendBookingReviewApprovedEmail: SENDS_EMAIL_RETURNS_OUTCOME,
+    sendBookingReviewRejectedEmail: SENDS_EMAIL_RETURNS_OUTCOME,
+    sendCheckinReminderEmail: SENDS_EMAIL_RETURNS_OUTCOME,
+    sendPreArrivalReminderEmail: SENDS_EMAIL_RETURNS_OUTCOME,
+    sendWholeLodgeGuestNamesReminderEmail: SENDS_EMAIL_RETURNS_OUTCOME,
+    sendAdditionalPaymentReminderEmail: SENDS_EMAIL_RETURNS_OUTCOME,
+    sendBookingModifiedEmail: SENDS_EMAIL_RETURNS_OUTCOME,
+    sendPolicyExceptionRequestExpiredEmail: SENDS_EMAIL_RETURNS_OUTCOME,
+    sendHostingCoverageLostEmail: SENDS_EMAIL_RETURNS_OUTCOME,
+    sendSetupIntentFailedEmail: SENDS_EMAIL_RETURNS_OUTCOME,
+    sendSupersededPaymentRefundedEmail: SENDS_EMAIL_RETURNS_OUTCOME,
+    sendSavedCardChargeFailedEmail: SENDS_EMAIL_RETURNS_OUTCOME,
+  },
+  "src/lib/email-message-registry.ts": {
+    EXTRA_TEMPLATE_TOKENS: {
+      role: "returns-no-wording",
+      reason: "Lists token names per template. Carries no message wording.",
+    },
+    sampleValue: {
+      role: "returns-no-wording",
+      reason:
+        "Returns fixed preview samples. For bankTransferNote that is SAMPLE_BANK_TRANSFER_OFFER, never the club's saved wording.",
+    },
+    EMAIL_TEMPLATE_DEFINITIONS: {
+      role: "returns-no-wording",
+      reason: "Template defaults name {{bankTransferNote}} as a token. They carry no booking-message wording.",
+    },
+    EMAIL_TEMPLATE_KEY_SET: {
+      role: "returns-no-wording",
+      reason: "Set of template keys. Carries no message wording.",
+    },
+    APPROVED_EMAIL_TEMPLATE_TOKEN_SET: {
+      role: "returns-no-wording",
+      reason: "Set of token names. Carries no message wording.",
+    },
+    getEmailTemplateDefinition: {
+      role: "returns-no-wording",
+      reason: "Looks up one template definition. Carries no booking-message wording.",
+    },
+    isAdminSystemTemplate: {
+      role: "returns-no-wording",
+      reason: "Boolean check on a template key. Returns no wording.",
+    },
+    getDefaultDeliveryMode: {
+      role: "returns-no-wording",
+      reason: "Returns a delivery-mode value. Returns no wording.",
+    },
+  },
+  "src/lib/credit-release-reminder-gate.ts": {
+    resolveCreditReleaseReminderGate: {
+      role: "wording-wrapper",
+      reason: "Returns loadBankTransferOffer's offer in its gate. Callers must be declared or allow-listed.",
+    },
+    prepareCreditReleaseReminder: {
+      role: "wording-wrapper",
+      reason: "Returns the gate's offer as bankTransfer. Callers must be declared or allow-listed.",
+    },
+  },
+  "src/lib/additional-payment-resend-service.ts": {
+    resendAdditionalPaymentEmail: {
+      role: "returns-no-wording",
+      reason: "Returns ok, sentAt and the amount, or an error status. Returns no wording.",
+    },
+  },
+  "src/lib/cron-additional-payment-reminders.ts": {
+    sendAdditionalPaymentReminders: {
+      role: "returns-no-wording",
+      reason: "Returns reminder settings and booking-id lists. Returns no wording.",
+    },
+  },
+  "src/lib/email-templates/booking-reminders.ts": {
+    checkinReminderTemplate: {
+      role: "returns-no-wording",
+      reason: "Built-in check-in reminder HTML. Takes no bank-transfer offer.",
+    },
+    preArrivalReminderTemplate: {
+      role: "returns-no-wording",
+      reason: "Built-in pre-arrival reminder HTML. Takes no bank-transfer offer.",
+    },
+    additionalPaymentReminderTemplate: {
+      role: "returns-no-wording",
+      reason: "Built-in additional-payment reminder HTML. Takes no bank-transfer offer.",
+    },
+    creditReleasedPaymentRequestTemplate: {
+      role: "wording-wrapper",
+      reason: "Returns built-in HTML carrying the offer's instructions. Callers must be declared or allow-listed.",
+    },
+    wholeLodgeGuestNamesReminderTemplate: {
+      role: "returns-no-wording",
+      reason: "Built-in guest-names reminder HTML. Takes no bank-transfer offer.",
+    },
+  },
   "src/app/api/admin/booking-messages/route.ts": {
     GET: {
       role: "returns-no-wording",
@@ -640,7 +899,7 @@ function missingClassifiedBookingMessageExports(): string[] {
 
 function wordingWrapperExports(): string[] {
   const names = new Set<string>();
-  for (const exports of Object.values(ALLOW_LISTED_FILE_EXPORTS)) {
+  for (const exports of Object.values(CLASSIFIED_FILE_EXPORTS)) {
     for (const [name, classification] of Object.entries(exports)) {
       if (classification.role === "wording-wrapper") names.add(name);
     }
@@ -686,7 +945,7 @@ function findBookingMessageWordingReaders(root: string, pathPrefix = ""): string
 }
 
 function declaredWordingReaders(): Set<string> {
-  return new Set<string>([...HOME_MODULES, ...DECLARED_TOKEN_BUILDERS, ...Object.keys(NOT_EMAIL_TOKEN_READERS)]);
+  return new Set<string>([...HOME_MODULES, ...Object.keys(DECLARED_TOKEN_BUILDERS), ...Object.keys(NOT_EMAIL_TOKEN_READERS)]);
 }
 
 function censusMismatches(readers: readonly string[]): {
@@ -706,54 +965,80 @@ function censusMismatches(readers: readonly string[]): {
   };
 }
 
+/**
+ * Every runtime export name of one source file, read with the TypeScript parser
+ * so a new export fails classification. Type-only exports are erased and
+ * skipped. A form whose names this reader cannot list (`export *`, a
+ * destructured declaration, `export =`, an exported namespace) throws, so it
+ * fails closed rather than hiding a binding.
+ */
 function runtimeExportNames(absolutePath: string): string[] {
-  // Read the file the census already walks, so a new export fails classification.
-  const source = stripComments(readFileSync(absolutePath, "utf8"));
-  if (/\bexport\s+\*/.test(source)) {
-    throw new Error(`${absolutePath} uses export *; name each re-exported runtime binding in ALLOW_LISTED_FILE_EXPORTS`);
-  }
+  const source = ts.createSourceFile(
+    absolutePath,
+    readFileSync(absolutePath, "utf8"),
+    ts.ScriptTarget.Latest,
+    true,
+    absolutePath.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+  );
+  const unclassifiable = (form: string): Error =>
+    new Error(`${absolutePath} uses ${form}; this census cannot list its runtime exports`);
   const names = new Set<string>();
-  if (/\bexport\s+default\b/.test(source)) names.add("default");
-  for (const match of source.matchAll(/\bexport\s+(?:async\s+)?(?:function|class|enum)\s+([A-Za-z_$][\w$]*)/g)) {
-    names.add(match[1]!);
-  }
-  for (const match of source.matchAll(/\bexport\s+(?:const|let|var)\s+([A-Za-z_$][\w$]*)/g)) {
-    names.add(match[1]!);
-  }
-  for (const match of source.matchAll(/\bexport\s+(type\s+)?\{([^}]*)\}/g)) {
-    if (match[1]) continue;
-    for (const part of match[2]!.split(",")) {
-      const trimmed = part.trim();
-      if (trimmed === "" || trimmed.startsWith("type ")) continue;
-      const exported = trimmed.split(/\s+as\s+/).pop()?.trim();
-      if (exported) names.add(exported);
+  for (const statement of source.statements) {
+    if (ts.isExportDeclaration(statement)) {
+      if (statement.isTypeOnly) continue;
+      const clause = statement.exportClause;
+      if (!clause) throw unclassifiable("export *");
+      if (ts.isNamespaceExport(clause)) {
+        names.add(clause.name.text);
+        continue;
+      }
+      for (const element of clause.elements) {
+        if (!element.isTypeOnly) names.add(element.name.text);
+      }
+    } else if (ts.isExportAssignment(statement)) {
+      if (statement.isExportEquals) throw unclassifiable("export =");
+      names.add("default");
+    } else if (!hasExport(statement)) {
+      continue;
+    } else if (ts.isInterfaceDeclaration(statement) || ts.isTypeAliasDeclaration(statement)) {
+      continue;
+    } else if (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) {
+      const isDefault = ts.getModifiers(statement)?.some((modifier) => modifier.kind === ts.SyntaxKind.DefaultKeyword);
+      if (isDefault) names.add("default");
+      else if (statement.name) names.add(statement.name.text);
+      else throw unclassifiable("an unnamed export");
+    } else if (ts.isEnumDeclaration(statement)) {
+      names.add(statement.name.text);
+    } else if (ts.isVariableStatement(statement)) {
+      for (const declaration of statement.declarationList.declarations) {
+        if (!ts.isIdentifier(declaration.name)) throw unclassifiable("a destructured export");
+        names.add(declaration.name.text);
+      }
+    } else {
+      throw unclassifiable(`an export form (${ts.SyntaxKind[statement.kind]})`);
     }
-  }
-  const recognised = source
-    .replace(/\bexport\s+default\b[\s\S]*?(?=\bexport\b|$)/g, " ")
-    .replace(/\bexport\s+(?:type|interface)\b[\s\S]*?(?=\bexport\b|$)/g, " ")
-    .replace(/\bexport\s+(?:async\s+)?(?:function|class|enum)\s+[A-Za-z_$][\w$]*/g, " ")
-    .replace(/\bexport\s+(?:const|let|var)\s+[A-Za-z_$][\w$]*/g, " ")
-    .replace(/\bexport\s+(?:type\s+)?\{[^}]*\}(?:\s+from\s+["'][^"']+["'])?/g, " ");
-  if (/\bexport\b/.test(recognised)) {
-    throw new Error(`${absolutePath} has an export form this census does not classify`);
   }
   return [...names].sort();
 }
 
-function allowListedFilesMissingExportClassification(): string[] {
-  const classifiedFiles = new Set(Object.keys(ALLOW_LISTED_FILE_EXPORTS));
-  const allowListed = Object.keys(NOT_EMAIL_TOKEN_READERS);
+/** Files whose exports must be classified: every declared token builder and allow-listed reader. */
+function filesNeedingExportClassification(): string[] {
+  return [...Object.keys(DECLARED_TOKEN_BUILDERS), ...Object.keys(NOT_EMAIL_TOKEN_READERS)].sort();
+}
+
+function filesMissingExportClassification(): string[] {
+  const classifiedFiles = new Set(Object.keys(CLASSIFIED_FILE_EXPORTS));
+  const needing = filesNeedingExportClassification();
   return [
-    ...allowListed.filter((path) => !classifiedFiles.has(path)),
-    ...[...classifiedFiles].filter((path) => !(path in NOT_EMAIL_TOKEN_READERS)),
+    ...needing.filter((path) => !classifiedFiles.has(path)),
+    ...[...classifiedFiles].filter((path) => !needing.includes(path)),
   ].sort();
 }
 
-function unclassifiedAllowListedExports(): string[] {
+function unclassifiedFileExports(): string[] {
   const unclassified: string[] = [];
-  for (const path of Object.keys(NOT_EMAIL_TOKEN_READERS).sort()) {
-    const classified = ALLOW_LISTED_FILE_EXPORTS[path] ?? {};
+  for (const path of filesNeedingExportClassification()) {
+    const classified = CLASSIFIED_FILE_EXPORTS[path] ?? {};
     for (const name of runtimeExportNames(join(process.cwd(), path))) {
       const entry = classified[name];
       if (!entry || entry.reason.trim() === "") unclassified.push(`${path}#${name}`);
@@ -762,15 +1047,25 @@ function unclassifiedAllowListedExports(): string[] {
   return unclassified;
 }
 
-function missingClassifiedAllowListedExports(): string[] {
+function missingClassifiedFileExports(): string[] {
   const missing: string[] = [];
-  for (const [path, classified] of Object.entries(ALLOW_LISTED_FILE_EXPORTS)) {
+  for (const [path, classified] of Object.entries(CLASSIFIED_FILE_EXPORTS)) {
     const runtime = new Set(runtimeExportNames(join(process.cwd(), path)));
     for (const name of Object.keys(classified).sort()) {
       if (!runtime.has(name)) missing.push(`${path}#${name}`);
     }
   }
   return missing.sort();
+}
+
+function undeclaredBuilderTokens(): string[] {
+  const known = new Set(Object.keys(EMAIL_TOKENS_RENDERING_BOOKING_MESSAGES));
+  const undeclared: string[] = [];
+  for (const [path, tokens] of Object.entries(DECLARED_TOKEN_BUILDERS)) {
+    if (tokens.length === 0) undeclared.push(`${path}#(none named)`);
+    for (const token of tokens) if (!known.has(token)) undeclared.push(`${path}#${token}`);
+  }
+  return undeclared.sort();
 }
 
 function wordingWrappersNamedDefault(): string[] {
