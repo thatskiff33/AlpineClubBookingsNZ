@@ -214,7 +214,7 @@ export async function GET(request: NextRequest) {
       if (findings.length === 0) return null;
       return {
         templateName: override.templateName,
-        annotations: findings.flatMap((finding) => finding.detail.split(" | ")),
+        annotations: findings.flatMap((finding) => finding.notes),
       };
     })
     .filter(
