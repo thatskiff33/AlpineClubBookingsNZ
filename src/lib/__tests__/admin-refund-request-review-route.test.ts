@@ -158,7 +158,6 @@ vi.mock("@/lib/payment-recovery-alert", () => ({
 }));
 
 import { PUT } from "@/app/api/admin/refund-requests/[id]/route";
-import { PartialRefundError } from "@/lib/payment-transactions";
 import { withdrawRefundObligation } from "@/lib/member-money/doors";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
