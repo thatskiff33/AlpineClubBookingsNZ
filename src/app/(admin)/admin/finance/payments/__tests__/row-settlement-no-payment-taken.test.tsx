@@ -170,11 +170,13 @@ describe("a payments-list row that took no money shows no refund beside its badg
     },
   );
 
-  it("CONTROL: the same payment with a captured ledger row took money, and keeps its card refund", async () => {
+  it("CONTROL: the same payment with a captured ledger row took money, and keeps its refund", async () => {
     const row = await renderRow(bankPayment({ bookingStatus: "CONFIRMED", capturedLedgerRows: 1 }));
 
-    expect(row.getAllByText("Card refund").length).toBeGreaterThan(0);
-    expect(row.getByText(/Card refund:\s*\$20\.00/)).toBeInTheDocument();
+    // ALP-1009: a bank payment's refund names no card.
+    expect(row.getAllByText("Refund").length).toBeGreaterThan(0);
+    expect(row.getByText(/^Refund:\s*\$20\.00/)).toBeInTheDocument();
+    expect(row.queryByText(/Card refund|to Card/)).not.toBeInTheDocument();
     expect(row.getByText("$100.00 paid, $20.00 refunded or credited")).toBeInTheDocument();
     expect(row.queryByText(/credited by a Xero credit note/)).not.toBeInTheDocument();
   });

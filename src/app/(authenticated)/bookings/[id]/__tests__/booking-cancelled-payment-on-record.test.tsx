@@ -285,6 +285,18 @@ describe("a cancelled booking that was paid and refunded, with no payment event 
     expect(history.bookingHistory.map((item) => item.title)).toEqual(["Booking cancelled", "Booking created"]);
   });
 
+  // ALP-1009: a paid Internet Banking payment the cancellation refunded was
+  // handed back by bank transfer or in cash, given as account credit, or
+  // reduced by a Xero credit note. None of those is a card.
+  it("MUTATION: a paid Internet Banking payment's refund names no card, and a card payment's does", async () => {
+    const bank = await page(cancelledBooking({ source: "INTERNET_BANKING", capturedRows: 1 }));
+    expect(bank.payment.paymentDisplay?.label).toBe("Refunded");
+    expect(bank.outcome).not.toMatch(/to Card|Returned to the original payment method\./);
+
+    const card = await page(cancelledBooking({ source: "STRIPE", capturedRows: 1 }));
+    expect(card.payment.paymentDisplay?.label).toBe("Refunded to Card");
+  });
+
   it("a booking with no payment at all still reads as no payment taken", async () => {
     const { headline, outcome, payment, history } = await page(cancelledBooking(null));
 

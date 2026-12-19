@@ -1,3 +1,4 @@
+import { PaymentSource } from "@prisma/client";
 import { describe, expect, it } from "vitest";
 import { serverLabelOrNull } from "@/lib/diagnostics/tools/packs/finance-shared";
 import {
@@ -6,6 +7,8 @@ import {
   getPaymentDisplayStatus,
   getPaymentListRowDisplayStatus,
   noPaymentCancellationWording,
+  refundMethodWording,
+  refundWentToCard,
 } from "@/lib/payment-status-display";
 
 // The sentences a cancelled booking that took no payment can read, word for word.
@@ -74,6 +77,7 @@ describe("getCancellationSettlementBreakdown", () => {
 describe("getPaymentDisplayStatus", () => {
   it("labels full account-credit cancellations clearly", () => {
     const result = getPaymentDisplayStatus({
+      paymentSource: PaymentSource.STRIPE,
       bookingStatus: "CANCELLED",
       paymentStatus: "REFUNDED",
       refundedAmountCents: 5000,
@@ -95,6 +99,7 @@ describe("getPaymentDisplayStatus", () => {
 
   it("labels card refunds clearly", () => {
     const result = getPaymentDisplayStatus({
+      paymentSource: PaymentSource.STRIPE,
       bookingStatus: "CANCELLED",
       paymentStatus: "REFUNDED",
       refundedAmountCents: 5000,
@@ -108,6 +113,7 @@ describe("getPaymentDisplayStatus", () => {
 
   it("labels mixed credit and card outcomes clearly", () => {
     const result = getPaymentDisplayStatus({
+      paymentSource: PaymentSource.STRIPE,
       bookingStatus: "CANCELLED",
       paymentStatus: "PARTIALLY_REFUNDED",
       refundedAmountCents: 7000,
@@ -128,6 +134,7 @@ describe("getPaymentDisplayStatus", () => {
 
   it("explains processing as awaiting confirmation", () => {
     const result = getPaymentDisplayStatus({
+      paymentSource: PaymentSource.STRIPE,
       bookingStatus: "CONFIRMED",
       paymentStatus: "PROCESSING",
       refundedAmountCents: 0,
@@ -141,6 +148,7 @@ describe("getPaymentDisplayStatus", () => {
 
   it("treats cancelled processing payments as cancelled before payment", () => {
     const result = getPaymentDisplayStatus({
+      paymentSource: PaymentSource.STRIPE,
       bookingStatus: "CANCELLED",
       paymentStatus: "PROCESSING",
       refundedAmountCents: 0,
@@ -153,6 +161,7 @@ describe("getPaymentDisplayStatus", () => {
 
   it("distinguishes cancelled bookings that kept the original payment", () => {
     const result = getPaymentDisplayStatus({
+      paymentSource: PaymentSource.STRIPE,
       bookingStatus: "CANCELLED",
       paymentStatus: "SUCCEEDED",
       refundedAmountCents: 0,
@@ -172,6 +181,7 @@ describe("getPaymentDisplayStatus", () => {
   // was "retained"; the booking page's headline says none was taken.
   it("never says a payment was retained when it is told none was taken", () => {
     const notTaken = getPaymentDisplayStatus({
+      paymentSource: PaymentSource.STRIPE,
       bookingStatus: "CANCELLED",
       paymentStatus: "SUCCEEDED",
       refundedAmountCents: 0,
@@ -200,14 +210,14 @@ describe("getPaymentDisplayStatus", () => {
       { paymentStatus: "SUCCEEDED", refundedAmountCents: 40, credits: [] },
     ];
     for (const { detail = NOTHING_RETURNED_SENTENCE, ...input } of cases) {
-      const notTaken = getPaymentDisplayStatus({ ...input, bookingStatus: "CANCELLED", paymentTaken: false, appliedCreditCents: 0 });
+      const notTaken = getPaymentDisplayStatus({ paymentSource: PaymentSource.STRIPE, ...input, bookingStatus: "CANCELLED", paymentTaken: false, appliedCreditCents: 0 });
       expect(notTaken).toEqual({
         label: "Cancelled - No Payment Taken",
         toneStatus: input.paymentStatus,
         detail,
       });
       // CONTROL: told a payment was taken, the same row keeps its refund wording.
-      const taken = getPaymentDisplayStatus({ ...input, bookingStatus: "CANCELLED", paymentTaken: true, appliedCreditCents: 0 });
+      const taken = getPaymentDisplayStatus({ paymentSource: PaymentSource.STRIPE, ...input, bookingStatus: "CANCELLED", paymentTaken: true, appliedCreditCents: 0 });
       expect(taken.label).not.toBe(notTaken.label);
       expect(taken.label).toMatch(/Refund|Credit|Settled|Paid/);
     }
@@ -253,6 +263,7 @@ describe("getPaymentDisplayStatus asks whether a payment was taken, whatever the
   ];
   const display = (bookingStatus: string, paymentStatus: string, paymentTaken: boolean) =>
     getPaymentDisplayStatus({
+      paymentSource: PaymentSource.STRIPE,
       bookingStatus,
       paymentStatus,
       refundedAmountCents: paymentStatus.endsWith("REFUNDED") ? 40 : 0,
@@ -289,7 +300,7 @@ describe("getPaymentDisplayStatus asks whether a payment was taken, whatever the
     for (const paymentStatus of ["PENDING", "FAILED", "PROCESSING"]) {
       for (const paymentTaken of [true, false]) {
         expect(
-          getPaymentDisplayStatus({ bookingStatus: "CANCELLED", paymentStatus, refundedAmountCents: 0, credits: [RESTORE_ROW], paymentTaken, appliedCreditCents: 5000 }),
+          getPaymentDisplayStatus({ paymentSource: PaymentSource.STRIPE, bookingStatus: "CANCELLED", paymentStatus, refundedAmountCents: 0, credits: [RESTORE_ROW], paymentTaken, appliedCreditCents: 5000 }),
         ).toEqual({
           label: "Cancelled Before Payment",
           toneStatus: paymentStatus,
@@ -318,7 +329,7 @@ describe("a cancelled booking that took no payment says what became of the credi
     appliedCreditCents: number,
     credits: CancellationCreditEntry[],
     ownerCreditHidden = false,
-  ) => getPaymentDisplayStatus({ ...payment, bookingStatus: "CANCELLED", credits, ownerCreditHidden, paymentTaken: false, appliedCreditCents });
+  ) => getPaymentDisplayStatus({ paymentSource: PaymentSource.STRIPE, ...payment, bookingStatus: "CANCELLED", credits, ownerCreditHidden, paymentTaken: false, appliedCreditCents });
 
   // [case, applied, restore rows, label, sentence]
   const CASES: ReadonlyArray<readonly [string, number, CancellationCreditEntry[], string, string]> = [
@@ -391,6 +402,7 @@ describe("getPaymentDisplayStatus with the owner's credit hidden (#3991)", () =>
   });
   const display = (paymentStatus: string, refundedAmountCents: number, ownerCreditHidden?: boolean) =>
     getPaymentDisplayStatus({
+      paymentSource: PaymentSource.STRIPE,
       bookingStatus: "CANCELLED",
       paymentStatus,
       refundedAmountCents,
@@ -415,7 +427,7 @@ describe("getPaymentDisplayStatus with the owner's credit hidden (#3991)", () =>
 
   it("leaves a card-only refund's label alone", () => {
     const cardOnly = (hidden?: boolean) =>
-      getPaymentDisplayStatus({ bookingStatus: "CANCELLED", paymentStatus: "REFUNDED", refundedAmountCents: 5000, ownerCreditHidden: hidden, paymentTaken: true, appliedCreditCents: 0 });
+      getPaymentDisplayStatus({ paymentSource: PaymentSource.STRIPE, bookingStatus: "CANCELLED", paymentStatus: "REFUNDED", refundedAmountCents: 5000, ownerCreditHidden: hidden, paymentTaken: true, appliedCreditCents: 0 });
     expect(cardOnly(true)).toEqual(cardOnly(false));
   });
 });
@@ -428,6 +440,7 @@ describe("getPaymentListRowDisplayStatus", () => {
     refundedAmountCents: 7000,
     paymentTaken,
     appliedCreditCents: 0,
+    source: PaymentSource.STRIPE,
     booking: {
       status: "CANCELLED",
       creditsFromCancellation: [
@@ -439,6 +452,7 @@ describe("getPaymentListRowDisplayStatus", () => {
   it("MUTATION: is the badge for the row's own status, refund, credits and payment-taken answer", () => {
     expect(getPaymentListRowDisplayStatus(row(true))).toEqual(
       getPaymentDisplayStatus({
+        paymentSource: PaymentSource.STRIPE,
         bookingStatus: "CANCELLED",
         paymentStatus: "PARTIALLY_REFUNDED",
         refundedAmountCents: 7000,
@@ -452,5 +466,108 @@ describe("getPaymentListRowDisplayStatus", () => {
     // ALP-1001: and for a live booking's row.
     const live = { ...row(false), booking: { ...row(false).booking, status: "CONFIRMED" } };
     expect(getPaymentListRowDisplayStatus(live).label).toBe("No Payment Taken");
+  });
+});
+
+// ALP-1009: a paid Internet Banking payment reaches REFUNDED or
+// PARTIALLY_REFUNDED by a bank or cash hand-back, account credit (a member's
+// own cancellation, an edit's reduction) or a Xero credit note. None of those
+// is a card, so only a card payment's refund reads "to Card".
+describe("a refund reads 'to Card' only for a card payment (ALP-1009)", () => {
+  const OTHER_REFUND_SENTENCE =
+    "Not refunded to a card. The club handed it back by bank transfer or in cash, gave account credit, or recorded a Xero credit note.";
+  const OTHER_MIXED_SENTENCE =
+    "Partly held as member credit. The rest was not refunded to a card: the club handed it back by bank transfer or in cash, gave account credit, or recorded a Xero credit note.";
+  const ISSUED_CREDIT = {
+    amountCents: 5000,
+    description: "Cancellation refund for booking abc123",
+    type: "CANCELLATION_REFUND",
+    restoredFromBookingId: null,
+  };
+  const display = (
+    paymentSource: PaymentSource | null,
+    paymentStatus: string,
+    credits: CancellationCreditEntry[] = [],
+    ownerCreditHidden = false,
+  ) =>
+    getPaymentDisplayStatus({
+      bookingStatus: "CANCELLED",
+      paymentStatus,
+      refundedAmountCents: 7000,
+      credits,
+      ownerCreditHidden,
+      paymentTaken: true,
+      appliedCreditCents: 0,
+      paymentSource,
+    });
+
+  // [payment status, credits, Internet Banking label, its sentence, card label]
+  const CASES: ReadonlyArray<readonly [string, CancellationCreditEntry[], string, string, string]> = [
+    ["REFUNDED", [], "Refunded", OTHER_REFUND_SENTENCE, "Refunded to Card"],
+    ["PARTIALLY_REFUNDED", [], "Partially Refunded", OTHER_REFUND_SENTENCE, "Partially Refunded to Card"],
+    ["REFUNDED", [ISSUED_CREDIT], "Credit Issued + Refund", OTHER_MIXED_SENTENCE, "Credit Issued + Card Refund"],
+    ["PARTIALLY_REFUNDED", [ISSUED_CREDIT], "Partial Credit + Refund", OTHER_MIXED_SENTENCE, "Partial Credit + Card Refund"],
+  ];
+
+  it.each(CASES)("MUTATION: a paid Internet Banking payment %s (credits: %j) reads '%s', naming no card", (paymentStatus, credits, label, detail, cardLabel) => {
+    const internetBanking = display(PaymentSource.INTERNET_BANKING, paymentStatus, credits);
+    expect(internetBanking).toEqual({ label, toneStatus: paymentStatus, detail });
+    expect(internetBanking.label).not.toMatch(/card/i);
+    // The sentence never says the money was "returned": a credit note can lower what is owed with no money moving.
+    expect(internetBanking.detail).not.toMatch(/returned/i);
+    // Diagnostics returns the label through its allowlist.
+    expect(serverLabelOrNull(label)).toBe(label);
+    // CONTROL: a card payment keeps naming the card.
+    expect(display(PaymentSource.STRIPE, paymentStatus, credits).label).toBe(cardLabel);
+  });
+
+  it("MUTATION: no payment row (a null source) is not a card refund", () => {
+    for (const [paymentStatus, credits, label] of CASES) {
+      expect(display(null, paymentStatus, credits).label).toBe(label);
+    }
+  });
+
+  it("CONTROL: a card payment keeps its sentences word for word", () => {
+    expect(display(PaymentSource.STRIPE, "REFUNDED").detail).toBe("Returned to the original payment method.");
+    expect(display(PaymentSource.STRIPE, "REFUNDED", [ISSUED_CREDIT]).detail).toBe(
+      "Returned partly as member credit and partly to the original payment method.",
+    );
+  });
+
+  // #3991: a viewer kept from the owner's credit reads one sentence whatever the payment's source.
+  it("a viewer kept from the owner's credit reads the same 'Settled on Cancellation' for either source", () => {
+    for (const paymentStatus of ["REFUNDED", "PARTIALLY_REFUNDED"]) {
+      const label = paymentStatus === "REFUNDED" ? "Settled on Cancellation" : "Partly Settled on Cancellation";
+      for (const source of [PaymentSource.INTERNET_BANKING, PaymentSource.STRIPE]) {
+        expect(display(source, paymentStatus, [ISSUED_CREDIT], true)).toEqual({
+          label,
+          toneStatus: paymentStatus,
+          detail: "Settled under the cancellation policy in effect at the time.",
+        });
+      }
+    }
+  });
+
+  it("the payments list's row badge reads the row's own source", () => {
+    const row = (source: PaymentSource) => ({
+      status: "PARTIALLY_REFUNDED",
+      refundedAmountCents: 7000,
+      paymentTaken: true,
+      appliedCreditCents: 0,
+      source,
+      booking: { status: "CANCELLED", creditsFromCancellation: [] },
+    });
+    expect(getPaymentListRowDisplayStatus(row(PaymentSource.INTERNET_BANKING)).label).toBe("Partially Refunded");
+    expect(getPaymentListRowDisplayStatus(row(PaymentSource.STRIPE)).label).toBe("Partially Refunded to Card");
+  });
+
+  it("the list's refund chip, line and filter name a card only for a card payment", () => {
+    expect(refundWentToCard(PaymentSource.STRIPE)).toBe(true);
+    expect(refundWentToCard(PaymentSource.INTERNET_BANKING)).toBe(false);
+    expect(refundWentToCard(null)).toBe(false);
+    expect(refundMethodWording(PaymentSource.STRIPE)).toEqual({ chip: "Card refund", line: "Card refund", filter: "Card refund" });
+    for (const source of [PaymentSource.INTERNET_BANKING, null]) {
+      expect(refundMethodWording(source)).toEqual({ chip: "Refund", line: "Refund", filter: "Refund (not to card)" });
+    }
   });
 });
