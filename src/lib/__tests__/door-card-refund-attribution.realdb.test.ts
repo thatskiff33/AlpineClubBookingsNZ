@@ -257,48 +257,70 @@ async function doorThenEqualAppeal(bookingId: string, door: { cents: number; str
     expect(await refundsOwed(bookingId)).toBe(0);
   }, 300_000);
 
-  // ALP-1006 fix round, the remaining order: the runner claims the cancellation's row and its replay is held at
-  // Stripe while the door's inline call is answered. The door's close (fenced on the plan it sent, not the claim)
-  // marks and closes the row; the runner, answered with the same refund, then loses its mark and its close. The
-  // loss is the expected race, so it is no warning, and it writes nothing: one refund, one REFUNDED event.
-  it("the cancellation's close lands while the runner holds its row: the door marks and closes it, the runner writes nothing", async () => {
-    const bookingId = await cardBooking();
-    const fragment = bookingCancelRefundStripeKeyPrefix(bookingId);
-    const rowKey = { startsWith: "booking_cancel_refund_recovery_" };
+  // ALP-1006 fix rounds 1-2, the remaining order: the runner claims the door's row and its replay is held at Stripe
+  // while the door's inline call is answered. The door's close (fenced on the plan it sent, not the claim) marks and
+  // closes the row; the runner, answered with the same refund, then loses its mark and its close. The loss is the
+  // expected race - the row reads back closed with the same refunds marked - so it is no warning, and it writes
+  // nothing: one refund (and, for the cancellation, one REFUNDED event).
+  async function doorFirstWhileRunnerHolds(bookingId: string, door: { cents: number; stripeFragment: string; rowKey: { startsWith: string }; run: () => Promise<unknown> }) {
     const gates = refundGates();
-    const inline = gates.hold(fragment);
-    const { cancelBooking } = await import("@/lib/booking-cancel");
-    const cancel = cancelBooking(bookingId, NAMES.officerId, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "card");
+    const inline = gates.hold(door.stripeFragment);
+    const doorRun = door.run();
     await inline.reached;
 
-    const replayed = gates.hold(fragment);
+    const replayed = gates.hold(door.stripeFragment);
     const { processPaymentRecoveryOperations } = await import("@/lib/payment-recovery");
     const runner = processPaymentRecoveryOperations({ limit: 50 });
     await replayed.reached;
-    expect(await doorRow(bookingId, rowKey)).toMatchObject({ status: "PROCESSING" });
+    expect(await doorRow(bookingId, door.rowKey)).toMatchObject({ status: "PROCESSING" });
 
     const { default: logger } = await import("@/lib/logger");
     const warn = vi.spyOn(logger, "warn");
     try {
       inline.release();
-      expect((await cancel).status).toBe(200);
-      const closed = await doorRow(bookingId, rowKey);
-      expect(closed).toMatchObject({ status: "SUCCEEDED" });
+      await doorRun;
+      const closed = await doorRow(bookingId, door.rowKey);
+      expect(closed).toMatchObject({ status: "SUCCEEDED", amountCents: door.cents });
       expect((closed.allocationPlan as Array<{ madeRefundId?: string }>).every((slice) => slice.madeRefundId)).toBe(true);
 
       replayed.release();
       await runner;
-      expect(await doorRow(bookingId, rowKey)).toEqual(closed);
-      // MUTATION (ALP-1006 fix round): a lost mark or close on a settled door's row warned, for the expected race.
+      expect(await doorRow(bookingId, door.rowKey)).toEqual(closed);
+      // MUTATION (ALP-1006 fix rounds 1-2): a lost mark or close on a settled door's row warned, for the expected race.
       const lost = ([, message]: unknown[]) => typeof message === "string" && (message.includes("was not marked") || message.includes("completion matched no live claim"));
       expect(warn.mock.calls.filter(lost)).toEqual([]);
     } finally {
       warn.mockRestore();
     }
-    expect(await prisma.bookingEvent.count({ where: { bookingId, type: "REFUNDED" } })).toBe(1);
     expect(await prisma.paymentRefund.count({ where: { payment: { bookingId } } })).toBe(1);
-    expect(await payment(bookingId)).toMatchObject({ refundedAmountCents: 20_000 });
+    expect(await payment(bookingId)).toMatchObject({ refundedAmountCents: door.cents });
     expect(await refundsOwed(bookingId)).toBe(0);
+  }
+
+  it("the cancellation's close lands while the runner holds its row: the door marks and closes it, the runner writes nothing", async () => {
+    const bookingId = await cardBooking();
+    const { cancelBooking } = await import("@/lib/booking-cancel");
+    await doorFirstWhileRunnerHolds(bookingId, {
+      cents: 20_000,
+      stripeFragment: bookingCancelRefundStripeKeyPrefix(bookingId),
+      rowKey: { startsWith: "booking_cancel_refund_recovery_" },
+      run: async () => expect((await cancelBooking(bookingId, NAMES.officerId, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "card")).status).toBe(200),
+    });
+    expect(await prisma.bookingEvent.count({ where: { bookingId, type: "REFUNDED" } })).toBe(1);
+  }, 300_000);
+
+  it("the edit's close lands while the runner holds its row: the door marks and closes it, the runner writes nothing", async () => {
+    const bookingId = await cardBooking();
+    const { modifyBookingDates } = await import("@/lib/booking-date-modification-service");
+    await doorFirstWhileRunnerHolds(bookingId, {
+      cents: 10_000,
+      stripeFragment: `_${bookingId}_`,
+      rowKey: { startsWith: "payment_recovery_modification_refund_" },
+      run: () => modifyBookingDates({
+        bookingId, actor: { id: NAMES.officerId, role: Role.ADMIN },
+        input: { checkIn: "2027-08-01", checkOut: "2027-08-02", settlementMethod: "card" }, ipAddress: "127.0.0.1",
+      }),
+    });
   }, 300_000);
 
   // ALP-1006 fix round: the runner first on an EDIT row, as above for the cancellation - the runner marks and closes

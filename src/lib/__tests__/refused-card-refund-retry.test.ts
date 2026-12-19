@@ -670,20 +670,36 @@ describe("a re-send's slice is marked made on success (#4312 round 7)", () => {
     });
   });
 
-  // ALP-1006 fix round: on a settled door's row the door's own close can mark and close the row while the runner holds
-  // it (the close is fenced on the plan, not the claim), so the runner's mark losing its compare-and-set is the
-  // expected race there: debug, not a warning. Any other row's lost mark still warns. Keyed on the one settled-door
-  // list (`isSettledPrePersistedDoorKey`).
-  it.each(MARKS_EVERY_SLICE)("MUTATION: %s - a mark that loses to the door's close is logged at debug, never warned", async (key) => {
+  // ALP-1006 fix rounds 1-2: on a settled door's row the door's own close can mark and close the row while the runner
+  // holds it (the close is fenced on the plan, not the claim). The runner's mark losing to THAT close is the expected
+  // race: debug. Decided by reading the row back, not by the door alone - a stale attempt the reaper took the row from
+  // can lose its mark to another plan-fenced writer (a later failure's re-plan), and that loss still warns: it is the
+  // one line saying Stripe made a refund this row's plan no longer reflects.
+  const lostMark = ([, message]: unknown[]) => typeof message === "string" && message.includes("was not marked");
+
+  it.each(MARKS_EVERY_SLICE)("MUTATION: %s - a mark lost to the door's close (row SUCCEEDED, same refunds marked) is debug, never warned", async (key) => {
     const warn = vi.spyOn(logger, "warn");
     const debug = vi.spyOn(logger, "debug");
     updateMany.mockResolvedValueOnce({ count: 0 });
+    findUnique.mockResolvedValueOnce({ id: "op_1", paymentIntentId: "pi_row", status: "SUCCEEDED", allocationPlan: [{ ...first, madeRefundId: "re_first" }] } as never);
     await refundPlanOrRetryRefusals({ operation: holding(key), plan: [first], format: CLUB_FORMAT_TEST, refund: async () => ({ refunds: [made(first, "re_first")] }) });
-    const lostMark = ([, message]: unknown[]) => typeof message === "string" && message.includes("was not marked");
     expect(warn.mock.calls.filter(lostMark)).toEqual([]);
     expect(debug.mock.calls.filter(lostMark)).toHaveLength(1);
     warn.mockRestore();
     debug.mockRestore();
+  });
+
+  it.each([
+    ["re-planned by a later failure, still open", { status: "FAILED", allocationPlan: [{ ...first, stripeKeySuffix: "refused1", failedRefundIds: ["re_x"] }] }],
+    ["closed, but marked with another refund", { status: "SUCCEEDED", allocationPlan: [{ ...first, madeRefundId: "re_other" }] }],
+    ["closed unmarked", { status: "SUCCEEDED", allocationPlan: [first] }],
+  ])("MUTATION: a settled door's row whose plan was otherwise rewritten (%s): the lost mark still warns", async (_label, row) => {
+    const warn = vi.spyOn(logger, "warn");
+    updateMany.mockResolvedValueOnce({ count: 0 });
+    findUnique.mockResolvedValueOnce({ id: "op_1", paymentIntentId: "pi_row", ...row } as never);
+    await refundPlanOrRetryRefusals({ operation: holding(MARKS_EVERY_SLICE[1]!), plan: [first], format: CLUB_FORMAT_TEST, refund: async () => ({ refunds: [made(first, "re_first")] }) });
+    expect(warn.mock.calls.filter(lostMark)).toHaveLength(1);
+    warn.mockRestore();
   });
 
   it("CONTROL: another door's lost re-send mark still warns", async () => {
