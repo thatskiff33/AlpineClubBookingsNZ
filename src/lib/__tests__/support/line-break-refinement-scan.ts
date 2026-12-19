@@ -140,7 +140,7 @@ function calledMember(call: ts.CallExpression): { node: ts.Node; name: string } 
 }
 
 /** The literal's text when the node is a regex, string or template part; undefined otherwise. */
-function literalText(node: ts.Node): string | undefined {
+function regexOrStringText(node: ts.Node): string | undefined {
   return ts.isRegularExpressionLiteral(node) || ts.isStringLiteralLike(node) || ts.isTemplateHead(node)
     || ts.isTemplateMiddleOrTemplateTail(node)
     ? node.text
@@ -219,7 +219,7 @@ export function scanLineBreakRefinements(sources: SchemaSources): LineBreakRefin
         visit(child.expression);
         return;
       }
-      const text = literalText(child);
+      const text = regexOrStringText(child);
       if (text !== undefined && namesLineBreak(text)) {
         const literal = { file: unit.file, line: lineOf(unit, child), text: child.getText(unit.source) };
         walk.copies.set(`${unit.file}:${child.getStart(unit.source)}`, literal);

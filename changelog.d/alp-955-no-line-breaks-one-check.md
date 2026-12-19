@@ -1,2 +1,0 @@
-- **A request form can no longer grow its own copy of the "no line breaks" check (#5484).**
-  Fields that end up in an email header, a Xero contact or a log line refuse a line break, and every form already uses the one shared check for that. A test now fails if a form writes the check again instead of using the shared one, so a later change to what counts as a line break cannot miss a form. Nothing changes for members or administrators, each form keeps its own error message, and there is nothing to do after upgrading.
