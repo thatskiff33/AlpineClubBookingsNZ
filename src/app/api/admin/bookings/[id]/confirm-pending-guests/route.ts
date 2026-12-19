@@ -658,6 +658,12 @@ export async function POST(
       return savedCardReleaseOutcome(outcome);
     };
 
+    // #5681: after "do not notify", an answer that only reports reads the row
+    // of the intent that decides the member's email, as the success answer does
+    // (read-only, outside any transaction); never read after "notify".
+    const choiceHeldOn = (paymentIntentId: string, settled: { outcome: string }) =>
+      notifies ? undefined : choiceHeldOrOmitted(() => officerChoiceHeld(prisma, { withholds: false, settled, paymentIntentId }), { bookingId, paymentIntentId });
+
     // Charge the saved payment method through the one attempt contract every
     // path uses (#3267, `INV-PAY-055`): earlier attempts the claim ended (a
     // replaced card) have their intents cancelled best-effort first, after
@@ -669,12 +675,6 @@ export async function POST(
     // meets Stripe's idempotency parameter-mismatch error — what comes back is
     // the attempt's true outcome. The card and amount are the claim's
     // post-lock reads.
-    // #5681: after "do not notify", an answer that only reports reads the row
-    // of the intent that decides the member's email, as the success answer does
-    // (read-only, outside any transaction); never read after "notify".
-    const choiceHeldOn = (paymentIntentId: string, settled: { outcome: string }) =>
-      notifies ? undefined : choiceHeldOrOmitted(() => officerChoiceHeld(prisma, { withholds: false, settled, paymentIntentId }), { bookingId, paymentIntentId });
-
     let paymentIntent;
     try {
       paymentIntent = await chargeSavedCardAttempt({
