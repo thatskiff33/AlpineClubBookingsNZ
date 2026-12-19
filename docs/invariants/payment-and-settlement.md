@@ -1467,8 +1467,7 @@ one, check the other.
   - **Every other door**: `INV-PAY-130` (#4103).
   - Proven by `refused-card-refund-retry`, `payment-recovery`,
     `own-card-refund-outcome`, `booking-cancel`,
-    `refund-request-card-refund` (an appeal's refusal re-plan, with
-    `appeal-card-refund-in-flight-cap.realdb`), `refunds-and-credits-owed`,
+    `refund-request-card-refund`, `refunds-and-credits-owed`,
     `card-refund-failed-later`, `card-refund-paid-another-way-xero` and both
     `.realdb` twins.
 
@@ -1525,8 +1524,7 @@ preview).
     only when its write moved the row (`RefusedCardRefundError.replanned`).
     Its happy-path close takes only an open row on the plan it sent
     (`closePrePersistedRefundRow`; the late capture's, an untouched one;
-    #4144). An appeal's close, and the runner's success on its row, mark each
-    slice with its refund (#5877), so a newer appeal's slice never takes it.
+    #4144).
   - **A late-capture refusal always waits for approval**: the webhooks hold
     it for a treasurer whatever the setting
     (`holdLateCaptureRefusedByStripe`); the task is the record, and its
@@ -2796,7 +2794,7 @@ _Legacy: settles tasks raised before #4317._
     (`refundAppealHandedBackParts`; screens `refundAppealCeilingParts`): every
     OPEN hand-back, any kind, late-cash member credit, and card refunds still
     owed (`openCardRefundOwedCents`, #4124; an appeal's from its claim's
-    commit, ALP-921: an unwritable row rolls the claim back), read under `lock(1)` and the Payment row. None moves `refundedAmountCents`. Edits and cancels exclude
+    commit, ALP-921, each slice marked with its refund on close, #5877), read under `lock(1)` and the Payment row. None moves `refundedAmountCents`. Edits and cancels exclude
     the cancellation's own task, whose reopen it caps (less `#4872`'s
     hold-back).
   - **Dismissal asks why** (`INV-PAY-175`), never "the club keeps it" (a
