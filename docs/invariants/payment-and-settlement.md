@@ -1525,7 +1525,8 @@ preview).
     only when its write moved the row (`RefusedCardRefundError.replanned`).
     Its happy-path close takes only an open row on the plan it sent
     (`closePrePersistedRefundRow`; the late capture's, an untouched one;
-    #4144).
+    #4144). An appeal's close, and the runner's success on its row, mark each
+    slice with its refund (#5877), so a newer appeal's slice never takes it.
   - **A late-capture refusal always waits for approval**: the webhooks hold
     it for a treasurer whatever the setting
     (`holdLateCaptureRefusedByStripe`); the task is the record, and its

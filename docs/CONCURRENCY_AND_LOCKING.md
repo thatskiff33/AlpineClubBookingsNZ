@@ -6010,7 +6010,15 @@ does too, and both would post. So `resolveManualRefundTask` takes
   claim back with its task and debts, so the old release transaction (`#2`, the
   request back to PENDING and its OPEN task deleted) is retired. The Stripe call
   stays after the commit; the inline attempt then closes the row on the plan it
-  sent or leaves it owed, as the cancellation's door does.
+  sent or leaves it owed, as the cancellation's door does. #5877 review M2: the
+  approval's `refund-request.approve` audit row is written in the claim's
+  transaction too (`createAuditLog` on `tx`), so a crash before Stripe is asked
+  leaves the approval audited; the member email still goes after the commit.
+  The runner can claim the new row the moment it commits (`nextRetryAt` is the
+  enqueue time): a same-key call racing the inline one still makes one refund,
+  though the runner may spend an attempt and log a failure for a refund about
+  to succeed - the trade-off the cancellation's row already accepts (#5877
+  review L5; no delay is added).
 
 **#3949 adds no key.** An edit's or an appeal's hand-back on a joiner the
 organiser paid for by Internet Banking (`INV-PAY-137`) completes under the
@@ -8872,7 +8880,16 @@ Stripe call:
   writer re-planned is not on that plan and is left open: one moved after a
   refusal, or after Stripe's later report that a refund failed, is still owed;
   one re-planned only by the runner marking a slice made is left to the
-  runner, whose replay closes it without moving money. The window this shuts:
+  runner, whose replay closes it without moving money. An approved refund
+  appeal's close (#5877 review M1) also marks each slice with the refund that
+  made it (`madeRefundId`) in the same compare-and-set
+  (`closePrePersistedRefundRow` `madeBy`), and the runner's success on an
+  appeal's row marks every slice it made (`markResentSlices`, compare-and-set
+  on the plan it sent). Unmarked, a closed row's refund is matched by amount
+  to the newest open row with a same-sized slice raised before Stripe made it -
+  a second appeal's row written while the first's refund was in flight - so
+  that row read as paid and the appeal ceiling freed its cash. One guarded
+  single-row write each; no new key or order. The window this shuts:
   the door's refund is made, the runner claims the row and its attempt fails,
   Stripe's later report that the refund failed re-plans it
   (`card-refund-failed-later.ts` writes only a tried row), and only then the

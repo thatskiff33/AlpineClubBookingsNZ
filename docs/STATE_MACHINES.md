@@ -6383,8 +6383,9 @@ with no attempt, and a throw marks the slices made before it, even if the
 webhook has since recorded a refund. Since ALP-921 an approved refund request
 is pre-persisted the same way: its claim writes the row with its frozen plan,
 before Stripe, so the cash cap counts the refund while Stripe has not answered
-(`INV-PAY-118`). The attempt then closes the row on the plan it sent, or
-re-plans it (refused slices on their next key, unanswered ones keep their key,
+(`INV-PAY-118`). The attempt then closes the row on the plan it sent, each
+slice marked with the refund that made it (as the runner's success on the row
+marks it, #5877), or re-plans it (refused slices on their next key, unanswered ones keep their key,
 made ones marked with their refund, `madeRefundId`). A row that cannot be
 written rolls the claim back, so the request stays `PENDING` and Stripe is
 never asked. An approval before ALP-921 that could not write its row once
