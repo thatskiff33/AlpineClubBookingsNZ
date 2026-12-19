@@ -989,18 +989,19 @@ preview refuses. For this actor:
   future `admin-preview-role` cookie is ignored, as its signature and start
   time are checked on every read.
 - **CSRF.** The route adds no CSRF token of its own and checks neither
-  Origin nor `sec-fetch-site`. The cookie is SameSite=Strict. `POST` needs a
-  body that parses as JSON (`parseJsonRequestBody`); `Content-Type` is not
-  checked.
+  Origin nor `sec-fetch-site`. What stops a cross-site `POST` or `DELETE` is
+  the session cookie: `src/lib/auth.ts` does not override Auth.js cookie
+  options, so it is Auth.js's default, SameSite=Lax, and such a request
+  reaches `requireAdmin` signed out. The preview cookie is SameSite=Strict.
+  `POST` needs a body that parses as JSON (`parseJsonRequestBody`);
+  `Content-Type` is not checked.
 - **Demotion.** The cookie is honoured only when a fresh read of its holder
   is still a Full Admin. Once demoted, the next read ignores it; demotion
   does not delete it, so it may stay in the browser until sign-out or expiry.
 - **Sign-out and sign-in.** Sign-out clears the preview cookie only when
   Auth.js actually deletes the session cookie; a refused sign-out, including
   one missing Auth.js's CSRF token, does not. A sign-in callback that issues
-  a new session cookie also clears it. `src/lib/auth.ts` does not override
-  Auth.js cookie options, so the session cookie is Auth.js's default,
-  SameSite=Lax.
+  a new session cookie also clears it.
 - **Confirm it's you (step-up and recent auth).** The route is not on
   `STEP_UP_ROUTES` and does not call `requireRecentAuth`, so starting or
   ending a preview never asks the admin to confirm. While a preview is on,
