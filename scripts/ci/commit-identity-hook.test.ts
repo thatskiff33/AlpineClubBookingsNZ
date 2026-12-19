@@ -192,9 +192,9 @@ describe("commit-identity-hook.sh refuses a commit under another address", () =>
   });
 
   // The stated limit in the hook's header: a cherry-pick keeps the picked
-  // commit's author, which `git var` cannot see. The CI check refuses it
-  // (check-pr-commit-identity.test.ts, "a foreign author fails").
-  it("cannot see a cherry-picked commit's preserved author (a stated limit, caught by CI)", () => {
+  // commit's author, which `git var` cannot see. The CI check warns about it
+  // (check-pr-commit-identity.test.ts, "warns about a foreign author ...").
+  it("cannot see a cherry-picked commit's preserved author (a stated limit, reported by CI)", () => {
     const repo = makeRepo({ install: false });
     repo.git("checkout", "--quiet", "-b", "side");
     expect(repo.commit("side.txt", "side", { GIT_AUTHOR_EMAIL: FOREIGN }).status).toBe(0);
@@ -234,11 +234,11 @@ describe("commit-identity-hook.sh refuses a commit under another address", () =>
 });
 
 /*
-  The one exemption (the hook's header, "AN AID, NOT THE GATE"): Sekreton's
-  own save of an agent's uncommitted work, recognised by its exact first line,
-  goes through under any identity with a loud warning, so the platform never
-  loses work. The CI check still refuses it. The subject is read from the hook,
-  its one definition.
+  The one exemption (the hook's header, "AN AID, AND THE CI CHECK ONLY
+  REPORTS"): Sekreton's own save of an agent's uncommitted work, recognised by
+  its exact first line, goes through under any identity with a loud warning, so
+  the platform never loses work. The CI check still warns about it. The subject
+  is read from the hook, its one definition.
 */
 describe("commit-identity-hook.sh lets the platform's own save of uncommitted work through", () => {
   const WIP = /^SEKRETON_WIP_SUBJECT='([^']+)'$/m.exec(readFileSync(HOOK, "utf8"))?.[1] ?? "";
@@ -253,7 +253,7 @@ describe("commit-identity-hook.sh lets the platform's own save of uncommitted wo
     const result = repo.commit("f.txt", WIP, { GIT_AUTHOR_EMAIL: FOREIGN, GIT_COMMITTER_EMAIL: FOREIGN });
     expect(result.status, result.output).toBe(0);
     expect(result.output).toContain("commit-identity guard: WARNING. The author email is not a GitHub noreply address");
-    expect(result.output).toContain("The required CI check will refuse a pull request");
+    expect(result.output).toContain("The required CI check will warn about a pull request");
     expectNoAddress(result.output, FOREIGN);
     expect(repo.git("log", "-1", "--format=%s")).toBe(WIP);
   });

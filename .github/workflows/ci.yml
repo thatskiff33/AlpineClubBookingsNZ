@@ -462,12 +462,17 @@ jobs:
           GITLEAKS_SCAN_LABEL: this pull request's own commits
         run: bash scripts/ci/gitleaks-pr-range.sh
 
-      # ALP-1007: every commit this pull request adds, merge commits and every
-      # parent path included, must carry a GitHub noreply author AND committer
-      # email (`<anything>@users.noreply.github.com`, or GitHub's own
-      # `noreply@github.com`). The rule is defined once, in
+      # ALP-1007, advisory since ALP-1019: every commit this pull request adds,
+      # merge commits and every parent path included, is checked for a GitHub
+      # noreply author AND committer email (`<anything>@users.noreply.github.com`,
+      # or GitHub's own `noreply@github.com`). The rule is defined once, in
       # `scripts/ci/commit-identity-hook.sh`, the hook Sekreton sandboxes
-      # install; this is the gate, because anyone can switch a hook off.
+      # install; this step is the backstop, because anyone can switch a hook off.
+      # A commit under another address gets a `::warning::` and the step still
+      # passes. The owner decided to stop rebuilding pull requests for such a
+      # commit (owner decision, 20 Dec 2026, decision pop-up; Sekreton
+      # ALP-1019); warning instead of failing is the lane's design. A range the
+      # script cannot read still fails the step, and so the job.
       #
       # The range is the same `base..head` as the step above, and also excludes
       # whatever the base branch's remote ref and the default branch's remote
@@ -475,10 +480,13 @@ jobs:
       # count (an exception epic's child that merges `main` directly would
       # otherwise count main's commits as its own). Unlike the step above it
       # NEVER falls back to the head's whole history: `main`'s history already
-      # holds commits under other addresses and would fail every pull request.
-      # An unusable range fails instead; the script's header has the table. It
-      # prints each failing commit's short SHA and subject, never an address:
-      # this repository's Actions logs are public.
+      # holds commits under other addresses and would be reported on every pull
+      # request. An unusable range fails instead; the script's header has the
+      # table. It prints each offending commit's short SHA and subject, never an
+      # address: this repository's Actions logs are public.
+      #
+      # No `continue-on-error`: the script decides, so a broken wiring still
+      # fails the job.
       #
       # Through `env:`, not `${{ }}` in `run:`, for the reason the step above
       # gives. The two branch names matter more here than the SHAs do: a
