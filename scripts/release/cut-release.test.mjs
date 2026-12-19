@@ -9,6 +9,7 @@ import {
   computeRelease,
   FEATURE_FRAGMENT_SUFFIX,
   fragmentBump,
+  isReleaseMergeMessage,
   latestReleaseTag,
   main,
   MAX_RELEASE_NOTES_CHARS,
@@ -19,6 +20,7 @@ import {
   publishRelease,
   releaseBody,
   planReleaseDocs,
+  RELEASE_MERGE_MARKER,
   ReleaseCutError,
 } from "./cut-release.mjs";
 import { releaseSection } from "./compile-changelog.mjs";
@@ -1820,6 +1822,111 @@ describe("release:cut publish asks GitHub whether CI published the commit's imag
       new RegExp(`^${merged.slice(0, 12)} has no ci\\.yml push run`),
     );
     expect(run.sideEffects()).toEqual([]);
+  });
+});
+
+/**
+ * The release-prep branch merged to main as GitHub merges a pull request
+ * (`--no-ff`, "Merge pull request #N from owner/release/v…"), optionally
+ * followed by an ordinary merge, as main looks when publish runs late.
+ */
+function releaseMergeFixture({ late = false, ordinaryAfter = true } = {}) {
+  const fixture = makeFixture();
+  const plan = prepareRelease({ repoRoot: fixture.repo, execute: true, date: "2026-10-31", run: fixtureRunner(fixture.repo), log: silentLog() });
+  finishNotes(fixture.repo, plan.version);
+  const prep = git(fixture.repo, "rev-parse", "HEAD");
+  git(fixture.repo, "switch", "-q", "--detach", "origin/main");
+  const subject = `Merge pull request #4600 from fixture-owner/${plan.branch}${late ? "-late" : ""}`;
+  git(fixture.repo, "merge", "-q", "--no-ff", "-m", subject, "-m", "Release prep", prep);
+  const release = git(fixture.repo, "rev-parse", "HEAD");
+  if (ordinaryAfter) {
+    fs.writeFileSync(path.join(fixture.repo, "after-release.txt"), "an ordinary change\n");
+    git(fixture.repo, "add", "--all");
+    git(fixture.repo, "commit", "-qm", "Merge pull request #4601 from fixture-owner/feature");
+  }
+  git(fixture.repo, "push", "-q", "origin", "HEAD:main");
+  return { ...fixture, release, subject, tip: git(fixture.repo, "rev-parse", "HEAD") };
+}
+
+describe("release:cut publish names the release merge when it refuses a later commit (#5589)", FIXTURE_REPOSITORY_BUDGET, () => {
+  const cancelled = { [GH_RUNS]: ciRuns(ciRun(101, "cancelled")), [GH_JOBS]: ciJobs(ciJob(2, PUBLISH_IMAGES_JOB_NAME, "cancelled")) };
+  const tagIt = (sha) =>
+    `pnpm run release:cut publish --commit ${sha} (dry run), then pnpm run release:cut publish --execute --commit ${sha}.`;
+
+  for (const late of [false, true]) {
+    it(`names the ${late ? "-late " : ""}release merge and the --commit commands when an ordinary merge after it was cancelled`, () => {
+      const { repo, release, subject, tip } = releaseMergeFixture({ late });
+      expect(tip).not.toBe(release);
+      for (const execute of [false, true]) {
+        const run = fixtureRunner(repo, cancelled);
+        const error = expectRefusal(
+          () => publishRelease({ repoRoot: repo, execute, run, writeNotes: notesWriter(), log: silentLog() }),
+          new RegExp(`^${tip.slice(0, 12)} has no ci\\.yml push run`),
+        );
+        expect(error.recovery).toContain("gh run rerun 101");
+        expect(error.recovery).toContain(`The newest release merge on main is ${release.slice(0, 12)} (${subject});`);
+        expect(error.recovery).toContain(tagIt(release));
+        expect(run.sideEffects()).toEqual([]);
+        expect(git(repo, "tag", "--list", "v0.13.3")).toBe("");
+      }
+    });
+  }
+
+  it("names the release merge when GitHub has no run for the later commit either", () => {
+    const { repo, release } = releaseMergeFixture();
+    const error = expectRefusal(() => publishRelease({ repoRoot: repo, run: fixtureRunner(repo, { [GH_RUNS]: ciRuns() }), log: silentLog() }), /no such run/);
+    expect(error.recovery).toMatch(/^Nothing was created\. Tag a main commit whose ci\.yml run published its images\. /);
+    expect(error.recovery).toContain(tagIt(release));
+  });
+
+  it("keeps today's hints when the refused commit is the release merge itself", () => {
+    const { repo, release } = releaseMergeFixture({ ordinaryAfter: false });
+    const failed = { [GH_RUNS]: ciRuns(ciRun(101, "failure")), [GH_JOBS]: ciJobs(ciJob(2, PUBLISH_IMAGES_JOB_NAME, "skipped")) };
+    const error = expectRefusal(() => publishRelease({ repoRoot: repo, run: fixtureRunner(repo, failed), log: silentLog() }), new RegExp(`^${release.slice(0, 12)} has no`));
+    expect(error.recovery).toMatch(/Publish once "Publish GHCR images" has succeeded\.$/);
+    expect(error.recovery).not.toContain("--commit");
+  });
+
+  it("does not name it once an earlier publish tagged the later commit, which --commit would then refuse", () => {
+    const { repo, tip } = releaseMergeFixture();
+    git(repo, "tag", "-a", "v0.13.3", "-m", "v0.13.3", tip);
+    const error = expectRefusal(() => publishRelease({ repoRoot: repo, run: fixtureRunner(repo, cancelled), log: silentLog() }), /run 101 \(cancelled\)/);
+    expect(error.recovery).not.toContain("--commit");
+  });
+
+  it("keeps today's hints when main has no release merge", () => {
+    const { repo } = mergedReleaseFixture();
+    const error = expectRefusal(() => publishRelease({ repoRoot: repo, run: fixtureRunner(repo, { [GH_RUNS]: ciRuns() }), log: silentLog() }), /no such run/);
+    expect(error.recovery).toBe("Nothing was created. Tag a main commit whose ci.yml run published its images.");
+  });
+
+  it("does not name an older release's merge, whose tag would carry the wrong version", () => {
+    const fixture = makeFixture();
+    git(fixture.repo, "commit", "-q", "--allow-empty", "-m", "Merge pull request #4399 from fixture-owner/release/v0.13.2");
+    git(fixture.repo, "push", "-q", "origin", "HEAD:main");
+    const plan = prepareRelease({ repoRoot: fixture.repo, execute: true, date: "2026-10-31", run: fixtureRunner(fixture.repo), log: silentLog() });
+    finishNotes(fixture.repo, plan.version);
+    git(fixture.repo, "push", "-q", "origin", "HEAD:main");
+    const error = expectRefusal(() => publishRelease({ repoRoot: fixture.repo, run: fixtureRunner(fixture.repo, cancelled), log: silentLog() }), /run 101 \(cancelled\)/);
+    expect(error.recovery).toMatch(/Publish once "Publish GHCR images" has succeeded\.$/);
+    expect(error.recovery).not.toContain("--commit");
+  });
+
+  it("recognises a release merge by the text the workflows test, ignoring case as GitHub's contains() does", () => {
+    expect(isReleaseMergeMessage("Merge pull request #12 from owner/release/v0.13.3")).toBe(true);
+    expect(isReleaseMergeMessage("Merge pull request #12 from owner/release/v0.13.3-late\n\nRelease prep")).toBe(true);
+    expect(isReleaseMergeMessage("Merge pull request #12 from Owner/Release/V0.13.3")).toBe(true);
+    expect(isReleaseMergeMessage("Merge pull request #1 from owner/feature")).toBe(false);
+    expect(isReleaseMergeMessage("release v0.13.3")).toBe(false);
+  });
+
+  // The workflows' concurrency blocks keep a release merge's run from being
+  // cancelled; publish names the commit that rule protects, so both must test the same text.
+  it.each(["ci.yml", "e2e.yml", "docs-link-check.yml", "money-coverage.yml"])("%s protects the commits publish names as release merges", (file) => {
+    const workflow = parseWorkflowYaml(fs.readFileSync(path.join(import.meta.dirname, "..", "..", ".github", "workflows", file), "utf8"));
+    const rule = `contains(github.event.head_commit.message, '${RELEASE_MERGE_MARKER}')`;
+    expect(String(workflow.concurrency.group)).toContain(rule);
+    expect(String(workflow.concurrency["cancel-in-progress"])).toContain(`!${rule}`);
   });
 });
 

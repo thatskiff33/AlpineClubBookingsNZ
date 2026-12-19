@@ -4665,7 +4665,12 @@ are set — see [`DEPLOYMENT.md`](../DEPLOYMENT.md#the-deploy-refuses-a-commit-t
      merge, so this normally refuses only a non-release commit: one given with
      `--commit`, or `origin/main` after another merge landed (for example
      with `--carry-late-fragments`). The refusal names the commit and the
-     run. Wait for the run, or re-run it with `gh run rerun <run-id>` and
+     run. When nothing is tagged yet and the refused commit is not itself a
+     release merge, it also names the newest release merge on `main` for the
+     same version (a first-parent merge whose message contains `/release/v`,
+     the text the workflows test) and gives the commands to tag it instead:
+     `pnpm run release:cut publish --commit <sha>` (dry run), then the same
+     with `--execute`. Otherwise wait for the run, or re-run it with `gh run rerun <run-id>` and
      publish once that job succeeds. A non-release commit's re-run joins
      `main`'s shared group: it cancels the run in progress there and the next
      merge cancels it, so start it only when no `main` run is queued or in

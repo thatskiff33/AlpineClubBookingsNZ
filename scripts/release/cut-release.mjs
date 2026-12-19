@@ -173,6 +173,21 @@ const BUMPS = ["patch", "minor", "major"];
 const [REMOTE, MAIN_BRANCH] = MAIN_REF.split("/");
 const MAIN_TRACKING_REF = `refs/remotes/${MAIN_REF}`;
 
+/**
+ * What marks a release merge on main: its message names the `release/v<version>`
+ * or `release/v<version>-late` branch it merged, as GitHub's "Merge pull request
+ * #N from owner/release/v…" does. The workflows' concurrency blocks test the
+ * same text with `contains(github.event.head_commit.message, '/release/v')`, so
+ * such a merge's CI run is never cancelled (INV-OPS-021); a test pins the two
+ * together.
+ */
+export const RELEASE_MERGE_MARKER = "/release/v";
+
+/** Whether a commit message marks a release merge. Case-insensitive, as GitHub's `contains()` is. */
+export function isReleaseMergeMessage(message) {
+  return String(message ?? "").toLowerCase().includes(RELEASE_MERGE_MARKER);
+}
+
 /** A refusal or a partial failure, carrying the operator's recovery text. */
 export class ReleaseCutError extends Error {
   constructor(message, recovery = "") {
@@ -996,6 +1011,25 @@ function requireFirstParent(firstParent, sha) {
 }
 
 /**
+ * `{ sha, subject }` of the newest release merge on `main`'s first-parent
+ * chain when its package.json is at `version`, else `null`: the commit to tag
+ * when the default target is a later ordinary merge whose run a newer merge
+ * cancelled. An older release's merge is not offered; it would tag the wrong
+ * version. Whether its own run published is left to `publish --commit`.
+ */
+function newestReleaseMerge(cmd, main, version) {
+  // git narrows the search; the one rule then judges the whole message.
+  const found = cmd.git([
+    "log", "--first-parent", "-n", "1", "--regexp-ignore-case", "--fixed-strings",
+    `--grep=${RELEASE_MERGE_MARKER}`, "--format=%H%x00%s%x00%B", main,
+  ]);
+  const [sha, subject, message] = found.split("\0");
+  if (!sha || !isReleaseMergeMessage(message)) return null;
+  const pkg = JSON.parse(cmd.git(["show", `${sha}:package.json`]));
+  return String(pkg.version ?? "") === version ? { sha, subject } : null;
+}
+
+/**
  * The `main` push run of `CI_WORKFLOW_FILE` for `sha` whose
  * `PUBLISH_IMAGES_JOB_NAME` job succeeded: the only evidence that the images a
  * deploy of its tag pulls exist (INV-OPS-021). A cancelled, failed or
@@ -1004,7 +1038,7 @@ function requireFirstParent(firstParent, sha) {
  * asks GitHub rather than trusting the first-parent chain. Any answer it cannot
  * read refuses, never passes.
  */
-function requirePublishedImages(cmd, repo, sha) {
+function requirePublishedImages(cmd, repo, sha, findReleaseMerge = () => null) {
   const short = sha.slice(0, 12);
   // One page of `endpoint`: its items and the total GitHub says the answer holds.
   const page = (endpoint, number) => {
@@ -1058,6 +1092,15 @@ function requirePublishedImages(cmd, repo, sha) {
     const outcome = publish ? (publish.conclusion ?? publish.status) : "never ran";
     found.push(`run ${ciRun.id} (${ciRun.conclusion ?? ciRun.status}): "${PUBLISH_IMAGES_JOB_NAME}" ${outcome}`);
   }
+  // A later ordinary merge's run may have been cancelled for good; the
+  // release merge's never is, so name it when it is not the commit refused.
+  const newest = findReleaseMerge();
+  const releaseMerge = newest?.sha === sha ? null : newest;
+  const tagReleaseMerge = releaseMerge
+    ? ` ${short} is not a release merge. The newest release merge on ${MAIN_BRANCH} is ${releaseMerge.sha.slice(0, 12)} ` +
+      `(${releaseMerge.subject}); a newer merge never cancels its run. Tag it: ` +
+      `pnpm run release:cut publish --commit ${releaseMerge.sha} (dry run), then pnpm run release:cut publish --execute --commit ${releaseMerge.sha}.`
+    : "";
   throw new ReleaseCutError(
     `${short} has no ${CI_WORKFLOW_FILE} push run on ${MAIN_BRANCH} whose "${PUBLISH_IMAGES_JOB_NAME}" job succeeded, ` +
       `so no images were published for it and a deploy of its tag could not pull them. ` +
@@ -1068,8 +1111,8 @@ function requirePublishedImages(cmd, repo, sha) {
           `${MAIN_BRANCH} commit's re-run joins ${MAIN_BRANCH}'s shared group, cancels the run in progress there and is cancelled ` +
           `by the next merge, so start it when no ${MAIN_BRANCH} run is queued or in progress ` +
           `(gh run list --workflow ${CI_WORKFLOW_FILE} --branch ${MAIN_BRANCH} --limit 5 --repo ${repo.slug}). ` +
-          `Publish once "${PUBLISH_IMAGES_JOB_NAME}" has succeeded.`
-      : `Nothing was created. Tag a ${MAIN_BRANCH} commit whose ${CI_WORKFLOW_FILE} run published its images.`,
+          `Publish once "${PUBLISH_IMAGES_JOB_NAME}" has succeeded.${tagReleaseMerge}`
+      : `Nothing was created. Tag a ${MAIN_BRANCH} commit whose ${CI_WORKFLOW_FILE} run published its images.${tagReleaseMerge}`,
   );
 }
 
@@ -1255,7 +1298,9 @@ export function publishRelease({
   }
   // After every resume decision and tag refusal, so it judges the commit that
   // would be tagged — and before anything is created, in the dry run too.
-  const published = requirePublishedImages(cmd, repo, target);
+  // Only before anything is tagged: once a tag exists, `--commit` elsewhere
+  // would be refused as a different commit, so the hint would mislead.
+  const published = requirePublishedImages(cmd, repo, target, () => (state === "fresh" ? newestReleaseMerge(cmd, main, version) : null));
 
   const changelog = cmd.git(["show", `${target}:CHANGELOG.md`]);
   const section = releaseSection(changelog, version);
