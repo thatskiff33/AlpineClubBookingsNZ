@@ -693,6 +693,7 @@ describe("a re-send's slice is marked made on success (#4312 round 7)", () => {
     ["re-planned by a later failure, still open", { status: "FAILED", allocationPlan: [{ ...first, stripeKeySuffix: "refused1", failedRefundIds: ["re_x"] }] }],
     ["closed, but marked with another refund", { status: "SUCCEEDED", allocationPlan: [{ ...first, madeRefundId: "re_other" }] }],
     ["closed unmarked", { status: "SUCCEEDED", allocationPlan: [first] }],
+    ["marked with the same refund, but not closed - another attempt holds it", { status: "PROCESSING", allocationPlan: [{ ...first, madeRefundId: "re_first" }] }],
   ])("MUTATION: a settled door's row whose plan was otherwise rewritten (%s): the lost mark still warns", async (_label, row) => {
     const warn = vi.spyOn(logger, "warn");
     updateMany.mockResolvedValueOnce({ count: 0 });
