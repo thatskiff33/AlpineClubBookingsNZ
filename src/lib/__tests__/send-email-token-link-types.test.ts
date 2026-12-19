@@ -13,7 +13,10 @@ import { describe, expect, it } from "vitest";
 
 import { sendEmail } from "@/lib/email/core";
 import { sendToAdmins } from "@/lib/email/admin-alerts-shared";
-import { buildTokenLink } from "@/lib/email-token-links";
+import {
+  buildTokenLink,
+  type TokenLinkTemplateName,
+} from "@/lib/email-token-links";
 
 const resetUrl = buildTokenLink("reset-password", "t");
 
@@ -54,10 +57,52 @@ describe("#5635: a TokenLink is accepted only for a TOKEN_LINK_TEMPLATES email",
           resetUrl,
         },
       });
+    const mixedName: "password-reset" | "waitlist-offer" = "waitlist-offer";
+    const unionWithNonToken = () =>
+      sendEmail({
+        to: "member@example.org",
+        subject: "Spot available",
+        html: "<p>offer</p>",
+        bookingContext: "none",
+        templateName: mixedName,
+        templateData: {
+          // @ts-expect-error — a union that includes a non-token email cannot carry a TokenLink (#5635)
+          resetUrl,
+        },
+      });
+    const nameOrUnknown: "password-reset" | "unknown" = "unknown";
+    const unionWithUnknown = () =>
+      sendEmail({
+        to: "member@example.org",
+        subject: "Reset your password",
+        html: "<p>reset</p>",
+        bookingContext: "none",
+        templateName: nameOrUnknown,
+        templateData: {
+          // @ts-expect-error — "unknown" is not a token-link email, so the union cannot carry a TokenLink (#5635)
+          resetUrl,
+        },
+      });
+    const anyTokenEmail: TokenLinkTemplateName = "magic-link-login";
+    const unionOfTokenEmails = () =>
+      sendEmail({
+        to: "member@example.org",
+        subject: "Reset your password",
+        html: "<p>reset</p>",
+        bookingContext: "none",
+        templateName: anyTokenEmail,
+        templateData: {
+          // @ts-expect-error — resetUrl is not the link key of every token-link email (#5635)
+          resetUrl,
+        },
+      });
 
     expect(nonTokenEmail).toEqual(expect.any(Function));
     expect(wrongKey).toEqual(expect.any(Function));
     expect(adminWrapper).toEqual(expect.any(Function));
+    expect(unionWithNonToken).toEqual(expect.any(Function));
+    expect(unionWithUnknown).toEqual(expect.any(Function));
+    expect(unionOfTokenEmails).toEqual(expect.any(Function));
   });
 
   it("still accepts a token-link email, an optional empty chore link, and a composed calendar block", () => {
@@ -89,9 +134,21 @@ describe("#5635: a TokenLink is accepted only for a TOKEN_LINK_TEMPLATES email",
         templateName: "booking-confirmed",
         templateData: { ical: "Add to calendar: https://example.org/calendar" },
       });
+    const sharedResetName: "password-reset" | "admin-password-reset" =
+      "password-reset";
+    const sharedResetKey = () =>
+      sendEmail({
+        to: "member@example.org",
+        subject: "Reset your password",
+        html: "<p>reset</p>",
+        bookingContext: "none",
+        templateName: sharedResetName,
+        templateData: { resetUrl },
+      });
 
     expect(passwordReset).toEqual(expect.any(Function));
     expect(choreRoster).toEqual(expect.any(Function));
     expect(bookingConfirmed).toEqual(expect.any(Function));
+    expect(sharedResetKey).toEqual(expect.any(Function));
   });
 });

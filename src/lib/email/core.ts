@@ -250,19 +250,21 @@ async function alertAdminsOfFailClosedWithhold(params: {
  */
 type HasBrand<V> = [Extract<V, TokenLink>] extends [never] ? false : true;
 
-type TokenLinkKey<N extends string> = N extends TokenLinkTemplateName
-  ? (typeof TOKEN_LINK_TEMPLATES)[N]["link"]
-  : never;
+type LinkKeyOf<N extends TokenLinkTemplateName> =
+  (typeof TOKEN_LINK_TEMPLATES)[N]["link"];
 
 /**
- * A `TokenLink` constituent is `never` unless `N` is a `TOKEN_LINK_TEMPLATES`
- * key and the property is that row's `link`. Plain `string` stays allowed, so
- * a composed `ical` block and a stored renderer bag still type-check.
+ * A `TokenLink` constituent is `never` unless every name in `N` is a
+ * `TOKEN_LINK_TEMPLATES` key and the property is a link key shared by all of
+ * them. `[N] extends […]` stops a union from distributing, which would accept
+ * the link when only one arm is a token-link email. Plain `string` stays
+ * allowed, so a composed `ical` block and a stored renderer bag still
+ * type-check.
  */
 type CheckedData<N extends string, D> = {
   [K in keyof D]: HasBrand<D[K]> extends true
-    ? N extends TokenLinkTemplateName
-      ? K extends TokenLinkKey<N>
+    ? [N] extends [TokenLinkTemplateName]
+      ? [LinkKeyOf<N>] extends [K]
         ? D[K]
         : never
       : never
@@ -276,6 +278,10 @@ type CheckedData<N extends string, D> = {
  *
  * Admin-alert wrappers take this with `N` as `string`, so a branded link is
  * refused there too: those helpers cannot prove the template is on the list.
+ *
+ * `sendEmail`'s `templateName` is `N`, not `N | "unknown"`: the latter lets a
+ * union that includes `"unknown"` infer `N` as the other arm and accept a
+ * token link. The default `"unknown" as N` keeps the parameter typed as `N`.
  */
 export type SendTemplateData<N extends string, D> = NoInfer<D> & CheckedData<N, D>;
 
@@ -284,7 +290,7 @@ export async function sendEmail<N extends string = "unknown", D extends EmailTem
   subject,
   html,
   text,
-  templateName = "unknown",
+  templateName = "unknown" as N,
   templateData,
   attachments,
   logRecipient,
@@ -299,7 +305,7 @@ export async function sendEmail<N extends string = "unknown", D extends EmailTem
   subject: string;
   html: string;
   text?: string;
-  templateName?: N | "unknown";
+  templateName?: N;
   templateData?: SendTemplateData<N, D>;
   attachments?: EmailAttachment[];
   logRecipient?: string;
