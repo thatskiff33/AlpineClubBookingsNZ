@@ -3,9 +3,15 @@ import { stripAvifMetadata } from "@/lib/image-metadata-avif";
 import { stripGifMetadata } from "@/lib/image-metadata-gif";
 import {
   orientationSwapsSides,
+  type FileStartReading,
+  type ImageDimensions,
   type OrientationReading,
 } from "@/lib/image-metadata-exif";
-import { readJpegOrientation, stripJpegMetadata } from "@/lib/image-metadata-jpeg";
+import {
+  readJpegFrameSize,
+  readJpegOrientation,
+  stripJpegMetadata,
+} from "@/lib/image-metadata-jpeg";
 import { readPngOrientation, stripPngMetadata } from "@/lib/image-metadata-png";
 import { stripSvgMetadata } from "@/lib/image-metadata-svg";
 import { isSvgPrefix } from "@/lib/image-metadata-svg-prefix";
@@ -115,8 +121,6 @@ export function detectImageContentType(
   return null;
 }
 
-export type ImageDimensions = { width: number; height: number };
-
 function readUInt32BE(bytes: Buffer, offset: number): number {
   return bytes.readUInt32BE(offset);
 }
@@ -136,38 +140,6 @@ function extractGifDimensions(bytes: Buffer): ImageDimensions | null {
     width: bytes.readUInt16LE(6),
     height: bytes.readUInt16LE(8),
   };
-}
-
-function extractJpegDimensions(bytes: Buffer): ImageDimensions | null {
-  let offset = 2; // skip the SOI marker (0xFFD8)
-  while (offset + 9 <= bytes.length) {
-    if (bytes[offset] !== 0xff) {
-      offset += 1;
-      continue;
-    }
-    const marker = must(bytes[offset + 1], "extractJpegDimensions: offset within bytes.length");
-    // Start-of-frame markers (baseline/progressive/etc), excluding DHT/JPG/DAC.
-    const isSofMarker =
-      marker >= 0xc0 &&
-      marker <= 0xcf &&
-      marker !== 0xc4 &&
-      marker !== 0xc8 &&
-      marker !== 0xcc;
-
-    if (isSofMarker) {
-      const height = bytes.readUInt16BE(offset + 5);
-      const width = bytes.readUInt16BE(offset + 7);
-      return { width, height };
-    }
-
-    if (marker === 0xd8 || marker === 0xd9) {
-      break; // SOI/EOI: no frame found
-    }
-
-    const segmentLength = bytes.readUInt16BE(offset + 2);
-    offset += 2 + segmentLength;
-  }
-  return null;
 }
 
 function readUInt24LE(bytes: Buffer, offset: number): number {
@@ -262,17 +234,23 @@ function extractSvgDimensions(bytes: Buffer): ImageDimensions | null {
   return null;
 }
 
+/**
+ * The width and height a file stores. Only a JPEG answers `"not-reached"`:
+ * its frame header may lie past the end of `bytes`.
+ */
+type StoredDimensionsReading = FileStartReading<ImageDimensions>;
+
 function extractStoredDimensions(
   bytes: Buffer,
   contentType: AllowedMediaImageContentType,
-): ImageDimensions | null {
+): StoredDimensionsReading {
   switch (contentType) {
     case "image/png":
       return extractPngDimensions(bytes);
     case "image/gif":
       return extractGifDimensions(bytes);
     case "image/jpeg":
-      return extractJpegDimensions(bytes);
+      return readJpegFrameSize(bytes);
     case "image/webp":
       return extractWebpDimensions(bytes);
     case "image/svg+xml":
@@ -302,9 +280,11 @@ function readOrientation(
 /**
  * An image's size measured from the first bytes of its file. `complete` is
  * false when what decides the DISPLAYED size may lie past the end of `bytes`:
- * a JPEG frame header not yet found, or an EXIF Orientation not yet reached (a
- * WebP keeps it after the picture data). A caller reading part of a file reads
- * more then; on a whole file, an unreached Orientation counts as upright.
+ * a JPEG frame header or an EXIF Orientation not yet reached (a WebP keeps its
+ * Orientation after the picture data). A caller reading part of a file reads
+ * more then; on a whole file, an unreached Orientation counts as upright. A
+ * file whose structure cannot be walked is complete with no size: more of it
+ * would not help (#5669).
  */
 type ImageStartMeasurement = {
   dimensions: ImageDimensions | null;
@@ -323,20 +303,20 @@ export function measureImageStart(
   bytes: Buffer,
   contentType: AllowedMediaImageContentType,
 ): ImageStartMeasurement {
-  let stored: ImageDimensions | null;
+  let reading: StoredDimensionsReading;
   try {
-    stored = extractStoredDimensions(bytes, contentType);
+    reading = extractStoredDimensions(bytes, contentType);
   } catch {
-    return { dimensions: null, complete: contentType !== "image/jpeg" };
+    return { dimensions: null, complete: true };
   }
+  const stored = reading === "not-reached" ? null : reading;
   // No try here: the Orientation readers check every bound before they read
   // and `readExifOrientation` catches its own, so no input makes one throw
   // (pinned by a test over every truncation and corrupted byte).
   const orientation = readOrientation(bytes, contentType);
-  const reached = orientation !== "not-reached";
   return {
     dimensions: orientation === "not-reached" ? stored : displayedDimensions(stored, orientation),
-    complete: reached && (stored !== null || contentType !== "image/jpeg"),
+    complete: orientation !== "not-reached" && reading !== "not-reached",
   };
 }
 

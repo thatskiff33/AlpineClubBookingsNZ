@@ -2,8 +2,10 @@
 /**
  * Provision the least-privilege database roles (#4453): a migration role that
  * owns the schema, an application role that may only INSERT and SELECT the
- * booking ledger and the audit log, and a narrow audit-retention role. The
- * statements, and why each exists, are in `src/lib/database-roles.ts`.
+ * append-only relations (their records are corrected by adding a row, never by
+ * rewriting one; the list is `APPEND_ONLY_RELATIONS`), and a narrow
+ * audit-retention role. That list, the statements, and why each exists, are in
+ * `src/lib/database-roles.ts`.
  *
  *   pnpm run db:provision-roles            # DRY RUN: print the SQL, connect to nothing
  *   APP_DB_PASSWORD=... MIGRATION_DB_PASSWORD=... AUDIT_RETENTION_DB_PASSWORD=... \
