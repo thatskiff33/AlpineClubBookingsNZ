@@ -340,10 +340,23 @@ describe("AID-6C: the diagnostic and Admin > Payments agree (#2377)", () => {
       const screen = await screenRow();
       expect(screen.settlementKind).toBe("none");
       expect((await diagnosticRow()).settlement_kind).toBe("none");
-      // CONTROL: the same payment with a captured ledger row took money, and was refunded to its method.
+      // CONTROL: the same payment with a captured ledger row took money, and
+      // was refunded, not to a card (ALP-1009).
       install({ bookingStatus, paymentStatus: "PARTIALLY_REFUNDED", source: "INTERNET_BANKING", refundedAmountCents: 4_000, capturedLedgerRows: 1 });
-      expect((await screenRow()).settlementKind).toBe("cardRefund");
-      expect((await diagnosticRow()).settlement_kind).toBe("cardRefund");
+      expect((await screenRow()).settlementKind).toBe("otherRefund");
+      expect((await diagnosticRow()).settlement_kind).toBe("otherRefund");
+    }
+  });
+
+  // ALP-1009: a refund names a card only when the payment was a card, on the
+  // screen's chip and in the diagnostic alike.
+  it("MUTATION: both call a paid Internet Banking refund otherRefund and a card refund cardRefund (ALP-1009)", async () => {
+    for (const bookingStatus of ["CONFIRMED", "CANCELLED"]) {
+      for (const [source, kind] of [["INTERNET_BANKING", "otherRefund"], ["STRIPE", "cardRefund"]] as const) {
+        install({ bookingStatus, paymentStatus: "PARTIALLY_REFUNDED", source, refundedAmountCents: 4_000, capturedLedgerRows: 1 });
+        expect((await screenRow()).settlementKind).toBe(kind);
+        expect((await diagnosticRow()).settlement_kind).toBe(kind);
+      }
     }
   });
 
@@ -362,12 +375,16 @@ describe("AID-6C: the diagnostic and Admin > Payments agree (#2377)", () => {
       { bookingStatus: "CANCELLED", paymentStatus: "PARTIALLY_REFUNDED", source: "INTERNET_BANKING", refundedAmountCents: 4_000 },
       "Cancelled - No Payment Taken",
     ],
-    // KNOWN WRONG LABEL, pinned as today's behaviour only (ALP-1008): a bank
-    // transfer's refund is not "to Card". The two sources agree; the wording
-    // is wrong on both, and ALP-1008 tracks it. Not the intended wording.
+    // ALP-1009 (this PR) replaced the known wrong "to Card" label pinned
+    // here: an Internet Banking payment's refund names no card.
     [
-      "a paid Internet Banking payment partly refunded on cancellation (known wrong 'to Card' label, ALP-1008)",
+      "a paid Internet Banking payment partly refunded on cancellation",
       { bookingStatus: "CANCELLED", paymentStatus: "PARTIALLY_REFUNDED", source: "INTERNET_BANKING", refundedAmountCents: 4_000, capturedLedgerRows: 1 },
+      "Partially Refunded",
+    ],
+    [
+      "a paid card payment partly refunded on cancellation",
+      { bookingStatus: "CANCELLED", paymentStatus: "PARTIALLY_REFUNDED", source: "STRIPE", refundedAmountCents: 4_000, capturedLedgerRows: 1 },
       "Partially Refunded to Card",
     ],
     [
@@ -382,11 +399,11 @@ describe("AID-6C: the diagnostic and Admin > Payments agree (#2377)", () => {
       { bookingStatus: "CONFIRMED", paymentStatus: "PARTIALLY_REFUNDED", source: "INTERNET_BANKING", refundedAmountCents: 4_000 },
       "No Payment Taken",
     ],
-    // KNOWN WRONG LABEL, as above (ALP-1008).
+    // ALP-1009 (this PR): as above, no longer "to Card".
     [
-      "the same live payment once it was paid and partly refunded (known wrong 'to Card' label, ALP-1008)",
+      "the same live payment once it was paid and partly refunded",
       { bookingStatus: "CONFIRMED", paymentStatus: "PARTIALLY_REFUNDED", source: "INTERNET_BANKING", refundedAmountCents: 4_000, capturedLedgerRows: 1 },
-      "Partially Refunded to Card",
+      "Partially Refunded",
     ],
     [
       "a cancellation paid wholly by account credit that gave the credit back",

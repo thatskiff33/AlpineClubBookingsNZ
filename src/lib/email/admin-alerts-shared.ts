@@ -24,7 +24,11 @@ import {
   recordAdminAlertDeliveryEscalation,
   type AdminAlertRecipientDeliveryOutcome,
 } from "@/lib/email-admin-alert-escalation";
-import { sendEmail } from "./core";
+import {
+  sendEmail,
+  type SendTemplateData,
+  type UnbrandedEmailString,
+} from "./core";
 import { handLostHandoversToTheRetryJob } from "./handover";
 import { isLeftForTheEmailRetryJob } from "./send-outcome";
 import {
@@ -116,11 +120,30 @@ export async function getAdminAlertEmails(
 
 /** What one admin alert says. */
 type AdminAlertContent = {
-  subject: string;
+  subject: UnbrandedEmailString;
   html: string;
   templateData?: EmailTemplateData;
   attachments?: EmailAttachment[];
 };
+
+/** The bag inside `templateData`, when it is one. */
+type DataOf<Content> = Content extends { templateData?: infer D }
+  ? NonNullable<D> extends EmailTemplateData
+    ? NonNullable<D>
+    : never
+  : never;
+
+/**
+ * The `templateData` an alert input carries, read from `build`'s result when
+ * it has one, else from the input itself (#5635). The wrappers check it with
+ * `SendTemplateData<string, …>`, so a `TokenLink` in it is refused: a wrapper
+ * cannot prove its template is on the token-link list.
+ */
+type AlertTemplateData<Input> = Input extends {
+  build: () => Promise<infer Content>;
+}
+  ? DataOf<Content>
+  : DataOf<Input>;
 
 /**
  * Send an email to all active admins who opted into the alert category, and
@@ -133,11 +156,25 @@ type AdminAlertContent = {
  * stamp) then makes none for an alert that is switched off or has nobody to go
  * to. Either way the result is the same.
  */
-export async function sendToAdmins(
-  input: {
+export async function sendToAdmins<
+  Input extends {
     templateName: string;
     preferenceKey: AdminNotificationPreferenceKey;
-  } & (AdminAlertContent | { build: () => Promise<AdminAlertContent> }),
+  } & (
+    | (AdminAlertContent & { build?: never })
+    // The build form takes none of the direct fields (#5635): a `templateData`
+    // beside `build` would be the one checked, while `build`'s is the one sent.
+    | ({ build: () => Promise<AdminAlertContent> } & {
+        [Field in keyof AdminAlertContent]?: never;
+      })
+  ),
+>(
+  input: Input & {
+    templateData?: SendTemplateData<string, AlertTemplateData<Input>>;
+    build?: () => Promise<{
+      templateData?: SendTemplateData<string, AlertTemplateData<Input>>;
+    }>;
+  },
 ): Promise<AdminAlertRecipientsResult> {
   const { templateName, preferenceKey } = input;
   const delivery = await shouldSendAdminSystemEmail({ templateName });
@@ -163,7 +200,9 @@ export async function sendToAdmins(
     "build" in input
       ? emails.length === 0
         ? { subject: "", html: "" }
-        : await input.build()
+        : // `!` is type-only: `"build" in input` cannot rule out the direct
+          // form's `build?: never`, and the run-time call is main's.
+          await input.build!()
       : input;
   return sendAdminAlertTo({
     emails,
@@ -185,7 +224,17 @@ export async function sendToAdmins(
  * preference or a policy - that is the caller's job, and the reason this is
  * separate from `sendToAdmins` rather than a flag on it.
  */
-export async function sendAdminAlertTo({
+export async function sendAdminAlertTo<
+  Input extends {
+    emails: readonly UnbrandedEmailString[];
+    subject: UnbrandedEmailString;
+    html: string;
+    templateName: string;
+    preferenceKey: AdminNotificationPreferenceKey;
+    templateData?: EmailTemplateData;
+    attachments?: EmailAttachment[];
+  },
+>({
   emails,
   subject,
   html,
@@ -193,14 +242,8 @@ export async function sendAdminAlertTo({
   preferenceKey,
   templateData,
   attachments,
-}: {
-  emails: string[];
-  subject: string;
-  html: string;
-  templateName: string;
-  preferenceKey: AdminNotificationPreferenceKey;
-  templateData?: EmailTemplateData;
-  attachments?: EmailAttachment[];
+}: Input & {
+  templateData?: SendTemplateData<string, AlertTemplateData<Input>>;
 }): Promise<AdminAlertRecipientsResult> {
   // A FAILED row is replayed only when it kept its body (`core.ts`); a
   // sensitive template's does not, and goes to the review queue instead.
@@ -434,17 +477,22 @@ async function resolveClubSupportMailbox(): Promise<string> {
  * withhold alert in `email/core.ts` takes the same direct route for the same
  * reason.
  */
-export async function sendUnmuteableAdminAlert({
+export async function sendUnmuteableAdminAlert<
+  Input extends {
+    subject: UnbrandedEmailString;
+    html: string;
+    templateName: string;
+    templateData?: EmailTemplateData;
+    requirement: AdminAccessRequirement;
+  },
+>({
   subject,
   html,
   templateName,
   templateData,
   requirement,
-}: {
-  subject: string;
-  html: string;
-  templateName: string;
-  templateData?: EmailTemplateData;
+}: Input & {
+  templateData?: SendTemplateData<string, AlertTemplateData<Input>>;
   /** The area whose editors own the work this alert reports. */
   requirement: AdminAccessRequirement;
 }): Promise<UnmuteableAdminAlertOutcome> {

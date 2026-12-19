@@ -94,6 +94,8 @@ export function resolveBookingDetailPayment({
         ownerCreditHidden: !canSeeOwnerCredit,
         paymentTaken: originalPaymentCaptured,
         appliedCreditCents: amountOwed.appliedCreditCents,
+        // ALP-1009: only a card payment's refund reads "to Card".
+        paymentSource: booking.payment.source,
       })
     : null;
   const internetBankingPayment =

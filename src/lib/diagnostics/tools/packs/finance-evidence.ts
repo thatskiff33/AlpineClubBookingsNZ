@@ -26,7 +26,7 @@
  *    much of it can still be handed back. The refund-appeal review route uses the
  *    same two.
  *  - `getPaymentDisplayStatus` (`payment-status-display.ts`) is the label the
- *    admin screens render — "Paid", "Credit Issued + Card Refund", "Cancelled
+ *    admin screens render — "Paid", "Credit Issued + Refund", "Cancelled
  *    Before Payment". A diagnostic that invented its own vocabulary would send an
  *    operator looking for a state the UI never shows.
  *  - `deriveSettlementKind`, `deriveXeroState`, `buildXeroActivityByRecord` and
@@ -688,9 +688,9 @@ async function assembleBookingFinanceState(
 
   // ---- Authoritative classifications, never re-derived here. -------------
   const paymentTaken = bookingPaymentTaken({ ...booking, payment }) !== null; // ALP-941 (`INV-SSOT`): the rule the booking page and the payments screen ask
-  // ALP-1001: the ledger's applied credit, as the booking page reads it; `paymentTaken` as the payments screen derives its kind.
-  const displayStatus = getPaymentDisplayStatus({ bookingStatus: booking.status, paymentStatus: payment?.status ?? "PENDING", refundedAmountCents, credits, paymentTaken, appliedCreditCents });
-  const settlementKind = deriveSettlementKind({ refundedAmountCents, credits, paymentTaken });
+  // ALP-1001: the ledger's applied credit, as the booking page reads it; `paymentTaken` as the payments screen derives its kind. ALP-1009: and the source.
+  const displayStatus = getPaymentDisplayStatus({ bookingStatus: booking.status, paymentStatus: payment?.status ?? "PENDING", refundedAmountCents, credits, paymentTaken, appliedCreditCents, paymentSource: payment?.source ?? null });
+  const settlementKind = deriveSettlementKind({ refundedAmountCents, credits, paymentTaken, paymentSource: payment?.source ?? null });
   // "Is there an invoice?" — `invoiceLinked` above came from the one reader
   // every other surface uses; see `readInvoiceLinked`.
 

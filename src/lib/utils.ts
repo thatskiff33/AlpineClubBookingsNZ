@@ -1,11 +1,26 @@
 import { type ClassValue, clsx } from "clsx";
-import { twMerge } from "tailwind-merge";
+import { extendTailwindMerge } from "tailwind-merge";
 import { clubMoneyFormatter } from "@/lib/club-format-intl";
 
 import type { ClubFormat } from "@/lib/club-format";
 
+// A font size without a line-height modifier (`text-lg`, not `text-lg/7`)
+// removes an earlier `leading-*` (#5601). `CardTitle`, `DialogTitle` and
+// `Label` carry `leading-none`, and their call sites pass a bare size expecting
+// the size's own line height. That is tailwind-merge 3.7.0's and 3.7.3's
+// default, but 3.7.1 changed it, 3.7.2 restored it, and the package's own
+// source marks the rule as kept for compatibility, so a later version may drop
+// it. It is pinned here so a future default change cannot alter how titles
+// render. `override` replaces the `font-size` conflict list with exactly
+// `["leading"]` (today's default is that same list), so any new default
+// conflict for font sizes in a later version has to be added here on purpose.
+// `title-line-height-merge.test.tsx` holds the rule.
+const twMergeClub = extendTailwindMerge({
+  override: { conflictingClassGroups: { "font-size": ["leading"] } },
+});
+
 export function cn(...inputs: ClassValue[]) {
-  return twMerge(clsx(inputs));
+  return twMergeClub(clsx(inputs));
 }
 
 /**
