@@ -1441,8 +1441,8 @@ one, check the other.
   - **Whoever reads a refusal moves that slice to a fresh key**
     (`refundSliceStripeIdempotencyKey`): Stripe replays a key's refusal for 24
     hours. A slice never read refused keeps its key.
-  - **Edit doors and refund requests** queue their whole read plan
-    (`INV-PAY-146`, #4117); **a cancellation** re-plans its unclaimed row.
+  - **Edit doors** queue their whole read plan (`INV-PAY-146`, #4117); **a
+    cancellation or refund request** re-plans its unclaimed row.
   - **The runner never closes a row on a refusal**: it re-plans on the attempt
     it holds and fails it.
   - **A slice made beside a refusal or failure stays, marked**
@@ -1514,12 +1514,12 @@ preview).
   Stripe's `failed` or `canceled` answer sent nothing back.
   - **A door whose row predates its attempt** - the cancellation, a booking
     edit's own-card refund (#4992), edit review, approved late capture,
-    duplicate capture and capacity race -
+    duplicate capture, capacity race and approved refund appeal (ALP-921) -
     re-plans that row through `keepRefusedPrePersistedRefundOwed`: refused
     slices on their next key,
     made ones marked, a slice after a throw on its own key; only while
     `PENDING` with no attempt, else the worker holding it does; once per
-    refusal (compare-and-set on the row's plan). No close, no
+    refusal (compare-and-set). No close, no
     REFUNDED event, no refund id. A door with its own failure alert raises it
     only when its write moved the row (`RefusedCardRefundError.replanned`).
     Its happy-path close takes only an open row on the plan it sent
@@ -2777,8 +2777,7 @@ _Legacy: settles tasks raised before #4317._
   drift, never a task. An unraisable task refuses the approval.
   - **One task per request**: occurrence key
     `refund-request-hand-back:<RefundRequest id>`, unique, inserted
-    `ON CONFLICT DO NOTHING`. A released claim (Stripe and its recovery
-    enqueue both failed) deletes the OPEN task under the approval's locks.
+    `ON CONFLICT DO NOTHING`.
   - **The same kind and marker as an edit's.** `isNonCancellationHandBackTask`
     and `NOT_NON_CANCELLATION_HAND_BACK_WHERE` cover both. Completion records
     the refund on the payment (kept by `INV-ADDPAY-021`'s recount), the
@@ -2794,8 +2793,8 @@ _Legacy: settles tasks raised before #4317._
   - **An appeal's ceiling nets everything already handed back**
     (`refundAppealHandedBackParts`; screens `refundAppealCeilingParts`): every
     OPEN hand-back, any kind, late-cash member credit, and card refunds still
-    owed (`openCardRefundOwedCents`, #4124), read under `lock(1)` and the
-    Payment row. None moves `refundedAmountCents`. Edits and cancels exclude
+    owed (`openCardRefundOwedCents`, #4124; an appeal's from its claim's
+    commit, ALP-921: an unwritable row rolls the claim back), read under `lock(1)` and the Payment row. None moves `refundedAmountCents`. Edits and cancels exclude
     the cancellation's own task, whose reopen it caps (less `#4872`'s
     hold-back).
   - **Dismissal asks why** (`INV-PAY-175`), never "the club keeps it" (a

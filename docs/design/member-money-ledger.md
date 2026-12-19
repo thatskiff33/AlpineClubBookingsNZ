@@ -1255,7 +1255,7 @@ debtors remain immutable. Receipt writers take only the Payment row and read
 the owner once per call without locking Booking; the next receipt posting moves
 any merged-debtor residue explicitly, keyed to its source event, one merge hop
 at a time. No Payment lock is added to merge. A refund debt's whole reversal (an
-appeal's `release_claim`, a kept late capture, a part to check's dismissal) moves
+appeal's `release_claim` before ALP-921, a kept late capture, a part to check's dismissal) moves
 its merged-debtor residue the same way, to the owner read under the booking row
 (#5191).
 
@@ -1344,7 +1344,7 @@ so a released reservation reverses its funding alone. A reservation the same
 sender's plan no longer carries is released (SUPERSEDED_KEY); another sender's
 open reservation on the same debt is its attempt in flight, left for C3 and C4
 to judge. A key whose reservations were all released without a refund (an
-appeal re-approved after `release_claim`, a refused key sent again) reserves the
+appeal re-approved after `release_claim` before ALP-921, a refused key sent again) reserves the
 key's next generation, `<key>#<n>`, while Stripe is sent the key unchanged
 (within Stripe's 24-hour idempotency window a refund made under it is replayed;
 beyond it, the preflight adopts the key's evidence first, `INV-PAY-147`). A

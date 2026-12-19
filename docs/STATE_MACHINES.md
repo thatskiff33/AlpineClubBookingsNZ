@@ -6380,15 +6380,16 @@ hours, so whoever reads a refusal moves that slice to a fresh idempotency key
 its own transaction, before Stripe (#3984, #4992, `INV-PAY-146`); like a
 cancellation, it re-plans that pre-persisted row while it is still `PENDING`
 with no attempt, and a throw marks the slices made before it, even if the
-webhook has since recorded a refund. An approved refund request also queues its whole plan after the attempt:
-refused slices on their next key, unanswered ones keep their key, made ones
-marked with their refund (`madeRefundId`). If no row can be written once Stripe
-was asked by a refund-request approval, its approval
-stands, and the officers' alert and its audit row split what is not made into
-what Stripe refused (refund it another way) and what got no answer (it may have
-been made: check Stripe first); the Xero credit note covers only what went back.
-Only an attempt that never reached Stripe releases the claim back to `PENDING`
-(#4117). The runner re-plans only on the attempt it holds (`PROCESSING` under
+webhook has since recorded a refund. Since ALP-921 an approved refund request
+is pre-persisted the same way: its claim writes the row with its frozen plan,
+before Stripe, so the cash cap counts the refund while Stripe has not answered
+(`INV-PAY-118`). The attempt then closes the row on the plan it sent, or
+re-plans it (refused slices on their next key, unanswered ones keep their key,
+made ones marked with their refund, `madeRefundId`). A row that cannot be
+written rolls the claim back, so the request stays `PENDING` and Stripe is
+never asked. An approval before ALP-921 that could not write its row once
+Stripe was asked recorded, on its audit row, what Stripe refused and what got
+no answer; the refund-requests screen still reads those (#4117). The runner re-plans only on the attempt it holds (`PROCESSING` under
 its own `processingStartedAt`) and then fails it; a slice it made beside a
 refusal stays in the plan, marked with its refund, never sent again. A marked
 slice is filled in "Refunds owed" by exactly that refund, whenever Stripe made
@@ -6397,8 +6398,8 @@ refund reads only its unmade slices, and the retries-exhausted alert what the
 row still owes once it is marked failed, netting the refunds its final attempt
 recorded. The officers are alerted once per refused slice - by the write that
 first moves it off the key it was planned under (a pre-persisted door's
-re-plan - a cancellation's or a booking edit's (#4992) - the runner's, or a
-refund request's row when it is written) - and again if the retries run out.
+re-plan - a cancellation's, a booking edit's (#4992) or a refund request's
+(ALP-921) - or the runner's) - and again if the retries run out.
 
 Every other card refund door keeps a refusal owed too (#4103, `INV-PAY-130`). A
 door whose row is written before its attempt - a booking edit's own-card

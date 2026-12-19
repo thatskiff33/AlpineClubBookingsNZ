@@ -97,7 +97,7 @@ export async function postRefundObligation(tx: Db, context: BookingJournalContex
 }
 
 /**
- * The door withdrew its debt before Stripe was asked (an appeal's `release_claim`, which puts the request back to
+ * The door withdrew its debt before Stripe was asked (an appeal's `release_claim` before ALP-921, which put the request back to
  * PENDING): the family's open reservations under the door's own sender keys are released with their funding, then
  * the R05 is reversed exactly, in the door's transaction. A family something has already paid, or another sender
  * holds a reservation on (#4516 review F3), cannot be withdrawn: that refusal rolls the release back, never
@@ -189,7 +189,7 @@ export async function withdrawRefundObligationPart(tx: Db, context: MemberMoneyP
 
 /**
  * The booking's owner read under its row, and its lodge, for a whole reversal. Every caller already holds that row
- * after `lock(1)` (an appeal's `release_claim` takes it first, #5191; the keep and a hand-back's dismissal take it
+ * after `lock(1)` (an appeal's `release_claim` took it first before ALP-921, #5191; the keep and a hand-back's dismissal take it
  * at the completion's start), so taking it here again is a no-op, never a booking row after the Payment row. Under
  * it a member merge's owner move has committed or waits, so the owner read is the one the residue move follows to.
  */
