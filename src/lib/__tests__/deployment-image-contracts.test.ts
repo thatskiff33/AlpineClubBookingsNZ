@@ -118,7 +118,7 @@ describe("deployment image contracts", () => {
     }
     const image = serviceImage(BASE_COMPOSE, "postgres");
     expect(image).toMatch(/^postgres:16-alpine@sha256:[a-f0-9]{64}$/);
-    const expected = `public.ecr.aws/docker/library/${image}`;
+    const expected = `mirror.gcr.io/library/${image}`;
     expect(serviceImage("docker-compose.staging.yml", "postgres")).toBe(expected);
     expect(serviceImage("docker-compose.staging.yml", "mailpit")).toMatch(/^ghcr\.io\/axllent\/mailpit:v\d+\.\d+\.\d+@sha256:[a-f0-9]{64}$/);
     const jobs = parseWorkflowYaml(readRepoFile(".github/workflows/ci.yml")).jobs;
@@ -1208,8 +1208,8 @@ describe("package manager contract (#3673)", () => {
 // Docker Hub without signing in shares the runner's IP address with every other
 // tenant, and Docker Hub answers a busy address with 429. So each image a pull
 // request's required jobs pull comes from one named public registry that serves
-// the same digest: ECR Public for the official images (Node, Caddy,
-// PostgreSQL), Google's mirror for the others (BuildKit, Semgrep). Production
+// the same digest: Google's public mirror of Docker Hub for official images
+// (Node, Caddy, PostgreSQL) and for BuildKit and Semgrep. Production
 // keeps its upstream references: `Dockerfile` and `docker-compose.yml` are what
 // an operator builds and runs, and the publish job builds from them unchanged.
 //
@@ -1219,7 +1219,7 @@ describe("package manager contract (#3673)", () => {
 // refuses anything it does not recognise, and that nothing falls back.
 describe("CI image sources (Sekreton ALP-940)", () => {
   const CI_IMAGES = "scripts/ci/ci-images.mjs";
-  const ECR_LIBRARY = "public.ecr.aws/docker/library/";
+  const GCR_LIBRARY = "mirror.gcr.io/library/";
   const BUILDKIT_PIN = /^mirror\.gcr\.io\/moby\/buildkit:buildx-stable-1@sha256:[a-f0-9]{64}$/;
   const PREPARE = `node ${CI_IMAGES} dockerfile`;
   const PREPARE_FOR_BUILDX = `node ${CI_IMAGES} dockerfile buildkit`;
@@ -1305,7 +1305,7 @@ describe("CI image sources (Sekreton ALP-940)", () => {
     return pin as string;
   }
 
-  it("writes a CI Dockerfile that is the production one with only the two Node FROM lines moved to ECR Public", () => {
+  it("writes a CI Dockerfile that is the production one with only the two Node FROM lines moved to Google's mirror", () => {
     const root = process.cwd();
     const before = PRODUCTION_FILES.map((file) => readFileSync(path.resolve(root, file)));
     // Run from the real checkout, as the jobs do.
@@ -1318,16 +1318,16 @@ describe("CI image sources (Sekreton ALP-940)", () => {
     const pin = productionNodePin();
     const expected = text
       .split("\n")
-      .map((line) => (line.startsWith("FROM node:") ? line.replace("FROM node:", `FROM ${ECR_LIBRARY}node:`) : line))
+      .map((line) => (line.startsWith("FROM node:") ? line.replace("FROM node:", `FROM ${GCR_LIBRARY}node:`) : line))
       .join("\n");
-    expect(expected.split(ECR_LIBRARY)).toHaveLength(3);
+    expect(expected.split(GCR_LIBRARY)).toHaveLength(3);
     expect(run.generated?.equals(Buffer.from(expected, "utf8")), "Dockerfile.ci differs from the production Dockerfile by more than the two prefixes").toBe(true);
-    expect(Buffer.from((run.generated ?? "").toString("utf8").split(ECR_LIBRARY).join(""), "utf8").equals(production())).toBe(true);
+    expect(Buffer.from((run.generated ?? "").toString("utf8").split(GCR_LIBRARY).join(""), "utf8").equals(production())).toBe(true);
     expect((run.generated ?? "").toString("utf8").match(/^FROM .*$/gm)).toEqual([
-      `FROM ${ECR_LIBRARY}${pin} AS base`,
+      `FROM ${GCR_LIBRARY}${pin} AS base`,
       "FROM base AS deps",
       "FROM base AS builder",
-      `FROM ${ECR_LIBRARY}${pin} AS runner`,
+      `FROM ${GCR_LIBRARY}${pin} AS runner`,
     ]);
 
     // It wrote one file, in the runner's temp directory, and nothing in the checkout.
@@ -1338,7 +1338,7 @@ describe("CI image sources (Sekreton ALP-940)", () => {
     );
 
     // The log names the registry each image comes from, in full.
-    expect(run.stdout).toContain(`${ECR_LIBRARY}${pin}`);
+    expect(run.stdout).toContain(`${GCR_LIBRARY}${pin}`);
     const buildkit = /^buildkit-image=(\S+)\n$/.exec(run.outputs)?.[1];
     expect(buildkit, `GITHUB_OUTPUT was ${JSON.stringify(run.outputs)}`).toMatch(BUILDKIT_PIN);
     expect(run.stdout).toContain(buildkit as string);
@@ -1372,8 +1372,8 @@ describe("CI image sources (Sekreton ALP-940)", () => {
     ["digest-only Node references", (d, pin) => d.replaceAll(pin, pin.replace(":24.17-alpine", ""))],
     ["a truncated digest", (d, pin) => d.replaceAll(pin, pin.slice(0, -1))],
     ["Docker Hub named in full", (d, pin) => d.replaceAll(pin, `docker.io/library/${pin}`)],
-    ["another mirror", (d, pin) => d.replaceAll(pin, `mirror.gcr.io/library/${pin}`)],
-    ["a file that is already on ECR Public", (d, pin) => d.replaceAll(pin, `${ECR_LIBRARY}${pin}`)],
+    ["another mirror", (d, pin) => d.replaceAll(pin, `public.ecr.aws/docker/library/${pin}`)],
+    ["a file that is already on Google's mirror", (d, pin) => d.replaceAll(pin, `${GCR_LIBRARY}${pin}`)],
     ["an image that is not Node", (d, pin) => d.replaceAll(pin, pin.replace("node:", "python:"))],
     ["a publisher's image", (d, pin) => d.replaceAll(pin, pin.replace("node:", "oven/bun:"))],
     ["a platform flag on the first stage", (d, pin) => d.replace(`${node(pin)} base`, `FROM --platform=linux/amd64 ${pin} AS base`)],
@@ -1663,25 +1663,25 @@ describe("CI image sources (Sekreton ALP-940)", () => {
     expect(logged).toBeLessThan(first.indexOf("docker run"));
   });
 
-  it("runs the Caddy proof and the first-install smoke on ECR Public copies of the Compose pins", () => {
+  it("runs the Caddy proof and the first-install smoke on Google mirror copies of the Compose pins", () => {
     const proof = directivesOnly(readRepoFile("scripts/ci/legacy-route-caddy-proof.mjs"));
-    expect(proof).toContain('import { ecrLibraryImage } from "./ci-images.mjs";');
+    expect(proof).toContain('import { gcrLibraryImage } from "./ci-images.mjs";');
     // The Compose reader still returns the production pin; the proof moves it
-    // to ECR Public once, before the log line and the three runs that use it.
-    expect(proof).toContain('const image = ecrLibraryImage("caddy", caddyImageFromCompose(');
+    // to Google's mirror once, before the log line and the three runs that use it.
+    expect(proof).toContain('const image = gcrLibraryImage("caddy", caddyImageFromCompose(');
     expect(proof.match(/caddyImageFromCompose\(/g)).toHaveLength(2);
     expect(proof.match(/docker\(\["run", [^\n]*\bimage, "caddy"/g)).toHaveLength(3);
     expect(proof.match(/docker\(\["run"/g)).toHaveLength(3);
 
     const smoke = directivesOnly(readRepoFile("scripts/ci/first-install-smoke.mjs"));
-    expect(smoke).toContain('import { ecrLibraryImage } from "./ci-images.mjs";');
+    expect(smoke).toContain('import { gcrLibraryImage } from "./ci-images.mjs";');
     // One environment for every Compose command the smoke runs, teardown
     // included, so the override cannot apply to some commands and not others.
     expect(smoke.match(/COMPOSE_PROJECT_NAME: SMOKE_PROJECT/g)).toHaveLength(1);
     expect(smoke).toMatch(/COMPOSE_PROJECT_NAME: SMOKE_PROJECT,\s+COMPOSE_FILE: /);
     expect(smoke.match(/spawnSync\(/g)?.length).toBeGreaterThanOrEqual(3);
     expect(smoke.match(/\benv: composeEnv\(/g)).toHaveLength(smoke.match(/spawnSync\(/g)?.length ?? 0);
-    expect(smoke).toContain('ecrLibraryImage("postgres", ');
+    expect(smoke).toContain('gcrLibraryImage("postgres", ');
     expect(smoke).toContain('"config", "--images", "postgres"');
     // The override changes the PostgreSQL image and nothing else.
     expect(smoke).toContain("`services:\\n  postgres:\\n    image: ${image}\\n`");

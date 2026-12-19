@@ -46,7 +46,7 @@
  * ## Where PostgreSQL comes from
  *
  * The postgres service runs the image `docker-compose.yml` pins, same tag and
- * digest, pulled from ECR Public rather than Docker Hub, which rate-limits a
+ * digest, pulled from Google's mirror rather than Docker Hub, which rate-limits a
  * shared runner (Sekreton ALP-940, `ci-images.mjs`). The smoke asks Compose for
  * the pin, writes a one-line override outside the checkout and names both
  * files in COMPOSE_FILE, which Compose reads from the environment, so the
@@ -65,7 +65,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { isMainModule } from "../lib/is-main-module.mjs";
-import { ecrLibraryImage } from "./ci-images.mjs";
+import { gcrLibraryImage } from "./ci-images.mjs";
 
 export const DEPLOYMENT_DOC = "DEPLOYMENT.md";
 export const FIRST_BOOTSTRAP_HEADING = "## First Bootstrap";
@@ -235,7 +235,7 @@ function redact(text) {
 
 /**
  * The Compose files every command here reads: the production file, then the
- * registry override `pointPostgresAtEcrPublic` adds.
+ * registry override `pointPostgresAtGcrMirror` adds.
  */
 const composeFiles = ["docker-compose.yml"];
 
@@ -296,15 +296,15 @@ function postgresImage() {
 }
 
 /**
- * Points the postgres service at ECR Public's copy of the image
+ * Points the postgres service at Google's mirror copy of the image
  * `docker-compose.yml` pins, for every command after this one. Throws, with
  * nothing started, unless Compose then resolves exactly that reference: there
  * is no second registry to fall back to.
  *
  * @param {string} directory where the override file goes, outside the checkout
  */
-function pointPostgresAtEcrPublic(directory) {
-  const image = ecrLibraryImage("postgres", postgresImage());
+function pointPostgresAtGcrMirror(directory) {
+  const image = gcrLibraryImage("postgres", postgresImage());
   const override = path.join(directory, "postgres-image.yml");
   fs.writeFileSync(override, `services:\n  postgres:\n    image: ${image}\n`);
   composeFiles.push(override);
@@ -477,7 +477,7 @@ function main() {
   try {
     // After .env exists, because Compose reads it to resolve the file, and
     // before the doc's first command starts anything.
-    pointPostgresAtEcrPublic(overrideDirectory);
+    pointPostgresAtGcrMirror(overrideDirectory);
 
     // Everything before the seed, in the doc's order.
     for (const step of STEPS) {
