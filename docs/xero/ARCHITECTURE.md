@@ -1839,10 +1839,13 @@ typing it in and Stripe clearing in Xero comes back down. `INV-INT-053`.
   three times, else `XERO_PERIOD_LOCK_UNEXPLAINED`; a timeout re-sends the
   same date and key. A payout or return on or before the lock (read past the
   cache every run) is not sent and fails `XERO_PERIOD_LOCKED`; a Xero lock
-  refusal gives the same. Retry re-reads the lock and the payout (while
-  posting is off it cancels as `POSTING_SWITCHED_OFF`, so the health line
-  then advises the hand entry); Resolve in Xero closes it, with the hand
-  entry's date and amount in the reason.
+  refusal gives the same. Retry re-reads the lock and the payout. While
+  posting is off it sends nothing new: with an earlier send on record it
+  looks the reference up and adopts a match, and otherwise it cancels as
+  `POSTING_SWITCHED_OFF`, so the health line, the report and the stored hold
+  message (one wording, `stripe-xero-posting-payload.ts`) say to enter only a
+  cancelled one by hand. Resolve in Xero closes it, with the hand entry's
+  date and amount in the reason.
 - **Tax.** Registration and M8's fee-tax treatment are read on the Stripe
   date. Input GST claimed (the fee's R16 input-GST cents when the journal
   holds it, else Stripe's `tax` components under `INPUT_GST`) is Sales tax on

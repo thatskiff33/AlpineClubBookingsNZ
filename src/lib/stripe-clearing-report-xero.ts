@@ -24,15 +24,20 @@
 import type { Prisma, StripeXeroPostingKind } from "@prisma/client";
 import { calendarDateOfDateOnlyInstant, requireInstant } from "@/lib/club-time";
 import { STRIPE_TRANSACTION_TYPES } from "@/lib/stripe-balance-classification";
-import { isStripeXeroHeldForLock, STRIPE_XERO_POSTING_CODES, STRIPE_XERO_POSTING_LOCAL_MODEL, stripeXeroHeldFactsOf } from "@/lib/stripe-xero-posting-payload";
+import {
+  isStripeXeroHeldForLock,
+  STRIPE_XERO_HELD_WHILE_ON,
+  STRIPE_XERO_POSTING_CODES,
+  STRIPE_XERO_POSTING_LOCAL_MODEL,
+  STRIPE_XERO_WHILE_OFF,
+  stripeXeroHeldFactsOf,
+} from "@/lib/stripe-xero-posting-payload";
 import { stripeFeeCentsOf } from "@/lib/stripe-xero-posting-plan";
 import { z } from "zod";
 
 export const STRIPE_XERO_REDATED_SECTION_TITLE = "Re-dated past a Xero lock: check for a hand-typed twin";
 export const STRIPE_XERO_HELD_SECTION_TITLE = "Held: period locked in Xero";
-export const STRIPE_XERO_HELD_NEXT_STEP =
-  "Unlock the period in Xero and press Retry, or use Resolve in Xero with the hand entry's date and amount in the reason. " +
-  "While posting is switched off, Retry cancels it without sending it: enter it in Xero by hand, then use Resolve in Xero.";
+export const STRIPE_XERO_HELD_NEXT_STEP = `While posting is on: ${STRIPE_XERO_HELD_WHILE_ON} ${STRIPE_XERO_WHILE_OFF}`;
 
 export type StripeXeroItemState =
   | "NOT_QUEUED" | "QUEUED" | "POSTED" | "POSTED_REDATED" | "HELD_PERIOD_LOCKED" | "RESOLVED_IN_XERO" | "FAILED" | "CANCELLED";

@@ -87,10 +87,12 @@ import {
   type StripeXeroCancel,
 } from "@/lib/stripe-xero-posting-plan";
 import {
+  STRIPE_XERO_HELD_WHILE_ON,
   STRIPE_XERO_POSTING_CODES,
   STRIPE_XERO_POSTING_LOCAL_MODEL,
   STRIPE_XERO_POSTING_ROLES,
   STRIPE_XERO_QUEUE_TYPES,
+  STRIPE_XERO_WHILE_OFF,
   StripeXeroPostingStop,
   stripeXeroExpectedOperation,
   XERO_OUTBOX_STRIPE_FEE_TYPE,
@@ -569,7 +571,8 @@ async function postTransfer(claim: XeroOperationClaim, payload: StripeXeroPostin
 function heldForLock(stripeDate: string, lockDay: string | null): StripeXeroPostingStop {
   return new StripeXeroPostingStop(
     STRIPE_XERO_POSTING_CODES.periodLocked,
-    `Period locked: this Stripe payout is dated ${stripeDate} and Xero is locked to ${lockDay ?? "a date the app could not read"}, so it was not sent. Unlock the period in Xero and press Retry, or, if it was already entered by hand, use Resolve in Xero with that entry's date and amount.`,
+    // Stored, and shown beside Retry after the switch may have changed, so it carries both answers.
+    `Period locked: this Stripe payout is dated ${stripeDate} and Xero is locked to ${lockDay ?? "a date the app could not read"}, so it was not sent. While posting is on: ${STRIPE_XERO_HELD_WHILE_ON} ${STRIPE_XERO_WHILE_OFF}`,
     { stripeDate, lockDay },
   );
 }

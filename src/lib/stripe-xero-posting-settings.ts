@@ -31,7 +31,15 @@ import { STRIPE_EVIDENCE_SWEPT_RUN_WHERE } from "@/lib/stripe-balance-evidence-s
 import type { StripeFeeTaxTreatment } from "@/lib/stripe-fee-tax-treatment";
 import { readStripeFeeTaxTreatment } from "@/lib/stripe-fee-tax-treatment-settings";
 import { readEligibleStripeXeroFacts, readStripeXeroPostingPrerequisites, stripeDateOf, unsetStripeXeroPrerequisites } from "@/lib/stripe-xero-posting-eligibility";
-import { isStripeXeroHeldForLock, STRIPE_XERO_QUEUE_TYPES, XERO_OUTBOX_STRIPE_FEE_TYPE, XERO_OUTBOX_STRIPE_PAYOUT_TYPE } from "@/lib/stripe-xero-posting-payload";
+import {
+  isStripeXeroHeldForLock,
+  STRIPE_XERO_HELD_WHILE_ON,
+  STRIPE_XERO_QUEUE_TYPES,
+  STRIPE_XERO_SWITCH_ON_FIRST,
+  STRIPE_XERO_WHILE_OFF,
+  XERO_OUTBOX_STRIPE_FEE_TYPE,
+  XERO_OUTBOX_STRIPE_PAYOUT_TYPE,
+} from "@/lib/stripe-xero-posting-payload";
 import { planStripeFeeDocument, planStripePayoutSend } from "@/lib/stripe-xero-posting-plan";
 import { STRIPE_XERO_POSTING_NOT_RELEASED_MESSAGE, stripeXeroPostingReleased } from "@/lib/stripe-xero-posting-release";
 import { readChartForMappingSave } from "@/lib/xero-account-mapping-save";
@@ -413,8 +421,9 @@ async function writeStripeXeroPostingSettings(
  * What `checkXero` reports. While posting is on: a prerequisite that has gone
  * missing and the bank-transaction scope gone from the connection. Whatever
  * the switch says: payouts held for a locked period and postings that failed,
- * because switching off leaves them waiting for the treasurer; while it is off
- * the advice is to enter each by hand and Resolve, since Retry would cancel it.
+ * because switching off leaves them waiting for the treasurer. While it is off
+ * the advice says what Retry then does (adopt what Xero holds, else cancel),
+ * and offers switching on first only when this release can save a start date.
  * A grant that cannot be read claims nothing, as the setup check does.
  */
 export async function readStripeXeroPostingHealth(): Promise<{ problems: string[] }> {
@@ -442,20 +451,16 @@ export async function readStripeXeroPostingHealth(): Promise<{ problems: string[
     isStripeXeroHeldForLock({ fee: row.queueType === XERO_OUTBOX_STRIPE_FEE_TYPE, status: "FAILED", lastErrorCode: row.lastErrorCode });
   const countWhere = (held: boolean) => failed.filter((row) => heldOf(row) === held).reduce((sum, row) => sum + row._count._all, 0);
   const operations = adminMenuPath("xero", { within: ["Xero Operations"] });
-  // While posting is off the handler cancels a retried posting as `POSTING_SWITCHED_OFF` with no Xero call
-  // (`stripeXeroCancelReason`), and a cancelled one leaves this line, so Retry is not offered as the answer then.
-  const retryCancels = "Posting is switched off, so Retry would cancel a posting without sending it: enter it in Xero by hand, then use Resolve in Xero";
+  const whileOff = stripeXeroPostingReleased() ? `${STRIPE_XERO_WHILE_OFF} ${STRIPE_XERO_SWITCH_ON_FIRST}` : STRIPE_XERO_WHILE_OFF;
   const held = countWhere(true);
   if (held > 0) {
     const heldIs = held === 1 ? "payout or payout return is held because its" : "payouts or payout returns are held because their";
-    problems.push(posting.enabled
-      ? `${held} Stripe ${heldIs} period is locked in Xero: unlock the period and Retry, or Resolve in Xero, under ${operations}.`
-      : `${held} Stripe ${heldIs} period is locked in Xero. ${retryCancels}, under ${operations} (or switch posting on again first).`);
+    problems.push(`${held} Stripe ${heldIs} period is locked in Xero: see ${operations}. ${posting.enabled ? STRIPE_XERO_HELD_WHILE_ON : whileOff}`);
   }
   const other = countWhere(false);
   if (other > 0) {
     const failedLine = `${other} Stripe fee or payout ${other === 1 ? "posting" : "postings"} failed: see ${operations}.`;
-    problems.push(posting.enabled ? failedLine : `${failedLine} ${retryCancels} (or switch posting on again first).`);
+    problems.push(posting.enabled ? failedLine : `${failedLine} ${whileOff}`);
   }
   return { problems };
 }

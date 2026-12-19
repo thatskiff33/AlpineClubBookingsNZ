@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_STRIPE_FEE_REDATES, stripeXeroCorrelationKeys } from "@/lib/stripe-xero-posting-plan";
-import { STRIPE_XERO_POSTING_ROLES, StripeXeroPostingStop, type StripeXeroPostingPayload } from "@/lib/stripe-xero-posting-payload";
+import { STRIPE_XERO_HELD_WHILE_ON, STRIPE_XERO_POSTING_ROLES, STRIPE_XERO_WHILE_OFF, StripeXeroPostingStop, type StripeXeroPostingPayload } from "@/lib/stripe-xero-posting-payload";
 import { XeroPeriodLockedRefusal } from "@/lib/xero-bank-transactions";
 import { XeroTaxCategoryUnavailableError } from "@/lib/xero-tax-categories";
 
@@ -524,7 +524,11 @@ describe("a payout's and a return's transfer", () => {
   it("holds a payout dated in a locked period, never sending or re-dating it", async () => {
     payoutPosting();
     h.state.lockDays = ["2026-10-31"];
-    await expect(poster.runStripeXeroPostingOperation(claim, PAYOUT, "post-2")).rejects.toMatchObject({ code: "XERO_PERIOD_LOCKED" });
+    // The stored message is shown beside Retry after the switch may have changed, so it gives both answers.
+    await expect(poster.runStripeXeroPostingOperation(claim, PAYOUT, "post-2")).rejects.toMatchObject({
+      code: "XERO_PERIOD_LOCKED",
+      message: `Period locked: this Stripe payout is dated 2026-10-30 and Xero is locked to 2026-10-31, so it was not sent. While posting is on: ${STRIPE_XERO_HELD_WHILE_ON} ${STRIPE_XERO_WHILE_OFF}`,
+    });
     expect(checkpoints()).toHaveLength(0);
     expect(h.createXeroBankTransfer).not.toHaveBeenCalled();
   });

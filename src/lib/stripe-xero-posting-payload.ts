@@ -107,6 +107,25 @@ export function isStripeXeroHeldForLock(operation: { fee: boolean; status: strin
   return !operation.fee && operation.status === "FAILED" && operation.lastErrorCode === STRIPE_XERO_POSTING_CODES.periodLocked;
 }
 
+// What the treasurer does about a held or failed posting: one wording for the
+// health line, the clearing report and the hold message in Xero Operations.
+
+/** While posting is on, for a payout or return held for a locked period. */
+export const STRIPE_XERO_HELD_WHILE_ON =
+  "Unlock the period in Xero and press Retry, or, if it was already entered by hand, use Resolve in Xero with that entry's date and amount in the reason.";
+
+/**
+ * While posting is off, for a held or failed posting. The handler then sends
+ * nothing new (`planStripeXeroCancel`): with an earlier send on record it looks
+ * the reference up and adopts what Xero holds, and otherwise it cancels. Resolve
+ * in Xero takes only a failed row, so a cancelled one is entered by hand.
+ */
+export const STRIPE_XERO_WHILE_OFF =
+  "While posting is switched off, Retry sends nothing new: it adopts the document if Xero already holds one for this posting, and otherwise cancels the posting. Enter a cancelled one in Xero by hand.";
+
+/** Added to the switched-off advice only when this release lets a start date be saved. */
+export const STRIPE_XERO_SWITCH_ON_FIRST = "Or switch posting on again before pressing Retry.";
+
 /** What a period-locked hold records beside its message: the lock Xero had then, for the clearing report (PR 2b). */
 const HELD_FACTS = z.object({ stripeDate: z.string(), lockDay: z.string().nullable() });
 export type StripeXeroHeldFacts = z.infer<typeof HELD_FACTS>;

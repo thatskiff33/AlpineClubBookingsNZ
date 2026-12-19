@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { journalKeysOfStripeClearingLegs, memberMoneyEventKeys, readStripeClearingLegs, type StripeClearingLeg } from "@/lib/member-money";
 import { buildStripeClearingReport, type ClearingTransaction, type StripeClearingReportInput } from "@/lib/stripe-clearing-report";
 import type { ClearingXeroPosting } from "@/lib/stripe-clearing-report-xero";
+import { STRIPE_XERO_HELD_WHILE_ON, STRIPE_XERO_WHILE_OFF } from "@/lib/stripe-xero-posting-payload";
 
 // The report's arithmetic over hand-built evidence and journal legs (#5069); the snapshot read is proven on
 // PostgreSQL in `stripe-clearing-report.realdb.test.ts`.
@@ -281,8 +282,7 @@ describe("the report's Xero side (#4997 PR 2b)", () => {
     });
     expect(xero.heldTransfers).toEqual({
       title: "Held: period locked in Xero",
-      nextStep: "Unlock the period in Xero and press Retry, or use Resolve in Xero with the hand entry's date and amount in the reason. "
-        + "While posting is switched off, Retry cancels it without sending it: enter it in Xero by hand, then use Resolve in Xero.",
+      nextStep: `While posting is on: ${STRIPE_XERO_HELD_WHILE_ON} ${STRIPE_XERO_WHILE_OFF}`,
       rows: [
         { kind: "PAYOUT", stripeId: "payout-1", stripeDate: "2026-07-03", amountCents: 2810, lockDate: "2026-07-04" },
         // Held by a release that did not record the lock: the row is still listed, with no lock date.
