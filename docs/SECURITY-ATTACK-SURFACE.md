@@ -282,16 +282,17 @@ These family rules are enforced by automated tests (issue #1132):
   and hub path, a child below it, its trailing slash and every directory above
   it must give the same admission and sidebar answer for the sixteen grids
   above and every seeded role, the same requirement for GET and POST, and the
-  same module gates. Home's dashboard and each other hub's landing share one
-  path, the hub root. The frozen-oracle equality sweeps leave the nine
-  hub-root landings out (`isHubRootLanding`, kind `landing`), because their
-  admission is the exact-path rule that `main`'s hand-written map did not
-  have. Home's dashboard is a page, so those sweeps still include it. The
-  catch-all check still walks every page's old and hub path, the dashboard
-  and those landings included. It also fails a registered page that falls
-  through to the `overview` catch-all, and a route-map entry placed ahead of
-  a longer entry of another area beneath it, because the resolver takes the
-  first match, not the longest.
+  same module gates. It also covers hub roots. Home's dashboard and each other
+  hub's landing have one path, old and hub alike: their hub's root. The
+  frozen-oracle equality sweeps leave the hub-root landings (kind `landing`,
+  `isHubRootLanding`) out, because their admission is the exact-path rule that
+  `main`'s hand-written map did not have; Home's dashboard is a page, so those
+  sweeps still include it. The census also fails a registered page, the
+  dashboard and the landings included, whose old or hub path falls through to
+  the `overview` catch-all; a hub landing that is the first match for a page
+  beneath it; and a route-map entry placed ahead of a longer entry of another
+  area beneath it, because the resolver takes the first match, not the
+  longest.
   Three route-map prefixes, those of the pages S1 (#4796) merged into others
   that had one (`/admin/setup/booking-rules`, `/admin/membership-cancellation`,
   `/admin/family-suggestions`), are left out of the comparison by name, and
@@ -976,29 +977,37 @@ risk is inconsistent guard shape: some routes use `requireAdmin()` and many
 hand-roll the check. #613 should standardize guards and #614 should fail new
 admin routes that lack an approved guard marker.
 
-A Full Admin can start a view-only preview as one access role
-(`POST /api/admin/preview-role`) and end it (`DELETE` on the same route).
-While hubs are off the route answers 404 before authentication. Otherwise
-both methods call `requireAdmin({ permission: false })`, which admits a Full
-Admin only. The route is not on `STEP_UP_ROUTES` and does not call
-`requireRecentAuth`. It adds no CSRF token of its own and does not check
-Origin or `sec-fetch-site`; `POST` requires a JSON body
-(`parseJsonRequestBody`). The `admin-preview-role` cookie is HttpOnly,
-SameSite=Strict, Path=/, two hours, and HMAC-signed over the member who
-started it, the start time and the role. A forged, altered, other-member,
-expired or future cookie is ignored. The cookie is honoured only when a
-fresh read of that member is still a Full Admin; otherwise it is ignored
-and may remain in the browser. A preview only narrows. While it is on,
-`requireAdmin` refuses every other write before the handler, including that
-handler's own step-up; start and exit stay allowed on this exact path.
-Writes that decide standing themselves call `refuseWhilePreviewing`.
-Sign-out clears the preview cookie only when Auth.js actually deletes the
-session cookie; a refused sign-out, including one missing Auth.js CSRF,
-does not. A sign-in callback that issues a new session cookie also clears
-it. `src/lib/auth.ts` does not override Auth.js cookie options; Auth.js
-defaults the session cookie to SameSite=Lax. Cookie attributes and the rest
-of the limits are in
-[`SECURITY.md`](SECURITY.md#admin-role-preview-4812).
+Role preview (C15 #4812) is a Full Admin control; the `admin/preview-role`
+entry under Admin Routes above has the route, and
+[`SECURITY.md`](SECURITY.md#admin-role-preview-4812) the cookie and what a
+preview refuses. For this actor:
+
+- **Start and exit.** While hubs are off, `POST` and `DELETE` on
+  `/api/admin/preview-role` answer 404 before authentication. Otherwise both
+  call `requireAdmin({ permission: false })`, which admits a Full Admin only.
+- **Forged or tampered cookie.** A forged, altered, other-member, expired or
+  future `admin-preview-role` cookie is ignored, as its signature and start
+  time are checked on every read.
+- **CSRF.** The route adds no CSRF token of its own and checks neither
+  Origin nor `sec-fetch-site`. The cookie is SameSite=Strict. `POST` needs a
+  body that parses as JSON (`parseJsonRequestBody`); `Content-Type` is not
+  checked.
+- **Demotion.** The cookie is honoured only when a fresh read of its holder
+  is still a Full Admin. Once demoted, the next read ignores it; demotion
+  does not delete it, so it may stay in the browser until sign-out or expiry.
+- **Sign-out and sign-in.** Sign-out clears the preview cookie only when
+  Auth.js actually deletes the session cookie; a refused sign-out, including
+  one missing Auth.js's CSRF token, does not. A sign-in callback that issues
+  a new session cookie also clears it. `src/lib/auth.ts` does not override
+  Auth.js cookie options, so the session cookie is Auth.js's default,
+  SameSite=Lax.
+- **Confirm it's you (step-up and recent auth).** The route is not on
+  `STEP_UP_ROUTES` and does not call `requireRecentAuth`, so starting or
+  ending a preview never asks the admin to confirm. While a preview is on,
+  `requireAdmin` and the finance API guard refuse every other write before
+  its handler, so a handler's own step-up is never reached; only this exact
+  path is exempt. Writes that decide standing themselves call
+  `refuseWhilePreviewing`.
 
 ### Finance Manager Or Viewer
 

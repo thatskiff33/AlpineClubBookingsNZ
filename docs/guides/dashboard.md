@@ -142,8 +142,8 @@ Stat cards (each links to its detail area):
   [Issue Reports](issue-reports.md), [Stuck States](stuck-states.md),
   [Deletion Requests](deletion-requests.md),
   [Cancellation Requests](membership-cancellations.md).
-- The hub menu, **Show menu for**, and **Preview as role** are in
-  [Access Roles](access-roles.md). That guide is their home: it is about
-  roles.
+- The hub menu, **Show menu for**, and
+  [**Preview as role**](access-roles.md#preview-admin-as-a-role) are in
+  [Access Roles](access-roles.md).
 - Reference: the Needs Attention / badges model in
   [`ARCHITECTURE.md`](../ARCHITECTURE.md).
