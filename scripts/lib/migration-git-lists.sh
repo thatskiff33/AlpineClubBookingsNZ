@@ -24,11 +24,12 @@
 # Requires bash (it uses `local`).
 
 # The folder names of the migrations among a list of repository paths.
-# stdin = paths as git prints them, $1 = the migrations directory as git names it
-# (empty when it is the top of the work tree). A folder counts only through its
-# own migration.sql, so a rollback.sql or a stray file never reads as a
-# migration. One definition for both lists this script takes from git: what the
-# change adds, and what the base already holds.
+# stdin = paths one a line, as git_migration_paths prints them, $1 = the
+# migrations directory as git names it (empty when it is the top of the work
+# tree). A folder counts only through its own migration.sql, so a rollback.sql
+# or a stray file never reads as a migration. One definition for both lists taken
+# from git: what the change adds, and what the base already holds. Sorted by
+# byte (LC_ALL=C), as Prisma orders them, whatever locale the caller runs in.
 migration_names_from_paths() {
   awk -v prefix="$1" '
     $0 == "" { next }
@@ -43,22 +44,33 @@ migration_names_from_paths() {
       if (substr(rest, slash + 1) != "migration.sql") { next }
       print substr(rest, 1, slash - 1)
     }
-  ' | sort -u
+  ' | LC_ALL=C sort -u
 }
 
 # git, asked for a list of paths under the migrations directory: the one way
-# this script asks, so each list is narrowed and spelled the same way.
+# this script asks, so each list is narrowed and spelled the same way. $1 is the
+# git command (diff, ls-tree or ls-files), the rest its arguments.
 #
-# core.quotepath is switched off because git otherwise prints a path holding a
-# non-ASCII byte in quotes with octal escapes, which migration_names_from_paths
-# would not recognise as lying under the migrations directory: the folder would
-# drop out of the list silently, and a list missing the base's newest migration
-# reads as a pass.
+# The listing is read NUL-separated (-z) and turned into lines here, because in
+# line output git prints a path holding a non-ASCII byte, a double quote or a
+# backslash in quotes with escapes, which migration_names_from_paths would not
+# recognise as lying under the migrations directory: the folder would drop out
+# of the list silently, and a list missing the base's newest migration reads as
+# a pass. Under -z git prints every path as it is. A folder name holding a
+# newline is still not listed.
+#
+# git's own exit status is returned, whatever the caller's pipefail setting.
 #
 # The pathspec is left off when the migrations directory is the top of the work
 # tree: its git name is then empty, and an empty pathspec is an error to git.
 git_migration_paths() {
-  git -c core.quotepath=off -C "$migrations_git_root" "$@" ${migrations_prefix:+-- "$migrations_prefix"}
+  local subcommand="$1" listing
+  shift
+  listing="$(
+    git -C "$migrations_git_root" "$subcommand" -z "$@" ${migrations_prefix:+-- "$migrations_prefix"} | tr '\0' '\n'
+    exit "${PIPESTATUS[0]}"
+  )" || return
+  [ -z "$listing" ] || printf '%s\n' "$listing"
 }
 
 # The paths added since a commit: $1 is that commit, and $2 the later commit to

@@ -7,7 +7,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   DEFAULT_BASE_REF,
   REFUSED_PORT,
-  addedMigrationsSinceBase,
   describeClusterNotDisposable,
   describeDisposabilityRefusal,
   normaliseSchemaForComparison,
@@ -15,6 +14,7 @@ import {
   summariseReadError,
   tablesMentioned,
 } from "../rehearse-epic-deploy";
+import { addedMigrationsSinceBase } from "../lib/migration-git-lists";
 
 /**
  * `scripts/rehearse-epic-deploy.ts` (#3002, mitigation 9).
