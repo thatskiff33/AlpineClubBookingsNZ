@@ -743,7 +743,7 @@ export async function POST(
         attemptRowId: claim.attempt.attemptRowId,
         paymentIntent,
       });
-      const held = await unsettledChargeChoiceHeld(paymentIntent.status, release, async () => choiceHeldOn(paymentIntent.id, paymentIntent));
+      const held = await unsettledChargeChoiceHeld(paymentIntent.status, release, async () => choiceHeldOn(paymentIntent.id, { outcome: paymentIntent.status }));
       return NextResponse.json(unsettledChargeBody(paymentIntent.status, release, held), { status: 409 });
     }
 
