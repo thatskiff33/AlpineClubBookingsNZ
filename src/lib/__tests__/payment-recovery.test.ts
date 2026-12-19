@@ -702,12 +702,15 @@ describe("payment recovery worker", () => {
       status: "succeeded",
       payment_intent: "pi_superseded",
     });
-    mockRefundPaymentTransactions.mockResolvedValue({
+    // Each answer names the slice it made, as `refundPaymentTransactions` does: an approved appeal's replay marks
+    // every slice with its refund (#5877 review M1), reading the answer's slice.
+    mockRefundPaymentTransactions.mockImplementation(async ({ allocation }: { allocation?: Array<{ paymentTransactionId: string; amountCents: number }> }) => ({
       refunds: [
-        { paymentIntentId: "pi_original", refundId: "re_recovery", amountCents: 4000 },
+        { paymentIntentId: "pi_original", refundId: "re_recovery", amountCents: 4000, status: "succeeded",
+          slice: allocation?.[0] ?? { paymentTransactionId: "txn-1", amountCents: 4000 } },
       ],
       totalRefundedAmountCents: 4000,
-    });
+    }));
     mockPaymentFindUnique.mockResolvedValue({
       id: "payment-1",
       stripePaymentIntentId: "pi_original",

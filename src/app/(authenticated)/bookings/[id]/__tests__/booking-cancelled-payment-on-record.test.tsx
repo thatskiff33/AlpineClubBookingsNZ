@@ -12,18 +12,19 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { BookingEventType } from "@prisma/client";
-import { NO_ORIGINAL_PAYMENT_CAPTURED_SENTENCE } from "@/lib/payment-status-display";
 
 const mocks = vi.hoisted(() => ({
   auditLogs: vi.fn(),
   bookingEvents: vi.fn(),
+  // The ledger sum of the booking's BOOKING_APPLIED rows (`deriveBookingAppliedCreditCents`).
+  creditAggregate: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     auditLog: { findMany: mocks.auditLogs },
     bookingEvent: { findMany: mocks.bookingEvents },
-    memberCredit: { aggregate: vi.fn().mockResolvedValue({ _sum: { amountCents: null } }) },
+    memberCredit: { aggregate: mocks.creditAggregate },
     manualRefundTask: {
       findMany: vi.fn().mockResolvedValue([]),
       count: vi.fn().mockResolvedValue(0),
@@ -42,10 +43,12 @@ import { BookingCancellationOutcome } from "../_components/booking-cancellation-
 import { BookingNotesAndHistory } from "../_components/booking-notes-and-history";
 import { loadBookingDetailHistory } from "../_lib/booking-detail-history";
 import { resolveBookingDetailPayment } from "../_lib/booking-detail-payment";
+import { renderBookingDetailMessages } from "../_lib/booking-detail-messages";
 import type { BookingDetailRecord } from "../_lib/load-booking-detail";
 import { bindClubFormat } from "@/lib/club-format-bound";
 import { bindClubTime, requireClubTimeZone } from "@/lib/club-time";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
+import { escapeRegExp } from "@/lib/escape-regexp";
 
 const CLUB = bindClubTime(requireClubTimeZone("Pacific/Auckland"), CLUB_FORMAT_TEST);
 const money = bindClubFormat(CLUB_FORMAT_TEST);
@@ -66,7 +69,10 @@ type PaymentOverrides = Partial<{
 }>;
 
 /** A cancelled booking; by default its $1.00 card payment was refunded in full. */
-function cancelledBooking(payment: PaymentOverrides | null = {}, booking: Partial<{ status: string; organiserSettled: boolean; parentBookingId: string | null }> = {}) {
+function cancelledBooking(
+  payment: PaymentOverrides | null = {},
+  booking: Partial<{ status: string; organiserSettled: boolean; parentBookingId: string | null; creditsFromCancellation: unknown[] }> = {},
+) {
   return {
     id: "booking-1",
     status: "CANCELLED",
@@ -86,6 +92,7 @@ function cancelledBooking(payment: PaymentOverrides | null = {}, booking: Partia
     organiserSettled: false,
     parentBookingId: null,
     parentBooking: null,
+    creditsFromCancellation: [],
     ...booking,
     payment: payment
       ? {
@@ -112,18 +119,19 @@ function cancelledBooking(payment: PaymentOverrides | null = {}, booking: Partia
     guests: [],
     manualRefundTasks: [],
     creditsApplied: [],
-    creditsFromCancellation: [],
   } as unknown as BookingDetailRecord;
 }
 
 const OWNER = { canAccessAdmin: false, canSeeAdminTools: false, canManageBooking: true, isBookingOwner: true, nonOwnerAdminViewer: false, canSeeOwnerCredit: true };
+// #3991: a guest on the booking viewing it read-only; the owner's account credit is not theirs to read.
+const LINKED_GUEST = { ...OWNER, canManageBooking: false, isBookingOwner: false, canSeeOwnerCredit: false };
 
-async function page(booking: BookingDetailRecord) {
-  const history = await loadBookingDetailHistory({ booking, club: CLUB, viewer: OWNER as never, format: CLUB_FORMAT_TEST });
+async function page(booking: BookingDetailRecord, viewer: typeof OWNER = OWNER) {
+  const history = await loadBookingDetailHistory({ booking, club: CLUB, viewer: viewer as never, format: CLUB_FORMAT_TEST });
   const payment = resolveBookingDetailPayment({
     booking,
     modules: { xeroIntegration: false, internetBankingPayments: false } as never,
-    viewer: OWNER as never,
+    viewer: viewer as never,
     access: { isDeleted: false } as never,
     party: { hasProvisionalChildren: false, isProvisionalChild: false, isFlaggedProvisional: false } as never,
     amountOwed: history.amountOwed,
@@ -137,9 +145,15 @@ async function page(booking: BookingDetailRecord) {
 
 const cancelAudit = { id: "audit-cancel", action: "booking.cancel", details: null, createdAt: CANCELLED };
 
+/** Account credit applied to the booking, in cents, as the ledger sums it (none by default). */
+function appliedCredit(cents: number) {
+  mocks.creditAggregate.mockResolvedValue({ _sum: { amountCents: cents ? -cents : null } });
+}
+
 beforeEach(() => {
   mocks.auditLogs.mockResolvedValue([cancelAudit]);
   mocks.bookingEvents.mockResolvedValue([]);
+  appliedCredit(0);
 });
 
 describe("a cancelled booking that was paid and refunded, with no payment event (ALP-941)", () => {
@@ -278,7 +292,7 @@ describe("a cancelled booking that was paid and refunded, with no payment event 
     expect(headline).toContain("No payment had been taken, so there is nothing to refund.");
     // With no payment row there is no badge to ask; the card says the badge's own sentence (`INV-SSOT`).
     expect(payment.paymentDisplay).toBeNull();
-    expect(outcome).toContain(NO_ORIGINAL_PAYMENT_CAPTURED_SENTENCE);
+    expect(outcome).toContain("No original payment was captured for this booking, so nothing needed to be returned.");
     expect(history.bookingHistory.map((item) => item.title)).toEqual(["Booking cancelled", "Booking created"]);
   });
 });
@@ -341,5 +355,128 @@ describe("the rest of the booking page is told the same answer (ALP-941)", () =>
     expect(history.bookingHistory[1]?.occurredAt).toEqual(recordedAt);
     expect(timeline).toContain(CLUB.instantDateTime(recordedAt));
     expect(timeline).not.toContain("Date unknown");
+  });
+});
+
+// ALP-1001: a booking paid wholly by account credit is cancelled. The
+// cancellation gives the credit back in whole or in part as the policy allows
+// (`restoreCreditFromBooking`), or keeps it. No payment was taken, but neither
+// the outcome card nor the headline may say nothing came back, or that there
+// was nothing to refund, when credit came back or was kept. Both say it in the
+// badge's words (`noPaymentCancellationWording`).
+describe("a cancelled booking that took no payment says what became of its applied credit (ALP-1001)", () => {
+  const RETURNED = "No original payment was captured for this booking. The account credit used for it was returned to the member's account.";
+  const PART_RETURNED =
+    "No original payment was captured for this booking. Part of the account credit used for it was returned to the member's account; the rest was not.";
+  const KEPT = "No original payment was captured for this booking. The account credit used for it was not returned to the member's account.";
+  /** As React escapes it in the markup. */
+  const html = (sentence: string) => sentence.replace(/'/g, "&#x27;");
+  const RESTORED_LINE = (amount: string) =>
+    new RegExp(String.raw`Previously applied credit restored \(per the cancellation\s+policy\):<\/span>\s*(<!-- -->)?\s*` + escapeRegExp(amount), "g");
+  const restore = (amountCents: number) => ({
+    amountCents,
+    description: "Credit restored from cancelled booking booking-1",
+    type: "CANCELLATION_REFUND",
+    restoredFromBookingId: "booking-1",
+  });
+  // Settled wholly by account credit: a $0 SUCCEEDED payment, nothing refunded.
+  const creditPaid = (restoredCents: number) =>
+    cancelledBooking({ status: "SUCCEEDED", amountCents: 0, refundedAmountCents: 0 }, { creditsFromCancellation: restoredCents ? [restore(restoredCents)] : [] });
+  // Credit applied when the booking was made, cancelled before any payment row existed.
+  const noPaymentRow = (restoredCents: number) => cancelledBooking(null, { creditsFromCancellation: restoredCents ? [restore(restoredCents)] : [] });
+  /** What a reader of the card sees: its text, without the markup. */
+  const text = (markup: string) => markup.replace(/<[^>]+>/g, " ");
+
+  // [case, restored cents of the $1.00 applied, badge label, sentence]
+  const CASES = [
+    ["all of it returned", 100, "Cancelled - Credit Returned", RETURNED],
+    ["part of it returned", 40, "Cancelled - Credit Partly Returned", PART_RETURNED],
+    ["none of it returned", 0, "Cancelled - Credit Not Returned", KEPT],
+  ] as const;
+
+  it.each(CASES)("MUTATION: credit %s: the owner's headline and card say so, in one sentence", async (_case, restoredCents, label, sentence) => {
+    appliedCredit(100);
+    const { headline, outcome, payment } = await page(creditPaid(restoredCents));
+
+    expect(payment.originalPaymentCaptured).toBe(false);
+    expect(headline).toBe(`This booking for 1 Aug 2026 to 3 Aug 2026 was cancelled. ${sentence}`);
+    expect(headline).not.toContain("nothing to refund");
+    expect(outcome).toContain(label);
+    expect(outcome).toContain(html(sentence));
+    expect(outcome).not.toContain("nothing needed to be returned");
+    expect(outcome.match(RESTORED_LINE(`$${(restoredCents / 100).toFixed(2)}`)) ?? []).toHaveLength(restoredCents ? 1 : 0);
+    // Still no payment was captured: none of the lines a captured payment shows.
+    expect(outcome).toContain("No original payment captured");
+    expect(outcome).not.toMatch(/Returned to original payment method|Non-refundable amount retained|Held as account credit/);
+  });
+
+  it("CONTROL: with no credit applied, the headline and card still say nothing needed to be returned", async () => {
+    const { headline, outcome } = await page(creditPaid(0));
+
+    expect(headline).toContain("No payment had been taken, so there is nothing to refund.");
+    expect(outcome).toContain("Cancelled - No Payment Taken");
+    expect(outcome).toContain("nothing needed to be returned");
+  });
+
+  it.each(CASES)("with no payment row at all, credit %s: the headline and card say so", async (_case, restoredCents, _label, sentence) => {
+    appliedCredit(100);
+    const { headline, outcome, payment } = await page(noPaymentRow(restoredCents));
+
+    expect(payment.paymentDisplay).toBeNull();
+    expect(outcome).toContain("Cancelled Before Payment");
+    expect(outcome).toContain(html(sentence));
+    expect(headline).toBe(`This booking for 1 Aug 2026 to 3 Aug 2026 was cancelled. ${sentence}`);
+    expect(outcome.match(RESTORED_LINE(`$${(restoredCents / 100).toFixed(2)}`)) ?? []).toHaveLength(restoredCents ? 1 : 0);
+    expect(outcome).not.toContain("nothing needed to be returned");
+  });
+
+  // #3991: the owner's credit is not a linked guest's to read. Whatever the
+  // credit did, they read one card and one headline, the same as a booking with
+  // no credit at all.
+  it.each(CASES)("a linked guest reads no credit and no figure when credit %s, with or without a payment row", async (_case, restoredCents) => {
+    for (const booking of [creditPaid, noPaymentRow]) {
+      appliedCredit(0);
+      const plain = await page(booking(0), LINKED_GUEST);
+      appliedCredit(100);
+      const { outcome, headline } = await page(booking(restoredCents), LINKED_GUEST);
+      const card = text(outcome);
+
+      expect(card).not.toMatch(/credit/i);
+      expect(card).not.toContain("$1.00");
+      expect(card).toContain("No original payment was captured for this booking.");
+      expect(card).not.toContain("nothing needed to be returned");
+      expect(card).toBe(text(plain.outcome));
+      expect(headline).toBe(plain.headline);
+      expect(headline).not.toMatch(/credit/i);
+    }
+  });
+
+  it("CONTROL: a captured payment's card keeps its restored-credit line where it was, once", async () => {
+    appliedCredit(100);
+    const { outcome } = await page(cancelledBooking({}, { creditsFromCancellation: [restore(100)] }));
+
+    expect(outcome.match(RESTORED_LINE("$1.00"))).toHaveLength(1);
+    expect(outcome).toContain("Refunded to Card");
+    expect(outcome).not.toContain("Cancelled - Credit Returned");
+  });
+
+  // A club-edited message's {{creditRestored}} shows the figure the card shows,
+  // with or without a payment row (it was blank with none).
+  it("MUTATION: the creditRestored message token is the card's restored figure, with no payment row too", async () => {
+    appliedCredit(100);
+    for (const booking of [creditPaid(40), noPaymentRow(40)]) {
+      const { history, payment } = await page(booking);
+      const messages = renderBookingDetailMessages({
+        booking,
+        club: CLUB,
+        money,
+        modules: { xeroIntegration: false } as never,
+        bookingMessages: new Proxy({}, { get: () => "Restored {{creditRestored}}" }) as never,
+        bookingLodgeEmailSettings: { lodgeName: "", clubName: "", publicUrl: "", supportEmail: "" } as never,
+        payment,
+      });
+      expect(history.amountOwed.appliedCreditCents).toBe(100);
+      expect(messages.refundAppealDescription).toBe("Restored $0.40");
+    }
   });
 });

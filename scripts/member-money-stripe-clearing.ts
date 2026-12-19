@@ -7,7 +7,9 @@
  * report as JSON with a `verdict`. Exits 2 on `DIFFERENCE` (journal clearing matched by Stripe id, plus the listed
  * items, is not Stripe's own movement); 3 on `INCOMPLETE` (it balances, but the stored evidence does not reach the
  * range's end, a sweep refused a transaction, or the journal holds clearing no transaction names; `warnings` says
- * which); 1 on an error; 0 only on `BALANCED`. `docs/MAINTENANCE.md` has the card.
+ * which); 1 on an error; 0 only on `BALANCED`. Its `xero` block says what the Stripe fee and payout poster did with
+ * each item (#4997) and lists the fees re-dated past a Xero lock and the payouts held for one; it never changes the
+ * exit code. `docs/MAINTENANCE.md` has the card.
  */
 import { endOfClubDayExclusive, requireCalendarDate, startOfClubDay } from "../src/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "../src/lib/club-time-zone-runtime";

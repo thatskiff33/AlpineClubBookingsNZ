@@ -2856,6 +2856,8 @@ describe("who may import the registry", () => {
     "src/app/(admin)/admin/finance/xero/_components/shared.tsx": "C9: the sync-report member links are adminHref",
     "src/app/(admin)/admin/finance/xero/_components/tax-category-mapping-card.tsx":
       "#5209: the read-only income row links to the GST / tax treatment card by adminHref",
+    "src/app/(admin)/admin/finance/xero/_components/stripe-postings-card.tsx":
+      "#4997: the fee-tax line links to the GST page by adminHref, and the checklist to account mapping by xeroMappingHref",
     "src/app/(admin)/admin/membership/deletion-requests/deletion-requests-client.tsx":
       "C9: the return-to is adminHref",
     "src/app/(admin)/admin/membership/induction/page.tsx":

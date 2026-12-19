@@ -131,6 +131,7 @@ describe("#26: Admin Payments API includes booking ID and Xero invoice number", 
             status: "PAID",
             checkIn: new Date("2026-04-10"),
             creditsFromCancellation: [],
+            creditsApplied: [],
             member: {
               id: "member-1",
               firstName: "John",

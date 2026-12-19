@@ -18,6 +18,7 @@ import {
 import { settlementMarkerTimelineEntries } from "@/lib/manual-settlement-reversal-event";
 import { readBookingAmountOwed } from "@/lib/booking-amount-owed";
 import { bookingPaymentTaken } from "@/lib/payment-net-collected";
+import { getCancellationSettlementBreakdown } from "@/lib/payment-status-display";
 import { readCancelledCardRefund, readCardShortfallTaskStatuses } from "@/lib/cancel-card-refund-shortfall-status";
 import type { BookingDetailRecord } from "./load-booking-detail";
 import type { BookingDetailViewer } from "./booking-detail-viewer";
@@ -141,6 +142,9 @@ export async function loadBookingDetailHistory({
     paymentTaken,
     // This page shows the Cancellation Outcome beside the headline.
     cancellationDetailsShown: true,
+    // ALP-1001: the restored figure the Cancellation Outcome card shows.
+    cancellationRestoredCreditCents: getCancellationSettlementBreakdown(0, booking.creditsFromCancellation)
+      .restoredAppliedCreditCents,
     // #4097: a card cancel's shortfall tasks, so the narrative says where each part stands.
     cardShortfallStatuses: booking.status === "CANCELLED" ? await readCardShortfallTaskStatuses(booking.id) : {},
     additionalCollectionPending,

@@ -111,7 +111,7 @@ function writtenCodesDrifted(
  * for the next reader. Outside any transaction, because it may call Xero
  * (`INV-LOCK-004`). A failed call is logged and reads as `unavailable`.
  */
-async function readChartForMappingSave(): Promise<MappingWriteChart> {
+export async function readChartForMappingSave(): Promise<MappingWriteChart> {
   if (!isConnectedTenant((await readXeroConnection(prisma)) ?? null)) return { kind: "not-connected" };
   const stored = await readStoredChartOfAccounts(prisma);
   if (stored) return { kind: "chart", accounts: stored };

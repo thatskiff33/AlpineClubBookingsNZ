@@ -38,6 +38,7 @@ import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 const SECTION_EDIT_ADOPTERS = [
   "src/app/(admin)/admin/finance/gst/_components/stripe-fee-tax-card.tsx",
   "src/app/(admin)/admin/finance/xero/_components/mappings-panel.tsx",
+  "src/app/(admin)/admin/finance/xero/_components/stripe-postings-card.tsx",
   "src/app/(admin)/admin/finance/xero/_components/webhook-health-panel.tsx",
   "src/app/(admin)/admin/finance/xero/member-grouping/_components/category-groups-card.tsx",
   "src/app/(admin)/admin/lodge-ops/lodges/[id]/_components/lodge-central-lodge-card.tsx",
@@ -95,6 +96,12 @@ const DIRECT_FOCUS_EXCLUSIONS: ReadonlyArray<{
     count: 1,
     reason:
       "a row-level save FAILURE focuses that row's own invalid select — a failure position, not the reveal on Edit",
+  },
+  {
+    file: "src/app/(admin)/admin/finance/xero/_components/stripe-postings-card.tsx",
+    count: 3,
+    reason:
+      "#4997: Clear the start date, Remove the contact and a chosen contact's button each unmount when pressed, so each moves focus to the field it emptied — inside the open editor, not the reveal on Edit",
   },
 ];
 

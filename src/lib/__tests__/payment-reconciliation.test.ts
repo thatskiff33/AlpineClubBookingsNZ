@@ -1390,7 +1390,7 @@ describe("markBookingPaymentSucceeded", () => {
       expect(written.find((event) => event.type === "CANCELLED")?.snapshot).toMatchObject({ paidAmountCents: 10000, settledAmountCents: 9000, retainedAmountCents: 0 });
       const narrative = resolveBookingNarrative({
         paymentTaken: null,
-        cancellationDetailsShown: true,
+        cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
         club: bindClubTime(requireClubTimeZone("Pacific/Auckland"), CLUB_FORMAT_TEST),
         booking: { status: "CANCELLED", finalPriceCents: 10000, amountOwed: { owedCents: 0, dueCents: 0, appliedCreditCents: 0 }, checkIn: new Date("2026-04-10T00:00:00.000Z"), checkOut: new Date("2026-04-12T00:00:00.000Z"), firstName: "Alice", adminReviewStatus: null, adminReviewNotes: null, adminReviewReason: null },
         events: written.map((event) => ({ ...event, occurredAt: new Date("2026-05-05T00:00:00.000Z") })),

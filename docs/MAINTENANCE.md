@@ -2633,6 +2633,30 @@ Bank (`memberReceiptsBankAccount`, the Stripe Payouts Bank Account, a setting
 since #4997). Check them with
 the treasurer before any export sends fees or payouts to Xero.
 
+`xero` says what the Stripe fee and payout poster (#4997) did with each fee,
+payout and payout return in the range. It never changes the verdict or the
+exit code.
+
+- `items`: one row per fee-bearing transaction, payout and payout return, with
+  a `state`: `NOT_QUEUED` (no posting record: posting is off, the item is
+  before the start date or is one the poster never sends, such as a dispute's
+  fee, a manual payout or another currency, or the next pass has not run),
+  `QUEUED`, `POSTED`, `POSTED_REDATED`, `HELD_PERIOD_LOCKED`,
+  `RESOLVED_IN_XERO`, `FAILED` or `CANCELLED`. A failed or cancelled row
+  carries its `code`.
+- `redatedFees`: each fee Xero's lock date covered, sent dated the first open
+  day instead, with Stripe's date, the lock date and the date it was sent
+  under. Check each for a hand-typed twin in the locked period.
+- `heldTransfers`: each payout or return the lock date covered, not sent, with
+  the lock date read when it was held (`null` on one held before this
+  release). Unlock the period in Xero and press Retry, or use Resolve in Xero
+  with the hand entry's date and amount in the reason. Retry cancels a held
+  payout dated before the current start date: enter it by hand if it is not
+  already there. While posting is
+  switched off, Retry sends nothing new: it adopts the document if Xero
+  already holds one, and otherwise cancels the posting; enter a cancelled one
+  by hand ([guide](guides/xero.md#post-stripe-fees-and-payouts-to-xero)).
+
 `payouts` lists each payout created in the range: what it carried (captures,
 refunds, fees, other and the payout, `leftInClearingCents` zero when it carried
 exactly what it swept) or, for a manual payout, one Stripe has not finished
@@ -4665,12 +4689,20 @@ are set — see [`DEPLOYMENT.md`](../DEPLOYMENT.md#the-deploy-refuses-a-commit-t
      merge, so this normally refuses only a non-release commit: one given with
      `--commit`, or `origin/main` after another merge landed (for example
      with `--carry-late-fragments`). The refusal names the commit and the
-     run. Wait for the run, or re-run it with `gh run rerun <run-id>` and
-     publish once that job succeeds. A non-release commit's re-run joins
-     `main`'s shared group: it cancels the run in progress there and the next
-     merge cancels it, so start it only when no `main` run is queued or in
-     progress (`gh run list --workflow ci.yml --branch main --limit 5`). The
-     check runs in the dry run too, on the commit that would be tagged (on a
+     run. When nothing is tagged yet and the refused commit is not the newest
+     release merge, it also names the newest release merge on `main` for the
+     same version (a first-parent merge whose message contains `/release/v`,
+     the text the workflows test) and gives the commands to tag it instead:
+     `pnpm run release:cut publish --commit <sha>` (dry run, which confirms
+     that merge's run published), then the same with `--execute`. A newer
+     merge never cancels that run; the run can still have failed or been
+     cancelled by hand. Otherwise wait for the run, or re-run it with
+     `gh run rerun <run-id>` and publish once that job succeeds. A non-release
+     commit's re-run joins `main`'s shared group: it cancels the run in
+     progress there and the next merge cancels it, so start it only when no
+     `main` run is queued or in progress
+     (`gh run list --workflow ci.yml --branch main --limit 5`). The check
+     runs in the dry run too, on the commit that would be tagged (on a
      resume, the tagged commit), and refuses when GitHub's answer cannot be
      read — a fine-grained token needs **Actions: Read**;
    - `origin` already has the version's tag on another commit, or the version
