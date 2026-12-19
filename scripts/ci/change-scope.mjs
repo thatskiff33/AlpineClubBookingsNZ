@@ -87,7 +87,7 @@ export const CHANGE_SCOPES = {
       // break the first install, so it must run the smoke (INV-OPS-022).
       /^scripts\/ci\/first-install-smoke\.mjs$/,
       // The helper that writes the Dockerfile both builds read and moves the
-      // smoke's PostgreSQL image to ECR Public (Sekreton ALP-940).
+      // smoke's PostgreSQL image to Google's mirror (Sekreton ALP-940).
       /^scripts\/ci\/ci-images\.mjs$/,
       /^prisma\/(?:seed|seed-data|starter-page-content|starter-site-content)\.ts$/,
       /^\.env\.example$/,

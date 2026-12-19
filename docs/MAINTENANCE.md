@@ -405,24 +405,32 @@ safe (`browserslist` above is the standing example).
 
 ### Refreshing container image digests
 
-Third-party containers use tag plus digest (`INV-OPS-017`). Dependabot updates
-Dockerfile and Compose references, but does not update workflow environment
-values, workflow services or shell assignments. When Compose's PostgreSQL pin
-changes, keep its tag and digest on the public ECR references in staging and CI.
-Follow the [index verification procedure](E2E_PLAYWRIGHT.md#ci) before updating them;
+Third-party containers use tag plus digest (`INV-OPS-017`). Dependabot's
+docker updates change `Dockerfile` and both Compose files
+(`.github/dependabot.yml`); they do not update workflow environment values,
+workflow `services:` pins or shell assignments.
+When Compose's PostgreSQL pin changes, keep its tag and digest on the
+`mirror.gcr.io/library/` references in `docker-compose.staging.yml` and in
+the five CI service copies in `.github/workflows/ci.yml`. Follow the
+[index verification procedure](E2E_PLAYWRIGHT.md#ci) before updating them;
 `deployment-image-contracts.test.ts` rejects drift.
 The deploy's Caddy helpers read Compose directly, so they need no copied pin.
 
 CI's own image builds and checks pull from public mirrors, never Docker Hub,
-whose anonymous rate limit can fail a shared runner (Sekreton ALP-940).
+whose anonymous rate limit can fail a shared runner (Sekreton ALP-940,
+ALP-1005).
 `scripts/ci/ci-images.mjs` derives each mirror reference from the production
 pin when the job runs, so the image builds, the Caddy proof and the
 first-install smoke follow a Node, Caddy or PostgreSQL bump in `Dockerfile` or
 `docker-compose.yml` with no second edit there. The staging and CI service
-copies of the PostgreSQL pin, in the paragraph above, still need theirs. ECR
-Public must already serve the new digest: check it with the same index
-verification procedure before merging the bump, because a pull the mirror
-cannot serve fails the job and nothing falls back. Two references are written
+copies of the PostgreSQL pin, in the paragraph above, still need theirs.
+`mirror.gcr.io` must already serve the new digest: check it with the same
+index verification procedure before merging the bump, because a pull the
+mirror cannot serve fails the job and nothing falls back. The mirror is a
+cache and may not hold every image; how soon a newly bumped digest appears on
+it is not established. If a bump's digest is not yet
+on the mirror, the merger re-inspects and waits; do not merge a red bump, and
+do not fall back to a tag or another registry. Two references are written
 out and refreshed by hand:
 `BUILDKIT_IMAGE` in that script (the `buildx-stable-1` tag of `moby/buildkit`)
 and `SEMGREP_IMAGE`, both on `mirror.gcr.io` at the upstream index digest.
