@@ -29,6 +29,10 @@ export default class AccessibilityReporter implements Reporter {
         !messages.some((message) => message.includes("Serious/critical WCAG"))) {
       this.invalidEvidence = true;
     }
+    // Where a case pins the address the audit must be filed under, every
+    // report must name it (#5683: a page that moved during the audit).
+    const url = test.annotations.find((entry) => entry.type === "expected-axe-url")?.description;
+    if (url !== undefined && !scans.every((scan) => scan.url === url)) this.invalidEvidence = true;
     // `axe-report` holds only what failed, so a reader goes straight to the
     // failing node: axe's full result (its "needs review" entries included)
     // belongs in `axe-full-result`. The failure message names the rule on its
