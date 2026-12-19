@@ -186,8 +186,9 @@ export function noPaymentCancellationWording({
  * None when no payment was taken: a Xero credit note that folds a never-paid
  * Internet Banking payment to PARTIALLY_REFUNDED (#3924) lowered what was
  * owed, and nothing went back to anyone. The payments list's settlement kind,
- * its settlement lines and its "paid, refunded" line, and diagnostics'
- * settlement kind, all read this.
+ * its settlement lines, its "paid, refunded" line, its Settlement sort and its
+ * Refunded / Credited tile, the AI-app payment shape, and diagnostics'
+ * settlement kind and returned figure, all read this.
  */
 export function refundedCentsReturned(payment: { refundedAmountCents: number; paymentTaken: boolean }): number {
   return payment.paymentTaken ? payment.refundedAmountCents : 0;

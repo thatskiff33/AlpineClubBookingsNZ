@@ -25,7 +25,7 @@ import {
   summarizeNetCollectedWithLedgerGap,
 } from "@/lib/additional-ledger-gap";
 import { getPaymentNetOfRefundsCents } from "@/lib/booking-payment-state";
-import { bookingPaymentTaken, sumRefundedAndCreditedCents, type NetCollectedBookingFields, type NetCollectedPaymentRow } from "@/lib/payment-net-collected";
+import { bookingPaymentTaken, type NetCollectedBookingFields, type NetCollectedPaymentRow } from "@/lib/payment-net-collected";
 import logger from "@/lib/logger";
 import { parseDecimalDollarsToCents } from "@/lib/money-input";
 import { prisma } from "@/lib/prisma";
@@ -286,9 +286,9 @@ function memberSortValue(payment: PaymentCandidate) {
   return `${bookingOwner(payment.booking).member.lastName} ${bookingOwner(payment.booking).member.firstName}`.toLowerCase();
 }
 
-function settlementSortValue(payment: PaymentCandidate) {
+function settlementSortValue(payment: EnrichedPaymentCandidate) {
   return (
-    payment.refundedAmountCents +
+    refundedCentsReturned(payment) +
     payment.booking.creditsFromCancellation.reduce(
       (sum, credit) => sum + credit.amountCents,
       0
@@ -670,13 +670,13 @@ export async function listAdminPayments(query: AdminPaymentsQuery): Promise<Json
     // #3372: "Net Collected" (once gross "Total Revenue", #773) is net over
     // captured payments in the one booking scope (owner decision A), by
     // `summarizeCollectedCash` as on the dashboard and Reports. `refundedCents`
-    // is every matched row; the tiles are not a subtraction of one another.
+    // is money returned over every matched row; the tiles are not a subtraction of one another.
     // The ledger-gap check is Reports' (#2408), over the payments the tile counts.
     const { collected, ledgerGap } = summarizeNetCollectedWithLedgerGap(filteredCandidates);
     const summary = {
       netCollectedCents: collected.netCollectedCents,
       ...owed, // refundsOwedCents, creditsOwedCents
-      refundedCents: sumRefundedAndCreditedCents(filteredCandidates),
+      refundedCents: filteredCandidates.reduce((sum, payment) => sum + refundedCentsReturned(payment), 0),
       count: filteredCandidates.length,
       additionalLedgerGapCents: ledgerGap.additionalLedgerGapCents,
       additionalLedgerGapBookings: ledgerGap.additionalLedgerGapBookings,
