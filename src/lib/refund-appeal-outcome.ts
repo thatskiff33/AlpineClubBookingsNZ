@@ -8,9 +8,10 @@
  *   retrying while the runner will still make it
  *   (`isPaymentRecoveryOperationInFlight`), and dead after that, owed until the
  *   treasurer closes it as paid another way.
- * - By card, with no row: when none could be written after Stripe was asked,
- *   the approval's audit row records the plan and when it was attempted
- *   (`RefundRequestCardRefundAnswer.cardRefundUnqueued`). It is read as one
+ * - By card, with no row: an approval before ALP-921 that could write none
+ *   after Stripe was asked recorded the plan and when it was attempted on its
+ *   audit row (`cardRefundUnqueued`); since ALP-921 the row is written with the
+ *   claim, so only those older rows carry it. It is read as one
  *   more card refund operation, so a refund recorded later on its slices - a
  *   webhook recording what Stripe made, a dashboard refund - clears it as it
  *   would a row. A refund made another way (a bank transfer) is not recorded on

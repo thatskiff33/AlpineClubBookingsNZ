@@ -206,6 +206,7 @@ function stripeXeroPostingsSummary(run: StripeXeroEnqueueResult) {
   const warnings = run.waiting.map((wait) => `Stripe ${kindName(wait.kind)} were not queued: ${wait.missing.join(" and ")} not set.`);
   for (const wait of run.backlogged) warnings.push(`${wait.pending} Stripe ${kindName(wait.kind)} already wait in the Xero outbox, so this run queued no more of them.`);
   if (run.truncated) warnings.push("The pass stopped at its limit; later Stripe fees and payouts wait for the next run.");
+  if (run.stoppedBySwitch) warnings.push("Stripe fee and payout posting was switched off, or its start date moved later, during the pass, so it stopped queuing.");
   const summary = { ...run, skipped: run.skipped.slice(0, 20), skippedCount: run.skipped.length };
   return warnings.length > 0 ? { ...summary, warning: warnings.join(" ") } : summary;
 }

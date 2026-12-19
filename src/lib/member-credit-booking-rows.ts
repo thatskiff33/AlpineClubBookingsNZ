@@ -234,6 +234,17 @@ export type BookingCreditAmountRow = {
 };
 
 /**
+ * The account credit applied to a booking, net, from its loaded
+ * `creditsApplied` rows: the row form of `deriveBookingAppliedCreditCents`
+ * (`member-credit.ts`), the same signed net `restoreCreditFromBooking`
+ * restores from. Readers: `cancelledBookingKeptCreditCents` below and the
+ * payments list's row (`admin-payments-service.ts`, ALP-1001).
+ */
+export function bookingNetAppliedCreditCents(creditsApplied: ReadonlyArray<BookingCreditAmountRow>): number {
+  return calculateRestoredCreditAmount(creditsApplied.filter((row) => row.type === BOOKING_APPLIED_CREDIT_TYPE));
+}
+
+/**
  * Owner decision on #3372 (3 Oct 2026, refining the review on PR #3811): HOW
  * MUCH OF THE ACCOUNT CREDIT APPLIED TO A CANCELLED BOOKING THE CLUB KEPT.
  *
@@ -261,9 +272,7 @@ export function cancelledBookingKeptCreditCents(booking: {
   /** Rows naming the booking in `sourceBookingId` (`creditsFromCancellation`). */
   creditsFromCancellation: ReadonlyArray<BookingCreditAmountRow & CreditRestoreEvidence>;
 }): number {
-  const appliedCents = calculateRestoredCreditAmount(
-    booking.creditsApplied.filter((row) => row.type === BOOKING_APPLIED_CREDIT_TYPE),
-  );
+  const appliedCents = bookingNetAppliedCreditCents(booking.creditsApplied);
   const restoredCents = booking.creditsFromCancellation
     .filter(isCancellationCreditRestoreRow)
     .reduce((sum, row) => sum + row.amountCents, 0);

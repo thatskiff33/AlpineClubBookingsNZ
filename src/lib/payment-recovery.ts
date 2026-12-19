@@ -52,7 +52,7 @@ import { parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import { checkCardRefundResend, holdSupersededRowSizedOnAnotherRefund, preflightCardRefundResend, UnattributedCardRefundBeforeResendError } from "@/lib/card-refund-resend-preflight";
 import { cardRefundStillOwedCents } from "@/lib/card-refund-still-owed";
 import { onPlanWhere, refundPlanOrRetryRefusals } from "@/lib/refused-card-refund-retry";
-import { closePrePersistedRefundRow, type DoorCloseArgs } from "@/lib/pre-persisted-refund-close";
+import { closePrePersistedRefundRow, type DoorCloseArgs, recordPrePersistedRefundInlineError } from "@/lib/pre-persisted-refund-close";
 import { alertPaymentRecoveryOfficers } from "@/lib/payment-recovery-alert";
 import {
   findWaitingSupplementaryInvoiceOperationForPaymentIntent,
@@ -553,18 +553,17 @@ export async function isEditFinancialReviewChargeRecoveryDead(
 }
 
 /**
- * Durable recovery for an approved refund appeal whose Stripe refund failed
- * (#1039 item 1, PR #846 residual). The approval claim stands and the refund
- * completes through the recovery cron. When the approve route passes the
- * `allocationPlan` it froze BEFORE the inline Stripe call (#1510), the processor
+ * Durable recovery for an approved refund appeal's card refund (#1039 item 1).
+ * Since ALP-921 (`INV-PAY-130`) the approval writes it in its claim, before the
+ * inline Stripe call, so the cash cap counts the refund from the claim's commit
+ * (`INV-PAY-118`); the inline attempt then closes it or leaves it owed. With
+ * the `allocationPlan` the route froze (#1510) the processor
  * replays exactly those per-transaction slices under their original
  * `refund_request_<id>_<txn>_<amount>` Stripe keys — so a multi-transaction
  * partial-progress replay is answered by Stripe with the original refunds and
  * the `PaymentRefund` ledger dedupes on refund id, instead of a re-derived,
  * shifted allocation minting fresh keys. Operations enqueued before #1510 carry
- * no frozen plan and fall back to the processor's derive-at-replay behaviour
- * (unchanged; post-#1507 single-transaction payments — the dominant case —
- * already share slice keys with the inline refund).
+ * no frozen plan and fall back to the processor's derive-at-replay behaviour.
  */
 export async function enqueueRefundRequestRefundRecovery({
   bookingId,
@@ -800,15 +799,7 @@ export async function recordBookingCancellationRefundRecoveryInlineError({
   message: string;
   store?: PaymentRecoveryStore;
 }) {
-  return store.paymentRecoveryOperation.updateMany({
-    where: {
-      idempotencyKey: buildBookingCancellationRefundIdempotencyKey(bookingId),
-      status: PaymentRecoveryOperationStatus.PENDING,
-    },
-    data: {
-      lastError: message,
-    },
-  });
+  return recordPrePersistedRefundInlineError({ idempotencyKey: buildBookingCancellationRefundIdempotencyKey(bookingId), message, store });
 }
 
 /**
@@ -886,17 +877,10 @@ export async function recordCapacityClaimFailedRefundRecoveryInlineError({
   message: string;
   store?: PaymentRecoveryStore;
 }) {
-  return store.paymentRecoveryOperation.updateMany({
-    where: {
-      idempotencyKey: buildCapacityClaimFailedRefundRecoveryIdempotencyKey(
-        bookingId,
-        paymentIntentId,
-      ),
-      status: PaymentRecoveryOperationStatus.PENDING,
-    },
-    data: {
-      lastError: message,
-    },
+  return recordPrePersistedRefundInlineError({
+    idempotencyKey: buildCapacityClaimFailedRefundRecoveryIdempotencyKey(bookingId, paymentIntentId),
+    message,
+    store,
   });
 }
 
@@ -979,17 +963,10 @@ export async function recordDuplicateCaptureRefundRecoveryInlineError({
   message: string;
   store?: PaymentRecoveryStore;
 }) {
-  return store.paymentRecoveryOperation.updateMany({
-    where: {
-      idempotencyKey: buildDuplicateCaptureRefundRecoveryIdempotencyKey(
-        bookingId,
-        paymentIntentId,
-      ),
-      status: PaymentRecoveryOperationStatus.PENDING,
-    },
-    data: {
-      lastError: message,
-    },
+  return recordPrePersistedRefundInlineError({
+    idempotencyKey: buildDuplicateCaptureRefundRecoveryIdempotencyKey(bookingId, paymentIntentId),
+    message,
+    store,
   });
 }
 
@@ -1160,7 +1137,7 @@ function succeededPaymentRecoveryData() {
  * caller's transaction, which must then honour `false` (write nothing more);
  * `lossExpected` logs a lost close at debug, for a replay whose inline door can
  * close the same row first - the duplicate capture, the treasurer-approved late
- * capture and the capacity race.
+ * capture, the capacity race and (ALP-921) an approved refund appeal.
  */
 async function completePaymentRecoveryOperation(
   claim: PaymentRecoveryClaim,
@@ -2325,7 +2302,7 @@ async function processBookingModificationRefundOperation(
   // Round 7 (#4104): any other row notes a late capture's refund, and one its slice sent again for a failure noted on its
   // own record (the slice marked made with it) - `charge.refunded`'s rule for the same refund (`queueAnsweringRefundNotes`).
   const notesEachRefund = refundRequestRecoveryNotesEachRefund(operation);
-  const notes = { paymentId: operation.paymentId, operationId: operation.id, notesEachRefund, plan };
+  const notes = { paymentId: operation.paymentId, operationId: operation.id, notesEachRefund, plan, cardPart: isRefundRequestRefundRecoveryKey(operation.idempotencyKey) }; // #5877 M2
   const refundId = await replayNotingEachRefund(notes, (send) => refundPlanOrRetryRefusals({ operation, plan, format, refund: (allocation) =>
     send(() => refundPaymentTransactions({
       format,
@@ -2390,7 +2367,7 @@ async function processBookingModificationRefundOperation(
     return;
   }
 
-  await completePaymentRecoveryOperation(operation);
+  await completePaymentRecoveryOperation(operation, { lossExpected: isRefundRequestRefundRecoveryKey(operation.idempotencyKey) });
 }
 
 /**

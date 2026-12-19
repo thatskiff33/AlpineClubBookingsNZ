@@ -68,6 +68,13 @@ unchanged, and no other merged PR added an opener or changed one's options.
   decision with, so it now runs on the budget, and its route answers
   contention with the dismissal's one-step 503.
 
+Re-cut on 19 Dec 2026 for #5877 (Sekreton ALP-921): the refund appeal
+approval's second opener (`PUT#2`, the post-commit `release_claim` that handed
+an approval back when its card refund's row could not be written) is gone. The
+row is now written in the claim's own transaction (`PUT#1`), so an unwritable
+row rolls the claim back and there is nothing to release. The list below has
+155 openers.
+
 The summary table below is as of 18 Nov (157 openers) and is not re-cut: the
 four removed rows were defaults before the follow-up, and the two new
 writers came after it.
@@ -163,7 +170,6 @@ the opener's callback.
 | `app/api/admin/hut-leaders/route.ts` | \$transaction | `POST#1` | direct | defaults | budget |
 | `app/api/admin/members/bulk-update/route.ts` | \$transaction | `acquireFuturePartnerSharedAllocationLocks#1` | `acquireFuturePartnerSharedAllocationLocks` | defaults | budget |
 | `app/api/admin/refund-requests/[id]/route.ts` | \$transaction | `PUT#1` | direct | defaults | budget |
-| `app/api/admin/refund-requests/[id]/route.ts` | \$transaction | `PUT#2` | direct | defaults | budget |
 | `app/api/bookings/[id]/confirm-draft/route.ts` | \$transaction | `POST#1` | direct | defaults | budget |
 | `app/api/bookings/[id]/guests/[guestId]/route.ts` | \$transaction | `removeBookingGuestInTransaction#1` | `removeBookingGuestInTransaction` | defaults | budget |
 | `app/api/bookings/[id]/guests/route.ts` | \$transaction | `POST#1` | direct | defaults | budget |

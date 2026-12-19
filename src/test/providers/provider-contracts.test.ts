@@ -10,6 +10,7 @@ import { xeroTransport } from "./xero-transport";
 import { invoiceWire, invoiceWireDueCents } from "./round-trip-harness";
 import { scanForSecrets } from "@/lib/diagnostics/knowledge/secret-scan";
 import { EMAIL_ADDRESS_VALUE_PATTERNS } from "@/lib/email-address-patterns";
+import { STRIPE_XERO_SANDBOX_CAPTURE, type StripeXeroSandboxCapture } from "@/lib/stripe-xero-posting-release";
 
 /**
  * Where the pinned expectations came from (#4908). `synthetic` fixtures are
@@ -81,6 +82,33 @@ it("provider fixture provenance is complete for its kind and carries nothing pri
   expect(withField(`ghp_${"aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5"}`)).toEqual(["a credential"]);
   expect(withField("https://api.xero.com/x?where=EmailAddress%3D%22jane%40example.com%22")).toEqual(["an email address"]);
   for (const id of ["txn_1Q0abcdEFGH12345", "py_1Q0abcdEFGH12345", "seti_1Q0abcdEFGH12345"]) expect(withField(id)).toEqual(["a Stripe object id; replace it with a local alias"]);
+});
+
+/**
+ * What is wrong with the Stripe fee and payout poster's release constant (#4997 PR 2b); empty when it may stand.
+ * `null` keeps posting locked and needs nothing. A value releases posting for every club, so the recorded capture it
+ * names has to be the committed one: same review, same day.
+ */
+function releaseProblems(capture: StripeXeroSandboxCapture | null, recorded: Provenance | null): string[] {
+  if (capture === null) return [];
+  if (recorded?.kind !== "recorded-sandbox") return ["posting is released but no recorded sandbox capture is committed"];
+  const problems: string[] = [];
+  if (capture.reviewedIn !== recorded.reviewedIn) problems.push("reviewedIn differs from the recorded capture's");
+  if (capture.capturedOn !== recorded.capturedOn) problems.push("capturedOn differs from the recorded capture's");
+  return problems;
+}
+
+it("Stripe fee and payout posting is released only by the committed sandbox capture it names", () => {
+  expect(releaseProblems(STRIPE_XERO_SANDBOX_CAPTURE, fixtures === synthetic ? null : provenance)).toEqual([]);
+  const recorded: Provenance = { kind: "recorded-sandbox", capturedOn: "2026-06-30", apiVersions: { xero: "2.0", stripe: "2026-05-28.basil" }, reviewedIn: "#4908" };
+  const capture = { reviewedIn: "#4908", capturedOn: "2026-06-30" };
+  expect(releaseProblems(null, null)).toEqual([]);
+  expect(releaseProblems(null, recorded)).toEqual([]);
+  expect(releaseProblems(capture, recorded)).toEqual([]);
+  expect(releaseProblems(capture, null)).toEqual(["posting is released but no recorded sandbox capture is committed"]);
+  expect(releaseProblems(capture, synthetic.provenance as Provenance)).toEqual(["posting is released but no recorded sandbox capture is committed"]);
+  expect(releaseProblems({ ...capture, reviewedIn: "#4997" }, recorded)).toEqual(["reviewedIn differs from the recorded capture's"]);
+  expect(releaseProblems({ ...capture, capturedOn: "2026-07-01" }, recorded)).toEqual(["capturedOn differs from the recorded capture's"]);
 });
 
 /**

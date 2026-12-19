@@ -36,6 +36,7 @@
  */
 import type { PrismaClient, StripePayoutStatus } from "@prisma/client";
 import type Stripe from "stripe";
+import { PAYMENTS_CRON_JOB_NAMES } from "@/lib/payments-cron-jobs";
 import { prisma } from "@/lib/prisma";
 import {
   balanceTransactionEvidence,
@@ -54,6 +55,16 @@ import {
 
 /** How far before the newest stored transaction each sweep reads again. */
 export const STRIPE_EVIDENCE_OVERLAP_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * The cron-run record of a sweep that read Stripe to the end: what "a
+ * successful sweep" means to every reader of the record (`INV-SSOT`).
+ */
+export const STRIPE_EVIDENCE_SWEPT_RUN_WHERE = {
+  jobName: PAYMENTS_CRON_JOB_NAMES.stripeBalanceEvidence,
+  status: "SUCCESS",
+  resultSummary: { path: ["outcome"], equals: "swept" },
+} as const;
 
 /**
  * How long the cron's sweep may spend reading Stripe before it gives up, writing nothing. The payments cycle runs

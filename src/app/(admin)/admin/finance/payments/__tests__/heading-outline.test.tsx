@@ -107,6 +107,9 @@ const PAYMENT = {
     latestOperationAt: null,
   },
   settlementKind: "STRIPE",
+  // ALP-1001: the settlement facts the payments service derives for every row.
+  refundedReturnedCents: 0,
+  cancellationSettlement: { accountCreditCents: 0, restoredAppliedCreditCents: 0, refundToOriginalMethodCents: 0 },
   booking: {
     id: "booking-1",
     status: "CONFIRMED",
