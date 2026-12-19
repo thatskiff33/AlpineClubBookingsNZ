@@ -222,6 +222,18 @@ describe("a cancelled booking's row shows the applied credit its cancellation di
     const noneFilter = await listAdminPayments(adminPaymentsQuerySchema(CLUB_FORMAT_TEST).parse({ settlement: "none" }));
     expect((noneFilter.body as { data: unknown[] }).data).toHaveLength(1);
 
+    // The Settlement sort: the kept-only row ties at 0 with a row that settled nothing
+    // (ties fall back to id), and a row with $20.00 returned sorts after both. Were
+    // the $31.37 counted, the kept row would sort last.
+    const withId = (id: string, p: ReturnType<typeof bankPayment>) => ({ ...p, id, bookingId: `booking-${id}`, booking: { ...p.booking, id: `booking-${id}` } });
+    mocks.paymentFindMany.mockResolvedValue([
+      withId("pay-c", bankPayment({ bookingStatus: "CONFIRMED", capturedLedgerRows: 1 })),
+      withId("pay-b", payment()),
+      withId("pay-a", bankPayment({ bookingStatus: "CONFIRMED", capturedLedgerRows: 1, refundedAmountCents: 0 })),
+    ]);
+    const bySettlement = await listAdminPayments(adminPaymentsQuerySchema(CLUB_FORMAT_TEST).parse({ sortBy: "settlement", sortDir: "asc" }));
+    expect((bySettlement.body as { data: Array<{ id: string }> }).data.map((p) => p.id)).toEqual(["pay-a", "pay-b", "pay-c"]);
+
     const row = await renderRow(payment());
     const chip = row.getByText(/^None$/);
     const line = row.getByText(/^Applied credit not returned:\s*\$31\.37$/);
