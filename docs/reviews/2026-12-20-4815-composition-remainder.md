@@ -6,10 +6,11 @@ task's own run (Sekreton ALP-1013), not an independent check, and nothing here
 is an owner decision. #4815's third comment (16 Nov 2026) is a request for
 evidence, not an owner decision.
 
-**What was read.** The probes and the census runs used commit `a5375e02c8`:
+**What was read.** Sections 1 and 2 report the original run at `a5375e02c8`:
 `main` at `a3971e6b8e` (with #5899 merged as `4a82409ea7`) plus this PR's two
 test changes. `main` at `f46249c363` was then merged in; it changes only files
-under `docs/`, `pr-notes/` and `changelog.d/`, so no result below depends on it.
+under `docs/`, `pr-notes/` and `changelog.d/`. Section 3 distinguishes those
+results from the review checks at `27a93a5b13` (including `main` at `ec29abe844`).
 
 ## 1. One deliberate break per named census
 
@@ -212,20 +213,25 @@ Each entry is: change made; test that went red, with its message; restored.
   0d678da64...a5375e02c8`: 8,350 paths. `0d678da64` is the `main` commit
   before C1. A renamed file counts at both its old and its new path, and a
   deleted path counts.
-- **Candidates.** Every test file `vitest list --filesOnly` collects (3,812)
-  that reads the disk, either itself or through a helper it imports from a
+- **Candidates (judgement, not a reproducible query).** From the 3,812 files
+  collected by `vitest list --filesOnly`, the task selected tests that appeared
+  to read the disk, either directly or through a helper imported from a
   `__tests__/support/`, `__tests__/helpers/` or `src/test/` module. "Reads the
   disk" means it uses `readFileSync`, `readdirSync`, `existsSync`, `statSync`,
   `lstatSync`, `globSync`, `opendirSync`, `fs/promises` or `fast-glob`. That
   gave 796 candidates.
-- **Reachable.** Following
+- **Reachable (judgement).** Following
   [TESTING.md → Selecting the censuses a change can reach](../TESTING.md#selecting-the-censuses-a-change-can-reach),
   each candidate was read whole, with the helpers it imports. A candidate is
   reachable when it names any of these: a changed path; a directory above a
   changed path (segments joined from `join(…)` and `resolve(…)` calls count,
   so `join(process.cwd(), "src", "app")` names `src/app`); a changed file's
-  name (`club-time.ts`, say, leaving out generic names such as `page.tsx`);
+  name (`club-time.ts`, say);
   or a component a changed `.tsx` file exports. 782 candidates are reachable.
+  A generic name alone did not count. The original notes name `page.tsx`;
+  `migration.sql` was also excluded as a bare name. In a review check against
+  `a5375e02c8`, `migration.sql` was the only changed basename found literally
+  in any of the 14 excluded tests. No other generic-name list was retained.
 - **Not reachable: 14.** Each reads only files the epic did not change, such
   as one fixed migration's SQL or `public/robots.txt`, and names no changed
   path, directory, file name or component:
@@ -262,13 +268,14 @@ live service.
 | 11 | 50 | 45 | 5 | 685 | 116 | 0 |
 | 12 | 50 | 47 | 3 | 833 | 26 | 0 |
 | 13 | 50 | 48 | 2 | 1,034 | 46 | 0 |
-| 14 | 50 | 42 | 7 | 570 | 164 | 1 not finished (note c) |
+| 14 | 50 | 42 | 7 | 564 + 6 | 164 | 1 not finished (note c) |
 | 15 | 50 | 43 | 7 | 350 | 86 | 0 |
 | 16 | 32 | 28 | 4 | 1,499 | 30 | 0 |
 
 **Totals.** 782 files: 707 passed, 74 skipped all their tests by their own
 condition (the real-database suites skip without a running Postgres), and 1
-did not finish. 15,365 tests passed, 1,787 were skipped, and none failed.
+did not finish. 15,365 tests passed and 1,787 were skipped. Counting each
+test once, none failed on each file's final run. An unfinished file is not a pass.
 
 Notes:
 
@@ -278,11 +285,16 @@ Notes:
 - (b) `src/lib/__tests__/env-delivery-census.test.ts`: 9 tests failed with
   `spawnSync docker ENOENT`. The sandbox had no Docker Compose CLI; this
   census only renders the compose files. After installing the CLI it was run
-  again alone: 30 of 30 passed.
+  again alone: 30 of 30 passed. Batch 8's 602 already included 21 of those
+  passes. The extra 9 replace the failures, so the file contributes 30, not 51.
 - (c) `src/lib/__tests__/typecheck-project-coverage.test.ts` builds whole
   TypeScript programs and needs more than 3 GB of heap. It ran out of heap in
   the batch and again alone with a 3 GB heap (6 of its 15 tests had passed).
-  The sandbox has 4 GB in all, so it was not tried with more. It is a stated
+  Those six are inside batch 14's 570 and the overall total, counted once.
+  As a cross-check at `27a93a5b13`, the other 49 files gave 568 passes and
+  164 skips. Only `token-email-sender-census.test.ts` among those files had
+  changed since the original run, adding four tests (568 minus 4 gives 564).
+  The original sandbox had 4 GB in all, so it was not tried with more. It is a stated
   limit: PR CI's test shards run it.
 - Before the batches were re-run with those variables set, the first two
   batches had also failed four files for environmental reasons
@@ -305,43 +317,45 @@ Notes:
   `src/config`, and 48 under `scripts/` (the CI, release, lint and
   agent-tooling suites that read the tree or the docs).
 
-## 3. The role switcher: menu only, never access, for each cookie value
+## 3. The role switcher: menu choices and the guards tested
 
 The switcher (C14, PR #5016) saves the officer's chosen role in the
-`admin-menu-role` cookie. In the code read for this record, only one place
+`admin-menu-role` cookie. At `27a93a5b13`, only one place
 reads that cookie: `loadAdminSidebarMenu` in `src/lib/admin-sidebar-menu.ts`,
 which picks the sidebar's hubs. The save route
 (`src/app/api/admin/menu-role/route.ts`) sets or clears it and never reads it.
-No guard reads it.
+The census fails if another tracked non-test file under `src` names the
+cookie or imports the switcher at run time, or a listed file stops qualifying.
 
-**Before this PR, no cookie value had a test that ran a guard with the cookie
-set.** The menu side was tested, and the guard census checked only that no
-guard imports the switcher module or names the cookie in its own source. This
-PR adds both access-side tests named
-below.
+**Before this PR, no test checked a guard's answer with the cookie set.**
+`e2e/admin-hubs.spec.ts`, "an officer with two roles switches between their
+menus", already selected Content Manager and checked that Payments remained
+in the palette after refresh. That is browser evidence for a valid choice,
+not an assertion on a guard's answer. The spec was read, not rerun here.
 
-| Cookie value | Menu changes (or falls back to all the officer's roles) | Access does not change |
+| Cookie value | Menu changes (or falls back to all the officer's roles) | `requireAdmin` and `guardAdminLayout` for a bookings-only officer at `27a93a5b13` |
 | --- | --- | --- |
-| Valid (a role the officer holds) | `src/lib/__tests__/admin-menu-role.test.ts`, "shows the chosen role's hubs, and a custom role under its own label" | `src/lib/__tests__/session-guards.test.ts`, "the admin-menu-role cookie never changes access (#4815) > valid: a role the officer holds: finance edit is refused and bookings edit admitted" |
+| Valid (a role the officer holds) | `src/lib/__tests__/admin-menu-role.test.ts`, "shows the chosen role's hubs, and a custom role under its own label" | `src/lib/__tests__/session-guards.test.ts`, "menu-role cookie for a bookings-only officer (#4815) > valid: a role the officer holds: finance edit is refused and bookings edit admitted" |
 | Stale (a role the officer no longer holds) | `admin-menu-role.test.ts`, "keeps the union for a stale, forged or empty cookie" (`ADMIN_CONTENT`) | same block, "stale: a role the officer no longer holds: …" |
 | Another member's role | `admin-menu-role.test.ts`, "keeps the union for a stale, forged or empty cookie": the parser refuses a role not in the officer's own list (`parseMenuRoleCookie("ADMIN_CONTENT", ["FINANCE_ADMIN"])` is null). From the cookie alone, another member's role and a stale role are the same input. | same block, "another member's role: …" (`FINANCE_ADMIN`) |
 | Forged | `admin-menu-role.test.ts`, "keeps the union for a stale, forged or empty cookie" (`not-a-role`). A forged `ADMIN` follows the same path, because it is not one of a non-admin's roles, but it has no menu-side case of its own. | same block, "forged: Full Admin: …" (`ADMIN`) |
 | Malformed | `admin-menu-role.test.ts`, "keeps the union for a stale, forged or empty cookie" (`;;;`) | same block, "malformed: …" (`;;;`) |
 | Absent | `admin-menu-role.test.ts`, "unions the menus when nothing is chosen, and drops roles that edit and view nothing", plus `undefined` and `""` in "keeps the union for a stale, forged or empty cookie" | same block, "absent: …" |
 
-Every value now has a passing test on both sides; none is untested.
+**Guard results at `27a93a5b13`.** For all six cases the mock supplied the
+same value (or absence) through `cookies()` and the raw `cookie` header.
+`requireAdmin` admitted bookings edit and any-admin, and returned 403 for
+finance edit and Full Admin only, including with a forged `ADMIN` value.
+`guardAdminLayout` admitted Bookings without Full Admin status and redirected
+Club Identity. These cases did not exercise other personas, pages, permissions
+or guards, including `finance-auth` and `finance-api-auth`.
 
-**The new access test.** For a bookings-only officer, `requireAdmin` runs
-with each of the six values in the request's cookies. Each time it must refuse
-an edit-level finance route (403) and admit an edit-level bookings route,
-exactly as with no cookie. The test's `next/headers` mock now answers each
-cookie by name, so the Full Admin preview cookie stays absent. Mutation check:
-change made, `requireAdmin` admitted any request whose `admin-menu-role`
-cookie was `FINANCE_ADMIN`; test that went red, "… > another member's role:
+**Original mutation check at `a5375e02c8`.** Change made, altered the finance
+decision in `requireAdmin`; test that went red, "… > another member's role:
 finance edit is refused and bookings edit admitted" (`expected true to be
 false`); restored.
 
-**The guard census, widened.** `admin-menu-role-guard-census.test.ts` walks
+**The guard census at `a5375e02c8`.** `admin-menu-role-guard-census.test.ts` walks
 the import graph of each of the eight guards and failed if the graph reached
 the switcher module, or if the guard's own source named the cookie. It now
 fails if any file in that graph names the cookie, with comments stripped: that
@@ -353,6 +367,19 @@ does not reach admin-menu-role" and the same test for
 `finance-auth.ts`, each with `+ "src/lib/access-roles.ts"`; restored. Before
 this PR that change passed the census.
 
+**Whole-tree checks at `27a93a5b13`.** The same census uses `git ls-files -z src`
+and checks non-test files against the definition (`src/lib/admin-menu-role.ts`),
+reader and writer above. Two separate probes, each restored to a clean tree:
+
+- Added a reader in `src/lib/menu-reader-probe.ts` with `git add -N`;
+  "no unlisted file names the cookie or imports the switcher at run time"
+  failed: expected `['src/lib/menu-reader-probe.ts']` to deeply equal `[]`.
+  Removed the intent-to-add entry and the file.
+- Removed the save route's switcher import and cookie references;
+  "every listed file still touches it, so the list cannot go stale" failed:
+  expected `[ Array(1) ]` to deeply equal `[]`, identifying
+  `src/app/api/admin/menu-role/route.ts`. Reversed the edit.
+
 **The save route** (`src/app/api/admin/menu-role/__tests__/route.test.ts`):
 "refuses a role the member does not hold and sets nothing", "rejects a
 malformed body", and "answers a body that is not JSON with the shared
@@ -363,11 +390,12 @@ switcher at `cfa356a38c` and found the cookie a preference with one reader.
 That is #5800's own report, quoted on #4815, not re-checked here beyond the
 reading above.
 
-**Runs.** `pnpm run test:named` on `admin-menu-role.test.ts`,
+**Runs.** At `a5375e02c8`, `pnpm run test:named` on `admin-menu-role.test.ts`,
 `session-guards.test.ts`, the save route's test,
 `admin-menu-role-guard-census.test.ts` and `admin-sidebar-menu.test.ts`, with
 the five named censuses that read nothing from disk: 10 files, 329 tests, all
-passed.
+passed. At `27a93a5b13`, after restoring both probes, the five switcher and
+guard files alone passed all 109 tests by name.
 
 ## Appendix: the section 2 list, by batch
 
