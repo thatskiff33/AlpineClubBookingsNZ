@@ -511,8 +511,8 @@ Admin route subfamilies are:
     other role is 400. The cookie picks the sidebar's hubs and nothing else,
     and is ignored for a Full Admin, who always sees every hub: a forged or
     stale value only falls back to all the caller's roles, and
-    `admin-menu-role-guard-census.test.ts` fails if a permission guard's
-    imports reach the module that reads it.
+    `admin-menu-role-guard-census.test.ts` checks guard imports and cookie names,
+    and limits tracked non-test uses to the definition, sidebar and save route.
   - `admin/preview-role` (C15 #4812): `POST` starts and `DELETE` ends a
     view-only preview as one access role, Full Admin only. `POST` is audited
     before the cookie changes; `DELETE` writes its audit row first only when
