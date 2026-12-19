@@ -395,12 +395,14 @@ jobs:
   # in `scripts/ci/gitleaks-pr-range.test.ts`. The tree scan still runs on
   # every event. Still step-level conditions only, for the reason above.
   #
-  # ALP-1007: on a pull request this job also refuses a commit the pull request
-  # adds whose author or committer email is not a GitHub noreply address. It
-  # lives here, not in a job of its own, because this repository is public and
-  # a commit's emails are as much a leak as a secret in its patch: once merged
-  # they are public for good, since history is never rewritten. Adding it as a
-  # step changed neither the job's name nor the list of required checks.
+  # ALP-1007: on a pull request this job also checks the commits the pull
+  # request adds, and warns about one whose author or committer email is not a
+  # GitHub noreply address (a warning since ALP-1019, not a failure). It fails
+  # only when it cannot read or judge the range. It lives here, not in a job of
+  # its own, because this repository is public and a commit's emails are as
+  # much a leak as a secret in its patch: once merged they are public for good,
+  # since history is never rewritten. Adding it as a step changed neither the
+  # job's name nor the list of required checks.
   secret-scan:
     name: Secret scan (gitleaks)
     runs-on: ubuntu-26.04

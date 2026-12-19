@@ -88,10 +88,10 @@
 # OUTPUT. When some commits are not noreply: one `::warning::` summary line
 # with the counts, then for each such commit its short SHA, its subject
 # (truncated, with anything shaped like an email address replaced, and each
-# `##[` printed as `## [`) and which of author or committer is not noreply, then how to commit under a noreply
-# address. NEVER the address, its local part or its domain: this repository's
-# Actions logs are public. No `::error::` command is printed except by a
-# "fail" row.
+# `##[` printed as `## [`) and which of author or committer is not noreply,
+# then how to commit under a noreply address. NEVER the address, its local part
+# or its domain: this repository's Actions logs are public. No `::error::`
+# command is printed except by a "fail" row.
 #
 # Usage, as `ci.yml` calls it. The values come in through `env:`, never spliced
 # into the program (the GitHub Actions script-injection class):

@@ -355,9 +355,10 @@ it. The owner has decided to stop rebuilding pull requests for this and to
 accept such commits, since the address concerned is already widely on `main`
 (owner decision, 20 Dec 2026, decision pop-up; Sekreton ALP-1019). Reporting
 the commit, rather than failing it, is the lane's design, not an owner
-decision. The check still fails when it cannot read the pull request's commits
-(a missing or malformed SHA or branch name, a shallow clone, a missing head or
-base), because a check that quietly checked nothing would be worse than none.
+decision. The check still fails when it cannot read or judge the pull request's
+commits (a missing or malformed SHA or branch name, a shallow clone, a missing
+head or base, the rule not answering), because a check that quietly checked
+nothing would be worse than none.
 
 Your noreply address is on GitHub under Settings > Emails. Set it for this
 clone:
@@ -410,8 +411,10 @@ If the check warns:
   again on a fresh branch from the base, under the noreply address, and open a
   new pull request from it. That is optional.
 
-If the check fails, it could not read the commits: read its message, which names
-what is wrong (a shallow clone, for example, needs `fetch-depth: 0`).
+If the check fails, it could not read or judge the commits (for example the
+checkout is shallow, the noreply rule did not answer, or the remedy text could
+not be printed): read its message, which names what is wrong. A shallow clone
+needs `fetch-depth: 0`.
 
 The check lists each such commit by short SHA and subject, and never prints the
 address: this repository's Actions logs are public too.

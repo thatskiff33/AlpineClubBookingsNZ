@@ -97,7 +97,7 @@ the live configuration rather than trusting a document:
   same job also warns about any commit it adds whose author or committer email
   is not a GitHub noreply address (ALP-1007, ALP-1019), because a commit's
   emails are as public as its patch. The warning does not block the pull
-  request; a commit range the step cannot read still fails it.
+  request; a commit range the step cannot read or judge still fails it.
   [`CONTRIBUTING.md`](CONTRIBUTING.md#commit-under-your-github-noreply-address)
   has the rule and the fix.
 - **`Image security gate (Trivy CRITICAL)`** (**pending**) — a CRITICAL
