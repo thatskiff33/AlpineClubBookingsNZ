@@ -6,9 +6,9 @@
 // moved during the previous attempt. A page still moving after that fails.
 export const NAVIGATED_DURING_SCAN_RETRIES = 2;
 
-export type AuditedPage = { url(): string; isClosed(): boolean };
+type AuditedPage = { url(): string; isClosed(): boolean };
 
-export type SettledAudit<R> =
+type SettledAudit<R> =
   | { url: string; result: R }
   | { url: string; error: unknown }
   | { closed: true }
