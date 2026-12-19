@@ -322,8 +322,9 @@ describe("check-pr-commit-identity.sh accepts noreply commits and refuses the re
   commit could carry, once as the author and once as the committer.
 */
 describe("the one noreply rule, through the CI check", () => {
-  // MUTATION: weakening the rule to a substring match (`*users.noreply.github.com*)`)
-  // turned the suffix, prefix and subdomain rows red here and in the hook's test.
+  // MUTATION: replacing the rule with a substring match
+  // (`*users.noreply.github.com*|*noreply@github.com*`) turned the suffix,
+  // prefix, subdomain, white-space and case rows red here and in the hook's test.
   it.each(CASES)("treats '$email' as noreply=$noreply ($why)", ({ email, noreply }) => {
     for (const field of ["author", "committer"] as const) {
       const repo = makeRepo();
@@ -461,6 +462,23 @@ describe("check-pr-commit-identity.sh never reads the whole history and never pa
 
     expect(run.output).toContain("the checkout is shallow");
     expect(run.status).toBe(1);
+  });
+
+  // MUTATION: answering 0 for any status other than 0 or 1 turned this red.
+  it("fails when the noreply rule cannot be asked", () => {
+    const { repo, fork, head } = dirtyHistoryCleanPr();
+    // The check and its preflight alone, without the hook that holds the rule.
+    const lonely = path.join(WORK, `no-rule-${randomUUID()}`);
+    mkdirSync(lonely);
+    for (const file of ["check-pr-commit-identity.sh", "pr-range-preflight.sh"]) {
+      writeFileSync(path.join(lonely, file), readFileSync(path.join(REPO_ROOT, "scripts/ci", file)));
+    }
+    const result = spawnSync("bash", [path.join(lonely, "check-pr-commit-identity.sh")], {
+      env: { ...baseEnv(), COMMIT_IDENTITY_REPO_ROOT: repo.dir, PR_BASE_SHA: fork, PR_HEAD_SHA: head, PR_BASE_REF: "main" },
+      encoding: "utf8",
+    });
+    expect(`${result.stdout}${result.stderr}`).toContain("did not answer");
+    expect(result.status).toBe(1);
   });
 
   it("fails when the root is not a git repository", () => {

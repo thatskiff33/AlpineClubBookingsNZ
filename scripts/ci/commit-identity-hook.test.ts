@@ -103,8 +103,10 @@ describe("the one noreply rule, through the hook", () => {
     expect(CASES.some((each) => !each.noreply)).toBe(true);
   });
 
-  // MUTATION: weakening `users.noreply.github.com)` to `*users.noreply.github.com*)` turned the
-  // suffix, prefix and subdomain rows red here and in check-pr-commit-identity.test.ts.
+  // MUTATION: replacing the rule with a substring match
+  // (`*users.noreply.github.com*|*noreply@github.com*`) turned the suffix,
+  // prefix, subdomain, white-space and case rows red here and in
+  // check-pr-commit-identity.test.ts.
   it.each(CASES)("answers $noreply for '$email' ($why)", ({ email, noreply }) => {
     const result = spawnSync("sh", [HOOK, "--is-github-noreply", email], { encoding: "utf8" });
     expect(result.status).toBe(noreply ? 0 : 1);
@@ -160,7 +162,6 @@ describe("commit-identity-hook.sh refuses a commit under another address", () =>
   });
 
   // `--no-verify` skips pre-commit, but git still runs prepare-commit-msg.
-  // MUTATION: not installing the hook as prepare-commit-msg turned this red.
   it("still refuses with --no-verify", () => {
     const repo = makeRepo();
     const result = repo.commit("f.txt", "work", { GIT_AUTHOR_EMAIL: FOREIGN }, ["--no-verify"]);
@@ -265,7 +266,7 @@ describe(".sekreton/config.toml setup pins the identity and installs the hook", 
     expect(inSetup("log", "-1", "--format=%ae %ce")).toBe(`${pinned} ${pinned}`);
   });
 
-  // MUTATION: deleting the `cp ... pre-commit` line turned this red.
+  // MUTATION: deleting the `cp` line for pre-commit, or for prepare-commit-msg, turned this red.
   it("installs the hook as three executable copies beside the commit-msg hook", () => {
     const { repo, env, inSetup } = runSetup();
     const hooks = path.join(repo.dir, inSetup("rev-parse", "--git-path", "hooks"));
