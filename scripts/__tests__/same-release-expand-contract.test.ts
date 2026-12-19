@@ -931,6 +931,37 @@ describe("migration stamp order check", () => {
     },
   );
 
+  // Windows cannot hold a tab in a folder name.
+  it.skipIf(process.platform === "win32")(
+    "FAILS a migration whose folder name holds a tab, rather than passing it unlisted",
+    { timeout: MIGRATION_GATE_TIMEOUT_MS },
+    () => {
+      // Skipped, this folder left the change adding nothing: "passed for 0
+      // migration(s)", over a stamp earlier than the base's newest.
+      const fixture = newFixture();
+      fixture.addMigration("20990103000000_newest_on_base");
+      fixture.commit("what has already shipped");
+      fixture.branch("base-main");
+
+      fixture.addMigration("20990102000000_stale\tstamp");
+      fixture.commit("a stale stamp behind a tab");
+
+      const result = runGate(fixture, "base-main");
+
+      expect(result.status, result.stderr).not.toBe(0);
+      expect(result.stderr).toContain(
+        "holds a control character (such as a tab, a carriage return or a newline; shown here as ?): prisma/migrations/20990102000000_stale?stamp/migration.sql",
+      );
+      expect(result.stderr).toContain(
+        "Same-release expand/contract check FAILED: the migration folder names could not be read out of git's listing",
+      );
+      expect(result.stderr).toContain(
+        "Migration stamp order check FAILED: the base could not be read",
+      );
+      expect(result.stderr).not.toContain("Migration stamp order check passed");
+    },
+  );
+
   it(
     "treats an UNCOMMITTED mis-stamped migration as added, so it is caught before the commit",
     { timeout: MIGRATION_GATE_TIMEOUT_MS },
@@ -1560,6 +1591,40 @@ describe("migration stamp order check", () => {
         expect(result.status, result.stderr).not.toBe(0);
         expect(result.stderr).toContain(MAIN_PUSH_FAILED);
         expect(result.stderr).toContain("git diff failed");
+        expect(result.stderr).not.toContain("Migration stamp order check passed");
+      },
+    );
+
+    // Windows cannot hold a tab in a folder name.
+    it.skipIf(process.platform === "win32")(
+      "FAILS when the folder names one of the merges added cannot be read",
+      { timeout: MIGRATION_GATE_TIMEOUT_MS },
+      () => {
+        // One merge adds a migration whose name holds a tab and the next
+        // deletes it, so the range as a whole adds nothing and only the
+        // one-at-a-time pass meets it. Unchecked, that merge's list came back
+        // empty and it passed unjudged.
+        const fixture = mainWithOneMigration();
+        branchAdding(fixture, "adds-it", "last-judged", ["20990100000000_stale\tstamp"]);
+        mergeIntoMain(fixture, "adds-it");
+        git(fixture.root, "checkout", "--quiet", "-b", "removes-it", "main");
+        rmSync(path.join(fixture.migrationsDir, "20990100000000_stale\tstamp"), {
+          recursive: true,
+        });
+        fixture.commit("removes-it deletes the folder");
+        mergeIntoMain(fixture, "removes-it");
+
+        const together = runGate(fixture, "last-judged");
+        expect(together.status, together.stderr).toBe(0);
+
+        const result = runGate(fixture, "last-judged", ["--main-push"]);
+
+        expect(result.status, result.stderr).not.toBe(0);
+        expect(result.stderr).toContain(MAIN_PUSH_FAILED);
+        expect(result.stderr).toContain(
+          "holds a control character (such as a tab, a carriage return or a newline; shown here as ?): prisma/migrations/20990100000000_stale?stamp/migration.sql",
+        );
+        expect(result.stderr).toContain("could not be read out of git's listing");
         expect(result.stderr).not.toContain("Migration stamp order check passed");
       },
     );
