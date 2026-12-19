@@ -27,19 +27,17 @@
  * The answer (`refundRequestCardRefundAnswer`) is what the officer's screen and
  * the audit row read: what is still owed, split into refused and unanswered.
  */
-import { PaymentRecoveryOperationStatus } from "@prisma/client";
-
 import type { ClubFormat } from "@/lib/club-format";
 import logger from "@/lib/logger";
 import { buildRefundRequestRefundRecoveryIdempotencyKey } from "@/lib/payment-recovery-keys";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
-import { closeDoorRow, closePrePersistedRefundRow } from "@/lib/pre-persisted-refund-close";
-import { prisma } from "@/lib/prisma";
+import { closeDoorRow, closePrePersistedRefundRow, recordPrePersistedRefundInlineError } from "@/lib/pre-persisted-refund-close";
 import {
   type InlineRefundRead,
   keepRefusedPrePersistedRefundOwed,
   markPrePersistedRefundAttempt,
   type RefundAttempt,
+  refundSliceCents,
 } from "@/lib/refused-card-refund-retry";
 
 /** What the approve route answers, and audits, about its card refund (#4117). */
@@ -51,7 +49,7 @@ export interface RefundRequestCardRefundAnswer {
    * before it that could not write one audited false (`readApprovedAppealOutcomes`
    * still reads those rows).
    */
-  cardRefundQueued: boolean;
+  cardRefundQueued: true;
   /** Of that, refused by Stripe: certainly not made. */
   cardRefundRefusedCents: number;
   /** Of that, with no answer from Stripe: it may have been made. */
@@ -99,12 +97,7 @@ export async function settleRefundRequestCardRefundRow({
     if ("error" in attempt) {
       if (!refused) await markPrePersistedRefundAttempt({ bookingId, idempotencyKey, plan, error: attempt.error });
       const message = attempt.error instanceof Error ? attempt.error.message : String(attempt.error);
-      // Why it failed, for the health surfaces: only on a row still PENDING, as the cancellation's recorder writes
-      // it. Once the runner holds or has settled the row, its own lifecycle owns `lastError`.
-      await prisma.paymentRecoveryOperation.updateMany({
-        where: { idempotencyKey, status: PaymentRecoveryOperationStatus.PENDING },
-        data: { lastError: message },
-      });
+      await recordPrePersistedRefundInlineError({ idempotencyKey, message });
       return;
     }
     if (refused) {
@@ -118,7 +111,7 @@ export async function settleRefundRequestCardRefundRow({
         idempotencyKey,
         bookingId,
         paymentIntentId: first?.paymentIntentId ?? "",
-        amountCents: plan.reduce((sum, slice) => sum + slice.amountCents, 0),
+        amountCents: refundSliceCents(plan),
         refundId: first?.refundId ?? null,
         format,
         context: { refundRequestId },

@@ -6004,8 +6004,9 @@ does too, and both would post. So `resolveManualRefundTask` takes
   note (`PUT /api/admin/refund-requests/[id]#1`, `INV-LOCK-001`). ALP-921
   (`INV-PAY-130`): it writes its card refund's recovery row, with the frozen
   plan, in that same transaction after the claim, so from the commit every
-  capped reader under this key (a second approval, a hand-back's reopen) counts
-  the refund before Stripe answers. A row that cannot be written rolls the whole
+  reader of the appeal ceiling under this key (a second approval, the reopen of
+  a dismissed appeal or cancellation hand-back) counts the refund before Stripe
+  answers. A row that cannot be written rolls the whole
   claim back with its task and debts, so the old release transaction (`#2`, the
   request back to PENDING and its OPEN task deleted) is retired. The Stripe call
   stays after the commit; the inline attempt then closes the row on the plan it
@@ -8809,8 +8810,9 @@ Stripe call:
   next attempt reads the same refusal back and moves it then.
 - **A pre-persisted door's re-plan** (`keepRefusedPrePersistedRefundOwed`:
   the cancellation, since #4103 the edit financial review, the
-  late-capture approval, the duplicate capture and the capacity race, and
-  since #4992 a booking edit's own-card refund) writes
+  late-capture approval, the duplicate capture and the capacity race, since
+  #4992 a booking edit's own-card refund, and since ALP-921 an approved refund
+  appeal) writes
   only while its row is `PENDING` with `attempts` 0, so it never races a worker
   that has claimed the row; that worker reads the refusal and moves it itself.
   It reads the row's plan and writes compare-and-set on it, skipping a slice
@@ -8857,7 +8859,8 @@ Stripe call:
 - **A pre-persisted door's happy-path close** (`closePrePersistedRefundRow`,
   `pre-persisted-refund-close.ts`, #4144) is a compare-and-set on the plan the
   door sent. The cancellation, a booking edit's own-card refund (#4992), the
-  edit financial review, the duplicate capture and the capacity race close a
+  edit financial review, the duplicate capture, the capacity race and an
+  approved refund appeal (ALP-921) close a
   row that is open and still on that
   plan (`sentPlanRowWhere`). A row the runner holds on the same plan is
   closed: its replay of the same keys is answered with the door's refunds, and

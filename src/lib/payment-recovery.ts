@@ -52,7 +52,7 @@ import { parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import { checkCardRefundResend, holdSupersededRowSizedOnAnotherRefund, preflightCardRefundResend, UnattributedCardRefundBeforeResendError } from "@/lib/card-refund-resend-preflight";
 import { cardRefundStillOwedCents } from "@/lib/card-refund-still-owed";
 import { onPlanWhere, refundPlanOrRetryRefusals } from "@/lib/refused-card-refund-retry";
-import { closePrePersistedRefundRow, type DoorCloseArgs } from "@/lib/pre-persisted-refund-close";
+import { closePrePersistedRefundRow, type DoorCloseArgs, recordPrePersistedRefundInlineError } from "@/lib/pre-persisted-refund-close";
 import { alertPaymentRecoveryOfficers } from "@/lib/payment-recovery-alert";
 import {
   findWaitingSupplementaryInvoiceOperationForPaymentIntent,
@@ -799,15 +799,7 @@ export async function recordBookingCancellationRefundRecoveryInlineError({
   message: string;
   store?: PaymentRecoveryStore;
 }) {
-  return store.paymentRecoveryOperation.updateMany({
-    where: {
-      idempotencyKey: buildBookingCancellationRefundIdempotencyKey(bookingId),
-      status: PaymentRecoveryOperationStatus.PENDING,
-    },
-    data: {
-      lastError: message,
-    },
-  });
+  return recordPrePersistedRefundInlineError({ idempotencyKey: buildBookingCancellationRefundIdempotencyKey(bookingId), message, store });
 }
 
 /**
@@ -885,17 +877,10 @@ export async function recordCapacityClaimFailedRefundRecoveryInlineError({
   message: string;
   store?: PaymentRecoveryStore;
 }) {
-  return store.paymentRecoveryOperation.updateMany({
-    where: {
-      idempotencyKey: buildCapacityClaimFailedRefundRecoveryIdempotencyKey(
-        bookingId,
-        paymentIntentId,
-      ),
-      status: PaymentRecoveryOperationStatus.PENDING,
-    },
-    data: {
-      lastError: message,
-    },
+  return recordPrePersistedRefundInlineError({
+    idempotencyKey: buildCapacityClaimFailedRefundRecoveryIdempotencyKey(bookingId, paymentIntentId),
+    message,
+    store,
   });
 }
 
@@ -978,17 +963,10 @@ export async function recordDuplicateCaptureRefundRecoveryInlineError({
   message: string;
   store?: PaymentRecoveryStore;
 }) {
-  return store.paymentRecoveryOperation.updateMany({
-    where: {
-      idempotencyKey: buildDuplicateCaptureRefundRecoveryIdempotencyKey(
-        bookingId,
-        paymentIntentId,
-      ),
-      status: PaymentRecoveryOperationStatus.PENDING,
-    },
-    data: {
-      lastError: message,
-    },
+  return recordPrePersistedRefundInlineError({
+    idempotencyKey: buildDuplicateCaptureRefundRecoveryIdempotencyKey(bookingId, paymentIntentId),
+    message,
+    store,
   });
 }
 
@@ -1159,7 +1137,7 @@ function succeededPaymentRecoveryData() {
  * caller's transaction, which must then honour `false` (write nothing more);
  * `lossExpected` logs a lost close at debug, for a replay whose inline door can
  * close the same row first - the duplicate capture, the treasurer-approved late
- * capture and the capacity race.
+ * capture, the capacity race and (ALP-921) an approved refund appeal.
  */
 async function completePaymentRecoveryOperation(
   claim: PaymentRecoveryClaim,
@@ -2389,7 +2367,7 @@ async function processBookingModificationRefundOperation(
     return;
   }
 
-  await completePaymentRecoveryOperation(operation);
+  await completePaymentRecoveryOperation(operation, { lossExpected: isRefundRequestRefundRecoveryKey(operation.idempotencyKey) });
 }
 
 /**

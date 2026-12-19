@@ -36,7 +36,7 @@ vi.mock("@/lib/payment-recovery-alert", () => ({
 const sendAdminAlertOnceEver = vi.hoisted(() => vi.fn<(args: { key: string; send: () => Promise<unknown> }) => Promise<boolean>>(async () => true));
 vi.mock("@/lib/admin-alert-once", () => ({ sendAdminAlertOnceEver, readOnceEverClaimState: async () => "none" }));
 
-import { closeDoorRow, closePrePersistedRefundRow, type LostCloseContext } from "@/lib/pre-persisted-refund-close";
+import { closeDoorRow, closePrePersistedRefundRow, type LostCloseContext, recordPrePersistedRefundInlineError } from "@/lib/pre-persisted-refund-close";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
@@ -173,5 +173,18 @@ describe("closeDoorRow (#4144)", () => {
     findUnique.mockRejectedValue(new Error("db down"));
     await expect(closeDoorRow(lost, async () => false)).resolves.toBe(false);
     expect(logger.error).toHaveBeenCalledWith(expect.anything(), expect.stringContaining("Failed to check a lost close for the capacity race"));
+  });
+});
+
+// ALP-921 (`INV-SSOT`): every pre-persisted door records its inline failure through one writer, fenced on PENDING,
+// so it never overwrites `lastError` on a row the runner holds or has settled. MUTATION: dropping the status from
+// the where fails here.
+describe("recordPrePersistedRefundInlineError", () => {
+  it("writes only the message, only on that key's row while it is PENDING", async () => {
+    await recordPrePersistedRefundInlineError({ idempotencyKey: "op_key", message: "stripe down" });
+    expect(updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: { idempotencyKey: "op_key", status: "PENDING" },
+      data: { lastError: "stripe down" },
+    });
   });
 });

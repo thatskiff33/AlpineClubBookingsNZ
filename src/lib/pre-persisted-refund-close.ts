@@ -74,6 +74,27 @@ export async function closePrePersistedRefundRow({
   });
 }
 
+/**
+ * Why a door's inline refund failed, recorded on its own pre-persisted row for
+ * the health surfaces (#1349; `INV-SSOT`: every door's recorder writes here).
+ * Only a PENDING row: once the runner holds or has settled it, its own
+ * lifecycle owns `lastError`.
+ */
+export function recordPrePersistedRefundInlineError({
+  idempotencyKey,
+  message,
+  store = prisma,
+}: {
+  idempotencyKey: string;
+  message: string;
+  store?: CloseStore;
+}): Promise<Prisma.BatchPayload> {
+  return store.paymentRecoveryOperation.updateMany({
+    where: { idempotencyKey, status: PaymentRecoveryOperationStatus.PENDING },
+    data: { lastError: message },
+  });
+}
+
 /** The pre-persisted doors: each names its alert's once-ever key (`<door>-close-lost:<row id>`). */
 export const PRE_PERSISTED_REFUND_DOORS = {
   "booking-modification": { name: "the booking modification", refundLabel: "The booking edit's card refund" },

@@ -98,8 +98,10 @@ describe("the #4230 deploy note's SQL matches the code's one definition", () => 
 describe("how the writers the deploy note names enqueue a bank-transfer refund note (#4287)", () => {
   it("a refund request's card part: on a bank transfer each refund is noted on its own record, never absorbed (#4312)", () => {
     const route = read("src/app/api/admin/refund-requests/[id]/route.ts");
-    expect(route).toContain("await queueRefundRequestCardNotes({ payment, cardNoteCents, plan: madeSlices, createdByMemberId: session.user.id });");
-    expect(route).toContain("notesEachRefund: await notesEachCardRefund(payment),");
+    expect(route).toContain("await queueRefundRequestCardNotes({ payment, cardNoteCents, plan: madeSlices, createdByMemberId: session.user.id, notesEachRefund });");
+    // ALP-921: read once, before the claim writes the recovery row, and handed to both the row and the notes.
+    expect(route).toContain("const notesEachRefund = await notesEachCardRefund(payment);");
+    expect(route).toContain("            notesEachRefund,\n            store: tx,");
     expect(route).not.toContain("enqueueXeroRefundCreditNoteOperation(");
     const writers = read("src/lib/card-refund-own-note.ts");
     expect(writers).toContain('cardRefundId: refund.stripeRefundId,');

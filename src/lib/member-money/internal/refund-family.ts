@@ -203,7 +203,7 @@ export async function cardReceiptLine(tx: Db, paymentIntentId: string) {
 /**
  * A RESERVATION'S ATTEMPT KEY (#4516 review F4). A Stripe key's first reservation is that key, verbatim. One made
  * after every earlier reservation of the key was released without a refund answering it (an appeal re-approved
- * after `release_claim`, a re-send of a refused or superseded key) is the key's next generation, `<key>#<n>`: the
+ * after `release_claim` before ALP-921, a re-send of a refused or superseded key) is the key's next generation, `<key>#<n>`: the
  * journal claims the debt again while Stripe is sent the key exactly as before. Within Stripe's 24-hour idempotency
  * window a refund made under that key is replayed, never repeated; beyond it, the recovery preflight adopts the
  * key's `refundSliceKey` evidence before any replay (`INV-PAY-147`). A replayed refusal answers nothing new (the

@@ -147,8 +147,14 @@ export async function queueRefundRequestCardNotes(params: {
   cardNoteCents: number;
   plan: ReadonlyArray<{ madeRefundId?: string }>;
   createdByMemberId: string;
+  /**
+   * ALP-921: the answer the approval read before it wrote its recovery row, so
+   * the row and these notes agree even if the cutover marker finishes while
+   * Stripe is asked. Omitted, it is read here.
+   */
+  notesEachRefund?: boolean;
 }): Promise<{ queueOperationId: string | null }> {
-  if (!(await notesEachCardRefund(params.payment))) {
+  if (!(params.notesEachRefund ?? (await notesEachCardRefund(params.payment)))) {
     if (params.cardNoteCents <= 0) return { queueOperationId: null };
     return enqueueXeroRefundCreditNoteOperation(params.payment.id, params.cardNoteCents, { createdByMemberId: params.createdByMemberId });
   }

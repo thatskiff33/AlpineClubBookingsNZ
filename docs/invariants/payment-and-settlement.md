@@ -2891,8 +2891,8 @@ _Legacy: settles tasks raised before #4317._
     after it was raised and, for a closed row, not after its `succeededAt` -
     and not taken by a later row. A refund recorded before a row was raised is
     never its own: a writer raising one after a partial send carries only the
-    remainder (an appeal's plan, a recording failure included, via
-    `PartialRefundError`). A superseded intent's row takes any later refund on
+    remainder (an edit's), and a pre-persisted door marks a slice made with
+    its refund (an appeal's since ALP-921, via `PartialRefundError` too). A superseded intent's row takes any later refund on
     its transaction. A group settlement row (pre-#3653) is never owed on its
     anchor payment.
   - **A tie has one order** (#4284): rows raised, or refunds recorded, at the

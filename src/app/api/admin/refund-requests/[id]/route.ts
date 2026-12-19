@@ -478,7 +478,7 @@ export async function PUT(
     try {
       const queuedCreditNote = organiserChildDebtId
         ? { queueOperationId: null }
-        : await queueRefundRequestCardNotes({ payment, cardNoteCents, plan: madeSlices, createdByMemberId: session.user.id });
+        : await queueRefundRequestCardNotes({ payment, cardNoteCents, plan: madeSlices, createdByMemberId: session.user.id, notesEachRefund });
 
       if (queuedCreditNote.queueOperationId && (await isXeroConnected())) {
         void kickQueuedXeroOutboxOperationsIfConnected({ limit: 1 }).catch((xeroErr) => {
