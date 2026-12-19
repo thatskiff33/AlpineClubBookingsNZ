@@ -56,9 +56,9 @@ admin surface showed one. These rules now hold:
   total uses its own, wider query (`ACTIVE_BOOKING_STATUSES` + `COMPLETED`).
   **Every one of them excludes CANCELLED and BUMPED**, the invariant: a member
   is never shown, and can never complete, a card payment for a booking the club
-  has stopped counting. A booking cancel cancels at Stripe only an outstanding
-  intent, so a declined one stays confirmable and this gate is what stops that
-  charge. A credit-paid card ask ([INV-PAY-047]) is raised only on these
+  has stopped counting. Cancellation marks the intent `FAILED` without zeroing
+  the amount, and a booking cancel cancels at Stripe only an outstanding intent,
+  so a declined one stays confirmable and this gate is what stops that charge. A credit-paid card ask ([INV-PAY-047]) is raised only on these
   statuses.
 
   **The rule is about a RETIRED OBLIGATION, of which a cancelled booking is one
@@ -553,7 +553,8 @@ credit-note or allocation operation surfaces as blocked rather than silence (a
 FAILED-unretryable one says so, not "pending"). The manual retry stack replays
 the operation's STORED amounts first (#1354), so the retry stays deduplicable,
 keeps a policy-limited credit-note settlement, and keeps the enqueue-time
-`queueType`. Only fully-legacy rows fall back to the signed modification record
+`queueType` that tells an unapplied account-credit note from an invoice-applied
+one. Only fully-legacy rows fall back to the signed modification record
 — a rebuilt supplementary invoice keeps its reduction and a rebuilt credit note
 refunds the absolute net, never the absolute price component alone.
 

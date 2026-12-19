@@ -90,7 +90,7 @@ words once written here no longer matched it, and the table is what the gate
 reads. Wave 3 compacted the eleven `INV-ADDPAY` rows: four reached 300 and left,
 and `INV-ADDPAY-017`, `-023`, `-034`, `-036`, `-037`, `-038` and `-039` stay at
 their new counts while exceptions are proposed on the deciding issue each entry
-cites. The table now holds 71 rows and 42,363 words.
+cites. The table now holds 71 rows and 42,383 words.
 
 | ID | Words |
 | --- | ---: |
@@ -125,10 +125,10 @@ cites. The table now holds 71 rows and 42,363 words.
 | `INV-MOD-021` | 672 |
 | `INV-MONEY-029` | 808 |
 | `INV-LIFE-062` | 639 |
-| `INV-ADDPAY-017` | 464 |
+| `INV-ADDPAY-017` | 474 |
 | `INV-PRIV-013` | 623 |
 | `INV-MOD-006` | 623 |
-| `INV-ADDPAY-023` | 323 |
+| `INV-ADDPAY-023` | 333 |
 | `INV-LOCK-002` | 589 |
 | `INV-CONFIG-003` | 578 |
 | `INV-LIFE-042` | 562 |
