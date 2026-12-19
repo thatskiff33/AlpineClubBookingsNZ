@@ -1,0 +1,22 @@
+{
+  "_comment": "ALP-1007. One table of cases for the one rule, is_github_noreply_email in scripts/ci/commit-identity-hook.sh. commit-identity-hook.test.ts runs it through the hook; check-pr-commit-identity.test.ts runs it through the CI check. Every foreign case's local part holds 'probe' or its domain is example.invalid, so a test can prove neither is printed. No real address appears here.",
+  "cases": [
+    { "email": "0+fixture-login@users.noreply.github.com", "noreply": true, "why": "GitHub's per-account form, <id>+<login>@" },
+    { "email": "fixture-login@users.noreply.github.com", "noreply": true, "why": "GitHub's older per-account form, <login>@" },
+    { "email": "0+fixture-app[bot]@users.noreply.github.com", "noreply": true, "why": "a GitHub App's bot account" },
+    { "email": "0+Fixture-Login@USERS.NoReply.GitHub.COM", "noreply": true, "why": "the domain is case-insensitive" },
+    { "email": "noreply@github.com", "noreply": true, "why": "GitHub's own committer on web and API merges" },
+    { "email": "noreply@GitHub.COM", "noreply": true, "why": "GitHub's own committer, domain in another case" },
+    { "email": "probe-person@example.invalid", "noreply": false, "why": "an ordinary address" },
+    { "email": "probe-person@users.noreply.github.com.example.invalid", "noreply": false, "why": "the noreply domain followed by more domain" },
+    { "email": "users.noreply.github.com@example.invalid", "noreply": false, "why": "the noreply domain as the local part" },
+    { "email": "probe-person@sub.users.noreply.github.com", "noreply": false, "why": "a subdomain of the noreply domain" },
+    { "email": "@users.noreply.github.com", "noreply": false, "why": "an empty local part" },
+    { "email": "probe@person@users.noreply.github.com", "noreply": false, "why": "a second @ in the local part" },
+    { "email": "probe person@users.noreply.github.com", "noreply": false, "why": "white space in the local part" },
+    { "email": "NoReply@github.com", "noreply": false, "why": "GitHub's own committer is exactly noreply@; only the domain is case-insensitive" },
+    { "email": "noreply@github.com.example.invalid", "noreply": false, "why": "GitHub's committer domain followed by more domain" },
+    { "email": "probe-person", "noreply": false, "why": "no @ at all" },
+    { "email": "", "noreply": false, "why": "no address at all" }
+  ]
+}
