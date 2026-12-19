@@ -99,6 +99,13 @@ import { readCronRuntimeZone } from "@/lib/cron-runtime-zone";
 /** The stable "nothing to report" code, so an empty list is never an empty string. */
 export const NO_CODES = "none";
 
+/**
+ * What `record_lookups` reads when nothing limits them. A word of its own rather
+ * than `NO_CODES`: "recordLookups: none" would read as "there are no record
+ * lookups", the opposite of what it means.
+ */
+export const RECORD_LOOKUPS_AVAILABLE = "available";
+
 /** ISO-8601 UTC, or null. The one place a `Date` becomes a projectable scalar. */
 function isoOrNull(value: Date | string | null | undefined): string | null {
   if (value === null || value === undefined) return null;
@@ -115,6 +122,11 @@ function isoOrNull(value: Date | string | null | undefined): string | null {
  * deliberately carries no privilege detail beyond that state — the readiness
  * contract withholds it from the admin API for the same reason (it is JSON an
  * admin browser receives), and this channel must not be the looser of the two.
+ *
+ * ALP-944 added what the admin readiness answer gained, and no more: whether
+ * record lookups work (`record_lookups`, a stable code or `available`) and when,
+ * and by which release, a deploy last set the role up. The role's state is NOT in
+ * `blocker_codes` any more: it limits record lookups, never the whole product.
  *
  * `getDiagnosticsReadiness` never throws: a fault resolves to `ready: false` with a
  * `resolve_error` blocker, which is the honest evidence an operator needs.
@@ -144,6 +156,9 @@ export async function readDiagnosticsReadinessEvidence(): Promise<
       credential_state: readiness.keyState,
       monthly_budget_cents: readiness.monthlyBudgetCents,
       database_role_state: readiness.databaseState,
+      database_role_set_up_at: readiness.databaseProvisioned?.at ?? null,
+      database_role_set_up_release: readiness.databaseProvisioned?.release ?? null,
+      record_lookups: readiness.recordLookups ?? RECORD_LOOKUPS_AVAILABLE,
       blocker_codes:
         readiness.blockers.length > 0 ? readiness.blockers.join(",") : NO_CODES,
       blocker_count: readiness.blockers.length,

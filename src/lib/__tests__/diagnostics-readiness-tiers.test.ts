@@ -32,6 +32,8 @@ const NOT_READY: DiagnosticsReadiness = {
   keyState: "missing" as DiagnosticsReadiness["keyState"],
   monthlyBudgetCents: 0,
   databaseState: "unverified" as DiagnosticsReadiness["databaseState"],
+  databaseProvisioned: { at: "2026-06-30T00:00:00.000Z", release: "release-under-test" },
+  recordLookups: "database_role_unsafe",
   blockers: ["no_key", "no_budget"] as unknown as DiagnosticsReadiness["blockers"],
 };
 
@@ -46,6 +48,8 @@ describe("readiness is tiered on the server, not in the markup (#2378 Q6)", () =
     expect(tiered.ready).toBe(NOT_READY.ready);
     expect(tiered.keyState).toBe(NOT_READY.keyState);
     expect(tiered.databaseState).toBe(NOT_READY.databaseState);
+    expect(tiered.databaseProvisioned).toEqual(NOT_READY.databaseProvisioned);
+    expect(tiered.recordLookups).toBe(NOT_READY.recordLookups);
     expect(tiered.blockers).toEqual(NOT_READY.blockers);
   });
 
@@ -59,11 +63,15 @@ describe("readiness is tiered on the server, not in the markup (#2378 Q6)", () =
     expect("keyState" in tiered).toBe(false);
     expect("databaseState" in tiered).toBe(false);
     expect("monthlyBudgetCents" in tiered).toBe(false);
+    expect("databaseProvisioned" in tiered).toBe(false);
+    expect("recordLookups" in tiered).toBe(false);
     expect("blockers" in tiered).toBe(false);
     // And nothing leaks through serialisation either — the check a reviewer
     // actually cares about, since this object is what crosses to the client.
     const serialised = JSON.stringify(tiered);
     expect(serialised).not.toContain("unverified");
+    expect(serialised).not.toContain("database_role_unsafe");
+    expect(serialised).not.toContain("release-under-test");
     expect(serialised).not.toContain("no_key");
   });
 

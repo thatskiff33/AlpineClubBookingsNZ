@@ -5,6 +5,10 @@
 Accepted — the owner-ratified AID-1 foundation merged through PR #2529 on
 2 August 2026.
 
+**Amended 18 Dec 2026** following two owner decision pop-ups, quoted in the
+[addendum](#addendum-18-dec-2026-the-deploy-provisions-the-role). Least privilege is
+unchanged.
+
 **Governance:** no implementation child (#2371–#2379) may weaken the contract in
 this ADR without an owner decision recorded on-repo. In particular, AID-5
 (#2374) — the SELECT-only tool substrate — is built against this contract.
@@ -79,6 +83,69 @@ secret.
   string (documented; a one-time bootstrap step).
 - Adding a new tool that reads a new table requires an explicit grant/view change,
   not just application code — deliberate friction that keeps the allowlist honest.
+
+## Addendum (18 Dec 2026): the deploy provisions the role
+
+### Decision
+
+Recorded on ALP-944 as "DECIDED, 18 Dec 2026 (owner, decision pop-up in the Sekreton
+lane session)":
+
+1. the role's password is derived from the app's own database password;
+2. every deploy creates or repairs the role unless switched off in `.env`.
+
+The readiness change rests on an earlier owner decision pop-up in the same lane
+session (18 Dec 2026, 05:00), whose option as put to the owner read: "auto-create
+the read-only database role on deploy and stop it blocking everything".
+
+### What is unchanged
+
+Least privilege. The role, its attributes and its column-level `SELECT` allowlist
+(`SELECT_GRANTS`, `LEAST_PRIVILEGE_ROLE_ATTRIBUTES`) are exactly as §1 requires. Every
+record lookup still runs only as that role, still re-checked with the server at least
+once a minute, and is refused when the role is absent or wrong. Diagnostics never
+connects as the application.
+
+### What moved
+
+- **Where the refusal lands.** The role's state no longer decides whether a question
+  may be asked. Readiness (`ready`, `blockers`) is now the module, the key and the
+  budget; the role's state is reported beside it (`recordLookups`, `databaseState`).
+  A missing or wrong role refuses each record lookup at the credential gate (gate 6 of
+  `invokeDiagnosticsTool`), while answers from the code and the `server_owned` tools,
+  which never used this role, keep working.
+- **Who provisions.** §3's "bootstrap step" is now a deploy step:
+  `scripts/run-production-blue-green-deploy.sh` runs the provisioning after the
+  migrations, as the operator, and never fails the deploy over it. A failure, or a role
+  it leaves alone, is a warning line and the role's state on the AI Diagnostics page.
+  The manual command remains for other setups. So the first Negative consequence above
+  (a second role and connection string to provision and manage) no longer falls on the
+  deployment. Adding a relation is still deliberate friction, but the friction is now
+  the reviewed change to `SELECT_GRANTS` in public code, not a second operator
+  command.
+- **The password.** With `AI_DIAGNOSTICS_DATABASE_URL` empty, the role is
+  `ai_diagnostics_ro` and its password is HKDF-SHA256 of the application's database
+  password under a fixed label (`src/lib/diagnostics/tools/derived-credential.ts`).
+  The deploy stores it and the app derives the same value, so nobody keeps a second
+  secret. An explicit `AI_DIAGNOSTICS_DATABASE_URL` still wins.
+
+### Consequences
+
+- **Anyone with the application's database password can compute the diagnostics
+  password.** That grants nothing new: the diagnostics role can do strictly less than
+  the application's own role, which that person already holds. The derivation is
+  one-way, so the diagnostics password does not reveal a strong application password;
+  a weak one could be guessed offline from the diagnostics role's stored verifier,
+  which is why the deploy keeps its statements out of the server log where it can.
+- Rotating the application's database password rotates the derived one at the next
+  deploy.
+- **Blue/green stated limit.** The role is re-granted after the migrate and before
+  the new colour starts. When a release changes the column list, or the application's
+  password has changed, the old colour's record lookups can be refused until cutover.
+  If such a release's deploy fails after the provisioning step, there is no cutover:
+  the old colour keeps serving and its record lookups stay refused until the next
+  successful deploy. Each refusal is per call and fail-closed, and nothing else is
+  affected.
 
 ## Related
 

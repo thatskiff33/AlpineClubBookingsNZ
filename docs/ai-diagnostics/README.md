@@ -434,15 +434,17 @@ projection, fixed row/byte ceilings and a fixed permission requirement. The mode
 chooses an entry by id and supplies arguments a `.strict()` schema has already
 accepted; those become positional parameters and nothing else.
 
-- **A separate database identity, verified not assumed.** Reads run as
-  `AI_DIAGNOSTICS_DATABASE_URL` — a non-superuser role whose narrow, declared
+- **A separate database identity, verified not assumed.** Record lookups run as a
+  dedicated role that every deploy creates or repairs (`ai_diagnostics_ro`, its
+  password derived from the application's, or the role an explicit
+  `AI_DIAGNOSTICS_DATABASE_URL` names) — a non-superuser role whose narrow, declared
   `SELECT` allowlist is contract-checked against the shipped registry's relation
   and column reads — inside `BEGIN READ ONLY` under a statement timeout. The
   application asks the **server** what privileges the role holds and refuses every
   tool call unless superuser, `CREATEDB`, `CREATEROLE`, `REPLICATION`, `BYPASSRLS`,
   database `TEMPORARY`/`CREATE`, schema `CREATE`, `pg_read_file` execute, any write or
   undeclared read privilege, and membership in **any** other role are all absent.
-  There is no fallback to `DATABASE_URL`, and a URL naming the application's own role
+  It never connects as the application, and a URL naming the application's own role
   is refused outright.
 - **Twelve ordered fail-closed gates**, every one returning no rows: registry,
   loop budget, fresh authorization, arguments, channel, consent, metering,
@@ -471,9 +473,10 @@ accepted; those become positional parameters and nothing else.
   closed `server_owned` seam is bounded separately.
 - **Readiness now verifies the role.** `GET /api/admin/ai-diagnostics/readiness`
   reports a `databaseState` of `not_configured`, `misconfigured`, `unverified`,
-  `over_privileged`, `under_provisioned`, or `verified`, and anything but
-  `verified` blocks readiness. Missing declared grants are reported separately
-  from excess privilege so the re-provision action is explicit.
+  `over_privileged`, `under_provisioned`, or `verified`, beside the verdict rather
+  than in it: since ALP-944 the role's state never blocks readiness, and
+  `recordLookups` names the reason record lookups are refused, if they are. Missing
+  declared grants are reported separately from excess privilege.
   It never returns the connection string, the password, or the role name.
 
 ### Privilege proof
@@ -653,7 +656,7 @@ like a workaround and is not.
 | tier | who | sees |
 |---|---|---|
 | coarse | any admitted admin | usable or not, whether the module is on, and who can resolve it |
-| detailed | `support:view` | the full verdict — credential state, verified database-role state, blockers |
+| detailed | `support:view` | the full verdict — credential state and blockers — plus the **Record lookups** row: whether lookups work, why not, and when the deploy last set the role up |
 
 The coarse tier is **built** from the full verdict, not the full verdict with fields
 hidden by markup. A field that reaches the browser is disclosed whatever the
@@ -816,9 +819,8 @@ why the module is not ready and set it up.
   route's token allowlists without a reason — see
   [page context](page-context.md); `registry.test.ts` enforces the first.
 - A new diagnostics tool ships its `GRANT SELECT` in `provision-role.ts` in the
-  **same** pull request, never a blanket `ALL TABLES IN SCHEMA` grant, and the
-  release note tells operators to re-run `pnpm run diagnostics:provision-role` —
-  see [tool substrate](tools.md).
+  **same** pull request, never a blanket `ALL TABLES IN SCHEMA` grant; the deploy
+  that ships it re-provisions the role — see [tool substrate](tools.md).
 - Do not add a runtime seam that lets a caller inject an authorizer, an auditor, or
   SQL into `invokeDiagnosticsTool`, and do not relax the privilege self-check in
   `database.ts` into a configuration-only check; ADR-007 requires the server to be
