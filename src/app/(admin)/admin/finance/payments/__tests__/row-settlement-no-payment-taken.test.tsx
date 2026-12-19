@@ -220,7 +220,7 @@ describe("a cancelled booking's row shows the applied credit its cancellation di
     const body = await serviceBody(payment());
     expect(body.data[0]).toMatchObject({ settlementKind: "none", keptAppliedCreditCents: 3_137 });
     const noneFilter = await listAdminPayments(adminPaymentsQuerySchema(CLUB_FORMAT_TEST).parse({ settlement: "none" }));
-    expect(noneFilter.body.data).toHaveLength(1);
+    expect((noneFilter.body as { data: unknown[] }).data).toHaveLength(1);
 
     const row = await renderRow(payment());
     const chip = row.getByText(/^None$/);
