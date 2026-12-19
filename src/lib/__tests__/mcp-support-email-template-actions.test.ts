@@ -1330,12 +1330,15 @@ const OFFER_FIELDS_WITHOUT_WORDING: Readonly<Record<string, string>> = {
  * declaration in the same file names a wording name or reads an offer field; the
  * mark is that source, and it does not pass on to a binding built from the
  * marked one. Marks are not scoped, so a same-named binding elsewhere in the file
- * is marked too. A top-level declaration the file exports is not marked: the
- * export classification decides it.
+ * is marked too: the marks err towards reporting too much, the reader as a whole
+ * does not. A top-level declaration the file exports is not marked: the export
+ * classification decides it.
  *
  * Not read: wording that reaches a key through more than one local binding,
- * through a destructured binding, through a function's parameters or a value it
- * writes into an object it is given, through a class member, through a key
+ * through a destructured binding, through a binding with no initialiser and no
+ * later assignment (such as a loop or catch variable), through a call's arguments
+ * into code that puts them on a key (a function's parameters, or a value it
+ * writes into an object it is given), through a class member, through a key
  * other than an offer field read back off an object, or from another module
  * other than by a classified export. Forms that throw, because the key
  * cannot be named: a computed key, an element-access assignment whose key is
@@ -1459,10 +1462,11 @@ function exportedLocalNames(source: ts.SourceFile): Set<string> {
 /**
  * The bank-transfer offer's fields that carry wording: the members of its type
  * that the offer module itself fills with wording (read with wording names only,
- * so an offer field cannot vouch for itself). Throws when the type is missing,
- * no member carries wording, or a member is neither filled with wording nor in
- * OFFER_FIELDS_WITHOUT_WORDING (or is in both), so a renamed or new field fails
- * closed.
+ * so an offer field cannot vouch for itself). Members are named by an identifier
+ * or a string literal. Throws when the type is missing, a member has any other
+ * name (or none, such as an index signature), no member carries wording, or a
+ * member is neither filled with wording nor in OFFER_FIELDS_WITHOUT_WORDING (or
+ * is in both), so a renamed or new field fails closed.
  */
 function offerWordingFields(offerModule: ts.SourceFile, names: ReadonlySet<string>): string[] {
   const alias = offerModule.statements.find(
@@ -1472,7 +1476,10 @@ function offerWordingFields(offerModule: ts.SourceFile, names: ReadonlySet<strin
     throw new Error(`${offerModule.fileName} declares no object type ${OFFER_TYPE}; this census cannot read the offer's fields`);
   }
   const members = new Set(
-    alias.type.members.flatMap((member) => (member.name && ts.isIdentifier(member.name) ? [member.name.text] : [])),
+    alias.type.members.map((member) => {
+      if (member.name && (ts.isIdentifier(member.name) || ts.isStringLiteral(member.name))) return member.name.text;
+      throw new Error(`${offerModule.fileName} gives ${OFFER_TYPE} a member it cannot name; this census cannot classify it`);
+    }),
   );
   const fields = [...wordingSourcesByKey(offerModule, names, new Set()).keys()].filter((key) => members.has(key));
   if (fields.length === 0) {
