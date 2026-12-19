@@ -199,6 +199,7 @@ import { expectActionContract } from "@/lib/__tests__/helpers/mcp-action-contrac
 import { adminSession } from "@/lib/__tests__/helpers/sessions";
 import { findMcpAction, MCP_ACTIONS, mcpActionInputSchema } from "@/lib/mcp/catalogue";
 import { MCP_PRINCIPAL_HEADER } from "@/lib/mcp/principal";
+import { objectKeysAndLeaves } from "@/lib/__tests__/support/object-keys-and-leaves";
 
 const financeOfficer = adminSession({ id: "treasurer-1", accessRoles: ["USER", "FINANCE_ADMIN"] });
 
@@ -284,6 +285,39 @@ describe("list_payments", () => {
     expect(h.listAdminPayments).toHaveBeenCalledWith(
       expect.objectContaining({ status: "SUCCEEDED", checkInFrom: "2026-07-01", page: 1 }),
     );
+  });
+
+  // ALP-1010: the screen's row carries the applied credit a cancelled
+  // booking's cancellation did not return. The AI-app payment shape does not:
+  // the lane's choice, the more private and reversible option, not an owner
+  // decision. A shape that named it would send it to the AI provider.
+  //
+  // Limit: the service's answer is mocked, so this proves only that this key
+  // and this value are absent. A differently named key that the shape let
+  // through would not be caught here. (A check against the shape's own key list
+  // would not close the gap: it moves with the shape.) The case "a real service
+  // row projected for an AI app carries no kept-credit key and no kept figure,
+  // whatever it is called", in
+  // `src/app/(admin)/admin/finance/payments/__tests__/row-settlement-no-payment-taken.test.tsx`,
+  // projects a real service row through this shape and checks the value, so it
+  // covers a differently named key. So does the diagnostics absence test.
+  it("MUTATION: never carries the applied credit a cancellation kept", async () => {
+    const [row] = PAYMENTS_BODY.data;
+    const body = {
+      ...PAYMENTS_BODY,
+      data: [{ ...row, keptAppliedCreditCents: 3_137, booking: { ...row.booking, status: "CANCELLED" } }],
+    };
+    h.listAdminPayments.mockResolvedValue({ body });
+    const { connection, browser } = await expectActionContract({
+      actionId: "list_payments",
+      handler: listPayments,
+      args: {},
+    });
+
+    expect(browser).toEqual(body);
+    const { keys, leaves } = objectKeysAndLeaves(connection);
+    expect(keys.filter((key) => /kept/i.test(key))).toEqual([]);
+    expect(leaves).not.toContain(3_137);
   });
 
   it("offers no dollar amount filter: an app reads and sends cents", () => {

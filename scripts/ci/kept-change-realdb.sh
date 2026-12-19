@@ -103,6 +103,8 @@ files=(
   src/lib/__tests__/cancel-hand-back-reopen-cap.realdb.test.ts
   # ALP-921: an approved appeal's card refund counted by the cash cap from the claim, before Stripe answers.
   src/lib/__tests__/appeal-card-refund-in-flight-cap.realdb.test.ts
+  # ALP-1006: a cancellation's or an edit's card refund, closed after an equal appeal's row, stays the door's.
+  src/lib/__tests__/door-card-refund-attribution.realdb.test.ts
   # #5355: the hand-back suites whose dismissal now needs a reason.
   src/lib/__tests__/member-money-hand-backs.realdb.test.ts
   # #5553: two refund notes recording one debt at once; the loser retries and records ALREADY_COVERED.

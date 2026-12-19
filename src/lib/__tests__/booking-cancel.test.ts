@@ -2102,6 +2102,12 @@ describe("cancelBooking credit refunds", () => {
 
   it("one slice made, one refused: the made slice is marked and never sent again, and the amount stays the plan's (#4083)", async () => {
     mocks.calculateRefundAmount.mockReturnValueOnce({ refundAmountCents: 50, refundPercentage: 100 });
+    // The plan the claim froze is the plan Stripe answered, slice for slice.
+    mocks.planStripeRefundAllocation.mockResolvedValueOnce({
+      slices: [{ paymentTransactionId: "ptx_2", amountCents: 30 }, { paymentTransactionId: "ptx_1", amountCents: 20 }],
+      plannedAmountCents: 50,
+      totalRefundableCents: 50,
+    });
     mocks.refundPaymentTransactions.mockResolvedValueOnce({
       refunds: [
         cancelRefund({ paymentTransactionId: "ptx_2", amountCents: 30 }, "succeeded"),
@@ -2188,6 +2194,18 @@ describe("cancelBooking credit refunds", () => {
 
   });
 
+  // ALP-1006 fix round (`INV-SSOT`): no answer from Stripe is not a refund made - the shared settle's rule, which
+  // used to live only in the edit door. The row stays open for the runner; it is never closed with nothing marked.
+  it("MUTATION: an empty answer to the plan sent leaves the pre-persisted row open for the runner, never closed", async () => {
+    mocks.calculateRefundAmount.mockReturnValueOnce({ refundAmountCents: 50, refundPercentage: 100 });
+    mocks.refundPaymentTransactions.mockResolvedValueOnce({ refunds: [], totalRefundedAmountCents: 0 });
+
+    await cancelBooking("booking_1", "member_1", "MEMBER", "127.0.0.1", CLUB_FORMAT_TEST, "card");
+
+    expect(mocks.markBookingCancellationRefundRecoverySucceeded).not.toHaveBeenCalled();
+    expect(mocks.recordBookingCancellationRefundRecoveryInlineError).not.toHaveBeenCalled();
+  });
+
   it("CONTROL: closes the pre-persisted recovery op when Stripe answers the card refund pending (#4083)", async () => {
     mocks.calculateRefundAmount.mockReturnValueOnce({ refundAmountCents: 50, refundPercentage: 100 });
     mocks.refundPaymentTransactions.mockResolvedValueOnce({
@@ -2199,7 +2217,11 @@ describe("cancelBooking credit refunds", () => {
 
     await cancelBooking("booking_1", "member_1", "MEMBER", "127.0.0.1", CLUB_FORMAT_TEST, "card");
 
-    expect(mocks.markBookingCancellationRefundRecoverySucceeded).toHaveBeenCalledWith({ idempotencyKey: "booking_cancel_refund_recovery_booking_1", sentPlan: [{ paymentTransactionId: "ptx_1", amountCents: 50 }], store: CLOSE_TX });
+    // ALP-1006: the close marks the slice with the refund that made it, in the same write.
+    expect(mocks.markBookingCancellationRefundRecoverySucceeded).toHaveBeenCalledWith({
+      idempotencyKey: "booking_cancel_refund_recovery_booking_1", sentPlan: [{ paymentTransactionId: "ptx_1", amountCents: 50 }],
+      madeBy: [expect.objectContaining({ refundId: "re_pending", slice: { paymentTransactionId: "ptx_1", amountCents: 50 } })], store: CLOSE_TX,
+    });
     expect(mocks.recordBookingCancellationRefundRecoveryInlineError).not.toHaveBeenCalled();
   });
 
@@ -2599,7 +2621,7 @@ describe("cancelBooking credit refunds", () => {
       // Happy path closes the operation.
       expect(
         mocks.markBookingCancellationRefundRecoverySucceeded
-      ).toHaveBeenCalledWith({ idempotencyKey: "booking_cancel_refund_recovery_booking_1", sentPlan: [{ paymentTransactionId: "ptx_1", amountCents: 5000 }], store: CLOSE_TX });
+      ).toHaveBeenCalledWith({ idempotencyKey: "booking_cancel_refund_recovery_booking_1", sentPlan: [{ paymentTransactionId: "ptx_1", amountCents: 5000 }], madeBy: [expect.objectContaining({ refundId: "re_1" })], store: CLOSE_TX });
       expect(
         mocks.markBookingCancellationRefundRecoverySucceeded.mock
           .invocationCallOrder[0]
@@ -2907,7 +2929,7 @@ describe("cancelBooking credit refunds", () => {
     // A thrown call, or (#4083, `INV-PAY-128`) a refund Stripe refused, records
     // an inline error and leaves the pre-persisted recovery operation open; the
     // cancel queues nothing new, the debt committed with the claim.
-    it.each(OWN_CARD_REFUND_STATES)("$label", async ({ answer, rowOpen, destination }) => {
+    it.each(OWN_CARD_REFUND_STATES)("$label", async ({ answer, rowOpen, inlineError, destination }) => {
       primeOwnCardRefund(mocks.refundPaymentTransactions, answer);
       const method = destination === "own" ? "card" : "card_pending";
 
@@ -2925,7 +2947,7 @@ describe("cancelBooking credit refunds", () => {
       expect(mocks.logAudit).toHaveBeenCalledWith(
         expect.objectContaining({ metadata: expect.objectContaining({ refundMethod: "card" }) }),
       );
-      expect(mocks.recordBookingCancellationRefundRecoveryInlineError).toHaveBeenCalledTimes(rowOpen ? 1 : 0);
+      expect(mocks.recordBookingCancellationRefundRecoveryInlineError).toHaveBeenCalledTimes(inlineError ? 1 : 0);
       expect(mocks.markBookingCancellationRefundRecoverySucceeded).toHaveBeenCalledTimes(rowOpen ? 0 : 1);
       // #4145: REFUNDED only with the close that recorded the refund made; one
       // still owed is the runner's to record when its close moves the row.

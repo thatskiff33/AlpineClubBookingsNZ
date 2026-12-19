@@ -90,21 +90,9 @@ import { NextRequest } from "next/server";
 
 import { findMcpAction } from "@/lib/mcp/catalogue";
 import { MCP_PRINCIPAL_HEADER } from "@/lib/mcp/principal";
+import { objectKeysAndLeaves } from "@/lib/__tests__/support/object-keys-and-leaves";
 
 const MEMBER_ID = "officer-1";
-
-/** Every key anywhere in a JSON value. */
-function allKeys(value: unknown, keys = new Set<string>()): Set<string> {
-  if (Array.isArray(value)) {
-    for (const item of value) allKeys(item, keys);
-  } else if (value && typeof value === "object") {
-    for (const [key, inner] of Object.entries(value)) {
-      keys.add(key);
-      allKeys(inner, keys);
-    }
-  }
-  return keys;
-}
 
 const GUEST_SETTINGS = {
   openMemberSearchEnabled: true,
@@ -163,8 +151,8 @@ describe("search_members_for_guest", () => {
       args: { q: "Moa" },
     });
     expect(connection).toEqual({ candidates: [PICKER_FIELDS], truncated: true });
-    const keys = allKeys(connection);
-    for (const field of PRIVATE_FIELDS) expect(keys.has(field), field).toBe(false);
+    const { keys } = objectKeysAndLeaves(connection);
+    for (const field of PRIVATE_FIELDS) expect(keys.includes(field), field).toBe(false);
     // Searched as a member: the club's minors switch applies, not the officer view.
     expect(h.searchByName).toHaveBeenCalledWith({ q: "Moa", settings: GUEST_SETTINGS });
     // Each search is audited against the signed-in member, as on the website.
@@ -186,8 +174,8 @@ describe("find_member_by_email", () => {
       args: { email: "moana@example.test" },
     });
     expect(connection).toEqual({ candidates: [PICKER_FIELDS], truncated: false });
-    const keys = allKeys(connection);
-    for (const field of PRIVATE_FIELDS) expect(keys.has(field), field).toBe(false);
+    const { keys } = objectKeysAndLeaves(connection);
+    for (const field of PRIVATE_FIELDS) expect(keys.includes(field), field).toBe(false);
     expect(h.auditResolve).toHaveBeenCalledWith(
       expect.objectContaining({ actorMemberId: MEMBER_ID, email: "moana@example.test" }),
     );
@@ -224,15 +212,15 @@ describe("get_my_partner_link", () => {
       actionId: "get_my_partner_link",
       handler: getPartnerLink,
     });
-    const keys = allKeys(connection);
-    expect(keys.has("invitedEmail")).toBe(false);
-    expect(keys.has("email")).toBe(false);
+    const { keys } = objectKeysAndLeaves(connection);
+    expect(keys.includes("invitedEmail")).toBe(false);
+    expect(keys.includes("email")).toBe(false);
     expect((connection as { pendingPartnerInvite: unknown }).pendingPartnerInvite).toEqual({
       id: "token-1",
       expiresAt: "2026-07-14T00:00:00.000Z",
     });
     // The website still shows the member who they invited.
-    expect(allKeys(browser).has("invitedEmail")).toBe(true);
+    expect(objectKeysAndLeaves(browser).keys.includes("invitedEmail")).toBe(true);
     expect(h.partner.getPartnerLinkState).toHaveBeenCalledWith(MEMBER_ID);
   });
 });
@@ -366,11 +354,11 @@ describe("get_membership_cancellation_options", () => {
       actionId: "get_membership_cancellation_options",
       handler: getCancellationOptions,
     });
-    const keys = allKeys(connection);
+    const { keys } = objectKeysAndLeaves(connection);
     for (const withheld of ["email", "xeroArchiveContactsOnCancellation", "xeroContactGroups"]) {
-      expect(keys.has(withheld), withheld).toBe(false);
+      expect(keys.includes(withheld), withheld).toBe(false);
     }
-    expect(allKeys(browser).has("email")).toBe(true);
+    expect(objectKeysAndLeaves(browser).keys.includes("email")).toBe(true);
     expect(h.cancellationOverview).toHaveBeenCalledWith(MEMBER_ID);
   });
 });

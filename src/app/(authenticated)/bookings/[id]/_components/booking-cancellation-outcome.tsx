@@ -20,6 +20,10 @@ import type { BookingDetailPayment } from "../_lib/booking-detail-payment";
  * ALP-1001: the restored-credit line does not wait on a captured payment. A
  * booking paid wholly by account credit took no payment, and its cancellation
  * still gives the credit back.
+ *
+ * ALP-1010: nor does the line for the applied credit it did not return. That
+ * line is account credit only; "Returned to original payment method" is card
+ * or bank money, so no cent is on both.
  */
 export function BookingCancellationOutcome({
   booking,
@@ -36,6 +40,7 @@ export function BookingCancellationOutcome({
     originalPaymentCaptured,
     cancellationSettlement,
     restoredAppliedCreditCents,
+    keptAppliedCreditCents,
     retainedAfterCancellationCents,
     handBackOwedAfterCancellationCents,
     showHandBackOwedNote,
@@ -117,6 +122,18 @@ export function BookingCancellationOutcome({
                     policy):
                   </span>{" "}
                   {money.cents(restoredAppliedCreditCents)}
+                </div>
+              )}
+
+              {/* ALP-1010: "not returned", not "under the policy": an officer
+                  can keep more, and an orphaned pre-#1547 booking had no
+                  restore at all. */}
+              {showCancellationCreditLines && keptAppliedCreditCents > 0 && (
+                <div>
+                  <span className="text-muted-foreground">
+                    Previously applied credit not returned:
+                  </span>{" "}
+                  {money.cents(keptAppliedCreditCents)}
                 </div>
               )}
 
