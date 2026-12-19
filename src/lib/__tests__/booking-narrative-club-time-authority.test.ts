@@ -102,7 +102,7 @@ describe("an instant is read in the club's zone (#3123's lead defect)", () => {
   it("names the club's day in the payment confirmation, not the container's", () => {
     const result = resolveBookingNarrative({
       paymentTaken: null,
-      cancellationDetailsShown: true,
+      cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
       club: AUCKLAND,
       booking: booking(),
       events: [
@@ -124,14 +124,14 @@ describe("an instant is read in the club's zone (#3123's lead defect)", () => {
     ];
     const ahead = resolveBookingNarrative({
       paymentTaken: null,
-      cancellationDetailsShown: true,
+      cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
       club: KIRITIMATI,
       booking: booking(),
       events: paid,
     }, CLUB_FORMAT_TEST);
     const behind = resolveBookingNarrative({
       paymentTaken: null,
-      cancellationDetailsShown: true,
+      cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
       club: PAGO,
       booking: booking(),
       events: paid,
@@ -150,14 +150,14 @@ describe("an instant is read in the club's zone (#3123's lead defect)", () => {
     ];
     const atTheClub = resolveBookingNarrative({
       paymentTaken: null,
-      cancellationDetailsShown: true,
+      cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
       club: AUCKLAND,
       booking: booking({ status: "CANCELLED" }),
       events,
     }, CLUB_FORMAT_TEST);
     const behindGreenwich = resolveBookingNarrative({
       paymentTaken: null,
-      cancellationDetailsShown: true,
+      cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
       club: PAGO,
       booking: booking({ status: "CANCELLED" }),
       events,
@@ -176,7 +176,7 @@ describe("an instant is read in the club's zone (#3123's lead defect)", () => {
     expect(
       resolveBookingNarrative({
         paymentTaken: null,
-        cancellationDetailsShown: true,
+        cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
         club: AUCKLAND,
         booking: booking({ status: "BUMPED" }),
         events,
@@ -185,7 +185,7 @@ describe("an instant is read in the club's zone (#3123's lead defect)", () => {
     expect(
       resolveBookingNarrative({
         paymentTaken: null,
-        cancellationDetailsShown: true,
+        cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
         club: PAGO,
         booking: booking({ status: "BUMPED" }),
         events,
@@ -199,7 +199,7 @@ describe("an instant is read in the club's zone (#3123's lead defect)", () => {
     expect(
       resolveBookingNarrative({
         paymentTaken: null,
-        cancellationDetailsShown: true,
+        cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
         club: AUCKLAND,
         booking: booking({ status: "CANCELLED" }),
         events,
@@ -208,7 +208,7 @@ describe("an instant is read in the club's zone (#3123's lead defect)", () => {
     expect(
       resolveBookingNarrative({
         paymentTaken: null,
-        cancellationDetailsShown: true,
+        cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
         club: PAGO,
         booking: booking({ status: "CANCELLED" }),
         events,
@@ -223,7 +223,7 @@ describe("a lodge night takes no zone at all — the half a sweep would break", 
       (club) =>
         resolveBookingNarrative({
           paymentTaken: null,
-          cancellationDetailsShown: true,
+          cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
           club,
           booking: booking({ status: "PENDING" }),
           events: [],
@@ -242,14 +242,14 @@ describe("a lodge night takes no zone at all — the half a sweep would break", 
     ];
     const ahead = resolveBookingNarrative({
       paymentTaken: null,
-      cancellationDetailsShown: true,
+      cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
       club: KIRITIMATI,
       booking: booking(),
       events: paid,
     }, CLUB_FORMAT_TEST).message;
     const behind = resolveBookingNarrative({
       paymentTaken: null,
-      cancellationDetailsShown: true,
+      cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
       club: PAGO,
       booking: booking(),
       events: paid,
@@ -266,7 +266,7 @@ describe("a lodge night takes no zone at all — the half a sweep would break", 
     expect(() =>
       resolveBookingNarrative({
         paymentTaken: null,
-        cancellationDetailsShown: true,
+        cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
         club: AUCKLAND,
         booking: booking({
           status: "PENDING",

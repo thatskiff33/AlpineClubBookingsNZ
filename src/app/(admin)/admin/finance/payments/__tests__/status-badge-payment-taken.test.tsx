@@ -6,6 +6,8 @@ import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HelpWidgetProvider } from "@/components/help-widget/help-widget-context";
 import PaymentsPage from "@/app/(admin)/admin/finance/payments/page";
+import { deriveSettlementKind } from "@/lib/admin-operational-state";
+import { getCancellationSettlementBreakdown, refundedCentsReturned } from "@/lib/payment-status-display";
 
 /**
  * ALP-941 (`INV-SSOT`): the payments screen draws its status badge from the
@@ -33,12 +35,30 @@ vi.mock("@/hooks/use-xero-org-short-code", () => ({
   useXeroOrgShortCode: () => ({ shortCode: null }),
 }));
 
-function cancelledPayment(overrides: {
+type CreditRow = { amountCents: number; description: string; type: string; restoredFromBookingId: string | null };
+
+/**
+ * A row as the payments service hands it to the screen. ALP-1001: its
+ * settlement facts are the service's own derivations from the row's
+ * `paymentTaken`, never hard-coded, so the chip and the settlement lines are
+ * the ones a real row carries. `admin-payments-row-settlement.test.tsx` feeds
+ * the service's actual output through the screen.
+ */
+function cancelledPayment({
+  bookingStatus = "CANCELLED",
+  creditsFromCancellation = [],
+  appliedCreditCents = 0,
+  ...overrides
+}: {
   status: string;
   amountCents: number;
   refundedAmountCents: number;
   paymentTaken: boolean;
+  bookingStatus?: string;
+  creditsFromCancellation?: CreditRow[];
+  appliedCreditCents?: number;
 }) {
+  const refundedReturnedCents = refundedCentsReturned(overrides);
   return {
     id: "pay-1",
     bookingId: "booking-1",
@@ -59,13 +79,16 @@ function cancelledPayment(overrides: {
       latestOperationStatus: null,
       latestOperationAt: null,
     },
-    settlementKind: "none",
+    settlementKind: deriveSettlementKind({ ...overrides, credits: creditsFromCancellation }),
+    appliedCreditCents,
+    refundedReturnedCents,
+    cancellationSettlement: getCancellationSettlementBreakdown(refundedReturnedCents, creditsFromCancellation),
     booking: {
       id: "booking-1",
-      status: "CANCELLED",
+      status: bookingStatus,
       checkIn: "2026-07-10",
       checkOut: "2026-07-12",
-      creditsFromCancellation: [],
+      creditsFromCancellation,
       member: { id: "member-1", firstName: "Aroha", lastName: "Ngata", email: "a@example.test" },
     },
     ...overrides,
@@ -126,5 +149,83 @@ describe("/admin/finance/payments status badge follows the row's paymentTaken (A
 
     await renderWith(cancelledPayment({ status: "SUCCEEDED", amountCents: 10_000, refundedAmountCents: 0, paymentTaken: true }));
     expect(screen.getAllByText("Cancelled - No Refund").length).toBeGreaterThan(0);
+  });
+});
+
+// ALP-1001: the list asked the rule for cancelled bookings only. A live
+// booking's never-paid Internet Banking payment a credit note folded to
+// PARTIALLY_REFUNDED (#3924) was badged "Partially Refunded to Card: Returned
+// to the original payment method." No money was taken, and it was never a card.
+describe("/admin/finance/payments status badge asks the rule for a live booking too (ALP-1001)", () => {
+  const neverPaidLive = { bookingStatus: "CONFIRMED", status: "PARTIALLY_REFUNDED", amountCents: 10_000, refundedAmountCents: 2_000 };
+
+  it("MUTATION: a live booking's never-paid payment is badged as no payment taken, never as refunded to a card", async () => {
+    await renderWith(cancelledPayment({ ...neverPaidLive, paymentTaken: false }));
+
+    expect(screen.getAllByText("No Payment Taken").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("No payment has been taken for this booking.").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Refunded to Card/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Returned to the original payment method.")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Card refund:/)).not.toBeInTheDocument();
+  });
+
+  it("control: the same live row keeps its refund badge when a payment was taken", async () => {
+    await renderWith(cancelledPayment({ ...neverPaidLive, paymentTaken: true }));
+
+    expect(screen.getAllByText("Partially Refunded to Card").length).toBeGreaterThan(0);
+    expect(screen.queryByText("No Payment Taken")).not.toBeInTheDocument();
+    expect(screen.getAllByText(/Card refund:\s*\$20\.00/).length).toBeGreaterThan(0);
+  });
+});
+
+// ALP-1001: a booking paid wholly by account credit, cancelled, whose credit
+// the cancellation gave back. The badge said "nothing needed to be returned",
+// and the restored amount was hidden because nothing was refunded on the payment.
+describe("/admin/finance/payments shows credit a cancellation returned when no payment was taken (ALP-1001)", () => {
+  const restore: CreditRow = {
+    amountCents: 5_000,
+    description: "Credit restored from cancelled booking booking-1",
+    type: "CANCELLATION_REFUND",
+    restoredFromBookingId: "booking-1",
+  };
+  const creditPaid = { status: "SUCCEEDED", amountCents: 0, refundedAmountCents: 0, paymentTaken: false };
+
+  it("MUTATION: says the credit was returned, with the restored amount beside it", async () => {
+    await renderWith(cancelledPayment({ ...creditPaid, appliedCreditCents: 5_000, creditsFromCancellation: [restore] }));
+
+    expect(screen.getAllByText("Cancelled - Credit Returned").length).toBeGreaterThan(0);
+    expect(
+      screen.getAllByText(
+        "No original payment was captured for this booking. The account credit used for it was returned to the member's account.",
+      ).length,
+    ).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Restored credit:\s*\$50\.00/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/nothing needed to be returned/)).not.toBeInTheDocument();
+  });
+
+  it("MUTATION: credit the cancellation kept is never 'nothing needed to be returned'", async () => {
+    await renderWith(cancelledPayment({ ...creditPaid, appliedCreditCents: 5_000 }));
+
+    expect(screen.getAllByText("Cancelled - Credit Not Returned").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/nothing needed to be returned/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Restored credit:/)).not.toBeInTheDocument();
+  });
+
+  it("control: with no credit applied, nothing was returned and no restored amount is shown", async () => {
+    await renderWith(cancelledPayment(creditPaid));
+
+    expect(screen.getAllByText("Cancelled - No Payment Taken").length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/nothing needed to be returned/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Restored credit:/)).not.toBeInTheDocument();
+  });
+
+  it("control: a payment that was taken and kept keeps its retained badge, and shows the credit restored beside it", async () => {
+    await renderWith(
+      cancelledPayment({ status: "SUCCEEDED", amountCents: 10_000, refundedAmountCents: 0, paymentTaken: true, creditsFromCancellation: [restore] }),
+    );
+
+    expect(screen.getAllByText("Cancelled - No Refund").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Cancelled - Credit Returned")).not.toBeInTheDocument();
+    expect(screen.getAllByText(/Restored credit:\s*\$50\.00/).length).toBeGreaterThan(0);
   });
 });

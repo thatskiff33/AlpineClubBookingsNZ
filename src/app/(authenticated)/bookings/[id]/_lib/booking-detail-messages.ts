@@ -42,6 +42,7 @@ export function renderBookingDetailMessages({
   const {
     amountDueAfterCreditCents,
     cancellationSettlement,
+    restoredAppliedCreditCents,
     retainedAfterCancellationCents,
     internetBankingPayment,
   } = payment;
@@ -68,9 +69,10 @@ export function renderBookingDetailMessages({
     creditAmount: cancellationSettlement
       ? money.cents(cancellationSettlement.accountCreditCents)
       : "",
-    creditRestored: cancellationSettlement
-      ? money.cents(cancellationSettlement.restoredAppliedCreditCents)
-      : "",
+    // ALP-1001: the figure the Cancellation Outcome card shows, with or
+    // without a payment row: credit paid for a booking with no payment row
+    // comes back on cancellation too.
+    creditRestored: money.cents(restoredAppliedCreditCents),
     retainedAmount: cancellationSettlement
       ? money.cents(retainedAfterCancellationCents)
       : "",

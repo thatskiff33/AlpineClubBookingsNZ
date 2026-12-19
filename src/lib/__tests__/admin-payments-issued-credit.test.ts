@@ -58,6 +58,7 @@ const row = {
     checkIn: new Date("2026-08-01T00:00:00.000Z"),
     checkOut: new Date("2026-08-03T00:00:00.000Z"),
     creditsFromCancellation: [],
+    creditsApplied: [],
     member: { id: "member-1", firstName: "Ada", lastName: "Member", email: "ada@example.com" },
   },
 };
