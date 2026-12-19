@@ -182,7 +182,10 @@ the same timestamp.
 The same script also fails when a migration the change adds does not sort
 strictly after the newest migration on the merge base, by timestamp and by
 folder name. It uses the base and the added set the expand/contract check
-resolves, so it has the same reach and fails closed in the same cases. Prisma
+resolves, so it has the same reach and fails closed in the same cases. One of
+those cases is a migration folder whose name holds a tab, a carriage return or a
+newline: both checks fail and name the path, because reading past it would
+report a change that adds a migration as adding none. Prisma
 applies migrations in folder-name order and skips the ones a database has
 already recorded, so a migration stamped earlier than one already shipped would
 run after it on a deployed database and before it on a fresh one. This is what

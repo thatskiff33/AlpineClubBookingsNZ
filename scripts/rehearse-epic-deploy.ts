@@ -98,6 +98,11 @@ import { Client } from "pg";
 import { splitSqlStatements } from "../prisma/migration-verification/split-statements";
 import { resolveBaseRef } from "./lib/file-size-base";
 import { isMainModule } from "./lib/is-main-module.mjs";
+import {
+  MIGRATIONS_GIT_PREFIX,
+  addedMigrationsSinceBase,
+  baseMigrations,
+} from "./lib/migration-git-lists";
 
 /** The ref a rehearsal compares against when none is named. */
 export const DEFAULT_BASE_REF = "origin/main";
@@ -319,59 +324,6 @@ function git(root: string, args: string[]): string {
     maxBuffer: 64 * 1024 * 1024,
     stdio: ["ignore", "pipe", "pipe"],
   });
-}
-
-/**
- * Every migration whose own `migration.sql` this branch ADDS since the base.
- *
- * The counterpart of check 4 in `scripts/check-migration-safety-coverage.sh`,
- * and deliberately the same rule: keyed on `migration.sql` (a pre-existing
- * migration that merely gains a `rollback.sql` here is not new), `--no-renames`
- * so a folder renamed into existence reads as an addition, and untracked files
- * included so a rehearsal can be run before the commit.
- */
-export function addedMigrationsSinceBase(root: string, baseSha: string): string[] {
-  const tracked = git(root, [
-    "diff",
-    "--name-only",
-    "--diff-filter=A",
-    "--no-renames",
-    baseSha,
-    "--",
-    "prisma/migrations",
-  ]);
-  const untracked = git(root, [
-    "ls-files",
-    "--others",
-    "--exclude-standard",
-    "--",
-    "prisma/migrations",
-  ]);
-
-  const names = new Set<string>();
-  for (const line of `${tracked}\n${untracked}`.split("\n")) {
-    const match = /^prisma\/migrations\/([^/]+)\/migration\.sql$/.exec(line.trim());
-    if (match) names.add(match[1] as string);
-  }
-  return [...names].sort();
-}
-
-/** Every migration present at the base ref, in the order PostgreSQL will see them. */
-function baseMigrations(root: string, baseSha: string): string[] {
-  const listing = git(root, [
-    "ls-tree",
-    "-r",
-    "--name-only",
-    baseSha,
-    "--",
-    "prisma/migrations",
-  ]);
-  const names = new Set<string>();
-  for (const line of listing.split("\n")) {
-    const match = /^prisma\/migrations\/([^/]+)\/migration\.sql$/.exec(line.trim());
-    if (match) names.add(match[1] as string);
-  }
-  return [...names].sort();
 }
 
 /** Table names an added migration mentions, for the report only. */
@@ -859,11 +811,11 @@ export async function run(root: string, argv: readonly string[]): Promise<number
 function readMigrationSql(root: string, migration: string): string {
   // Rehearsal harness: joins this repository's own migrations directory with a
   // folder name git reported from that same directory.
-  return readFileSync(path.join(root, "prisma", "migrations", migration, "migration.sql"), "utf8");
+  return readFileSync(path.join(root, MIGRATIONS_GIT_PREFIX, migration, "migration.sql"), "utf8");
 }
 
 function gitShowMigration(root: string, baseSha: string, migration: string): string {
-  return git(root, ["show", `${baseSha}:prisma/migrations/${migration}/migration.sql`]);
+  return git(root, ["show", `${baseSha}:${MIGRATIONS_GIT_PREFIX}${migration}/migration.sql`]);
 }
 
 if (isMainModule(import.meta.url)) {
