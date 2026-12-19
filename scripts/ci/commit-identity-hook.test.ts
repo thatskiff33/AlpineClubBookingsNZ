@@ -48,10 +48,10 @@ const GIT_ENV: Record<string, string> = {
 };
 
 /** The environment without anything a developer's shell might set for git. */
-function cleanEnv(): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (value !== undefined && !key.startsWith("GIT_") && !["CURSOR_CONFIG_DIR", "EMAIL"].includes(key)) env[key] = value;
+function cleanEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (key.startsWith("GIT_") || ["CURSOR_CONFIG_DIR", "EMAIL"].includes(key)) delete env[key];
   }
   return env;
 }

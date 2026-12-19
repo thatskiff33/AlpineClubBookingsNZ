@@ -55,11 +55,9 @@ const GIT_ENV: Record<string, string> = {
   GIT_COMMITTER_DATE: "2026-07-01T00:00:00Z",
 };
 
-function baseEnv(): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (value !== undefined && !key.startsWith("GIT_")) env[key] = value;
-  }
+function baseEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const key of Object.keys(env)) if (key.startsWith("GIT_")) delete env[key];
   return { ...env, ...GIT_ENV };
 }
 
@@ -118,7 +116,7 @@ const UNSET = "\u0000unset";
 
 /** `baseRef` null leaves `PR_BASE_REF` unset. `PR_DEFAULT_BRANCH` is `main` unless `extraEnv` says otherwise. */
 function runCheck(root: string, base: string, head: string, baseRef: string | null = "main", extraEnv: Record<string, string> = {}) {
-  const env: Record<string, string> = {
+  const env: NodeJS.ProcessEnv = {
     ...baseEnv(),
     COMMIT_IDENTITY_REPO_ROOT: root,
     PR_BASE_SHA: base,
