@@ -85,19 +85,26 @@ rows and 56,846 words (70,395 before it). Wave 2 compacted the sixteen
 `INV-HOST` rows: twelve reached 300 and left, and `INV-HOST-029`,
 `INV-HOST-045`, `INV-HOST-046` and `INV-HOST-050` stay at their new counts
 while exceptions are proposed on their deciding issues (#2576, #3040, #3039,
-#3232). The table now holds 76 rows and 46,700 words.
+#3232). Before wave 3 the table held 75 rows and 45,946 words; the 76 rows and
+46,700 words once written here no longer matched it, and the table is what the
+gate reads. Wave 3 compacted the eleven `INV-ADDPAY` rows: four reached 300 and
+left, and `INV-ADDPAY-017`, `-023`, `-034`, `-036`, `-037`, `-038` and `-039`
+keep their rows at their new counts, as #4990's wave rule allows for an entry a
+wave cannot finish. Whether any of the seven becomes an approved exception is a
+later owner decision; wave 3 proposes none. The table now holds 71 rows and
+42,541 words.
 
 | ID | Words |
 | --- | ---: |
 | `INV-MOD-025` | 1716 |
-| `INV-ADDPAY-037` | 1417 |
+| `INV-ADDPAY-037` | 1272 |
 | `INV-SSOT-004` | 471 |
 | `INV-HOST-050` | 532 |
 | `INV-PRIV-012` | 857 |
 | `INV-CONFIG-005` | 676 |
 | `INV-HOST-046` | 409 |
 | `INV-HOST-045` | 467 |
-| `INV-ADDPAY-039` | 931 |
+| `INV-ADDPAY-039` | 834 |
 | `INV-SSOT-001` | 427 |
 | `INV-PRIV-016` | 1512 |
 | `INV-OPS-013` | 1354 |
@@ -105,12 +112,12 @@ while exceptions are proposed on their deciding issues (#2576, #3040, #3039,
 | `INV-OPS-012` | 1198 |
 | `INV-PAY-047` | 1160 |
 | `INV-MOD-055` | 1002 |
-| `INV-ADDPAY-036` | 1137 |
+| `INV-ADDPAY-036` | 622 |
 | `INV-SSOT-003` | 920 |
-| `INV-ADDPAY-038` | 1025 |
+| `INV-ADDPAY-038` | 568 |
 | `INV-CONFIG-002` | 874 |
 | `INV-MONEY-003` | 867 |
-| `INV-ADDPAY-034` | 583 |
+| `INV-ADDPAY-034` | 370 |
 | `INV-MOD-026` | 828 |
 | `INV-PRIV-011` | 809 |
 | `INV-DATE-013` | 780 |
@@ -120,15 +127,14 @@ while exceptions are proposed on their deciding issues (#2576, #3040, #3039,
 | `INV-MOD-021` | 672 |
 | `INV-MONEY-029` | 808 |
 | `INV-LIFE-062` | 639 |
-| `INV-ADDPAY-017` | 637 |
+| `INV-ADDPAY-017` | 474 |
 | `INV-PRIV-013` | 623 |
 | `INV-MOD-006` | 623 |
-| `INV-ADDPAY-023` | 584 |
+| `INV-ADDPAY-023` | 381 |
 | `INV-LOCK-002` | 589 |
 | `INV-CONFIG-003` | 578 |
 | `INV-LIFE-042` | 562 |
 | `INV-OPS-014` | 561 |
-| `INV-ADDPAY-030` | 559 |
 | `INV-LIFE-064` | 516 |
 | `INV-LOCK-004` | 512 |
 | `INV-EXCEPT-009` | 505 |
@@ -143,7 +149,6 @@ while exceptions are proposed on their deciding issues (#2576, #3040, #3039,
 | `INV-OPS-001` | 406 |
 | `INV-REQ-007` | 391 |
 | `INV-MOD-005` | 330 |
-| `INV-ADDPAY-011` | 380 |
 | `INV-CAP-023` | 360 |
 | `INV-PAY-058` | 363 |
 | `INV-LIFE-050` | 359 |
@@ -153,10 +158,8 @@ while exceptions are proposed on their deciding issues (#2576, #3040, #3039,
 | `INV-MONEY-024` | 348 |
 | `INV-PAY-025` | 348 |
 | `INV-PAY-023` | 332 |
-| `INV-ADDPAY-035` | 340 |
 | `INV-LIFE-018` | 338 |
 | `INV-CAP-030` | 337 |
-| `INV-ADDPAY-009` | 333 |
 | `INV-CAP-032` | 331 |
 | `INV-LIFE-065` | 325 |
 | `INV-MOD-016` | 319 |
