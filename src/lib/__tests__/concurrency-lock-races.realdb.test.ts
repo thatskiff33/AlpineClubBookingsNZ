@@ -484,6 +484,11 @@ import "./hand-back-dismiss-reasons.realdb.test";
 // reopens when nothing has. Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it owns
 // and cleans its own `race-alp907-` fixtures.
 import "./cancel-hand-back-reopen-cap.realdb.test";
+// ALP-921 reuses it to prove an approved appeal's card refund is counted by the
+// cash cap while Stripe has not answered: a second approval and a reopen are
+// refused, and the money goes back once. Skipped unless
+// RUN_CONCURRENCY_RACE_TESTS=1; it owns and cleans its own `race-alp921-` fixtures.
+import "./appeal-card-refund-in-flight-cap.realdb.test";
 // #3971 reuses it to prove the membership subscription invoice retry: a row
 // stored before the fix comes back PENDING as its bare queue type, two retries
 // requeue it once, and the real active-correlation-key index refuses it while
