@@ -406,7 +406,7 @@ describe("#2269 shipped-annotation strip", () => {
       {
         key: "chore-roster",
         field: "defaultBody",
-        detail: "[see the noticeboard]",
+        notes: ["[see the noticeboard]"],
       },
     ]);
   });
