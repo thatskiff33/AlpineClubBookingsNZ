@@ -277,8 +277,8 @@ its row gives. `deployment-image-contracts.test.ts` refuses an entry that is not
 one exact version.
 
 There are no exclusions today. The last, `cross-spawn@7.1.2` (#5642), was
-removed on schedule in #5643. A new exclusion adds a row with the columns
-exclusion, why it exists, goes when.
+removed in #5643. A new exclusion adds a row with the columns exclusion, why
+it exists, goes when.
 
 ### The direct-dependency hold register
 

@@ -10,12 +10,13 @@ nodeLinker: isolated
 
 # Match the npm cooldown in .github/dependabot.yml: 7 days in minutes.
 minimumReleaseAge: 10080
-# No version is excluded from that wait today. The exclusions it has had,
-# nodemailer@10.2.1 (#4455) and cross-spawn@7.1.2 (#5642, removed in #5643),
-# each went when its note said. If one is ever needed again
-# (`minimumReleaseAgeExclude`), it names one exact version, carries its own
-# note saying when it goes, and is a row in docs/MAINTENANCE.md's release-age
-# exclusion register.
+# No version is excluded from that wait today. Of the exclusions it has had,
+# nodemailer@10.2.1 (#4455) went once main had moved to a later Nodemailer,
+# follow-redirects@1.16.2 (#4565) once its release was past the wait (#4567),
+# and cross-spawn@7.1.2 (#5642) once its release was past the wait (#5643).
+# If one is ever needed again (`minimumReleaseAgeExclude`), it names one exact
+# version, carries its own note saying when it goes, and is a row in
+# docs/MAINTENANCE.md's release-age exclusion register.
 
 # The single home of the version range for these two direct dependencies
 # (pnpm's "catalog"). package.json names both as `catalog:`, and the nodemailer
