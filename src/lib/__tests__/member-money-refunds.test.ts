@@ -13,6 +13,7 @@ import {
   postBookingReceipts,
   postCardRefundCash,
   postHandBackObligation,
+  postHandBackPayment,
   postMemberMergeTransfer,
   postPaidAnotherWayClose,
   postRefundObligation,
@@ -135,6 +136,34 @@ describe("R05 at a card refund door", () => {
     expect(await t.r05("cancellation", t.id, 0)).toBeNull();
     t.db.seed("booking", { id: "outside", lodgeId: LODGE, memberId: A });
     expect(await postRefundObligation(t.db.tx, context, { bookingId: "outside", scope: "cancellation", id: "outside", amountCents: 1, origin: "APP", debtorRead: "plain" })).toBeNull();
+  });
+
+  // #5877 review L3 narrowed `withdrawRefundObligation` to `scope: "hand-back"`. The two guards below stayed live
+  // for a whole hand-back withdrawal (no `part`); their only tests had used the retired refund-request door.
+  it("a hand-back already paid in part cannot be withdrawn whole", async () => {
+    const t = await setup();
+    const row = await t.capture(10_000);
+    await t.cancel(2_000);
+    t.db.globalLockHeld = true;
+    const root = (await postHandBackObligation(t.db.tx, context, { bookingId: t.id, taskId: "check-task", amountCents: 8_000, origin: "APP", debtorRead: "booking-row" }))!;
+    await postHandBackPayment(t.db.tx, context, { bookingId: t.id, taskId: "check-task", cents: 3_000, account: "BANK", fundingTransactionIds: [row.id], actorMemberId: OFFICER, debtorRead: "booking-row" });
+    await expect(withdrawRefundObligation(t.db.tx, context, { bookingId: t.id, scope: "hand-back", id: "check-task", reason: "too late",
+      senderKeyPrefix: "hand-back-credit:check-task" })).rejects.toBeInstanceOf(MemberMoneyPlanError);
+    expect(t.reversed(root)).toBe(false);
+    expect(t.family(root).paid).toBe(3_000);
+  });
+
+  it("MUTATION (review F3): a hand-back withdraws only its own keys' reservations; another sender's open one refuses the withdrawal", async () => {
+    const t = await setup();
+    const row = await t.capture(10_000);
+    await t.cancel(2_000);
+    t.db.globalLockHeld = true;
+    const root = (await postHandBackObligation(t.db.tx, context, { bookingId: t.id, taskId: "check-task", amountCents: 8_000, origin: "APP", debtorRead: "booking-row" }))!;
+    await t.reserve(row, { scope: "hand-back", id: "check-task" }, "other_key", 8_000);
+    await expect(withdrawRefundObligation(t.db.tx, context, { bookingId: t.id, scope: "hand-back", id: "check-task", reason: "dismissed",
+      senderKeyPrefix: "hand-back-dismiss:check-task" })).rejects.toBeInstanceOf(MemberMoneyPlanError);
+    expect(t.release("other_key")).toBeNull();
+    expect(t.reversed(root)).toBe(false);
   });
 
   it("review M5: a door naming its debt again for another amount keeps the first face, and says so", async () => {

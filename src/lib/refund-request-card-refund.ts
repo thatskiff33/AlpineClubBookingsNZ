@@ -26,8 +26,10 @@
  *   replays the rest under the same keys, so a refund Stripe made unrecorded is
  *   answered, never repeated.
  *
- * The answer (`refundRequestCardRefundAnswer`) is what the officer's screen and
- * the audit row read: what is still owed, split into refused and unanswered.
+ * The answer (`refundRequestCardRefundAnswer`) is what the approve response
+ * carries to the officer's screen: what is still owed, split into refused and
+ * unanswered. The audit row, written in the claim, records the planned card
+ * amount, not this answer (#5877 review M2).
  */
 import type { ClubFormat } from "@/lib/club-format";
 import logger from "@/lib/logger";
@@ -42,7 +44,7 @@ import {
   refundSliceCents,
 } from "@/lib/refused-card-refund-retry";
 
-/** What the approve route answers, and audits, about its card refund (#4117). */
+/** What the approve route answers about its card refund (#4117). */
 export interface RefundRequestCardRefundAnswer {
   /** Not made: owed on the request's recovery row, which the runner retries. */
   cardRefundOwedCents: number;

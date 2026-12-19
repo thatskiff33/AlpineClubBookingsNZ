@@ -631,6 +631,12 @@ export async function refundPlanOrRetryRefusals({
     // #5877 review M1 (ALP-921): an approved appeal's row is written before Stripe answers, so another appeal's
     // row of the same charge and amount can be raised while this refund is in flight. Marked, this refund fills
     // this row's slice, never that newer row's (`attributeRecordedRefunds`). The other doors' rows are unchanged.
+    // A database error here fails the attempt after Stripe has made the refund. The replay uses the same keys, so
+    // no money moves twice; it spends an attempt. Swallowing the error would let the row close with its slices
+    // unmarked, which is the attribution defect M1 fixed. If five such failures exhaust the attempts, the row is
+    // FAILED although Stripe made the refund: the appeal screen says the retries ran out while the refund is
+    // unattributed, and Stuck States' Try the card again lists Stripe first; the runner's preflight then marks a
+    // refund listed under the slice key and sends nothing.
     await markResentSlices(operation, plan, answered, isRefundRequestRefundRecoveryKey(operation.idempotencyKey));
     return plan[0]?.madeRefundId ?? answered[0]?.refundId ?? null;
   }
