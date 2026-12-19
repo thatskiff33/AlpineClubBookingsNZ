@@ -30,6 +30,55 @@ const CANCELLED_REFUND_RECOVERY_MESSAGE =
 // #5470: after "Confirm without emailing", when the charge it settled was one the click did not start.
 const NOTIFY_CHOICE_NOT_HELD_MESSAGE =
   "Pending guests confirmed. This payment was not started by your click, so the member gets their usual confirmation.";
+const NOTIFY_CHOICE_HELD_MESSAGE = "Pending guests confirmed. The member was not emailed.";
+// #5681: the other answers after "Confirm without emailing", by what the route read (`notifyChoiceHeld`).
+const SETTLED_BY_ANOTHER_NOT_HELD_MESSAGE =
+  "Pending guests confirmed. Another payment had already paid this booking, so your choice did not apply and the member gets that payment's usual confirmation.";
+const SETTLED_BY_ANOTHER_UNKNOWN_MESSAGE =
+  "Pending guests confirmed. Another payment had already paid this booking, so your choice did not apply; that payment's own rules decided whether the member was emailed.";
+const PROCESSING_NOT_HELD_SENTENCE =
+  "This payment was not started by your click, so the member gets their usual confirmation when it completes.";
+const PROCESSING_HELD_SENTENCE =
+  "The member will not be emailed when it completes, unless an officer confirms it again with emailing on.";
+const AWAITING_MEMBER_NOT_HELD_SENTENCE = "The member gets their usual confirmation once they complete it.";
+const FINALISATION_HELD_SENTENCE = "The member will not be emailed when the booking is finalised.";
+const FINALISATION_NOT_HELD_SENTENCE =
+  "This payment was not started by your click, so the member gets their usual confirmation when the booking is finalised.";
+
+/** The route's answers after "Confirm without emailing" that say what happens to the member's email. */
+type NotifyChoiceAnswer = "settled" | "settled-by-another" | "processing" | "awaiting-member" | "finalisation-pending";
+
+/**
+ * #5470 / #5681: the one place that words whether the member is, or will be,
+ * emailed after "Confirm without emailing", from the route's `notifyChoiceHeld`
+ * (absent when the route could not tell). Undefined: nothing to add.
+ */
+function notifyChoiceSentence(answer: NotifyChoiceAnswer, held: boolean | undefined): string | undefined {
+  switch (answer) {
+    case "settled":
+      return held === false ? NOTIFY_CHOICE_NOT_HELD_MESSAGE : NOTIFY_CHOICE_HELD_MESSAGE;
+    case "settled-by-another":
+      return held === undefined ? SETTLED_BY_ANOTHER_UNKNOWN_MESSAGE : held ? NOTIFY_CHOICE_HELD_MESSAGE : SETTLED_BY_ANOTHER_NOT_HELD_MESSAGE;
+    case "processing":
+      return held === undefined ? undefined : held ? PROCESSING_HELD_SENTENCE : PROCESSING_NOT_HELD_SENTENCE;
+    case "awaiting-member":
+      return held === false ? AWAITING_MEMBER_NOT_HELD_SENTENCE : undefined;
+    case "finalisation-pending":
+      return held === undefined ? undefined : held ? FINALISATION_HELD_SENTENCE : FINALISATION_NOT_HELD_SENTENCE;
+  }
+}
+
+/** A message with the sentence after it, when there is one. */
+function withSentence(message: string, sentence: string | undefined): string {
+  return sentence ? `${message} ${sentence}` : message;
+}
+
+/** The uncaptured answers (`paymentStatus`) whose charge can still confirm the booking. */
+function uncapturedAnswer(paymentStatus: unknown): NotifyChoiceAnswer | null {
+  if (paymentStatus === "processing") return "processing";
+  if (paymentStatus === "requires_action") return "awaiting-member";
+  return null;
+}
 
 type PaymentRecoveryKind = "finalisation-pending" | "refund-pending" | "charge-returning";
 
@@ -139,24 +188,33 @@ export function ConfirmPendingGuestsButton({
         }
       );
 
+      // #5470 / #5681: only "Confirm without emailing" gets a sentence on whether the member is emailed.
+      const choiceSentence = (answer: NotifyChoiceAnswer, held: unknown) =>
+        notifyMember === false ? notifyChoiceSentence(answer, typeof held === "boolean" ? held : undefined) : undefined;
+
       if (res.ok) {
         // #5470: "Confirm without emailing" governs only a charge this click
         // started; the route says when it did not (`notifyChoiceHeld: false`).
-        const ok = (await res.json().catch(() => ({}))) as { notifyChoiceHeld?: boolean };
-        toast.success(
-          noEmails
-            ? "Pending guests confirmed. Emails are off for this booking, so nothing was sent."
-            : notifyMember === false
-              ? ok.notifyChoiceHeld === false
-                ? NOTIFY_CHOICE_NOT_HELD_MESSAGE
-                : "Pending guests confirmed. The member was not emailed."
-              : "Pending guests confirmed."
-        );
+        // #5681: another payment settled the booking first (`duplicateChargeRefunded`
+        // is set), so that payment decided, and the route's `message` says what
+        // became of this charge.
+        const ok = (await res.json().catch(() => ({}))) as {
+          notifyChoiceHeld?: boolean;
+          duplicateChargeRefunded?: boolean;
+          message?: string;
+        };
+        const settledByAnother = typeof ok.duplicateChargeRefunded === "boolean";
+        const confirmed = noEmails
+          ? "Pending guests confirmed. Emails are off for this booking, so nothing was sent."
+          : choiceSentence(settledByAnother ? "settled-by-another" : "settled", ok.notifyChoiceHeld) ?? "Pending guests confirmed.";
+        toast.success(settledByAnother && ok.message ? `${confirmed} ${ok.message}` : confirmed);
         router.refresh();
         return;
       }
 
       const data = await res.json().catch(() => ({}));
+      // #5681: read before the guards below narrow `data` to their own shapes.
+      const held: unknown = data.notifyChoiceHeld;
       if (isCancelledRefundRecovery(data)) {
         setPaymentRecoveryKind("refund-pending");
         showActionError(CANCELLED_REFUND_RECOVERY_MESSAGE);
@@ -180,8 +238,9 @@ export function ConfirmPendingGuestsButton({
       }
       if (isPaymentReceivedFinalisationPending(data)) {
         setPaymentRecoveryKind("finalisation-pending");
-        showActionError(CAPTURED_CARD_RECOVERY_MESSAGE);
-        toast.error(CAPTURED_CARD_RECOVERY_MESSAGE);
+        const recoveryMessage = withSentence(CAPTURED_CARD_RECOVERY_MESSAGE, choiceSentence("finalisation-pending", held));
+        showActionError(recoveryMessage);
+        toast.error(recoveryMessage);
         setConfirming(false);
         // The parent server component removes this card once the canonical
         // booking has advanced. If that refresh cannot complete, the local
@@ -190,10 +249,11 @@ export function ConfirmPendingGuestsButton({
         router.refresh();
         return;
       }
+      const uncaptured = uncapturedAnswer(data.paymentStatus);
       const message =
         data.error === "CAPACITY_EXCEEDED"
           ? "Not enough beds remain for these dates. Use Force confirm to overbook if intended."
-          : data.error || "Failed to confirm pending guests";
+          : withSentence(data.error || "Failed to confirm pending guests", uncaptured ? choiceSentence(uncaptured, held) : undefined);
       showActionError(message);
       toast.error(message);
       setConfirming(false);

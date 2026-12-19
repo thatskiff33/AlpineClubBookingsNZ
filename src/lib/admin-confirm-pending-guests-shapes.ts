@@ -3,12 +3,18 @@
 // to keep it under its size ceiling (#5145). The schema and the overbooked-night
 // reader moved verbatim; `lockedClaimRefusalBody` is the 409 body both locked
 // branches (the $0 confirm and the charge claim) used to spell out in full.
+//
+// #5681: after "Confirm without emailing", every answer that can say whether
+// the member is, or will be, emailed carries `notifyChoiceHeld`, built here.
 import { BookingStatus } from "@prisma/client";
+import type Stripe from "stripe";
 import { z } from "zod";
 
 import type { NightAvailability } from "@/lib/capacity";
+import logger from "@/lib/logger";
 import { overCapacityNights } from "@/lib/over-capacity-confirmation";
 import { describeUnreleasedClaim, type SavedCardReleaseOutcome } from "@/lib/saved-card-charge-claim";
+import { describeUnsettledPaymentIntent } from "@/lib/saved-card-charge-settle";
 
 export const confirmPendingGuestsSchema = z.object({
   allowOverbook: z.boolean().optional(),
@@ -61,4 +67,79 @@ export function chargeFailedMessage(release: SavedCardReleaseOutcome): string {
     return "The card charge returned an error, but the booking is already paid; admins have been alerted.";
   }
   return `The card charge failed and admins have been alerted. ${describeUnreleasedClaim(release)}`;
+}
+
+/** #5681: `notifyChoiceHeld` when the route read it; nothing when it did not, or could not. */
+const choiceHeldField = (held: boolean | undefined) => (held === undefined ? {} : { notifyChoiceHeld: held });
+
+/**
+ * #5681: one reading of the officer's "do not notify" (`officerChoiceHeld`) for
+ * an answer that only reports it. A read that throws is logged and leaves the
+ * field out, so it never changes the answer's status, error or audit.
+ */
+export async function choiceHeldOrOmitted(
+  read: () => Promise<boolean>,
+  context: { bookingId: string; paymentIntentId: string },
+): Promise<boolean | undefined> {
+  try {
+    return await read();
+  } catch (err) {
+    logger.error({ err, ...context }, "Admin confirm-pending-guests: could not read whether the officer's \"do not notify\" holds; the answer leaves it out");
+    return undefined;
+  }
+}
+
+/**
+ * #1992 / #4211: the 200 when another payment had already settled the booking,
+ * so this charge is duplicate money (`outcome` is one of
+ * `SETTLED_BY_ANOTHER_CAPTURE_OUTCOMES`). `held` (#5681) is the settling payment's
+ * own choice, never this click's: that payment's settle decided the email.
+ */
+export function settledByAnotherCaptureBody(outcome: string, held?: boolean) {
+  return {
+    success: true,
+    status: "PAID",
+    charged: outcome === "duplicate_capture_kept", // #4211: kept, so it stands charged
+    duplicateChargeRefunded: outcome === "duplicate_capture_refunded",
+    message:
+      outcome === "duplicate_capture_refunded"
+        ? "The booking was already paid by another payment; this duplicate charge was automatically refunded in full."
+        : outcome === "duplicate_capture_kept"
+          ? "The booking was already paid by another payment, and the app cannot tell which of the payments to keep, so this charge was kept and nothing was refunded. Admins have been asked to check by hand."
+          : "The booking was already paid by another payment; the refund of this duplicate charge failed inline and has been queued for automatic retry. Admins have been alerted.",
+    ...choiceHeldField(held),
+  };
+}
+
+/**
+ * #5681: whether an uncaptured answer can say what the charge's own row will
+ * decide when it completes, and so is read at all:
+ * - processing, unless the booking is no longer this claim's (`not-ours`): the
+ *   webhook's settle reads that row's flag;
+ * - 3-D Secure, only once handed back (`released`), whose record cleared the
+ *   flag (`handPaidConfirmationToMember`). Only `false` is returned: a row that
+ *   still reads withheld is cleared by the member's pay door anyway.
+ * Any other answer confirms nothing from this charge.
+ */
+export async function unsettledChargeChoiceHeld(
+  status: Stripe.PaymentIntent.Status,
+  release: SavedCardReleaseOutcome,
+  read: () => Promise<boolean | undefined>,
+): Promise<boolean | undefined> {
+  if (status === "processing" && release.kind !== "not-ours") return read();
+  if (status === "requires_action" && release.kind === "released") return (await read()) === false ? false : undefined;
+  return undefined;
+}
+
+/** The 409 when Stripe's answer did not capture, with #5681's reading when it was made. */
+export function unsettledChargeBody(status: Stripe.PaymentIntent.Status, release: SavedCardReleaseOutcome, held?: boolean) {
+  return { error: describeUnsettledPaymentIntent(status, release), paymentStatus: status, ...choiceHeldField(held) };
+}
+
+/**
+ * The captured-but-not-finalised record both the 500 and the hosting-retry 409
+ * carry, with #5681's reading of the row the webhook's settle will read.
+ */
+export function finalisationPendingRecovery(held?: boolean) {
+  return { paymentReceived: true, finalisationPending: true, ...choiceHeldField(held) } as const;
 }
