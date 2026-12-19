@@ -48,18 +48,21 @@ admin surface showed one. These rules now hold:
 
 ### INV-ADDPAY-023
 
-- **Who may PAY one.** The member-facing surfaces use a second, wider list,
-  `ADDITIONAL_PAYABLE_BOOKING_STATUSES`: the owed list plus `PAYMENT_PENDING`.
-  Both surfaces that can move money gate on it: the booking page's
+- **Who may PAY one.** The member-facing surfaces use a second, deliberately
+  wider list, `ADDITIONAL_PAYABLE_BOOKING_STATUSES`: the owed list plus
+  `PAYMENT_PENDING`, which the owed list drops only so the two admin queue
+  counts sum. Both surfaces that can move money gate on it: the booking page's
   `AdditionalPaymentCard` and
   `GET /api/bookings/[id]/additional-payment-secret`. The member dashboard's owed
   total uses its own, wider query (`ACTIVE_BOOKING_STATUSES` + `COMPLETED`).
   **Every one of them excludes CANCELLED and BUMPED**, the invariant: a member
   is never shown, and can never complete, a card payment for a booking the club
-  has stopped counting. Cancellation marks the intent `FAILED` without zeroing
-  the amount, and a booking cancel cancels at Stripe only an outstanding intent,
-  so a declined one stays confirmable and this gate is what stops that charge. A credit-paid card ask ([INV-PAY-047]) is raised only on these
-  statuses.
+  has stopped counting. Cancellation marks the additional intent `FAILED`
+  without zeroing the amount, and a booking cancel cancels at Stripe only an
+  outstanding intent, so a declined one stays confirmable at Stripe; this gate
+  stops the app offering or completing it, and a capture that still lands is
+  refunded by the late-capture backstop (#1350). A credit-paid card ask
+  ([INV-PAY-047]) is raised only on these statuses.
 
   **The rule is about a RETIRED OBLIGATION, of which a cancelled booking is one
   case and a SUPERSEDED ask is the other (#3340).** A booking edit that raises a
@@ -69,8 +72,9 @@ admin surface showed one. These rules now hold:
 
   All three of these are required. The cancellation is attempted SYNCHRONOUSLY
   at mint, before the new client secret is returned. The secret route returns
-  the INTENT'S own amount and id. And `<Elements>` is keyed on the client
-  secret.
+  the INTENT'S own amount and id, so the figure a member reads and the intent
+  the button confirms cannot come from different places. And `<Elements>` is
+  keyed on the client secret.
 
   **"Cancelled at mint" is BEST-EFFORT, and the queued operation is the durable
   guarantee**, including for a provider failure. When the recovery row is not
@@ -851,7 +855,8 @@ second bullet of `INV-ADDPAY-032`). Every obligation below is the rule:
   retry raises nothing, and the unrelated cash/manual settlement task
   `booking-cancel.ts` can hold on the same booking is never mistaken for it. A
   raise failure is logged loudly and never turned into a 500: the money IS
-  recorded.
+  recorded, and a retry takes the already-captured early return and never
+  reaches the raise again.
 - **The raise is fenced against a refund that already happened**, under the same
   `pg_advisory_xact_lock(1)`: it re-reads the transaction row and skips when
   `refundedAmountCents` covers the capture. That field, not `status`, decides
@@ -915,7 +920,8 @@ re-read, one alert decision. The writer,
 `DISMISSED`, whenever its `OPEN`-fenced close claims nothing, for both
 populations: a booking the club deleted, and one cancelled but still on file.
 Only the confirm-modification-payment route raises an `OPEN` task under these
-`reason` sentences (#3639's approval task has its own). Outside the two named
+`reason` sentences, for modification intents (#3639's approval task has its
+own), so on the primary path only the create arm fires. Outside the two named
 exceptions below, every ordering on either path leaves exactly one row: a Stripe
 redelivery finds the writer's own row and creates nothing, a deletion between two
 deliveries resolves to the same row, and `booking-cancel.ts`'s cash-settlement
@@ -936,8 +942,9 @@ finance card; a primary capture never reuses the modification wording.
   `completedByMemberId`, so it matches neither the `OPEN`-fenced close nor
   `automaticallyRefundedManualRefundTaskFilter`, and the automatic refund reaches
   no card. The writer writes no second row (one `ManualRefundTask` per capture),
-  the card's filter is never widened to admit actor-bearing rows, and the writer
-  returns `alreadyRecorded: "hand-resolved"` and logs at **WARN** with the row's
+  the card's filter is never widened to admit actor-bearing rows (that would
+  present a hand dismissal as an automatic refund), and the writer returns
+  `alreadyRecorded: "hand-resolved"` and logs at **WARN** with the row's
   status. This carve-out is #2774 D1, the orchestrator's call; the owner has not
   ruled, and it is reversible. It covers a **`DISMISSED`** hand resolution; the
   **`COMPLETED`** variant is fenced by `INV-ADDPAY-039`.
@@ -961,7 +968,9 @@ finance card; a primary capture never reuses the modification wording.
   both populations included (`automaticCancelledBookingRefundTaskReasons`). The
   confirm route's raise matches the same set, so a webhook-written row of either
   kind stops it raising a duplicate `OPEN` task.
-- **Every `reason` sentence is frozen once written.** The merely-cancelled
+- **Every `reason` sentence is frozen once written**, because `reason` is the
+  idempotency key: a reworded sentence no longer matches rows already written.
+  The merely-cancelled
   population has its own sentence (`cancelledBookingModificationRefundReason`)
   rather than a generalised one, and each row stores the sentence true when it
   was written.
@@ -969,8 +978,11 @@ finance card; a primary capture never reuses the modification wording.
   and `booking-cancel.ts` take when they create a `ManualRefundTask`, and nothing
   else, held across an `updateMany`, a `findFirst` and at most one `create`. No
   provider call happens inside it.
-- **Budgeted `{ maxWait: 5_000, timeout: 10_000 }`**, as the `lock(1)` cohort's
-  only webhook-triggered participant, recorded as such in
+- **Budgeted `{ maxWait: 5_000, timeout: 10_000 }`**: not Prisma's 2s/5s
+  default, against which the advisory wait counts while `assignBedRange` holds
+  `lock(1)` for up to 30s, and not that 30s admin precedent, which Stripe's
+  delivery timeout rules out for a webhook. It is the `lock(1)` cohort's only
+  webhook-triggered participant, recorded as such in
   `docs/CONCURRENCY_AND_LOCKING.md`. Changing either number is a decision about
   which failure the club prefers, not a tuning detail.
 - **Never flips an existing row.** A non-`OPEN` row — this writer's, an
@@ -1077,9 +1089,10 @@ Four obligations:
   survives only as the guard against a blank setting and a settings read that
   throws.
 
-  **A declared widening, not an accident:** step 2 resolves `support: edit`, so
-  in a club with a custom role set and no finance editor a tech-support editor
-  with no finance access receives the full body (the member's name, stay dates,
+  **A declared widening, not an accident:** step 2 resolves `support: edit`.
+  For the built-in roles that is the Full Admins, but in a club with a custom
+  role set and no finance editor a tech-support editor with no finance access
+  receives the full body (the member's name, stay dates,
   refunded amount, booking id and Stripe payment-intent id). That is accepted
   deliberately and recorded in `docs/guides/notification-recipients.md`.
 - **Still exactly one notification, and no badge or digest changed.** This
@@ -1134,7 +1147,8 @@ back, and the amount, timing and decision of every refund that still happens are
 untouched.
 
 **`COMPLETED` and nothing else may block.** Never simplify the check to "any
-non-`OPEN` row": a `DISMISSED` row writes no allocation, and an `OPEN` row is the
+non-`OPEN` row": a `DISMISSED` row writes no allocation, so fencing on it would
+leave the club holding the member's captured funds, and an `OPEN` row is the
 confirm route's unanswered question, which the refund answers.
 
 **Keyed on this capture.** The fence matches only rows carrying one of this
