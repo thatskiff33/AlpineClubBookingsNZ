@@ -1090,7 +1090,7 @@ export default function PaymentsPage() {
               title="Refunded / Credited"
               icon={CreditCard}
               valueClassName="text-danger"
-              hint="Money returned on payments matching the filters, deleted bookings included. A Xero credit note on a payment that was never paid is not counted."
+              hint="Refunds and credits on payments matching the filters that took money, deleted bookings included: card and bank-transfer refunds, cancellation credit, and Xero credit notes on paid invoices. A Xero credit note on a payment that was never paid is not counted."
             >
               {formatCents(summary.refundedCents, format)}
             </SummaryCard>

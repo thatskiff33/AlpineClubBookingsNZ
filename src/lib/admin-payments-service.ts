@@ -286,21 +286,10 @@ function memberSortValue(payment: PaymentCandidate) {
   return `${bookingOwner(payment.booking).member.lastName} ${bookingOwner(payment.booking).member.firstName}`.toLowerCase();
 }
 
-/**
- * What the Settlement column shows: the split of money returned plus restored
- * credit. Issued cancellation credit is already inside the stored refunded
- * total (`INV-PAY-050`), so it is not added again.
- */
+/** What the Settlement column shows; issued cancellation credit is already inside the stored total (`INV-PAY-050`). */
 function settlementSortValue(payment: EnrichedPaymentCandidate) {
-  const settlement = getCancellationSettlementBreakdown(
-    refundedCentsReturned(payment),
-    payment.booking.creditsFromCancellation,
-  );
-  return (
-    settlement.refundToOriginalMethodCents +
-    settlement.accountCreditCents +
-    settlement.restoredAppliedCreditCents
-  );
+  const settlement = getCancellationSettlementBreakdown(refundedCentsReturned(payment), payment.booking.creditsFromCancellation);
+  return settlement.refundToOriginalMethodCents + settlement.accountCreditCents + settlement.restoredAppliedCreditCents;
 }
 
 function compareValues(left: string | number | Date | null, right: string | number | Date | null) {

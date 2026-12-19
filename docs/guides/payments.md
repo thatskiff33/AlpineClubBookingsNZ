@@ -1126,9 +1126,10 @@ the card what it covers:
   much the figure may understate. Ask a developer to reconcile that payment's
   ledger before trusting the figure.
 - **Refunded / Credited** covers every payment matching the filters,
-  cancelled and deleted bookings included: money actually returned, as a
-  card refund or a cancellation credit. A Xero credit note on a payment
-  that was never paid is not counted.
+  cancelled and deleted bookings included: refunds and credits on payments
+  that took money, meaning card and bank-transfer refunds, cancellation
+  credit, and Xero credit notes on paid invoices. A Xero credit note on a
+  payment that was never paid is not counted.
 
 Beneath the cards, **Refunds owed** and **Credits owed** say what the club
 still owes back, **as at today and across the club**. Your filters do not
