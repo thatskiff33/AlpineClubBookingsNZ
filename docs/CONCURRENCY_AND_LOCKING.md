@@ -8944,9 +8944,10 @@ Stripe call:
   for the appeal, whose lost close main logged at debug whatever the row
   showed. The cancellation's replay close (`closeCancellationRefundAfterReplay`)
   stays debug, as on main. A stalled attempt whose row the treasurer closed
-  "Paid another way" still marks the unchanged plan and loses its close: that
-  warns, and the double payment is detected by the paid-twice check
-  (`card-refund-paid-twice.ts`), the backstop either way. A runner that marks first moves the plan, so
+  "Paid another way" still marks the unchanged plan and loses its close: on
+  an appeal's or an edit's row that warns; on a cancellation's it is debug,
+  as on main. Either way the double payment is listed by the paid-twice check
+  (`card-refund-paid-twice.ts`), the backstop. A runner that marks first moves the plan, so
   the door's close then loses and is read back: the runner closes the row and
   records the cancel's REFUNDED event (`closeCancellationRefundAfterReplay`),
   with no actor. Both orders, on a cancellation's and an edit's row, are
