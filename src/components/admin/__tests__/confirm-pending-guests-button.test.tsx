@@ -12,15 +12,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
+  toastWarning: vi.fn(),
   refresh: vi.fn(),
 }));
-const { toastSuccess, toastError, refresh } = mocks;
+const { toastSuccess, toastError, toastWarning, refresh } = mocks;
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: mocks.refresh, push: vi.fn() }),
 }));
 vi.mock("sonner", () => ({
-  toast: { success: mocks.toastSuccess, error: mocks.toastError },
+  toast: { success: mocks.toastSuccess, error: mocks.toastError, warning: mocks.toastWarning },
 }));
 // #1997: the button derives view-only gating from the session matrix via
 // useAdminAreaEditAccess("bookings"). Mock an all-edit admin so the existing
@@ -181,6 +182,17 @@ describe("ConfirmPendingGuestsButton", () => {
       await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith(`${sentence} ${refunded}`));
     });
 
+    const refundFailed = "The booking was already paid by another payment; the refund of this duplicate charge failed inline and has been queued for automatic retry. Admins have been alerted.";
+    const kept = "The booking was already paid by another payment, and the app cannot tell which of the payments to keep, so this charge was kept and nothing was refunded. Admins have been asked to check by hand.";
+    it.each([
+      ["refund failed", { charged: false, message: refundFailed, notifyChoiceHeld: false }, `Pending guests confirmed. Another payment had already paid this booking, so your choice did not apply and the member gets that payment's usual confirmation. ${refundFailed}`],
+      ["kept", { charged: true, message: kept }, `Pending guests confirmed. Another payment had already paid this booking, so your choice did not apply; that payment's own rules decided whether the member was emailed. ${kept}`],
+    ])("settled by another payment, duplicate %s (not refunded): a warning toast, never a success", async (_label, fields, message) => {
+      await confirmWithoutEmailing({ ok: true, body: { success: true, status: "PAID", duplicateChargeRefunded: false, ...fields } });
+      await waitFor(() => expect(toastWarning).toHaveBeenCalledWith(message));
+      expect(toastSuccess).not.toHaveBeenCalled();
+    });
+
     it("settled by another payment after \"Confirm and email member\": the refund message still reaches the officer", async () => {
       stubFetch({ ok: true, body: { success: true, status: "PAID", charged: false, duplicateChargeRefunded: true, message: refunded } });
       render(<ConfirmPendingGuestsButton bookingId="b1" hasSavedPaymentMethod savedCardChargeCents={10000} />);
@@ -194,7 +206,7 @@ describe("ConfirmPendingGuestsButton", () => {
     const awaiting = "The saved card needs the cardholder to complete authentication (3D Secure), which cannot be done automatically; the booking stays pending until they do, or until the member saves a different card.";
     it.each([
       ["processing", false, processing, `${processing} This payment was not started by your click, so the member gets their usual confirmation when it completes.`],
-      ["processing", true, processing, `${processing} The member will not be emailed when it completes, unless an officer confirms it again with emailing on.`],
+      ["processing", true, processing, `${processing} The member will not be emailed when it completes, unless it is handed to the member to pay or an officer confirms it again with emailing on.`],
       ["processing", undefined, processing, processing],
       ["requires_action", false, awaiting, `${awaiting} The member gets their usual confirmation once they complete it.`],
       ["requires_action", undefined, awaiting, awaiting],

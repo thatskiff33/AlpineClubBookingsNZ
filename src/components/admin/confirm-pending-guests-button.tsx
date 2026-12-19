@@ -39,7 +39,7 @@ const SETTLED_BY_ANOTHER_UNKNOWN_MESSAGE =
 const PROCESSING_NOT_HELD_SENTENCE =
   "This payment was not started by your click, so the member gets their usual confirmation when it completes.";
 const PROCESSING_HELD_SENTENCE =
-  "The member will not be emailed when it completes, unless an officer confirms it again with emailing on.";
+  "The member will not be emailed when it completes, unless it is handed to the member to pay or an officer confirms it again with emailing on.";
 const AWAITING_MEMBER_NOT_HELD_SENTENCE = "The member gets their usual confirmation once they complete it.";
 const FINALISATION_HELD_SENTENCE = "The member will not be emailed when the booking is finalised.";
 const FINALISATION_NOT_HELD_SENTENCE =
@@ -207,7 +207,10 @@ export function ConfirmPendingGuestsButton({
         const confirmed = noEmails
           ? "Pending guests confirmed. Emails are off for this booking, so nothing was sent."
           : choiceSentence(settledByAnother ? "settled-by-another" : "settled", ok.notifyChoiceHeld) ?? "Pending guests confirmed.";
-        toast.success(settledByAnother && ok.message ? `${confirmed} ${ok.message}` : confirmed);
+        const shown = settledByAnother && ok.message ? `${confirmed} ${ok.message}` : confirmed;
+        // #5681: a duplicate charge that was not refunded (kept, or its refund failed) is for an admin to check.
+        if (ok.duplicateChargeRefunded === false) toast.warning(shown);
+        else toast.success(shown);
         router.refresh();
         return;
       }

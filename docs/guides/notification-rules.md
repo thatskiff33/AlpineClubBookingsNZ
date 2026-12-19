@@ -99,8 +99,9 @@ happens to the member's email too (#5681):
   duplicate was kept for an admin to check), the officer is told that that
   payment's own rules decided.
 - **The charge is still processing**: the officer is told whether the member
-  will be emailed when it completes, and that an officer can still confirm it
-  again with emailing on.
+  will be emailed when it completes. A "do not email" choice still gives way
+  if the charge fails and is handed to the member to pay, or an officer
+  confirms it again with emailing on.
 - **The card needs the member's bank approval**: once the booking is handed
   back, the officer is told the member gets their usual confirmation when they
   complete it.
