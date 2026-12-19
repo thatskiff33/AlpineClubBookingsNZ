@@ -44,6 +44,7 @@
 import { Client } from "pg";
 
 import {
+  APPEND_ONLY_RELATIONS,
   buildDatabaseRolesSql,
   CONNECTION_STRING_UNSAFE_PASSWORD,
   DEFAULT_DATABASE_ROLE_NAMES,
@@ -214,7 +215,8 @@ async function run(
     [
       `[provision-database-roles] Provisioned on ${info.databaseName}: migration role "${info.names.migrator}" (owns the schema), application role "${info.names.app}", audit-retention role "${info.names.auditRetention}".`,
       "  Re-checked inside the same transaction: none is a superuser or a member of a wider role,",
-      "  and the application role cannot UPDATE or DELETE the booking ledger or the audit log.",
+      `  and the application role cannot UPDATE or DELETE any of the ${APPEND_ONLY_RELATIONS.length} append-only relations`,
+      "  (records corrected by adding a row, never by rewriting one; the list is APPEND_ONLY_RELATIONS in src/lib/database-roles.ts).",
       "",
       "  To switch the Compose stack over (blue/green, DEPLOYMENT.md \"Least-privilege database roles\"),",
       "  set these in .env with the passwords you supplied, then deploy (postgres:5432 is the",
