@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 
 import { type ChipTone } from "@/lib/chip-tones";
-import { refundMethodWording } from "@/lib/payment-status-display";
+import { CARD_REFUND_WORDING, OTHER_REFUND_WORDING } from "@/lib/payment-status-display";
 
 export function xeroStateLabel(state: string) {
   switch (state) {
@@ -86,18 +86,15 @@ export function settlementKindChip(kind: string): { tone: ChipTone; icon: Lucide
   }
 }
 
-// ALP-1009: the two refund kinds' words are `refundMethodWording`'s, the same
-// answer the row's refund line reads, so neither says "card" of a payment that
-// was not one.
-const CARD_REFUND = refundMethodWording("STRIPE");
-const OTHER_REFUND = refundMethodWording(null);
-
+// ALP-1009: the two refund kinds' words are the ones `refundMethodWording`
+// gives the row's refund line, keyed here by kind, so neither says "card" of a
+// payment that was not one.
 export function settlementKindLabel(kind: string) {
   switch (kind) {
     case "cardRefund":
-      return CARD_REFUND.chip;
+      return CARD_REFUND_WORDING.chip;
     case "otherRefund":
-      return OTHER_REFUND.chip;
+      return OTHER_REFUND_WORDING.chip;
     case "accountCredit":
       return "Account credit";
     case "mixed":
@@ -116,9 +113,9 @@ export function settlementFilterLabel(filter: string): string {
     case "all":
       return "All settlements";
     case "cardRefund":
-      return CARD_REFUND.filter;
+      return CARD_REFUND_WORDING.filter;
     case "otherRefund":
-      return OTHER_REFUND.filter;
+      return OTHER_REFUND_WORDING.filter;
     default:
       return settlementKindLabel(filter);
   }

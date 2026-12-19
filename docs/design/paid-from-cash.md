@@ -141,9 +141,11 @@ helpers and count each obligation once. The deduction order is:
    line, its filter option and the settlement kind all ask it. Any other
    refund reads "Refunded" or "Partially Refunded" ("Credit Issued + Refund"
    or "Partial Credit + Refund" beside cancellation credit), chip and line
-   "Refund", filter "Refund (not to card)", kind `otherRefund`. Its sentence
-   lists what the club may have done, because a paid Internet Banking
-   payment reaches a refund status in six ways, and none is a card:
+   "Refund or credit", filter "Refund or credit (not to card)", kind
+   `otherRefund`. The list line has no sentence beside it and may be an
+   edit's credit or a credit note, so it says "or credit". The badge's
+   sentence lists what the club may have done, because a paid Internet
+   Banking payment reaches a refund status in six ways, and none is a card:
 
    1. a member's own cancellation, forced to account credit
       (`forcedCancelRefundMethod`, `createCancellationCredit`);
@@ -168,7 +170,8 @@ helpers and count each obligation once. The deduction order is:
    `cancellationSettlement.refundToOriginalMethodCents` keeps its name; and
    two lines outside the badge still print that figure in the old words, the
    booking page's Cancellation Outcome card ("Returned to original payment
-   method") and Finance > Refund Requests ("To card").
+   method") and Finance > Refund Requests ("To card"), queued as Sekreton
+   ALP-1016.
 
    The rule decides the headline only when no payment event names an amount.
    When one does, the headline tells that event's story even if the payment

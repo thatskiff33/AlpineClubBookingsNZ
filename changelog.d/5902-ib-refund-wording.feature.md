@@ -6,11 +6,12 @@
   It now reads "Refunded" or "Partially Refunded" ("Credit Issued + Refund" or
   "Partial Credit + Refund" beside cancellation credit), with a sentence
   saying it was not refunded to a card. On Finance > Payments its Settlement
-  chip and line read "Refund", and the Settlement filter has a new option,
-  "Refund (not to card)". Card payments keep "Refunded to Card" and "Card
-  refund".
+  chip and line read "Refund or credit", and the Settlement filter has a new
+  option, "Refund or credit (not to card)". Card payments keep "Refunded to
+  Card" and "Card refund".
 - **For AI apps and saved links:** the payments list's and diagnostics'
   `settlementKind` value `cardRefund` now means a card payment's refund only;
-  any other payment's refund is the new value `otherRefund`. A saved
-  `?settlement=cardRefund` link no longer lists Internet Banking refunds; use
-  `?settlement=otherRefund` for those. Nothing to do after upgrading.
+  any other payment's refund is the new value `otherRefund`, and the AI app's
+  `list_payments` description now says so. There is no deploy step, but after
+  upgrading a saved `settlement=cardRefund` link or AI-app query returns card
+  payments only: use `settlement=otherRefund` for Internet Banking refunds.

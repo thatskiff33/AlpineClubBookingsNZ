@@ -1,5 +1,7 @@
 import type { PaymentSource } from "@prisma/client";
 
+import { CARD_PAYMENT_SOURCE } from "@/lib/payment-source";
+
 import {
   isCancellationCreditRestoreRow,
   type CreditRestoreEvidence,
@@ -204,9 +206,6 @@ export function refundedCentsReturned(payment: { refundedAmountCents: number; pa
   return payment.paymentTaken ? payment.refundedAmountCents : 0;
 }
 
-/** The one source a refund can go back to a card from. */
-const CARD_PAYMENT_SOURCE = "STRIPE" satisfies PaymentSource;
-
 /**
  * ALP-1009: THE ONE TEST of whether a payment's refund went back to a card
  * (`INV-SSOT`). Only a Stripe payment is refunded to a card. A paid Internet
@@ -216,9 +215,10 @@ const CARD_PAYMENT_SOURCE = "STRIPE" satisfies PaymentSource;
  * and so no card refund. The badge, the payments list's chip, line and filter
  * label, and the settlement kind all ask it.
  *
- * The enum's member is spelt as a checked literal, not `PaymentSource.STRIPE`:
- * the payments page is a client component, and a runtime `@prisma/client`
- * import would pull the client into the browser bundle.
+ * The card source is `CARD_PAYMENT_SOURCE` from the client-safe leaf
+ * `payment-source.ts`, not `PaymentSource.STRIPE`: the payments page is a
+ * client component, and a runtime `@prisma/client` import would pull the
+ * client into the browser bundle.
  */
 export function refundWentToCard(source: PaymentSource | null): boolean {
   return source === CARD_PAYMENT_SOURCE;
@@ -231,8 +231,19 @@ export interface RefundMethodWording {
   filter: string;
 }
 
-const CARD_REFUND_WORDING: RefundMethodWording = { chip: "Card refund", line: "Card refund", filter: "Card refund" };
-const OTHER_REFUND_WORDING: RefundMethodWording = { chip: "Refund", line: "Refund", filter: "Refund (not to card)" };
+/** The list's words for a card payment's refund (settlement kind `cardRefund`). */
+export const CARD_REFUND_WORDING: RefundMethodWording = { chip: "Card refund", line: "Card refund", filter: "Card refund" };
+/**
+ * The list's words for any other payment's refund (settlement kind
+ * `otherRefund`). It may be an edit's account credit or a Xero credit note
+ * with no money moving, and the list line has no sentence beside it, so it
+ * says "Refund or credit", the page's "Refunded / Credited" vocabulary.
+ */
+export const OTHER_REFUND_WORDING: RefundMethodWording = {
+  chip: "Refund or credit",
+  line: "Refund or credit",
+  filter: "Refund or credit (not to card)",
+};
 
 /** ALP-1009: how the payments list names a refund of a payment from `source`, by `refundWentToCard`. */
 export function refundMethodWording(source: PaymentSource | null): RefundMethodWording {
