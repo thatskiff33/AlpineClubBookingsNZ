@@ -1,0 +1,34 @@
+{
+  "extends": "./tsconfig.test.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "pretty": false
+  },
+  "include": [],
+  "files": [
+    "node_modules/next/types/global.d.ts",
+    "src/lib/email/core.ts",
+    "src/lib/email/admin-alerts-shared.ts",
+    "src/lib/__tests__/send-email-token-link-types.test.ts",
+    "src/lib/__tests__/member-guest-consent-request-email.test.ts",
+    "src/lib/__tests__/member-guest-request-withdrawn-email.test.ts",
+    "src/lib/__tests__/membership-payment-recorded-email.test.ts",
+    "src/lib/__tests__/notices-email.test.ts",
+    "src/lib/__tests__/organiser-extra-invoice-email.test.ts",
+    "src/lib/__tests__/payment-link-expiry-email-override-zone.test.ts",
+    "src/lib/__tests__/phase6a-notifications.test.ts",
+    "src/lib/__tests__/phase6b-notifications.test.ts",
+    "src/lib/__tests__/pre-arrival-checkout-chore-note.test.ts",
+    "src/lib/__tests__/promo-change-not-applied.test.ts",
+    "src/lib/__tests__/school-attendee-token-threading.test.ts",
+    "src/lib/__tests__/ses-feedback-named-message.test.ts",
+    "src/lib/__tests__/whole-lodge-guest-names-reminder-email.test.ts",
+    "src/lib/email/__tests__/admin-alert-audience.test.ts",
+    "src/lib/email/__tests__/admin-alerts-membership.test.ts",
+    "src/lib/email/__tests__/admin-alerts-split-settlement.test.ts",
+    "src/lib/email/__tests__/admin-booking-request-quote-accepted-alert.test.ts",
+    "src/lib/email/__tests__/admin-daily-digest-server-version.test.ts",
+    "src/lib/email/__tests__/admin-group-joiner-started-stay-alert.test.ts",
+    "src/lib/email/__tests__/admin-internet-banking-started-stay-alert.test.ts"
+  ]
+}

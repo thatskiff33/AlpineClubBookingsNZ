@@ -12,10 +12,10 @@ import {
   prepareEmailMessage,
   type EmailTemplateData,
 } from "@/lib/email-message-renderer";
-import {
+import type {
   TOKEN_LINK_TEMPLATES,
-  type TokenLink,
-  type TokenLinkTemplateName,
+  TokenLink,
+  TokenLinkTemplateName,
 } from "@/lib/email-token-links";
 import {
   getActiveEmailSuppression,
@@ -250,6 +250,8 @@ async function alertAdminsOfFailClosedWithhold(params: {
  */
 type HasBrand<V> = [Extract<V, TokenLink>] extends [never] ? false : true;
 
+type IsNever<T> = [T] extends [never] ? true : false;
+
 type LinkKeyOf<N extends TokenLinkTemplateName> =
   (typeof TOKEN_LINK_TEMPLATES)[N]["link"];
 
@@ -257,17 +259,29 @@ type LinkKeyOf<N extends TokenLinkTemplateName> =
  * A `TokenLink` constituent is `never` unless every name in `N` is a
  * `TOKEN_LINK_TEMPLATES` key and the property is a link key shared by all of
  * them. `[N] extends […]` stops a union from distributing, which would accept
- * the link when only one arm is a token-link email. Plain `string` stays
- * allowed, so a composed `ical` block and a stored renderer bag still
- * type-check.
+ * the link when only one arm is a token-link email. A `string` index key is
+ * refused before the link-key test, because `[LinkKeyOf<N>] extends [string]`
+ * is true. A `string` or `any` name is refused first (`string extends N`);
+ * `never` is refused next, because it satisfies the token-link name test.
+ * Plain `string` stays allowed in the data, so a composed `ical` block and a
+ * stored renderer bag still type-check.
+ *
+ * A property typed `any` is also refused: `HasBrand<any>` is true, so the
+ * property becomes `never`. An `any` value could hide a link.
  */
 type CheckedData<N extends string, D> = {
   [K in keyof D]: HasBrand<D[K]> extends true
-    ? [N] extends [TokenLinkTemplateName]
-      ? [LinkKeyOf<N>] extends [K]
-        ? D[K]
-        : never
-      : never
+    ? string extends N
+      ? never
+      : IsNever<N> extends true
+        ? never
+        : string extends K
+          ? never
+          : [N] extends [TokenLinkTemplateName]
+            ? [LinkKeyOf<N>] extends [K]
+              ? D[K]
+              : never
+            : never
     : D[K];
 };
 
@@ -281,11 +295,27 @@ type CheckedData<N extends string, D> = {
  *
  * `sendEmail`'s `templateName` is `N`, not `N | "unknown"`: the latter lets a
  * union that includes `"unknown"` infer `N` as the other arm and accept a
- * token link. The default `"unknown" as N` keeps the parameter typed as `N`.
+ * token link. The type default and the runtime default are both `"unknown"`
+ * and must stay the same; `"unknown" as N` keeps the parameter typed as `N`.
+ *
+ * `D` defaults to `never`, not `EmailTemplateData`. An explicit type argument
+ * such as `sendEmail<"waitlist-offer">` stops inference of `D`, and the wide
+ * bag would then accept a `TokenLink` because the brand is a subtype of
+ * `string`.
  */
 export type SendTemplateData<N extends string, D> = NoInfer<D> & CheckedData<N, D>;
 
-export async function sendEmail<N extends string = "unknown", D extends EmailTemplateData = EmailTemplateData>({
+/**
+ * A `string` that is not a `TokenLink`. `subject`, `text`, `to` and
+ * `logRecipient` use this so a branded link cannot be passed there. `html`
+ * cannot: a template literal holding the link widens to `string`.
+ */
+export type UnbrandedEmailString = string & { readonly __tokenLink?: never };
+
+export async function sendEmail<
+  N extends string = "unknown",
+  D extends EmailTemplateData = never,
+>({
   to,
   subject,
   html,
@@ -301,14 +331,12 @@ export async function sendEmail<N extends string = "unknown", D extends EmailTem
   onAttemptLogged,
   onceEverClaim,
 }: {
-  to: string;
-  subject: string;
+  to: UnbrandedEmailString;
+  subject: UnbrandedEmailString;
   html: string;
-  text?: string;
-  templateName?: N;
-  templateData?: SendTemplateData<N, D>;
+  text?: UnbrandedEmailString;
   attachments?: EmailAttachment[];
-  logRecipient?: string;
+  logRecipient?: UnbrandedEmailString;
   // Lodge whose identity this message carries (multi-lodge phase 8);
   // omitted/null resolves the club's default lodge identity.
   lodgeId?: string | null;
@@ -327,6 +355,18 @@ export async function sendEmail<N extends string = "unknown", D extends EmailTem
   // is sent exclusively by the retry worker and must carry such an identity.
   | { deferDelivery: true; idempotencyKey: string }
   | { deferDelivery?: false; idempotencyKey?: string }
+) & (
+  // An omitted name is sent as "unknown". Checking that arm as `N` would let
+  // `sendEmail<"password-reset", { resetUrl: TokenLink }>` accept a link the
+  // runtime then sends under "unknown".
+  | {
+      templateName: N;
+      templateData?: SendTemplateData<N, D>;
+    }
+  | {
+      templateName?: undefined;
+      templateData?: SendTemplateData<"unknown", D>;
+    }
 )): Promise<EmailSendOutcome> {
   // Backstop for the render gate (#2900). Callers build `html` inside
   // `renderEmailHtml()`, so the palette is normally loaded before this line —

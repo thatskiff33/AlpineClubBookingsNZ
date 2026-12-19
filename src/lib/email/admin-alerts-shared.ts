@@ -24,7 +24,11 @@ import {
   recordAdminAlertDeliveryEscalation,
   type AdminAlertRecipientDeliveryOutcome,
 } from "@/lib/email-admin-alert-escalation";
-import { sendEmail, type SendTemplateData } from "./core";
+import {
+  sendEmail,
+  type SendTemplateData,
+  type UnbrandedEmailString,
+} from "./core";
 import { handLostHandoversToTheRetryJob } from "./handover";
 import { isLeftForTheEmailRetryJob } from "./send-outcome";
 import {
@@ -114,13 +118,17 @@ export async function getAdminAlertEmails(
     .map((admin) => admin.email);
 }
 
-/** What one admin alert says. */
-type AdminAlertContent<D extends EmailTemplateData = EmailTemplateData> = {
-  subject: string;
-  html: string;
-  templateData?: SendTemplateData<string, D>;
-  attachments?: EmailAttachment[];
-};
+type AlertTemplateData<Input> = Input extends { templateData?: infer D }
+  ? NonNullable<D> extends EmailTemplateData
+    ? NonNullable<D>
+    : never
+  : Input extends { build: () => Promise<infer Content> }
+    ? Content extends { templateData?: infer D }
+      ? NonNullable<D> extends EmailTemplateData
+        ? NonNullable<D>
+        : never
+      : never
+    : never;
 
 /**
  * Send an email to all active admins who opted into the alert category, and
@@ -134,12 +142,33 @@ type AdminAlertContent<D extends EmailTemplateData = EmailTemplateData> = {
  * to. Either way the result is the same.
  */
 export async function sendToAdmins<
-  D extends EmailTemplateData = EmailTemplateData,
->(
-  input: {
+  Input extends {
     templateName: string;
     preferenceKey: AdminNotificationPreferenceKey;
-  } & (AdminAlertContent<D> | { build: () => Promise<AdminAlertContent<D>> }),
+  } & (
+    | {
+        subject: UnbrandedEmailString;
+        html: string;
+        templateData?: EmailTemplateData;
+        attachments?: EmailAttachment[];
+        build?: never;
+      }
+    | {
+        build: () => Promise<{
+          subject: UnbrandedEmailString;
+          html: string;
+          templateData?: EmailTemplateData;
+          attachments?: EmailAttachment[];
+        }>;
+      }
+  ),
+>(
+  input: Input & {
+    templateData?: SendTemplateData<string, AlertTemplateData<Input>>;
+    build?: () => Promise<{
+      templateData?: SendTemplateData<string, AlertTemplateData<Input>>;
+    }>;
+  },
 ): Promise<AdminAlertRecipientsResult> {
   const { templateName, preferenceKey } = input;
   const delivery = await shouldSendAdminSystemEmail({ templateName });
@@ -161,20 +190,25 @@ export async function sendToAdmins<
   const emails = await getAdminAlertEmails(preferenceKey);
   // An empty audience sends nothing, so a builder is not called for it; the
   // delivery half still answers its own empty result.
-  const content: AdminAlertContent<D> =
-    "build" in input
+  const content =
+    "build" in input && input.build
       ? emails.length === 0
         ? { subject: "", html: "" }
         : await input.build()
-      : input;
+      : {
+          subject: input.subject,
+          html: input.html,
+          templateData: input.templateData,
+          attachments: input.attachments,
+        };
   return sendAdminAlertTo({
     emails,
     subject: content.subject,
     html: content.html,
     templateName,
     preferenceKey,
-    templateData: content.templateData,
-    attachments: content.attachments,
+    templateData: "templateData" in content ? content.templateData : undefined,
+    attachments: "attachments" in content ? content.attachments : undefined,
   });
 }
 
@@ -188,7 +222,15 @@ export async function sendToAdmins<
  * separate from `sendToAdmins` rather than a flag on it.
  */
 export async function sendAdminAlertTo<
-  D extends EmailTemplateData = EmailTemplateData,
+  Input extends {
+    emails: string[];
+    subject: UnbrandedEmailString;
+    html: string;
+    templateName: string;
+    preferenceKey: AdminNotificationPreferenceKey;
+    templateData?: EmailTemplateData;
+    attachments?: EmailAttachment[];
+  },
 >({
   emails,
   subject,
@@ -197,14 +239,8 @@ export async function sendAdminAlertTo<
   preferenceKey,
   templateData,
   attachments,
-}: {
-  emails: string[];
-  subject: string;
-  html: string;
-  templateName: string;
-  preferenceKey: AdminNotificationPreferenceKey;
-  templateData?: SendTemplateData<string, D>;
-  attachments?: EmailAttachment[];
+}: Input & {
+  templateData?: SendTemplateData<string, AlertTemplateData<Input>>;
 }): Promise<AdminAlertRecipientsResult> {
   // A FAILED row is replayed only when it kept its body (`core.ts`); a
   // sensitive template's does not, and goes to the review queue instead.
@@ -439,18 +475,21 @@ async function resolveClubSupportMailbox(): Promise<string> {
  * reason.
  */
 export async function sendUnmuteableAdminAlert<
-  D extends EmailTemplateData = EmailTemplateData,
+  Input extends {
+    subject: UnbrandedEmailString;
+    html: string;
+    templateName: string;
+    templateData?: EmailTemplateData;
+    requirement: AdminAccessRequirement;
+  },
 >({
   subject,
   html,
   templateName,
   templateData,
   requirement,
-}: {
-  subject: string;
-  html: string;
-  templateName: string;
-  templateData?: SendTemplateData<string, D>;
+}: Input & {
+  templateData?: SendTemplateData<string, AlertTemplateData<Input>>;
   /** The area whose editors own the work this alert reports. */
   requirement: AdminAccessRequirement;
 }): Promise<UnmuteableAdminAlertOutcome> {
