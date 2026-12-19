@@ -148,7 +148,7 @@ describe("R05 at a card refund door", () => {
     const root = (await postHandBackObligation(t.db.tx, context, { bookingId: t.id, taskId: "check-task", amountCents: 8_000, origin: "APP", debtorRead: "booking-row" }))!;
     await postHandBackPayment(t.db.tx, context, { bookingId: t.id, taskId: "check-task", cents: 3_000, account: "BANK", fundingTransactionIds: [row.id], actorMemberId: OFFICER, debtorRead: "booking-row" });
     await expect(withdrawRefundObligation(t.db.tx, context, { bookingId: t.id, scope: "hand-back", id: "check-task", reason: "too late",
-      senderKeyPrefix: "hand-back-credit:check-task" })).rejects.toBeInstanceOf(MemberMoneyPlanError);
+      senderKeyPrefix: "hand-back-credit:check-task" })).rejects.toThrow(/is already paid in part/);
     expect(t.reversed(root)).toBe(false);
     expect(t.family(root).paid).toBe(3_000);
   });
@@ -161,7 +161,7 @@ describe("R05 at a card refund door", () => {
     const root = (await postHandBackObligation(t.db.tx, context, { bookingId: t.id, taskId: "check-task", amountCents: 8_000, origin: "APP", debtorRead: "booking-row" }))!;
     await t.reserve(row, { scope: "hand-back", id: "check-task" }, "other_key", 8_000);
     await expect(withdrawRefundObligation(t.db.tx, context, { bookingId: t.id, scope: "hand-back", id: "check-task", reason: "dismissed",
-      senderKeyPrefix: "hand-back-dismiss:check-task" })).rejects.toBeInstanceOf(MemberMoneyPlanError);
+      senderKeyPrefix: "hand-back-dismiss:check-task" })).rejects.toThrow(/is reserved by another sender \(other_key\)/);
     expect(t.release("other_key")).toBeNull();
     expect(t.reversed(root)).toBe(false);
   });
