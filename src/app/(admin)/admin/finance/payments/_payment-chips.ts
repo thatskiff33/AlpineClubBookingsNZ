@@ -9,6 +9,7 @@ import {
   Clock,
   CreditCard,
   FileText,
+  Landmark,
   MinusCircle,
   Receipt,
   Wallet,
@@ -17,6 +18,7 @@ import {
 } from "lucide-react";
 
 import { type ChipTone } from "@/lib/chip-tones";
+import { refundMethodWording } from "@/lib/payment-status-display";
 
 export function xeroStateLabel(state: string) {
   switch (state) {
@@ -65,6 +67,10 @@ export function settlementKindChip(kind: string): { tone: ChipTone; icon: Lucide
   switch (kind) {
     case "cardRefund":
       return { tone: "info", icon: CreditCard };
+    // ALP-1009: a refund not made to a card shares the refund hue; its icon
+    // and label tell it apart.
+    case "otherRefund":
+      return { tone: "info", icon: Landmark };
     case "accountCredit":
       return { tone: "cat3", icon: Wallet };
     case "mixed":
@@ -80,10 +86,18 @@ export function settlementKindChip(kind: string): { tone: ChipTone; icon: Lucide
   }
 }
 
+// ALP-1009: the two refund kinds' words are `refundMethodWording`'s, the same
+// answer the row's refund line reads, so neither says "card" of a payment that
+// was not one.
+const CARD_REFUND = refundMethodWording("STRIPE");
+const OTHER_REFUND = refundMethodWording(null);
+
 export function settlementKindLabel(kind: string) {
   switch (kind) {
     case "cardRefund":
-      return "Card refund";
+      return CARD_REFUND.chip;
+    case "otherRefund":
+      return OTHER_REFUND.chip;
     case "accountCredit":
       return "Account credit";
     case "mixed":
@@ -93,5 +107,19 @@ export function settlementKindLabel(kind: string) {
     case "none":
     default:
       return "None";
+  }
+}
+
+/** The Settlement filter's option for each `settlementFilters` value: the chip's label, with the non-card refund spelt out. */
+export function settlementFilterLabel(filter: string): string {
+  switch (filter) {
+    case "all":
+      return "All settlements";
+    case "cardRefund":
+      return CARD_REFUND.filter;
+    case "otherRefund":
+      return OTHER_REFUND.filter;
+    default:
+      return settlementKindLabel(filter);
   }
 }

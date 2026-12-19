@@ -135,9 +135,37 @@ helpers and count each obligation once. The deduction order is:
    figure. The diagnostics evidence derives its settlement kind the same
    way, and reports the stored mirror beside money returned.
 
-   A stated limit, tracked as ALP-1008: a paid Internet Banking payment
-   refunded on cancellation is still badged "Refunded to Card" or
-   "Partially Refunded to Card", though the money went back by bank transfer.
+   Only a card payment's refund names the card (ALP-1009). One test,
+   `refundWentToCard` (`payment-status-display.ts`), decides it from the
+   payment's source, and the badge, the list's Settlement chip, its refund
+   line, its filter option and the settlement kind all ask it. Any other
+   refund reads "Refunded" or "Partially Refunded" ("Credit Issued + Refund"
+   or "Partial Credit + Refund" beside cancellation credit), chip and line
+   "Refund", filter "Refund (not to card)", kind `otherRefund`. Its sentence
+   lists what the club may have done, because a paid Internet Banking
+   payment reaches a refund status in six ways, and none is a card:
+
+   1. a member's own cancellation, forced to account credit
+      (`forcedCancelRefundMethod`, `createCancellationCredit`);
+   2. a cancellation of an organiser-paid, hand-marked or disputed booking:
+      a hand-back paid by bank transfer or in cash when its task completes
+      (`resolveManualRefundTask`, `applyLocalRefundAllocation`);
+   3. an edit's reduction: a hand-back (`raiseEditRefundHandBackIfOwed`) or
+      account credit (`createBookingModificationCredit`), whose
+      `BOOKING_MODIFICATION_REFUND` row stays in the refund remainder;
+   4. an approved refund request: a hand-back (`raiseRefundRequestHandBack`);
+   5. a group organiser's bank hand-back
+      (`group-settlement-mirror-hand-back.ts`);
+   6. a Xero recount from credit notes (`xero-refunded-columns.ts`,
+      `unproven-unrefund.ts`). A credit note can lower what is owed with no
+      money moving, so the sentence never says the money was "returned".
+
+   A viewer kept from the owner's credit still reads "Settled on
+   Cancellation" and its one sentence, whatever the source. Stated limits:
+   bank transfer and cash are not told apart (ALP-991); a card payment the
+   treasurer refunded another way, or given edit-reduction credit, still
+   reads "Refunded to Card"; the AI-app field
+   `cancellationSettlement.refundToOriginalMethodCents` keeps its name.
 
    The rule decides the headline only when no payment event names an amount.
    When one does, the headline tells that event's story even if the payment
