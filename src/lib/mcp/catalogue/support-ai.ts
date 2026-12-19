@@ -69,7 +69,7 @@ export const SUPPORT_AI_MCP_ACTIONS: readonly McpAction[] = [
     id: "get_ai_diagnostics_readiness",
     title: "Check whether AI Diagnostics is ready",
     summary:
-      "Officer: whether the AI Diagnostics module can answer questions (`ready`), and if not, why (`blockers`): the module switch (null when it could not be read), the dedicated key's state, the monthly budget, and the database role's state. Never sends a key or connection detail.",
+      "Officer: whether the AI Diagnostics module can answer questions (`ready`), and if not, why (`blockers`): the module switch (null when it could not be read), the dedicated key's state and the monthly budget. Beside that verdict, and never part of it: the read-only database role's state, when a deploy last set it up, and whether record lookups are limited (`recordLookups`, null when they are not). Never sends a key or connection detail.",
     method: "GET",
     path: "/api/admin/ai-diagnostics/readiness",
     kind: "read",

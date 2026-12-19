@@ -18,6 +18,7 @@ import {
   type AdminPermissionArea,
   type AdminPermissionMatrix,
 } from "@/lib/admin-permissions";
+import { DIAGNOSTICS_RECORD_LOOKUP_LIMIT_DESCRIPTIONS } from "@/lib/ai-diagnostics-blockers";
 
 import { authorizeDiagnosticsToolCall } from "../authorize";
 import {
@@ -39,6 +40,7 @@ import {
   DIAGNOSTICS_MEMBERSHIP_CORRELATION_TOOL_ID,
   DIAGNOSTICS_SUPPORT_CORRELATION_TOOLS,
 } from "../packs/support-correlation";
+import { DIAGNOSTICS_READINESS_TOOL_ID } from "../packs/support-system";
 import { DIAGNOSTICS_SUBSTRATE_PROBE_TOOL_ID } from "../registry";
 import { renderToolResultEvidenceBlock } from "../render";
 import { createDiagnosticsToolSession } from "../session";
@@ -55,6 +57,18 @@ vi.mock("../audit", () => ({
   recordDiagnosticsToolAudit: vi.fn(),
 }));
 vi.mock("@/lib/observability-bridge", () => ({ reportAiError: vi.fn() }));
+
+// The readiness entry's own read, doubled so a `server_owned` tool can be run
+// through the real gate chain here (ALP-944). PARTIAL for the same reason as the
+// usage mock below: other modules read this one's constants at import time.
+const readinessMocks = vi.hoisted(() => ({
+  getDiagnosticsReadiness: vi.fn(),
+}));
+vi.mock("@/lib/ai-diagnostics-config", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/ai-diagnostics-config")),
+  readDiagnosticsModuleFlag: vi.fn(async () => true),
+  getDiagnosticsReadiness: readinessMocks.getDiagnosticsReadiness,
+}));
 
 let meteringHealthy = true;
 vi.mock("@/lib/ai-diagnostics-usage", async (importOriginal) => {
@@ -102,6 +116,7 @@ function databaseReady(): void {
     ok: true,
     pool: FAKE_POOL,
     roleName: "ai_diagnostics_ro",
+    provisioned: null,
   });
 }
 
@@ -471,6 +486,64 @@ describe("invokeDiagnosticsTool — every gate fails closed (#2374)", () => {
       expect(runQueryMock).not.toHaveBeenCalled();
     },
   );
+
+  // ALP-944 (the owner decisions are quoted in the ADR-007 addendum; how the
+  // refusal lands is this work's design). The read-only database role refuses
+  // ONE record lookup at a time, with a reason an operator can act on, and it
+  // refuses nothing else: an entry that reads no record through that role still
+  // answers, which is how the product says what is wrong with the role at all.
+  describe.each([
+    "database_not_configured",
+    "database_role_unsafe",
+    "database_grants_missing",
+  ] as const)("while the read-only database role is %s", (reason) => {
+    beforeEach(() => {
+      getDatabaseMock.mockResolvedValue({ ok: false, reason });
+      readinessMocks.getDiagnosticsReadiness.mockResolvedValue({
+        ready: true,
+        moduleEnabled: true,
+        keyState: "saved",
+        monthlyBudgetCents: 5_000,
+        databaseState: "not_configured",
+        databaseProvisioned: null,
+        recordLookups: reason,
+        blockers: [],
+      });
+    });
+
+    it("refuses a record lookup per call, naming the role and the deploy that repairs it", async () => {
+      const result = await invoke();
+      expect(result.status).toBe("error");
+      if (result.status !== "error") return;
+      expect(result.reason).toBe(reason);
+      // The one wording source: the sentence the status page shows for this
+      // state, then what it means for this call.
+      expect(result.message).toContain(
+        DIAGNOSTICS_RECORD_LOOKUP_LIMIT_DESCRIPTIONS[reason],
+      );
+      expect(result.message).toMatch(/read-only database role/);
+      expect(result.message).toMatch(/next deploy/);
+      expect(result.message).toMatch(/record lookup was not run/);
+      expect(runQueryMock).not.toHaveBeenCalled();
+      expect(lastAudit().audit.failureReason).toBe(reason);
+    });
+
+    it("still runs a server-owned entry, which reports the limit instead of hitting it", async () => {
+      const result = await invoke({ toolId: DIAGNOSTICS_READINESS_TOOL_ID });
+      expect(result.status).toBe("ok");
+      if (result.status !== "ok") return;
+      expect(result.rows).toEqual([
+        expect.objectContaining({
+          readinessState: "ready",
+          blockerCodes: "none",
+          recordLookups: reason,
+        }),
+      ]);
+      // Gate 6 does not govern this entry: the role was never asked for.
+      expect(getDatabaseMock).not.toHaveBeenCalled();
+      expect(runQueryMock).not.toHaveBeenCalled();
+    });
+  });
 
   it("refuses when the read fails or times out, recording the duration", async () => {
     runQueryMock.mockResolvedValue({ ok: false, durationMs: 5_001, timedOut: true });

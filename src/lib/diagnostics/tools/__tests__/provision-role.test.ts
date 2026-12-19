@@ -15,6 +15,7 @@ import { statementColumnReads } from "@/lib/__tests__/helpers/diagnostics-statem
 
 import {
   buildAiDiagnosticsRoleSql,
+  buildCanWriteRelationSql,
   DEFAULT_AI_DIAGNOSTICS_ROLE_NAME,
   FORBIDDEN_PREDEFINED_ROLES,
   isSupportedProvisionIdentifier,
@@ -23,6 +24,10 @@ import {
   SELECT_GRANTS,
   SUPPORTED_IDENTIFIER_DESCRIPTION,
 } from "../provision-role";
+import {
+  formatAiDiagnosticsProvisionNote,
+  parseAiDiagnosticsProvisionNote,
+} from "../provision-note";
 import { DIAGNOSTICS_TOOLS } from "../registry";
 
 const base = {
@@ -448,6 +453,82 @@ describe("AI Diagnostics SELECT-only role provisioning SQL (#2374, ADR-007)", ()
   it("defaults to a role name that is not the application role", () => {
     expect(DEFAULT_AI_DIAGNOSTICS_ROLE_NAME).toBe("ai_diagnostics_ro");
     expect(DEFAULT_AI_DIAGNOSTICS_ROLE_NAME).not.toBe("tac");
+  });
+});
+
+describe("the note a deploy leaves on the role (ALP-944)", () => {
+  const at = new Date("2026-06-30T21:15:00.000Z");
+
+  it("writes no COMMENT when no note is given, so a hand-run leaves any note as it was", () => {
+    expect(buildAiDiagnosticsRoleSql(base).join("\n")).not.toContain("COMMENT ON ROLE");
+  });
+
+  it("writes the note as a quoted literal on the role being provisioned, and changes nothing else", () => {
+    const note = formatAiDiagnosticsProvisionNote({ at, release: "release-944" });
+    const without = buildAiDiagnosticsRoleSql(base);
+    const withNote = buildAiDiagnosticsRoleSql({ ...base, provisionNote: note });
+    const added = withNote.filter((statement) => !without.includes(statement));
+    expect(added).toEqual([
+      `COMMENT ON ROLE "ai_diagnostics_ro" IS 'ai_diagnostics_provisioned at=2026-06-30T21:15:00.000Z release=release-944';`,
+    ]);
+    expect(withNote.filter((statement) => statement !== added[0])).toEqual(without);
+  });
+
+  it("round-trips through the parser", () => {
+    const note = formatAiDiagnosticsProvisionNote({ at, release: "release-944" });
+    expect(parseAiDiagnosticsProvisionNote(note)).toEqual({
+      at: "2026-06-30T21:15:00.000Z",
+      release: "release-944",
+    });
+  });
+
+  it.each([undefined, "", "has space", "quote'd", "x".repeat(65), "semi;colon"])(
+    "records the release as unknown rather than write %j into SQL",
+    (release) => {
+      const note = formatAiDiagnosticsProvisionNote({ at, release });
+      expect(note).toBe(
+        "ai_diagnostics_provisioned at=2026-06-30T21:15:00.000Z release=unknown",
+      );
+      expect(parseAiDiagnosticsProvisionNote(note)).toEqual({
+        at: "2026-06-30T21:15:00.000Z",
+        release: null,
+      });
+    },
+  );
+
+  it.each([
+    null,
+    undefined,
+    42,
+    "",
+    "set up by hand",
+    "ai_diagnostics_provisioned at=yesterday release=r1",
+    "ai_diagnostics_provisioned at=2026-13-45T99:99:99.000Z release=r1",
+    // Dates `Date.parse` accepts by rolling them forward, which the AI
+    // Diagnostics page's own date formatting refuses by throwing.
+    "ai_diagnostics_provisioned at=2026-02-30T00:00:00.000Z release=r1",
+    "ai_diagnostics_provisioned at=2026-06-30T24:00:00.000Z release=r1",
+    "ai_diagnostics_provisioned at=2026-06-30T21:15:00.000Z release=r1 and a password",
+    " ai_diagnostics_provisioned at=2026-06-30T21:15:00.000Z release=r1",
+    "ai_diagnostics_provisioned at=2026-06-30T21:15:00.000Z release=<script>",
+  ])("reads %j as no note at all", (value) => {
+    expect(parseAiDiagnosticsProvisionNote(value)).toBeNull();
+  });
+});
+
+describe("buildCanWriteRelationSql", () => {
+  it("asks about all four table-level writes and both column-level ones", () => {
+    const sql = buildCanWriteRelationSql("current_user", "c.oid");
+    for (const privilege of ["INSERT", "UPDATE", "DELETE", "TRUNCATE"]) {
+      expect(sql).toContain(
+        `pg_catalog.has_table_privilege(current_user, c.oid, '${privilege}')`,
+      );
+    }
+    for (const privilege of ["INSERT", "UPDATE"]) {
+      expect(sql).toContain(
+        `pg_catalog.has_any_column_privilege(current_user, c.oid, '${privilege}')`,
+      );
+    }
   });
 });
 

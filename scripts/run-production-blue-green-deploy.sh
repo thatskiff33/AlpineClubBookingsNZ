@@ -2798,6 +2798,118 @@ SQL
   fi
 }
 
+# AI Diagnostics' read-only database role, created or repaired on every deploy
+# (ALP-944; owner decision of 18 Dec 2026, in the ADR-007 addendum). Runs in the
+# migrate container straight after the migrations, so the role holds this
+# release's grants before the new colour starts and nobody has to remember a
+# second command.
+#
+# IT NEVER FAILS A DEPLOY. AI Diagnostics is an optional helper; a database user
+# that may not create roles, or a line in .env this step will not act on, is a
+# line under the completion banner and the role's state on the AI Diagnostics
+# page, never a stopped release. So the container's exit code is read, not
+# obeyed: this function always returns 0. AI_DIAGNOSTICS_DB_PROVISION=off
+# (or false, 0, no; any case) in .env switches the step off altogether.
+#
+# NO SECRET ON A COMMAND LINE OR IN THE LOG. The three connection strings are
+# exported inside a subshell and named to Docker with bare `-e NAME`, the way
+# DEPLOYMENT.md provisions the application roles, so no password is in an
+# argument list and none is left exported for a later step. Every line this
+# function prints is written here; the script it runs prints one line of its own
+# and never a connection string (scripts/diagnostics/provision-ai-diagnostics-role.ts).
+#
+# THE APP'S CONNECTION IS READ, NOT REBUILT. The role's password is derived
+# from the application's, so the script must be handed the DATABASE_URL the new
+# colour will hold, and whatever AI_DIAGNOSTICS_DATABASE_URL it will hold too.
+# Both come from the render step 3 took (`resolved_service_env_value`, #4275):
+# Compose has already applied `${APP_DB_USER:-tac}`, the password default, a
+# value exported in the deploy's shell and any overlay, so this step and the app
+# cannot disagree about which connection string is in use.
+#
+# TEMPORARY: provisioning revokes it from PUBLIC (the only way to deny it to the
+# new role) and grants it back to the roles named here: the operator, the
+# application and migration roles src/lib/database-roles.ts gives it to, and any
+# an operator lists in AI_DIAGNOSTICS_DB_PRESERVE_TEMP_ROLES in .env.
+provision_ai_diagnostics_role() {
+  local switch
+  local db_password
+  local app_url
+  local explicit_url
+  local release
+  local preserve
+  local extra_preserve
+  local role
+  local status=0
+  local still_works="Everything else is deployed and working, and AI Diagnostics still answers questions that need no record lookup; the AI Diagnostics page shows the role's state."
+  local switch_off="To stop this step, set AI_DIAGNOSTICS_DB_PROVISION=off in .env."
+
+  switch="$(compose_env_file_value AI_DIAGNOSTICS_DB_PROVISION 2>/dev/null || true)"
+  switch="$(printf '%s' "$switch" | tr '[:upper:]' '[:lower:]')"
+  case "$switch" in
+    off | false | 0 | no)
+      printf '  %s\n' "AI Diagnostics: the read-only database role is left as it is (AI_DIAGNOSTICS_DB_PROVISION=off in .env)."
+      return 0
+      ;;
+    "") ;;
+    *)
+      # Not echoed: a value from .env is printed by name only, never as written.
+      printf '  %s\n' "AI Diagnostics: AI_DIAGNOSTICS_DB_PROVISION in .env is not off, false, 0 or no, so the deploy sets up the read-only role as usual."
+      ;;
+  esac
+
+  db_password="$(compose_env_file_value DB_PASSWORD 2>/dev/null || true)"
+  extra_preserve="$(compose_env_file_value AI_DIAGNOSTICS_DB_PRESERVE_TEMP_ROLES 2>/dev/null || true)"
+  app_url="$(resolved_service_env_value "$TARGET_SERVICE" DATABASE_URL 2>/dev/null || true)"
+  explicit_url="$(resolved_service_env_value "$TARGET_SERVICE" AI_DIAGNOSTICS_DATABASE_URL 2>/dev/null || true)"
+  release="$(resolve_expected_release 2>/dev/null || true)"
+
+  preserve="tac"
+  local -a extra_roles=()
+  IFS=',' read -r -a extra_roles <<< "$extra_preserve" || true
+  for role in \
+    "$(compose_env_file_value APP_DB_USER 2>/dev/null || true)" \
+    "$(compose_env_file_value MIGRATION_DB_USER 2>/dev/null || true)" \
+    "${extra_roles[@]}"; do
+    role="${role// /}"
+    [ -n "$role" ] || continue
+    case ",${preserve}," in
+      *",${role},"*) ;;
+      *) preserve="${preserve},${role}" ;;
+    esac
+  done
+
+  (
+    export AI_DIAGNOSTICS_PROVISION_DATABASE_URL="postgresql://tac:${db_password}@postgres:5432/tacbookings"
+    export AI_DIAGNOSTICS_APP_DATABASE_URL="$app_url"
+    export AI_DIAGNOSTICS_DATABASE_URL="$explicit_url"
+    export AI_DIAGNOSTICS_DB_PRESERVE_TEMP_ROLES="$preserve"
+    export RELEASE_ID="$release"
+    docker compose --profile "$MIGRATE_SERVICE" run --rm \
+      -e AI_DIAGNOSTICS_PROVISION_DATABASE_URL \
+      -e AI_DIAGNOSTICS_APP_DATABASE_URL \
+      -e AI_DIAGNOSTICS_DATABASE_URL \
+      -e AI_DIAGNOSTICS_DB_PRESERVE_TEMP_ROLES \
+      -e RELEASE_ID \
+      "$MIGRATE_SERVICE" \
+      ./node_modules/.bin/tsx scripts/diagnostics/provision-ai-diagnostics-role.ts --deploy
+  ) || status=$?
+
+  case "$status" in
+    0) ;;
+    3)
+      record_warmup_warning "AI Diagnostics: the read-only database role was not set up, because the deploy's database user may not create roles or change their grants. ${still_works} To set the role up by hand, see docs/ai-diagnostics/deployment.md. ${switch_off}"
+      ;;
+    4)
+      record_warmup_warning "AI Diagnostics: the read-only database role was left alone, because of what AI_DIAGNOSTICS_DATABASE_URL names (the step's own line above says what). ${still_works} Remove that line from .env, and unset it if it is exported in the deploy's shell, to let the deploy create and look after the role itself. ${switch_off}"
+      ;;
+    *)
+      record_warmup_warning "AI Diagnostics: the read-only database role could not be set up (the step ended with status ${status}; its own line above says why, if it got that far). ${still_works} The next deploy tries again. ${switch_off}"
+      ;;
+  esac
+
+  return 0
+}
+
 verify_prisma_migration_status() {
   local status_output
 
@@ -4193,6 +4305,7 @@ docker compose --profile "$MIGRATE_SERVICE" run --rm "$MIGRATE_SERVICE"
 verify_prisma_migration_status
 info "Prisma migration status reports the database is up to date."
 verify_least_privilege_role_grants
+provision_ai_diagnostics_role
 
 step "14/20" "Starting target web service"
 docker compose up -d --force-recreate "$TARGET_SERVICE"
