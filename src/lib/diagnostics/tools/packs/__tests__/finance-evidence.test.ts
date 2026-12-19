@@ -81,6 +81,7 @@ const { prismaMock, txMock, globalClientReads, recordingWindow } = vi.hoisted(
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 
 import { netCollectedCaptureEvidenceSelect } from "@/lib/additional-ledger-gap";
+import { objectKeysAndLeaves } from "@/lib/__tests__/support/object-keys-and-leaves";
 import { prisma } from "@/lib/prisma";
 
 import {
@@ -1053,5 +1054,35 @@ describe("booking finance state is read-only AT THE DATABASE (#2786)", () => {
     // A refusal must not leave the recorder armed, or the next invocation would
     // count this file's own fixture wiring as an escaped read.
     expect(recordingWindow.open).toBe(false);
+  });
+});
+
+// ALP-1010: the Finance > Payments row and the booking page show the applied
+// credit a cancellation did not return. The diagnostics finance state does
+// not: the lane's choice, the more private and reversible option, not an
+// owner decision. Here $50.00 was applied and $18.63 restored, so $31.37 was
+// kept; neither the evidence row nor the tool's output carries it.
+describe("booking finance state: no kept-credit figure (ALP-1010)", () => {
+  it("carries no kept key and no kept figure, in the row or the tool's output", async () => {
+    setup({
+      booking: { status: "CANCELLED" },
+      payment: { capturedLedgerRows: 1 },
+      appliedCreditLedgerCents: 5_000,
+      cancellationCredits: [
+        {
+          amountCents: 1_863,
+          description: `Credit restored from cancelled booking ${BOOKING_ID}`,
+          type: "CANCELLATION_REFUND",
+          restoredFromBookingId: BOOKING_ID,
+        } as { amountCents: number; description: string; type: string },
+      ],
+    });
+    const row = await readRow();
+
+    for (const output of [row, projectFinanceState(row)]) {
+      const { keys, leaves } = objectKeysAndLeaves(output);
+      expect(keys.filter((key) => /kept/i.test(key))).toEqual([]);
+      expect(leaves).not.toContain(3_137);
+    }
   });
 });
