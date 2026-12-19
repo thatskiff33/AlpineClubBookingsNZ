@@ -42,7 +42,10 @@
  *   CONCURRENCY_RACE_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:55442/concurrency_race_1881 \
  *     pnpm exec vitest run src/lib/__tests__/ai-diagnostics-select-only-role.realdb.test.ts
  */
+import { spawnSync } from "node:child_process";
+import { createHash, createHmac, pbkdf2Sync } from "node:crypto";
 import { readFileSync } from "node:fs";
+import path from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -77,6 +80,42 @@ const GROUP_LIKE_ROLE = "aid5_probe_group_like";
  * reach the case where the sweep silently strips nothing.
  */
 const DEPLOYER_ROLE = "aid5_probe_deployer";
+
+/**
+ * The role the DEPLOY makes when `.env` names none (ALP-944): the shipped default
+ * name, because that is the name the app derives its own connection string for.
+ * Safe here for the same reason every role above is: this cluster is a throwaway.
+ */
+const DEPLOY_ROLE = "ai_diagnostics_ro";
+/** A role an operator named themselves in `AI_DIAGNOSTICS_DATABASE_URL`. */
+const DEPLOY_EXPLICIT_ROLE = "aid944_explicit_ro";
+/**
+ * The deploy-step passwords share no 8-character run with any role name, because
+ * the no-secret check below looks for every such run of a password in the output,
+ * and the output is SUPPOSED to name the role.
+ */
+const DEPLOY_EXPLICIT_PASSWORD = "aid944-0wn-r0le-pw-not-a-secret";
+/**
+ * Stands in for the application's own database role. It HAS a password, which the
+ * scratch superuser URL need not: the deploy derives the diagnostics password from
+ * the application's, so there has to be one to derive from.
+ */
+const DEPLOY_APP_ROLE = "aid944_app_like";
+const DEPLOY_APP_PASSWORD = "aid944-app-password-not-a-secret";
+/** A deploy database user that may NOT create roles: a managed-database operator. */
+const DEPLOY_WEAK_OPERATOR_ROLE = "aid944_no_createrole";
+const DEPLOY_WEAK_OPERATOR_PASSWORD = "aid944-operator-password-not-a-secret";
+/** A role with an attribute no diagnostics role may hold, named by mistake. */
+const DEPLOY_ELEVATED_ROLE = "aid944_elevated";
+const DEPLOY_ELEVATED_PASSWORD = "aid944-t00-much-pw-not-a-secret";
+/** An existing login other roles belong to (a shared reporting login), named by mistake. */
+const DEPLOY_SHARED_ROLE = "aid944_shared_reports";
+const DEPLOY_SHARED_PASSWORD = "aid944-shared-pw-not-a-secret";
+/** A member of it, who would inherit whatever it was granted. */
+const DEPLOY_SHARED_MEMBER = "aid944_analyst";
+/** A group role (NOLOGIN), named by mistake. */
+const DEPLOY_GROUP_ROLE = "aid944_group_nologin";
+const DEPLOY_GROUP_PASSWORD = "aid944-group-pw-not-a-secret";
 
 function quoteTestRoleIdentifier(value: string): string {
   return `"${value.replaceAll('"', '""')}"`;
@@ -538,6 +577,19 @@ describe("diagnostics privilege proof DB safety guard (#2374)", () => {
         // This is the known-password role; failure to remove it fails the suite.
         await cleanupStep(`remove ${TEST_ROLE}`, () => removeRole(TEST_ROLE));
         for (const role of [APP_LIKE_ROLE, GROUP_LIKE_ROLE, DEPLOYER_ROLE]) {
+          await cleanupStep(`remove ${role}`, () => removeRole(role));
+        }
+        // The deploy-step roles (ALP-944). Every one has a known password too.
+        for (const role of [
+          DEPLOY_ROLE,
+          DEPLOY_EXPLICIT_ROLE,
+          DEPLOY_ELEVATED_ROLE,
+          DEPLOY_SHARED_MEMBER,
+          DEPLOY_SHARED_ROLE,
+          DEPLOY_GROUP_ROLE,
+          DEPLOY_WEAK_OPERATOR_ROLE,
+          DEPLOY_APP_ROLE,
+        ]) {
           await cleanupStep(`remove ${role}`, () => removeRole(role));
         }
         await cleanupStep("close isolated cleanup connection", async () => {
@@ -2443,5 +2495,589 @@ describe("diagnostics privilege proof DB safety guard (#2374)", () => {
       const code = await sqlStateAsRole("SELECT pg_catalog.pg_sleep(30)");
       expect(code).toBe(QUERY_CANCELED);
     }, 40_000);
+
+    // ---------------------------------------------------------------------
+    // 10. The deploy's own provisioning step (ALP-944)
+    // ---------------------------------------------------------------------
+
+    /**
+     * Everything above provisions the role by calling `buildAiDiagnosticsRoleSql`
+     * with a password this suite chose. A deploy does neither: it runs
+     * `scripts/diagnostics/provision-ai-diagnostics-role.ts --deploy` in the migrate
+     * container, which works the password out from the application's own, and the
+     * running app works out the same one to log in with. So this block runs THAT
+     * script, as a child process, and then asks the app's own modules whether they
+     * can use what it left behind. No cleanup of its own: the roles it makes are
+     * removed with the others, by the suite's one cleanup above.
+     */
+    describe("created and repaired by the deploy (ALP-944)", () => {
+      let appUrl: string;
+      let hostAndDatabase: string;
+
+      interface DeployRun {
+        status: number | null;
+        /** Trimmed, split on newlines: the contract is ONE line. */
+        lines: string[];
+        output: string;
+      }
+
+      function runDeployStep(env: Record<string, string>): DeployRun {
+        const result = spawnSync(
+          path.join(process.cwd(), "node_modules/.bin/tsx"),
+          ["scripts/diagnostics/provision-ai-diagnostics-role.ts", "--deploy"],
+          {
+            cwd: process.cwd(),
+            encoding: "utf8",
+            timeout: 90_000,
+            // A CLEAN environment, as the migrate container's is: nothing this
+            // process set for the tests above (`AI_DIAGNOSTICS_DATABASE_URL`
+            // names the suite's own role) may reach the script by inheritance.
+            // The cast is for the type alone: Next declares `NODE_ENV` as
+            // always present, and this environment deliberately has none.
+            env: {
+              PATH: process.env.PATH ?? "",
+              HOME: process.env.HOME ?? "",
+              ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
+              ...env,
+            } as unknown as NodeJS.ProcessEnv,
+          },
+        );
+        const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
+        return {
+          status: result.status,
+          lines: output
+            .split("\n")
+            .map((line) => line.trim())
+            .filter((line) => line.length > 0),
+          output,
+        };
+      }
+
+      /** What a deploy passes: the operator's URL, the app's, and a release. */
+      function deployEnv(
+        release: string,
+        overrides: Record<string, string> = {},
+      ): Record<string, string> {
+        return {
+          AI_DIAGNOSTICS_PROVISION_DATABASE_URL: RACE_DB_URL,
+          AI_DIAGNOSTICS_APP_DATABASE_URL: appUrl,
+          AI_DIAGNOSTICS_DB_PRESERVE_TEMP_ROLES: `${adminRole},${DEPLOY_APP_ROLE}`,
+          RELEASE_ID: release,
+          ...overrides,
+        };
+      }
+
+      /** Every 8-character run of a secret, so a truncated echo is caught too. */
+      function expectNoSecret(output: string, secrets: readonly string[]): void {
+        for (const secret of secrets) {
+          expect(secret.length).toBeGreaterThanOrEqual(8);
+          for (let start = 0; start + 8 <= secret.length; start += 1) {
+            expect(output).not.toContain(secret.slice(start, start + 8));
+          }
+        }
+      }
+
+      async function roleExists(role: string): Promise<boolean> {
+        const found = await admin.query(
+          `SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = $1`,
+          [role],
+        );
+        return found.rows.length === 1;
+      }
+
+      /**
+       * Whether `password` is the one PostgreSQL holds for `role`, worked out HERE
+       * from RFC 5802 rather than by asking the script or the app: the stored
+       * verifier is `SCRAM-SHA-256$<iterations>:<salt>$<StoredKey>:<ServerKey>`,
+       * and StoredKey is SHA-256(HMAC(PBKDF2(password, salt, iterations),
+       * "Client Key")). This is the proof that survives a cluster whose
+       * `pg_hba.conf` trusts loopback, where a login succeeds with any password.
+       */
+      async function serverHoldsPassword(
+        role: string,
+        password: string,
+      ): Promise<boolean> {
+        const stored = await admin.query(
+          `SELECT rolpassword FROM pg_catalog.pg_authid WHERE rolname = $1`,
+          [role],
+        );
+        const verifier = String(stored.rows[0]?.rolpassword ?? "");
+        const parts = /^SCRAM-SHA-256\$(\d+):([^$]+)\$([^:]+):(.+)$/.exec(verifier);
+        if (!parts) return false;
+        const salted = pbkdf2Sync(
+          password,
+          Buffer.from(parts[2], "base64"),
+          Number(parts[1]),
+          32,
+          "sha256",
+        );
+        const clientKey = createHmac("sha256", salted)
+          .update("Client Key")
+          .digest();
+        return (
+          createHash("sha256").update(clientKey).digest("base64") === parts[3]
+        );
+      }
+
+      /** Everything about a role a second deploy must leave exactly as it was. */
+      async function describeRole(role: string): Promise<unknown> {
+        const attributes = await admin.query(
+          `SELECT rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls,
+                  rolinherit, rolcanlogin, rolconnlimit, rolconfig
+           FROM pg_catalog.pg_roles WHERE rolname = $1`,
+          [role],
+        );
+        const relations = await admin.query(
+          `SELECT table_schema, table_name, privilege_type
+           FROM information_schema.role_table_grants WHERE grantee = $1
+           ORDER BY 1, 2, 3`,
+          [role],
+        );
+        const columns = await admin.query(
+          `SELECT table_schema, table_name, column_name, privilege_type
+           FROM information_schema.column_privileges WHERE grantee = $1
+           ORDER BY 1, 2, 3, 4`,
+          [role],
+        );
+        const database = await admin.query(
+          `SELECT pg_catalog.has_database_privilege($1, current_database(), 'CONNECT')   AS connect,
+                  pg_catalog.has_database_privilege($1, current_database(), 'TEMPORARY') AS temporary,
+                  pg_catalog.has_database_privilege($1, current_database(), 'CREATE')    AS create_in_database,
+                  pg_catalog.has_schema_privilege($1, 'public', 'USAGE')                 AS schema_usage,
+                  pg_catalog.has_schema_privilege($1, 'public', 'CREATE')                AS schema_create,
+                  (SELECT count(*)::int FROM pg_catalog.pg_auth_members edge
+                   JOIN pg_catalog.pg_roles member ON member.oid = edge.member
+                   WHERE member.rolname = $1)                                            AS memberships`,
+          [role],
+        );
+        return {
+          attributes: attributes.rows,
+          relations: relations.rows,
+          columns: columns.rows,
+          database: database.rows,
+        };
+      }
+
+      async function noteOf(role: string): Promise<string | null> {
+        const note = await admin.query(
+          `SELECT pg_catalog.shobj_description(oid, 'pg_authid') AS note
+           FROM pg_catalog.pg_roles WHERE rolname = $1`,
+          [role],
+        );
+        return (note.rows[0]?.note as string | null | undefined) ?? null;
+      }
+
+      /** One statement as `url`'s role: its SQLSTATE, or null when it ran. */
+      async function sqlStateAs(url: string, sql: string): Promise<string | null> {
+        const client = new PgClientCtor({ connectionString: url });
+        await client.connect();
+        try {
+          // Strip the read-only default so a refusal proves the GRANT layer, for
+          // the reason `sqlStateAsRole` above gives.
+          await client.query("SET default_transaction_read_only = off");
+          await client.query(sql);
+          return null;
+        } catch (err) {
+          const code =
+            typeof err === "object" && err !== null && "code" in err
+              ? String((err as { code?: unknown }).code ?? "")
+              : "";
+          return code || "unknown";
+        } finally {
+          await client.end().catch(() => {});
+        }
+      }
+
+      /**
+       * Run `fn` as the running app would see the deployment: `DATABASE_URL` is the
+       * application role's, and `AI_DIAGNOSTICS_DATABASE_URL` is whatever `.env`
+       * says, usually nothing. The suite's own values are put back afterwards.
+       */
+      async function asTheApp<T>(
+        explicitUrl: string | null,
+        fn: () => Promise<T>,
+      ): Promise<T> {
+        const before = {
+          app: process.env.DATABASE_URL,
+          diagnostics: process.env.AI_DIAGNOSTICS_DATABASE_URL,
+        };
+        process.env.DATABASE_URL = appUrl;
+        if (explicitUrl === null) delete process.env.AI_DIAGNOSTICS_DATABASE_URL;
+        else process.env.AI_DIAGNOSTICS_DATABASE_URL = explicitUrl;
+        await closeDiagnosticsDatabase();
+        try {
+          return await fn();
+        } finally {
+          await closeDiagnosticsDatabase();
+          process.env.DATABASE_URL = before.app;
+          process.env.AI_DIAGNOSTICS_DATABASE_URL = before.diagnostics;
+        }
+      }
+
+      beforeAll(async () => {
+        const parsed = new URL(RACE_DB_URL);
+        hostAndDatabase = `${parsed.host}/${encodeURIComponent(databaseName)}`;
+        appUrl = `postgresql://${DEPLOY_APP_ROLE}:${DEPLOY_APP_PASSWORD}@${hostAndDatabase}?connection_limit=10&pool_timeout=10`;
+
+        // A run that died before the suite's cleanup may have left these behind.
+        for (const role of [
+          DEPLOY_ROLE,
+          DEPLOY_EXPLICIT_ROLE,
+          DEPLOY_ELEVATED_ROLE,
+          DEPLOY_SHARED_MEMBER,
+          DEPLOY_SHARED_ROLE,
+          DEPLOY_GROUP_ROLE,
+          DEPLOY_WEAK_OPERATOR_ROLE,
+          DEPLOY_APP_ROLE,
+        ]) {
+          if (!(await roleExists(role))) continue;
+          await admin.query(`DROP OWNED BY ${quoteTestRoleIdentifier(role)}`);
+          await admin.query(`DROP ROLE ${quoteTestRoleIdentifier(role)}`);
+        }
+        await admin.query(
+          `CREATE ROLE ${quoteTestRoleIdentifier(DEPLOY_APP_ROLE)} LOGIN PASSWORD '${DEPLOY_APP_PASSWORD}'`,
+        );
+        await admin.query(
+          `CREATE ROLE ${quoteTestRoleIdentifier(DEPLOY_WEAK_OPERATOR_ROLE)} LOGIN NOCREATEROLE PASSWORD '${DEPLOY_WEAK_OPERATOR_PASSWORD}'`,
+        );
+        await admin.query(
+          `CREATE ROLE ${quoteTestRoleIdentifier(DEPLOY_ELEVATED_ROLE)} LOGIN CREATEDB PASSWORD '${DEPLOY_ELEVATED_PASSWORD}'`,
+        );
+        await admin.query(
+          `CREATE ROLE ${quoteTestRoleIdentifier(DEPLOY_SHARED_ROLE)} LOGIN PASSWORD '${DEPLOY_SHARED_PASSWORD}'`,
+        );
+        await admin.query(`CREATE ROLE ${quoteTestRoleIdentifier(DEPLOY_SHARED_MEMBER)} NOLOGIN`);
+        await admin.query(
+          `GRANT ${quoteTestRoleIdentifier(DEPLOY_SHARED_ROLE)} TO ${quoteTestRoleIdentifier(DEPLOY_SHARED_MEMBER)}`,
+        );
+        await admin.query(
+          `CREATE ROLE ${quoteTestRoleIdentifier(DEPLOY_GROUP_ROLE)} NOLOGIN PASSWORD '${DEPLOY_GROUP_PASSWORD}'`,
+        );
+      }, 60_000);
+
+      it("makes the role the app's default name, so nothing has to be written in .env", async () => {
+        const { DEFAULT_AI_DIAGNOSTICS_ROLE_NAME } = await import(
+          "@/lib/diagnostics/tools/provision-role"
+        );
+        expect(DEPLOY_ROLE).toBe(DEFAULT_AI_DIAGNOSTICS_ROLE_NAME);
+      });
+
+      it("reports exit 3 and leaves nothing behind when the deploy's database user may not create roles", async () => {
+        const publicTemporaryBefore = await admin.query(
+          `SELECT pg_catalog.has_database_privilege('public', current_database(), 'TEMPORARY') AS temp`,
+        );
+        const run = runDeployStep(
+          deployEnv("release-no-createrole", {
+            AI_DIAGNOSTICS_PROVISION_DATABASE_URL: `postgresql://${DEPLOY_WEAK_OPERATOR_ROLE}:${DEPLOY_WEAK_OPERATOR_PASSWORD}@${hostAndDatabase}`,
+          }),
+        );
+
+        expect(run.status).toBe(3);
+        expect(run.lines).toHaveLength(1);
+        expect(run.lines[0]).toMatch(/may not create roles/);
+        expectNoSecret(run.output, [
+          DEPLOY_WEAK_OPERATOR_PASSWORD,
+          DEPLOY_APP_PASSWORD,
+        ]);
+
+        // One transaction: the refusal took the whole attempt with it.
+        expect(await roleExists(DEPLOY_ROLE)).toBe(false);
+        const publicTemporaryAfter = await admin.query(
+          `SELECT pg_catalog.has_database_privilege('public', current_database(), 'TEMPORARY') AS temp`,
+        );
+        expect(publicTemporaryAfter.rows[0]?.temp).toBe(
+          publicTemporaryBefore.rows[0]?.temp,
+        );
+      }, 120_000);
+
+      it("sets nothing up, and says so, when the app's DATABASE_URL names another database than the deploy's", async () => {
+        // The deploy's connection is fixed to the stack's own database; an app
+        // pointed elsewhere would look up records in a database without the role.
+        const run = runDeployStep(
+          deployEnv("release-other-database", {
+            AI_DIAGNOSTICS_APP_DATABASE_URL: `postgresql://${DEPLOY_APP_ROLE}:${DEPLOY_APP_PASSWORD}@${hostAndDatabase}_elsewhere`,
+          }),
+        );
+
+        expect(run.status).toBe(1);
+        expect(run.lines).toHaveLength(1);
+        expect(run.lines[0]).toMatch(/not set up\. The application's DATABASE_URL names another/);
+        expectNoSecret(run.output, [DEPLOY_APP_PASSWORD]);
+        expect(await roleExists(DEPLOY_ROLE)).toBe(false);
+      }, 120_000);
+
+      it("creates the role from nothing, and a second deploy leaves identical grants", async () => {
+        expect(await roleExists(DEPLOY_ROLE)).toBe(false);
+
+        const first = runDeployStep(deployEnv("release-alp-944-a"));
+        expect(first.lines).toEqual([
+          `AI Diagnostics read-only role ${DEPLOY_ROLE}: created.`,
+        ]);
+        expect(first.status).toBe(0);
+        const afterFirst = await describeRole(DEPLOY_ROLE);
+
+        const second = runDeployStep(deployEnv("release-alp-944-b"));
+        expect(second.lines).toEqual([
+          `AI Diagnostics read-only role ${DEPLOY_ROLE}: re-checked and repaired.`,
+        ]);
+        expect(second.status).toBe(0);
+        expect(await describeRole(DEPLOY_ROLE)).toEqual(afterFirst);
+
+        // Only what the deploy records about itself moved on.
+        expect(await noteOf(DEPLOY_ROLE)).toMatch(/release=release-alp-944-b$/);
+
+        // And it repairs: a grant somebody added by hand is gone after a deploy.
+        await admin.query(
+          `GRANT SELECT ON public.${UNGRANTED_TABLE} TO ${quoteTestRoleIdentifier(DEPLOY_ROLE)}`,
+        );
+        expect(await describeRole(DEPLOY_ROLE)).not.toEqual(afterFirst);
+        const third = runDeployStep(deployEnv("release-alp-944-b"));
+        expect(third.status).toBe(0);
+        expect(await describeRole(DEPLOY_ROLE)).toEqual(afterFirst);
+
+        for (const run of [first, second, third]) {
+          expectNoSecret(run.output, [DEPLOY_APP_PASSWORD]);
+          expect(run.output).not.toMatch(/postgres(ql)?:\/\//);
+          expect(run.output).not.toMatch(/SCRAM-SHA-256/);
+        }
+      }, 240_000);
+
+      it("lets the app log in with a password it worked out itself, and pass its own check", async () => {
+        await asTheApp(null, async () => {
+          const { resolveDiagnosticsDatabaseConfig, checkDiagnosticsDatabaseReadiness } =
+            await import("@/lib/diagnostics/tools/database");
+
+          // Nothing in `.env`: the app's side of the bargain is derivation alone.
+          const config = resolveDiagnosticsDatabaseConfig();
+          expect(config.ok).toBe(true);
+          if (!config.ok) return;
+          expect(config.roleName).toBe(DEPLOY_ROLE);
+          const derived = new URL(config.url);
+          expect(`${derived.host}${derived.pathname}`).toBe(hostAndDatabase);
+
+          // The password the APP derived is the one the DEPLOY stored, and it is
+          // not the application's own.
+          const derivedPassword = decodeURIComponent(derived.password);
+          expect(derivedPassword).not.toBe(DEPLOY_APP_PASSWORD);
+          expect(derivedPassword.length).toBeGreaterThanOrEqual(32);
+          expect(await serverHoldsPassword(DEPLOY_ROLE, derivedPassword)).toBe(
+            true,
+          );
+          expect(await serverHoldsPassword(DEPLOY_ROLE, DEPLOY_APP_PASSWORD)).toBe(
+            false,
+          );
+
+          // The script never printed it either.
+          const again = runDeployStep(deployEnv("release-alp-944-b"));
+          expect(again.status).toBe(0);
+          expectNoSecret(again.output, [derivedPassword, DEPLOY_APP_PASSWORD]);
+
+          // A real login, as that role and no other.
+          const client = new PgClientCtor({ connectionString: config.url });
+          await client.connect();
+          try {
+            const who = await client.query("SELECT current_user AS role");
+            expect(who.rows[0]?.role).toBe(DEPLOY_ROLE);
+          } finally {
+            await client.end().catch(() => {});
+          }
+
+          // The app's OWN verdict, from the one check readiness and every record
+          // lookup share: verified, with nothing refused, and what the deploy did.
+          const readiness = await checkDiagnosticsDatabaseReadiness();
+          expect(readiness).toEqual({
+            state: "verified",
+            roleName: DEPLOY_ROLE,
+            recordLookups: null,
+            provisioned: {
+              at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
+              release: "release-alp-944-b",
+            },
+          });
+          const handle = await getDiagnosticsDatabase();
+          expect(handle.ok).toBe(true);
+        });
+      }, 120_000);
+
+      it("keeps ADR-007's least privilege exactly, on the role the deploy made", async () => {
+        const role = await admin.query(
+          `SELECT rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls, rolinherit, rolcanlogin
+           FROM pg_catalog.pg_roles WHERE rolname = $1`,
+          [DEPLOY_ROLE],
+        );
+        expect(role.rows[0]).toEqual({
+          rolsuper: false,
+          rolcreatedb: false,
+          rolcreaterole: false,
+          rolreplication: false,
+          rolbypassrls: false,
+          rolinherit: false,
+          rolcanlogin: true,
+        });
+
+        // The grants are the declared allowlist and nothing else: SELECT only.
+        const privileges = await admin.query(
+          `SELECT DISTINCT privilege_type FROM information_schema.role_table_grants WHERE grantee = $1
+           UNION
+           SELECT DISTINCT privilege_type FROM information_schema.column_privileges WHERE grantee = $1`,
+          [DEPLOY_ROLE],
+        );
+        expect(privileges.rows.length).toBeGreaterThan(0);
+        expect(privileges.rows).toEqual([{ privilege_type: "SELECT" }]);
+
+        await asTheApp(null, async () => {
+          const { resolveDiagnosticsDatabaseConfig } = await import(
+            "@/lib/diagnostics/tools/database"
+          );
+          const config = resolveDiagnosticsDatabaseConfig();
+          expect(config.ok).toBe(true);
+          if (!config.ok) return;
+
+          // The encrypted credential store, a write, DDL and a TEMP table.
+          expect(
+            await sqlStateAs(config.url, `SELECT 1 FROM public."IntegrationCredential" LIMIT 1`),
+          ).toBe(INSUFFICIENT_PRIVILEGE);
+          expect(
+            await sqlStateAs(
+              config.url,
+              `INSERT INTO public.${GRANTED_TABLE} (id, note) VALUES (944, 'x')`,
+            ),
+          ).toBe(INSUFFICIENT_PRIVILEGE);
+          expect(
+            await sqlStateAs(config.url, "CREATE TABLE public.aid944_ddl (id integer)"),
+          ).toBe(INSUFFICIENT_PRIVILEGE);
+          expect(
+            await sqlStateAs(config.url, "CREATE TEMP TABLE aid944_temp (id integer)"),
+          ).toBe(INSUFFICIENT_PRIVILEGE);
+        });
+
+        // TEMPORARY left PUBLIC, and the roles the deploy names kept it: the
+        // application still creates the temporary tables its migrations use.
+        const temporary = await admin.query(
+          `SELECT pg_catalog.has_database_privilege('public', current_database(), 'TEMPORARY') AS public_temp,
+                  pg_catalog.has_database_privilege($1, current_database(), 'TEMPORARY')        AS app_temp`,
+          [DEPLOY_APP_ROLE],
+        );
+        expect(temporary.rows[0]).toEqual({ public_temp: false, app_temp: true });
+      }, 120_000);
+
+      it("lets the role read the deploy's note about itself, so the status page needs no other connection", async () => {
+        await asTheApp(null, async () => {
+          const { resolveDiagnosticsDatabaseConfig } = await import(
+            "@/lib/diagnostics/tools/database"
+          );
+          const config = resolveDiagnosticsDatabaseConfig();
+          expect(config.ok).toBe(true);
+          if (!config.ok) return;
+          const client = new PgClientCtor({ connectionString: config.url });
+          await client.connect();
+          try {
+            const note = await client.query(
+              `SELECT pg_catalog.shobj_description(r.oid, 'pg_authid') AS note
+               FROM pg_catalog.pg_roles r WHERE r.rolname = current_user`,
+            );
+            expect(String(note.rows[0]?.note)).toMatch(
+              /^ai_diagnostics_provisioned at=\S+ release=release-alp-944-b$/,
+            );
+          } finally {
+            await client.end().catch(() => {});
+          }
+        });
+      }, 60_000);
+
+      it("uses the role and password an operator named in .env instead, and leaves the default role alone", async () => {
+        const explicitUrl = `postgresql://${DEPLOY_EXPLICIT_ROLE}:${DEPLOY_EXPLICIT_PASSWORD}@${hostAndDatabase}`;
+        const defaultRoleBefore = await describeRole(DEPLOY_ROLE);
+        const defaultNoteBefore = await noteOf(DEPLOY_ROLE);
+
+        const run = runDeployStep(
+          deployEnv("release-alp-944-explicit", {
+            AI_DIAGNOSTICS_DATABASE_URL: explicitUrl,
+          }),
+        );
+        expect(run.lines).toEqual([
+          `AI Diagnostics read-only role ${DEPLOY_EXPLICIT_ROLE}: created.`,
+        ]);
+        expect(run.status).toBe(0);
+        expectNoSecret(run.output, [DEPLOY_EXPLICIT_PASSWORD, DEPLOY_APP_PASSWORD]);
+
+        // The password in `.env` is the one stored: nothing was derived.
+        expect(
+          await serverHoldsPassword(DEPLOY_EXPLICIT_ROLE, DEPLOY_EXPLICIT_PASSWORD),
+        ).toBe(true);
+        expect(await describeRole(DEPLOY_EXPLICIT_ROLE)).toEqual(defaultRoleBefore);
+        expect(await describeRole(DEPLOY_ROLE)).toEqual(defaultRoleBefore);
+        expect(await noteOf(DEPLOY_ROLE)).toBe(defaultNoteBefore);
+
+        // And the app, given the same `.env`, uses that role and reports it.
+        await asTheApp(explicitUrl, async () => {
+          const { checkDiagnosticsDatabaseReadiness } = await import(
+            "@/lib/diagnostics/tools/database"
+          );
+          const readiness = await checkDiagnosticsDatabaseReadiness();
+          expect(readiness.state).toBe("verified");
+          expect(readiness.roleName).toBe(DEPLOY_EXPLICIT_ROLE);
+          expect(readiness.provisioned?.release).toBe("release-alp-944-explicit");
+        });
+      }, 120_000);
+
+      it.each([
+        [
+          "another database server",
+          () =>
+            `postgresql://aid944_elsewhere_ro:${DEPLOY_EXPLICIT_PASSWORD}@db.elsewhere.invalid:5432/${encodeURIComponent(databaseName)}`,
+          "aid944_elsewhere_ro",
+        ],
+        [
+          "another database",
+          () =>
+            `postgresql://aid944_elsewhere_ro:${DEPLOY_EXPLICIT_PASSWORD}@${new URL(RACE_DB_URL).host}/some_other_database`,
+          "aid944_elsewhere_ro",
+        ],
+      ] as const)(
+        "skips with exit 4, creating nothing, when .env names %s",
+        async (_label, explicitUrl, role) => {
+          const run = runDeployStep(
+            deployEnv("release-alp-944-elsewhere", {
+              AI_DIAGNOSTICS_DATABASE_URL: explicitUrl(),
+            }),
+          );
+          expect(run.status).toBe(4);
+          expect(run.lines).toHaveLength(1);
+          expect(run.lines[0]).toMatch(/left alone/);
+          expectNoSecret(run.output, [DEPLOY_EXPLICIT_PASSWORD, DEPLOY_APP_PASSWORD]);
+          expect(await roleExists(role)).toBe(false);
+        },
+        120_000,
+      );
+
+      it.each([
+        ["the application's own role", DEPLOY_APP_ROLE, DEPLOY_APP_PASSWORD],
+        [
+          "a role holding an attribute no diagnostics role may hold",
+          DEPLOY_ELEVATED_ROLE,
+          DEPLOY_ELEVATED_PASSWORD,
+        ],
+        ["a login other roles belong to", DEPLOY_SHARED_ROLE, DEPLOY_SHARED_PASSWORD],
+        ["a group role that cannot log in", DEPLOY_GROUP_ROLE, DEPLOY_GROUP_PASSWORD],
+      ] as const)(
+        "never repairs %s into a read-only one because .env named it by mistake",
+        async (_label, role, password) => {
+          const before = await describeRole(role);
+          const run = runDeployStep(
+            deployEnv("release-alp-944-mistake", {
+              AI_DIAGNOSTICS_DATABASE_URL: `postgresql://${role}:${password}@${hostAndDatabase}`,
+            }),
+          );
+          expect(run.status).toBe(4);
+          expect(run.lines).toHaveLength(1);
+          expect(run.lines[0]).toMatch(/left alone/);
+          expectNoSecret(run.output, [password, DEPLOY_APP_PASSWORD]);
+          expect(await describeRole(role)).toEqual(before);
+          expect(await noteOf(role)).toBeNull();
+        },
+        120_000,
+      );
+    });
   },
 );

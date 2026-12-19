@@ -623,12 +623,13 @@ and a model shown one with no state will confidently narrate whichever is most
 plausible:
 
 `not_found` (we looked and there is nothing) · `permission_denied` (the caller was
-not permitted, and nothing inferred it from elsewhere) · `not_configured` (this
-deployment has not set it up) · `evidence_unavailable` (the source could not be
-reached). `result_truncated`, `ambiguous`, `stale`, `indeterminate`,
-`limit_exceeded`, `actor_blocked`, `consent_required`, `personal_details_required`,
-`search_consent_required`, `unsupported`, `not_ready`, `temporarily_unavailable`,
-`provider_check_required` and `tool_failed` complete the list.
+not permitted, and nothing inferred it from elsewhere) · `record_lookups_unavailable`
+(the read-only database role is not ready, so the lookup was not run) ·
+`evidence_unavailable` (the source could not be reached). `result_truncated`,
+`ambiguous`, `stale`, `indeterminate`, `limit_exceeded`, `actor_blocked`,
+`consent_required`, `personal_details_required`, `search_consent_required`,
+`unsupported`, `temporarily_unavailable`, `provider_check_required` and `tool_failed`
+complete the list.
 
 `consent_required` and `search_consent_required` are AID-7a's (#2785);
 `personal_details_required` is ALP-945's. All three are **withheld** evidence, like
@@ -858,11 +859,11 @@ The checklist a reviewer should hold you to:
    field set for every row. A `Date` is not a flat scalar: a SQL entry formats its
    timestamps as text in SQL, and a server-owned one calls `.toISOString()`.
 6. Add the relation's grant to `SELECT_GRANTS` in `provision-role.ts` in the **same**
-   pull request — never a blanket `ALL TABLES IN SCHEMA` grant — and an operator
-   re-provisions as part of that upgrade. Grant **columns**, not the relation, unless
+   pull request — never a blanket `ALL TABLES IN SCHEMA` grant; the deploy that ships
+   it re-provisions the role. Grant **columns**, not the relation, unless
    every column of it is appropriate diagnostics evidence; the runtime self-check
    verifies the granted columns against the allowlist, so a grant that widens to the
-   whole table fails readiness closed.
+   whole table refuses every record lookup, fail closed.
 7. `surfacesPersonalData` is true if any projected field identifies a person. Since
    AID-7a (#2785) that flag is **enforced**, not merely declared. A per-record entry
    that sets it must also declare `personalDetail`

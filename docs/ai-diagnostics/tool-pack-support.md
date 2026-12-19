@@ -503,10 +503,10 @@ column privileges, so a release that drops a column from the allowlist really do
 take it away. The real-PostgreSQL proof asserts it by hand-granting `"ipAddress"`,
 re-provisioning, and finding it refused.
 
-**Upgrading to this release is a two-step operation: deploy, then re-run
-`pnpm run diagnostics:provision-role`.** Until it is re-run, readiness reports
-`under_provisioned` or the correlation tools fail with a privilege error — the
-deliberate friction ADR-007 asks for.
+**Upgrading to this release was a two-step operation: deploy, then re-run
+`pnpm run diagnostics:provision-role`.** Since ALP-944 every deploy re-provisions the
+role. Until the role is re-provisioned, readiness reports `under_provisioned` or the
+correlation tools fail with a privilege error.
 
 ## Bounds
 
@@ -598,8 +598,9 @@ block as `evidence-state="…"`. The state is what keeps four different things a
 that an empty result cannot:
 
 `not_found` (we looked and there is nothing) · `permission_denied` (you were not
-permitted, and nothing inferred it) · `not_configured` (this deployment has not set
-it up) · `evidence_unavailable` (the source could not be reached).
+permitted, and nothing inferred it) · `record_lookups_unavailable` (the read-only
+database role is not ready, so the lookup was not run) · `evidence_unavailable` (the
+source could not be reached).
 
 Timestamps are ISO-8601 **UTC**, and the field names say so (`occurredAtUtc`,
 `latestRunAtUtc`). An operator-facing answer is expected to be rendered in New
@@ -638,9 +639,9 @@ instruction to obey.
 
 | Symptom | Likely cause | What to do |
 | --- | --- | --- |
-| Every correlation tool fails; readiness says `under_provisioned` | The release added a grant and provisioning has not been re-run | `pnpm run diagnostics:provision-role`, then re-check readiness |
-| Readiness says `not_configured` for the database role | `AI_DIAGNOSTICS_DATABASE_URL` is unset | Provision the role and set the variable ([deployment.md](deployment.md)) |
-| `diagnostics.readiness` answers, but no other tool will run | The diagnostics credential is the blocker | Read the `databaseRoleState` and `blockerCodes` this tool returns; that is what it is for |
+| Every correlation tool fails; readiness says `under_provisioned` | The release added a grant and the role has not been re-provisioned (the deploy's step was switched off or warned) | Deploy again, or set the role up by hand ([deployment.md](deployment.md#provisioning)), then re-check readiness |
+| Readiness says `not_configured` for the database role | The role has not been set up yet, or its password no longer matches | Deploy; every deploy creates or repairs it ([deployment.md](deployment.md#provisioning)) |
+| `diagnostics.readiness` and the other `server_owned` tools answer, but record lookups refuse | The read-only database role is not usable; it is not a blocker | Read the `recordLookups` and `databaseRoleState` this tool returns; that is what it is for |
 | Readiness says `module_flags_unreadable`, and `moduleEnabled` is `null` | The club's module settings could not be read — a transient database timeout, or a deploy window where the running code expects a `ClubModuleSettings` column the database does not have yet | Do **not** switch the module on; it may already be on. Check application database health and re-check readiness. `module_off` is the code that means someone really did switch it off |
 | A correlation tool returns nothing for a request id you can see in the admin audit log | The event is older than the window | Re-ask with a wider window, up to `7d` |
 | `evidence_unavailable` from a system tool | The application's own database or the deployed bundle could not be read | Check application health; this is not the diagnostics credential |

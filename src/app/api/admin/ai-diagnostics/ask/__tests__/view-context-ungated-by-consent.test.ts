@@ -65,7 +65,7 @@ vi.mock("@/lib/rate-limit", () => ({
 }));
 vi.mock("@/lib/ai-diagnostics-config", () => ({
   readDiagnosticsModuleFlag: mocks.readModuleFlag,
-  getDiagnosticsReadiness: mocks.readiness,
+  getDiagnosticsAskReadiness: mocks.readiness,
   getOperationalDiagnosticsApiKey: mocks.apiKey,
 }));
 vi.mock("@/lib/ai-diagnostics-usage", async (importOriginal) => ({
@@ -191,7 +191,6 @@ beforeEach(() => {
     moduleEnabled: true,
     keyState: "saved",
     monthlyBudgetCents: 5000,
-    databaseState: "verified",
     blockers: [],
   });
   mocks.apiKey.mockResolvedValue("sk-diagnostics");

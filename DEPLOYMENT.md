@@ -267,7 +267,13 @@ on the next run.
 - **Backups** keep working: the nightly `pg_dump` runs as the application role,
   which can read every table. A dump now carries `OWNER TO tac_migrator` and the
   grants. It restores with them **as the operator** on a cluster where the roles
-  exist. On a new cluster, run step 2 against the empty database first.
+  exist. On a new cluster, run step 2 against the empty database first. A dump also
+  carries grants to `ai_diagnostics_ro`, the
+  [AI Diagnostics read-only role](#ai-diagnostics-read-only-role) every deploy
+  creates, so on a cluster no deploy has run against, create that role first
+  (`CREATE ROLE ai_diagnostics_ro NOLOGIN;` is enough; the next deploy sets it up).
+  Otherwise PostgreSQL refuses those grants, and a restore that stops on the first
+  error stops there.
 - **Restore validation** (the optional shadow database on Admin → Help & system → Database Backups) never
   needs a superuser. Give it a dedicated role that owns only the shadow database:
 
@@ -289,10 +295,14 @@ on the next run.
   the app is split: the application role may not drop the schema, so PostgreSQL
   refuses the restore before anything is touched. Restore as the operator with
   `psql`, on a cluster that has the roles.
-- **AI Diagnostics provisioning** (`pnpm run diagnostics:provision-role`) needs the
-  operator connection. Set `AI_DIAGNOSTICS_PROVISION_DATABASE_URL` to it once
-  `DATABASE_URL` is no longer a superuser. Its `TEMPORARY` revoke no longer affects
-  the migration or application role: provisioning grants both `TEMPORARY` directly.
+- **AI Diagnostics provisioning** needs the operator connection. The deploy's own
+  step already uses it (`tac`, see
+  [AI Diagnostics' read-only role](#ai-diagnostics-read-only-role)) and derives the
+  role's password from `APP_DB_PASSWORD` once that is set. When provisioning by hand
+  (`pnpm run diagnostics:provision-role`), set `AI_DIAGNOSTICS_PROVISION_DATABASE_URL`
+  to it once `DATABASE_URL` is no longer a superuser. Its `TEMPORARY` revoke no longer
+  affects the migration or application role: provisioning grants both `TEMPORARY`
+  directly.
 - **A migration that needs a superuser**, such as an untrusted extension or
   `ALTER SYSTEM`, fails under the migration role. Apply that one statement as the
   operator, re-run `--apply`, then re-run the deploy. Every migration in the
@@ -785,12 +795,15 @@ Minimum production categories:
   config-transfer bundle applied non-interactively on boot **only** when the
   database is empty of non-seed configuration. See "Config Bundle Auto-Import On
   Boot (DR / clone)".
-- AI Diagnostics (optional module, default off): `AI_DIAGNOSTICS_DATABASE_URL` —
-  a **dedicated non-superuser, SELECT-only** database role for the diagnostics
-  tool substrate, provisioned with `pnpm run diagnostics:provision-role`. It is
-  never the app's `DATABASE_URL` (the Compose app role is a superuser), and the
-  app verifies the role's privileges with the server before every read. Required
-  before the module can be used. See
+- AI Diagnostics (optional module, default off): nothing to set. Every deploy
+  creates or repairs a **dedicated non-superuser, SELECT-only** database role for
+  record lookups, with a password derived from the app's own database password, and
+  the app derives the same connection from its `DATABASE_URL`. It is never the app's
+  own role, and the app verifies the role's privileges with the server before every
+  read. `AI_DIAGNOSTICS_DATABASE_URL` is optional and usually left empty; set, it
+  names the role and password to use instead. `AI_DIAGNOSTICS_DB_PROVISION=off`
+  switches the deploy's step off. See
+  [AI Diagnostics' read-only role](#ai-diagnostics-read-only-role) and
   [`docs/ai-diagnostics/deployment.md`](docs/ai-diagnostics/deployment.md).
 - Admin health: optional `CRON_LEADER_RUNTIME_STATUS_URL` when the cron leader
   is not reachable from web containers at
@@ -1287,6 +1300,8 @@ The internal deployment engine in the same script:
 - skips local Docker builds when `APP_IMAGE` and `MIGRATE_IMAGE` are supplied
 - validates pending migrations against the blue/green migration policy
 - runs Prisma migrations through the `migrate` service
+- creates or repairs AI Diagnostics' read-only database role (see below); this
+  never fails a deploy
 - starts the inactive color slot with `CRON_ENABLED=false`
 - waits for `/api/health/ready`
 - warms the new release's public pages and verifies its page cache, refusing to
@@ -1305,6 +1320,40 @@ Image validation reads each service's image from `docker compose config`, so
 directory-name normalization, a `.env`-only `COMPOSE_PROJECT_NAME`, and explicit
 image overrides match the images Compose actually builds and runs. An unresolved
 image stops the engine before image inspection; it never guesses a local tag.
+
+### AI Diagnostics' read-only role
+
+Every deploy creates or repairs the database login AI Diagnostics uses to look up
+records, so there is nothing to run or put in `.env` for it. In step 13, after the
+migrations and the least-privilege grants check and before the new colour starts,
+`provision_ai_diagnostics_role` runs
+`scripts/diagnostics/provision-ai-diagnostics-role.ts --deploy` in the `migrate`
+container as the operator (`tac`). The role's password is derived from the app's own
+database password; the connection strings reach Docker only as bare `-e NAME`, and the
+step prints one outcome line and never a connection string or password.
+
+**It never fails a deploy.** If the deploy's database user may not create roles, if
+`AI_DIAGNOSTICS_DATABASE_URL` in `.env` names something the step will not act on, or
+if it fails for any other reason, the deploy carries on and prints one line about it
+under the **DEPLOY COMPLETED WITH WARNINGS** banner at the end of the deploy. The
+role's state also shows on **Admin → Help & system → AI Diagnostics**, where questions
+are still answered and only record lookups are refused.
+
+The step is handed the `DATABASE_URL` and `AI_DIAGNOSTICS_DATABASE_URL` the new colour
+will receive, read from the one Compose render the deploy takes at step 3. So a value
+exported in the deploy's shell, or set in an overlay, reaches the step exactly as it
+reaches the app, and the two cannot work out different passwords.
+
+To deny the read-only role temporary tables, the step revokes `TEMPORARY` on the
+database from `PUBLIC` and grants it back to the operator, application and migration
+roles. Any other login that needs temporary tables (a reporting or restore-check login,
+say) must be listed, comma-separated, in `AI_DIAGNOSTICS_DB_PRESERVE_TEMP_ROLES` in
+`.env`.
+
+Set `AI_DIAGNOSTICS_DB_PROVISION=off` in `.env` to switch the step off; the deploy
+then leaves the role as it is. The deploy script reads it from `.env` itself; it is not
+passed to any container. What each outcome means, and how to set the role up by hand:
+[AI Diagnostics deployment → Provisioning](docs/ai-diagnostics/deployment.md#provisioning).
 
 ## Public Rate Limits And Proxy Headers
 
