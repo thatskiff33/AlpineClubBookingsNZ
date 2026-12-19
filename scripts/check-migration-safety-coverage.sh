@@ -95,6 +95,8 @@ set -Eeuo pipefail
 export LC_ALL=C
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=scripts/lib/migration-git-lists.sh
+source "${REPO_ROOT}/scripts/lib/migration-git-lists.sh"
 # Recorded BEFORE the default is applied. Check 4 needs to tell a real committed
 # migration tree from a purpose-built fixture: a fixture directory under
 # os.tmpdir() is in no git work tree, so "added on this branch" is not a question
@@ -354,56 +356,9 @@ same_release_base_failure() {
   failures=1
 }
 
-# The folder names of the migrations among a list of repository paths.
-# stdin = paths as git prints them, $1 = the migrations directory as git names it
-# (empty when it is the top of the work tree). A folder counts only through its
-# own migration.sql, so a rollback.sql or a stray file never reads as a
-# migration. One definition for both lists this script takes from git: what the
-# change adds, and what the base already holds.
-migration_names_from_paths() {
-  awk -v prefix="$1" '
-    $0 == "" { next }
-    {
-      rest = $0
-      if (prefix != "") {
-        if (index($0, prefix) != 1) { next }
-        rest = substr($0, length(prefix) + 1)
-      }
-      slash = index(rest, "/")
-      if (slash == 0) { next }
-      if (substr(rest, slash + 1) != "migration.sql") { next }
-      print substr(rest, 1, slash - 1)
-    }
-  ' | sort -u
-}
-
-# git, asked for a list of paths under the migrations directory: the one way
-# this script asks, so each list is narrowed and spelled the same way.
-#
-# core.quotepath is switched off because git otherwise prints a path holding a
-# non-ASCII byte in quotes with octal escapes, which migration_names_from_paths
-# would not recognise as lying under the migrations directory: the folder would
-# drop out of the list silently, and a list missing the base's newest migration
-# reads as a pass.
-#
-# The pathspec is left off when the migrations directory is the top of the work
-# tree: its git name is then empty, and an empty pathspec is an error to git.
-git_migration_paths() {
-  git -c core.quotepath=off -C "$migrations_git_root" "$@" ${migrations_prefix:+-- "$migrations_prefix"}
-}
-
-# The paths added since a commit: $1 is that commit, and $2 the later commit to
-# stop at (left off, the work tree as it stands). The one spelling of "added"
-# for the whole change and for each change --main-push judges on its own.
-#
-# A migration counts as added when its own migration.sql is added: a
-# pre-existing migration that merely gains a rollback.sql is not new, and must
-# not read as new. --no-renames so a folder renamed into existence reads as an
-# addition (it lands in this deploy either way) rather than as a rename git
-# pairs off and reports as neither.
-added_migration_paths() {
-  git_migration_paths diff --name-only --diff-filter=A --no-renames "$@"
-}
+# Which files are migrations, and which this change adds, are decided in
+# scripts/lib/migration-git-lists.sh, sourced above: one rule for this gate and,
+# through its parity test, the epic deploy rehearsal.
 
 # Whether the comparison against the base could be made, for check 6 to act on:
 #   unreadable    the default, and what every failure below leaves behind;
@@ -456,13 +411,6 @@ else
   # The migrations directory as git names it, e.g. `prisma/migrations/`. Empty
   # when the migrations directory IS the top of the work tree.
   migrations_prefix="$(cd "$MIGRATIONS_DIR" && git rev-parse --show-prefix)"
-  # The three lists both checks work from. Each is read in the chain below, so
-  # a git command that exits non-zero is a failure with its own reason rather
-  # than an empty list: an empty added set reads as "this change adds nothing",
-  # and an empty base as "nothing to sort after", and both of those pass.
-  base_migration_paths=""
-  untracked_paths=""
-  tracked_added_paths=""
   if [ "$is_shallow" != "false" ]; then
     same_release_base_failure "this is a shallow clone (git rev-parse --is-shallow-repository = ${is_shallow}), and a truncated history narrows the diff silently instead of erroring." "git fetch --unshallow, or actions/checkout with fetch-depth: 0 in the workflow job"
   elif [ "$BASE_REF" = "0000000000000000000000000000000000000000" ]; then
@@ -473,22 +421,22 @@ else
     same_release_base_failure "the base ref ${BASE_REF} does not resolve to a commit in this checkout."
   elif ! base_sha="$(git -C "$migrations_git_root" merge-base "$base_tip" HEAD 2>/dev/null)" || [ -z "$base_sha" ]; then
     same_release_base_failure "${BASE_REF} resolves to ${base_tip}, but this checkout shares no commit with it, so there is no point to measure 'before' from." "git fetch --unshallow origin, or git fetch origin ${BASE_REF#origin/}"
-  elif ! base_migration_paths="$(git_migration_paths ls-tree -r --name-only "$base_sha" 2>/dev/null)"; then
-    # The ref and the merge base resolve from commit objects alone, so a clone
-    # missing the base's files gets this far.
-    same_release_base_failure "git could not list the files of the merge base ${base_sha} (git ls-tree failed), so the migrations the base already holds are unknown." "git fetch origin, in case that commit's files are missing from this clone"
-  elif ! untracked_paths="$(git_migration_paths ls-files --others --exclude-standard 2>/dev/null)"; then
-    same_release_base_failure "git could not list the untracked files under ${MIGRATIONS_DIR} (git ls-files failed), so the migrations this change adds are unknown." "run git status in this checkout and repair what it reports"
-  elif ! tracked_added_paths="$(added_migration_paths "$base_sha" 2>/dev/null)"; then
-    same_release_base_failure "git could not compare this checkout with the merge base ${base_sha} (git diff failed), so the migrations this change adds are unknown." "run git diff ${base_sha} in this checkout and repair what it reports"
+  elif ! read_migration_lists "$base_sha"; then
+    # Sets base_migrations and added_migrations, or names the git command that
+    # failed. The ref and the merge base resolve from commit objects alone, so a
+    # clone missing the base's files gets as far as ls-tree.
+    case "$migration_list_failure" in
+      ls-tree)
+        same_release_base_failure "git could not list the files of the merge base ${base_sha} (git ls-tree failed), so the migrations the base already holds are unknown." "git fetch origin, in case that commit's files are missing from this clone"
+        ;;
+      ls-files)
+        same_release_base_failure "git could not list the untracked files under ${MIGRATIONS_DIR} (git ls-files failed), so the migrations this change adds are unknown." "run git status in this checkout and repair what it reports"
+        ;;
+      *)
+        same_release_base_failure "git could not compare this checkout with the merge base ${base_sha} (git diff failed), so the migrations this change adds are unknown." "run git diff ${base_sha} in this checkout and repair what it reports"
+        ;;
+    esac
   else
-    # Sorted by folder name, as Prisma orders them. No migrations on the base at
-    # all is a real answer: git exits zero and prints nothing.
-    base_migrations="$(printf '%s\n' "$base_migration_paths" | migration_names_from_paths "$migrations_prefix")"
-
-    # Untracked files are included so a local run catches a new migration before
-    # the commit that would carry it.
-    added_migrations="$(printf '%s\n%s\n' "$tracked_added_paths" "$untracked_paths" | migration_names_from_paths "$migrations_prefix")"
     base_comparison="ready"
 
     added_count="$(printf '%s\n' "$added_migrations" | grep -c '[^[:space:]]' || true)"
