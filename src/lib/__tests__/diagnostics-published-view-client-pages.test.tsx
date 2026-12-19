@@ -514,7 +514,7 @@ describe("/admin/payments titles its revenue tile as net (#3372)", () => {
       ?.parentElement;
     expect(refundCard).toHaveTextContent("$65.00");
     expect(refundCard).toHaveTextContent(
-      "All payments matching the filters, deleted bookings included.",
+      "Refunds and credits on payments matching the filters that took money, deleted bookings included: card and bank-transfer refunds, cancellation credit, and Xero credit notes on paid invoices. A Xero credit note on a payment that was never paid is not counted.",
     );
     expect(screen.queryByText("Total Revenue")).toBeNull();
     expect(screen.queryByText("Net Revenue")).toBeNull();

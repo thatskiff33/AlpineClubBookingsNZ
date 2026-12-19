@@ -10,7 +10,7 @@ import { replaceOwnSearch } from "@/hooks/own-address";
 import { useAdminListUrlSync } from "@/hooks/use-admin-list-url-sync";
 import { useClubTime } from "@/components/club-time-provider";
 import { bookingOwner } from "@/lib/booking-owner";
-import { formatPaidRefundedBreakdown, getPaymentNetOfRefundsCents } from "@/lib/booking-payment-state";
+import { formatNeverPaidCreditNoteLine, formatPaidRefundedBreakdown, getPaymentNetOfRefundsCents } from "@/lib/booking-payment-state";
 import { formatNetCollectedLedgerGapWarning } from "@/lib/payment-net-collected";
 import { requireInstant, formatStayDateOrNull } from "@/lib/club-time";
 import {
@@ -1090,7 +1090,7 @@ export default function PaymentsPage() {
               title="Refunded / Credited"
               icon={CreditCard}
               valueClassName="text-danger"
-              hint="All payments matching the filters, deleted bookings included."
+              hint="Refunds and credits on payments matching the filters that took money, deleted bookings included: card and bank-transfer refunds, cancellation credit, and Xero credit notes on paid invoices. A Xero credit note on a payment that was never paid is not counted."
             >
               {formatCents(summary.refundedCents, format)}
             </SummaryCard>
@@ -1179,11 +1179,11 @@ export default function PaymentsPage() {
               // renders as text rather than as a link to `/admin/members/undefined`.
               const owner = bookingOwner(p.booking).member;
               const netAmountCents = getPaymentNetOfRefundsCents(p);
-              const paidRefundedBreakdown = formatPaidRefundedBreakdown(
-                p.amountCents,
-                p.refundedReturnedCents,
-                (cents) => formatCents(cents, format),
-              );
+              const cents = (value: number) => formatCents(value, format);
+              // At most one applies: a paid row has a returned figure, a never-paid row none.
+              const amountLine =
+                formatPaidRefundedBreakdown(p.amountCents, p.refundedReturnedCents, cents) ??
+                formatNeverPaidCreditNoteLine(p, cents);
 
               return (
                 <TableRow key={p.id}>
@@ -1229,9 +1229,9 @@ export default function PaymentsPage() {
                       one helper in `payment-net-collected.ts`. */}
                   <TableCell className="text-right text-sm font-medium tabular-nums">
                     {formatCents(netAmountCents, format)}
-                    {paidRefundedBreakdown && (
+                    {amountLine && (
                       <div className="text-xs font-normal text-muted-foreground">
-                        {paidRefundedBreakdown}
+                        {amountLine}
                       </div>
                     )}
                   </TableCell>
