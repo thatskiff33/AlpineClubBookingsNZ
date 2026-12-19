@@ -19,7 +19,7 @@
  * import-free booking reference, so both `member-credit.ts` and the ledger
  * modules it calls can import it without a cycle.
  */
-import type { CreditType, Prisma } from "@prisma/client";
+import type { BookingStatus, CreditType, Prisma } from "@prisma/client";
 
 import { storedShortBookingId } from "@/lib/booking-reference";
 import { calculateRestoredCreditAmount } from "@/lib/policies/member-credit";
@@ -37,6 +37,9 @@ export const BOOKING_ISSUED_CREDIT_TYPES = [
 
 /** The credit type of a row applying credit TO a booking - the one spelling. */
 const BOOKING_APPLIED_CREDIT_TYPE = "BOOKING_APPLIED" satisfies CreditType;
+
+/** The one booking status whose applied credit can be kept (`keptAppliedCreditCents`). */
+const CANCELLED_BOOKING_STATUS = "CANCELLED" satisfies BookingStatus;
 
 export function bookingAppliedCreditWhere(bookingId: string) {
   return { appliedToBookingId: bookingId, type: BOOKING_APPLIED_CREDIT_TYPE } satisfies Prisma.MemberCreditWhereInput;
@@ -259,25 +262,59 @@ export function bookingNetAppliedCreditCents(creditsApplied: ReadonlyArray<Booki
  * restore written before the marker existed (8 Jul 2026, #1636) is still a
  * restore. The paid slice refunded AS credit is not a restore, and that money
  * is already on the payment's `refundedAmountCents`, so it is not read here.
- * What is left is the credit half of what the cancellation kept - applied less
- * restored - never below zero.
+ * What is left is the credit half of what the cancellation kept: applied less
+ * restored, by `keptAppliedCreditCents` below.
  *
- * Pure, and it does not ask whether the booking is cancelled: the caller does
- * (`getNetCollectedPaymentParts`), because a live booking's applied credit is
- * not money kept.
+ * ALP-1010: a live booking's applied credit is spent on its stay, not kept, so
+ * it is told the booking's status and keeps none.
  */
 export function cancelledBookingKeptCreditCents(booking: {
+  status: string;
   /** Rows naming the booking in `appliedToBookingId` (`creditsApplied`). */
   creditsApplied: ReadonlyArray<BookingCreditAmountRow>;
   /** Rows naming the booking in `sourceBookingId` (`creditsFromCancellation`). */
   creditsFromCancellation: ReadonlyArray<BookingCreditAmountRow & CreditRestoreEvidence>;
 }): number {
-  const appliedCents = bookingNetAppliedCreditCents(booking.creditsApplied);
-  const restoredCents = booking.creditsFromCancellation
-    .filter(isCancellationCreditRestoreRow)
-    .reduce((sum, row) => sum + row.amountCents, 0);
-  return Math.max(0, appliedCents - restoredCents);
+  // A live booking's rows are not read: a caller may not have loaded them.
+  if (!bookingCanKeepCredit(booking.status)) return 0;
+  return keptAppliedCreditCents({
+    bookingStatus: booking.status,
+    appliedCreditCents: bookingNetAppliedCreditCents(booking.creditsApplied),
+    restoredCreditCents: booking.creditsFromCancellation
+      .filter(isCancellationCreditRestoreRow)
+      .reduce((sum, row) => sum + row.amountCents, 0),
+  });
+}
 
+/**
+ * ALP-1010: THE ONE RULE for the applied account credit a cancellation did not
+ * return (`INV-SSOT`): applied less restored, never below zero, and none
+ * unless the booking is cancelled. Net Collected counts it (through
+ * `cancelledBookingKeptCreditCents`), and the booking page's Cancellation
+ * Outcome card and the Finance > Payments row show it, each from the figures
+ * it already reads.
+ *
+ * "Not returned", never "kept under the policy": a policy tier keeps it, an
+ * officer can keep more than the policy asks, and a booking cancelled before
+ * #1547 can still hold applied credit no restore ever ran for
+ * (`orphaned-applied-credit-backfill.ts`).
+ */
+export function keptAppliedCreditCents({
+  bookingStatus,
+  appliedCreditCents,
+  restoredCreditCents,
+}: {
+  bookingStatus: string;
+  appliedCreditCents: number;
+  restoredCreditCents: number;
+}): number {
+  if (!bookingCanKeepCredit(bookingStatus)) return 0;
+  return Math.max(0, appliedCreditCents - restoredCreditCents);
+}
+
+/** Only a cancelled booking can keep applied credit; a live one spends it on its stay. */
+function bookingCanKeepCredit(bookingStatus: string): boolean {
+  return bookingStatus === CANCELLED_BOOKING_STATUS;
 }
 
 type CreditRowLinks = { type: CreditType; appliedToBookingId: string | null; sourceBookingId: string | null };

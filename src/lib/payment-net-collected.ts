@@ -391,10 +391,8 @@ export function getNetCollectedPaymentParts(
   const cash = getNetCollectedCashParts(payment);
   return {
     ...cash,
-    keptCreditCents:
-      payment.booking.status === CANCELLED_BOOKING_STATUS
-        ? cancelledBookingKeptCreditCents(payment.booking)
-        : 0,
+    // ALP-1010: none on a live booking, by the one rule (`keptAppliedCreditCents`).
+    keptCreditCents: cancelledBookingKeptCreditCents(payment.booking),
   };
 }
 

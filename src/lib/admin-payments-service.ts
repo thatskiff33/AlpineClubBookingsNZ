@@ -3,7 +3,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import { exactContains } from "@/lib/prisma-exact-prefix";
 import { readRefundsAndCreditsOwed } from "@/lib/refunds-and-credits-owed";
 import type { PaymentStatus, PaymentTransactionKind, Prisma } from "@prisma/client";
-import { BOOKING_ISSUED_CREDIT_TYPES, bookingNetAppliedCreditCents } from "@/lib/member-credit-booking-rows";
+import { BOOKING_ISSUED_CREDIT_TYPES, bookingNetAppliedCreditCents, cancelledBookingKeptCreditCents } from "@/lib/member-credit-booking-rows";
 import { z } from "zod";
 import {
   buildXeroActivityByRecord,
@@ -257,6 +257,10 @@ function listedPaymentRow<
     settlementKind: candidate?.settlementKind ?? "none",
     paymentTaken,
     appliedCreditCents: candidate?.appliedCreditCents ?? 0,
+    // ALP-1010: the applied credit a cancelled booking's cancellation did not
+    // return, by the rule Net Collected counts it by. The screen shows it; the
+    // AI-app payment shape and diagnostics do not carry it.
+    keptAppliedCreditCents: candidate ? cancelledBookingKeptCreditCents(candidate.booking) : 0,
     refundedReturnedCents,
     disputes,
     // ALP-721: the screen's card-refund and account-credit split, so an AI app reads the same figures.
