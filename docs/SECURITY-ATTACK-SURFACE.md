@@ -278,13 +278,21 @@ These family rules are enforced by automated tests (issue #1132):
   (`src/lib/admin-hubs/security-map.ts`) for every page's old path and hub path:
   the route-map prefixes, the fee console, Rooms & Beds and any-admin admission
   paths, and the admin page module gates. It measures them against a frozen
-  copy of the hand-written tables they replaced. Every page's old and hub path,
-  a child below it, its trailing slash and every directory above it must give
-  the same admission and sidebar answer for the sixteen grids above and every
-  seeded role, the same requirement for GET and POST, and the same module
-  gates. It also fails a registered page that falls through to the `overview`
-  catch-all, and a route-map entry placed ahead of a longer entry of another
-  area beneath it, because the resolver takes the first match, not the longest.
+  copy of the hand-written tables they replaced. Every non-landing page's old
+  and hub path, a child below it, its trailing slash and every directory above
+  it must give the same admission and sidebar answer for the sixteen grids
+  above and every seeded role, the same requirement for GET and POST, and the
+  same module gates. It also covers hub roots. Home's dashboard and each other
+  hub's landing have one path, old and hub alike: their hub's root. The
+  frozen-oracle equality sweeps leave the hub-root landings (kind `landing`,
+  `isHubRootLanding`) out, because their admission is the exact-path rule that
+  `main`'s hand-written map did not have; Home's dashboard is a page, so those
+  sweeps still include it. The census also fails a registered page, the
+  dashboard and the landings included, whose old or hub path falls through to
+  the `overview` catch-all; a hub landing that is the first match for a page
+  beneath it; and a route-map entry placed ahead of a longer entry of another
+  area beneath it, because the resolver takes the first match, not the
+  longest.
   Three route-map prefixes, those of the pages S1 (#4796) merged into others
   that had one (`/admin/setup/booking-rules`, `/admin/membership-cancellation`,
   `/admin/family-suggestions`), are left out of the comparison by name, and
@@ -968,6 +976,39 @@ auditing on many sensitive mutations, and provider/service validation. Residual
 risk is inconsistent guard shape: some routes use `requireAdmin()` and many
 hand-roll the check. #613 should standardize guards and #614 should fail new
 admin routes that lack an approved guard marker.
+
+Role preview (C15 #4812) is a Full Admin control; the `admin/preview-role`
+entry under Admin Routes above has the route, and
+[`SECURITY.md`](SECURITY.md#admin-role-preview-4812) the cookie and what a
+preview refuses. For this actor:
+
+- **Start and exit.** While hubs are off, `POST` and `DELETE` on
+  `/api/admin/preview-role` answer 404 before authentication. Otherwise both
+  call `requireAdmin({ permission: false })`, which admits a Full Admin only.
+- **Forged or tampered cookie.** A forged, altered, other-member, expired or
+  future `admin-preview-role` cookie is ignored, as its signature and start
+  time are checked on every read.
+- **CSRF.** The route adds no CSRF token of its own and checks neither
+  Origin nor `sec-fetch-site`. What stops a cross-site `POST` or `DELETE` is
+  the session cookie: `src/lib/auth.ts` does not override Auth.js cookie
+  options, so it is Auth.js's default, SameSite=Lax, and such a request
+  reaches `requireAdmin` signed out. The preview cookie is SameSite=Strict.
+  `POST` needs a body that parses as JSON (`parseJsonRequestBody`);
+  `Content-Type` is not checked.
+- **Demotion.** The cookie is honoured only when a fresh read of its holder
+  is still a Full Admin. Once demoted, the next read ignores it; demotion
+  does not delete it, so it may stay in the browser until sign-out or expiry.
+- **Sign-out and sign-in.** Sign-out clears the preview cookie only when
+  Auth.js actually deletes the session cookie; a refused sign-out, including
+  one missing Auth.js's CSRF token, does not. A sign-in callback that issues
+  a new session cookie also clears it.
+- **Confirm it's you (step-up and recent auth).** The route is not on
+  `STEP_UP_ROUTES` and does not call `requireRecentAuth`, so starting or
+  ending a preview never asks the admin to confirm. While a preview is on,
+  `requireAdmin` and the finance API guard refuse every other write before
+  its handler, so a handler's own step-up is never reached; only this exact
+  path is exempt. Writes that decide standing themselves call
+  `refuseWhilePreviewing`.
 
 ### Finance Manager Or Viewer
 
