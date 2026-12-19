@@ -118,6 +118,42 @@ describe("replayNotingEachRefund (#4312 review)", () => {
     expect(answering).toHaveBeenCalledWith({ paymentId: "payment-1", stripeRefundIds: ["re_inline", "re_a"] });
   });
 
+  describe("#5877 review M2: an approved appeal's row on a card payment notes its card part from the replay", () => {
+    const cardPart = { ...input(false), plan: [{ amountCents: 15_000 }, { amountCents: 5_000 }], cardPart: true };
+    const madeOne = (send: Parameters<Parameters<typeof replayNotingEachRefund>[1]>[0]) =>
+      send(async () => ({ refunds: [{ refundId: "re_a", status: "succeeded" }] }));
+
+    it("once a refund is made, asks for the card part's one note at the plan's total", async () => {
+      const queueCardPart = vi.fn().mockResolvedValue(undefined);
+      await replayNotingEachRefund(cardPart, madeOne, vi.fn(), vi.fn().mockResolvedValue([]), queueCardPart);
+      expect(queueCardPart).toHaveBeenCalledWith("payment-1", 20_000);
+    });
+
+    it("asks nothing when no refund was made, for a row that notes each refund, or for any other row", async () => {
+      const queueCardPart = vi.fn().mockResolvedValue(undefined);
+      await replayNotingEachRefund(cardPart, async () => "nothing sent", vi.fn(), vi.fn().mockResolvedValue([]), queueCardPart);
+      await replayNotingEachRefund({ ...cardPart, notesEachRefund: true }, madeOne, vi.fn().mockResolvedValue([]), vi.fn(), queueCardPart);
+      await replayNotingEachRefund({ ...cardPart, cardPart: false }, madeOne, vi.fn(), vi.fn().mockResolvedValue([]), queueCardPart);
+      expect(queueCardPart).not.toHaveBeenCalled();
+    });
+
+    it("the default writer queues the card payment's one note, sized by the outbox; a bank transfer gets none from here", async () => {
+      vi.mocked(enqueueXeroRefundCreditNoteOperation).mockClear().mockResolvedValue({ queueOperationId: "xop_1" } as never);
+      vi.mocked(prisma.payment.findUnique).mockResolvedValueOnce({ id: "payment-1", source: PaymentSource.STRIPE } as never);
+      await replayNotingEachRefund(cardPart, madeOne, vi.fn(), vi.fn().mockResolvedValue([]));
+      expect(enqueueXeroRefundCreditNoteOperation).toHaveBeenCalledWith("payment-1", 20_000, { createdByMemberId: undefined });
+      vi.mocked(enqueueXeroRefundCreditNoteOperation).mockClear();
+      vi.mocked(prisma.payment.findUnique).mockResolvedValueOnce({ id: "payment-1", source: PaymentSource.INTERNET_BANKING } as never);
+      await replayNotingEachRefund(cardPart, madeOne, vi.fn(), vi.fn().mockResolvedValue([]));
+      expect(enqueueXeroRefundCreditNoteOperation).not.toHaveBeenCalled();
+    });
+
+    it("a card part's note that cannot be queued never fails the replay", async () => {
+      const queueCardPart = vi.fn().mockRejectedValue(new Error("outbox down"));
+      await expect(replayNotingEachRefund(cardPart, async (send) => { await madeOne(send); return "done"; }, vi.fn(), vi.fn().mockResolvedValue([]), queueCardPart)).resolves.toBe("done");
+    });
+  });
+
   it("a note that cannot be queued never fails the replay: the money has moved", async () => {
     const queue = vi.fn().mockRejectedValue(new Error("outbox down"));
     await expect(replayNotingEachRefund(input(true), async () => "done", queue)).resolves.toBe("done");

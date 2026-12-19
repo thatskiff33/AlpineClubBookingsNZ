@@ -402,9 +402,9 @@ Journey: A Full Admin adds, edits or deletes a period and sets Stripe fee GST.
 
 Screen: `/admin/finance/xero`.
 
-Shows: Connection setup, the health snapshot (including credit used in Xero outside the app), tax category mapping, accounting operations and failure details.
+Shows: Connection setup, health snapshot (including Xero credit used outside the app), tax category mapping, Stripe fee and payout posting (start date locked), accounting operations and failure details.
 
-Journey: Inspect connection and operations status; open a failed item to follow its documented recovery.
+Journey: Inspect connection and operations; follow a failed item's recovery; choose the Stripe contact and preview posting.
 
 [Guide](guides/xero.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 

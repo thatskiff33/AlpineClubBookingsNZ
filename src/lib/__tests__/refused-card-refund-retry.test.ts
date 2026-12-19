@@ -538,12 +538,15 @@ describe("a re-send's slice is marked made on success (#4312 round 7)", () => {
   const first = { paymentTransactionId: "txn_b", amountCents: 500 };
   const made = (slice: { paymentTransactionId: string; amountCents: number }, refundId: string) => ({ status: "succeeded", slice, refundId, paymentIntentId: "pi_a" });
 
+  /** A door other than an approved appeal: only its re-sends are marked (#5877 review M1 marks an appeal's every slice). */
+  const OTHER_DOOR = "edit_financial_review_refund_er_1";
+
   beforeEach(() => updateMany.mockReset().mockResolvedValue({ count: 1 }));
 
   it("MUTATION: a re-planned slice is marked with its refund, on the plan it was sent from; a slice sent for nothing that failed is not", async () => {
     await expect(
       refundPlanOrRetryRefusals({
-        operation: holding("refund_request_refund_rr_1"),
+        operation: holding(OTHER_DOOR),
         plan: [resent, first],
         format: CLUB_FORMAT_TEST,
         refund: async () => ({ refunds: [made(resent, "re_resent"), made(first, "re_first")] }),
@@ -557,7 +560,7 @@ describe("a re-send's slice is marked made on success (#4312 round 7)", () => {
 
   it("MUTATION (round 8, F2): the mark never names the attempt's hold - a reaper that moved the row on leaves it to land", async () => {
     await refundPlanOrRetryRefusals({
-      operation: holding("refund_request_refund_rr_1"),
+      operation: holding(OTHER_DOOR),
       plan: [resent],
       format: CLUB_FORMAT_TEST,
       refund: async () => ({ refunds: [made(resent, "re_resent")] }),
@@ -570,7 +573,7 @@ describe("a re-send's slice is marked made on success (#4312 round 7)", () => {
     updateMany.mockResolvedValue({ count: 0 });
     await expect(
       refundPlanOrRetryRefusals({
-        operation: holding("refund_request_refund_rr_1"),
+        operation: holding(OTHER_DOOR),
         plan: [resent],
         format: CLUB_FORMAT_TEST,
         refund: async () => ({ refunds: [made(resent, "re_resent")] }),
@@ -584,7 +587,7 @@ describe("a re-send's slice is marked made on success (#4312 round 7)", () => {
     updateMany.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 });
     await expect(
       refundPlanOrRetryRefusals({
-        operation: holding("refund_request_refund_rr_1"),
+        operation: holding(OTHER_DOOR),
         plan: [resent, refusedSlice],
         format: CLUB_FORMAT_TEST,
         refund: async () => ({ refunds: [made(resent, "re_resent"), { status: "failed", slice: refusedSlice, refundId: "re_refused", paymentIntentId: "pi_a" }] }),
@@ -609,11 +612,28 @@ describe("a re-send's slice is marked made on success (#4312 round 7)", () => {
 
   it("a replay with no slice sent for a failure writes nothing", async () => {
     await refundPlanOrRetryRefusals({
-      operation: holding("refund_request_refund_rr_1"),
+      operation: holding(OTHER_DOOR),
       plan: [first],
       format: CLUB_FORMAT_TEST,
       refund: async () => ({ refunds: [made(first, "re_first")] }),
     });
     expect(updateMany).not.toHaveBeenCalled();
+  });
+
+  // #5877 review M1 (ALP-921): an approved appeal's row is written before Stripe answers, so another appeal's row of
+  // the same charge and amount can be raised while its refund is in flight; unmarked, that newer row takes the refund.
+  it("MUTATION (#5877 M1): an approved appeal's replay marks every slice it made, on the plan it was sent from", async () => {
+    await expect(
+      refundPlanOrRetryRefusals({
+        operation: holding("refund_request_refund_rr_1"),
+        plan: [resent, first],
+        format: CLUB_FORMAT_TEST,
+        refund: async () => ({ refunds: [made(resent, "re_resent"), made(first, "re_first")] }),
+      }),
+    ).resolves.toBe("re_resent");
+    expect(updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: { id: "op_1", allocationPlan: { equals: [resent, first] } },
+      data: { allocationPlan: [{ ...resent, madeRefundId: "re_resent" }, { ...first, madeRefundId: "re_first" }] },
+    });
   });
 });

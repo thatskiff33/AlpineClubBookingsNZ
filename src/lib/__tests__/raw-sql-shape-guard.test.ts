@@ -132,8 +132,10 @@ const RAW_READ_INVENTORY: Record<string, number> = {
   // `XeroSyncOperation` through `operationId`, which has no relation either.
   // Each returns ids only, decoded by `decodeRawRows`; the rows are then read
   // through the model. No row lock. Each probe is served by the unique
-  // (kind, stripeId) index and the operation's primary key.
-  "src/lib/xero-stripe-provider-postings.ts": 3,
+  // (kind, stripeId) index and the operation's primary key. They moved with
+  // the poster's read side to the one eligibility reader the settings preview
+  // shares (#4997 PR 2b).
+  "src/lib/stripe-xero-posting-eligibility.ts": 3,
   // #4042: a group organiser hand-back's alert lease reads the database's own
   // `now()` - no Prisma model exposes the server clock, and stamping the lease
   // with each replica's clock would let a skewed one take over a live lease.

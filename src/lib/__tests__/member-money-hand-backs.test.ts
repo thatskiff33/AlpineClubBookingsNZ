@@ -176,12 +176,12 @@ describe("an approved appeal's bank part (#4516 review A)", () => {
     expect(balance(t, "MEMBER_RECEIVABLE")).toBe(10_000);
   });
 
-  it("a released approval reverses the concession with its debt, and a re-approval's new task posts it again once", async () => {
+  it("an appeal's hand-back withdrawn whole reverses the concession with its debt, and a later task posts it again once (before ALP-921 the appeal's release_claim withdrew it this way)", async () => {
     const t = await setup();
     await t.capture(10_000);
     await appeal(t, "appeal-task", true);
-    t.db.globalLockHeld = true; // release_claim holds lock(1)
-    expect(await withdrawRefundObligation(t.db.tx, context, { bookingId: t.id, scope: "hand-back", id: "appeal-task", reason: "release_claim", senderKeyPrefix: "refund_request_refund_x" })).toBe(true);
+    t.db.globalLockHeld = true; // a hand-back withdrawal holds lock(1)
+    expect(await withdrawRefundObligation(t.db.tx, context, { bookingId: t.id, scope: "hand-back", id: "appeal-task", reason: "withdrawn", senderKeyPrefix: "refund_request_refund_x" })).toBe(true);
     expect(balance(t, "GOODWILL")).toBe(0);
     expect(balance(t, "REFUND_PAYABLE")).toBe(0);
     expect(balance(t, "MEMBER_RECEIVABLE")).toBe(0);
