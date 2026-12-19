@@ -295,8 +295,12 @@ describe("list_payments", () => {
   // Limit: the service's answer is mocked, so this proves only that this key
   // and this value are absent. A differently named key that the shape let
   // through would not be caught here. (A check against the shape's own key list
-  // would not close the gap: it moves with the shape.) The diagnostics absence
-  // test builds a real row and does not have this gap.
+  // would not close the gap: it moves with the shape.) The case "a real service
+  // row projected for an AI app carries no kept-credit key and no kept figure,
+  // whatever it is called", in
+  // `src/app/(admin)/admin/finance/payments/__tests__/row-settlement-no-payment-taken.test.tsx`,
+  // projects a real service row through this shape and checks the value, so it
+  // covers a differently named key. So does the diagnostics absence test.
   it("MUTATION: never carries the applied credit a cancellation kept", async () => {
     const [row] = PAYMENTS_BODY.data;
     const body = {

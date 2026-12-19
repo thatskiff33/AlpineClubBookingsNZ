@@ -60,6 +60,9 @@ vi.mock("@/hooks/use-xero-org-short-code", () => ({
 }));
 
 import { adminPaymentsQuerySchema, listAdminPayments } from "@/lib/admin-payments-service";
+import { projectForConnection } from "@/lib/connection-projection";
+import { ADMIN_PAYMENTS_CONNECTION_SHAPE } from "@/lib/connection-shapes/finance-payments";
+import { objectKeysAndLeaves } from "@/lib/__tests__/support/object-keys-and-leaves";
 import PaymentsPage from "@/app/(admin)/admin/finance/payments/page";
 
 /** A $100 Internet Banking payment a credit note reduced by $20; `capturedLedgerRows` 0 means it never took money. */
@@ -238,6 +241,37 @@ describe("a cancelled booking's row shows the applied credit its cancellation di
     const chip = row.getByText(/^None$/);
     const line = row.getByText(/^Applied credit not returned:\s*\$31\.37$/);
     expect(chip.closest("td")).toBe(line.closest("td"));
+  });
+
+  // The AI-app projection of a REAL service row (the mocked absence test in
+  // `mcp-finance-money-actions.test.ts` cannot catch a renamed key): $50.00 was
+  // applied and $18.63 restored, so $31.37 was kept. No other figure on the row
+  // is 3137, so the value check cannot fail for the wrong reason.
+  it("a real service row projected for an AI app carries no kept-credit key and no kept figure, whatever it is called", async () => {
+    // The $100.00 payment took money, so the page's Net Collected total is $131.37
+    // and does not itself print 3137.
+    const payment = {
+      ...bankPayment({
+        bookingStatus: "CANCELLED",
+        capturedLedgerRows: 1,
+        refundedAmountCents: 0,
+        creditsApplied: applied(5_000),
+        creditsFromCancellation: [
+          { type: "CANCELLATION_REFUND", amountCents: 1_863, description: "Credit restored from cancelled booking booking-1", restoredFromBookingId: "booking-1" },
+        ],
+      }),
+      status: "SUCCEEDED",
+    };
+    const body = await serviceBody(payment);
+    // The fixture is the right one: the service row has the figure, exactly once.
+    expect(body.data[0]).toMatchObject({ keptAppliedCreditCents: 3_137 });
+    expect(objectKeysAndLeaves(body.data[0]).leaves.filter((leaf) => leaf === 3_137)).toHaveLength(1);
+
+    const connection = projectForConnection(body, ADMIN_PAYMENTS_CONNECTION_SHAPE);
+    const { keys, leaves } = objectKeysAndLeaves(connection);
+    expect(keys).toContain("settlementKind"); // the projection kept the row, so the checks below are not vacuous
+    expect(keys.filter((key) => /kept/i.test(key))).toEqual([]);
+    expect(leaves).not.toContain(3_137);
   });
 
   it("CONTROL: a live booking's row keeps none, and shows no line", async () => {
