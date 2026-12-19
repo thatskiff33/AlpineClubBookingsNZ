@@ -294,8 +294,8 @@ const FIXTURES: Fixture[] = [
     expected: { added: [], base: ["20990101000000_old"] },
   },
   {
-    // The two orders disagree here. By byte, as Prisma and `LC_ALL=C sort`
-    // order names, the full-width letter (EF BC A1) comes before the emoji
+    // The two orders disagree here. By byte, as `LC_ALL=C sort` orders names,
+    // the full-width letter (EF BC A1) comes before the emoji
     // (F0 9F 98 80); by UTF-16 code unit, JavaScript's default sort, the emoji
     // (D83D DE00) comes before the full-width letter (FF21).
     name: "byte order, where it differs from UTF-16 order",
@@ -395,7 +395,7 @@ describe("migration lists: both copies fail on a path holding a control characte
       () => {
         const repo = newRepo();
         const base = fixture.build(repo);
-        const message = `holds a control character (a tab, a carriage return or a newline, shown here as ?): ${fixture.shown}`;
+        const message = `holds a control character (such as a tab, a carriage return or a newline; shown here as ?): ${fixture.shown}`;
 
         const shell = runShell(repo.root, base);
         expect(shell.status, shell.stderr).not.toBe(0);

@@ -29,10 +29,12 @@
 # tree). A folder counts only through its own migration.sql, so a rollback.sql
 # or a stray file never reads as a migration. One definition for both lists taken
 # from git: what the change adds, and what the base already holds. Sorted by
-# byte (LC_ALL=C), as Prisma orders them, whatever locale the caller runs in.
+# byte (LC_ALL=C), whatever locale the caller runs in. That is this check's own
+# order, not a claim about Prisma's: Prisma's CLI sorts folder names with a
+# locale comparison, and the two agree wherever the 14-digit stamps differ.
 #
-# A path holding a control character (a tab, a carriage return, the \001
-# git_migration_paths writes for a newline) FAILS the listing: awk says which
+# A path holding a control character (such as a tab, a carriage return, or the
+# \001 git_migration_paths writes for a newline) FAILS the listing: awk says which
 # path on stderr and this returns its non-zero status. Prisma names hold none,
 # so such a path is a mistake or an attempt to hide a migration, and skipping it
 # would report a change that adds one as adding nothing, which passes.
@@ -46,7 +48,7 @@ migration_names_from_paths() {
       $0 == "" { next }
       /[\001-\037\177]/ {
         gsub(/[\001-\037\177]/, "?")
-        printf "Migration list FAILED: a path under the migrations directory holds a control character (a tab, a carriage return or a newline, shown here as ?): %s\n", $0 > "/dev/stderr"
+        printf "Migration list FAILED: a path under the migrations directory holds a control character (such as a tab, a carriage return or a newline; shown here as ?): %s\n", $0 > "/dev/stderr"
         exit 3
       }
       {
@@ -112,7 +114,7 @@ added_migration_paths() {
 # The two lists checks 4 and 6 work from, read against the commit $1:
 #   base_migrations   the migrations that commit already holds;
 #   added_migrations  the migrations this change adds since it, tracked or not.
-# Both are folder names, one a line, sorted as Prisma orders them.
+# Both are folder names, one a line, sorted by byte.
 #
 # Each git command is checked, so one that exits non-zero is a failure with its
 # own reason rather than an empty list: an empty added set reads as "this change

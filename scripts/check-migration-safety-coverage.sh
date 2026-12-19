@@ -440,7 +440,7 @@ else
         # read out of them. A path holding a control character is the cause the
         # library names on the line above this message; a failing awk or sort
         # is the other. Either way the lists are unknown, never empty.
-        same_release_base_failure "the migration folder names could not be read out of git's listing of ${MIGRATIONS_DIR} (a path holding a tab, a carriage return or a newline is named on the line above; failing that, awk or sort failed), so the migrations the base holds and this change adds are unknown." "rename or remove the path named above, in the commit that added it"
+        same_release_base_failure "the migration folder names could not be read out of git's listing of ${MIGRATIONS_DIR} (a path holding a control character, such as a tab, a carriage return or a newline, is named on the line above; failing that, awk or sort failed), so the migrations the base holds and this change adds are unknown." "rename or remove the path named above, in the commit that added it"
         ;;
     esac
   else
@@ -808,7 +808,7 @@ case "$base_comparison" in
           # and an unread list would be an empty one, which adds nothing and
           # passes.
           if ! change_added="$(printf '%s\n' "$change_paths" | migration_names_from_paths "$migrations_prefix")"; then
-            main_push_failure "the migration folder names ${change_tip} added could not be read out of git's listing (a path holding a tab, a carriage return or a newline is named on the line above; failing that, awk or sort failed), so the migrations it added are unknown."
+            main_push_failure "the migration folder names ${change_tip} added could not be read out of git's listing (a path holding a control character, such as a tab, a carriage return or a newline, is named on the line above; failing that, awk or sort failed), so the migrations it added are unknown."
             return 1
           fi
           judge_stamp_order "$change_added" "$newest_on_line" \

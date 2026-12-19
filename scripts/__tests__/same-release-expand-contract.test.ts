@@ -950,7 +950,7 @@ describe("migration stamp order check", () => {
 
       expect(result.status, result.stderr).not.toBe(0);
       expect(result.stderr).toContain(
-        "holds a control character (a tab, a carriage return or a newline, shown here as ?): prisma/migrations/20990102000000_stale?stamp/migration.sql",
+        "holds a control character (such as a tab, a carriage return or a newline; shown here as ?): prisma/migrations/20990102000000_stale?stamp/migration.sql",
       );
       expect(result.stderr).toContain(
         "Same-release expand/contract check FAILED: the migration folder names could not be read out of git's listing",
@@ -1622,7 +1622,7 @@ describe("migration stamp order check", () => {
         expect(result.status, result.stderr).not.toBe(0);
         expect(result.stderr).toContain(MAIN_PUSH_FAILED);
         expect(result.stderr).toContain(
-          "holds a control character (a tab, a carriage return or a newline, shown here as ?): prisma/migrations/20990100000000_stale?stamp/migration.sql",
+          "holds a control character (such as a tab, a carriage return or a newline; shown here as ?): prisma/migrations/20990100000000_stale?stamp/migration.sql",
         );
         expect(result.stderr).toContain("could not be read out of git's listing");
         expect(result.stderr).not.toContain("Migration stamp order check passed");

@@ -59,7 +59,7 @@ function gitMigrationPaths(
   return listing.split("\0");
 }
 
-/** Byte order, as `LC_ALL=C sort` and Prisma order names: not UTF-16 code units. */
+/** Byte order, as `LC_ALL=C sort` orders names: not UTF-16 code units, and not a claim about Prisma's own order. */
 function compareBytes(left: string, right: string): number {
   return Buffer.compare(Buffer.from(left, "utf8"), Buffer.from(right, "utf8"));
 }
@@ -67,11 +67,11 @@ function compareBytes(left: string, right: string): number {
 /**
  * The folder names of the migrations among a list of repository paths. A folder
  * counts only through its own `migration.sql`, so a `rollback.sql` or a stray
- * file never reads as a migration. Sorted by byte, as Prisma orders them and as
- * the shell twin sorts.
+ * file never reads as a migration. Sorted by byte, as the shell twin
+ * sorts.
  *
- * A path holding a control character (a tab, a carriage return, a newline)
- * throws. Prisma names hold none, so such a path is a mistake or an attempt to
+ * A path holding a control character (such as a tab, a carriage return or a
+ * newline) throws. Prisma names hold none, so such a path is a mistake or an attempt to
  * hide a migration, and skipping it would report a change that adds one as
  * adding nothing, which passes.
  */
@@ -81,7 +81,7 @@ function migrationNamesFromPaths(paths: string[]): string[] {
     const shown = filePath.replace(CONTROL_CHARACTERS, "?");
     if (shown !== filePath) {
       throw new Error(
-        `Migration list FAILED: a path under the migrations directory holds a control character (a tab, a carriage return or a newline, shown here as ?): ${shown}`,
+        `Migration list FAILED: a path under the migrations directory holds a control character (such as a tab, a carriage return or a newline; shown here as ?): ${shown}`,
       );
     }
     if (!filePath.startsWith(MIGRATIONS_GIT_PREFIX)) continue;
