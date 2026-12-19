@@ -283,14 +283,15 @@ These family rules are enforced by automated tests (issue #1132):
   it must give the same admission and sidebar answer for the sixteen grids
   above and every seeded role, the same requirement for GET and POST, and the
   same module gates. Home's dashboard and each other hub's landing share one
-  path, the hub root. The frozen-oracle equality sweeps leave those landings
-  out, because their admission is the exact-path rule that `main`'s
-  hand-written map did not have. The catch-all check still walks every page's
-  old and hub path, landings included. It also fails a registered page that
-  falls through
-  to the `overview` catch-all, and a route-map entry placed ahead of a longer
-  entry of another area beneath it, because the resolver takes the first
-  match, not the longest.
+  path, the hub root. The frozen-oracle equality sweeps leave the nine
+  hub-root landings out (`isHubRootLanding`, kind `landing`), because their
+  admission is the exact-path rule that `main`'s hand-written map did not
+  have. Home's dashboard is a page, so those sweeps still include it. The
+  catch-all check still walks every page's old and hub path, the dashboard
+  and those landings included. It also fails a registered page that falls
+  through to the `overview` catch-all, and a route-map entry placed ahead of
+  a longer entry of another area beneath it, because the resolver takes the
+  first match, not the longest.
   Three route-map prefixes, those of the pages S1 (#4796) merged into others
   that had one (`/admin/setup/booking-rules`, `/admin/membership-cancellation`,
   `/admin/family-suggestions`), are left out of the comparison by name, and
