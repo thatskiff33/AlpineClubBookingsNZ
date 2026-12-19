@@ -553,21 +553,17 @@ export async function isEditFinancialReviewChargeRecoveryDead(
 }
 
 /**
- * Durable recovery for an approved refund appeal's card refund (#1039 item 1,
- * PR #846 residual). Since ALP-921 (`INV-PAY-130`) the approval writes it in
- * its claim transaction, BEFORE the inline Stripe call, so the cash cap counts
- * the refund from the claim's commit (`INV-PAY-118`); the inline attempt then
- * closes it or leaves it owed (`settleRefundRequestCardRefundRow`), and the
- * recovery cron completes what is left. With the `allocationPlan` the route
- * froze (#1510), the processor
+ * Durable recovery for an approved refund appeal's card refund (#1039 item 1).
+ * Since ALP-921 (`INV-PAY-130`) the approval writes it in its claim, before the
+ * inline Stripe call, so the cash cap counts the refund from the claim's commit
+ * (`INV-PAY-118`); the inline attempt then closes it or leaves it owed. With
+ * the `allocationPlan` the route froze (#1510) the processor
  * replays exactly those per-transaction slices under their original
  * `refund_request_<id>_<txn>_<amount>` Stripe keys — so a multi-transaction
  * partial-progress replay is answered by Stripe with the original refunds and
  * the `PaymentRefund` ledger dedupes on refund id, instead of a re-derived,
  * shifted allocation minting fresh keys. Operations enqueued before #1510 carry
- * no frozen plan and fall back to the processor's derive-at-replay behaviour
- * (unchanged; post-#1507 single-transaction payments — the dominant case —
- * already share slice keys with the inline refund).
+ * no frozen plan and fall back to the processor's derive-at-replay behaviour.
  */
 export async function enqueueRefundRequestRefundRecovery({
   bookingId,
@@ -602,30 +598,6 @@ export async function enqueueRefundRequestRefundRecovery({
     ...(notesEachRefund ? { stripeKeyPrefix: buildRefundRequestRefundStripeKeyPrefix(refundRequestId) } : {}),
     allocationPlan,
     store,
-  });
-}
-
-/**
- * ALP-921: record why an approved appeal's inline card refund failed on the
- * row its claim wrote, for the health surfaces, as the cancellation's recorder
- * does. Only a PENDING row: once the runner holds or has settled it, its own
- * lifecycle owns `lastError`.
- */
-export async function recordRefundRequestRefundRecoveryInlineError({
-  refundRequestId,
-  message,
-  store = prisma,
-}: {
-  refundRequestId: string;
-  message: string;
-  store?: PaymentRecoveryStore;
-}) {
-  return store.paymentRecoveryOperation.updateMany({
-    where: {
-      idempotencyKey: buildRefundRequestRefundRecoveryIdempotencyKey(refundRequestId),
-      status: PaymentRecoveryOperationStatus.PENDING,
-    },
-    data: { lastError: message },
   });
 }
 

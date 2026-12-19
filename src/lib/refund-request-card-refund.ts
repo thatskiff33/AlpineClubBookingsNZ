@@ -27,12 +27,14 @@
  * The answer (`refundRequestCardRefundAnswer`) is what the officer's screen and
  * the audit row read: what is still owed, split into refused and unanswered.
  */
+import { PaymentRecoveryOperationStatus } from "@prisma/client";
+
 import type { ClubFormat } from "@/lib/club-format";
 import logger from "@/lib/logger";
-import { recordRefundRequestRefundRecoveryInlineError } from "@/lib/payment-recovery";
 import { buildRefundRequestRefundRecoveryIdempotencyKey } from "@/lib/payment-recovery-keys";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
 import { closeDoorRow, closePrePersistedRefundRow } from "@/lib/pre-persisted-refund-close";
+import { prisma } from "@/lib/prisma";
 import {
   type InlineRefundRead,
   keepRefusedPrePersistedRefundOwed,
@@ -97,7 +99,12 @@ export async function settleRefundRequestCardRefundRow({
     if ("error" in attempt) {
       if (!refused) await markPrePersistedRefundAttempt({ bookingId, idempotencyKey, plan, error: attempt.error });
       const message = attempt.error instanceof Error ? attempt.error.message : String(attempt.error);
-      await recordRefundRequestRefundRecoveryInlineError({ refundRequestId, message });
+      // Why it failed, for the health surfaces: only on a row still PENDING, as the cancellation's recorder writes
+      // it. Once the runner holds or has settled the row, its own lifecycle owns `lastError`.
+      await prisma.paymentRecoveryOperation.updateMany({
+        where: { idempotencyKey, status: PaymentRecoveryOperationStatus.PENDING },
+        data: { lastError: message },
+      });
       return;
     }
     if (refused) {
