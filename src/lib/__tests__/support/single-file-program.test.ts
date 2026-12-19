@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
+import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 import { singleFileProgram } from "./single-file-program";
 
 const ROOT = process.cwd();
@@ -74,5 +75,5 @@ describe("singleFileProgram (INV-SSOT-001)", () => {
     expect(
       offenders.map((file) => `noResolve in ${file}: build it with singleFileProgram (${HELPER}), INV-SSOT-001`),
     ).toEqual([]);
-  });
+  }, CENSUS_TIMEOUT_MS);
 });
