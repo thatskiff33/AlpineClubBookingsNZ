@@ -3687,7 +3687,11 @@ describe("payment recovery worker", () => {
 
       expect(result).toMatchObject({ succeeded: 1 });
       expect(mockRefundPaymentTransactions).toHaveBeenCalledWith(expect.objectContaining({ amountCents: 500, allocation: [moved] }));
-      expect(planWrites()).toEqual([]);
+      // ALP-1006: a cancellation's row marks the slice it made before it closes, on the plan it sent from.
+      expect(planWrites()).toEqual([{
+        where: { id: "recovery-refused", allocationPlan: { equals: [made, moved] } },
+        data: { allocationPlan: [made, { ...moved, madeRefundId: "re_succeeded" }] },
+      }]);
       expect(closed()).toBe(true);
     });
 
