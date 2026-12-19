@@ -83,14 +83,16 @@ semantic damage. By owner decision on #4990 (15 Nov 2026) each stays here at its
 new, lower count, and later waves take them off. After wave 1 the table held 88
 rows and 56,846 words (70,395 before it). Wave 2 compacted the sixteen
 `INV-HOST` rows: twelve reached 300 and left, and `INV-HOST-029`,
-`INV-HOST-045`, `INV-HOST-046` and `INV-HOST-050` stay at their new counts while
-exceptions are proposed on their deciding issues (#2576, #3040, #3039, #3232).
-Before wave 3 the table held 75 rows and 45,946 words; the 76 rows and 46,700
-words once written here no longer matched it, and the table is what the gate
-reads. Wave 3 compacted the eleven `INV-ADDPAY` rows: four reached 300 and left,
-and `INV-ADDPAY-017`, `-023`, `-034`, `-036`, `-037`, `-038` and `-039` stay at
-their new counts while exceptions are proposed on the deciding issue each entry
-cites. The table now holds 71 rows and 42,541 words.
+`INV-HOST-045`, `INV-HOST-046` and `INV-HOST-050` stay at their new counts
+while exceptions are proposed on their deciding issues (#2576, #3040, #3039,
+#3232). Before wave 3 the table held 75 rows and 45,946 words; the 76 rows and
+46,700 words once written here no longer matched it, and the table is what the
+gate reads. Wave 3 compacted the eleven `INV-ADDPAY` rows: four reached 300 and
+left, and `INV-ADDPAY-017`, `-023`, `-034`, `-036`, `-037`, `-038` and `-039`
+keep their rows at their new counts, as #4990's wave rule allows for an entry a
+wave cannot finish. Whether any of the seven becomes an approved exception is a
+later owner decision; wave 3 proposes none. The table now holds 71 rows and
+42,541 words.
 
 | ID | Words |
 | --- | ---: |
