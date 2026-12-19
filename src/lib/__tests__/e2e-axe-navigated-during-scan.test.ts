@@ -12,6 +12,7 @@ import {
   auditSettledUrl,
   NAVIGATED_DURING_SCAN_RETRIES,
 } from "../../../e2e/helpers/audit-settled-url";
+import { describeFailure } from "../../../e2e/helpers/axe-failure-summary";
 
 // A page whose address the test moves from inside the audit, as a page that
 // navigates itself does while axe runs.
@@ -67,10 +68,16 @@ describe("auditSettledUrl", () => {
       return "never kept";
     });
     expect(calls).toBe(NAVIGATED_DURING_SCAN_RETRIES + 1);
-    expect(outcome).toEqual({
+    const message =
+      "page kept navigating during the audit (3 retries): " +
+      "https://club.test/0 → https://club.test/1 → https://club.test/2 → https://club.test/3 → https://club.test/4";
+    expect(outcome).toEqual({ url: "https://club.test/4", error: message });
+    // The fixture files this as an audit error (String(error)) and prints it.
+    expect(describeFailure({
       url: "https://club.test/4",
-      visited: ["https://club.test/0", "https://club.test/1", "https://club.test/2", "https://club.test/3", "https://club.test/4"],
-    });
+      raisedBy: { trigger: "click", at: null },
+      error: String("error" in outcome ? outcome.error : undefined),
+    })).toEqual([`https://club.test/4 (audited before click) axe error: ${message}`]);
   });
 
   it("retries an audit that threw because the page moved", async () => {

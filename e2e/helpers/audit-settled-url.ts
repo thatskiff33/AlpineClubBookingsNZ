@@ -21,15 +21,15 @@ type SettledAudit<R> =
   | { url: string; result: R }
   | { url: string; error: unknown }
   | { closed: true }
-  | { url: string; notAuditable: true }
-  | { url: string; visited: string[] };
+  | { url: string; notAuditable: true };
 
 // Runs `audit` and keeps its outcome only if the page is still on the URL it
 // started on. A move during the audit (a redirect, a client-side route change,
 // a page writing its own query) means axe read a document that was partly the
 // old page and partly the new one, so that attempt is discarded, whether it
 // succeeded or threw, and the audit runs again at the new URL. A page still
-// moving after the last retry returns every URL it was seen on, ending at `url`.
+// moving after the last retry returns an error naming every URL it was seen
+// on, ending at `url`, which the fixture reports like any other audit error.
 // A closed page returns `closed` only when there is nothing to keep: the audit
 // threw, or the page moved and cannot be audited again.
 export async function auditSettledUrl<R>(
@@ -58,5 +58,5 @@ export async function auditSettledUrl<R>(
   }
   const url = page.url();
   visited.push(url);
-  return { url, visited };
+  return { url, error: `page kept navigating during the audit (${retries} retries): ${visited.join(" → ")}` };
 }
