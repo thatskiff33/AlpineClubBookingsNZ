@@ -13,13 +13,10 @@
  * refusal back. Whoever READS a refusal therefore moves that slice to its next
  * key generation (`nextRefusedRefundKeySuffix`), a key never sent before:
  *
- * - An approved refund request (#4102) queues its attempt's whole plan,
- *   refused slices already moved and made ones marked
- *   (`inlineRefundAfterAttempt`), so "Refunds owed" counts them
- *   (`openCardRefundOwedByOperation`).
  * - A door whose row was written before its attempt - the cancellation, a
  *   booking edit's own-card refund (#4992), the edit review, the late-capture
- *   approval, the duplicate capture and the capacity race (#4103) - moves its
+ *   approval, the duplicate capture, the capacity race (#4103) and, since
+ *   ALP-921, an approved refund request (#4102) - moves its
  *   row's plan the same way, only while no worker has touched it (PENDING, no
  *   attempt yet; `keepRefusedPrePersistedRefundOwed`).
  * - The late-capture webhook, which writes no row before its attempt, holds a
@@ -29,7 +26,7 @@
  * - The runner, on the attempt it holds, does the same and fails the attempt,
  *   so the backoff asks again.
  *
- * The runner, the pre-persisted doors and the refund request keep every slice in the
+ * The runner and the pre-persisted doors keep every slice in the
  * plan and the row's amount as the plan's total (`planAfterAttempt`,
  * `inlineRefundAfterAttempt`): a slice Stripe made beside a refusal is marked
  * with its refund and never sent again - so a replay past Stripe's 24-hour
@@ -38,8 +35,7 @@
  * may have been made at Stripe, and must be replayed under it.
  *
  * The officers are alerted once per refused slice, by whoever moves it off the
- * key it was first planned under (or, when no row could be written, by the
- * door that met it), and again if the retries run out; the row then dies owed,
+ * key it was first planned under, and again if the retries run out; the row then dies owed,
  * for the treasurer's "Paid another way" (#3372).
  */
 import { PaymentRecoveryOperationStatus, Prisma, type PaymentRecoveryOperation } from "@prisma/client";
@@ -49,7 +45,7 @@ import logger from "@/lib/logger";
 import { cardRefundSliceFailedRefundIds, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import { alertPaymentRecoveryOfficers } from "@/lib/payment-recovery-alert";
 import { UNTOUCHED_PRE_PERSISTED_ROW } from "@/lib/payment-recovery-constants";
-import { buildBookingCancellationRefundIdempotencyKey, nextRefusedRefundKeySuffix } from "@/lib/payment-recovery-keys";
+import { buildBookingCancellationRefundIdempotencyKey, isRefundRequestRefundRecoveryKey, nextRefusedRefundKeySuffix } from "@/lib/payment-recovery-keys";
 import { isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 import { PartialRefundError, type RefundAllocationSlice } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
@@ -189,10 +185,10 @@ export type InlineRefundRead = {
 };
 
 /**
- * #4102, #4117: an inline attempt over a frozen plan, read, for a door that
- * raises its recovery row AFTER the attempt (an approved refund request). A
- * booking edit's own-card refund is no longer one: since #4992 its row is
- * written before the attempt, so it is a pre-persisted door
+ * #4102, #4117: an inline attempt over a frozen plan, read, for what an
+ * approved refund request answers and notes. Its row is written before the
+ * attempt since ALP-921, as a booking edit's own-card refund's is since #4992,
+ * and the row itself is re-planned by the pre-persisted helpers
  * (`keepRefusedPrePersistedRefundOwed`, `markPrePersistedRefundAttempt`).
  * `refundPaymentTransactions` sends the plan in order and stops at the first
  * slice that throws, wrapping any throw after a Stripe call in
@@ -382,7 +378,8 @@ async function replanPrePersistedRow({
 /**
  * #4096, #4103: a card refund whose recovery row was written BEFORE its inline
  * attempt - a cancellation, an edit review's, a treasurer-approved late
- * capture's, a duplicate capture's, a capacity race's - and that Stripe refused
+ * capture's, a duplicate capture's, a capacity race's, an approved refund
+ * request's (ALP-921) - and that Stripe refused
  * in part or whole. Its row is re-planned (`planAfterAttempt`): refused slices
  * on their next key, made ones marked, and a slice with no answer (a later one
  * threw) on its own key - only while no worker has touched it (PENDING, no
@@ -539,8 +536,10 @@ async function markResentSlices(
   operation: Pick<PaymentRecoveryOperation, "id" | "idempotencyKey">,
   plan: ReadonlyArray<RefundAllocationSlice>,
   answered: ReadonlyArray<AnsweredRefund>,
+  /** #5877 review M1: an approved appeal's row marks every slice this attempt made, as its inline close does. */
+  everyMade = false,
 ): Promise<void> {
-  const resent = plan.map((slice) => !slice.madeRefundId && cardRefundSliceFailedRefundIds(operation, slice).length > 0);
+  const resent = plan.map((slice) => !slice.madeRefundId && (everyMade || cardRefundSliceFailedRefundIds(operation, slice).length > 0));
   if (!resent.includes(true)) return; // nothing re-sent: not even the answers are read
   const made = planAfterAttempt(plan, answered);
   const marked = plan.map((slice, index) => {
@@ -578,7 +577,8 @@ async function moveRefusedSlicesOrMarkResent(
 
 /**
  * The recovery runner's refund of a frozen plan. Returns when Stripe made every
- * slice, each slice sent for a failed refund marked with the refund it made
+ * slice, each slice sent for a failed refund - and, on an approved appeal's
+ * row, every slice (#5877 review M1) - marked with the refund it made
  * (`markResentSlices`); otherwise moves what it refused to fresh keys and throws, so the
  * attempt fails and is retried (or, retries spent, dies owed).
  *
@@ -628,7 +628,16 @@ export async function refundPlanOrRetryRefusals({
   }
   const refused = refusedRefundSlices(answered);
   if (refused.length === 0) {
-    await markResentSlices(operation, plan, answered);
+    // #5877 review M1 (ALP-921): an approved appeal's row is written before Stripe answers, so another appeal's
+    // row of the same charge and amount can be raised while this refund is in flight. Marked, this refund fills
+    // this row's slice, never that newer row's (`attributeRecordedRefunds`). The other doors' rows are unchanged.
+    // A database error here fails the attempt after Stripe has made the refund. The replay uses the same keys, so
+    // no money moves twice; it spends an attempt. Swallowing the error would let the row close with its slices
+    // unmarked, which is the attribution defect M1 fixed. If five such failures exhaust the attempts, the row is
+    // FAILED although Stripe made the refund: the appeal screen says the retries ran out while the refund is
+    // unattributed, and Stuck States' Try the card again lists Stripe first; the runner's preflight then marks a
+    // refund listed under the slice key and sends nothing.
+    await markResentSlices(operation, plan, answered, isRefundRequestRefundRecoveryKey(operation.idempotencyKey));
     return plan[0]?.madeRefundId ?? answered[0]?.refundId ?? null;
   }
   await alertIfFirst(await moveRefusedSlicesOrMarkResent(operation, plan, answered), answered);
