@@ -6681,7 +6681,8 @@ model LoginSecuritySetting {
   sessionMaxAgeHours  Int      @default(168)
   // #4618: officers who can move money or change system settings, and every
   // Full Admin, must use an authenticator app or a passkey. Default on. The
-  // release constant keeps this inert until #4620 turns it on. Grace is whole
+  // policy is enforced since #5770 (`OFFICER_SIGN_IN_ENFORCED` in
+  // `src/lib/officer-sign-in-switch.ts`). Grace is whole
   // days, 0 to 60, and an absent row reads as 14.
   officerTwoFactorPolicy    Boolean @default(true)
   officerTwoFactorGraceDays Int     @default(14)
