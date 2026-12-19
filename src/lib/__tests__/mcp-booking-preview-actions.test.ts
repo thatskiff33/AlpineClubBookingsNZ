@@ -176,19 +176,7 @@ import { POST as quoteStay } from "@/app/api/bookings/quote/route";
 import { POST as checkPromo } from "@/app/api/promo-codes/validate/route";
 import { expectActionContract, officerMemberSession } from "@/lib/__tests__/helpers/mcp-action-contract";
 import { MCP_PRINCIPAL_HEADER } from "@/lib/mcp/principal";
-
-/** Every key anywhere in a JSON value. */
-function allKeys(value: unknown, keys = new Set<string>()): Set<string> {
-  if (Array.isArray(value)) {
-    for (const item of value) allKeys(item, keys);
-  } else if (value && typeof value === "object") {
-    for (const [key, inner] of Object.entries(value)) {
-      keys.add(key);
-      allKeys(inner, keys);
-    }
-  }
-  return keys;
-}
+import { objectKeysAndLeaves } from "@/lib/__tests__/support/object-keys-and-leaves";
 
 /** The same POST as a connection and as the officer's browser, for a request the member may not make. */
 async function statusesFor(
@@ -345,10 +333,10 @@ describe("quote_booking", () => {
       nonMemberHoldDecision: { enabled: true, holdDays: 7 },
     });
     // The website keeps the rate identity and where the hold policy came from.
-    expect(allKeys(browser).has("rateMembershipTypeId")).toBe(true);
-    expect(allKeys(browser).has("source")).toBe(true);
+    expect(objectKeysAndLeaves(browser).keys.includes("rateMembershipTypeId")).toBe(true);
+    expect(objectKeysAndLeaves(browser).keys.includes("source")).toBe(true);
     for (const withheld of ["rateMembershipTypeId", "memberId", "source"]) {
-      expect(allKeys(connection).has(withheld), withheld).toBe(false);
+      expect(objectKeysAndLeaves(connection).keys.includes(withheld), withheld).toBe(false);
     }
   });
 
@@ -391,7 +379,7 @@ describe("check_promo_code", () => {
     });
     expect(connection).toEqual(browser);
     for (const withheld of ["id", "internal", "assignments", "lodges", "promoCode"]) {
-      expect(allKeys(connection).has(withheld), withheld).toBe(false);
+      expect(objectKeysAndLeaves(connection).keys.includes(withheld), withheld).toBe(false);
     }
     // The member's own account is the one the code is judged against.
     expect(h.validateAndCalculatePromoDiscount.mock.calls[0]?.[1]).toMatchObject({ memberId: "officer-1" });
@@ -413,7 +401,7 @@ describe("check_promo_code", () => {
       finalPriceCents: 25_000,
     });
     for (const withheld of ["id", "internal", "assignments", "lodges", "promoCode"]) {
-      expect(allKeys(connection).has(withheld), withheld).toBe(false);
+      expect(objectKeysAndLeaves(connection).keys.includes(withheld), withheld).toBe(false);
     }
   });
 
@@ -482,7 +470,7 @@ describe("quote_booking_change", () => {
       quotedFigures: { newFinalPriceCents: 25_000, priceDiffCents: 5_000, changeFeeCents: 0, netChargeCents: 5_000, unpaidAskOffsetCents: 0, refundOfferCents: 0, creditOfferCents: 0, appliedCreditGiveBackCents: 0, quotedRefundRoute: "CARD" as const },
     });
     for (const withheld of ["settlementOptions", "quotedFigures", "exceptionReview", "billedToOrganiser", "promoChangeNotApplied"]) {
-      expect(allKeys(connection).has(withheld), withheld).toBe(false);
+      expect(objectKeysAndLeaves(connection).keys.includes(withheld), withheld).toBe(false);
     }
   });
 
@@ -525,7 +513,7 @@ describe("quote_booking_change", () => {
     });
     expect(connection).toMatchObject({ capacityAvailable: false, capacityFullNights: ["2026-08-14"] });
     for (const withheld of ["nightDetails", "minAvailable", "occupiedBeds", "availableBeds"]) {
-      expect(allKeys(connection).has(withheld), withheld).toBe(false);
+      expect(objectKeysAndLeaves(connection).keys.includes(withheld), withheld).toBe(false);
     }
   });
 

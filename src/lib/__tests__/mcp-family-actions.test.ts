@@ -93,21 +93,9 @@ import { POST as requestJoin } from "@/app/api/members/family/request-join/route
 import { POST as requestRemoval } from "@/app/api/members/family/request-removal/route";
 import { expectActionContract, officerMemberSession } from "@/lib/__tests__/helpers/mcp-action-contract";
 import { findMcpAction, mcpActionInputSchema } from "@/lib/mcp/catalogue";
+import { objectKeysAndLeaves } from "@/lib/__tests__/support/object-keys-and-leaves";
 
 const MEMBER_ID = "officer-1";
-
-/** Every key anywhere in a JSON value. */
-function allKeys(value: unknown, keys = new Set<string>()): Set<string> {
-  if (Array.isArray(value)) {
-    for (const item of value) allKeys(item, keys);
-  } else if (value && typeof value === "object") {
-    for (const [key, inner] of Object.entries(value)) {
-      keys.add(key);
-      allKeys(inner, keys);
-    }
-  }
-  return keys;
-}
 
 /** The signed-in member as the family routes read them: an adult with a login in group `fg-1`. */
 const REQUESTER = {
@@ -161,7 +149,7 @@ describe("list_my_family_invitations", () => {
         },
       ],
     });
-    expect(allKeys(browser).has("requestNotes")).toBe(true);
+    expect(objectKeysAndLeaves(browser).keys.includes("requestNotes")).toBe(true);
     // Only invitations addressed to the signed-in member, whatever their officer roles.
     expect(h.prisma.familyGroupJoinRequest.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: expect.objectContaining({ invitedMemberId: MEMBER_ID }) }),
@@ -323,12 +311,12 @@ describe("confirm_family_member_details", () => {
       member: { id: "member-4", firstName: "Rawiri", lastName: "Reid", ageTier: "ADULT", canLogin: false },
       profileStatus: { isProfileComplete: true, isDetailsConfirmed: true, canBeBookedAsMember: true, missingFields: [] },
     });
-    const keys = allKeys(connection);
+    const { keys } = objectKeysAndLeaves(connection);
     for (const withheld of ["dateOfBirth", "email", "phoneNumber", "streetAddressLine1", "confirmationMode"]) {
-      expect(keys.has(withheld), withheld).toBe(false);
+      expect(keys.includes(withheld), withheld).toBe(false);
     }
     // The website still gets the full profile status it renders.
-    expect(allKeys(browser).has("confirmationMode")).toBe(true);
+    expect(objectKeysAndLeaves(browser).keys.includes("confirmationMode")).toBe(true);
     // The details are vouched for by the signed-in member, whatever their officer roles.
     expect(h.prisma.member.update).toHaveBeenCalledWith(
       expect.objectContaining({

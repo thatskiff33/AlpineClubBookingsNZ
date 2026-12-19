@@ -1,6 +1,6 @@
 "use client";
 
-import type { PaymentStatus, StripeDisputeStatus } from "@prisma/client";
+import type { PaymentSource, PaymentStatus, StripeDisputeStatus } from "@prisma/client";
 import { STRIPE_DISPUTE_STATUS_LABEL, disputeHoldsCapture } from "@/lib/stripe-dispute-note";
 import { RefundsAndCreditsOwedList } from "@/components/admin/refunds-and-credits-owed";
 import { useState, useEffect, useCallback } from "react";
@@ -68,6 +68,8 @@ import {
   getPaymentListRowDisplayStatus,
   type CancellationCreditEntry,
 } from "@/lib/payment-status-display";
+import { settlementFilters } from "@/lib/admin-operational-state";
+import { PaymentSettlementLines } from "./_payment-settlement-lines";
 import Link from "next/link";
 import { cn, formatCents } from "@/lib/utils";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
@@ -106,6 +108,7 @@ import {
 } from "./_applied-query-vocabulary";
 import {
   settlementKindChip,
+  settlementFilterLabel,
   settlementKindLabel,
   xeroStateChip,
   xeroStateLabel,
@@ -218,7 +221,7 @@ interface PaymentRow {
   id: string;
   bookingId: string;
   amountCents: number;
-  source: string;
+  source: PaymentSource;
   reference: string | null;
   status: string;
   stripePaymentIntentId: string | null;
@@ -242,6 +245,8 @@ interface PaymentRow {
   paymentTaken: boolean;
   /** ALP-1001, from the payments service: applied credit, the refunded total shown as returned (none if no payment was taken), and its split. */
   appliedCreditCents: number; refundedReturnedCents: number; cancellationSettlement: ReturnType<typeof getCancellationSettlementBreakdown>;
+  /** ALP-1010, from the payments service: applied credit a cancelled booking's cancellation did not return. */
+  keptAppliedCreditCents: number;
   /** #4911: the cardholder disputes on this payment, newest first. */
   disputes?: Array<{ stripeDisputeId: string; status: StripeDisputeStatus; amountCents: number }>;
   booking: {
@@ -802,7 +807,7 @@ export default function PaymentsPage() {
     filterChips.push({
       key: "settlement",
       label: "Settlement",
-      value: settlementKindLabel(settlement),
+      value: settlementFilterLabel(settlement),
       onRemove: () => { setSettlement("all"); resetPage(); },
     });
   }
@@ -924,12 +929,9 @@ export default function PaymentsPage() {
               <Select value={settlement} onValueChange={(v) => { setSettlement(v); resetPage(); }}>
                 <SelectTrigger id="payments-filter-settlement" className="w-48"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All settlements</SelectItem>
-                  <SelectItem value="none">None</SelectItem>
-                  <SelectItem value="cardRefund">Card refund</SelectItem>
-                  <SelectItem value="accountCredit">Account credit</SelectItem>
-                  <SelectItem value="mixed">Mixed</SelectItem>
-                  <SelectItem value="restoredCredit">Restored credit</SelectItem>
+                  {settlementFilters.map((value) => (
+                    <SelectItem key={value} value={value}>{settlementFilterLabel(value)}</SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>
@@ -1173,7 +1175,6 @@ export default function PaymentsPage() {
                 currentPaymentsPath
               );
               const displayStatus = getPaymentListRowDisplayStatus(p);
-              const settlement = p.cancellationSettlement; // ALP-1001: the service's split of what was returned
               const xeroChip = xeroStateChip(p.xeroState);
               // #3369/#3480: an organisation owner has no member page; its name
               // renders as text rather than as a link to `/admin/members/undefined`.
@@ -1381,19 +1382,7 @@ export default function PaymentsPage() {
                           </MiniChip>
                         );
                       })()}
-                      {p.refundedReturnedCents > 0 || settlement.restoredAppliedCreditCents > 0 ? (
-                        <div className="space-y-1 text-xs text-muted-foreground">
-                        {settlement.refundToOriginalMethodCents > 0 && (
-                          <p className="tabular-nums">Card refund: {formatCents(settlement.refundToOriginalMethodCents, format)}</p>
-                        )}
-                        {settlement.accountCreditCents > 0 && (
-                          <p className="tabular-nums">Account credit: {formatCents(settlement.accountCreditCents, format)}</p>
-                        )}
-                        {settlement.restoredAppliedCreditCents > 0 && (
-                          <p className="tabular-nums">Restored credit: {formatCents(settlement.restoredAppliedCreditCents, format)}</p>
-                        )}
-                      </div>
-                      ) : null}
+                      <PaymentSettlementLines payment={p} format={format} />
                     </div>
                   </TableCell>
                 </TableRow>
