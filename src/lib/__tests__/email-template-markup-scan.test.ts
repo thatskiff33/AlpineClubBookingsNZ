@@ -3,12 +3,10 @@ import { describe, expect, it, vi } from "vitest";
 // Validation reads no database; the renderer module only imports the client.
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
-import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
+import { linearReadBudgetMs, realElapsedMs } from "@/lib/__tests__/helpers/clock";
 import { validateEmailTemplateContent } from "@/lib/email-message-renderer";
-import {
-  containsHtmlTag,
-  findBracketedSpans,
-} from "@/lib/email-template-markup-scan";
+import { findBracketedSpans } from "@/lib/email-template-markup-scan";
+import { containsHtmlTag } from "@/lib/html-tag-scan";
 
 // The template editor's square-bracket and raw-HTML checks (#5639): that they
 // find exactly what the patterns they replaced found, and that reading a long
@@ -146,7 +144,7 @@ describe("template markup checks on a long field", () => {
       expect(validation.bracketAnnotations).toEqual(expected.bracketAnnotations);
     }
     const totalLength = fields.length * length * 2;
-    expect(realElapsedMs(startedAt)).toBeLessThan(totalLength / 1_000);
+    expect(realElapsedMs(startedAt)).toBeLessThan(linearReadBudgetMs(totalLength));
   }
 
   it("reads a run of unclosed square brackets in time linear in its length", () => {
