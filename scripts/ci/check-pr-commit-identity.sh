@@ -99,7 +99,10 @@ case "${#exclude[@]}" in
   0) fail "neither the base commit ${PR_BASE_SHA} nor ${remote_ref} is in the checkout, so which commits this pull request adds cannot be worked out" ;;
   1) echo "Note: of the base commit ${PR_BASE_SHA:0:12} and ${remote_ref}, only ${excluded_names[0]} is in the checkout; excluding what it reaches." ;;
 esac
-range_text="reachable from ${PR_HEAD_SHA:0:12} and not from $(IFS=,; echo "${excluded_names[*]}" | sed 's/,/ or /')"
+range_text="reachable from ${PR_HEAD_SHA:0:12} and not from ${excluded_names[0]}"
+if [ "${#excluded_names[@]}" -eq 2 ]; then
+  range_text="${range_text} or ${excluded_names[1]}"
+fi
 
 # 4. The commits, four lines each: SHA, author email, committer email, subject.
 #    None of the four can hold a newline. Raw `%ae`/`%ce`, never the mailmapped
