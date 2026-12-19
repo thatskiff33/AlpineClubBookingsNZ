@@ -19,16 +19,16 @@ import {
 } from "@/lib/email-message-notes";
 import logger from "@/lib/logger";
 import { raiseRefundRequestHandBack, refundAppealApprovalCeiling } from "@/lib/edit-refund-hand-back";
-import { refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import {
   lockPaymentForRefundedTotal,
   planStripeRefundAllocation,
   refundPaymentTransactions,
 } from "@/lib/payment-transactions";
-import { inlineRefundAfterAttempt } from "@/lib/refused-card-refund-retry";
-import { NO_CARD_REFUND_OWED, queueUnmadeRefundRequestCardRefund, refundRequestCardRefundAnswer } from "@/lib/refund-request-card-refund";
+import { inlineRefundAfterAttempt, type RefundAttempt } from "@/lib/refused-card-refund-retry";
+import { NO_CARD_REFUND_OWED, refundRequestCardRefundAnswer, settleRefundRequestCardRefundRow } from "@/lib/refund-request-card-refund";
+import { enqueueRefundRequestRefundRecovery } from "@/lib/payment-recovery";
 import { buildRefundRequestRefundMetadata, buildRefundRequestRefundStripeKeyPrefix } from "@/lib/payment-recovery-keys";
-import { lockBookingRowForOwnerRead, postRefundObligation, resolveBookingMoneyPostingContext, withdrawRefundObligation } from "@/lib/member-money/doors";
+import { lockBookingRowForOwnerRead, postRefundObligation, resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { notesEachCardRefund, queueRefundRequestCardNotes } from "@/lib/card-refund-own-note";
 import { CLUB_BOOKINGS_NAME } from "@/config/club-identity";
 import { formatStayDate } from "@/lib/club-time";
@@ -53,6 +53,13 @@ import { reviewedRefundRequestInclude } from "@/lib/refund-request-reviewed-incl
 
 /** #3827 (`INV-PAY-118`): thrown inside the approval to roll its claim back. */
 class RefundRequestHandBackNotRaisedError extends Error {}
+
+/** ALP-921 (`INV-PAY-130`): the card refund's recovery row could not be written; thrown to roll the claim back. */
+class RefundRequestCardRefundNotRecordedError extends Error {
+  constructor(readonly cause: unknown) {
+    super("The approved appeal's card refund could not be recorded");
+  }
+}
 
 export async function PUT(
   req: NextRequest,
@@ -148,6 +155,7 @@ export async function PUT(
     // a 50 task OPEN), and (#4124) of card refunds still owed. Read under
     // `lock(1)` and the Payment row; claimed in the same transaction.
     const journal = await resolveBookingMoneyPostingContext(); // #4516 (`INV-LOCK-004`): before the transaction
+    const notesEachRefund = await notesEachCardRefund(payment); // #4312: the replay notes each refund it makes; read before the row is written
     const capped = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
       // #4516 review F1: the booking row next, before the Payment row and the request's claim, as the edit doors
@@ -271,6 +279,25 @@ export async function PUT(
         // claim back with it.
         if (raised === 0) throw new RefundRequestHandBackNotRaisedError();
       }
+      // ALP-921 (`INV-PAY-130`, `INV-PAY-118`): the card refund's recovery row, frozen plan and all, written
+      // with the claim, as the cancellation writes its own: from this commit the refund is owed on the row, so
+      // every capped reader (a second approval, a hand-back's reopen) counts it while Stripe has not answered. A
+      // row that cannot be written rolls the claim back, so Stripe is never asked for a refund no row records.
+      if (plan.plannedAmountCents > 0) {
+        try {
+          await enqueueRefundRequestRefundRecovery({
+            bookingId: booking.id,
+            paymentId: payment.id,
+            refundRequestId: id,
+            amountCents: plan.plannedAmountCents,
+            allocationPlan: plan.slices,
+            notesEachRefund,
+            store: tx,
+          });
+        } catch (err) {
+          throw new RefundRequestCardRefundNotRecordedError(err);
+        }
+      }
       // #4516 (M4c): the card part's concession and its R05, under the lock(1) and Payment row held above.
       await postRefundObligation(tx, journal, { bookingId: booking.id, scope: "refund-request", id, amountCents: plan.plannedAmountCents,
         origin: "OFFICER", actorMemberId: session.user.id, debtorRead: "booking-row", concession: true });
@@ -284,6 +311,12 @@ export async function PUT(
     }, LOCK1_HOLDER_TRANSACTION_BUDGET).catch((err: unknown) => {
       if (err instanceof RefundRequestHandBackNotRaisedError) {
         return { kind: "handBackNotRaised" as const };
+      }
+      if (err instanceof RefundRequestCardRefundNotRecordedError) {
+        const contendedWrite = transactionContendedResponse(err.cause, "Refund appeal approval claim contended for the lock(1) budget", { context: { refundRequestId: id } });
+        if (contendedWrite) return { kind: "contended" as const, response: contendedWrite };
+        logger.error({ err: err.cause, refundRequestId: id }, "Refund appeal not approved: its card refund's recovery row could not be written, so the claim was rolled back");
+        return { kind: "cardRefundNotRecorded" as const };
       }
       // Thrown after the claim, so the claim rolls back with it.
       if (err instanceof OrganiserChildRefundRefusedError || err instanceof GroupCancelInProgressError) {
@@ -361,6 +394,13 @@ export async function PUT(
       );
     }
 
+    if (capped.kind === "cardRefundNotRecorded") {
+      return NextResponse.json(
+        { error: "The card refund could not be recorded, so this appeal was not approved and nothing was refunded. Try again." },
+        { status: 500 }
+      );
+    }
+
     const { refundPlan, plannedAmountCents, bankTransferCents, organiserChildDebtId } = capped;
 
     // #3956: the organiser-card refund runs now, outside any transaction; a
@@ -387,9 +427,8 @@ export async function PUT(
       );
     }
 
-    if (!organiserChildDebtId) {
-      let attempt: Parameters<typeof inlineRefundAfterAttempt>[1];
-      const attemptedAt = new Date(); // #4117: a refund Stripe makes from here is this attempt's
+    if (!organiserChildDebtId && plannedAmountCents > 0) {
+      let attempt: RefundAttempt;
       try {
         attempt = await refundPaymentTransactions({
           format: money.format,
@@ -405,86 +444,24 @@ export async function PUT(
           obligation: { scope: "refund-request", id }, // #4516: the R05 the claim posted
         });
       } catch (err) {
-        // The approval stands: complete the refund through the durable payment
-        // recovery queue instead of releasing the claim (#1039 item 1, PR #846
-        // residual). Bouncing back to PENDING would create two retry paths —
-        // a second admin approval and the recovery cron — with two distinct
-        // Stripe idempotency scopes for the same money. The recovery operation
-        // reuses the original refund_request_<id> Stripe key prefix, so a
-        // refund that succeeded on Stripe without being recorded is replayed,
-        // not repeated.
+        // The approval stands and its row, written with the claim, already
+        // records the debt (#1039 item 1; ALP-921): the recovery cron replays
+        // the frozen plan under the same refund_request_<id> keys, so a refund
+        // that succeeded on Stripe without being recorded is replayed, not
+        // repeated.
         logger.error(
           { err, refundRequestId: id },
-          "Stripe refund failed for approved appeal - enqueueing durable recovery"
+          "Stripe refund failed for approved appeal - its pre-persisted recovery row replays it"
         );
         attempt = { error: err };
       }
-      // Persist the frozen plan with what the inline attempt did NOT make still
-      // to send (#1510; #3924 F1): the cron replays those keys. #4102, #4117
-      // (`INV-PAY-128`): a slice Stripe refused is among them on its next key;
-      // one that threw or was never sent keeps its key; a made one is marked.
+      // #4102, #4117 (`INV-PAY-128`): a slice Stripe refused moves to its next
+      // key; one that threw or was never sent keeps its key; a made one is
+      // marked. The row is closed only when every slice was made (`INV-PAY-130`).
       const read = inlineRefundAfterAttempt(refundPlan, attempt);
       madeSlices = read.plan;
-      const outcome = await queueUnmadeRefundRequestCardRefund({
-        bookingId: booking.id,
-        paymentId: payment.id,
-        refundRequestId: id,
-        read,
-        paymentIntentIdFallback: payment.stripePaymentIntentId ?? "",
-        notesEachRefund: await notesEachCardRefund(payment), // #4312: the replay notes each refund it makes
-        format: money.format,
-      });
-      cardRefund = refundRequestCardRefundAnswer(read, outcome, attemptedAt);
-      if (outcome === "release_claim") {
-        // No durable row could be written and Stripe was never asked: fall
-        // back to the pre-#1039 behaviour and release the claim so an admin
-        // can retry manually.
-        // #3827 (D-3813-7): the bank-transfer task this approval raised goes
-        // with the claim, in one transaction under the same lock, or a retried
-        // approval would find its key taken and its cash already netted.
-        await prisma
-          .$transaction(async (tx) => {
-            await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-            // #5191: the booking row next, as the approval orders it (#4516 review F1), so the withdrawals read the owner under it.
-            await lockBookingRowForOwnerRead(tx, booking.id);
-            const released = await tx.refundRequest.updateMany({
-              where: { id, status: "APPROVED" },
-              data: { status: "PENDING", approvedAmountCents: null, reviewedBy: null, reviewedAt: null },
-            });
-            if (released.count === 1) {
-              const handBack = await tx.manualRefundTask.findFirst({
-                where: { occurrenceKey: refundRequestHandBackOccurrenceKey(id), status: "OPEN" },
-                select: { id: true },
-              });
-              await tx.manualRefundTask.deleteMany({
-                where: {
-                  occurrenceKey: refundRequestHandBackOccurrenceKey(id),
-                  status: "OPEN",
-                },
-              });
-              // #4516 (M4c): the approval's card R05 goes with it. #4516 (M4d): so does the bank part's hand-back R05.
-              // A journal refusal rethrows: the release rolls back rather than leaving the debt.
-              await withdrawRefundObligation(tx, journal, { bookingId: booking.id, scope: "refund-request", id, actorMemberId: session.user.id,
-                reason: "Refund appeal approval released: its card refund was never sent", senderKeyPrefix: buildRefundRequestRefundStripeKeyPrefix(id) });
-              if (handBack) {
-                await withdrawRefundObligation(tx, journal, { bookingId: booking.id, scope: "hand-back", id: handBack.id, actorMemberId: session.user.id,
-                  reason: "Refund appeal approval released: its bank hand-back was withdrawn", senderKeyPrefix: buildRefundRequestRefundStripeKeyPrefix(id) });
-              }
-            }
-          }, LOCK1_HOLDER_TRANSACTION_BUDGET)
-          .catch((revertErr: unknown) => {
-            logger.error(
-              { err: revertErr, refundRequestId: id },
-              "Failed to revert refund request claim after Stripe refund failure"
-            );
-            // #4516: never swallowed - a journal refusal rolled the release back, and the caller must see it.
-            throw revertErr;
-          });
-        return NextResponse.json(
-          { error: "Failed to process Stripe refund" },
-          { status: 500 }
-        );
-      }
+      await settleRefundRequestCardRefundRow({ bookingId: booking.id, refundRequestId: id, plan: refundPlan, attempt, format: money.format });
+      cardRefund = refundRequestCardRefundAnswer(read);
     }
 
     // Queue the Xero credit note durably and try to kick the worker - for the
@@ -497,8 +474,7 @@ export async function PUT(
     // refund row, once Stripe has answered. #4312 (`INV-ADDPAY-047`): on a bank
     // transfer each refund the attempt made is noted on its own record, and
     // the recovery replay notes those it makes (`queueRefundRequestCardNotes`).
-    const unqueuedCents = cardRefund.cardRefundQueued ? 0 : cardRefund.cardRefundOwedCents; // #4117: not refunded, so not noted
-    const cardNoteCents = organiserChildDebtId ? 0 : approvedAmountCents - bankTransferCents - unqueuedCents;
+    const cardNoteCents = organiserChildDebtId ? 0 : approvedAmountCents - bankTransferCents;
     try {
       const queuedCreditNote = organiserChildDebtId
         ? { queueOperationId: null }

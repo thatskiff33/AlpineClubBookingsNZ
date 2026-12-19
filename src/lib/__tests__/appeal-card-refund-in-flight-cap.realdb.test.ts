@@ -252,7 +252,7 @@ async function promised(bookingId: string): Promise<number> {
     expect((await approval).status).toBe(200);
 
     const keys = stripe.calls.filter((key) => key.includes(appeal));
-    expect(keys.length).toBeGreaterThanOrEqual(1);
+    expect(keys).toHaveLength(2);
     expect(new Set(keys).size).toBe(1);
     expect(await recoveryRow(appeal)).toMatchObject({ status: "SUCCEEDED" });
     expect(await prisma.paymentRefund.count({ where: { payment: { bookingId } } })).toBe(1);

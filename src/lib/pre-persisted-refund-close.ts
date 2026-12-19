@@ -4,7 +4,8 @@
  *
  * The doors write their card refund's recovery row BEFORE the inline attempt -
  * the cancellation, the edit financial review, the duplicate capture, the
- * capacity race and the treasurer-approved late capture - and close it
+ * capacity race, the treasurer-approved late capture and (ALP-921) a refund
+ * appeal's approval - and close it
  * `SUCCEEDED` once Stripe has made every slice. Between the refund and the
  * close another writer can move the row on: the runner claims it and its
  * attempt fails (Stripe's key-in-use error, say), and Stripe's later report
@@ -81,6 +82,8 @@ export const PRE_PERSISTED_REFUND_DOORS = {
   "duplicate-capture": { name: "the duplicate capture", refundLabel: "The duplicate capture's refund" },
   "capacity-race": { name: "the capacity race", refundLabel: "The capacity race's refund" },
   "late-capture-approval": { name: "the late-capture approval", refundLabel: "The approved refund" },
+  // ALP-921: an approved refund appeal's card refund, its row written in the approval's claim.
+  "refund-request": { name: "the refund appeal approval", refundLabel: "The refund appeal's card refund" },
 } as const;
 
 export type PrePersistedRefundDoor = keyof typeof PRE_PERSISTED_REFUND_DOORS;

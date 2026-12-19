@@ -462,7 +462,9 @@ describe("approving a refund appeal on a booking the group organiser paid for by
     expect(response.status).toBe(200);
     expect(mocks.reserveOrganiserChildAppealRefund).not.toHaveBeenCalled();
     expect(mocks.refundPaymentTransactions).toHaveBeenCalledTimes(1);
-    expect(mocks.enqueueRefundRequestRefundRecovery).not.toHaveBeenCalled();
+    // ALP-921: the ordinary card path writes its refund's recovery row in the claim, before Stripe is asked.
+    expect(mocks.enqueueRefundRequestRefundRecovery).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      refundRequestId: "refund_1", amountCents: 2_500, allocationPlan: [slice], store: expect.anything() }));
     expect(mocks.enqueueXeroRefundCreditNoteOperation).toHaveBeenCalledWith("payment_child", 2_500, {
       createdByMemberId: "admin_1",
     });
