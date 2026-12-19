@@ -3,6 +3,7 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@/lib/__tests__/support/club-time-render";
 import type { ReactNode } from "react";
+import { PaymentSource } from "@prisma/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HelpWidgetProvider } from "@/components/help-widget/help-widget-context";
 import PaymentsPage from "@/app/(admin)/admin/finance/payments/page";
@@ -48,6 +49,7 @@ function cancelledPayment({
   bookingStatus = "CANCELLED",
   creditsFromCancellation = [],
   appliedCreditCents = 0,
+  source = PaymentSource.INTERNET_BANKING,
   ...overrides
 }: {
   status: string;
@@ -57,12 +59,13 @@ function cancelledPayment({
   bookingStatus?: string;
   creditsFromCancellation?: CreditRow[];
   appliedCreditCents?: number;
+  source?: PaymentSource;
 }) {
   const refundedReturnedCents = refundedCentsReturned(overrides);
   return {
     id: "pay-1",
     bookingId: "booking-1",
-    source: "INTERNET_BANKING",
+    source,
     reference: null,
     stripePaymentIntentId: null,
     xeroInvoiceId: null,
@@ -79,7 +82,7 @@ function cancelledPayment({
       latestOperationStatus: null,
       latestOperationAt: null,
     },
-    settlementKind: deriveSettlementKind({ ...overrides, credits: creditsFromCancellation }),
+    settlementKind: deriveSettlementKind({ ...overrides, credits: creditsFromCancellation, paymentSource: source }),
     appliedCreditCents,
     refundedReturnedCents,
     cancellationSettlement: getCancellationSettlementBreakdown(refundedReturnedCents, creditsFromCancellation),
@@ -144,7 +147,8 @@ describe("/admin/finance/payments status badge follows the row's paymentTaken (A
     await renderWith(
       cancelledPayment({ status: "PARTIALLY_REFUNDED", amountCents: 10_000, refundedAmountCents: 2_000, paymentTaken: true }),
     );
-    expect(screen.getAllByText("Partially Refunded to Card").length).toBeGreaterThan(0);
+    // ALP-1009: an Internet Banking payment's refund names no card.
+    expect(screen.getAllByText("Partially Refunded").length).toBeGreaterThan(0);
     cleanup();
 
     await renderWith(cancelledPayment({ status: "SUCCEEDED", amountCents: 10_000, refundedAmountCents: 0, paymentTaken: true }));
@@ -172,8 +176,36 @@ describe("/admin/finance/payments status badge asks the rule for a live booking 
   it("control: the same live row keeps its refund badge when a payment was taken", async () => {
     await renderWith(cancelledPayment({ ...neverPaidLive, paymentTaken: true }));
 
-    expect(screen.getAllByText("Partially Refunded to Card").length).toBeGreaterThan(0);
+    // ALP-1009: an Internet Banking payment's refund names no card, in the badge, chip or line.
+    expect(screen.getAllByText("Partially Refunded").length).toBeGreaterThan(0);
     expect(screen.queryByText("No Payment Taken")).not.toBeInTheDocument();
+    expect(screen.getAllByText(/^Refund or credit:\s*\$20\.00/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/to Card|Card refund/)).not.toBeInTheDocument();
+  });
+});
+
+// ALP-1009: a paid Internet Banking payment reaches a refund status by a bank
+// or cash hand-back, account credit or a Xero credit note, never by a card.
+// The badge says "Refunded" with its sentence; the Settlement chip and its
+// line, which carry no sentence, say "Refund or credit". A card payment's keep
+// naming the card.
+describe("/admin/finance/payments names a card only for a card payment's refund (ALP-1009)", () => {
+  const paidRefunded = { status: "PARTIALLY_REFUNDED", amountCents: 10_000, refundedAmountCents: 2_000, paymentTaken: true };
+
+  it("MUTATION: a paid Internet Banking payment's refund reads 'Partially Refunded' on the badge and 'Refund or credit' on the chip and line", async () => {
+    await renderWith(cancelledPayment({ ...paidRefunded, source: PaymentSource.INTERNET_BANKING }));
+
+    expect(screen.getAllByText("Partially Refunded").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Refund or credit").length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/^Refund or credit:\s*\$20\.00/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/to Card|Card refund/)).not.toBeInTheDocument();
+  });
+
+  it("CONTROL: a card payment's refund keeps 'to Card' and 'Card refund'", async () => {
+    await renderWith(cancelledPayment({ ...paidRefunded, source: PaymentSource.STRIPE }));
+
+    expect(screen.getAllByText("Partially Refunded to Card").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Card refund").length).toBeGreaterThan(0);
     expect(screen.getAllByText(/Card refund:\s*\$20\.00/).length).toBeGreaterThan(0);
   });
 });
