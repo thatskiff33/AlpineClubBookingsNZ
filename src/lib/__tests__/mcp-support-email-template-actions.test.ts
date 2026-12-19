@@ -648,6 +648,27 @@ describe("offerWordingFields, the offer's wording fields", () => {
     expect(() => offerWordingFields(parseSource("offer.ts", text), names())).toThrow(/payee must be either/);
   });
 
+  it("throws when an offer field is both filled with wording and listed without it", () => {
+    const text =
+      "export type BankTransferOffer = { instructions: string; reference: string };\n" +
+      "export function loadOffer() { const body = renderBookingMessageTemplate(\"\", {}); return { instructions: body, reference: body }; }\n";
+    expect(() => offerWordingFields(parseSource("offer.ts", text), names())).toThrow(/reference must be either/);
+  });
+
+  it("classifies an offer member named by a string literal", () => {
+    const text =
+      "export type BankTransferOffer = { instructions: string; reference: string; \"payee\": string };\n" +
+      "export function loadOffer() { const body = renderBookingMessageTemplate(\"\", {}); return { instructions: body, reference: \"\", payee: \"\" }; }\n";
+    expect(() => offerWordingFields(parseSource("offer.ts", text), names())).toThrow(/payee must be either/);
+  });
+
+  it("throws on an offer member whose name is neither an identifier nor a string literal", () => {
+    const text =
+      "export type BankTransferOffer = { instructions: string; reference: string; [key: string]: string };\n" +
+      "export function loadOffer() { const body = renderBookingMessageTemplate(\"\", {}); return { instructions: body, reference: \"\" }; }\n";
+    expect(() => offerWordingFields(parseSource("offer.ts", text), names())).toThrow(/member it cannot name/);
+  });
+
   it("throws when the offer type is missing", () => {
     const text = "export function loadOffer() { const body = renderBookingMessageTemplate(\"\", {}); return { instructions: body }; }\n";
     expect(() => offerWordingFields(parseSource("offer.ts", text), names())).toThrow(/declares no object type/);
