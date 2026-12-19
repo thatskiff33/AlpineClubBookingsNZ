@@ -1399,18 +1399,17 @@ Stripe's fees and payouts reach Xero once each, keyed by Stripe's own ids,
 and a locked period re-dates a fee but holds a payout (owner, 11 Nov 2026).
 
 - **Off by default.** No `StripeXeroPostingSettings.postFrom` (the start date
-  and the switch, never M8's journal switch) queues nothing; no fee or payout
-  dated before it posts, but a transferred payout's return always does. A
-  switch-off's cancelled posting is never re-sent.
+  and switch, never M8's journal switch) queues nothing; nothing before it
+  posts, except a transferred payout's return. A switch-off's cancelled
+  posting is never re-sent.
 - **Released by sandbox capture.** While `STRIPE_XERO_SANDBOX_CAPTURE` is null the
   switch reads off and no start date saves; only the capture's pull request
   sets it.
 - **One writer.** `saveStripeXeroPostingSettings`, finance edit: a new start
-  date needs every prerequisite and a ticked preview whose digest still
-  matches.
+  date needs every prerequisite and a ticked preview whose digest matches.
 - **What posts.** Every fee on the club's Stripe balance in its currency,
-  dispute fees excepted (#4911); each paid automatic payout (never a manual
-  one) as one whole-payout transfer; each return of a transferred payout as
+  dispute fees excepted (#4911); each paid automatic payout as one
+  whole-payout transfer; each return of a transferred payout as
   one opposite transfer.
 - **Once.** The insert-only `StripeXeroPosting` row, unique on kind and Stripe
   id, inserted with its operation in one transaction, is the only claim. The
