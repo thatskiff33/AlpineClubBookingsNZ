@@ -8924,17 +8924,24 @@ Stripe call:
   The three doors are one list, `SETTLED_PRE_PERSISTED_DOORS`: the settle takes
   a door from it and builds the row's key with that door's own builder, so the
   door its close marks for and the prefix the runner marks by cannot disagree;
-  `pre-persisted-door-close-census.test.ts` pins every other caller of
-  `closeDoorRow`. While the runner holds a row (`PROCESSING`) only the door's
-  own close can move its plan - the dashboard answer and a later failure's
-  re-plan both leave a held row alone - so a runner mark that loses its
-  compare-and-set lost to that close, which marked the same refunds and
-  closed the row; the runner's close then loses too, and both are logged at
-  debug, as the expected race. A runner that marks first moves the plan, so
+  `pre-persisted-door-close-census.test.ts` pins every other close of a
+  pre-persisted row (`closeDoorRow`, `closePrePersistedRefundRow` and each
+  `mark<Door>RecoverySucceeded`). While the runner holds a row (`PROCESSING`)
+  only the door's own close can move its plan - the dashboard answer and a
+  later failure's re-plan both leave a held row alone - and that close marks
+  the same refunds and closes the row; the runner's mark and close then lose.
+  The runner's mark is fenced on the plan, not the claim, so a stale attempt
+  the reaper took the row from can also lose its mark to another plan-fenced
+  writer. So a lost mark or close on these rows is read back
+  (`settledDoorCloseWon`, a plain read outside any transaction): debug only
+  when the row is `SUCCEEDED` with the same refunds marked (the door's close
+  won); otherwise it warns, as on main. A runner that marks first moves the plan, so
   the door's close then loses and is read back: the runner closes the row and
   records the cancel's REFUNDED event (`closeCancellationRefundAfterReplay`),
   with no actor. Both orders, on a cancellation's and an edit's row, are
-  proven on PostgreSQL in `door-card-refund-attribution.realdb.test.ts`. Two
+  proven on PostgreSQL in `door-card-refund-attribution.realdb.test.ts`; the
+  read-back's two branches, and the appeal's row, in the mocked
+  `refused-card-refund-retry.test.ts` and `payment-recovery.test.ts`. Two
   runners racing a mark (a stalled attempt reaped and the row claimed again)
   are reasoned, not raced on PostgreSQL: both send the same keys, so Stripe
   answers both with the same refunds and whichever mark lands writes the same
