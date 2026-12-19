@@ -1,3 +1,5 @@
+import { containsHtmlTag } from "@/lib/html-tag-scan";
+
 export const BOOKING_MESSAGE_KEYS = [
   "booking.payment.card.description",
   "booking.payment.internetBanking.description",
@@ -263,7 +265,6 @@ export const BOOKING_MESSAGE_DEFINITION_BY_KEY = new Map(
 
 const KNOWN_TOKEN_SET = new Set<string>(BOOKING_MESSAGE_TOKENS);
 const TOKEN_PATTERN = /\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g;
-const HTML_TAG_PATTERN = /<\/?[a-z][\s\S]*>/i;
 const MAX_BOOKING_MESSAGE_LENGTH = 4000;
 
 // test seam
@@ -291,7 +292,7 @@ export function validateBookingMessageContent(
   if (normalized.length > MAX_BOOKING_MESSAGE_LENGTH) {
     errors.push(`Message body must be ${MAX_BOOKING_MESSAGE_LENGTH} characters or fewer.`);
   }
-  if (HTML_TAG_PATTERN.test(normalized)) {
+  if (containsHtmlTag(normalized)) {
     errors.push("Message body must be plain text only.");
   }
 

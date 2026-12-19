@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 // Validation reads no database; the renderer module only imports the client.
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
-import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
+import { linearReadBudgetMs, realElapsedMs } from "@/lib/__tests__/helpers/clock";
 import { validateEmailTemplateContent } from "@/lib/email-message-renderer";
 
 // The template editor's link checks (#5598): which links a saved body is
@@ -59,7 +59,7 @@ describe("template link checks on a long body", () => {
       expect(validation.tokenLinksNotAlone).toEqual([]);
     }
     const totalLength = bodies.length * length * 2;
-    expect(realElapsedMs(startedAt)).toBeLessThan(totalLength / 1_000);
+    expect(realElapsedMs(startedAt)).toBeLessThan(linearReadBudgetMs(totalLength));
   }
 
   it("reads a run with no link in time linear in its length", () => {
