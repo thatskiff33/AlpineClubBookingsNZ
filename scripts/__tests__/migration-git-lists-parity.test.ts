@@ -25,7 +25,9 @@ import {
  *
  * Each fixture is a throwaway git repository. Both copies read it, and each
  * must return the literal lists the fixture expects: agreement alone would pass
- * two copies that are wrong the same way.
+ * two copies that are wrong the same way. Where a listing must fail, both must
+ * fail, and say the same thing. The one input they answer differently, a folder
+ * name that is not UTF-8, has its own case at the foot of this file.
  */
 
 const ROOTS: string[] = [];
