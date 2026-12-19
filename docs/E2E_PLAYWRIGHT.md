@@ -512,16 +512,17 @@ The `two-factor` module is already enabled for the run by
 #1315 after a stable green window on `main`). Check the failing shard's log and
 its `playwright-report-<run>-shard-<n>` artifact when it goes red.
 
-Staging pulls PostgreSQL from `public.ecr.aws/docker/library/postgres` and
+Staging pulls PostgreSQL from `mirror.gcr.io/library/postgres` and
 Mailpit from the publisher's `ghcr.io/axllent/mailpit`. Forks use the same
 public images without secrets. CI also pulls PostgreSQL before job steps:
 two services in `migration-drift`, one each in `advisory-lock-races`,
 `data-migration-verification` and every shard of `realdb-all`.
 
-The app image build pulls nothing from Docker Hub either (Sekreton ALP-940).
+The app image build pulls nothing from Docker Hub either (Sekreton ALP-940,
+ALP-1005).
 `scripts/ci/ci-images.mjs` writes `$RUNNER_TEMP/Dockerfile.ci`, the production
 `Dockerfile` with only its two Node `FROM` lines moved to
-`public.ecr.aws/docker/library/node` at the same digest, and gives Buildx a
+`mirror.gcr.io/library/node` at the same digest, and gives Buildx a
 pinned BuildKit image on `mirror.gcr.io`. The `E2E app image` job, the rollover
 proof and the image security gate build from that file; the publish job and
 production still build from `Dockerfile`. The step's log names each reference

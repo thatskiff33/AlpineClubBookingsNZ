@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 const script = path.join(import.meta.dirname, "postgres-client-from-service.sh");
-const TAG = "public.ecr.aws/docker/library/postgres:16-alpine";
+const TAG = "mirror.gcr.io/library/postgres:16-alpine";
 const PINNED = `${TAG}@sha256:${"a".repeat(64)}`;
 
 // Runs the script against a stand-in `docker` that reports `image` for the
