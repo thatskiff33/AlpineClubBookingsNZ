@@ -31,7 +31,6 @@ import { writeZeroWorthConfirmPayment } from "@/lib/zero-worth-confirm-payment";
 import { postStoredBookingConfirmationLedgerLines } from "@/lib/booking-ledger-confirmation-sync";
 import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import {
-  describeUnsettledPaymentIntent,
   settleSavedCardChargeAttempt,
   type SavedCardChargeAnswer,
 } from "@/lib/saved-card-charge-settle";
@@ -70,6 +69,11 @@ import {
   getOverbookedNightDates,
   lockedClaimRefusalBody,
   chargeFailedMessage,
+  choiceHeldOrOmitted,
+  finalisationPendingRecovery,
+  settledByAnotherCaptureBody,
+  unsettledChargeBody,
+  unsettledChargeChoiceHeld,
 } from "@/lib/admin-confirm-pending-guests-shapes";
 
 /**
@@ -665,6 +669,12 @@ export async function POST(
     // meets Stripe's idempotency parameter-mismatch error — what comes back is
     // the attempt's true outcome. The card and amount are the claim's
     // post-lock reads.
+    // #5681: after "do not notify", an answer that only reports reads the row
+    // of the intent that decides the member's email, as the success answer does
+    // (read-only, outside any transaction); never read after "notify".
+    const choiceHeldOn = (paymentIntentId: string, settled: { outcome: string }) =>
+      notifies ? undefined : choiceHeldOrOmitted(() => officerChoiceHeld(prisma, { withholds: false, settled, paymentIntentId }), { bookingId, paymentIntentId });
+
     let paymentIntent;
     try {
       paymentIntent = await chargeSavedCardAttempt({
@@ -733,13 +743,8 @@ export async function POST(
         attemptRowId: claim.attempt.attemptRowId,
         paymentIntent,
       });
-      return NextResponse.json(
-        {
-          error: describeUnsettledPaymentIntent(paymentIntent.status, release),
-          paymentStatus: paymentIntent.status,
-        },
-        { status: 409 }
-      );
+      const held = await unsettledChargeChoiceHeld(paymentIntent.status, release, async () => choiceHeldOn(paymentIntent.id, paymentIntent));
+      return NextResponse.json(unsettledChargeBody(paymentIntent.status, release, held), { status: 409 });
     }
 
     const paymentMethodId = stripeReferenceId(paymentIntent.payment_method);
@@ -808,20 +813,15 @@ export async function POST(
         )
       );
       await audit("charged_finalisation_pending", true);
-      const hostingRetry = hostingCoverageParticipantRetryResponse(
-        reconcileErr,
-        {
-          paymentReceived: true,
-          finalisationPending: true,
-        },
-      );
+      // #5681: only a pre-recorded row carries what the webhook's settle will read.
+      const recovery = finalisationPendingRecovery(preRecorded ? await choiceHeldOn(paymentIntent.id, { outcome: "finalisation_pending" }) : undefined);
+      const hostingRetry = hostingCoverageParticipantRetryResponse(reconcileErr, recovery);
       if (hostingRetry) return hostingRetry;
       return NextResponse.json(
         {
           error:
             "The charge succeeded but the booking could not be finalised yet; it stays confirmed and admins have been alerted.",
-          paymentReceived: true,
-          finalisationPending: true,
+          ...recovery,
         },
         { status: 500 }
       );
@@ -858,21 +858,12 @@ export async function POST(
       // "could not be finalised" here was inaccurate; report the settled
       // booking and the duplicate refund truthfully. The settling path
       // already sent the confirmation email and queued the Xero invoice, so
-      // neither is repeated for the duplicate.
+      // neither is repeated for the duplicate. #5681: whether the member was
+      // emailed is the settling payment's own choice, read from its row.
       await audit(`charged_${reconciliation.outcome}`, true);
-      return NextResponse.json({
-        success: true,
-        status: "PAID",
-        charged: reconciliation.outcome === "duplicate_capture_kept", // #4211: kept, so it stands charged
-        duplicateChargeRefunded:
-          reconciliation.outcome === "duplicate_capture_refunded",
-        message:
-          reconciliation.outcome === "duplicate_capture_refunded"
-            ? "The booking was already paid by another payment; this duplicate charge was automatically refunded in full."
-            : reconciliation.outcome === "duplicate_capture_kept"
-              ? "The booking was already paid by another payment, and the app cannot tell which of the payments to keep, so this charge was kept and nothing was refunded. Admins have been asked to check by hand."
-              : "The booking was already paid by another payment; the refund of this duplicate charge failed inline and has been queued for automatic retry. Admins have been alerted.",
-      });
+      const settler = reconciliation.settledByPaymentIntentId;
+      const held = settler ? await choiceHeldOn(settler, reconciliation) : undefined;
+      return NextResponse.json(settledByAnotherCaptureBody(reconciliation.outcome, held));
     }
 
     if (reconciliation.outcome === "cancelled_refund_failed") {

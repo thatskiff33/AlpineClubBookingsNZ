@@ -1715,6 +1715,7 @@ export async function markBookingPaymentSucceeded({
         outcome: "duplicate_capture_refunded",
         bookingId,
         bumpedBookingIds: [],
+        settledByPaymentIntentId: settledPaymentIntentId ?? null,
       };
     } catch (refundError) {
       // The refund debt already committed with the frozen slice, so nothing
@@ -1764,6 +1765,7 @@ export async function markBookingPaymentSucceeded({
         outcome: "duplicate_capture_refund_failed",
         bookingId,
         bumpedBookingIds: [],
+        settledByPaymentIntentId: settledPaymentIntentId ?? null,
         refundError: refundErrorMessage,
       };
     }
