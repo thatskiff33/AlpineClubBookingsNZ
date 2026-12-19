@@ -89,8 +89,10 @@ helpers and count each obligation once. The deduction order is:
    rule says none was taken. The status badge (`getPaymentDisplayStatus`)
    takes the answer as a required input, and asks it first, for every
    booking status (ALP-1001), before any "retained" or refund wording. A
-   cancelled booking the rule says took no payment is badged "Cancelled - No
-   Payment Taken" whatever the payment's status. That covers a booking
+   cancelled booking the rule says took no payment is never badged as
+   retained or refunded, whatever the payment's status. With no account
+   credit applied it reads "Cancelled - No Payment Taken"; when credit was
+   applied, the badge says what became of it (below). That covers a booking
    settled wholly by account credit (a $0 payment) and a never-paid Internet
    Banking payment a Xero credit note moved to "partially refunded" (#3924).
    A live booking holding that never-paid payment is badged "No Payment

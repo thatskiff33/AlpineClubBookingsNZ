@@ -231,6 +231,7 @@ describe("list_payments", () => {
         xeroActivity: { failed: 0, partial: 0, pending: 0 },
         xeroState: "synced",
         settlementKind: "none",
+        paymentTaken: true,
         disputes: [{ stripeDisputeId: "dp_secret_ref", status: "needs_response", amountCents: 42_000, paymentId: "pay-1" }],
         cancellationSettlement: { accountCreditCents: 30_000, restoredAppliedCreditCents: 0, refundToOriginalMethodCents: 12_000 },
         booking: {
@@ -266,10 +267,12 @@ describe("list_payments", () => {
       args: { status: "SUCCEEDED", checkInFrom: "2026-07-01", page: 1 },
     });
     expect(JSON.stringify(connection)).not.toMatch(/aroha@example\.org|pi_secret_ref|xero-inv-uuid|dp_secret_ref/);
-    // A refund is told apart from account credit, and a disputed capture is visible.
+    // A refund is told apart from account credit, a disputed capture is visible,
+    // and the connection is told whether a payment was taken (ALP-1001).
     expect(connection).toMatchObject({
       data: [
         {
+          paymentTaken: true,
           cancellationSettlement: { accountCreditCents: 30_000, refundToOriginalMethodCents: 12_000 },
           disputes: [{ status: "needs_response", amountCents: 42_000 }],
         },

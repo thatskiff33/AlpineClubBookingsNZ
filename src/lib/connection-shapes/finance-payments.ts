@@ -28,6 +28,8 @@ const OWN_MONEY_DOCUMENT_NOTICE_SHAPE = connectionShapeFor<OwnMoneyDocumentNotic
  * `GET /api/admin/payments`: one page of payments and the filtered totals.
  * `refundedAmountCents` counts cancellation credit too, so each row also
  * carries the screen's split of it into card refund and account credit.
+ * `paymentTaken` is `bookingPaymentTaken`'s answer: a Xero credit note can
+ * leave a `refundedAmountCents` on a payment that took no money (ALP-1001).
  */
 export const ADMIN_PAYMENTS_CONNECTION_SHAPE = connectionShapeFor<{
   data: Array<{
@@ -44,6 +46,7 @@ export const ADMIN_PAYMENTS_CONNECTION_SHAPE = connectionShapeFor<{
     lastUpdatedAt: Date;
     xeroState: string;
     settlementKind: string;
+    paymentTaken: boolean;
     cancellationSettlement: {
       accountCreditCents: number;
       restoredAppliedCreditCents: number;
@@ -86,6 +89,7 @@ export const ADMIN_PAYMENTS_CONNECTION_SHAPE = connectionShapeFor<{
     lastUpdatedAt: true,
     xeroState: true,
     settlementKind: true,
+    paymentTaken: true,
     cancellationSettlement: {
       accountCreditCents: true,
       restoredAppliedCreditCents: true,
