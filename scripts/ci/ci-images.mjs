@@ -14,6 +14,11 @@
  * steps of the image security gate run. Semgrep's reference is a plain
  * workflow value and needs no code (`SEMGREP_IMAGE` in `ci.yml`).
  *
+ * Official images (Node, Caddy, PostgreSQL) come from Google's public mirror
+ * of Docker Hub, the same host BuildKit and Semgrep already use. ECR Public
+ * was the previous official-image host (ALP-940); anonymous pulls there
+ * failed CI with "Data limit exceeded" (ALP-1005).
+ *
  * ## What it guarantees
  *
  * - **One registry per image, chosen here, and no fallback.** Nothing retries
@@ -54,8 +59,8 @@ import path from "node:path";
 
 import { isMainModule } from "../lib/is-main-module.mjs";
 
-/** ECR Public's copy of Docker's official images, `docker.io/library/*`. */
-const ECR_LIBRARY = "public.ecr.aws/docker/library/";
+/** Google's public mirror of Docker's official images, `docker.io/library/*`. */
+const GCR_LIBRARY = "mirror.gcr.io/library/";
 
 /**
  * The BuildKit image `docker/setup-buildx-action` boots, from Google's public
@@ -79,7 +84,7 @@ const OFFICIAL_NAME = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
 const TAG_AND_DIGEST = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}@sha256:[0-9a-f]{64}$/;
 
 /**
- * The ECR Public reference for a Docker official image, same tag and digest.
+ * The Google mirror reference for a Docker official image, same tag and digest.
  *
  * `reference` must be exactly `<name>:<tag>@sha256:<digest>`: no registry, no
  * publisher, both the tag and the full digest. Anything else throws, so a
@@ -89,7 +94,7 @@ const TAG_AND_DIGEST = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}@sha256:[0-9a-f]{64}$/
  * @param {string} reference the production pin, as the production file spells it
  * @returns {string}
  */
-export function ecrLibraryImage(name, reference) {
+export function gcrLibraryImage(name, reference) {
   if (typeof name !== "string" || !OFFICIAL_NAME.test(name)) {
     throw new Error(`${JSON.stringify(name)} is not the name of a Docker official image`);
   }
@@ -102,7 +107,7 @@ export function ecrLibraryImage(name, reference) {
       `${JSON.stringify(reference)} is not the official ${name} image pinned as ${name}:<tag>@sha256:<64 hex digits>`,
     );
   }
-  return `${ECR_LIBRARY}${reference}`;
+  return `${GCR_LIBRARY}${reference}`;
 }
 
 /**
@@ -121,8 +126,8 @@ const isComment = (line) => /^\s*#/.test(line);
 const continues = (line) => /\\[ \t]*$/.test(line);
 
 /**
- * The CI Dockerfile: `text` with the two Node `FROM` lines moved to ECR
- * Public, and every other byte as it was.
+ * The CI Dockerfile: `text` with the two Node `FROM` lines moved to Google's
+ * mirror, and every other byte as it was.
  *
  * Throws unless every way `text` names an image is one this recognises. The
  * checks read each line as written AND each instruction with its continuation
@@ -192,7 +197,7 @@ function ciDockerfile(text) {
         throw new Error(`${at} declares stage ${JSON.stringify(stage)} where ${expected ? JSON.stringify(expected) : "no further stage"} is expected (the stages are ${STAGES.join(", ")}, in that order)`);
       }
       if (NODE_STAGES.has(stage)) {
-        nodeImage = ecrLibraryImage("node", source);
+        nodeImage = gcrLibraryImage("node", source);
         if (nodePin !== undefined && source !== nodePin) {
           throw new Error(`${at} pins ${source}, but the first stage pins ${nodePin}; the two Node references must be identical`);
         }

@@ -15,7 +15,7 @@
 
 services:
   postgres:
-    image: public.ecr.aws/docker/library/postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
+    image: mirror.gcr.io/library/postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
     # !override replaces the base port list instead of merging with it —
     # otherwise the staging postgres also tries to bind the production
     # 127.0.0.1:5432 mapping and cannot start next to a production stack on
