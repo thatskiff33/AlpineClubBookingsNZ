@@ -78,7 +78,7 @@ import {
   organiserChildRefundMade,
   reserveOrganiserChildRefund,
 } from "@/lib/organiser-child-refund";
-import { buildBookingCancellationRefundIdempotencyKey, buildOrganiserChildCancellationRefundKey } from "@/lib/payment-recovery-keys";
+import { buildOrganiserChildCancellationRefundKey } from "@/lib/payment-recovery-keys";
 import { releaseBookingPromoRedemptions } from "@/lib/promo";
 import {
   RELEASE_ADMIN_CAPACITY_HOLD_UPDATE,
@@ -104,8 +104,8 @@ import { bookingStayHasStarted } from "@/lib/booking-edit-policy";
 import { clubToday, dateOnlyInstantOf } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { CAPTURED_TRANSACTION_STATUS_LIST, ownCardRefundMade } from "@/lib/payment-transaction-status";
-import { keepRefusedPrePersistedRefundOwed, markCancellationAttempt } from "@/lib/refused-card-refund-retry";
-import { closeDoorRow } from "@/lib/pre-persisted-refund-close";
+import type { RefundAttempt } from "@/lib/refused-card-refund-retry";
+import { settlePrePersistedCardRefundRow } from "@/lib/pre-persisted-refund-settle";
 import { paymentShowsCaptureEvidence } from "@/lib/booking-payment-state";
 
 // #3497: the cancellable sets live in `booking-cancel-eligibility.ts`, a leaf
@@ -2362,6 +2362,7 @@ async function performBookingCancellation(
     const shortfallParts = { bankCents: cardShortfall?.bank?.cents ?? 0, checkCents: cardShortfall?.check?.cents ?? 0 };
 
     if (cardRefundPlan && plannedCardRefundCents > 0) {
+      let attempt: RefundAttempt;
       try {
         const refundResult = await refundPaymentTransactions({
           format,
@@ -2382,28 +2383,7 @@ async function performBookingCancellation(
         });
         stripeRefundId = refundResult.refunds[0]?.refundId;
         refundMade = ownCardRefundMade(refundResult.refunds);
-        // #4083/#4096 (`INV-PAY-128`): a slice Stripe refused (failed/canceled)
-        // is still owed: the pre-persisted debt stays open, re-planned to the
-        // refused slices on fresh keys, and the catch records why.
-        const refused = await keepRefusedPrePersistedRefundOwed({
-          bookingId,
-          idempotencyKey: buildBookingCancellationRefundIdempotencyKey(bookingId),
-          attempt: refundResult,
-          format,
-        });
-        if (refused) throw refused;
-        // Happy-path close of the pre-persisted operation. Best-effort: if
-        // this write is lost the cron replays the frozen plan, Stripe answers
-        // the repeated keys with the original refunds, and the operation
-        // completes with no second money movement. #4144: only on the plan sent.
-        // #4145: its REFUNDED event commits with the close that moved the row - this one or the runner's.
-        await closeDoorRow({
-          door: "cancellation", idempotencyKey: buildBookingCancellationRefundIdempotencyKey(bookingId), bookingId,
-          paymentIntentId: refundResult.refunds[0]?.paymentIntentId ?? "", amountCents: plannedCardRefundCents, refundId: stripeRefundId ?? null, format, context: { paymentId },
-        }, (idempotencyKey) => closeRefundRowRecordingEvent({
-          bookingId, amountCents: plannedCardRefundCents, actorMemberId: sessionUserId,
-          reason: cancelCardRefundEventReason({ cardRefundCents: plannedCardRefundCents, policy: { refundPercentage, refundAmountCents }, shortfall: Boolean(cardShortfall), format }),
-        }, async (tx) => (await markBookingCancellationRefundRecoverySucceeded({ idempotencyKey, sentPlan: cardRefundPlan, store: tx })).count === 1));
+        attempt = refundResult;
       } catch (err) {
         // The claim already committed and the recovery operation already
         // exists with the frozen plan, so there is nothing to enqueue here
@@ -2412,21 +2392,31 @@ async function performBookingCancellation(
         // its completed slices; the cron replays the SAME plan and keys, so
         // completed slices are replayed by Stripe, not repeated, and only the
         // remainder moves money. Do NOT rethrow.
-        const completedRefundCents =
-          err instanceof PartialRefundError ? err.completedRefundCents : 0;
-        // #4103: a slice refused before a later one threw is re-planned now, as at every pre-persisted door;
-        // #4104: with none refused, the slices made before it threw are still marked on the row.
-        const refusedBefore = await keepRefusedPrePersistedRefundOwed({ bookingId, idempotencyKey: buildBookingCancellationRefundIdempotencyKey(bookingId), plan: cardRefundPlan, attempt: { error: err }, format });
-        if (!refusedBefore) await markCancellationAttempt({ bookingId, plan: cardRefundPlan, error: err });
-        await recordBookingCancellationRefundRecoveryInlineError({
-          bookingId,
-          message: err instanceof Error ? err.message : String(err),
-        }).catch((recordErr) =>
-          logger.error(
-            { err: recordErr, bookingId, paymentId },
-            "Failed to record inline cancellation refund failure on the recovery operation"
-          )
-        );
+        attempt = { error: err };
+      }
+      // ALP-1006 (`INV-SSOT`): the one settle every pre-persisted door shares.
+      // Every slice made closes the row on the plan sent (#4144), each slice
+      // marked with its refund, and its REFUNDED event commits with the close
+      // that moved the row - this one or the runner's (#4145). Best-effort: if
+      // the close is lost the cron replays the frozen plan, Stripe answers the
+      // repeated keys with the original refunds, and the operation completes
+      // with no second money movement. #4083/#4096 (`INV-PAY-128`): a slice
+      // Stripe refused is still owed, re-planned on a fresh key; #4103/#4104:
+      // a throw marks the slices made before it.
+      const settled = await settlePrePersistedCardRefundRow({
+        door: "cancellation", bookingId, rowKeyOf: bookingId,
+        plan: cardRefundPlan, attempt, format, amountCents: plannedCardRefundCents, context: { paymentId },
+        closeRow: markBookingCancellationRefundRecoverySucceeded,
+        close: (write) => closeRefundRowRecordingEvent({
+          bookingId, amountCents: plannedCardRefundCents, actorMemberId: sessionUserId,
+          reason: cancelCardRefundEventReason({ cardRefundCents: plannedCardRefundCents, policy: { refundPercentage, refundAmountCents }, shortfall: Boolean(cardShortfall), format }),
+        }, write),
+        recordInlineError: (message) => recordBookingCancellationRefundRecoveryInlineError({ bookingId, message }),
+        recordRefusal: true,
+      });
+      const err = "error" in attempt ? attempt.error : settled.outcome === "refused" ? settled.refused : null;
+      if (err) {
+        const completedRefundCents = err instanceof PartialRefundError ? err.completedRefundCents : 0;
         logger.error(
           { err, bookingId, paymentId, refundAmountCents, completedRefundCents },
           "Booking cancellation card refund failed; booking stays CANCELLED and the pre-persisted recovery operation replays the remainder"

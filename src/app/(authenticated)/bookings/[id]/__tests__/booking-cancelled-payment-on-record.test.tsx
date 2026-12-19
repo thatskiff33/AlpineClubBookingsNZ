@@ -285,6 +285,20 @@ describe("a cancelled booking that was paid and refunded, with no payment event 
     expect(history.bookingHistory.map((item) => item.title)).toEqual(["Booking cancelled", "Booking created"]);
   });
 
+  // ALP-1009: a paid Internet Banking payment the cancellation refunded was
+  // handed back by bank transfer or in cash, given as account credit, or
+  // reduced by a Xero credit note. None of those is a card.
+  it("MUTATION: a paid Internet Banking payment's refund names no card, and a card payment's does", async () => {
+    const bank = await page(cancelledBooking({ source: "INTERNET_BANKING", capturedRows: 1 }));
+    expect(bank.payment.paymentDisplay?.label).toBe("Refunded");
+    expect(bank.payment.paymentDisplay?.detail).not.toMatch(/returned/i);
+    expect(bank.outcome).toContain("Not refunded to a card.");
+    expect(bank.outcome).not.toMatch(/to Card/);
+
+    const card = await page(cancelledBooking({ source: "STRIPE", capturedRows: 1 }));
+    expect(card.payment.paymentDisplay?.label).toBe("Refunded to Card");
+  });
+
   it("a booking with no payment at all still reads as no payment taken", async () => {
     const { headline, outcome, payment, history } = await page(cancelledBooking(null));
 
@@ -478,5 +492,123 @@ describe("a cancelled booking that took no payment says what became of its appli
       expect(history.amountOwed.appliedCreditCents).toBe(100);
       expect(messages.refundAppealDescription).toBe("Restored $0.40");
     }
+  });
+});
+
+// ALP-1010: the applied account credit a cancellation did not return is shown
+// as a figure on the Cancellation Outcome card, beside the restored figure,
+// whether or not a payment was taken. It is kept by a policy tier, by an
+// officer keeping more than the policy asks, or in the orphaned pre-#1547 shape
+// (`orphaned-applied-credit-backfill.ts`), so the line says "not returned",
+// never "under the policy". It is the owner's credit (#3991): a linked guest
+// reads the same card as before.
+describe("the Cancellation Outcome card shows the applied credit the cancellation did not return (ALP-1010)", () => {
+  const KEPT_LINE = (amount: string) =>
+    new RegExp(String.raw`Previously applied credit not returned:<\/span>\s*(<!-- -->)?\s*` + escapeRegExp(amount), "g");
+  const ANY_KEPT_LINE = /not returned:/;
+  const restore = (amountCents: number) => ({
+    amountCents,
+    description: "Credit restored from cancelled booking booking-1",
+    type: "CANCELLATION_REFUND",
+    restoredFromBookingId: "booking-1",
+  });
+  const heldAsCredit = (amountCents: number) => ({
+    amountCents,
+    description: "Cancellation refund for booking booking-1",
+    type: "CANCELLATION_REFUND",
+    restoredFromBookingId: null,
+  });
+  /** What a reader of the card sees: its text, without the markup. */
+  const text = (markup: string) => markup.replace(/<[^>]+>/g, " ");
+
+  // [case, booking, applied cents, kept figure, badge]
+  const KEPT_CASES = [
+    [
+      "a paid booking the policy refunded nothing of",
+      () => cancelledBooking({ status: "SUCCEEDED", refundedAmountCents: 0, capturedRows: 1 }),
+      40,
+      "$0.40",
+      "Cancelled - No Refund",
+    ],
+    [
+      "a paid booking refunded as account credit, part of its applied credit restored",
+      () => cancelledBooking({ status: "REFUNDED", refundedAmountCents: 100, capturedRows: 1 }, { creditsFromCancellation: [heldAsCredit(100), restore(20)] }),
+      50,
+      "$0.30",
+      "Credit Issued",
+    ],
+    [
+      "a booking with no payment row, part of its applied credit restored",
+      () => cancelledBooking(null, { creditsFromCancellation: [restore(40)] }),
+      100,
+      "$0.60",
+      "Cancelled Before Payment",
+    ],
+    [
+      "an orphaned pre-#1547 booking: credit applied, payment never taken, no restore row",
+      () => cancelledBooking({ status: "PENDING", refundedAmountCents: 0, capturedRows: 0 }),
+      40,
+      "$0.40",
+      // The badge for a payment never taken names no credit; the line is the only place it is told.
+      "Cancelled Before Payment",
+    ],
+  ] as const;
+
+  it.each(KEPT_CASES)("MUTATION: %s shows the owner the kept figure, once", async (_case, booking, appliedCents, kept, badge) => {
+    appliedCredit(appliedCents);
+    const { outcome } = await page(booking());
+
+    expect(outcome).toContain(badge);
+    expect(outcome.match(KEPT_LINE(kept)) ?? []).toHaveLength(1);
+  });
+
+  it("CONTROL: with all of the applied credit restored, the card shows no kept line", async () => {
+    appliedCredit(100);
+    const { outcome, payment } = await page(cancelledBooking({ status: "SUCCEEDED", refundedAmountCents: 0, capturedRows: 1 }, { creditsFromCancellation: [restore(100)] }));
+
+    expect(payment.keptAppliedCreditCents).toBe(0);
+    expect(outcome).toMatch(/Previously applied credit restored/);
+    expect(outcome).not.toMatch(ANY_KEPT_LINE);
+  });
+
+  it("CONTROL: with no credit applied, the card shows no kept line", async () => {
+    const { outcome } = await page(cancelledBooking({ status: "SUCCEEDED", refundedAmountCents: 0, capturedRows: 1 }));
+    expect(outcome).not.toMatch(ANY_KEPT_LINE);
+  });
+
+  // #3991: whatever the credit did, a linked guest reads the card they read
+  // with no credit applied at all: no kept line, no figure.
+  it.each(KEPT_CASES)("MUTATION: a linked guest reads no kept line for %s, and an unchanged card", async (_case, booking, appliedCents) => {
+    appliedCredit(0);
+    const plain = await page(booking(), LINKED_GUEST);
+    appliedCredit(appliedCents);
+    const { outcome, headline, payment } = await page(booking(), LINKED_GUEST);
+
+    expect(payment.keptAppliedCreditCents).toBeGreaterThan(0);
+    expect(outcome).not.toMatch(ANY_KEPT_LINE);
+    expect(text(outcome)).toBe(text(plain.outcome));
+    expect(headline).toBe(plain.headline);
+  });
+
+  // An edited template could print the owner's credit to a linked guest; the
+  // two credit tokens print blank for a viewer who may not see it.
+  it("MUTATION: the creditRestored and creditAmount tokens print the owner's figures, and nothing to a linked guest", async () => {
+    const booking = cancelledBooking({ status: "REFUNDED", refundedAmountCents: 100, capturedRows: 1 }, { creditsFromCancellation: [heldAsCredit(100), restore(20)] });
+    const render = async (viewer: typeof OWNER) => {
+      appliedCredit(50);
+      const { payment } = await page(booking, viewer);
+      return renderBookingDetailMessages({
+        booking,
+        club: CLUB,
+        money,
+        modules: { xeroIntegration: false } as never,
+        bookingMessages: new Proxy({}, { get: () => "{{creditRestored}}|{{creditAmount}}" }) as never,
+        bookingLodgeEmailSettings: { lodgeName: "", clubName: "", publicUrl: "", supportEmail: "" } as never,
+        payment,
+      }).refundAppealDescription;
+    };
+
+    expect(await render(OWNER)).toBe("$0.20|$1.00");
+    expect(await render(LINKED_GUEST)).toBe("|");
   });
 });

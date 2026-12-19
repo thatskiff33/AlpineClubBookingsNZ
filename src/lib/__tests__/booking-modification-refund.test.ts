@@ -170,9 +170,22 @@ describe("executeBookingModificationRefund consumes the pre-persisted plan", () 
   it("closes only on the allocation it sent and preserves the own-card email outcome", async () => {
     expect(await execute()).toEqual({ stripeRefundId: "re-1", refundDestination: "own" });
     expect(h.refund).toHaveBeenCalledWith(expect.objectContaining({ allocation: plan, idempotencyKeyPrefix: "mod_dates_refund_booking-1_mod-1" }));
-    expect(h.close).toHaveBeenCalledWith({ idempotencyKey: "payment_recovery_modification_refund_mod-1", sentPlan: plan });
+    // ALP-1006: the close marks each slice with the refund that made it.
+    expect(h.close).toHaveBeenCalledWith({ idempotencyKey: "payment_recovery_modification_refund_mod-1", sentPlan: plan,
+      madeBy: [expect.objectContaining({ slice: plan[0], refundId: "re-1" })], store: expect.anything() });
     expect(h.plan).not.toHaveBeenCalled();
     expect(h.enqueue).not.toHaveBeenCalled();
+  });
+
+  // #4070, ALP-1006 fix round (`INV-SSOT`): no answer from Stripe is not a refund made. The rule is the shared
+  // settle's now, not this door's copy: the row is left open for the runner, unsettled, and the member told pending.
+  it("MUTATION: an empty answer to the plan sent leaves the row open for the runner, never closed", async () => {
+    h.refund.mockResolvedValue({ refunds: [] });
+    expect(await execute()).toEqual({ stripeRefundId: undefined, refundDestination: "own_card_pending" });
+    expect(h.close).not.toHaveBeenCalled();
+    expect(h.keepRefused).not.toHaveBeenCalled();
+    expect(h.updateMany).not.toHaveBeenCalled();
+    expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(expect.objectContaining({ door: "booking-modification" }), expect.stringContaining("no answer"));
   });
 
   it("a lost close leaves the pre-persisted row for replay without planning or enqueueing", async () => {
@@ -217,6 +230,17 @@ describe("executeBookingModificationRefund consumes the pre-persisted plan", () 
     expect(h.markAttempt).toHaveBeenCalledWith({ bookingId: "booking-1", idempotencyKey: "payment_recovery_modification_refund_mod-1", plan, error });
     expect(h.close).not.toHaveBeenCalled();
     expect(h.enqueue).not.toHaveBeenCalled();
+  });
+
+  // ALP-1006: the edit records why its inline refund failed on its own open row, as the cancellation and the
+  // appeal do, so the health surfaces name the error before the runner's first attempt.
+  it("a throw records its message on the row while it is still PENDING", async () => {
+    h.refund.mockRejectedValue(new Error("second slice timed out"));
+    await execute();
+    expect(h.updateMany).toHaveBeenCalledWith({
+      where: { idempotencyKey: "payment_recovery_modification_refund_mod-1", status: "PENDING" },
+      data: { lastError: "second slice timed out" },
+    });
   });
 
   it("a throw after a refusal leaves the re-plan to the refusal and marks nothing twice", async () => {

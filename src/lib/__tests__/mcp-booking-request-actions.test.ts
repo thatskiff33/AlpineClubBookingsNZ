@@ -55,6 +55,7 @@ import { expectActionContract, officerMemberSession } from "@/lib/__tests__/help
 import { sendAdminBookingChangeRequestAlert } from "@/lib/email";
 import { findMcpAction } from "@/lib/mcp/catalogue";
 import { MCP_PRINCIPAL_HEADER } from "@/lib/mcp/principal";
+import { objectKeysAndLeaves } from "@/lib/__tests__/support/object-keys-and-leaves";
 
 /**
  * The owner's decision on #5305 (item 2): an action that notifies anyone but
@@ -67,19 +68,6 @@ function expectOfficersAlertedSoDestructive(actionId: string): void {
   // call alerted the officers, not just the browser's.
   expect(sendAdminBookingChangeRequestAlert).toHaveBeenCalledTimes(2);
   expect(findMcpAction(actionId)?.kind).toBe("destructive");
-}
-
-/** Every key anywhere in a JSON value. */
-function allKeys(value: unknown, keys = new Set<string>()): Set<string> {
-  if (Array.isArray(value)) {
-    for (const item of value) allKeys(item, keys);
-  } else if (value && typeof value === "object") {
-    for (const [key, inner] of Object.entries(value)) {
-      keys.add(key);
-      allKeys(inner, keys);
-    }
-  }
-  return keys;
 }
 
 /** One POST as a connection and as the officer's browser. */
@@ -212,9 +200,9 @@ describe("request_booking_change", () => {
       id: "request-1",
       requestedChanges: { requested: { summary: "check-out to 2026-05-24" } },
     });
-    expect(allKeys(browser).has("stripePaymentIntentId")).toBe(true);
-    expect(allKeys(connection).has("stripePaymentIntentId")).toBe(false);
-    expect(allKeys(connection).has("requestedByMemberId")).toBe(false);
+    expect(objectKeysAndLeaves(browser).keys.includes("stripePaymentIntentId")).toBe(true);
+    expect(objectKeysAndLeaves(connection).keys.includes("stripePaymentIntentId")).toBe(false);
+    expect(objectKeysAndLeaves(connection).keys.includes("requestedByMemberId")).toBe(false);
     expectOfficersAlertedSoDestructive("request_booking_change");
   });
 
