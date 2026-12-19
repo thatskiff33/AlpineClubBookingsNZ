@@ -10,6 +10,7 @@ import { STRIPE_XERO_POSTING_NOT_RELEASED_MESSAGE } from "@/lib/stripe-xero-post
 
 const POST_FROM = requireCalendarDate("2026-06-01");
 const OPERATIONS = adminMenuPath("xero", { within: ["Xero Operations"] });
+const RETRY_CANCELS_WHILE_OFF = "Posting is switched off, so Retry would cancel a posting without sending it: enter it in Xero by hand, then use Resolve in Xero";
 const CONTACT = "contact-stripe";
 
 const fee = (stripeId: string, amountCents: number, stripeDate: string): StripeXeroPostingFact =>
@@ -492,16 +493,26 @@ describe("the health line", () => {
     expect(h.readStripeXeroPostingPrerequisites).not.toHaveBeenCalled();
   });
 
-  it("still reports held and failed postings after posting is switched off", async () => {
+  it("still reports held and failed postings after posting is switched off, and says Retry would cancel them", async () => {
     h.state.failedOps = [
       { queueType: "STRIPE_PAYOUT_TRANSFER", lastErrorCode: "XERO_PERIOD_LOCKED", _count: { _all: 2 } },
       { queueType: "STRIPE_FEE_POSTING", lastErrorCode: "XERO_VALIDATION", _count: { _all: 1 } },
     ];
+    // The handler cancels a retried posting while the switch is off (`stripeXeroCancelReason`), so the advice changes.
     expect((await settings.readStripeXeroPostingHealth()).problems).toEqual([
-      `2 Stripe payouts or payout returns are held because their period is locked in Xero: unlock the period and Retry, or Resolve in Xero, under ${OPERATIONS}.`,
-      `1 Stripe fee or payout posting failed: see ${OPERATIONS}.`,
+      `2 Stripe payouts or payout returns are held because their period is locked in Xero. ${RETRY_CANCELS_WHILE_OFF}, under ${OPERATIONS} (or switch posting on again first).`,
+      `1 Stripe fee or payout posting failed: see ${OPERATIONS}. ${RETRY_CANCELS_WHILE_OFF} (or switch posting on again first).`,
     ]);
     expect(h.readStripeXeroPostingPrerequisites).not.toHaveBeenCalled();
+  });
+
+  it("gives the switched-off advice while posting is not released, when the handler cancels a retry too", async () => {
+    h.state.row = { postFrom: dateOnly(POST_FROM), stripeContactId: CONTACT };
+    h.state.released = false;
+    h.state.failedOps = [{ queueType: "STRIPE_PAYOUT_RETURN_TRANSFER", lastErrorCode: "XERO_PERIOD_LOCKED", _count: { _all: 1 } }];
+    expect((await settings.readStripeXeroPostingHealth()).problems).toEqual([
+      `1 Stripe payout or payout return is held because its period is locked in Xero. ${RETRY_CANCELS_WHILE_OFF}, under ${OPERATIONS} (or switch posting on again first).`,
+    ]);
   });
 
   it("counts a fee that failed with the period-locked code as failed, never held (the report's rule)", async () => {

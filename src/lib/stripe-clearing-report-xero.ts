@@ -31,7 +31,8 @@ import { z } from "zod";
 export const STRIPE_XERO_REDATED_SECTION_TITLE = "Re-dated past a Xero lock: check for a hand-typed twin";
 export const STRIPE_XERO_HELD_SECTION_TITLE = "Held: period locked in Xero";
 export const STRIPE_XERO_HELD_NEXT_STEP =
-  "Unlock the period in Xero and press Retry, or use Resolve in Xero with the hand entry's date and amount in the reason.";
+  "Unlock the period in Xero and press Retry, or use Resolve in Xero with the hand entry's date and amount in the reason. " +
+  "While posting is switched off, Retry cancels it without sending it: enter it in Xero by hand, then use Resolve in Xero.";
 
 export type StripeXeroItemState =
   | "NOT_QUEUED" | "QUEUED" | "POSTED" | "POSTED_REDATED" | "HELD_PERIOD_LOCKED" | "RESOLVED_IN_XERO" | "FAILED" | "CANCELLED";

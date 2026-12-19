@@ -281,7 +281,8 @@ describe("the report's Xero side (#4997 PR 2b)", () => {
     });
     expect(xero.heldTransfers).toEqual({
       title: "Held: period locked in Xero",
-      nextStep: "Unlock the period in Xero and press Retry, or use Resolve in Xero with the hand entry's date and amount in the reason.",
+      nextStep: "Unlock the period in Xero and press Retry, or use Resolve in Xero with the hand entry's date and amount in the reason. "
+        + "While posting is switched off, Retry cancels it without sending it: enter it in Xero by hand, then use Resolve in Xero.",
       rows: [
         { kind: "PAYOUT", stripeId: "payout-1", stripeDate: "2026-07-03", amountCents: 2810, lockDate: "2026-07-04" },
         // Held by a release that did not record the lock: the row is still listed, with no lock date.

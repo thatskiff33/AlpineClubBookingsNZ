@@ -410,8 +410,9 @@ async function writeStripeXeroPostingSettings(
  * What `checkXero` reports. While posting is on: a prerequisite that has gone
  * missing and the bank-transaction scope gone from the connection. Whatever
  * the switch says: payouts held for a locked period and postings that failed,
- * because switching off leaves them waiting for the treasurer. A grant that
- * cannot be read claims nothing, as the setup check does.
+ * because switching off leaves them waiting for the treasurer; while it is off
+ * the advice is to enter each by hand and Resolve, since Retry would cancel it.
+ * A grant that cannot be read claims nothing, as the setup check does.
  */
 export async function readStripeXeroPostingHealth(): Promise<{ problems: string[] }> {
   const posting = await readStripeXeroPostingSwitch();
@@ -438,11 +439,20 @@ export async function readStripeXeroPostingHealth(): Promise<{ problems: string[
     isStripeXeroHeldForLock({ fee: row.queueType === XERO_OUTBOX_STRIPE_FEE_TYPE, status: "FAILED", lastErrorCode: row.lastErrorCode });
   const countWhere = (held: boolean) => failed.filter((row) => heldOf(row) === held).reduce((sum, row) => sum + row._count._all, 0);
   const operations = adminMenuPath("xero", { within: ["Xero Operations"] });
+  // While posting is off the handler cancels a retried posting as `POSTING_SWITCHED_OFF` with no Xero call
+  // (`stripeXeroCancelReason`), and a cancelled one leaves this line, so Retry is not offered as the answer then.
+  const retryCancels = "Posting is switched off, so Retry would cancel a posting without sending it: enter it in Xero by hand, then use Resolve in Xero";
   const held = countWhere(true);
   if (held > 0) {
-    problems.push(`${held} Stripe ${held === 1 ? "payout or payout return is held because its" : "payouts or payout returns are held because their"} period is locked in Xero: unlock the period and Retry, or Resolve in Xero, under ${operations}.`);
+    const heldIs = held === 1 ? "payout or payout return is held because its" : "payouts or payout returns are held because their";
+    problems.push(posting.enabled
+      ? `${held} Stripe ${heldIs} period is locked in Xero: unlock the period and Retry, or Resolve in Xero, under ${operations}.`
+      : `${held} Stripe ${heldIs} period is locked in Xero. ${retryCancels}, under ${operations} (or switch posting on again first).`);
   }
   const other = countWhere(false);
-  if (other > 0) problems.push(`${other} Stripe fee or payout ${other === 1 ? "posting" : "postings"} failed: see ${operations}.`);
+  if (other > 0) {
+    const failedLine = `${other} Stripe fee or payout ${other === 1 ? "posting" : "postings"} failed: see ${operations}.`;
+    problems.push(posting.enabled ? failedLine : `${failedLine} ${retryCancels} (or switch posting on again first).`);
+  }
   return { problems };
 }

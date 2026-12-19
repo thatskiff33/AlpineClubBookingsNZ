@@ -480,9 +480,11 @@ needs finance edit.
    it is changed on [the GST page](gst.md#gst-on-stripe-fees).
 4. **Pick the start date: the cutover from hand entry.** Fees and payouts
    Stripe dated on or after this day post; no fee or payout before it ever
-   does. The one exception is a payout return: when Stripe returns a payout
-   the app has already sent, the app always sends the return, whatever its
-   date, so never enter a return of such a payout by hand. Enter everything
+   does. The one exception is a payout return: while posting is on, when
+   Stripe returns a payout the app has already sent, the app sends the
+   return, whatever its date, so do not enter a return of such a payout by
+   hand. While posting is off the app sends no return, so enter it by hand,
+   as below under **Switching off**. Enter everything
    else before the date by hand as you do now, and stop entering fees and
    payouts by hand from the date on. A fee or payout already typed in for
    a day on or after the start date would be counted twice, so choose a date
@@ -515,7 +517,8 @@ needs finance edit.
 **Answer a held payout.** A held payout shows under **Xero Operations** as a
 failed operation that begins "Period locked", and the Xero check on
 [System Health](health.md) reports an error while one waits. Either unlock the
-period in Xero and press **Retry**, or, if you entered the payout by hand,
+period in Xero and press **Retry** (only while posting is on; see
+**Switching off**), or, if you entered the payout by hand,
 use **Resolve (fixed in Xero)** with that entry's date and amount in the
 reason. Never do both.
 
@@ -530,9 +533,12 @@ it by hand. Moving the start date later does the same for any fee or payout
 queued before the new date. A return of a payout the app already sent is
 still sent while posting is on, whatever its date, so do not enter it by hand.
 Switching off does not clear a payout already held for a locked period or a
-posting that failed: answer each under **Xero Operations** (Retry, or Resolve
-in Xero after entering it by hand). The Xero check on System Health keeps
-reporting them until you do.
+posting that failed, and the Xero check on System Health keeps reporting
+them. While posting is off, **Retry** cancels such a posting without sending
+it, and the check then stops reporting it, so nothing reaches Xero: enter it
+in Xero by hand, then use **Resolve (fixed in Xero)** under **Xero
+Operations** with that entry's date and amount in the reason. Or switch
+posting on again first, then answer it as a held payout above.
 
 How it works: [Stripe fees and payouts](../xero/ARCHITECTURE.md#stripe-fees-and-payouts-4997).
 
@@ -1097,7 +1103,7 @@ keeps the pause on until it is checked too. How it works:
 | An outbound operation is stuck **Failed** | A push failed and needs a replay (or was fixed directly in Xero) | **Retry in background**, or **Resolve (fixed in Xero)** with a reason |
 | The start date on **Stripe fees and payouts** is disabled and the card says posting cannot be switched on in this release | The Xero documents the app would send have not yet been checked against a recorded Xero sandbox | Nothing to fix. Choose the contact and run the preview now; a later release unlocks the date ([steps](#post-stripe-fees-and-payouts-to-xero)) |
 | Saving a start date on **Stripe fees and payouts** says what would post has changed since the preview was read | A fee or payout arrived, or Xero's lock date moved, between the preview and the save | Nothing was saved. Read the new preview, tick the confirmation and save again |
-| The Xero check on System Health says Stripe payouts are **held because their period is locked in Xero** | A payout or payout return is dated on or before Xero's lock date, so it was not sent; a payout is never re-dated | [Answer the held payout](#post-stripe-fees-and-payouts-to-xero): unlock the period and **Retry**, or **Resolve (fixed in Xero)** with the hand entry's date and amount |
+| The Xero check on System Health says Stripe payouts are **held because their period is locked in Xero** | A payout or payout return is dated on or before Xero's lock date, so it was not sent; a payout is never re-dated | [Answer the held payout](#post-stripe-fees-and-payouts-to-xero): unlock the period and **Retry**, or **Resolve (fixed in Xero)** with the hand entry's date and amount. While posting is switched off, **Retry** cancels it without sending it: enter it by hand and **Resolve**, as the check says |
 | **Resolve (fixed in Xero)** on a failed refund credit note asks for a credit note number, or refuses the one you typed | The app records which Xero credit note stands for that refund, so one note never records two refunds (#4421) | Type the number of the note you made for this refund, as Xero shows it (for example `CN-0123`). A number with a space before or after it is refused: remove the space. It must be approved or paid, for the amount the box shows and the booking's Xero contact (the member's, or the organisation's), allocated to no other invoice, and not already recorded here; the box says which check failed. If a retry of the job ran meanwhile, wait for it and check Xero first ([Payments guide](payments.md#resolve-a-refund-credit-note-xero-could-not-raise)) |
 | **Resolve (fixed in Xero)** on a failed refund credit note says the app cannot read its amount | The job's stored amount is unreadable, so no note can be checked against it, and **Retry** refuses it too (#4421) | Use **Mark non-replayable** on it (it stops re-runs; the row stays listed) and ask the treasurer what Xero needs for that refund. Don't also make a credit note by hand |
 | **Resolve (fixed in Xero)** on a failed refund credit note says a later run already made its note | A retry of it, or another run of the same note, already raised its credit note in Xero (#4421) | Nothing to resolve: that note records the refund. Don't make another by hand; if you did, ask the treasurer whether to void it. If that earlier note was later voided in Xero, follow the voided-note task on the treasurer's refund list instead |
