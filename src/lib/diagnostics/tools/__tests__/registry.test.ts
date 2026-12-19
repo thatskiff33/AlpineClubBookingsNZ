@@ -395,7 +395,7 @@ const EXAMPLE_RAW_ROWS: Record<string, Record<string, unknown>> = {
     payment_ref: "clz0000000abcdefghijklmno",
     payment_status: "PARTIALLY_REFUNDED",
     payment_source: "INTERNET_BANKING",
-    payment_display_label: "Partial Credit + Refund",
+    payment_display_label: "Partial Credit + Card Refund",
     settlement_kind: "restoredCredit",
     xero_state: "operationPending",
     amount_due_cents: 1_234_567,

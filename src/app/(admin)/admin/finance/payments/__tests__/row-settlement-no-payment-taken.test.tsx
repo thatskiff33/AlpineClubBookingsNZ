@@ -174,8 +174,8 @@ describe("a payments-list row that took no money shows no refund beside its badg
     const row = await renderRow(bankPayment({ bookingStatus: "CONFIRMED", capturedLedgerRows: 1 }));
 
     // ALP-1009: a bank payment's refund names no card.
-    expect(row.getAllByText("Refund").length).toBeGreaterThan(0);
-    expect(row.getByText(/^Refund:\s*\$20\.00/)).toBeInTheDocument();
+    expect(row.getAllByText("Refund or credit").length).toBeGreaterThan(0);
+    expect(row.getByText(/^Refund or credit:\s*\$20\.00/)).toBeInTheDocument();
     expect(row.queryByText(/Card refund|to Card/)).not.toBeInTheDocument();
     expect(row.getByText("$100.00 paid, $20.00 refunded or credited")).toBeInTheDocument();
     expect(row.queryByText(/credited by a Xero credit note/)).not.toBeInTheDocument();

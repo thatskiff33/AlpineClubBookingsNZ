@@ -567,7 +567,7 @@ describe("a refund reads 'to Card' only for a card payment (ALP-1009)", () => {
     expect(refundWentToCard(null)).toBe(false);
     expect(refundMethodWording(PaymentSource.STRIPE)).toEqual({ chip: "Card refund", line: "Card refund", filter: "Card refund" });
     for (const source of [PaymentSource.INTERNET_BANKING, null]) {
-      expect(refundMethodWording(source)).toEqual({ chip: "Refund", line: "Refund", filter: "Refund (not to card)" });
+      expect(refundMethodWording(source)).toEqual({ chip: "Refund or credit", line: "Refund or credit", filter: "Refund or credit (not to card)" });
     }
   });
 });

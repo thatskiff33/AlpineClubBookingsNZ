@@ -179,24 +179,25 @@ describe("/admin/finance/payments status badge asks the rule for a live booking 
     // ALP-1009: an Internet Banking payment's refund names no card, in the badge, chip or line.
     expect(screen.getAllByText("Partially Refunded").length).toBeGreaterThan(0);
     expect(screen.queryByText("No Payment Taken")).not.toBeInTheDocument();
-    expect(screen.getAllByText(/^Refund:\s*\$20\.00/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/^Refund or credit:\s*\$20\.00/).length).toBeGreaterThan(0);
     expect(screen.queryByText(/to Card|Card refund/)).not.toBeInTheDocument();
   });
 });
 
 // ALP-1009: a paid Internet Banking payment reaches a refund status by a bank
 // or cash hand-back, account credit or a Xero credit note, never by a card.
-// The badge, the Settlement chip and its line say "Refund"; a card payment's
-// keep naming the card.
+// The badge says "Refunded" with its sentence; the Settlement chip and its
+// line, which carry no sentence, say "Refund or credit". A card payment's keep
+// naming the card.
 describe("/admin/finance/payments names a card only for a card payment's refund (ALP-1009)", () => {
   const paidRefunded = { status: "PARTIALLY_REFUNDED", amountCents: 10_000, refundedAmountCents: 2_000, paymentTaken: true };
 
-  it("MUTATION: a paid Internet Banking payment's refund reads 'Refund' on the badge, chip and line", async () => {
+  it("MUTATION: a paid Internet Banking payment's refund reads 'Partially Refunded' on the badge and 'Refund or credit' on the chip and line", async () => {
     await renderWith(cancelledPayment({ ...paidRefunded, source: PaymentSource.INTERNET_BANKING }));
 
     expect(screen.getAllByText("Partially Refunded").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Refund").length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/^Refund:\s*\$20\.00/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Refund or credit").length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/^Refund or credit:\s*\$20\.00/).length).toBeGreaterThan(0);
     expect(screen.queryByText(/to Card|Card refund/)).not.toBeInTheDocument();
   });
 
