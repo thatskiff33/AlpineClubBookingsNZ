@@ -28,7 +28,7 @@ import {
 import { getSensitiveEmailSubjectTokens } from "@/lib/email-sensitive-subject-tokens";
 import { findBracketAnnotations } from "@/lib/email-message-token-contract";
 import { findUnsafeTemplateLinks } from "@/lib/email-template-link-scan";
-import { containsHtmlTag } from "@/lib/email-template-markup-scan";
+import { containsHtmlTag } from "@/lib/html-tag-scan";
 import { randomUUID } from "crypto";
 import { prisma } from "@/lib/prisma";
 import { emailPalette, renderEmailHtml } from "@/lib/email-theme";
