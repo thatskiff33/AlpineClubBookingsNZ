@@ -522,6 +522,27 @@ describe("sendToAdmins builds lazy content only when someone can receive it (#54
     });
   });
 
+  it("sends direct content when build is written as undefined (#5635)", async () => {
+    mocks.findMany.mockResolvedValue([officer]);
+    const input = {
+      templateName: "admin-group-joiner-started-stay",
+      preferenceKey: "adminPaymentFailure",
+      ...content,
+    } as const;
+
+    const direct = await sendToAdmins(input);
+    expect(mocks.sendEmail).toHaveBeenCalledTimes(1);
+    const directSend = mocks.sendEmail.mock.calls[0][0];
+    mocks.sendEmail.mockClear();
+    const explicit = await sendToAdmins({ ...input, build: undefined });
+    expect(mocks.sendEmail).toHaveBeenCalledTimes(1);
+    const explicitSend = mocks.sendEmail.mock.calls[0][0];
+
+    expect(explicit).toEqual(direct);
+    expect(explicitSend).toMatchObject({ to: "a@club.test", ...content });
+    expect({ ...explicitSend, onAttemptLogged: undefined }).toEqual({ ...directSend, onAttemptLogged: undefined });
+  });
+
   it("builds once and sends exactly what direct content would send", async () => {
     mocks.findMany.mockResolvedValue([officer]);
     const build = vi.fn(async () => content);
