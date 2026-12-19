@@ -220,10 +220,11 @@ describe("approving a refund appeal on a booking the group organiser paid for by
           approvedAmountCents: 5_000,
           bankTransferCents: 0,
           organiserCardRefundOperationId: "debt_1",
-          organiserCardRefundMade: true,
         }),
       }),
+      expect.anything(), // #5877 review M2: written in the claim's transaction, before the refund is run
     );
+    expect(mocks.createAuditLog.mock.invocationCallOrder[0]).toBeLessThan(mocks.runOrganiserChildRefundDebtNow.mock.invocationCallOrder[0]!);
   });
 
   it("tells the joiner the refund went to the organiser's card, and the organiser that it is being refunded to theirs", async () => {
@@ -462,7 +463,9 @@ describe("approving a refund appeal on a booking the group organiser paid for by
     expect(response.status).toBe(200);
     expect(mocks.reserveOrganiserChildAppealRefund).not.toHaveBeenCalled();
     expect(mocks.refundPaymentTransactions).toHaveBeenCalledTimes(1);
-    expect(mocks.enqueueRefundRequestRefundRecovery).not.toHaveBeenCalled();
+    // ALP-921: the ordinary card path writes its refund's recovery row in the claim, before Stripe is asked.
+    expect(mocks.enqueueRefundRequestRefundRecovery).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      refundRequestId: "refund_1", amountCents: 2_500, allocationPlan: [slice], store: expect.anything() }));
     expect(mocks.enqueueXeroRefundCreditNoteOperation).toHaveBeenCalledWith("payment_child", 2_500, {
       createdByMemberId: "admin_1",
     });

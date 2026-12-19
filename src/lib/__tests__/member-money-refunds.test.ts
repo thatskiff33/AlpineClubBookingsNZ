@@ -13,6 +13,7 @@ import {
   postBookingReceipts,
   postCardRefundCash,
   postHandBackObligation,
+  postHandBackPayment,
   postMemberMergeTransfer,
   postPaidAnotherWayClose,
   postRefundObligation,
@@ -99,9 +100,7 @@ async function setup(input: { owner?: MemberMoneyDebtor; db?: MemberMoneyMemoryD
   const reversed = (eventKey: string) => { const j = journalOf(eventKey); return j ? db.rows("memberMoneyJournal", { reversesJournalId: j.id }).length === 1 : false; };
   const reservation = (attemptKey: string) => db.rows("memberMoneyRefundReservation", { attemptKey })[0] ?? null;
   const release = (attemptKey: string) => { const r = reservation(attemptKey); return r ? db.rows("memberMoneyRefundReservationRelease", { reservationId: r.id })[0] ?? null : null; };
-  const withdraw = (scope: CardRefundObligationRef["scope"], scopeId: string, senderKeyPrefix: string, reason = "release_claim", ctx: Parameters<typeof withdrawRefundObligation>[1] = context) =>
-    withdrawRefundObligation(db.tx, ctx, { bookingId: id, scope, id: scopeId, reason, senderKeyPrefix });
-  return { db, id, owner, capture, cancel, r05, reserve, refund, withdraw, state, family, event, journalOf, reversed, reservation, release,
+  return { db, id, owner, capture, cancel, r05, reserve, refund, state, family, event, journalOf, reversed, reservation, release,
     caps: () => memberMoneyConservationProblems(state()), census: () => readBookingRefundCensus(db.tx, `${id}-payment`) };
 }
 
@@ -139,30 +138,32 @@ describe("R05 at a card refund door", () => {
     expect(await postRefundObligation(t.db.tx, context, { bookingId: "outside", scope: "cancellation", id: "outside", amountCents: 1, origin: "APP", debtorRead: "plain" })).toBeNull();
   });
 
-  it("a withdrawn door releases its open reservations with their funding and reverses its R05; one already paid cannot be withdrawn", async () => {
-    const t = await cancelled();
-    await t.r05("refund-request", "appeal", 1_000, { concession: true });
-    await t.reserve(t.row, { scope: "refund-request", id: "appeal" }, "appeal_key", 1_000);
-    expect(await t.withdraw("refund-request", "appeal", "appeal")).toBe(true);
-    expect(t.release("appeal_key")).toMatchObject({ reason: "SUPERSEDED_KEY" });
-    expect(t.reversed(R05("refund-request", "appeal"))).toBe(true);
-    expect(await t.withdraw("refund-request", "appeal", "appeal", "again")).toBe(false);
-    expect(await t.withdraw("refund-request", "appeal", "appeal", "inactive", INACTIVE)).toBe(false);
-    // A re-approval posts under the chain's next key.
-    expect(await t.r05("refund-request", "appeal", 1_000, { concession: true })).toMatch(/\|after\|/);
-
-    await t.reserve(t.row, { scope: "cancellation", id: t.id }, t.key, 8_000);
-    await t.refund(t.row, "re_paid", 8_000, "succeeded", t.key);
-    await expect(t.withdraw("cancellation", t.id, `booking_cancel_refund_${t.id}`, "too late")).rejects.toBeInstanceOf(MemberMoneyPlanError);
+  // #5877 review L3 narrowed `withdrawRefundObligation` to `scope: "hand-back"`. The two guards below stayed live
+  // for a whole hand-back withdrawal (no `part`); their only tests had used the retired refund-request door.
+  it("a hand-back already paid in part cannot be withdrawn whole", async () => {
+    const t = await setup();
+    const row = await t.capture(10_000);
+    await t.cancel(2_000);
+    t.db.globalLockHeld = true;
+    const root = (await postHandBackObligation(t.db.tx, context, { bookingId: t.id, taskId: "check-task", amountCents: 8_000, origin: "APP", debtorRead: "booking-row" }))!;
+    await postHandBackPayment(t.db.tx, context, { bookingId: t.id, taskId: "check-task", cents: 3_000, account: "BANK", fundingTransactionIds: [row.id], actorMemberId: OFFICER, debtorRead: "booking-row" });
+    await expect(withdrawRefundObligation(t.db.tx, context, { bookingId: t.id, scope: "hand-back", id: "check-task", reason: "too late",
+      senderKeyPrefix: "hand-back-credit:check-task" })).rejects.toThrow(/is already paid in part/);
+    expect(t.reversed(root)).toBe(false);
+    expect(t.family(root).paid).toBe(3_000);
   });
 
-  it("MUTATION (review F3): a door withdraws only its own keys' reservations; another sender's open one refuses the withdrawal", async () => {
-    const t = await cancelled();
-    await t.r05("refund-request", "appeal", 1_000, { concession: true });
-    await t.reserve(t.row, { scope: "refund-request", id: "appeal" }, "other_key", 1_000);
-    await expect(t.withdraw("refund-request", "appeal", "appeal")).rejects.toBeInstanceOf(MemberMoneyPlanError);
+  it("MUTATION (review F3): a hand-back withdraws only its own keys' reservations; another sender's open one refuses the withdrawal", async () => {
+    const t = await setup();
+    const row = await t.capture(10_000);
+    await t.cancel(2_000);
+    t.db.globalLockHeld = true;
+    const root = (await postHandBackObligation(t.db.tx, context, { bookingId: t.id, taskId: "check-task", amountCents: 8_000, origin: "APP", debtorRead: "booking-row" }))!;
+    await t.reserve(row, { scope: "hand-back", id: "check-task" }, "other_key", 8_000);
+    await expect(withdrawRefundObligation(t.db.tx, context, { bookingId: t.id, scope: "hand-back", id: "check-task", reason: "dismissed",
+      senderKeyPrefix: "hand-back-dismiss:check-task" })).rejects.toThrow(/is reserved by another sender \(other_key\)/);
     expect(t.release("other_key")).toBeNull();
-    expect(t.reversed(R05("refund-request", "appeal"))).toBe(false);
+    expect(t.reversed(root)).toBe(false);
   });
 
   it("review M5: a door naming its debt again for another amount keeps the first face, and says so", async () => {
@@ -294,20 +295,6 @@ describe("the reservation step", () => {
     expect(await t.refund(t.row, "re_made_later", 8_000, "succeeded", t.key)).toBe(1);
     expect(t.release(`${t.key}#2`)).toMatchObject({ reason: "ANSWERED", stripeRefundId: "re_made_later" });
     expect(t.caps()).toEqual([]);
-  });
-
-  it("review F4: an appeal re-approved after its release_claim reserves its unchanged keys again, against the new R05, and is paid", async () => {
-    const t = await cancelled();
-    const second = await t.capture(2_000, false);
-    await t.r05("refund-request", "appeal", 2_000, { concession: true });
-    await t.reserve(second, { scope: "refund-request", id: "appeal" }, "appeal_key", 2_000);
-    expect(await t.withdraw("refund-request", "appeal", "appeal")).toBe(true);
-    const next = await t.r05("refund-request", "appeal", 2_000, { concession: true });
-    expect(next).toMatch(/\|after\|/);
-    expect(await t.reserve(second, { scope: "refund-request", id: "appeal" }, "appeal_key", 2_000)).toMatchObject({ outcome: "reserved", attemptKey: "appeal_key#2" });
-    await t.refund(second, "re_appeal", 2_000, "succeeded", "appeal_key");
-    expect(t.family(next!)).toMatchObject({ paid: 2_000, reserved: 0 });
-    expect(await t.census()).toEqual([]);
   });
 
   it("MUTATION (review L1): a retry replays its claim only for the same slice; a key reserved for other cents is refused before Stripe", async () => {
@@ -775,31 +762,11 @@ describe("a refund debt reversed after its owner merged away (#5191)", () => {
     expect(t.caps()).toEqual([]);
   };
 
-  /**
-   * An approved appeal's two debts, as the approval posts them: its card part and its bank hand-back, each a concession
-   * (`edit-refund-hand-back.ts`), so each R05's receivable legs cancel and their reversals leave nothing to carry.
-   */
-  const appeal = async (t: T) => {
-    await t.r05("refund-request", "appeal", 1_000, { concession: true });
-    await postHandBackObligation(t.db.tx, context, { bookingId: t.id, taskId: "appeal-task", amountCents: 500, origin: "OFFICER", debtorRead: "booking-row", concession: true });
-  };
-  const releaseClaim = async (t: T) => [await t.withdraw("refund-request", "appeal", "appeal"), await t.withdraw("hand-back", "appeal-task", "appeal")];
   /** A card refund shortfall's part to check (no concession): Dr AR, Cr RP on the owner. */
   const checkPart = (t: T) => postHandBackObligation(t.db.tx, context, { bookingId: t.id, taskId: "check-task", amountCents: 700, origin: "APP", debtorRead: "booking-row" });
   /** Its dismissal, as `recordHandBackDismissal` asks: nothing paid, so the whole R05 is reversed. */
   const dismiss = (t: T) => withdrawRefundObligation(t.db.tx, context, { bookingId: t.id, scope: "hand-back", id: "check-task", reason: "dismissed",
     senderKeyPrefix: "hand-back-dismiss:check-task", part: { eventKey: keys.handBackRestWithdrawn("check-task"), amountCents: "open", debtorRead: "booking-row" } });
-
-  it("an appeal's release_claim: both reversals leave the merged-away member at nil and the census clean", async () => {
-    const t = await cancelled();
-    await appeal(t);
-    const before = receivable(t, A);
-    await merge(t, A, B);
-    expect(await releaseClaim(t)).toEqual([true, true]);
-    expect(t.reversed(R05("refund-request", "appeal")) && t.reversed(R05("hand-back", "appeal-task"))).toBe(true);
-    await expectFollowed(t, [A], B, before);
-    expect(residues(t)).toBe(0);
-  });
 
   it("a kept late capture: the capture-return debt's reversal follows the merge to the survivor", async () => {
     const t = await setup();

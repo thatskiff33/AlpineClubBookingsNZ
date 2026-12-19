@@ -122,7 +122,7 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
   },
   {
     site: "repairBookingRefundFamilies#1", tier: "GLOBAL", invariant: "INV-LOCK-001",
-    reason: "#5438: the owner-run repair closes a refund debt withdrawn whole after a merge on the survivor, debiting every later debt in the family that still owes and crediting the original. It joins the withdrawal doors' cohort (an appeal's release_claim, the late-capture keep, a hand-back's dismissal) in their order, global, the booking row, then the Payment row, and re-reads the family under them, so a door's own close and the repair's never both post. One booking per transaction; journal-only, no provider call.",
+    reason: "#5438: the owner-run repair closes a refund debt withdrawn whole after a merge on the survivor, debiting every later debt in the family that still owes and crediting the original. It joins the withdrawal doors' cohort (the late-capture keep, a hand-back's dismissal; an appeal's release_claim before ALP-921 retired it) in their order, global, the booking row, then the Payment row, and re-reads the family under them, so a door's own close and the repair's never both post. One booking per transaction; journal-only, no provider call.",
   },
   {
     site: "writeOneBooking#1", tier: "GLOBAL", invariant: "INV-LOCK-002",
@@ -281,14 +281,7 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     site: "PUT /api/admin/refund-requests/[id]#1",
     tier: "GLOBAL",
     reason:
-      "#3827 (INV-PAY-117, INV-PAY-118): a refund appeal's approval caps at the refundable cash NET of the refunds still promised back by bank transfer (an edit's, or an earlier approved appeal's). A hand-back's completion moves the payment's refunded total and closes its task in one commit under this key, and a reopen re-promises one under it, so the cap reads the payment and the open-task sum under the same key, claims the request, plans the card refund and raises the bank-transfer task for the rest in the same transaction - a second approval queues behind it and sees that task. #3956 (INV-PAY-123): on a booking the group organiser paid for by card it instead reads the combined payment's child-refund headroom and reserves the refund debt after the claim, in the same transaction, as every #3653 debt writer does under this key. #4124: the cap also nets the payment's open card refund debts, so after this key it takes the Payment row (lockPaymentForRefundedTotal, INV-LOCK-002's lock(1) -> Payment row order) BEFORE the hand-back, credit, card-debt and payment reads - a cancellation hand-back's completion, every refunded-total writer and the failed-later card refund debt hold that row without this key; no holder of the row takes this key after it. The Stripe refund and Xero note run after the commit.",
-    invariant: "INV-LOCK-001",
-  },
-  {
-    site: "PUT /api/admin/refund-requests/[id]#2",
-    tier: "GLOBAL",
-    reason:
-      "#3827 (INV-PAY-118): releasing an approval whose Stripe refund AND recovery enqueue both failed puts the request back to PENDING and deletes the OPEN bank-transfer task the approval raised, in one transaction under the key every reader of the open-task sum and every approval holds, so no approval can size its cap between the two writes. #5191: then the booking row (lockBookingRowForOwnerRead), before the request's claim, as the approval orders them (#4516 review F1), so the withdrawn refund debts read the owner their merged-debtor residue moves to under it. No other advisory key; no provider call.",
+      "#3827 (INV-PAY-117, INV-PAY-118): a refund appeal's approval caps at the refundable cash NET of the refunds still promised back by bank transfer (an edit's, or an earlier approved appeal's). A hand-back's completion moves the payment's refunded total and closes its task in one commit under this key, and a reopen re-promises one under it, so the cap reads the payment and the open-task sum under the same key, claims the request, plans the card refund and raises the bank-transfer task for the rest in the same transaction - a second approval queues behind it and sees that task. #3956 (INV-PAY-123): on a booking the group organiser paid for by card it instead reads the combined payment's child-refund headroom and reserves the refund debt after the claim, in the same transaction, as every #3653 debt writer does under this key. #4124: the cap also nets the payment's open card refund debts, so after this key it takes the Payment row (lockPaymentForRefundedTotal, INV-LOCK-002's lock(1) -> Payment row order) BEFORE the hand-back, credit, card-debt and payment reads - a cancellation hand-back's completion, every refunded-total writer and the failed-later card refund debt hold that row without this key; no holder of the row takes this key after it. ALP-921 (INV-PAY-130): the card refund's recovery row is written in this same transaction, after the claim, so every capped reader under this key counts the refund before Stripe answers; a row that cannot be written rolls the claim back, so there is no release transaction. The Stripe refund and Xero note run after the commit.",
     invariant: "INV-LOCK-001",
   },
 
@@ -1623,8 +1616,7 @@ const ROW_LOCK_SITE_INVENTORY: Record<string, number> = {
   // column (`manuallyMarkedPaidByMemberId`), never waiting for the row (#4823,
   // counted under member-merge-payment-attribution.ts). #4516 (M4c): it is also taken by every refund
   // writer: R05 at the edit doors (after their booking row), an appeal (after its
-  // booking row, before its claim) and its `release_claim` (after the request's
-  // row and its task), a late capture's approval and keep (before the task's
+  // booking row, before its claim; ALP-921 retired its `release_claim`), a late capture's approval and keep (before the task's
   // claim, review F2), the reservation step's own short transaction, the cash
   // writer and "Paid another way". See docs/CONCURRENCY_AND_LOCKING.md ->
   // "Member-money applications and refund reservations" and the M4c paragraph.

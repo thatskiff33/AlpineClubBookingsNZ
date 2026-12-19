@@ -1,61 +1,63 @@
 /**
- * #4102, #4117 (`INV-PAY-128`): AN APPROVED REFUND REQUEST'S CARD REFUND, AFTER
- * ITS INLINE ATTEMPT - what is still owed is queued for the recovery runner,
- * and the officers hear what they must.
+ * #4102, #4117 (`INV-PAY-128`), ALP-921 (`INV-PAY-118`, `INV-PAY-130`): AN
+ * APPROVED REFUND REQUEST'S CARD REFUND, AFTER ITS INLINE ATTEMPT.
  *
- * The route sends the frozen plan inline and reads the attempt
- * (`inlineRefundAfterAttempt`): refused slices on their next key, made ones
- * marked, unanswered ones on their own key. Whatever is still unmade is queued
- * as one row, keyed by the request, whose plan is the whole read plan and whose
- * amount is the plan's total, as the cancellation's and the runner's are.
+ * The approval is a pre-persisted door: its claim writes the card refund's
+ * recovery row, keyed by the request, with the frozen plan, in the transaction
+ * that claims the request (`enqueueRefundRequestRefundRecovery`). So from the
+ * claim's commit the refund is owed on that row, and every capped reader - a
+ * second appeal's approval, the reopen of a dismissed hand-back - counts it
+ * before Stripe has answered (`openCardRefundOwedCents`). A row that cannot be
+ * written rolls the whole claim back, so Stripe is never asked for a refund no
+ * row records.
  *
- * - The officers are alerted for the slices refused here when this approval
- *   wrote the row (`firstRefusals`, `alertRefusedCardRefund`).
- * - When no row can be written and Stripe was asked (anything but a throw
- *   before the first Stripe call), the approval STANDS: releasing it would let
- *   a second approval plan the refund afresh over the money already made, and
- *   send it again. The officers are alerted for the whole unmade amount, split
- *   into what Stripe refused (refund it another way) and what got no answer
- *   (it may have been made: check Stripe first), and the route records it on
- *   the approval's audit row, with the plan and when it was attempted, for the
- *   screen to net later refunds against (`readApprovedAppealOutcomes`). Never
- *   on the request's admin notes: the member reads those.
- * - When no row can be written and Stripe was never asked, nothing moved: the
- *   route releases the claim for a manual retry, as before #1039. Nothing was
- *   refused, so nothing was alerted, and a second approval alerts once.
+ * The route then sends the plan inline, outside any transaction, and settles
+ * the row here, as the cancellation does:
+ *
+ * - every slice made: the row is closed `SUCCEEDED`, only on the plan sent
+ *   (`closeDoorRow`, `closePrePersistedRefundRow`), each slice marked with the
+ *   refund that made it in the same write (#5877 review M1), so that refund is
+ *   never read as another, newer appeal's of the same amount;
+ * - a slice refused: the row stays open, re-planned on the refused slices'
+ *   next keys, and the officers are alerted once
+ *   (`keepRefusedPrePersistedRefundOwed`);
+ * - a throw: the slices made before it are marked on the row
+ *   (`markPrePersistedRefundAttempt`) and the error recorded on it; the runner
+ *   replays the rest under the same keys, so a refund Stripe made unrecorded is
+ *   answered, never repeated.
+ *
+ * The answer (`refundRequestCardRefundAnswer`) is what the approve response
+ * carries to the officer's screen: what is still owed, split into refused and
+ * unanswered. The audit row, written in the claim, records the planned card
+ * amount, not this answer (#5877 review M2).
  */
 import type { ClubFormat } from "@/lib/club-format";
 import logger from "@/lib/logger";
-import { enqueueRefundRequestRefundRecovery } from "@/lib/payment-recovery";
-import { alertPaymentRecoveryOfficers } from "@/lib/payment-recovery-alert";
+import { buildRefundRequestRefundRecoveryIdempotencyKey } from "@/lib/payment-recovery-keys";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
-import { formatCents } from "@/lib/utils";
-import { cardRefundNotQueuedMessage } from "@/lib/refund-request-card-refund-copy";
+import { closeDoorRow, closePrePersistedRefundRow, recordPrePersistedRefundInlineError } from "@/lib/pre-persisted-refund-close";
 import {
-  alertRefusedCardRefund,
-  firstRefusals,
   type InlineRefundRead,
+  keepRefusedPrePersistedRefundOwed,
+  markPrePersistedRefundAttempt,
+  type RefundAttempt,
   refundSliceCents,
-  refusedRefundCents,
 } from "@/lib/refused-card-refund-retry";
 
-/** What became of the unmade part: nothing owed, queued, not queued (approval stands), or release the claim. */
-export type RefundRequestCardRefundOutcome = "nothing_owed" | "queued" | "not_queued" | "release_claim";
-
-/** What the approve route answers, and audits, about its card refund (#4117). */
+/** What the approve route answers about its card refund (#4117). */
 export interface RefundRequestCardRefundAnswer {
-  /** Not made: queued for retry, or - `cardRefundQueued` false - for an officer. */
+  /** Not made: owed on the request's recovery row, which the runner retries. */
   cardRefundOwedCents: number;
-  cardRefundQueued: boolean;
+  /**
+   * Always true since ALP-921: the row is written with the claim. An approval
+   * before it that could not write one audited false (`readApprovedAppealOutcomes`
+   * still reads those rows).
+   */
+  cardRefundQueued: true;
   /** Of that, refused by Stripe: certainly not made. */
   cardRefundRefusedCents: number;
   /** Of that, with no answer from Stripe: it may have been made. */
   cardRefundUnansweredCents: number;
-  /**
-   * Not queued only: the plan read (made slices marked, refused ones moved) and
-   * when the attempt began, so the screen can net refunds recorded later.
-   */
-  cardRefundUnqueued?: { plan: RefundAllocationSlice[]; attemptedAt: string };
 }
 
 export const NO_CARD_REFUND_OWED: RefundRequestCardRefundAnswer = {
@@ -65,87 +67,63 @@ export const NO_CARD_REFUND_OWED: RefundRequestCardRefundAnswer = {
   cardRefundUnansweredCents: 0,
 };
 
-export function refundRequestCardRefundAnswer(
-  read: InlineRefundRead,
-  outcome: RefundRequestCardRefundOutcome,
-  attemptedAt: Date,
-): RefundRequestCardRefundAnswer {
+export function refundRequestCardRefundAnswer(read: InlineRefundRead): RefundRequestCardRefundAnswer {
   return {
     cardRefundOwedCents: read.unmadeCents,
-    cardRefundQueued: outcome !== "not_queued",
+    cardRefundQueued: true,
     cardRefundRefusedCents: read.refusedCents,
     cardRefundUnansweredCents: read.unansweredCents,
-    ...(outcome === "not_queued" ? { cardRefundUnqueued: { plan: read.plan, attemptedAt: attemptedAt.toISOString() } } : {}),
   };
 }
 
-export async function queueUnmadeRefundRequestCardRefund({
+/**
+ * Settle the request's pre-persisted row after the inline attempt over `plan`
+ * (the slices the claim froze and the row holds): closed when every slice was
+ * made, kept owed otherwise. Never throws: a write lost here leaves the row
+ * open, and the runner replays the same keys.
+ */
+export async function settleRefundRequestCardRefundRow({
   bookingId,
-  paymentId,
   refundRequestId,
-  read,
-  paymentIntentIdFallback,
-  notesEachRefund = false,
+  plan,
+  attempt,
   format,
 }: {
   bookingId: string;
-  paymentId: string;
   refundRequestId: string;
-  read: InlineRefundRead;
-  /** The payment's own intent, for an alert with no refused answer to name one. */
-  paymentIntentIdFallback: string;
-  /** #4312: a bank transfer's approval notes each refund, so the replay notes those it makes. */
-  notesEachRefund?: boolean;
+  plan: ReadonlyArray<RefundAllocationSlice>;
+  attempt: RefundAttempt;
   format: ClubFormat;
-}): Promise<RefundRequestCardRefundOutcome> {
-  if (read.unmadeCents <= 0) return "nothing_owed";
-  const refusedCents = refusedRefundCents(read.refused.map((answer) => answer.slice));
-  if (refusedCents > 0) {
-    logger.error({ refundRequestId, refusedCents }, "Stripe refused part of an approved appeal's card refund - enqueueing durable recovery");
-  }
-  let created: boolean;
+}): Promise<void> {
+  const idempotencyKey = buildRefundRequestRefundRecoveryIdempotencyKey(refundRequestId);
   try {
-    ({ created } = await enqueueRefundRequestRefundRecovery({
-      bookingId,
-      paymentId,
-      refundRequestId,
-      amountCents: refundSliceCents(read.plan),
-      allocationPlan: read.plan,
-      notesEachRefund,
-    }));
-  } catch (enqueueErr) {
-    if (!read.reachedStripe) {
-      logger.error({ err: enqueueErr, refundRequestId }, "Failed to enqueue refund recovery - releasing the claim for manual retry");
-      return "release_claim";
+    const refused = await keepRefusedPrePersistedRefundOwed({ bookingId, idempotencyKey, plan, attempt, format });
+    if ("error" in attempt) {
+      if (!refused) await markPrePersistedRefundAttempt({ bookingId, idempotencyKey, plan, error: attempt.error });
+      const message = attempt.error instanceof Error ? attempt.error.message : String(attempt.error);
+      await recordPrePersistedRefundInlineError({ idempotencyKey, message });
+      return;
     }
-    logger.error({ err: enqueueErr, refundRequestId }, "Failed to enqueue refund recovery after Stripe was asked - the approval stands, the officers are alerted");
-    try {
-      await alertPaymentRecoveryOfficers(
-        {
-          bookingId,
-          amountCents: read.unmadeCents,
-          paymentIntentId: read.refused[0]?.paymentIntentId || paymentIntentIdFallback,
-          // Split (#4117): a refused part is refunded another way; an unanswered
-          // one may have been made, so Stripe is checked first.
-          errorMessage: cardRefundNotQueuedMessage(read, (cents) => formatCents(cents, format)),
-        },
-        format,
-      );
-    } catch (alertErr) {
-      logger.error({ err: alertErr, refundRequestId }, "Could not alert the officers to a card refund that could not be queued (#4117)");
+    if (refused) {
+      logger.error({ refundRequestId, bookingId }, "Stripe refused part of an approved appeal's card refund - its recovery row stays owed on the next key");
+      return;
     }
-    return "not_queued";
-  }
-  const first = firstRefusals(read.refused);
-  if (created && first.length > 0) {
-    await alertRefusedCardRefund(
+    const [first] = attempt.refunds;
+    await closeDoorRow(
       {
+        door: "refund-request",
+        idempotencyKey,
         bookingId,
-        paymentIntentId: first[0]?.paymentIntentId || paymentIntentIdFallback,
-        refusedCents: refusedRefundCents(first.map((answer) => answer.slice)),
+        paymentIntentId: first?.paymentIntentId ?? "",
+        amountCents: refundSliceCents(plan),
+        refundId: first?.refundId ?? null,
+        format,
+        context: { refundRequestId },
       },
-      format,
+      // #5877 review M1: each slice marked with the refund that made it, in the close's own compare-and-set.
+      async (key) => (await closePrePersistedRefundRow({ idempotencyKey: key, sentPlan: plan, madeBy: attempt.refunds })).count === 1,
     );
+  } catch (err) {
+    logger.error({ err, refundRequestId, bookingId }, "Failed to settle an approved appeal's card refund row after its inline attempt; the recovery runner replays it");
   }
-  return "queued";
 }
