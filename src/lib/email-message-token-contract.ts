@@ -28,14 +28,8 @@ export interface TemplateFinding {
   detail: string;
 }
 
-/**
- * Guard 1's finding: a field's square-bracketed notes as a list, in the order
- * they appear. A list, not a joined `detail`, so a note that itself holds
- * " | " is never split back into pieces by a caller.
- */
-export type BracketAnnotationFinding = Omit<TemplateFinding, "detail"> & {
-  notes: string[];
-};
+/** Guard 1's notes, in order, as a list: a note holding " | " is never split. */
+export type BracketAnnotationFinding = Omit<TemplateFinding, "detail"> & { notes: string[] };
 
 const TOKEN_PATTERN = /\{\{([^{}]+)\}\}/g;
 
