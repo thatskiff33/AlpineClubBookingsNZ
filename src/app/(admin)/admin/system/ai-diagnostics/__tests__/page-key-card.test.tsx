@@ -40,6 +40,8 @@ vi.mock("@/lib/ai-diagnostics-config", () => ({
           keyState: "not_configured",
           monthlyBudgetCents: 0,
           databaseState: "unverified",
+          databaseProvisioned: null,
+          recordLookups: "database_role_unsafe",
           blockers: ["resolve_error"],
         }
       : {
@@ -48,6 +50,8 @@ vi.mock("@/lib/ai-diagnostics-config", () => ({
           keyState: "saved",
           monthlyBudgetCents: 0,
           databaseState: "verified",
+          databaseProvisioned: null,
+          recordLookups: null,
           blockers: ["budget_not_set"],
         },
   getDiagnosticsSetupState: async () => {
@@ -69,6 +73,12 @@ vi.mock("@/components/admin/ai-spend-currency-card", () => ({
 }));
 vi.mock("../_components/diagnostics-budget-card", () => ({
   DiagnosticsBudgetCard: () => null,
+}));
+
+// Needs the club-time provider, which this bare render does not mount; covered by
+// its own suite.
+vi.mock("../_components/record-lookups-status", () => ({
+  RecordLookupsStatus: () => null,
 }));
 
 import DiagnosticsPage from "../page";

@@ -326,8 +326,8 @@ test("a Full Admin saves the dedicated key on the page, and it is never shown ba
   await answerConfirmItsYou(page, E2E_ADMIN.email);
   await page.goto("/admin/ai-diagnostics");
 
-  // The Credential row's value alone: the database role row can read
-  // "not_configured" too, and the blocker list names both.
+  // The Credential row's value alone: the blocker list below it names the
+  // missing credential too.
   const credentialState = page
     .getByRole("region", { name: "Status" })
     .locator("dl > div")

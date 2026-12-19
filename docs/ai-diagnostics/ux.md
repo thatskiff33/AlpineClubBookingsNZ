@@ -212,7 +212,7 @@ says where the state is produced and what the operator is told to do next.
 | 2 | configuration incomplete | route gate 9 (dedicated credential) | `not_configured` for a caller with `support:view` — a Full Admin adds the key on the AI Diagnostics page's Anthropic API key card. Anyone else gets the coarse `not_ready`, because the stored-credential state is itself support-only detail |
 | 3 | coarse readiness blocked | route gate 8 | `not_ready` — open the page to see what is needed |
 | 4 | detailed readiness permission denied | `readinessForAdmin` | the coarse tier plus "who can resolve this" — never a blocker list with fields blanked |
-| 5 | missing / under-provisioned database evidence | evidence states `not_configured` / `not_ready` | which part is not set up, versus set up and drifted |
+| 5 | missing / under-provisioned database evidence | evidence state `record_lookups_unavailable` | the one sentence for why record lookups are unavailable, and that the next deploy repairs the read-only database role. The question is still answered from everything else |
 | 6 | budget exhausted / reservation refused | `reserveDiagnosticsBudget` | `budget_exhausted`, and the input disables for the rest of the session |
 | 7 | rate limit | route gate 2, before the body is read | wait a minute or two. The per-admin limiter's 429 gets the client's own copy of that sentence (a 429 carries no diagnostics body); the global backstop's `rate_limited` is server copy. Never "check your connection" |
 | 8 | tool-loop limit | the loop's round ceiling | `round_limit_reached` — ask about one booking, member or payment at a time |

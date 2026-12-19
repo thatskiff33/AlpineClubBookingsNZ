@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import {
-  getDiagnosticsReadiness,
+  getDiagnosticsAskReadiness,
   getOperationalDiagnosticsApiKey,
   readDiagnosticsModuleFlag,
 } from "@/lib/ai-diagnostics-config";
@@ -349,8 +349,8 @@ export async function POST(request: Request) {
   const canSeeOperationalDetail = matrix.support !== "none";
 
   // 8. READINESS — the same fail-closed verdict the page shows, so the two never
-  //    disagree about whether this product can answer.
-  const readiness = await getDiagnosticsReadiness({ aiDiagnostics: moduleEnabled });
+  //    disagree. Not the database role: lookups refuse per call (ALP-944).
+  const readiness = await getDiagnosticsAskReadiness({ aiDiagnostics: moduleEnabled });
   if (!readiness.ready) {
     // The blocker LIST is support-only (owner decision Q6, tiered readiness), so the
     // reason here is deliberately coarse: "not ready" plus where to look. The page is

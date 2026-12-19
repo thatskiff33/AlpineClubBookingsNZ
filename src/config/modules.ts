@@ -537,6 +537,10 @@ export const MODULE_DEFINITIONS: Record<ModuleKey, ModuleDefinition> = {
         `Once the module is on, enter a DEDICATED Anthropic API key in ${menu("ai-diagnostics", { within: [ANTHROPIC_API_KEY_CARD_HEADING] })} (a separate key from the AI help assistant — the keys are never shared). Only a Full Admin can save it.`,
       (format) =>
         `Set a monthly spend budget on the same page. It ships at ${formatCents(AI_DIAGNOSTICS_DEFAULT_MONTHLY_BUDGET_CENTS, format)}, which hard-stops every paid diagnostics call until you raise it.`,
+      // No setup step (ALP-944): the deploy makes the role. Stated so nobody
+      // goes looking for one, and so they know where its state is shown.
+      (_format, menu) =>
+        `Looking up records uses a separate read-only database login, which every deploy creates or repairs for you. Whether it is working is shown in ${menu("ai-diagnostics")}; questions are still answered while it is not.`,
     ],
   },
   alpineCentralServer: {

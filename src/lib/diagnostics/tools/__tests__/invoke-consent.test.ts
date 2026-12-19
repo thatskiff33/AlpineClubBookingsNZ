@@ -196,6 +196,7 @@ beforeEach(() => {
     ok: true,
     pool: FAKE_POOL,
     roleName: "ai_diagnostics_ro",
+    provisioned: null,
   });
   runQueryMock.mockResolvedValue({
     ok: true,
