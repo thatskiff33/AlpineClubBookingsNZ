@@ -206,7 +206,7 @@ describe("/admin/finance/payments shows credit a cancellation returned when no p
   it("MUTATION: credit the cancellation kept is never 'nothing needed to be returned'", async () => {
     await renderWith(cancelledPayment({ ...creditPaid, appliedCreditCents: 5_000 }));
 
-    expect(screen.getAllByText("Cancelled - Credit Kept").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Cancelled - Credit Not Returned").length).toBeGreaterThan(0);
     expect(screen.queryByText(/nothing needed to be returned/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Restored credit:/)).not.toBeInTheDocument();
   });

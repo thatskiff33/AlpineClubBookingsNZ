@@ -366,8 +366,8 @@ describe("the rest of the booking page is told the same answer (ALP-941)", () =>
 describe("a cancelled booking that took no payment says what became of its applied credit (ALP-1001)", () => {
   const RETURNED = "No original payment was captured for this booking. The account credit used for it was returned to the member's account.";
   const PART_RETURNED =
-    "No original payment was captured for this booking. Part of the account credit used for it was returned to the member's account, and the rest was kept under the cancellation policy.";
-  const KEPT = "No original payment was captured for this booking. The account credit used for it was kept under the cancellation policy.";
+    "No original payment was captured for this booking. Part of the account credit used for it was returned to the member's account; the rest was not.";
+  const KEPT = "No original payment was captured for this booking. The account credit used for it was not returned to the member's account.";
   /** As React escapes it in the markup. */
   const html = (sentence: string) => sentence.replace(/'/g, "&#x27;");
   const RESTORED_LINE = (amount: string) =>
@@ -390,7 +390,7 @@ describe("a cancelled booking that took no payment says what became of its appli
   const CASES = [
     ["all of it returned", 100, "Cancelled - Credit Returned", RETURNED],
     ["part of it returned", 40, "Cancelled - Credit Partly Returned", PART_RETURNED],
-    ["none of it returned", 0, "Cancelled - Credit Kept", KEPT],
+    ["none of it returned", 0, "Cancelled - Credit Not Returned", KEPT],
   ] as const;
 
   it.each(CASES)("MUTATION: credit %s: the owner's headline and card say so, in one sentence", async (_case, restoredCents, label, sentence) => {

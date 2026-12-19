@@ -413,7 +413,7 @@ describe("AID-6C: the diagnostic and Admin > Payments agree (#2377)", () => {
     [
       "a cancellation paid wholly by account credit that kept the credit",
       { bookingStatus: "CANCELLED", paymentStatus: "SUCCEEDED", amountCents: 0, appliedCreditCents: 10_000 },
-      "Cancelled - Credit Kept",
+      "Cancelled - Credit Not Returned",
     ],
   ])("shows the same status badge for %s", async (_name, fixture, label) => {
     install(fixture);

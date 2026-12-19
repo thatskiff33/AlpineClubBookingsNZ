@@ -919,7 +919,7 @@ describe("a cancelled booking with a payment on record and no payment event (ALP
   });
 
   it("does not point at cancellation details on a page that shows none (the payment link)", () => {
-    const result = narrate([event(BookingEventType.CANCELLED, "2026-05-05T00:00:00.000Z")], { cancellationDetailsShown: false, cancellationRestoredCreditCents: 0 });
+    const result = narrate([event(BookingEventType.CANCELLED, "2026-05-05T00:00:00.000Z")], { cancellationDetailsShown: false });
 
     expect(result.message).toBe(
       "This booking for 1 Aug 2026 to 3 Aug 2026 was cancelled on 5 May 2026. A payment of $1.00 had been recorded for it. Ask the club if you need to know what happened to it.",
@@ -1152,8 +1152,8 @@ describe("a cancelled booking paid with account credit and no payment (ALP-1001)
 
   it.each([
     [12000, 12000, "The account credit used for it was returned to the member's account."],
-    [12000, 5000, "Part of the account credit used for it was returned to the member's account, and the rest was kept under the cancellation policy."],
-    [12000, 0, "The account credit used for it was kept under the cancellation policy."],
+    [12000, 5000, "Part of the account credit used for it was returned to the member's account; the rest was not."],
+    [12000, 0, "The account credit used for it was not returned to the member's account."],
   ])("MUTATION: %i applied and %i restored says what became of the credit", (applied, restored, says) => {
     const result = narrate(applied, restored);
     expect(result.state).toBe("cancelled_pre_payment");

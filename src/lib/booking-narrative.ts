@@ -155,7 +155,7 @@ export interface ResolveBookingNarrativeInput {
    * read by the caller. REQUIRED: with the applied credit on `amountOwed`, a
    * cancelled booking that took no payment says what became of its credit in
    * the badge's words (`noPaymentCancellationWording`), never "nothing to
-   * refund" of credit that came back or was kept.
+   * refund" of credit that came back or did not.
    */
   cancellationRestoredCreditCents: number;
 }
@@ -386,7 +386,7 @@ function buildCancelledNarrative(
       nextStep: REBOOK_NEXT_STEP,
     });
   }
-  // ALP-1001: credit paid for the booking came back, in part, or was kept.
+  // ALP-1001: credit paid for the booking came back, in part, or not at all.
   // Said in the badge's words; the two cases that name no credit keep this
   // page's own sentence.
   const creditWording = noPaymentCancellationWording({

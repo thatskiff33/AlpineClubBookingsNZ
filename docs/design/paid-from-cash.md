@@ -105,13 +105,17 @@ helpers and count each obligation once. The deduction order is:
 
    No payment taken does not mean nothing came back, or that nothing was
    lost (ALP-1001). Account credit applied to the booking is restored by its
-   cancellation in whole or in part as the policy's tier allows, or kept.
+   cancellation in whole or in part as the policy's tier allows, or not
+   at all.
    One function, `noPaymentCancellationWording`, picks the wording from the
    credit applied (the ledger's net) and the credit restored:
    "Cancelled - No Payment Taken" when none was applied, so nothing needed to
    be returned; "Cancelled - Credit Returned" when all came back;
    "Cancelled - Credit Partly Returned" when part did; "Cancelled - Credit
-   Kept" when none did. The badge, the Cancellation Outcome's line for a
+   Not Returned" when none did. The sentences state only what happened to
+   the credit, never the policy as the reason: a booking cancelled before
+   #1547 with applied credit and no restore row lost it to a defect until
+   `orphaned-applied-credit-backfill.ts` runs, not by policy. The badge, the Cancellation Outcome's line for a
    booking with no payment row, and the booking narrative's headline all ask
    it. The sentences carry no amount: the restored figure sits on its own
    line beside them, on the booking page and on the finance payments list,

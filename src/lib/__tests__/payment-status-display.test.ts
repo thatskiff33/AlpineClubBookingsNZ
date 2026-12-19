@@ -14,9 +14,9 @@ const NOTHING_RETURNED_SENTENCE =
 const CREDIT_RETURNED_SENTENCE =
   "No original payment was captured for this booking. The account credit used for it was returned to the member's account.";
 const CREDIT_PART_RETURNED_SENTENCE =
-  "No original payment was captured for this booking. Part of the account credit used for it was returned to the member's account, and the rest was kept under the cancellation policy.";
-const CREDIT_KEPT_SENTENCE =
-  "No original payment was captured for this booking. The account credit used for it was kept under the cancellation policy.";
+  "No original payment was captured for this booking. Part of the account credit used for it was returned to the member's account; the rest was not.";
+const CREDIT_NOT_RETURNED_SENTENCE =
+  "No original payment was captured for this booking. The account credit used for it was not returned to the member's account.";
 const NEUTRAL_SENTENCE = "No original payment was captured for this booking.";
 
 describe("getCancellationSettlementBreakdown", () => {
@@ -325,7 +325,7 @@ describe("a cancelled booking that took no payment says what became of the credi
     ["no credit applied", 0, [], "Cancelled - No Payment Taken", NOTHING_RETURNED_SENTENCE],
     ["all of it returned", 5000, [restore(5000)], "Cancelled - Credit Returned", CREDIT_RETURNED_SENTENCE],
     ["part of it returned", 5000, [restore(2500)], "Cancelled - Credit Partly Returned", CREDIT_PART_RETURNED_SENTENCE],
-    ["none of it returned (kept under the policy)", 5000, [], "Cancelled - Credit Kept", CREDIT_KEPT_SENTENCE],
+    ["none of it returned", 5000, [], "Cancelled - Credit Not Returned", CREDIT_NOT_RETURNED_SENTENCE],
   ];
 
   it.each(CASES)("MUTATION: credit %s reads its own badge and sentence", (_case, applied, credits, label, detail) => {
@@ -336,10 +336,20 @@ describe("a cancelled booking that took no payment says what became of the credi
     expect(serverLabelOrNull(label)).toBe(label);
   });
 
+  // A booking cancelled before #1547 with applied credit and no restore row
+  // lost it to a defect, not by policy (`orphaned-applied-credit-backfill.ts`),
+  // and reads the same sentence as one whose policy kept it.
+  it("the credit-not-returned sentences state the fact and never give the policy as the reason", () => {
+    for (const [, applied, credits] of CASES) {
+      const { label, detail } = cancelled(PAYMENTS[0], applied, credits);
+      expect(`${label} ${detail}`).not.toMatch(/policy|kept/i);
+    }
+  });
+
   it("CONTROL: credit the cancellation ISSUED from the booking is not a restore of applied credit", () => {
     const issued = { ...RESTORE_ROW, description: "Cancellation refund for booking abc123", restoredFromBookingId: null };
     expect(cancelled(PAYMENTS[0], 0, [issued]).detail).toBe(NOTHING_RETURNED_SENTENCE);
-    expect(cancelled(PAYMENTS[0], 5000, [issued]).detail).toBe(CREDIT_KEPT_SENTENCE);
+    expect(cancelled(PAYMENTS[0], 5000, [issued]).detail).toBe(CREDIT_NOT_RETURNED_SENTENCE);
   });
 
   it("a restore with no applied figure behind it still reads as returned, never as nothing to return", () => {

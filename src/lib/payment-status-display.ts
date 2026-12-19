@@ -71,11 +71,16 @@ const NO_PAYMENT_CANCELLATION_WORDING = {
   },
   partReturned: {
     label: "Cancelled - Credit Partly Returned",
-    detail: "No original payment was captured for this booking. Part of the account credit used for it was returned to the member's account, and the rest was kept under the cancellation policy.",
+    detail: "No original payment was captured for this booking. Part of the account credit used for it was returned to the member's account; the rest was not.",
   },
+  /**
+   * States the fact, not the policy as its reason: a booking cancelled before
+   * #1547 with applied credit and no restore row lost it to a defect until
+   * `orphaned-applied-credit-backfill.ts` runs, and reads this too.
+   */
   noneReturned: {
-    label: "Cancelled - Credit Kept",
-    detail: "No original payment was captured for this booking. The account credit used for it was kept under the cancellation policy.",
+    label: "Cancelled - Credit Not Returned",
+    detail: "No original payment was captured for this booking. The account credit used for it was not returned to the member's account.",
   },
   /** #3991: a viewer kept from the owner's credit. It does not say whether credit was applied or returned. */
   ownerCreditHidden: {
@@ -152,7 +157,7 @@ interface NoPaymentCancellationCredit {
  *
  * No payment does not mean nothing came back, or that nothing was lost. Credit
  * applied to the booking is restored by its cancellation, in whole or in part
- * as the policy's tier allows (#1164, `restoreCreditFromBooking`), or kept. So
+ * as the policy's tier allows (#1164, `restoreCreditFromBooking`), or not at all. So
  * "nothing needed to be returned" is said only when no credit was applied and
  * none restored. A restore at or above what was applied reads as all returned.
  *
