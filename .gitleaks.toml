@@ -339,3 +339,10 @@ keywords = [
     "dummy",
     "localhost",
   ]
+
+  # One exact literal, forgiven for this rule only. The secret scan reads every
+  # commit a pull request adds, so taking the literal out of the tree does not
+  # clear the commit that wrote it.
+  [[rules.allowlists]]
+  description = "The made-up percent-encoded password PR #5866 commit 1bc34c3b15 wrote into `derived-credential.test.ts` to prove the AI Diagnostics credential derivation decodes an application password before using it. It was never a credential and has no stopword in it. The test now encodes it at run time, so the tree no longer carries it; this entry forgives only that commit's exact literal."
+  regexes = ['''^p%40ss%2Fword$''']

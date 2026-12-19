@@ -1028,6 +1028,15 @@ async function privilegeSnapshot(database: string, { includeDatabaseAcl = true }
     });
 
     describe("provisioning", () => {
+      it("says what it re-checked from the one list, never by naming two tables (INV-SSOT)", () => {
+        const stdout = String(firstCliRun.stdout);
+        expect(stdout).toContain("cannot UPDATE or DELETE any append-only relation that already exists");
+        expect(stdout).toContain(
+          `the list of ${APPEND_ONLY_RELATIONS.length} is APPEND_ONLY_RELATIONS in src/lib/database-roles.ts`,
+        );
+        expect(stdout).not.toContain("the booking ledger or the audit log");
+      });
+
       it("is idempotent: a second CLI run changes nothing", async () => {
         const before = await privilegeSnapshot(DATABASES.upgrade);
         const rerun = provisionWithCli(DATABASES.upgrade);

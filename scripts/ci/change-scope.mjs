@@ -53,6 +53,7 @@ export const CHANGE_SCOPES = {
       /^scripts\/check-data-migration-verification\.sh$/,
       /^scripts\/data-migration-verification-grandfathered\.txt$/,
       /^scripts\/lib\/split-sql-statements\.awk$/,
+      /^scripts\/lib\/migration-git-lists\.sh$/,
       /^scripts\/check-partial-indexes\.sh$/,
       /^scripts\/booking-ledger-seed-gate\.sh$/,
       /^scripts\/ci\/postgres-client-from-service\.sh$/,

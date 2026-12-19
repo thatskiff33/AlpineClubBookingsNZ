@@ -779,7 +779,12 @@ export const SELECT_GRANTS: readonly AiDiagnosticsSelectGrant[] = [
 export interface AiDiagnosticsRoleProvisionInput {
   /** The dedicated role to create/repair. Lowercase identifier. */
   roleName: string;
-  /** The role's password. Quoted as a SQL literal; never logged. */
+  /**
+   * The role's password, or a SCRAM-SHA-256 verifier of it
+   * (`buildScramSha256Verifier`), which PostgreSQL stores as it stands. The
+   * deploy passes the verifier, so the password itself is never in a statement.
+   * Quoted as a SQL literal; never logged.
+   */
   password: string;
   /** The database the role may CONNECT to. */
   databaseName: string;
@@ -807,6 +812,36 @@ export interface AiDiagnosticsRoleProvisionInput {
    * override here cannot widen anything.
    */
   selectGrants?: readonly AiDiagnosticsSelectGrant[];
+  /**
+   * What the deploy records about this run, as a comment on the role (ALP-944):
+   * build it with `formatAiDiagnosticsProvisionNote` (`provision-note.ts`).
+   * Written in the same transaction as everything else, so the note is never
+   * newer than the grants.
+   * Omitted by the operator CLI's manual mode, which leaves any note as it was.
+   */
+  provisionNote?: string;
+}
+
+/**
+ * SQL for "this role holds a write privilege on this relation", at table AND
+ * column level: `GRANT INSERT (note) ON …` is a write privilege that
+ * `has_table_privilege` alone reports as absent. ONE definition (`INV-SSOT`) for
+ * the two places that ask it: the runtime privilege probe in `database.ts`, which
+ * refuses a role that can write, and the deploy's provisioning step, which will
+ * not repurpose an existing role that can (ALP-944).
+ *
+ * `subject` and `relation` are SQL expressions written by the caller in code
+ * (`current_user`, `r.oid`, `c.oid`), never a value from outside.
+ */
+export function buildCanWriteRelationSql(subject: string, relation: string): string {
+  return `(
+        pg_catalog.has_table_privilege(${subject}, ${relation}, 'INSERT')
+        OR pg_catalog.has_table_privilege(${subject}, ${relation}, 'UPDATE')
+        OR pg_catalog.has_table_privilege(${subject}, ${relation}, 'DELETE')
+        OR pg_catalog.has_table_privilege(${subject}, ${relation}, 'TRUNCATE')
+        OR pg_catalog.has_any_column_privilege(${subject}, ${relation}, 'INSERT')
+        OR pg_catalog.has_any_column_privilege(${subject}, ${relation}, 'UPDATE')
+      )`;
 }
 
 /**
@@ -1010,6 +1045,11 @@ export function buildAiDiagnosticsRoleSql(
     `ALTER ROLE ${role} SET idle_in_transaction_session_timeout = ${quoteLiteral(`${input.statementTimeoutMs * 2}ms`)};`,
     `ALTER ROLE ${role} SET search_path = 'public';`,
   ];
+
+  // 3a. The deploy's note about this run (ALP-944), when there is one.
+  if (input.provisionNote !== undefined) {
+    statements.push(`COMMENT ON ROLE ${role} IS ${quoteLiteral(input.provisionNote)};`);
+  }
 
   // 4. Strip any membership in a predefined role that would bypass the
   //    allowlist or the read-only contract.

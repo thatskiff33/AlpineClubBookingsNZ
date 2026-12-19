@@ -174,6 +174,8 @@ describe("get_ai_diagnostics_readiness", () => {
       keyState: "needs_reentry",
       monthlyBudgetCents: 0,
       databaseState: "not_provisioned",
+      databaseProvisioned: { at: "2026-06-30T21:15:00.000Z", release: "release-944" },
+      recordLookups: "database_not_configured",
       blockers: ["module_flags_unreadable", "zero_budget"],
     };
     h.moduleFlag.mockResolvedValue(null);

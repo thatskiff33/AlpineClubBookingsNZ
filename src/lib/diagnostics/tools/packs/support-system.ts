@@ -44,6 +44,8 @@ import { z } from "zod";
 import {
   DIAGNOSTICS_BLOCKER_CODES,
   DIAGNOSTICS_BLOCKER_DESCRIPTIONS,
+  DIAGNOSTICS_RECORD_LOOKUP_LIMIT_DESCRIPTIONS,
+  DIAGNOSTICS_RECORD_LOOKUP_LIMITS,
 } from "@/lib/ai-diagnostics-blockers";
 
 import { defineDiagnosticsTool, type DiagnosticsToolEntry } from "../define";
@@ -52,6 +54,7 @@ import {
   readDiagnosticsDeploymentEvidence,
   readDiagnosticsReadinessEvidence,
   readDiagnosticsUsageHealthEvidence,
+  RECORD_LOOKUPS_AVAILABLE,
 } from "./support-evidence";
 
 /** No arguments at all: these four report the deployment's own current state. */
@@ -100,6 +103,17 @@ const READINESS_BLOCKER_CATALOGUE_TEXT = DIAGNOSTICS_BLOCKER_CODES.map(
   (code) => `${code} = ${DIAGNOSTICS_BLOCKER_DESCRIPTIONS[code]}`,
 ).join(" ");
 
+/**
+ * The record-lookup limits, as the same kind of block and for the same reason
+ * (ALP-944). Separate from the blocker catalogue because they are NOT blockers,
+ * and the sentence around them in the description says so in as many words: the
+ * failure this replaces was the whole product reported as unavailable over a role
+ * that only record lookups need.
+ */
+const RECORD_LOOKUP_LIMIT_CATALOGUE_TEXT = DIAGNOSTICS_RECORD_LOOKUP_LIMITS.map(
+  (code) => `${code} = ${DIAGNOSTICS_RECORD_LOOKUP_LIMIT_DESCRIPTIONS[code]}`,
+).join(" ");
+
 export const DIAGNOSTICS_READINESS_TOOL_ID = "diagnostics.readiness";
 export const DIAGNOSTICS_DEPLOYMENT_TOOL_ID = "diagnostics.deployment_evidence";
 export const DIAGNOSTICS_USAGE_HEALTH_TOOL_ID = "diagnostics.usage_health";
@@ -125,6 +139,12 @@ export const DIAGNOSTICS_BACKGROUND_JOB_HEALTH_TOOL_ID =
  * roles and counts relations, and the readiness contract withholds that from the
  * admin API for good reason. This channel is not the looser of the two.
  *
+ * `recordLookups` is what that state MEANS for the operator (ALP-944): `available`,
+ * or the stable code a record lookup is being refused with. It is never in
+ * `blockerCodes` — the role limits record lookups, not the product — and
+ * `databaseRoleSetUpAt` / `databaseRoleSetUpRelease` say when a deploy last set
+ * the role up (both null when none has).
+ *
  * `moduleEnabled` IS TRI-STATE (#2803): `true` on, `false` off, and `null` when the
  * club's module settings could not be read at all. A `null` never travels alone — it
  * always comes with the `module_flags_unreadable` blocker, which the catalogue in the
@@ -142,7 +162,7 @@ const readinessTool = defineDiagnosticsTool({
     exemptions: ["readiness-own-pool", "readiness-module-flags-fault-tolerant"],
   },
   label: "AI Diagnostics readiness",
-  description: `Reports whether AI Diagnostics itself is fully set up, and what is still blocking it if not: whether the module is on, whether the dedicated Anthropic credential is stored and usable (state only, never the key), the configured monthly budget in cents, the verified state of the read-only diagnostics database role, and stable blocker codes. Returns no secret value of any kind. Use it when asked why diagnostics is unavailable, degraded, or refusing to run tools. moduleEnabled is true, false, or NULL — null means the club's module settings could not be read, so whether the module is on is unknown; never report a null as "the module is off". BLOCKER CODES, in priority order — report the first one as the primary problem and mention the rest as also true, "none" means nothing is blocking, and use these exact meanings without paraphrasing them: ${READINESS_BLOCKER_CATALOGUE_TEXT}`,
+  description: `Reports whether AI Diagnostics itself is set up, and what is still blocking it if not: whether the module is on, whether the dedicated Anthropic credential is stored and usable (state only, never the key), the configured monthly budget in cents, and stable blocker codes; and, separately, whether record lookups work. Returns no secret value of any kind. Use it when asked why diagnostics is unavailable, degraded, or refusing to run tools. moduleEnabled is true, false, or NULL — null means the club's module settings could not be read, so whether the module is on is unknown; never report a null as "the module is off". BLOCKER CODES, in priority order — report the first one as the primary problem and mention the rest as also true, "none" means nothing is blocking, and use these exact meanings without paraphrasing them: ${READINESS_BLOCKER_CATALOGUE_TEXT} RECORD LOOKUPS — recordLookups is "${RECORD_LOOKUPS_AVAILABLE}" or one of the codes below, and databaseRoleState is the detail behind it. A recordLookups code is NOT a blocker and never a reason to call AI Diagnostics unavailable: it means only that tools which look a record up in the database refuse, while answers from the code and every other tool keep working. databaseRoleSetUpAt and databaseRoleSetUpRelease say when a deploy last set the read-only database role up, and are null when none has. Use these exact meanings: ${RECORD_LOOKUP_LIMIT_CATALOGUE_TEXT}`,
   requiredAreas: ["support"],
   argsSchema: NO_ARGS,
   inputSchema: NO_ARGS_SCHEMA,
@@ -153,6 +173,9 @@ const readinessTool = defineDiagnosticsTool({
     credentialState: stringOrNull(row.credential_state) ?? "unknown",
     monthlyBudgetCents: numberOr(row.monthly_budget_cents, 0),
     databaseRoleState: stringOrNull(row.database_role_state) ?? "unknown",
+    databaseRoleSetUpAt: stringOrNull(row.database_role_set_up_at),
+    databaseRoleSetUpRelease: stringOrNull(row.database_role_set_up_release),
+    recordLookups: stringOrNull(row.record_lookups) ?? "unknown",
     blockerCodes: stringOrNull(row.blocker_codes) ?? "unknown",
     blockerCount: numberOr(row.blocker_count, 0),
   }),

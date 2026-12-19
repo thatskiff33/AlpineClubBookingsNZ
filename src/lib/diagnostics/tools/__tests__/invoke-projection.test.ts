@@ -118,6 +118,7 @@ beforeEach(() => {
     ok: true,
     pool: FAKE_POOL,
     roleName: "ai_diagnostics_ro",
+    provisioned: null,
   });
   auditMock.mockResolvedValue(undefined);
 });
