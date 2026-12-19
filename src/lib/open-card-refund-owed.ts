@@ -458,14 +458,18 @@ export function operationWindowTakes(
  * (`operationWindowTakes`: made by Stripe no earlier than it was raised and,
  * once it closed, no later than its close). A refund made BEFORE an operation
  * was raised is never its: every writer that raises one after a partial
- * inline refund carries only the remainder, or marks what was made - an edit's
- * enqueues the amount less what was made; and a cancellation and (since
- * ALP-921) an approved refund request persist their plan before their first
- * Stripe call. A cancellation marks the slices made only when the attempt
- * fails partway or is refused (#4102); an approved refund request marks every
- * slice made, on any outcome - its inline close and its runner's success write
- * the mark (#5877 review M1), as another appeal's row of the same charge and
- * amount can be raised while its refund is in flight.
+ * inline refund carries only the remainder, or marks what was made. The
+ * approved refund appeal (ALP-921), the cancellation and a booking edit's
+ * own-card refund (ALP-1006) persist their plan before their first Stripe call
+ * and mark every slice made with the refund that made it, on close and on the
+ * runner's success (`settlePrePersistedCardRefundRow`,
+ * `isSettledPrePersistedDoorKey`), as another appeal's row of the same charge
+ * and amount can be raised while their refund is in flight. The four other
+ * pre-persisted doors - the edit financial review, the duplicate capture, the
+ * capacity race and the late-capture approval - do not yet mark on close
+ * (Sekreton ALP-1012); their made slices are marked only when Stripe refuses
+ * another slice of the same attempt, or a slice is sent again for a failure
+ * (#4102, #4312).
  *
  * A MARKED SLICE (`madeRefundId`, #4083, #4102) is filled first, by the
  * recorded refund with exactly that Stripe id, whenever Stripe made it - a

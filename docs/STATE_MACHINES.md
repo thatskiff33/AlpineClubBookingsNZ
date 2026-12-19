@@ -6390,7 +6390,8 @@ with the refund that made it (as the runner's success on their rows marks it,
 #5877), so that refund never fills a newer appeal's same-sized slice; a refusal
 re-plans it (refused slices on their next key, unanswered ones keep their key,
 made ones marked with their refund, `madeRefundId`); a throw marks the slices
-made before it and records the error on the still-`PENDING` row. A row that cannot be
+made before it and records the error on the still-`PENDING` row; no answer at
+all is not a refund made, so the row is left open for the runner. A row that cannot be
 written rolls the claim back, so the request stays `PENDING` and Stripe is
 never asked. An approval before ALP-921 that could not write its row once
 Stripe was asked recorded, on its audit row, what Stripe refused and what got

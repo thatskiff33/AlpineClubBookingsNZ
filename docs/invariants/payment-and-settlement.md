@@ -1514,7 +1514,7 @@ preview).
   (`failed` or `canceled`).
   - **A door whose row predates its attempt** - the cancellation, an
     edit's own-card refund (#4992), edit review, approved late capture,
-    duplicate capture, capacity race and refund appeal (ALP-921) -
+    duplicate capture, capacity race and approved refund appeal (ALP-921) -
     re-plans that row through `keepRefusedPrePersistedRefundOwed`: refused
     slices on their next key,
     made ones marked, a slice after a throw on its own key; only while
@@ -1522,16 +1522,16 @@ preview).
     refusal (compare-and-set). No close,
     REFUNDED event or refund id. A door with its own failure alert raises it
     only when its write moved the row (`RefusedCardRefundError.replanned`).
-    Its close takes only an open row on the plan it sent
+    Its happy-path close takes only an open row on the plan it sent
     (`closePrePersistedRefundRow`; the late capture's, an untouched one;
-    #4144). The appeal, cancellation and edit share one settle
-    (`settlePrePersistedCardRefundRow`), its close marking each slice.
+    #4144). Appeal, cancel and edit settle through
+    `settlePrePersistedCardRefundRow`, marking each slice.
   - **A late-capture refusal always waits for approval**: the webhooks hold
     it for a treasurer whatever the setting
     (`holdLateCaptureRefusedByStripe`); the task is the record; its
     approval asks on the key its recorded refusals count to
     (`sliceAfterRecordedRefusals`).
-  - **The superseded-payment runner** asks under its row's own key; a
+  - **The superseded-payment runner** asks under its row's own key first; a
     refusal moves it to a one-slice plan on its next key.
   - **The Xero repair pass** records only what Stripe made and fails; each
     slice's key generation is the count of refusals recorded for it
@@ -1543,8 +1543,8 @@ preview).
   - Proven by `pre-persisted-card-refund-refusal.test.ts`,
     `refused-card-refund-retry.test.ts`, `pre-persisted-refund-close.test.ts`,
     the duplicate-capture, reconciliation, webhook, hold, recovery,
-    group-cancel and repair suites, and
-    `refused-card-refund-retry.realdb.test.ts`.
+    group-cancel and repair suites, `pre-persisted-door-close-census`, realdb
+    `refused-card-refund-retry` and `door-card-refund-attribution`.
 
 ## INV-PAY-131
 
@@ -2793,9 +2793,10 @@ _Legacy: settles tasks raised before #4317._
     `INV-ADDPAY-020`'s one note and refund-note coverage (#4265).
   - **An appeal's ceiling nets everything already handed back**
     (`refundAppealHandedBackParts`; screens `refundAppealCeilingParts`): every
-    OPEN hand-back, any kind, late-cash member credit, and card refunds still
+    OPEN hand-back, any kind, late-cash member credit, and card refunds
     owed (`openCardRefundOwedCents`, #4124; an appeal's from its claim's
-    commit, ALP-921; appeal, cancel and edit closes mark each slice's refund, #5877, ALP-1006), read under `lock(1)` and the Payment row. None moves `refundedAmountCents`. Edits and cancels exclude
+    commit, ALP-921; too high after four doors' unmarked closes, or an old
+    runner's, ALP-1012), read under `lock(1)` and the Payment row. None moves `refundedAmountCents`. Edits and cancels exclude
     the cancellation's own task, whose reopen it caps (less `#4872`'s
     hold-back).
   - **Dismissal asks why** (`INV-PAY-175`), never "the club keeps it" (a
