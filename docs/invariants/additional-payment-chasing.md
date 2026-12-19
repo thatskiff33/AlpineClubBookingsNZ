@@ -52,12 +52,14 @@ admin surface showed one. These rules now hold:
   `ADDITIONAL_PAYABLE_BOOKING_STATUSES`: the owed list plus `PAYMENT_PENDING`.
   Both surfaces that can move money gate on it: the booking page's
   `AdditionalPaymentCard` and
-  `GET /api/bookings/[id]/additional-payment-secret`. The member dashboard's
-  owed total uses its own, wider query (`ACTIVE_BOOKING_STATUSES` +
-  `COMPLETED`). **Every one of them excludes CANCELLED and BUMPED**, the
-  invariant: a member is never shown, and can never complete, a card payment for
-  a booking the club has stopped counting. A credit-paid card ask
-  ([INV-PAY-047]) is raised only on these statuses.
+  `GET /api/bookings/[id]/additional-payment-secret`. The member dashboard's owed
+  total uses its own, wider query (`ACTIVE_BOOKING_STATUSES` + `COMPLETED`).
+  **Every one of them excludes CANCELLED and BUMPED**, the invariant: a member
+  is never shown, and can never complete, a card payment for a booking the club
+  has stopped counting. A booking cancel cancels at Stripe only an outstanding
+  intent, so a declined one stays confirmable and this gate is what stops that
+  charge. A credit-paid card ask ([INV-PAY-047]) is raised only on these
+  statuses.
 
   **The rule is about a RETIRED OBLIGATION, of which a cancelled booking is one
   case and a SUPERSEDED ask is the other (#3340).** A booking edit that raises a
@@ -402,12 +404,12 @@ the hold).
 
 A DECLINED request is untouchable by every other actor. In the SAME transaction
 as the `DECLINED` claim, the decline retires any outstanding `SENT` quote
-(`SENT` -> `SUPERSEDED`, the admin-retired status, distinct from a
-requester-cancel `CANCELLED`). Because `loadSentQuoteByToken` requires
-`status === SENT`, that retirement alone `409`s all four requester quote actions
+(`SENT` -> `SUPERSEDED`,
+never the requester-cancel `CANCELLED`). Because `loadSentQuoteByToken` requires
+`status === SENT`, that alone `409`s all four requester quote actions
 (accept / modify / query / cancel) on a still-live link, and the pre-expiry
 reminder cron, selecting only `SENT` quotes, skips it.
-Acceptance and the modify/query re-status each also claim the exact `SENT`
+Acceptance and the modify/query re-status each claim the exact `SENT`
 quote and `QUOTE_SENT` request under the global lock (#3415), so a late accept
 or modify/query `409`s (no new booking, Payment, or PaymentLink; no
 resurrection to `MODIFICATION_REQUESTED`/`QUERY_PENDING`). Approve's
@@ -418,21 +420,21 @@ Per-teacher hut-leader records, when the booking's lodge ticks teachers
 Officer approval's conversion re-validates the held owner: if a mapped contact
 is no longer a valid non-login contact (login enabled, archived, deactivated,
 role changed), approval still succeeds with a fresh non-login contact
-substituted, and both a durable admin-attention audit row
+substituted, and a durable admin-attention audit row
 (`booking_request.owner_substituted`) and an active `admin-owner-substitution`
-admin email alert (gated by `adminXeroSyncError`, #1377) are raised post-commit.
-With the Xero module off, the manual-invoice admin notification names the
-resolved booking owner (the mapped contact when mapped), not the raw request
-school/contact.
+email alert (gated by `adminXeroSyncError`, #1377) are raised post-commit. With
+the Xero module off, the manual-invoice admin notification names the resolved
+booking owner, not the raw request school/contact.
 
 Headcount or tier changes go through the admin re-quote flow, and unconfirmed
 lists inside the prompt window surface on the stuck-state dashboard. Standard
 edit paths (batch modify, date change, guest add, single-guest removal, and the
 modify-quote preview) refuse such bookings; the change is made by re-pricing or
 a revised quote from the booking request. The one exception (#1099) is
-identity-only edits: guest name fixes never run the pricing engine on any
-booking, so they pass the block; quoted bookings are also exempt from the
-paid-name lock.
+identity-only edits: guest name fixes never run the pricing engine (stored
+totals, per-guest prices and night rows are echoed back unchanged on every
+booking, quoted or not), so they pass the block; quoted bookings are also exempt
+from the paid-name lock.
 
 ### INV-ADDPAY-012
 
@@ -789,9 +791,11 @@ name.**
 record-viewing exemption on `bookings/[id]/page.tsx` belongs to the page, not
 to the APIs beneath it.
 
-**`refund-request` carries both bodies**: its POST keeps the byte-identical
-`Booking not found` settled by #2674, its GET this sentence, both after the
-same 403, pinned in `refund-request/__tests__/route-deleted-booking.test.ts`.
+**A route may carry both bodies at once, and `refund-request` does**: its POST
+keeps the byte-identical `Booking not found` settled by #2674, its GET this
+sentence, both after the same 403. Pinned by "answers a DIFFERENT body from the
+POST on the very same deleted booking" in
+`refund-request/__tests__/route-deleted-booking.test.ts`.
 
 ### INV-ADDPAY-035
 
@@ -1097,7 +1101,6 @@ second time.** Before refunding, the handler looks for a `ManualRefundTask` for 
 `COMPLETED`. If one exists the refund is **withheld**, a `critical` audit row is
 written and the club is told the money did **not** go out, so a person reconciles it
 (#2774 D2).
-
 
 > **WHO DECIDED THIS — THE ORCHESTRATOR, NOT THE OWNER. This is the authority line
 > every #2773 / #2774 citation in the tree points at.**
