@@ -313,7 +313,7 @@ export function stripeXeroCancelReason(input: {
     return { code: STRIPE_XERO_POSTING_CODES.switchedOff, message: "Stripe fee and payout posting was switched off before this was sent, so nothing was sent to Xero. Switching it on again does not send it: enter it in Xero by hand." };
   }
   if (input.queueType !== XERO_OUTBOX_STRIPE_PAYOUT_RETURN_TYPE && input.stripeDate < input.postFrom) {
-    return { code: STRIPE_XERO_POSTING_CODES.beforeStartDate, message: `This Stripe item is dated ${input.stripeDate}, before the posting start date ${input.postFrom}, so nothing was sent to Xero.` };
+    return { code: STRIPE_XERO_POSTING_CODES.beforeStartDate, message: `This Stripe item is dated ${input.stripeDate}, before the posting start date ${input.postFrom}, so nothing was sent to Xero. Enter it in Xero by hand if it is not already there.` };
   }
   if (input.queueType === XERO_OUTBOX_STRIPE_PAYOUT_TYPE && (input.payoutStatus === "FAILED" || input.payoutStatus === "CANCELED")) {
     return { code: STRIPE_XERO_POSTING_CODES.payoutFailed, message: `Stripe reports this payout as ${input.payoutStatus.toLowerCase()} before its transfer was sent, so nothing was sent to Xero.` };

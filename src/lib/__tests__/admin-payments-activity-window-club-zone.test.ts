@@ -117,6 +117,7 @@ function buildCandidate(id: string, updatedAt: Date) {
       checkIn: new Date("2026-04-10T00:00:00.000Z"),
       checkOut: new Date("2026-04-12T00:00:00.000Z"),
       creditsFromCancellation: [],
+      creditsApplied: [],
       member: {
         id: "member-1",
         firstName: "Ada",

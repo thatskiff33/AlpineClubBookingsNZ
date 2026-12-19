@@ -73,7 +73,9 @@ Lock-free Stripe writers, each claimed by a unique key
 the evidence sweep and payout-head status writer (#5069); the journal's fee
 and payout postings, `postStripeProviderFacts` (#4520); and the Xero fee and
 payout poster, `enqueueStripeXeroPostings` and its outbox handler
-`runStripeXeroPostingOperation` (#4997).
+`runStripeXeroPostingOperation` (#4997). That poster's settings writer,
+`saveStripeXeroPostingSettings`, is a lock-free serializable write of its one
+row, in the same section.
 
 **Writer classes.**
 
@@ -1195,6 +1197,35 @@ resolve claims (`manuallyResolvedAt: null`) decide. Neighbours reconciled: M8's
 sweep and payout-head status writer (#5767) feed it and do not change; #5777
 and #5792 (the fee-tax setting it reads); PR 1 of #4997 (#5798, the wrapper).
 Proven by `xero-stripe-provider-postings.realdb.test.ts`.
+
+**Its settings writer (`saveStripeXeroPostingSettings`, #4997 PR 2b)** is
+lock-free too: the only writer of the one `StripeXeroPostingSettings` row.
+`INV-LOCK-001`: it touches no booking, capacity, member-night, credit or
+settlement state, so no `lock(1)`, lodge or member key; `INV-LOCK-002`: no
+key, so no order; `INV-LOCK-003`: no new row-lock statement. Every Xero read
+(the scope grant, chart, contact, tax settings, lock date) and the preview's
+candidate read run before the transaction (`INV-LOCK-004`). A save names the settings its screen read, and one over anything else answers
+409, so a screen left open never undoes a later save. The write is one
+serializable transaction that re-reads the row, refuses with 409 when it is
+not the row the checks were made against, then upserts it and inserts the
+audit row; of two racing saves one is saved and the other answers 409, or
+503 when the database refuses the write as contended
+(`isSingletonUpsertContention`), never a blend. The preview's digest is a compare, not a claim:
+a fee that arrives after it only joins what the next pass queues. Against the
+poster: the claim's insert and key are unchanged from PR 2a. The switch is
+read only through `readStripeXeroPostingSwitch` (which also answers off until
+the capture release): by the enqueue pass at its start, again inside each
+claim's transaction (a plain read, no row lock), and by the handler after it
+claims each operation, before any send. A claim that finds posting off, or the
+fact before a later start date (`stripeXeroCancelReason`, the handler's rule),
+throws inside its transaction, so nothing of it commits, and ends the pass. So
+a switch-off saved mid-pass queues nothing more; one committed between a
+claim's read and its commit leaves that one operation queued, as if queued a
+moment earlier, and the handler cancels it. A switch-off saved mid-run stops
+the next send, and a start date saved mid-run is picked up by the next pass. Neighbours reconciled: #5834 (PR 2a, the poster and its
+tables), #5792 (`saveStripeFeeTaxTreatment`, a different row). Proven by
+`stripe-xero-posting-settings.test.ts` and
+`xero-stripe-provider-postings.realdb.test.ts`.
 
 ## The lock families
 

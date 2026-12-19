@@ -9,6 +9,7 @@
  * `StripeXeroPosting` row the operation's `localId` names, so no Stripe id sits
  * in a payload (`INV-INT-026`).
  */
+import { z } from "zod";
 import { isCalendarDate } from "@/lib/club-time";
 import { asRecord } from "@/lib/xero-json";
 import type { QueuedOutboxExpectedOperation } from "@/lib/xero-operation-outbox-payload";
@@ -96,12 +97,55 @@ export const STRIPE_XERO_POSTING_CODES = {
 } as const;
 export type StripeXeroPostingCode = (typeof STRIPE_XERO_POSTING_CODES)[keyof typeof STRIPE_XERO_POSTING_CODES];
 
-/** A posting the handler stopped, with the code the operation records (`namedXeroErrorCode`). */
+/**
+ * Whether a Stripe posting's operation is held for a locked Xero period: FAILED
+ * with `XERO_PERIOD_LOCKED`, and never a fee, which is re-dated past a lock
+ * instead (owner, 11 Nov 2026). The one rule the clearing report and the
+ * health line share.
+ */
+export function isStripeXeroHeldForLock(operation: { fee: boolean; status: string; lastErrorCode: string | null }): boolean {
+  return !operation.fee && operation.status === "FAILED" && operation.lastErrorCode === STRIPE_XERO_POSTING_CODES.periodLocked;
+}
+
+// What the treasurer does about a held or failed posting: one wording for the
+// health line, the clearing report and the hold message in Xero Operations.
+
+/** While posting is on, for a payout or return held for a locked period. */
+export const STRIPE_XERO_HELD_WHILE_ON =
+  "Unlock the period in Xero and press Retry, or, if it was already entered by hand, use Resolve in Xero with that entry's date and amount in the reason. Retry cancels a held payout dated before the current start date: enter that one in Xero by hand if it is not already there.";
+
+/**
+ * While posting is off, for a held or failed posting. The handler then sends
+ * nothing new (`planStripeXeroCancel`): with an earlier send on record it looks
+ * the reference up and adopts what Xero holds, and otherwise it cancels. Resolve
+ * in Xero takes only a failed row, so a cancelled one is entered by hand.
+ */
+export const STRIPE_XERO_WHILE_OFF =
+  "While posting is switched off, Retry sends nothing new: it adopts the document if Xero already holds one for this posting, and otherwise cancels the posting. Enter a cancelled one in Xero by hand.";
+
+/** Added to the switched-off advice only when this release lets a start date be saved. */
+export const STRIPE_XERO_SWITCH_ON_FIRST = "Or switch posting on again before pressing Retry.";
+
+/** What a period-locked hold records beside its message: the lock Xero had then, for the clearing report (PR 2b). */
+const HELD_FACTS = z.object({ stripeDate: z.string(), lockDay: z.string().nullable() });
+export type StripeXeroHeldFacts = z.infer<typeof HELD_FACTS>;
+
+/**
+ * A posting the handler stopped, with the code the operation records
+ * (`namedXeroErrorCode`). The operation stores the error as its response, so
+ * `facts`, when given, is stored with it (`stripeXeroHeldFactsOf` reads it).
+ */
 export class StripeXeroPostingStop extends Error {
   override readonly name = "StripeXeroPostingStop";
-  constructor(readonly code: StripeXeroPostingCode, message: string) {
+  constructor(readonly code: StripeXeroPostingCode, message: string, readonly facts?: StripeXeroHeldFacts) {
     super(message);
   }
+}
+
+/** The held facts in a failed operation's stored response, or null when it recorded none. */
+export function stripeXeroHeldFactsOf(responsePayload: unknown): StripeXeroHeldFacts | null {
+  const parsed = z.object({ facts: HELD_FACTS }).safeParse(responsePayload);
+  return parsed.success ? parsed.data.facts : null;
 }
 
 export function isStripeXeroPostingStop(error: unknown): error is StripeXeroPostingStop {

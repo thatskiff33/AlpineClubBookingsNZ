@@ -259,6 +259,7 @@ describe("cancelling a posting, and an earlier send whose answer was lost", () =
     expect(stripeXeroCancelReason({ ...base, queueType: "STRIPE_FEE_POSTING", postFrom: null })?.code).toBe("POSTING_SWITCHED_OFF");
     expect(stripeXeroCancelReason({ ...base, queueType: "STRIPE_PAYOUT_RETURN_TRANSFER", postFrom: null })?.code).toBe("POSTING_SWITCHED_OFF");
     expect(stripeXeroCancelReason({ ...base, queueType: "STRIPE_PAYOUT_TRANSFER", postFrom: "2026-11-01" })?.code).toBe("BEFORE_POSTING_START_DATE");
+    expect(stripeXeroCancelReason({ ...base, queueType: "STRIPE_PAYOUT_TRANSFER", postFrom: "2026-11-01" })?.message).toBe("This Stripe item is dated 2026-10-30, before the posting start date 2026-11-01, so nothing was sent to Xero. Enter it in Xero by hand if it is not already there.");
     expect(stripeXeroCancelReason({ ...base, queueType: "STRIPE_FEE_POSTING", postFrom: "2026-10-30" })).toBeNull();
     expect(stripeXeroCancelReason({ ...base, queueType: "STRIPE_PAYOUT_RETURN_TRANSFER", postFrom: "2026-11-01" })).toBeNull();
   });

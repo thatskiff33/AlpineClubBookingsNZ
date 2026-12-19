@@ -1,5 +1,6 @@
 import {
   getCancellationSettlementBreakdown,
+  refundedCentsReturned,
   type CancellationCreditEntry,
 } from "@/lib/payment-status-display";
 import { XERO_ACTIVE_OPERATION_STATUSES } from "@/lib/xero-active-operation-statuses";
@@ -205,12 +206,18 @@ export function matchesXeroStateFilter(
   return filter === "all" || state === filter;
 }
 
+/**
+ * The settlement chip and filter bucket of a payment. ALP-1001: `paymentTaken`
+ * is `bookingPaymentTaken`'s answer, REQUIRED. A payment that took no money
+ * shows no card refund, whatever its refunded total says (`refundedCentsReturned`).
+ */
 export function deriveSettlementKind(input: {
   refundedAmountCents: number;
   credits: CancellationCreditEntry[];
+  paymentTaken: boolean;
 }): SettlementKind {
   const settlement = getCancellationSettlementBreakdown(
-    input.refundedAmountCents,
+    refundedCentsReturned(input),
     input.credits
   );
   const buckets = [

@@ -9,14 +9,20 @@
  * them again. The rules are pure, in `stripe-xero-posting-plan.ts`.
  *
  * Off until a treasurer turns it on (`StripeXeroPostingSettings`, its own
- * switch, never M8's journal switch): no row or no start date, and nothing is
- * queued. It never changes the journal, a member's balance, a
- * booking, a payment or any other Xero document.
+ * switch, never M8's journal switch; written only by
+ * `stripe-xero-posting-settings.ts`): no row or no start date, and nothing is
+ * queued. Off for every club while the capture gate is closed
+ * (`stripe-xero-posting-release.ts`): `readStripeXeroPostingSwitch` then answers
+ * "off" whatever the row holds, and both steps below read the switch only
+ * through it. It never changes the journal, a member's balance, a booking, a
+ * payment or any other Xero document.
  *
  * TWO STEPS, NEITHER HOLDING A XERO CALL INSIDE A TRANSACTION (`INV-INT-003`):
  *
  * 1. `enqueueStripeXeroPostings`, a payments-cron task after M8's sweep. For
- *    each eligible fact with no posting record, one short transaction inserts
+ *    each eligible fact with no posting record (the one reader of eligibility,
+ *    `stripe-xero-posting-eligibility.ts`, which the settings preview shares),
+ *    one short transaction inserts
  *    the outbox operation and the insert-only `StripeXeroPosting` row, whose
  *    unique (kind, Stripe id) key is the claim: a racing or repeated pass
  *    inserts nothing and rolls its operation back. A return is queued only once
@@ -45,20 +51,22 @@
  *    (`INV-INT-029`).
  */
 import { randomUUID } from "node:crypto";
-import { Prisma, type StripeXeroPostingKind } from "@prisma/client";
-import { z } from "zod";
+import type { Prisma, StripeXeroPostingKind } from "@prisma/client";
 import { loadClubTaxSchedule } from "@/lib/club-tax-settings";
-import { calendarDateOfDateOnlyInstant, dateOnlyInstantOf, requireCalendarDate, requireInstant, startOfClubDay, type CalendarDate, type ClubTimeZone } from "@/lib/club-time";
-import { getClubFormat } from "@/lib/club-format-settings";
-import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
+import { calendarDateOfDateOnlyInstant, dateOnlyInstantOf, requireCalendarDate, requireInstant, type CalendarDate } from "@/lib/club-time";
 import { formatDateOnly } from "@/lib/date-only";
 import { readStripeFeeInputGstCents } from "@/lib/member-money";
 import { prisma } from "@/lib/prisma";
 import { formatCentsPlain } from "@/lib/utils";
 import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
-import { decodeRawRows } from "@/lib/raw-sql-rows";
-import { classifyStripeBalanceTransaction, readStripeClassificationIds, STRIPE_DISPUTE_REPORTING_CATEGORIES, STRIPE_TRANSACTION_TYPES } from "@/lib/stripe-balance-classification";
-import { clubChargeCurrencyCodeOrThrow } from "@/lib/stripe-charge-currency";
+import {
+  missingStripeXeroPrerequisites,
+  readEligibleStripeXeroFacts,
+  readStripeXeroPostingPrerequisites,
+  type StripeXeroPosterAccountKey,
+  type StripeXeroPostingFact,
+} from "@/lib/stripe-xero-posting-eligibility";
+import { stripeXeroPostingReleased } from "@/lib/stripe-xero-posting-release";
 import { stripeFeeTaxComponentCents, stripeFeeTaxTreatmentOn } from "@/lib/stripe-fee-tax-treatment";
 import { readStripeFeeTaxTreatment, stripeFeeDateTaxTreatment } from "@/lib/stripe-fee-tax-treatment-settings";
 import {
@@ -71,9 +79,6 @@ import {
   resumeStripeFeeDocument,
   stripeFeeCentsOf,
   stripeFeeDocumentMatches,
-  stripeFeeEligibility,
-  stripeFeeTaxCategoriesNeeded,
-  stripePayoutEligibility,
   stripeTransferMatches,
   stripeXeroCancelReason,
   stripeXeroCorrelationKeys,
@@ -82,10 +87,12 @@ import {
   type StripeXeroCancel,
 } from "@/lib/stripe-xero-posting-plan";
 import {
+  STRIPE_XERO_HELD_WHILE_ON,
   STRIPE_XERO_POSTING_CODES,
   STRIPE_XERO_POSTING_LOCAL_MODEL,
   STRIPE_XERO_POSTING_ROLES,
   STRIPE_XERO_QUEUE_TYPES,
+  STRIPE_XERO_WHILE_OFF,
   StripeXeroPostingStop,
   stripeXeroExpectedOperation,
   XERO_OUTBOX_STRIPE_FEE_TYPE,
@@ -112,12 +119,11 @@ import { outcomeWriteGuard, ownRunningClaim, type XeroOperationClaim } from "@/l
 import { getEffectiveXeroLockDate, getXeroLockDates } from "@/lib/xero-organisation";
 import { buildXeroPayloadHash, completeXeroSyncOperation, failXeroSyncOperation, startXeroSyncOperation } from "@/lib/xero-sync";
 import { xeroOutboxWaitOf } from "@/lib/xero-tax-category-hold";
-import { xeroTaxCategoryLabel } from "@/lib/xero-tax-categories";
-import { assertXeroLineTaxSentToJudgedOrganisation, loadXeroTaxCategoryMappings, mappedTaxTypeFor, resolveXeroCategoryLineTax } from "@/lib/xero-tax-category-mappings";
+import { assertXeroLineTaxSentToJudgedOrganisation, resolveXeroCategoryLineTax } from "@/lib/xero-tax-category-mappings";
 import { xeroTaxRenderingOf } from "@/lib/xero-tax-rendering";
-import { xeroDocumentDateFromInstant } from "@/lib/xero-provider-dates";
 
-const SETTINGS_ID = "default";
+/** The id of the one `StripeXeroPostingSettings` row. */
+export const STRIPE_XERO_POSTING_SETTINGS_ID = "default";
 const WORKFLOW = "stripeXeroPostings";
 
 // ---------------------------------------------------------------------------
@@ -128,12 +134,30 @@ export type StripeXeroPostingSwitch =
   | { enabled: false }
   | { enabled: true; postFrom: string; stripeContactId: string | null };
 
-/** Off unless the row exists and names a start date: the start date is the switch. */
-export async function readStripeXeroPostingSwitch(db: Pick<Prisma.TransactionClient, "stripeXeroPostingSettings"> = prisma): Promise<StripeXeroPostingSwitch> {
-  const row = await db.stripeXeroPostingSettings.findUnique({ where: { id: SETTINGS_ID }, select: { postFrom: true, stripeContactId: true } });
-  if (!row?.postFrom) return { enabled: false };
+/**
+ * Off unless the row exists and names a start date: the start date is the
+ * switch. Off for every club, whatever the row says, until the recorded Xero
+ * sandbox capture releases posting (`stripe-xero-posting-release.ts`): the
+ * enqueue pass and the handler read the switch only here, so a start date set
+ * by any other route queues nothing and cancels what is queued.
+ */
+export async function readStripeXeroPostingSwitch(db: StripeXeroPostingSettingsDb = prisma): Promise<StripeXeroPostingSwitch> {
+  if (!stripeXeroPostingReleased()) return { enabled: false };
+  const { postFrom, stripeContactId } = await readStoredStripeXeroPostingSettings(db);
+  return postFrom === null ? { enabled: false } : { enabled: true, postFrom, stripeContactId };
+}
+
+type StripeXeroPostingSettingsDb = Pick<Prisma.TransactionClient, "stripeXeroPostingSettings">;
+
+/**
+ * The row as stored, whatever the release says: the one decoding of it. Only
+ * the settings module (`stripe-xero-posting-settings.ts`) acts on this; whether
+ * anything posts is `readStripeXeroPostingSwitch`'s to say.
+ */
+export async function readStoredStripeXeroPostingSettings(db: StripeXeroPostingSettingsDb = prisma): Promise<{ postFrom: CalendarDate | null; stripeContactId: string | null }> {
+  const row = await db.stripeXeroPostingSettings.findUnique({ where: { id: STRIPE_XERO_POSTING_SETTINGS_ID }, select: { postFrom: true, stripeContactId: true } });
   // A `@db.Date` column: its UTC midnight encodes the club date (INV-DATE-010).
-  return { enabled: true, postFrom: calendarDateOfDateOnlyInstant(requireInstant(row.postFrom)), stripeContactId: row.stripeContactId };
+  return { postFrom: row?.postFrom ? calendarDateOfDateOnlyInstant(requireInstant(row.postFrom)) : null, stripeContactId: row?.stripeContactId ?? null };
 }
 
 // ---------------------------------------------------------------------------
@@ -146,27 +170,32 @@ const KIND_OF: Record<StripeXeroQueueType, StripeXeroPostingKind> = {
   [XERO_OUTBOX_STRIPE_PAYOUT_RETURN_TYPE]: "PAYOUT_RETURN",
 };
 
-interface PostingClaim {
-  queueType: StripeXeroQueueType;
-  stripeId: string;
-  amountCents: number;
-  stripeDate: string;
-  correlationKey: string;
-}
-
 /** Thrown inside the claim's transaction when the posting record already exists, so its operation rolls back too. */
 class PostingAlreadyClaimed extends Error {}
+
+/** Thrown inside the claim's transaction when posting was switched off, or the start date moved past the fact, since the pass read the switch. */
+class PostingSwitchMoved extends Error {}
 
 /**
  * Insert one fact's operation and posting record in one short transaction.
  * The record's unique key decides: a second pass, or a racing one, rolls back
  * and reports "exists". The operation's partial unique index on an active
  * correlation key can refuse the race first; that is the same answer.
+ *
+ * The switch is read again inside the transaction, so a save that switched
+ * posting off or moved the start date past this fact during the pass claims
+ * nothing more: a claim it would cancel at send rolls back and reports
+ * "stopped" (`stripeXeroCancelReason`, the handler's own rule, so a payout's
+ * return still queues whatever its date). A save that commits after this read
+ * finds the operation queued, as one queued a moment earlier.
  */
-async function claimPosting(claim: PostingClaim): Promise<"queued" | "exists"> {
+async function claimPosting(claim: StripeXeroPostingFact): Promise<"queued" | "exists" | "stopped"> {
   const id = randomUUID();
   try {
     await prisma.$transaction(async (tx) => {
+      const now = await readStripeXeroPostingSwitch(tx);
+      const cancel = stripeXeroCancelReason({ queueType: claim.queueType, postFrom: now.enabled ? now.postFrom : null, stripeDate: claim.stripeDate, payoutStatus: null });
+      if (cancel) throw new PostingSwitchMoved();
       const operation = await startXeroSyncOperation({
         direction: "OUTBOUND",
         entityType: stripeXeroExpectedOperation(claim.queueType).entityType,
@@ -189,12 +218,11 @@ async function claimPosting(claim: PostingClaim): Promise<"queued" | "exists"> {
     });
     return "queued";
   } catch (error) {
+    if (error instanceof PostingSwitchMoved) return "stopped";
     if (error instanceof PostingAlreadyClaimed || isPrismaUniqueConstraintError(error)) return "exists";
     throw error;
   }
 }
-
-const ID_ROW = z.object({ id: z.string() });
 
 /**
  * While this many poster operations wait in the outbox, a pass queues nothing
@@ -202,27 +230,6 @@ const ID_ROW = z.object({ id: z.string() });
  * of the shared outbox and Xero's daily call limit. The backlog drains first.
  */
 export const STRIPE_XERO_POSTING_BACKLOG_LIMIT = 200;
-
-/**
- * What one kind of posting needs before any of it is queued: its accounts
- * mapped and, for fees, the Stripe contact chosen and the tax categories a fee
- * from the start may need (`stripeFeeTaxCategoriesNeeded`) mapped in the
- * connected Xero organisation. Only the mapping's presence is checked here; a
- * rate Xero no longer accepts is still held at send (`xero-tax-category-hold.ts`).
- */
-async function missingPrerequisites(stripeContactId: string | null, postFrom: CalendarDate): Promise<{ fees: string[]; transfers: string[] }> {
-  const unset = async (key: PosterAccountKey) => ((await getResolvedAccountMapping(key, prisma, { throwOnReadError: true })).code ? [] : [`${MAPPING_LABELS[key]} account mapping (${key})`]);
-  const [stripeBank, fees, payoutBank, schedule, treatment, taxMappings] = await Promise.all([
-    unset("stripeBankAccount"), unset("stripeFees"), unset("memberReceiptsBankAccount"), loadClubTaxSchedule(prisma), readStripeFeeTaxTreatment(), loadXeroTaxCategoryMappings(),
-  ]);
-  const taxCategories = stripeFeeTaxCategoriesNeeded(schedule, postFrom, treatment)
-    .filter((category) => mappedTaxTypeFor(taxMappings, category) === null)
-    .map((category) => `${xeroTaxCategoryLabel(category)} tax category mapping`);
-  return {
-    fees: [...stripeBank, ...fees, ...(stripeContactId ? [] : ["Stripe supplier contact"]), ...taxCategories],
-    transfers: [...stripeBank, ...payoutBank],
-  };
-}
 
 /** Poster operations waiting in the outbox, fees apart from transfers, so fees held at send never block a payout. */
 async function pendingPostingsByKind(): Promise<{ fees: number; transfers: number }> {
@@ -248,14 +255,24 @@ export type StripeXeroEnqueueResult =
       backlogged: Array<{ kind: "fees" | "transfers"; pending: number }>;
       /** More candidates than this pass finished: they wait for the next one. */
       truncated: boolean;
+      /** Posting was switched off, or the start date moved later, during the pass, so it stopped claiming. */
+      stoppedBySwitch: boolean;
     };
+
+const QUEUED_SLOT_OF = {
+  [XERO_OUTBOX_STRIPE_FEE_TYPE]: "fees",
+  [XERO_OUTBOX_STRIPE_PAYOUT_TYPE]: "payouts",
+  [XERO_OUTBOX_STRIPE_PAYOUT_RETURN_TYPE]: "payoutReturns",
+} as const satisfies Record<StripeXeroQueueType, string>;
 
 /**
  * Queue every eligible Stripe fact that has no posting record yet, up to
  * `limit` new postings. Idempotent and safe to race: the posting record's
  * unique key is the only claim, so nothing is queued twice. A kind whose
  * accounts or contact are unset queues nothing, so no operation is queued only
- * to fail; its facts are picked up by the first pass after they are set.
+ * to fail; its facts are picked up by the first pass after they are set. Which
+ * facts are eligible is `readEligibleStripeXeroFacts`'s to say, the reader the
+ * settings preview counts with too.
  */
 export async function enqueueStripeXeroPostings({ limit = 200 }: { limit?: number } = {}): Promise<StripeXeroEnqueueResult> {
   const postingSwitch = await readStripeXeroPostingSwitch();
@@ -263,115 +280,31 @@ export async function enqueueStripeXeroPostings({ limit = 200 }: { limit?: numbe
   const pending = await pendingPostingsByKind();
   const backlogged = (["fees", "transfers"] as const).filter((kind) => pending[kind] >= STRIPE_XERO_POSTING_BACKLOG_LIMIT).map((kind) => ({ kind, pending: pending[kind] }));
   if (backlogged.length === 2) return { outcome: "backlogged", pending: pending.fees + pending.transfers };
-  const { postFrom } = postingSwitch;
-  const [zone, format, missing] = await Promise.all([readClubTimeZoneOutsideRequest(), getClubFormat(), missingPrerequisites(postingSwitch.stripeContactId, requireCalendarDate(postFrom))]);
-  const baseCurrency = clubChargeCurrencyCodeOrThrow(format);
-  const feesReady = missing.fees.length === 0 && pending.fees < STRIPE_XERO_POSTING_BACKLOG_LIMIT;
-  const startAt = startOfClubDay(requireCalendarDate(postFrom), zone);
+  const postFrom = requireCalendarDate(postingSwitch.postFrom);
+  const missing = missingStripeXeroPrerequisites(await readStripeXeroPostingPrerequisites(postingSwitch.stripeContactId, postFrom));
   const waiting = ([["fees", missing.fees], ["transfers", missing.transfers]] as const).filter(([, names]) => names.length > 0).map(([kind, names]) => ({ kind, missing: names }));
 
   const queued = { fees: 0, payouts: 0, payoutReturns: 0 };
   const skipped: Array<{ id: string; reason: string }> = [];
   let alreadyClaimed = 0;
-  const room = () => (limit - queued.fees - queued.payouts - queued.payoutReturns);
-  const record = async (claim: PostingClaim, slot: keyof typeof queued) => {
-    if ((await claimPosting(claim)) === "queued") queued[slot] += 1;
-    else alreadyClaimed += 1;
-  };
+  // A claim that finds the switch moved ends the pass: no room is left, so the reader hands over nothing more.
+  let stoppedBySwitch = false;
+  const { truncated } = await readEligibleStripeXeroFacts({
+    postFrom,
+    transfers: missing.transfers.length === 0 && pending.transfers < STRIPE_XERO_POSTING_BACKLOG_LIMIT,
+    fees: missing.fees.length === 0 && pending.fees < STRIPE_XERO_POSTING_BACKLOG_LIMIT,
+    room: () => (stoppedBySwitch ? 0 : limit - queued.fees - queued.payouts - queued.payoutReturns),
+    take: async (fact) => {
+      if (stoppedBySwitch) return;
+      const claimed = await claimPosting(fact);
+      if (claimed === "queued") queued[QUEUED_SLOT_OF[fact.queueType]] += 1;
+      else if (claimed === "stopped") stoppedBySwitch = true;
+      else alreadyClaimed += 1;
+    },
+    skip: (id, reason) => skipped.push({ id, reason }),
+  });
 
-  // Transfers go first, so a catch-up of old fees never takes a pass's places while payouts wait.
-  // Payouts: each paid payout arriving on or after the start, with no posting record.
-  const transfersReady = missing.transfers.length === 0 && pending.transfers < STRIPE_XERO_POSTING_BACKLOG_LIMIT;
-  const payoutPage = transfersReady && room() > 0 ? decodeRawRows(await prisma.$queryRaw`
-    SELECT p.id FROM "StripePayout" p
-    WHERE p.status = 'PAID' AND p.automatic AND lower(p.currency) = lower(${baseCurrency}::text) AND p."arrivalDate" >= ${dateOnlyInstantOf(requireCalendarDate(postFrom))}
-      AND NOT EXISTS (SELECT 1 FROM "StripeXeroPosting" x WHERE x.kind = 'PAYOUT' AND x."stripeId" = p.id)
-    ORDER BY p."arrivalDate", p.id
-    LIMIT ${room() + 1}`, ID_ROW, "Stripe payouts to post to Xero") : [];
-  const payoutsTruncated = payoutPage.length > room();
-  const payouts = payoutPage.length === 0 ? [] : await prisma.stripePayout.findMany({ where: { id: { in: payoutPage.slice(0, room()).map((row) => row.id) } }, orderBy: [{ arrivalDate: "asc" }, { id: "asc" }] });
-  for (const payout of payouts) {
-    const arrivalDate = payout.arrivalDate ? calendarDateOfDateOnlyInstant(requireInstant(payout.arrivalDate)) : null;
-    const eligibility = stripePayoutEligibility({ ...payout, baseCurrency, arrivalDate, postFrom });
-    if (!eligibility.eligible || arrivalDate === null) {
-      skipped.push({ id: payout.id, reason: eligibility.eligible ? "Stripe gave it no arrival date" : eligibility.reason });
-      continue;
-    }
-    await record({ queueType: XERO_OUTBOX_STRIPE_PAYOUT_TYPE, stripeId: payout.id, amountCents: payout.amountCents, stripeDate: arrivalDate, correlationKey: stripeXeroCorrelationKeys.payout(payout.id) }, "payouts");
-  }
-
-  // Returns: a payout the bank returned, once the app's transfer of it SUCCEEDED; never for one resolved in Xero.
-  // A row that brings no money back is left out in SQL, so a skipped row never fills the page ahead of real returns.
-  const failureTypes = Prisma.join(STRIPE_TRANSACTION_TYPES.payoutFailure);
-  const returnPage = transfersReady && room() > 0 ? decodeRawRows(await prisma.$queryRaw`
-    SELECT e.id FROM "StripeBalanceTransactionEvidence" e
-    JOIN "StripeXeroPosting" x ON x.kind = 'PAYOUT' AND x."stripeId" = e."payoutId"
-    JOIN "XeroSyncOperation" o ON o.id = x."operationId" AND o.status = 'SUCCEEDED'
-    WHERE e.type IN (${failureTypes}) AND e."amountCents" > 0
-      AND NOT EXISTS (SELECT 1 FROM "StripeXeroPosting" r WHERE r.kind = 'PAYOUT_RETURN' AND r."stripeId" = e.id)
-    ORDER BY e."stripeCreatedAt", e.id
-    LIMIT ${room() + 1}`, ID_ROW, "Stripe payout returns to post to Xero") : [];
-  const returnsTruncated = returnPage.length > room();
-  const returns = returnPage.length === 0 ? [] : await prisma.stripeBalanceTransactionEvidence.findMany({ where: { id: { in: returnPage.slice(0, room()).map((row) => row.id) } }, orderBy: [{ stripeCreatedAt: "asc" }, { id: "asc" }] });
-  for (const failure of returns) {
-    if (!failure.payoutId || failure.amountCents <= 0) {
-      skipped.push({ id: failure.id, reason: "it names no payout, or does not bring money back" });
-      continue;
-    }
-    await record({
-      queueType: XERO_OUTBOX_STRIPE_PAYOUT_RETURN_TYPE, stripeId: failure.id, amountCents: failure.amountCents,
-      stripeDate: stripeDateOf(failure.stripeCreatedAt, zone), correlationKey: stripeXeroCorrelationKeys.payoutReturn(failure.payoutId, failure.id),
-    }, "payoutReturns");
-  }
-
-  // Fees: every fee-bearing transaction in the club's currency from the start, by anti-join on its posting record.
-  // A dispute's (#4911) is left out in SQL as well as by the class below, so the `excluded` list holds only a
-  // row the two disagree on and stays empty in practice: no pass re-reads disputes or grows an unbounded list.
-  const disputeCategories = Prisma.join(STRIPE_DISPUTE_REPORTING_CATEGORIES);
-  const excluded: string[] = [];
-  let feesTruncated = false;
-  while (feesReady && room() > 0) {
-    const notThese = excluded.length === 0 ? Prisma.empty : Prisma.sql`AND e.id NOT IN (${Prisma.join(excluded)})`;
-    const page = decodeRawRows(await prisma.$queryRaw`
-      SELECT e.id FROM "StripeBalanceTransactionEvidence" e
-      WHERE e."stripeCreatedAt" >= ${startAt}
-        AND lower(e.currency) = lower(${baseCurrency}::text)
-        AND (e."feeCents" <> 0 OR (e."reportingCategory" = 'fee' AND e."amountCents" <> 0))
-        AND e."reportingCategory" NOT IN (${disputeCategories})
-        AND NOT EXISTS (SELECT 1 FROM "StripeDispute" d WHERE d."stripeDisputeId" = e."sourceId")
-        AND NOT EXISTS (SELECT 1 FROM "StripeXeroPosting" p WHERE p.kind = 'FEE' AND p."stripeId" = e.id)
-        ${notThese}
-      ORDER BY e."stripeCreatedAt", e.id
-      LIMIT ${room() + 1}`, ID_ROW, "Stripe fees to post to Xero");
-    if (page.length === 0) break;
-    const take = page.slice(0, room());
-    feesTruncated = page.length > take.length;
-    const rows = await prisma.stripeBalanceTransactionEvidence.findMany({ where: { id: { in: take.map((row) => row.id) } }, orderBy: [{ stripeCreatedAt: "asc" }, { id: "asc" }] });
-    const ids = await readStripeClassificationIds(prisma, rows.flatMap((row) => [row.paymentIntentId, row.sourceId]).filter((id): id is string => Boolean(id)));
-    // Only the dispute test reads the class here; the journal keys never change it.
-    const context = { journalledEventKeys: new Set<string>(), reversedEventKeys: new Set<string>(), ...ids };
-    for (const row of rows) {
-      excluded.push(row.id);
-      const feeCents = stripeFeeCentsOf(row);
-      const stripeDate = stripeDateOf(row.stripeCreatedAt, zone);
-      const eligibility = stripeFeeEligibility({
-        cls: classifyStripeBalanceTransaction(row, context).class, feeCents, currency: row.currency, baseCurrency, stripeDate, postFrom,
-      });
-      if (!eligibility.eligible) {
-        skipped.push({ id: row.id, reason: eligibility.reason });
-        continue;
-      }
-      await record({ queueType: XERO_OUTBOX_STRIPE_FEE_TYPE, stripeId: row.id, amountCents: feeCents, stripeDate, correlationKey: stripeXeroCorrelationKeys.fee(row.id) }, "fees");
-    }
-    if (!feesTruncated) break;
-  }
-
-  return { outcome: "queued", queued, alreadyClaimed, skipped, waiting, backlogged, truncated: feesTruncated || payoutsTruncated || returnsTruncated };
-}
-
-/** The club day of a Stripe instant: the date in the reference (`INV-CONFIG-002`). */
-function stripeDateOf(at: Date, zone: ClubTimeZone): string {
-  return xeroDocumentDateFromInstant(requireInstant(at), zone);
+  return { outcome: "queued", queued, alreadyClaimed, skipped, waiting, backlogged, truncated: truncated && !stoppedBySwitch, stoppedBySwitch };
 }
 
 // ---------------------------------------------------------------------------
@@ -403,20 +336,27 @@ async function checkpointDocumentDate(claim: XeroOperationClaim, queueType: Stri
   return written.count === 1;
 }
 
-/** Xero's effective lock day, or null when none is set or it could not be read (Xero then enforces its own lock). */
-async function readLockDay(forceRefresh: boolean): Promise<string | null> {
+/** Xero's effective lock day, or that it could not be read. */
+export type StripeXeroLockRead = { state: "read"; day: string | null } | { state: "unreadable" };
+
+/** THE one reading of the lock day: the handler sends by it and the settings preview counts by it. */
+export async function readStripeXeroLock(forceRefresh = false): Promise<StripeXeroLockRead> {
   try {
     const lock = getEffectiveXeroLockDate(await getXeroLockDates(forceRefresh));
-    return lock ? formatDateOnly(lock) : null;
+    return { state: "read", day: lock ? formatDateOnly(lock) : null };
   } catch {
-    return null;
+    return { state: "unreadable" };
   }
 }
 
-type PosterAccountKey = "stripeBankAccount" | "stripeFees" | "memberReceiptsBankAccount";
+/** The lock day to send by: null when none is set or it could not be read (Xero then enforces its own lock). */
+async function readLockDay(forceRefresh: boolean): Promise<string | null> {
+  const lock = await readStripeXeroLock(forceRefresh);
+  return lock.state === "read" ? lock.day : null;
+}
 
 /** A mapped account code the poster cannot run without, named by the mapping registry's own label. */
-async function requiredCode(key: PosterAccountKey, why = ""): Promise<string> {
+async function requiredCode(key: StripeXeroPosterAccountKey, why = ""): Promise<string> {
   const { code } = await getResolvedAccountMapping(key, prisma, { throwOnReadError: true });
   if (!code) throw new Error(`The ${MAPPING_LABELS[key]} account mapping (${key}) is not set, so nothing was sent to Xero.${why} Set it on the Xero setup screen, then press Retry.`);
   return code;
@@ -631,6 +571,8 @@ async function postTransfer(claim: XeroOperationClaim, payload: StripeXeroPostin
 function heldForLock(stripeDate: string, lockDay: string | null): StripeXeroPostingStop {
   return new StripeXeroPostingStop(
     STRIPE_XERO_POSTING_CODES.periodLocked,
-    `Period locked: this Stripe payout is dated ${stripeDate} and Xero is locked to ${lockDay ?? "a date the app could not read"}, so it was not sent. Unlock the period in Xero and press Retry, or, if it was already entered by hand, use Resolve in Xero with that entry's date and amount.`,
+    // Stored, and shown beside Retry after the switch may have changed, so it carries both answers.
+    `Period locked: this Stripe payout is dated ${stripeDate} and Xero is locked to ${lockDay ?? "a date the app could not read"}, so it was not sent. While posting is on: ${STRIPE_XERO_HELD_WHILE_ON} ${STRIPE_XERO_WHILE_OFF}`,
+    { stripeDate, lockDay },
   );
 }
