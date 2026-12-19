@@ -112,7 +112,7 @@ later owner decision; wave 3 proposes none. The table now holds 71 rows and
 | `INV-OPS-012` | 1198 |
 | `INV-PAY-047` | 1160 |
 | `INV-MOD-055` | 1002 |
-| `INV-ADDPAY-036` | 622 |
+| `INV-ADDPAY-036` | 621 |
 | `INV-SSOT-003` | 920 |
 | `INV-ADDPAY-038` | 568 |
 | `INV-CONFIG-002` | 874 |
