@@ -48,6 +48,7 @@ import type { BookingDetailRecord } from "../_lib/load-booking-detail";
 import { bindClubFormat } from "@/lib/club-format-bound";
 import { bindClubTime, requireClubTimeZone } from "@/lib/club-time";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
+import { escapeRegExp } from "@/lib/escape-regexp";
 
 const CLUB = bindClubTime(requireClubTimeZone("Pacific/Auckland"), CLUB_FORMAT_TEST);
 const money = bindClubFormat(CLUB_FORMAT_TEST);
@@ -371,7 +372,7 @@ describe("a cancelled booking that took no payment says what became of its appli
   /** As React escapes it in the markup. */
   const html = (sentence: string) => sentence.replace(/'/g, "&#x27;");
   const RESTORED_LINE = (amount: string) =>
-    new RegExp(String.raw`Previously applied credit restored \(per the cancellation\s+policy\):<\/span>\s*(<!-- -->)?\s*` + amount.replace(/[$.]/g, "\\$&"), "g");
+    new RegExp(String.raw`Previously applied credit restored \(per the cancellation\s+policy\):<\/span>\s*(<!-- -->)?\s*` + escapeRegExp(amount), "g");
   const restore = (amountCents: number) => ({
     amountCents,
     description: "Credit restored from cancelled booking booking-1",
