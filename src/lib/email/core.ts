@@ -248,25 +248,8 @@ async function alertAdminsOfFailClosedWithhold(params: {
   }
 }
 
-export async function sendEmail<
-  N extends string = "unknown",
-  D extends EmailTemplateData = never,
->({
-  to,
-  subject,
-  html,
-  text,
-  templateName = "unknown" as N,
-  templateData,
-  attachments,
-  logRecipient,
-  lodgeId,
-  bookingContext,
-  idempotencyKey,
-  deferDelivery,
-  onAttemptLogged,
-  onceEverClaim,
-}: {
+/** What `sendEmail` takes; `N` and `D` drive the TokenLink check (#5635). */
+type SendEmailOptions<N extends string, D extends EmailTemplateData> = {
   to: UnbrandedEmailString;
   subject: UnbrandedEmailString;
   html: string;
@@ -299,7 +282,27 @@ export async function sendEmail<
       templateName?: undefined;
       templateData?: SendTemplateData<"unknown", D>;
     }
-)): Promise<EmailSendOutcome> {
+);
+
+export async function sendEmail<
+  N extends string = "unknown",
+  D extends EmailTemplateData = never,
+>({
+  to,
+  subject,
+  html,
+  text,
+  templateName = "unknown" as N,
+  templateData,
+  attachments,
+  logRecipient,
+  lodgeId,
+  bookingContext,
+  idempotencyKey,
+  deferDelivery,
+  onAttemptLogged,
+  onceEverClaim,
+}: SendEmailOptions<N, D>): Promise<EmailSendOutcome> {
   // Backstop for the render gate (#2900). Callers build `html` inside
   // `renderEmailHtml()`, so the palette is normally loaded before this line —
   // this await then costs nothing. It still matters for the renders that happen
