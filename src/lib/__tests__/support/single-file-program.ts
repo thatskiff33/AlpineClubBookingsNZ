@@ -55,5 +55,10 @@ export function singleFileProgram(fileName: string, text: string): SingleFilePro
     readFile: () => undefined,
   };
   const program = ts.createProgram({ rootNames: [fileName], options: OPTIONS, host });
+  // A name TypeScript rewrites (`./a.ts`, `src\a.ts`) misses the host, and the
+  // file would bind to nothing: a census over it would pass on an empty scan.
+  if (program.getSourceFile(fileName) !== source) {
+    throw new Error(`singleFileProgram: "${fileName}" is not a normalised file name; the program did not load it`);
+  }
   return { source, checker: program.getTypeChecker() };
 }

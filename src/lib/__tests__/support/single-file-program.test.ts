@@ -7,7 +7,7 @@ import { singleFileProgram } from "./single-file-program";
 const ROOT = process.cwd();
 const HELPER = "src/lib/__tests__/support/single-file-program.ts";
 const THIS_TEST = "src/lib/__tests__/support/single-file-program.test.ts";
-const SOURCE = /\.(?:ts|tsx|mts|mjs|js)$/;
+const SOURCE = /\.(?:ts|tsx|mts|cts|mjs|cjs|js)$/;
 const SKIPPED_DIRS = new Set(["node_modules", "generated", ".next"]);
 
 /** The declaration the identifier `name` at its `nth` occurrence in `text` resolves to. */
@@ -60,6 +60,11 @@ describe("singleFileProgram (INV-SSOT-001)", () => {
     expect(jsx, "a .tsx name parses as TSX").toBe(true);
     expect(declarationOf("legacy.mjs", 'import { a } from "./a.mjs";\nexport const b = a;', "a", 1)?.kind)
       .toBe(ts.SyntaxKind.ImportSpecifier);
+  });
+
+  it("refuses a file name the program would not load, rather than binding nothing", () => {
+    expect(() => singleFileProgram("./schema.ts", "const a = 1;")).toThrow(/not a normalised file name/);
+    expect(() => singleFileProgram("src\\schema.ts", "const a = 1;")).toThrow(/not a normalised file name/);
   });
 
   it("is the only place a program with imports left unresolved is built", () => {
