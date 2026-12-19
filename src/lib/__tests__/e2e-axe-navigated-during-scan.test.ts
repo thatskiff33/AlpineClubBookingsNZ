@@ -145,4 +145,16 @@ describe("auditSettledUrl", () => {
     expect(calls).toBe(1);
     expect(outcome).toEqual({ url: "about:blank", notAuditable: true });
   });
+
+  it("files no error for a page whose last move, on the last attempt, took it off the web", async () => {
+    const page = fakePage("https://club.test/0");
+    let calls = 0;
+    const outcome = await auditSettledUrl(page, async () => {
+      calls += 1;
+      page.moveTo(calls > NAVIGATED_DURING_SCAN_RETRIES ? "about:blank" : `https://club.test/${calls}`);
+      return "never kept";
+    });
+    expect(calls).toBe(NAVIGATED_DURING_SCAN_RETRIES + 1);
+    expect(outcome).toEqual({ url: "about:blank", notAuditable: true });
+  });
 });

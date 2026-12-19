@@ -4,9 +4,10 @@
 
 // How many times an audit is repeated at the page's new URL after the page
 // moved during the previous attempt. A page still moving after that fails.
-// Three, not two: Booking Requests opened bare moves itself twice as its counts
-// load, and a debounced filter write can add a third inside one scan; each
-// attempt is bounded, and a false failure costs more than one more audit.
+// One more than Booking Requests needs when opened bare: it moves itself twice
+// as its counts load, and a debounced filter write can add another move inside
+// one scan; each attempt is bounded, and a false failure costs more than one
+// more audit.
 export const NAVIGATED_DURING_SCAN_RETRIES = 3;
 
 // Only a web page is audited: not `about:blank`, a browser error page or a
@@ -57,6 +58,9 @@ export async function auditSettledUrl<R>(
     if (stayed) return outcome;
   }
   const url = page.url();
+  // The same rule as every attempt: a page whose last move took it off the web
+  // is not an app page, whichever attempt it left on.
+  if (!isAuditableUrl(url)) return { url, notAuditable: true };
   visited.push(url);
   return { url, error: `page kept navigating during the audit (${retries} retries): ${visited.join(" → ")}` };
 }
