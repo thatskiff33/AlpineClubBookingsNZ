@@ -360,7 +360,7 @@ jobs:
         run: bash scripts/ci/write-e2e-staging-env.sh
 
       # Sekreton ALP-940: the same preparation as the `E2E app image` job in
-      # e2e.yml, so this build pulls Node from ECR Public and BuildKit from
+      # e2e.yml, so this build pulls Node from Google's mirror and BuildKit from
       # Google's mirror at the pinned digests, never from Docker Hub. While
       # the clock is still real, like every other pull in this job.
       - name: Choose the registries the image build pulls from

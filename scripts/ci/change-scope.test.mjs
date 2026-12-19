@@ -54,7 +54,7 @@ describe("change-scope: which pull requests can skip a required job's heavy step
     [[".trivyignore"], true],
     [["scripts/ci/first-install-smoke.mjs"], true],
     // Sekreton ALP-940: the helper that writes the Dockerfile this job builds
-    // from and moves the smoke's PostgreSQL image to ECR Public.
+    // from and moves the smoke's PostgreSQL image to Google's mirror.
     [["scripts/ci/ci-images.mjs"], true],
     [["prisma/seed.ts"], true],
     [["prisma/seed-data.ts"], true],
