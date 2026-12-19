@@ -204,6 +204,9 @@ describe("DELETE /api/bookings/[id]/guests/[guestId] refund recovery", () => {
     expect(mocks.markBookingModificationRefundRecoverySucceeded).toHaveBeenCalledExactlyOnceWith({
       idempotencyKey: "payment_recovery_modification_refund_mod_1",
       sentPlan: [{ paymentTransactionId: "txn_refund", amountCents: 2000 }],
+      // ALP-1006: Stripe's answers ride with the close, which marks each slice with the refund that made it.
+      madeBy: [{ refundId: "re_1", status: "succeeded" }],
+      store: expect.anything(),
     });
   });
 
