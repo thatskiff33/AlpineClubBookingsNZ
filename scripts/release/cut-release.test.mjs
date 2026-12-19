@@ -1851,7 +1851,7 @@ function releaseMergeFixture({ late = false, ordinaryAfter = true } = {}) {
 describe("release:cut publish names the release merge when it refuses a later commit (#5589)", FIXTURE_REPOSITORY_BUDGET, () => {
   const cancelled = { [GH_RUNS]: ciRuns(ciRun(101, "cancelled")), [GH_JOBS]: ciJobs(ciJob(2, PUBLISH_IMAGES_JOB_NAME, "cancelled")) };
   const tagIt = (sha) =>
-    `pnpm run release:cut publish --commit ${sha} (dry run), then pnpm run release:cut publish --execute --commit ${sha}.`;
+    `pnpm run release:cut publish --commit ${sha} (dry run; this confirms its run published), then pnpm run release:cut publish --execute --commit ${sha}.`;
 
   for (const late of [false, true]) {
     it(`names the ${late ? "-late " : ""}release merge and the --commit commands when an ordinary merge after it was cancelled`, () => {
@@ -1865,6 +1865,7 @@ describe("release:cut publish names the release merge when it refuses a later co
         );
         expect(error.recovery).toContain("gh run rerun 101");
         expect(error.recovery).toContain(`The newest release merge on main is ${release.slice(0, 12)} (${subject});`);
+        expect(error.recovery).toContain("a newer merge never cancels its run, though that run may still have failed or been cancelled by hand.");
         expect(error.recovery).toContain(tagIt(release));
         expect(run.sideEffects()).toEqual([]);
         expect(git(repo, "tag", "--list", "v0.13.3")).toBe("");
@@ -1912,6 +1913,49 @@ describe("release:cut publish names the release merge when it refuses a later co
     const { repo } = mergedReleaseFixture();
     const error = expectRefusal(() => publishRelease({ repoRoot: repo, run: fixtureRunner(repo, { [GH_RUNS]: ciRuns() }), log: silentLog() }), /no such run/);
     expect(error.recovery).toBe("Nothing was created. Tag a main commit whose ci.yml run published its images.");
+  });
+
+  it("keeps the no-images refusal when looking up the release merge fails", () => {
+    const { repo, release, tip } = releaseMergeFixture();
+    const original = "Nothing was created. Tag a main commit whose ci.yml run published its images.";
+    for (const broken of ["throw", "unparsable"]) {
+      const inner = fixtureRunner(repo, { [GH_RUNS]: ciRuns() });
+      const run = (command, args) => {
+        if (command === "git" && args[0] === "show" && args[1] === `${release}:package.json`) {
+          inner.calls.push(["git", ...args].join(" "));
+          return broken === "throw"
+            ? { status: 128, stdout: "", stderr: "fatal: path 'package.json' does not exist\n" }
+            : { status: 0, stdout: "not-json\n", stderr: "" };
+        }
+        return inner(command, args);
+      };
+      run.calls = inner.calls;
+      run.sideEffects = inner.sideEffects;
+      const error = expectRefusal(
+        () => publishRelease({ repoRoot: repo, run, log: silentLog() }),
+        new RegExp(`^${tip.slice(0, 12)} has no ci\\.yml push run`),
+      );
+      expect(error.recovery).toBe(original);
+      expect(error.message).not.toMatch(/git show|SyntaxError|package\.json/);
+      expect(run.sideEffects()).toEqual([]);
+    }
+  });
+
+  it("names a later first-parent commit whose message contains /release/v, the text the workflows test", () => {
+    const { repo, release } = releaseMergeFixture({ ordinaryAfter: false });
+    git(repo, "commit", "-q", "--allow-empty", "-m", "Document the /release/v0.13.3 cut");
+    git(repo, "commit", "-q", "--allow-empty", "-m", "Merge pull request #4601 from fixture-owner/feature");
+    git(repo, "push", "-q", "origin", "HEAD:main");
+    const marked = git(repo, "rev-parse", "HEAD~1");
+    const tip = git(repo, "rev-parse", "HEAD");
+    expect(marked).not.toBe(release);
+    const error = expectRefusal(
+      () => publishRelease({ repoRoot: repo, run: fixtureRunner(repo, cancelled), log: silentLog() }),
+      new RegExp(`^${tip.slice(0, 12)} has no ci\\.yml push run`),
+    );
+    expect(error.recovery).toContain(`The newest release merge on main is ${marked.slice(0, 12)} (Document the /release/v0.13.3 cut);`);
+    expect(error.recovery).toContain(tagIt(marked));
+    expect(error.recovery).not.toContain(release.slice(0, 12));
   });
 
   it("does not name an older release's merge, whose tag would carry the wrong version", () => {

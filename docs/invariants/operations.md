@@ -900,8 +900,9 @@ It fails closed when no such run exists or GitHub cannot say.
 `release:cut publish` tags only a commit whose `ci.yml` push run on `main`
 published (its `Publish GHCR images` job succeeded), asking GitHub about the
 commit it would tag (on a resume, the tagged commit) and otherwise refusing
-before tagging. Without `--commit` it tags `origin/main`. A cancelled
-non-release run has no images: tag the named release merge or re-run it.
+before tagging. Without `--commit` it tags `origin/main`. Untagged cancelled
+non-release runs have no images: re-run or tag the newest same-version
+release merge.
 
 - Why: owner decision, 29 Nov 2026: only the newest merge and release merges
   run to the end, superseding #5356's queued-only rule (22 Nov 2026), which

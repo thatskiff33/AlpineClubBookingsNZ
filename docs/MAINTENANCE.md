@@ -4669,13 +4669,16 @@ are set — see [`DEPLOYMENT.md`](../DEPLOYMENT.md#the-deploy-refuses-a-commit-t
      release merge, it also names the newest release merge on `main` for the
      same version (a first-parent merge whose message contains `/release/v`,
      the text the workflows test) and gives the commands to tag it instead:
-     `pnpm run release:cut publish --commit <sha>` (dry run), then the same
-     with `--execute`. Otherwise wait for the run, or re-run it with `gh run rerun <run-id>` and
-     publish once that job succeeds. A non-release commit's re-run joins
-     `main`'s shared group: it cancels the run in progress there and the next
-     merge cancels it, so start it only when no `main` run is queued or in
-     progress (`gh run list --workflow ci.yml --branch main --limit 5`). The
-     check runs in the dry run too, on the commit that would be tagged (on a
+     `pnpm run release:cut publish --commit <sha>` (dry run, which confirms
+     that merge's run published), then the same with `--execute`. A newer
+     merge never cancels that run; the run can still have failed or been
+     cancelled by hand. Otherwise wait for the run, or re-run it with
+     `gh run rerun <run-id>` and publish once that job succeeds. A non-release
+     commit's re-run joins `main`'s shared group: it cancels the run in
+     progress there and the next merge cancels it, so start it only when no
+     `main` run is queued or in progress
+     (`gh run list --workflow ci.yml --branch main --limit 5`). The check
+     runs in the dry run too, on the commit that would be tagged (on a
      resume, the tagged commit), and refuses when GitHub's answer cannot be
      read — a fine-grained token needs **Actions: Read**;
    - `origin` already has the version's tag on another commit, or the version

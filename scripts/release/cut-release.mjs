@@ -1016,17 +1016,23 @@ function requireFirstParent(firstParent, sha) {
  * when the default target is a later ordinary merge whose run a newer merge
  * cancelled. An older release's merge is not offered; it would tag the wrong
  * version. Whether its own run published is left to `publish --commit`.
+ * Any failure here returns `null`: the hint is optional, and the refusal it
+ * would decorate must still be the "no images" refusal.
  */
 function newestReleaseMerge(cmd, main, version) {
-  // git narrows the search; the one rule then judges the whole message.
-  const found = cmd.git([
-    "log", "--first-parent", "-n", "1", "--regexp-ignore-case", "--fixed-strings",
-    `--grep=${RELEASE_MERGE_MARKER}`, "--format=%H%x00%s%x00%B", main,
-  ]);
-  const [sha, subject, message] = found.split("\0");
-  if (!sha || !isReleaseMergeMessage(message)) return null;
-  const pkg = JSON.parse(cmd.git(["show", `${sha}:package.json`]));
-  return String(pkg.version ?? "") === version ? { sha, subject } : null;
+  try {
+    // git narrows the search; the one rule then judges the whole message.
+    const found = cmd.git([
+      "log", "--first-parent", "-n", "1", "--regexp-ignore-case", "--fixed-strings",
+      `--grep=${RELEASE_MERGE_MARKER}`, "--format=%H%x00%s%x00%B", main,
+    ]);
+    const [sha, subject, message] = found.split("\0");
+    if (!sha || !isReleaseMergeMessage(message)) return null;
+    const pkg = JSON.parse(cmd.git(["show", `${sha}:package.json`]));
+    return String(pkg.version ?? "") === version ? { sha, subject } : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -1094,12 +1100,19 @@ function requirePublishedImages(cmd, repo, sha, findReleaseMerge = () => null) {
   }
   // A later ordinary merge's run may have been cancelled for good; the
   // release merge's never is, so name it when it is not the commit refused.
-  const newest = findReleaseMerge();
+  // A throwing callback loses only the hint: this refusal is the safety message.
+  let newest = null;
+  try {
+    newest = findReleaseMerge();
+  } catch {
+    newest = null;
+  }
   const releaseMerge = newest?.sha === sha ? null : newest;
   const tagReleaseMerge = releaseMerge
     ? ` ${short} is not the newest release merge. The newest release merge on ${MAIN_BRANCH} is ${releaseMerge.sha.slice(0, 12)} ` +
-      `(${releaseMerge.subject}); a newer merge never cancels its run. Tag it: ` +
-      `pnpm run release:cut publish --commit ${releaseMerge.sha} (dry run), then pnpm run release:cut publish --execute --commit ${releaseMerge.sha}.`
+      `(${releaseMerge.subject}); a newer merge never cancels its run, though that run may still have failed or been cancelled by hand. ` +
+      `Tag it: pnpm run release:cut publish --commit ${releaseMerge.sha} (dry run; this confirms its run published), then ` +
+      `pnpm run release:cut publish --execute --commit ${releaseMerge.sha}.`
     : "";
   throw new ReleaseCutError(
     `${short} has no ${CI_WORKFLOW_FILE} push run on ${MAIN_BRANCH} whose "${PUBLISH_IMAGES_JOB_NAME}" job succeeded, ` +
