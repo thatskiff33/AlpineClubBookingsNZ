@@ -61,12 +61,8 @@ import {
 import type { ClubFormat } from "@/lib/club-format";
 import { chargeCurrencyRefusal } from "@/lib/stripe-charge-currency";
 import { ownCardRefundMade, STRIPE_REFUND_EXCEEDS_CAPTURED_MESSAGE } from "@/lib/payment-transaction-status";
-import {
-  keepRefusedPrePersistedRefundOwed,
-  markPrePersistedRefundAttempt,
-} from "@/lib/refused-card-refund-retry";
-
-import { closeDoorRow } from "@/lib/pre-persisted-refund-close";
+import type { RefundAttempt } from "@/lib/refused-card-refund-retry";
+import { settlePrePersistedCardRefundRow } from "@/lib/pre-persisted-refund-settle";
 import { reserveOrganiserChildModificationRefund } from "@/lib/organiser-child-refund";
 
 export type BookingModificationPaymentContext = {
@@ -308,8 +304,9 @@ export async function executeBookingModificationRefund({
   const stripeKeyPrefix = buildBookingModificationRefundStripeKeyPrefix(door, bookingId, result.bookingModificationId);
   const idempotencyKey = buildBookingModificationRefundRecoveryIdempotencyKey(result.bookingModificationId);
   const paymentId = result.paymentId;
+  let attempt: RefundAttempt;
   try {
-    const refundResult = await refundPaymentTransactions({
+    attempt = await refundPaymentTransactions({
       format,
       paymentId,
       amountCents: result.pendingRefundAmountCents,
@@ -318,30 +315,20 @@ export async function executeBookingModificationRefund({
       idempotencyKeyPrefix: stripeKeyPrefix,
       obligation: { scope: "modification", id: result.bookingModificationId },
     });
-    const refused = await keepRefusedPrePersistedRefundOwed({ bookingId, idempotencyKey, plan, attempt: refundResult, format });
-    if (refused) {
-      logger.error({ err: refused, bookingId }, failureMessage);
-      return { stripeRefundId: undefined, refundDestination: "own_card_pending" };
-    }
-    const made = ownCardRefundMade(refundResult.refunds);
-    if (made) {
-      await closeDoorRow({
-        door: "booking-modification", idempotencyKey, bookingId,
-        paymentIntentId: refundResult.refunds[0]?.paymentIntentId ?? "",
-        amountCents: result.pendingRefundAmountCents, refundId: refundResult.refunds[0]?.refundId ?? null,
-        format, context: { paymentId, bookingModificationId: result.bookingModificationId },
-      }, async (key) => (await markBookingModificationRefundRecoverySucceeded({ idempotencyKey: key, sentPlan: plan })).count === 1);
-    }
-    return {
-      stripeRefundId: refundResult.refunds[0]?.refundId,
-      refundDestination: made ? "own" : "own_card_pending",
-    };
   } catch (err) {
-    const refused = await keepRefusedPrePersistedRefundOwed({ bookingId, idempotencyKey, plan, attempt: { error: err }, format });
-    if (!refused) await markPrePersistedRefundAttempt({ bookingId, idempotencyKey, plan, error: err });
-    logger.error({ err, bookingId, amountCents: result.pendingRefundAmountCents }, failureMessage);
-    return { stripeRefundId: undefined, refundDestination: "own_card_pending" };
+    attempt = { error: err };
   }
+  // ALP-1006 (`INV-SSOT`): the one settle every pre-persisted door shares - closed on the plan sent with each slice
+  // marked with its refund, kept owed on a refusal, and on a throw the made slices marked and the error recorded.
+  const settled = await settlePrePersistedCardRefundRow({
+    door: "booking-modification", bookingId, idempotencyKey, plan, attempt, format,
+    amountCents: result.pendingRefundAmountCents, context: { paymentId, bookingModificationId: result.bookingModificationId },
+    closeRow: markBookingModificationRefundRecoverySucceeded,
+  });
+  // #4070: `own` only when Stripe's answer says it was made, whatever became of the row's close.
+  if ("refunds" in attempt && ownCardRefundMade(attempt.refunds)) return { stripeRefundId: attempt.refunds[0]?.refundId, refundDestination: "own" };
+  logger.error({ err: "error" in attempt ? attempt.error : settled.outcome === "refused" ? settled.refused : undefined, bookingId, amountCents: result.pendingRefundAmountCents }, failureMessage);
+  return { stripeRefundId: undefined, refundDestination: "own_card_pending" };
 }
 
 /** What a door's after-commit mint of its additional ask came to. */

@@ -25,7 +25,7 @@ import { PartialRefundError } from "@/lib/payment-transactions";
 import {
   firstRefusals,
   inlineRefundAfterAttempt,
-  markCancellationAttempt,
+  markPrePersistedRefundAttempt,
   keepRefusedPrePersistedRefundOwed,
   keyAfterStripeRefusals,
   type RefundAttempt,
@@ -330,8 +330,9 @@ describe("made slices are marked on any partial failure (#4104)", () => {
   });
 
   it("MUTATION: a cancellation's inline attempt that failed partway marks its unclaimed row the same way", async () => {
-    await markCancellationAttempt({
+    await markPrePersistedRefundAttempt({
       bookingId: "b1",
+      idempotencyKey: "booking_cancel_refund_recovery_b1",
       plan: [made, threw],
       error: { refunds: [{ status: "pending", slice: made, refundId: "re_made" }] },
     });
@@ -342,10 +343,10 @@ describe("made slices are marked on any partial failure (#4104)", () => {
   });
 
   it("writes nothing when nothing was answered, and never throws", async () => {
-    await markCancellationAttempt({ bookingId: "b1", plan: [made], error: new Error("before any Stripe call") });
+    await markPrePersistedRefundAttempt({ bookingId: "b1", idempotencyKey: "booking_cancel_refund_recovery_b1", plan: [made], error: new Error("before any Stripe call") });
     expect(updateMany).not.toHaveBeenCalled();
     updateMany.mockRejectedValueOnce(new Error("db down"));
-    await expect(markCancellationAttempt({ bookingId: "b1", plan: [made], error: { refunds: [{ status: "pending", slice: made, refundId: "re_made" }] } })).resolves.toBeUndefined();
+    await expect(markPrePersistedRefundAttempt({ bookingId: "b1", idempotencyKey: "booking_cancel_refund_recovery_b1", plan: [made], error: { refunds: [{ status: "pending", slice: made, refundId: "re_made" }] } })).resolves.toBeUndefined();
   });
 });
 

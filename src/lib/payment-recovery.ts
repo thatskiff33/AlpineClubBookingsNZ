@@ -327,7 +327,7 @@ async function enqueueLedgerRefundRecovery({
 }
 
 /** #4992: close only the pre-persisted edit debt on the frozen plan actually sent. */
-export const markBookingModificationRefundRecoverySucceeded = (args: DoorCloseArgs) => closePrePersistedRefundRow(args);
+export const markBookingModificationRefundRecoverySucceeded: typeof closePrePersistedRefundRow = (args) => closePrePersistedRefundRow(args);
 
 export async function enqueueBookingModificationRefundRecovery({
   bookingId,
@@ -782,7 +782,7 @@ export async function enqueueBookingCancellationRefundRecovery({
  * with the original refunds and the ledger dedupes on refund id, so the close
  * being best-effort is safe. #4144: only on the plan the door sent.
  */
-export const markBookingCancellationRefundRecoverySucceeded = (args: DoorCloseArgs) => closePrePersistedRefundRow(args);
+export const markBookingCancellationRefundRecoverySucceeded: typeof closePrePersistedRefundRow = (args) => closePrePersistedRefundRow(args);
 
 /**
  * Record why the inline cancellation refund failed on the already-persisted

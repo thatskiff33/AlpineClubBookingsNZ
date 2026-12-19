@@ -45,7 +45,12 @@ import logger from "@/lib/logger";
 import { cardRefundSliceFailedRefundIds, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import { alertPaymentRecoveryOfficers } from "@/lib/payment-recovery-alert";
 import { UNTOUCHED_PRE_PERSISTED_ROW } from "@/lib/payment-recovery-constants";
-import { buildBookingCancellationRefundIdempotencyKey, isRefundRequestRefundRecoveryKey, nextRefusedRefundKeySuffix } from "@/lib/payment-recovery-keys";
+import {
+  BOOKING_CANCELLATION_REFUND_RECOVERY_PREFIX,
+  BOOKING_MODIFICATION_REFUND_RECOVERY_PREFIX,
+  isRefundRequestRefundRecoveryKey,
+  nextRefusedRefundKeySuffix,
+} from "@/lib/payment-recovery-keys";
 import { isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 import { PartialRefundError, type RefundAllocationSlice } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
@@ -475,11 +480,6 @@ export async function markPrePersistedRefundAttempt({
   }
 }
 
-/** Cancellation compatibility: the shared marker always takes the debt's own key. */
-export function markCancellationAttempt(args: { bookingId: string; plan: ReadonlyArray<RefundAllocationSlice>; error: unknown }): Promise<void> {
-  return markPrePersistedRefundAttempt({ ...args, idempotencyKey: buildBookingCancellationRefundIdempotencyKey(args.bookingId) });
-}
-
 /**
  * Written only on the attempt this worker holds - fenced on PROCESSING and its
  * own `processingStartedAt` - and never a status: the attempt's failure is the
@@ -536,7 +536,7 @@ async function markResentSlices(
   operation: Pick<PaymentRecoveryOperation, "id" | "idempotencyKey">,
   plan: ReadonlyArray<RefundAllocationSlice>,
   answered: ReadonlyArray<AnsweredRefund>,
-  /** #5877 review M1: an approved appeal's row marks every slice this attempt made, as its inline close does. */
+  /** #5877 review M1, ALP-1006: a row whose door marks every slice it made on close does so here too (`marksEveryMadeSlice`). */
   everyMade = false,
 ): Promise<void> {
   const resent = plan.map((slice) => !slice.madeRefundId && (everyMade || cardRefundSliceFailedRefundIds(operation, slice).length > 0));
@@ -576,9 +576,27 @@ async function moveRefusedSlicesOrMarkResent(
 }
 
 /**
+ * #5877 review M1, ALP-1006: the rows whose door marks every slice it made as
+ * it closes (`settlePrePersistedCardRefundRow`) - an approved appeal's, the
+ * cancellation's and a booking edit's own-card refund. The runner's success
+ * marks them the same way, so whichever closes the row, its refund fills its
+ * own slice and never a newer row's of the same charge and amount
+ * (`attributeRecordedRefunds`). The other doors' rows are marked only for a
+ * re-send (`markResentSlices`), until their doors share the settle.
+ */
+function marksEveryMadeSlice(idempotencyKey: string): boolean {
+  return (
+    isRefundRequestRefundRecoveryKey(idempotencyKey) ||
+    idempotencyKey.startsWith(BOOKING_CANCELLATION_REFUND_RECOVERY_PREFIX) ||
+    idempotencyKey.startsWith(BOOKING_MODIFICATION_REFUND_RECOVERY_PREFIX)
+  );
+}
+
+/**
  * The recovery runner's refund of a frozen plan. Returns when Stripe made every
- * slice, each slice sent for a failed refund - and, on an approved appeal's
- * row, every slice (#5877 review M1) - marked with the refund it made
+ * slice, each slice sent for a failed refund - and, on an approved appeal's,
+ * a cancellation's or an edit's row, every slice (#5877 review M1, ALP-1006,
+ * `marksEveryMadeSlice`) - marked with the refund it made
  * (`markResentSlices`); otherwise moves what it refused to fresh keys and throws, so the
  * attempt fails and is retried (or, retries spent, dies owed).
  *
@@ -628,15 +646,15 @@ export async function refundPlanOrRetryRefusals({
   }
   const refused = refusedRefundSlices(answered);
   if (refused.length === 0) {
-    // #5877 review M1 (ALP-921): an approved appeal's row is written before Stripe answers, so another appeal's
-    // row of the same charge and amount can be raised while this refund is in flight. Marked, this refund fills
-    // this row's slice, never that newer row's (`attributeRecordedRefunds`). The other doors' rows are unchanged.
+    // #5877 review M1 (ALP-921), ALP-1006: an appeal's, a cancellation's and an edit's row are written before
+    // Stripe answers, so another appeal's row of the same charge and amount can be raised while this refund is in
+    // flight. Marked, this refund fills this row's slice, never that newer row's (`attributeRecordedRefunds`).
     // A database error here fails the attempt after Stripe has made the refund. The replay uses the same keys, so
     // no money moves twice; it spends an attempt. Swallowing the error would let the row close with its slices
     // unmarked, which is the attribution defect M1 fixed. The runner's next attempt runs the resend preflight
     // (`checkCardRefundResend`) before any send: it lists the charge's refunds and marks one found under the
     // slice's key, and a marked slice is not sent again.
-    await markResentSlices(operation, plan, answered, isRefundRequestRefundRecoveryKey(operation.idempotencyKey));
+    await markResentSlices(operation, plan, answered, marksEveryMadeSlice(operation.idempotencyKey));
     return plan[0]?.madeRefundId ?? answered[0]?.refundId ?? null;
   }
   await alertIfFirst(await moveRefusedSlicesOrMarkResent(operation, plan, answered), answered);
