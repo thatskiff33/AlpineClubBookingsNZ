@@ -106,7 +106,7 @@ helpers and count each obligation once. The deduction order is:
    credit applied to the booking is restored by its cancellation, on every
    cancel path. When the booking's credit rows hold that restore, the badge
    reads "Cancelled - Credit Returned" and its sentence says the credit went
-   back to the member's account; only with no restore does it say nothing
+   back to the member's account, in whole or in part; only with no restore does it say nothing
    needed to be returned. The booking page's Cancellation Outcome and the
    finance payments list show the restored amount beside it, whether or not
    a payment was captured. A viewer kept from the owner's credit (#3991, a

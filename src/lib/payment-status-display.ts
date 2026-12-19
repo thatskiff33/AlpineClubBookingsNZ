@@ -47,9 +47,9 @@ const CANCELLATION_CREDIT_PREFIX = "Cancellation refund for booking";
 
 const NO_ORIGINAL_PAYMENT_CAPTURED_SENTENCE =
   "No original payment was captured for this booking, so nothing needed to be returned.";
-/** True of a part restore too: the cancellation tiers applied credit as it tiers a card payment (#1164). */
+/** Says "in whole or in part": the paid cancel path tiers applied credit as it tiers a card payment (#1164). */
 const NO_PAYMENT_CREDIT_RETURNED_SENTENCE =
-  "No original payment was captured for this booking. Account credit used for it was returned to the member's account under the cancellation policy.";
+  "No original payment was captured for this booking. The account credit used for it was returned to the member's account, in whole or in part, as the cancellation policy allows.";
 /** For a viewer kept from the owner's credit: it does not say whether anything was returned. */
 const NO_ORIGINAL_PAYMENT_CAPTURED_NEUTRAL_SENTENCE =
   "No original payment was captured for this booking.";

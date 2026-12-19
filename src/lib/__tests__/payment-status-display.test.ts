@@ -12,7 +12,7 @@ import {
 const NOTHING_RETURNED_SENTENCE =
   "No original payment was captured for this booking, so nothing needed to be returned.";
 const CREDIT_RETURNED_SENTENCE =
-  "No original payment was captured for this booking. Account credit used for it was returned to the member's account under the cancellation policy.";
+  "No original payment was captured for this booking. The account credit used for it was returned to the member's account, in whole or in part, as the cancellation policy allows.";
 const NEUTRAL_SENTENCE = "No original payment was captured for this booking.";
 
 describe("getCancellationSettlementBreakdown", () => {

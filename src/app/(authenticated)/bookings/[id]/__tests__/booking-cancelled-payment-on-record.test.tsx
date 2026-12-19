@@ -355,7 +355,7 @@ describe("the rest of the booking page is told the same answer (ALP-941)", () =>
 // restore line sat with the lines only a captured payment shows.
 describe("a cancelled booking that took no payment and had its applied credit restored (ALP-1001)", () => {
   const RETURNED_SENTENCE =
-    "No original payment was captured for this booking. Account credit used for it was returned to the member&#x27;s account under the cancellation policy.";
+    "No original payment was captured for this booking. The account credit used for it was returned to the member&#x27;s account, in whole or in part, as the cancellation policy allows.";
   const RESTORED_LINE = /Previously applied credit restored \(per the cancellation\s+policy\):<\/span>\s*(<!-- -->)?\s*\$1\.00/g;
   const restore = {
     amountCents: 100,

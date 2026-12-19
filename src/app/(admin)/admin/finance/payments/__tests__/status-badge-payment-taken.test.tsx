@@ -179,7 +179,7 @@ describe("/admin/finance/payments shows credit a cancellation returned when no p
     expect(screen.getAllByText("Cancelled - Credit Returned").length).toBeGreaterThan(0);
     expect(
       screen.getAllByText(
-        "No original payment was captured for this booking. Account credit used for it was returned to the member's account under the cancellation policy.",
+        "No original payment was captured for this booking. The account credit used for it was returned to the member's account, in whole or in part, as the cancellation policy allows.",
       ).length,
     ).toBeGreaterThan(0);
     expect(screen.getAllByText(/Restored credit:\s*\$50\.00/).length).toBeGreaterThan(0);
