@@ -1,5 +1,5 @@
 <!-- #5308: this pull request's notes file, named from its head ref
-     `task/tokoroa-alpine-club-incorporated/alp-1013`. `verify` reads it only
+     `lane/alp-1013-rebuilt`. `verify` reads it only
      for a section the description lacks. pr-notes/README.md is the format. -->
 
 ## Plan Deviation
