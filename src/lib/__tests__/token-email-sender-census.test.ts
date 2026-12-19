@@ -14,22 +14,32 @@
  *   token-link email, and every registered route is built somewhere;
  * - no template may use the raw `{{token}}`, every token-link email keeps its
  *   rendered HTML out of the logs, and its link never reaches a subject;
- * - no call under `src/` but the type test gives `sendEmail`, `sendToAdmins`,
- *   `sendAdminAlertTo` or `sendUnmuteableAdminAlert` explicit type arguments,
- *   which would override the inference the `TokenLink` type check reads
- *   (#5635). The types cannot refuse that; this rule does.
+ * - every production reference to `sendEmail`, `sendToAdmins`,
+ *   `sendAdminAlertTo` or `sendUnmuteableAdminAlert` is a direct call, apart
+ *   from its declaration, an import, a re-export and `typeof` (#5635). The
+ *   `TokenLink` type check reads a direct call's arguments; explicit type
+ *   arguments, `.call`, `.apply`, `.bind`, an alias or the function passed as
+ *   a value would skip it, and the types cannot refuse those. Tests, including
+ *   the type test, are not scanned: they mock and probe the senders.
  *
+ * What it does not see, stated so nobody takes it for more than it is:
  *
- * What it does not see, stated so nobody takes it for more than it is: a path
- * held in a variable and joined later; a path joined without a leading slash
- * (`new URL("reset-password?token=" + t, base)`, `[base, "pay", t].join("/")`),
- * since the path rule is lexical; or a `templateName` passed through a
- * helper other than `sendEmail` (the chores and calendar links are built in
- * the files that call `buildTokenLink` directly, and the path rule covers
- * them); or a link built here and then sent through `html` or a string-typed
- * sender parameter under an email missing from the token-link list, since the
- * brand is checked on `templateData`, `subject`, `text`, `to` and
- * `logRecipient` only.
+ * - a path held in a variable and joined later, or a path joined without a
+ *   leading slash (`new URL("reset-password?token=" + t, base)`,
+ *   `[base, "pay", t].join("/")`), since the path rule is lexical;
+ * - a `templateName` passed through a helper other than `sendEmail` (the
+ *   chores and calendar links are built in the files that call
+ *   `buildTokenLink` directly, and the path rule covers them);
+ * - a link sent through `html` or a string-typed sender parameter, since the
+ *   brand is checked on `templateData`, `subject`, `text`, `to`,
+ *   `logRecipient` and the wrappers' `emails` only;
+ * - a property typed `any` is refused; a whole `templateData` bag or `build`
+ *   result typed `any`, or cast (for example `as never`), is not checked;
+ * - files git does not track: the census reads tracked files
+ *   (`git ls-files src`), so a new file is seen once it is added to git; CI
+ *   always sees committed files. `scripts/` and `e2e/` are not scanned;
+ *   neither calls a sender today (`e2e/helpers/mailpit.ts` names `sendEmail`
+ *   only in a comment).
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -89,18 +99,68 @@ const TOKEN_CHECKED_SENDERS = [
   "sendUnmuteableAdminAlert",
 ] as const;
 
-/**
- * An explicit type argument list on one of those senders. It overrides the
- * inference the check reads, so `sendEmail<"waitlist-offer",
- * EmailTemplateData>` would accept a link the types otherwise refuse. The
- * declarations (`function sendEmail<`) are not calls.
- */
-const EXPLICIT_SENDER_TYPE_ARGUMENTS = new RegExp(
-  `(?<!\\bfunction\\s+)\\b(?:${TOKEN_CHECKED_SENDERS.join("|")})\\s*<`,
-);
+/** One of those senders named anywhere in code, as a whole word. */
+const SENDER_NAME = new RegExp(`\\b(?:${TOKEN_CHECKED_SENDERS.join("|")})\\b`, "g");
 
-/** The type test, the one file that writes those type arguments on purpose. */
-const SEND_TYPE_TEST = "src/lib/__tests__/send-email-token-link-types.test.ts";
+/**
+ * The clauses that may name a sender without calling it: a static import, a
+ * re-export, and `const { sendEmail } = await import("@/lib/email")`.
+ */
+const NAMING_CLAUSE =
+  /\bimport\s+(?:type\s+)?\{[^}]*\}|\bexport\s+(?:type\s+)?\{[^}]*\}|\bconst\s*\{[^}]*\}\s*=\s*await\s+import\b/g;
+
+/**
+ * Every place `code` names a sender other than to call it directly (#5635).
+ *
+ * The `TokenLink` check reads the arguments of a direct call, so a sender
+ * reached any other way skips it: `.call`, `.apply`, `.bind`, an alias, the
+ * function passed as a value, or explicit type arguments, which override the
+ * inference the check reads (`sendEmail<"waitlist-offer", EmailTemplateData>`).
+ * Allowed: the name followed by `(`; its declaration (`function sendEmail`);
+ * `typeof sendEmail`; and the name in an import, re-export or dynamic-import
+ * clause, unless renamed there (`as`, `:`). `code` is the whole file with
+ * comments and strings blanked, so a line break cannot hide the next token.
+ * Returns `line: text` for each reference found.
+ */
+function nonCallSenderReferences(code: string): string[] {
+  const clauses = [...code.matchAll(NAMING_CLAUSE)].map((match) => [
+    match.index ?? 0,
+    (match.index ?? 0) + match[0].length,
+  ]);
+  const lines = code.split("\n");
+  const found: string[] = [];
+  for (const match of code.matchAll(SENDER_NAME)) {
+    const at = match.index ?? 0;
+    const before = code.slice(0, at);
+    const after = code.slice(at + match[0].length);
+    if (/^\s*\(/.test(after)) continue;
+    if (/\bfunction\s+$/.test(before) || /\btypeof\s+$/.test(before)) continue;
+    const inClause = clauses.some(([from, to]) => at >= from! && at < to!);
+    if (inClause && /^\s*[,}]/.test(after)) continue;
+    const line = before.split("\n").length;
+    found.push(`${line}: ${lines[line - 1]!.trim()}`);
+  }
+  return found;
+}
+
+/**
+ * Production references that are allowed and are not a sender: the notices
+ * `sendEmail` flag (whether publishing a notice also emails members), a
+ * boolean field that shares the function's name. Each is listed, so a sender
+ * reference added to one of these files still fails.
+ */
+const NOTICE_FLAG_REFERENCES = [
+  "src/app/api/admin/notices/[id]/route.ts:160: if (becamePublished && parsed.data.sendEmail) {",
+  "src/app/api/admin/notices/route.ts:116: if (willPublish && parsed.data.sendEmail) {",
+  "src/components/admin/notice-editor.tsx:216: sendEmail: boolean,",
+  "src/components/admin/notice-editor.tsx:241: if (sendEmail) {",
+  "src/components/admin/notice-editor.tsx:242: payload.sendEmail = true;",
+  "src/lib/admin-membership-api/notices.ts:44: sendEmail: z.boolean().optional().default(false),",
+  "src/lib/admin-membership-api/notices.ts:60: sendEmail: z.boolean().optional(),",
+  "src/lib/mcp/catalogue/membership-notices.ts:38: const NO_NOTICE_EMAIL = { sendEmail: false } as const;",
+  "src/lib/mcp/catalogue/membership-notices.ts:76: body: createNoticeSchema.omit({ sendEmail: true }),",
+  "src/lib/mcp/catalogue/membership-notices.ts:89: body: updateNoticeSchema.omit({ sendEmail: true }),",
+];
 
 /** `const NAME = "template-name"` across the tree, so a constant resolves. */
 function templateNameConstants(sources: Map<string, string>): Map<string, string> {
@@ -188,41 +248,50 @@ describe("single-use email links are built in one place", () => {
   );
 
   it(
-    "no sender call under src overrides the TokenLink check with explicit type arguments",
+    "every production reference to a sender is a direct call, so the TokenLink check reads it",
     () => {
-      const found = execFileSync("git", ["ls-files", "src"], { encoding: "utf8" })
-        .split("\n")
-        .filter((file) => /\.(ts|tsx)$/.test(file) && file !== SEND_TYPE_TEST)
-        .flatMap((file) =>
-          stripCommentsAndStrings(readFileSync(file, "utf8"))
-            .split("\n")
-            .flatMap((line, index) =>
-              EXPLICIT_SENDER_TYPE_ARGUMENTS.test(line) ? [`${file}:${index + 1}`] : [],
-            ),
-        );
-      expect(found).toEqual([]);
+      const found = productionSourceFiles().flatMap((file) =>
+        nonCallSenderReferences(stripCommentsAndStrings(readFileSync(file, "utf8"))).map(
+          (reference) => `${file}:${reference}`,
+        ),
+      );
+      expect(found).toEqual(NOTICE_FLAG_REFERENCES);
     },
     CENSUS_TIMEOUT_MS,
   );
 
-  it("recognises an explicit type argument list on each sender, and not a declaration", () => {
+  it("refuses each indirect way of reaching a sender, and allows the direct forms", () => {
+    const link = 'templateName: "waitlist-offer", templateData: { resetUrl }';
     for (const sample of [
-      'sendEmail<"waitlist-offer", EmailTemplateData>({ templateName: "waitlist-offer" })',
-      'sendEmail<"waitlist-offer", { resetUrl: string }>({})',
-      "sendToAdmins<Wide>({ templateName: n })",
-      "sendAdminAlertTo<Wide & { emails: string[] }>({ emails })",
-      "await sendUnmuteableAdminAlert <Input>({ requirement })",
+      `void sendEmail.call(undefined, { ${link} });`,
+      `void sendEmail.apply(undefined, [{ ${link} }]);`,
+      `const send = sendEmail.bind(undefined);`,
+      `const send = sendEmail;`,
+      `void viaHelper(sendEmail, { ${link} });`,
+      `void sendEmail<"waitlist-offer", EmailTemplateData>({ ${link} });`,
+      `void sendEmail\n  <"waitlist-offer", EmailTemplateData>({ ${link} });`,
+      "await sendToAdmins<Wide>({ templateName: n });",
+      "await sendUnmuteableAdminAlert\n<Input>({ requirement });",
+      'import { sendEmail as send } from "./core";',
+      'export { sendAdminAlertTo as alertTo } from "./admin-alerts-shared";',
+      'const { sendEmail: send } = await import("@/lib/email");',
+      "void sendEmail?.({ to });",
     ]) {
-      expect(EXPLICIT_SENDER_TYPE_ARGUMENTS.test(sample), sample).toBe(true);
+      expect(nonCallSenderReferences(sample), sample).toHaveLength(1);
     }
     for (const sample of [
-      "export async function sendEmail<",
-      "export async function sendToAdmins<",
-      "await sendEmail({ to, subject, html })",
-      "vi.mocked(sendAdminAlertTo).mockResolvedValue(result)",
+      `await sendEmail({ ${link} });`,
+      "await sendEmail\n(\n{ to, subject, html });",
+      "await email.sendToAdmins({ templateName });",
+      'import { sendEmail, type EmailSendOutcome } from "./core";',
+      'import {\n  sendAdminAlertTo,\n  sendToAdmins,\n} from "./admin-alerts-shared";',
+      'export { sendEmail } from "./core";',
+      'const { sendEmail, getAdminEmails } = await import("@/lib/email");',
+      "export async function sendEmail<\n  N extends string,\n>(options: Options) {}",
+      "export async function sendUnmuteableAdminAlert(input: Input) {}",
       "type Options = Parameters<typeof sendEmail>[0];",
     ]) {
-      expect(EXPLICIT_SENDER_TYPE_ARGUMENTS.test(sample), sample).toBe(false);
+      expect(nonCallSenderReferences(sample), sample).toEqual([]);
     }
   });
 

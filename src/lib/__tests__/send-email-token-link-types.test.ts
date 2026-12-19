@@ -322,7 +322,7 @@ describe("#5635: a TokenLink is accepted only in TOKEN_LINK_TEMPLATES templateDa
         html: "<p>reset</p>",
         templateName: optionalName,
         templateData: {
-          // @ts-expect-error — a name that may be omitted is sent as "unknown", so it cannot carry a TokenLink (#5635)
+          // @ts-expect-error — `N` falls back to `string` for a `string | undefined` name, and a `string` name cannot carry a TokenLink (#5635)
           resetUrl,
         },
       });
@@ -334,9 +334,22 @@ describe("#5635: a TokenLink is accepted only in TOKEN_LINK_TEMPLATES templateDa
         html: "<p>reset</p>",
         templateName: optionalTokenName,
         templateData: {
-          // @ts-expect-error — even a token-link name that may be omitted is sent as "unknown" when it is (#5635)
+          // @ts-expect-error — `N` falls back to `string` here too, not `"password-reset"`, so the `string` name refuses the TokenLink (#5635)
           resetUrl,
         },
+      });
+
+    // The two cases above never reach the `N | DefaultTemplateName` arm: `N`
+    // widens to `string`. Pinning `N` reaches it, and the arm refuses the link
+    // because the name may be omitted and then is sent as "unknown".
+    const pinnedOptionalTokenNameLink = () =>
+      // @ts-expect-error — a name that may be omitted is checked as "password-reset" | "unknown", so it cannot carry a TokenLink (#5635)
+      sendEmail<"password-reset", { resetUrl: TokenLink }>({
+        ...memberMail,
+        subject: "Reset your password",
+        html: "<p>reset</p>",
+        templateName: optionalTokenName,
+        templateData: { resetUrl },
       });
 
     expect(textLink).toEqual(expect.any(Function));
@@ -344,6 +357,7 @@ describe("#5635: a TokenLink is accepted only in TOKEN_LINK_TEMPLATES templateDa
     expect(logRecipientLink).toEqual(expect.any(Function));
     expect(optionalNameLink).toEqual(expect.any(Function));
     expect(optionalTokenNameLink).toEqual(expect.any(Function));
+    expect(pinnedOptionalTokenNameLink).toEqual(expect.any(Function));
   });
 
   it("still accepts a token-link email, an optional empty chore link, and a composed calendar block", () => {

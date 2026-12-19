@@ -1276,9 +1276,9 @@ refuse one in their data, their `build` result and their recipients.
 `src/lib/__tests__/token-email-sender-census.test.ts` fails when another file
 joins a token-link path to an origin, when a sender of one of these emails does
 not build its link with `buildTokenLink`, or when any template may use
-`{{token}}`, or when a call under `src/` outside the type test gives one of
-those four senders explicit type arguments. The census still cannot see a path
-joined without a leading slash.
+`{{token}}`, or when production code under `src/` reaches one of those four
+senders other than by a direct call. The census still cannot see a path joined
+without a leading slash.
 
 What this does not cover:
 
@@ -1289,17 +1289,25 @@ What this does not cover:
   escaped text. The app makes none of it a link, but a mail client may turn an
   address a member typed into one.
 - The type check reads `templateData`, and refuses a `TokenLink` in `subject`,
-  `text`, `to` and `logRecipient`. `html` is a plain string, and a template
-  literal that holds the link widens to `string`. A sender or template
-  function that takes a plain `string` can also carry a link the brand no
-  longer sees. A property typed `any` in `templateData` is refused.
+  `text`, `to`, `logRecipient` and the wrappers' `emails`. `html` is a plain
+  string, and a template literal that holds the link widens to `string`. A
+  sender or template function that takes a plain `string` can also carry a
+  link the brand no longer sees.
+- A property typed `any` is refused; a whole `templateData` bag or `build`
+  result typed `any`, or cast (for example `as never`), is not checked.
 - A `TokenLink` widened to `string`, or stored in a wider type first, is
   invisible to the brand. That includes `const wide: EmailTemplateData = { resetUrl }`,
   `{ link: flag ? resetUrl : fallbackString }`, and a template literal holding
   the link.
-- Explicit type arguments (`sendEmail<"waitlist-offer", EmailTemplateData>`,
-  `sendToAdmins<Wide>`) override the inference the check reads, so the types
-  accept a link through them. The census refuses them, not the types.
+- A sender reached other than by a direct call skips the type check: explicit
+  type arguments (`sendEmail<"waitlist-offer", EmailTemplateData>`), `.call`,
+  `.apply`, `.bind`, an alias, or the function passed as a value. The census
+  refuses each in production code under `src/` (tests are not scanned); the
+  types do not.
+- The census reads tracked files (`git ls-files src`), so a new file is seen
+  once it is added to git; CI always sees committed files. `scripts/` and
+  `e2e/` are not scanned; neither calls a sender today
+  (`e2e/helpers/mailpit.ts` names `sendEmail` only in a comment).
 - The link's route is not checked: `password-reset` may carry a
   `buildTokenLink("magic-login", t)` value under `resetUrl`.
 
