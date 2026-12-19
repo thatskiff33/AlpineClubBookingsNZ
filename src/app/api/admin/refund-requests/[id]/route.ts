@@ -56,7 +56,7 @@ class RefundRequestHandBackNotRaisedError extends Error {}
 
 /** ALP-921 (`INV-PAY-130`): the card refund's recovery row could not be written; thrown to roll the claim back. */
 class RefundRequestCardRefundNotRecordedError extends Error {
-  constructor(readonly cause: unknown) {
+  constructor(readonly writeError: unknown) {
     super("The approved appeal's card refund could not be recorded");
   }
 }
@@ -313,9 +313,9 @@ export async function PUT(
         return { kind: "handBackNotRaised" as const };
       }
       if (err instanceof RefundRequestCardRefundNotRecordedError) {
-        const contendedWrite = transactionContendedResponse(err.cause, "Refund appeal approval claim contended for the lock(1) budget", { context: { refundRequestId: id } });
+        const contendedWrite = transactionContendedResponse(err.writeError, "Refund appeal approval claim contended for the lock(1) budget", { context: { refundRequestId: id } });
         if (contendedWrite) return { kind: "contended" as const, response: contendedWrite };
-        logger.error({ err: err.cause, refundRequestId: id }, "Refund appeal not approved: its card refund's recovery row could not be written, so the claim was rolled back");
+        logger.error({ err: err.writeError, refundRequestId: id }, "Refund appeal not approved: its card refund's recovery row could not be written, so the claim was rolled back");
         return { kind: "cardRefundNotRecorded" as const };
       }
       // Thrown after the claim, so the claim rolls back with it.

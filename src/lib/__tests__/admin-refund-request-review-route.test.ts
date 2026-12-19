@@ -44,7 +44,7 @@ const mocks = vi.hoisted(() => ({
   createAuditLog: vi.fn(),
   loggerError: vi.fn(),
   alertPaymentRecoveryOfficers: vi.fn(),
-  settleRefundRequestCardRefundRow: vi.fn(async () => undefined),
+  settleRefundRequestCardRefundRow: vi.fn(async (..._args: unknown[]) => undefined),
 }));
 
 vi.mock("@/lib/require-recent-auth", () => ({

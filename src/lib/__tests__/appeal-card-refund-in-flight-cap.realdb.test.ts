@@ -108,8 +108,9 @@ function holdFirstRefundOf(requestId: string, status = "succeeded") {
   const calls: string[] = [];
   let held = false;
   stripeRaceHooks.refund = async (args) => {
-    calls.push(args.idempotencyKey);
-    if (!held && args.idempotencyKey.includes(requestId)) {
+    const key = args.idempotencyKey ?? "";
+    calls.push(key);
+    if (!held && key.includes(requestId)) {
       held = true;
       reachedResolve();
       await gate;
