@@ -725,10 +725,13 @@ judge_stamp_order() {
     [ -n "$added_migration" ] || continue
     # Two comparisons, and both must hold. Stamp against stamp, strictly, so
     # an equal stamp does not pass on the strength of its name. And folder
-    # name against folder name, because that is the order Prisma really
-    # applies: a stamp with an extra digit is the later STAMP and still the
-    # earlier FOLDER (a digit sorts before the underscore that ends the
-    # shorter one). Byte order under LC_ALL=C, as check 2 relies on.
+    # name against folder name, in byte order under LC_ALL=C, as check 2
+    # relies on: a stamp with an extra digit is the later STAMP and still the
+    # earlier FOLDER by byte (a digit sorts before the underscore that ends
+    # the shorter one), so it fails here. Byte order is this check's own
+    # order, not a claim about Prisma's: Prisma's CLI sorts folder names with
+    # a locale comparison, and the two agree wherever the 14-digit stamps
+    # differ (scripts/lib/migration-git-lists.sh).
     if [[ "${added_migration%%_*}" > "${newest%%_*}" && "$added_migration" > "$newest" ]]; then
       continue
     fi
@@ -765,7 +768,8 @@ case "$base_comparison" in
     echo "Migration stamp order check SKIPPED: there is no git work tree to read the base's migrations from (see the notice above)." >&2
     ;;
   ready)
-    # Sorted by folder name, as Prisma orders them, so the last is the newest.
+    # Sorted by folder name in byte order (this check's own order; see
+    # judge_stamp_order), so the last is the newest.
     newest_base_migration="$(printf '%s\n' "$base_migrations" | tail -n 1)"
     judge_stamp_order "$added_migrations" "$newest_base_migration" "${BASE_REF} (merge base ${base_sha})" ""
 
