@@ -1635,6 +1635,20 @@ describe("POST /api/admin/bookings/[id]/confirm-pending-guests", () => {
         expect(choiceReads()).toEqual([]);
       });
 
+      it("processing whose release was deferred reads nothing: the answer was never stamped on the attempt row", async () => {
+        uncaptured("processing");
+        withheldRows({ pi_1: false });
+        const contention = Object.assign(new Error("Transaction API error"), { code: "P2034" });
+        mocks.transaction.mockImplementation(async (fn: (tx: unknown) => unknown, options?: { maxWait?: number }) => {
+          if (options?.maxWait === 5_000) throw contention;
+          return fn(txClient);
+        });
+        const res = await POST(makeRequest({ notifyMember: false }), { params });
+        expect(res.status).toBe(409);
+        expect(await res.json()).not.toHaveProperty("notifyChoiceHeld");
+        expect(choiceReads()).toEqual([]);
+      });
+
       it("processing after \"notify\": reads nothing", async () => {
         uncaptured("processing");
         withheldRows({ pi_1: true });

@@ -114,8 +114,10 @@ export function settledByAnotherCaptureBody(outcome: string, held?: boolean) {
 /**
  * #5681: whether an uncaptured answer can say what the charge's own row will
  * decide when it completes, and so is read at all:
- * - processing, unless the booking is no longer this claim's (`not-ours`): the
- *   webhook's settle reads that row's flag;
+ * - processing, only once handed back (`released`): that transaction alone
+ *   stamps the charge's answer and intent on the attempt row, and the webhook's
+ *   settle reads that row's flag. A `deferred` release rolled the stamp back, so
+ *   a lookup by intent would miss the row the settle adopts by metadata;
  * - 3-D Secure, only once handed back (`released`), whose record cleared the
  *   flag (`handPaidConfirmationToMember`). Only `false` is returned: a row that
  *   still reads withheld is cleared by the member's pay door anyway.
@@ -126,7 +128,7 @@ export async function unsettledChargeChoiceHeld(
   release: SavedCardReleaseOutcome,
   read: () => Promise<boolean | undefined>,
 ): Promise<boolean | undefined> {
-  if (status === "processing" && release.kind !== "not-ours") return read();
+  if (status === "processing" && release.kind === "released") return read();
   if (status === "requires_action" && release.kind === "released") return (await read()) === false ? false : undefined;
   return undefined;
 }
