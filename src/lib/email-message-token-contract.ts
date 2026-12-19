@@ -28,6 +28,9 @@ export interface TemplateFinding {
   detail: string;
 }
 
+/** Guard 1's notes, in order, as a list: a note holding " | " is never split. */
+export type BracketAnnotationFinding = Omit<TemplateFinding, "detail"> & { notes: string[] };
+
 const TOKEN_PATTERN = /\{\{([^{}]+)\}\}/g;
 
 /**
@@ -264,15 +267,15 @@ export function extractTokens(value: string): string[] {
  */
 export function findBracketAnnotations(
   defaults: Record<string, EmailTemplateDefaults>,
-): TemplateFinding[] {
-  const findings: TemplateFinding[] = [];
+): BracketAnnotationFinding[] {
+  const findings: BracketAnnotationFinding[] = [];
   for (const [key, entry] of Object.entries(defaults)) {
     for (const field of ["defaultSubject", "defaultBody"] as const) {
       // Token braces are the only legitimate markup; anything bracketed is an
       // authoring note, because the render path has no syntax of its own.
       const notes = findBracketedSpans(entry[field]);
       if (notes.length === 0) continue;
-      findings.push({ key, field, detail: notes.join(" | ") });
+      findings.push({ key, field, notes });
     }
   }
   return findings;
