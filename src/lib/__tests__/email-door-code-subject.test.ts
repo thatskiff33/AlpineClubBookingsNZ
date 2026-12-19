@@ -9,7 +9,7 @@ import type { TokenLink } from "@/lib/email-token-links";
 // stored override puts a sensitive placeholder or literal value in a subject.
 
 const LIVE_DOOR_CODE = "97531";
-const LIVE_CHORE_LINK = "https://bookings.example.org/chores/live-bearer-token" as TokenLink;
+const LIVE_CHORE_LINK = "https://bookings.example.org/chores/live-bearer-token" as TokenLink<"chores">;
 const LIVE_QUOTE_TOKEN = "live-quote-bearer-token";
 const LIVE_QUOTE_RESPONSE_URL =
   `https://bookings.example.org/booking-requests/respond/${LIVE_QUOTE_TOKEN}`;
