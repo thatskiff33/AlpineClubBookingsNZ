@@ -207,6 +207,10 @@ async function promised(bookingId: string): Promise<number> {
   }, 120_000);
 
   async function cleanup() {
+    // The approvals' audit rows are keyed by request id, which restarts at the same `race-alp921-<n>` each time the
+    // file runs; CI runs it twice on one database (imported by the harness, and by name), so a row left behind is
+    // counted as a second approval of the same request.
+    await prisma.auditLog.deleteMany({ where: { entityId: { startsWith: PREFIX } } });
     await prisma.refundRequest.deleteMany({ where: { bookingId: { startsWith: PREFIX } } });
     await prisma.stripeDispute.deleteMany({ where: { stripeDisputeId: { startsWith: `dp_${PREFIX}` } } });
     await cleanHistories(prisma, PREFIX);
