@@ -49,7 +49,10 @@ import {
   renderEmailHtml,
 } from "@/lib/email-theme";
 
-export type { SendTemplateData, UnbrandedEmailString } from "./send-template-data";
+export type {
+  SendTemplateData,
+  UnbrandedEmailString,
+} from "./send-template-data";
 
 export type EmailSendOutcome =
   // A durable event already has a log row; FAILED rows remain owned by the
@@ -245,7 +248,10 @@ async function alertAdminsOfFailClosedWithhold(params: {
   }
 }
 
-export async function sendEmail<N extends string = "unknown", D extends EmailTemplateData = never>({
+export async function sendEmail<
+  N extends string = "unknown",
+  D extends EmailTemplateData = never,
+>({
   to,
   subject,
   html,
@@ -285,7 +291,15 @@ export async function sendEmail<N extends string = "unknown", D extends EmailTem
   // is sent exclusively by the retry worker and must carry such an identity.
   | { deferDelivery: true; idempotencyKey: string }
   | { deferDelivery?: false; idempotencyKey?: string }
-) & ({ templateName: N; templateData?: SendTemplateData<N, D> } | { templateName?: undefined; templateData?: SendTemplateData<"unknown", D> })): Promise<EmailSendOutcome> {
+) & (
+  // A TokenLink is accepted only for a TOKEN_LINK_TEMPLATES email (#5635); an
+  // omitted name is checked as the runtime default "unknown".
+  | { templateName: N; templateData?: SendTemplateData<N, D> }
+  | {
+      templateName?: undefined;
+      templateData?: SendTemplateData<"unknown", D>;
+    }
+)): Promise<EmailSendOutcome> {
   // Backstop for the render gate (#2900). Callers build `html` inside
   // `renderEmailHtml()`, so the palette is normally loaded before this line —
   // this await then costs nothing. It still matters for the renders that happen
