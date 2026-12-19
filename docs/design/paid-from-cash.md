@@ -127,8 +127,13 @@ helpers and count each obligation once. The deduction order is:
    The finance payments list derives each row's settlement facts once, in
    its service (`refundedCentsReturned`): a payment that took no money shows
    a refunded total of nothing, so its settlement chip, its settlement lines
-   and its "paid, refunded" line name no card refund. The diagnostics
-   evidence derives its settlement kind the same way.
+   and its "paid, refunded" line name no card refund. The Amount headline
+   stays the stored net; a never-paid row whose stored refunded total is
+   above zero prints "{amount} invoiced, {refunded} credited by a Xero
+   credit note; nothing paid" (`formatNeverPaidCreditNoteLine`). The
+   Refunded / Credited tile and the Settlement sort read the same returned
+   figure. The diagnostics evidence derives its settlement kind the same
+   way, and reports the stored mirror beside money returned.
 
    A stated limit, tracked as ALP-1008: a paid Internet Banking payment
    refunded on cancellation is still badged "Refunded to Card" or

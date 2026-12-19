@@ -4,6 +4,7 @@ import {
   editReviewRefundGoesBackOnCard,
   editReviewRefundIsPaidBackByHand,
   feeOwedAfterEditCents,
+  formatNeverPaidCreditNoteLine,
   formatPaidRefundedBreakdown,
   getPaymentNetOfRefundsCents,
   getRemainingRefundableCents,
@@ -159,6 +160,32 @@ describe("per-payment net and its breakdown line", () => {
   it("returns null when nothing was refunded or credited, so no caller prints the line", () => {
     const cents = (value: number) => `$${(value / 100).toFixed(2)}`;
     expect(formatPaidRefundedBreakdown(13_000, 0, cents)).toBeNull();
+  });
+
+  it("MUTATION: a never-paid payment with a stored refunded total names the Xero credit note", () => {
+    const cents = (value: number) => `$${(value / 100).toFixed(2)}`;
+    expect(
+      formatNeverPaidCreditNoteLine(
+        { amountCents: 10_000, refundedAmountCents: 2_000, paymentTaken: false },
+        cents,
+      ),
+    ).toBe("$100.00 invoiced, $20.00 credited by a Xero credit note; nothing paid");
+  });
+
+  it("prints no credit-note line when a payment was taken, or when the stored total is 0", () => {
+    const cents = (value: number) => `$${(value / 100).toFixed(2)}`;
+    expect(
+      formatNeverPaidCreditNoteLine(
+        { amountCents: 10_000, refundedAmountCents: 2_000, paymentTaken: true },
+        cents,
+      ),
+    ).toBeNull();
+    expect(
+      formatNeverPaidCreditNoteLine(
+        { amountCents: 10_000, refundedAmountCents: 0, paymentTaken: false },
+        cents,
+      ),
+    ).toBeNull();
   });
 });
 

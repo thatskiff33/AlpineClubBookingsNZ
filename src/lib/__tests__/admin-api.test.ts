@@ -671,12 +671,15 @@ describe("Admin Payments API", () => {
     expect(body.summary.netCollectedCents).toBe(
       NET_COLLECTED_SCOPE_FIXTURE.expectedNetCollectedCents
     );
-    // The refund tile is every matched row, as its hint says - the never-paid
-    // cancelled booking's $30.00 mirror refund and the never-paid live
-    // booking's $50.00 folded credit note included, though the Net Collected
-    // tile (owner review on #3811) gives both bookings nil, as it does the
-    // booking refunded its whole $120.00.
-    expect(body.summary.refundedCents).toBe(35_000);
+    // ALP-1008: the refund tile is money returned. The never-paid cancelled
+    // booking's $30.00 mirror and the never-paid live booking's $50.00 folded
+    // credit note (no captured ledger row) are not counted; 15_000 + 12_000 remain.
+    const returnedCents = NET_COLLECTED_SCOPE_PAYMENTS.filter((payment) => payment.capturedLedgerRows > 0).reduce(
+      (sum, payment) => sum + payment.refundedAmountCents,
+      0,
+    );
+    expect(returnedCents).toBe(27_000);
+    expect(body.summary.refundedCents).toBe(returnedCents);
     expect(body.summary.count).toBe(8);
     // Beside it, as at today and club-wide (owner, 7 Oct 2026).
     expect(body.summary.refundsOwedCents).toBe(
@@ -781,6 +784,117 @@ describe("Admin Payments API", () => {
     expect(body.total).toBe(1);
     expect(body.data[0].id).toBe("inside");
     expect(body.data[0].lastUpdatedAt).toBe("2026-04-20T09:00:00.000Z");
+  });
+
+  it("MUTATION: Settlement sort uses money returned, so a never-paid credit-note fold does not outrank a smaller paid refund", async () => {
+    mockedAuth.mockResolvedValue({ user: { id: "a1", role: "ADMIN", accessRoles: [{ role: "ADMIN" }] } } as any);
+
+    const neverPaid = makePaymentCandidate({
+      id: "never-paid",
+      bookingId: "b-never-paid",
+      source: "INTERNET_BANKING",
+      status: "PARTIALLY_REFUNDED",
+      amountCents: 10_000,
+      refundedAmountCents: 2_000,
+      _count: { transactions: 0 },
+      booking: { ...makePaymentCandidate().booking, id: "b-never-paid", status: "CONFIRMED" },
+    });
+    const paidRefund = makePaymentCandidate({
+      id: "paid-refund",
+      bookingId: "b-paid-refund",
+      status: "PARTIALLY_REFUNDED",
+      amountCents: 10_000,
+      refundedAmountCents: 1_000,
+      booking: { ...makePaymentCandidate().booking, id: "b-paid-refund" },
+    });
+
+    vi.mocked(prisma.payment.findMany)
+      .mockResolvedValueOnce([neverPaid, paidRefund] as any)
+      .mockResolvedValueOnce([
+        makePaymentRow({ id: "paid-refund", bookingId: "b-paid-refund", refundedAmountCents: 1_000, status: "PARTIALLY_REFUNDED" }),
+        makePaymentRow({
+          id: "never-paid",
+          bookingId: "b-never-paid",
+          source: "INTERNET_BANKING",
+          refundedAmountCents: 2_000,
+          status: "PARTIALLY_REFUNDED",
+        }),
+      ] as any);
+
+    const res = await getPayments(
+      new NextRequest("http://localhost/api/admin/payments?sortBy=settlement&sortDir=desc&page=1&pageSize=10"),
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.data.map((row: { id: string }) => row.id)).toEqual(["paid-refund", "never-paid"]);
+  });
+
+  it("MUTATION: Settlement sort sorts by what the Settlement column shows, counting issued cancellation credit once", async () => {
+    mockedAuth.mockResolvedValue({ user: { id: "a1", role: "ADMIN", accessRoles: [{ role: "ADMIN" }] } } as any);
+
+    // INV-PAY-050: the stored refunded total already holds the account credit a
+    // cancellation issued. Each row's column: card refund + account credit + restored credit.
+    function cancelledRow(
+      id: string,
+      { amountCents, refundedAmountCents, credits }: {
+        amountCents: number;
+        refundedAmountCents: number;
+        credits: Array<{ amountCents: number; description: string; type?: string; restoredFromBookingId?: string }>;
+      },
+    ) {
+      return makePaymentCandidate({
+        id,
+        bookingId: `b-${id}`,
+        status: "REFUNDED",
+        amountCents,
+        refundedAmountCents,
+        booking: { ...makePaymentCandidate().booking, id: `b-${id}`, status: "CANCELLED", creditsFromCancellation: credits },
+      });
+    }
+    const rows = [
+      // 4_000 card + 6_000 account credit + 3_000 restored = 13_000. Adding the
+      // credit rows again on top of the stored total would make it 19_000.
+      cancelledRow("split", {
+        amountCents: 10_000,
+        refundedAmountCents: 10_000,
+        credits: [
+          { amountCents: 6_000, description: "Cancellation refund for booking b-split" },
+          { amountCents: 3_000, description: "Restored credit", restoredFromBookingId: "b-split" },
+        ],
+      }),
+      // 15_000 card.
+      cancelledRow("full-card", { amountCents: 15_000, refundedAmountCents: 15_000, credits: [] }),
+      // 12_000 account credit.
+      cancelledRow("credit-only", {
+        amountCents: 12_000,
+        refundedAmountCents: 12_000,
+        credits: [{ amountCents: 12_000, description: "Cancellation refund for booking b-credit-only" }],
+      }),
+      // 11_000 card.
+      cancelledRow("small-card", { amountCents: 11_000, refundedAmountCents: 11_000, credits: [] }),
+    ];
+
+    vi.mocked(prisma.payment.findMany)
+      .mockResolvedValueOnce(rows as any)
+      .mockResolvedValueOnce(
+        rows.map((row) =>
+          makePaymentRow({
+            id: row.id,
+            bookingId: row.bookingId,
+            amountCents: row.amountCents,
+            refundedAmountCents: row.refundedAmountCents,
+            status: row.status,
+            booking: { ...makePaymentRow().booking, ...row.booking },
+          }),
+        ) as any,
+      );
+
+    const res = await getPayments(
+      new NextRequest("http://localhost/api/admin/payments?sortBy=settlement&sortDir=desc&page=1&pageSize=10"),
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.data.map((row: { id: string }) => row.id)).toEqual(["full-card", "split", "credit-only", "small-card"]);
   });
 
   it("applies member, check-in, amount, and sort filters", async () => {

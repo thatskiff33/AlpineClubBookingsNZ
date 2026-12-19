@@ -63,18 +63,26 @@ import { adminPaymentsQuerySchema, listAdminPayments } from "@/lib/admin-payment
 import PaymentsPage from "@/app/(admin)/admin/finance/payments/page";
 
 /** A $100 Internet Banking payment a credit note reduced by $20; `capturedLedgerRows` 0 means it never took money. */
-function bankPayment({ bookingStatus, capturedLedgerRows }: { bookingStatus: string; capturedLedgerRows: number }) {
+function bankPayment({
+  bookingStatus,
+  capturedLedgerRows,
+  refundedAmountCents = 2_000,
+}: {
+  bookingStatus: string;
+  capturedLedgerRows: number;
+  refundedAmountCents?: number;
+}) {
   return {
     id: "pay-1",
     bookingId: "booking-1",
     amountCents: 10_000,
     source: "INTERNET_BANKING",
     reference: null,
-    status: "PARTIALLY_REFUNDED",
+    status: refundedAmountCents > 0 ? "PARTIALLY_REFUNDED" : "PENDING",
     stripePaymentIntentId: null,
     xeroInvoiceId: null,
     xeroInvoiceNumber: null,
-    refundedAmountCents: 2_000,
+    refundedAmountCents,
     additionalAmountCents: 0,
     additionalPaymentStatus: null,
     createdAt: new Date("2026-06-15T00:00:00.000Z"),
@@ -156,6 +164,9 @@ describe("a payments-list row that took no money shows no refund beside its badg
       expect(row.queryByText(/Card refund/)).not.toBeInTheDocument();
       expect(row.queryByText(/\$100\.00 paid/)).not.toBeInTheDocument();
       expect(row.queryByText(/refunded or credited/)).not.toBeInTheDocument();
+      // ALP-1008: the headline stays the stored net, and the line says what the $20 is.
+      expect(row.getByText("$80.00")).toBeInTheDocument();
+      expect(row.getByText("$100.00 invoiced, $20.00 credited by a Xero credit note; nothing paid")).toBeInTheDocument();
     },
   );
 
@@ -165,5 +176,16 @@ describe("a payments-list row that took no money shows no refund beside its badg
     expect(row.getAllByText("Card refund").length).toBeGreaterThan(0);
     expect(row.getByText(/Card refund:\s*\$20\.00/)).toBeInTheDocument();
     expect(row.getByText("$100.00 paid, $20.00 refunded or credited")).toBeInTheDocument();
+    expect(row.queryByText(/credited by a Xero credit note/)).not.toBeInTheDocument();
+  });
+
+  it("prints no credit-note line when a never-paid payment's stored refunded total is 0", async () => {
+    const row = await renderRow(
+      bankPayment({ bookingStatus: "CONFIRMED", capturedLedgerRows: 0, refundedAmountCents: 0 }),
+    );
+
+    expect(row.getByText("$100.00")).toBeInTheDocument();
+    expect(row.queryByText(/credited by a Xero credit note/)).not.toBeInTheDocument();
+    expect(row.queryByText(/nothing paid/)).not.toBeInTheDocument();
   });
 });
