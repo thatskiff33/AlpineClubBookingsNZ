@@ -57,6 +57,12 @@ vi.mock("@/components/admin/anthropic-api-key-card", () => ({
   AnthropicApiKeyCard: () => null,
 }));
 
+// Needs the club-time provider, which this bare render does not mount; covered by
+// its own suite.
+vi.mock("../_components/record-lookups-status", () => ({
+  RecordLookupsStatus: () => null,
+}));
+
 import DiagnosticsPage from "../page";
 
 async function disclosureFor(support: "edit" | "none") {
