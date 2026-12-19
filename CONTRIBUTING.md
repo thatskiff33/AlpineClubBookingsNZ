@@ -341,13 +341,24 @@ add a justified carve-out to `knip.jsonc` rather than deleting live code:
 
 This repository is public. Every commit publishes its author and committer
 email, and history here is never rewritten, so an address on a merged commit
-stays public for good. The required `Secret scan (gitleaks)` check therefore
-refuses a pull request that adds any commit, merge commits included, whose
-author or committer email is not a GitHub noreply address: one ending in
-`@users.noreply.github.com`, or exactly `noreply@github.com`, which GitHub
-itself uses on commits it makes. Applying this to every contributor, not only
-to agents, was the choice of the lane that added the check (ALP-1007), not an
-owner decision.
+stays public for good. Please commit under a GitHub noreply address: one ending
+in `@users.noreply.github.com`, or exactly `noreply@github.com`, which GitHub
+itself uses on commits it makes. The required `Secret scan (gitleaks)` check
+looks at every commit a pull request adds, merge commits included, and warns
+about any whose author or committer email is not one. The warning does not fail
+the check and does not block the pull request. Asking this of every
+contributor, not only of agents, was the choice of the lane that added the
+check (ALP-1007), not an owner decision.
+
+The check used to fail such a pull request, and the branch was rebuilt to clear
+it. The owner has decided to stop rebuilding pull requests for this and to
+accept such commits, since the address concerned is already widely on `main`
+(owner decision, 20 Dec 2026, decision pop-up; Sekreton ALP-1019). Reporting
+the commit, rather than failing it, is the lane's design, not an owner
+decision. The check still fails when it cannot read or judge the pull request's
+commits (a missing or malformed SHA or branch name, a shallow clone, a missing
+head or base, the rule not answering), because a check that quietly checked
+nothing would be worse than none.
 
 Your noreply address is on GitHub under Settings > Emails. Set it for this
 clone:
@@ -375,11 +386,12 @@ cp scripts/ci/commit-identity-hook.sh "$hooks_dir/prepare-commit-msg" &&
   chmod +x "$hooks_dir/prepare-commit-msg"
 ```
 
-The hook is an aid; the CI check is the gate. It lets one commit through under
-any address, with a warning: one whose first line is exactly the subject
-Sekreton gives its own save of an agent's uncommitted work, so the platform
-never loses work. The CI check still refuses that commit. Both the strictness
-and this exemption are the lane's choice, not an owner decision.
+The hook is an aid, and since the CI check only warns, it is the one thing
+that stops such a commit being made. It lets one commit through under any
+address, with a warning: one whose first line is exactly the subject Sekreton
+gives its own save of an agent's uncommitted work, so the platform never loses
+work. The CI check warns about that commit too. Both the strictness and this
+exemption are the lane's choice, not an owner decision.
 
 To run the CI check on your branch before you push:
 
@@ -388,17 +400,24 @@ PR_BASE_SHA="$(git rev-parse origin/main)" PR_HEAD_SHA="$(git rev-parse HEAD)" \
 PR_BASE_REF=main PR_DEFAULT_BRANCH=main bash scripts/ci/check-pr-commit-identity.sh
 ```
 
-If the check fails:
+If the check warns:
 
 - **Not yet pushed:** set the noreply address, then make the commits again
   under it. For the last commit, `git commit --amend --reset-author --no-edit`.
-- **Already pushed:** a pushed branch is never rewritten here, by force-push or
-  any other route (`AGENTS.md` "Safety"). Build the change again on a fresh
-  branch from the base, under the noreply address, and open a new pull request
-  from it.
+- **Already pushed:** the pull request is not blocked, and nothing has to be
+  rebuilt. A pushed branch is never rewritten here, by force-push or any other
+  route (`AGENTS.md` "Safety"), so the address stays on the commits already
+  pushed. If you would rather it was not on this pull request, build the change
+  again on a fresh branch from the base, under the noreply address, and open a
+  new pull request from it. That is optional.
 
-The check lists each failing commit by short SHA and subject, and never prints
-the address: this repository's Actions logs are public too.
+If the check fails, it could not read or judge the commits (for example the
+checkout is shallow, the noreply rule did not answer, or the remedy text could
+not be printed): read its message, which names what is wrong. A shallow clone
+needs `fetch-depth: 0`.
+
+The check lists each such commit by short SHA and subject, and never prints the
+address: this repository's Actions logs are public too.
 
 ## Pull Requests
 
@@ -456,7 +475,7 @@ the owner's checklist for rebuilding it.
 | `Static analysis gate` | applied | `ci.yml` → `static-analysis` | Semgrep: four registry packs **plus** `.semgrep/rules/**` and their fixtures |
 | `Playwright E2E` | applied | `e2e.yml` → `playwright` | the browser suite: runs the accessibility fixture contract (`test:e2e:a11y-fixture`) before shard 1, runs shard 1 and fails closed unless `E2E shard (2/4)`, `(3/4)` and `(4/4)` pass (#4397; four shards since #5671) |
 | `E2E multi-lodge` | applied | `e2e.yml` → `multi-lodge` | the multi-lodge browser suite (#4397: waits for the run's image and database in a step, never `needs:`) |
-| `Secret scan (gitleaks)` | applied | `ci.yml` → `secret-scan` | on a pull request, the commits it adds (merge commits included) and the checked-out tree; on every push, `main`'s whole history and the tree (#2686, #5673). A step-level skip of the history scan on a pull request; the job always reports a real result. On a pull request it also refuses any added commit, merge commits included, whose author or committer email is not a GitHub noreply address (ALP-1007, `scripts/ci/check-pr-commit-identity.sh`; see [Commit under your GitHub noreply address](#commit-under-your-github-noreply-address)) |
+| `Secret scan (gitleaks)` | applied | `ci.yml` → `secret-scan` | on a pull request, the commits it adds (merge commits included) and the checked-out tree; on every push, `main`'s whole history and the tree (#2686, #5673). A step-level skip of the history scan on a pull request; the job always reports a real result. On a pull request it also warns about, and does not block on, any added commit, merge commits included, whose author or committer email is not a GitHub noreply address; it still fails when it cannot read the commit range (ALP-1007, ALP-1019, `scripts/ci/check-pr-commit-identity.sh`; see [Commit under your GitHub noreply address](#commit-under-your-github-noreply-address)) |
 | `Image security gate (Trivy CRITICAL)` | applied | `ci.yml` → `docker-image-security` | CRITICAL image vulnerabilities. HIGH stays advisory (#2686). On a pull request it builds and scans only when dependencies, `patches/`, the Dockerfile, a compose file, `.dockerignore`, `.trivyignore` or the workflow changed; every push scans (#4425, owner decision). The same job checks that the browser bundle carries the version and not the nonce seed, so a change to `next.config.ts`, `src/instrumentation-client.ts`, `src/lib/app-version.ts` or the release-nonce modules also builds it on a pull request (#5262). The full list is `CHANGE_SCOPES.image` in `scripts/ci/change-scope.mjs` |
 | `Dependency audit` | applied | `ci.yml` → `dependency-audit` | `pnpm audit --audit-level=high`. Split out of `verify` (#2946), where a failing audit skipped lint, the ratchet, `prisma generate`, typecheck, knip, `pnpm test` and the build on every branch (#2945) |
 

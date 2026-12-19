@@ -24,17 +24,18 @@
 #
 # so a `pre-commit` or `pre-merge-commit` copy would add nothing.
 #
-# AN AID, NOT THE GATE. Anyone can switch hooks off (for example with
-# `core.hooksPath`), and the required CI check (`check-pr-commit-identity.sh`)
-# is the gate. One exemption exists so the platform never loses work: when the
-# identity is not noreply AND the message's first line is exactly
+# AN AID, AND THE CI CHECK ONLY REPORTS. Anyone can switch hooks off (for
+# example with `core.hooksPath`). Since ALP-1019 the required CI check
+# (`check-pr-commit-identity.sh`) warns about a commit under another address and
+# no longer fails the pull request, so this hook is the only thing that stops
+# such a commit being made. One exemption exists so the platform never loses
+# work: when the identity is not noreply AND the message's first line is exactly
 # `SEKRETON_WIP_SUBJECT` below, the subject Sekreton gives its own save of an
 # agent's uncommitted changes, the commit goes through with a loud warning
 # instead of being refused. How Sekreton makes that commit is not established;
-# if it named its own identity, a refusal could lose the work, which is worse
-# than a red CI check. The exemption is the lane's choice, not an owner
-# decision. The CI check still refuses such a commit, and the branch is then
-# rebuilt on a fresh branch.
+# if it named its own identity, a refusal could lose the work. The exemption is
+# the lane's choice, not an owner decision. The CI check still warns about such
+# a commit; it does not fail the pull request.
 #
 # WHAT IT CHECKS. The author and the committer email exactly as git will write
 # them, read with `git var GIT_AUTHOR_IDENT` and `git var GIT_COMMITTER_IDENT`,
@@ -43,7 +44,7 @@
 # reason. The message never prints the address: sandbox logs can be public.
 #
 # STATED LIMITS, measured in git 2.56; the CI check reads the commits
-# themselves and refuses each of these:
+# themselves and warns about each of these:
 #   * a clean cherry-pick (or rebase) that git commits itself keeps the picked
 #     commit's ORIGINAL author, and `git var` reports the configured one there,
 #     so a commit picked from work under another address passes. With
@@ -60,7 +61,7 @@
 # `check-pr-commit-identity.test.ts` run one table of cases through both.
 
 # The first line Sekreton gives its own commit of an agent's uncommitted work
-# (see "AN AID, NOT THE GATE"). Compared exactly: no prefix, no case folding.
+# (see "AN AID, AND THE CI CHECK ONLY REPORTS"). Compared exactly: no prefix, no case folding.
 SEKRETON_WIP_SUBJECT='WIP: uncommitted agent changes (Sekreton)'
 
 # A GitHub noreply address: `<anything>@users.noreply.github.com` (GitHub's
@@ -139,9 +140,9 @@ pass_platform_save_or_refuse() {
     cat >&2 << EOF
 commit-identity guard: WARNING. $1, but this commit is going through: it is the
 platform's own save of uncommitted work ('$SEKRETON_WIP_SUBJECT'), and refusing
-it could lose that work. The required CI check will refuse a pull request that
-holds this commit; the branch must then be rebuilt on a fresh branch under a
-noreply address, never rewritten.
+it could lose that work. The required CI check will warn about a pull request
+that holds this commit, but does not fail it, so the branch need not be rebuilt
+(it is never rewritten).
 EOF
     exit 0
   fi
