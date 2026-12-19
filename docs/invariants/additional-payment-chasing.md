@@ -18,7 +18,11 @@ Every heading below whose whole text is an `INV-*` ID defines that invariant. ID
 are permanent: never renumbered, never reused. **The text under each ID is a
 verbatim move from the source document and must not be reworded in place** —
 only the ID heading lines and the bracketed cross-file `[INV-*]` pointers
-registered in the PR were added.
+registered in the PR were added. Entries compacted under #4990 are the
+exception: each keeps the rule, the code that enforces it and a link, and the
+passages removed from it are archived as comments on the deciding issue it
+cites. Do not restore that text; [`WORD_BUDGETS.md`](WORD_BUDGETS.md) holds each
+entry to its length.
 
 ## Additional-payment chasing (#2350), request holds and refund settlement
 
@@ -44,62 +48,40 @@ admin surface showed one. These rules now hold:
 
 ### INV-ADDPAY-023
 
-- **Who may PAY one.** The member-facing surfaces use a second, deliberately
-  wider list, `ADDITIONAL_PAYABLE_BOOKING_STATUSES` — the owed list plus
-  `PAYMENT_PENDING`, which the owed list drops only to keep the two admin queue
-  counts summable. Both surfaces that can move money gate on it: the booking
-  page's `AdditionalPaymentCard` and
+- **Who may PAY one.** The member-facing surfaces use a second, wider list,
+  `ADDITIONAL_PAYABLE_BOOKING_STATUSES`: the owed list plus `PAYMENT_PENDING`.
+  Both surfaces that can move money gate on it: the booking page's
+  `AdditionalPaymentCard` and
   `GET /api/bookings/[id]/additional-payment-secret`. The member dashboard's
-  owed total is scoped instead by its own query (`ACTIVE_BOOKING_STATUSES` +
-  `COMPLETED`), wider again. **Every one of them excludes CANCELLED and
-  BUMPED**, and that is the invariant: a member is never shown, and can never
-  complete, a card payment for a booking the club has stopped counting.
-  Enforcement is not cosmetic — cancellation marks the additional intent
-  `FAILED` without zeroing the amount, and the booking cancel asks Stripe to cancel
-  only an intent that was still *outstanding*, so an intent that had already
-  failed (a declined card) stays confirmable at Stripe. Before this gate the
-  owner of a cancelled booking could open it, be offered "pay this
-  extra", fetch a live client secret and complete the charge; the late-capture
-  backstop (#1350) auto-refunded and alerted, but the member had still been
-  charged for a booking that no longer existed. A credit-paid card ask
+  owed total uses its own, wider query (`ACTIVE_BOOKING_STATUSES` +
+  `COMPLETED`). **Every one of them excludes CANCELLED and BUMPED**, the
+  invariant: a member is never shown, and can never complete, a card payment for
+  a booking the club has stopped counting. A credit-paid card ask
   ([INV-PAY-047]) is raised only on these statuses.
 
   **The rule is about a RETIRED OBLIGATION, of which a cancelled booking is one
   case and a SUPERSEDED ask is the other (#3340).** A booking edit that raises a
   new extra retires the extra before it: minting the replacement ADDITIONAL
   PaymentIntent queues every other outstanding one on that payment for
-  cancellation, a declined one included (#4422). Until #3340 the cancellation was only *enqueued* for the
-  five-minute recovery cron, so the retired intent stayed confirmable — measured
-  at 4 minutes 5 seconds in the live case, and a member's card confirm landed
-  inside it. The same shape as a cancelled booking, and the same harm: a member
-  charged against an obligation the club had already withdrawn.
+  cancellation, a declined one included (#4422).
 
-  Three things close it; each alone leaves the charge possible. The cancellation
-  is attempted SYNCHRONOUSLY at mint, before the new client secret is returned,
-  with the enqueued operation kept as the durable backstop for a provider
-  failure. The secret route returns the INTENT'S own amount and id, so the
-  figure a member reads and the intent the button confirms cannot come from
-  different places. And `<Elements>` is keyed on the client secret, because
-  Stripe treats `options.clientSecret` as immutable after mount — without the
-  key a changed secret rebinds nothing and the mounted form goes on confirming
-  the intent it was born with.
+  All three of these are required. The cancellation is attempted SYNCHRONOUSLY
+  at mint, before the new client secret is returned. The secret route returns
+  the INTENT'S own amount and id. And `<Elements>` is keyed on the client
+  secret.
 
   **"Cancelled at mint" is BEST-EFFORT, and the queued operation is the durable
-  guarantee.** The immediate attempt cannot run when the recovery row is not
-  claimable — most often because a FIRST cancel attempt failed and left it in a
-  five-minute backoff, which is the window the live incident was measured in. The
-  retired intent then stays confirmable until the cron reaches it, and a capture
-  landing in that window is caught by the compensating refund below rather than
+  guarantee**, including for a provider failure. When the recovery row is not
+  claimable, the retired intent stays confirmable until the cron reaches it, and
+  a capture in that window is caught by the compensating refund below, not
   prevented. Every declined immediate attempt is logged with the intent it left
-  live, so such a charge can be explained, not investigated from scratch.
+  live.
 
-  When a capture lands on a retired intent anyway, the refund that follows is
-  announced once per recovery row (#4690):
-  a `booking.payment.superseded_payment_refunded` audit row, a REFUNDED
+  A refund of a capture on a retired intent is announced once per recovery row
+  (#4690): a `booking.payment.superseded_payment_refunded` audit row, a REFUNDED
   `BookingEvent` (discriminated so the cancellation narrative never reads it as
   a settlement clause), an email naming what came back and what is still
-  owing, and an admin alert. Before #3340 Stripe's receipt was the entire
-  notice ([INV-PAY-047]).
+  owing, and an admin alert ([INV-PAY-047]).
 
 ### INV-ADDPAY-024
 
@@ -386,25 +368,24 @@ attending (#1101): a tokenized
 public page (hash-stored, rotated per reminder email) applies identity-only
 name updates through the same price-preserving machinery as quoted-booking
 edits, and the explicit confirmation is stored on the booking request.
+
 The booking's owning contact is an admin decision taken where the owner is
 first materialised — a capacity hold, or approval when no hold exists (#1255):
-the admin either creates a new non-login `NON_MEMBER`/`SCHOOL` contact or maps
-the request onto an existing non-login `NON_MEMBER`/`SCHOOL` contact, and
-mapping reuses that contact's Xero contact instead of spawning a duplicate. A
-booking request is never mapped onto a `canLogin:true` member, a held request's
-owner stays fixed until the hold is released (an admin **Release hold** action
-cancels the `AWAITING_REVIEW` held booking through the shared cancel path,
-freeing the beds and re-enabling the contact choice). Because this is an admin
-re-mapping rather than a requester cancellation, the release suppresses the
-customer "booking cancelled" email (`cancelBooking`'s
-`suppressCustomerNotification` option — the detach/reconcile/audit still run),
-and it deliberately does **not** revoke the requester's quote response token:
-the link stays active, so the admin is warned to re-send a fresh quote after
-re-mapping. Releasing a hold (and declining a held request) refuses with HTTP
-409 if acceptance won the race, including an `ACCEPTED` request whose held
-booking remains `AWAITING_REVIEW`, or if the hold already converted
-(`cancelBooking`'s `requireRequestHold` guard, #1406). A just-accepted booking is never
-cancelled and its payment links never revoked out from under the requester.
+a new non-login `NON_MEMBER`/`SCHOOL` contact, or a mapping onto an existing
+non-login `NON_MEMBER`/`SCHOOL` contact, which reuses that contact's Xero
+contact. A booking request is never mapped onto a `canLogin:true` member. A held
+request's owner stays fixed until the hold is released: an admin **Release
+hold** cancels the `AWAITING_REVIEW` held booking through the shared cancel
+path, freeing the beds and re-enabling the contact choice. The release
+suppresses the customer "booking cancelled" email (`cancelBooking`'s
+`suppressCustomerNotification` — the detach/reconcile/audit still run) and
+does **not** revoke the requester's quote response token, so the admin is
+warned to re-send a fresh quote after re-mapping. Releasing a hold (and
+declining a held request) refuses with HTTP 409 if acceptance won the race,
+including an `ACCEPTED` request whose held booking remains `AWAITING_REVIEW`,
+or if the hold already converted (`cancelBooking`'s `requireRequestHold` guard,
+#1406): a just-accepted booking is never cancelled and its payment links never
+revoked.
 
 ### INV-ADDPAY-010
 
@@ -421,42 +402,37 @@ the hold).
 
 A DECLINED request is untouchable by every other actor. In the SAME transaction
 as the `DECLINED` claim, the decline retires any outstanding `SENT` quote
-(`SENT` -> `SUPERSEDED`; `SUPERSEDED` = admin retired it, distinct from a
+(`SENT` -> `SUPERSEDED`, the admin-retired status, distinct from a
 requester-cancel `CANCELLED`). Because `loadSentQuoteByToken` requires
 `status === SENT`, that retirement alone `409`s all four requester quote actions
 (accept / modify / query / cancel) on a still-live link, and the pre-expiry
-reminder cron (which selects only `SENT` quotes) skips the declined request
-instead of nudging it. As defence-in-depth against a request finalised between a
-requester POST's token load and its write, acceptance and the modify/query
-re-status each claim the exact `SENT` quote and `QUOTE_SENT` request under the
-global lock (#3415): a late accept or modify/query `409`s (no new booking,
-Payment, or PaymentLink; no resurrection to
-`MODIFICATION_REQUESTED`/`QUERY_PENDING`). Approve's `convertedBookingId`
-idempotency returns the one existing booking (#1232). Per-teacher hut-leader
-records, when the booking's lodge ticks teachers (#3819), are always created fresh.
-The held owner is
-re-validated at officer approval's conversion:
-if a previously mapped contact is no longer a valid non-login contact by then
-(login enabled, archived, deactivated, role changed), the
-approval still succeeds — a fresh non-login contact is substituted and both a
-durable admin-attention audit row (`booking_request.owner_substituted`) and an
-active `admin-owner-substitution` admin email alert (gated by the
-`adminXeroSyncError` preference, F20 residual #2 / #1377) are raised post-commit
-so the substituted Xero contact can be reconciled. When the Xero module is off, the
-manual-invoice admin notification names the resolved booking owner (the mapped
-contact when mapped), not the raw request school/contact.
-Headcount or tier changes still go through the admin re-quote flow, and
-unconfirmed lists inside the prompt window surface on the stuck-state
-dashboard. Standard edit paths (batch
-modify, date change, guest add, single-guest removal, and the modify-quote
-preview) refuse such bookings rather than silently repricing every guest at
-season rates — the change is made by re-pricing or issuing a revised quote
-from the booking request. The one exception (#1099) is identity-only edits:
-guest name fixes never run the pricing engine — stored totals, per-guest
-prices, and night rows are echoed back unchanged on every booking, quoted or
-not — so they pass the block, and quoted bookings are additionally exempt
-from the paid-name lock (renaming placeholder students after the school has
-paid its invoice is the intended workflow).
+reminder cron, selecting only `SENT` quotes, skips it.
+Acceptance and the modify/query re-status each also claim the exact `SENT`
+quote and `QUOTE_SENT` request under the global lock (#3415), so a late accept
+or modify/query `409`s (no new booking, Payment, or PaymentLink; no
+resurrection to `MODIFICATION_REQUESTED`/`QUERY_PENDING`). Approve's
+`convertedBookingId` idempotency returns the one existing booking (#1232).
+Per-teacher hut-leader records, when the booking's lodge ticks teachers
+(#3819), are always created fresh.
+
+Officer approval's conversion re-validates the held owner: if a mapped contact
+is no longer a valid non-login contact (login enabled, archived, deactivated,
+role changed), approval still succeeds with a fresh non-login contact
+substituted, and both a durable admin-attention audit row
+(`booking_request.owner_substituted`) and an active `admin-owner-substitution`
+admin email alert (gated by `adminXeroSyncError`, #1377) are raised post-commit.
+With the Xero module off, the manual-invoice admin notification names the
+resolved booking owner (the mapped contact when mapped), not the raw request
+school/contact.
+
+Headcount or tier changes go through the admin re-quote flow, and unconfirmed
+lists inside the prompt window surface on the stuck-state dashboard. Standard
+edit paths (batch modify, date change, guest add, single-guest removal, and the
+modify-quote preview) refuse such bookings; the change is made by re-pricing or
+a revised quote from the booking request. The one exception (#1099) is
+identity-only edits: guest name fixes never run the pricing engine on any
+booking, so they pass the block; quoted bookings are also exempt from the
+paid-name lock.
 
 ### INV-ADDPAY-012
 
@@ -539,62 +515,45 @@ late-change fee bills Xero the SIGNED components on one supplementary invoice
 (#1356): a negative price-adjustment line beside the positive fee line, so the
 invoice total and the payment recorded against the Stripe clearing account
 both equal the net the member was actually charged — the same net the
-additional Stripe PaymentIntent captured. The negative line posts to the
-`hutFeeRefunds` account mapping, like every other give-back (a club that
-prefers a single ledger line maps `hutFeeRefunds` to the same code as
-`hutFeesIncome`); positive lines stay on `hutFeesIncome`. Clamping the negative component
-would over-record income and Stripe-bank receipts by the dropped reduction
-and break bank reconciliation. A supplementary invoice exists only for a
-positive net; a mixed-sign edit whose net is zero or negative settles through
-the modification credit-note paths, and both the outbox enqueue and the
-executor refuse (skip, replay-safely) rather than gross-bill the fee. The
-booking-vs-Xero repair pass applies the same rule: it verifies supplementary
-invoices against the modification net and queues missing ones with the signed
-components. On the credit-note side the repair pass sizes by STORED evidence
-(#1427): abs(net) is only an upper bound, because the primary path caps the
-credit at the policy-limited settlement the modification row cannot
-reconstruct. Queue actions and the amount-evidence expectation prefer the
-resolved note's own enqueue payload (then oldest-first — the first enqueue
-is the primary-path settlement decision; CANCELLED attempts rank last), and
-replaying that amount rebuilds the identical amount-embedding correlation
-key, so the local outbox dedup holds and a recent attempt that already
-reached Xero dedups within Xero's idempotency window — then link metadata,
-then executed note totals, then (last resort) a bare legacy payload.
-Operation evidence, object resolution, and blocking detection are all
-discriminated by the operation's queue-type hint: the immutable `queueType`
-COLUMN (#1347), then the payload's own name, then the correlation-key
-segment — decisive for the pre-column executed ledger, whose payloads were
-overwritten at dispatch before the column backfill copied them. An
-account-credit-note op beside the invoice-applied note (same
-entityType/operationType) therefore never sizes, resolves as, blocks, or
-pollutes the mismatch evidence of the invoice-applied note — in the
-worst case that confusion allocated the member's UNAPPLIED account-credit
-note against the already-paid primary invoice (double-refund exposure). A
+additional Stripe PaymentIntent captured. The negative component is never
+clamped. It posts to the `hutFeeRefunds` account mapping, like every other
+give-back (a club that prefers a single ledger line maps `hutFeeRefunds` to the
+same code as `hutFeesIncome`); positive lines stay on `hutFeesIncome`. A
+supplementary invoice exists only for a positive net; a mixed-sign edit whose
+net is zero or negative settles through the modification credit-note paths,
+and both the outbox enqueue and the executor refuse (skip, replay-safely)
+rather than gross-bill the fee. The booking-vs-Xero repair pass applies the
+same rule: it verifies supplementary invoices against the modification net and
+queues missing ones with the signed components.
+
+On the credit-note side the repair pass sizes by STORED evidence (#1427):
+abs(net) is only an upper bound. Queue actions and the amount-evidence
+expectation prefer the resolved note's own enqueue payload (oldest-first;
+CANCELLED attempts rank last), whose replay rebuilds the identical
+amount-embedding correlation key, so it dedups locally and within Xero's
+idempotency window — then link metadata, then executed note totals, then (last
+resort) a bare legacy payload. Operation evidence, object resolution, and
+blocking detection are all discriminated by the queue-type hint: the immutable
+`queueType` COLUMN (#1347), then the payload's own name, then the
+correlation-key segment. An account-credit-note op beside the invoice-applied
+note (same entityType/operationType) therefore never sizes, resolves as,
+blocks, or pollutes the mismatch evidence of the invoice-applied note. A
 net-negative modification positively settled by an account credit note (link
-role or executed op hint) is complete as-is: it has no invoice-applied note
-to repair and produces no finding. A
-stored amount outside (0, abs(net)] is ignored as inconsistent, so an
-over-sized note still flags against abs(net); the deliberate limit of
-evidence-first is that a wrongly-enqueued amount INSIDE the range reads as
-the app's recorded decision and reports clean — the alternative (flagging
-every non-abs(net) note) drowned real drift in a false positive on every
-policy-tiered booking. When no stored evidence exists and the payment has
-captured money (by aggregate status or a captured transaction row), BOTH the
-missing-note queue and the missing-allocation queue become manual-review
-findings instead of auto-applying abs(net); auto-queueing abs(net) remains
-correct only for the no-captured-payment case, where the full delta is a
-pure bookkeeping correction (#1015). A live-but-not-retryable credit-note or
-allocation operation surfaces as blocked rather than silence (and a
-FAILED-unretryable one says so, not "pending"). The manual retry stack replays the operation's STORED amounts
-first (the #1354 queued-payload-first rule): the Xero idempotency key embeds
-the amounts, so replaying the enqueued values keeps the retry deduplicable
-against the original attempt, preserves a policy-limited credit-note
-settlement the modification row does not record, and lets the enqueue-time
-`queueType` distinguish an unapplied account-credit note from an
-invoice-applied one. Only fully-legacy rows fall back to the signed
-modification record — a rebuilt supplementary invoice keeps its reduction and
-a rebuilt credit note refunds the absolute net, never the absolute price
-component alone (which would over-credit by the fee).
+role or executed op hint) is complete as-is and produces no finding. A stored
+amount outside (0, abs(net)] is ignored as inconsistent, so an over-sized note
+still flags against abs(net); a wrongly-enqueued amount INSIDE the range reads
+as the app's recorded decision and reports clean. When no stored evidence
+exists and the payment has captured money (by aggregate status or a captured
+transaction row), BOTH the missing-note queue and the missing-allocation queue
+become manual-review findings instead of auto-applying abs(net), which stays
+only for the no-captured-payment case (#1015). A live-but-not-retryable
+credit-note or allocation operation surfaces as blocked rather than silence (a
+FAILED-unretryable one says so, not "pending"). The manual retry stack replays
+the operation's STORED amounts first (#1354), so the retry stays deduplicable,
+keeps a policy-limited credit-note settlement, and keeps the enqueue-time
+`queueType`. Only fully-legacy rows fall back to the signed modification record
+— a rebuilt supplementary invoice keeps its reduction and a rebuilt credit note
+refunds the absolute net, never the absolute price component alone.
 
 ### INV-ADDPAY-018
 
@@ -707,58 +666,17 @@ is never cleared. Two consequences follow, and both are load-bearing:
 
 - **A fixture carrying `deletedAt` beside a live status models a shape
   production cannot emit.** Deletion is not an orthogonal "archived" flag layered
-  over any status, which is what the schema shape alone would suggest.
+  over any status.
 - **Most booking routes refuse a deleted booking only INCIDENTALLY**, through a
   status gate that excludes `CANCELLED` rather than through any deletion check.
-  A sweep of all 27 exported methods under `src/app/api/bookings/[id]/**` (#2674)
-  found, **before** the guards added by that issue: **4** consulting `deletedAt`
-  directly (`additional-payment-secret` GET, `requested-room/options` GET,
-  `send-guest-payment-link` POST, `[id]` DELETE); **17** methods refusing a
-  deleted booking only via some other guard; **4** genuinely reaching a write
-  (`confirm-modification-payment` POST, `guests/[guestId]/consent` POST,
-  `exception-requests/[requestId]` PATCH, `refund-request` POST); and **2**
-  read-only GETs that check nothing and will serve a deleted booking's data to
-  its own owner (`change-requests`, `refund-request`).
-  4 + 17 + 4 + 2 = 27. **After** the guards — `arrival-time` PUT and DELETE,
-  `refund-request` POST, and the `booking: { deletedAt: null }` relation filter
-  inside `cancelModificationExceptionRequest` — the split is **8** direct,
-  **15** incidental, **2** still reaching a write, and the same **2** unguarded
-  reads.
-
-  **After #2700 the split is 11 / 15 / 1 / 0 = 27**, re-measured by enumerating
-  all 27 methods rather than by adjusting the arithmetic. #2700 closed the
-  consent write and both reads, so: **11** consult `deletedAt` directly **and
-  refuse** (the 8 above, plus `guests/[guestId]/consent` POST through
-  `member-guest-consent-service.ts`, plus `change-requests` GET and
-  `refund-request` GET); **15** refuse only incidentally, unchanged, because
-  #2700 touched none of them; **1** consults `deletedAt` directly and
-  **deliberately writes anyway** (`confirm-modification-payment` POST — see
-  `INV-ADDPAY-036`); and **0** unguarded reads remain.
-
-  **The first and third categories are both "consults `deletedAt`", and they
-  are split on what the route then DOES**, so the partition stays disjoint and
-  still sums to 27. Counting "routes that consult `deletedAt`" gives **12**, not
-  11, and a reader who adds the categories expecting that number will think one
-  is missing. The distinction is the point: consulting the column is not the
-  same act as refusing on it, which is the same lesson `INV-ADDPAY-031` records
-  about `send-guest-payment-link`.
-
-  So "this route is safe" is not the same claim as "this route checks",
-  and a change to a status rule can uncover a write nobody meant to expose. Any
-  NEW booking-scoped write should carry the guard explicitly rather than inherit
-  the coincidence.
-
-  Two earlier revisions of this paragraph were wrong, and both errors are worth
-  naming because each would have sent someone to the wrong place. The first said
-  15 rather than 17 incidental and omitted the reads entirely, so its figures
-  summed to 23 and four methods went unaccounted for. The second counted
-  `cancel-preview` GET among the unguarded reads: it is not one. That route
-  rejects any status outside `PENDING`/`PAYMENT_PENDING`/`CONFIRMED`/`PAID` with
-  a `400` before it builds any payload, and by the first clause of this invariant
-  a soft-deleted booking is always `CANCELLED` — so it refuses every deleted
-  booking, unconditionally, and returns no booking data. It is an incidental
-  refusal, which is exactly the category this invariant exists to distinguish
-  from a real check.
+  Consulting `deletedAt` is not the same act as refusing on it:
+  `confirm-modification-payment` POST consults it and deliberately writes anyway
+  (`INV-ADDPAY-036`), and `INV-ADDPAY-031` records the same lesson about
+  `send-guest-payment-link`. So "this route is safe" is not the same claim as
+  "this route checks", and a change to a status rule can uncover a write nobody
+  meant to expose. Any NEW booking-scoped write should carry the guard
+  explicitly rather than inherit the coincidence. The per-route census of
+  `src/app/api/bookings/[id]/**` is on #2674 and #2700.
 
 ### INV-ADDPAY-031
 
@@ -845,53 +763,35 @@ club email lands on (#5266, owner decision 20 Nov 2026), both rendering
   Officer or read-only admin not on the booking gets the plain `notFound()`; a
   Full Admin keeps the record view.
 - **The delegate consent page**, for the consent target or the family adult the
-  delegate rule accepts. The delegate learns nothing new: the consent POST
-  already tells them this sentence (`INV-ADDPAY-035`).
+  delegate rule accepts.
 
 Everybody else — another member, a forwarded link, a guessed id — gets the
 page's plain "not found", by the same database reads as an id that never
 existed. A signed-out visitor is sent to sign in first. Deleted drafts are
 hard-deleted and stay "not found" for everyone.
 
-**Enforced.** `src/lib/__tests__/deleted-booking-refusal-callers.test.ts` fails
-on any other importer of the module or the component, and asserts per surface
-that the sentence sits below that surface's authorisation check.
-`booking-detail-entry.test.ts` and `member-guest-delegate-page.test.ts` pin the
-identical reads and answer for "never existed" and "removed, not yours".
+**Enforced** by `deleted-booking-refusal-callers.test.ts`
+(no other importer of the module or the component; the sentence below each
+surface's authorisation check), and by `booking-detail-entry.test.ts` and
+`member-guest-delegate-page.test.ts` (identical reads and answer for "never
+existed" and "removed, not yours").
 
-**This departs from `INV-ADDPAY-031`'s byte-identical-body half on purpose.**
-Disclosing that a record existed and is gone is normally an oracle. It is not
-one here because **the sentence sits after the authorisation check** on all
-five: to see it you must already be the guest, an accepted delegate for them,
-the owner, or (on the APIs) an admin. Disclosure to somebody already entitled
-to the record is not an oracle. The ordering half has no exception.
+**This departs from `INV-ADDPAY-031`'s byte-identical-body half on purpose**:
+on all five **the sentence sits after the authorisation check**, so only
+somebody already entitled to the record sees it (the guest, an accepted
+delegate for them, the owner, or on the APIs an admin). The ordering half has
+no exception.
 
-**Why say anything at all.** "Booking not found" is a dead end that reads as a
-fault; "cancelled or removed" is an explanation the reader can act on, which is
-what the owner asked for somebody arriving from an old club email.
+**The sentence never carries who deleted the booking, nor the booking owner's
+name.**
 
-**What the sentence must NOT carry, and both exclusions are load-bearing:**
+**The status stays 404, not 410**, for every role including a Full Admin; the
+record-viewing exemption on `bookings/[id]/page.tsx` belongs to the page, not
+to the APIs beneath it.
 
-- **Who deleted it.** The guest does not need it, the system cannot always
-  assert it accurately, and naming an actor invites the reader to wonder whether
-  somebody made a mistake.
-- **The booking owner's name.** That would leak a member's identity on a booking
-  the club has deleted. "Contact the club" costs the reader nothing.
-
-**The status stays 404, not 410.** 404 is what `INV-ADDPAY-031` already fixed
-across this route folder and what every existing client treats as "gone"; the
-decision changed the BODY, not the status. It is uniform for every role
-including a Full Admin — the record-viewing exemption on `bookings/[id]/page.tsx`
-belongs to the page, not to the APIs beneath it.
-
-**A route may carry both bodies at once, and `refund-request` does.** Its POST
-keeps the byte-identical `Booking not found` settled by #2674; its GET carries
-this sentence. That is not drift: both sit after the same 403, so the one person
-who can see either learns the same fact from both. Pinned by "answers a
-DIFFERENT body from the POST on the very same deleted booking" in
-`src/app/api/bookings/[id]/refund-request/__tests__/route-deleted-booking.test.ts`,
-so a later reader who notices the difference finds it asserted rather than
-accidental.
+**`refund-request` carries both bodies**: its POST keeps the byte-identical
+`Booking not found` settled by #2674, its GET this sentence, both after the
+same 403, pinned in `refund-request/__tests__/route-deleted-booking.test.ts`.
 
 ### INV-ADDPAY-035
 
@@ -900,13 +800,8 @@ either arm** (#2700, owner decision 10 Aug 2026, superseding the first bullet of
 `INV-ADDPAY-032`). `respondToMemberGuestConsent` refuses with 404 and
 `INV-ADDPAY-034`'s shared sentence. Nothing is recorded: no status claim, no bed
 reconcile, no hosting-queue drain, no audit entry, and **no email to the booking
-owner** about a record the club has deleted.
-
-Both arms needed closing, and the APPROVE arm was the more direct of the two: it
-took its claim having read neither `status` nor `deletedAt`, because the booking
-was loaded only to pick a lodge lock. The DECLINE arm additionally recorded a
-BLOCKED response outside the transaction it rolls back — the refusal now lands
-before that transaction is opened, so that path is unreachable too.
+owner** about a record the club has deleted. The refusal lands before the
+DECLINE arm's transaction is opened, so no BLOCKED response is recorded either.
 
 **The guard is asserted TWICE and both are required.** An unlocked pre-read
 produces the right answer cheaply and keeps the refusal out of the transaction;
@@ -916,12 +811,10 @@ deletion committing between the two reads is serialised behind the consent
 transaction and seen by the locked read. Removing either one fails a named test
 in `src/lib/__tests__/member-guest-consent-deleted-booking.test.ts`.
 
-**The guard cannot live in the route, and that is not a style preference.** The
-route's pre-read proves only that the guest row belongs to the booking — not
-that the caller is the target or an accepted delegate. A check there would hand
-somebody holding a guessed pair of ids a 404-versus-403 oracle, which is exactly
-what `INV-ADDPAY-031`'s ordering half forbids and exactly the defect
-`send-guest-payment-link` had.
+**The guard cannot live in the route.** The route's pre-read proves only that
+the guest row belongs to the booking — not that the caller is the target or an
+accepted delegate — so a check there would hand somebody holding a guessed pair
+of ids a 404-versus-403 oracle, which `INV-ADDPAY-031`'s ordering half forbids.
 
 **The route's uniform 403 still wins wherever it applies.** A non-existent
 booking, a non-existent guest row, a guest row on another booking, an
@@ -934,110 +827,69 @@ one. The new message is reachable only after all of those have passed.
 **A booking modification payment captured against an already-deleted booking is
 RECORDED and queued for a person; it is never refused, and never automatically
 refunded from that path** (#2700, owner decision 10 Aug 2026, superseding the
-second bullet of `INV-ADDPAY-032`). The owner rejected both of the alternatives:
-recording it silently leaves a ledger row against a ghost booking with nobody
-told, and refusing it leaves the club holding a member's money with no record of
-it at all. Three obligations follow, and all three are the rule:
+second bullet of `INV-ADDPAY-032`). Every obligation below is the rule:
 
 - **`confirm-modification-payment` POST does not refuse.** Stripe has already
-  captured by the time it is called; a 404 would leave a captured payment with
-  no ledger row, which is worse than a ledger row against a deleted booking. It
-  is the one method on this prefix that consults `deletedAt` and deliberately
-  writes anyway, which is why the `INV-ADDPAY-030` census counts it separately
-  from the eleven that refuse.
+  captured by the time it is called. It is the one method on this prefix that
+  consults `deletedAt` and deliberately writes anyway (`INV-ADDPAY-030`).
 - **It decides from a FRESH read of `deletedAt`, not from the one it opened
-  with.** The handler's opening read happens before `getPaymentIntent` — a live
-  Stripe round trip — so deciding from it covers only the ordering where the
-  booking was already deleted when the handler looked. In the other ordering the
-  DELETE commits while the handler is talking to Stripe, and deciding from the
-  stale value recorded the capture and raised nothing: the exact state this rule
-  says cannot occur. The flag is therefore re-read immediately before the
-  decision, and **either** read seeing a deletion is enough — nothing in the tree
-  un-deletes a booking (one writer of `deletedAt`, no restore path), so the two
-  reads can only disagree in one direction. The re-read is skipped when the first
-  read already answered.
+  with.** The opening read precedes the live `getPaymentIntent` round trip, so
+  the flag is re-read immediately before the decision, and **either** read
+  seeing a deletion is enough (one writer of `deletedAt`, no restore path). The
+  re-read is skipped when the first read already answered.
 - **It raises an OPEN `ManualRefundTask`** (`bookingId`, `paymentId`,
   `amountCents`, `reason`, `status: OPEN`) after recording the payment and
   before the audit entry, so a human decides whether to refund. `status: OPEN`
-  is written explicitly rather than inherited from the schema default, so the
-  property is the code's and provable without a database. The raise is
-  idempotent on the **payment intent** — matched on
+  is written explicitly rather than inherited from the schema default. The
+  raise is idempotent on the **payment intent** — matched on
   `bookingId + paymentId + this intent's reason` across every status — so a
   retry raises nothing, and the unrelated cash/manual settlement task
-  `booking-cancel.ts` can hold on the same booking is never mistaken for it.
-  Raising it is best-effort in exactly one sense: a failure is logged loudly and
-  never turned into a 500, because the money IS recorded and a retry would take
-  the already-captured early return and never reach the raise again.
+  `booking-cancel.ts` can hold on the same booking is never mistaken for it. A
+  raise failure is logged loudly and never turned into a 500: the money IS
+  recorded.
 - **The raise is fenced against a refund that already happened**, under the same
-  `pg_advisory_xact_lock(1)`. The close described below only catches a webhook
-  that arrives after the task exists; a webhook that completes entirely inside
-  the confirm route's own Stripe round trip leaves nothing to close, and the
-  route then writes `SUCCEEDED` back over the `REFUNDED` status and would raise
-  a task for money Stripe has already returned — one an operator cannot even
-  complete, because `applyLocalRefundAllocation` throws "Refund amount exceeds
-  captured payments". So the raise re-reads the transaction row and skips when
-  `refundedAmountCents` covers the capture. That field, not `status`, is what
-  decides it: `markPaymentIntentTransactionSucceeded` overwrites the status but
-  never the refunded total, so on this interleaving the status is the field that
-  is lying.
+  `pg_advisory_xact_lock(1)`: it re-reads the transaction row and skips when
+  `refundedAmountCents` covers the capture. That field, not `status`, decides
+  it: `markPaymentIntentTransactionSucceeded` overwrites the status but never
+  the refunded total.
 - **The deletion path closes the window rather than only handling the fallout.**
   `softDeleteCancelledBooking` cancels the booking's in-flight PaymentIntents —
-  both the base and the modification one — **after** the transaction commits, so
-  no Stripe round trip happens while the global lock is held and no provider
-  timeout can roll back a deletion the admin was told nothing about. It never
+  both the base and the modification one — **after** the transaction commits,
+  so no Stripe round trip happens while the global lock is held. It never
   throws, and it marks the local transaction FAILED **only** when Stripe
-  confirms the cancel; on `canceled: false` the intent reached a terminal state
-  on its own, possibly `succeeded`, and writing FAILED there would be a lie the
-  confirm endpoint would immediately overwrite. The honest claim is that this
-  makes the race **rare**, not impossible — the residue is what the task above
+  confirms the cancel (on `canceled: false` the intent may have succeeded). This
+  makes the race **rare**, not impossible; the residue is what the task above
   exists for. A cancellation that FAILS is **audited**, not only logged
   (`booking.delete.payment_intent_cancel.failed`, `outcome: "failure"`,
-  category `payment`): the swallow is right, but the one outcome somebody has to
-  act on — the window did not close — must not be visible only in the server
-  log, and the soft-delete's own audit entry is written inside the transaction
-  before Stripe is called, so it cannot carry it.
+  category `payment`).
 
-**No automatic refund from this path**, deliberately: it is a money movement
-triggered by a race, and if the DELETION was itself the mistake, refunding
-automatically compounds it rather than surfacing it.
-
-**But a refund can still happen, from a DIFFERENT and older path, and anyone
-reading the rule above needs to know it.** Since #1350 the Stripe webhook routes
-an additional payment captured on a `CANCELLED` booking through
+**No automatic refund from this path. But a refund can still happen, from a
+DIFFERENT and older path.** Since #1350 the Stripe webhook routes an additional
+payment captured on a `CANCELLED` booking through
 `handleCancelledBookingAdditionalPaymentSucceeded`, which refunds it in full
-automatically — and by the first clause of `INV-ADDPAY-030` a soft-deleted
-booking is always `CANCELLED`, so that path covers deleted bookings too. The two
-orderings must not pay the member twice:
+automatically, and by the first clause of `INV-ADDPAY-030` a soft-deleted
+booking is always `CANCELLED`. The two orderings must not pay the member twice:
 
 - **Webhook first** — it records and refunds; the confirm endpoint then finds
   the transaction already captured, takes its early return, and raises no task.
   Since #2760 the webhook writes the record itself in that case, already
-  `DISMISSED` (`INV-ADDPAY-037`), so "no task is raised" no longer means "no row
-  exists" — it means no OPEN one does.
+  `DISMISSED` (`INV-ADDPAY-037`), so no OPEN row exists.
 - **Confirm endpoint first** — it records and raises the task; the webhook's
-  refund then answers that task's whole question, so the webhook **closes** it
-  as `DISMISSED` with a note. `DISMISSED`, never `COMPLETED`: in
-  `manual-refund-task-resolution.ts` COMPLETED means an operator handed the
-  money back by hand and is what writes the local refund allocation, so
-  COMPLETED here
-  would be untrue AND would write a second allocation for one refund.
-  `completedByMemberId` stays null because no member did it.
+  refund then **closes** it as `DISMISSED` with a note, never `COMPLETED`
+  (which in `manual-refund-task-resolution.ts` means an operator handed the
+  money back by hand and writes the local refund allocation).
+  `completedByMemberId` stays null.
 - **Interleaved** — the webhook completes entirely inside the confirm route's
-  own Stripe round trip. The route's already-captured early return does not
-  fire (it read the status before the refund) and the close found no task (it
-  ran before the raise), so neither of the two guards above applies. The raise's
-  own refund fence is what covers this one, and it is the reason that fence sits
-  inside the lock rather than beside it.
+  own Stripe round trip, so neither guard above fires; the raise's own refund
+  fence covers it, which is why that fence sits inside the lock.
 
-Closing a task whose subject is already resolved moves no money, so it does not
-contradict the no-automatic-refund rule; the refund it records is #1350's
-established behaviour and is not introduced by #2700. Nor does #2760's write: an
-already-`DISMISSED` row asks nobody for anything and moves nothing. **The
-consequence worth naming: on the common path where webhooks are healthy, the member
-is refunded automatically and the task is a record rather than a decision.** The task earns
-its place in the orderings where the webhook does not arrive, is disabled, or
-fails — which is precisely when the club would otherwise be holding money with
-nobody told.
+Closing a task whose subject is already resolved, or writing an
+already-`DISMISSED` row, moves no money, so neither contradicts the
+no-automatic-refund rule. On the common path where webhooks are healthy, the
+member is refunded automatically and the task is a record rather than a
+decision.
+
+History and rejected alternatives: #2700 (and #2760, #1350).
 
 ### INV-ADDPAY-037
 
@@ -1056,11 +908,9 @@ route through one epilogue, `finishAutomaticLateCaptureRefund`
 re-read, one alert decision. The writer,
 `recordAutomaticCancelledBookingRefundTask`, writes the row itself, already
 `DISMISSED`, whenever its `OPEN`-fenced close claims nothing, for both
-populations: a booking the club deleted, and one cancelled but still on file
-(#1350's refund fires on `Booking.status === "CANCELLED"`, not on `deletedAt`).
+populations: a booking the club deleted, and one cancelled but still on file.
 Only the confirm-modification-payment route raises an `OPEN` task under these
-`reason` sentences, for modification intents (#3639's approval task has its
-own), so on the primary path only the create arm fires. Outside the two named
+`reason` sentences (#3639's approval task has its own). Outside the two named
 exceptions below, every ordering on either path leaves exactly one row: a Stripe
 redelivery finds the writer's own row and creates nothing, a deletion between two
 deliveries resolves to the same row, and `booking-cancel.ts`'s cash-settlement
@@ -1069,11 +919,10 @@ blocks the create nor is mistaken for this row. Only the card is bounded, to
 thirty days; the row and the `booking.payment.refunded_after_cancellation` audit
 entry are permanent.
 
-**Four `reason` sentences, one per (capture kind, population).** The kind is "a
-booking modification payment" or "the booking's own payment"; the population is
-"already deleted" or "already cancelled". The sentence is stored on the row and
-printed on the finance card, so a primary capture never reuses the modification
-wording.
+**Four `reason` sentences, one per (capture kind, population):** "a booking
+modification payment" or "the booking's own payment", "already deleted" or
+"already cancelled". The sentence is stored on the row and printed on the
+finance card; a primary capture never reuses the modification wording.
 
 **The two exceptions**, stated here, on the card and in `docs/guides/payments.md`:
 
@@ -1082,11 +931,10 @@ wording.
   `completedByMemberId`, so it matches neither the `OPEN`-fenced close nor
   `automaticallyRefundedManualRefundTaskFilter`, and the automatic refund reaches
   no card. The writer writes no second row (one `ManualRefundTask` per capture),
-  the card's filter is never widened to admit actor-bearing rows (that would
-  present a hand dismissal as an automatic refund), and the writer returns
-  `alreadyRecorded: "hand-resolved"` and logs at **WARN** with the row's status.
-  This carve-out is #2774 D1, the orchestrator's call; the owner has not ruled,
-  and it is reversible. It covers a **`DISMISSED`** hand resolution; the
+  the card's filter is never widened to admit actor-bearing rows, and the writer
+  returns `alreadyRecorded: "hand-resolved"` and logs at **WARN** with the row's
+  status. This carve-out is #2774 D1, the orchestrator's call; the owner has not
+  ruled, and it is reversible. It covers a **`DISMISSED`** hand resolution; the
   **`COMPLETED`** variant is fenced by `INV-ADDPAY-039`.
 - **The record write itself failing.** The delivery still writes the
   `refunded_after_cancellation` entry (`recordLost`) and the alert, then answers
@@ -1100,31 +948,24 @@ wording.
 
 **The writer's obligations, none of them optional:**
 
-- **Already `DISMISSED`, never `OPEN`** (there is no work, and completing such a
-  task throws from `applyLocalRefundAllocation`) **and never `COMPLETED`** (a
-  second refund allocation for one refund). No allocation is written, no
-  operator is queued, and the refund's amount and timing are untouched.
+- **Already `DISMISSED`, never `OPEN` and never `COMPLETED`.** No allocation is
+  written, no operator is queued, and the refund's amount and timing are
+  untouched.
 - **Idempotent on the payment intent.** The key is
   `bookingId + paymentId + reason`, and every lookup matches all four sentences,
-  both populations included (`automaticCancelledBookingRefundTaskReasons`),
-  because a booking can be deleted between two deliveries of one capture. The
+  both populations included (`automaticCancelledBookingRefundTaskReasons`). The
   confirm route's raise matches the same set, so a webhook-written row of either
   kind stops it raising a duplicate `OPEN` task.
-- **Every `reason` sentence is frozen once written**, because `reason` is the
-  idempotency key: rewording the deleted population's sentence would leave an
-  `OPEN` task raised before a deploy unmatchable. The merely-cancelled population
-  has its own sentence (`cancelledBookingModificationRefundReason`) rather than a
-  generalised one, and each row stores the sentence true when it was written.
-- **Under `pg_advisory_xact_lock(1)`**, because close-or-create is a
-  find-then-write: the same canonical global key the raise and `booking-cancel.ts`
-  take when they create a `ManualRefundTask`, and nothing else, held across an
-  `updateMany`, a `findFirst` and at most one `create`. No provider call happens
-  inside it.
-- **Budgeted `{ maxWait: 5_000, timeout: 10_000 }`**: not Prisma's 2s/5s
-  default, against which the advisory wait counts while `assignBedRange` holds
-  `lock(1)` for up to 30s, and not that 30s admin precedent, which Stripe's
-  delivery timeout rules out for a webhook. It is the `lock(1)` cohort's only
-  webhook-triggered participant, recorded as such in
+- **Every `reason` sentence is frozen once written.** The merely-cancelled
+  population has its own sentence (`cancelledBookingModificationRefundReason`)
+  rather than a generalised one, and each row stores the sentence true when it
+  was written.
+- **Under `pg_advisory_xact_lock(1)`**: the same canonical global key the raise
+  and `booking-cancel.ts` take when they create a `ManualRefundTask`, and nothing
+  else, held across an `updateMany`, a `findFirst` and at most one `create`. No
+  provider call happens inside it.
+- **Budgeted `{ maxWait: 5_000, timeout: 10_000 }`**, as the `lock(1)` cohort's
+  only webhook-triggered participant, recorded as such in
   `docs/CONCURRENCY_AND_LOCKING.md`. Changing either number is a decision about
   which failure the club prefers, not a tuning detail.
 - **Never flips an existing row.** A non-`OPEN` row — this writer's, an
@@ -1132,17 +973,17 @@ wording.
   it is, not re-dated, re-noted or duplicated.
 
 **One notification per event; do not build a second.** The epilogue sends one of
-three: the auto-refund alert, which the change-payment handler has always sent,
-naming the member, the stay, the amount, the payment intent, that the capture was
-auto-refunded and that the supplementary Xero invoice was not released, and which
-since #2773 the primary handler sends in place of the generic muteable mail; the
-withheld-refund alert when `INV-ADDPAY-039`'s fence fires, which returns before
-the ordinary path; or the possible-double-payment alert when a hand-completion is
-found after the refund. Two exceptions (#4149): a lost record re-sends the
-ordinary alert (#2761: a duplicate, never a silence), and a hand-completion found
-only later raises the double-payment alert after it, once. Read `INV-ADDPAY-038` before adding an alert. No pending count reaches
-these rows (every one counts `status: "OPEN"`), and #2761's owner decision left
-badges and the digest alone.
+three: the auto-refund alert, naming the member, the stay, the amount, the
+payment intent, that the capture was auto-refunded and that the supplementary
+Xero invoice was not released (since #2773 the primary handler sends it in
+place of the generic muteable mail); the withheld-refund alert when
+`INV-ADDPAY-039`'s fence fires, which returns before the ordinary path; or the
+possible-double-payment alert when a hand-completion is found after the refund.
+Two exceptions (#4149): a lost record re-sends the ordinary alert (#2761: a
+duplicate, never a silence), and a hand-completion found only later raises the
+double-payment alert after it, once. Read `INV-ADDPAY-038` before adding an
+alert. No pending count reaches these rows (every one counts `status: "OPEN"`),
+and #2761's owner decision left badges and the digest alone.
 
 **The surface:**
 
@@ -1155,17 +996,12 @@ badges and the digest alone.
   claim less: neither #2750's "this card does not catch every one" nor a
   booking-change scoping returns. **It groups the two populations, deleted
   first**, each group saying which it is and what to do. No row carries a **View
-  booking** link (a deleted booking's page is Full-Admin-only, a cancelled one's
-  needs `bookings:view`, the card needs `finance:view`); identifiers are printed
-  as text, and **widening who may open a deleted booking is not an acceptable
-  fix** without its own owner decision.
+  booking** link; identifiers are printed as text, and **widening who may open a
+  deleted booking is not an acceptable fix** without its own owner decision.
 - **Which rows qualify is defined once**, in
   `automaticallyRefundedManualRefundTaskFilter`, which every reader uses rather
   than restating it. It requires **both** the automatic close's note prefix
-  **and** `completedByMemberId: null`, neither redundant:
-  `ManualRefundTask.completedBy` is `onDelete: SetNull`, so the null check alone
-  would admit a deleted member's hand dismissal, and the note alone a future
-  writer of that note with an actor.
+  **and** `completedByMemberId: null`, neither redundant.
 - **The note prefix is stored data.** Writer and reader share the constant, and
   `deleted-booking-refund-visibility.test.ts` pins its exact bytes as a golden
   string. Changing them needs a migration that rewrites the stored notes (or a
@@ -1174,15 +1010,12 @@ badges and the digest alone.
   its own, so it cannot reject the batch carrying the `OPEN` hand-back queue; the
   route answers `autoRefundedUnavailable: true` beside the empty list, and the
   surface prints a could-not-look line for that and for a whole failed load.
-- **No controls.** There is no decision left, and "Mark paid back" would write a
-  second refund allocation. The copy names the one task that may remain: if the
+- **No controls.** The copy names the one task that may remain: if the
   **deletion** was the mistake, the booking is made again and the member charged
   again, because the refund has already gone out.
 
-**The refund is NOT gated by default.** Visibility was added instead, because
-the money returning is the safe direction when nobody is watching. **Do not gate
-it as a side effect of work in this area.** The one gate is the club's own
-choice: owner decision 26 Sep 2026
+**The refund is NOT gated by default. Do not gate it as a side effect of work in
+this area.** The one gate is the club's own choice: owner decision 26 Sep 2026
 ([#3639](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/3639#issuecomment-5845224249))
 made treasurer approval a club setting, off by default, stated in `INV-PAY-106`.
 
@@ -1196,99 +1029,65 @@ cannot be muted, and stays the only notification for the event** (#2761, owner
 decision 10 Aug 2026, taken deliberately over the recommended badge option;
 extended to both handlers by #2773 — an orchestrator decision the owner has not
 ruled on; see the authority line under `INV-ADDPAY-039`). Same scope
-as `INV-ADDPAY-037`
-and for the same reason: **both** late-capture handlers send this mail since #2773,
-and the muteable generic `sendAdminPaymentFailureAlert` the primary handler used to
-send — switchable off per admin in Notification Recipients and club-wide in
-Delivery Rules, for an automatic money movement — is gone from that path.
+as `INV-ADDPAY-037`: **both** late-capture handlers send this mail, and the
+muteable generic `sendAdminPaymentFailureAlert` is gone from the primary
+handler's path.
 
-**IT NAMES WHICH PAYMENT, NOT ONLY WHICH POPULATION, AND THAT IS NOT COSMETIC.**
-#2761's copy hard-coded "a booking-change payment" and "the supplementary Xero
-invoice for the change was not released". Neither is true of a booking's own
-payment: there is no supplementary invoice at all on that path, which credit-notes
-the booking's own invoice when one exists. Reusing the mail unchanged would
-therefore have been the very defect #2761 was filed about — a notice that
-misdescribes the event — arriving through the back door. The capture-kind sentence
-is composed once (`lateCaptureAutoRefundLeadParagraph`) and shared by the
-hand-built HTML and the REQUIRED `{{lateCaptureLeadNote}}` token, so an admin's
-saved default cannot describe a different capture, or a different Xero consequence,
-from the mail.
-`INV-ADDPAY-037` put the durable record on a screen; nothing pulled an operator to
-that screen, and the one thing that fired at the moment it happened was weaker than
-it looked. It went out as `sendAdminPaymentFailureAlert`: subject "Payment Failed",
-gated on the per-member `adminPaymentFailure` preference, with a recipient set that
-could be empty. Nothing failed on either path — a payment was captured after the
-booking had gone and the money went straight back — so the subject misdescribed the
-event, which is how it got triaged as noise. The primary handler kept sending
-exactly that mail until #2773.
+**It names which payment, not only which population.** A booking's own payment
+has no supplementary invoice; that path credit-notes the booking's own invoice
+when one exists. The capture-kind sentence is composed once
+(`lateCaptureAutoRefundLeadParagraph`) and shared by the hand-built HTML and the
+REQUIRED `{{lateCaptureLeadNote}}` token, so an admin's saved default cannot
+describe a different capture, or a different Xero consequence, from the mail.
 
 Four obligations:
 
 - **Its own template and subject, naming the money movement and which population
   it was.** `admin-late-capture-auto-refund`, subject "Payment refunded
   automatically — booking already deleted: <member>" or "… — booking already
-  cancelled: <member>". Both populations, because #2760 widened what fires it, and
-  they need different follow-up: a deleted booking may have been deleted by
-  mistake, in which case remaking it means charging the member again, while a
-  merely cancelled one is normally the expected outcome and needs nothing. The
-  distinguishing sentence is composed once
+  cancelled: <member>". The distinguishing sentence is composed once
   (`lateCaptureAutoRefundOutcomeParagraph`) and shared by the hand-built HTML and
   the `{{refundOutcomeNote}}` token, so an admin's saved default cannot describe a
   different population from the mail. `{{bookingStateLabel}}` and
-  `{{refundOutcomeNote}}` are both REQUIRED tokens: an override that drops either
-  leaves an operator unable to tell the two cases apart.
-- **Its own registry entry, not a variant of `admin-payment-failure`.** Sharing the
-  key would let an admin's override of the routine payment-failure wording rewrite
-  this notice, and would put both under one delivery switch. Same reasoning as
-  `admin-booking-request-hold-cancelled` and `admin-split-settlement-cancelled`.
+  `{{refundOutcomeNote}}` are both REQUIRED tokens.
+- **Its own registry entry, not a variant of `admin-payment-failure`**, so an
+  override of the routine payment-failure wording cannot rewrite this notice and
+  the two never share a delivery switch.
 - **Delivery is not opt-in, on either mute vector.** The template is in
   `LOCKED_DELIVERY_TEMPLATE_NAMES`, so `/admin/notification-delivery-policies`
   refuses to change its mode; and it ships through `sendUnmuteableAdminAlert`,
   which reads no per-member notification preference and does not consult the
-  club-wide policy row at all (the lock is enforced on write, not on read, so
-  reading it would leave one more way to silence an automatic money movement — the
-  fail-closed withhold alert in `email/core.ts` takes the same direct route). The
-  permission matrix still decides the audience: whoever can EDIT finance. That is
-  who the club made responsible, not a mute. **The recipient set cannot be
-  silently empty:** no finance editors falls back to Support & System editors, and
-  no admins at all falls back to the club's support address, with a warning logged
-  whenever it falls past the first step and the existing undeliverable escalation
-  recorded when not one recipient received it.
+  club-wide policy row at all. The permission matrix still decides the audience:
+  whoever can EDIT finance. **The recipient set cannot be silently empty:** no
+  finance editors falls back to Support & System editors, and no admins at all
+  falls back to the club's support address, with a warning logged whenever it
+  falls past the first step and the existing undeliverable escalation recorded
+  when not one recipient received it.
 
   **The last rung must resolve the club's OWN address, not the bootstrap
-  literal.** It reads `EmailMessageSetting.supportEmail` through
-  `loadEmailMessageSettings` — the same DB-first resolution every other outbound
-  mail uses, so it is whatever an admin typed into `/admin/email-messages`, and
-  `config/club.json`'s address when nothing is stored. It is deliberately **not**
-  `CLUB_SUPPORT_EMAIL`: that constant is `SAFE_DEFAULT_CONFIG.supportEmail`, the
-  frozen unconfigured-club literal `support@example.org`, which SES accepts and
-  bounces asynchronously — `sendEmail` would report `sent`, the undeliverable
-  escalation would never fire, the `EmailLog` row would say SENT, and the alert
-  would vanish in exactly the state the fallback exists for (while feeding hard
-  bounces into the club's sender reputation). A recipient that cannot receive mail
-  is a silently empty recipient set with an extra step. The literal survives only
-  as the guard against a blank setting and a settings read that throws.
+  literal:** `EmailMessageSetting.supportEmail` through
+  `loadEmailMessageSettings` (stored setting first, then `config/club.json`),
+  never `CLUB_SUPPORT_EMAIL` (`SAFE_DEFAULT_CONFIG.supportEmail`, the
+  unconfigured-club literal, which bounces after reporting `sent`). The literal
+  survives only as the guard against a blank setting and a settings read that
+  throws.
 
-  **A declared widening, not an accident:** step 2 resolves `support: edit`, a
-  different area from the one that owns the alert. For the built-in roles that is
-  the Full Admins, but the state this fallback exists for is a club with a custom
-  role set and no finance editor — and there a tech-support editor with no finance
-  access receives a body carrying the member's name, stay dates, refunded amount,
-  booking id and Stripe payment-intent id. That is accepted deliberately: reaching
-  somebody in a degraded state beats reaching nobody, the step is logged, and the
-  club chose the role set. It is recorded here and in
-  `docs/guides/notification-recipients.md` so it is a decision on the record rather
-  than a surprise. Narrowing the fallback body instead — naming no member and no
-  amount — stays available if a club objects.
-- **Still exactly one notification, and no badge or digest changed.** This replaced
-  the previous mail on both paths; it did not join it. `AdminPendingCounts` and the
-  count fixtures are untouched by design, and the digest keeps its explicit template
-  allowlist — so these events no longer land in its "Payment Failures" count
-  (nothing failed). The webhook still sends it fire-and-forget with a `.catch`
-  that only logs, because webhooks stay non-blocking and the durable record is the
-  row plus the audit entry. **The `INV-ADDPAY-039` alert REPLACES this one when it
-  fires.** A capture HELD for a treasurer (`INV-PAY-106`) sends its own
-  `admin-late-capture-held` alert instead, ONCE per payment (claim-guarded).
+  **A declared widening, not an accident:** step 2 resolves `support: edit`, so
+  in a club with a custom role set and no finance editor a tech-support editor
+  with no finance access receives the full body (the member's name, stay dates,
+  refunded amount, booking id and Stripe payment-intent id). That is accepted
+  deliberately and recorded in `docs/guides/notification-recipients.md`.
+- **Still exactly one notification, and no badge or digest changed.** This
+  replaced the previous mail on both paths; it did not join it.
+  `AdminPendingCounts` and the count fixtures are untouched by design, and the
+  digest keeps its explicit template allowlist, so these events are not in its
+  "Payment Failures" count. The webhook still sends it fire-and-forget with a
+  `.catch` that only logs; the durable record is the row plus the audit entry.
+  **The `INV-ADDPAY-039` alert REPLACES this one when it fires.** A capture HELD
+  for a treasurer (`INV-PAY-106`) sends its own `admin-late-capture-held` alert
+  instead, ONCE per payment (claim-guarded).
+
+History, measurements and rejected alternatives: #2761 (and #2773).
 
 ### INV-ADDPAY-039
 
@@ -1298,6 +1097,7 @@ second time.** Before refunding, the handler looks for a `ManualRefundTask` for 
 `COMPLETED`. If one exists the refund is **withheld**, a `critical` audit row is
 written and the club is told the money did **not** go out, so a person reconciles it
 (#2774 D2).
+
 
 > **WHO DECIDED THIS — THE ORCHESTRATOR, NOT THE OWNER. This is the authority line
 > every #2773 / #2774 citation in the tree points at.**
@@ -1322,38 +1122,32 @@ written and the club is told the money did **not** go out, so a person reconcile
 > put to the owner first**; the fence ships ahead of that answer because refunding
 > a member twice is the worse failure while the question is open.
 
-**Why `COMPLETED` means paid.** `resolveManualRefundTask` writes
-`applyLocalRefundAllocation` on, and only on, the `COMPLETED` resolution, so a
-`COMPLETED` row means the club has already paid the member out of its own funds,
-and Stripe's refund on top is a **second payment for one capture**.
-
-**It is not the gating `INV-ADDPAY-037` rules out.** It withholds a **second
-copy** of a refund the member has already had; nothing the member is owed is held
+**`COMPLETED` means paid.** `resolveManualRefundTask` writes
+`applyLocalRefundAllocation` on, and only on, the `COMPLETED` resolution, so
+Stripe's refund on top would be a **second payment for one capture**. This is
+not the gating `INV-ADDPAY-037` rules out: nothing the member is owed is held
 back, and the amount, timing and decision of every refund that still happens are
 untouched.
 
-**`COMPLETED` and nothing else may block.** A `DISMISSED` row writes no
-allocation, so fencing on it would leave the club holding the member's captured
-funds; never simplify the check to "any non-`OPEN` row". An `OPEN` row is the
-confirm route's unanswered question, and the refund is the answer.
+**`COMPLETED` and nothing else may block.** Never simplify the check to "any
+non-`OPEN` row": a `DISMISSED` row writes no allocation, and an `OPEN` row is the
+confirm route's unanswered question, which the refund answers.
 
 **Keyed on this capture.** The fence matches only rows carrying one of this
 payment intent's four `reason` sentences, so `booking-cancel.ts`'s own task on
-the same booking and payment (the cancellation policy's share of a CASH-settled
-booking's original payment) cannot refuse a late capture's refund.
+the same booking and payment cannot refuse a late capture's refund.
 
 **A fence that cannot answer gives neither answer.** The read is **not** wrapped
 in a catch: the rejection propagates, the handler's outer catch answers 500, the
 processed-event marker is cleared, and Stripe redelivers against the same
 idempotent refund keys, so a redelivery reaching a working database refunds
-exactly once. The fence sits BEFORE the refund, because afterwards no check can
-help, and AFTER the capture is recorded, so withholding the refund never loses the
-record that Stripe holds the money.
+exactly once. The fence sits BEFORE the refund and AFTER the capture is
+recorded.
 
 **What the fence does not close.** A hand-completion committing after the fence
 read but during the Stripe refund is not caught: `resolveManualRefundTask` takes
-no advisory lock for this kind, and holding `pg_advisory_xact_lock(1)` across a
-provider round trip is forbidden (`docs/CONCURRENCY_AND_LOCKING.md`). It is
+no advisory lock for this kind, and `pg_advisory_xact_lock(1)` is never held
+across a provider round trip (`docs/CONCURRENCY_AND_LOCKING.md`). It is
 **detected**: the record writer re-reads the row under the lock and returns
 `existingStatus: COMPLETED`, and the caller escalates to a `critical`
 `booking.payment.late_capture_double_refund_suspected` audit row and an alert
@@ -1362,32 +1156,31 @@ saying the member may have been paid twice.
 **The audit row and the alert both say which way the money went.**
 
 - The fenced path writes `booking.payment.late_capture_refund_withheld`
-  (`severity: "critical"`, `outcome: "blocked"`: a guard refused an action),
-  carrying the capture's amount, the hand-back task's id and amount, who
-  completed it and when, and `refundSent: false` in the row. It must NOT write
-  `booking.payment.refunded_after_cancellation`, the permanent record of an
-  automatic refund named by the finance card and `docs/guides/payments.md`.
+  (`severity: "critical"`, `outcome: "blocked"`), carrying the capture's amount,
+  the hand-back task's id and amount, who completed it and when, and
+  `refundSent: false` in the row. It must NOT write
+  `booking.payment.refunded_after_cancellation`, the automatic refund's
+  permanent record.
 - The detected path writes
   `booking.payment.late_capture_double_refund_suspected` with `refundSent: true`.
 - The alert is `admin-late-capture-hand-back-conflict`, its own registry entry
   and template with two subjects — "Automatic refund withheld — already paid back
   by hand" and "Payment may have been refunded TWICE — reconcile" — and NOT a flag
-  on `admin-late-capture-auto-refund`, whose body asserts the money went back.
-  It is delivery-locked and unmuteable, as in `INV-ADDPAY-038`.
-- **The direction survives an admin's subject override**, which replaces the
-  computed subject whole: it rides as the `{{handBackConflictLabel}}` token, and
-  saved copy is refused if it **drops** that token
-  (`REQUIRED_SUBJECT_TEMPLATE_TOKENS`) **or states a direction beside it**
-  (`FORBIDDEN_SUBJECT_PHRASES`, derived from the sender's own two labels). Both
-  checks are required. A free-text subject is not claimed paraphrase-proof; the
-  guarantee is the BODY, which states the direction in its heading, its alert
-  box, its required `{{handBackConflictNote}}` paragraph and an explicit
+  on `admin-late-capture-auto-refund`. It is delivery-locked and unmuteable, as
+  in `INV-ADDPAY-038`.
+- **The direction survives an admin's subject override**: it rides as the
+  `{{handBackConflictLabel}}` token, and saved copy is refused if it **drops**
+  that token (`REQUIRED_SUBJECT_TEMPLATE_TOKENS`) **or states a direction beside
+  it** (`FORBIDDEN_SUBJECT_PHRASES`, derived from the sender's own two labels).
+  Both checks are required. A free-text subject is not claimed paraphrase-proof;
+  the guarantee is the BODY, which states the direction in its heading, its
+  alert box, its required `{{handBackConflictNote}}` paragraph and an explicit
   "Automatic refund sent: Yes / No" row.
 
 **No row is written and no partial top-up is refunded on the fenced path.** The
 operator's `COMPLETED` row is the record of that capture. The hand-back's amount
 is carried into the audit row and the mail, but nothing computes or sends a
-difference: that would be a new money decision needing its own owner decision.
+difference without its own owner decision.
 
 History, measurements and rejected alternatives: #2774 (and #2773, #2713).
 
