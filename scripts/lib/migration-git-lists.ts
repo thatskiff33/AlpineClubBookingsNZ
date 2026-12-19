@@ -17,7 +17,6 @@ import { execFileSync } from "node:child_process";
 /** The migrations directory as git names it: the pathspec and the prefix. */
 export const MIGRATIONS_GIT_PREFIX = "prisma/migrations/";
 
-// eslint-disable-next-line no-control-regex -- matching control characters is the point.
 const CONTROL_CHARACTER = /[\x01-\x1f\x7f]/;
 
 /**
