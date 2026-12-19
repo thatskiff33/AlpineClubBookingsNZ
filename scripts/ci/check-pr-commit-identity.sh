@@ -87,8 +87,8 @@
 #
 # OUTPUT. When some commits are not noreply: one `::warning::` summary line
 # with the counts, then for each such commit its short SHA, its subject
-# (truncated, with anything shaped like an email address replaced) and which of
-# author or committer is not noreply, then how to commit under a noreply
+# (truncated, with anything shaped like an email address replaced, and each
+# `##[` printed as `## [`) and which of author or committer is not noreply, then how to commit under a noreply
 # address. NEVER the address, its local part or its domain: this repository's
 # Actions logs are public. No `::error::` command is printed except by a
 # "fail" row.
@@ -199,11 +199,16 @@ is_noreply() {
   esac
 }
 
-# A subject is printed, but never an address that happens to be in it, and
-# never a control character that could start a workflow command.
+# A subject is printed, but never an address that happens to be in it, never a
+# control character that could start a workflow command on a line of its own,
+# and never the legacy `##[command]` form: GitHub's runner may read that one
+# anywhere in a line, not only at its start, so each `##[` is printed `## [`.
+# The steps run in this order: control characters, addresses, then `##[`, all
+# before truncation.
 safe_subject() {
   local subject
   subject="$(printf '%s' "$1" | tr -d '\000-\037\177' | sed -E 's/[^[:space:]]*@[^[:space:]]*/[address hidden]/g')"
+  subject="${subject//'##['/'## ['}"
   if [ "${#subject}" -gt "${SUBJECT_WIDTH}" ]; then
     subject="${subject:0:$((SUBJECT_WIDTH - 3))}..."
   fi
