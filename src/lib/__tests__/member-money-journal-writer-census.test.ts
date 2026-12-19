@@ -160,7 +160,7 @@ const DOORS: Record<string, string> = {
   "src/lib/booking-cancel.ts": "R05 for a paid card cancellation's frozen plan, and for its bank hand-back",
   "src/lib/edit-refund-hand-back.ts": "R05 for an edit's bank hand-back and an appeal's bank part",
   "src/lib/cancel-card-refund-shortfall.ts": "R05 for a card refund's bank or cheque shortfall",
-  "src/app/api/admin/refund-requests/[id]/route.ts": "R05 (with its concession) for an approved appeal; withdrawn with release_claim",
+  "src/app/api/admin/refund-requests/[id]/route.ts": "R05 (with its concession) for an approved appeal, rolled back with its claim when its card refund row cannot be written (ALP-921)",
   "src/lib/manual-refund-task-resolution.ts": "R05 for an edit review's card refund",
   // #4516 (M4d): moved out of the resolution for its size budget; the same steps, called from the same transaction.
   "src/lib/manual-refund-task-hand-back-journal.ts": "R14 for a hand-back paid by hand (and a by-hand review's R05); an allowed dismissal (a part to check, a disputed hand-back once lost) withdraws its R05, and a reduction withdraws part of it; a dispute-loss hand-back's reopen restores it (#5197)",

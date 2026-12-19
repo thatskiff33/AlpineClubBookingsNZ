@@ -36,7 +36,7 @@ vi.mock("@/lib/payment-recovery-alert", () => ({
 const sendAdminAlertOnceEver = vi.hoisted(() => vi.fn<(args: { key: string; send: () => Promise<unknown> }) => Promise<boolean>>(async () => true));
 vi.mock("@/lib/admin-alert-once", () => ({ sendAdminAlertOnceEver, readOnceEverClaimState: async () => "none" }));
 
-import { closeDoorRow, closePrePersistedRefundRow, type LostCloseContext } from "@/lib/pre-persisted-refund-close";
+import { closeDoorRow, closePrePersistedRefundRow, type LostCloseContext, recordPrePersistedRefundInlineError } from "@/lib/pre-persisted-refund-close";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
@@ -67,6 +67,19 @@ describe("closePrePersistedRefundRow (#4144)", () => {
     await closePrePersistedRefundRow({ idempotencyKey: "op_key", sentPlan: [a, b] });
     expect(closeArgs().where).toEqual({ idempotencyKey: "op_key", status: { not: "SUCCEEDED" }, allocationPlan: { equals: [a, b] } });
     expect(closeArgs().data).toMatchObject({ status: "SUCCEEDED", nextRetryAt: null, lastError: null, processingStartedAt: null });
+  });
+
+  it("MUTATION (#5877 M1): given Stripe's answers, the same compare-and-set marks each made slice with its refund", async () => {
+    const answer = (slice: RefundAllocationSlice, refundId: string) => ({ status: "succeeded", slice, refundId, paymentIntentId: "pi_1" });
+    await closePrePersistedRefundRow({ idempotencyKey: "op_key", sentPlan: [a, b], madeBy: [answer(a, "re_a"), answer(b, "re_b")] });
+    expect(updateMany).toHaveBeenCalledTimes(1);
+    expect(closeArgs().where).toEqual({ idempotencyKey: "op_key", status: { not: "SUCCEEDED" }, allocationPlan: { equals: [a, b] } });
+    expect(closeArgs().data).toMatchObject({ status: "SUCCEEDED", allocationPlan: [{ ...a, madeRefundId: "re_a" }, { ...b, madeRefundId: "re_b" }] });
+  });
+
+  it("without answers the plan is left as sent", async () => {
+    await closePrePersistedRefundRow({ idempotencyKey: "op_key", sentPlan: [a] });
+    expect(closeArgs().data).not.toHaveProperty("allocationPlan");
   });
 
   it("an empty plan is a row raised with none, as the enqueue stores it", async () => {
@@ -173,5 +186,18 @@ describe("closeDoorRow (#4144)", () => {
     findUnique.mockRejectedValue(new Error("db down"));
     await expect(closeDoorRow(lost, async () => false)).resolves.toBe(false);
     expect(logger.error).toHaveBeenCalledWith(expect.anything(), expect.stringContaining("Failed to check a lost close for the capacity race"));
+  });
+});
+
+// ALP-921 (`INV-SSOT`): every pre-persisted door records its inline failure through one writer, fenced on PENDING,
+// so it never overwrites `lastError` on a row the runner holds or has settled. MUTATION: dropping the status from
+// the where fails here.
+describe("recordPrePersistedRefundInlineError", () => {
+  it("writes only the message, only on that key's row while it is PENDING", async () => {
+    await recordPrePersistedRefundInlineError({ idempotencyKey: "op_key", message: "stripe down" });
+    expect(updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: { idempotencyKey: "op_key", status: "PENDING" },
+      data: { lastError: "stripe down" },
+    });
   });
 });

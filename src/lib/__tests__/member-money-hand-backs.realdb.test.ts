@@ -665,7 +665,7 @@ async function cleanup() {
       return (await tx.manualRefundTask.findUniqueOrThrow({ where: { occurrenceKey: refundRequestHandBackOccurrenceKey(requestId) }, select: { id: true } })).id;
     });
     const first = await approve();
-    // The release, as `release_claim` runs it: the OPEN task deleted, its R05 withdrawn, under lock(1).
+    // LEGACY (before ALP-921, #5877): the release as `release_claim` ran it - the OPEN task deleted, its R05 withdrawn, under lock(1) - for journals it wrote.
     await db.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
       await tx.manualRefundTask.deleteMany({ where: { occurrenceKey: refundRequestHandBackOccurrenceKey(requestId), status: "OPEN" } });
@@ -744,7 +744,7 @@ async function cleanup() {
       await db.manualRefundTask.update({ where: { id: taskId }, data: { amountCents: 5_000 } });
       expect(await handBackFindings()).toEqual([`HAND_BACK_OBLIGATION_DRIFT ${taskId}`]);
       expect(await refundPayable(id)).toMatchObject({ status: "DISAGREE", columnCents: 8_000, ledgerCents: 5_000 });
-      await db.manualRefundTask.delete({ where: { id: taskId } }); // as `release_claim` would, without withdrawing the R05
+      await db.manualRefundTask.delete({ where: { id: taskId } }); // as the retired `release_claim` (before ALP-921) would, without withdrawing the R05
       expect(await handBackFindings()).toEqual([`HAND_BACK_OBLIGATION_DRIFT ${taskId}`]);
       expect(await refundPayable(id)).toMatchObject({ status: "DISAGREE", columnCents: 8_000, ledgerCents: 0 });
       await db.$transaction((tx) => withdrawRefundObligation(tx, context, { bookingId: id, scope: "hand-back", id: taskId, actorMemberId: ADMIN, reason: "census test", senderKeyPrefix: `census-${taskId}` }));

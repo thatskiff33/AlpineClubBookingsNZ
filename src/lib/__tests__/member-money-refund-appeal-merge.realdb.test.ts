@@ -9,8 +9,9 @@
  * The choreography is shared with the member-merge race suites (`support/member-merge-race.ts`): every wait is
  * matched to the backend it waits on (`pg_blocking_pids`), never counted across the database (#4861).
  *
- * #5191: each door that withdraws a refund debt whole (an appeal's `release_claim`, a kept late capture, a dismissed
- * part to check) racing the same merge in both orders. The door reads the owner under the booking row, so whichever
+ * #5191: each door that withdraws a refund debt whole (a kept late capture, a dismissed part to check; an appeal's
+ * `release_claim` was one until ALP-921 retired it, #5877) racing
+ * the same merge in both orders. The door reads the owner under the booking row, so whichever
  * commits second sees the first: merge first, the reversal lands on the duplicate and moves to the survivor by one
  * `merge-residue` transfer; door first, the merge's snapshot nets the reversal and nothing moves. The survivor ends
  * on the same balance either way, and the census reports no merged debtor.
@@ -277,33 +278,6 @@ async function conservationHolds(bookingId: string) {
         }) };
     }
 
-    /**
-     * An approved appeal released as `release_claim` runs it: lock(1), the booking row, the request's claim back to PENDING,
-     * its OPEN hand-back deleted, then both its debts withdrawn. Both are concessions, so neither leaves a receivable to move.
-     */
-    async function release(id: string, requestId: string): Promise<Door> {
-      const { postHandBackObligation, postRefundObligation, withdrawRefundObligation } = await import("@/lib/member-money/doors");
-      const taskId = `${requestId}-task`;
-      await prisma.refundRequest.update({ where: { id: requestId }, data: { status: "APPROVED", approvedAmountCents: 500, reviewedBy: ADMIN, reviewedAt: new Date() } });
-      await prisma.$transaction(async (tx) => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-        await postRefundObligation(tx, context, { bookingId: id, scope: "refund-request", id: requestId, amountCents: 300, origin: "OFFICER", actorMemberId: ADMIN, debtorRead: "booking-row", concession: true });
-        await postHandBackObligation(tx, context, { bookingId: id, taskId, amountCents: 200, origin: "OFFICER", actorMemberId: ADMIN, debtorRead: "booking-row", concession: true });
-      });
-      const withdraw = async (tx: Prisma.TransactionClient) => [
-        await withdrawRefundObligation(tx, context, { bookingId: id, scope: "refund-request", id: requestId, actorMemberId: ADMIN, reason: "release_claim", senderKeyPrefix: `refund_request_refund_${requestId}` }),
-        await withdrawRefundObligation(tx, context, { bookingId: id, scope: "hand-back", id: taskId, actorMemberId: ADMIN, reason: "release_claim", senderKeyPrefix: `refund_request_refund_${requestId}` }),
-      ];
-      return { cents: 0, slot: `door:${id}`,
-        run: () => prisma.$transaction(async (tx) => {
-          await openDoor(tx, id);
-          const released = await tx.refundRequest.updateMany({ where: { id: requestId, status: "APPROVED" }, data: { status: "PENDING", approvedAmountCents: null, reviewedBy: null, reviewedAt: null } });
-          expect(released.count).toBe(1);
-          return withdraw(tx);
-        }),
-        replay: () => prisma.$transaction(async (tx) => { await openDoor(tx, id); return withdraw(tx); }) };
-    }
-
     /** Every debt the door withdraws is reversed: the R05s of its booking carry a reversal each. */
     async function withdrew(bookingId: string) {
       const r05s = await prisma.memberMoneyEvent.findMany({ where: { sourceIdentity: bookingId, eventKey: { startsWith: "refund-obligation|" } }, select: { journal: { select: { reversedBy: { select: { id: true } } } } } });
@@ -313,7 +287,6 @@ async function conservationHolds(bookingId: string) {
     const doors = {
       "the keep": async (f: Awaited<ReturnType<typeof settled>>) => keep(f.id),
       "a part to check's dismissal": async (f: Awaited<ReturnType<typeof settled>>) => dismiss(f.id),
-      "an appeal's release_claim": async (f: Awaited<ReturnType<typeof settled>>) => release(f.id, f.requestId),
     } as const;
 
     for (const [name, make] of Object.entries(doors)) {
@@ -475,39 +448,6 @@ async function conservationHolds(bookingId: string) {
       expect(await closeAgain(f.id, `refund-obligation|capture-return|${f.intent}`)).toBeNull();
       expect(await prisma.memberMoneyEvent.count({ where: { sourceIdentity: f.id } })).toBe(events);
       await expectEveryFamilyMemberAtZero(f.id);
-    });
-
-    it("an appeal's release_claim: the concession R05 on the duplicate, merge, successor on the survivor, withdrawal: every family member nets 0", async () => {
-      const { loser, master } = await mergePairFor("5438-release");
-      const id = `${PREFIX}b-5438-release`;
-      await createHistoryBooking(prisma, { ...names, memberId: loser }, id, { payment: { amountCents: PRICE, source: "STRIPE", intent: `pi_${id}` } });
-      await settleHistoryByCard(id, PRICE);
-      const requestId = `${id}-request`;
-      await prisma.refundRequest.create({ data: { id: requestId, bookingId: id, memberId: loser, reason: "5438", requestedAmountCents: 500,
-        status: "APPROVED", approvedAmountCents: 500, reviewedBy: ADMIN, reviewedAt: new Date() } });
-      const { postRefundObligation, reserveCardRefundSlice, withdrawRefundObligation } = await import("@/lib/member-money/doors");
-      await prisma.$transaction(async (tx) => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-        await postRefundObligation(tx, context, { bookingId: id, scope: "refund-request", id: requestId, amountCents: 500, origin: "OFFICER", actorMemberId: ADMIN, debtorRead: "booking-row", concession: true });
-      });
-      await merge(master, loser);
-      const capture = await prisma.paymentTransaction.findFirstOrThrow({ where: { paymentId: `${id}-payment`, stripePaymentIntentId: `pi_${id}` }, select: { id: true } });
-      const { refundSliceStripeIdempotencyKey } = await import("@/lib/payment-recovery-keys");
-      const prefix = `refund_request_refund_${requestId}`;
-      const key = refundSliceStripeIdempotencyKey(prefix, { paymentTransactionId: capture.id, amountCents: 500 });
-      expect(await prisma.$transaction((tx) => reserveCardRefundSlice(tx, context, { paymentId: `${id}-payment`, obligation: { scope: "refund-request", id: requestId },
-        attemptKey: key, senderKeyPrefix: prefix, paymentTransactionId: capture.id, amountCents: 500, planAttemptKeys: [key] }))).toEqual({ outcome: "skipped", reason: "merged-debtor" });
-      expect(await memberRefundPayable(id, master)).toBe(500);
-      expect(await prisma.$transaction(async (tx) => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-        const { lockBookingRowForOwnerRead } = await import("@/lib/booking-row-lock");
-        await lockBookingRowForOwnerRead(tx, id);
-        return withdrawRefundObligation(tx, context, { bookingId: id, scope: "refund-request", id: requestId, actorMemberId: ADMIN, reason: "release_claim", senderKeyPrefix: prefix });
-      })).toBe(true);
-      await expectEveryFamilyMemberAtZero(id);
-      expect(await memberRefundPayable(id, loser)).toBe(0);
-      expect(await closes(id)).toBe(1);
-      await conservationHolds(id);
     });
 
     it("a chain A→B→C: successors on B then C, the keep closes on C, and A and B carry nothing", async () => {

@@ -54,7 +54,7 @@ export function unmadeCardRefundInstructions(unmade: UnmadeCardRefund, formatAmo
 }
 
 /** The officers' alert, and the screen's line, when no retry could be queued. */
-export function cardRefundNotQueuedMessage(unmade: UnmadeCardRefund, formatAmount: (cents: number) => string): string {
+function cardRefundNotQueuedMessage(unmade: UnmadeCardRefund, formatAmount: (cents: number) => string): string {
   return `This card refund could not be queued for retry. ${unmadeCardRefundInstructions(unmade, formatAmount)}`
 }
 
