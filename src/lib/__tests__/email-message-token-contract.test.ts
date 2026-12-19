@@ -486,12 +486,29 @@ describe("#2268 guard 1 — no authoring annotations in a shipped default", () =
       {
         key: "broken-body",
         field: "defaultBody",
-        detail: "[only when a door code is set]",
+        notes: ["[only when a door code is set]"],
       },
       {
         key: "broken-subject",
         field: "defaultSubject",
-        detail: "[only when approved]",
+        notes: ["[only when approved]"],
+      },
+    ]);
+  });
+
+  it("returns each field's notes as a list, a note holding a pipe whole", () => {
+    expect(
+      findBracketAnnotations({
+        "piped-note": {
+          defaultSubject: "All good",
+          defaultBody: "Open [Mon | Tue only] and then [second]",
+        },
+      }),
+    ).toEqual([
+      {
+        key: "piped-note",
+        field: "defaultBody",
+        notes: ["[Mon | Tue only]", "[second]"],
       },
     ]);
   });

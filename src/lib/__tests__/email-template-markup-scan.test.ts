@@ -115,6 +115,31 @@ describe("template markup findings", () => {
       "[and [again]",
     ]);
   });
+
+  // A note is named whole even when it holds " | ": the notes travel as a
+  // list, never joined into one string and split back.
+  it("names a note holding a pipe once, whole, and keeps several notes in order", () => {
+    const validation = validateEmailTemplateContent({
+      templateName: "booking-confirmed",
+      subject: "Confirmed [Mon | Tue only]",
+      bodyText: "Door code: {{doorCode}} [a | b] then [c] and [d | e | f]",
+    });
+
+    expect(
+      validation.issues
+        .filter((issue) => issue.code === "bracket_annotation")
+        .map(({ field, annotations }) => ({ field, annotations })),
+    ).toEqual([
+      { field: "subject", annotations: ["[Mon | Tue only]"] },
+      { field: "bodyText", annotations: ["[a | b]", "[c]", "[d | e | f]"] },
+    ]);
+    expect(validation.bracketAnnotations).toEqual([
+      "[Mon | Tue only]",
+      "[a | b]",
+      "[c]",
+      "[d | e | f]",
+    ]);
+  });
 });
 
 describe("template markup checks on a long field", () => {
@@ -161,6 +186,17 @@ describe("template markup checks on a long field", () => {
       [`[note]${"[".repeat(length - 6)}`, `[note]${"[a".repeat(length / 2 - 3)}`],
       { rawHtmlFields: [], bracketAnnotations: ["[note]", "[note]"] },
     );
+  });
+
+  // Thousands of short notes, each holding a pipe: gathering them stays in
+  // step with the field's length, and each comes back whole.
+  it("gathers a field full of notes in time linear in its length", () => {
+    const note = "[a | b]";
+    const count = Math.floor(length / note.length);
+    expectLinearRead([note.repeat(count)], {
+      rawHtmlFields: [],
+      bracketAnnotations: Array.from({ length: count * 2 }, () => note),
+    });
   });
 
   it("reads a run of unclosed tag starts in time linear in its length", () => {

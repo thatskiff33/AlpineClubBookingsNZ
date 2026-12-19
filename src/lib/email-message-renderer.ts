@@ -498,16 +498,14 @@ export function validateEmailTemplateContent({
   const bracketFindings = findBracketAnnotations({
     [templateName]: { defaultSubject: subject, defaultBody: bodyText },
   });
-  const bracketAnnotations = bracketFindings.flatMap(
-    (finding) => finding.detail.split(" | "),
-  );
+  const bracketAnnotations = bracketFindings.flatMap((finding) => finding.notes);
   for (const finding of bracketFindings) {
     issues.push({
       code: "bracket_annotation",
       field: finding.field === "defaultSubject" ? "subject" : "bodyText",
       message:
         "Remove the square-bracketed note — emails render tokens and nothing else, so text like \"[only when a door code is set]\" is sent to the recipient word for word. If a line should appear only sometimes, use its pre-composed {{...Note}} token, which renders the whole line or nothing at all",
-      annotations: finding.detail.split(" | "),
+      annotations: finding.notes,
     });
   }
 
