@@ -9,9 +9,11 @@ import { afterAll, describe, expect, it } from "vitest";
 import { parseWorkflowYaml } from "../lib/workflow-yaml.mjs";
 
 /*
-  ALP-1007, layer 3: the required `Secret scan (gitleaks)` job refuses a pull
-  request that adds a commit whose author or committer email is not a GitHub
-  noreply address. `check-pr-commit-identity.sh` decides, against real git
+  ALP-1007, layer 3, made advisory by ALP-1019: the required
+  `Secret scan (gitleaks)` job REPORTS a pull request that adds a commit whose
+  author or committer email is not a GitHub noreply address: a `::warning::`
+  summary, exit 0. It still fails (exit 1) on broken wiring or an unreadable
+  range. `check-pr-commit-identity.sh` decides, against real git
   repositories built here at run time.
 
   The rule itself is `is_github_noreply_email` in `commit-identity-hook.sh`;
@@ -139,7 +141,25 @@ function expectNoAddress(output: string, email: string) {
 
 const randomSha = () => randomBytes(20).toString("hex");
 
-describe("check-pr-commit-identity.sh accepts noreply commits and refuses the rest", () => {
+/** The lines of an output that GitHub would read as a workflow command (a line starting with `::`). */
+const commandLines = (output: string) => output.split("\n").map((line) => line.trim()).filter((line) => line.startsWith("::"));
+
+/**
+ * The check reports an offending commit and does not block it (ALP-1019): exit
+ * 0, a `::warning::` summary (with these exact counts when given, as "1 of the
+ * 2"), and no `::error::` command.
+ */
+function expectAdvisory(run: { status: number | null; output: string }, counts?: string) {
+  expect(run.status, run.output).toBe(0);
+  const summary = commandLines(run.output).filter((line) => line.startsWith("::warning::"));
+  expect(summary, run.output).toHaveLength(1);
+  const tail = "commits this pull request adds have an author or committer email that is not a GitHub noreply address";
+  if (counts === undefined) expect(summary[0]).toMatch(new RegExp(`^::warning::\\d+ of the \\d+ ${tail}`));
+  else expect(summary[0]).toContain(`::warning::${counts} ${tail}`);
+  expect(commandLines(run.output).filter((line) => line.startsWith("::error::"))).toEqual([]);
+}
+
+describe("check-pr-commit-identity.sh passes noreply commits and warns about the rest", () => {
   it("passes a pull request whose author and committer emails are all noreply", () => {
     const repo = makeRepo();
     repo.commit("one");
@@ -150,9 +170,10 @@ describe("check-pr-commit-identity.sh accepts noreply commits and refuses the re
 
     expect(run.output).toContain("All 2 commits this pull request adds");
     expect(run.status).toBe(0);
+    expect(commandLines(run.output)).toEqual([]);
   });
 
-  it("refuses a foreign author, naming the commit and the field, never the address", () => {
+  it("warns about a foreign author, naming the commit and the field, never the address", () => {
     const repo = makeRepo();
     repo.commit("clean");
     const bad = repo.commit("the offending subject", { author: FOREIGN });
@@ -160,7 +181,7 @@ describe("check-pr-commit-identity.sh accepts noreply commits and refuses the re
 
     const run = runCheck(repo.dir, repo.root, bad);
 
-    expect(run.status).toBe(1);
+    expectAdvisory(run, "1 of the 2");
     expect(run.output).toContain("1 of the 2 commits this pull request adds");
     expect(run.output).toContain(`${bad.slice(0, 12)} "the offending subject": author email is not a GitHub noreply address`);
     expect(run.output).toContain("git commit --amend --reset-author --no-edit");
@@ -170,14 +191,14 @@ describe("check-pr-commit-identity.sh accepts noreply commits and refuses the re
   });
 
   // MUTATION: skipping the committer (`is_noreply "${committer}" || ...` removed) turned this red.
-  it("refuses a foreign committer alone", () => {
+  it("warns about a foreign committer alone", () => {
     const repo = makeRepo();
     const bad = repo.commit("committed elsewhere", { committer: FOREIGN });
     repo.publish("main", repo.root);
 
     const run = runCheck(repo.dir, repo.root, bad);
 
-    expect(run.status).toBe(1);
+    expectAdvisory(run, "1 of the 1");
     expect(run.output).toContain(`${bad.slice(0, 12)} "committed elsewhere": committer email is not a GitHub noreply address`);
     expectNoAddress(run.output, FOREIGN);
   });
@@ -190,11 +211,11 @@ describe("check-pr-commit-identity.sh accepts noreply commits and refuses the re
     const run = runCheck(repo.dir, repo.root, bad);
 
     expect(run.output).toContain(`${bad.slice(0, 12)} "both": author and committer email is not a GitHub noreply address`);
-    expect(run.status).toBe(1);
+    expectAdvisory(run, "1 of the 1");
   });
 
   // MUTATION: `--no-merges` on the rev-list turned this red.
-  it("refuses a merge commit made under another address", () => {
+  it("warns about a merge commit made under another address", () => {
     const repo = makeRepo();
     repo.git(["checkout", "--quiet", "-b", "side"]);
     repo.commit("side work");
@@ -206,7 +227,7 @@ describe("check-pr-commit-identity.sh accepts noreply commits and refuses the re
 
     const run = runCheck(repo.dir, repo.root, head);
 
-    expect(run.status).toBe(1);
+    expectAdvisory(run, "1 of the 3");
     expect(run.output).toContain(`${head.slice(0, 12)} "Merge branch 'side' into pr": author and committer email`);
     expect(run.output).toContain("1 of the 3 commits");
   });
@@ -214,7 +235,7 @@ describe("check-pr-commit-identity.sh accepts noreply commits and refuses the re
   // Every parent path, not only the first: a foreign commit on a branch the
   // pull request merged in is still added by it.
   // MUTATION: `--first-parent` on the rev-list turned this red.
-  it("refuses a foreign commit reached only through a merge's second parent", () => {
+  it("warns about a foreign commit reached only through a merge's second parent", () => {
     const repo = makeRepo();
     repo.git(["checkout", "--quiet", "-b", "side"]);
     const bad = repo.commit("side work", { author: FOREIGN });
@@ -226,7 +247,7 @@ describe("check-pr-commit-identity.sh accepts noreply commits and refuses the re
 
     const run = runCheck(repo.dir, repo.root, head);
 
-    expect(run.status).toBe(1);
+    expectAdvisory(run);
     expect(run.output).toContain(`${bad.slice(0, 12)} "side work": author email`);
   });
 
@@ -298,7 +319,7 @@ describe("check-pr-commit-identity.sh accepts noreply commits and refuses the re
     expect(run.status).toBe(0);
   });
 
-  it("still refuses the epic child's own commit under another address", () => {
+  it("still warns about the epic child's own commit under another address", () => {
     const { repo, epicTip } = epicChildMergingMain();
     const bad = repo.commit("child's own commit under another address", { author: FOREIGN });
 
@@ -306,7 +327,7 @@ describe("check-pr-commit-identity.sh accepts noreply commits and refuses the re
 
     expect(run.output).toContain("1 of the 3 commits");
     expect(run.output).toContain(`${bad.slice(0, 12)} "child's own commit under another address": author email`);
-    expect(run.status).toBe(1);
+    expectAdvisory(run, "1 of the 3");
     expectNoAddress(run.output, FOREIGN);
   });
 
@@ -318,7 +339,7 @@ describe("check-pr-commit-identity.sh accepts noreply commits and refuses the re
     expect(run.output).toContain("Note: refs/remotes/origin/no-such-default (the default branch) is not in the checkout");
     // Without the default exclusion, main's commit counts: the base alone decided.
     expect(run.output).toContain("1 of the 3 commits");
-    expect(run.status).toBe(1);
+    expectAdvisory(run, "1 of the 3");
   });
 
   it("treats a default branch that is the base as the same exclusion, with no extra note", () => {
@@ -364,12 +385,12 @@ describe("check-pr-commit-identity.sh accepts noreply commits and refuses the re
     expect(passed.status).toBe(0);
 
     const bad = repo.commit("child work under another address", { author: FOREIGN });
-    const failed = runCheck(repo.dir, epicTip, bad, "epic/fixture-epic");
-    expect(failed.output).toContain("1 of the 2 commits");
-    expect(failed.status).toBe(1);
+    const warned = runCheck(repo.dir, epicTip, bad, "epic/fixture-epic");
+    expect(warned.output).toContain("1 of the 2 commits");
+    expectAdvisory(warned, "1 of the 2");
   });
 
-  it("lists at most 50 failing commits and counts the rest", () => {
+  it("lists at most 50 offending commits and counts the rest", () => {
     const repo = makeRepo();
     for (let i = 0; i < 52; i += 1) repo.rawCommit(`bad ${i}`, FOREIGN, NOREPLY);
     const head = repo.git(["rev-parse", "HEAD"]);
@@ -380,7 +401,28 @@ describe("check-pr-commit-identity.sh accepts noreply commits and refuses the re
     expect(run.output).toContain("52 of the 52 commits");
     expect(run.output.match(/: author email is not/g)?.length).toBe(50);
     expect(run.output).toContain("... and 2 more.");
-    expect(run.status).toBe(1);
+    expectAdvisory(run, "52 of the 52");
+  });
+
+  // An address can never be printed: no line about an offending commit holds an
+  // `@`, however many fields fail and whatever the subject holds. The remedy
+  // lines are not about a commit, and do print the placeholder noreply shape.
+  // MUTATION: printing the author email on a commit's line turned this red.
+  it("prints no @ on the summary or on any line about an offending commit", () => {
+    const repo = makeRepo();
+    repo.rawCommit(`author only, and a subject holding ${FOREIGN}`, FOREIGN, NOREPLY);
+    repo.rawCommit("committer only", NOREPLY, FOREIGN);
+    const head = repo.rawCommit("both", FOREIGN, FOREIGN);
+    repo.publish("main", repo.root);
+
+    const run = runCheck(repo.dir, repo.root, head);
+
+    expectAdvisory(run, "3 of the 3");
+    const commitLines = run.output.split("\n").filter((line) => /^\s+- [0-9a-f]{12} /.test(line));
+    expect(commitLines).toHaveLength(3);
+    const summary = commandLines(run.output).filter((line) => line.startsWith("::warning::"));
+    for (const line of [...summary, ...commitLines]) expect(line).not.toContain("@");
+    expectNoAddress(run.output, FOREIGN);
   });
 
   it("hides an address in a subject, strips control characters, and truncates", () => {
@@ -391,12 +433,13 @@ describe("check-pr-commit-identity.sh accepts noreply commits and refuses the re
 
     const run = runCheck(repo.dir, repo.root, bad);
 
-    expect(run.status).toBe(1);
+    expectAdvisory(run, "1 of the 1");
     expect(run.output).toContain(`${bad.slice(0, 12)} "Revert work by [address hidden] ::error::forged xxx`);
     expect(run.output).toContain('...": author email');
     expect(run.output).not.toContain("\u0007");
-    // A forged workflow command never starts a line.
+    // A forged workflow command never starts a line: the one summary is the only command.
     expect(run.output.split("\n").filter((line) => line.trim().startsWith("::error::forged"))).toEqual([]);
+    expect(commandLines(run.output)).toHaveLength(1);
     expectNoAddress(run.output, FOREIGN);
   });
 });
@@ -419,8 +462,13 @@ describe("the one noreply rule, through the CI check", () => {
 
       const run = runCheck(repo.dir, repo.root, head);
 
-      expect(run.status, `${field}: ${run.output}`).toBe(noreply ? 0 : 1);
-      if (!noreply) {
+      // Either way the check passes (exit 0); only a non-noreply address is reported.
+      expect(run.status, `${field}: ${run.output}`).toBe(0);
+      if (noreply) {
+        expect(run.output).toContain("All 1 commits this pull request adds");
+        expect(commandLines(run.output)).toEqual([]);
+      } else {
+        expectAdvisory(run, "1 of the 1");
         expect(run.output).toContain(`"case": ${field} email is not a GitHub noreply address`);
         expectNoAddress(run.output, email);
       }
@@ -449,7 +497,7 @@ describe("check-pr-commit-identity.sh reads every commit, empty fields included"
 
   // MUTATION: going back to four-line records without the END line turned this
   // and the next red (the count cross-check then failed them closed instead).
-  it("refuses a lone empty-subject commit under another address", () => {
+  it("warns about a lone empty-subject commit under another address", () => {
     const repo = makeRepo();
     const bad = emptySubjectCommit(repo, { author: FOREIGN });
     repo.publish("main", repo.root);
@@ -458,11 +506,11 @@ describe("check-pr-commit-identity.sh reads every commit, empty fields included"
 
     expect(run.output).toContain("1 of the 1 commits");
     expect(run.output).toContain(`${bad.slice(0, 12)} "": author email is not a GitHub noreply address`);
-    expect(run.status).toBe(1);
+    expectAdvisory(run, "1 of the 1");
     expectNoAddress(run.output, FOREIGN);
   });
 
-  it("refuses an empty-subject commit under another address as the older of two, counting both", () => {
+  it("warns about an empty-subject commit under another address as the older of two, counting both", () => {
     const repo = makeRepo();
     const bad = emptySubjectCommit(repo, { author: FOREIGN });
     const head = repo.commit("later work");
@@ -472,7 +520,7 @@ describe("check-pr-commit-identity.sh reads every commit, empty fields included"
 
     expect(run.output).toContain("1 of the 2 commits");
     expect(run.output).toContain(`${bad.slice(0, 12)} "": author email`);
-    expect(run.status).toBe(1);
+    expectAdvisory(run, "1 of the 2");
   });
 
   it("passes and counts an empty-subject commit under a noreply address", () => {
@@ -486,7 +534,7 @@ describe("check-pr-commit-identity.sh reads every commit, empty fields included"
     expect(run.status).toBe(0);
   });
 
-  it("refuses an empty committer email with an empty subject", () => {
+  it("warns about an empty committer email with an empty subject", () => {
     const repo = makeRepo();
     const bad = repo.rawCommit("", NOREPLY, "");
     repo.publish("main", repo.root);
@@ -494,10 +542,10 @@ describe("check-pr-commit-identity.sh reads every commit, empty fields included"
     const run = runCheck(repo.dir, repo.root, bad);
 
     expect(run.output).toContain(`${bad.slice(0, 12)} "": committer email is not a GitHub noreply address`);
-    expect(run.status).toBe(1);
+    expectAdvisory(run, "1 of the 1");
   });
 
-  it("refuses an empty author email", () => {
+  it("warns about an empty author email", () => {
     const repo = makeRepo();
     const bad = repo.rawCommit("no author address", "", NOREPLY);
     repo.publish("main", repo.root);
@@ -505,7 +553,7 @@ describe("check-pr-commit-identity.sh reads every commit, empty fields included"
     const run = runCheck(repo.dir, repo.root, bad);
 
     expect(run.output).toContain(`${bad.slice(0, 12)} "no author address": author email is not a GitHub noreply address`);
-    expect(run.status).toBe(1);
+    expectAdvisory(run, "1 of the 1");
   });
 
   /*
@@ -552,7 +600,7 @@ describe("check-pr-commit-identity.sh reads every commit, empty fields included"
     const run = runCheck(repo.dir, repo.root, bad);
 
     expect(run.output).toContain(`${bad.slice(0, 12)} "work": author email`);
-    expect(run.status).toBe(1);
+    expectAdvisory(run, "1 of the 1");
   });
 
   it("prints the hook's shared remedy lines", () => {
@@ -564,6 +612,7 @@ describe("check-pr-commit-identity.sh reads every commit, empty fields included"
     const run = runCheck(repo.dir, repo.root, bad);
 
     expect(remedy.status).toBe(0);
+    expectAdvisory(run, "1 of the 1");
     expect(run.output).toContain(remedy.stdout.trimEnd());
   });
 });
@@ -632,7 +681,7 @@ describe("check-pr-commit-identity.sh never reads the whole history and never pa
     const run = runCheck(repo.dir, fork, head);
 
     expect(run.output).toContain("1 of the 1 commits");
-    expect(run.status).toBe(1);
+    expectAdvisory(run, "1 of the 1");
   });
 
   it.each([
@@ -706,6 +755,93 @@ describe("check-pr-commit-identity.sh never reads the whole history and never pa
     expect(result.status).toBe(1);
   });
 
+  /*
+    ALP-1019: an offending commit is reported, not refused, but only on a range
+    that was read correctly. Each of these ranges also holds an offending head
+    commit, and each still fails with exit 1 and no `::warning::`.
+  */
+  describe("still fails, with an offending commit in the range", () => {
+    const sansWarning = (output: string) => expect(commandLines(output).filter((line) => line.startsWith("::warning::"))).toEqual([]);
+
+    it("when neither the base SHA nor the base branch's ref is in the checkout", () => {
+      const repo = makeRepo();
+      const head = repo.commit("offending work", { author: FOREIGN });
+      repo.publish("main", repo.root);
+
+      const run = runCheck(repo.dir, randomSha(), head, "no-such-branch");
+
+      expect(run.output).toContain("nor refs/remotes/origin/no-such-branch is in the checkout");
+      sansWarning(run.output);
+      expect(run.status).toBe(1);
+    });
+
+    it("when the commits read do not match git's count", () => {
+      const repo = makeRepo();
+      repo.commit("clean");
+      const head = repo.commit("offending work", { author: FOREIGN });
+      repo.publish("main", repo.root);
+      const realGit = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
+      const bin = path.join(WORK, `short-git-${randomUUID()}`);
+      mkdirSync(bin);
+      // Drops the last (oldest) record of the listing, so the offending head is read and one commit is not.
+      writeFileSync(
+        path.join(bin, "git"),
+        ["#!/bin/sh", 'case "$*" in', `  *--format=*) "${realGit}" "$@" | head -n -5 ;;`, `  *) exec "${realGit}" "$@" ;;`, "esac"].join("\n") + "\n",
+        { mode: 0o755 },
+      );
+
+      const run = runCheck(repo.dir, repo.root, head, "main", { PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}` });
+
+      expect(run.output).toContain("read 1 commits but git counts 2 in the same range");
+      sansWarning(run.output);
+      expect(run.status).toBe(1);
+    });
+
+    it("when the rule cannot be asked", () => {
+      const repo = makeRepo();
+      const head = repo.commit("offending work", { author: FOREIGN });
+      repo.publish("main", repo.root);
+      const lonely = path.join(WORK, `no-rule-offending-${randomUUID()}`);
+      mkdirSync(lonely);
+      for (const name of ["check-pr-commit-identity.sh", "pr-range-preflight.sh"]) {
+        writeFileSync(path.join(lonely, name), readFileSync(path.join(REPO_ROOT, "scripts/ci", name)));
+      }
+
+      const result = spawnSync("bash", [path.join(lonely, "check-pr-commit-identity.sh")], {
+        env: { ...baseEnv(), COMMIT_IDENTITY_REPO_ROOT: repo.dir, PR_BASE_SHA: repo.root, PR_HEAD_SHA: head, PR_BASE_REF: "main", PR_DEFAULT_BRANCH: "main" },
+        encoding: "utf8",
+      });
+
+      const output = `${result.stdout}${result.stderr}`;
+      expect(output).toContain("did not answer");
+      sansWarning(output);
+      expect(result.status).toBe(1);
+    });
+
+    it("when the remedy text cannot be printed", () => {
+      const repo = makeRepo();
+      const head = repo.commit("offending work", { author: FOREIGN });
+      repo.publish("main", repo.root);
+      const lonely = path.join(WORK, `no-remedy-${randomUUID()}`);
+      mkdirSync(lonely);
+      for (const name of ["check-pr-commit-identity.sh", "pr-range-preflight.sh"]) {
+        writeFileSync(path.join(lonely, name), readFileSync(path.join(REPO_ROOT, "scripts/ci", name)));
+      }
+      // A copy of the rule that answers the question but cannot print its remedy.
+      const rule = readFileSync(path.join(REPO_ROOT, "scripts/ci/commit-identity-hook.sh"), "utf8");
+      expect(rule).toContain("print_remedy() {\n");
+      writeFileSync(path.join(lonely, "commit-identity-hook.sh"), rule.replace("print_remedy() {\n", "print_remedy() {\n  exit 3\n"));
+
+      const result = spawnSync("bash", [path.join(lonely, "check-pr-commit-identity.sh")], {
+        env: { ...baseEnv(), COMMIT_IDENTITY_REPO_ROOT: repo.dir, PR_BASE_SHA: repo.root, PR_HEAD_SHA: head, PR_BASE_REF: "main", PR_DEFAULT_BRANCH: "main" },
+        encoding: "utf8",
+      });
+
+      expect(`${result.stdout}${result.stderr}`).toContain("the remedy text in");
+      expect(result.status).toBe(1);
+    });
+  });
+
   it("fails when the root is not a git repository", () => {
     const plain = path.join(WORK, `plain-${randomUUID()}`);
     mkdirSync(plain);
@@ -746,7 +882,7 @@ describe("the Secret scan (gitleaks) job runs the check on every pull request", 
     expect(steps.indexOf(step!)).toBe(steps.findIndex((each) => each.name === "Scan this pull request's own commits") + 1);
   });
 
-  it("refuses a foreign commit when run exactly as the workflow runs it", () => {
+  it("warns about a foreign commit, and passes, when run exactly as the workflow runs it", () => {
     const repo = makeRepo();
     const head = repo.commit("work", { author: FOREIGN });
     repo.publish("main", repo.root);
@@ -770,6 +906,7 @@ describe("the Secret scan (gitleaks) job runs the check on every pull request", 
       encoding: "utf8",
     });
     expect(`${result.stdout}${result.stderr}`).toContain(`${head.slice(0, 12)} "work": author email`);
-    expect(result.status).toBe(1);
+    // The workflow runs the step under `bash -e`: an exit 0 is what keeps the job green.
+    expectAdvisory({ status: result.status, output: `${result.stdout}${result.stderr}` }, "1 of the 1");
   });
 });
