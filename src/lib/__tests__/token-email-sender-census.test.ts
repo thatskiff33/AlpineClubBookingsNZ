@@ -13,25 +13,48 @@
  * - every route `buildTokenLink` is called with belongs to a registered
  *   token-link email, and every registered route is built somewhere;
  * - no template may use the raw `{{token}}`, every token-link email keeps its
- *   rendered HTML out of the logs, and its link never reaches a subject.
+ *   rendered HTML out of the logs, and its link never reaches a subject;
+ * - every production reference to `sendEmail`, `sendToAdmins`,
+ *   `sendAdminAlertTo` or `sendUnmuteableAdminAlert` is a direct call, apart
+ *   from its declaration, an import, a re-export and `typeof`, and no
+ *   production string is a sender's whole name (#5635). Explicit type
+ *   arguments (directly or on an alias), `.call` and `.apply` skip the type
+ *   check; `.bind`, an alias, the function passed as a value or a sender read
+ *   by a string key can, depending on how it is typed. The census refuses all
+ *   of these in production code under `src/` (tests are not scanned); the
+ *   types do not. A string key is refused when it is the sender's whole name
+ *   as a string; a key assembled at run time is not seen. Tests, including
+ *   the type test, are not scanned: they mock and probe the senders.
  *
+ * What it does not see, stated so nobody takes it for more than it is:
  *
- * What it does not see, stated so nobody takes it for more than it is: a path
- * held in a variable and joined later; a path joined without a leading slash
- * (`new URL("reset-password?token=" + t, base)`, `[base, "pay", t].join("/")`),
- * since the path rule is lexical; or a `templateName` passed through a
- * helper other than `sendEmail` (the chores and calendar links are built in
- * the files that call `buildTokenLink` directly, and the path rule covers
- * them); or a link built here but sent under an email missing from the
- * token-link list, since sender modules send many emails and the census
- * reads files, not data flow (a branded link type would close it, #5635).
+ * - a path held in a variable and joined later, or a path joined without a
+ *   leading slash (`new URL("reset-password?token=" + t, base)`,
+ *   `[base, "pay", t].join("/")`), since the path rule is lexical;
+ * - a `templateName` passed through a helper other than `sendEmail` (the
+ *   chores and calendar links are built in the files that call
+ *   `buildTokenLink` directly, and the path rule covers them);
+ * - a link sent through `html` or a string-typed sender parameter, since the
+ *   brand is checked on `templateData`, `subject`, `text`, `to`,
+ *   `logRecipient` and the wrappers' `emails` only;
+ * - a property typed `any` is refused; a whole `templateData` bag or `build`
+ *   result typed `any`, or cast (for example `as never`), is not checked;
+ * - files git does not track: the census reads tracked files
+ *   (`git ls-files src`), so a new file is seen once it is added to git; CI
+ *   always sees committed files. `scripts/` and `e2e/` are not scanned;
+ *   neither calls a sender today (`e2e/helpers/mailpit.ts` names `sendEmail`
+ *   only in a comment).
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { balancedBrackets } from "@/lib/__tests__/support/balanced-brackets";
-import { blankLiterals, stripComments } from "@/lib/__tests__/support/strip-comments";
+import {
+  blankLiterals,
+  stripComments,
+  stripCommentsAndStrings,
+} from "@/lib/__tests__/support/strip-comments";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 import {
   APPROVED_EMAIL_TEMPLATE_TOKEN_SET,
@@ -71,6 +94,98 @@ const ENTRIES = Object.entries(TOKEN_LINK_TEMPLATES) as Array<
 const REQUIRED_LINK_TEMPLATES = new Set(
   ENTRIES.filter(([, entry]) => entry.placement === "required").map(([name]) => name),
 );
+
+/** The senders whose `templateData` the `TokenLink` check covers (#5635). */
+const TOKEN_CHECKED_SENDERS = [
+  "sendEmail",
+  "sendToAdmins",
+  "sendAdminAlertTo",
+  "sendUnmuteableAdminAlert",
+] as const;
+
+/** One of those senders named anywhere in code, as a whole word. */
+const SENDER_NAME = new RegExp(`\\b(?:${TOKEN_CHECKED_SENDERS.join("|")})\\b`, "g");
+
+/**
+ * The clauses that may name a sender without calling it: a static import, a
+ * re-export, and `const { sendEmail } = await import("@/lib/email")`.
+ */
+const NAMING_CLAUSE =
+  /\bimport\s+(?:type\s+)?\{[^}]*\}|\bexport\s+(?:type\s+)?\{[^}]*\}|\bconst\s*\{[^}]*\}\s*=\s*await\s+import\b/g;
+
+/**
+ * Every place `code` names a sender other than to call it directly (#5635).
+ *
+ * The `TokenLink` check reads the arguments of a direct call, so a sender
+ * reached any other way can skip it: `.call`, `.apply`, `.bind`, an alias, the
+ * function passed as a value, or explicit type arguments, which override the
+ * inference the check reads (`sendEmail<"waitlist-offer", EmailTemplateData>`).
+ * Allowed: the name followed by `(`; its declaration (`function sendEmail`);
+ * `typeof sendEmail`; and the name in an import, re-export or dynamic-import
+ * clause, unless renamed there (`as`, `:`). `code` is the whole file with
+ * comments and strings blanked, so a line break cannot hide the next token.
+ * Returns `line: text` for each reference found.
+ */
+function nonCallSenderReferences(code: string): string[] {
+  const clauses = [...code.matchAll(NAMING_CLAUSE)].map((match) => [
+    match.index ?? 0,
+    (match.index ?? 0) + match[0].length,
+  ]);
+  const lines = code.split("\n");
+  const found: string[] = [];
+  for (const match of code.matchAll(SENDER_NAME)) {
+    const at = match.index ?? 0;
+    const before = code.slice(0, at);
+    const after = code.slice(at + match[0].length);
+    if (/^\s*\(/.test(after)) continue;
+    if (/\bfunction\s+$/.test(before) || /\btypeof\s+$/.test(before)) continue;
+    const inClause = clauses.some(([from, to]) => at >= from! && at < to!);
+    if (inClause && /^\s*[,}]/.test(after)) continue;
+    const line = before.split("\n").length;
+    found.push(`${line}: ${lines[line - 1]!.trim()}`);
+  }
+  return found;
+}
+
+/** A sender's whole name as a quoted or template string. */
+const SENDER_NAME_STRING = new RegExp(
+  `(["'\`])(?:${TOKEN_CHECKED_SENDERS.join("|")})\\1`,
+  "g",
+);
+
+/**
+ * Every string in `code` that is a sender's whole name (#5635). Blanking
+ * strings hides a sender read by a string key from the rule above
+ * (`Reflect.get(email, "sendEmail").call(…)`), so this reads `code` with
+ * comments removed and strings kept. A key assembled at run time is not seen.
+ * Returns `line: text` for each string found.
+ */
+function senderNamesAsStrings(code: string): string[] {
+  const lines = code.split("\n");
+  return [...code.matchAll(SENDER_NAME_STRING)].map((match) => {
+    const line = code.slice(0, match.index ?? 0).split("\n").length;
+    return `${line}: ${lines[line - 1]!.trim()}`;
+  });
+}
+
+/**
+ * Production references that are allowed and are not a sender: the notices
+ * `sendEmail` flag (whether publishing a notice also emails members), a
+ * boolean field that shares the function's name. Each is listed, so a sender
+ * reference added to one of these files still fails.
+ */
+const NOTICE_FLAG_REFERENCES = [
+  "src/app/api/admin/notices/[id]/route.ts:160: if (becamePublished && parsed.data.sendEmail) {",
+  "src/app/api/admin/notices/route.ts:116: if (willPublish && parsed.data.sendEmail) {",
+  "src/components/admin/notice-editor.tsx:216: sendEmail: boolean,",
+  "src/components/admin/notice-editor.tsx:241: if (sendEmail) {",
+  "src/components/admin/notice-editor.tsx:242: payload.sendEmail = true;",
+  "src/lib/admin-membership-api/notices.ts:44: sendEmail: z.boolean().optional().default(false),",
+  "src/lib/admin-membership-api/notices.ts:60: sendEmail: z.boolean().optional(),",
+  "src/lib/mcp/catalogue/membership-notices.ts:38: const NO_NOTICE_EMAIL = { sendEmail: false } as const;",
+  "src/lib/mcp/catalogue/membership-notices.ts:76: body: createNoticeSchema.omit({ sendEmail: true }),",
+  "src/lib/mcp/catalogue/membership-notices.ts:89: body: updateNoticeSchema.omit({ sendEmail: true }),",
+];
 
 /** `const NAME = "template-name"` across the tree, so a constant resolves. */
 function templateNameConstants(sources: Map<string, string>): Map<string, string> {
@@ -156,6 +271,86 @@ describe("single-use email links are built in one place", () => {
     },
     CENSUS_TIMEOUT_MS,
   );
+
+  it(
+    "every production reference to a sender is a direct call, so the TokenLink check reads it",
+    () => {
+      const found = productionSourceFiles().flatMap((file) =>
+        nonCallSenderReferences(stripCommentsAndStrings(readFileSync(file, "utf8"))).map(
+          (reference) => `${file}:${reference}`,
+        ),
+      );
+      expect(found).toEqual(NOTICE_FLAG_REFERENCES);
+    },
+    CENSUS_TIMEOUT_MS,
+  );
+
+  it(
+    "no production file names a sender in a string, so none is read by a string key",
+    () => {
+      const found = productionSourceFiles().flatMap((file) =>
+        senderNamesAsStrings(stripComments(readFileSync(file, "utf8"))).map(
+          (reference) => `${file}:${reference}`,
+        ),
+      );
+      expect(found).toEqual([]);
+    },
+    CENSUS_TIMEOUT_MS,
+  );
+
+  it("refuses a sender's name as a string, and allows prose and other strings", () => {
+    for (const sample of [
+      'void Reflect.get(email, "sendEmail").call(undefined, options);',
+      "void email['sendToAdmins'].call(undefined, input);",
+      "const key = `sendAdminAlertTo`;",
+      'const pick = { sendUnmuteableAdminAlert: email["sendUnmuteableAdminAlert"] };',
+    ]) {
+      expect(senderNamesAsStrings(sample), sample).toHaveLength(1);
+    }
+    for (const sample of [
+      'logger.warn("sendEmail failed");',
+      'const flag = "sendEmailFlag";',
+      "await sendEmail({ to, subject, html });",
+      'const text = `${sendEmail}`;',
+    ]) {
+      expect(senderNamesAsStrings(sample), sample).toEqual([]);
+    }
+  });
+
+  it("refuses each indirect way of reaching a sender, and allows the direct forms", () => {
+    const link = 'templateName: "waitlist-offer", templateData: { resetUrl }';
+    for (const sample of [
+      `void sendEmail.call(undefined, { ${link} });`,
+      `void sendEmail.apply(undefined, [{ ${link} }]);`,
+      `const send = sendEmail.bind(undefined);`,
+      `const send = sendEmail;`,
+      `void viaHelper(sendEmail, { ${link} });`,
+      `void sendEmail<"waitlist-offer", EmailTemplateData>({ ${link} });`,
+      `void sendEmail\n  <"waitlist-offer", EmailTemplateData>({ ${link} });`,
+      "await sendToAdmins<Wide>({ templateName: n });",
+      "await sendUnmuteableAdminAlert\n<Input>({ requirement });",
+      'import { sendEmail as send } from "./core";',
+      'export { sendAdminAlertTo as alertTo } from "./admin-alerts-shared";',
+      'const { sendEmail: send } = await import("@/lib/email");',
+      "void sendEmail?.({ to });",
+    ]) {
+      expect(nonCallSenderReferences(sample), sample).toHaveLength(1);
+    }
+    for (const sample of [
+      `await sendEmail({ ${link} });`,
+      "await sendEmail\n(\n{ to, subject, html });",
+      "await email.sendToAdmins({ templateName });",
+      'import { sendEmail, type EmailSendOutcome } from "./core";',
+      'import {\n  sendAdminAlertTo,\n  sendToAdmins,\n} from "./admin-alerts-shared";',
+      'export { sendEmail } from "./core";',
+      'const { sendEmail, getAdminEmails } = await import("@/lib/email");',
+      "export async function sendEmail<\n  N extends string,\n>(options: Options) {}",
+      "export async function sendUnmuteableAdminAlert(input: Input) {}",
+      "type Options = Parameters<typeof sendEmail>[0];",
+    ]) {
+      expect(nonCallSenderReferences(sample), sample).toEqual([]);
+    }
+  });
 
   it("no template may use the raw {{token}}", () => {
     expect(APPROVED_EMAIL_TEMPLATE_TOKEN_SET.has("token")).toBe(false);
