@@ -68,6 +68,14 @@ describe("singleFileProgram (INV-SSOT-001)", () => {
     expect(() => singleFileProgram("src\\schema.ts", "const a = 1;")).toThrow(/not a normalised file name/);
   });
 
+  // A text match on the option name, not a reading of the code. It catches any
+  // other source file under `src/` or `scripts/` that holds the word
+  // `noResolve`, which every hand-built copy of this program did. It also
+  // reports a file that only mentions the word in a comment or a string; none
+  // does today, and one that must can be added to the exemptions above with its
+  // reason. It does not catch a program built some other way (`noLib` and a
+  // custom host with no `noResolve`, say): that is a different kind of program,
+  // and nothing here stops one being written.
   it("is the only place a program with imports left unresolved is built", () => {
     const offenders = sourceFiles()
       .filter((file) => file !== HELPER && file !== THIS_TEST)
