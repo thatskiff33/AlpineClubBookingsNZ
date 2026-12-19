@@ -132,9 +132,12 @@ export function expectPrePersistedEditRefund(
     expect(mocks.enqueue).not.toHaveBeenCalled();
   }
   if (destination === "own") {
+    // ALP-1006: each slice marked with the refund that made it, in the close's own write.
     expect(mocks.close).toHaveBeenCalledExactlyOnceWith({
       idempotencyKey: `payment_recovery_modification_refund_${bookingModificationId}`,
       sentPlan: plan,
+      madeBy: plan.map((slice) => expect.objectContaining({ slice })),
+      store: expect.anything(),
     });
   } else {
     expect(mocks.close).not.toHaveBeenCalled();

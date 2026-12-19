@@ -318,6 +318,8 @@ export async function executeBookingModificationRefund({
   } catch (err) {
     attempt = { error: err };
   }
+  // #4070: no answer from Stripe is not a refund made: the row is left open for the runner, unsettled.
+  if ("refunds" in attempt && attempt.refunds.length === 0) return { stripeRefundId: undefined, refundDestination: "own_card_pending" };
   // ALP-1006 (`INV-SSOT`): the one settle every pre-persisted door shares - closed on the plan sent with each slice
   // marked with its refund, kept owed on a refusal, and on a throw the made slices marked and the error recorded.
   const settled = await settlePrePersistedCardRefundRow({
@@ -325,7 +327,7 @@ export async function executeBookingModificationRefund({
     amountCents: result.pendingRefundAmountCents, context: { paymentId, bookingModificationId: result.bookingModificationId },
     closeRow: markBookingModificationRefundRecoverySucceeded,
   });
-  // #4070: `own` only when Stripe's answer says it was made, whatever became of the row's close.
+  // `own` only when Stripe's answer says it was made (`ownCardRefundMade`), whatever became of the row's close.
   if ("refunds" in attempt && ownCardRefundMade(attempt.refunds)) return { stripeRefundId: attempt.refunds[0]?.refundId, refundDestination: "own" };
   logger.error({ err: "error" in attempt ? attempt.error : settled.outcome === "refused" ? settled.refused : undefined, bookingId, amountCents: result.pendingRefundAmountCents }, failureMessage);
   return { stripeRefundId: undefined, refundDestination: "own_card_pending" };

@@ -621,18 +621,57 @@ describe("a re-send's slice is marked made on success (#4312 round 7)", () => {
     expect(updateMany).not.toHaveBeenCalled();
   });
 
-  // #5877 review M1 (ALP-921): an approved appeal's row is written before Stripe answers, so another appeal's row of
-  // the same charge and amount can be raised while its refund is in flight; unmarked, that newer row takes the refund.
-  it("MUTATION (#5877 M1): an approved appeal's replay marks every slice it made, on the plan it was sent from", async () => {
+  // #5877 review M1 (ALP-921), ALP-1006: an approved appeal's, a cancellation's and a booking edit's row are written
+  // before Stripe answers, so another appeal's row of the same charge and amount can be raised while the refund is in
+  // flight; unmarked, that newer row takes the refund. Their doors mark every slice on close, and so does the runner.
+  const MARKS_EVERY_SLICE = ["refund_request_refund_rr_1", "booking_cancel_refund_recovery_b1", "payment_recovery_modification_refund_mod_1"];
+
+  it.each(MARKS_EVERY_SLICE)("MUTATION (#5877 M1, ALP-1006): %s - the replay marks every slice it made, on the plan it was sent from", async (key) => {
     await expect(
       refundPlanOrRetryRefusals({
-        operation: holding("refund_request_refund_rr_1"),
+        operation: holding(key),
         plan: [resent, first],
         format: CLUB_FORMAT_TEST,
         refund: async () => ({ refunds: [made(resent, "re_resent"), made(first, "re_first")] }),
       }),
     ).resolves.toBe("re_resent");
     expect(updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: { id: "op_1", allocationPlan: { equals: [resent, first] } },
+      data: { allocationPlan: [{ ...resent, madeRefundId: "re_resent" }, { ...first, madeRefundId: "re_first" }] },
+    });
+  });
+
+  // A row an older attempt left half-settled - one slice marked made, the other made at Stripe but never marked (an
+  // inline close lost, or a door before ALP-1006): only the unmarked slice is sent, and it is marked with its answer.
+  it.each(MARKS_EVERY_SLICE)("%s: a slice already marked is not sent again; the rest is marked beside it", async (key) => {
+    const already = { ...first, madeRefundId: "re_old" };
+    const sent: unknown[] = [];
+    await expect(
+      refundPlanOrRetryRefusals({
+        operation: holding(key),
+        plan: [already, resent],
+        format: CLUB_FORMAT_TEST,
+        refund: async (allocation) => { sent.push(allocation); return { refunds: [made(resent, "re_resent")] }; },
+      }),
+    ).resolves.toBe("re_old");
+    expect(sent).toEqual([[resent]]);
+    expect(updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: { id: "op_1", allocationPlan: { equals: [already, resent] } },
+      data: { allocationPlan: [already, { ...resent, madeRefundId: "re_resent" }] },
+    });
+  });
+
+  // The mark is the runner's own write after Stripe answered. Failing it (a database error, or a crash between the
+  // answer and the mark) fails the attempt, so the row is never closed unmarked; the next attempt replays the same
+  // keys, Stripe answers with the original refunds, and the mark lands then. Nothing is sent twice under a new key.
+  it.each(MARKS_EVERY_SLICE)("MUTATION: %s - a mark that fails fails the attempt, and the replay sends the same keys and marks them", async (key) => {
+    const sent: unknown[] = [];
+    const refund = async (allocation: unknown) => { sent.push(allocation); return { refunds: [made(resent, "re_resent"), made(first, "re_first")] }; };
+    updateMany.mockRejectedValueOnce(new Error("database gone"));
+    await expect(refundPlanOrRetryRefusals({ operation: holding(key), plan: [resent, first], format: CLUB_FORMAT_TEST, refund })).rejects.toThrow("database gone");
+    await expect(refundPlanOrRetryRefusals({ operation: holding(key), plan: [resent, first], format: CLUB_FORMAT_TEST, refund })).resolves.toBe("re_resent");
+    expect(sent).toEqual([[resent, first], [resent, first]]);
+    expect(updateMany).toHaveBeenLastCalledWith({
       where: { id: "op_1", allocationPlan: { equals: [resent, first] } },
       data: { allocationPlan: [{ ...resent, madeRefundId: "re_resent" }, { ...first, madeRefundId: "re_first" }] },
     });

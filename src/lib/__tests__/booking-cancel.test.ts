@@ -2102,6 +2102,12 @@ describe("cancelBooking credit refunds", () => {
 
   it("one slice made, one refused: the made slice is marked and never sent again, and the amount stays the plan's (#4083)", async () => {
     mocks.calculateRefundAmount.mockReturnValueOnce({ refundAmountCents: 50, refundPercentage: 100 });
+    // The plan the claim froze is the plan Stripe answered, slice for slice.
+    mocks.planStripeRefundAllocation.mockResolvedValueOnce({
+      slices: [{ paymentTransactionId: "ptx_2", amountCents: 30 }, { paymentTransactionId: "ptx_1", amountCents: 20 }],
+      plannedAmountCents: 50,
+      totalRefundableCents: 50,
+    });
     mocks.refundPaymentTransactions.mockResolvedValueOnce({
       refunds: [
         cancelRefund({ paymentTransactionId: "ptx_2", amountCents: 30 }, "succeeded"),
@@ -2199,7 +2205,11 @@ describe("cancelBooking credit refunds", () => {
 
     await cancelBooking("booking_1", "member_1", "MEMBER", "127.0.0.1", CLUB_FORMAT_TEST, "card");
 
-    expect(mocks.markBookingCancellationRefundRecoverySucceeded).toHaveBeenCalledWith({ idempotencyKey: "booking_cancel_refund_recovery_booking_1", sentPlan: [{ paymentTransactionId: "ptx_1", amountCents: 50 }], store: CLOSE_TX });
+    // ALP-1006: the close marks the slice with the refund that made it, in the same write.
+    expect(mocks.markBookingCancellationRefundRecoverySucceeded).toHaveBeenCalledWith({
+      idempotencyKey: "booking_cancel_refund_recovery_booking_1", sentPlan: [{ paymentTransactionId: "ptx_1", amountCents: 50 }],
+      madeBy: [expect.objectContaining({ refundId: "re_pending", slice: { paymentTransactionId: "ptx_1", amountCents: 50 } })], store: CLOSE_TX,
+    });
     expect(mocks.recordBookingCancellationRefundRecoveryInlineError).not.toHaveBeenCalled();
   });
 
@@ -2599,7 +2609,7 @@ describe("cancelBooking credit refunds", () => {
       // Happy path closes the operation.
       expect(
         mocks.markBookingCancellationRefundRecoverySucceeded
-      ).toHaveBeenCalledWith({ idempotencyKey: "booking_cancel_refund_recovery_booking_1", sentPlan: [{ paymentTransactionId: "ptx_1", amountCents: 5000 }], store: CLOSE_TX });
+      ).toHaveBeenCalledWith({ idempotencyKey: "booking_cancel_refund_recovery_booking_1", sentPlan: [{ paymentTransactionId: "ptx_1", amountCents: 5000 }], madeBy: [expect.objectContaining({ refundId: "re_1" })], store: CLOSE_TX });
       expect(
         mocks.markBookingCancellationRefundRecoverySucceeded.mock
           .invocationCallOrder[0]

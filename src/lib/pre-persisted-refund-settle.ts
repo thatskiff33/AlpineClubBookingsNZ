@@ -56,14 +56,12 @@ type CloseRow = typeof closePrePersistedRefundRow;
  *   (true moved, false lost and reported, null failed and left to the runner);
  * - `refused`: Stripe refused a slice, the row is kept owed;
  * - `threw`: the attempt threw, the row is left to the runner's replay;
- * - `unanswered`: Stripe answered no slice, so nothing is closed;
  * - `unsettled`: the settle's own writes failed (logged); the row is left open.
  */
 export type PrePersistedRefundSettle =
   | { outcome: "made"; closed: boolean | null }
   | { outcome: "refused"; refused: RefusedCardRefundError }
   | { outcome: "threw" }
-  | { outcome: "unanswered" }
   | { outcome: "unsettled" };
 
 export async function settlePrePersistedCardRefundRow({
@@ -117,9 +115,8 @@ export async function settlePrePersistedCardRefundRow({
       return { outcome: "refused", refused };
     }
     const [first] = attempt.refunds;
-    if (!first) return { outcome: "unanswered" };
     const closed = await closeDoorRow(
-      { door, idempotencyKey, bookingId, paymentIntentId: first.paymentIntentId, amountCents, refundId: first.refundId, format, context },
+      { door, idempotencyKey, bookingId, paymentIntentId: first?.paymentIntentId ?? "", amountCents, refundId: first?.refundId ?? null, format, context },
       // Each slice marked with the refund that made it, in the close's own compare-and-set.
       (key) => close(async (store) => (await closeRow({ idempotencyKey: key, sentPlan: plan, madeBy: attempt.refunds, store })).count === 1),
     );

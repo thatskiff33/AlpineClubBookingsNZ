@@ -170,7 +170,9 @@ describe("executeBookingModificationRefund consumes the pre-persisted plan", () 
   it("closes only on the allocation it sent and preserves the own-card email outcome", async () => {
     expect(await execute()).toEqual({ stripeRefundId: "re-1", refundDestination: "own" });
     expect(h.refund).toHaveBeenCalledWith(expect.objectContaining({ allocation: plan, idempotencyKeyPrefix: "mod_dates_refund_booking-1_mod-1" }));
-    expect(h.close).toHaveBeenCalledWith({ idempotencyKey: "payment_recovery_modification_refund_mod-1", sentPlan: plan });
+    // ALP-1006: the close marks each slice with the refund that made it.
+    expect(h.close).toHaveBeenCalledWith({ idempotencyKey: "payment_recovery_modification_refund_mod-1", sentPlan: plan,
+      madeBy: [expect.objectContaining({ slice: plan[0], refundId: "re-1" })], store: expect.anything() });
     expect(h.plan).not.toHaveBeenCalled();
     expect(h.enqueue).not.toHaveBeenCalled();
   });
