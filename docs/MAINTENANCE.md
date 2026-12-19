@@ -276,9 +276,9 @@ is a row here and a note in the workspace file, and it is removed on the date
 its row gives. `deployment-image-contracts.test.ts` refuses an entry that is not
 one exact version.
 
-| exclusion | why it exists | goes when |
-| --- | --- | --- |
-| `cross-spawn@7.1.2` | **Security gate.** GHSA-ghv9-86vm-4v8m (critical: command injection on Windows when spawning batch files) covers `>=7.0.0 <7.1.0`, and the lockfile held 7.0.6. The fixed 7.x releases were published on 28 and 29 Nov 2026, inside the 7-day hold, so the required `Dependency audit` check failed on every pull request. Owner decision, 2 Dec 2026 (#5642): exclude this one version instead of waiting. Checked first, from the registry package: same publisher and the same three dependencies as 7.0.6, no install script that runs for a consumer, the same code as the upstream `v7.1.2` tag, and changes only in the Windows `cmd.exe` escaping path plus a file-handle close. Where it is used: build and development tooling (ESLint, Prisma's dev tooling, Stryker) and `@modelcontextprotocol/sdk`, a production dependency whose copy ships in the image. The application imports only that library's server modules; none of them loads `client/stdio.js`, the one file that uses `cross-spawn`. The override register above holds the floor. | 7.1.2 is 7 days old: on or after 6 Dec 2026 at 03:57 UTC (#5643). Removing the entry leaves the lockfile on 7.1.2. |
+There are no exclusions today. The last, `cross-spawn@7.1.2` (#5642), was
+removed in #5643. A new exclusion adds a row with the columns exclusion, why
+it exists, goes when.
 
 ### The direct-dependency hold register
 
