@@ -8,10 +8,10 @@ None
 
 ## Concurrency And Lock Impact
 
-- [x] N/A — no transaction, lifecycle, capacity, settlement, credit, webhook,
+- [ ] N/A — no transaction, lifecycle, capacity, settlement, credit, webhook,
       cron, or concurrency-sensitive writer changed.
-- Writer class(es), canonical lock key(s), and acquisition order: N/A. The change is to one pure wording function (`getPaymentDisplayStatus`), the booking page's read-only payment projection and outcome card, and one render condition on the finance payments list. No writer is touched.
-- Immutable pre-lock key source and mutable under-lock re-read: N/A. No lock is taken.
-- Status-guarded claim and proof that a lost claim runs no side effect: N/A. No status transition or claim.
-- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: N/A. No concurrency-sensitive writer is edited. PR #5858 (ALP-941) made the badge's `paymentTaken` a required input; this change reads it for every booking status.
+- Writer class(es), canonical lock key(s), and acquisition order: No writer. `src/lib/payment-status-display.ts` is on a sensitive path by name only: it is synchronous, imports only types and pure helpers, and holds no transaction, database write, raw SQL, lock, database client or re-export. The other changes are the booking page's read-only payment projection and outcome card and one render condition on the finance payments list. No lock key is taken or added.
+- Immutable pre-lock key source and mutable under-lock re-read: None taken; the badge reads rows its callers already loaded outside any transaction.
+- Status-guarded claim and proof that a lost claim runs no side effect: No status transition, claim or side effect; the function returns wording.
+- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: PR #5858 (ALP-941) made `paymentTaken` a required badge input; this change reads it for every booking status. Counterpart writers of the rows read (`restoreCreditFromBooking`, `booking-cancel.ts`; the #3924 credit-note fold) are unchanged. Census `booking-payment-taken-census` passes.
 - Provider calls inside a transaction (write `None`, or justify the bounded exception from `docs/CONCURRENCY_AND_LOCKING.md`): None
