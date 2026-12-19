@@ -95,10 +95,19 @@ test("axe audits a popup before it closes", async ({ page }) => {
   await popup.close();
 });
 
-// #5683: axe reads /bad, then the page moves itself to /moved and becomes the
-// clean page before the audit returns. The stale image-alt result must not be
-// filed under /bad; the audit runs again on /moved, which passes.
-test("a page that moves itself during the audit is audited at its destination", async ({ page }) => {
+// #5683: axe reads /bad (image-alt), then the page moves itself to /moved,
+// whose button has no name, before the audit returns. The stale image-alt
+// result must not be filed under /bad, and the audit must run again at /moved
+// before the press: the report names button-name at /moved, raised by the
+// press. The page is made clean straight after, so teardown's own audit finds
+// nothing; a fix that only discarded the stale result would report nothing.
+test("a page that moves itself during the audit is audited again at its destination", {
+  annotation: [
+    { type: "expected-axe-rule", description: "button-name" },
+    { type: "expected-axe-url", description: "https://fixture.test/moved" },
+  ],
+}, async ({ page }) => {
+  test.fail(true, "The re-audit at /moved must report its button-name violation");
   await page.route("https://fixture.test/**", (route) => route.fulfill({ contentType: "text/html", body: bad }));
   await page.goto("https://fixture.test/bad");
   await expect(page.getByRole("heading")).toHaveText("Ready");
@@ -124,10 +133,12 @@ test("a page that moves itself during the audit is audited at its destination", 
         return current;
       },
     });
-  }, good);
+  }, good.replace("</main>", "<button></button></main>"));
   await page.getByRole("link").press("Escape");
   await expect(page).toHaveURL("https://fixture.test/moved");
   await expect(page.locator("img")).toHaveCount(0);
+  // Not a wrapped action, so no audit runs: teardown then finds a clean page.
+  await page.evaluate((html) => { document.documentElement.innerHTML = html; }, good);
 });
 
 test("axe audits a client-side destination before the next action", async ({ page }) => {
