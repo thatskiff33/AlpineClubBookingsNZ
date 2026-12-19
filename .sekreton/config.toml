@@ -13,10 +13,14 @@ schema = 1
 # setup, to another address; the worktree scope (`extensions.worktreeConfig`)
 # outranks the repository level, so that write no longer changes who commits.
 # Then `scripts/ci/commit-identity-hook.sh` is COPIED in as `pre-commit`,
-# `pre-merge-commit` and `prepare-commit-msg` (a copy, so a branch cut before
-# the file existed still runs it): it refuses any commit whose author or
-# committer email is not a GitHub noreply address. The required CI check
-# `check-pr-commit-identity.sh` catches whatever gets past both.
+# `pre-merge-commit` and `prepare-commit-msg`: it refuses any commit whose
+# author or committer email is not a GitHub noreply address. A copy lives in
+# the hooks directory, so it keeps running after a later checkout of a branch
+# that lacks the file. If the tree setup runs in lacks the file, no hook is
+# installed: setup says so on stderr and carries on, because the worktree pin
+# above and the required CI check `check-pr-commit-identity.sh` still apply. A
+# failed copy or chmod still fails setup. The CI check catches whatever gets
+# past both.
 # `commit-identity-hook.test.ts` runs this block, up to the system
 # packages step, in a throwaway repository.
 [setup]
@@ -49,10 +53,14 @@ grep -viE '^Co-authored-by:[[:space:]].*@cursor\.com>?[[:space:]]*$' "$1" > "$tm
 mv "$tmp" "$1"
 EOF
 chmod +x "$hooks_dir/commit-msg" &&
-cp scripts/ci/commit-identity-hook.sh "$hooks_dir/pre-commit" &&
-cp scripts/ci/commit-identity-hook.sh "$hooks_dir/pre-merge-commit" &&
-cp scripts/ci/commit-identity-hook.sh "$hooks_dir/prepare-commit-msg" &&
-chmod +x "$hooks_dir/pre-commit" "$hooks_dir/pre-merge-commit" "$hooks_dir/prepare-commit-msg" &&
+if [ -f scripts/ci/commit-identity-hook.sh ]; then
+  cp scripts/ci/commit-identity-hook.sh "$hooks_dir/pre-commit" &&
+  cp scripts/ci/commit-identity-hook.sh "$hooks_dir/pre-merge-commit" &&
+  cp scripts/ci/commit-identity-hook.sh "$hooks_dir/prepare-commit-msg" &&
+  chmod +x "$hooks_dir/pre-commit" "$hooks_dir/pre-merge-commit" "$hooks_dir/prepare-commit-msg"
+else
+  echo "commit-identity hook: scripts/ci/commit-identity-hook.sh is not in this tree, so no commit hook was installed; the worktree-scope identity pin and the required CI check still apply." >&2
+fi &&
 bash scripts/ci/sekreton-system-packages.sh &&
 node_version=$(cat .nvmrc) &&
 node_major=${node_version%%.*} &&

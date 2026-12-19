@@ -373,8 +373,8 @@ done
 To run the CI check on your branch before you push:
 
 ```bash
-PR_BASE_SHA="$(git rev-parse origin/main)" PR_HEAD_SHA="$(git rev-parse HEAD)" PR_BASE_REF=main \
-  bash scripts/ci/check-pr-commit-identity.sh
+PR_BASE_SHA="$(git rev-parse origin/main)" PR_HEAD_SHA="$(git rev-parse HEAD)" \
+PR_BASE_REF=main PR_DEFAULT_BRANCH=main bash scripts/ci/check-pr-commit-identity.sh
 ```
 
 If the check fails:

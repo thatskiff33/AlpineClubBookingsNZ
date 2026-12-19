@@ -470,8 +470,10 @@ jobs:
       # install; this is the gate, because anyone can switch a hook off.
       #
       # The range is the same `base..head` as the step above, and also excludes
-      # whatever the base branch's remote ref reaches, so commits that came in
-      # from the base through a merge never count. Unlike the step above it
+      # whatever the base branch's remote ref and the default branch's remote
+      # ref reach, so commits that came in from either through a merge never
+      # count (an exception epic's child that merges `main` directly would
+      # otherwise count main's commits as its own). Unlike the step above it
       # NEVER falls back to the head's whole history: `main`'s history already
       # holds commits under other addresses and would fail every pull request.
       # An unusable range fails instead; the script's header has the table. It
@@ -479,7 +481,7 @@ jobs:
       # this repository's Actions logs are public.
       #
       # Through `env:`, not `${{ }}` in `run:`, for the reason the step above
-      # gives. The base branch's name matters more here than the SHAs do: a
+      # gives. The two branch names matter more here than the SHAs do: a
       # branch name is free text, and spliced into the program it would run.
       - name: Check this pull request's commit emails are GitHub noreply addresses
         if: github.event_name == 'pull_request'
@@ -487,6 +489,7 @@ jobs:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: bash scripts/ci/check-pr-commit-identity.sh
 
       # The history scan is scoped to `main`, and the scope is resolved here so

@@ -19,10 +19,19 @@
 # THE RANGE is every commit reachable from the head and not from the base: the
 # same `base..head` rule `gitleaks-pr-range.sh` uses (its header has the
 # reasoning), so merge commits and every parent path are included, and commits
-# that arrived from the base through a merge of it are not. One addition: this
-# also excludes whatever `refs/remotes/origin/<base ref>` reaches when it
-# exists, so a re-run after the base branch moved on does not count the base's
-# newer commits (merged in since) as this pull request's.
+# that arrived from the base through a merge of it are not. Two additions,
+# each applied when its ref exists:
+#
+#   * whatever `refs/remotes/origin/<base ref>` reaches, so a re-run after the
+#     base branch moved on does not count the base's newer commits (merged in
+#     since) as this pull request's;
+#   * whatever `refs/remotes/origin/<default branch>` reaches. A child of an
+#     exception epic targets `epic/<n>-<slug>`; if it merges `main` directly,
+#     main's commits (already public, thousands under other addresses) are not
+#     in the epic branch and would otherwise count as added. When the default
+#     branch is the base, this is the same exclusion. When its ref is absent,
+#     the check notes it and the base exclusions alone decide: it never fails
+#     for that, and never widens.
 #
 # NEVER THE WHOLE HISTORY. `gitleaks-pr-range.sh` falls back to the head's whole
 # history when the range is unusable; that is safe for a secret scan and wrong
@@ -31,11 +40,13 @@
 #
 #   missing or malformed SHA          fail   the workflow wiring is broken
 #   missing or malformed base ref     fail   the workflow wiring is broken
+#   missing or malformed default      fail   the workflow wiring is broken
 #   not a git repository              fail   nothing to read
 #   shallow clone                     fail   the range would not be whole
 #   head commit not present           fail   the commits to check are not here
 #   base SHA and base ref both absent fail   which commits are added is unknown
 #   base SHA absent, base ref present check  excluding what the ref reaches
+#   default branch ref absent         check  note it; the base exclusions decide
 #   zero commits added                pass   the head is already in the base
 #
 # The first four and the head check are `pr-range-preflight.sh`, shared with
@@ -50,7 +61,7 @@
 # into the program (the GitHub Actions script-injection class):
 #
 #   PR_BASE_SHA=<base sha> PR_HEAD_SHA=<head sha> PR_BASE_REF=<base branch> \
-#     bash scripts/ci/check-pr-commit-identity.sh
+#   PR_DEFAULT_BRANCH=<default branch> bash scripts/ci/check-pr-commit-identity.sh
 #
 # `COMMIT_IDENTITY_REPO_ROOT` is the test seam: the repository to read. No
 # workflow sets it.
@@ -75,12 +86,18 @@ repo_git() { git -C "${REPO_ROOT}" "$@"; }
 source "${SCRIPT_DIR}/pr-range-preflight.sh"
 pr_range_preflight "${REPO_ROOT}"
 
-# 2. The base branch's name. The workflow always passes it; a missing or
-#    malformed one is broken wiring, not a reason to read less.
+# 2. The base branch's name and the repository's default branch's name. The
+#    workflow always passes both; a missing or malformed one is broken wiring,
+#    not a reason to read less.
+require_branch_name() {
+  if [ -z "$2" ] || ! git check-ref-format "refs/heads/$2"; then
+    fail "$1 is '$2', not a branch name"
+  fi
+}
 base_ref="${PR_BASE_REF:-}"
-if [ -z "${base_ref}" ] || ! git check-ref-format "refs/heads/${base_ref}"; then
-  fail "PR_BASE_REF is '${base_ref}', not a branch name"
-fi
+require_branch_name PR_BASE_REF "${base_ref}"
+default_branch="${PR_DEFAULT_BRANCH:-}"
+require_branch_name PR_DEFAULT_BRANCH "${default_branch}"
 
 # 3. What to exclude: the base commit and the base branch's remote ref, each
 #    when present. Neither present means the base cannot be resolved at all.
@@ -99,10 +116,23 @@ case "${#exclude[@]}" in
   0) fail "neither the base commit ${PR_BASE_SHA} nor ${remote_ref} is in the checkout, so which commits this pull request adds cannot be worked out" ;;
   1) echo "Note: of the base commit ${PR_BASE_SHA:0:12} and ${remote_ref}, only ${excluded_names[0]} is in the checkout; excluding what it reaches." ;;
 esac
-range_text="reachable from ${PR_HEAD_SHA:0:12} and not from ${excluded_names[0]}"
-if [ "${#excluded_names[@]}" -eq 2 ]; then
-  range_text="${range_text} or ${excluded_names[1]}"
+
+# 3b. The default branch, after the base has decided whether the range can be
+#     worked out at all: it only ever narrows the range, never rescues it.
+if [ "${default_branch}" != "${base_ref}" ]; then
+  default_ref="refs/remotes/origin/${default_branch}"
+  if default_sha="$(repo_git rev-parse --verify --quiet "${default_ref}^{commit}")"; then
+    exclude+=("^${default_sha}")
+    excluded_names+=("${default_ref}")
+  else
+    echo "Note: ${default_ref} (the default branch) is not in the checkout; the base exclusions alone decide."
+  fi
 fi
+
+range_text="reachable from ${PR_HEAD_SHA:0:12} and not from ${excluded_names[0]}"
+for name in "${excluded_names[@]:1}"; do
+  range_text="${range_text} or ${name}"
+done
 
 # 4. The commits, four lines each: SHA, author email, committer email, subject.
 #    None of the four can hold a newline. Raw `%ae`/`%ce`, never the mailmapped

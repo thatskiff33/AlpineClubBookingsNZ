@@ -113,16 +113,21 @@ function makeRepo() {
   return { dir, git, commit, rawCommit, publish, root };
 }
 
-/** `baseRef` null leaves `PR_BASE_REF` unset. */
+/** An `extraEnv` value that leaves the variable unset. */
+const UNSET = "\u0000unset";
+
+/** `baseRef` null leaves `PR_BASE_REF` unset. `PR_DEFAULT_BRANCH` is `main` unless `extraEnv` says otherwise. */
 function runCheck(root: string, base: string, head: string, baseRef: string | null = "main", extraEnv: Record<string, string> = {}) {
   const env: Record<string, string> = {
     ...baseEnv(),
     COMMIT_IDENTITY_REPO_ROOT: root,
     PR_BASE_SHA: base,
     PR_HEAD_SHA: head,
+    PR_DEFAULT_BRANCH: "main",
     ...extraEnv,
   };
   if (baseRef !== null) env.PR_BASE_REF = baseRef;
+  for (const [key, value] of Object.entries(env)) if (value === UNSET) delete env[key];
   const result = spawnSync("bash", [CHECK], { env, encoding: "utf8" });
   return { status: result.status, output: `${result.stdout}${result.stderr}` };
 }
@@ -262,6 +267,88 @@ describe("check-pr-commit-identity.sh accepts noreply commits and refuses the re
 
     expect(run.output).toContain("All 2 commits this pull request adds");
     expect(run.status).toBe(0);
+  });
+
+  /*
+    An exception epic's child: base `epic/x`, and the head merges `main`
+    directly, bringing in a commit made under another address that the epic
+    branch does not hold. Main's commits are already public; they are not this
+    pull request's to answer for.
+  */
+  function epicChildMergingMain() {
+    const repo = makeRepo();
+    repo.git(["checkout", "--quiet", "-b", "epic/x"]);
+    const epicTip = repo.commit("epic work");
+    repo.publish("epic/x", epicTip);
+    repo.git(["checkout", "--quiet", "main"]);
+    const mainTip = repo.commit("main's own commit under another address", { author: FOREIGN, committer: FOREIGN });
+    repo.publish("main", mainTip);
+    repo.git(["checkout", "--quiet", "-b", "child", epicTip]);
+    repo.commit("child work");
+    repo.git(["merge", "--quiet", "--no-edit", "--no-gpg-sign", "--no-verify", "main"]);
+    return { repo, epicTip, head: repo.git(["rev-parse", "HEAD"]) };
+  }
+
+  // MUTATION: dropping the default-branch exclusion turned this red.
+  it("passes an epic child that merges main directly, through the default branch's ref", () => {
+    const { repo, epicTip, head } = epicChildMergingMain();
+
+    const run = runCheck(repo.dir, epicTip, head, "epic/x");
+
+    expect(run.output).toContain("All 2 commits this pull request adds");
+    expect(run.output).toContain("refs/remotes/origin/epic/x or refs/remotes/origin/main");
+    expect(run.status).toBe(0);
+  });
+
+  it("still refuses the epic child's own commit under another address", () => {
+    const { repo, epicTip } = epicChildMergingMain();
+    const bad = repo.commit("child's own commit under another address", { author: FOREIGN });
+
+    const run = runCheck(repo.dir, epicTip, bad, "epic/x");
+
+    expect(run.output).toContain("1 of the 3 commits");
+    expect(run.output).toContain(`${bad.slice(0, 12)} "child's own commit under another address": author email`);
+    expect(run.status).toBe(1);
+    expectNoAddress(run.output, FOREIGN);
+  });
+
+  it("notes a missing default branch ref and lets the base decide, without widening", () => {
+    const { repo, epicTip, head } = epicChildMergingMain();
+
+    const run = runCheck(repo.dir, epicTip, head, "epic/x", { PR_DEFAULT_BRANCH: "no-such-default" });
+
+    expect(run.output).toContain("Note: refs/remotes/origin/no-such-default (the default branch) is not in the checkout");
+    // Without the default exclusion, main's commit counts: the base alone decided.
+    expect(run.output).toContain("1 of the 3 commits");
+    expect(run.status).toBe(1);
+  });
+
+  it("treats a default branch that is the base as the same exclusion, with no extra note", () => {
+    const repo = makeRepo();
+    const head = repo.commit("work");
+    repo.publish("main", repo.root);
+
+    const run = runCheck(repo.dir, repo.root, head, "main", { PR_DEFAULT_BRANCH: "main" });
+
+    expect(run.output).not.toContain("Note:");
+    expect(run.output.match(/refs\/remotes\/origin\/main/g)?.length).toBe(1);
+    expect(run.status).toBe(0);
+  });
+
+  it.each([
+    ["no default branch at all", UNSET],
+    ["an empty default branch", ""],
+    ["a malformed default branch", "bad..ref"],
+  ])("fails on %s without checking", (_label, value) => {
+    const repo = makeRepo();
+    const head = repo.commit("work");
+    repo.publish("main", repo.root);
+
+    const run = runCheck(repo.dir, repo.root, head, "main", { PR_DEFAULT_BRANCH: value });
+
+    expect(run.output).toContain("PR_DEFAULT_BRANCH is");
+    expect(run.output).toContain("not a branch name");
+    expect(run.status).toBe(1);
   });
 
   it("works for a pull request into an epic branch", () => {
@@ -474,7 +561,7 @@ describe("check-pr-commit-identity.sh never reads the whole history and never pa
       writeFileSync(path.join(lonely, file), readFileSync(path.join(REPO_ROOT, "scripts/ci", file)));
     }
     const result = spawnSync("bash", [path.join(lonely, "check-pr-commit-identity.sh")], {
-      env: { ...baseEnv(), COMMIT_IDENTITY_REPO_ROOT: repo.dir, PR_BASE_SHA: fork, PR_HEAD_SHA: head, PR_BASE_REF: "main" },
+      env: { ...baseEnv(), COMMIT_IDENTITY_REPO_ROOT: repo.dir, PR_BASE_SHA: fork, PR_HEAD_SHA: head, PR_BASE_REF: "main", PR_DEFAULT_BRANCH: "main" },
       encoding: "utf8",
     });
     expect(`${result.stdout}${result.stderr}`).toContain("did not answer");
@@ -515,6 +602,7 @@ describe("the Secret scan (gitleaks) job runs the check on every pull request", 
       PR_BASE_SHA: "${{ github.event.pull_request.base.sha }}",
       PR_HEAD_SHA: "${{ github.event.pull_request.head.sha }}",
       PR_BASE_REF: "${{ github.event.pull_request.base.ref }}",
+      PR_DEFAULT_BRANCH: "${{ github.event.repository.default_branch }}",
     });
     expect(step).not.toHaveProperty("continue-on-error");
     expect(steps.indexOf(step!)).toBe(steps.findIndex((each) => each.name === "Scan this pull request's own commits") + 1);
@@ -528,6 +616,7 @@ describe("the Secret scan (gitleaks) job runs the check on every pull request", 
       "github.event.pull_request.base.sha": repo.root,
       "github.event.pull_request.head.sha": head,
       "github.event.pull_request.base.ref": "main",
+      "github.event.repository.default_branch": "main",
     };
     const fill = (text: string) =>
       text.replace(/\$\{\{\s*(.+?)\s*\}\}/g, (_whole, expression: string) => {

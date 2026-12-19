@@ -187,8 +187,8 @@ never falls back to a whole history: an unusable range fails, and a branch
 with nothing beyond `origin/main` passes and says so.
 
 ```bash
-PR_BASE_SHA="$(git rev-parse origin/main)" PR_HEAD_SHA="$(git rev-parse HEAD)" PR_BASE_REF=main \
-  bash scripts/ci/check-pr-commit-identity.sh
+PR_BASE_SHA="$(git rev-parse origin/main)" PR_HEAD_SHA="$(git rev-parse HEAD)" \
+PR_BASE_REF=main PR_DEFAULT_BRANCH=main bash scripts/ci/check-pr-commit-identity.sh
 ```
 
 Note the scope is `origin/main`, not `--all`. `--all` walks every

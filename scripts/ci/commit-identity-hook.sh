@@ -11,8 +11,9 @@
 # WHERE IT RUNS. `.sekreton/config.toml` `[setup]` COPIES this file into the
 # repository's hooks directory as `pre-commit`, `pre-merge-commit` and
 # `prepare-commit-msg`. A copy, not a call into the checked-out tree, so it
-# still runs on a branch cut before this file existed. Any contributor may
-# install it the same way (CONTRIBUTING.md has the commands). It sits beside
+# keeps running after a later checkout of a branch that lacks this file;
+# setup skips the install, loudly, if its own tree lacks it. Any contributor
+# may install it the same way (CONTRIBUTING.md has the commands). It sits beside
 # the `commit-msg` hook setup writes (which strips Cursor's trailer) and does
 # not touch it. Which of the three git runs (the first three rows measured in
 # git 2.47, the sandbox image's; the last in git 2.56):

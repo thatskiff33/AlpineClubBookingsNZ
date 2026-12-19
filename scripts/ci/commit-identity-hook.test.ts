@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -223,12 +223,13 @@ describe(".sekreton/config.toml setup pins the identity and installs the hook", 
   const stop = "bash scripts/ci/sekreton-system-packages.sh &&";
   const identityBlock = config.slice(config.indexOf("'''\n", setupStart) + 4, config.indexOf(stop, setupStart));
 
-  function runSetup() {
+  /** `withHook: false` is a tree that lacks the hook file, as a branch cut before it would. */
+  function runSetup({ withHook = true } = {}) {
     const repo = makeRepo({ install: false });
     const home = path.join(WORK, `home-${repoCount}`);
     mkdirSync(home);
     mkdirSync(path.join(repo.dir, "scripts/ci"), { recursive: true });
-    copyFileSync(HOOK, path.join(repo.dir, "scripts/ci/commit-identity-hook.sh"));
+    if (withHook) copyFileSync(HOOK, path.join(repo.dir, "scripts/ci/commit-identity-hook.sh"));
     // Untracked, as a checkout's own file would be committed; keep it out of `git add`.
     writeFileSync(path.join(repo.dir, ".git/info/exclude"), "scripts/\n");
     const globalConfig = path.join(home, ".gitconfig");
@@ -237,7 +238,7 @@ describe(".sekreton/config.toml setup pins the identity and installs the hook", 
     expect(result.status, `${result.stdout}${result.stderr}`).toBe(0);
     const inSetup = (...args: string[]) =>
       spawnSync("git", args, { cwd: repo.dir, env, encoding: "utf8" }).stdout.trim();
-    return { repo, env, inSetup };
+    return { repo, env, inSetup, stderr: result.stderr };
   }
 
   it("runs the identity and hooks before anything that can fail to install", () => {
@@ -291,6 +292,22 @@ describe(".sekreton/config.toml setup pins the identity and installs the hook", 
     const accepted = spawnSync("git", ["commit", "--quiet", "--no-gpg-sign", "-m", "work"], { cwd: repo.dir, env, encoding: "utf8" });
     expect(accepted.status, `${accepted.stdout}${accepted.stderr}`).toBe(0);
     expect(inSetup("log", "-1", "--format=%s")).toBe("work");
+  });
+
+  // MUTATION: removing the `[ -f ... ]` existence test (copying unconditionally)
+  // turned this red: setup stopped at the first `cp`.
+  it("carries on, loudly, when the tree lacks the hook file, with the pin still set", () => {
+    const { repo, inSetup, stderr } = runSetup({ withHook: false });
+    expect(stderr).toContain("commit-identity hook: scripts/ci/commit-identity-hook.sh is not in this tree");
+    expect(stderr).toContain("the worktree-scope identity pin and the required CI check still apply");
+    expect(inSetup("config", "--show-origin", "--name-only", "--get-regexp", "^user\\.email$").split("\n").at(-1)).toBe(
+      "file:.git/config.worktree\tuser.email",
+    );
+    const hooks = path.join(repo.dir, inSetup("rev-parse", "--git-path", "hooks"));
+    for (const name of ["pre-commit", "pre-merge-commit", "prepare-commit-msg"]) {
+      expect(existsSync(path.join(hooks, name)), name).toBe(false);
+    }
+    expect(existsSync(path.join(hooks, "commit-msg"))).toBe(true);
   });
 
   it("writes the agents' address once, in the setup block", () => {
