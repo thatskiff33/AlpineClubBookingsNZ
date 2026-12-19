@@ -40,6 +40,22 @@ integer cents and shown in the club's currency.
    Stripe or Internet Banking sub-chip), the Stripe payment link, and the Xero
    invoice state.
 
+3. The **Settlement** column shows the settlement kind and, beneath it, what
+   the cancellation settled: the refund ("Card refund" or "Refund or credit"),
+   "Account credit" held from the payment, "Restored credit" (account credit
+   applied to the booking and given back), and "Applied credit not returned"
+   (account credit applied to a cancelled booking that its cancellation did
+   not give back). The first two split the payment's refunded total; the last
+   two split the account credit applied to the booking, so no amount is on two
+   lines. "Not returned" covers credit a cancellation tier kept, credit an
+   officer kept beyond the policy, and older bookings cancelled before applied
+   credit was restored automatically. Net Collected already counts it. The
+   chip, the Settlement filter and the Settlement sort count what was given
+   back and do not count applied credit that was not returned, so a cancelled
+   payment whose only settlement is that credit shows "None", is listed under
+   the "None" filter and sorts at 0. AI apps (`list_payments`) and the
+   diagnostics finance state do not carry the not-returned figure.
+
 ### Find a payment
 
 1. Type a name, email, or payment reference into **Member or reference**.
@@ -1081,7 +1097,7 @@ Payments is a read-only ledger (aside from Generate Invoice). Its controls:
 | Status | Filter by payment status | All | Pending, Processing, Succeeded, Failed, Refunded/Credited, Partially Refunded/Credited |
 | Source | Filter by payment method | All sources | Stripe or Internet Banking |
 | Xero | Filter by Xero invoice/activity state | All Xero states | Invoice linked/missing, failed/partial/pending activity |
-| Settlement | Filter by cancellation-settlement kind | All settlements | None, Card refund, Account credit, Mixed, Restored credit |
+| Settlement | Filter by cancellation-settlement kind | All settlements | None, Card refund, Refund or credit (not to card), Account credit, Mixed, Restored credit |
 | Updated range | Filter by last-updated date | last 3 months | NZ date-only, club time zone |
 | Amount exact / min / max | Filter by amount | empty | A plain number such as `90.00` |
 | Check-in range | Filter by booking check-in | empty | NZ date-only |

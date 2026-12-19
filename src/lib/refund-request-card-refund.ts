@@ -12,19 +12,11 @@
  * row records.
  *
  * The route then sends the plan inline, outside any transaction, and settles
- * the row here, as the cancellation does:
- *
- * - every slice made: the row is closed `SUCCEEDED`, only on the plan sent
- *   (`closeDoorRow`, `closePrePersistedRefundRow`), each slice marked with the
- *   refund that made it in the same write (#5877 review M1), so that refund is
- *   never read as another, newer appeal's of the same amount;
- * - a slice refused: the row stays open, re-planned on the refused slices'
- *   next keys, and the officers are alerted once
- *   (`keepRefusedPrePersistedRefundOwed`);
- * - a throw: the slices made before it are marked on the row
- *   (`markPrePersistedRefundAttempt`) and the error recorded on it; the runner
- *   replays the rest under the same keys, so a refund Stripe made unrecorded is
- *   answered, never repeated.
+ * the row with the one settle the cancellation and the edit share
+ * (`settlePrePersistedCardRefundRow`, ALP-1006): closed when every slice was
+ * made, each slice marked with the refund that made it (#5877 review M1), so
+ * that refund is never read as another, newer appeal's of the same amount;
+ * kept owed on a refusal or a throw.
  *
  * The answer (`refundRequestCardRefundAnswer`) is what the approve response
  * carries to the officer's screen: what is still owed, split into refused and
@@ -33,16 +25,9 @@
  */
 import type { ClubFormat } from "@/lib/club-format";
 import logger from "@/lib/logger";
-import { buildRefundRequestRefundRecoveryIdempotencyKey } from "@/lib/payment-recovery-keys";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
-import { closeDoorRow, closePrePersistedRefundRow, recordPrePersistedRefundInlineError } from "@/lib/pre-persisted-refund-close";
-import {
-  type InlineRefundRead,
-  keepRefusedPrePersistedRefundOwed,
-  markPrePersistedRefundAttempt,
-  type RefundAttempt,
-  refundSliceCents,
-} from "@/lib/refused-card-refund-retry";
+import { settlePrePersistedCardRefundRow } from "@/lib/pre-persisted-refund-settle";
+import type { InlineRefundRead, RefundAttempt } from "@/lib/refused-card-refund-retry";
 
 /** What the approve route answers about its card refund (#4117). */
 export interface RefundRequestCardRefundAnswer {
@@ -79,8 +64,10 @@ export function refundRequestCardRefundAnswer(read: InlineRefundRead): RefundReq
 /**
  * Settle the request's pre-persisted row after the inline attempt over `plan`
  * (the slices the claim froze and the row holds): closed when every slice was
- * made, kept owed otherwise. Never throws: a write lost here leaves the row
- * open, and the runner replays the same keys.
+ * made, each marked with its refund, kept owed otherwise
+ * (`settlePrePersistedCardRefundRow`, the one settle every pre-persisted door
+ * shares). Never throws: a write lost here leaves the row open, and the runner
+ * replays the same keys.
  */
 export async function settleRefundRequestCardRefundRow({
   bookingId,
@@ -95,35 +82,16 @@ export async function settleRefundRequestCardRefundRow({
   attempt: RefundAttempt;
   format: ClubFormat;
 }): Promise<void> {
-  const idempotencyKey = buildRefundRequestRefundRecoveryIdempotencyKey(refundRequestId);
-  try {
-    const refused = await keepRefusedPrePersistedRefundOwed({ bookingId, idempotencyKey, plan, attempt, format });
-    if ("error" in attempt) {
-      if (!refused) await markPrePersistedRefundAttempt({ bookingId, idempotencyKey, plan, error: attempt.error });
-      const message = attempt.error instanceof Error ? attempt.error.message : String(attempt.error);
-      await recordPrePersistedRefundInlineError({ idempotencyKey, message });
-      return;
-    }
-    if (refused) {
-      logger.error({ refundRequestId, bookingId }, "Stripe refused part of an approved appeal's card refund - its recovery row stays owed on the next key");
-      return;
-    }
-    const [first] = attempt.refunds;
-    await closeDoorRow(
-      {
-        door: "refund-request",
-        idempotencyKey,
-        bookingId,
-        paymentIntentId: first?.paymentIntentId ?? "",
-        amountCents: refundSliceCents(plan),
-        refundId: first?.refundId ?? null,
-        format,
-        context: { refundRequestId },
-      },
-      // #5877 review M1: each slice marked with the refund that made it, in the close's own compare-and-set.
-      async (key) => (await closePrePersistedRefundRow({ idempotencyKey: key, sentPlan: plan, madeBy: attempt.refunds })).count === 1,
-    );
-  } catch (err) {
-    logger.error({ err, refundRequestId, bookingId }, "Failed to settle an approved appeal's card refund row after its inline attempt; the recovery runner replays it");
+  const settled = await settlePrePersistedCardRefundRow({
+    door: "refund-request",
+    bookingId,
+    rowKeyOf: refundRequestId,
+    plan,
+    attempt,
+    format,
+    context: { refundRequestId },
+  });
+  if (settled.outcome === "refused") {
+    logger.error({ refundRequestId, bookingId }, "Stripe refused part of an approved appeal's card refund - its recovery row stays owed on the next key");
   }
 }

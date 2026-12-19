@@ -1,6 +1,9 @@
+import type { PaymentSource } from "@prisma/client";
+
 import {
   getCancellationSettlementBreakdown,
   refundedCentsReturned,
+  refundWentToCard,
   type CancellationCreditEntry,
 } from "@/lib/payment-status-display";
 import { XERO_ACTIVE_OPERATION_STATUSES } from "@/lib/xero-active-operation-statuses";
@@ -25,6 +28,8 @@ export const settlementFilters = [
   "all",
   "none",
   "cardRefund",
+  // ALP-1009: a refund not made to a card (`refundWentToCard`).
+  "otherRefund",
   "accountCredit",
   "mixed",
   "restoredCredit",
@@ -210,18 +215,25 @@ export function matchesXeroStateFilter(
  * The settlement chip and filter bucket of a payment. ALP-1001: `paymentTaken`
  * is `bookingPaymentTaken`'s answer, REQUIRED. A payment that took no money
  * shows no card refund, whatever its refunded total says (`refundedCentsReturned`).
+ * ALP-1009: `paymentSource` is REQUIRED too. A refund is `cardRefund` only
+ * when `refundWentToCard`; any other is `otherRefund`.
  */
 export function deriveSettlementKind(input: {
   refundedAmountCents: number;
   credits: CancellationCreditEntry[];
   paymentTaken: boolean;
+  paymentSource: PaymentSource | null;
 }): SettlementKind {
   const settlement = getCancellationSettlementBreakdown(
     refundedCentsReturned(input),
     input.credits
   );
   const buckets = [
-    settlement.refundToOriginalMethodCents > 0 ? "cardRefund" : null,
+    settlement.refundToOriginalMethodCents > 0
+      ? refundWentToCard(input.paymentSource)
+        ? "cardRefund"
+        : "otherRefund"
+      : null,
     settlement.accountCreditCents > 0 ? "accountCredit" : null,
     settlement.restoredAppliedCreditCents > 0 ? "restoredCredit" : null,
   ].filter((value): value is Exclude<SettlementKind, "none" | "mixed"> =>

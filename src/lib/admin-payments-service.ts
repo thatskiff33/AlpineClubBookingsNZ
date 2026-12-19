@@ -3,7 +3,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import { exactContains } from "@/lib/prisma-exact-prefix";
 import { readRefundsAndCreditsOwed } from "@/lib/refunds-and-credits-owed";
 import type { PaymentStatus, PaymentTransactionKind, Prisma } from "@prisma/client";
-import { BOOKING_ISSUED_CREDIT_TYPES, bookingNetAppliedCreditCents } from "@/lib/member-credit-booking-rows";
+import { BOOKING_ISSUED_CREDIT_TYPES, bookingNetAppliedCreditCents, keptAppliedCreditCents } from "@/lib/member-credit-booking-rows";
 import { z } from "zod";
 import {
   buildXeroActivityByRecord,
@@ -240,7 +240,7 @@ function inputDateOnly(date: string) {
  * refund beside a "No Payment Taken" badge.
  */
 function listedPaymentRow<
-  P extends { refundedAmountCents: number; booking: { creditsFromCancellation: CancellationCreditEntry[] } },
+  P extends { refundedAmountCents: number; booking: { status: string; creditsFromCancellation: CancellationCreditEntry[] } },
   D,
 >(
   payment: P,
@@ -249,6 +249,8 @@ function listedPaymentRow<
 ) {
   const paymentTaken = candidate?.paymentTaken ?? false; // every page row is a candidate
   const refundedReturnedCents = refundedCentsReturned({ refundedAmountCents: payment.refundedAmountCents, paymentTaken });
+  const cancellationSettlement = getCancellationSettlementBreakdown(refundedReturnedCents, payment.booking.creditsFromCancellation);
+  const appliedCreditCents = candidate?.appliedCreditCents ?? 0;
   return {
     ...payment,
     lastUpdatedAt,
@@ -256,11 +258,14 @@ function listedPaymentRow<
     xeroState: candidate?.xeroState ?? "none",
     settlementKind: candidate?.settlementKind ?? "none",
     paymentTaken,
-    appliedCreditCents: candidate?.appliedCreditCents ?? 0,
+    appliedCreditCents,
+    // ALP-1010: applied credit the cancellation did not return, less this row's own restored line so no cent
+    // is on both. The screen shows it; the AI-app payment shape and diagnostics do not carry it.
+    keptAppliedCreditCents: keptAppliedCreditCents({ bookingStatus: payment.booking.status, appliedCreditCents, restoredCreditCents: cancellationSettlement.restoredAppliedCreditCents }),
     refundedReturnedCents,
     disputes,
     // ALP-721: the screen's card-refund and account-credit split, so an AI app reads the same figures.
-    cancellationSettlement: getCancellationSettlementBreakdown(refundedReturnedCents, payment.booking.creditsFromCancellation),
+    cancellationSettlement,
   };
 }
 
@@ -565,11 +570,11 @@ export async function listAdminPayments(query: AdminPaymentsQuery): Promise<Json
             invoiceLinked,
             activity: xeroActivity,
           }),
-          // ALP-1001: a payment that took no money is never a card refund.
+          // ALP-1001: a payment that took no money is never a card refund; ALP-1009: nor is one not paid by card.
           settlementKind: deriveSettlementKind({
             refundedAmountCents: payment.refundedAmountCents,
             credits: payment.booking.creditsFromCancellation,
-            paymentTaken,
+            paymentTaken, paymentSource: payment.source,
           }),
           paymentTaken,
           appliedCreditCents: bookingNetAppliedCreditCents(payment.booking.creditsApplied),

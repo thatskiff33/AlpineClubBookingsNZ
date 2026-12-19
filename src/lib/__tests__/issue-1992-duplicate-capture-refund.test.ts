@@ -599,6 +599,8 @@ describe("#1992 duplicate-capture auto-refund", () => {
       outcome: "duplicate_capture_refunded",
       bookingId: "booking-1",
       bumpedBookingIds: [],
+      // #5681: the settler, so the officer's route reads that payment's choice.
+      settledByPaymentIntentId: SETTLED_PI,
     });
 
     // The arriving capture is still recorded in the ledger first (real money
@@ -745,6 +747,7 @@ describe("#1992 duplicate-capture auto-refund", () => {
 
     expect(result.outcome).toBe("duplicate_capture_refund_failed");
     expect(result.refundError).toContain("503");
+    expect(result.settledByPaymentIntentId).toBe(SETTLED_PI); // #5681
     expect(mocks.enqueueDuplicateCaptureRefundRecovery).toHaveBeenCalledTimes(1);
     expect(
       mocks.markDuplicateCaptureRefundRecoverySucceeded
@@ -1777,6 +1780,7 @@ describe("#4211 the recorded settler is never refunded; with no record the admin
   it("with no record, a capture arriving beside another holding money is kept and the admins are told, once a day", async () => {
     primeLedger([ledgerRow({ id: "txn-y", stripePaymentIntentId: SETTLING_PI }), ledgerRow({ id: "txn-z", stripePaymentIntentId: THIRD_PI })]);
 
+    // #5681: no settledByPaymentIntentId - the guard cannot name the settler of a kept capture.
     expect(await arrive(THIRD_PI)).toEqual({ outcome: "duplicate_capture_kept", bookingId: "booking-1", bumpedBookingIds: [] });
     expectNothingRefunded();
     expect(mocks.sendAdminDuplicateCaptureKeptAlert).toHaveBeenCalledTimes(1);
