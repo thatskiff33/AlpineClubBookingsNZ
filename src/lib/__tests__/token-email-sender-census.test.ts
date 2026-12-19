@@ -36,7 +36,12 @@
  *   `buildTokenLink` directly, and the path rule covers them);
  * - a link sent through `html` or a string-typed sender parameter, since the
  *   brand is checked on `templateData`, `subject`, `text`, `to`,
- *   `logRecipient` and the wrappers' `emails` only;
+ *   `logRecipient` and the wrappers' `emails` only. In `templateData` the
+ *   types also check the link's route, so a sender that takes a link as a
+ *   parameter must type its route (`TokenLink<"chores">`);
+ * - a `TokenLink` widened to `string`: `bookingIcsDownloadUrl` returns a
+ *   `string`, composed into `{{ical}}`, and the chores sender composes
+ *   `choreLinkNote` from its link. Neither value is checked by route;
  * - a property typed `any` is refused; a whole `templateData` bag or `build`
  *   result typed `any`, or cast (for example `as never`), is not checked;
  * - files git does not track: the census reads tracked files

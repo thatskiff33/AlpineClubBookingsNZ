@@ -1270,9 +1270,13 @@ whole value such as `{{resetUrl}}`. For these emails:
 
 `TOKEN_LINK_TEMPLATES` is the one list of these emails.
 `sendEmail`'s `templateData` accepts a `TokenLink` only for a
-`TOKEN_LINK_TEMPLATES` email, under that row's `link` key; the admin-alert
-wrappers (`sendToAdmins`, `sendAdminAlertTo`, `sendUnmuteableAdminAlert`)
-refuse one in their data, their `build` result and their recipients.
+`TOKEN_LINK_TEMPLATES` email, under that row's `link` key, and only when the
+link was built for that row's `route`: `TokenLink<R>` carries the route
+`buildTokenLink` was given. A link built for another route, a link whose route
+is a union or is picked at run time, and a name union whose rows name different
+routes are refused. The admin-alert wrappers (`sendToAdmins`,
+`sendAdminAlertTo`, `sendUnmuteableAdminAlert`) refuse a link in their data,
+their `build` result and their recipients.
 `src/lib/__tests__/token-email-sender-census.test.ts` fails when another file
 joins a token-link path to an origin, when a sender of one of these emails does
 not build its link with `buildTokenLink`, or when any template may use
@@ -1292,13 +1296,17 @@ What this does not cover:
   `text`, `to`, `logRecipient` and the wrappers' `emails`. `html` is a plain
   string, and a template literal that holds the link widens to `string`. A
   sender or template function that takes a plain `string` can also carry a
-  link the brand no longer sees.
+  link the brand no longer sees. A sender that takes a link as a parameter
+  must type its route (`TokenLink<"chores">`).
 - A property typed `any` is refused; a whole `templateData` bag or `build`
   result typed `any`, or cast (for example `as never`), is not checked.
 - A `TokenLink` widened to `string`, or stored in a wider type first, is
   invisible to the brand. That includes `const wide: EmailTemplateData = { resetUrl }`,
   `{ link: flag ? resetUrl : fallbackString }`, and a template literal holding
-  the link.
+  the link. Two senders do this today, each with the link for its own route:
+  `bookingIcsDownloadUrl` returns a `string`, composed into `{{ical}}`, and
+  the chores sender composes `choreLinkNote` from its link. Neither value is
+  checked by route.
 - Explicit type arguments (directly or on an alias), `.call` and `.apply` skip
   the type check; `.bind`, an alias, the function passed as a value or a sender
   read by a string key can, depending on how it is typed. The census refuses
@@ -1309,8 +1317,6 @@ What this does not cover:
   once it is added to git; CI always sees committed files. `scripts/` and
   `e2e/` are not scanned; neither calls a sender today
   (`e2e/helpers/mailpit.ts` names `sendEmail` only in a comment).
-- The link's route is not checked: `password-reset` may carry a
-  `buildTokenLink("magic-login", t)` value under `resetUrl`.
 
 Before this rule, the issue-report route accepted an origin taken from
 `X-Forwarded-Host` or `Host`; three other places fell back to the request's
