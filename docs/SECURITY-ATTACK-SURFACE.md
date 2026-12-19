@@ -282,12 +282,17 @@ These family rules are enforced by automated tests (issue #1132):
   and hub path, a child below it, its trailing slash and every directory above
   it must give the same admission and sidebar answer for the sixteen grids
   above and every seeded role, the same requirement for GET and POST, and the
-  same module gates. It also covers hub roots. Home's dashboard and each other
-  hub's landing have one path, old and hub alike: their hub's root. The
-  frozen-oracle equality sweeps leave the hub-root landings (kind `landing`,
-  `isHubRootLanding`) out, because their admission is the exact-path rule that
-  `main`'s hand-written map did not have; Home's dashboard is a page, so those
-  sweeps still include it. The census also fails a registered page, the
+  same module gates. It also asserts the hub roots: exactly Home's dashboard
+  and the nine hub landings have one path, old and hub alike: their hub's
+  root. The frozen-oracle equality sweeps leave the hub-root landings (kind
+  `landing`, `isHubRootLanding`) out, because their admission is the
+  exact-path rule that `main`'s hand-written map did not have; Home's
+  dashboard is a page, so those sweeps still include it. A landing's
+  admission is therefore not compared with the old map here:
+  `admin-hub-menu-palette.test.ts` holds the menu and the palette to
+  `canOpenAdminPath` for every landing on the sixteen grids, which is
+  agreement with the rule, not a second oracle. The census also fails a
+  registered page, the
   dashboard and the landings included, whose old or hub path falls through to
   the `overview` catch-all; a hub landing that is the first match for a page
   beneath it; and a route-map entry placed ahead of a longer entry of another
@@ -992,7 +997,10 @@ preview refuses. For this actor:
   Origin nor `sec-fetch-site`. What stops a cross-site `POST` or `DELETE` is
   the session cookie: `src/lib/auth.ts` does not override Auth.js cookie
   options, so it is Auth.js's default, SameSite=Lax, and such a request
-  reaches `requireAdmin` signed out. The preview cookie is SameSite=Strict.
+  reaches `requireAdmin` signed out. SameSite works per site, not per
+  origin, so this does not stop a request from another origin on the same
+  site; such a request could only start or end that admin's own view-only
+  preview. The preview cookie is SameSite=Strict.
   `POST` needs a body that parses as JSON (`parseJsonRequestBody`);
   `Content-Type` is not checked.
 - **Demotion.** The cookie is honoured only when a fresh read of its holder
@@ -1008,7 +1016,8 @@ preview refuses. For this actor:
   `requireAdmin` and the finance API guard refuse every other write before
   its handler, so a handler's own step-up is never reached; only this exact
   path is exempt. Writes that decide standing themselves call
-  `refuseWhilePreviewing`.
+  `refuseWhilePreviewing`, or go through `checkLodgeAuth`, which refuses
+  them.
 
 ### Finance Manager Or Viewer
 
