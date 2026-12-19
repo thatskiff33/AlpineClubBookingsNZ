@@ -1,7 +1,6 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import type { BoundClubFormat } from "@/lib/club-format-bound";
-import { NO_ORIGINAL_PAYMENT_CAPTURED_SENTENCE } from "@/lib/payment-status-display";
 import { humanizeStatus, paymentStatusClass } from "@/lib/status-colors";
 import type { BookingDetailRecord } from "../_lib/load-booking-detail";
 import type { BookingDetailPayment } from "../_lib/booking-detail-payment";
@@ -17,6 +16,10 @@ import type { BookingDetailPayment } from "../_lib/booking-detail-payment";
  * projection hides the two account-credit lines (`showCancellationCreditLines`)
  * and the hand-back note, and gives a neutral badge; what was paid, returned to
  * the card and retained stays, which still lets the credit be worked out.
+ *
+ * ALP-1001: the restored-credit line does not wait on a captured payment. A
+ * booking paid wholly by account credit took no payment, and its cancellation
+ * still gives the credit back.
  */
 export function BookingCancellationOutcome({
   booking,
@@ -29,8 +32,10 @@ export function BookingCancellationOutcome({
 }) {
   const {
     paymentDisplay,
+    noPaymentRowDetail,
     originalPaymentCaptured,
     cancellationSettlement,
+    restoredAppliedCreditCents,
     retainedAfterCancellationCents,
     handBackOwedAfterCancellationCents,
     showHandBackOwedNote,
@@ -56,7 +61,7 @@ export function BookingCancellationOutcome({
                 {paymentDisplay?.label ?? "Cancelled Before Payment"}
               </Badge>
               <p className="text-sm text-muted-foreground">
-                {paymentDisplay?.detail ?? NO_ORIGINAL_PAYMENT_CAPTURED_SENTENCE}
+                {paymentDisplay?.detail ?? noPaymentRowDetail}
               </p>
             </div>
 
@@ -101,32 +106,30 @@ export function BookingCancellationOutcome({
                       </span>
                     )}
                   </div>
-
-                  {showCancellationCreditLines &&
-                    cancellationSettlement.restoredAppliedCreditCents > 0 && (
-                    <div>
-                      <span className="text-muted-foreground">
-                        Previously applied credit restored (per the cancellation
-                        policy):
-                      </span>{" "}
-                      {money.cents(
-                        cancellationSettlement.restoredAppliedCreditCents
-                      )}
-                    </div>
-                  )}
-
-                  {booking.payment?.changeFeeCents
-                    ? (
-                    <div>
-                      <span className="text-muted-foreground">
-                        Included non-refundable change fees:
-                      </span>{" "}
-                      {money.cents(booking.payment.changeFeeCents)}
-                    </div>
-                      )
-                    : null}
                 </>
               )}
+
+              {/* ALP-1001: shown whether or not a payment was captured. */}
+              {showCancellationCreditLines && restoredAppliedCreditCents > 0 && (
+                <div>
+                  <span className="text-muted-foreground">
+                    Previously applied credit restored (per the cancellation
+                    policy):
+                  </span>{" "}
+                  {money.cents(restoredAppliedCreditCents)}
+                </div>
+              )}
+
+              {originalPaymentCaptured && booking.payment?.changeFeeCents
+                ? (
+                <div>
+                  <span className="text-muted-foreground">
+                    Included non-refundable change fees:
+                  </span>{" "}
+                  {money.cents(booking.payment.changeFeeCents)}
+                </div>
+                  )
+                : null}
 
               {latestRefundAppeal && (
                 <div>

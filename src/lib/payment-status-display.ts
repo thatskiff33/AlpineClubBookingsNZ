@@ -31,6 +31,8 @@ export interface PaymentDisplayStatusInput {
    * saying none was taken. A cancelled booking settled wholly by account
    * credit holds a $0 SUCCEEDED payment; a never-paid Internet Banking payment
    * can be folded to PARTIALLY_REFUNDED by a Xero credit note (#3924).
+   * ALP-1001: read for every booking status. That credit note lands on a live
+   * booking edited down as readily as on a cancelled one.
    */
   paymentTaken: boolean;
 }
@@ -43,16 +45,20 @@ export interface PaymentDisplayStatus {
 
 const CANCELLATION_CREDIT_PREFIX = "Cancellation refund for booking";
 
-/**
- * What a cancelled booking's outcome says when no payment was taken: the
- * badge's detail here, and the Cancellation Outcome card's line for a booking
- * with no payment row at all (`INV-SSOT`).
- */
-export const NO_ORIGINAL_PAYMENT_CAPTURED_SENTENCE =
+const NO_ORIGINAL_PAYMENT_CAPTURED_SENTENCE =
   "No original payment was captured for this booking, so nothing needed to be returned.";
+/** True of a part restore too: the cancellation tiers applied credit as it tiers a card payment (#1164). */
+const NO_PAYMENT_CREDIT_RETURNED_SENTENCE =
+  "No original payment was captured for this booking. Account credit used for it was returned to the member's account under the cancellation policy.";
+/** For a viewer kept from the owner's credit: it does not say whether anything was returned. */
+const NO_ORIGINAL_PAYMENT_CAPTURED_NEUTRAL_SENTENCE =
+  "No original payment was captured for this booking.";
 
 /** A payment that has not taken money yet; cancelled in one of these, the booking was "Cancelled Before Payment". */
 const NOT_YET_PAID_STATUSES: ReadonlySet<string> = new Set(["PENDING", "FAILED", "PROCESSING"]);
+
+/** A payment whose status says money went back. Whether any was taken is `paymentTaken`'s to say, not the status's. */
+const REFUND_STATUSES: ReadonlySet<string> = new Set(["REFUNDED", "PARTIALLY_REFUNDED"]);
 
 function humanizeStatus(status: string): string {
   return status
@@ -87,6 +93,42 @@ export function getCancellationSettlementBreakdown(
       0
     ),
   };
+}
+
+/**
+ * What a cancelled booking that took no payment reads (ALP-1001). No payment
+ * does not mean nothing came back: credit the member applied to the booking is
+ * restored by its cancellation (`restoreCreditFromBooking`), whether or not a
+ * payment row exists, so "nothing needed to be returned" is said only when no
+ * restore row does.
+ *
+ * #3991: restored credit is the owner's money. A viewer kept from it reads
+ * one sentence, the same with and without a restore, so neither the badge nor
+ * its sentence gives the restore away.
+ */
+function cancelledWithoutPaymentWording(
+  credits: CancellationCreditEntry[],
+  ownerCreditHidden: boolean,
+): { label: string; detail: string } {
+  if (ownerCreditHidden) {
+    return { label: "Cancelled - No Payment Taken", detail: NO_ORIGINAL_PAYMENT_CAPTURED_NEUTRAL_SENTENCE };
+  }
+  if (getCancellationSettlementBreakdown(0, credits).restoredAppliedCreditCents > 0) {
+    return { label: "Cancelled - Credit Returned", detail: NO_PAYMENT_CREDIT_RETURNED_SENTENCE };
+  }
+  return { label: "Cancelled - No Payment Taken", detail: NO_ORIGINAL_PAYMENT_CAPTURED_SENTENCE };
+}
+
+/**
+ * The sentence under the badge of a cancelled booking that took no payment,
+ * and the Cancellation Outcome card's own line for a booking with no payment
+ * row at all, so no badge (`INV-SSOT`).
+ */
+export function noPaymentCapturedDetail(
+  credits: CancellationCreditEntry[],
+  ownerCreditHidden: boolean,
+): string {
+  return cancelledWithoutPaymentWording(credits, ownerCreditHidden).detail;
 }
 
 /** A row of the finance payments list, as much of it as its status badge reads. */
@@ -132,20 +174,28 @@ export function getPaymentDisplayStatus({
 
   // ALP-941: asked before any refund or "retained" wording, whatever the
   // payment's status. Those claim a payment was taken and returned or kept;
-  // told that none was, say that instead, in the words the outcome uses with
-  // no payment row.
-  if (cancelled && !paymentTaken) {
-    return {
-      label: "Cancelled - No Payment Taken",
-      toneStatus: paymentStatus,
-      detail: NO_ORIGINAL_PAYMENT_CAPTURED_SENTENCE,
-    };
+  // told that none was, say that instead. ALP-1001: and whatever the
+  // booking's status, so a live booking is never badged as refunded to a card
+  // it was never paid from.
+  if (!paymentTaken) {
+    if (cancelled) {
+      return { ...cancelledWithoutPaymentWording(credits, ownerCreditHidden), toneStatus: paymentStatus };
+    }
+    if (REFUND_STATUSES.has(paymentStatus)) {
+      return {
+        label: "No Payment Taken",
+        toneStatus: paymentStatus,
+        detail: "No payment has been taken for this booking.",
+      };
+    }
+    // A live booking's other statuses claim no refund: "Paid" on a $0 payment
+    // account credit covered, "Pending", "Payment Failed".
   }
 
   const { accountCreditCents, refundToOriginalMethodCents } =
     getCancellationSettlementBreakdown(refundedAmountCents, credits);
 
-  if (paymentStatus === "REFUNDED" || paymentStatus === "PARTIALLY_REFUNDED") {
+  if (REFUND_STATUSES.has(paymentStatus)) {
     if (accountCreditCents > 0 && ownerCreditHidden) {
       return {
         label: paymentStatus === "REFUNDED" ? "Settled on Cancellation" : "Partly Settled on Cancellation",

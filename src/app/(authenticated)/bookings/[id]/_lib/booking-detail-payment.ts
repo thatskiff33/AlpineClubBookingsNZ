@@ -2,6 +2,7 @@ import type { FeatureFlags } from "@/config/schema";
 import {
   getCancellationSettlementBreakdown,
   getPaymentDisplayStatus,
+  noPaymentCapturedDetail,
 } from "@/lib/payment-status-display";
 import {
   type BookingAmountOwed,
@@ -55,12 +56,18 @@ export function resolveBookingDetailPayment({
   const { isDeleted } = access;
   const { hasProvisionalChildren, isProvisionalChild, isFlaggedProvisional } =
     party;
-  const cancellationSettlement = booking.payment
-    ? getCancellationSettlementBreakdown(
-        booking.payment.refundedAmountCents,
-        booking.creditsFromCancellation
-      )
-    : null;
+  const settlementBreakdown = getCancellationSettlementBreakdown(
+    booking.payment?.refundedAmountCents ?? 0,
+    booking.creditsFromCancellation
+  );
+  const cancellationSettlement = booking.payment ? settlementBreakdown : null;
+  // ALP-1001: worked out with or without a payment row. Credit applied when
+  // the booking was made is restored by its cancellation even when no payment
+  // was ever taken, or no payment row exists yet (`restoreCreditFromBooking`).
+  const restoredAppliedCreditCents = settlementBreakdown.restoredAppliedCreditCents;
+  // The outcome card's sentence when there is no payment row, so no badge:
+  // the badge's own sentence for no payment taken (`INV-SSOT`).
+  const noPaymentRowDetail = noPaymentCapturedDetail(booking.creditsFromCancellation, !canSeeOwnerCredit);
   // #3924: a payment of money (`hasCapturedPayment`) that Net Collected's
   // capture rule also says took it (`netCollectedPaymentTookMoney`), the rule
   // the retained line below reads - not the status alone. A never-paid
@@ -229,6 +236,8 @@ export function resolveBookingDetailPayment({
 
   return {
     cancellationSettlement,
+    restoredAppliedCreditCents,
+    noPaymentRowDetail,
     paymentDisplay,
     internetBankingPayment,
     canSwitchToInternetBanking,

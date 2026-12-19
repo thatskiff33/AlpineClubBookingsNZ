@@ -87,17 +87,33 @@ helpers and count each obligation once. The deduction order is:
    That covers a released (bumped) booking's "No payment was taken" and a
    confirmed booking's "No payment was required", each said only when the
    rule says none was taken. The status badge (`getPaymentDisplayStatus`)
-   takes the answer as a required input, and asks it first: a cancelled
-   booking the rule says took no payment is badged "Cancelled - No Payment
-   Taken" whatever the payment's status, before any "retained" or refund
-   wording. That covers a booking settled wholly by account credit (a $0
-   payment) and a never-paid Internet Banking payment a Xero credit note
-   moved to "partially refunded" (#3924). All three surfaces that show the
-   badge supply it from this rule: the booking page, the finance payments
+   takes the answer as a required input, and asks it first, for every
+   booking status (ALP-1001), before any "retained" or refund wording. A
+   cancelled booking the rule says took no payment is badged "Cancelled - No
+   Payment Taken" whatever the payment's status. That covers a booking
+   settled wholly by account credit (a $0 payment) and a never-paid Internet
+   Banking payment a Xero credit note moved to "partially refunded" (#3924).
+   A live booking holding that never-paid payment is badged "No Payment
+   Taken", never "Refunded to Card"; a live booking's other statuses claim
+   no refund and read as before. All three surfaces that show the badge
+   supply the answer from this rule: the booking page, the finance payments
    page (its list service, from the capture evidence it already loads for
    Net Collected) and the diagnostics finance evidence (a filtered count
    inside its one payment read). A booking cancelled while its payment was
    still pending, failed or processing keeps "Cancelled Before Payment".
+
+   No payment taken does not mean nothing came back (ALP-1001). Account
+   credit applied to the booking is restored by its cancellation, on every
+   cancel path. When the booking's credit rows hold that restore, the badge
+   reads "Cancelled - Credit Returned" and its sentence says the credit went
+   back to the member's account; only with no restore does it say nothing
+   needed to be returned. The booking page's Cancellation Outcome and the
+   finance payments list show the restored amount beside it, whether or not
+   a payment was captured. A viewer kept from the owner's credit (#3991, a
+   linked guest) reads "Cancelled - No Payment Taken" and one sentence that
+   says neither, the same with and without a restore. A booking whose
+   cancellation kept all of its applied credit has no restore row and still
+   reads "nothing needed to be returned".
 
    The rule decides the headline only when no payment event names an amount.
    When one does, the headline tells that event's story even if the payment

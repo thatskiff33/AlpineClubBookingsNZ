@@ -1382,7 +1382,8 @@ export default function PaymentsPage() {
                           </MiniChip>
                         );
                       })()}
-                      {p.refundedAmountCents > 0 ? (
+                      {/* ALP-1001: restored credit shows with nothing refunded on the payment too. */}
+                      {p.refundedAmountCents > 0 || settlement.restoredAppliedCreditCents > 0 ? (
                         <div className="space-y-1 text-xs text-muted-foreground">
                         {settlement.refundToOriginalMethodCents > 0 && (
                           <p className="tabular-nums">Card refund: {formatCents(settlement.refundToOriginalMethodCents, format)}</p>
