@@ -35,6 +35,10 @@
  */
 
 import type { AdminPermissionArea } from "@/lib/admin-permissions";
+import {
+  DIAGNOSTICS_RECORD_LOOKUP_LIMIT_DESCRIPTIONS,
+  type DiagnosticsRecordLookupLimit,
+} from "@/lib/ai-diagnostics-blockers";
 
 import {
   DIAGNOSTICS_CONSENT_COPY,
@@ -354,12 +358,8 @@ export type DiagnosticsToolFailureReason =
    * search the operator did not tick.
    */
   | "operator_action_required"
-  /** `AI_DIAGNOSTICS_DATABASE_URL` is absent, malformed, or reuses the app role. */
-  | "database_not_configured"
-  /** The connected role is NOT the least-privilege shape ADR-007 requires. */
-  | "database_role_unsafe"
-  /** The role is otherwise safe but lacks one or more declared SELECT grants. */
-  | "database_grants_missing"
+  /** The read-only database role stopped this record lookup (ADR-007, ALP-944). */
+  | DiagnosticsRecordLookupLimit
   /** The read failed, or the statement timeout cancelled it. */
   | "query_failed"
   /**
@@ -700,6 +700,8 @@ export type DiagnosticsToolResult =
   | DiagnosticsToolSuccess
   | DiagnosticsToolFailure;
 
+const RECORD_LOOKUP_NOT_RUN = " So this record lookup was not run.";
+
 /**
  * Operator/model-facing copy for every failure reason. Centralised so the UI
  * (AID-7) and the evidence block render the SAME words the executor enforces,
@@ -738,12 +740,10 @@ export const DIAGNOSTICS_TOOL_FAILURE_MESSAGES: Record<
   record_not_included: `That diagnostics tool reads one specific record, and the record it was asked about is not part of this question, so it was not run. ${DIAGNOSTICS_INCLUDE_RECORD_SENTENCE}`,
   operator_action_required:
     `Searching for people or records is only allowed when “${DIAGNOSTICS_CONSENT_COPY.search.label}” is ticked. It was not ticked, so that search was not run.`,
-  database_not_configured:
-    "The read-only diagnostics database credential is not configured, so no tool was run.",
-  database_role_unsafe:
-    "The diagnostics database credential does not have the restricted, read-only privileges this feature requires, so no tool was run.",
-  database_grants_missing:
-    "The diagnostics database credential is missing one or more required read-only grants, so no tool was run.",
+  // The status page's own sentence about the role, plus what happened (ALP-944).
+  database_not_configured: `${DIAGNOSTICS_RECORD_LOOKUP_LIMIT_DESCRIPTIONS.database_not_configured}${RECORD_LOOKUP_NOT_RUN}`,
+  database_role_unsafe: `${DIAGNOSTICS_RECORD_LOOKUP_LIMIT_DESCRIPTIONS.database_role_unsafe}${RECORD_LOOKUP_NOT_RUN}`,
+  database_grants_missing: `${DIAGNOSTICS_RECORD_LOOKUP_LIMIT_DESCRIPTIONS.database_grants_missing}${RECORD_LOOKUP_NOT_RUN}`,
   query_failed:
     "That diagnostics read did not complete (it may have taken too long), so no results are available.",
   evidence_unavailable:

@@ -12,10 +12,10 @@ import {
   AI_DIAGNOSTICS_DATABASE_URL_ENV,
   isDiagnosticsRolePrivilegeSafe,
   readSqlPlaceholderNumbers,
-  REFUSED_DIAGNOSTICS_URL_PARAMETERS,
   resolveDiagnosticsDatabaseConfig,
   type DiagnosticsRolePrivilegeReport,
 } from "../database";
+import { REFUSED_DIAGNOSTICS_URL_PARAMETERS } from "../derived-credential";
 
 const APP_URL = "postgresql://tac:apppw@postgres:5432/tacbookings";
 const DIAG_URL =
@@ -51,19 +51,62 @@ describe("resolveDiagnosticsDatabaseConfig (#2374, ADR-007)", () => {
     });
   });
 
-  it("fails closed when the variable is absent — there is NO fallback to DATABASE_URL", () => {
-    delete process.env[AI_DIAGNOSTICS_DATABASE_URL_ENV];
-    expect(resolveDiagnosticsDatabaseConfig()).toEqual({
-      ok: false,
-      problem: "not_set",
-    });
-  });
+  // ALP-944 (the owner decisions are quoted in the ADR-007 addendum): with
+  // nothing written, the connection is
+  // worked out from the application's own. What must stay true is ADR-007's rule,
+  // and this is the test of it: the result is NEVER the application's role or its
+  // password.
+  it.each([undefined, "", "   "])(
+    "derives a DIFFERENT role and password when the variable is %j — never the application's",
+    (value) => {
+      if (value === undefined) delete process.env[AI_DIAGNOSTICS_DATABASE_URL_ENV];
+      else process.env[AI_DIAGNOSTICS_DATABASE_URL_ENV] = value;
 
-  it.each(["", "   "])("treats a blank value (%j) as not set", (value) => {
-    process.env[AI_DIAGNOSTICS_DATABASE_URL_ENV] = value;
+      const result = resolveDiagnosticsDatabaseConfig();
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.roleName).toBe("ai_diagnostics_ro");
+      const derived = new URL(result.url);
+      const app = new URL(APP_URL);
+      expect(derived.username).toBe("ai_diagnostics_ro");
+      expect(derived.username).not.toBe(app.username);
+      expect(derived.password).toMatch(/^[0-9a-f]{64}$/);
+      expect(derived.password).not.toBe(app.password);
+      expect(result.url).not.toContain(app.password);
+      // Same server, same database: it is the same data, read with less privilege.
+      expect(derived.host).toBe(app.host);
+      expect(derived.pathname).toBe(app.pathname);
+    },
+  );
+
+  it.each([
+    ["absent", undefined],
+    ["unparseable", "not-a-url"],
+    ["without a password", "postgresql://tac@postgres:5432/tacbookings"],
+    [
+      "redirected by a query parameter",
+      "postgresql://tac:apppw@postgres:5432/tacbookings?host=elsewhere",
+    ],
+  ])(
+    "fails closed as not_set when the application's own URL is %s, so nothing can be derived",
+    (_label, appUrl) => {
+      delete process.env[AI_DIAGNOSTICS_DATABASE_URL_ENV];
+      if (appUrl === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = appUrl;
+      expect(resolveDiagnosticsDatabaseConfig()).toEqual({
+        ok: false,
+        problem: "not_set",
+      });
+    },
+  );
+
+  it("lets a written connection string win over the derived one", () => {
+    process.env[AI_DIAGNOSTICS_DATABASE_URL_ENV] =
+      "postgresql://club_diag_ro:written@postgres:5432/tacbookings";
     expect(resolveDiagnosticsDatabaseConfig()).toEqual({
-      ok: false,
-      problem: "not_set",
+      ok: true,
+      url: "postgresql://club_diag_ro:written@postgres:5432/tacbookings",
+      roleName: "club_diag_ro",
     });
   });
 

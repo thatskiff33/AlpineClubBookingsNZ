@@ -172,6 +172,15 @@ export function realElapsedMs(sinceNs: bigint): number {
 }
 
 /**
+ * The most a test allows for reading `characters` of text once: a microsecond
+ * per character. Generous on purpose. It separates one pass over the text from
+ * a pass per character, not fast from slow. Compare `realElapsedMs` with it.
+ */
+export function linearReadBudgetMs(characters: number): number {
+  return characters / 1_000;
+}
+
+/**
  * Poll until `done` holds, failing with `failure` after 10 s of REAL time
  * (measured with `realElapsedMs`, so the frozen `Date` cannot stall it).
  * Checks every 20 ms on a real timer.
