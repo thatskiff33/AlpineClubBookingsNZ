@@ -34,21 +34,23 @@
  * - a `templateName` passed through a helper other than `sendEmail` (the
  *   chores and calendar links are built in the files that call
  *   `buildTokenLink` directly, and the path rule covers them);
- * - a link sent through `html` or a string-typed sender parameter, since the
- *   brand is checked on `templateData`, `subject`, `text`, `to`,
- *   `logRecipient` and the wrappers' `emails` only. In `templateData` the
- *   types also check the link's route, so a sender that takes a link as a
- *   parameter must type its route (`TokenLink<"chores">`);
- * - a `TokenLink` widened to `string`: `bookingIcsDownloadUrl` returns a
- *   `string`, composed into `{{ical}}`, and the chores sender composes
- *   `choreLinkNote` from its link. Neither value is checked by route;
- * - a property typed `any` is refused; a whole `templateData` bag or `build`
- *   result typed `any`, or cast (for example `as never`), is not checked;
- * - files git does not track: the census reads tracked files
- *   (`git ls-files src`), so a new file is seen once it is added to git; CI
- *   always sees committed files. `scripts/` and `e2e/` are not scanned;
- *   neither calls a sender today (`e2e/helpers/mailpit.ts` names `sendEmail`
- *   only in a comment).
+ * - The type check reads `templateData`, and refuses a `TokenLink` in `subject`,
+ *   `text`, `to`, `logRecipient` and the wrappers' `emails`. `html` is a plain
+ *   string, and a template literal that holds the link widens to `string`. A
+ *   sender or template function that takes a plain `string` can also carry a
+ *   link the brand no longer sees. A sender that takes a link as a parameter
+ *   must type its route (`TokenLink<"chores">`).
+ * - A property typed `any` is refused; a whole `templateData` bag or `build`
+ *   result typed `any`, or cast, is not checked.
+ * - A `TokenLink` widened to `string`, or stored in a wider type first, is
+ *   invisible to the brand. Two senders do this today, each with the link for its own route:
+ *   `bookingIcsDownloadUrl` returns a `string`, composed into `{{ical}}`, and
+ *   the chores sender composes `choreLinkNote` from its link. Neither value is
+ *   checked by route.
+ * - The census reads tracked files (`git ls-files src`), so a new file is seen
+ *   once it is added to git; CI always sees committed files. `scripts/` and
+ *   `e2e/` are not scanned; neither calls a sender today
+ *   (`e2e/helpers/mailpit.ts` names `sendEmail` only in a comment).
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
