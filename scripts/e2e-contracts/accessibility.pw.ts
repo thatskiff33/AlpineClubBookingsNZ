@@ -95,6 +95,52 @@ test("axe audits a popup before it closes", async ({ page }) => {
   await popup.close();
 });
 
+// #5683: axe reads /bad (image-alt), then the page moves itself to /moved,
+// whose button has no name, before the audit returns. The stale image-alt
+// result must not be filed under /bad, and the audit must run again at /moved
+// before the press: the report names button-name at /moved, raised by the
+// press. The page is made clean straight after, so teardown's own audit finds
+// nothing; a fix that only discarded the stale result would report nothing.
+test("a page that moves itself during the audit is audited again at its destination", {
+  annotation: [
+    { type: "expected-axe-rule", description: "button-name" },
+    { type: "expected-axe-url", description: "https://fixture.test/moved" },
+  ],
+}, async ({ page }) => {
+  test.fail(true, "The re-audit at /moved must report its button-name violation");
+  await page.route("https://fixture.test/**", (route) => route.fulfill({ contentType: "text/html", body: bad }));
+  await page.goto("https://fixture.test/bad");
+  await expect(page.getByRole("heading")).toHaveText("Ready");
+  // Each audit injects axe as `window.axe`. The first one's page read is
+  // wrapped once so the move lands after axe has read /bad.
+  await page.evaluate((html) => {
+    let current: { runPartial: (...args: unknown[]) => Promise<unknown> } | undefined;
+    let moved = false;
+    Object.defineProperty(window, "axe", {
+      configurable: true,
+      set: (value) => { current = value; },
+      get: () => {
+        if (current && !moved && typeof current.runPartial === "function") {
+          moved = true;
+          const runPartial = current.runPartial.bind(current);
+          current.runPartial = async (...args) => {
+            const partial = await runPartial(...args);
+            history.replaceState(null, "", "/moved");
+            document.documentElement.innerHTML = html;
+            return partial;
+          };
+        }
+        return current;
+      },
+    });
+  }, good.replace("</main>", "<button></button></main>"));
+  await page.getByRole("link").press("Escape");
+  await expect(page).toHaveURL("https://fixture.test/moved");
+  await expect(page.locator("img")).toHaveCount(0);
+  // Not a wrapped action, so no audit runs: teardown then finds a clean page.
+  await page.evaluate((html) => { document.documentElement.innerHTML = html; }, good);
+});
+
 test("axe audits a client-side destination before the next action", async ({ page }) => {
   test.fail(true, "Client navigation must attach the image-alt violation");
   await page.route("https://fixture.test/**", (route) => route.fulfill({ contentType: "text/html", body: good }));
