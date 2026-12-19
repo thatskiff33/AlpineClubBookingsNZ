@@ -1,10 +1,18 @@
 import { describe, expect, it } from "vitest";
+import { serverLabelOrNull } from "@/lib/diagnostics/tools/packs/finance-shared";
 import {
   getCancellationSettlementBreakdown,
   getPaymentDisplayStatus,
   getPaymentListRowDisplayStatus,
-  NO_ORIGINAL_PAYMENT_CAPTURED_SENTENCE,
+  noPaymentCapturedDetail,
 } from "@/lib/payment-status-display";
+
+// The three sentences a booking that took no payment can read, word for word.
+const NOTHING_RETURNED_SENTENCE =
+  "No original payment was captured for this booking, so nothing needed to be returned.";
+const CREDIT_RETURNED_SENTENCE =
+  "No original payment was captured for this booking. Account credit used for it was returned to the member's account under the cancellation policy.";
+const NEUTRAL_SENTENCE = "No original payment was captured for this booking.";
 
 describe("getCancellationSettlementBreakdown", () => {
   it("separates account credit from card refunds", () => {
@@ -161,11 +169,8 @@ describe("getPaymentDisplayStatus", () => {
     expect(notTaken).toEqual({
       label: "Cancelled - No Payment Taken",
       toneStatus: "SUCCEEDED",
-      detail: NO_ORIGINAL_PAYMENT_CAPTURED_SENTENCE,
+      detail: NOTHING_RETURNED_SENTENCE,
     });
-    expect(NO_ORIGINAL_PAYMENT_CAPTURED_SENTENCE).toBe(
-      "No original payment was captured for this booking, so nothing needed to be returned.",
-    );
     expect(`${notTaken.label} ${notTaken.detail}`).not.toMatch(/retained|no refund/i);
   });
 
@@ -178,15 +183,16 @@ describe("getPaymentDisplayStatus", () => {
       { paymentStatus: "PARTIALLY_REFUNDED", refundedAmountCents: 40, credits: [] },
       { paymentStatus: "REFUNDED", refundedAmountCents: 5000, credits: [] },
       { paymentStatus: "PARTIALLY_REFUNDED", refundedAmountCents: 40, credits: [credit] },
-      { paymentStatus: "REFUNDED", refundedAmountCents: 40, credits: [credit], ownerCreditHidden: true },
+      // ALP-1001: a viewer kept from the owner's credit reads one neutral sentence.
+      { paymentStatus: "REFUNDED", refundedAmountCents: 40, credits: [credit], ownerCreditHidden: true, detail: NEUTRAL_SENTENCE },
       { paymentStatus: "SUCCEEDED", refundedAmountCents: 40, credits: [] },
     ];
-    for (const input of cases) {
+    for (const { detail = NOTHING_RETURNED_SENTENCE, ...input } of cases) {
       const notTaken = getPaymentDisplayStatus({ ...input, bookingStatus: "CANCELLED", paymentTaken: false });
       expect(notTaken).toEqual({
         label: "Cancelled - No Payment Taken",
         toneStatus: input.paymentStatus,
-        detail: NO_ORIGINAL_PAYMENT_CAPTURED_SENTENCE,
+        detail,
       });
       // CONTROL: told a payment was taken, the same row keeps its refund wording.
       const taken = getPaymentDisplayStatus({ ...input, bookingStatus: "CANCELLED", paymentTaken: true });
@@ -194,21 +200,151 @@ describe("getPaymentDisplayStatus", () => {
       expect(taken.label).toMatch(/Refund|Credit|Settled|Paid/);
     }
   });
+});
 
-  it("leaves a booking that is not cancelled, and one cancelled before payment, alone when told no payment was taken", () => {
-    const cases = [
-      { bookingStatus: "PAID", paymentStatus: "SUCCEEDED", refundedAmountCents: 0 },
-      { bookingStatus: "CONFIRMED", paymentStatus: "PARTIALLY_REFUNDED", refundedAmountCents: 40 },
-      { bookingStatus: "CANCELLED", paymentStatus: "PENDING", refundedAmountCents: 0 },
-      { bookingStatus: "CANCELLED", paymentStatus: "FAILED", refundedAmountCents: 40 },
-      { bookingStatus: "CANCELLED", paymentStatus: "PROCESSING", refundedAmountCents: 0 },
-    ];
-    for (const input of cases) {
-      expect(getPaymentDisplayStatus({ ...input, paymentTaken: false })).toEqual(
-        getPaymentDisplayStatus({ ...input, paymentTaken: true }),
-      );
+/** The cancellation's restore of credit the member had applied to the booking (`restoreCreditFromBooking`). */
+const RESTORE_ROW = {
+  amountCents: 5000,
+  description: "Credit restored from cancelled booking abc123",
+  type: "CANCELLATION_REFUND",
+  restoredFromBookingId: "abc123",
+};
+
+// ALP-1001: the rule is asked for every booking status, not only a cancelled
+// one. An unpaid Internet Banking booking edited down, whose payment a Xero
+// credit note moved to PARTIALLY_REFUNDED (#3924), is still live: the officer
+// payments list badged it "Partially Refunded to Card" though no money was
+// taken and it was never a card.
+describe("getPaymentDisplayStatus asks whether a payment was taken, whatever the booking's status (ALP-1001)", () => {
+  // [payment status, label when a payment was taken, label when none was]
+  const LIVE: ReadonlyArray<readonly [string, string, string]> = [
+    ["PENDING", "Pending", "Pending"],
+    ["PROCESSING", "Awaiting Payment Confirmation", "Awaiting Payment Confirmation"],
+    ["FAILED", "Payment Failed", "Payment Failed"],
+    // Settled wholly by account credit: a $0 payment that took no money, and the booking is paid.
+    ["SUCCEEDED", "Paid", "Paid"],
+    ["PARTIALLY_REFUNDED", "Partially Refunded to Card", "No Payment Taken"],
+    ["REFUNDED", "Refunded to Card", "No Payment Taken"],
+  ];
+  const CANCELLED: ReadonlyArray<readonly [string, string, string]> = [
+    ["PENDING", "Cancelled Before Payment", "Cancelled Before Payment"],
+    ["PROCESSING", "Cancelled Before Payment", "Cancelled Before Payment"],
+    ["FAILED", "Cancelled Before Payment", "Cancelled Before Payment"],
+    ["SUCCEEDED", "Cancelled - No Refund", "Cancelled - No Payment Taken"],
+    ["PARTIALLY_REFUNDED", "Partially Refunded to Card", "Cancelled - No Payment Taken"],
+    ["REFUNDED", "Refunded to Card", "Cancelled - No Payment Taken"],
+  ];
+  const TABLE = [
+    ...LIVE.map((row) => ["CONFIRMED", ...row] as const),
+    ...LIVE.map((row) => ["PAID", ...row] as const),
+    ...CANCELLED.map((row) => ["CANCELLED", ...row] as const),
+  ];
+  const display = (bookingStatus: string, paymentStatus: string, paymentTaken: boolean) =>
+    getPaymentDisplayStatus({
+      bookingStatus,
+      paymentStatus,
+      refundedAmountCents: paymentStatus.endsWith("REFUNDED") ? 40 : 0,
+      paymentTaken,
+    });
+
+  it.each(TABLE)("a %s booking's %s payment reads '%s' when one was taken and '%s' when none was", (bookingStatus, paymentStatus, takenLabel, notTakenLabel) => {
+    const taken = display(bookingStatus, paymentStatus, true);
+    const notTaken = display(bookingStatus, paymentStatus, false);
+
+    expect(taken.label).toBe(takenLabel);
+    expect(notTaken.label).toBe(notTakenLabel);
+    // Told none was taken, no wording says money was refunded, kept or turned into credit, or names a card.
+    expect(`${notTaken.label} ${notTaken.detail ?? ""}`).not.toMatch(/Refund|Card|[Rr]etained|Credit Issued/);
+    // Diagnostics returns the label through its allowlist; one it refuses would read "unparseable" there.
+    expect(serverLabelOrNull(taken.label)).toBe(takenLabel);
+    expect(serverLabelOrNull(notTaken.label)).toBe(notTakenLabel);
+  });
+
+  it("a live booking's refund-status payment that took no money says so, in the payment status's own colour", () => {
+    for (const bookingStatus of ["CONFIRMED", "PAID"]) {
+      for (const paymentStatus of ["PARTIALLY_REFUNDED", "REFUNDED"]) {
+        expect(display(bookingStatus, paymentStatus, false)).toEqual({
+          label: "No Payment Taken",
+          toneStatus: paymentStatus,
+          detail: "No payment has been taken for this booking.",
+        });
+      }
     }
-    expect(getPaymentDisplayStatus({ ...cases[2], paymentTaken: false }).label).toBe("Cancelled Before Payment");
+  });
+
+  it("a booking cancelled while its payment was pending, failed or processing keeps 'Cancelled Before Payment', whatever credit was restored", () => {
+    for (const paymentStatus of ["PENDING", "FAILED", "PROCESSING"]) {
+      for (const paymentTaken of [true, false]) {
+        expect(
+          getPaymentDisplayStatus({ bookingStatus: "CANCELLED", paymentStatus, refundedAmountCents: 0, credits: [RESTORE_ROW], paymentTaken }),
+        ).toEqual({
+          label: "Cancelled Before Payment",
+          toneStatus: paymentStatus,
+          detail: "No successful original payment was captured for this booking.",
+        });
+      }
+    }
+  });
+});
+
+// ALP-1001: a booking paid wholly by account credit is cancelled and its
+// credit is given back (`restoreCreditFromBooking`, on every cancel path). No
+// payment was taken, but "nothing needed to be returned" is then untrue.
+describe("a cancelled booking that took no payment and had its applied credit restored (ALP-1001)", () => {
+  // A $0 SUCCEEDED payment (credit covered the price), and a never-paid
+  // Internet Banking payment a credit note folded to PARTIALLY_REFUNDED.
+  const PAYMENTS = [
+    { paymentStatus: "SUCCEEDED", refundedAmountCents: 0 },
+    { paymentStatus: "PARTIALLY_REFUNDED", refundedAmountCents: 40 },
+  ];
+  const cancelled = (payment: (typeof PAYMENTS)[number], credits: (typeof RESTORE_ROW)[], ownerCreditHidden = false) =>
+    getPaymentDisplayStatus({ ...payment, bookingStatus: "CANCELLED", credits, ownerCreditHidden, paymentTaken: false });
+
+  it("says the credit was returned, never that nothing needed to be", () => {
+    for (const payment of PAYMENTS) {
+      expect(cancelled(payment, [RESTORE_ROW])).toEqual({
+        label: "Cancelled - Credit Returned",
+        toneStatus: payment.paymentStatus,
+        detail: CREDIT_RETURNED_SENTENCE,
+      });
+      expect(serverLabelOrNull("Cancelled - Credit Returned")).toBe("Cancelled - Credit Returned");
+    }
+  });
+
+  it("CONTROL: with no restore row, nothing was returned and it still says so", () => {
+    // Credit the cancellation ISSUED from the booking is not a restore of applied credit.
+    const issued = { ...RESTORE_ROW, description: "Cancellation refund for booking abc123", restoredFromBookingId: null };
+    for (const payment of PAYMENTS) {
+      for (const credits of [[], [issued]]) {
+        expect(cancelled(payment, credits)).toEqual({
+          label: "Cancelled - No Payment Taken",
+          toneStatus: payment.paymentStatus,
+          detail: NOTHING_RETURNED_SENTENCE,
+        });
+      }
+    }
+  });
+
+  // #3991: restored credit is the owner's money. A viewer kept from it must
+  // not be able to tell a restore happened from the badge or its sentence.
+  it("a viewer kept from the owner's credit reads the same badge with or without a restore, naming no credit and no figure", () => {
+    for (const payment of PAYMENTS) {
+      const withRestore = cancelled(payment, [RESTORE_ROW], true);
+      expect(withRestore).toEqual(cancelled(payment, [], true));
+      expect(withRestore).toEqual({
+        label: "Cancelled - No Payment Taken",
+        toneStatus: payment.paymentStatus,
+        detail: NEUTRAL_SENTENCE,
+      });
+      expect(`${withRestore.label} ${withRestore.detail}`).not.toMatch(/credit|\d/i);
+    }
+  });
+
+  it("the outcome card's sentence for a booking with no payment row follows the same three answers", () => {
+    expect(noPaymentCapturedDetail([RESTORE_ROW], false)).toBe(CREDIT_RETURNED_SENTENCE);
+    expect(noPaymentCapturedDetail([], false)).toBe(NOTHING_RETURNED_SENTENCE);
+    expect(noPaymentCapturedDetail([RESTORE_ROW], true)).toBe(NEUTRAL_SENTENCE);
+    expect(noPaymentCapturedDetail([], true)).toBe(NEUTRAL_SENTENCE);
   });
 });
 
@@ -278,5 +414,8 @@ describe("getPaymentListRowDisplayStatus", () => {
     );
     expect(getPaymentListRowDisplayStatus(row(true)).label).toBe("Partial Credit + Card Refund");
     expect(getPaymentListRowDisplayStatus(row(false)).label).toBe("Cancelled - No Payment Taken");
+    // ALP-1001: and for a live booking's row.
+    const live = { ...row(false), booking: { ...row(false).booking, status: "CONFIRMED" } };
+    expect(getPaymentListRowDisplayStatus(live).label).toBe("No Payment Taken");
   });
 });

@@ -94,7 +94,7 @@ interface Fixture {
   /** An ACTIVE PRIMARY_INVOICE `XeroObjectLink` for the payment. */
   primaryInvoiceLink?: boolean;
   xeroOperations?: { id: string; status: string; createdAt: Date }[];
-  credits?: { amountCents: number; description: string }[];
+  credits?: { amountCents: number; description: string; restoredFromBookingId?: string }[];
   source?: string;
   /** How many of the payment's ledger rows hold a captured status. */
   capturedLedgerRows?: number;
@@ -132,7 +132,12 @@ function install(fixture: Fixture): void {
       parentBookingId: null,
       checkIn: new Date("2026-08-10T00:00:00Z"),
       checkOut: new Date("2026-08-12T00:00:00Z"),
-      creditsFromCancellation: fixture.credits ?? [],
+      // The screen's read selects the two fields the restore test reads.
+      creditsFromCancellation: (fixture.credits ?? []).map((credit) => ({
+        restoredFromBookingId: null,
+        ...credit,
+        type: "CANCELLATION_REFUND",
+      })),
       member: {
         id: MEMBER_ID,
         firstName: "Fixture",
@@ -337,6 +342,28 @@ describe("AID-6C: the diagnostic and Admin > Payments agree (#2377)", () => {
       "a card payment the cancellation policy kept",
       { bookingStatus: "CANCELLED", paymentStatus: "SUCCEEDED" },
       "Cancelled - No Refund",
+    ],
+    // ALP-1001: the rule is asked for a live booking too, and a restore of
+    // applied credit is named on both.
+    [
+      "a live booking's never-paid Internet Banking payment a credit note folded to partially refunded",
+      { bookingStatus: "CONFIRMED", paymentStatus: "PARTIALLY_REFUNDED", source: "INTERNET_BANKING", refundedAmountCents: 4_000 },
+      "No Payment Taken",
+    ],
+    [
+      "the same live payment once it was paid and partly refunded",
+      { bookingStatus: "CONFIRMED", paymentStatus: "PARTIALLY_REFUNDED", source: "INTERNET_BANKING", refundedAmountCents: 4_000, capturedLedgerRows: 1 },
+      "Partially Refunded to Card",
+    ],
+    [
+      "a cancellation paid wholly by account credit that gave the credit back",
+      {
+        bookingStatus: "CANCELLED",
+        paymentStatus: "SUCCEEDED",
+        amountCents: 0,
+        credits: [{ amountCents: 10_000, description: "Credit restored from cancelled booking ABC", restoredFromBookingId: BOOKING_ID }],
+      },
+      "Cancelled - Credit Returned",
     ],
   ])("shows the same status badge for %s", async (_name, fixture, label) => {
     install(fixture);
