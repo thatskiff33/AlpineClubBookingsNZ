@@ -51,7 +51,7 @@ import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-bac
 import { parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import { checkCardRefundResend, holdSupersededRowSizedOnAnotherRefund, preflightCardRefundResend, UnattributedCardRefundBeforeResendError } from "@/lib/card-refund-resend-preflight";
 import { cardRefundStillOwedCents } from "@/lib/card-refund-still-owed";
-import { onPlanWhere, refundPlanOrRetryRefusals } from "@/lib/refused-card-refund-retry";
+import { isSettledPrePersistedDoorKey, onPlanWhere, refundPlanOrRetryRefusals, settledDoorCloseWon } from "@/lib/refused-card-refund-retry";
 import { closePrePersistedRefundRow, type DoorCloseArgs, recordPrePersistedRefundInlineError } from "@/lib/pre-persisted-refund-close";
 import { alertPaymentRecoveryOfficers } from "@/lib/payment-recovery-alert";
 import {
@@ -327,7 +327,7 @@ async function enqueueLedgerRefundRecovery({
 }
 
 /** #4992: close only the pre-persisted edit debt on the frozen plan actually sent. */
-export const markBookingModificationRefundRecoverySucceeded = (args: DoorCloseArgs) => closePrePersistedRefundRow(args);
+export const markBookingModificationRefundRecoverySucceeded: typeof closePrePersistedRefundRow = (args) => closePrePersistedRefundRow(args);
 
 export async function enqueueBookingModificationRefundRecovery({
   bookingId,
@@ -782,7 +782,7 @@ export async function enqueueBookingCancellationRefundRecovery({
  * with the original refunds and the ledger dedupes on refund id, so the close
  * being best-effort is safe. #4144: only on the plan the door sent.
  */
-export const markBookingCancellationRefundRecoverySucceeded = (args: DoorCloseArgs) => closePrePersistedRefundRow(args);
+export const markBookingCancellationRefundRecoverySucceeded: typeof closePrePersistedRefundRow = (args) => closePrePersistedRefundRow(args);
 
 /**
  * Record why the inline cancellation refund failed on the already-persisted
@@ -1137,18 +1137,18 @@ function succeededPaymentRecoveryData() {
  * caller's transaction, which must then honour `false` (write nothing more);
  * `lossExpected` logs a lost close at debug, for a replay whose inline door can
  * close the same row first - the duplicate capture, the treasurer-approved late
- * capture, the capacity race and (ALP-921) an approved refund appeal.
+ * capture, the capacity race and the settled doors (`isSettledPrePersistedDoorKey`).
  */
 async function completePaymentRecoveryOperation(
   claim: PaymentRecoveryClaim,
-  { store = prisma, lossExpected = false }: { store?: PaymentRecoveryStore; lossExpected?: boolean } = {},
+  { store = prisma, lossExpected = false }: { store?: PaymentRecoveryStore; lossExpected?: boolean | (() => Promise<boolean>) } = {},
 ): Promise<boolean> {
   const closed = await store.paymentRecoveryOperation.updateMany({
     where: heldPaymentRecoveryClaimWhere(claim),
     data: succeededPaymentRecoveryData(),
   });
   if (closed.count === 0) {
-    logger[lossExpected ? "debug" : "warn"](
+    logger[(typeof lossExpected === "function" ? await lossExpected() : lossExpected) ? "debug" : "warn"](
       // The claim this attempt held, so a reaped stale attempt's lost close can be traced.
       { operationId: claim.id, attempts: claim.attempts, processingStartedAt: claim.processingStartedAt },
       "Payment recovery completion matched no live claim of this attempt (already succeeded, handed back or reclaimed after this attempt stalled, or deleted by a manual mark-paid reversal); nothing was closed or resurrected",
@@ -2367,7 +2367,7 @@ async function processBookingModificationRefundOperation(
     return;
   }
 
-  await completePaymentRecoveryOperation(operation, { lossExpected: isRefundRequestRefundRecoveryKey(operation.idempotencyKey) });
+  await completePaymentRecoveryOperation(operation, { lossExpected: isSettledPrePersistedDoorKey(operation.idempotencyKey) && (() => settledDoorCloseWon(operation.id)) });
 }
 
 /**

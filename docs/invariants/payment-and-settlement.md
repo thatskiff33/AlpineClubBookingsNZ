@@ -1467,7 +1467,7 @@ one, check the other.
   - **Every other door**: `INV-PAY-130` (#4103).
   - Proven by `refused-card-refund-retry`, `payment-recovery`,
     `own-card-refund-outcome`, `booking-cancel`,
-    `refund-request-card-refund`, `refunds-and-credits-owed`,
+    `pre-persisted-refund-settle`, `refunds-and-credits-owed`,
     `card-refund-failed-later`, `card-refund-paid-another-way-xero` and both
     `.realdb` twins.
 
@@ -1510,24 +1510,25 @@ preview).
 
 **Related: `INV-PAY-128`** (#4103).
 
-- **No card refund door closes a row, or says "refunded", on a refusal.**
-  Stripe's `failed` or `canceled` answer sent nothing back.
-  - **A door whose row predates its attempt** - the cancellation, a booking
+- **No card refund door closes a row, or says "refunded", on a refusal**
+  (`failed` or `canceled`).
+  - **A door whose row predates its attempt** - the cancellation, an
     edit's own-card refund (#4992), edit review, approved late capture,
     duplicate capture, capacity race and approved refund appeal (ALP-921) -
     re-plans that row through `keepRefusedPrePersistedRefundOwed`: refused
     slices on their next key,
     made ones marked, a slice after a throw on its own key; only while
     `PENDING` with no attempt, else the worker holding it does; once per
-    refusal (compare-and-set). No close, no
-    REFUNDED event, no refund id. A door with its own failure alert raises it
+    refusal (compare-and-set). No close,
+    REFUNDED event or refund id. A door with its own failure alert raises it
     only when its write moved the row (`RefusedCardRefundError.replanned`).
     Its happy-path close takes only an open row on the plan it sent
     (`closePrePersistedRefundRow`; the late capture's, an untouched one;
-    #4144).
+    #4144). Appeal, cancel and edit settle through
+    `settlePrePersistedCardRefundRow`, marking each slice.
   - **A late-capture refusal always waits for approval**: the webhooks hold
     it for a treasurer whatever the setting
-    (`holdLateCaptureRefusedByStripe`); the task is the record, and its
+    (`holdLateCaptureRefusedByStripe`); the task is the record; its
     approval asks on the key its recorded refusals count to
     (`sliceAfterRecordedRefusals`).
   - **The superseded-payment runner** asks under its row's own key first; a
@@ -1542,8 +1543,8 @@ preview).
   - Proven by `pre-persisted-card-refund-refusal.test.ts`,
     `refused-card-refund-retry.test.ts`, `pre-persisted-refund-close.test.ts`,
     the duplicate-capture, reconciliation, webhook, hold, recovery,
-    group-cancel and repair suites, and
-    `refused-card-refund-retry.realdb.test.ts`.
+    group-cancel and repair suites, `pre-persisted-door-close-census`, realdb
+    `refused-card-refund-retry` and `door-card-refund-attribution`.
 
 ## INV-PAY-131
 
@@ -1873,12 +1874,12 @@ and **`INV-PAY-147`** (slice evidence).
   refund owed. After commit the edit sends exactly those slices through
   `refundPaymentTransactions`.
 - The edit door is pre-persisted (`INV-PAY-130`): a refund made closes its row
-  on the plan it sent; a refusal re-plans it
+  on the sent plan, each slice marked; a refusal re-plans it
   (`keepRefusedPrePersistedRefundOwed`); a throw marks the slices made before
-  it (`markPrePersistedRefundAttempt`) and leaves the rest on their keys for
+  it (`markPrePersistedRefundAttempt`), records its error, and leaves the rest on their keys for
   the runner, which replays them under the edit's own prefix and reason
   (`INV-MOD-061`). Nothing is queued after commit. Within Stripe's 24-hour
-  idempotency window, a recording failure after Stripe succeeds therefore
+  idempotency window, a recording failure after Stripe succeeds
   replays the same refund even if `charge.refunded` records it first. Beyond
   that window, `INV-PAY-147` closes this gap for refunds carrying slice evidence.
   Ledger progress must not change the request's amount or Stripe key.
@@ -2792,17 +2793,18 @@ _Legacy: settles tasks raised before #4317._
     `INV-ADDPAY-020`'s one note and refund-note coverage (#4265).
   - **An appeal's ceiling nets everything already handed back**
     (`refundAppealHandedBackParts`; screens `refundAppealCeilingParts`): every
-    OPEN hand-back, any kind, late-cash member credit, and card refunds still
+    OPEN hand-back, any kind, late-cash member credit, and card refunds
     owed (`openCardRefundOwedCents`, #4124; an appeal's from its claim's
-    commit, ALP-921, each slice marked with its refund on close, #5877), read under `lock(1)` and the Payment row. None moves `refundedAmountCents`. Edits and cancels exclude
+    commit, ALP-921; read too low, so the ceiling too high, after four
+    doors' unmarked closes or an old runner's, ALP-1012), read under `lock(1)` and the Payment row. None moves `refundedAmountCents`. Edits and cancels exclude
     the cancellation's own task, whose reopen it caps (less `#4872`'s
     hold-back).
-  - **Dismissal asks why** (`INV-PAY-175`), never "the club keeps it" (a
-    lane decision, #5740; Q3 covers an edit's).
+  - **Dismissal asks why** (`INV-PAY-175`), never "the club keeps it"
+    (#5740; Q3 covers an edit's).
   - **A cash-settled payment is still refused**: a dismissed cancellation
     hand-back reads refundable again, so an appeal could re-promise it.
   - **The member is told the club WILL refund by bank transfer**
-    (`refundRequestApprovedRefundSentence`); card wording is unchanged.
+    (`refundRequestApprovedRefundSentence`).
 
 ## INV-PAY-137
 

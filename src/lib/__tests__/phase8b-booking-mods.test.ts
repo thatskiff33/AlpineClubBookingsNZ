@@ -219,6 +219,8 @@ vi.mock("@/lib/payment-recovery", () => ({
   processPaymentRecoveryOperations: (...args: unknown[]) =>
     mockProcessPaymentRecoveryOperations(...args),
   enqueueBookingModificationRefundRecovery: vi.fn().mockResolvedValue(undefined),
+  // ALP-1006: the edit door hands its close write to the shared settle.
+  markBookingModificationRefundRecoverySucceeded: vi.fn().mockResolvedValue({ count: 1 }),
 }));
 vi.mock("@/lib/member-credit", () => ({
   // #4517 M5b review M1: the edit doors' owner key before any Payment write.

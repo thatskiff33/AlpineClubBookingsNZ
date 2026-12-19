@@ -3687,8 +3687,53 @@ describe("payment recovery worker", () => {
 
       expect(result).toMatchObject({ succeeded: 1 });
       expect(mockRefundPaymentTransactions).toHaveBeenCalledWith(expect.objectContaining({ amountCents: 500, allocation: [moved] }));
-      expect(planWrites()).toEqual([]);
+      // ALP-1006: a cancellation's row marks the slice it made before it closes, on the plan it sent from.
+      expect(planWrites()).toEqual([{
+        where: { id: "recovery-refused", allocationPlan: { equals: [made, moved] } },
+        data: { allocationPlan: [made, { ...moved, madeRefundId: "re_succeeded" }] },
+      }]);
       expect(closed()).toBe(true);
+    });
+
+    // ALP-1006 fix rounds 1-2: a settled door's close (the appeal's, the cancellation's, the edit's) can mark and close
+    // the row while the runner holds it - its close is fenced on the plan it sent, not the claim. The runner's mark and
+    // its close then both lose: the expected race, logged at debug. Decided by reading the row back (closed, every
+    // slice marked with the same refunds), not by the door alone: a stale attempt whose row was reaped and re-planned
+    // by another writer still warns. The read-back is the one `findUnique` that selects only status and plan.
+    const lostLine = ([, message]: unknown[]) => typeof message === "string" && (message.includes("was not marked") || message.includes("completion matched no live claim"));
+    function doorRaces(idempotencyKey: string, stripeKeyPrefix: string, readBack: (slice: Record<string, unknown>) => Record<string, unknown>) {
+      const slice = { paymentTransactionId: "txn-1", amountCents: 1500 };
+      const operation = queueOperation({ idempotencyKey, stripeKeyPrefix, amountCents: 1500, allocationPlan: [slice], attempts: 1 });
+      mockRefundPaymentTransactions.mockResolvedValue({ refunds: [refusedRefund(slice, "succeeded")], totalRefundedAmountCents: 1500 });
+      mockPaymentRecoveryFindUnique.mockImplementation((args?: { select?: Record<string, unknown> }) =>
+        Promise.resolve(args?.select && Object.keys(args.select).sort().join() === "allocationPlan,status" ? readBack(slice) : operation));
+      const claim = mockPaymentRecoveryUpdateMany.getMockImplementation();
+      mockPaymentRecoveryUpdateMany.mockImplementation((args: { data: Record<string, unknown> }) =>
+        "allocationPlan" in args.data || args.data.status === PaymentRecoveryOperationStatus.SUCCEEDED
+          ? Promise.resolve({ count: 0 })
+          : (claim?.(args) ?? Promise.resolve({ count: 1 })));
+    }
+
+    it.each([
+      ["an edit's", "payment_recovery_modification_refund_mod-1", "mod_dates_refund_booking-1_mod-1"],
+      ["an approved appeal's", "refund_request_refund_rq-1", "refund_request_refund_rq-1"],
+    ])("MUTATION: %s row the door closed first: the lost mark and the lost close are debug, not warnings", async (_label, idempotencyKey, stripeKeyPrefix) => {
+      doorRaces(idempotencyKey, stripeKeyPrefix, (slice) => ({ status: PaymentRecoveryOperationStatus.SUCCEEDED, allocationPlan: [{ ...slice, madeRefundId: "re_succeeded" }] }));
+
+      await processPaymentRecoveryOperations({ limit: 1 });
+
+      expect(vi.mocked(logger.warn).mock.calls.filter(lostLine)).toEqual([]);
+      expect(vi.mocked(logger.debug).mock.calls.filter(lostLine)).toHaveLength(2);
+    });
+
+    it("MUTATION: an edit's row reaped from this attempt and re-planned by another writer: the lost mark and close still warn", async () => {
+      doorRaces("payment_recovery_modification_refund_mod-1", "mod_dates_refund_booking-1_mod-1", (slice) => ({
+        status: PaymentRecoveryOperationStatus.FAILED, allocationPlan: [{ ...slice, stripeKeySuffix: "refused1", failedRefundIds: ["re_later"] }],
+      }));
+
+      await processPaymentRecoveryOperations({ limit: 1 });
+
+      expect(vi.mocked(logger.warn).mock.calls.filter(lostLine)).toHaveLength(2);
     });
 
     it("a second refusal moves the slice on again, never back to a key already refused", async () => {

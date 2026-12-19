@@ -8,8 +8,10 @@
  *
  * Both doors write their debt's recovery row before the attempt (#1349; #4992,
  * `INV-PAY-146`), so nothing is queued after commit. `rowOpen` says whether the
- * cancel leaves that row open for the runner (a thrown call, or a refusal,
- * `INV-PAY-128`); the edit closes it only when the email says `own`.
+ * cancel leaves that row open for the runner (a thrown call, a refusal,
+ * `INV-PAY-128`, or - ALP-1006 fix round, the shared settle's rule - no answer
+ * at all), and `inlineError` whether it records why on the row (a throw or a
+ * refusal); the edit closes it only when the email says `own`.
  *
  * `primeOwnCardRefund` answers a `refundPaymentTransactions` double with the
  * state's refunds, or rejects with its error; `frozenOwnCardRefund` is the plan
@@ -47,22 +49,25 @@ export const OWN_CARD_REFUND_STATES: ReadonlyArray<{
   label: string;
   answer: Answer;
   rowOpen: boolean;
+  inlineError: boolean;
   destination: BookingModifiedRefundDestination;
 }> = [
-  { label: "Stripe answered succeeded", answer: made("succeeded"), rowOpen: false, destination: "own" },
-  { label: "Stripe answered pending", answer: made("pending"), rowOpen: false, destination: "own" },
+  { label: "Stripe answered succeeded", answer: made("succeeded"), rowOpen: false, inlineError: false, destination: "own" },
+  { label: "Stripe answered pending", answer: made("pending"), rowOpen: false, inlineError: false, destination: "own" },
   // A refund with no status counts as made, as the organiser executor counts it (`status ?? "unknown"`).
-  { label: "Stripe answered no status", answer: made(null), rowOpen: false, destination: "own" },
-  { label: "the Stripe call throws", answer: new Error("stripe down"), rowOpen: true, destination: "own_card_pending" },
-  { label: "Stripe answered failed", answer: made("failed"), rowOpen: true, destination: "own_card_pending" },
-  { label: "Stripe answered canceled", answer: made("canceled"), rowOpen: true, destination: "own_card_pending" },
+  { label: "Stripe answered no status", answer: made(null), rowOpen: false, inlineError: false, destination: "own" },
+  { label: "the Stripe call throws", answer: new Error("stripe down"), rowOpen: true, inlineError: true, destination: "own_card_pending" },
+  { label: "Stripe answered failed", answer: made("failed"), rowOpen: true, inlineError: true, destination: "own_card_pending" },
+  { label: "Stripe answered canceled", answer: made("canceled"), rowOpen: true, inlineError: true, destination: "own_card_pending" },
   {
     label: "one slice made, one refused",
     answer: { refunds: [refundOf(NEWER_SLICE, "succeeded"), refundOf(OLDER_SLICE, "failed", "re_own_2")] },
     rowOpen: true,
+    inlineError: true,
     destination: "own_card_pending",
   },
-  { label: "no refund came back", answer: { refunds: [] }, rowOpen: false, destination: "own_card_pending" },
+  // ALP-1006 fix round: not a refund made - the row stays open for the runner, with no error to record.
+  { label: "no refund came back", answer: { refunds: [] }, rowOpen: true, inlineError: false, destination: "own_card_pending" },
 ];
 
 /** A single captured charge carrying this edit's refund, before any attempt. */
@@ -132,9 +137,12 @@ export function expectPrePersistedEditRefund(
     expect(mocks.enqueue).not.toHaveBeenCalled();
   }
   if (destination === "own") {
+    // ALP-1006: each slice marked with the refund that made it, in the close's own write.
     expect(mocks.close).toHaveBeenCalledExactlyOnceWith({
       idempotencyKey: `payment_recovery_modification_refund_${bookingModificationId}`,
       sentPlan: plan,
+      madeBy: plan.map((slice) => expect.objectContaining({ slice })),
+      store: expect.anything(),
     });
   } else {
     expect(mocks.close).not.toHaveBeenCalled();
