@@ -173,6 +173,7 @@ import {
   revokePaymentLinksForBooking,
 } from "@/lib/payment-link";
 import { getPaymentLinkContext } from "@/lib/payment-link-context";
+import { cancellationCreditRestoreWhere } from "@/lib/member-credit-booking-rows";
 import { netCollectedCaptureEvidenceSelect } from "@/lib/additional-ledger-gap";
 import { givenCardRefundPaidInPart, type CardRefundReadFakes } from "./support/card-refund-paid-in-part";
 import { reissuePaymentLinkForToken } from "@/lib/payment-link-reissue";
@@ -623,6 +624,45 @@ describe("getPaymentLinkContext", () => {
 
     expect(context.state).toBe("cancelled_pre_payment");
     expect(context.narrative.message).toContain("No payment had been taken, so there is nothing to refund.");
+  });
+
+  // ALP-1001: a cancelled booking that took no payment says what became of
+  // the account credit applied to it, read from the cancellation's restore
+  // rows. Without that read the page would say credit that came back was not
+  // returned.
+  describe("a cancelled booking that took no payment says what became of its applied credit (ALP-1001)", () => {
+    const restoreWhere = JSON.stringify(cancellationCreditRestoreWhere("booking-1"));
+    /** Applied credit is a debit row (negative); a restore is a positive row. */
+    function creditLedger(appliedCents: number, restoredCents: number) {
+      vi.mocked(prisma.memberCredit.aggregate).mockImplementation((async (args: { where: unknown }) =>
+        JSON.stringify(args.where) === restoreWhere
+          ? { _sum: { amountCents: restoredCents || null } }
+          : { _sum: { amountCents: appliedCents ? -appliedCents : null } }) as never);
+    }
+
+    afterEach(() => {
+      vi.mocked(prisma.memberCredit.aggregate).mockReset();
+      vi.mocked(prisma.memberCredit.aggregate).mockResolvedValue({ _sum: { amountCents: null } } as never);
+    });
+
+    it.each([
+      ["all of it returned", 12000, 12000, "The account credit used for it was returned to the member's account."],
+      ["part of it returned", 12000, 5000, "Part of the account credit used for it was returned to the member's account; the rest was not."],
+      ["none of it returned", 12000, 0, "The account credit used for it was not returned to the member's account."],
+      ["no credit applied", 0, 0, "No payment had been taken, so there is nothing to refund."],
+    ])("credit %s", async (_case, appliedCents, restoredCents, sentence) => {
+      mockedFindUnique.mockResolvedValue(
+        baseLink({ booking: baseBooking({ status: BookingStatus.CANCELLED }) }) as never
+      );
+      creditLedger(appliedCents, restoredCents);
+
+      const context = await getPaymentLinkContext(RAW_TOKEN);
+
+      expect(context.state).toBe("cancelled_pre_payment");
+      expect(context.narrative.message).toContain(sentence);
+      // The sentence carries no amount: the page names none of the credit figures.
+      expect(context.narrative.message).not.toMatch(/\$\d/);
+    });
   });
 
   it("asks the database for the payment's captured-row count, which the payment-taken rule reads", async () => {

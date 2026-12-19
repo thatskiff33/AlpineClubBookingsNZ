@@ -23,6 +23,7 @@ import logger from "@/lib/logger";
 import { loadEffectiveModuleFlags } from "@/lib/module-settings";
 import { isPaidLikeStatus, loadPaymentLinkRecord } from "@/lib/payment-link";
 import { bookingPaymentTaken } from "@/lib/payment-net-collected";
+import { cancellationCreditRestoreWhere } from "@/lib/member-credit-booking-rows";
 import { prisma } from "@/lib/prisma";
 import { clubFormatValues } from "@/lib/club-format-server";
 
@@ -124,6 +125,16 @@ export async function getPaymentLinkContext(
     paymentTaken: bookingPaymentTaken(booking),
     // This page shows no cancellation details to point a reader at.
     cancellationDetailsShown: false,
+    // ALP-1001: what the cancellation's restore rows gave back, by the one
+    // restore rule, so a booking paid with credit says what became of it.
+    // This page deliberately does not set `ownerCreditHidden`: it already
+    // tells a link holder that credit was applied (`nothingToPayNarrative`),
+    // and the outcome sentence names no amount.
+    cancellationRestoredCreditCents:
+      booking.status === BookingStatus.CANCELLED
+        ? ((await prisma.memberCredit.aggregate({ where: cancellationCreditRestoreWhere(booking.id), _sum: { amountCents: true } }))
+            ._sum.amountCents ?? 0)
+        : 0,
     // #4097: a card cancel's shortfall parts, so the page says which are done.
     cardShortfallStatuses: booking.status === BookingStatus.CANCELLED ? await readCardShortfallTaskStatuses(booking.id) : {},
     // #4125: a card cancel's refund with no REFUNDED event - still being sent, made, or stalled;

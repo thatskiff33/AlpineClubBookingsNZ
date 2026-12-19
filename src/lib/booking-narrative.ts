@@ -50,6 +50,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import { nothingToPayNarrative } from "@/lib/booking-narrative-nothing-to-pay";
 import { cancelledPaymentOnRecordNarrative, paymentOnRecordSentence, whatHappenedToItSentence } from "@/lib/booking-narrative-cancelled-payment-on-record";
 import type { BookingAmountOwed } from "@/lib/booking-payment-state";
+import { noPaymentCancellationWording } from "@/lib/payment-status-display";
 import { buildCancelledPostPaymentNarrative, capacityRacePaidEvent, REBOOK_NEXT_STEP, type FailedLaterCardRefund, type PaidAnotherWayClose } from "@/lib/booking-narrative-cancelled-post-payment";
 import type { CardRefundState, CardShortfallTaskStatuses } from "@/lib/manual-refund-task-settlement-rules";
 
@@ -148,6 +149,15 @@ export interface ResolveBookingNarrativeInput {
    * sentence (the booking page). False on the payment-link page. REQUIRED.
    */
   cancellationDetailsShown: boolean;
+  /**
+   * ALP-1001: the account credit the cancellation's restore rows gave back, in
+   * cents (`getCancellationSettlementBreakdown`'s `restoredAppliedCreditCents`),
+   * read by the caller. REQUIRED: with the applied credit on `amountOwed`, a
+   * cancelled booking that took no payment says what became of its credit in
+   * the badge's words (`noPaymentCancellationWording`), never "nothing to
+   * refund" of credit that came back or did not.
+   */
+  cancellationRestoredCreditCents: number;
 }
 
 const PAID_EVENT_TYPES: BookingEventType[] = [
@@ -294,6 +304,7 @@ function buildCancelledNarrative(
   cardRefundClose?: PaidAnotherWayClose,
   cardRefundPlanCents?: number,
   cardRefundFailedLater?: readonly FailedLaterCardRefund[],
+  cancellationRestoredCreditCents = 0,
 ): BookingNarrative {
   // A booking held for admin review that was rejected is cancelled via the
   // shared cancel flow; surface it as "declined" with the admin's reason.
@@ -375,12 +386,24 @@ function buildCancelledNarrative(
       nextStep: REBOOK_NEXT_STEP,
     });
   }
+  // ALP-1001: credit paid for the booking came back, in part, or not at all.
+  // Said in the badge's words; the two cases that name no credit keep this
+  // page's own sentence.
+  const creditWording = noPaymentCancellationWording({
+    appliedCreditCents: booking.amountOwed.appliedCreditCents,
+    restoredCreditCents: cancellationRestoredCreditCents,
+    ownerCreditHidden,
+  });
+  const outcome =
+    creditWording.kind === "nothingApplied" || creditWording.kind === "ownerCreditHidden"
+      ? "No payment had been taken, so there is nothing to refund."
+      : creditWording.detail;
   return {
     state: "cancelled_pre_payment",
     headline: "Booking cancelled",
     message: cancelOn
-      ? `This booking for ${dateRange(booking, format)} was cancelled on ${cancelOn}. No payment had been taken, so there is nothing to refund.`
-      : `This booking for ${dateRange(booking, format)} was cancelled. No payment had been taken, so there is nothing to refund.`,
+      ? `This booking for ${dateRange(booking, format)} was cancelled on ${cancelOn}. ${outcome}`
+      : `This booking for ${dateRange(booking, format)} was cancelled. ${outcome}`,
     nextStep: REBOOK_NEXT_STEP,
   };
 }
@@ -445,17 +468,18 @@ export function resolveBookingNarrative({
   cardRefundFailedLater,
   paymentTaken,
   cancellationDetailsShown,
+  cancellationRestoredCreditCents,
 }: ResolveBookingNarrativeInput, format: ClubFormat): BookingNarrative {
   const ordered = sortedByOccurredAt(events);
   const status = booking.status;
 
   if (status === "CANCELLED" || status === "BUMPED") {
-    return buildCancelledNarrative(booking, ordered, club, format, ownerCreditHidden, paymentTaken, cancellationDetailsShown, cardShortfallStatuses, cardRefundState, cardRefundClose, cardRefundPlanCents, cardRefundFailedLater);
+    return buildCancelledNarrative(booking, ordered, club, format, ownerCreditHidden, paymentTaken, cancellationDetailsShown, cardShortfallStatuses, cardRefundState, cardRefundClose, cardRefundPlanCents, cardRefundFailedLater, cancellationRestoredCreditCents);
   }
 
   if (status === "AWAITING_REVIEW") {
     if (booking.adminReviewStatus === "REJECTED") {
-      return buildCancelledNarrative(booking, ordered, club, format, ownerCreditHidden, paymentTaken, cancellationDetailsShown, cardShortfallStatuses, cardRefundState, cardRefundClose, cardRefundPlanCents, cardRefundFailedLater);
+      return buildCancelledNarrative(booking, ordered, club, format, ownerCreditHidden, paymentTaken, cancellationDetailsShown, cardShortfallStatuses, cardRefundState, cardRefundClose, cardRefundPlanCents, cardRefundFailedLater, cancellationRestoredCreditCents);
     }
     return {
       state: "under_review",
