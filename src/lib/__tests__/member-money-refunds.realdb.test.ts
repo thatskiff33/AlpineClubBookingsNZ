@@ -327,39 +327,6 @@ async function cancelledPaidBooking() {
     expect((await refundCensus(id)).map((f) => f.kind)).toEqual(["UNAPPLIED_CARD_REFUND"]);
   });
 
-  it("an approval withdrawn before Stripe was asked releases its reservation and reverses its R05; a re-approval posts under the chain's next key", async () => {
-    const { id, row } = await cancelledPaidBooking();
-    const requestId = `${id}-withdrawn`;
-    await r05(id, "refund-request", requestId, 1_000, true);
-    const key = `refund_request_${requestId}_${row.id}_1000`;
-    await reserve(id, row, { scope: "refund-request", id: requestId }, key, 1_000);
-    expect(await db.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-      return withdrawRefundObligation(tx, context, { bookingId: id, scope: "refund-request", id: requestId, reason: "release_claim", senderKeyPrefix: `refund_request_${requestId}` });
-    })).toBe(true);
-    expect((await reservationOf(key))?.release?.reason).toBe("SUPERSEDED_KEY");
-    expect((await event(R05("refund-request", requestId)))?.journal?.reversedBy).not.toBeNull();
-    const again = await r05(id, "refund-request", requestId, 1_000, true);
-    expect(String(again).startsWith(`${R05("refund-request", requestId)}|after|`)).toBe(true);
-    await capsHold(id);
-
-    // Review F4: the re-approval sends the same Stripe key, so a refund Stripe made under it is replayed, never
-    // repeated; the journal reserves the key's next generation against the new R05, and the refund pays it.
-    resetStripeRaceHooks();
-    stripeRaceHooks.refund = async (args) => ({ id: `re_${args.idempotencyKey}`, object: "refund", amount: args.amountCents, currency: "nzd", status: "succeeded",
-      created: 1_782_864_000, payment_intent: args.paymentIntentId, charge: `ch_${args.paymentIntentId}`, metadata: refundRequestStripeMetadata(args), reason: args.reason });
-    try {
-      await refundPaymentTransactions({ format: CLUB_FORMAT_TEST, paymentId: `${id}-payment`, amountCents: 1_000, allocation: [{ paymentTransactionId: row.id, amountCents: 1_000 }],
-        metadata: { bookingId: id, reason: "refund_appeal_approved" }, idempotencyKeyPrefix: `refund_request_${requestId}`, obligation: { scope: "refund-request", id: requestId } });
-    } finally {
-      resetStripeRaceHooks();
-    }
-    expect((await reservationOf(`${key}#2`))?.release?.reason).toBe("ANSWERED");
-    expect(await family(String(again), id)).toMatchObject({ paid: 1_000, reserved: 0 });
-    await capsHold(id);
-    expect(await refundCensus(id)).toEqual([]);
-  });
-
   it("MUTATION (review F3): a second sender of one capture-return debt never releases the first's reservation in flight, and is refused", async () => {
     const id = await booking();
     await capture(id, 10_000);
@@ -470,29 +437,6 @@ async function cancelledPaidBooking() {
       await tx.$executeRaw`SELECT 1 FROM "Booking" WHERE "id" = ${id} FOR NO KEY UPDATE`;
       return withdrawRefundObligation(tx, context, { bookingId: id, scope: "hand-back", id: `${id}-check`, actorMemberId: names.officerId, reason: "dismissed",
         senderKeyPrefix: `hand-back-dismiss:${id}-check`, part: { eventKey: memberMoneyEventKeys.handBackRestWithdrawn(`${id}-check`), amountCents: "open", debtorRead: "booking-row" } });
-    });
-
-    it("release_claim: an appeal's two concession debts reversed after a merge leave nothing on the merged-away member", async () => {
-      const [from, to] = await mergeMembers(2) as [string, string];
-      const { id } = await cancelledFor(from);
-      const requestId = `${id}-appeal`;
-      await r05(id, "refund-request", requestId, 1_000, true);
-      await db.$transaction(async (tx) => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-        await postHandBackObligation(tx, context, { bookingId: id, taskId: `${requestId}-task`, amountCents: 500, origin: "OFFICER", debtorRead: "booking-row", concession: true });
-      });
-      const before = await receivable(id, from);
-      await mergeInto(id, from, to);
-      // The route's release order: lock(1), the booking row, then the withdrawals.
-      expect(await db.$transaction(async (tx) => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-        await tx.$executeRaw`SELECT 1 FROM "Booking" WHERE "id" = ${id} FOR NO KEY UPDATE`;
-        const prefix = `refund_request_refund_${requestId}`;
-        return [await withdrawRefundObligation(tx, context, { bookingId: id, scope: "refund-request", id: requestId, actorMemberId: names.officerId, reason: "release_claim", senderKeyPrefix: prefix }),
-          await withdrawRefundObligation(tx, context, { bookingId: id, scope: "hand-back", id: `${requestId}-task`, actorMemberId: names.officerId, reason: "release_claim", senderKeyPrefix: prefix })];
-      })).toEqual([true, true]);
-      await followed(id, [from], to, before);
-      expect(await residues(id)).toBe(0);
     });
 
     it("the keep: a kept late capture's debt reversed after a merge moves its receivable to the survivor", async () => {

@@ -44,6 +44,7 @@ const mocks = vi.hoisted(() => ({
   createAuditLog: vi.fn(),
   loggerError: vi.fn(),
   alertPaymentRecoveryOfficers: vi.fn(),
+  settleRefundRequestCardRefundRow: vi.fn<(...args: unknown[]) => Promise<undefined>>(async () => undefined),
 }));
 
 vi.mock("@/lib/require-recent-auth", () => ({
@@ -144,19 +145,26 @@ vi.mock("@/lib/payment-transactions", () => ({
   },
 }));
 
+// ALP-921: the settle of the row after the inline attempt runs on PostgreSQL
+// (`appeal-card-refund-in-flight-cap.realdb.test.ts`), not on this fake store.
+vi.mock("@/lib/refund-request-card-refund", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/refund-request-card-refund")),
+  settleRefundRequestCardRefundRow: (...args: unknown[]) => mocks.settleRefundRequestCardRefundRow(...args),
+}));
+
 // #4102: the officers' alert for a refusal (`alertRefusedCardRefund`'s sender).
 vi.mock("@/lib/payment-recovery-alert", () => ({
   alertPaymentRecoveryOfficers: mocks.alertPaymentRecoveryOfficers,
 }));
 
 import { PUT } from "@/app/api/admin/refund-requests/[id]/route";
-import { PartialRefundError } from "@/lib/payment-transactions";
 import { withdrawRefundObligation } from "@/lib/member-money/doors";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 describe("PUT /api/admin/refund-requests/[id]", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.enqueueRefundRequestRefundRecovery.mockResolvedValue({ created: true, paymentIntentId: "pi_1" });
     mocks.readSupersededCaptureHeldBack.mockResolvedValue({ byTransaction: new Map(), totalCents: 0 });
 
     mocks.auth.mockResolvedValue({
@@ -610,10 +618,9 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
       expect(mocks.refundRequestUpdateMany.mock.invocationCallOrder[0]).toBeLessThan(
         mocks.manualRefundTaskCreateMany.mock.invocationCallOrder[0],
       );
-      // Nothing for the card to do; the payment mirror is not touched here.
-      expect(mocks.refundPaymentTransactions).toHaveBeenCalledWith(
-        expect.objectContaining({ amountCents: 0, allocation: [] }),
-      );
+      // Nothing for the card to do: no card refund row, no Stripe call, and the payment mirror is not touched here.
+      expect(mocks.enqueueRefundRequestRefundRecovery).not.toHaveBeenCalled();
+      expect(mocks.refundPaymentTransactions).not.toHaveBeenCalled();
       expect(mocks.paymentUpdate).not.toHaveBeenCalled();
       // D-3813-8: NO note at approval for the bank-transfer part - the
       // request's own note is queued when its task is marked paid back.
@@ -629,6 +636,7 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
         expect.objectContaining({
           metadata: expect.objectContaining({ approvedAmountCents: 2500, bankTransferCents: 2500 }),
         }),
+        expect.anything(), // #5877 review M2: in the claim's transaction
       );
     });
 
@@ -699,62 +707,6 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
       expect(mocks.manualRefundTaskCreateMany).not.toHaveBeenCalled();
     });
 
-    it("releasing the claim deletes its OPEN task in the same locked transaction", async () => {
-      mocks.refundRequestFindUnique.mockResolvedValue(approvedRefundRequest());
-      paidBy("INTERNET_BANKING");
-      stripePlans(1000);
-      mocks.refundPaymentTransactions.mockRejectedValue(new Error("stripe down"));
-      mocks.enqueueRefundRequestRefundRecovery.mockRejectedValue(new Error("db unavailable"));
-
-      mocks.manualRefundTaskFindFirst.mockResolvedValueOnce({ id: "hand-back-1" } as never);
-
-      const response = await PUT(approveFor(2500), { params: Promise.resolve({ id: "refund_1" }) });
-
-      expect(response.status).toBe(500);
-      expect(mocks.transaction).toHaveBeenCalledTimes(2);
-      expect(mocks.manualRefundTaskDeleteMany).toHaveBeenCalledWith({
-        where: { occurrenceKey: "refund-request-hand-back:refund_1", status: "OPEN" },
-      });
-      // The approval's lock(1) and booking row (#4516 review F1), then the release's own lock(1).
-      const releaseLock = mocks.executeRaw.mock.invocationCallOrder[2];
-      expect((mocks.executeRaw.mock.calls[2]?.[0] as TemplateStringsArray).join("?")).toContain(
-        "pg_advisory_xact_lock(1)",
-      );
-      // MUTATION (#5191): then the booking row, before the release's claim, so its withdrawals read the owner under it.
-      const releaseRowLock = mocks.executeRaw.mock.invocationCallOrder[3];
-      expect((mocks.executeRaw.mock.calls[3]?.[0] as TemplateStringsArray).join("?")).toContain('FROM "Booking"');
-      expect(mocks.executeRaw.mock.calls[3]?.slice(1)).toEqual(["booking_1"]);
-      expect(releaseLock).toBeLessThan(releaseRowLock!);
-      expect(releaseRowLock).toBeLessThan(mocks.refundRequestUpdateMany.mock.invocationCallOrder[1]!);
-      expect(mocks.refundRequestUpdateMany.mock.invocationCallOrder[1]).toBeLessThan(
-        mocks.manualRefundTaskDeleteMany.mock.invocationCallOrder[0],
-      );
-      // MUTATION (#4516, M4c probe 10): the approval's R05 is withdrawn in that same transaction, after the release.
-      // MUTATION (#4516, M4d): and so is the bank part's hand-back R05, its concession with it.
-      expect(vi.mocked(withdrawRefundObligation)).toHaveBeenCalledTimes(2);
-      expect(vi.mocked(withdrawRefundObligation)).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({
-        scope: "refund-request", id: "refund_1", actorMemberId: "admin_1" }));
-      expect(vi.mocked(withdrawRefundObligation)).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({
-        scope: "hand-back", id: "hand-back-1", actorMemberId: "admin_1" }));
-      expect(mocks.manualRefundTaskDeleteMany.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(withdrawRefundObligation).mock.invocationCallOrder[0]!);
-    });
-
-    it("a release that lost the request to someone else deletes nothing", async () => {
-      mocks.refundRequestFindUnique.mockResolvedValue(approvedRefundRequest());
-      paidBy("INTERNET_BANKING");
-      stripePlans(1000);
-      mocks.refundRequestUpdateMany
-        .mockResolvedValueOnce({ count: 1 })
-        .mockResolvedValueOnce({ count: 0 });
-      mocks.refundPaymentTransactions.mockRejectedValue(new Error("stripe down"));
-      mocks.enqueueRefundRequestRefundRecovery.mockRejectedValue(new Error("db unavailable"));
-
-      await PUT(approveFor(2500), { params: Promise.resolve({ id: "refund_1" }) });
-
-      expect(mocks.manualRefundTaskDeleteMany).not.toHaveBeenCalled();
-      expect(vi.mocked(withdrawRefundObligation)).not.toHaveBeenCalled();
-    });
-
     // L3: a CARD payment whose ledger plans short of the approved amount is
     // ledger drift, never a bank transfer nobody decided on.
     it("a card payment planned short raises no task: the drift is logged and the card refunds what it can", async () => {
@@ -784,6 +736,7 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
       );
       expect(mocks.createAuditLog).toHaveBeenCalledWith(
         expect.objectContaining({ metadata: expect.objectContaining({ bankTransferCents: 0 }) }),
+        expect.anything(),
       );
     });
 
@@ -989,82 +942,14 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
     expect(enqueueArgs.allocationPlan).toBe(inlineArgs.allocation);
   });
 
-  // #3924 money review (round 3, F1): a slice the inline attempt refunded AND
-  // recorded is not enqueued again. The operation carries only the unsent
-  // slices, verbatim, so its retry replays exactly their keys and the "Refunds
-  // owed" figure reads only them as owed.
-  it("marks the slice a partial inline refund made and queues the rest on its own key", async () => {
-    mocks.refundRequestFindUnique.mockResolvedValue(approvedRefundRequest());
-    mocks.refundRequestUpdateMany.mockResolvedValue({ count: 1 });
-    const frozenPlan = [
-      { paymentTransactionId: "txn_new", amountCents: 1500 },
-      { paymentTransactionId: "txn_old", amountCents: 1000 },
-    ];
-    mocks.planStripeRefundAllocation.mockResolvedValue({
-      slices: frozenPlan,
-      plannedAmountCents: 2500,
-      totalRefundableCents: 8000,
-    });
-    mocks.refundPaymentTransactions.mockRejectedValue(
-      new PartialRefundError({
-        completedRefundCents: 1500,
-        refunds: [{ paymentIntentId: "pi_new", refundId: "re_new", amountCents: 1500 }],
-        cause: new Error("txn_old failed"),
-        format: CLUB_FORMAT_TEST,
-      }),
-    );
-    mocks.enqueueRefundRequestRefundRecovery.mockResolvedValue({ id: "op_1" });
-
-    const response = await PUT(approveRequest(), {
-      params: Promise.resolve({ id: "refund_1" }),
-    });
-
-    expect(response.status).toBe(200);
-    expect(mocks.enqueueRefundRequestRefundRecovery).toHaveBeenCalledTimes(1);
-    expect(mocks.enqueueRefundRequestRefundRecovery).toHaveBeenCalledWith(
-      expect.objectContaining({
-        refundRequestId: "refund_1",
-        // #4117: the whole plan, its amount the plan's total. The made slice is
-        // marked with its refund (never re-sent; "Refunds owed" fills it by that
-        // id); the unsent one is exactly as frozen, so its key is unchanged.
-        amountCents: 2500,
-        allocationPlan: [
-          { paymentTransactionId: "txn_new", amountCents: 1500, madeRefundId: "re_new" },
-          { paymentTransactionId: "txn_old", amountCents: 1000 },
-        ],
-      }),
-    );
-  });
-
-  it("falls back to releasing the claim when the recovery enqueue also fails", async () => {
-    mocks.refundRequestFindUnique.mockResolvedValue(approvedRefundRequest());
-    mocks.refundRequestUpdateMany.mockResolvedValue({ count: 1 });
-    mocks.refundPaymentTransactions.mockRejectedValue(new Error("stripe down"));
-    mocks.enqueueRefundRequestRefundRecovery.mockRejectedValue(
-      new Error("db unavailable")
-    );
-
-    const response = await PUT(approveRequest(), {
-      params: Promise.resolve({ id: "refund_1" }),
-    });
-
-    expect(response.status).toBe(500);
-    expect(mocks.refundRequestUpdateMany).toHaveBeenCalledTimes(2);
-    expect(mocks.refundRequestUpdateMany).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        where: { id: "refund_1", status: "APPROVED" },
-        data: expect.objectContaining({ status: "PENDING", approvedAmountCents: null }),
-      })
-    );
-    expect(mocks.enqueueXeroRefundCreditNoteOperation).not.toHaveBeenCalled();
-  });
-
-  // #4102, #4117 (`INV-PAY-128`): the recovery row carries the plan the inline
-  // attempt read - a slice Stripe refused (`failed`/`canceled`) on its next key,
-  // one that threw or was never sent on its own, one made marked with its
-  // refund - and its amount is the plan's total. The officers hear of each
-  // refused slice once, with the intent it was asked of.
-  describe("a slice Stripe refused stays owed (#4102, #4117)", () => {
+  // ALP-921 (`INV-PAY-130`, `INV-PAY-118`): the approval is a pre-persisted
+  // door. Its claim writes the card refund's recovery row with the frozen plan,
+  // inside the locked transaction and before Stripe is asked, so the cash cap
+  // counts the refund from the claim's commit. The inline attempt then settles
+  // that row (`settleRefundRequestCardRefundRow`: closed when made, re-planned
+  // when refused), which the shared pre-persisted suites and
+  // `appeal-card-refund-in-flight-cap.realdb.test.ts` prove on the row itself.
+  describe("the card refund's row is written with the claim (ALP-921)", () => {
     type Slice = { paymentTransactionId: string; amountCents: number };
     const answer = (slice: Slice, status: string) => ({
       paymentIntentId: `pi_${slice.paymentTransactionId}`,
@@ -1073,8 +958,8 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
       status,
       slice,
     });
-    const onNextKey = (slice: Slice) => ({ ...slice, stripeKeySuffix: "refused1" });
-    const made = (slice: Slice) => ({ ...slice, madeRefundId: `re_${slice.paymentTransactionId}` });
+    const s1 = { paymentTransactionId: "txn_new", amountCents: 1500 };
+    const s2 = { paymentTransactionId: "txn_old", amountCents: 1000 };
 
     async function approveOver(slices: Slice[]) {
       mocks.refundRequestFindUnique.mockResolvedValue(approvedRefundRequest());
@@ -1084,223 +969,100 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
         totalRefundableCents: 10000,
       });
       const response = await PUT(approveRequest(), { params: Promise.resolve({ id: "refund_1" }) });
-      return { status: response.status, body: (await response.json()) as { cardRefundOwedCents?: number; cardRefundQueued?: boolean } };
+      return { status: response.status, body: (await response.json()) as Record<string, unknown> };
     }
-    const queued = () =>
-      mocks.enqueueRefundRequestRefundRecovery.mock.calls.map(([args]) => {
-        const { amountCents, allocationPlan } = args as { amountCents: number; allocationPlan: unknown };
-        return { amountCents, allocationPlan };
-      });
-    const alerts = () =>
-      mocks.alertPaymentRecoveryOfficers.mock.calls.map(([alert]) => {
-        const { amountCents, paymentIntentId } = alert as { amountCents: number; paymentIntentId: string };
-        return { amountCents, paymentIntentId };
-      });
 
-    beforeEach(() => {
-      mocks.enqueueRefundRequestRefundRecovery.mockResolvedValue({ created: true, paymentIntentId: "pi_1" });
-      mocks.alertPaymentRecoveryOfficers.mockResolvedValue(undefined);
-    });
-
-    it("refused, then a later slice threw: the refused one is queued on its next key, the thrown and unsent ones on theirs", async () => {
-      const refused = { paymentTransactionId: "txn_new", amountCents: 1500 };
-      const thrown = { paymentTransactionId: "txn_mid", amountCents: 600 };
-      const unsent = { paymentTransactionId: "txn_old", amountCents: 400 };
-      mocks.refundPaymentTransactions.mockRejectedValue(
-        new PartialRefundError({
-          completedRefundCents: 0,
-          refunds: [answer(refused, "failed")],
-          refusedSlices: [refused],
-          cause: new Error("txn_mid timed out"),
-          format: CLUB_FORMAT_TEST,
-        }),
-      );
-
-      const { status, body } = await approveOver([refused, thrown, unsent]);
+    it("the row is written in the claim's transaction, after the claim and before Stripe, with the frozen plan", async () => {
+      const { status } = await approveOver([s1, s2]);
 
       expect(status).toBe(200);
-      expect(queued()).toEqual([{ amountCents: 2500, allocationPlan: [onNextKey(refused), thrown, unsent] }]);
-      expect(alerts()).toEqual([{ amountCents: 1500, paymentIntentId: "pi_txn_new" }]);
-      expect(body).toMatchObject({ cardRefundOwedCents: 2500, cardRefundQueued: true });
-      // The approval stands: only the claim's write.
-      expect(mocks.refundRequestUpdateMany).toHaveBeenCalledTimes(1);
+      expect(mocks.transaction).toHaveBeenCalledTimes(1);
+      expect(mocks.enqueueRefundRequestRefundRecovery).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        bookingId: "booking_1", paymentId: "payment_1", refundRequestId: "refund_1", amountCents: 2500, allocationPlan: [s1, s2],
+        notesEachRefund: false, store: expect.anything(),
+      }));
+      // MUTATION (19 Dec 2026, then undone): moving the enqueue after the inline attempt, as before ALP-921, fails
+      // these orders - and `appeal-card-refund-in-flight-cap.realdb.test.ts` then approves a second appeal over it.
+      const enqueued = mocks.enqueueRefundRequestRefundRecovery.mock.invocationCallOrder[0]!;
+      expect(mocks.refundRequestUpdateMany.mock.invocationCallOrder[0]).toBeLessThan(enqueued);
+      expect(enqueued).toBeLessThan(mocks.refundPaymentTransactions.mock.invocationCallOrder[0]!);
+      // The inline attempt is then settled on that row, over the plan it sent.
+      expect(mocks.settleRefundRequestCardRefundRow).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        bookingId: "booking_1", refundRequestId: "refund_1", plan: [s1, s2],
+        attempt: expect.objectContaining({ refunds: expect.any(Array) }),
+      }));
     });
 
-    it.each(["failed", "canceled"])("Stripe answers %s without a throw: the slice is queued on its next key and the officers are alerted", async (refusal) => {
-      const slice = { paymentTransactionId: "txn_1", amountCents: 2500 };
-      mocks.refundPaymentTransactions.mockResolvedValue({ refunds: [answer(slice, refusal)], totalRefundedAmountCents: 2500 });
-
-      const { status, body } = await approveOver([slice]);
-
-      expect(status).toBe(200);
-      expect(queued()).toEqual([{ amountCents: 2500, allocationPlan: [onNextKey(slice)] }]);
-      expect(mocks.alertPaymentRecoveryOfficers).toHaveBeenCalledTimes(1);
-      expect(mocks.alertPaymentRecoveryOfficers).toHaveBeenCalledWith(
-        expect.objectContaining({
-          bookingId: "booking_1",
-          amountCents: 2500,
-          // The intent Stripe was asked, from the refused answer itself.
-          paymentIntentId: "pi_txn_1",
-          errorMessage:
-            "Stripe refused $25.00 of this card refund (failed or cancelled), so that $25.00 did not go back and is still owed; it will be retried automatically.",
-        }),
-        CLUB_FORMAT_TEST,
-      );
-      expect(body).toMatchObject({ cardRefundOwedCents: 2500, cardRefundQueued: true, cardRefundRefusedCents: 2500, cardRefundUnansweredCents: 0 });
-      expect(mocks.refundRequestUpdateMany).toHaveBeenCalledTimes(1);
-      // #4117: the approval's audit row records what was queued.
-      expect(mocks.createAuditLog).toHaveBeenCalledWith(
-        expect.objectContaining({ metadata: expect.objectContaining({ cardRefundOwedCents: 2500, cardRefundQueued: true }) }),
-      );
-      // The refund will still be made, so its credit note queues as before.
-      expect(mocks.enqueueXeroRefundCreditNoteOperation).toHaveBeenCalledWith("payment_1", 2500, expect.anything());
-    });
-
-    it("one slice made and one refused: the made one is marked, never re-sent; only the refused part is owed and alerted", async () => {
-      const madeSlice = { paymentTransactionId: "txn_new", amountCents: 1500 };
-      const refused = { paymentTransactionId: "txn_old", amountCents: 1000 };
-      mocks.refundPaymentTransactions.mockResolvedValue({
-        refunds: [answer(madeSlice, "succeeded"), answer(refused, "canceled")],
-        totalRefundedAmountCents: 2500,
-      });
-
-      const { status, body } = await approveOver([madeSlice, refused]);
-
-      expect(status).toBe(200);
-      expect(queued()).toEqual([{ amountCents: 2500, allocationPlan: [made(madeSlice), onNextKey(refused)] }]);
-      expect(alerts()).toEqual([{ amountCents: 1000, paymentIntentId: "pi_txn_old" }]);
-      expect(body).toMatchObject({ cardRefundOwedCents: 1000, cardRefundQueued: true });
-    });
-
-    it("every slice made (a pending one included): nothing is queued, nobody is alerted, nothing is owed", async () => {
-      const madeSlice = { paymentTransactionId: "txn_new", amountCents: 1500 };
-      const pending = { paymentTransactionId: "txn_old", amountCents: 1000 };
-      mocks.refundPaymentTransactions.mockResolvedValue({
-        refunds: [answer(madeSlice, "succeeded"), answer(pending, "pending")],
-        totalRefundedAmountCents: 2500,
-      });
-
-      const { status, body } = await approveOver([madeSlice, pending]);
+    it("a plan with nothing to refund by card writes no row and asks Stripe nothing", async () => {
+      const { status } = await approveOver([]);
 
       expect(status).toBe(200);
       expect(mocks.enqueueRefundRequestRefundRecovery).not.toHaveBeenCalled();
-      expect(mocks.alertPaymentRecoveryOfficers).not.toHaveBeenCalled();
-      expect(body).toMatchObject({ cardRefundOwedCents: 0, cardRefundQueued: true });
+      expect(mocks.refundPaymentTransactions).not.toHaveBeenCalled();
+      expect(mocks.settleRefundRequestCardRefundRow).not.toHaveBeenCalled();
     });
 
-    it("the row already there (a repeat enqueue): the same plan on the same next key, never refused2, and no second alert", async () => {
-      const slice = { paymentTransactionId: "txn_1", amountCents: 2500 };
-      // The first key's refusal is what Stripe answers both times (it caches a key for 24 hours).
-      mocks.refundPaymentTransactions.mockResolvedValue({ refunds: [answer(slice, "failed")], totalRefundedAmountCents: 2500 });
-      mocks.enqueueRefundRequestRefundRecovery
-        .mockResolvedValueOnce({ created: true, paymentIntentId: "pi_1" })
-        .mockResolvedValueOnce({ created: false, paymentIntentId: "pi_1" });
-
-      expect((await approveOver([slice])).status).toBe(200);
-      expect((await approveOver([slice])).status).toBe(200);
-
-      const once = { amountCents: 2500, allocationPlan: [onNextKey(slice)] };
-      expect(queued()).toEqual([once, once]);
-      expect(alerts()).toEqual([{ amountCents: 2500, paymentIntentId: "pi_txn_1" }]);
-    });
-
-    // #4117 (money F2): releasing the claim once Stripe was asked would let a
-    // second approval plan the refund afresh over what was already made, under
-    // new keys, and send it again. The approval stands; what was not made is
-    // told apart - refused (certainly not made) from unanswered (Stripe may have
-    // made it: a bank transfer for it unchecked could pay the member twice) -
-    // on the alert, the request's notes, the audit row and the response, and
-    // the Xero credit note covers only what went back.
-    const refusedPart = (cents: number) =>
-      `$${(cents / 100).toFixed(2)} was refused by Stripe, so it certainly did not go back: refund it another way.`;
-    const unansweredPart = (cents: number) =>
-      `$${(cents / 100).toFixed(2)} got no answer from Stripe and may have been made: check the payment in Stripe before refunding it another way.`;
-    const s1 = { paymentTransactionId: "txn_new", amountCents: 1500 };
-    const s2 = { paymentTransactionId: "txn_old", amountCents: 1000 };
-    it.each([
-      {
-        label: "every slice refused",
-        arrange: () => mocks.refundPaymentTransactions.mockResolvedValue({ refunds: [answer(s1, "failed"), answer(s2, "failed")] }),
-        refused: 2500, unanswered: 0, note: 0,
-      },
-      {
-        // Stripe made slice 1, then the app could not record it (the database
-        // failing), so it comes back unanswered, as does the slice never sent.
-        label: "a database fault after Stripe made the first slice",
-        arrange: () =>
-          mocks.refundPaymentTransactions.mockRejectedValue(
-            new PartialRefundError({ completedRefundCents: 0, refunds: [], cause: new Error("connection terminated"), format: CLUB_FORMAT_TEST }),
-          ),
-        refused: 0, unanswered: 2500, note: 0,
-      },
-      {
-        label: "a refusal, then a throw",
-        arrange: () =>
-          mocks.refundPaymentTransactions.mockRejectedValue(
-            new PartialRefundError({ completedRefundCents: 0, refunds: [answer(s1, "canceled")], refusedSlices: [s1], cause: new Error("timed out"), format: CLUB_FORMAT_TEST }),
-          ),
-        refused: 1500, unanswered: 1000, note: 0,
-      },
-      {
-        label: "one slice made, one refused",
-        arrange: () => mocks.refundPaymentTransactions.mockResolvedValue({ refunds: [answer(s1, "succeeded"), answer(s2, "failed")] }),
-        refused: 1000, unanswered: 0, note: 1500,
-      },
-    ])("no row could be written after $label: the approval stands, and what was not made is told apart everywhere", async ({ arrange, refused, unanswered, note }) => {
-      arrange();
+    it("a row that cannot be written rolls the whole claim back: 500, Stripe never asked, nothing to release", async () => {
       mocks.enqueueRefundRequestRefundRecovery.mockRejectedValue(new Error("db unavailable"));
-      const parts = [refused > 0 ? refusedPart(refused) : null, unanswered > 0 ? unansweredPart(unanswered) : null].filter(Boolean).join(" ");
-      const message = `This card refund could not be queued for retry. ${parts}`;
+
+      const { status, body } = await approveOver([s1]);
+
+      expect(status).toBe(500);
+      expect(body.error).toBe("The card refund could not be recorded, so this appeal was not approved and nothing was refunded. Try again.");
+      // The throw left the claim's transaction, so the claim, its R05 and any bank part roll back with it.
+      expect(mocks.transaction).toHaveBeenCalledTimes(1);
+      expect(mocks.refundRequestUpdateMany).toHaveBeenCalledTimes(1);
+      expect(mocks.refundPaymentTransactions).not.toHaveBeenCalled();
+      expect(vi.mocked(withdrawRefundObligation)).not.toHaveBeenCalled();
+      expect(mocks.createAuditLog).not.toHaveBeenCalled();
+      expect(mocks.sendEmail).not.toHaveBeenCalled();
+      expect(mocks.enqueueXeroRefundCreditNoteOperation).not.toHaveBeenCalled();
+    });
+
+    it("Stripe throws: the approval stands on its row, and the attempt's error is handed to the row's settle", async () => {
+      const err = new Error("stripe down");
+      mocks.refundPaymentTransactions.mockRejectedValue(err);
 
       const { status, body } = await approveOver([s1, s2]);
 
       expect(status).toBe(200);
-      expect(body).toMatchObject({
-        cardRefundOwedCents: refused + unanswered,
-        cardRefundQueued: false,
-        cardRefundRefusedCents: refused,
-        cardRefundUnansweredCents: unanswered,
-      });
-      // Never released back to PENDING, and never written to the request's
-      // admin notes: the member reads those (#4117). Only the claim writes it.
-      const writes = mocks.refundRequestUpdateMany.mock.calls.map(([args]) => args as { where: unknown; data: Record<string, unknown> });
-      expect(writes.some((write) => write.data.status === "PENDING")).toBe(false);
-      expect(writes).toHaveLength(1);
-      expect(JSON.stringify(writes)).not.toContain("could not be queued");
-      expect(mocks.alertPaymentRecoveryOfficers).toHaveBeenCalledTimes(1);
-      expect(mocks.alertPaymentRecoveryOfficers).toHaveBeenCalledWith(
-        expect.objectContaining({ amountCents: refused + unanswered, errorMessage: message }),
-        CLUB_FORMAT_TEST,
-      );
-      expect(mocks.createAuditLog).toHaveBeenCalledWith(
-        expect.objectContaining({
-          action: "refund-request.approve",
-          metadata: expect.objectContaining({
-            cardRefundOwedCents: refused + unanswered,
-            cardRefundQueued: false,
-            cardRefundRefusedCents: refused,
-            cardRefundUnansweredCents: unanswered,
-            // The plan read and when it was attempted: the screen nets refunds recorded later.
-            cardRefundUnqueued: { plan: expect.any(Array), attemptedAt: expect.any(String) },
-          }),
-        }),
-      );
-      // The credit note is for what went back by card, and nothing else.
-      if (note > 0) {
-        expect(mocks.enqueueXeroRefundCreditNoteOperation).toHaveBeenCalledWith("payment_1", note, expect.anything());
-      } else {
-        expect(mocks.enqueueXeroRefundCreditNoteOperation).not.toHaveBeenCalled();
-      }
+      expect(mocks.settleRefundRequestCardRefundRow).toHaveBeenCalledWith(expect.objectContaining({ plan: [s1, s2], attempt: { error: err } }));
+      expect(body).toMatchObject({ cardRefundOwedCents: 2500, cardRefundQueued: true, cardRefundRefusedCents: 0, cardRefundUnansweredCents: 2500 });
+      expect(mocks.refundRequestUpdateMany).toHaveBeenCalledTimes(1);
     });
 
-    // #4117: a refund not queued is told to the officers and the audit row,
-    // never to the member: the request's admin notes reach the member's booking
-    // page, the refund-appeal button and the booking history.
-    it("the member-facing record carries only the officer's own notes when a refund could not be queued", async () => {
+    // #4102, #4117: what the attempt left unmade, told apart on the response and the audit row.
+    it.each([
+      { label: "every slice made", answers: () => [answer(s1, "succeeded"), answer(s2, "pending")], owed: 0, refused: 0, unanswered: 0 },
+      { label: "one made, one refused", answers: () => [answer(s1, "succeeded"), answer(s2, "failed")], owed: 1000, refused: 1000, unanswered: 0 },
+      { label: "every slice refused", answers: () => [answer(s1, "canceled"), answer(s2, "failed")], owed: 2500, refused: 2500, unanswered: 0 },
+    ])("$label: the answer says what is still owed on the row", async ({ answers, owed, refused, unanswered }) => {
+      mocks.refundPaymentTransactions.mockResolvedValue({ refunds: answers() });
+
+      const { status, body } = await approveOver([s1, s2]);
+
+      expect(status).toBe(200);
+      const told = { cardRefundOwedCents: owed, cardRefundQueued: true, cardRefundRefusedCents: refused, cardRefundUnansweredCents: unanswered };
+      expect(body).toMatchObject(told);
+      // #5877 review M2: the audit row is the claim's, written before Stripe is asked: it records the card part
+      // planned, and what Stripe then made or left unmade is the row's to record.
+      expect(mocks.createAuditLog).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ metadata: expect.objectContaining({ cardRefundPlannedCents: 2500, bankTransferCents: 0 }) }),
+        expect.anything(),
+      );
+      expect(mocks.createAuditLog.mock.invocationCallOrder[0]).toBeLessThan(mocks.refundPaymentTransactions.mock.invocationCallOrder[0]!);
+      expect(JSON.stringify(mocks.createAuditLog.mock.calls)).not.toContain("cardRefundOwedCents");
+      expect(JSON.stringify(mocks.createAuditLog.mock.calls)).not.toContain("cardRefundUnqueued");
+      // The refund is owed on the row and will be made, so the card part's note queues whole, as before.
+      expect(mocks.enqueueXeroRefundCreditNoteOperation).toHaveBeenCalledWith("payment_1", 2500, expect.anything());
+    });
+
+    // #4117: what was not made is told to the officers and the audit row, never
+    // to the member: the request's admin notes reach the member's booking page.
+    it("the member-facing record carries only the officer's own notes when the refund was refused", async () => {
       mocks.refundRequestFindUnique.mockResolvedValue(approvedRefundRequest());
       mocks.planStripeRefundAllocation.mockResolvedValue({ slices: [s1], plannedAmountCents: 1500, totalRefundableCents: 10000 });
       mocks.refundPaymentTransactions.mockResolvedValue({ refunds: [answer(s1, "failed")] });
-      mocks.enqueueRefundRequestRefundRecovery.mockRejectedValue(new Error("db unavailable"));
 
       const response = await PUT(
         new NextRequest("http://localhost/api/admin/refund-requests/refund_1", {
@@ -1317,20 +1079,6 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
         return "adminNotes" in data ? [data.adminNotes] : [];
       });
       expect(notes).toEqual(["Approved: storm closure"]);
-      // The member's outcome email does not carry it either.
-      expect(JSON.stringify(mocks.sendEmail.mock.calls)).not.toContain("could not be queued");
-    });
-
-    it("no row could be written and Stripe was never asked: the claim is released and nobody is alerted", async () => {
-      mocks.refundPaymentTransactions.mockRejectedValue(new Error("payment not found"));
-      mocks.enqueueRefundRequestRefundRecovery.mockRejectedValue(new Error("db unavailable"));
-
-      expect((await approveOver([{ paymentTransactionId: "txn_1", amountCents: 2500 }])).status).toBe(500);
-
-      expect(mocks.alertPaymentRecoveryOfficers).not.toHaveBeenCalled();
-      expect(mocks.refundRequestUpdateMany).toHaveBeenLastCalledWith(
-        expect.objectContaining({ where: { id: "refund_1", status: "APPROVED" }, data: expect.objectContaining({ status: "PENDING" }) }),
-      );
     });
   });
 

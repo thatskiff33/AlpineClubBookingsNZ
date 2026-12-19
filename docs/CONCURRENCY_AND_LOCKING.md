@@ -4545,7 +4545,7 @@ The `lock(1)` writers take a booking's two rows in both orders:
 | Order | Writers |
 | --- | --- |
 | Payment → booking | a card settle (W1: its PAID claim and R01's owner read), the back-post. A manual settle takes the booking row first since #4840 |
-| booking → Payment | the edit doors (after their lodge key), an edit review, an approved appeal and its `release_claim` (#5191), a dispute-loss hand-back's Dismiss, Reduce and reopen (#5197), any other journal hand-back's reopen (#5480) |
+| booking → Payment | the edit doors (after their lodge key), an edit review, an approved appeal (its `release_claim`, #5191, retired by ALP-921), a dispute-loss hand-back's Dismiss, Reduce and reopen (#5197), any other journal hand-back's reopen (#5480) |
 
 Two `lock(1)` holders never interleave, so neither order is a defect between
 them. Merge is not a `lock(1)` holder, so neither fixed place for the Payment
@@ -6032,10 +6032,24 @@ does too, and both would post. So `resolveManualRefundTask` takes
   completion, which holds only that row, cannot land between its reads; it claims
   the request in that transaction, planning the card refund and raising the
   bank-transfer task for the rest there too, before its Stripe refund and Xero
-  note (`PUT /api/admin/refund-requests/[id]#1`, `INV-LOCK-001`). A released
-  approval (Stripe and its recovery enqueue both failed) returns the request
-  to PENDING and deletes that OPEN task in one transaction under the same key
-  (`PUT /api/admin/refund-requests/[id]#2`, `INV-LOCK-001`).
+  note (`PUT /api/admin/refund-requests/[id]#1`, `INV-LOCK-001`). ALP-921
+  (`INV-PAY-130`): it writes its card refund's recovery row, with the frozen
+  plan, in that same transaction after the claim, so from the commit every
+  reader of the appeal ceiling under this key (a second approval, the reopen of
+  a dismissed appeal or cancellation hand-back) counts the refund before Stripe
+  answers. A row that cannot be written rolls the whole
+  claim back with its task and debts, so the old release transaction (`#2`, the
+  request back to PENDING and its OPEN task deleted) is retired. The Stripe call
+  stays after the commit; the inline attempt then closes the row on the plan it
+  sent or leaves it owed, as the cancellation's door does. #5877 review M2: the
+  approval's `refund-request.approve` audit row is written in the claim's
+  transaction too (`createAuditLog` on `tx`), so a crash before Stripe is asked
+  leaves the approval audited; the member email still goes after the commit.
+  The runner can claim the new row the moment it commits (`nextRetryAt` is the
+  enqueue time): a same-key call racing the inline one still makes one refund,
+  though the runner may spend an attempt and log a failure for a refund about
+  to succeed - the trade-off the cancellation's row already accepts (#5877
+  review L5; no delay is added).
 
 **#3949 adds no key.** An edit's or an appeal's hand-back on a joiner the
 organiser paid for by Internet Banking (`INV-PAY-137`) completes under the
@@ -8087,16 +8101,13 @@ writers (`INV-LOCK-001`–`003`). Each mutation and its tiers:
   identifies (`isLateCaptureHandBackTask`, #4843): the same order, and the
   same two routes return before locking for a NULL kind; the suite runs every
   case on one.
-- **An appeal's `release_claim`** takes global → booking row → the request's
-  row → its hand-back task → Payment, releases the approval's open reservations
-  under its own keys with their funding and reverses its R05 in the same
-  transaction. A reservation another sender holds, or a journal refusal, is
-  thrown, never caught. The booking row comes right after `lock(1)`, as the
-  approval takes it (review F1, #5191): the reversal reads the owner under it,
-  and taken after the request's claim it would wait on a merge's owner move
-  while the merge waited on that request.
-- **A whole R05 reversal after a member merge** (#5191): the release, the keep
-  and a part to check's dismissal post the exact mirror of the R05 on the
+- **An appeal's `release_claim`** (#5191) is retired (ALP-921): the approval
+  writes its card refund's recovery row in its claim, so a row that cannot be
+  written rolls the claim, its R05 and its bank task back together, and nothing
+  is released after the commit. The approval itself keeps global → booking row →
+  Payment (review F1).
+- **A whole R05 reversal after a member merge** (#5191): the keep and a part
+  to check's dismissal (and, before ALP-921, an appeal's release) post the exact mirror of the R05 on the
   debtor it named, then carry any receivable that leaves on a merged-away
   member along the committed merge chain to the owner they read under the
   booking row, one `merge-residue` transfer per hop, as a reversed receipt does
@@ -8105,8 +8116,7 @@ writers (`INV-LOCK-001`–`003`). Each mutation and its tiers:
   a member after that member's snapshot. Merge first, the owner move has
   committed, so the door reads the survivor and moves the residue; door first,
   the merge waits on the booking row and its snapshot nets the reversal, so
-  nothing moves. No new key or site; `release_claim` adds the booking row after
-  `lock(1)`. Proven in both orders against the real merge by
+  nothing moves. No new key or site. Proven in both orders against the real merge by
   `member-money-refund-appeal-merge.realdb.test.ts`.
 - **The reservation step** runs in its own short transaction on the root client,
   before each keyed slice is sent, taking only the Payment row. It releases the
@@ -8136,8 +8146,8 @@ writers (`INV-LOCK-001`–`003`). Each mutation and its tiers:
   survivor, debiting every successor still owing above 0 and crediting the root
   (`closeWithdrawnRefundFamily`, `refund-successor-close|<reversal>|<tip>`) in the
   withdrawing door's own transaction, right after the R05's reversal: global →
-  booking row → Payment, the order every such door already takes (an appeal's
-  `release_claim`, the late-capture keep, a hand-back's dismissal). No new key
+  booking row → Payment, the order every such door already takes (the late-capture
+  keep, a hand-back's dismissal). No new key
   or tier (`INV-LOCK-001`); the close asserts `lock(1)` before it posts, and
   reads the family's refund-payable only under all three. A family closed
   already nets 0 on every successor and posts nothing; the store replays the key.
@@ -8839,8 +8849,9 @@ Stripe call:
   next attempt reads the same refusal back and moves it then.
 - **A pre-persisted door's re-plan** (`keepRefusedPrePersistedRefundOwed`:
   the cancellation, since #4103 the edit financial review, the
-  late-capture approval, the duplicate capture and the capacity race, and
-  since #4992 a booking edit's own-card refund) writes
+  late-capture approval, the duplicate capture and the capacity race, since
+  #4992 a booking edit's own-card refund, and since ALP-921 an approved refund
+  appeal) writes
   only while its row is `PENDING` with `attempts` 0, so it never races a worker
   that has claimed the row; that worker reads the refusal and moves it itself.
   It reads the row's plan and writes compare-and-set on it, skipping a slice
@@ -8887,7 +8898,8 @@ Stripe call:
 - **A pre-persisted door's happy-path close** (`closePrePersistedRefundRow`,
   `pre-persisted-refund-close.ts`, #4144) is a compare-and-set on the plan the
   door sent. The cancellation, a booking edit's own-card refund (#4992), the
-  edit financial review, the duplicate capture and the capacity race close a
+  edit financial review, the duplicate capture, the capacity race and an
+  approved refund appeal (ALP-921) close a
   row that is open and still on that
   plan (`sentPlanRowWhere`). A row the runner holds on the same plan is
   closed: its replay of the same keys is answered with the door's refunds, and
@@ -8899,7 +8911,16 @@ Stripe call:
   writer re-planned is not on that plan and is left open: one moved after a
   refusal, or after Stripe's later report that a refund failed, is still owed;
   one re-planned only by the runner marking a slice made is left to the
-  runner, whose replay closes it without moving money. The window this shuts:
+  runner, whose replay closes it without moving money. An approved refund
+  appeal's close (#5877 review M1) also marks each slice with the refund that
+  made it (`madeRefundId`) in the same compare-and-set
+  (`closePrePersistedRefundRow` `madeBy`), and the runner's success on an
+  appeal's row marks every slice it made (`markResentSlices`, compare-and-set
+  on the plan it sent). Unmarked, a closed row's refund is matched by amount
+  to the newest open row with a same-sized slice raised before Stripe made it -
+  a second appeal's row written while the first's refund was in flight - so
+  that row read as paid and the appeal ceiling freed its cash. One guarded
+  single-row write each; no new key or order. The window this shuts:
   the door's refund is made, the runner claims the row and its attempt fails,
   Stripe's later report that the refund failed re-plans it
   (`card-refund-failed-later.ts` writes only a tried row), and only then the
@@ -9108,7 +9129,10 @@ Payment row (`lockPaymentForRefundedTotal`) after `lock(1)` and BEFORE those
 reads: the approval (`PUT /api/admin/refund-requests/[id]#1`) and the reopen
 of a dismissed appeal task or (ALP-907) a cancellation's own hand-back
 (`reopenInTransaction#1`), both through one reader,
-`refundAppealApprovalCeiling` (#4872's hold-back included).
+`refundAppealApprovalCeiling` (#4872's hold-back included). Its card part
+counts an approved appeal's refund from the approval's commit, before Stripe
+answers, because the approval writes the refund's recovery row in its claim
+(ALP-921; proven by `appeal-card-refund-in-flight-cap.realdb.test.ts`).
 `lock(1)`, then the Payment row, is the order every holder of both already
 takes (`INV-LOCK-002`; the paid cancel, "Paid another way", the organiser
 child refund recorder), and no holder of the Payment row takes `lock(1)` after

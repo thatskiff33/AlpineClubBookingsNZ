@@ -4,7 +4,8 @@
  *
  * The doors write their card refund's recovery row BEFORE the inline attempt -
  * the cancellation, the edit financial review, the duplicate capture, the
- * capacity race and the treasurer-approved late capture - and close it
+ * capacity race, the treasurer-approved late capture and (ALP-921) a refund
+ * appeal's approval - and close it
  * `SUCCEEDED` once Stripe has made every slice. Between the refund and the
  * close another writer can move the row on: the runner claims it and its
  * attempt fails (Stripe's key-in-use error, say), and Stripe's later report
@@ -39,7 +40,7 @@ import logger from "@/lib/logger";
 import { isUntouchedPrePersistedRow } from "@/lib/payment-recovery-constants";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
-import { sentPlanRowWhere, untouchedPrePersistedRowWhere } from "@/lib/refused-card-refund-retry";
+import { planAfterAttempt, sentPlanRowWhere, untouchedPrePersistedRowWhere } from "@/lib/refused-card-refund-retry";
 
 type CloseStore = Prisma.TransactionClient | typeof prisma;
 
@@ -51,25 +52,60 @@ export type DoorCloseArgs = {
   store?: CloseStore;
 };
 
-/** The one `SUCCEEDED` close of a door's own pre-persisted row, fenced as above. */
+/**
+ * The one `SUCCEEDED` close of a door's own pre-persisted row, fenced as above.
+ *
+ * ALP-921 (#5877 review M1): given the answers Stripe made the sent plan with
+ * (`madeBy`), the same compare-and-set marks each made slice with its refund
+ * (`madeRefundId`, `planAfterAttempt`), so "Refunds owed" fills the slice with
+ * exactly that refund (`attributeRecordedRefunds`). Unmarked, a closed row's
+ * refund is matched by amount to the NEWEST row with a same-sized slice raised
+ * before Stripe made it - another appeal's row written while this refund was in
+ * flight - which then reads as paid while its own refund is unmade.
+ */
 export async function closePrePersistedRefundRow({
   idempotencyKey,
   sentPlan,
+  madeBy,
   untouchedOnly = false,
   store = prisma,
 }: DoorCloseArgs & {
   /** #4126: close only a row no worker has touched (the late-capture approval). */
   untouchedOnly?: boolean;
+  /** ALP-921: Stripe's answers to the sent plan, marked on the row as it closes. Omitted, the plan is left as sent. */
+  madeBy?: ReadonlyArray<Parameters<typeof planAfterAttempt>[1][number]>;
 }): Promise<Prisma.BatchPayload> {
   return store.paymentRecoveryOperation.updateMany({
     where: untouchedOnly ? untouchedPrePersistedRowWhere(idempotencyKey, sentPlan) : sentPlanRowWhere(idempotencyKey, sentPlan),
     data: {
+      ...(madeBy ? { allocationPlan: planAfterAttempt(sentPlan, madeBy) as unknown as Prisma.InputJsonValue } : {}),
       status: PaymentRecoveryOperationStatus.SUCCEEDED,
       nextRetryAt: null,
       lastError: null,
       processingStartedAt: null,
       succeededAt: new Date(),
     },
+  });
+}
+
+/**
+ * Why a door's inline refund failed, recorded on its own pre-persisted row for
+ * the health surfaces (#1349; `INV-SSOT`: every door's recorder writes here).
+ * Only a PENDING row: once the runner holds or has settled it, its own
+ * lifecycle owns `lastError`.
+ */
+export function recordPrePersistedRefundInlineError({
+  idempotencyKey,
+  message,
+  store = prisma,
+}: {
+  idempotencyKey: string;
+  message: string;
+  store?: CloseStore;
+}): Promise<Prisma.BatchPayload> {
+  return store.paymentRecoveryOperation.updateMany({
+    where: { idempotencyKey, status: PaymentRecoveryOperationStatus.PENDING },
+    data: { lastError: message },
   });
 }
 
@@ -81,6 +117,8 @@ export const PRE_PERSISTED_REFUND_DOORS = {
   "duplicate-capture": { name: "the duplicate capture", refundLabel: "The duplicate capture's refund" },
   "capacity-race": { name: "the capacity race", refundLabel: "The capacity race's refund" },
   "late-capture-approval": { name: "the late-capture approval", refundLabel: "The approved refund" },
+  // ALP-921: an approved refund appeal's card refund, its row written in the approval's claim.
+  "refund-request": { name: "the refund appeal approval", refundLabel: "The refund appeal's card refund" },
 } as const;
 
 export type PrePersistedRefundDoor = keyof typeof PRE_PERSISTED_REFUND_DOORS;

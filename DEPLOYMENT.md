@@ -857,7 +857,11 @@ with `gh run rerun <run-id>`. A re-run of any non-release commit joins
 cancels it, so start it only when no `main` run is queued or in progress
 (`gh run list --workflow ci.yml --branch main --limit 5`).
 `pnpm run release:cut publish` tags `origin/main` by default, asks GitHub for
-that job's result, and will not tag a commit without images.
+that job's result, and will not tag a commit without images. When nothing is
+tagged yet and the refused commit is not the newest same-version release merge
+on `main`, the refusal names that merge and the `--commit` commands to tag it;
+the dry run then confirms whether its run published. See
+[`docs/MAINTENANCE.md`](docs/MAINTENANCE.md#public-reference-release-checklist).
 
 ### Supply chain
 

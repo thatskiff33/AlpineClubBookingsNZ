@@ -289,6 +289,7 @@ governed by the [cancellation policy](../CANCELLATIONS.md#refund-policy).
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
+| An appeal shows **Approved** and its audit entry is there, but the member says no approval email arrived and the card refund showed as made later | The server stopped in the moment after the approval was saved and before the card refund was asked for. The approval, its audit entry and the card refund's retry were all saved together, so the retry made the refund (and queued its Xero note), but the approval email is sent only by the approval itself and was never sent | Check the refund on the booking's payment, then tell the member their appeal was approved, by email or phone. Nothing needs re-approving |
 | Everything is read-only ("… can view refund appeals, credit approvals and opening credits but cannot approve, reject, process, import or reverse them") | Your finance role is view-only | Ask a finance-edit admin |
 | A credit approval is disabled for me | You raised it — the two-person rule needs a different reviewer | Ask another admin to review it |
 | The refund amount won't go above a certain figure | It is capped at the remaining refundable amount (paid minus already refunded, minus any refund task still waiting to be sent by bank transfer, minus account credit already given for a bank transfer that arrived after the cancellation, minus any card refund not yet made: retrying, or stopped and listed on Stuck States) | Refund up to that cap; the rest may already be refunded, credited or promised back |
