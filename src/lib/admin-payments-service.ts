@@ -286,13 +286,20 @@ function memberSortValue(payment: PaymentCandidate) {
   return `${bookingOwner(payment.booking).member.lastName} ${bookingOwner(payment.booking).member.firstName}`.toLowerCase();
 }
 
+/**
+ * What the Settlement column shows: the split of money returned plus restored
+ * credit. Issued cancellation credit is already inside the stored refunded
+ * total (`INV-PAY-050`), so it is not added again.
+ */
 function settlementSortValue(payment: EnrichedPaymentCandidate) {
+  const settlement = getCancellationSettlementBreakdown(
+    refundedCentsReturned(payment),
+    payment.booking.creditsFromCancellation,
+  );
   return (
-    refundedCentsReturned(payment) +
-    payment.booking.creditsFromCancellation.reduce(
-      (sum, credit) => sum + credit.amountCents,
-      0
-    )
+    settlement.refundToOriginalMethodCents +
+    settlement.accountCreditCents +
+    settlement.restoredAppliedCreditCents
   );
 }
 
