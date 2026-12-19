@@ -112,7 +112,7 @@ export function isStripeXeroHeldForLock(operation: { fee: boolean; status: strin
 
 /** While posting is on, for a payout or return held for a locked period. */
 export const STRIPE_XERO_HELD_WHILE_ON =
-  "Unlock the period in Xero and press Retry, or, if it was already entered by hand, use Resolve in Xero with that entry's date and amount in the reason.";
+  "Unlock the period in Xero and press Retry, or, if it was already entered by hand, use Resolve in Xero with that entry's date and amount in the reason. Retry cancels a held payout dated before the current start date: enter that one in Xero by hand if it is not already there.";
 
 /**
  * While posting is off, for a held or failed posting. The handler then sends

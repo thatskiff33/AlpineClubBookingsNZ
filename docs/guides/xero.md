@@ -520,7 +520,9 @@ failed operation that begins "Period locked", and the Xero check on
 period in Xero and press **Retry** (only while posting is on; see
 **Switching off**), or, if you entered the payout by hand,
 use **Resolve (fixed in Xero)** with that entry's date and amount in the
-reason. Never do both.
+reason. Never do both. If you have since moved the start date past the
+payout's date, Retry cancels it instead: enter it in Xero by hand if it is not
+already there.
 
 **A re-dated fee that turns out to have a twin.** The app does not send a
 posted fee again, so remove one of the two in Xero. The hand entry sits in a

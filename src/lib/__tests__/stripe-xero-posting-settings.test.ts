@@ -453,6 +453,16 @@ describe("saving: what needs none of the checks", () => {
     expect(h.readEligibleStripeXeroFacts).not.toHaveBeenCalled();
   });
 
+  it("switches posting off over a contact id stored by hand, writing that id back byte for byte", async () => {
+    for (const handStored of [" abc ", ""]) {
+      vi.clearAllMocks();
+      h.state.row = { postFrom: dateOnly(POST_FROM), stripeContactId: handStored };
+      expect(await save({ postFrom: null, stripeContactId: handStored })).toEqual({ ok: true, changed: true, postFrom: null, stripeContactId: handStored });
+      const written = { postFrom: null, stripeContactId: handStored, updatedByMemberId: "member-treasurer" };
+      expect(h.prisma.stripeXeroPostingSettings.upsert).toHaveBeenCalledWith({ where: { id: "default" }, create: { id: "default", ...written }, update: written });
+    }
+  });
+
   it("changes or clears the contact while posting is off", async () => {
     expect(await save({ postFrom: null, stripeContactId: "contact-new" })).toMatchObject({ ok: true, changed: true, stripeContactId: "contact-new" });
     h.state.row = { postFrom: null, stripeContactId: "contact-new" };
@@ -499,7 +509,7 @@ describe("the health line", () => {
   });
 
   it("pins the advice wording once: what Retry does while posting is on and while it is off", () => {
-    expect(STRIPE_XERO_HELD_WHILE_ON).toBe("Unlock the period in Xero and press Retry, or, if it was already entered by hand, use Resolve in Xero with that entry's date and amount in the reason.");
+    expect(STRIPE_XERO_HELD_WHILE_ON).toBe("Unlock the period in Xero and press Retry, or, if it was already entered by hand, use Resolve in Xero with that entry's date and amount in the reason. Retry cancels a held payout dated before the current start date: enter that one in Xero by hand if it is not already there.");
     expect(STRIPE_XERO_WHILE_OFF).toBe("While posting is switched off, Retry sends nothing new: it adopts the document if Xero already holds one for this posting, and otherwise cancels the posting. Enter a cancelled one in Xero by hand.");
     expect(STRIPE_XERO_SWITCH_ON_FIRST).toBe("Or switch posting on again before pressing Retry.");
   });

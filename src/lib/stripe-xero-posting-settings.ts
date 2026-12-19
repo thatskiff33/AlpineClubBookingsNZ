@@ -364,7 +364,7 @@ export interface StripeXeroPostingSettingsInput {
  */
 export async function saveStripeXeroPostingSettings(input: StripeXeroPostingSettingsInput, db: PrismaClient = prisma): Promise<StripeXeroPostingSaveResult> {
   const stored = await readStoredSettings(db);
-  const next: StoredSettings = { postFrom: input.postFrom, stripeContactId: input.stripeContactId?.trim() || null };
+  const next: StoredSettings = { postFrom: input.postFrom, stripeContactId: input.stripeContactId };
   if (next.postFrom === stored.postFrom && next.stripeContactId === stored.stripeContactId) return { ok: true, changed: false, ...stored };
   if (input.loaded.postFrom !== stored.postFrom || input.loaded.stripeContactId !== stored.stripeContactId) return refused(409, [SETTINGS_CHANGED_ELSEWHERE]);
 

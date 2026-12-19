@@ -2650,7 +2650,9 @@ exit code.
 - `heldTransfers`: each payout or return the lock date covered, not sent, with
   the lock date read when it was held (`null` on one held before this
   release). Unlock the period in Xero and press Retry, or use Resolve in Xero
-  with the hand entry's date and amount in the reason. While posting is
+  with the hand entry's date and amount in the reason. Retry cancels a held
+  payout dated before the current start date: enter it by hand if it is not
+  already there. While posting is
   switched off, Retry sends nothing new: it adopts the document if Xero
   already holds one, and otherwise cancels the posting; enter a cancelled one
   by hand ([guide](guides/xero.md#post-stripe-fees-and-payouts-to-xero)).
