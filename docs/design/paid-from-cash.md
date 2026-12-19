@@ -165,7 +165,10 @@ helpers and count each obligation once. The deduction order is:
    bank transfer and cash are not told apart (ALP-991); a card payment the
    treasurer refunded another way, or given edit-reduction credit, still
    reads "Refunded to Card"; the AI-app field
-   `cancellationSettlement.refundToOriginalMethodCents` keeps its name.
+   `cancellationSettlement.refundToOriginalMethodCents` keeps its name; and
+   two lines outside the badge still print that figure in the old words, the
+   booking page's Cancellation Outcome card ("Returned to original payment
+   method") and Finance > Refund Requests ("To card").
 
    The rule decides the headline only when no payment event names an amount.
    When one does, the headline tells that event's story even if the payment

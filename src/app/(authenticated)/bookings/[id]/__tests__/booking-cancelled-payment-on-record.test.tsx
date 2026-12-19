@@ -291,7 +291,9 @@ describe("a cancelled booking that was paid and refunded, with no payment event 
   it("MUTATION: a paid Internet Banking payment's refund names no card, and a card payment's does", async () => {
     const bank = await page(cancelledBooking({ source: "INTERNET_BANKING", capturedRows: 1 }));
     expect(bank.payment.paymentDisplay?.label).toBe("Refunded");
-    expect(bank.outcome).not.toMatch(/to Card|Returned to the original payment method\./);
+    expect(bank.payment.paymentDisplay?.detail).not.toMatch(/returned/i);
+    expect(bank.outcome).toContain("Not refunded to a card.");
+    expect(bank.outcome).not.toMatch(/to Card/);
 
     const card = await page(cancelledBooking({ source: "STRIPE", capturedRows: 1 }));
     expect(card.payment.paymentDisplay?.label).toBe("Refunded to Card");
