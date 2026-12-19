@@ -76,19 +76,7 @@ import { lodgeSession } from "@/lib/__tests__/helpers/sessions";
 import { MEMBER_AUDIT_TIMELINE_CATEGORY_OPTIONS } from "@/lib/audit-query";
 import { findMcpAction, mcpActionInputSchema } from "@/lib/mcp/catalogue";
 import { MCP_PRINCIPAL_HEADER } from "@/lib/mcp/principal";
-
-/** Every key anywhere in a JSON value. */
-function allKeys(value: unknown, keys = new Set<string>()): Set<string> {
-  if (Array.isArray(value)) {
-    for (const item of value) allKeys(item, keys);
-  } else if (value && typeof value === "object") {
-    for (const [key, inner] of Object.entries(value)) {
-      keys.add(key);
-      allKeys(inner, keys);
-    }
-  }
-  return keys;
-}
+import { objectKeysAndLeaves } from "@/lib/__tests__/support/object-keys-and-leaves";
 
 const PREFS_ROW = {
   id: "pref-1",
@@ -123,7 +111,7 @@ describe("get_my_notification_preferences and update_my_notification_preferences
       handler: getPrefs,
     });
     expect(connection).toEqual(browser);
-    expect(allKeys(connection).has("memberId")).toBe(false);
+    expect(objectKeysAndLeaves(connection).keys.includes("memberId")).toBe(false);
     expect(h.prisma.notificationPreference.findUnique).toHaveBeenCalledWith({ where: { memberId: "officer-1" } });
   });
 
@@ -262,7 +250,7 @@ describe("update_my_profile", () => {
     });
     expect(connection).toMatchObject({ id: "officer-1", phoneNumber: "5550199" });
     for (const withheld of ["role", "accessRoles", "canLogin", "xeroContactId", "dateOfBirth", "occupation"]) {
-      expect(allKeys(connection).has(withheld), withheld).toBe(false);
+      expect(objectKeysAndLeaves(connection).keys.includes(withheld), withheld).toBe(false);
     }
     // The website's answer is the saved row, as before.
     expect(browser).toEqual(JSON.parse(JSON.stringify({ ...stored, phoneNumber: "5550199" })));
@@ -456,7 +444,7 @@ describe("list_my_account_activity", () => {
       args: { page: 1 },
     });
     for (const withheld of ["metadata", "ipAddress", "userAgent", "requestId", "actor", "drilldowns", "entityId"]) {
-      expect(allKeys(connection).has(withheld), withheld).toBe(false);
+      expect(objectKeysAndLeaves(connection).keys.includes(withheld), withheld).toBe(false);
     }
     // The website's timeline answer is unchanged: actor, subject, drilldowns and the category list.
     expect(browser).toEqual({

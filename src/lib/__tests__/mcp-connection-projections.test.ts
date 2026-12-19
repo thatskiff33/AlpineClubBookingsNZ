@@ -60,19 +60,7 @@ import { GET as getSubscriptionStatus } from "@/app/api/member/subscription-stat
 import { GET as getFamily } from "@/app/api/members/family/route";
 import { projectForConnection } from "@/lib/connection-projection";
 import { SUBSCRIPTION_STATUS_CONNECTION_SHAPE } from "@/lib/connection-shapes";
-
-/** Every key anywhere in a JSON value, so a withheld field cannot hide in a nested object. */
-function allKeys(value: unknown, keys = new Set<string>()): Set<string> {
-  if (Array.isArray(value)) {
-    for (const item of value) allKeys(item, keys);
-  } else if (value && typeof value === "object") {
-    for (const [key, inner] of Object.entries(value)) {
-      keys.add(key);
-      allKeys(inner, keys);
-    }
-  }
-  return keys;
-}
+import { objectKeysAndLeaves } from "@/lib/__tests__/support/object-keys-and-leaves";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -132,13 +120,13 @@ describe("GET /api/members/family", () => {
         },
       ],
     });
-    const keys = allKeys(body);
+    const { keys } = objectKeysAndLeaves(body);
     for (const withheld of [
       "dateOfBirth", "email", "parentLinks", "pendingRequests", "requestedEmail",
       "requestedDateOfBirth", "requestNotes", "childDateOfBirth", "ownDependants",
       "notificationEmailFromId", "missingFields",
     ]) {
-      expect(keys.has(withheld), withheld).toBe(false);
+      expect(keys.includes(withheld), withheld).toBe(false);
     }
   });
 
@@ -185,12 +173,12 @@ describe("GET /api/bookings/drafts", () => {
         guests: [{ firstName: "Ana", lastName: "Reid", ageTier: "ADULT", isMember: true }],
       }],
     });
-    const keys = allKeys(body);
+    const { keys } = objectKeysAndLeaves(body);
     for (const withheld of [
       "dietaryRequirements", "consentGivenAt", "stripePaymentIntentId", "internalNotes",
       "memberId", "address", "stayNights",
     ]) {
-      expect(keys.has(withheld), withheld).toBe(false);
+      expect(keys.includes(withheld), withheld).toBe(false);
     }
     // The query itself names the columns rather than including whole rows.
     const query = h.bookingFindMany.mock.calls[0][0];
@@ -224,8 +212,8 @@ describe("GET /api/member/subscription-status", () => {
     const res = await getSubscriptionStatus();
     const body = await res.json();
     expect(body).toMatchObject({ status: "UNPAID", subscriptionRequired: true, invoiceNumber: "INV-0042" });
-    expect(allKeys(body).has("invoiceUrl")).toBe(false);
-    expect(allKeys(body).has("rawInvoiceUrl")).toBe(false);
+    expect(objectKeysAndLeaves(body).keys.includes("invoiceUrl")).toBe(false);
+    expect(objectKeysAndLeaves(body).keys.includes("rawInvoiceUrl")).toBe(false);
     expect(JSON.stringify(body)).not.toContain("in.xero.com");
   });
 

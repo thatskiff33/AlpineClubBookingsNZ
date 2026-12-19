@@ -60,6 +60,9 @@ vi.mock("@/hooks/use-xero-org-short-code", () => ({
 }));
 
 import { adminPaymentsQuerySchema, listAdminPayments } from "@/lib/admin-payments-service";
+import { projectForConnection } from "@/lib/connection-projection";
+import { ADMIN_PAYMENTS_CONNECTION_SHAPE } from "@/lib/connection-shapes/finance-payments";
+import { objectKeysAndLeaves } from "@/lib/__tests__/support/object-keys-and-leaves";
 import PaymentsPage from "@/app/(admin)/admin/finance/payments/page";
 
 /** A $100 Internet Banking payment a credit note reduced by $20; `capturedLedgerRows` 0 means it never took money. */
@@ -67,10 +70,15 @@ function bankPayment({
   bookingStatus,
   capturedLedgerRows,
   refundedAmountCents = 2_000,
+  creditsApplied = [],
+  creditsFromCancellation = [],
 }: {
   bookingStatus: string;
   capturedLedgerRows: number;
   refundedAmountCents?: number;
+  /** ALP-1010: the booking's `BOOKING_APPLIED` rows, signed (negative when credit was used). */
+  creditsApplied?: Array<{ type: string; amountCents: number }>;
+  creditsFromCancellation?: Array<{ type: string; amountCents: number; description: string; restoredFromBookingId: string | null }>;
 }) {
   return {
     id: "pay-1",
@@ -99,8 +107,8 @@ function bankPayment({
       parentBookingId: null,
       checkIn: new Date("2026-08-01T00:00:00.000Z"),
       checkOut: new Date("2026-08-03T00:00:00.000Z"),
-      creditsFromCancellation: [],
-      creditsApplied: [],
+      creditsFromCancellation,
+      creditsApplied,
       manualRefundTasks: [],
       member: { id: "member-1", firstName: "Aroha", lastName: "Ngata", email: "a@example.test" },
       organisation: null,
@@ -189,5 +197,116 @@ describe("a payments-list row that took no money shows no refund beside its badg
     expect(row.getByText("$100.00")).toBeInTheDocument();
     expect(row.queryByText(/credited by a Xero credit note/)).not.toBeInTheDocument();
     expect(row.queryByText(/nothing paid/)).not.toBeInTheDocument();
+  });
+});
+
+// ALP-1010: applied account credit a cancellation did not return is a line of
+// the row's settlement, beside the restored credit, from the one rule Net
+// Collected counts it by (`keptAppliedCreditCents`). It is account credit, not
+// part of the payment's refunded total, so no cent is on two lines.
+describe("a cancelled booking's row shows the applied credit its cancellation did not return (ALP-1010)", () => {
+  const applied = (cents: number) => [{ type: "BOOKING_APPLIED", amountCents: -cents }];
+
+  it("MUTATION: a cancelled row with kept credit and no refund or restore shows the line", async () => {
+    const payment = () => bankPayment({ bookingStatus: "CANCELLED", capturedLedgerRows: 1, refundedAmountCents: 0, creditsApplied: applied(3_137) });
+    const body = await serviceBody(payment());
+    expect(body.data[0]).toMatchObject({ keptAppliedCreditCents: 3_137 });
+
+    const row = await renderRow(payment());
+    expect(row.getByText(/^Applied credit not returned:\s*\$31\.37$/)).toBeInTheDocument();
+  });
+
+  // Kept credit is not something given back, so the chip, the Settlement filter
+  // and the Settlement sort do not count it: the chip stays "None" beside the line.
+  it("a cancelled row whose only settlement is kept credit shows the chip None beside the line", async () => {
+    const payment = () => bankPayment({ bookingStatus: "CANCELLED", capturedLedgerRows: 1, refundedAmountCents: 0, creditsApplied: applied(3_137) });
+    const body = await serviceBody(payment());
+    expect(body.data[0]).toMatchObject({ settlementKind: "none", keptAppliedCreditCents: 3_137 });
+    const noneFilter = await listAdminPayments(adminPaymentsQuerySchema(CLUB_FORMAT_TEST).parse({ settlement: "none" }));
+    expect((noneFilter.body as { data: unknown[] }).data).toHaveLength(1);
+
+    // The Settlement sort: the kept-only row ties at 0 with a row that settled nothing
+    // (ties fall back to id), and a row with $20.00 returned sorts after both. Were
+    // the $31.37 counted, the kept row would sort last.
+    const withId = (id: string, p: ReturnType<typeof bankPayment>) => ({ ...p, id, bookingId: `booking-${id}`, booking: { ...p.booking, id: `booking-${id}` } });
+    mocks.paymentFindMany.mockResolvedValue([
+      withId("pay-c", bankPayment({ bookingStatus: "CONFIRMED", capturedLedgerRows: 1 })),
+      withId("pay-b", payment()),
+      withId("pay-a", bankPayment({ bookingStatus: "CONFIRMED", capturedLedgerRows: 1, refundedAmountCents: 0 })),
+    ]);
+    const bySettlement = await listAdminPayments(adminPaymentsQuerySchema(CLUB_FORMAT_TEST).parse({ sortBy: "settlement", sortDir: "asc" }));
+    expect((bySettlement.body as { data: Array<{ id: string }> }).data.map((p) => p.id)).toEqual(["pay-a", "pay-b", "pay-c"]);
+
+    const row = await renderRow(payment());
+    const chip = row.getByText(/^None$/);
+    const line = row.getByText(/^Applied credit not returned:\s*\$31\.37$/);
+    expect(chip.closest("td")).toBe(line.closest("td"));
+  });
+
+  // The AI-app projection of a REAL service row (the mocked absence test in
+  // `mcp-finance-money-actions.test.ts` cannot catch a renamed key): $50.00 was
+  // applied and $18.63 restored, so $31.37 was kept. No other figure on the row
+  // is 3137, so the value check cannot fail for the wrong reason.
+  it("a real service row projected for an AI app carries no kept-credit key and no kept figure, whatever it is called", async () => {
+    // The $100.00 payment took money, so the page's Net Collected total is $131.37
+    // and does not itself print 3137.
+    const payment = {
+      ...bankPayment({
+        bookingStatus: "CANCELLED",
+        capturedLedgerRows: 1,
+        refundedAmountCents: 0,
+        creditsApplied: applied(5_000),
+        creditsFromCancellation: [
+          { type: "CANCELLATION_REFUND", amountCents: 1_863, description: "Credit restored from cancelled booking booking-1", restoredFromBookingId: "booking-1" },
+        ],
+      }),
+      status: "SUCCEEDED",
+    };
+    const body = await serviceBody(payment);
+    // The fixture is the right one: the service row has the figure, exactly once.
+    expect(body.data[0]).toMatchObject({ keptAppliedCreditCents: 3_137 });
+    expect(objectKeysAndLeaves(body.data[0]).leaves.filter((leaf) => leaf === 3_137)).toHaveLength(1);
+
+    const connection = projectForConnection(body, ADMIN_PAYMENTS_CONNECTION_SHAPE);
+    const { keys, leaves } = objectKeysAndLeaves(connection);
+    expect(keys).toContain("settlementKind"); // the projection kept the row, so the checks below are not vacuous
+    expect(keys.filter((key) => /kept/i.test(key))).toEqual([]);
+    expect(leaves).not.toContain(3_137);
+  });
+
+  it("CONTROL: a live booking's row keeps none, and shows no line", async () => {
+    const payment = () => bankPayment({ bookingStatus: "CONFIRMED", capturedLedgerRows: 1, refundedAmountCents: 0, creditsApplied: applied(3_137) });
+    const body = await serviceBody(payment());
+    expect(body.data[0]).toMatchObject({ keptAppliedCreditCents: 0 });
+
+    const row = await renderRow(payment());
+    expect(row.queryByText(/not returned/)).not.toBeInTheDocument();
+  });
+
+  // The worked example: a $500 booking, $200 of it paid by account credit and
+  // $300 by bank transfer. The cancellation credits the $300 back as account
+  // credit and restores $50 of the $200 applied. $300 + $50 + $150 = $500.
+  it("a row's settlement lines add up to what was paid and applied, with no cent on two lines", async () => {
+    const payment = () =>
+      ({
+        ...bankPayment({
+          bookingStatus: "CANCELLED",
+          capturedLedgerRows: 1,
+          refundedAmountCents: 30_000,
+          creditsApplied: applied(20_000),
+          creditsFromCancellation: [
+            { type: "CANCELLATION_REFUND", amountCents: 30_000, description: "Cancellation refund for booking booking-1", restoredFromBookingId: null },
+            { type: "CANCELLATION_REFUND", amountCents: 5_000, description: "Credit restored from cancelled booking booking-1", restoredFromBookingId: "booking-1" },
+          ],
+        }),
+        amountCents: 30_000,
+        status: "REFUNDED",
+      });
+
+    const row = await renderRow(payment());
+    expect(row.getByText(/^Account credit:\s*\$300\.00$/)).toBeInTheDocument();
+    expect(row.getByText(/^Restored credit:\s*\$50\.00$/)).toBeInTheDocument();
+    expect(row.getByText(/^Applied credit not returned:\s*\$150\.00$/)).toBeInTheDocument();
+    expect(row.queryByText(/^Refund or credit:/)).not.toBeInTheDocument();
   });
 });
