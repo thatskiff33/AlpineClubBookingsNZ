@@ -39,6 +39,7 @@ import { RELEASE_ADMIN_CAPACITY_HOLD_UPDATE, RELEASE_WHOLE_LODGE_HOLD_UPDATE } f
 import { compareOrdinal } from "@/lib/ordinal-order";
 import { callsInOwnBody, enclosingFunction } from "./support/function-scope";
 import { productionSourceFiles } from "./support/prisma-delegate-read-scan";
+import { type SingleFileProgram, singleFileProgram } from "./support/single-file-program";
 import { stripComments } from "./support/strip-comments";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
@@ -137,23 +138,8 @@ interface Scanned {
 }
 
 /** One file bound on its own (no lib, no imports resolved): enough for local symbols, never for types. */
-function bind(text: string, file: string): { source: ts.SourceFile; checker: ts.TypeChecker } {
-  const options: ts.CompilerOptions = { noLib: true, noResolve: true, types: [], allowJs: false, target: ts.ScriptTarget.Latest, jsx: ts.JsxEmit.Preserve };
-  const name = file.endsWith(".tsx") ? "/scan.tsx" : "/scan.ts";
-  const source = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true, name.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
-  const host: ts.CompilerHost = {
-    getSourceFile: (fileName) => (fileName === name ? source : undefined),
-    getDefaultLibFileName: () => "/lib.d.ts",
-    writeFile: () => undefined,
-    getCurrentDirectory: () => "/",
-    getCanonicalFileName: (fileName) => fileName,
-    useCaseSensitiveFileNames: () => true,
-    getNewLine: () => "\n",
-    fileExists: (fileName) => fileName === name,
-    readFile: () => undefined,
-  };
-  const program = ts.createProgram([name], options, host);
-  return { source: program.getSourceFile(name)!, checker: program.getTypeChecker() };
+function bind(text: string, file: string): SingleFileProgram {
+  return singleFileProgram(file.endsWith(".tsx") ? "/scan.tsx" : "/scan.ts", text);
 }
 
 const UNKNOWN = ["?"];
