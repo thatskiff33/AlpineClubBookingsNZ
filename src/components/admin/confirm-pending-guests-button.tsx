@@ -80,6 +80,30 @@ function uncapturedAnswer(paymentStatus: unknown): NotifyChoiceAnswer | null {
   return null;
 }
 
+/** The route's success answer, as far as the toast reads it. */
+type ConfirmedAnswer = { notifyChoiceHeld?: boolean; duplicateChargeRefunded?: boolean; message?: string };
+
+/**
+ * The toast for a success answer. #5470: "Confirm without emailing" governs
+ * only a charge this click started; the route says when it did not
+ * (`notifyChoiceHeld: false`). #5681: another payment settled the booking first
+ * (`duplicateChargeRefunded` is set), so that payment decided, and the route's
+ * `message` says what became of this charge; one not refunded (kept, or its
+ * refund failed) is for an admin to check, so it is a warning.
+ */
+function showConfirmedToast(
+  ok: ConfirmedAnswer,
+  { noEmails, choiceSentence }: { noEmails: boolean; choiceSentence: (answer: NotifyChoiceAnswer, held: unknown) => string | undefined },
+): void {
+  const settledByAnother = typeof ok.duplicateChargeRefunded === "boolean";
+  const confirmed = noEmails
+    ? "Pending guests confirmed. Emails are off for this booking, so nothing was sent."
+    : choiceSentence(settledByAnother ? "settled-by-another" : "settled", ok.notifyChoiceHeld) ?? "Pending guests confirmed.";
+  const shown = settledByAnother && ok.message ? `${confirmed} ${ok.message}` : confirmed;
+  if (ok.duplicateChargeRefunded === false) toast.warning(shown);
+  else toast.success(shown);
+}
+
 type PaymentRecoveryKind = "finalisation-pending" | "refund-pending" | "charge-returning";
 
 function isCancelledRefundRecovery(value: unknown): boolean {
@@ -193,24 +217,7 @@ export function ConfirmPendingGuestsButton({
         notifyMember === false ? notifyChoiceSentence(answer, typeof held === "boolean" ? held : undefined) : undefined;
 
       if (res.ok) {
-        // #5470: "Confirm without emailing" governs only a charge this click
-        // started; the route says when it did not (`notifyChoiceHeld: false`).
-        // #5681: another payment settled the booking first (`duplicateChargeRefunded`
-        // is set), so that payment decided, and the route's `message` says what
-        // became of this charge.
-        const ok = (await res.json().catch(() => ({}))) as {
-          notifyChoiceHeld?: boolean;
-          duplicateChargeRefunded?: boolean;
-          message?: string;
-        };
-        const settledByAnother = typeof ok.duplicateChargeRefunded === "boolean";
-        const confirmed = noEmails
-          ? "Pending guests confirmed. Emails are off for this booking, so nothing was sent."
-          : choiceSentence(settledByAnother ? "settled-by-another" : "settled", ok.notifyChoiceHeld) ?? "Pending guests confirmed.";
-        const shown = settledByAnother && ok.message ? `${confirmed} ${ok.message}` : confirmed;
-        // #5681: a duplicate charge that was not refunded (kept, or its refund failed) is for an admin to check.
-        if (ok.duplicateChargeRefunded === false) toast.warning(shown);
-        else toast.success(shown);
+        showConfirmedToast(await res.json().catch(() => ({})), { noEmails, choiceSentence });
         router.refresh();
         return;
       }
