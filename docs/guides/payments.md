@@ -49,9 +49,12 @@ integer cents and shown in the club's currency.
    two split the account credit applied to the booking, so no amount is on two
    lines. "Not returned" covers credit a cancellation tier kept, credit an
    officer kept beyond the policy, and older bookings cancelled before applied
-   credit was restored automatically. Net Collected already counts it. AI apps
-   (`list_payments`) and the diagnostics finance state do not carry the
-   not-returned figure.
+   credit was restored automatically. Net Collected already counts it. The
+   chip, the Settlement filter and the Settlement sort count what was given
+   back and do not count applied credit that was not returned, so a cancelled
+   payment whose only settlement is that credit shows "None", is listed under
+   the "None" filter and sorts at 0. AI apps (`list_payments`) and the
+   diagnostics finance state do not carry the not-returned figure.
 
 ### Find a payment
 

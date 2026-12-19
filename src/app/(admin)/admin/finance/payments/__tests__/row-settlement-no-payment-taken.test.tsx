@@ -213,6 +213,21 @@ describe("a cancelled booking's row shows the applied credit its cancellation di
     expect(row.getByText(/^Applied credit not returned:\s*\$31\.37$/)).toBeInTheDocument();
   });
 
+  // Kept credit is not something given back, so the chip, the Settlement filter
+  // and the Settlement sort do not count it: the chip stays "None" beside the line.
+  it("a cancelled row whose only settlement is kept credit shows the chip None beside the line", async () => {
+    const payment = () => bankPayment({ bookingStatus: "CANCELLED", capturedLedgerRows: 1, refundedAmountCents: 0, creditsApplied: applied(3_137) });
+    const body = await serviceBody(payment());
+    expect(body.data[0]).toMatchObject({ settlementKind: "none", keptAppliedCreditCents: 3_137 });
+    const noneFilter = await listAdminPayments(adminPaymentsQuerySchema(CLUB_FORMAT_TEST).parse({ settlement: "none" }));
+    expect(noneFilter.body.data).toHaveLength(1);
+
+    const row = await renderRow(payment());
+    const chip = row.getByText(/^None$/);
+    const line = row.getByText(/^Applied credit not returned:\s*\$31\.37$/);
+    expect(chip.closest("td")).toBe(line.closest("td"));
+  });
+
   it("CONTROL: a live booking's row keeps none, and shows no line", async () => {
     const payment = () => bankPayment({ bookingStatus: "CONFIRMED", capturedLedgerRows: 1, refundedAmountCents: 0, creditsApplied: applied(3_137) });
     const body = await serviceBody(payment());
