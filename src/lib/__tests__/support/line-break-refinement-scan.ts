@@ -23,7 +23,7 @@
  * before judging something else (a length, a required name) is left alone, and
  * a `.transform` is not a door at all.
  *
- * Names are resolved by the TypeScript binder (one single-file program per
+ * Names are resolved by the TypeScript binder (one `singleFileProgram` per
  * module, nothing type-checked), so a parameter or local that shadows a
  * module-level name is not mistaken for it.
  *
@@ -42,6 +42,7 @@
  * exists today; the first one gets a reasoned exemption in the census.
  */
 import ts from "typescript";
+import { singleFileProgram } from "./single-file-program";
 
 /** The one definition of the "no line breaks" test: the only place a walk may end on one. */
 export const LINE_BREAK_REFINEMENT_HOME = { file: "src/lib/zod-helpers.ts", name: "noCrlf" } as const;
@@ -176,31 +177,7 @@ export function scanLineBreakRefinements(sources: SchemaSources): LineBreakRefin
   const load = (file: string, text: string = sources.read(file)): Module => {
     let unit = modules.get(file);
     if (!unit) {
-      const source = ts.createSourceFile(
-        file,
-        text,
-        ts.ScriptTarget.Latest,
-        true,
-        /x$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-      );
-      // A program of this one file, with imports and the standard library left
-      // unresolved: enough for the binder to say which declaration a name reads.
-      const program = ts.createProgram({
-        rootNames: [file],
-        options: { noResolve: true, noLib: true, allowJs: true, jsx: ts.JsxEmit.Preserve },
-        host: {
-          getSourceFile: (name) => (name === file ? source : undefined),
-          getDefaultLibFileName: () => "lib.d.ts",
-          writeFile: () => undefined,
-          getCurrentDirectory: () => "",
-          getCanonicalFileName: (name) => name,
-          useCaseSensitiveFileNames: () => true,
-          getNewLine: () => "\n",
-          fileExists: (name) => name === file,
-          readFile: () => undefined,
-        },
-      });
-      unit = { file, source, checker: program.getTypeChecker() };
+      unit = { file, ...singleFileProgram(file, text) };
       modules.set(file, unit);
     }
     return unit;
