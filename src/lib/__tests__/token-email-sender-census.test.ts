@@ -16,10 +16,14 @@
  *   rendered HTML out of the logs, and its link never reaches a subject;
  * - every production reference to `sendEmail`, `sendToAdmins`,
  *   `sendAdminAlertTo` or `sendUnmuteableAdminAlert` is a direct call, apart
- *   from its declaration, an import, a re-export and `typeof` (#5635). The
- *   `TokenLink` type check reads a direct call's arguments; explicit type
- *   arguments, `.call`, `.apply`, `.bind`, an alias or the function passed as
- *   a value would skip it, and the types cannot refuse those. Tests, including
+ *   from its declaration, an import, a re-export and `typeof`, and no
+ *   production string is a sender's whole name (#5635). Explicit type
+ *   arguments (directly or on an alias), `.call` and `.apply` skip the type
+ *   check; `.bind`, an alias, the function passed as a value or a sender read
+ *   by a string key can, depending on how it is typed. The census refuses all
+ *   of these in production code under `src/` (tests are not scanned); the
+ *   types do not. A string key is refused when it is the sender's whole name
+ *   as a string; a key assembled at run time is not seen. Tests, including
  *   the type test, are not scanned: they mock and probe the senders.
  *
  * What it does not see, stated so nobody takes it for more than it is:
@@ -113,7 +117,7 @@ const NAMING_CLAUSE =
  * Every place `code` names a sender other than to call it directly (#5635).
  *
  * The `TokenLink` check reads the arguments of a direct call, so a sender
- * reached any other way skips it: `.call`, `.apply`, `.bind`, an alias, the
+ * reached any other way can skip it: `.call`, `.apply`, `.bind`, an alias, the
  * function passed as a value, or explicit type arguments, which override the
  * inference the check reads (`sendEmail<"waitlist-offer", EmailTemplateData>`).
  * Allowed: the name followed by `(`; its declaration (`function sendEmail`);
@@ -141,6 +145,27 @@ function nonCallSenderReferences(code: string): string[] {
     found.push(`${line}: ${lines[line - 1]!.trim()}`);
   }
   return found;
+}
+
+/** A sender's whole name as a quoted or template string. */
+const SENDER_NAME_STRING = new RegExp(
+  `(["'\`])(?:${TOKEN_CHECKED_SENDERS.join("|")})\\1`,
+  "g",
+);
+
+/**
+ * Every string in `code` that is a sender's whole name (#5635). Blanking
+ * strings hides a sender read by a string key from the rule above
+ * (`Reflect.get(email, "sendEmail").call(…)`), so this reads `code` with
+ * comments removed and strings kept. A key assembled at run time is not seen.
+ * Returns `line: text` for each string found.
+ */
+function senderNamesAsStrings(code: string): string[] {
+  const lines = code.split("\n");
+  return [...code.matchAll(SENDER_NAME_STRING)].map((match) => {
+    const line = code.slice(0, match.index ?? 0).split("\n").length;
+    return `${line}: ${lines[line - 1]!.trim()}`;
+  });
 }
 
 /**
@@ -259,6 +284,38 @@ describe("single-use email links are built in one place", () => {
     },
     CENSUS_TIMEOUT_MS,
   );
+
+  it(
+    "no production file names a sender in a string, so none is read by a string key",
+    () => {
+      const found = productionSourceFiles().flatMap((file) =>
+        senderNamesAsStrings(stripComments(readFileSync(file, "utf8"))).map(
+          (reference) => `${file}:${reference}`,
+        ),
+      );
+      expect(found).toEqual([]);
+    },
+    CENSUS_TIMEOUT_MS,
+  );
+
+  it("refuses a sender's name as a string, and allows prose and other strings", () => {
+    for (const sample of [
+      'void Reflect.get(email, "sendEmail").call(undefined, options);',
+      "void email['sendToAdmins'].call(undefined, input);",
+      "const key = `sendAdminAlertTo`;",
+      'const pick = { sendUnmuteableAdminAlert: email["sendUnmuteableAdminAlert"] };',
+    ]) {
+      expect(senderNamesAsStrings(sample), sample).toHaveLength(1);
+    }
+    for (const sample of [
+      'logger.warn("sendEmail failed");',
+      'const flag = "sendEmailFlag";',
+      "await sendEmail({ to, subject, html });",
+      'const text = `${sendEmail}`;',
+    ]) {
+      expect(senderNamesAsStrings(sample), sample).toEqual([]);
+    }
+  });
 
   it("refuses each indirect way of reaching a sender, and allows the direct forms", () => {
     const link = 'templateName: "waitlist-offer", templateData: { resetUrl }';

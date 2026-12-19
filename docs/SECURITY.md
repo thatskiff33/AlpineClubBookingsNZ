@@ -1299,11 +1299,12 @@ What this does not cover:
   invisible to the brand. That includes `const wide: EmailTemplateData = { resetUrl }`,
   `{ link: flag ? resetUrl : fallbackString }`, and a template literal holding
   the link.
-- A sender reached other than by a direct call skips the type check: explicit
-  type arguments (`sendEmail<"waitlist-offer", EmailTemplateData>`), `.call`,
-  `.apply`, `.bind`, an alias, or the function passed as a value. The census
-  refuses each in production code under `src/` (tests are not scanned); the
-  types do not.
+- Explicit type arguments (directly or on an alias), `.call` and `.apply` skip
+  the type check; `.bind`, an alias, the function passed as a value or a sender
+  read by a string key can, depending on how it is typed. The census refuses
+  all of these in production code under `src/` (tests are not scanned); the
+  types do not. A string key is refused when it is the sender's whole name as a
+  string; a key assembled at run time is not seen.
 - The census reads tracked files (`git ls-files src`), so a new file is seen
   once it is added to git; CI always sees committed files. `scripts/` and
   `e2e/` are not scanned; neither calls a sender today
