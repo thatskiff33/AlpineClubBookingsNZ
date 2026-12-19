@@ -151,6 +151,7 @@ describe("/admin/finance/payments status badge asks the rule for a live booking 
     expect(screen.getAllByText("No payment has been taken for this booking.").length).toBeGreaterThan(0);
     expect(screen.queryByText(/Refunded to Card/)).not.toBeInTheDocument();
     expect(screen.queryByText("Returned to the original payment method.")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Card refund:/)).not.toBeInTheDocument();
   });
 
   it("control: the same live row keeps its refund badge when a payment was taken", async () => {
@@ -158,6 +159,7 @@ describe("/admin/finance/payments status badge asks the rule for a live booking 
 
     expect(screen.getAllByText("Partially Refunded to Card").length).toBeGreaterThan(0);
     expect(screen.queryByText("No Payment Taken")).not.toBeInTheDocument();
+    expect(screen.getAllByText(/Card refund:\s*\$20\.00/).length).toBeGreaterThan(0);
   });
 });
 

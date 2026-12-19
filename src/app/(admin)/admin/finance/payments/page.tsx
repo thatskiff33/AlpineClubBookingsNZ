@@ -1384,7 +1384,7 @@ export default function PaymentsPage() {
                       })()}
                       {p.refundedAmountCents > 0 || settlement.restoredAppliedCreditCents > 0 ? (
                         <div className="space-y-1 text-xs text-muted-foreground">
-                        {settlement.refundToOriginalMethodCents > 0 && (
+                        {p.paymentTaken && settlement.refundToOriginalMethodCents > 0 && (
                           <p className="tabular-nums">Card refund: {formatCents(settlement.refundToOriginalMethodCents, format)}</p>
                         )}
                         {settlement.accountCreditCents > 0 && (

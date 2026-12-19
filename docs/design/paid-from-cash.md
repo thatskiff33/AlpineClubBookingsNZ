@@ -94,7 +94,8 @@ helpers and count each obligation once. The deduction order is:
    settled wholly by account credit (a $0 payment) and a never-paid Internet
    Banking payment a Xero credit note moved to "partially refunded" (#3924).
    A live booking holding that never-paid payment is badged "No Payment
-   Taken", never "Refunded to Card"; a live booking's other statuses claim
+   Taken", never "Refunded to Card", and the finance payments list prints no
+   "Card refund" line under it; a live booking's other statuses claim
    no refund and read as before. All three surfaces that show the badge
    supply the answer from this rule: the booking page, the finance payments
    page (its list service, from the capture evidence it already loads for
