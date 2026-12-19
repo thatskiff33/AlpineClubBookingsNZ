@@ -865,11 +865,20 @@ describe("booking finance state: the booking LIFECYCLE (#2377)", () => {
     // to PARTIALLY_REFUNDED has no captured ledger row.
     const neverPaid = { amountCents: 10_000, refundedAmountCents: 4_000, status: "PARTIALLY_REFUNDED", source: "INTERNET_BANKING" };
     setup({ booking: { finalPriceCents: 10_000, status: "CANCELLED" }, payment: neverPaid });
-    expect((await readRow()).payment_display_label).toBe("Cancelled - No Payment Taken");
+    const neverPaidRow = await readRow();
+    expect(neverPaidRow.payment_display_label).toBe("Cancelled - No Payment Taken");
+    // ALP-1008: the stored mirror stays, and money returned is 0 when none was taken.
+    expect(neverPaidRow.refunded_amount_cents).toBe(4_000);
+    expect(neverPaidRow.refunded_returned_cents).toBe(0);
+    expect(neverPaidRow.payment_taken).toBe(false);
 
     // CONTROL: the same payment with a captured ledger row was paid and partly refunded.
     setup({ booking: { finalPriceCents: 10_000, status: "CANCELLED" }, payment: { ...neverPaid, capturedLedgerRows: 1 } });
-    expect((await readRow()).payment_display_label).toBe("Partially Refunded to Card");
+    const paidRow = await readRow();
+    expect(paidRow.payment_display_label).toBe("Partially Refunded to Card");
+    expect(paidRow.refunded_amount_cents).toBe(4_000);
+    expect(paidRow.refunded_returned_cents).toBe(4_000);
+    expect(paidRow.payment_taken).toBe(true);
 
     // CONTROL: a card payment the cancellation policy kept in full.
     setup({ booking: { finalPriceCents: 10_000, status: "CANCELLED" }, payment: { amountCents: 10_000, status: "SUCCEEDED" } });
