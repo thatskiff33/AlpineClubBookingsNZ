@@ -155,9 +155,9 @@ state the assumption in the PR and the ready comment.
 ## Writing in the open
 
 This repository is **public**. Every issue, pull request, comment, commit
-message and changelog fragment is world-readable, permanent, and outlives the
-run that wrote it. Before posting anything, check it carries none of the
-following:
+(its message and its author and committer email) and changelog fragment is
+world-readable, permanent, and outlives the run that wrote it. Before posting
+anything, check it carries none of the following:
 
 - **Infrastructure detail from any deployment** — hostnames, IP addresses,
   ports, usernames, service or container names, directory layouts, or which

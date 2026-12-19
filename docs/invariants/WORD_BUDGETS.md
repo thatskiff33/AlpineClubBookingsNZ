@@ -182,7 +182,7 @@ row per page:
 | File | Ceiling |
 | --- | ---: |
 | `docs/agents/CODEX_PROMPTS.md` | 1050 |
-| `docs/agents/CODEX_WORKFLOW.md` | 2450 |
+| `docs/agents/CODEX_WORKFLOW.md` | 2510 |
 | `docs/agents/COORDINATION.md` | 2400 |
 | `docs/agents/DATASET_RESET_INVENTORY.md` | 750 |
 | `docs/agents/EPIC_PLAYBOOK.md` | 3150 |

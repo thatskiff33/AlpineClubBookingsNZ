@@ -337,6 +337,58 @@ add a justified carve-out to `knip.jsonc` rather than deleting live code:
   exports, Next/NextAuth convention exports, type-only exports, e2e test-seam
   helpers) are recorded in issue #1129 / PR #1178.
 
+## Commit under your GitHub noreply address
+
+This repository is public. Every commit publishes its author and committer
+email, and history here is never rewritten, so an address on a merged commit
+stays public for good. The required `Secret scan (gitleaks)` check therefore
+refuses a pull request that adds any commit, merge commits included, whose
+author or committer email is not a GitHub noreply address: one ending in
+`@users.noreply.github.com`, or exactly `noreply@github.com`, which GitHub
+itself uses on commits it makes. Applying this to every contributor, not only
+to agents, was the choice of the lane that added the check (ALP-1007), not an
+owner decision.
+
+Your noreply address is on GitHub under Settings > Emails. Set it for this
+clone:
+
+```bash
+git config user.email '<id>+<login>@users.noreply.github.com'
+```
+
+Commits made on GitHub's website (merging, or its "Update branch" button) use
+the email your GitHub account commits with, which is set on the same page.
+
+To have a commit under another address refused on your machine, by the same
+rule CI uses, install the hook the agents' sandboxes install. It replaces any
+existing hooks of these three names:
+
+```bash
+hooks_dir="$(git rev-parse --git-path hooks)"
+for hook in pre-commit pre-merge-commit prepare-commit-msg; do
+  cp scripts/ci/commit-identity-hook.sh "$hooks_dir/$hook" && chmod +x "$hooks_dir/$hook"
+done
+```
+
+To run the CI check on your branch before you push:
+
+```bash
+PR_BASE_SHA="$(git rev-parse origin/main)" PR_HEAD_SHA="$(git rev-parse HEAD)" PR_BASE_REF=main \
+  bash scripts/ci/check-pr-commit-identity.sh
+```
+
+If the check fails:
+
+- **Not yet pushed:** set the noreply address, then make the commits again
+  under it. For the last commit, `git commit --amend --reset-author --no-edit`.
+- **Already pushed:** a pushed branch is never rewritten here, by force-push or
+  any other route (`AGENTS.md` "Safety"). Build the change again on a fresh
+  branch from the base, under the noreply address, and open a new pull request
+  from it.
+
+The check lists each failing commit by short SHA and subject, and never prints
+the address: this repository's Actions logs are public too.
+
 ## Pull Requests
 
 For public contributions:
@@ -393,7 +445,7 @@ the owner's checklist for rebuilding it.
 | `Static analysis gate` | applied | `ci.yml` → `static-analysis` | Semgrep: four registry packs **plus** `.semgrep/rules/**` and their fixtures |
 | `Playwright E2E` | applied | `e2e.yml` → `playwright` | the browser suite: runs the accessibility fixture contract (`test:e2e:a11y-fixture`) before shard 1, runs shard 1 and fails closed unless `E2E shard (2/4)`, `(3/4)` and `(4/4)` pass (#4397; four shards since #5671) |
 | `E2E multi-lodge` | applied | `e2e.yml` → `multi-lodge` | the multi-lodge browser suite (#4397: waits for the run's image and database in a step, never `needs:`) |
-| `Secret scan (gitleaks)` | applied | `ci.yml` → `secret-scan` | on a pull request, the commits it adds (merge commits included) and the checked-out tree; on every push, `main`'s whole history and the tree (#2686, #5673). A step-level skip of the history scan on a pull request; the job always reports a real result |
+| `Secret scan (gitleaks)` | applied | `ci.yml` → `secret-scan` | on a pull request, the commits it adds (merge commits included) and the checked-out tree; on every push, `main`'s whole history and the tree (#2686, #5673). A step-level skip of the history scan on a pull request; the job always reports a real result. On a pull request it also refuses any added commit, merge commits included, whose author or committer email is not a GitHub noreply address (ALP-1007, `scripts/ci/check-pr-commit-identity.sh`; see [Commit under your GitHub noreply address](#commit-under-your-github-noreply-address)) |
 | `Image security gate (Trivy CRITICAL)` | applied | `ci.yml` → `docker-image-security` | CRITICAL image vulnerabilities. HIGH stays advisory (#2686). On a pull request it builds and scans only when dependencies, `patches/`, the Dockerfile, a compose file, `.dockerignore`, `.trivyignore` or the workflow changed; every push scans (#4425, owner decision). The same job checks that the browser bundle carries the version and not the nonce seed, so a change to `next.config.ts`, `src/instrumentation-client.ts`, `src/lib/app-version.ts` or the release-nonce modules also builds it on a pull request (#5262). The full list is `CHANGE_SCOPES.image` in `scripts/ci/change-scope.mjs` |
 | `Dependency audit` | applied | `ci.yml` → `dependency-audit` | `pnpm audit --audit-level=high`. Split out of `verify` (#2946), where a failing audit skipped lint, the ratchet, `prisma generate`, typecheck, knip, `pnpm test` and the build on every branch (#2945) |
 

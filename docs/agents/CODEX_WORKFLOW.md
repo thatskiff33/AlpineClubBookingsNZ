@@ -256,6 +256,13 @@ generates Prisma with a placeholder database URL. A failed Node download stops
 setup before extraction. The provider must put `SETUP_TOOL_DIR/bin` on `PATH`;
 the fallback archive targets Linux x86-64.
 
+Setup first pins the agents' GitHub noreply identity at worktree scope, which
+outranks a later repository-level write, and installs
+`scripts/ci/commit-identity-hook.sh` to refuse a commit under another address
+(ALP-1007; the config's header has the detail). A branch already pushed under
+another address is rebuilt on a fresh branch, never rewritten
+([`CONTRIBUTING.md`](../../CONTRIBUTING.md#commit-under-your-github-noreply-address)).
+
 The orchestrator remains responsible for local validation in `AGENTS.md`;
 PR CI owns the full unit suite, build,
 migration and E2E gates before merge. What a Sekreton lane owns on GitHub, from
