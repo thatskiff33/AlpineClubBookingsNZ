@@ -3,6 +3,8 @@ import {
   EXIF_APP1_PREFIX,
   orientationOnlyExif,
   readExifOrientation,
+  type FileStartReading,
+  type ImageDimensions,
   type OrientationReading,
 } from "@/lib/image-metadata-exif";
 
@@ -11,13 +13,16 @@ import {
  * `@/lib/image-metadata` (#2242; #5244 split it out, made it keep the EXIF
  * Orientation and accept `FF` fill bytes before a marker). Returns the cleaned
  * bytes, or `null` when the structure cannot be walked with confidence, and the
- * caller refuses the upload.
+ * caller refuses the upload. The readers of what the cleaner keeps, a photo's
+ * rotation and its width and height, live here too, on the same walk.
  */
+
+/** A length-prefixed segment, from its `FF` to `end`. */
+type JpegSegment = { kind: "segment"; marker: number; start: number; end: number };
 
 /** One step of a JPEG's marker walk: what sits at an offset. */
 type JpegMarker =
-  /** A length-prefixed segment, from its `FF` to `end`. */
-  | { kind: "segment"; marker: number; start: number; end: number }
+  | JpegSegment
   /** Start of scan: entropy-coded picture data follows its header. */
   | { kind: "scan"; start: number }
   /** End of image. */
@@ -28,9 +33,13 @@ type JpegMarker =
   | { kind: "truncated" };
 
 /**
- * The marker at `offset` (#5360): the one step rule `stripJpegMetadata` and
- * `readJpegOrientation` both walk by. Any run of `FF` fill bytes may precede a
- * marker (T.81 §B.1.1.2); `start` is the last of them, so the fill is dropped.
+ * The marker at `offset` (#5360): the one step rule every walk of a JPEG's
+ * segments goes by: `stripJpegMetadata` (the cleaner) and, through
+ * `readBeforeFirstScan`, `readJpegOrientation` (the rotation) and
+ * `readJpegFrameSize` (the width and height, #5669). A new walk of a JPEG's
+ * segments belongs in this file, on this rule. Any run of `FF` fill bytes may
+ * precede a marker (T.81 §B.1.1.2); `start` is the last of them, so the fill
+ * is dropped.
  */
 function jpegMarkerAt(bytes: Buffer, offset: number): JpegMarker {
   if (offset + 2 > bytes.length) return { kind: "truncated" };
@@ -53,8 +62,34 @@ function jpegMarkerAt(bytes: Buffer, offset: number): JpegMarker {
   return { kind: "segment", marker, start, end };
 }
 
+/** Whether `bytes` open with the start-of-image marker every walk begins after. */
+function startsWithJpegSoi(bytes: Buffer): boolean {
+  return bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xd8;
+}
+
+/** Start-of-frame markers (SOF0-SOF15): `C0`-`CF` bar DHT, JPG and DAC. */
+function isJpegFrameHeader(marker: number): boolean {
+  return marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+}
+
+/**
+ * The width and height a frame header declares: `undefined` for any other
+ * segment, `null` for a frame header too short to hold a size. One reading for
+ * the size reader and the cleaner, which refuses a frame header with no size
+ * here and keeps a scan only behind one that has.
+ */
+function jpegFrameSize(bytes: Buffer, segment: JpegSegment): ImageDimensions | null | undefined {
+  if (!isJpegFrameHeader(segment.marker)) return undefined;
+  // Marker (2), length (2), sample precision (1), then height and width.
+  if (segment.end < segment.start + 9) return null;
+  return {
+    width: bytes.readUInt16BE(segment.start + 7),
+    height: bytes.readUInt16BE(segment.start + 5),
+  };
+}
+
 /** The TIFF data of an EXIF APP1 segment, or `null` for any other segment. */
-function jpegExifTiff(bytes: Buffer, segment: { marker: number; start: number; end: number }): Buffer | null {
+function jpegExifTiff(bytes: Buffer, segment: JpegSegment): Buffer | null {
   return segment.marker === 0xe1 &&
     bytes.toString("latin1", segment.start + 4, segment.start + 10) === EXIF_APP1_PREFIX
     ? bytes.subarray(segment.start + 10, segment.end)
@@ -74,16 +109,20 @@ function jpegExifTiff(bytes: Buffer, segment: { marker: number; start: number; e
  * holding only its Orientation, so a phone portrait keeps its rotation; `FF`
  * fill bytes before a marker are accepted and dropped. Fail-CLOSED: bytes come back
  * ONLY on the primary-EOI-terminated path; any malformed/nonstandard structure
- * returns `null` so the caller refuses the upload.
+ * returns `null` so the caller refuses the upload. That includes a scan with no
+ * frame header ahead of it and a frame header too short to hold a size
+ * (#5669), neither of which is a picture: `readJpegFrameSize` stops at both
+ * with no size, and a frame header kept from beyond them would go unmeasured.
  */
 export function stripJpegMetadata(bytes: Buffer): Buffer | null {
-  if (bytes.length < 2 || bytes[0] !== 0xff || bytes[1] !== 0xd8)
-    return null;
+  if (!startsWithJpegSoi(bytes)) return null;
   const kept: Buffer[] = [bytes.subarray(0, 2)]; // SOI
   let offset = 2;
   // Whether the EXIF APP1 that counts has been passed: the first one, before
   // the first scan.
   let exifDecided = false;
+  // Whether a frame header (SOFn) has been passed: a scan needs one before it.
+  let frameSeen = false;
   for (;;) {
     const step = jpegMarkerAt(bytes, offset);
     if (step.kind === "truncated" || step.kind === "unwalkable") return null; // fail-closed
@@ -101,6 +140,9 @@ export function stripJpegMetadata(bytes: Buffer): Buffer | null {
       // real marker (an 0xff not part of 0xff00 byte-stuffing or an RSTn
       // 0xd0-0xd7), then continue so a following EOI truncates any trailer and a
       // following scan (progressive JPEG) is handled normally.
+      // A scan before any frame header is not a picture, and the size reader
+      // stops here: a frame header kept from beyond it would go unmeasured.
+      if (!frameSeen) return null;
       exifDecided = true;
       if (step.start + 4 > bytes.length) return null;
       const sosLen = bytes.readUInt16BE(step.start + 2);
@@ -124,6 +166,11 @@ export function stripJpegMetadata(bytes: Buffer): Buffer | null {
 
     // Length-prefixed marker segment (APPn, COM, DQT, DHT, SOFn, DRI, …).
     const { marker, start, end } = step;
+    const frameSize = jpegFrameSize(bytes, step);
+    // The size reader gives no size at such a frame header, so nothing behind
+    // it is kept either.
+    if (frameSize === null) return null;
+    if (frameSize) frameSeen = true;
     const segLen = end - start - 2;
     // Allow-list, not deny-list: metadata lives across many APPn markers (APP1
     // EXIF/XMP, APP13 IPTC/Photoshop, APP12 Ducky, vendor APP3-APP11), any of
@@ -178,23 +225,47 @@ function jpegOrientationSegment(orientation: number): Buffer {
 }
 
 /**
- * The Orientation a JPEG displays with: that of its first EXIF APP1 before the
- * first scan, the one `stripJpegMetadata` keeps (#5360), walked by the same
- * `jpegMarkerAt`. Only the start of the file is needed; `"not-reached"` when
- * `bytes` end before that walk does. `null` for none, or a structure it cannot
- * walk.
+ * Walks the segments ahead of a JPEG's first scan, by `jpegMarkerAt`, to the
+ * first one `read` answers for (anything but `undefined`): the one walk under
+ * `readJpegOrientation` and `readJpegFrameSize`, so both stop where the
+ * cleaner would. Only the start of the file is needed: `"not-reached"` when
+ * `bytes` end before the walk does. `null` when a scan, the end of the image
+ * or a structure the cleaner refuses comes first; there is no resync past it.
  */
-export function readJpegOrientation(bytes: Buffer): OrientationReading {
-  if (bytes.length < 2 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
+function readBeforeFirstScan<T>(
+  bytes: Buffer,
+  read: (segment: JpegSegment) => T | null | undefined,
+): FileStartReading<T> {
+  if (!startsWithJpegSoi(bytes)) return null;
   let offset = 2;
   for (;;) {
     const step = jpegMarkerAt(bytes, offset);
     if (step.kind === "truncated") return "not-reached";
-    // A scan, the end of the image or a structure the cleaner refuses: no
-    // EXIF before it that counts.
     if (step.kind !== "segment") return null;
-    const exifTiff = jpegExifTiff(bytes, step);
-    if (exifTiff) return readExifOrientation(exifTiff);
+    const value = read(step);
+    if (value !== undefined) return value;
     offset = step.end;
   }
+}
+
+/**
+ * The Orientation a JPEG displays with: that of its first EXIF APP1 before the
+ * first scan, the one `stripJpegMetadata` keeps (#5360), found by
+ * `readBeforeFirstScan`. `null` for none, or a structure it cannot walk.
+ */
+export function readJpegOrientation(bytes: Buffer): OrientationReading {
+  return readBeforeFirstScan(bytes, (segment) => {
+    const exifTiff = jpegExifTiff(bytes, segment);
+    return exifTiff ? readExifOrientation(exifTiff) : undefined;
+  });
+}
+
+/**
+ * The stored width and height of a JPEG (#5669): those of its first frame
+ * header before the first scan, found by `readBeforeFirstScan`, so a size is
+ * only read from a part of the file the cleaner can walk too. `null` for none,
+ * a structure it cannot walk, or a frame header too short to hold a size.
+ */
+export function readJpegFrameSize(bytes: Buffer): FileStartReading<ImageDimensions> {
+  return readBeforeFirstScan(bytes, (segment) => jpegFrameSize(bytes, segment));
 }

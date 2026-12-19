@@ -42,12 +42,26 @@ export function readExifOrientation(tiff: Buffer): number | null {
 }
 
 /**
- * What a format's Orientation reader found in the bytes it was given (#5360):
- * the Orientation (2-8), `null` for upright or none, or `"not-reached"` when
- * the bytes end before the reader could tell — a caller holding only the start
- * of a file then reads more.
+ * What a reader found in the bytes it was given, which may be only the start
+ * of a file: its value, `null` for none, or `"not-reached"` when the bytes end
+ * before the reader could tell — a caller holding only the start of a file
+ * then reads more. The one shape of that answer, for an Orientation (#5360)
+ * and for a JPEG's width and height (#5669).
  */
-export type OrientationReading = number | null | "not-reached";
+export type FileStartReading<T> = T | null | "not-reached";
+
+/**
+ * A picture's width and height in pixels. Defined beside `FileStartReading`,
+ * below every format's reader, so the JPEG size reader and `image-metadata`
+ * name one type without importing each other for it.
+ */
+export type ImageDimensions = { width: number; height: number };
+
+/**
+ * What a format's Orientation reader found (#5360): the Orientation (2-8), or
+ * `null` for upright or none.
+ */
+export type OrientationReading = FileStartReading<number>;
 
 /**
  * Whether an Orientation turns the picture a quarter turn, so it displays with

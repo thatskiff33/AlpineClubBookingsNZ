@@ -28,5 +28,7 @@ describe("the age-up real-database proof stays wired into CI (#5190)", () => {
     expect(suite).toContain("a voided top-up is named, not raised again");
     expect(suite).toContain("the unique key refuses a second adjustment for one member and season");
     expect(suite).toContain("two credit workers on one adjustment grant one credit lot");
+    // #5667: the case that runs the whole club with another suite's member in the database.
+    expect(suite).toContain("a member another suite left behind raises an exception in the whole-club run");
   });
 });

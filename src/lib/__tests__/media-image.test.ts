@@ -21,6 +21,7 @@ import {
 } from "@/lib/media-image";
 import { MAX_WEBP_CHUNK_HOPS } from "@/lib/image-metadata-webp";
 import { orientationOnlyExif } from "@/lib/image-metadata-exif";
+import { readJpegFrameSize } from "@/lib/image-metadata-jpeg";
 
 function buildPng(width: number, height: number): Buffer {
   const buf = Buffer.alloc(33);
@@ -992,6 +993,194 @@ describe("stripImageMetadata", () => {
       expect(result.ok, contentType).toBe(false);
       expect(result.bytes.equals(garbage)).toBe(true);
     }
+  });
+});
+
+// The size reader finds the frame header by the cleaner's own segment walk
+// (#5669), so a recorded size always describes a file the cleaner would keep.
+describe("extractImageDimensions — a JPEG, by the cleaner's segment walk (#5669)", () => {
+  const SOI = Buffer.from([0xff, 0xd8]);
+  const EOI = Buffer.from([0xff, 0xd9]);
+  const FILL = Buffer.from([0xff, 0xff, 0xff]);
+
+  it("reads the size of a JPEG with FF fill bytes before its markers, as the cleaner keeps it", async () => {
+    const photo = await sharp({ create: { width: 6, height: 4, channels: 3, background: "red" } }).jpeg().toBuffer();
+    const frame = photo.indexOf(Buffer.from([0xff, 0xc0]));
+    expect(frame).toBeGreaterThan(2);
+    const bytes = Buffer.concat([SOI, FILL, photo.subarray(2, frame), FILL, photo.subarray(frame)]);
+    // sharp is the independent oracle: the fill is legal and the picture is 6x4.
+    expect(await sharp(bytes).metadata()).toMatchObject({ width: 6, height: 4 });
+
+    const cleaned = stripImageMetadata(bytes, "image/jpeg");
+    expect(cleaned.ok).toBe(true);
+    expect(cleaned.bytes.equals(photo)).toBe(true);
+    expect(extractImageDimensions(bytes, "image/jpeg")).toEqual({ width: 6, height: 4 });
+    expect(extractImageDimensions(cleaned.bytes, "image/jpeg")).toEqual({ width: 6, height: 4 });
+  });
+
+  // No resync: where the walk stops, the cleaner refuses the file, and no size
+  // is read from beyond that point.
+  it.each([
+    ["a byte that is not a marker", Buffer.from([0x00])],
+    ["a marker that carries no length", Buffer.from([0xff, 0x01])],
+    ["a restart marker outside a scan", Buffer.from([0xff, 0xd0])],
+  ])("finds no size past %s, in a file the cleaner refuses", (_name, stray) => {
+    const bytes = Buffer.concat([SOI, stray, JPEG_SOF0, JPEG_SOS_EOI]);
+
+    expect(stripImageMetadata(bytes, "image/jpeg").ok).toBe(false);
+    expect(extractImageDimensions(bytes, "image/jpeg")).toBeNull();
+    // Final, not a reason to read more of the file: the gallery would read
+    // up to 1 MB more of such a photo each time, for nothing.
+    expect(measureImageStart(bytes, "image/jpeg")).toEqual({ dimensions: null, complete: true });
+  });
+
+  // Every kind of frame header counts, and a Huffman table (`C4`), which sits
+  // among them in the marker range, does not.
+  it("reads a progressive JPEG's frame header, and steps over a Huffman table ahead of one", async () => {
+    const progressive = await sharp({ create: { width: 6, height: 4, channels: 3, background: "red" } })
+      .jpeg({ progressive: true })
+      .toBuffer();
+    expect(progressive.includes(Buffer.from([0xff, 0xc2]))).toBe(true);
+    const huffmanFirst = Buffer.concat([SOI, jpegAppSegment(0xc4, Buffer.from([8, 0, 99, 0, 99, 0])), JPEG_SOF0, JPEG_SOS_EOI]);
+
+    expect(extractImageDimensions(progressive, "image/jpeg")).toEqual({ width: 6, height: 4 });
+    expect(extractImageDimensions(huffmanFirst, "image/jpeg")).toEqual({ width: 16, height: 16 });
+  });
+
+  // The table is written out, not built from the reader's own rule: `C0`-`CF`
+  // are the sixteen frame-header markers bar three that share the range, the
+  // Huffman table (`C4`), the reserved `C8` and the arithmetic conditioning
+  // table (`CC`) (T.81 table B.1). Those three are stepped over to the frame
+  // header that follows.
+  it.each([
+    ["C0", "frame header"],
+    ["C1", "frame header"],
+    ["C2", "frame header"],
+    ["C3", "frame header"],
+    ["C4", "stepped over"],
+    ["C5", "frame header"],
+    ["C6", "frame header"],
+    ["C7", "frame header"],
+    ["C8", "stepped over"],
+    ["C9", "frame header"],
+    ["CA", "frame header"],
+    ["CB", "frame header"],
+    ["CC", "stepped over"],
+    ["CD", "frame header"],
+    ["CE", "frame header"],
+    ["CF", "frame header"],
+  ] as const)("marker FF %s ahead of a 16x16 frame header is: %s", (marker, kind) => {
+    // Precision, then a height of 200 and a width of 300, as a frame header lays them out.
+    const segment = jpegAppSegment(Number.parseInt(marker, 16), Buffer.from([8, 0x00, 0xc8, 0x01, 0x2c, 1, 1, 0x11, 0]));
+    const bytes = Buffer.concat([SOI, segment, JPEG_SOF0, JPEG_SOS_EOI]);
+
+    expect(readJpegFrameSize(bytes)).toEqual(
+      kind === "frame header" ? { width: 300, height: 200 } : { width: 16, height: 16 },
+    );
+  });
+
+  it("finds no size in a frame header too short to hold one", () => {
+    const shortFrame = Buffer.from([0xff, 0xc0, 0x00, 0x02]);
+
+    expect(extractImageDimensions(Buffer.concat([SOI, shortFrame, JPEG_SOS_EOI]), "image/jpeg")).toBeNull();
+  });
+
+  // The width's second byte is the last a size needs: precision, two bytes of
+  // height, two of width, after the two length bytes. One byte short, that byte
+  // would be the next marker's `FF`, outside the frame header.
+  it("reads a size from the shortest frame header that holds one, and none from one a byte shorter", () => {
+    const holdsASize = jpegAppSegment(0xc0, Buffer.from([8, 0x00, 0xc8, 0x01, 0x2c]));
+    const oneByteShort = jpegAppSegment(0xc0, Buffer.from([8, 0x00, 0xc8, 0x01]));
+    expect([holdsASize.readUInt16BE(2), oneByteShort.readUInt16BE(2)]).toEqual([7, 6]);
+
+    expect(readJpegFrameSize(Buffer.concat([SOI, holdsASize, JPEG_SOS_EOI]))).toEqual({ width: 300, height: 200 });
+    expect(readJpegFrameSize(Buffer.concat([SOI, oneByteShort, JPEG_SOS_EOI]))).toBeNull();
+    // The cleaner goes by the same reading: it keeps only a frame header the
+    // size reader can measure.
+    expect(stripImageMetadata(Buffer.concat([SOI, holdsASize, JPEG_SOS_EOI]), "image/jpeg").ok).toBe(true);
+    expect(stripImageMetadata(Buffer.concat([SOI, oneByteShort, JPEG_SOS_EOI]), "image/jpeg").ok).toBe(false);
+  });
+
+  // The size read ends at the first scan or end of image, as the search for an
+  // Orientation does: a frame header beyond either is not this picture's.
+  it.each([
+    ["a scan and the end of the image", Buffer.from([0xff, 0xda, 0x00, 0x02, 0x01, 0x77, 0xff, 0xd9])],
+    ["a scan header alone", Buffer.from([0xff, 0xda, 0x00, 0x02])],
+    ["the end of the image", EOI],
+  ])("finds no size in a frame header that follows %s", (_name, before) => {
+    const bytes = Buffer.concat([SOI, before, JPEG_SOF0]);
+
+    expect(readJpegFrameSize(bytes)).toBeNull();
+    expect(measureImageStart(bytes, "image/jpeg")).toEqual({ dimensions: null, complete: true });
+  });
+
+  // Before #5669 the size reader searched on past a scan, so the member-photo
+  // size check measured a frame header behind one. It no longer does, so the
+  // cleaner must not keep such a file: a frame header it kept from beyond the
+  // scan would be stored unmeasured.
+  it("refuses a JPEG whose first scan or frame header gives the size reader no size, however large the frame behind it", async () => {
+    const scan = Buffer.from([0xff, 0xda, 0x00, 0x02, 0x01, 0x77]);
+    const hugeFrame = jpegAppSegment(0xc0, Buffer.from([8, 0xff, 0xff, 0xff, 0xff, 1, 1, 0x11, 0]));
+    const scanFirst = Buffer.concat([SOI, scan, hugeFrame, scan, EOI]);
+    // The size reader also stops, with no size, at a frame header too short
+    // to hold one, so the cleaner keeps nothing from behind that either.
+    const shortFrame = Buffer.from([0xff, 0xc0, 0x00, 0x02]);
+    const shortFrameThenScan = Buffer.concat([SOI, shortFrame, scan, hugeFrame, scan, EOI]);
+    const shortFrameThenFrame = Buffer.concat([SOI, shortFrame, hugeFrame, scan, EOI]);
+
+    for (const bytes of [scanFirst, shortFrameThenScan, shortFrameThenFrame]) {
+      expect(extractImageDimensions(bytes, "image/jpeg")).toBeNull();
+      expect(stripImageMetadata(bytes, "image/jpeg").ok).toBe(false);
+    }
+    // The same segments in a picture's order are kept, and measured.
+    const frameFirst = Buffer.concat([SOI, hugeFrame, scan, EOI]);
+    expect(stripImageMetadata(frameFirst, "image/jpeg").ok).toBe(true);
+    expect(extractImageDimensions(frameFirst, "image/jpeg")).toEqual({ width: 65535, height: 65535 });
+
+    // sharp is the independent oracle that nothing readable is refused: a real
+    // photo with its frame header moved behind its first scan is not a picture.
+    const photo = await sharp({ create: { width: 6, height: 4, channels: 3, background: "red" } }).jpeg().toBuffer();
+    const frame = photo.indexOf(Buffer.from([0xff, 0xc0]));
+    const frameEnd = frame + 2 + photo.readUInt16BE(frame + 2);
+    const moved = Buffer.concat([photo.subarray(0, frame), photo.subarray(frameEnd, -2), photo.subarray(frame, frameEnd), EOI]);
+    await expect(sharp(moved).metadata()).rejects.toThrow();
+    expect(stripImageMetadata(moved, "image/jpeg").ok).toBe(false);
+    expect(stripImageMetadata(photo, "image/jpeg").ok).toBe(true);
+  });
+
+  // `measureImageStart` wraps the size read in a try, so only a direct call
+  // shows a read past the end of the bytes.
+  it("reads every cut-off start and corrupted byte of a JPEG without throwing", async () => {
+    const photo = await sharp({ create: { width: 6, height: 4, channels: 3, background: "red" } })
+      .withMetadata({ orientation: 6 })
+      .jpeg()
+      .toBuffer();
+    const frame = photo.indexOf(Buffer.from([0xff, 0xc0]));
+    const frameEnd = frame + 2 + photo.readUInt16BE(frame + 2);
+
+    for (let length = 0; length <= photo.length; length += 1) {
+      const expected = length < 2 ? null : length < frameEnd ? "not-reached" : { width: 6, height: 4 };
+      expect(readJpegFrameSize(photo.subarray(0, length)), `first ${length} bytes`).toEqual(expected);
+    }
+    for (let at = 0; at < frameEnd; at += 1) {
+      for (const value of [0x00, 0xff, 0x7f, 0x80]) {
+        const corrupted = Buffer.from(photo);
+        corrupted[at] = value;
+        expect(() => readJpegFrameSize(corrupted)).not.toThrow();
+      }
+    }
+  });
+
+  it("asks for more of a file whose start ends inside the frame header", () => {
+    const bytes = Buffer.concat([SOI, jpegAppSegment(0xe0, Buffer.from("JFIF\0padding-ahead-of-the-frame")), JPEG_SOF0, JPEG_SOS_EOI]);
+    const frameEnd = bytes.length - JPEG_SOS_EOI.length;
+
+    expect(measureImageStart(bytes.subarray(0, frameEnd - 1), "image/jpeg")).toEqual({ dimensions: null, complete: false });
+    // Through the scan marker, where the search for an Orientation ends too.
+    expect(measureImageStart(bytes.subarray(0, frameEnd + 2), "image/jpeg")).toEqual({
+      dimensions: { width: 16, height: 16 },
+      complete: true,
+    });
   });
 });
 
