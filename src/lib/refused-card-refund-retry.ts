@@ -559,11 +559,8 @@ async function markResentSlices(
     data: { allocationPlan: marked as unknown as Prisma.InputJsonValue },
   });
   if (written.count !== 1) {
-    // ALP-1006 fix rounds 1-2: on a settled door's row the door's close, fenced on the plan it sent and not on this
-    // claim, can mark and close the row while this attempt holds it - the expected race, so debug, but only when the
-    // row reads back that way (`settledDoorCloseWon`). This mark is fenced on the plan, not the claim, so it also runs
-    // for a stale attempt the reaper has taken the row from; another plan-fenced writer (a later failure's re-plan) can
-    // then have rewritten the plan, and that loss keeps its warning: Stripe made a refund the plan no longer reflects.
+    // ALP-1006: a settled door's close (plan-fenced, not claim-fenced) can win while this attempt holds the row: debug
+    // only when the row reads back so. A stale, reaped attempt can lose to another plan-fenced writer: that still warns.
     const expected = everyMade && (await settledDoorCloseWon(operation.id, marked));
     logger[expected ? "debug" : "warn"](
       { operationId: operation.id },
@@ -613,17 +610,12 @@ export const SETTLED_PRE_PERSISTED_DOORS = {
 
 export type SettledPrePersistedDoor = keyof typeof SETTLED_PRE_PERSISTED_DOORS;
 
-/**
- * ALP-1006 fix round 2: did a settled door's own close win the race with this runner attempt? Read back (a plain
- * read, outside any transaction): the row is `SUCCEEDED` with every slice marked - with exactly the refunds this
- * attempt would have marked, when it says which (`marked`). Anything else - still open, re-planned, closed unmarked
- * or marked with other refunds, or a read that fails - is not the expected race. Never throws.
- */
+/** ALP-1006: did a settled door's close win the race with a runner attempt? A plain read-back: `SUCCEEDED`, every slice
+ *  marked - with exactly `marked`'s refunds when given. Anything else, or a failed read, is not that race. Never throws. */
 export async function settledDoorCloseWon(operationId: string, marked?: ReadonlyArray<RefundAllocationSlice>): Promise<boolean> {
   try {
     const row = await prisma.paymentRecoveryOperation.findUnique({ where: { id: operationId }, select: { status: true, allocationPlan: true } });
-    if (!row || row.status !== PaymentRecoveryOperationStatus.SUCCEEDED) return false;
-    const plan = parseRefundAllocationPlan(row.allocationPlan);
+    const plan = row?.status === PaymentRecoveryOperationStatus.SUCCEEDED ? parseRefundAllocationPlan(row.allocationPlan) : null;
     if (!plan || plan.length === 0 || !plan.every((slice) => slice.madeRefundId)) return false;
     return !marked || (marked.length === plan.length && marked.every((slice, index) => slice.madeRefundId === plan[index]?.madeRefundId));
   } catch {

@@ -2367,7 +2367,6 @@ async function processBookingModificationRefundOperation(
     return;
   }
 
-  // ALP-1006 fix round 2: expected only when the settled door's own close won (read back), never a reaped stale attempt.
   await completePaymentRecoveryOperation(operation, { lossExpected: isSettledPrePersistedDoorKey(operation.idempotencyKey) && (() => settledDoorCloseWon(operation.id)) });
 }
 
