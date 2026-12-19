@@ -413,24 +413,6 @@ export function netCollectedScopedPayments<T extends NetCollectedPaymentRow>(
 }
 
 /**
- * `Payment.refundedAmountCents` summed over the rows handed in, captured or not:
- * card refunds and account credits alike (`INV-PAY-050`). The payments board's
- * "Refunded / Credited" tile uses it over every payment its filters match. NOT
- * the net's refund: `summarizeCollectedCash` nets each payment on its own
- * (`getRemainingRefundableCents`), so a refund can never reach past the
- * payment it was made on.
- */
-export function sumRefundedAndCreditedCents(
-  payments: ReadonlyArray<{ refundedAmountCents: number }>,
-): number {
-  return payments.reduce(
-    (sum, payment) => sum + payment.refundedAmountCents,
-    0,
-  );
-}
-
-
-/**
  * #3372: net collected cash over a set of payments, for the officer surfaces —
  * the Reports summary, the dashboard's "Net Collected This Month" card and the
  * payments board's "Net Collected" tile all read it (`INV-SSOT-001`), so

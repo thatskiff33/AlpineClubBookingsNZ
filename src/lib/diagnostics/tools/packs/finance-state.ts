@@ -180,6 +180,8 @@ The xero_invoice_missing blocker is deliberately WIDER than xeroState: it asks w
     creditAppliedCents: centsOrZero(row.credit_applied_cents),
     amountPaidCents: centsOrZero(row.amount_paid_cents),
     refundedAmountCents: centsOrZero(row.refunded_amount_cents),
+    refundedReturnedCents: centsOrZero(row.refunded_returned_cents),
+    paymentTaken: boolOf(row.payment_taken),
     outstandingCents: centsOrZero(row.outstanding_cents),
     uncollectedAdditionalCents: centsOrZero(row.uncollected_additional_cents),
     remainingRefundableCents: centsOrZero(row.remaining_refundable_cents),

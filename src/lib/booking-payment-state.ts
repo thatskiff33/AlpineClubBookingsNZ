@@ -319,16 +319,8 @@ export function getPaymentNetOfRefundsCents(payment: {
 }
 
 /**
- * #3372: the "{gross} paid, {refunded} refunded or credited" line printed
- * beneath a net headline, so the arithmetic is on screen — the one wording for
- * the payments list, the dashboard card and the change-requests panel.
- *
- * Returns `null` when nothing was refunded or credited, and every caller renders
- * the line only when it is non-null, so the guard lives here once rather than
- * at three sites. The caller supplies its own cents formatter (exact cents —
- * never a rounded one, which could disagree with the headline by a dollar), so
- * this leaf keeps no formatting import. It makes no net-versus-gross choice of
- * its own: the caller decides which sums it passes.
+ * #3372: the "{gross} paid, {refunded} refunded or credited" line. Null when
+ * nothing was refunded or credited. The caller supplies an exact-cents formatter.
  */
 export function formatPaidRefundedBreakdown(
   grossCents: number,
@@ -337,6 +329,15 @@ export function formatPaidRefundedBreakdown(
 ): string | null {
   if (refundedCents <= 0) return null;
   return `${formatCents(grossCents)} paid, ${formatCents(refundedCents)} refunded or credited`;
+}
+
+/** ALP-1008: never-paid credit-note line; null unless no payment was taken and the stored total is above zero. */
+export function formatNeverPaidCreditNoteLine(
+  payment: { amountCents: number; refundedAmountCents: number; paymentTaken: boolean },
+  formatCents: (cents: number) => string,
+): string | null {
+  if (payment.paymentTaken || payment.refundedAmountCents <= 0) return null;
+  return `${formatCents(payment.amountCents)} invoiced, ${formatCents(payment.refundedAmountCents)} credited by a Xero credit note; nothing paid`;
 }
 
 /**
