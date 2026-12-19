@@ -578,7 +578,7 @@ describe("wordingSourcesByKey, the declared builders' key reader", () => {
     expect(builderKeysOf("const data = { ...club, paymentReference: reference, bankTransfer };\n")).toEqual([]);
   });
 
-  it("reports a key that reads the offer's wording field, by dot or by string key", () => {
+  it("reports a key that reads the offer's wording field or a wording name, by dot or by string key", () => {
     expect(builderSourcesOf("const templateData = { paymentDetails: offer.instructions };\n")).toEqual(
       new Map([["paymentDetails", [".instructions"]]]),
     );
@@ -586,6 +586,9 @@ describe("wordingSourcesByKey, the declared builders' key reader", () => {
       "paymentDetails",
     ]);
     expect(builderKeysOf("const templateData = { paymentReference: offer.reference };\n")).toEqual([]);
+    expect(builderKeysOf('const templateData = { paymentDetails: wording["bankTransferNoteText"](offer) };\n')).toEqual([
+      "paymentDetails",
+    ]);
   });
 
   it("reports a key whose value names a local binding marked from a wording name one hop earlier", () => {
@@ -603,6 +606,14 @@ describe("wordingSourcesByKey, the declared builders' key reader", () => {
     expect(builderKeysOf("const note = bankTransferNoteText(offer);\nconst templateData = { note };\n")).toEqual(["note"]);
     expect(
       builderKeysOf("function note() { return bankTransferNoteText(offer); }\nconst templateData = { paymentDetails: note() };\n"),
+    ).toEqual(["paymentDetails"]);
+    expect(builderKeysOf("let note = \"\";\nnote ??= bankTransferNoteText(offer);\ntemplateData.paymentDetails += note;\n")).toEqual([
+      "paymentDetails",
+    ]);
+    expect(
+      builderKeysOf(
+        "export const note = 1;\nfunction build() { const note = bankTransferNoteText(offer); return { paymentDetails: note }; }\n",
+      ),
     ).toEqual(["paymentDetails"]);
   });
 
@@ -623,10 +634,18 @@ describe("wordingSourcesByKey, the declared builders' key reader", () => {
 describe("offerWordingFields, the offer's wording fields", () => {
   const names = (): Set<string> => new Set(wordingNames());
 
-  it("reads, from the offer module, only fields the offer type declares", () => {
-    const fields = [...realOfferWordingFields()];
-    expect(fields.length).toBeGreaterThan(0);
-    for (const field of fields) expect(Object.keys(SAMPLE_BANK_TRANSFER_OFFER)).toContain(field);
+  it("classifies every field of the real offer, read from its declared builder module", () => {
+    expect(DECLARED_TOKEN_BUILDERS).toHaveProperty([OFFER_MODULE]);
+    expect([...realOfferWordingFields(), ...Object.keys(OFFER_FIELDS_WITHOUT_WORDING)].sort()).toEqual(
+      Object.keys(SAMPLE_BANK_TRANSFER_OFFER).sort(),
+    );
+  });
+
+  it("throws when an offer field is neither filled with wording nor listed without it", () => {
+    const text =
+      "export type BankTransferOffer = { instructions: string; reference: string; payee: string };\n" +
+      "export function loadOffer() { const body = renderBookingMessageTemplate(\"\", {}); return { instructions: body, reference: \"\", payee: \"\" }; }\n";
+    expect(() => offerWordingFields(parseSource("offer.ts", text), names())).toThrow(/payee must be either/);
   });
 
   it("throws when the offer type is missing", () => {
@@ -1250,9 +1269,27 @@ function undeclaredBuilderTokens(): string[] {
  */
 type WordingSourcesByKey = ReadonlyMap<string, readonly string[]>;
 
+/** Whether a binary expression assigns (`=`, `+=`, `??=` and the rest). */
+function isAssignment(node: ts.Node): node is ts.AssignmentExpression<ts.AssignmentOperatorToken> {
+  return (
+    ts.isBinaryExpression(node) &&
+    node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+    node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+  );
+}
+
 /** The module that defines the bank-transfer offer, and the offer's type. */
 const OFFER_MODULE = "src/lib/credit-release-bank-transfer.ts";
 const OFFER_TYPE = "BankTransferOffer";
+
+/**
+ * Fields of the offer type that carry no booking-message wording, each with its
+ * reason. Every other field must be one the offer module fills with wording, so
+ * a new field fails until it is one or the other.
+ */
+const OFFER_FIELDS_WITHOUT_WORDING: Readonly<Record<string, string>> = {
+  reference: "The booking's Xero invoice number the transfer must quote. Not club wording.",
+};
 
 /**
  * Every key in one source file whose value carries booking-message wording, with
@@ -1261,23 +1298,25 @@ const OFFER_TYPE = "BankTransferOffer";
  * Key forms read: a property assignment (`key: value`), a shorthand property
  * (`{ key }`, matched by its own name), a method or accessor (`key() { ... }`,
  * `get key() { ... }`, its body), and an assignment to a property
- * (`target.key = value`, `target["key"] = value`). A value's sources are counted
- * outside any nested object literal, whose own keys are read in turn.
+ * (`target.key = value`, `target["key"] = value`, and the compound assignment
+ * operators). A value's sources are counted outside any nested object literal,
+ * whose own keys are read in turn.
  *
- * A value carries wording when it names a wording name, reads one of
- * `offerFields` off any object (by dot or by string key), or names a local
- * binding marked one hop earlier. A binding is marked when a variable
- * declaration, a later assignment to that identifier, or a function declaration
- * in the same file names a wording name or reads an offer field; the mark is
- * that source, and it does not pass on to a binding built from the marked one.
- * Marks are not scoped, so a same-named binding elsewhere in the file is marked
- * too (over-reporting, never under). Exported bindings are not marked: the
- * export classification decides them.
+ * A value carries wording when it names a wording name, reads a wording name or
+ * one of `offerFields` off any object (by dot or by string key), or names a
+ * local binding marked one hop earlier. A binding is marked when a variable
+ * declaration, any later assignment to that identifier, or a function
+ * declaration in the same file names a wording name or reads an offer field; the
+ * mark is that source, and it does not pass on to a binding built from the
+ * marked one. Marks are not scoped, so a same-named binding elsewhere in the file
+ * is marked too. A top-level declaration the file exports is not marked: the
+ * export classification decides it.
  *
  * Not read: wording that reaches a key through more than one local binding,
  * through a destructured binding, through a function's parameters or a value it
- * writes into an object it is given, through a class member, or from another
- * module other than by a classified export. Forms that throw, because the key
+ * writes into an object it is given, through a class member, through a key
+ * other than an offer field read back off an object, or from another module
+ * other than by a classified export. Forms that throw, because the key
  * cannot be named: a computed key, an element-access assignment whose key is
  * not a string literal, and a spread whose expression carries wording outside a
  * nested object literal (a spread of object literals, such as
@@ -1303,12 +1342,10 @@ function wordingSourcesByKey(
         visit(child.expression);
         return;
       }
-      if (
-        ts.isElementAccessExpression(child) &&
-        ts.isStringLiteralLike(child.argumentExpression) &&
-        offerFields.has(child.argumentExpression.text)
-      ) {
-        found.add(`.${child.argumentExpression.text}`);
+      if (ts.isElementAccessExpression(child) && ts.isStringLiteralLike(child.argumentExpression)) {
+        const key = child.argumentExpression.text;
+        if (names.has(key)) found.add(key);
+        if (offerFields.has(key)) found.add(`.${key}`);
       }
       if (ts.isIdentifier(child)) {
         if (names.has(child.text)) found.add(child.text);
@@ -1322,7 +1359,6 @@ function wordingSourcesByKey(
   };
   const exported = exportedLocalNames(source);
   const mark = (name: string, value: ts.Node): void => {
-    if (exported.has(name)) return;
     const sources = sourcesIn(value, false);
     if (sources.size === 0) return;
     const existing = marks.get(name) ?? new Set<string>();
@@ -1331,14 +1367,11 @@ function wordingSourcesByKey(
   };
   const collectMarks = (node: ts.Node): void => {
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
-      mark(node.name.text, node.initializer);
+      const topLevel = ts.isVariableStatement(node.parent.parent) && node.parent.parent.parent === source;
+      if (!(topLevel && exported.has(node.name.text))) mark(node.name.text, node.initializer);
     } else if (ts.isFunctionDeclaration(node) && node.name && node.body) {
-      mark(node.name.text, node.body);
-    } else if (
-      ts.isBinaryExpression(node) &&
-      node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-      ts.isIdentifier(node.left)
-    ) {
+      if (!(node.parent === source && exported.has(node.name.text))) mark(node.name.text, node.body);
+    } else if (isAssignment(node) && ts.isIdentifier(node.left)) {
       mark(node.left.text, node.right);
     }
     ts.forEachChild(node, collectMarks);
@@ -1370,11 +1403,7 @@ function wordingSourcesByKey(
           record(property, staticKey(property.name), "a computed key", sourcesIn(property.body, true));
         }
       }
-    } else if (
-      ts.isBinaryExpression(node) &&
-      node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-      (ts.isPropertyAccessExpression(node.left) || ts.isElementAccessExpression(node.left))
-    ) {
+    } else if (isAssignment(node) && (ts.isPropertyAccessExpression(node.left) || ts.isElementAccessExpression(node.left))) {
       const target = node.left;
       const key = ts.isPropertyAccessExpression(target)
         ? target.name.text
@@ -1409,8 +1438,10 @@ function exportedLocalNames(source: ts.SourceFile): Set<string> {
 /**
  * The bank-transfer offer's fields that carry wording: the members of its type
  * that the offer module itself fills with wording (read with wording names only,
- * so an offer field cannot vouch for itself). Throws when the type is missing or
- * no member carries wording, so a renamed type or field fails closed.
+ * so an offer field cannot vouch for itself). Throws when the type is missing,
+ * no member carries wording, or a member is neither filled with wording nor in
+ * OFFER_FIELDS_WITHOUT_WORDING (or is in both), so a renamed or new field fails
+ * closed.
  */
 function offerWordingFields(offerModule: ts.SourceFile, names: ReadonlySet<string>): string[] {
   const alias = offerModule.statements.find(
@@ -1425,6 +1456,12 @@ function offerWordingFields(offerModule: ts.SourceFile, names: ReadonlySet<strin
   const fields = [...wordingSourcesByKey(offerModule, names, new Set()).keys()].filter((key) => members.has(key));
   if (fields.length === 0) {
     throw new Error(`${offerModule.fileName} fills no field of ${OFFER_TYPE} with wording; this census cannot tell which field carries it`);
+  }
+  const unclassified = [...members].filter((member) => fields.includes(member) === member in OFFER_FIELDS_WITHOUT_WORDING);
+  if (unclassified.length > 0) {
+    throw new Error(
+      `${OFFER_TYPE} fields ${unclassified.join(", ")} must be either filled with wording in ${offerModule.fileName} or listed in OFFER_FIELDS_WITHOUT_WORDING, not both or neither`,
+    );
   }
   return fields;
 }
