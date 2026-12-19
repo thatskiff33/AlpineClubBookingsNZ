@@ -394,6 +394,13 @@ jobs:
   # back to the head's whole history) on every unusable range and is tested
   # in `scripts/ci/gitleaks-pr-range.test.ts`. The tree scan still runs on
   # every event. Still step-level conditions only, for the reason above.
+  #
+  # ALP-1007: on a pull request this job also refuses a commit the pull request
+  # adds whose author or committer email is not a GitHub noreply address. It
+  # lives here, not in a job of its own, because this repository is public and
+  # a commit's emails are as much a leak as a secret in its patch: once merged
+  # they are public for good, since history is never rewritten. Adding it as a
+  # step changed neither the job's name nor the list of required checks.
   secret-scan:
     name: Secret scan (gitleaks)
     runs-on: ubuntu-26.04
@@ -454,6 +461,33 @@ jobs:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           GITLEAKS_SCAN_LABEL: this pull request's own commits
         run: bash scripts/ci/gitleaks-pr-range.sh
+
+      # ALP-1007: every commit this pull request adds, merge commits and every
+      # parent path included, must carry a GitHub noreply author AND committer
+      # email (`<anything>@users.noreply.github.com`, or GitHub's own
+      # `noreply@github.com`). The rule is defined once, in
+      # `scripts/ci/commit-identity-hook.sh`, the hook Sekreton sandboxes
+      # install; this is the gate, because anyone can switch a hook off.
+      #
+      # The range is the same `base..head` as the step above, and also excludes
+      # whatever the base branch's remote ref reaches, so commits that came in
+      # from the base through a merge never count. Unlike the step above it
+      # NEVER falls back to the head's whole history: `main`'s history already
+      # holds commits under other addresses and would fail every pull request.
+      # An unusable range fails instead; the script's header has the table. It
+      # prints each failing commit's short SHA and subject, never an address:
+      # this repository's Actions logs are public.
+      #
+      # Through `env:`, not `${{ }}` in `run:`, for the reason the step above
+      # gives. The base branch's name matters more here than the SHAs do: a
+      # branch name is free text, and spliced into the program it would run.
+      - name: Check this pull request's commit emails are GitHub noreply addresses
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: bash scripts/ci/check-pr-commit-identity.sh
 
       # The history scan is scoped to `main`, and the scope is resolved here so
       # a missing ref fails loudly instead of silently scanning nothing.
