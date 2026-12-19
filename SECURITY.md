@@ -93,7 +93,11 @@ the live configuration rather than trusting a document:
   checked-out tree; on every push it scans the whole history of `main` and the
   tree (#5673). Suppressions are exact-literal, content-scoped
   allowlists in `.gitleaks.toml`; `.gitleaksignore` is deliberately empty and its
-  header explains why a fingerprint is not durable here.
+  header explains why a fingerprint is not durable here. On a pull request the
+  same job also refuses any commit it adds whose author or committer email is
+  not a GitHub noreply address (ALP-1007), because a commit's emails are as
+  public as its patch; [`CONTRIBUTING.md`](CONTRIBUTING.md#commit-under-your-github-noreply-address)
+  has the rule and the fix.
 - **`Image security gate (Trivy CRITICAL)`** (**pending**) — a CRITICAL
   vulnerability in the built container image. HIGH findings are reported in the
   same job but are advisory and cannot block.
@@ -105,7 +109,7 @@ merge, so it is scoped to what a merge can affect.
 
 | Event | History it scans | Also |
 | --- | --- | --- |
-| Pull request | every commit the pull request adds (`base..head`, merge commits included) | the checked-out tree (the merge preview) |
+| Pull request | every commit the pull request adds (`base..head`, merge commits included) | the checked-out tree (the merge preview); each added commit's author and committer email must be a GitHub noreply address |
 | Pull request whose base branch is changed | nothing new: changing the base starts no run, and a plain re-run reuses the old base and head | **needs a fresh run before it merges** (push a commit, or close and reopen); anything missed is found later by the push run on `main` and the weekly sweep |
 | Push (to `main` or `epic/**`) | the whole history of `main`, merge commits included | the checked-out tree |
 | Weekly sweep | every branch's whole history (`--all`) | the checked-out tree |
@@ -177,6 +181,11 @@ PR_HEAD_SHA="$(git rev-parse HEAD)" \
 GITLEAKS_SCAN_LABEL="the checked-out tree" \
   bash scripts/ci/gitleaks-scan.sh dir
 ```
+
+The same job's commit-identity step runs on your branch with the command in
+[`CONTRIBUTING.md`](CONTRIBUTING.md#commit-under-your-github-noreply-address).
+Unlike the range scan it never falls back to a whole history: an unusable range
+fails, and a branch with nothing beyond `origin/main` passes and says so.
 
 Note the scope is `origin/main`, not `--all`. `--all` walks every
 `refs/remotes/origin/*` branch that `fetch-depth: 0` materialised, which makes

@@ -255,6 +255,8 @@ for setup and its pre-ship checks. Setup reads the Node version from
 generates Prisma with a placeholder database URL. A failed Node download stops
 setup before extraction. The provider must put `SETUP_TOOL_DIR/bin` on `PATH`;
 the fallback archive targets Linux x86-64.
+Commit identity: the config's header and
+[`CONTRIBUTING.md`](../../CONTRIBUTING.md#commit-under-your-github-noreply-address).
 
 The orchestrator remains responsible for local validation in `AGENTS.md`;
 PR CI owns the full unit suite, build,
