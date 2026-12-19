@@ -182,26 +182,30 @@ const MENU_ROLE_TOUCHERS: Readonly<Record<string, string>> = {
   "src/app/api/admin/menu-role/route.ts": "the one writer: saves only a role the caller holds",
 };
 
-const COOKIE_LITERAL = new RegExp(`(["'\`])${ADMIN_MENU_ROLE_COOKIE}\\1`);
+const COOKIE_LITERAL = new RegExp(`(["'\`])${ADMIN_MENU_ROLE_COOKIE}(?:\\1|=)`);
 
 /** Tracked files only, so an untracked probe needs `git add -N` to be seen. */
 function trackedSourceFiles(): string[] {
-  return execFileSync("git", ["ls-files", "src"], { cwd: ROOT, encoding: "utf8" })
-    .split("\n")
-    .filter((file) => /\.(?:ts|tsx|js|jsx|mjs)$/.test(file))
+  return execFileSync("git", ["ls-files", "-z", "src"], { cwd: ROOT, encoding: "utf8" })
+    .split("\0")
+    .filter(Boolean)
     .filter((file) => !/(^|\/)__tests__\//.test(file))
-    .filter((file) => !/\.(?:test|spec)\.[jt]sx?$/.test(file))
+    .filter((file) => !/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file))
     .filter((file) => !file.startsWith("src/test/"))
     .filter((file) => existsSync(path.join(ROOT, file)));
 }
 
 function touchesMenuRole(file: string): boolean {
   const absolute = path.join(ROOT, file);
-  if (absolute === SWITCHER) return true;
   const source = readFileSync(absolute, "utf8");
+  if (
+    !source.includes(ADMIN_MENU_ROLE_COOKIE) &&
+    !source.includes("ADMIN_MENU_ROLE_COOKIE") &&
+    !source.includes(path.basename(SWITCHER, ".ts"))
+  ) return false;
   const code = stripComments(source);
   if (code.includes("ADMIN_MENU_ROLE_COOKIE") || COOKIE_LITERAL.test(code)) return true;
-  return specifiers(source).some(
+  return specifiers(code).some(
     (specifier) => resolveSpecifier(absolute, specifier) === SWITCHER,
   );
 }

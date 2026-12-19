@@ -21,8 +21,14 @@ vi.mock("next/headers", () => ({
     get: (name: string) =>
       requestCookies.has(name) ? { name, value: requestCookies.get(name) } : undefined,
   }),
-  headers: async () =>
-    new Headers(requestPath.value ? { "x-pathname": requestPath.value } : {}),
+  headers: async () => {
+    const headers = new Headers(requestPath.value ? { "x-pathname": requestPath.value } : {});
+    if (requestCookies.size) {
+      const pairs = Array.from(requestCookies, ([name, value]) => `${name}=${value}`);
+      headers.set("cookie", pairs.join("; "));
+    }
+    return headers;
+  },
 }));
 
 // Every fixture below is projected through the guard's own `select` (#3603), so
@@ -42,6 +48,8 @@ vi.mock("@/lib/prisma", async () => {
 
 vi.mock("@/lib/auth", () => ({ auth: mockAuth }));
 
+import { adminHref } from "@/lib/admin-hubs";
+import { guardAdminLayout } from "@/lib/admin-layout-guard";
 import { ADMIN_MENU_ROLE_COOKIE } from "@/lib/admin-menu-role";
 import { ApiRefusalError, wordedForbiddenRefusal } from "@/lib/api-error-message";
 import {
@@ -400,7 +408,7 @@ describe("requireAdmin", () => {
 // the menu lists and nothing else. Each value a browser can send, run through
 // the real guard, must answer exactly as no cookie does. The menu side of the
 // same values is in `admin-menu-role.test.ts`.
-describe("the admin-menu-role cookie never changes access (#4815)", () => {
+describe("menu-role cookie for a bookings-only officer (#4815)", () => {
   const bookingsOfficer = {
     active: true,
     forcePasswordChange: false,
@@ -413,6 +421,7 @@ describe("the admin-menu-role cookie never changes access (#4815)", () => {
     mockFindUnique.mockReset();
     mockAuth.mockReset();
     requestCookies.clear();
+    requestPath.value = null;
     mockAuth.mockResolvedValue({
       user: { id: "booking-office-1", role: "USER", accessRoles: [{ role: "ADMIN_BOOKINGS" }] },
     });
@@ -435,6 +444,18 @@ describe("the admin-menu-role cookie never changes access (#4815)", () => {
 
     const bookings = await requireAdmin({ permission: { area: "bookings", level: "edit" } });
     expect(bookings.ok).toBe(true);
+
+    const fullAdmin = await requireAdmin({ permission: false });
+    expect(fullAdmin.ok).toBe(false);
+    if (!fullAdmin.ok) expect(fullAdmin.response.status).toBe(403);
+    expect((await requireAdmin({ permission: "any-admin" })).ok).toBe(true);
+
+    expect((await guardAdminLayout(adminHref("club-identity"))).outcome).toBe("redirect");
+    expect(await guardAdminLayout(adminHref("bookings"))).toMatchObject({
+      outcome: "admitted",
+      isFullAdmin: false,
+      actorIsFullAdmin: false,
+    });
   });
 });
 
