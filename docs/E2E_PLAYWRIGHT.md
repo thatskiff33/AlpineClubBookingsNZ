@@ -1277,7 +1277,7 @@ hydration finishes (lane runs, 16 Dec 2026).
 Since #5683, a page whose URL changes while axe runs has that audit discarded
 (`auditSettledUrl`, `e2e/helpers/audit-settled-url.ts`), and the settled
 destination is audited again, title wait included, at most
-`NAVIGATED_DURING_SCAN_RETRIES` (2) times. A page still moving after that
+`NAVIGATED_DURING_SCAN_RETRIES` (3) times. A page still moving after that
 fails with "page kept navigating during the audit" and the URLs it passed.
 
 Before a spec leaves a page, assert three things: the URL, the page's own

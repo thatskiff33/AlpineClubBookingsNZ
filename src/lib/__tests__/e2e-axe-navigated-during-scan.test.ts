@@ -58,7 +58,7 @@ describe("auditSettledUrl", () => {
   });
 
   it("gives up after the retry bound on a page that keeps moving, naming every URL", async () => {
-    expect(NAVIGATED_DURING_SCAN_RETRIES).toBe(2);
+    expect(NAVIGATED_DURING_SCAN_RETRIES).toBe(3);
     const page = fakePage("https://club.test/0");
     let calls = 0;
     const outcome = await auditSettledUrl(page, async () => {
@@ -68,8 +68,8 @@ describe("auditSettledUrl", () => {
     });
     expect(calls).toBe(NAVIGATED_DURING_SCAN_RETRIES + 1);
     expect(outcome).toEqual({
-      url: "https://club.test/3",
-      visited: ["https://club.test/0", "https://club.test/1", "https://club.test/2", "https://club.test/3"],
+      url: "https://club.test/4",
+      visited: ["https://club.test/0", "https://club.test/1", "https://club.test/2", "https://club.test/3", "https://club.test/4"],
     });
   });
 

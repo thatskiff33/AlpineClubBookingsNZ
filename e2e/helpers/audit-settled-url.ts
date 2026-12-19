@@ -4,7 +4,10 @@
 
 // How many times an audit is repeated at the page's new URL after the page
 // moved during the previous attempt. A page still moving after that fails.
-export const NAVIGATED_DURING_SCAN_RETRIES = 2;
+// Three, not two: Booking Requests opened bare moves itself twice as its counts
+// load, and a debounced filter write can add a third inside one scan; each
+// attempt is bounded, and a false failure costs more than one more audit.
+export const NAVIGATED_DURING_SCAN_RETRIES = 3;
 
 // Only a web page is audited: not `about:blank`, a browser error page or a
 // `data:` document, whose pathname would name no page of the app.
