@@ -88,9 +88,32 @@ rare database failure between the card's answer and the app recording it,
 when the member may not be confirmed. The officer is then told "This payment
 was not started by your click, so the member gets their usual confirmation."
 instead of "The member was not emailed.", and the audit log records no
-suppression. Two answers do not say this yet, when another payment had already
-paid the booking and when the charge is still processing (follow-up: #5681).
-These are not delivery rules and are not set on this page.
+suppression. The other answers after **Confirm without emailing** say what
+happens to the member's email too (#5681):
+
+- **Another payment had already paid the booking** while the click was going
+  through: the officer is told what that payment decided (the member was not
+  emailed, or gets that payment's usual confirmation), followed by what
+  became of the officer's duplicate charge. When the app cannot tell which
+  payment paid the booking (it was paid in cash or by bank transfer, or the
+  duplicate was kept for an admin to check), the officer is told that that
+  payment's own rules decided.
+- **The charge is still processing**: the officer is told whether the member
+  will be emailed when it completes, and that an officer can still confirm it
+  again with emailing on.
+- **The card needs the member's bank approval**: once the booking is handed
+  back, the officer is told the member gets their usual confirmation when they
+  complete it.
+- **The charge was taken but the booking could not be finalised yet**: the
+  officer is told whether the member will be emailed when it is.
+
+The officer is told nothing about email when the app cannot be sure: the
+booking was no longer the click's to hand back, the hand-back failed, the
+member's bank approval is still to come on a charge that reads "do not email"
+(the member's own payment page clears that choice), the charge's record could
+not be written before the failure, or the record could not be read. Answers
+that confirm nothing, such as a refused or failed charge, say nothing about
+email either. These are not delivery rules and are not set on this page.
 
 ### Bulk email categories
 

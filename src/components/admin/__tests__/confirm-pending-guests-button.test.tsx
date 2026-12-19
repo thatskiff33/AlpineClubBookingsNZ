@@ -193,13 +193,13 @@ describe("ConfirmPendingGuestsButton", () => {
     const processing = "The charge is still being processed by the card network; Stripe will report the outcome, and the booking stays pending until it does.";
     const awaiting = "The saved card needs the cardholder to complete authentication (3D Secure), which cannot be done automatically; the booking stays pending until they do, or until the member saves a different card.";
     it.each([
-      ["processing", processing, false, `${processing} This payment was not started by your click, so the member gets their usual confirmation when it completes.`],
-      ["processing", processing, true, `${processing} The member will not be emailed when it completes, unless an officer confirms it again with emailing on.`],
-      ["processing", processing, undefined, processing],
-      ["requires_action", awaiting, false, `${awaiting} The member gets their usual confirmation once they complete it.`],
-      ["requires_action", awaiting, undefined, awaiting],
-      ["canceled", "closed", false, "closed"],
-    ])("an uncaptured %s answer with notifyChoiceHeld %s: the error says what the member will get", async (paymentStatus, error, notifyChoiceHeld, message) => {
+      ["processing", false, processing, `${processing} This payment was not started by your click, so the member gets their usual confirmation when it completes.`],
+      ["processing", true, processing, `${processing} The member will not be emailed when it completes, unless an officer confirms it again with emailing on.`],
+      ["processing", undefined, processing, processing],
+      ["requires_action", false, awaiting, `${awaiting} The member gets their usual confirmation once they complete it.`],
+      ["requires_action", undefined, awaiting, awaiting],
+      ["canceled", false, "closed", "closed"],
+    ])("an uncaptured %s answer with notifyChoiceHeld %s: the error says what the member will get", async (paymentStatus, notifyChoiceHeld, error, message) => {
       await confirmWithoutEmailing({ ok: false, body: { error, paymentStatus, notifyChoiceHeld } });
       await waitFor(() => expect(toastError).toHaveBeenCalledWith(message));
     });
