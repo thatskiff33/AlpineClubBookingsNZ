@@ -20,6 +20,7 @@ import ts from "typescript";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import * as fixtures from "../../../prisma/e2e-fixtures";
+import { singleFileProgram } from "./support/single-file-program";
 
 // The highest stayWindow index any spec reaches (mobile Stripe base 31, attempt 2, stride 16 —
 // see e2e/stripe-payment.spec.ts and RETRY_WINDOW_STRIDE).
@@ -160,12 +161,8 @@ function seedDateWriteProblems(code: string): string[] {
 // Bind the sweep to executable imports, calls and the pair's consumed dates.
 // Comments and quoted descriptions cannot stand in for the live selector.
 function hostingDateBindings(code: string): { base: number | undefined; linked: boolean } {
-  const source = ts.createSourceFile("hosting.ts", code, ts.ScriptTarget.Latest, true);
   // Resolve lexical bindings only; imports need no filesystem/module loading.
-  const options = { noLib: true, noResolve: true };
-  const host = ts.createCompilerHost(options);
-  host.getSourceFile = (file) => file === source.fileName ? source : undefined;
-  const checker = ts.createProgram([source.fileName], options, host).getTypeChecker();
+  const { source, checker } = singleFileProgram("hosting.ts", code);
   const symbol = (node: ts.Node) => checker.getSymbolAtLocation(node);
   const imported = new Map<string, ts.Symbol>();
   const calls: ts.CallExpression[] = [];
