@@ -436,10 +436,11 @@ else
         same_release_base_failure "git could not compare this checkout with the merge base ${base_sha} (git diff failed), so the migrations this change adds are unknown." "run git diff ${base_sha} in this checkout and repair what it reports"
         ;;
       *)
-        # awk or sort failed on a listing git did return. Before the library,
-        # set -e ended the run at this point with no message of its own; it
-        # still does, rather than going on with an empty list.
-        exit 1
+        # "names": git returned its listings, and the folder names could not be
+        # read out of them. A path holding a control character is the cause the
+        # library names on the line above this message; a failing awk or sort
+        # is the other. Either way the lists are unknown, never empty.
+        same_release_base_failure "the migration folder names could not be read out of git's listing of ${MIGRATIONS_DIR} (a path holding a tab, a carriage return or a newline is named on the line above; failing that, awk or sort failed), so the migrations the base holds and this change adds are unknown." "rename or remove the path named above, in the commit that added it"
         ;;
     esac
   else
@@ -803,7 +804,13 @@ case "$base_comparison" in
             main_push_failure "git could not compare ${change_tip} with main as it stood before it, ${change_parent} (git diff failed), so the migrations it added are unknown: git fetch origin, in case its files are missing from this clone."
             return 1
           fi
-          change_added="$(printf '%s\n' "$change_paths" | migration_names_from_paths "$migrations_prefix")"
+          # Checked: this function runs as a condition, so set -e is off here,
+          # and an unread list would be an empty one, which adds nothing and
+          # passes.
+          if ! change_added="$(printf '%s\n' "$change_paths" | migration_names_from_paths "$migrations_prefix")"; then
+            main_push_failure "the migration folder names ${change_tip} added could not be read out of git's listing (a path holding a tab, a carriage return or a newline is named on the line above; failing that, awk or sort failed), so the migrations it added are unknown."
+            return 1
+          fi
           judge_stamp_order "$change_added" "$newest_on_line" \
             "${change_parent} (main as it stood before ${change_tip}, which added it)" \
             "This run judged several changes to main, each on its own: 'the base' here is main just before that one."

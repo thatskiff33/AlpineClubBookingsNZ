@@ -21,34 +21,48 @@
 #                        trailing slash (`prisma/migrations/`), or empty when it
 #                        is the top of the work tree.
 #
-# Requires bash (it uses `local`).
+# Requires bash (it uses `local` and PIPESTATUS).
 
 # The folder names of the migrations among a list of repository paths.
 # stdin = paths one a line, as git_migration_paths prints them, $1 = the
 # migrations directory as git names it (empty when it is the top of the work
 # tree). A folder counts only through its own migration.sql, so a rollback.sql
 # or a stray file never reads as a migration. One definition for both lists taken
-# from git: what the change adds, and what the base already holds. A path
-# holding a control character is never a migration: Prisma names hold none, and
-# a newline in one would otherwise split it into two lines here, the second
-# free to look like a migration of its own. Sorted by byte (LC_ALL=C), as Prisma
-# orders them, whatever locale the caller runs in.
+# from git: what the change adds, and what the base already holds. Sorted by
+# byte (LC_ALL=C), as Prisma orders them, whatever locale the caller runs in.
+#
+# A path holding a control character (a tab, a carriage return, the \001
+# git_migration_paths writes for a newline) FAILS the listing: awk says which
+# path on stderr and this returns its non-zero status. Prisma names hold none,
+# so such a path is a mistake or an attempt to hide a migration, and skipping it
+# would report a change that adds one as adding nothing, which passes.
+#
+# Returns awk's status, or sort's, whatever the caller's pipefail setting, and
+# prints nothing when either fails: every caller checks it.
 migration_names_from_paths() {
-  awk -v prefix="$1" '
-    $0 == "" { next }
-    /[\001-\037\177]/ { next }
-    {
-      rest = $0
-      if (prefix != "") {
-        if (index($0, prefix) != 1) { next }
-        rest = substr($0, length(prefix) + 1)
+  local names
+  names="$(
+    awk -v prefix="$1" '
+      $0 == "" { next }
+      /[\001-\037\177]/ {
+        gsub(/[\001-\037\177]/, "?")
+        printf "Migration list FAILED: a path under the migrations directory holds a control character (a tab, a carriage return or a newline, shown here as ?): %s\n", $0 > "/dev/stderr"
+        exit 3
       }
-      slash = index(rest, "/")
-      if (slash == 0) { next }
-      if (substr(rest, slash + 1) != "migration.sql") { next }
-      print substr(rest, 1, slash - 1)
-    }
-  ' | LC_ALL=C sort -u
+      {
+        rest = $0
+        if (prefix != "") {
+          if (index($0, prefix) != 1) { next }
+          rest = substr($0, length(prefix) + 1)
+        }
+        slash = index(rest, "/")
+        if (slash == 0) { next }
+        if (substr(rest, slash + 1) != "migration.sql") { next }
+        print substr(rest, 1, slash - 1)
+      }
+    '
+  )" || return
+  [ -z "$names" ] || printf '%s\n' "$names" | LC_ALL=C sort -u
 }
 
 # git, asked for a list of paths under the migrations directory: the one way
@@ -62,9 +76,11 @@ migration_names_from_paths() {
 # of the list silently, and a list missing the base's newest migration reads as
 # a pass. Under -z git prints every path as it is. A newline inside a path is
 # turned into \001 first, so the path stays one line and
-# migration_names_from_paths drops it.
+# migration_names_from_paths fails on it.
 #
-# git's own exit status is returned, whatever the caller's pipefail setting.
+# Returns the first non-zero status of the two, git's then tr's, whatever the
+# caller's pipefail setting: a listing tr did not finish is as unreadable as one
+# git did not.
 #
 # The pathspec is left off when the migrations directory is the top of the work
 # tree: its git name is then empty, and an empty pathspec is an error to git.
@@ -73,7 +89,9 @@ git_migration_paths() {
   shift
   listing="$(
     git -C "$migrations_git_root" "$subcommand" -z "$@" ${migrations_prefix:+-- "$migrations_prefix"} | tr '\n\0' '\001\n'
-    exit "${PIPESTATUS[0]}"
+    statuses=("${PIPESTATUS[@]}")
+    [ "${statuses[0]}" -eq 0 ] || exit "${statuses[0]}"
+    exit "${statuses[1]}"
   )" || return
   [ -z "$listing" ] || printf '%s\n' "$listing"
 }
@@ -101,7 +119,8 @@ added_migration_paths() {
 # adds nothing", and an empty base as "nothing to sort after", and both of those
 # pass. On a failure it returns non-zero with migration_list_failure naming the
 # step that failed: ls-tree, ls-files or diff, or names when reading the folder
-# names out of the listings did.
+# names out of the listings did (a path holding a control character, which
+# migration_names_from_paths names on stderr, or a failing awk or sort).
 read_migration_lists() {
   local base_migration_paths untracked_paths tracked_added_paths
   base_migrations=""

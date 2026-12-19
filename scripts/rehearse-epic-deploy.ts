@@ -98,7 +98,11 @@ import { Client } from "pg";
 import { splitSqlStatements } from "../prisma/migration-verification/split-statements";
 import { resolveBaseRef } from "./lib/file-size-base";
 import { isMainModule } from "./lib/is-main-module.mjs";
-import { addedMigrationsSinceBase, baseMigrations } from "./lib/migration-git-lists";
+import {
+  MIGRATIONS_GIT_PREFIX,
+  addedMigrationsSinceBase,
+  baseMigrations,
+} from "./lib/migration-git-lists";
 
 /** The ref a rehearsal compares against when none is named. */
 export const DEFAULT_BASE_REF = "origin/main";
@@ -807,11 +811,11 @@ export async function run(root: string, argv: readonly string[]): Promise<number
 function readMigrationSql(root: string, migration: string): string {
   // Rehearsal harness: joins this repository's own migrations directory with a
   // folder name git reported from that same directory.
-  return readFileSync(path.join(root, "prisma", "migrations", migration, "migration.sql"), "utf8");
+  return readFileSync(path.join(root, MIGRATIONS_GIT_PREFIX, migration, "migration.sql"), "utf8");
 }
 
 function gitShowMigration(root: string, baseSha: string, migration: string): string {
-  return git(root, ["show", `${baseSha}:prisma/migrations/${migration}/migration.sql`]);
+  return git(root, ["show", `${baseSha}:${MIGRATIONS_GIT_PREFIX}${migration}/migration.sql`]);
 }
 
 if (isMainModule(import.meta.url)) {
