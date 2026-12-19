@@ -127,6 +127,9 @@ export async function getPaymentLinkContext(
     cancellationDetailsShown: false,
     // ALP-1001: what the cancellation's restore rows gave back, by the one
     // restore rule, so a booking paid with credit says what became of it.
+    // This page deliberately does not set `ownerCreditHidden`: it already
+    // tells a link holder that credit was applied (`nothingToPayNarrative`),
+    // and the outcome sentence names no amount.
     cancellationRestoredCreditCents:
       booking.status === BookingStatus.CANCELLED
         ? ((await prisma.memberCredit.aggregate({ where: cancellationCreditRestoreWhere(booking.id), _sum: { amountCents: true } }))
