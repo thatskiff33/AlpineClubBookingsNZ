@@ -40,10 +40,12 @@ This project uses:
 
 By default the Compose stack connects every service as the PostgreSQL superuser.
 A deployment can switch to least-privilege roles (#4453): a migration role that owns
-the schema, and an application role that may only INSERT and SELECT the booking
-ledger (`BookingLedgerLine`) and the audit log (`AuditLog`). A narrow audit-retention
-role, given to the cron leader only, is the only credential that can anonymise or
-delete audit rows. A trigger lets it clear request data but never write a value.
+the schema, and an application role that may only INSERT and SELECT the append-only
+tables, whose records are corrected by adding a row and never by rewriting one (the
+booking ledger, `BookingLedgerLine`, and the audit log, `AuditLog`, are two examples;
+the list is `APPEND_ONLY_RELATIONS` in `src/lib/database-roles.ts`). A narrow
+audit-retention role, given to the cron leader only, is the only credential that can
+anonymise or delete audit rows. A trigger lets it clear request data but never write a value.
 None of the roles is a superuser or a member of a wider role. The superuser is kept
 for people, and the app is never given a superuser connection string, not even for
 backup restore-validation.

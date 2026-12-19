@@ -2386,6 +2386,37 @@ so does the protocol job's run of `concurrency-lock-races.realdb.test.ts`, which
 pull request, so quarantine it with its issue rather than loosening the no-skip
 check.
 
+### A whole-club billing preview names every suite's members
+
+Taking turns does not empty the database between files. A read over the whole
+club still sees the members an earlier suite left behind, and a count or exact
+list asserted on it passes or fails on which suite ran first (#5667).
+`buildSubscriptionBillingPreview` with no `memberIds` is such a read: its
+`exceptions`, and the confirm's `exceptionCount`, take in every member in the
+database. `subscription-age-up.realdb.test.ts` failed that way in CI, with 24
+exceptions where it expected none.
+
+Pass `memberIds` when the case allows it. A suite that needs the whole-club run
+(an age-up is only settled by one) reads the exceptions through
+`billingExceptionsFor` in
+`src/lib/__tests__/support/whole-club-billing-exceptions.ts`, for the members
+it owns, and reads what a confirm left open from its own
+`MembershipBillingException` rows. Seed a member outside the suite's prefix who
+raises an exception before the run, as the age-up suite does, so the scope is
+proved rather than assumed.
+
+`whole-club-billing-preview-scope-census.test.ts` enforces this per file: a
+realdb file with a build the scan cannot see a member scope on may not name
+`exceptions` or `exceptionCount` directly. A build counts as scoped only when
+`memberIds` is written out in the call as a list with something in it; a
+variable could be empty, so it counts as whole-club.
+
+The census has two limits, and the same rule applies there by review. It sees
+a direct call in the realdb file only: a whole-club run reached through a route
+handler or another module's wrapper is outside it. And it sees a read only
+where the field is named: a snapshot, or a `toEqual` on the whole preview or
+confirm result, is not one.
+
 ### Realdb timeout policy
 
 A real-database file run alone, on a fresh database, loads and transforms its

@@ -330,19 +330,19 @@ not a measurement of the headroom.
 ### Member money journal grants (M1)
 
 At M1 the journal was inert: that release changed no production money reader or writer.
-#4453's append-only treatment now covers `MemberMoneyEvent`, `MemberMoneyJournal`,
-`MemberMoneyLine`, `MemberMoneyObligation`, `MemberMoneyApplication`,
-`MemberMoneySourceLink` and `MemberMoneySourcePosting`: the migration role owns
-them, the app gets INSERT and SELECT only, and audit retention gets no rights.
+#4453's append-only treatment covers every member-money table: the migration role
+owns them, the app gets INSERT and SELECT only, and audit retention gets no rights.
+The list is `MEMBER_MONEY_RELATIONS` in `src/lib/member-money-tables.ts`, which
+`APPEND_ONLY_RELATIONS` in `src/lib/database-roles.ts` includes.
 
-No provisioning step is needed. Migration `20261127010000_member_money_journal`
-narrows its own seven tables itself: it revokes UPDATE, DELETE, TRUNCATE, TRIGGER
-and REFERENCES from every role but their owner, so the post-migrate check passes
-as it stands. On a single-role install, or one whose app connects as the owner,
-it revokes nothing, and nothing changes. If the check ever names a journal
-table, re-running `pnpm run db:provision-roles --apply` (step 2 above) is the
-repair. A deployment still using the operator as its app connection has not
-established least privilege.
+No provisioning step is needed. Each migration that creates member-money tables
+narrows them itself, as `20261127010000_member_money_journal` did at M1: it revokes
+UPDATE, DELETE, TRUNCATE, TRIGGER and REFERENCES from every role but their owner, so
+the post-migrate check passes as it stands. On a single-role install, or one whose
+app connects as the owner, it revokes nothing, and nothing changes. If the check
+ever names a member-money table, re-running `pnpm run db:provision-roles --apply`
+(step 2 above) is the repair. A deployment still using the operator as its app
+connection has not established least privilege.
 
 Run `pnpm run member-money:verify` with the application `DATABASE_URL`. If running
 through a separate read-only/operator connection, set `APP_DB_USER` to the actual
