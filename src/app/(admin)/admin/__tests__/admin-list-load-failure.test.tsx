@@ -64,6 +64,7 @@ const payment = {
   source: "STRIPE", createdAt: "2026-06-30T00:00:00Z", lastUpdatedAt: "2026-06-30T00:00:00Z",
   xeroState: "notNeeded", settlementState: "settled", stripePaymentIntentId: null,
   xeroActivity: { failed: 0, partial: 0, pending: 0, latestOperationId: null, latestOperationStatus: null, latestOperationAt: null },
+  refundedReturnedCents: 0, cancellationSettlement: { accountCreditCents: 0, restoredAppliedCreditCents: 0, refundToOriginalMethodCents: 0 },
   booking: { id: "booking", reference: "STALE-PAYMENT", status: "CONFIRMED", checkIn: "2026-07-10", checkOut: "2026-07-12", creditsFromCancellation: [], member: { id: "member", firstName: "Previous", lastName: "Payment", email: "previous@example.test" } },
 };
 const subscription = {

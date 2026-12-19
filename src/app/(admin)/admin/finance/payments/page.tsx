@@ -240,6 +240,8 @@ interface PaymentRow {
   settlementKind: string;
   /** ALP-941: `bookingPaymentTaken`'s answer for the row's booking, worked out by the payments service. */
   paymentTaken: boolean;
+  /** ALP-1001, from the payments service: applied credit, the refunded total shown as returned (none if no payment was taken), and its split. */
+  appliedCreditCents: number; refundedReturnedCents: number; cancellationSettlement: ReturnType<typeof getCancellationSettlementBreakdown>;
   /** #4911: the cardholder disputes on this payment, newest first. */
   disputes?: Array<{ stripeDisputeId: string; status: StripeDisputeStatus; amountCents: number }>;
   booking: {
@@ -1171,10 +1173,7 @@ export default function PaymentsPage() {
                 currentPaymentsPath
               );
               const displayStatus = getPaymentListRowDisplayStatus(p);
-              const settlement = getCancellationSettlementBreakdown(
-                p.refundedAmountCents,
-                p.booking.creditsFromCancellation
-              );
+              const settlement = p.cancellationSettlement; // ALP-1001: the service's split of what was returned
               const xeroChip = xeroStateChip(p.xeroState);
               // #3369/#3480: an organisation owner has no member page; its name
               // renders as text rather than as a link to `/admin/members/undefined`.
@@ -1182,7 +1181,7 @@ export default function PaymentsPage() {
               const netAmountCents = getPaymentNetOfRefundsCents(p);
               const paidRefundedBreakdown = formatPaidRefundedBreakdown(
                 p.amountCents,
-                p.refundedAmountCents,
+                p.refundedReturnedCents,
                 (cents) => formatCents(cents, format),
               );
 
@@ -1382,9 +1381,9 @@ export default function PaymentsPage() {
                           </MiniChip>
                         );
                       })()}
-                      {p.refundedAmountCents > 0 || settlement.restoredAppliedCreditCents > 0 ? (
+                      {p.refundedReturnedCents > 0 || settlement.restoredAppliedCreditCents > 0 ? (
                         <div className="space-y-1 text-xs text-muted-foreground">
-                        {p.paymentTaken && settlement.refundToOriginalMethodCents > 0 && (
+                        {settlement.refundToOriginalMethodCents > 0 && (
                           <p className="tabular-nums">Card refund: {formatCents(settlement.refundToOriginalMethodCents, format)}</p>
                         )}
                         {settlement.accountCreditCents > 0 && (

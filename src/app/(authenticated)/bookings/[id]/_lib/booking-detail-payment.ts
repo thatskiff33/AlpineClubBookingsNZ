@@ -2,7 +2,7 @@ import type { FeatureFlags } from "@/config/schema";
 import {
   getCancellationSettlementBreakdown,
   getPaymentDisplayStatus,
-  noPaymentCapturedDetail,
+  noPaymentCancellationWording,
 } from "@/lib/payment-status-display";
 import {
   type BookingAmountOwed,
@@ -67,7 +67,14 @@ export function resolveBookingDetailPayment({
   const restoredAppliedCreditCents = settlementBreakdown.restoredAppliedCreditCents;
   // The outcome card's sentence when there is no payment row, so no badge:
   // the badge's own sentence for no payment taken (`INV-SSOT`).
-  const noPaymentRowDetail = noPaymentCapturedDetail(booking.creditsFromCancellation, !canSeeOwnerCredit);
+  // ALP-1001: told what was applied (the ledger figure the page read once) and
+  // what came back, so it never says "nothing needed to be returned" of credit
+  // the cancellation kept.
+  const noPaymentRowDetail = noPaymentCancellationWording({
+    appliedCreditCents: amountOwed.appliedCreditCents,
+    restoredCreditCents: restoredAppliedCreditCents,
+    ownerCreditHidden: !canSeeOwnerCredit,
+  }).detail;
   // #3924: a payment of money (`hasCapturedPayment`) that Net Collected's
   // capture rule also says took it (`netCollectedPaymentTookMoney`), the rule
   // the retained line below reads - not the status alone. A never-paid
@@ -86,6 +93,7 @@ export function resolveBookingDetailPayment({
         // #3991: no "Credit Issued" badge for a viewer kept from the owner's credit.
         ownerCreditHidden: !canSeeOwnerCredit,
         paymentTaken: originalPaymentCaptured,
+        appliedCreditCents: amountOwed.appliedCreditCents,
       })
     : null;
   const internetBankingPayment =

@@ -947,6 +947,7 @@ describe("Admin Payments API", () => {
             id: "b_credit",
             status: "CANCELLED",
             checkIn: new Date("2026-04-10"),
+            creditsApplied: [],
             creditsFromCancellation: [
               {
                 amountCents: 5000,

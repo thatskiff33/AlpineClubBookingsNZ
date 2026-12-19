@@ -98,6 +98,8 @@ interface Fixture {
   source?: string;
   /** How many of the payment's ledger rows hold a captured status. */
   capturedLedgerRows?: number;
+  /** ALP-1001: account credit applied to the booking, net, in cents; the screen and the diagnostic each read it their own way. */
+  appliedCreditCents?: number;
 }
 
 function install(fixture: Fixture): void {
@@ -132,6 +134,8 @@ function install(fixture: Fixture): void {
       parentBookingId: null,
       checkIn: new Date("2026-08-10T00:00:00Z"),
       checkOut: new Date("2026-08-12T00:00:00Z"),
+      // ALP-1001: the screen reads applied credit from these rows (`bookingNetAppliedCreditCents`).
+      creditsApplied: fixture.appliedCreditCents ? [{ type: "BOOKING_APPLIED", amountCents: -fixture.appliedCreditCents }] : [],
       // The screen's read selects the two fields the restore test reads.
       creditsFromCancellation: (fixture.credits ?? []).map((credit) => ({
         restoredFromBookingId: null,
@@ -181,9 +185,11 @@ function install(fixture: Fixture): void {
       type: "CANCELLATION_REFUND",
     })) as never,
   );
-  vi.mocked(prisma.memberCredit.aggregate).mockResolvedValue({
-    _sum: { amountCents: 0 },
-  } as never);
+  // ALP-1001: the diagnostic reads applied credit from the ledger's sum of the
+  // booking's BOOKING_APPLIED rows (`deriveBookingAppliedCreditCents`).
+  vi.mocked(prisma.memberCredit.aggregate).mockImplementation((async (args: { where?: { type?: unknown } }) => ({
+    _sum: { amountCents: args?.where?.type === "BOOKING_APPLIED" ? -(fixture.appliedCreditCents ?? 0) : 0 },
+  })) as never);
   vi.mocked(prisma.paymentRecoveryOperation.findMany).mockResolvedValue(
     [] as never,
   );
@@ -299,6 +305,16 @@ const FIXTURES: [string, Fixture][] = [
       ],
     },
   ],
+  // ALP-1001: a never-paid payment a credit note left $40 "refunded" on is no
+  // card refund, on the screen's chip or in the diagnostic.
+  [
+    "live, with a never-paid Internet Banking payment a credit note reduced",
+    { bookingStatus: "CONFIRMED", paymentStatus: "PARTIALLY_REFUNDED", source: "INTERNET_BANKING", refundedAmountCents: 4_000 },
+  ],
+  [
+    "cancelled, with a never-paid Internet Banking payment a credit note reduced",
+    { bookingStatus: "CANCELLED", paymentStatus: "PARTIALLY_REFUNDED", source: "INTERNET_BANKING", refundedAmountCents: 4_000 },
+  ],
 ];
 
 beforeEach(() => {
@@ -318,6 +334,19 @@ describe("AID-6C: the diagnostic and Admin > Payments agree (#2377)", () => {
     },
   );
 
+  it("MUTATION: both say a never-paid payment a credit note reduced is no card refund (ALP-1001)", async () => {
+    for (const bookingStatus of ["CONFIRMED", "CANCELLED"]) {
+      install({ bookingStatus, paymentStatus: "PARTIALLY_REFUNDED", source: "INTERNET_BANKING", refundedAmountCents: 4_000 });
+      const screen = await screenRow();
+      expect(screen.settlementKind).toBe("none");
+      expect((await diagnosticRow()).settlement_kind).toBe("none");
+      // CONTROL: the same payment with a captured ledger row took money, and was refunded to its method.
+      install({ bookingStatus, paymentStatus: "PARTIALLY_REFUNDED", source: "INTERNET_BANKING", refundedAmountCents: 4_000, capturedLedgerRows: 1 });
+      expect((await screenRow()).settlementKind).toBe("cardRefund");
+      expect((await diagnosticRow()).settlement_kind).toBe("cardRefund");
+    }
+  });
+
   // ALP-941 (`INV-SSOT`): the badge is `getPaymentDisplayStatus` on both, and
   // each hands it `bookingPaymentTaken`'s answer. The screen draws its badge in
   // the browser with `getPaymentListRowDisplayStatus` over the row, `paymentTaken`
@@ -333,8 +362,11 @@ describe("AID-6C: the diagnostic and Admin > Payments agree (#2377)", () => {
       { bookingStatus: "CANCELLED", paymentStatus: "PARTIALLY_REFUNDED", source: "INTERNET_BANKING", refundedAmountCents: 4_000 },
       "Cancelled - No Payment Taken",
     ],
+    // KNOWN WRONG LABEL, pinned as today's behaviour only (ALP-1008): a bank
+    // transfer's refund is not "to Card". The two sources agree; the wording
+    // is wrong on both, and ALP-1008 tracks it. Not the intended wording.
     [
-      "a paid Internet Banking payment partly refunded on cancellation",
+      "a paid Internet Banking payment partly refunded on cancellation (known wrong 'to Card' label, ALP-1008)",
       { bookingStatus: "CANCELLED", paymentStatus: "PARTIALLY_REFUNDED", source: "INTERNET_BANKING", refundedAmountCents: 4_000, capturedLedgerRows: 1 },
       "Partially Refunded to Card",
     ],
@@ -350,8 +382,9 @@ describe("AID-6C: the diagnostic and Admin > Payments agree (#2377)", () => {
       { bookingStatus: "CONFIRMED", paymentStatus: "PARTIALLY_REFUNDED", source: "INTERNET_BANKING", refundedAmountCents: 4_000 },
       "No Payment Taken",
     ],
+    // KNOWN WRONG LABEL, as above (ALP-1008).
     [
-      "the same live payment once it was paid and partly refunded",
+      "the same live payment once it was paid and partly refunded (known wrong 'to Card' label, ALP-1008)",
       { bookingStatus: "CONFIRMED", paymentStatus: "PARTIALLY_REFUNDED", source: "INTERNET_BANKING", refundedAmountCents: 4_000, capturedLedgerRows: 1 },
       "Partially Refunded to Card",
     ],
@@ -361,9 +394,26 @@ describe("AID-6C: the diagnostic and Admin > Payments agree (#2377)", () => {
         bookingStatus: "CANCELLED",
         paymentStatus: "SUCCEEDED",
         amountCents: 0,
+        appliedCreditCents: 10_000,
         credits: [{ amountCents: 10_000, description: "Credit restored from cancelled booking ABC", restoredFromBookingId: BOOKING_ID }],
       },
       "Cancelled - Credit Returned",
+    ],
+    [
+      "a cancellation paid wholly by account credit that gave part of the credit back",
+      {
+        bookingStatus: "CANCELLED",
+        paymentStatus: "SUCCEEDED",
+        amountCents: 0,
+        appliedCreditCents: 10_000,
+        credits: [{ amountCents: 4_000, description: "Credit restored from cancelled booking ABC", restoredFromBookingId: BOOKING_ID }],
+      },
+      "Cancelled - Credit Partly Returned",
+    ],
+    [
+      "a cancellation paid wholly by account credit that kept the credit",
+      { bookingStatus: "CANCELLED", paymentStatus: "SUCCEEDED", amountCents: 0, appliedCreditCents: 10_000 },
+      "Cancelled - Credit Kept",
     ],
   ])("shows the same status badge for %s", async (_name, fixture, label) => {
     install(fixture);

@@ -6,6 +6,8 @@ import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HelpWidgetProvider } from "@/components/help-widget/help-widget-context";
 import PaymentsPage from "@/app/(admin)/admin/finance/payments/page";
+import { deriveSettlementKind } from "@/lib/admin-operational-state";
+import { getCancellationSettlementBreakdown, refundedCentsReturned } from "@/lib/payment-status-display";
 
 /**
  * ALP-941 (`INV-SSOT`): the payments screen draws its status badge from the
@@ -35,9 +37,17 @@ vi.mock("@/hooks/use-xero-org-short-code", () => ({
 
 type CreditRow = { amountCents: number; description: string; type: string; restoredFromBookingId: string | null };
 
+/**
+ * A row as the payments service hands it to the screen. ALP-1001: its
+ * settlement facts are the service's own derivations from the row's
+ * `paymentTaken`, never hard-coded, so the chip and the settlement lines are
+ * the ones a real row carries. `admin-payments-row-settlement.test.tsx` feeds
+ * the service's actual output through the screen.
+ */
 function cancelledPayment({
   bookingStatus = "CANCELLED",
   creditsFromCancellation = [],
+  appliedCreditCents = 0,
   ...overrides
 }: {
   status: string;
@@ -46,7 +56,9 @@ function cancelledPayment({
   paymentTaken: boolean;
   bookingStatus?: string;
   creditsFromCancellation?: CreditRow[];
+  appliedCreditCents?: number;
 }) {
+  const refundedReturnedCents = refundedCentsReturned(overrides);
   return {
     id: "pay-1",
     bookingId: "booking-1",
@@ -67,7 +79,10 @@ function cancelledPayment({
       latestOperationStatus: null,
       latestOperationAt: null,
     },
-    settlementKind: "none",
+    settlementKind: deriveSettlementKind({ ...overrides, credits: creditsFromCancellation }),
+    appliedCreditCents,
+    refundedReturnedCents,
+    cancellationSettlement: getCancellationSettlementBreakdown(refundedReturnedCents, creditsFromCancellation),
     booking: {
       id: "booking-1",
       status: bookingStatus,
@@ -176,19 +191,27 @@ describe("/admin/finance/payments shows credit a cancellation returned when no p
   const creditPaid = { status: "SUCCEEDED", amountCents: 0, refundedAmountCents: 0, paymentTaken: false };
 
   it("MUTATION: says the credit was returned, with the restored amount beside it", async () => {
-    await renderWith(cancelledPayment({ ...creditPaid, creditsFromCancellation: [restore] }));
+    await renderWith(cancelledPayment({ ...creditPaid, appliedCreditCents: 5_000, creditsFromCancellation: [restore] }));
 
     expect(screen.getAllByText("Cancelled - Credit Returned").length).toBeGreaterThan(0);
     expect(
       screen.getAllByText(
-        "No original payment was captured for this booking. The account credit used for it was returned to the member's account, in whole or in part, as the cancellation policy allows.",
+        "No original payment was captured for this booking. The account credit used for it was returned to the member's account.",
       ).length,
     ).toBeGreaterThan(0);
     expect(screen.getAllByText(/Restored credit:\s*\$50\.00/).length).toBeGreaterThan(0);
     expect(screen.queryByText(/nothing needed to be returned/)).not.toBeInTheDocument();
   });
 
-  it("control: with no restore, nothing was returned and no restored amount is shown", async () => {
+  it("MUTATION: credit the cancellation kept is never 'nothing needed to be returned'", async () => {
+    await renderWith(cancelledPayment({ ...creditPaid, appliedCreditCents: 5_000 }));
+
+    expect(screen.getAllByText("Cancelled - Credit Kept").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/nothing needed to be returned/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Restored credit:/)).not.toBeInTheDocument();
+  });
+
+  it("control: with no credit applied, nothing was returned and no restored amount is shown", async () => {
     await renderWith(cancelledPayment(creditPaid));
 
     expect(screen.getAllByText("Cancelled - No Payment Taken").length).toBeGreaterThan(0);

@@ -3,7 +3,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import { exactContains } from "@/lib/prisma-exact-prefix";
 import { readRefundsAndCreditsOwed } from "@/lib/refunds-and-credits-owed";
 import type { PaymentStatus, PaymentTransactionKind, Prisma } from "@prisma/client";
-import { BOOKING_ISSUED_CREDIT_TYPES } from "@/lib/member-credit-booking-rows";
+import { BOOKING_ISSUED_CREDIT_TYPES, bookingNetAppliedCreditCents } from "@/lib/member-credit-booking-rows";
 import { z } from "zod";
 import {
   buildXeroActivityByRecord,
@@ -32,7 +32,7 @@ import { prisma } from "@/lib/prisma";
 import { readBookingInvoiceEvidenceForPayments } from "@/lib/xero-booking-invoice-evidence";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { readDisputesByBookingId } from "@/lib/stripe-dispute-hold";
-import { getCancellationSettlementBreakdown } from "@/lib/payment-status-display";
+import { getCancellationSettlementBreakdown, refundedCentsReturned, type CancellationCreditEntry } from "@/lib/payment-status-display";
 import {
   endOfDateOnlyForTimeZone,
   parseDateOnly,
@@ -157,6 +157,8 @@ type EnrichedPaymentCandidate = PaymentCandidate & {
   settlementKind: SettlementKind;
   /** ALP-941: `bookingPaymentTaken`'s answer, for the screen's status badge. */
   paymentTaken: boolean;
+  /** ALP-1001: the credit applied to the booking, net (`bookingNetAppliedCreditCents`), for the badge's no-payment wording. */
+  appliedCreditCents: number;
 };
 
 function jsonResult(body: unknown, init?: ResponseInit): JsonRouteResult {
@@ -227,6 +229,39 @@ function activityWindowBounds(
 
 function inputDateOnly(date: string) {
   return parseDateOnly(date);
+}
+
+/**
+ * One row of the page the screen draws: the payment, its candidate's derived
+ * facts, and its settlement split. ALP-1001: the split and the "paid,
+ * refunded" figure are worked out from the refunded total the row may show as
+ * money returned (`refundedCentsReturned`), none when no payment was taken, as
+ * the candidate's settlement kind is, so no part of the row names a card
+ * refund beside a "No Payment Taken" badge.
+ */
+function listedPaymentRow<
+  P extends { refundedAmountCents: number; booking: { creditsFromCancellation: CancellationCreditEntry[] } },
+  D,
+>(
+  payment: P,
+  candidate: EnrichedPaymentCandidate | undefined,
+  { lastUpdatedAt, disputes }: { lastUpdatedAt: Date; disputes: D },
+) {
+  const paymentTaken = candidate?.paymentTaken ?? false; // every page row is a candidate
+  const refundedReturnedCents = refundedCentsReturned({ refundedAmountCents: payment.refundedAmountCents, paymentTaken });
+  return {
+    ...payment,
+    lastUpdatedAt,
+    xeroActivity: candidate?.xeroActivity ?? emptyXeroActivitySummary(),
+    xeroState: candidate?.xeroState ?? "none",
+    settlementKind: candidate?.settlementKind ?? "none",
+    paymentTaken,
+    appliedCreditCents: candidate?.appliedCreditCents ?? 0,
+    refundedReturnedCents,
+    disputes,
+    // ALP-721: the screen's card-refund and account-credit split, so an AI app reads the same figures.
+    cancellationSettlement: getCancellationSettlementBreakdown(refundedReturnedCents, payment.booking.creditsFromCancellation),
+  };
 }
 
 function latestPaymentActivityAt(payment: PaymentCandidate) {
@@ -511,6 +546,9 @@ export async function listAdminPayments(query: AdminPaymentsQuery): Promise<Json
 
     const filteredCandidates = candidates
       .map((payment): EnrichedPaymentCandidate => {
+        // ALP-941 (`INV-SSOT`): the one rule the booking page asks, from the
+        // capture evidence this query already loads for Net Collected.
+        const paymentTaken = bookingPaymentTaken({ ...payment.booking, payment }) !== null;
         const xeroActivity =
           activityByRecord.get(`Payment:${payment.id}`) ?? {
             failed: 0,
@@ -531,13 +569,14 @@ export async function listAdminPayments(query: AdminPaymentsQuery): Promise<Json
             invoiceLinked,
             activity: xeroActivity,
           }),
+          // ALP-1001: a payment that took no money is never a card refund.
           settlementKind: deriveSettlementKind({
             refundedAmountCents: payment.refundedAmountCents,
             credits: payment.booking.creditsFromCancellation,
+            paymentTaken,
           }),
-          // ALP-941 (`INV-SSOT`): the one rule the booking page asks, from the
-          // capture evidence this query already loads for Net Collected.
-          paymentTaken: bookingPaymentTaken({ ...payment.booking, payment }) !== null,
+          paymentTaken,
+          appliedCreditCents: bookingNetAppliedCreditCents(payment.booking.creditsApplied),
         };
       })
       .filter((payment) => {
@@ -621,16 +660,12 @@ export async function listAdminPayments(query: AdminPaymentsQuery): Promise<Json
     const orderedData = pageIds
       .map((id) => dataById.get(id))
       .filter((payment): payment is (typeof data)[number] => Boolean(payment))
-      .map((payment) => ({
-        ...payment,
-        lastUpdatedAt: activityByPaymentId.get(payment.id) ?? payment.updatedAt,
-        xeroActivity: filteredCandidateById.get(payment.id)?.xeroActivity ?? emptyXeroActivitySummary(),
-        xeroState: filteredCandidateById.get(payment.id)?.xeroState ?? "none",
-        settlementKind: filteredCandidateById.get(payment.id)?.settlementKind ?? "none",
-        paymentTaken: filteredCandidateById.get(payment.id)?.paymentTaken ?? false, // every page row is a candidate
-        disputes: disputesByBookingId.get(payment.bookingId) ?? [],
-        cancellationSettlement: getCancellationSettlementBreakdown(payment.refundedAmountCents, payment.booking.creditsFromCancellation), // ALP-721: the screen's card-refund and account-credit split, so an AI app reads the same figures
-      }));
+      .map((payment) =>
+        listedPaymentRow(payment, filteredCandidateById.get(payment.id), {
+          lastUpdatedAt: activityByPaymentId.get(payment.id) ?? payment.updatedAt,
+          disputes: disputesByBookingId.get(payment.bookingId) ?? [],
+        }),
+      );
 
     // #3372: "Net Collected" (once gross "Total Revenue", #773) is net over
     // captured payments in the one booking scope (owner decision A), by
