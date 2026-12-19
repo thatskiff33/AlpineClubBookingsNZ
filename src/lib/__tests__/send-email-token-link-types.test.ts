@@ -200,6 +200,33 @@ describe("#5635: a TokenLink is accepted only in TOKEN_LINK_TEMPLATES templateDa
     expect(anyName).toEqual(expect.any(Function));
   });
 
+  it("refuses a TokenLink in the subject and an any value in templateData", () => {
+    const subjectLink = () =>
+      sendEmail({
+        ...memberMail,
+        // @ts-expect-error — a TokenLink is not accepted as the subject (#5635)
+        subject: resetUrl,
+        html: "<p>reset</p>",
+        templateName: "password-reset",
+        templateData: { resetUrl },
+      });
+    const anyValue = "hidden" as any;
+    const anyTemplateValue = () =>
+      sendEmail({
+        ...memberMail,
+        subject: "Spot available",
+        html: "<p>offer</p>",
+        templateName: "waitlist-offer",
+        templateData: {
+          // @ts-expect-error — a templateData property typed any is refused (#5635)
+          firstName: anyValue,
+        },
+      });
+
+    expect(subjectLink).toEqual(expect.any(Function));
+    expect(anyTemplateValue).toEqual(expect.any(Function));
+  });
+
   it("still accepts a token-link email, an optional empty chore link, and a composed calendar block", () => {
     const passwordReset = () =>
       sendEmail({
@@ -225,6 +252,14 @@ describe("#5635: a TokenLink is accepted only in TOKEN_LINK_TEMPLATES templateDa
         templateName: "booking-confirmed",
         templateData: { ical: "Add to calendar: https://example.org/calendar" },
       });
+    const htmlMayHoldAWidenedLink = () =>
+      sendEmail({
+        ...memberMail,
+        subject: "Reset your password",
+        html: `<p>${resetUrl}</p>`,
+        templateName: "password-reset",
+        templateData: { resetUrl },
+      });
     const sharedResetName = "password-reset" as
       | "password-reset"
       | "admin-password-reset";
@@ -240,6 +275,7 @@ describe("#5635: a TokenLink is accepted only in TOKEN_LINK_TEMPLATES templateDa
     expect(passwordReset).toEqual(expect.any(Function));
     expect(choreRoster).toEqual(expect.any(Function));
     expect(bookingConfirmed).toEqual(expect.any(Function));
+    expect(htmlMayHoldAWidenedLink).toEqual(expect.any(Function));
     expect(sharedResetKey).toEqual(expect.any(Function));
   });
 });

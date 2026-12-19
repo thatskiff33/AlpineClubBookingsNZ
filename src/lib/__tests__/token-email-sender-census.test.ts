@@ -22,7 +22,10 @@
  * since the path rule is lexical; or a `templateName` passed through a
  * helper other than `sendEmail` (the chores and calendar links are built in
  * the files that call `buildTokenLink` directly, and the path rule covers
- * them).
+ * them); or a link built here and then sent through `html` or a string-typed
+ * sender parameter under an email missing from the token-link list, since the
+ * brand is checked on `templateData`, `subject`, `text`, `to` and
+ * `logRecipient` only.
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";

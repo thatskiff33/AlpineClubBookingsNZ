@@ -375,8 +375,8 @@ This file holds only the rules.
 - **`TOKEN_LINK_TEMPLATES` is the one list of those emails**, each with the
   value that holds its link (`{{resetUrl}}`, `{{payUrl}}`…). The registry's
   required tokens, the AI app refusal and the send rules below read it.
-  `sendEmail` accepts a `TokenLink` only for a `TOKEN_LINK_TEMPLATES` email,
-  under that row's `link` key.
+  `sendEmail`'s `templateData` accepts a `TokenLink` only for a
+  `TOKEN_LINK_TEMPLATES` email, under that row's `link` key.
 - **Those emails are sent without the Public URL rewrite.** The settings pass
   runs with `rewriteOrigin: false`, so `{{BASE_URL}}` and every address stay on
   `NEXTAUTH_URL`.
