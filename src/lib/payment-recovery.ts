@@ -51,7 +51,7 @@ import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-bac
 import { parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import { checkCardRefundResend, holdSupersededRowSizedOnAnotherRefund, preflightCardRefundResend, UnattributedCardRefundBeforeResendError } from "@/lib/card-refund-resend-preflight";
 import { cardRefundStillOwedCents } from "@/lib/card-refund-still-owed";
-import { isSettledPrePersistedDoorKey, onPlanWhere, refundPlanOrRetryRefusals, settledDoorCloseWon } from "@/lib/refused-card-refund-retry";
+import { onPlanWhere, refundPlanOrRetryRefusals, settledDoorCloseWon } from "@/lib/refused-card-refund-retry";
 import { closePrePersistedRefundRow, type DoorCloseArgs, recordPrePersistedRefundInlineError } from "@/lib/pre-persisted-refund-close";
 import { alertPaymentRecoveryOfficers } from "@/lib/payment-recovery-alert";
 import {
@@ -1137,7 +1137,7 @@ function succeededPaymentRecoveryData() {
  * caller's transaction, which must then honour `false` (write nothing more);
  * `lossExpected` logs a lost close at debug, for a replay whose inline door can
  * close the same row first - the duplicate capture, the treasurer-approved late
- * capture, the capacity race and the settled doors (`isSettledPrePersistedDoorKey`).
+ * capture, the capacity race and a settled door whose own mark lost (`settledDoorCloseWon`).
  */
 async function completePaymentRecoveryOperation(
   claim: PaymentRecoveryClaim,
@@ -2303,7 +2303,8 @@ async function processBookingModificationRefundOperation(
   // own record (the slice marked made with it) - `charge.refunded`'s rule for the same refund (`queueAnsweringRefundNotes`).
   const notesEachRefund = refundRequestRecoveryNotesEachRefund(operation);
   const notes = { paymentId: operation.paymentId, operationId: operation.id, notesEachRefund, plan, cardPart: isRefundRequestRefundRecoveryKey(operation.idempotencyKey) }; // #5877 M2
-  const refundId = await replayNotingEachRefund(notes, (send) => refundPlanOrRetryRefusals({ operation, plan, format, refund: (allocation) =>
+  const lost: { mark?: ReadonlyArray<RefundAllocationSlice> } = {}; // ALP-1006 fix round 3: a lost close is debug only after this
+  const refundId = await replayNotingEachRefund(notes, (send) => refundPlanOrRetryRefusals({ operation, plan, format, markLost: (marked) => (lost.mark = marked), refund: (allocation) =>
     send(() => refundPaymentTransactions({
       format,
       paymentId: operation.paymentId,
@@ -2367,7 +2368,10 @@ async function processBookingModificationRefundOperation(
     return;
   }
 
-  await completePaymentRecoveryOperation(operation, { lossExpected: isSettledPrePersistedDoorKey(operation.idempotencyKey) && (() => settledDoorCloseWon(operation.id)) });
+  // ALP-1006 fix round 3: the door's close can only have won if this attempt's own mark lost to it, and then the row
+  // reads back closed with the refunds this attempt would have marked. A mark that wrote makes a lost close unexpected.
+  const { mark } = lost;
+  await completePaymentRecoveryOperation(operation, { lossExpected: mark !== undefined && (() => settledDoorCloseWon(operation.id, mark)) });
 }
 
 /**

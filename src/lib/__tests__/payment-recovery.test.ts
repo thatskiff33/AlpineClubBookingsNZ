@@ -3701,7 +3701,7 @@ describe("payment recovery worker", () => {
     // slice marked with the same refunds), not by the door alone: a stale attempt whose row was reaped and re-planned
     // by another writer still warns. The read-back is the one `findUnique` that selects only status and plan.
     const lostLine = ([, message]: unknown[]) => typeof message === "string" && (message.includes("was not marked") || message.includes("completion matched no live claim"));
-    function doorRaces(idempotencyKey: string, stripeKeyPrefix: string, readBack: (slice: Record<string, unknown>) => Record<string, unknown>) {
+    function doorRaces(idempotencyKey: string, stripeKeyPrefix: string, readBack: (slice: Record<string, unknown>) => Record<string, unknown>, markWrites = false) {
       const slice = { paymentTransactionId: "txn-1", amountCents: 1500 };
       const operation = queueOperation({ idempotencyKey, stripeKeyPrefix, amountCents: 1500, allocationPlan: [slice], attempts: 1 });
       mockRefundPaymentTransactions.mockResolvedValue({ refunds: [refusedRefund(slice, "succeeded")], totalRefundedAmountCents: 1500 });
@@ -3709,8 +3709,10 @@ describe("payment recovery worker", () => {
         Promise.resolve(args?.select && Object.keys(args.select).sort().join() === "allocationPlan,status" ? readBack(slice) : operation));
       const claim = mockPaymentRecoveryUpdateMany.getMockImplementation();
       mockPaymentRecoveryUpdateMany.mockImplementation((args: { data: Record<string, unknown> }) =>
-        "allocationPlan" in args.data || args.data.status === PaymentRecoveryOperationStatus.SUCCEEDED
+        ("allocationPlan" in args.data && !markWrites) || args.data.status === PaymentRecoveryOperationStatus.SUCCEEDED
           ? Promise.resolve({ count: 0 })
+          : "allocationPlan" in args.data
+            ? Promise.resolve({ count: 1 })
           : (claim?.(args) ?? Promise.resolve({ count: 1 })));
     }
 
@@ -3724,6 +3726,22 @@ describe("payment recovery worker", () => {
 
       expect(vi.mocked(logger.warn).mock.calls.filter(lostLine)).toEqual([]);
       expect(vi.mocked(logger.debug).mock.calls.filter(lostLine)).toHaveLength(2);
+    });
+
+    // ALP-1006 fix round 3: the door's close can only have won if this attempt's own mark lost. A stalled attempt on
+    // an edit row reaped to FAILED, closed by the treasurer as "Paid another way" (SUCCEEDED, plan unchanged) and paid
+    // by bank: its late Stripe refund's mark matches the unchanged plan and WRITES, so the row reads back closed with
+    // every slice marked by this attempt's own refund. The member was paid twice: its lost close keeps the warning
+    // (the paid-twice check, `card-refund-paid-twice.ts`, is the backstop that detects the double payment).
+    it("MUTATION: an edit's row closed \"Paid another way\" while this attempt stalled: its own mark wrote, so the lost close still warns", async () => {
+      doorRaces("payment_recovery_modification_refund_mod-1", "mod_dates_refund_booking-1_mod-1", (slice) => ({
+        status: PaymentRecoveryOperationStatus.SUCCEEDED, allocationPlan: [{ ...slice, madeRefundId: "re_succeeded" }],
+      }), true);
+
+      await processPaymentRecoveryOperations({ limit: 1 });
+
+      expect(vi.mocked(logger.warn).mock.calls.filter(lostLine)).toHaveLength(1);
+      expect(vi.mocked(logger.debug).mock.calls.filter(lostLine)).toEqual([]);
     });
 
     it("MUTATION: an edit's row reaped from this attempt and re-planned by another writer: the lost mark and close still warn", async () => {

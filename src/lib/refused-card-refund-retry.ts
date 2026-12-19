@@ -545,15 +545,15 @@ async function markResentSlices(
    * made on close, so this marks every slice too, and a mark that loses to that close is the expected race.
    */
   everyMade = false,
-): Promise<void> {
+): Promise<RefundAllocationSlice[] | null> {
   const resent = plan.map((slice) => !slice.madeRefundId && (everyMade || cardRefundSliceFailedRefundIds(operation, slice).length > 0));
-  if (!resent.includes(true)) return; // nothing re-sent: not even the answers are read
+  if (!resent.includes(true)) return null; // nothing re-sent: not even the answers are read
   const made = planAfterAttempt(plan, answered);
   const marked = plan.map((slice, index) => {
     const madeRefundId = made[index]?.madeRefundId;
     return resent[index] && madeRefundId ? { ...slice, madeRefundId } : slice;
   });
-  if (marked.every((slice, index) => slice === plan[index])) return;
+  if (marked.every((slice, index) => slice === plan[index])) return null;
   const written = await prisma.paymentRecoveryOperation.updateMany({
     where: { id: operation.id, ...onPlanWhere(plan) },
     data: { allocationPlan: marked as unknown as Prisma.InputJsonValue },
@@ -566,7 +566,9 @@ async function markResentSlices(
       { operationId: operation.id },
       "A card refund slice this attempt made was not marked: the row's plan changed since this attempt read it - its door's close or another attempt marked it, or a failure re-planned it for its next replay to mark (#4312, ALP-1006)",
     );
+    return marked;
   }
+  return null;
 }
 
 /**
@@ -610,14 +612,16 @@ export const SETTLED_PRE_PERSISTED_DOORS = {
 
 export type SettledPrePersistedDoor = keyof typeof SETTLED_PRE_PERSISTED_DOORS;
 
-/** ALP-1006: did a settled door's close win the race with a runner attempt? A plain read-back: `SUCCEEDED`, every slice
- *  marked - with exactly `marked`'s refunds when given. Anything else, or a failed read, is not that race. Never throws. */
-export async function settledDoorCloseWon(operationId: string, marked?: ReadonlyArray<RefundAllocationSlice>): Promise<boolean> {
+/** ALP-1006: did a settled door's close win the race with a runner attempt whose own mark lost? A plain read-back:
+ *  `SUCCEEDED`, every slice marked with exactly `marked`'s refunds - the plan that attempt's lost mark would have
+ *  written. Anything else, or a failed read, is not that race. Never throws. Fix round 3: only ever asked after this
+ *  attempt's mark lost, for the mark and for the close alike - a mark that wrote makes a lost close unexpected. */
+export async function settledDoorCloseWon(operationId: string, marked: ReadonlyArray<RefundAllocationSlice>): Promise<boolean> {
   try {
     const row = await prisma.paymentRecoveryOperation.findUnique({ where: { id: operationId }, select: { status: true, allocationPlan: true } });
     const plan = row?.status === PaymentRecoveryOperationStatus.SUCCEEDED ? parseRefundAllocationPlan(row.allocationPlan) : null;
     if (!plan || plan.length === 0 || !plan.every((slice) => slice.madeRefundId)) return false;
-    return !marked || (marked.length === plan.length && marked.every((slice, index) => slice.madeRefundId === plan[index]?.madeRefundId));
+    return marked.length === plan.length && marked.every((slice, index) => slice.madeRefundId === plan[index]?.madeRefundId);
   } catch {
     return false;
   }
@@ -646,12 +650,15 @@ export async function refundPlanOrRetryRefusals({
   plan,
   format,
   refund,
+  markLost,
 }: {
   operation: Pick<PaymentRecoveryOperation, "id" | "processingStartedAt" | "bookingId" | "paymentIntentId" | "idempotencyKey">;
   plan: ReadonlyArray<RefundAllocationSlice>;
   format: ClubFormat;
   /** Sends the slices still to send (`refundPaymentTransactions` with them as the allocation). */
   refund: (plan: RefundAllocationSlice[]) => Promise<{ refunds: ReadonlyArray<AnsweredRefund> }>;
+  /** ALP-1006 fix round 3: told the plan this attempt would have marked when, on a settled door's row, the mark lost. */
+  markLost?: (marked: ReadonlyArray<RefundAllocationSlice>) => void;
 }): Promise<string | null> {
   // Alerted for each slice refused on its first key, once this attempt moved it.
   const alertIfFirst = async (moved: boolean, answers: ReadonlyArray<AnsweredRefund>) => {
@@ -690,7 +697,9 @@ export async function refundPlanOrRetryRefusals({
     // unmarked, which is the attribution defect M1 fixed. The runner's next attempt runs the resend preflight
     // (`checkCardRefundResend`) before any send: it lists the charge's refunds and marks one found under the
     // slice's key, and a marked slice is not sent again.
-    await markResentSlices(operation, plan, answered, isSettledPrePersistedDoorKey(operation.idempotencyKey));
+    const everyMade = isSettledPrePersistedDoorKey(operation.idempotencyKey);
+    const lost = await markResentSlices(operation, plan, answered, everyMade);
+    if (lost && everyMade) markLost?.(lost);
     return plan[0]?.madeRefundId ?? answered[0]?.refundId ?? null;
   }
   await alertIfFirst(await moveRefusedSlicesOrMarkResent(operation, plan, answered), answered);
