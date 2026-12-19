@@ -56,7 +56,7 @@ import {
 } from "@/lib/booking-message-definitions";
 import * as bookingMessageDefinitions from "@/lib/booking-message-definitions";
 import * as bookingMessageSettings from "@/lib/booking-message-settings";
-import { EMAIL_TOKENS_RENDERING_BOOKING_MESSAGES } from "@/lib/credit-release-bank-transfer";
+import { EMAIL_TOKENS_RENDERING_BOOKING_MESSAGES, SAMPLE_BANK_TRANSFER_OFFER } from "@/lib/credit-release-bank-transfer";
 import { escapeRegExp } from "@/lib/escape-regexp";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -320,7 +320,7 @@ describe("templates printing the club's bank-transfer instructions (ALP-724)", (
   it("puts booking-message wording, in each declared token builder, only on that builder's declared tokens", () => {
     expect(
       builderKeyMismatches(),
-      "A declared builder is checked by key as well as by file: a key whose value names booking-message wording must be one of its declared tokens in DECLARED_TOKEN_BUILDERS (and in EMAIL_TOKENS_RENDERING_BOOKING_MESSAGES), or a reasoned entry in DECLARED_BUILDER_NON_TOKEN_KEYS.",
+      "A declared builder is checked by key as well as by file: a key whose value carries booking-message wording (a wording name, the offer's wording field, or a local binding marked from one) must be one of its declared tokens in DECLARED_TOKEN_BUILDERS (and in EMAIL_TOKENS_RENDERING_BOOKING_MESSAGES), or a reasoned entry in DECLARED_BUILDER_NON_TOKEN_KEYS whose value comes only from that entry's one wording name.",
     ).toEqual({ undeclaredKeys: [], staleNonTokenKeys: [] });
   });
 
@@ -522,18 +522,18 @@ describe("runtimeExportNames, the census's export reader", () => {
   });
 });
 
-describe("keysCarryingWording, the declared builders' key reader", () => {
+describe("wordingSourcesByKey, the declared builders' key reader", () => {
   const declaredOnly = 'const templateData = { bankTransferNote: bankTransferNoteText(offer) };\n';
 
   it("passes a declared builder whose wording sits only on its declared key", () => {
     expect(builderKeysOf(declaredOnly)).toEqual(["bankTransferNote"]);
-    expect(undeclaredWordingKeys("src/lib/email/booking.ts", parseSource("builder.ts", declaredOnly))).toEqual([]);
+    expect(undeclaredWordingKeys("src/lib/email/booking.ts", builderSourcesOf(declaredOnly))).toEqual([]);
   });
 
   it("reports a second key carrying the wording in a property assignment", () => {
     const text = 'const templateData = { bankTransferNote: bankTransferNoteText(offer), paymentDetails: bankTransferNoteText(offer) };\n';
-    expect(undeclaredWordingKeys("src/lib/email/booking.ts", parseSource("builder.ts", text))).toEqual([
-      "src/lib/email/booking.ts#paymentDetails",
+    expect(undeclaredWordingKeys("src/lib/email/booking.ts", builderSourcesOf(text))).toEqual([
+      "src/lib/email/booking.ts#paymentDetails (from bankTransferNoteText)",
     ]);
   });
 
@@ -576,6 +576,86 @@ describe("keysCarryingWording, the declared builders' key reader", () => {
 
   it("ignores keys whose value names no wording", () => {
     expect(builderKeysOf("const data = { ...club, paymentReference: reference, bankTransfer };\n")).toEqual([]);
+  });
+
+  it("reports a key that reads the offer's wording field or a wording name, by dot or by string key", () => {
+    expect(builderSourcesOf("const templateData = { paymentDetails: offer.instructions };\n")).toEqual(
+      new Map([["paymentDetails", [".instructions"]]]),
+    );
+    expect(builderKeysOf('const templateData = { paymentDetails: bankTransfer?.["instructions"] ?? "" };\n')).toEqual([
+      "paymentDetails",
+    ]);
+    expect(builderKeysOf("const templateData = { paymentReference: offer.reference };\n")).toEqual([]);
+    expect(builderKeysOf('const templateData = { paymentDetails: wording["bankTransferNoteText"](offer) };\n')).toEqual([
+      "paymentDetails",
+    ]);
+  });
+
+  it("reports a key whose value names a local binding marked from a wording name one hop earlier", () => {
+    expect(
+      builderSourcesOf("const note = bankTransferNoteText(offer);\nconst templateData = { bankTransferNote: note, paymentDetails: note };\n"),
+    ).toEqual(
+      new Map([
+        ["bankTransferNote", ["bankTransferNoteText"]],
+        ["paymentDetails", ["bankTransferNoteText"]],
+      ]),
+    );
+    expect(builderKeysOf("let note = \"\";\nnote = offer.instructions;\ntemplateData.paymentDetails = note;\n")).toEqual([
+      "paymentDetails",
+    ]);
+    expect(builderKeysOf("const note = bankTransferNoteText(offer);\nconst templateData = { note };\n")).toEqual(["note"]);
+    expect(
+      builderKeysOf("function note() { return bankTransferNoteText(offer); }\nconst templateData = { paymentDetails: note() };\n"),
+    ).toEqual(["paymentDetails"]);
+    expect(builderKeysOf("let note = \"\";\nnote ??= bankTransferNoteText(offer);\ntemplateData.paymentDetails += note;\n")).toEqual([
+      "paymentDetails",
+    ]);
+    expect(
+      builderKeysOf(
+        "export const note = 1;\nfunction build() { const note = bankTransferNoteText(offer); return { paymentDetails: note }; }\n",
+      ),
+    ).toEqual(["paymentDetails"]);
+  });
+
+  it("allows a non-token key only for the one wording name its entry names", () => {
+    const fromItsWrapper = "const send = { html: render(() => creditReleasedPaymentRequestTemplate({ bankTransfer })) };\n";
+    const fromAnotherWrapper = "const send = { html: render(() => bankTransferNoteHtml(offer)) };\n";
+    expect(undeclaredWordingKeys("src/lib/email/booking.ts", builderSourcesOf(fromItsWrapper))).toEqual([]);
+    expect(undeclaredWordingKeys("src/lib/email/booking.ts", builderSourcesOf(fromAnotherWrapper))).toEqual([
+      "src/lib/email/booking.ts#html (from bankTransferNoteHtml)",
+    ]);
+    expect(undeclaredWordingKeys("src/lib/email/booking.ts", builderSourcesOf(fromItsWrapper + fromAnotherWrapper))).toEqual([
+      "src/lib/email/booking.ts#html (from bankTransferNoteHtml, creditReleasedPaymentRequestTemplate)",
+    ]);
+    expect(staleNonTokenKeys("src/lib/email/booking.ts", builderSourcesOf(fromAnotherWrapper))).toEqual(["src/lib/email/booking.ts#html"]);
+  });
+});
+
+describe("offerWordingFields, the offer's wording fields", () => {
+  const names = (): Set<string> => new Set(wordingNames());
+
+  it("classifies every field of the real offer, read from its declared builder module", () => {
+    expect(DECLARED_TOKEN_BUILDERS).toHaveProperty([OFFER_MODULE]);
+    expect([...realOfferWordingFields(), ...Object.keys(OFFER_FIELDS_WITHOUT_WORDING)].sort()).toEqual(
+      Object.keys(SAMPLE_BANK_TRANSFER_OFFER).sort(),
+    );
+  });
+
+  it("throws when an offer field is neither filled with wording nor listed without it", () => {
+    const text =
+      "export type BankTransferOffer = { instructions: string; reference: string; payee: string };\n" +
+      "export function loadOffer() { const body = renderBookingMessageTemplate(\"\", {}); return { instructions: body, reference: \"\", payee: \"\" }; }\n";
+    expect(() => offerWordingFields(parseSource("offer.ts", text), names())).toThrow(/payee must be either/);
+  });
+
+  it("throws when the offer type is missing", () => {
+    const text = "export function loadOffer() { const body = renderBookingMessageTemplate(\"\", {}); return { instructions: body }; }\n";
+    expect(() => offerWordingFields(parseSource("offer.ts", text), names())).toThrow(/declares no object type/);
+  });
+
+  it("throws when no field of the offer type is filled with wording", () => {
+    const text = "export type BankTransferOffer = { instructions: string; reference: string };\nexport const offer = { instructions: \"\", reference: \"\" };\n";
+    expect(() => offerWordingFields(parseSource("offer.ts", text), names())).toThrow(/fills no field/);
   });
 });
 
@@ -649,13 +729,28 @@ const DECLARED_TOKEN_BUILDERS: Readonly<Record<string, readonly string[]>> = {
 };
 
 /**
- * Keys in a declared token builder whose value names booking-message wording
- * but which are not email tokens, each with its reason. Every other such key
- * must be one of that builder's declared tokens. A stale entry fails.
+ * Keys in a declared token builder whose value carries booking-message wording
+ * but which are not email tokens, each with the one wording name its value may
+ * come from and its reason. Every other such key must be one of that builder's
+ * declared tokens. A key that also carries wording from any other source fails,
+ * and an entry whose key or `from` the file no longer shows is stale.
  */
-const DECLARED_BUILDER_NON_TOKEN_KEYS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+const DECLARED_BUILDER_NON_TOKEN_KEYS: Readonly<
+  Record<string, Readonly<Record<string, { readonly from: string; readonly reason: string }>>>
+> = {
+  "src/lib/credit-release-bank-transfer.ts": {
+    instructions: {
+      from: "renderBookingMessageTemplate",
+      reason:
+        "loadBankTransferOffer builds the offer's own instructions field from the rendered bank-transfer message. It is a field of the offer, not a templateData token; the offer reaches an email only through bankTransferNote or the built-in HTML.",
+    },
+  },
   "src/lib/email/booking.ts": {
-    html: "sendEmail's html is the built-in credit-released-payment-request HTML from creditReleasedPaymentRequestTemplate, code the club cannot edit. It is not a templateData token; a saved override replaces it, and the override's body reaches the offer only through {{bankTransferNote}}.",
+    html: {
+      from: "creditReleasedPaymentRequestTemplate",
+      reason:
+        "sendEmail's html is the built-in credit-released-payment-request HTML from creditReleasedPaymentRequestTemplate, code the club cannot edit. It is not a templateData token; a saved override replaces it, and the override's body reaches the offer only through {{bankTransferNote}}.",
+    },
   },
 };
 
@@ -1168,102 +1263,260 @@ function undeclaredBuilderTokens(): string[] {
 }
 
 /**
- * Every key in one source file whose value names booking-message wording, read
- * with the TypeScript parser. Forms read: a property assignment (`key: value`),
- * a shorthand property (`{ key }`, matched by its own name), a method or
- * accessor (`key() { ... }`, `get key() { ... }`, its body), and an assignment to
- * a property (`target.key = value`, `target["key"] = value`). A value's names
- * are counted outside any nested object literal, whose own keys are read in
- * turn. Forms that throw, because the key cannot be named: a computed key, an
- * element-access assignment whose key is not a string literal, and a spread
- * whose expression names wording outside a nested object literal (a spread of
- * object literals, such as `...(flag ? { key: value } : {})`, is read through).
+ * Where each key's booking-message wording comes from: a wording name, a field
+ * of the bank-transfer offer that carries wording (shown as `.field`), or the
+ * same through one local binding.
  */
-function keysCarryingWording(source: ts.SourceFile, names: ReadonlySet<string>): string[] {
+type WordingSourcesByKey = ReadonlyMap<string, readonly string[]>;
+
+/** Whether a binary expression assigns (`=`, `+=`, `??=` and the rest). */
+function isAssignment(node: ts.Node): node is ts.AssignmentExpression<ts.AssignmentOperatorToken> {
+  return (
+    ts.isBinaryExpression(node) &&
+    node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+    node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+  );
+}
+
+/** The module that defines the bank-transfer offer, and the offer's type. */
+const OFFER_MODULE = "src/lib/credit-release-bank-transfer.ts";
+const OFFER_TYPE = "BankTransferOffer";
+
+/**
+ * Fields of the offer type that carry no booking-message wording, each with its
+ * reason. Every other field must be one the offer module fills with wording, so
+ * a new field fails until it is one or the other.
+ */
+const OFFER_FIELDS_WITHOUT_WORDING: Readonly<Record<string, string>> = {
+  reference: "The booking's Xero invoice number the transfer must quote. Not club wording.",
+};
+
+/**
+ * Every key in one source file whose value carries booking-message wording, with
+ * where that wording comes from, read with the TypeScript parser.
+ *
+ * Key forms read: a property assignment (`key: value`), a shorthand property
+ * (`{ key }`, matched by its own name), a method or accessor (`key() { ... }`,
+ * `get key() { ... }`, its body), and an assignment to a property
+ * (`target.key = value`, `target["key"] = value`, and the compound assignment
+ * operators). A value's sources are counted outside any nested object literal,
+ * whose own keys are read in turn.
+ *
+ * A value carries wording when it names a wording name, reads a wording name or
+ * one of `offerFields` off any object (by dot or by string key), or names a
+ * local binding marked one hop earlier. A binding is marked when a variable
+ * declaration, any later assignment to that identifier, or a function
+ * declaration in the same file names a wording name or reads an offer field; the
+ * mark is that source, and it does not pass on to a binding built from the
+ * marked one. Marks are not scoped, so a same-named binding elsewhere in the file
+ * is marked too. A top-level declaration the file exports is not marked: the
+ * export classification decides it.
+ *
+ * Not read: wording that reaches a key through more than one local binding,
+ * through a destructured binding, through a function's parameters or a value it
+ * writes into an object it is given, through a class member, through a key
+ * other than an offer field read back off an object, or from another module
+ * other than by a classified export. Forms that throw, because the key
+ * cannot be named: a computed key, an element-access assignment whose key is
+ * not a string literal, and a spread whose expression carries wording outside a
+ * nested object literal (a spread of object literals, such as
+ * `...(flag ? { key: value } : {})`, is read through).
+ */
+function wordingSourcesByKey(
+  source: ts.SourceFile,
+  names: ReadonlySet<string>,
+  offerFields: ReadonlySet<string>,
+): WordingSourcesByKey {
   const where = (node: ts.Node): string =>
     `${source.fileName}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}`;
   const unnameable = (node: ts.Node, form: string): Error =>
     new Error(`${where(node)} puts booking-message wording on ${form}; this census cannot name the key`);
-  const namesWording = (node: ts.Node): boolean => {
-    let found = false;
+  const marks = new Map<string, Set<string>>();
+  const sourcesIn = (node: ts.Node, useMarks: boolean): Set<string> => {
+    const found = new Set<string>();
     const visit = (child: ts.Node): void => {
-      if (found || ts.isObjectLiteralExpression(child)) return;
-      if (ts.isIdentifier(child) && names.has(child.text)) found = true;
-      else ts.forEachChild(child, visit);
+      if (ts.isObjectLiteralExpression(child)) return;
+      if (ts.isPropertyAccessExpression(child)) {
+        if (names.has(child.name.text)) found.add(child.name.text);
+        if (offerFields.has(child.name.text)) found.add(`.${child.name.text}`);
+        visit(child.expression);
+        return;
+      }
+      if (ts.isElementAccessExpression(child) && ts.isStringLiteralLike(child.argumentExpression)) {
+        const key = child.argumentExpression.text;
+        if (names.has(key)) found.add(key);
+        if (offerFields.has(key)) found.add(`.${key}`);
+      }
+      if (ts.isIdentifier(child)) {
+        if (names.has(child.text)) found.add(child.text);
+        else if (useMarks) for (const mark of marks.get(child.text) ?? []) found.add(mark);
+        return;
+      }
+      ts.forEachChild(child, visit);
     };
     visit(node);
     return found;
   };
+  const exported = exportedLocalNames(source);
+  const mark = (name: string, value: ts.Node): void => {
+    const sources = sourcesIn(value, false);
+    if (sources.size === 0) return;
+    const existing = marks.get(name) ?? new Set<string>();
+    for (const item of sources) existing.add(item);
+    marks.set(name, existing);
+  };
+  const collectMarks = (node: ts.Node): void => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+      const topLevel = ts.isVariableStatement(node.parent.parent) && node.parent.parent.parent === source;
+      if (!(topLevel && exported.has(node.name.text))) mark(node.name.text, node.initializer);
+    } else if (ts.isFunctionDeclaration(node) && node.name && node.body) {
+      if (!(node.parent === source && exported.has(node.name.text))) mark(node.name.text, node.body);
+    } else if (isAssignment(node) && ts.isIdentifier(node.left)) {
+      mark(node.left.text, node.right);
+    }
+    ts.forEachChild(node, collectMarks);
+  };
+  collectMarks(source);
+
   const staticKey = (name: ts.PropertyName): string | undefined =>
     ts.isIdentifier(name) || ts.isPrivateIdentifier(name) || ts.isStringLiteralLike(name) || ts.isNumericLiteral(name)
       ? name.text
       : undefined;
-  const keys = new Set<string>();
-  const record = (node: ts.Node, key: string | undefined, form: string): void => {
+  const byKey = new Map<string, Set<string>>();
+  const record = (node: ts.Node, key: string | undefined, form: string, sources: ReadonlySet<string>): void => {
+    if (sources.size === 0) return;
     if (key === undefined) throw unnameable(node, form);
-    keys.add(key);
+    const existing = byKey.get(key) ?? new Set<string>();
+    for (const item of sources) existing.add(item);
+    byKey.set(key, existing);
   };
   const walk = (node: ts.Node): void => {
     if (ts.isObjectLiteralExpression(node)) {
       for (const property of node.properties) {
         if (ts.isPropertyAssignment(property)) {
-          if (namesWording(property.initializer)) record(property, staticKey(property.name), "a computed key");
+          record(property, staticKey(property.name), "a computed key", sourcesIn(property.initializer, true));
         } else if (ts.isShorthandPropertyAssignment(property)) {
-          if (names.has(property.name.text)) keys.add(property.name.text);
+          record(property, property.name.text, "a shorthand property", sourcesIn(property.name, true));
         } else if (ts.isSpreadAssignment(property)) {
-          if (namesWording(property.expression)) throw unnameable(property, "a spread it cannot resolve");
-        } else if (property.body && namesWording(property.body)) {
-          record(property, staticKey(property.name), "a computed key");
+          if (sourcesIn(property.expression, true).size > 0) throw unnameable(property, "a spread it cannot resolve");
+        } else if (property.body) {
+          record(property, staticKey(property.name), "a computed key", sourcesIn(property.body, true));
         }
       }
-    } else if (
-      ts.isBinaryExpression(node) &&
-      node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-      (ts.isPropertyAccessExpression(node.left) || ts.isElementAccessExpression(node.left)) &&
-      namesWording(node.right)
-    ) {
+    } else if (isAssignment(node) && (ts.isPropertyAccessExpression(node.left) || ts.isElementAccessExpression(node.left))) {
       const target = node.left;
       const key = ts.isPropertyAccessExpression(target)
         ? target.name.text
         : ts.isStringLiteralLike(target.argumentExpression)
           ? target.argumentExpression.text
           : undefined;
-      record(node, key, "an element access with a key that is not a string literal");
+      record(node, key, "an element access with a key that is not a string literal", sourcesIn(node.right, true));
     }
     ts.forEachChild(node, walk);
   };
   walk(source);
-  return [...keys].sort();
+  return new Map([...byKey].sort(([a], [b]) => a.localeCompare(b)).map(([key, sources]) => [key, [...sources].sort()]));
 }
 
-/** Keys carrying wording that are neither the builder's declared tokens nor a reasoned non-token key. */
-function undeclaredWordingKeys(path: string, source: ts.SourceFile): string[] {
-  const allowed = new Set([...(DECLARED_TOKEN_BUILDERS[path] ?? []), ...Object.keys(DECLARED_BUILDER_NON_TOKEN_KEYS[path] ?? {})]);
-  return keysCarryingWording(source, new Set(wordingNames()))
-    .filter((key) => !allowed.has(key))
-    .map((key) => `${path}#${key}`);
+/** Local names a file exports, by an export modifier or an `export { name }` clause. */
+function exportedLocalNames(source: ts.SourceFile): Set<string> {
+  const exported = new Set<string>();
+  for (const statement of source.statements) {
+    if (ts.isExportDeclaration(statement) && !statement.moduleSpecifier && statement.exportClause && ts.isNamedExports(statement.exportClause)) {
+      for (const element of statement.exportClause.elements) exported.add((element.propertyName ?? element.name).text);
+    } else if (ts.isVariableStatement(statement) && hasExport(statement)) {
+      for (const declaration of statement.declarationList.declarations) {
+        if (ts.isIdentifier(declaration.name)) exported.add(declaration.name.text);
+      }
+    } else if ((ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) && statement.name && hasExport(statement)) {
+      exported.add(statement.name.text);
+    }
+  }
+  return exported;
+}
+
+/**
+ * The bank-transfer offer's fields that carry wording: the members of its type
+ * that the offer module itself fills with wording (read with wording names only,
+ * so an offer field cannot vouch for itself). Throws when the type is missing,
+ * no member carries wording, or a member is neither filled with wording nor in
+ * OFFER_FIELDS_WITHOUT_WORDING (or is in both), so a renamed or new field fails
+ * closed.
+ */
+function offerWordingFields(offerModule: ts.SourceFile, names: ReadonlySet<string>): string[] {
+  const alias = offerModule.statements.find(
+    (statement): statement is ts.TypeAliasDeclaration => ts.isTypeAliasDeclaration(statement) && statement.name.text === OFFER_TYPE,
+  );
+  if (!alias || !ts.isTypeLiteralNode(alias.type)) {
+    throw new Error(`${offerModule.fileName} declares no object type ${OFFER_TYPE}; this census cannot read the offer's fields`);
+  }
+  const members = new Set(
+    alias.type.members.flatMap((member) => (member.name && ts.isIdentifier(member.name) ? [member.name.text] : [])),
+  );
+  const fields = [...wordingSourcesByKey(offerModule, names, new Set()).keys()].filter((key) => members.has(key));
+  if (fields.length === 0) {
+    throw new Error(`${offerModule.fileName} fills no field of ${OFFER_TYPE} with wording; this census cannot tell which field carries it`);
+  }
+  const unclassified = [...members].filter((member) => fields.includes(member) === member in OFFER_FIELDS_WITHOUT_WORDING);
+  if (unclassified.length > 0) {
+    throw new Error(
+      `${OFFER_TYPE} fields ${unclassified.join(", ")} must be either filled with wording in ${offerModule.fileName} or listed in OFFER_FIELDS_WITHOUT_WORDING, not both or neither`,
+    );
+  }
+  return fields;
+}
+
+/** The real offer's wording fields, read from the offer module's one cached parse. */
+function realOfferWordingFields(): Set<string> {
+  return new Set(offerWordingFields(parsedSourceFile(join(process.cwd(), OFFER_MODULE)), new Set(wordingNames())));
+}
+
+/**
+ * Keys carrying wording that are neither the builder's declared tokens nor a
+ * reasoned non-token key whose every source is the entry's one `from`.
+ */
+function undeclaredWordingKeys(path: string, byKey: WordingSourcesByKey): string[] {
+  const tokens = new Set(DECLARED_TOKEN_BUILDERS[path] ?? []);
+  const nonTokenKeys = DECLARED_BUILDER_NON_TOKEN_KEYS[path] ?? {};
+  const undeclared: string[] = [];
+  for (const [key, sources] of byKey) {
+    if (tokens.has(key)) continue;
+    const entry = nonTokenKeys[key];
+    if (entry && sources.every((item) => item === entry.from)) continue;
+    undeclared.push(`${path}#${key} (from ${sources.join(", ")})`);
+  }
+  return undeclared;
+}
+
+/** Non-token entries whose key carries no wording, whose `from` is not among its sources, or whose reason is empty. */
+function staleNonTokenKeys(path: string, byKey: WordingSourcesByKey): string[] {
+  return Object.entries(DECLARED_BUILDER_NON_TOKEN_KEYS[path] ?? {})
+    .filter(([key, entry]) => entry.reason.trim() === "" || !(byKey.get(key) ?? []).includes(entry.from))
+    .map(([key]) => `${path}#${key}`);
 }
 
 function builderKeyMismatches(): { undeclaredKeys: string[]; staleNonTokenKeys: string[] } {
   const undeclaredKeys: string[] = [];
-  const staleNonTokenKeys: string[] = [];
+  const stale: string[] = [];
   const names = new Set(wordingNames());
+  const offerFields = realOfferWordingFields();
   for (const path of Object.keys(DECLARED_TOKEN_BUILDERS).sort()) {
-    const source = parsedSourceFile(join(process.cwd(), path));
-    undeclaredKeys.push(...undeclaredWordingKeys(path, source));
-    const found = new Set(keysCarryingWording(source, names));
-    for (const [key, reason] of Object.entries(DECLARED_BUILDER_NON_TOKEN_KEYS[path] ?? {})) {
-      if (reason.trim() === "" || !found.has(key)) staleNonTokenKeys.push(`${path}#${key}`);
-    }
+    const byKey = wordingSourcesByKey(parsedSourceFile(join(process.cwd(), path)), names, offerFields);
+    undeclaredKeys.push(...undeclaredWordingKeys(path, byKey));
+    stale.push(...staleNonTokenKeys(path, byKey));
   }
   for (const path of Object.keys(DECLARED_BUILDER_NON_TOKEN_KEYS)) {
-    if (!(path in DECLARED_TOKEN_BUILDERS)) staleNonTokenKeys.push(`${path}#(not a declared builder)`);
+    if (!(path in DECLARED_TOKEN_BUILDERS)) stale.push(`${path}#(not a declared builder)`);
   }
-  return { undeclaredKeys: undeclaredKeys.sort(), staleNonTokenKeys: staleNonTokenKeys.sort() };
+  return { undeclaredKeys: undeclaredKeys.sort(), staleNonTokenKeys: stale.sort() };
+}
+
+function builderSourcesOf(text: string): WordingSourcesByKey {
+  return wordingSourcesByKey(parseSource("builder.ts", text), new Set(wordingNames()), realOfferWordingFields());
 }
 
 function builderKeysOf(text: string): string[] {
-  return keysCarryingWording(parseSource("builder.ts", text), new Set(wordingNames()));
+  return [...builderSourcesOf(text).keys()];
 }
 
 function wordingWrappersNamedDefault(): string[] {
