@@ -448,6 +448,15 @@ describe("admin email message APIs", () => {
         updatedAt: new Date("2026-05-23T00:00:00.000Z"),
         updatedByMemberId: "admin-1",
       },
+      {
+        // A note holding " | " is named once, whole, and several notes keep
+        // their order: subject first, then the body's.
+        templateName: "checkin-reminder",
+        subject: "X [Mon | Tue only]",
+        bodyText: "Hi {{firstName}} [a | b] then [c]",
+        updatedAt: new Date("2026-05-23T00:00:00.000Z"),
+        updatedByMemberId: "admin-1",
+      },
     ]);
 
     const response = await getEmailTemplates(new NextRequest("http://localhost/api/admin/email-templates"));
@@ -462,6 +471,10 @@ describe("admin email message APIs", () => {
       {
         templateName: "refund-request-resolved",
         annotations: ["[only when approved]"],
+      },
+      {
+        templateName: "checkin-reminder",
+        annotations: ["[Mon | Tue only]", "[a | b]", "[c]"],
       },
     ]);
   });
@@ -742,6 +755,19 @@ describe("admin email message APIs", () => {
       expect(staleContent.bracketAnnotations).toEqual([
         "[only when chores exist]",
       ]);
+    });
+
+    it("names a stored note holding a pipe once, whole", async () => {
+      mocks.emailTemplateOverrideFindMany.mockResolvedValue([
+        overrideRow(
+          "checkin-reminder",
+          "Check-in Reminder",
+          "Hi {{firstName}}.\n\nGuest list:\n\n{{guestName}} [Mon | Tue only]",
+        ),
+      ]);
+
+      const staleContent = await staleContentFor("checkin-reminder");
+      expect(staleContent.bracketAnnotations).toEqual(["[Mon | Tue only]"]);
     });
 
     it("does NOT call the still-supplied check-in guest tokens retired", async () => {
@@ -1100,6 +1126,27 @@ describe("admin email message APIs", () => {
         (issue: { code: string }) => issue.code === "bracket_annotation",
       ),
     ).toBe(true);
+    expect(mocks.emailTemplateOverrideUpsert).not.toHaveBeenCalled();
+  });
+
+  it("names a refused note holding a pipe once, whole", async () => {
+    const response = await putEmailTemplate(
+      request("/api/admin/email-templates", {
+        templateName: "pre-arrival-reminder",
+        subject: "Pre-arrival Information",
+        bodyText:
+          "Hi {{firstName}}.\n\n{{CLUB_LODGE_TRAVEL_NOTE}}\n\n{{doorCodeNote}} [Mon | Tue only]",
+      }),
+    );
+
+    expect(response.status).toBe(400);
+    const body = await response.json();
+    expect(body.bracketAnnotations).toEqual(["[Mon | Tue only]"]);
+    expect(
+      body.issues
+        .filter((issue: { code: string }) => issue.code === "bracket_annotation")
+        .map((issue: { annotations: string[] }) => issue.annotations),
+    ).toEqual([["[Mon | Tue only]"]]);
     expect(mocks.emailTemplateOverrideUpsert).not.toHaveBeenCalled();
   });
 
