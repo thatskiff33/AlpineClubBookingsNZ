@@ -224,6 +224,8 @@ describe("list_payments", () => {
         xeroInvoiceId: "xero-inv-uuid",
         xeroInvoiceNumber: "INV-0042",
         refundedAmountCents: 0,
+        paymentTaken: true,
+        refundedReturnedCents: 0,
         additionalAmountCents: 0,
         additionalPaymentStatus: null,
         lastUpdatedAt: "2026-06-30T01:00:00.000Z",
@@ -270,6 +272,9 @@ describe("list_payments", () => {
     expect(connection).toMatchObject({
       data: [
         {
+          paymentTaken: true,
+          refundedAmountCents: 0,
+          refundedReturnedCents: 0,
           cancellationSettlement: { accountCreditCents: 30_000, refundToOriginalMethodCents: 12_000 },
           disputes: [{ status: "needs_response", amountCents: 42_000 }],
         },

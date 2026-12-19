@@ -26,8 +26,9 @@ const OWN_MONEY_DOCUMENT_NOTICE_SHAPE = connectionShapeFor<OwnMoneyDocumentNotic
 
 /**
  * `GET /api/admin/payments`: one page of payments and the filtered totals.
- * `refundedAmountCents` counts cancellation credit too, so each row also
- * carries the screen's split of it into card refund and account credit.
+ * `refundedAmountCents` is the stored mirror and counts cancellation credit
+ * too; `refundedReturnedCents` is money returned (0 when none was taken).
+ * Each row also carries the screen's split of the returned figure.
  */
 export const ADMIN_PAYMENTS_CONNECTION_SHAPE = connectionShapeFor<{
   data: Array<{
@@ -39,6 +40,8 @@ export const ADMIN_PAYMENTS_CONNECTION_SHAPE = connectionShapeFor<{
     status: string;
     xeroInvoiceNumber: string | null;
     refundedAmountCents: number;
+    paymentTaken: boolean;
+    refundedReturnedCents: number;
     additionalAmountCents: number;
     additionalPaymentStatus: string | null;
     lastUpdatedAt: Date;
@@ -81,6 +84,8 @@ export const ADMIN_PAYMENTS_CONNECTION_SHAPE = connectionShapeFor<{
     status: true,
     xeroInvoiceNumber: true,
     refundedAmountCents: true,
+    paymentTaken: true,
+    refundedReturnedCents: true,
     additionalAmountCents: true,
     additionalPaymentStatus: true,
     lastUpdatedAt: true,

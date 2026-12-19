@@ -34,7 +34,9 @@ integer cents and shown in the club's currency.
 
 2. Each row shows the last-updated date, check-in, member, a **View** link to
    the booking, the amount (net of refunds and credits, with "paid, refunded or
-   credited" beneath it when anything has gone back), the status chip (with a
+   credited" beneath it when anything has gone back, or, when nothing was paid
+   and a Xero credit note reduced the invoice, "{amount} invoiced, {refunded}
+   credited by a Xero credit note; nothing paid"), the status chip (with a
    Stripe or Internet Banking sub-chip), the Stripe payment link, and the Xero
    invoice state.
 
@@ -1124,8 +1126,10 @@ the card what it covers:
   much the figure may understate. Ask a developer to reconcile that payment's
   ledger before trusting the figure.
 - **Refunded / Credited** covers every payment matching the filters,
-  cancelled and deleted bookings included: every card refund and every
-  cancellation credit on them.
+  cancelled and deleted bookings included: refunds and credits on payments
+  that took money, meaning card and bank-transfer refunds, cancellation
+  credit, and Xero credit notes on paid invoices. A Xero credit note on a
+  payment that was never paid is not counted.
 
 Beneath the cards, **Refunds owed** and **Credits owed** say what the club
 still owes back, **as at today and across the club**. Your filters do not

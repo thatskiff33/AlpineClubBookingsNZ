@@ -25,7 +25,7 @@ import {
   summarizeNetCollectedWithLedgerGap,
 } from "@/lib/additional-ledger-gap";
 import { getPaymentNetOfRefundsCents } from "@/lib/booking-payment-state";
-import { bookingPaymentTaken, sumRefundedAndCreditedCents, type NetCollectedBookingFields, type NetCollectedPaymentRow } from "@/lib/payment-net-collected";
+import { bookingPaymentTaken, type NetCollectedBookingFields, type NetCollectedPaymentRow } from "@/lib/payment-net-collected";
 import logger from "@/lib/logger";
 import { parseDecimalDollarsToCents } from "@/lib/money-input";
 import { prisma } from "@/lib/prisma";
@@ -286,14 +286,10 @@ function memberSortValue(payment: PaymentCandidate) {
   return `${bookingOwner(payment.booking).member.lastName} ${bookingOwner(payment.booking).member.firstName}`.toLowerCase();
 }
 
-function settlementSortValue(payment: PaymentCandidate) {
-  return (
-    payment.refundedAmountCents +
-    payment.booking.creditsFromCancellation.reduce(
-      (sum, credit) => sum + credit.amountCents,
-      0
-    )
-  );
+/** What the Settlement column shows; issued cancellation credit is already inside the stored total (`INV-PAY-050`). */
+function settlementSortValue(payment: EnrichedPaymentCandidate) {
+  const settlement = getCancellationSettlementBreakdown(refundedCentsReturned(payment), payment.booking.creditsFromCancellation);
+  return settlement.refundToOriginalMethodCents + settlement.accountCreditCents + settlement.restoredAppliedCreditCents;
 }
 
 function compareValues(left: string | number | Date | null, right: string | number | Date | null) {
@@ -670,13 +666,13 @@ export async function listAdminPayments(query: AdminPaymentsQuery): Promise<Json
     // #3372: "Net Collected" (once gross "Total Revenue", #773) is net over
     // captured payments in the one booking scope (owner decision A), by
     // `summarizeCollectedCash` as on the dashboard and Reports. `refundedCents`
-    // is every matched row; the tiles are not a subtraction of one another.
+    // is money returned over every matched row; the tiles are not a subtraction of one another.
     // The ledger-gap check is Reports' (#2408), over the payments the tile counts.
     const { collected, ledgerGap } = summarizeNetCollectedWithLedgerGap(filteredCandidates);
     const summary = {
       netCollectedCents: collected.netCollectedCents,
       ...owed, // refundsOwedCents, creditsOwedCents
-      refundedCents: sumRefundedAndCreditedCents(filteredCandidates),
+      refundedCents: filteredCandidates.reduce((sum, payment) => sum + refundedCentsReturned(payment), 0),
       count: filteredCandidates.length,
       additionalLedgerGapCents: ledgerGap.additionalLedgerGapCents,
       additionalLedgerGapBookings: ledgerGap.additionalLedgerGapBookings,

@@ -132,6 +132,7 @@ import { netCollectedCaptureEvidenceSelect } from "@/lib/additional-ledger-gap";
 import { bookingPaymentTaken } from "@/lib/payment-net-collected";
 import {
   getPaymentDisplayStatus,
+  refundedCentsReturned,
   type CancellationCreditEntry,
 } from "@/lib/payment-status-display";
 import { readBookingInvoiceEvidence } from "@/lib/xero-booking-invoice-evidence";
@@ -253,6 +254,8 @@ export interface BookingFinanceStateRow extends DiagnosticsToolRawRow {
   credit_applied_cents: number;
   amount_paid_cents: number;
   refunded_amount_cents: number;
+  refunded_returned_cents: number;
+  payment_taken: boolean;
   outstanding_cents: number;
   uncollected_additional_cents: number;
   remaining_refundable_cents: number;
@@ -781,6 +784,8 @@ async function assembleBookingFinanceState(
       credit_applied_cents: appliedCreditCents,
       amount_paid_cents: capturedCents,
       refunded_amount_cents: refundedAmountCents,
+      refunded_returned_cents: refundedCentsReturned({ refundedAmountCents, paymentTaken }),
+      payment_taken: paymentTaken,
       outstanding_cents: outstandingCents,
       uncollected_additional_cents: uncollectedAdditionalCents,
       remaining_refundable_cents: remainingRefundableCents,
