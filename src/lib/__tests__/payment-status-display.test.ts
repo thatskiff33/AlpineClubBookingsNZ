@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { serverLabelOrNull } from "@/lib/diagnostics/tools/packs/finance-shared";
 import {
+  type CancellationCreditEntry,
   getCancellationSettlementBreakdown,
   getPaymentDisplayStatus,
   getPaymentListRowDisplayStatus,
@@ -297,7 +298,7 @@ describe("a cancelled booking that took no payment and had its applied credit re
     { paymentStatus: "SUCCEEDED", refundedAmountCents: 0 },
     { paymentStatus: "PARTIALLY_REFUNDED", refundedAmountCents: 40 },
   ];
-  const cancelled = (payment: (typeof PAYMENTS)[number], credits: (typeof RESTORE_ROW)[], ownerCreditHidden = false) =>
+  const cancelled = (payment: (typeof PAYMENTS)[number], credits: CancellationCreditEntry[], ownerCreditHidden = false) =>
     getPaymentDisplayStatus({ ...payment, bookingStatus: "CANCELLED", credits, ownerCreditHidden, paymentTaken: false });
 
   it("says the credit was returned, never that nothing needed to be", () => {

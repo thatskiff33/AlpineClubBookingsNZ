@@ -1382,7 +1382,6 @@ export default function PaymentsPage() {
                           </MiniChip>
                         );
                       })()}
-                      {/* ALP-1001: restored credit shows with nothing refunded on the payment too. */}
                       {p.refundedAmountCents > 0 || settlement.restoredAppliedCreditCents > 0 ? (
                         <div className="space-y-1 text-xs text-muted-foreground">
                         {settlement.refundToOriginalMethodCents > 0 && (
