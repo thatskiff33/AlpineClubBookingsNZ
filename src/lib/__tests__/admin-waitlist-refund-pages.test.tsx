@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import AdminWaitlistPage from "@/app/(admin)/admin/booking-desk/waitlist/page";
 import RefundRequestsPage from "@/app/(admin)/admin/finance/refund-requests/page";
+import { CARD_PAYMENT_SOURCE, INTERNET_BANKING_PAYMENT_SOURCE } from "@/lib/payment-source";
 import { adminHref, servedAdminPathname } from "@/lib/admin-hubs";
 import { expectRecoveryAlertToHoldFocus } from "@/lib/__tests__/helpers/focus";
 import { refundAppealCeilingParts } from "@/lib/manual-refund-task-settlement-rules";
@@ -778,6 +779,7 @@ describe("Admin refund and credit review page", () => {
                   creditsFromCancellation: [],
                   appealCeilingCents: 10000, // #4124: the list route's `refundAppealCeilingParts`
                   payment: {
+                    source: INTERNET_BANKING_PAYMENT_SOURCE,
                     status: "SUCCEEDED",
                     amountCents: 10000,
                     refundedAmountCents: 0,
@@ -835,6 +837,7 @@ describe("Admin refund and credit review page", () => {
     expect(
       await screen.findByText(/can view refund appeals, credit approvals and opening credits/i),
     ).toBeTruthy();
+    expect((await screen.findByText("Refund or credit:")).parentElement?.textContent).toBe("Refund or credit: $0.00");
     expect(screen.getByRole("button", { name: /Review/ })).toBeDisabled();
     const creditSection = screen
       .getByText("Manual Credit Approvals")
@@ -857,7 +860,13 @@ describe("Admin refund and credit review page", () => {
     "Paid:" — the word that in the live incident read as "what the club holds".
     The label now says which figure it is; the figures themselves are unchanged.
   */
-  it("labels the gross capture as gross, beside the net remaining figure", async () => {
+  it.each([
+    [CARD_PAYMENT_SOURCE, 0, "To card: $65.00", "As credit: $0.00"],
+    [INTERNET_BANKING_PAYMENT_SOURCE, 0, "Refund or credit: $65.00", "As credit: $0.00"],
+    [INTERNET_BANKING_PAYMENT_SOURCE, 4000, "Refund or credit: $25.00", "As credit: $40.00"],
+    [INTERNET_BANKING_PAYMENT_SOURCE, 6500, "Refund or credit: $0.00", "As credit: $65.00"],
+    [INTERNET_BANKING_PAYMENT_SOURCE, 7000, "Refund or credit: $0.00", "As credit: $70.00"],
+  ] as const)("shows gross, remaining and %s settlement with %i held", async (source, held, refundLine, creditLine) => {
     openAt("");
     mocks.sessionUser = {
       id: "admin-2",
@@ -888,10 +897,11 @@ describe("Admin refund and credit review page", () => {
                   checkOut: "2026-08-03T00:00:00.000Z",
                   finalPriceCents: 13000,
                   status: "CANCELLED",
-                  creditsFromCancellation: [],
+                  creditsFromCancellation: held ? [{ amountCents: held, description: "Cancellation refund for booking booking-1" }] : [],
                   appealCeilingCents: 6500, // #4124: the list route's `refundAppealCeilingParts`
                   // The #3340 booking: $130.00 captured, $65.00 refunded.
                   payment: {
+                    source,
                     status: "PARTIALLY_REFUNDED",
                     amountCents: 13000,
                     refundedAmountCents: 6500,
@@ -925,7 +935,8 @@ describe("Admin refund and credit review page", () => {
     // The bare words are gone, not merely supplemented.
     expect(screen.queryByText("Paid:")).toBeNull();
     expect(screen.queryByText("Remaining:")).toBeNull();
-    expect(screen.getByText("To card:").parentElement).toHaveTextContent("To card: $65.00");
+    expect(screen.getByText(/^(To card|Refund or credit):$/).parentElement?.textContent).toBe(refundLine);
+    expect(screen.getByText("As credit:").parentElement?.textContent).toBe(creditLine);
 
     // Display only (#3372 acceptance): rendering the page sends nothing but
     // reads.
@@ -1000,6 +1011,7 @@ describe("Admin refund and credit review page", () => {
           json: async () => ({
             data: [
               refundRequest("captured", {
+                source: CARD_PAYMENT_SOURCE,
                 status: "SUCCEEDED",
                 amountCents: 10000,
                 refundedAmountCents: 0,
@@ -1008,6 +1020,7 @@ describe("Admin refund and credit review page", () => {
               // Money was never taken, so nothing is refundable - even though a
               // hand subtraction of the two cent columns says $100.00.
               refundRequest("uncaptured", {
+                source: INTERNET_BANKING_PAYMENT_SOURCE,
                 status: "PENDING",
                 amountCents: 10000,
                 refundedAmountCents: 0,
@@ -1029,6 +1042,9 @@ describe("Admin refund and credit review page", () => {
 
     render(<RefundRequestsPage />);
 
+    await screen.findByText("Jane unpaid");
+    expect(screen.getAllByText(/^(To card|Refund or credit):$/).map((label) => label.parentElement?.textContent))
+      .toEqual(["To card: $0.00", "Refund or credit: $0.00"]);
     const amountBox = () =>
       screen.getByRole("textbox", { name: /Refund Amount/i }) as HTMLInputElement;
 
