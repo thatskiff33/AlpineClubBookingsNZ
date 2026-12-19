@@ -1274,6 +1274,12 @@ with none flaky. With `replaceOwnSearch`'s earlier patch check restored (from
 Requests test passed, so only the Payments test guards a write made before
 hydration finishes (lane runs, 16 Dec 2026).
 
+Since #5683, a page whose URL changes while axe runs has that audit discarded
+(`auditSettledUrl`, `e2e/helpers/audit-settled-url.ts`), and the settled
+destination is audited again, title wait included, at most
+`NAVIGATED_DURING_SCAN_RETRIES` times. A page still moving after that
+fails with "page kept navigating during the audit" and the URLs it passed.
+
 Before a spec leaves a page, assert three things: the URL, the page's own
 content in place of the loading skeleton (no `[data-route-loading]` left, and a
 heading or table only the loaded page has), and a non-empty title with
