@@ -3,12 +3,14 @@
  *
  * Walks each guard's import graph, including re-exports and dynamic imports,
  * and fails if `admin-menu-role` is reachable. A hardcoded cookie name in a
- * guard would be the same leak, so the source is checked for that too.
+ * guard, or in any file it reaches, would be the same leak, so their source is
+ * checked for that too.
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { ADMIN_MENU_ROLE_COOKIE } from "@/lib/admin-menu-role";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
 import { relative, walk } from "./support/provider-mount-census";
@@ -89,8 +91,12 @@ describe("permission guards do not import the menu-role switcher", () => {
     const reached = reachableFrom(start);
     expect(reached.length).toBeGreaterThan(1);
     expect(reached).not.toContain(SWITCHER);
-    const source = readFileSync(start, "utf8");
-    expect(source).not.toContain("admin-menu-role");
+    // The cookie name spelled out anywhere the guard reaches, not only in the
+    // guard itself, would read the preference without importing the module.
+    const naming = reached
+      .filter((file) => stripComments(readFileSync(file, "utf8")).includes(ADMIN_MENU_ROLE_COOKIE))
+      .map((file) => path.relative(ROOT, file));
+    expect(naming).toEqual([]);
   });
 
   it("the layout guard's graph still reaches the permission matrix, so the walk is not blind", () => {
