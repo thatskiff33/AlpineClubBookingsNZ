@@ -1544,6 +1544,197 @@ describe("POST /api/admin/bookings/[id]/confirm-pending-guests", () => {
     });
   });
 
+  // #5681: after "do not notify", the answers that only report say whether the
+  // member is, or will be, emailed, read from the row that decides it.
+  describe("#5681: the reporting answers after \"do not notify\"", () => {
+    /** The rows' `paidConfirmationWithheld` by intent; an intent not listed has no row. */
+    const withheldRows = (rows: Record<string, boolean>) =>
+      mocks.paymentTransactionFindUnique.mockImplementation(async (args: { where: { stripePaymentIntentId?: string }; select?: { paidConfirmationWithheld?: boolean } }) => {
+        if (!args.select?.paidConfirmationWithheld) return null;
+        const id = args.where.stripePaymentIntentId;
+        return id !== undefined && id in rows ? { paidConfirmationWithheld: rows[id] } : null;
+      });
+    const choiceReads = () =>
+      mocks.paymentTransactionFindUnique.mock.calls.filter(([args]) => args?.select?.paidConfirmationWithheld).map(([args]) => args.where.stripePaymentIntentId);
+    const outcomeAudit = (outcome: string) => mocks.createStructuredAuditLog.mock.calls.find((call) => call[0].metadata?.outcome === outcome)?.[0];
+
+    describe("settled by another payment", () => {
+      const settledByAnother = (settledByPaymentIntentId: string | null) => {
+        mocks.bookingFindUnique.mockResolvedValue(makeBooking());
+        mocks.chargePaymentMethod.mockResolvedValue({ id: "pi_dup", status: "succeeded", amount: 10000, payment_method: "pm_1" });
+        mocks.markBookingPaymentSucceeded.mockResolvedValue({ outcome: "duplicate_capture_refunded", bookingId: "b1", bumpedBookingIds: [], settledByPaymentIntentId });
+      };
+
+      it.each([true, false])("reads the settling payment's row, never the officer's duplicate (withheld %s)", async (withheld) => {
+        settledByAnother("pi_member_link");
+        withheldRows({ pi_member_link: withheld, pi_dup: !withheld });
+        const res = await POST(makeRequest({ notifyMember: false }), { params });
+        expect(res.status).toBe(200);
+        expect(await res.json()).toMatchObject({ success: true, duplicateChargeRefunded: true, message: expect.stringContaining("automatically refunded"), notifyChoiceHeld: withheld });
+        expect(choiceReads()).toEqual(["pi_member_link"]);
+      });
+
+      it("leaves the field out when the settler is not a card payment the route can name", async () => {
+        settledByAnother(null);
+        const res = await POST(makeRequest({ notifyMember: false }), { params });
+        expect(await res.json()).not.toHaveProperty("notifyChoiceHeld");
+        expect(choiceReads()).toEqual([]);
+      });
+
+      it("after \"notify\" reads nothing and leaves the field out", async () => {
+        settledByAnother("pi_member_link");
+        withheldRows({ pi_member_link: true });
+        const res = await POST(makeRequest({ notifyMember: true }), { params });
+        expect(await res.json()).not.toHaveProperty("notifyChoiceHeld");
+        expect(choiceReads()).toEqual([]);
+      });
+
+      it("a read that throws gives the same answer and audit, with no field", async () => {
+        settledByAnother("pi_member_link");
+        const res = await POST(makeRequest({ notifyMember: false }), { params });
+        const { notifyChoiceHeld, ...expected } = await res.json();
+        expect(notifyChoiceHeld).toBe(false);
+        const expectedAudit = outcomeAudit("charged_duplicate_capture_refunded");
+        vi.clearAllMocks();
+        settledByAnother("pi_member_link");
+        mocks.paymentTransactionFindUnique.mockImplementation(async (args: { select?: { paidConfirmationWithheld?: boolean } }) => {
+          if (args.select?.paidConfirmationWithheld) throw new Error("connection reset");
+          return null;
+        });
+        const thrown = await POST(makeRequest({ notifyMember: false }), { params });
+        expect(thrown.status).toBe(200);
+        expect(await thrown.json()).toEqual(expected);
+        expect(outcomeAudit("charged_duplicate_capture_refunded")).toEqual(expectedAudit);
+      });
+    });
+
+    describe("an uncaptured charge", () => {
+      const uncaptured = (status: string, releaseStatus: string | null = "CONFIRMED") => {
+        primeBooking(makeBooking(), releaseStatus);
+        mocks.chargePaymentMethod.mockResolvedValue({ id: "pi_1", status, amount: 10000, payment_method: "pm_1" });
+      };
+
+      it.each([true, false])("processing: says what the charge's row will decide when it completes (withheld %s)", async (withheld) => {
+        uncaptured("processing");
+        withheldRows({ pi_1: withheld });
+        const res = await POST(makeRequest({ notifyMember: false }), { params });
+        expect(res.status).toBe(409);
+        expect(await res.json()).toEqual({
+          error: "The charge is still being processed by the card network; Stripe will report the outcome, and the booking stays pending until it does.",
+          paymentStatus: "processing",
+          notifyChoiceHeld: withheld,
+        });
+      });
+
+      it("processing on a booking no longer this claim's (already paid): reads nothing", async () => {
+        uncaptured("processing", "PAID");
+        withheldRows({ pi_1: true });
+        const res = await POST(makeRequest({ notifyMember: false }), { params });
+        expect(res.status).toBe(409);
+        expect(await res.json()).not.toHaveProperty("notifyChoiceHeld");
+        expect(choiceReads()).toEqual([]);
+      });
+
+      it("processing whose release was deferred reads nothing: the answer was never stamped on the attempt row", async () => {
+        uncaptured("processing");
+        withheldRows({ pi_1: false });
+        const contention = Object.assign(new Error("Transaction API error"), { code: "P2034" });
+        mocks.transaction.mockImplementation(async (fn: (tx: unknown) => unknown, options?: { maxWait?: number }) => {
+          if (options?.maxWait === 5_000) throw contention;
+          return fn(txClient);
+        });
+        const res = await POST(makeRequest({ notifyMember: false }), { params });
+        expect(res.status).toBe(409);
+        expect(await res.json()).not.toHaveProperty("notifyChoiceHeld");
+        expect(choiceReads()).toEqual([]);
+      });
+
+      it("processing after \"notify\": reads nothing", async () => {
+        uncaptured("processing");
+        withheldRows({ pi_1: true });
+        const res = await POST(makeRequest({ notifyMember: true }), { params });
+        expect(await res.json()).not.toHaveProperty("notifyChoiceHeld");
+        expect(choiceReads()).toEqual([]);
+      });
+
+      it("3-D Secure, handed back: the member gets their usual confirmation once they complete it", async () => {
+        uncaptured("requires_action");
+        withheldRows({ pi_1: false });
+        const res = await POST(makeRequest({ notifyMember: false }), { params });
+        expect(res.status).toBe(409);
+        expect(await res.json()).toMatchObject({ paymentStatus: "requires_action", notifyChoiceHeld: false });
+      });
+
+      it("3-D Secure whose row still reads withheld: no promise either way, since the member's pay door clears it", async () => {
+        uncaptured("requires_action");
+        withheldRows({ pi_1: true });
+        const res = await POST(makeRequest({ notifyMember: false }), { params });
+        expect(await res.json()).not.toHaveProperty("notifyChoiceHeld");
+      });
+
+      it("3-D Secure whose release was not ours: reads nothing", async () => {
+        uncaptured("requires_action", "CANCELLED");
+        withheldRows({ pi_1: false });
+        const res = await POST(makeRequest({ notifyMember: false }), { params });
+        expect(await res.json()).not.toHaveProperty("notifyChoiceHeld");
+        expect(choiceReads()).toEqual([]);
+      });
+
+      it("3-D Secure whose release was deferred: reads nothing", async () => {
+        uncaptured("requires_action");
+        withheldRows({ pi_1: false });
+        const contention = Object.assign(new Error("Transaction API error"), { code: "P2034" });
+        mocks.transaction.mockImplementation(async (fn: (tx: unknown) => unknown, options?: { maxWait?: number }) => {
+          if (options?.maxWait === 5_000) throw contention;
+          return fn(txClient);
+        });
+        const res = await POST(makeRequest({ notifyMember: false }), { params });
+        expect(await res.json()).not.toHaveProperty("notifyChoiceHeld");
+        expect(choiceReads()).toEqual([]);
+      });
+
+      it.each(["canceled", "requires_payment_method"])("%s: confirms nothing from this charge, so reads nothing", async (status) => {
+        uncaptured(status);
+        withheldRows({ pi_1: false });
+        const res = await POST(makeRequest({ notifyMember: false }), { params });
+        expect(await res.json()).not.toHaveProperty("notifyChoiceHeld");
+        expect(choiceReads()).toEqual([]);
+      });
+    });
+
+    describe("charged but not finalised", () => {
+      const notFinalised = (err: Error) => {
+        mocks.bookingFindUnique.mockResolvedValue(makeBooking());
+        mocks.chargePaymentMethod.mockResolvedValue({ id: "pi_1", status: "succeeded", amount: 10000, payment_method: "pm_1" });
+        mocks.markBookingPaymentSucceeded.mockRejectedValue(err);
+        withheldRows({ pi_1: true });
+      };
+
+      it("the 500 says what the pre-recorded row tells the webhook's settle", async () => {
+        notFinalised(new Error("transient"));
+        const res = await POST(makeRequest({ notifyMember: false }), { params });
+        expect(res.status).toBe(500);
+        expect(await res.json()).toMatchObject({ paymentReceived: true, finalisationPending: true, notifyChoiceHeld: true });
+      });
+
+      it("the hosting-retry 409 carries the same reading", async () => {
+        notFinalised(new HostingCoverageParticipantRetryError());
+        const res = await POST(makeRequest({ notifyMember: false }), { params });
+        expect(res.status).toBe(409);
+        expect(await res.json()).toEqual({ error: HOSTING_COVERAGE_RETRY_MESSAGE, code: HOSTING_COVERAGE_RETRY_CODE, paymentReceived: true, finalisationPending: true, notifyChoiceHeld: true });
+      });
+
+      it("with the pre-record failed, reads nothing: the webhook writes a row without the flag", async () => {
+        notFinalised(new Error("transient"));
+        mocks.reconcilePaymentAggregates.mockRejectedValueOnce(new Error("transient database error"));
+        const res = await POST(makeRequest({ notifyMember: false }), { params });
+        expect(res.status).toBe(500);
+        expect(await res.json()).not.toHaveProperty("notifyChoiceHeld");
+        expect(choiceReads()).toEqual([]);
+      });
+    });
+  });
+
   // #5470: the webhook settled this charge first. Before, the route sent its own
   // confirmation on "already paid" too, a second email.
   it("#5470: an already-paid settle (the webhook won the race) is handed to the sequence, which sends nothing; the route sends nothing itself", async () => {
