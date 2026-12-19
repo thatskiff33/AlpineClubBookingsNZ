@@ -688,11 +688,9 @@ async function assembleBookingFinanceState(
 
   // ---- Authoritative classifications, never re-derived here. -------------
   const paymentTaken = bookingPaymentTaken({ ...booking, payment }) !== null; // ALP-941 (`INV-SSOT`): the rule the booking page and the payments screen ask
-  // ALP-1001: the ledger's applied credit, as the booking page reads it; `paymentTaken` as the payments screen derives its kind.
-  // ALP-1009: and the payment's source, so neither words a non-card refund as to a card.
-  const paymentSource = payment?.source ?? null;
-  const displayStatus = getPaymentDisplayStatus({ bookingStatus: booking.status, paymentStatus: payment?.status ?? "PENDING", refundedAmountCents, credits, paymentTaken, appliedCreditCents, paymentSource });
-  const settlementKind = deriveSettlementKind({ refundedAmountCents, credits, paymentTaken, paymentSource });
+  // ALP-1001: the ledger's applied credit, as the booking page reads it; `paymentTaken` as the payments screen derives its kind. ALP-1009: and the source.
+  const displayStatus = getPaymentDisplayStatus({ bookingStatus: booking.status, paymentStatus: payment?.status ?? "PENDING", refundedAmountCents, credits, paymentTaken, appliedCreditCents, paymentSource: payment?.source ?? null });
+  const settlementKind = deriveSettlementKind({ refundedAmountCents, credits, paymentTaken, paymentSource: payment?.source ?? null });
   // "Is there an invoice?" — `invoiceLinked` above came from the one reader
   // every other surface uses; see `readInvoiceLinked`.
 
