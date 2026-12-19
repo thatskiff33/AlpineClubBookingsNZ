@@ -22,9 +22,7 @@
  * since the path rule is lexical; or a `templateName` passed through a
  * helper other than `sendEmail` (the chores and calendar links are built in
  * the files that call `buildTokenLink` directly, and the path rule covers
- * them); or a link built here but sent under an email missing from the
- * token-link list, since sender modules send many emails and the census
- * reads files, not data flow (a branded link type would close it, #5635).
+ * them).
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";

@@ -13,6 +13,11 @@ import {
   type EmailTemplateData,
 } from "@/lib/email-message-renderer";
 import {
+  TOKEN_LINK_TEMPLATES,
+  type TokenLink,
+  type TokenLinkTemplateName,
+} from "@/lib/email-token-links";
+import {
   getActiveEmailSuppression,
   normalizeEmailAddress,
 } from "@/lib/email-suppression";
@@ -239,7 +244,42 @@ async function alertAdminsOfFailClosedWithhold(params: {
   }
 }
 
-export async function sendEmail({
+/**
+ * True when `V` still carries the `TokenLink` brand. `TokenLink` is a subtype
+ * of `string`, so a plain `Exclude` would not see it; `Extract` does.
+ */
+type HasBrand<V> = [Extract<V, TokenLink>] extends [never] ? false : true;
+
+type TokenLinkKey<N extends string> = N extends TokenLinkTemplateName
+  ? (typeof TOKEN_LINK_TEMPLATES)[N]["link"]
+  : never;
+
+/**
+ * A `TokenLink` constituent is `never` unless `N` is a `TOKEN_LINK_TEMPLATES`
+ * key and the property is that row's `link`. Plain `string` stays allowed, so
+ * a composed `ical` block and a stored renderer bag still type-check.
+ */
+type CheckedData<N extends string, D> = {
+  [K in keyof D]: HasBrand<D[K]> extends true
+    ? N extends TokenLinkTemplateName
+      ? K extends TokenLinkKey<N>
+        ? D[K]
+        : never
+      : never
+    : D[K];
+};
+
+/**
+ * Template data `sendEmail` accepts for template `N`. `NoInfer` keeps `D` from
+ * widening through the intersection: without it, `maybeLink ?? ""` can lose
+ * the brand after `""` widens and slip into a non-token email.
+ *
+ * Admin-alert wrappers take this with `N` as `string`, so a branded link is
+ * refused there too: those helpers cannot prove the template is on the list.
+ */
+export type SendTemplateData<N extends string, D> = NoInfer<D> & CheckedData<N, D>;
+
+export async function sendEmail<N extends string = "unknown", D extends EmailTemplateData = EmailTemplateData>({
   to,
   subject,
   html,
@@ -259,8 +299,8 @@ export async function sendEmail({
   subject: string;
   html: string;
   text?: string;
-  templateName?: string;
-  templateData?: EmailTemplateData;
+  templateName?: N | "unknown";
+  templateData?: SendTemplateData<N, D>;
   attachments?: EmailAttachment[];
   logRecipient?: string;
   // Lodge whose identity this message carries (multi-lodge phase 8);

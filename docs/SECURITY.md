@@ -1269,10 +1269,12 @@ whole value such as `{{resetUrl}}`. For these emails:
   is read as its link value, keeping the rest of the officer's wording.
 
 `TOKEN_LINK_TEMPLATES` is the one list of these emails.
+`sendEmail` accepts a `TokenLink` only for a `TOKEN_LINK_TEMPLATES` email,
+under that row's `link` key.
 `src/lib/__tests__/token-email-sender-census.test.ts` fails when another file
 joins a token-link path to an origin, when a sender of one of these emails does
 not build its link with `buildTokenLink`, or when any template may use
-`{{token}}`.
+`{{token}}`. The census still cannot see a path joined without a leading slash.
 
 What this does not cover:
 

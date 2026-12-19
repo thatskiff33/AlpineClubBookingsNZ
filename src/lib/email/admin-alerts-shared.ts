@@ -24,7 +24,7 @@ import {
   recordAdminAlertDeliveryEscalation,
   type AdminAlertRecipientDeliveryOutcome,
 } from "@/lib/email-admin-alert-escalation";
-import { sendEmail } from "./core";
+import { sendEmail, type SendTemplateData } from "./core";
 import { handLostHandoversToTheRetryJob } from "./handover";
 import { isLeftForTheEmailRetryJob } from "./send-outcome";
 import {
@@ -115,10 +115,10 @@ export async function getAdminAlertEmails(
 }
 
 /** What one admin alert says. */
-type AdminAlertContent = {
+type AdminAlertContent<D extends EmailTemplateData = EmailTemplateData> = {
   subject: string;
   html: string;
-  templateData?: EmailTemplateData;
+  templateData?: SendTemplateData<string, D>;
   attachments?: EmailAttachment[];
 };
 
@@ -133,11 +133,13 @@ type AdminAlertContent = {
  * stamp) then makes none for an alert that is switched off or has nobody to go
  * to. Either way the result is the same.
  */
-export async function sendToAdmins(
+export async function sendToAdmins<
+  D extends EmailTemplateData = EmailTemplateData,
+>(
   input: {
     templateName: string;
     preferenceKey: AdminNotificationPreferenceKey;
-  } & (AdminAlertContent | { build: () => Promise<AdminAlertContent> }),
+  } & (AdminAlertContent<D> | { build: () => Promise<AdminAlertContent<D>> }),
 ): Promise<AdminAlertRecipientsResult> {
   const { templateName, preferenceKey } = input;
   const delivery = await shouldSendAdminSystemEmail({ templateName });
@@ -159,7 +161,7 @@ export async function sendToAdmins(
   const emails = await getAdminAlertEmails(preferenceKey);
   // An empty audience sends nothing, so a builder is not called for it; the
   // delivery half still answers its own empty result.
-  const content: AdminAlertContent =
+  const content: AdminAlertContent<D> =
     "build" in input
       ? emails.length === 0
         ? { subject: "", html: "" }
@@ -185,7 +187,9 @@ export async function sendToAdmins(
  * preference or a policy - that is the caller's job, and the reason this is
  * separate from `sendToAdmins` rather than a flag on it.
  */
-export async function sendAdminAlertTo({
+export async function sendAdminAlertTo<
+  D extends EmailTemplateData = EmailTemplateData,
+>({
   emails,
   subject,
   html,
@@ -199,7 +203,7 @@ export async function sendAdminAlertTo({
   html: string;
   templateName: string;
   preferenceKey: AdminNotificationPreferenceKey;
-  templateData?: EmailTemplateData;
+  templateData?: SendTemplateData<string, D>;
   attachments?: EmailAttachment[];
 }): Promise<AdminAlertRecipientsResult> {
   // A FAILED row is replayed only when it kept its body (`core.ts`); a
@@ -434,7 +438,9 @@ async function resolveClubSupportMailbox(): Promise<string> {
  * withhold alert in `email/core.ts` takes the same direct route for the same
  * reason.
  */
-export async function sendUnmuteableAdminAlert({
+export async function sendUnmuteableAdminAlert<
+  D extends EmailTemplateData = EmailTemplateData,
+>({
   subject,
   html,
   templateName,
@@ -444,7 +450,7 @@ export async function sendUnmuteableAdminAlert({
   subject: string;
   html: string;
   templateName: string;
-  templateData?: EmailTemplateData;
+  templateData?: SendTemplateData<string, D>;
   /** The area whose editors own the work this alert reports. */
   requirement: AdminAccessRequirement;
 }): Promise<UnmuteableAdminAlertOutcome> {
