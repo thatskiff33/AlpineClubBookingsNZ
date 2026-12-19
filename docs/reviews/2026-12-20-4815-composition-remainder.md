@@ -326,6 +326,13 @@ which picks the sidebar's hubs. The save route
 (`src/app/api/admin/menu-role/route.ts`) sets or clears it and never reads it.
 The census fails if another tracked non-test file under `src` names the
 cookie or imports the switcher at run time, or a listed file stops qualifying.
+Its limits: it reads the tracked files under `src` and skips test files; it
+catches a file that imports the switcher module, and a module that re-exports
+the cookie name (which must then be listed), but not a file that takes the
+name from such a module; it does not see a cookie name built at run time, a
+dynamic import whose path is not a plain string, or code that reads every
+cookie and matches by pattern; and an untracked file is not seen locally,
+while CI sees every tracked file.
 
 **Before this PR, no test checked a guard's answer with the cookie set.**
 `e2e/admin-hubs.spec.ts`, "an officer with two roles switches between their
@@ -338,7 +345,7 @@ not an assertion on a guard's answer. The spec was read, not rerun here.
 | Valid (a role the officer holds) | `src/lib/__tests__/admin-menu-role.test.ts`, "shows the chosen role's hubs, and a custom role under its own label" | `src/lib/__tests__/session-guards.test.ts`, "menu-role cookie for a bookings-only officer (#4815) > valid: a role the officer holds: finance edit is refused and bookings edit admitted" |
 | Stale (a role the officer no longer holds) | `admin-menu-role.test.ts`, "keeps the union for a stale, forged or empty cookie" (`ADMIN_CONTENT`) | same block, "stale: a role the officer no longer holds: …" |
 | Another member's role | `admin-menu-role.test.ts`, "keeps the union for a stale, forged or empty cookie": the parser refuses a role not in the officer's own list (`parseMenuRoleCookie("ADMIN_CONTENT", ["FINANCE_ADMIN"])` is null). From the cookie alone, another member's role and a stale role are the same input. | same block, "another member's role: …" (`FINANCE_ADMIN`) |
-| Forged | `admin-menu-role.test.ts`, "keeps the union for a stale, forged or empty cookie" (`not-a-role`). A forged `ADMIN` follows the same path, because it is not one of a non-admin's roles, but it has no menu-side case of its own. | same block, "forged: Full Admin: …" (`ADMIN`) |
+| Forged | `admin-menu-role.test.ts`, "keeps the union for a stale, forged or empty cookie" (`not-a-role`). A forged `ADMIN` follows the same path, because it is not one of a non-admin's roles, and has its own case, "keeps the union for a cookie holding Full Admin that the member does not hold". | same block, "forged: Full Admin: …" (`ADMIN`) |
 | Malformed | `admin-menu-role.test.ts`, "keeps the union for a stale, forged or empty cookie" (`;;;`) | same block, "malformed: …" (`;;;`) |
 | Absent | `admin-menu-role.test.ts`, "unions the menus when nothing is chosen, and drops roles that edit and view nothing", plus `undefined` and `""` in "keeps the union for a stale, forged or empty cookie" | same block, "absent: …" |
 
@@ -350,10 +357,10 @@ finance edit and Full Admin only, including with a forged `ADMIN` value.
 Club Identity. These cases did not exercise other personas, pages, permissions
 or guards, including `finance-auth` and `finance-api-auth`.
 
-**Original mutation check at `a5375e02c8`.** Change made, altered the finance
-decision in `requireAdmin`; test that went red, "… > another member's role:
-finance edit is refused and bookings edit admitted" (`expected true to be
-false`); restored.
+**Original mutation check at `a5375e02c8`.** Change made, made `requireAdmin`
+admit finance edit when the cookie held `FINANCE_ADMIN`; test that went red,
+"… > another member's role: finance edit is refused and bookings edit
+admitted" (`expected true to be false`); restored.
 
 **The guard census at `a5375e02c8`.** `admin-menu-role-guard-census.test.ts` walks
 the import graph of each of the eight guards and failed if the graph reached
