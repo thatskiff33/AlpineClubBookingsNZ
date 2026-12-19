@@ -5,7 +5,12 @@
  * and fails if `admin-menu-role` is reachable. A hardcoded cookie name in a
  * guard, or in any file it reaches, would be the same leak, so their source is
  * checked for that too.
+ *
+ * A route, page or action outside those graphs could still read the cookie, so
+ * a second census walks every tracked non-test file under `src` and holds the
+ * files that touch the preference to a closed list.
  */
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -163,4 +168,59 @@ describe("the staff layouts read the menu only through the shared rule", () => {
       expect(palette).not.toContain("selectedMenuRole");
     });
   }
+});
+
+/**
+ * Every non-test source file that touches the menu preference, with why. A file
+ * touches it when its code (comments stripped) names `ADMIN_MENU_ROLE_COOKIE`,
+ * spells the cookie name as a string literal, or has a run-time import of the
+ * switcher module. A type-only import does not count: it carries no value.
+ */
+const MENU_ROLE_TOUCHERS: Readonly<Record<string, string>> = {
+  "src/lib/admin-menu-role.ts": "defines the cookie name, its options and the parser",
+  "src/lib/admin-sidebar-menu.ts": "the one reader: chooses which hubs the sidebar lists",
+  "src/app/api/admin/menu-role/route.ts": "the one writer: saves only a role the caller holds",
+};
+
+const COOKIE_LITERAL = new RegExp(`(["'\`])${ADMIN_MENU_ROLE_COOKIE}\\1`);
+
+/** Tracked files only, so an untracked probe needs `git add -N` to be seen. */
+function trackedSourceFiles(): string[] {
+  return execFileSync("git", ["ls-files", "src"], { cwd: ROOT, encoding: "utf8" })
+    .split("\n")
+    .filter((file) => /\.(?:ts|tsx|js|jsx|mjs)$/.test(file))
+    .filter((file) => !/(^|\/)__tests__\//.test(file))
+    .filter((file) => !/\.(?:test|spec)\.[jt]sx?$/.test(file))
+    .filter((file) => !file.startsWith("src/test/"))
+    .filter((file) => existsSync(path.join(ROOT, file)));
+}
+
+function touchesMenuRole(file: string): boolean {
+  const absolute = path.join(ROOT, file);
+  if (absolute === SWITCHER) return true;
+  const source = readFileSync(absolute, "utf8");
+  const code = stripComments(source);
+  if (code.includes("ADMIN_MENU_ROLE_COOKIE") || COOKIE_LITERAL.test(code)) return true;
+  return specifiers(source).some(
+    (specifier) => resolveSpecifier(absolute, specifier) === SWITCHER,
+  );
+}
+
+describe("only the listed files touch the menu-role cookie", () => {
+  const touching = () => trackedSourceFiles().filter(touchesMenuRole).sort();
+
+  it("no unlisted file names the cookie or imports the switcher at run time", () => {
+    const unlisted = touching().filter((file) => !(file in MENU_ROLE_TOUCHERS));
+    expect(unlisted).toEqual([]);
+  }, CENSUS_TIMEOUT_MS);
+
+  it("every listed file still touches it, so the list cannot go stale", () => {
+    const found = touching();
+    const stale = Object.keys(MENU_ROLE_TOUCHERS).filter((file) => !found.includes(file));
+    expect(stale).toEqual([]);
+  }, CENSUS_TIMEOUT_MS);
+
+  it("the scan saw the source tree, so an empty walk cannot pass", () => {
+    expect(trackedSourceFiles().length).toBeGreaterThan(100);
+  }, CENSUS_TIMEOUT_MS);
 });
