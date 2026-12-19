@@ -1180,12 +1180,10 @@ export default function PaymentsPage() {
               const owner = bookingOwner(p.booking).member;
               const netAmountCents = getPaymentNetOfRefundsCents(p);
               const cents = (value: number) => formatCents(value, format);
-              const paidRefundedBreakdown = formatPaidRefundedBreakdown(
-                p.amountCents,
-                p.refundedReturnedCents,
-                cents,
-              );
-              const neverPaidCreditNoteLine = formatNeverPaidCreditNoteLine(p, cents);
+              // At most one applies: a paid row has a returned figure, a never-paid row none.
+              const amountLine =
+                formatPaidRefundedBreakdown(p.amountCents, p.refundedReturnedCents, cents) ??
+                formatNeverPaidCreditNoteLine(p, cents);
 
               return (
                 <TableRow key={p.id}>
@@ -1231,9 +1229,9 @@ export default function PaymentsPage() {
                       one helper in `payment-net-collected.ts`. */}
                   <TableCell className="text-right text-sm font-medium tabular-nums">
                     {formatCents(netAmountCents, format)}
-                    {(paidRefundedBreakdown ?? neverPaidCreditNoteLine) && (
+                    {amountLine && (
                       <div className="text-xs font-normal text-muted-foreground">
-                        {paidRefundedBreakdown ?? neverPaidCreditNoteLine}
+                        {amountLine}
                       </div>
                     )}
                   </TableCell>
