@@ -95,6 +95,41 @@ test("axe audits a popup before it closes", async ({ page }) => {
   await popup.close();
 });
 
+// #5683: axe reads /bad, then the page moves itself to /moved and becomes the
+// clean page before the audit returns. The stale image-alt result must not be
+// filed under /bad; the audit runs again on /moved, which passes.
+test("a page that moves itself during the audit is audited at its destination", async ({ page }) => {
+  await page.route("https://fixture.test/**", (route) => route.fulfill({ contentType: "text/html", body: bad }));
+  await page.goto("https://fixture.test/bad");
+  await expect(page.getByRole("heading")).toHaveText("Ready");
+  // Each audit injects axe as `window.axe`. The first one's page read is
+  // wrapped once so the move lands after axe has read /bad.
+  await page.evaluate((html) => {
+    let current: { runPartial: (...args: unknown[]) => Promise<unknown> } | undefined;
+    let moved = false;
+    Object.defineProperty(window, "axe", {
+      configurable: true,
+      set: (value) => { current = value; },
+      get: () => {
+        if (current && !moved && typeof current.runPartial === "function") {
+          moved = true;
+          const runPartial = current.runPartial.bind(current);
+          current.runPartial = async (...args) => {
+            const partial = await runPartial(...args);
+            history.replaceState(null, "", "/moved");
+            document.documentElement.innerHTML = html;
+            return partial;
+          };
+        }
+        return current;
+      },
+    });
+  }, good);
+  await page.getByRole("link").press("Escape");
+  await expect(page).toHaveURL("https://fixture.test/moved");
+  await expect(page.locator("img")).toHaveCount(0);
+});
+
 test("axe audits a client-side destination before the next action", async ({ page }) => {
   test.fail(true, "Client navigation must attach the image-alt violation");
   await page.route("https://fixture.test/**", (route) => route.fulfill({ contentType: "text/html", body: good }));

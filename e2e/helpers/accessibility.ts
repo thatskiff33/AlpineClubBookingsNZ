@@ -4,6 +4,7 @@ import { test as base, expect, type Browser, type BrowserContext, type Locator, 
 import { accessibilityAllowlist } from "./accessibility-allowlist";
 import { TOAST_SELECTOR } from "./toast-selector";
 import { describeFailure, type AuditOrigin, type AxeFailureReport } from "./axe-failure-summary";
+import { auditSettledUrl, NAVIGATED_DURING_SCAN_RETRIES } from "./audit-settled-url";
 
 export { expect };
 // Named, not `export type *`: Semgrep's TypeScript parser skips that form, and
@@ -120,23 +121,33 @@ async function analyzeSettledPage(page: Page) {
 }
 
 async function scanPage(page: Page, origin: AuditOrigin) {
-  const url = page.url();
-  try {
+  // Every attempt, including one at a page's new URL, settles the title first,
+  // so a page that really has no title still fails document-title.
+  const audit = await auditSettledUrl(page, async () => {
     await page.waitForLoadState("domcontentloaded");
     await settleTitle(page);
-    const result = await analyzeSettledPage(page);
-    const pathname = new URL(url).pathname;
-    const violations = result.violations.filter((violation) =>
-      (violation.impact === "serious" || violation.impact === "critical") &&
-      !accessibilityAllowlist.some((entry) => entry.rule === violation.id && entry.page === pathname),
-    );
-    if (violations.length) reports.push({ url, raisedBy: origin, violations, fullResult: result });
-  } catch (error) {
-    // A concurrent navigation invalidates axe's execution context. The next
-    // settled interaction/teardown audits the destination again.
-    if (page.isClosed() || page.url() !== url) return;
-    reports.push({ url, raisedBy: origin, error: String(error) });
+    return analyzeSettledPage(page);
+  });
+  if ("closed" in audit) return;
+  if ("visited" in audit) {
+    reports.push({
+      url: audit.url,
+      raisedBy: origin,
+      error: `page kept navigating during the audit (${NAVIGATED_DURING_SCAN_RETRIES} retries): ${audit.visited.join(" → ")}`,
+    });
+    return;
   }
+  const { url } = audit;
+  if ("error" in audit) {
+    reports.push({ url, raisedBy: origin, error: String(audit.error) });
+    return;
+  }
+  const pathname = new URL(url).pathname;
+  const violations = audit.result.violations.filter((violation) =>
+    (violation.impact === "serious" || violation.impact === "critical") &&
+    !accessibilityAllowlist.some((entry) => entry.rule === violation.id && entry.page === pathname),
+  );
+  if (violations.length) reports.push({ url, raisedBy: origin, violations, fullResult: audit.result });
 }
 
 const locatorActions = new Set(["click", "dblclick", "press", "fill", "check", "uncheck", "selectOption", "tap"]);
