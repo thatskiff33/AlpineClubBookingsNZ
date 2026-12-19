@@ -1,6 +1,6 @@
 - **CI and the staging Compose file now pull the official Postgres, Node and
   Caddy images from Google's public mirror, at the same pinned digests
-  (#5893).** Anonymous pulls from the previous public registry had started
+  (#5895).** Anonymous pulls from the previous public registry had started
   failing CI with "Data limit exceeded", so a job could go red before any test
   ran even though the change under test was fine.
 
