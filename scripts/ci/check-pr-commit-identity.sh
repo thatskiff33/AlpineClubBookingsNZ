@@ -52,6 +52,17 @@
 # The first four and the head check are `pr-range-preflight.sh`, shared with
 # `gitleaks-pr-range.sh`.
 #
+# STATED LIMITS.
+#   * The merge commit GitHub makes when a pull request is merged is not in the
+#     pull request, so this check never sees it, and this step does not run on
+#     a push. Whoever merges on GitHub needs "Keep my email addresses private"
+#     on (GitHub > Settings > Emails), or that merge commit carries their own
+#     address.
+#   * A pull request runs its own copy of this script and of `ci.yml`, so a
+#     change to either is caught by review, not by this check. A
+#     `pull_request_target` workflow would close that gap, but was rejected: a
+#     privileged trigger running on pull requests is a bigger risk than the gap.
+#
 # OUTPUT. For each failing commit: its short SHA, its subject (truncated, with
 # anything shaped like an email address replaced) and which of author or
 # committer failed. NEVER the address, its local part or its domain: this
@@ -79,7 +90,9 @@ fail() {
   exit 1
 }
 
-repo_git() { git -C "${REPO_ROOT}" "$@"; }
+# `--no-replace-objects`: a `refs/replace/*` entry must not swap in another
+# commit's author or committer for the one the pull request really holds.
+repo_git() { git --no-replace-objects -C "${REPO_ROOT}" "$@"; }
 
 # 1. The SHAs, the repository and the head (shared with gitleaks-pr-range.sh).
 # shellcheck source=scripts/ci/pr-range-preflight.sh
@@ -134,11 +147,20 @@ for name in "${excluded_names[@]:1}"; do
   range_text="${range_text} or ${name}"
 done
 
-# 4. The commits, four lines each: SHA, author email, committer email, subject.
-#    None of the four can hold a newline. Raw `%ae`/`%ce`, never the mailmapped
-#    forms: the check is about what the commit itself publishes.
-if ! listing="$(repo_git rev-list --no-commit-header --format='%H%n%ae%n%ce%n%s' "${PR_HEAD_SHA}" "${exclude[@]}")"; then
+# 4. The commits, five lines each: SHA, author email, committer email, subject
+#    and a fixed END line. None of the first four can hold a newline, but any of
+#    them can be EMPTY, and `$(...)` strips trailing newlines: without the END
+#    line, a last commit with an empty subject would lose its fourth line and
+#    never be read. Every record must end in END, and the number of records
+#    must equal `rev-list --count` over the same range; anything else fails
+#    closed. Raw `%ae`/`%ce`, never the mailmapped forms: the check is about
+#    what the commit itself publishes.
+RECORD_END="END-OF-COMMIT-RECORD"
+if ! listing="$(repo_git rev-list --no-commit-header --format="%H%n%ae%n%ce%n%s%n${RECORD_END}" "${PR_HEAD_SHA}" "${exclude[@]}")"; then
   fail "git could not list the commits reachable from ${PR_HEAD_SHA} and not from the base"
+fi
+if ! expected="$(repo_git rev-list --count "${PR_HEAD_SHA}" "${exclude[@]}")"; then
+  fail "git could not count the commits reachable from ${PR_HEAD_SHA} and not from the base"
 fi
 
 # 0 yes, 1 no; anything else (the rule file missing, a usage error) fails closed.
@@ -167,7 +189,11 @@ total=0
 failed=0
 listed=()
 if [ -n "${listing}" ]; then
-  while IFS= read -r sha && IFS= read -r author && IFS= read -r committer && IFS= read -r subject; do
+  while IFS= read -r sha; do
+    if ! { IFS= read -r author && IFS= read -r committer && IFS= read -r subject && IFS= read -r end; } ||
+      [ "${end}" != "${RECORD_END}" ] || ! [[ "${sha}" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+      fail "git's commit list did not parse as five-line records (after ${total} commits)"
+    fi
     total=$((total + 1))
     which=()
     is_noreply "${author}" || which+=("author")
@@ -186,6 +212,10 @@ if [ -n "${listing}" ]; then
   done <<< "${listing}"
 fi
 
+if [ "${total}" -ne "${expected}" ]; then
+  fail "read ${total} commits but git counts ${expected} in the same range"
+fi
+
 if [ "${total}" -eq 0 ]; then
   echo "This pull request adds no commits: its head is already in the base (${range_text}). Nothing to check."
   exit 0
@@ -201,17 +231,21 @@ printf '%s\n' "${listed[@]}"
 if [ "${failed}" -gt "${MAX_LISTED}" ]; then
   echo "  ... and $((failed - MAX_LISTED)) more."
 fi
+echo
+echo "How to fix it:"
+# The shared lines come from the hook, so the two never drift apart (`INV-SSOT`).
+if ! remedy="$(sh "${RULE}" --remedy)"; then
+  fail "the remedy text in ${RULE} could not be printed"
+fi
+printf '%s\n' "${remedy}"
 cat << 'EOF'
 
-How to fix it:
-  1. Set your GitHub noreply address (GitHub > Settings > Emails shows it;
-     it ends in @users.noreply.github.com):
-       git config user.email '<id>+<login>@users.noreply.github.com'
-  2. Commits NOT yet pushed: make them again under that address. For the
-     last commit: git commit --amend --reset-author --no-edit
-  3. A branch ALREADY pushed is never rewritten here (AGENTS.md "Safety"): no
-     force-push. Build the change again on a fresh branch from the base, under
-     the noreply address, and open a new pull request from it.
+Then:
+  * Commits NOT yet pushed: make them again under that address. For the last
+    commit: git commit --amend --reset-author --no-edit
+  * A branch ALREADY pushed is never rewritten here (AGENTS.md "Safety"): no
+    force-push. Build the change again on a fresh branch from the base, under
+    the noreply address, and open a new pull request from it.
 Commits made on GitHub's website (its "Update branch" button, say) use the
 email your GitHub account commits with: see GitHub > Settings > Emails.
 CONTRIBUTING.md "Commit under your GitHub noreply address" has the detail.

@@ -430,6 +430,146 @@ describe("the one noreply rule, through the CI check", () => {
   });
 });
 
+/*
+  Every commit is read, whatever its fields hold. An empty subject, author or
+  committer email is a legal commit; `$(...)` strips trailing newlines, so a
+  four-line record per commit once dropped the last commit's empty subject and
+  stopped reading before it (found by review on dbd0a1cf1b). Each record now
+  ends in a fixed line, and the records read must equal `rev-list --count`.
+*/
+describe("check-pr-commit-identity.sh reads every commit, empty fields included", () => {
+  /** A real `git commit` with an empty message, as `--allow-empty-message -m ''` makes it. */
+  function emptySubjectCommit(repo: ReturnType<typeof makeRepo>, identity: { author?: string; committer?: string }) {
+    writeFileSync(path.join(repo.dir, `f-${randomUUID()}.txt`), "x\n");
+    repo.git(["add", "--all"]);
+    repo.git(["commit", "--quiet", "--no-gpg-sign", "--no-verify", "--allow-empty-message", "-m", ""], {
+      GIT_AUTHOR_EMAIL: identity.author ?? NOREPLY,
+      GIT_COMMITTER_EMAIL: identity.committer ?? NOREPLY,
+    });
+    return repo.git(["rev-parse", "HEAD"]);
+  }
+
+  // MUTATION: going back to four-line records without the END line turned this
+  // and the next red (the count cross-check then failed them closed instead).
+  it("refuses a lone empty-subject commit under another address", () => {
+    const repo = makeRepo();
+    const bad = emptySubjectCommit(repo, { author: FOREIGN });
+    repo.publish("main", repo.root);
+
+    const run = runCheck(repo.dir, repo.root, bad);
+
+    expect(run.output).toContain("1 of the 1 commits");
+    expect(run.output).toContain(`${bad.slice(0, 12)} "": author email is not a GitHub noreply address`);
+    expect(run.status).toBe(1);
+    expectNoAddress(run.output, FOREIGN);
+  });
+
+  it("refuses an empty-subject commit under another address as the older of two, counting both", () => {
+    const repo = makeRepo();
+    const bad = emptySubjectCommit(repo, { author: FOREIGN });
+    const head = repo.commit("later work");
+    repo.publish("main", repo.root);
+
+    const run = runCheck(repo.dir, repo.root, head);
+
+    expect(run.output).toContain("1 of the 2 commits");
+    expect(run.output).toContain(`${bad.slice(0, 12)} "": author email`);
+    expect(run.status).toBe(1);
+  });
+
+  it("passes and counts an empty-subject commit under a noreply address", () => {
+    const repo = makeRepo();
+    const head = emptySubjectCommit(repo, {});
+    repo.publish("main", repo.root);
+
+    const run = runCheck(repo.dir, repo.root, head);
+
+    expect(run.output).toContain("All 1 commits this pull request adds");
+    expect(run.status).toBe(0);
+  });
+
+  it("refuses an empty committer email with an empty subject", () => {
+    const repo = makeRepo();
+    const bad = repo.rawCommit("", NOREPLY, "");
+    repo.publish("main", repo.root);
+
+    const run = runCheck(repo.dir, repo.root, bad);
+
+    expect(run.output).toContain(`${bad.slice(0, 12)} "": committer email is not a GitHub noreply address`);
+    expect(run.status).toBe(1);
+  });
+
+  it("refuses an empty author email", () => {
+    const repo = makeRepo();
+    const bad = repo.rawCommit("no author address", "", NOREPLY);
+    repo.publish("main", repo.root);
+
+    const run = runCheck(repo.dir, repo.root, bad);
+
+    expect(run.output).toContain(`${bad.slice(0, 12)} "no author address": author email is not a GitHub noreply address`);
+    expect(run.status).toBe(1);
+  });
+
+  /*
+    A listing that parses but is short (one whole record missing) cannot come
+    from git today; the cross-check is there for the day it does. A `git` on
+    PATH that drops the last record of the listing stands in for that day.
+  */
+  // MUTATION: removing the count cross-check turned this red (the check passed).
+  it("fails closed when the commits read do not match git's count", () => {
+    const repo = makeRepo();
+    repo.commit("clean");
+    const head = repo.commit("also clean");
+    repo.publish("main", repo.root);
+    const realGit = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
+    const bin = path.join(WORK, `short-git-${randomUUID()}`);
+    mkdirSync(bin);
+    writeFileSync(
+      path.join(bin, "git"),
+      [
+        "#!/bin/sh",
+        'case "$*" in',
+        `  *--format=*) "${realGit}" "$@" | head -n -5 ;;`,
+        `  *) exec "${realGit}" "$@" ;;`,
+        "esac",
+      ].join("\n") + "\n",
+      { mode: 0o755 },
+    );
+
+    const run = runCheck(repo.dir, repo.root, head, "main", { PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}` });
+
+    expect(run.output).toContain("read 1 commits but git counts 2 in the same range");
+    expect(run.status).toBe(1);
+  });
+
+  // MUTATION: removing `--no-replace-objects` from `repo_git` turned this red.
+  it("reads the commit itself, not a replacement for it", () => {
+    const repo = makeRepo();
+    const bad = repo.commit("work", { author: FOREIGN });
+    repo.publish("main", repo.root);
+    repo.git(["checkout", "--quiet", "-b", "decoy", repo.root]);
+    const decoy = repo.commit("work");
+    repo.git(["replace", bad, decoy]);
+
+    const run = runCheck(repo.dir, repo.root, bad);
+
+    expect(run.output).toContain(`${bad.slice(0, 12)} "work": author email`);
+    expect(run.status).toBe(1);
+  });
+
+  it("prints the hook's shared remedy lines", () => {
+    const repo = makeRepo();
+    const bad = repo.commit("work", { author: FOREIGN });
+    repo.publish("main", repo.root);
+    const remedy = spawnSync("sh", [path.join(REPO_ROOT, "scripts/ci/commit-identity-hook.sh"), "--remedy"], { encoding: "utf8" });
+
+    const run = runCheck(repo.dir, repo.root, bad);
+
+    expect(remedy.status).toBe(0);
+    expect(run.output).toContain(remedy.stdout.trimEnd());
+  });
+});
+
 describe("check-pr-commit-identity.sh never reads the whole history and never passes on nothing", () => {
   /** `main` with a foreign commit in its history, as the real `main` has; a clean `pr` off it. */
   function dirtyHistoryCleanPr() {

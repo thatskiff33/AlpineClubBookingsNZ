@@ -77,9 +77,7 @@ function makeRepo({ install = true } = {}) {
   if (install) {
     const hooks = git("rev-parse", "--git-path", "hooks");
     mkdirSync(path.join(dir, hooks), { recursive: true });
-    for (const name of ["pre-commit", "pre-merge-commit", "prepare-commit-msg"]) {
-      copyFileSync(HOOK, path.join(dir, hooks, name));
-    }
+    copyFileSync(HOOK, path.join(dir, hooks, "prepare-commit-msg"));
   }
   const commit = (file: string, message: string, env: Record<string, string> = {}, extra: string[] = []) => {
     writeFileSync(path.join(dir, file), `${message}\n`);
@@ -208,6 +206,77 @@ describe("commit-identity-hook.sh refuses a commit under another address", () =>
     expect(result.status, result.output).toBe(0);
     expect(repo.git("log", "-1", "--format=%ae")).toBe(FOREIGN);
   });
+
+  // The other half of that limit, as measured: when the pick stops for an edit,
+  // git hands the hook the original author, and it refuses.
+  it("refuses a cherry-pick -e of a commit under another address", () => {
+    const repo = makeRepo({ install: false });
+    repo.git("checkout", "--quiet", "-b", "side");
+    expect(repo.commit("side.txt", "side", { GIT_AUTHOR_EMAIL: FOREIGN }).status).toBe(0);
+    repo.git("checkout", "--quiet", "main");
+    const hooks = repo.git("rev-parse", "--git-path", "hooks");
+    mkdirSync(path.join(repo.dir, hooks), { recursive: true });
+    copyFileSync(HOOK, path.join(repo.dir, hooks, "prepare-commit-msg"));
+    const result = repo.run(["cherry-pick", "-e", "side"], { GIT_EDITOR: "true" });
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain("The author email is not a GitHub noreply address");
+    expectNoAddress(result.output, FOREIGN);
+  });
+
+  it("prints the shared remedy lines inside its refusal", () => {
+    const remedy = spawnSync("sh", [HOOK, "--remedy"], { encoding: "utf8" });
+    expect(remedy.status).toBe(0);
+    expect(remedy.stdout).toContain("git config user.email '<id>+<login>@users.noreply.github.com'");
+    const repo = makeRepo();
+    const result = repo.commit("f.txt", "work", { GIT_AUTHOR_EMAIL: FOREIGN });
+    expect(result.output).toContain(remedy.stdout.trimEnd());
+  });
+});
+
+/*
+  The one exemption (the hook's header, "AN AID, NOT THE GATE"): Sekreton's
+  own save of an agent's uncommitted work, recognised by its exact first line,
+  goes through under any identity with a loud warning, so the platform never
+  loses work. The CI check still refuses it. The subject is read from the hook,
+  its one definition.
+*/
+describe("commit-identity-hook.sh lets the platform's own save of uncommitted work through", () => {
+  const WIP = /^SEKRETON_WIP_SUBJECT='([^']+)'$/m.exec(readFileSync(HOOK, "utf8"))?.[1] ?? "";
+
+  it("reads the subject from the hook", () => {
+    expect(WIP).toBe("WIP: uncommitted agent changes (Sekreton)");
+  });
+
+  // MUTATION: removing the exemption (always refusing) turned this red.
+  it("lets the exact subject through under another address, warning without the address", () => {
+    const repo = makeRepo();
+    const result = repo.commit("f.txt", WIP, { GIT_AUTHOR_EMAIL: FOREIGN, GIT_COMMITTER_EMAIL: FOREIGN });
+    expect(result.status, result.output).toBe(0);
+    expect(result.output).toContain("commit-identity guard: WARNING. The author email is not a GitHub noreply address");
+    expect(result.output).toContain("The required CI check will refuse a pull request");
+    expectNoAddress(result.output, FOREIGN);
+    expect(repo.git("log", "-1", "--format=%s")).toBe(WIP);
+  });
+
+  // MUTATION: widening the exemption to a prefix match turned the trailing-text row red.
+  it.each([
+    ["trailing text", (s: string) => `${s} and more`],
+    ["a different case", (s: string) => s.toLowerCase()],
+    ["a later line", (s: string) => `other subject\n\n${s}`],
+  ])("refuses the subject with %s", (_label, shape) => {
+    const repo = makeRepo();
+    const result = repo.commit("f.txt", shape(WIP), { GIT_AUTHOR_EMAIL: FOREIGN });
+    expect(result.status).toBe(1);
+    expect(result.output).toContain("refusing this commit");
+    expectNoAddress(result.output, FOREIGN);
+  });
+
+  it("lets the subject through silently under a noreply address", () => {
+    const repo = makeRepo();
+    const result = repo.commit("f.txt", WIP);
+    expect(result.status).toBe(0);
+    expect(result.output).not.toContain("commit-identity guard");
+  });
 });
 
 /*
@@ -267,15 +336,13 @@ describe(".sekreton/config.toml setup pins the identity and installs the hook", 
     expect(inSetup("log", "-1", "--format=%ae %ce")).toBe(`${pinned} ${pinned}`);
   });
 
-  // MUTATION: deleting the `cp` line for pre-commit, or for prepare-commit-msg, turned this red.
-  it("installs the hook as three executable copies beside the commit-msg hook", () => {
+  // MUTATION: deleting the `cp` line for prepare-commit-msg turned this red.
+  it("installs the hook as one executable prepare-commit-msg copy beside the commit-msg hook", () => {
     const { repo, env, inSetup } = runSetup();
     const hooks = path.join(repo.dir, inSetup("rev-parse", "--git-path", "hooks"));
-    const hook = readFileSync(HOOK, "utf8");
-    for (const name of ["pre-commit", "pre-merge-commit", "prepare-commit-msg"]) {
-      expect(readFileSync(path.join(hooks, name), "utf8")).toBe(hook);
-      expect(statSync(path.join(hooks, name)).mode & 0o111).not.toBe(0);
-    }
+    expect(readFileSync(path.join(hooks, "prepare-commit-msg"), "utf8")).toBe(readFileSync(HOOK, "utf8"));
+    expect(statSync(path.join(hooks, "prepare-commit-msg")).mode & 0o111).not.toBe(0);
+    for (const name of ["pre-commit", "pre-merge-commit"]) expect(existsSync(path.join(hooks, name)), name).toBe(false);
     expect(readFileSync(path.join(hooks, "commit-msg"), "utf8")).toContain("Co-authored-by");
     // The installed copy refuses on its own, with the checkout's file gone.
     rmSync(path.join(repo.dir, "scripts"), { recursive: true });

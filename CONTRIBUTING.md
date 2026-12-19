@@ -356,19 +356,30 @@ clone:
 git config user.email '<id>+<login>@users.noreply.github.com'
 ```
 
-Commits made on GitHub's website (merging, or its "Update branch" button) use
-the email your GitHub account commits with, which is set on the same page.
+Commits made on GitHub's website (its "Update branch" button, say) use the
+email your GitHub account commits with, which is set on the same page. That
+includes the merge commit GitHub makes when a pull request is merged. That
+commit is not in the pull request, so the check never sees it, and the check
+does not run on a push: whoever merges on GitHub needs "Keep my email
+addresses private" turned on there, or that merge commit carries their own
+address.
 
 To have a commit under another address refused on your machine, by the same
-rule CI uses, install the hook the agents' sandboxes install. It replaces any
-existing hooks of these three names:
+rule CI uses, install the hook the agents' sandboxes install, as
+`prepare-commit-msg` (the one hook git runs for every way a commit is made;
+the script's header has the table). It replaces any existing hook of that name:
 
 ```bash
 hooks_dir="$(git rev-parse --git-path hooks)"
-for hook in pre-commit pre-merge-commit prepare-commit-msg; do
-  cp scripts/ci/commit-identity-hook.sh "$hooks_dir/$hook" && chmod +x "$hooks_dir/$hook"
-done
+cp scripts/ci/commit-identity-hook.sh "$hooks_dir/prepare-commit-msg" &&
+  chmod +x "$hooks_dir/prepare-commit-msg"
 ```
+
+The hook is an aid; the CI check is the gate. It lets one commit through under
+any address, with a warning: one whose first line is exactly the subject
+Sekreton gives its own save of an agent's uncommitted work, so the platform
+never loses work. The CI check still refuses that commit. Both the strictness
+and this exemption are the lane's choice, not an owner decision.
 
 To run the CI check on your branch before you push:
 

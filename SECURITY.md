@@ -182,14 +182,10 @@ GITLEAKS_SCAN_LABEL="the checked-out tree" \
   bash scripts/ci/gitleaks-scan.sh dir
 ```
 
-The same job's commit-identity step, on your branch. Unlike the range scan it
-never falls back to a whole history: an unusable range fails, and a branch
-with nothing beyond `origin/main` passes and says so.
-
-```bash
-PR_BASE_SHA="$(git rev-parse origin/main)" PR_HEAD_SHA="$(git rev-parse HEAD)" \
-PR_BASE_REF=main PR_DEFAULT_BRANCH=main bash scripts/ci/check-pr-commit-identity.sh
-```
+The same job's commit-identity step runs on your branch with the command in
+[`CONTRIBUTING.md`](CONTRIBUTING.md#commit-under-your-github-noreply-address).
+Unlike the range scan it never falls back to a whole history: an unusable range
+fails, and a branch with nothing beyond `origin/main` passes and says so.
 
 Note the scope is `origin/main`, not `--all`. `--all` walks every
 `refs/remotes/origin/*` branch that `fetch-depth: 0` materialised, which makes
