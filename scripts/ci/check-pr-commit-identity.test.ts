@@ -427,19 +427,47 @@ describe("check-pr-commit-identity.sh passes noreply commits and warns about the
 
   it("hides an address in a subject, strips control characters, and truncates", () => {
     const repo = makeRepo();
-    const subject = `Revert work by ${FOREIGN} \u0007::error::forged ${"x".repeat(80)}`;
+    // BEL, a carriage return and a line feed, each in front of or inside a forged command.
+    const subject = `Revert work by ${FOREIGN} \u0007\r::error::forged\n::warning::next ${"x".repeat(80)}`;
     const bad = repo.rawCommit(subject, FOREIGN, NOREPLY);
     repo.publish("main", repo.root);
 
     const run = runCheck(repo.dir, repo.root, bad);
 
     expectAdvisory(run, "1 of the 1");
-    expect(run.output).toContain(`${bad.slice(0, 12)} "Revert work by [address hidden] ::error::forged xxx`);
+    expect(run.output).toContain(`${bad.slice(0, 12)} "Revert work by [address hidden] ::error::forged ::warning::next xxx`);
     expect(run.output).toContain('...": author email');
+    // MUTATION: stripping only BEL (`tr -d '\007'`) turned this red.
     expect(run.output).not.toContain("\u0007");
+    expect(run.output).not.toContain("\r");
     // A forged workflow command never starts a line: the one summary is the only command.
     expect(run.output.split("\n").filter((line) => line.trim().startsWith("::error::forged"))).toEqual([]);
+    expect(run.output.split("\n").filter((line) => line.trim().startsWith("::warning::next"))).toEqual([]);
     expect(commandLines(run.output)).toHaveLength(1);
+    expectNoAddress(run.output, FOREIGN);
+  });
+
+  /*
+    GitHub's runner may also read the legacy \`##[command]\` form anywhere in a
+    line (from its source, not verified here), so a subject cannot carry one
+    even in the middle of a line: every \`##[\` is printed as \`## [\`.
+  */
+  // MUTATION: removing the \`##[\` replacement in \`safe_subject\` turned this red.
+  it("prints no legacy ##[ command from a subject, wherever it sits", () => {
+    const repo = makeRepo();
+    repo.rawCommit("##[error]forged at the start", FOREIGN, NOREPLY);
+    repo.rawCommit("in the middle ##[add-mask]x of a subject", FOREIGN, NOREPLY);
+    repo.rawCommit("a doubled ###[error]forged and a trailing ##[", FOREIGN, NOREPLY);
+    const head = repo.rawCommit("an ordinary subject", FOREIGN, NOREPLY);
+    repo.publish("main", repo.root);
+
+    const run = runCheck(repo.dir, repo.root, head);
+
+    expectAdvisory(run, "4 of the 4");
+    expect(run.output).not.toContain("##[");
+    expect(run.output).toContain('"## [error]forged at the start"');
+    expect(run.output).toContain('"in the middle ## [add-mask]x of a subject"');
+    expect(run.output).toContain('"a doubled ### [error]forged and a trailing ## ["');
     expectNoAddress(run.output, FOREIGN);
   });
 });
