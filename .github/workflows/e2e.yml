@@ -87,7 +87,7 @@ jobs:
       # and BuildKit from Docker Hub without signing in, and Docker Hub's 429
       # for a busy runner address failed it. The script writes
       # `$RUNNER_TEMP/Dockerfile.ci`, the production Dockerfile with only its
-      # two Node `FROM` lines moved to ECR Public at the same digest, and hands
+      # two Node `FROM` lines moved to Google's mirror at the same digest, and hands
       # the pinned BuildKit image on Google's mirror to the next step. It logs
       # both references in full, and refuses a Dockerfile it does not
       # recognise. Nothing falls back to Docker Hub: a pull the chosen registry
