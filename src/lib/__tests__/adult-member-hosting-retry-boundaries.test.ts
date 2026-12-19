@@ -158,7 +158,18 @@ describe("adult-member hosting participant retry responses (#2597)", () => {
         "memberDataAnonymised: false",
         "approvalReceiptSent: false",
       ],
+      // #5681 moved the route's captured-money flags into one builder, with the
+      // officer's email reading: both answers that carried the literals on main
+      // (the hosting-retry 409 and the 500) are pinned to the one value it
+      // builds, and the flags are pinned where the builder lives.
       "src/app/api/admin/bookings/[id]/confirm-pending-guests/route.ts": [
+        "paymentReceived: true",
+        "const recovery = finalisationPendingRecovery(",
+        "hostingCoverageParticipantRetryResponse(reconcileErr, recovery)",
+        "...recovery,",
+      ],
+      "src/lib/admin-confirm-pending-guests-shapes.ts": [
+        "export function finalisationPendingRecovery(",
         "paymentReceived: true",
         "finalisationPending: true",
       ],

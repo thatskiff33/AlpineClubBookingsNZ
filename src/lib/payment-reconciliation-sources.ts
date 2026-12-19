@@ -50,6 +50,13 @@ export type MarkBookingPaymentSucceededResult = {
   refundError?: string;
   capacityRefund?: CapacityCancellationRefund;
   /**
+   * #5681: on the two duplicate-capture refund outcomes only, the intent of
+   * the payment that settled the booking, so a caller can read that payment's
+   * own confirmation choice; null when the settler is cash or a bank receipt.
+   * Absent on "kept", whose settler the guard cannot name.
+   */
+  settledByPaymentIntentId?: string | null;
+  /**
    * #5433 (owner decision D1): the paid confirmation's owed marker, which the
    * settle committed with a fresh "paid" when the caller asked for it
    * (`owesPaidConfirmation`). The caller hands it to
