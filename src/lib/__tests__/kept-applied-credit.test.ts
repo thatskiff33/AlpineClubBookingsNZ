@@ -47,6 +47,14 @@ describe("cancelledBookingKeptCreditCents reads the booking's own status", () =>
   it("MUTATION: counts none for a live booking", () => {
     expect(cancelledBookingKeptCreditCents({ status: "CONFIRMED", creditsApplied: applied, creditsFromCancellation: [] })).toBe(0);
   });
+
+  // Net Collected's callers load a live booking's credit rows only where they
+  // need them; a live booking's figure must not read rows it was not given.
+  it("MUTATION: reads no credit rows for a live booking", () => {
+    expect(
+      cancelledBookingKeptCreditCents({ status: "CONFIRMED", creditsApplied: undefined as never, creditsFromCancellation: undefined as never }),
+    ).toBe(0);
+  });
 });
 
 // The no-payment badge (ALP-1001) and the kept figure answer one question two

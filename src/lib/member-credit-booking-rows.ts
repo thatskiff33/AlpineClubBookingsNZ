@@ -38,8 +38,12 @@ export const BOOKING_ISSUED_CREDIT_TYPES = [
 /** The credit type of a row applying credit TO a booking - the one spelling. */
 const BOOKING_APPLIED_CREDIT_TYPE = "BOOKING_APPLIED" satisfies CreditType;
 
-/** The one booking status whose applied credit can be kept (`keptAppliedCreditCents`). */
-const CANCELLED_BOOKING_STATUS = "CANCELLED" satisfies BookingStatus;
+/**
+ * A cancelled booking's status: the one whose applied credit can be kept
+ * (`keptAppliedCreditCents`), and whose late cash Net Collected treats as
+ * credited back (`payment-net-collected.ts`).
+ */
+export const CANCELLED_BOOKING_STATUS = "CANCELLED" satisfies BookingStatus;
 
 export function bookingAppliedCreditWhere(bookingId: string) {
   return { appliedToBookingId: bookingId, type: BOOKING_APPLIED_CREDIT_TYPE } satisfies Prisma.MemberCreditWhereInput;

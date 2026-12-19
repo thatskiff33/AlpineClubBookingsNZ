@@ -3,7 +3,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import { exactContains } from "@/lib/prisma-exact-prefix";
 import { readRefundsAndCreditsOwed } from "@/lib/refunds-and-credits-owed";
 import type { PaymentStatus, PaymentTransactionKind, Prisma } from "@prisma/client";
-import { BOOKING_ISSUED_CREDIT_TYPES, bookingNetAppliedCreditCents, cancelledBookingKeptCreditCents } from "@/lib/member-credit-booking-rows";
+import { BOOKING_ISSUED_CREDIT_TYPES, bookingNetAppliedCreditCents, keptAppliedCreditCents } from "@/lib/member-credit-booking-rows";
 import { z } from "zod";
 import {
   buildXeroActivityByRecord,
@@ -240,7 +240,7 @@ function inputDateOnly(date: string) {
  * refund beside a "No Payment Taken" badge.
  */
 function listedPaymentRow<
-  P extends { refundedAmountCents: number; booking: { creditsFromCancellation: CancellationCreditEntry[] } },
+  P extends { refundedAmountCents: number; booking: { status: string; creditsFromCancellation: CancellationCreditEntry[] } },
   D,
 >(
   payment: P,
@@ -249,6 +249,8 @@ function listedPaymentRow<
 ) {
   const paymentTaken = candidate?.paymentTaken ?? false; // every page row is a candidate
   const refundedReturnedCents = refundedCentsReturned({ refundedAmountCents: payment.refundedAmountCents, paymentTaken });
+  const cancellationSettlement = getCancellationSettlementBreakdown(refundedReturnedCents, payment.booking.creditsFromCancellation);
+  const appliedCreditCents = candidate?.appliedCreditCents ?? 0;
   return {
     ...payment,
     lastUpdatedAt,
@@ -256,15 +258,20 @@ function listedPaymentRow<
     xeroState: candidate?.xeroState ?? "none",
     settlementKind: candidate?.settlementKind ?? "none",
     paymentTaken,
-    appliedCreditCents: candidate?.appliedCreditCents ?? 0,
+    appliedCreditCents,
     // ALP-1010: the applied credit a cancelled booking's cancellation did not
-    // return, by the rule Net Collected counts it by. The screen shows it; the
-    // AI-app payment shape and diagnostics do not carry it.
-    keptAppliedCreditCents: candidate ? cancelledBookingKeptCreditCents(candidate.booking) : 0,
+    // return, by the rule Net Collected counts it by, less the restored figure
+    // the row's own split shows, so the two lines never share a cent. The
+    // screen shows it; the AI-app payment shape and diagnostics do not carry it.
+    keptAppliedCreditCents: keptAppliedCreditCents({
+      bookingStatus: payment.booking.status,
+      appliedCreditCents,
+      restoredCreditCents: cancellationSettlement.restoredAppliedCreditCents,
+    }),
     refundedReturnedCents,
     disputes,
     // ALP-721: the screen's card-refund and account-credit split, so an AI app reads the same figures.
-    cancellationSettlement: getCancellationSettlementBreakdown(refundedReturnedCents, payment.booking.creditsFromCancellation),
+    cancellationSettlement,
   };
 }
 

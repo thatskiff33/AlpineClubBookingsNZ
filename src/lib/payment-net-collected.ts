@@ -1,4 +1,3 @@
-import type { BookingStatus } from "@prisma/client";
 import { isBookingShownIn } from "@/lib/booking-delete-visibility";
 import {
   formatPaidRefundedBreakdown,
@@ -19,6 +18,7 @@ import {
   type RecordedCardRefundRow,
 } from "@/lib/open-card-refund-owed";
 import {
+  CANCELLED_BOOKING_STATUS,
   cancelledBookingKeptCreditCents,
   type BookingCreditAmountRow,
   type CreditRestoreEvidence,
@@ -159,8 +159,6 @@ export interface NetCollectedBookingFields extends NetCollectedBookingScopeField
   creditsFromCancellation: ReadonlyArray<BookingCreditAmountRow & CreditRestoreEvidence>;
   manualRefundTasks: ReadonlyArray<HandBackTaskRow>;
 }
-
-const CANCELLED_BOOKING_STATUS = "CANCELLED" satisfies BookingStatus;
 
 /**
  * #3372, owner decision A (29 Sep 2026): THE booking scope of every "Net
