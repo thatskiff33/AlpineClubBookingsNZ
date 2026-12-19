@@ -1137,9 +1137,7 @@ function succeededPaymentRecoveryData() {
  * caller's transaction, which must then honour `false` (write nothing more);
  * `lossExpected` logs a lost close at debug, for a replay whose inline door can
  * close the same row first - the duplicate capture, the treasurer-approved late
- * capture, the capacity race and (ALP-921, ALP-1006) every door that settles
- * through `settlePrePersistedCardRefundRow`: an approved refund appeal, the
- * cancellation and a booking edit (`isSettledPrePersistedDoorKey`).
+ * capture, the capacity race and the settled doors (`isSettledPrePersistedDoorKey`).
  */
 async function completePaymentRecoveryOperation(
   claim: PaymentRecoveryClaim,
@@ -2369,8 +2367,6 @@ async function processBookingModificationRefundOperation(
     return;
   }
 
-  // ALP-1006 fix round: a settled door's close (the appeal's, the edit's) can close the row first; the cancellation's
-  // and the other doors' lossExpected closes are above.
   await completePaymentRecoveryOperation(operation, { lossExpected: isSettledPrePersistedDoorKey(operation.idempotencyKey) });
 }
 
