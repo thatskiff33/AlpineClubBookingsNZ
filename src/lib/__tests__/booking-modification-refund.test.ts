@@ -219,6 +219,17 @@ describe("executeBookingModificationRefund consumes the pre-persisted plan", () 
     expect(h.enqueue).not.toHaveBeenCalled();
   });
 
+  // ALP-1006: the edit records why its inline refund failed on its own open row, as the cancellation and the
+  // appeal do, so the health surfaces name the error before the runner's first attempt.
+  it("a throw records its message on the row while it is still PENDING", async () => {
+    h.refund.mockRejectedValue(new Error("second slice timed out"));
+    await execute();
+    expect(h.updateMany).toHaveBeenCalledWith({
+      where: { idempotencyKey: "payment_recovery_modification_refund_mod-1", status: "PENDING" },
+      data: { lastError: "second slice timed out" },
+    });
+  });
+
   it("a throw after a refusal leaves the re-plan to the refusal and marks nothing twice", async () => {
     h.refund.mockRejectedValue(new Error("partial"));
     h.keepRefused.mockResolvedValue(new RefusedCardRefundError("refused", true));
