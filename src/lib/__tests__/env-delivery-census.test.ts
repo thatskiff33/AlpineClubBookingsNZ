@@ -372,6 +372,11 @@ const DELIBERATELY_NOT_DELIVERED: Record<string, string> = {
   // post-images bind mount. The app must never see a host path -- it is not
   // meaningful inside the container -- so delivering it would be the bug.
   POST_IMAGE_HOST_DIR: "host-side only; the container reads POST_IMAGE_DIR",
+  // ALP-944: a switch for the deploy runner, which reads it from .env itself
+  // (`provision_ai_diagnostics_role`). The app only names it in the sentence a
+  // refused record lookup gives, and never reads it.
+  AI_DIAGNOSTICS_DB_PROVISION:
+    "read by the deploy runner from .env; the app only names it in an operator message",
 
   // NOTE `RELEASE_ID` needs no entry here, and #3221 is what said so. It is a
   // build arg (docker-compose.yml `build.args`) whose per-release CSP nonce has

@@ -20,6 +20,9 @@ const mocks = vi.hoisted(() => ({
   rateLimitedResponse: vi.fn(),
   readModuleFlag: vi.fn(),
   readiness: vi.fn(),
+  fullReadiness: vi.fn(),
+  roleProbe: vi.fn(),
+  roleConnection: vi.fn(),
   apiKey: vi.fn(),
   meteringHealthy: vi.fn(),
   freshMatrix: vi.fn(),
@@ -41,8 +44,20 @@ vi.mock("@/lib/rate-limit", () => ({
 }));
 vi.mock("@/lib/ai-diagnostics-config", () => ({
   readDiagnosticsModuleFlag: mocks.readModuleFlag,
-  getDiagnosticsReadiness: mocks.readiness,
+  // The route's gate is the ASK readiness (module, key, budget). The full
+  // verdict also probes the read-only database role, and is mocked only so a
+  // test can prove the route never calls it (ALP-944).
+  getDiagnosticsAskReadiness: mocks.readiness,
+  getDiagnosticsReadiness: mocks.fullReadiness,
   getOperationalDiagnosticsApiKey: mocks.apiKey,
+}));
+// PARTIAL: only the two functions that open the read-only role's connection are
+// replaced, so a route that reached past the config module to probe the role
+// itself would still be caught (ALP-944).
+vi.mock("@/lib/diagnostics/tools/database", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/diagnostics/tools/database")),
+  checkDiagnosticsDatabaseReadiness: mocks.roleProbe,
+  getDiagnosticsDatabase: mocks.roleConnection,
 }));
 // PARTIAL, not a replacement: the real module also exports the bounds
 // (`DIAGNOSTICS_MAX_TOOL_ROUNDS`) that `tools/session.ts` reads at module-body time,
@@ -123,9 +138,11 @@ beforeEach(() => {
     moduleEnabled: true,
     keyState: "saved",
     monthlyBudgetCents: 5000,
-    databaseState: "verified",
     blockers: [],
   });
+  mocks.fullReadiness.mockRejectedValue(
+    new Error("the ask route must not probe the read-only database role"),
+  );
   mocks.apiKey.mockResolvedValue("sk-diagnostics");
   mocks.freshMatrix.mockResolvedValue({ ok: true, matrix: { support: "view" } });
   mocks.resolveContext.mockResolvedValue({
@@ -323,21 +340,39 @@ describe("the module gate is indistinguishable from a missing route (#2378)", ()
 describe("the failure states are first-class and structured (#2378)", () => {
   it("reports an unready deployment without naming which gate failed", async () => {
     // The blocker LIST is support-only (Q6, tiered readiness). A coarse reader gets
-    // "not ready" plus where to look, never "the database role is missing a GRANT".
+    // "not ready" plus where to look, never "the monthly budget is not set".
     mocks.readiness.mockResolvedValue({
       ready: false,
       moduleEnabled: true,
       keyState: "saved",
-      monthlyBudgetCents: 5000,
-      databaseState: "grants_missing",
-      blockers: ["database_grants_missing"],
+      monthlyBudgetCents: 0,
+      blockers: ["budget_not_set"],
     });
     const response = await POST(request());
     const json = await response.json();
     expect(response.status).toBe(200);
     expect(json).toMatchObject({ status: "blocked", reason: "not_ready" });
-    expect(JSON.stringify(json)).not.toContain("grants_missing");
+    expect(JSON.stringify(json)).not.toContain("budget_not_set");
     expect(json.nextStep).toContain("AI Diagnostics");
+  });
+
+  it("answers a question while the read-only database role is absent, without waiting on it (ALP-944)", async () => {
+    // The role gates a RECORD LOOKUP, per call, inside the tool executor. It is
+    // not a reason to refuse a question the deployed code can answer, and its
+    // probe can take seconds on a slow database, so this route never runs it:
+    // `beforeEach` makes the full, role-probing verdict reject if it is called.
+    const response = await POST(request());
+    const json = await response.json();
+    expect(response.status).toBe(200);
+    expect(json).toMatchObject({
+      status: "answered",
+      answer: "The deposit is unpaid.",
+    });
+    expect(mocks.readiness).toHaveBeenCalledWith({ aiDiagnostics: true });
+    expect(mocks.fullReadiness).not.toHaveBeenCalled();
+    expect(mocks.roleProbe).not.toHaveBeenCalled();
+    expect(mocks.roleConnection).not.toHaveBeenCalled();
+    expect(mocks.runAnswer).toHaveBeenCalledTimes(1);
   });
 
   it("separates a missing credential from a general not-ready — for a support admin", async () => {
@@ -346,7 +381,6 @@ describe("the failure states are first-class and structured (#2378)", () => {
       moduleEnabled: true,
       keyState: "not_configured",
       monthlyBudgetCents: 5000,
-      databaseState: "verified",
       blockers: ["key_missing"],
     });
     const json = await (await POST(request())).json();
@@ -367,7 +401,6 @@ describe("the failure states are first-class and structured (#2378)", () => {
       moduleEnabled: true,
       keyState: "not_configured",
       monthlyBudgetCents: 5000,
-      databaseState: "verified",
       blockers: ["key_missing"],
     });
     const readinessJson = await (await POST(request())).json();
@@ -380,7 +413,6 @@ describe("the failure states are first-class and structured (#2378)", () => {
       moduleEnabled: true,
       keyState: "saved",
       monthlyBudgetCents: 5000,
-      databaseState: "verified",
       blockers: [],
     });
     mocks.apiKey.mockResolvedValue(null);

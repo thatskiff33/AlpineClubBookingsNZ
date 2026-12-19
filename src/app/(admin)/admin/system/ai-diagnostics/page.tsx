@@ -71,6 +71,7 @@ import { AiSpendCurrencyCard } from "@/components/admin/ai-spend-currency-card";
 import { AI_DIAGNOSTICS_DISCLOSURE } from "@/lib/ai-diagnostics-disclosure";
 
 import { DiagnosticsBudgetCard } from "./_components/diagnostics-budget-card";
+import { RecordLookupsStatus } from "./_components/record-lookups-status";
 
 export const metadata = { title: "AI Diagnostics" };
 
@@ -96,7 +97,7 @@ export default async function DiagnosticsPage() {
   );
   // The key card's state and "last set" date come from ONE read of the stored
   // key's metadata, so they always agree. Readiness fails closed to
-  // "not_configured" on any fault (the budget, the database role, the module),
+  // "not_configured" on any fault (the budget or the module),
   // so taking the card's state from it could show "Not configured" beside a real
   // save date. Read only for the detailed tier, the one shown the key's state at
   // all. If this read itself fails, the card falls back to readiness's state with
@@ -163,11 +164,14 @@ export default async function DiagnosticsPage() {
                 <dt className="text-muted-foreground">Credential</dt>
                 <dd>{readiness.keyState}</dd>
               </div>
-              <div className="flex justify-between gap-4">
-                <dt className="text-muted-foreground">Database role</dt>
-                <dd>{readiness.databaseState}</dd>
-              </div>
             </dl>
+            {/* Beside the verdict, never part of it (ALP-944): the role limits
+                record lookups only, so "Ready to use" above can sit next to
+                "Not available" here. */}
+            <RecordLookupsStatus
+              recordLookups={readiness.recordLookups}
+              provisioned={readiness.databaseProvisioned}
+            />
             {readiness.blockers.length > 0 && (
               <div>
                 <h3 className="mt-2 text-sm font-medium">

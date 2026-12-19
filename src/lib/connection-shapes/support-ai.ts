@@ -75,6 +75,8 @@ export const DIAGNOSTICS_READINESS_CONNECTION_SHAPE = completeConnectionShapeFor
   keyState: true,
   monthlyBudgetCents: true,
   databaseState: true,
+  databaseProvisioned: { at: true, release: true },
+  recordLookups: true,
   blockers: true,
 });
 
