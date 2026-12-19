@@ -28,8 +28,8 @@
  * a usable dedicated key is stored AND a positive monthly budget is set. Any of
  * those missing — or any DB fault while resolving them — resolves to NOT ready.
  *
- * THE READ-ONLY DATABASE ROLE IS NOT ONE OF THOSE GATES (ALP-944; owner decision
- * of 18 Dec 2026, recorded in the ADR-007 addendum). It was one from AID-5
+ * THE READ-ONLY DATABASE ROLE IS NOT ONE OF THOSE GATES (ALP-944; the owner
+ * decisions of 18 Dec 2026 are quoted in the ADR-007 addendum). It was one from AID-5
  * (#2374) until then, and a role nobody had provisioned switched the whole
  * product off, including the answers that never read a record. ADR-007 is
  * unchanged where it matters: a record lookup still happens only over the

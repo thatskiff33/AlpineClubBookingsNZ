@@ -5,9 +5,9 @@
 Accepted — the owner-ratified AID-1 foundation merged through PR #2529 on
 2 August 2026.
 
-**Amended 18 Dec 2026** by an owner decision: the deploy now provisions the role,
-its password is derived, and the role no longer gates readiness. Least privilege is
-unchanged. See the [addendum](#addendum-18-dec-2026-the-deploy-provisions-the-role).
+**Amended 18 Dec 2026** following two owner decision pop-ups, quoted in the
+[addendum](#addendum-18-dec-2026-the-deploy-provisions-the-role). Least privilege is
+unchanged.
 
 **Governance:** no implementation child (#2371–#2379) may weaken the contract in
 this ADR without an owner decision recorded on-repo. In particular, AID-5

@@ -243,9 +243,9 @@ exported there, that is the value the step and the app both use.
 
 **Switching the step off.** Set `AI_DIAGNOSTICS_DB_PROVISION=off` in `.env` (read by
 the deploy script, not passed to any container); `false`, `0` and `no`, in any case,
-work too. Any other value leaves the step on and prints one notice line. The deploy prints one line in step 13
-saying the role was left as it is, adds no warning, and you look after the role
-yourself.
+work too. The deploy prints one line in step 13 saying the role was left as it is,
+adds no warning, and you look after the role yourself. Any other value leaves the
+step on and prints one notice line.
 
 #### Setting the role up by hand
 

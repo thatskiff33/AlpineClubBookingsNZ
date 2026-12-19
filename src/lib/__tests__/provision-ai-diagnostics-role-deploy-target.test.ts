@@ -12,7 +12,10 @@ import { describe, expect, it } from "vitest";
 const OPERATOR_URL = "postgresql://tac:operator-password-0123456789@postgres:5432/tacbookings";
 const APP_PASSWORD = "app-password-abcdefghijklmnop";
 
-function runDeploy(appUrl: string): { status: number | null; lines: string[]; output: string } {
+function runDeploy(
+  appUrl: string,
+  operatorUrl: string = OPERATOR_URL,
+): { status: number | null; lines: string[]; output: string } {
   const result = spawnSync(
     path.join(process.cwd(), "node_modules/.bin/tsx"),
     ["scripts/diagnostics/provision-ai-diagnostics-role.ts", "--deploy"],
@@ -24,7 +27,7 @@ function runDeploy(appUrl: string): { status: number | null; lines: string[]; ou
       env: {
         PATH: process.env.PATH ?? "",
         HOME: process.env.HOME ?? "",
-        AI_DIAGNOSTICS_PROVISION_DATABASE_URL: OPERATOR_URL,
+        AI_DIAGNOSTICS_PROVISION_DATABASE_URL: operatorUrl,
         AI_DIAGNOSTICS_APP_DATABASE_URL: appUrl,
         AI_DIAGNOSTICS_DB_PRESERVE_TEMP_ROLES: "tac",
         RELEASE_ID: "release-target-check",
@@ -55,6 +58,26 @@ describe("provision-ai-diagnostics-role --deploy: the app and the deploy must na
     expect(run.lines[0]).toMatch(
       /^AI Diagnostics read-only role: not set up\. The application's DATABASE_URL names another database server or database/,
     );
+    expect(run.output).not.toContain("operator-password");
+    expect(run.output).not.toContain(APP_PASSWORD.slice(0, 12));
+  }, 60_000);
+
+  // The other direction. Production's pairing differs only in what must not
+  // count: the app's URL carries pool parameters, and may spell the host in
+  // another case or leave the default port out. A comparison that read the
+  // query string, the case or the port's spelling would refuse every real
+  // deploy. The host cannot resolve, so the run still ends without a database;
+  // what matters is that it got past this check and tried to connect.
+  it("goes on to connect when the two differ only in query string, host case and the default port", () => {
+    const run = runDeploy(
+      `postgresql://tac_app:${APP_PASSWORD}@DB.EXAMPLE.INVALID/tacbookings?connection_limit=10&pool_timeout=10`,
+      "postgresql://tac:operator-password-0123456789@db.example.invalid:5432/tacbookings",
+    );
+
+    expect(run.status).toBe(1);
+    expect(run.lines).toHaveLength(1);
+    expect(run.lines[0]).toMatch(/not set up\. The deploy could not connect to the database\.$/);
+    expect(run.lines[0]).not.toMatch(/names another database server or database/);
     expect(run.output).not.toContain("operator-password");
     expect(run.output).not.toContain(APP_PASSWORD.slice(0, 12));
   }, 60_000);
