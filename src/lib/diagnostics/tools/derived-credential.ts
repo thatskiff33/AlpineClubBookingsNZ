@@ -65,6 +65,13 @@ export type DiagnosticsDatabaseConfigProblem =
   | "unsafe_url_parameters";
 
 /**
+ * The parameters that move WHERE or AS WHOM the driver connects. An application
+ * URL carrying one of these does not say, in its authority, where the app really
+ * connects, so there is nothing trustworthy to mirror and nothing is derived.
+ */
+const REDIRECTING_URL_PARAMETERS: readonly string[] = ["user", "password", "host", "port"];
+
+/**
  * Query parameters this module REFUSES on the diagnostics URL, because `pg` lets
  * one of them override the very thing the gate below checked.
  *
@@ -91,10 +98,7 @@ export type DiagnosticsDatabaseConfigProblem =
  * pool sets it and an override is cosmetic — is untouched.
  */
 export const REFUSED_DIAGNOSTICS_URL_PARAMETERS: readonly string[] = [
-  "user",
-  "password",
-  "host",
-  "port",
+  ...REDIRECTING_URL_PARAMETERS,
   "options",
   "statement_timeout",
   "query_timeout",
@@ -102,13 +106,6 @@ export const REFUSED_DIAGNOSTICS_URL_PARAMETERS: readonly string[] = [
   "idle_in_transaction_session_timeout",
   "replication",
 ];
-
-/**
- * The parameters that move WHERE or AS WHOM the driver connects. An application
- * URL carrying one of these does not say, in its authority, where the app really
- * connects, so there is nothing trustworthy to mirror and nothing is derived.
- */
-const REDIRECTING_URL_PARAMETERS: readonly string[] = ["user", "password", "host", "port"];
 
 /** A `postgres://` or `postgresql://` connection string, parsed; null for anything else. */
 export function parsePostgresUrl(value: string): URL | null {

@@ -94,6 +94,10 @@ lane session)":
 1. the role's password is derived from the app's own database password;
 2. every deploy creates or repairs the role unless switched off in `.env`.
 
+The readiness change rests on an earlier owner decision pop-up in the same lane
+session (18 Dec 2026, 05:00), whose option as put to the owner read: "auto-create
+the read-only database role on deploy and stop it blocking everything".
+
 ### What is unchanged
 
 Least privilege. The role, its attributes and its column-level `SELECT` allowlist
@@ -138,7 +142,10 @@ connects as the application.
 - **Blue/green stated limit.** The role is re-granted after the migrate and before
   the new colour starts. When a release changes the column list, or the application's
   password has changed, the old colour's record lookups can be refused until cutover.
-  Each refusal is per call and fail-closed, and nothing else is affected.
+  If such a release's deploy fails after the provisioning step, there is no cutover:
+  the old colour keeps serving and its record lookups stay refused until the next
+  successful deploy. Each refusal is per call and fail-closed, and nothing else is
+  affected.
 
 ## Related
 

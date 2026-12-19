@@ -359,7 +359,7 @@ describe("provision_ai_diagnostics_role (ALP-944)", () => {
     );
   });
 
-  it.each(["off", "OFF", " off ", '"off"'])(
+  it.each(["off", "OFF", " off ", '"off"', "false", "FALSE", "0", "no", "No"])(
     "does nothing at all when .env says AI_DIAGNOSTICS_DB_PROVISION=%s",
     (value) => {
       const run = runDeployStep(
@@ -378,15 +378,28 @@ describe("provision_ai_diagnostics_role (ALP-944)", () => {
   );
 
   it.each([
-    ["on", "anything but off still runs the step"],
-    ["", "an empty value still runs the step"],
-  ])("runs when .env says AI_DIAGNOSTICS_DB_PROVISION=%s (%s)", (value) => {
+    ["on", "a value that is not an off value still runs the step"],
+    ["yes", "a value that is not an off value still runs the step"],
+    ["of", "a misspelt off still runs the step"],
+  ])("runs, with one notice, when .env says AI_DIAGNOSTICS_DB_PROVISION=%s (%s)", (value) => {
     const run = runDeployStep(
       `${SPLIT_ROLES_ENV}AI_DIAGNOSTICS_DB_PROVISION=${value}\n`,
       SPLIT_RENDER,
     );
     expect(run.returned).toBe("0");
     expect(run.dockerCalls).toEqual([EXPECTED_DOCKER_CALL]);
+    expect(run.warnings).toEqual([]);
+    const notices = run.visible
+      .split("\n")
+      .filter((line) => line.includes("AI_DIAGNOSTICS_DB_PROVISION in .env is not off"));
+    expect(notices).toHaveLength(1);
+  });
+
+  it("runs with no notice when AI_DIAGNOSTICS_DB_PROVISION is empty", () => {
+    const run = runDeployStep(`${SPLIT_ROLES_ENV}AI_DIAGNOSTICS_DB_PROVISION=\n`, SPLIT_RENDER);
+    expect(run.returned).toBe("0");
+    expect(run.dockerCalls).toEqual([EXPECTED_DOCKER_CALL]);
+    expect(run.visible).not.toMatch(/AI_DIAGNOSTICS_DB_PROVISION in \.env is not off/);
   });
 
   it.each([

@@ -327,7 +327,9 @@ releases asked for, such as
 
 From now on, during a deploy that changes the role's columns or follows a change to
 the app's database password, the old colour's record lookups can be refused until
-cutover, because the role already holds the new grants and password. Each refusal is
+cutover, because the role already holds the new grants and password. If that deploy
+fails after the provisioning step, there is no cutover: the old colour keeps serving,
+and its record lookups stay refused until the next successful deploy. Each refusal is
 per lookup, and nothing else is affected. On the upgrade to this release itself the
 old colour still runs the earlier code, which answers no question at all while the
 role does not match what it expects, so there AI Diagnostics as a whole can be

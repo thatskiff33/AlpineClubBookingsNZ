@@ -20,8 +20,12 @@
  */
 const PROVISION_NOTE_PREFIX = "ai_diagnostics_provisioned";
 const PROVISION_NOTE_UNKNOWN_RELEASE = "unknown";
-const PROVISION_NOTE_PATTERN =
-  /^ai_diagnostics_provisioned at=(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z) release=([A-Za-z0-9._-]{1,64})$/;
+/** The release-id alphabet, the one source for writing and reading the note. */
+const PROVISION_NOTE_RELEASE_SOURCE = "[A-Za-z0-9._-]{1,64}";
+const PROVISION_NOTE_RELEASE_PATTERN = new RegExp(`^${PROVISION_NOTE_RELEASE_SOURCE}$`);
+const PROVISION_NOTE_PATTERN = new RegExp(
+  `^${PROVISION_NOTE_PREFIX} at=(\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z) release=(${PROVISION_NOTE_RELEASE_SOURCE})$`,
+);
 
 /** What a deploy recorded on the role it set up. */
 export interface AiDiagnosticsProvisionRecord {
@@ -36,7 +40,7 @@ export function formatAiDiagnosticsProvisionNote(input: {
   release: string | undefined;
 }): string {
   const release =
-    input.release && /^[A-Za-z0-9._-]{1,64}$/.test(input.release)
+    input.release && PROVISION_NOTE_RELEASE_PATTERN.test(input.release)
       ? input.release
       : PROVISION_NOTE_UNKNOWN_RELEASE;
   return `${PROVISION_NOTE_PREFIX} at=${input.at.toISOString()} release=${release}`;

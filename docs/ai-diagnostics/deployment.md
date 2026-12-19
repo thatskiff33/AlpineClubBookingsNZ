@@ -242,7 +242,8 @@ what Compose rendered for the new colour, so if `AI_DIAGNOSTICS_DATABASE_URL` is
 exported there, that is the value the step and the app both use.
 
 **Switching the step off.** Set `AI_DIAGNOSTICS_DB_PROVISION=off` in `.env` (read by
-the deploy script, not passed to any container). The deploy prints one line in step 13
+the deploy script, not passed to any container); `false`, `0` and `no`, in any case,
+work too. Any other value leaves the step on and prints one notice line. The deploy prints one line in step 13
 saying the role was left as it is, adds no warning, and you look after the role
 yourself.
 
@@ -624,7 +625,9 @@ again, or [set the role up by hand](#setting-the-role-up-by-hand).
 **During the blue/green switch** the role holds the new release's grants before the
 new colour starts, while the old colour is still serving. When a release changes the
 column list, the old colour's own check no longer matches, so its record lookups refuse
-until cutover. Each refusal is per call and fail-closed, and nothing else is affected.
+until cutover. If that deploy fails after the provisioning step, there is no cutover:
+the old colour keeps serving, and its record lookups stay refused until the next
+successful deploy. Each refusal is per call and fail-closed, and nothing else is affected.
 An old colour on a release from before the deploy set the role up is the one exception:
 that code counts the role in whole-product readiness, so it answers no question until
 cutover.

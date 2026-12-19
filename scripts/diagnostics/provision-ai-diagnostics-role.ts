@@ -62,6 +62,12 @@ import { DIAGNOSTICS_TOOL_BOUNDS } from "../../src/lib/diagnostics/tools/types";
 
 const DRY_RUN_PASSWORD = "REDACTED-DRY-RUN-PLACEHOLDER";
 
+/**
+ * The role's `CONNECTION LIMIT`, in either mode: room for both colours' pools
+ * during a blue/green cutover, and no more.
+ */
+const ROLE_CONNECTION_LIMIT = DIAGNOSTICS_TOOL_BOUNDS.maxPoolConnections * 2;
+
 /** This credential guards read access to club data, in either mode. */
 const MINIMUM_PASSWORD_LENGTH = 20;
 
@@ -212,7 +218,7 @@ function main(): void {
       databaseName,
       preserveTempForRoles,
       statementTimeoutMs: DIAGNOSTICS_TOOL_BOUNDS.statementTimeoutMs,
-      connectionLimit: DIAGNOSTICS_TOOL_BOUNDS.maxPoolConnections * 2,
+      connectionLimit: ROLE_CONNECTION_LIMIT,
     });
   } catch (err) {
     // The builder refuses several things besides identifiers (a control character
@@ -456,6 +462,17 @@ async function deploy(): Promise<number> {
       "not set up. The deploy did not give this step its database connections.",
     );
   }
+  // The deploy connects to the database it runs migrations on; the app may be
+  // pointed elsewhere by `DATABASE_URL`. Set up only when both are the same
+  // database, or the role would land where the app never looks and this step
+  // would still report success.
+  if (!isSameServerAndDatabase(operator, app)) {
+    return finish(
+      DEPLOY_EXIT.notSetUp,
+      null,
+      "not set up. The application's DATABASE_URL names another database server or database than the one this deploy manages, so the role cannot be set up from here.",
+    );
+  }
 
   const resolution = resolveDiagnosticsDatabaseUrl({
     explicitUrl: readEnv("AI_DIAGNOSTICS_DATABASE_URL"),
@@ -635,7 +652,7 @@ async function deploy(): Promise<number> {
         databaseName,
         preserveTempForRoles: preserveTempForRoles.filter((role) => presentNames.has(role)),
         statementTimeoutMs: DIAGNOSTICS_TOOL_BOUNDS.statementTimeoutMs,
-        connectionLimit: DIAGNOSTICS_TOOL_BOUNDS.maxPoolConnections * 2,
+        connectionLimit: ROLE_CONNECTION_LIMIT,
         provisionNote: formatAiDiagnosticsProvisionNote({
           at: new Date(),
           release: readEnv("RELEASE_ID"),

@@ -2790,6 +2790,22 @@ describe("diagnostics privilege proof DB safety guard (#2374)", () => {
         );
       }, 120_000);
 
+      it("sets nothing up, and says so, when the app's DATABASE_URL names another database than the deploy's", async () => {
+        // The deploy's connection is fixed to the stack's own database; an app
+        // pointed elsewhere would look up records in a database without the role.
+        const run = runDeployStep(
+          deployEnv("release-other-database", {
+            AI_DIAGNOSTICS_APP_DATABASE_URL: `postgresql://${DEPLOY_APP_ROLE}:${DEPLOY_APP_PASSWORD}@${hostAndDatabase}_elsewhere`,
+          }),
+        );
+
+        expect(run.status).toBe(1);
+        expect(run.lines).toHaveLength(1);
+        expect(run.lines[0]).toMatch(/not set up\. The application's DATABASE_URL names another/);
+        expectNoSecret(run.output, [DEPLOY_APP_PASSWORD]);
+        expect(await roleExists(DEPLOY_ROLE)).toBe(false);
+      }, 120_000);
+
       it("creates the role from nothing, and a second deploy leaves identical grants", async () => {
         expect(await roleExists(DEPLOY_ROLE)).toBe(false);
 

@@ -2808,8 +2808,8 @@ SQL
 # that may not create roles, or a line in .env this step will not act on, is a
 # line under the completion banner and the role's state on the AI Diagnostics
 # page, never a stopped release. So the container's exit code is read, not
-# obeyed: this function always returns 0. AI_DIAGNOSTICS_DB_PROVISION=off in
-# .env switches the step off altogether.
+# obeyed: this function always returns 0. AI_DIAGNOSTICS_DB_PROVISION=off
+# (or false, 0, no; any case) in .env switches the step off altogether.
 #
 # NO SECRET ON A COMMAND LINE OR IN THE LOG. The three connection strings are
 # exported inside a subshell and named to Docker with bare `-e NAME`, the way
@@ -2845,10 +2845,17 @@ provision_ai_diagnostics_role() {
 
   switch="$(compose_env_file_value AI_DIAGNOSTICS_DB_PROVISION 2>/dev/null || true)"
   switch="$(printf '%s' "$switch" | tr '[:upper:]' '[:lower:]')"
-  if [ "$switch" = "off" ]; then
-    printf '  %s\n' "AI Diagnostics: the read-only database role is left as it is (AI_DIAGNOSTICS_DB_PROVISION=off in .env)."
-    return 0
-  fi
+  case "$switch" in
+    off | false | 0 | no)
+      printf '  %s\n' "AI Diagnostics: the read-only database role is left as it is (AI_DIAGNOSTICS_DB_PROVISION=off in .env)."
+      return 0
+      ;;
+    "") ;;
+    *)
+      # Not echoed: a value from .env is printed by name only, never as written.
+      printf '  %s\n' "AI Diagnostics: AI_DIAGNOSTICS_DB_PROVISION in .env is not off, false, 0 or no, so the deploy sets up the read-only role as usual."
+      ;;
+  esac
 
   db_password="$(compose_env_file_value DB_PASSWORD 2>/dev/null || true)"
   extra_preserve="$(compose_env_file_value AI_DIAGNOSTICS_DB_PRESERVE_TEMP_ROLES 2>/dev/null || true)"
