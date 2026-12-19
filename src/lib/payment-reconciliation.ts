@@ -1711,12 +1711,7 @@ export async function markBookingPaymentSucceeded({
         )
       );
 
-      return {
-        outcome: "duplicate_capture_refunded",
-        bookingId,
-        bumpedBookingIds: [],
-        settledByPaymentIntentId: settledPaymentIntentId ?? null,
-      };
+      return { outcome: "duplicate_capture_refunded", bookingId, bumpedBookingIds: [], settledByPaymentIntentId: settledPaymentIntentId ?? null };
     } catch (refundError) {
       // The refund debt already committed with the frozen slice, so nothing
       // needs enqueueing here: the recovery cron replays it with backoff and
@@ -1761,13 +1756,7 @@ export async function markBookingPaymentSucceeded({
         );
       }
 
-      return {
-        outcome: "duplicate_capture_refund_failed",
-        bookingId,
-        bumpedBookingIds: [],
-        settledByPaymentIntentId: settledPaymentIntentId ?? null,
-        refundError: refundErrorMessage,
-      };
+      return { outcome: "duplicate_capture_refund_failed", bookingId, bumpedBookingIds: [], settledByPaymentIntentId: settledPaymentIntentId ?? null, refundError: refundErrorMessage };
     }
   }
 
