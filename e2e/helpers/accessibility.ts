@@ -4,6 +4,7 @@ import { test as base, expect, type Browser, type BrowserContext, type Locator, 
 import { accessibilityAllowlist } from "./accessibility-allowlist";
 import { TOAST_SELECTOR } from "./toast-selector";
 import { describeFailure, type AuditOrigin, type AxeFailureReport } from "./axe-failure-summary";
+import { auditSettledUrl, isAuditableUrl } from "./audit-settled-url";
 
 export { expect };
 // Named, not `export type *`: Semgrep's TypeScript parser skips that form, and
@@ -35,7 +36,7 @@ function auditOrigin(trigger: string): AuditOrigin {
 }
 
 async function scan(page: Page, origin: AuditOrigin) {
-  if (page.isClosed() || !/^https?:/.test(page.url())) return;
+  if (page.isClosed() || !isAuditableUrl(page.url())) return;
   const pending = pendingScans.get(page);
   if (pending) return pending;
   const audit = scanPage(page, origin);
@@ -120,23 +121,25 @@ async function analyzeSettledPage(page: Page) {
 }
 
 async function scanPage(page: Page, origin: AuditOrigin) {
-  const url = page.url();
-  try {
+  // Every attempt, including one at a page's new URL, settles the title first,
+  // so a page that really has no title still fails document-title.
+  const audit = await auditSettledUrl(page, async () => {
     await page.waitForLoadState("domcontentloaded");
     await settleTitle(page);
-    const result = await analyzeSettledPage(page);
-    const pathname = new URL(url).pathname;
-    const violations = result.violations.filter((violation) =>
-      (violation.impact === "serious" || violation.impact === "critical") &&
-      !accessibilityAllowlist.some((entry) => entry.rule === violation.id && entry.page === pathname),
-    );
-    if (violations.length) reports.push({ url, raisedBy: origin, violations, fullResult: result });
-  } catch (error) {
-    // A concurrent navigation invalidates axe's execution context. The next
-    // settled interaction/teardown audits the destination again.
-    if (page.isClosed() || page.url() !== url) return;
-    reports.push({ url, raisedBy: origin, error: String(error) });
+    return analyzeSettledPage(page);
+  });
+  if ("closed" in audit || "notAuditable" in audit) return;
+  const { url } = audit;
+  if ("error" in audit) {
+    reports.push({ url, raisedBy: origin, error: String(audit.error) });
+    return;
   }
+  const pathname = new URL(url).pathname;
+  const violations = audit.result.violations.filter((violation) =>
+    (violation.impact === "serious" || violation.impact === "critical") &&
+    !accessibilityAllowlist.some((entry) => entry.rule === violation.id && entry.page === pathname),
+  );
+  if (violations.length) reports.push({ url, raisedBy: origin, violations, fullResult: audit.result });
 }
 
 const locatorActions = new Set(["click", "dblclick", "press", "fill", "check", "uncheck", "selectOption", "tap"]);
