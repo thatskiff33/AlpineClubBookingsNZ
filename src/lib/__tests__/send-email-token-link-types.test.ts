@@ -3,6 +3,11 @@
  * `TOKEN_LINK_TEMPLATES` email, and only under that row's link key
  * (`INV-AUTH-015`, #5635).
  *
+ * An explicit type argument naming a wide data type (`sendEmail<"x",
+ * EmailTemplateData>`) cannot be refused by the types, because it overrides
+ * inference; `token-email-sender-census.test.ts` refuses it in the tree
+ * instead, so no such case lives here.
+ *
  * Each `@ts-expect-error` line MUST fail to type-check. The directive makes
  * that failure the passing state and turns a widened signature into a compile
  * error (TS2578, unused directive) under `tsc -p tsconfig.test.json`. Union
@@ -17,13 +22,16 @@
 import { describe, expect, it } from "vitest";
 
 import { sendEmail } from "@/lib/email/core";
-import { sendToAdmins } from "@/lib/email/admin-alerts-shared";
+import {
+  sendAdminAlertTo,
+  sendToAdmins,
+  sendUnmuteableAdminAlert,
+} from "@/lib/email/admin-alerts-shared";
 import {
   buildTokenLink,
   type TokenLink,
   type TokenLinkTemplateName,
 } from "@/lib/email-token-links";
-import type { EmailTemplateData } from "@/lib/email-message-renderer";
 
 const resetUrl = buildTokenLink("reset-password", "t");
 const loginUrl = buildTokenLink("magic-login", "t");
@@ -135,17 +143,6 @@ describe("#5635: a TokenLink is accepted only in TOKEN_LINK_TEMPLATES templateDa
           resetUrl,
         },
       });
-    const explicitAdminBag = () =>
-      // @ts-expect-error — sendToAdmins<EmailTemplateData> must still refuse a TokenLink (#5635)
-      sendToAdmins<EmailTemplateData>({
-        templateName: "admin-new-booking",
-        preferenceKey: "adminNewBooking",
-        subject: "New booking",
-        html: "<p>booking</p>",
-        templateData: {
-          resetUrl,
-        },
-      });
     const key: string = "firstName";
     const computedKey = () =>
       sendEmail({
@@ -193,7 +190,6 @@ describe("#5635: a TokenLink is accepted only in TOKEN_LINK_TEMPLATES templateDa
 
     expect(explicitName).toEqual(expect.any(Function));
     expect(explicitDataNoName).toEqual(expect.any(Function));
-    expect(explicitAdminBag).toEqual(expect.any(Function));
     expect(computedKey).toEqual(expect.any(Function));
     expect(recordBag).toEqual(expect.any(Function));
     expect(neverName).toEqual(expect.any(Function));
@@ -225,6 +221,129 @@ describe("#5635: a TokenLink is accepted only in TOKEN_LINK_TEMPLATES templateDa
 
     expect(subjectLink).toEqual(expect.any(Function));
     expect(anyTemplateValue).toEqual(expect.any(Function));
+  });
+
+  it("refuses a TokenLink through every admin-alert wrapper and its build form", () => {
+    const adminMail = {
+      templateName: "admin-new-booking",
+      preferenceKey: "adminNewBooking" as const,
+    };
+    const dataBesideBuild = () =>
+      // @ts-expect-error — the build form takes no direct templateData, which would be checked while build's is sent (#5635)
+      sendToAdmins({
+        ...adminMail,
+        templateData: {},
+        build: async () => ({ subject: "s", html: "h", templateData: { resetUrl } }),
+      });
+    const buildReturnsLink = () =>
+      sendToAdmins({
+        ...adminMail,
+        // @ts-expect-error — build's templateData is checked like the direct form's (#5635)
+        build: async () => ({
+          subject: "New booking",
+          html: "<p>booking</p>",
+          templateData: { resetUrl },
+        }),
+      });
+    const alertTo = () =>
+      sendAdminAlertTo({
+        ...adminMail,
+        emails: ["admin@example.org"],
+        subject: "New booking",
+        html: "<p>booking</p>",
+        templateData: {
+          // @ts-expect-error — sendAdminAlertTo cannot prove the template is on the token-link list (#5635)
+          resetUrl,
+        },
+      });
+    const linkAsRecipient = () =>
+      sendAdminAlertTo({
+        ...adminMail,
+        // @ts-expect-error — a TokenLink is not an admin address (#5635)
+        emails: [resetUrl],
+        subject: "New booking",
+        html: "<p>booking</p>",
+      });
+    const unmuteable = () =>
+      sendUnmuteableAdminAlert({
+        templateName: "admin-new-booking",
+        requirement: { area: "support", level: "edit" },
+        subject: "New booking",
+        html: "<p>booking</p>",
+        templateData: {
+          // @ts-expect-error — sendUnmuteableAdminAlert cannot prove the template is on the token-link list (#5635)
+          resetUrl,
+        },
+      });
+
+    expect(dataBesideBuild).toEqual(expect.any(Function));
+    expect(buildReturnsLink).toEqual(expect.any(Function));
+    expect(alertTo).toEqual(expect.any(Function));
+    expect(linkAsRecipient).toEqual(expect.any(Function));
+    expect(unmuteable).toEqual(expect.any(Function));
+  });
+
+  it("refuses a TokenLink as text, to or logRecipient, and with a name that may be omitted", () => {
+    const textLink = () =>
+      sendEmail({
+        ...memberMail,
+        subject: "Reset your password",
+        html: "<p>reset</p>",
+        // @ts-expect-error — a TokenLink is not accepted as the plain-text body (#5635)
+        text: resetUrl,
+        templateName: "password-reset",
+        templateData: { resetUrl },
+      });
+    const toLink = () =>
+      sendEmail({
+        bookingContext: "none",
+        // @ts-expect-error — a TokenLink is not a recipient address (#5635)
+        to: resetUrl,
+        subject: "Reset your password",
+        html: "<p>reset</p>",
+        templateName: "password-reset",
+        templateData: { resetUrl },
+      });
+    const logRecipientLink = () =>
+      sendEmail({
+        ...memberMail,
+        subject: "Reset your password",
+        html: "<p>reset</p>",
+        // @ts-expect-error — a TokenLink is not accepted as the logged recipient (#5635)
+        logRecipient: resetUrl,
+        templateName: "password-reset",
+        templateData: { resetUrl },
+      });
+    const optionalName = "password-reset" as string | undefined;
+    const optionalNameLink = () =>
+      sendEmail({
+        ...memberMail,
+        subject: "Reset your password",
+        html: "<p>reset</p>",
+        templateName: optionalName,
+        templateData: {
+          // @ts-expect-error — a name that may be omitted is sent as "unknown", so it cannot carry a TokenLink (#5635)
+          resetUrl,
+        },
+      });
+    const optionalTokenName = "password-reset" as "password-reset" | undefined;
+    const optionalTokenNameLink = () =>
+      sendEmail({
+        ...memberMail,
+        subject: "Reset your password",
+        html: "<p>reset</p>",
+        templateName: optionalTokenName,
+        templateData: {
+          // @ts-expect-error — even a token-link name that may be omitted is sent as "unknown" when it is (#5635)
+          resetUrl,
+        },
+      });
+
+    expect(textLink).toEqual(expect.any(Function));
+    expect(toLink).toEqual(expect.any(Function));
+    expect(logRecipientLink).toEqual(expect.any(Function));
+    expect(optionalNameLink).toEqual(expect.any(Function));
+    expect(optionalTokenNameLink).toEqual(expect.any(Function));
   });
 
   it("still accepts a token-link email, an optional empty chore link, and a composed calendar block", () => {
@@ -271,7 +390,17 @@ describe("#5635: a TokenLink is accepted only in TOKEN_LINK_TEMPLATES templateDa
         templateName: sharedResetName,
         templateData: { resetUrl },
       });
+    const optionalName = "waitlist-offer" as string | undefined;
+    const optionalNamePlainData = () =>
+      sendEmail({
+        ...memberMail,
+        subject: "Spot available",
+        html: "<p>offer</p>",
+        templateName: optionalName,
+        templateData: { firstName: "Ana" },
+      });
 
+    expect(optionalNamePlainData).toEqual(expect.any(Function));
     expect(passwordReset).toEqual(expect.any(Function));
     expect(choreRoster).toEqual(expect.any(Function));
     expect(bookingConfirmed).toEqual(expect.any(Function));

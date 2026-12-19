@@ -60,10 +60,11 @@ type CheckedData<N extends string, D> = {
  * Admin-alert wrappers take this with `N` as `string`, so a branded link is
  * refused there too: those helpers cannot prove the template is on the list.
  *
- * `sendEmail`'s `templateName` is `N`, not `N | "unknown"`: the latter lets a
- * union that includes `"unknown"` infer `N` as the other arm and accept a
- * token link. The type default and the runtime default are both `"unknown"`
- * and must stay the same; `"unknown" as N` keeps the parameter typed as `N`.
+ * `sendEmail` takes a present name as `N`. A name that is or may be omitted
+ * (`N | undefined`) is checked as `N | DefaultTemplateName`, the name it is
+ * sent under, so it never carries a link but plain data still compiles. The
+ * type default and the run-time default both come from `DefaultTemplateName`;
+ * the `as N` on the run-time default keeps the parameter typed as `N`.
  *
  * `D` defaults to `never`, not `EmailTemplateData`. An explicit type argument
  * such as `sendEmail<"waitlist-offer">` stops inference of `D`, and the wide
@@ -72,6 +73,13 @@ type CheckedData<N extends string, D> = {
  */
 export type SendTemplateData<N extends string, D> = NoInfer<D> &
   CheckedData<N, D>;
+
+/**
+ * The name an email is sent and logged under when `templateName` is omitted.
+ * `sendEmail`'s type default and its run-time default both read this, so an
+ * omitted name is checked as the name it is sent under.
+ */
+export type DefaultTemplateName = "unknown";
 
 /**
  * A `string` that is not a `TokenLink`. `subject`, `text`, `to` and

@@ -13,6 +13,7 @@ import {
   type EmailTemplateData,
 } from "@/lib/email-message-renderer";
 import type {
+  DefaultTemplateName,
   SendTemplateData,
   UnbrandedEmailString,
 } from "./send-template-data";
@@ -276,23 +277,26 @@ type SendEmailOptions<N extends string, D extends EmailTemplateData> = {
   | { deferDelivery?: false; idempotencyKey?: string }
 ) & (
   // A TokenLink is accepted only for a TOKEN_LINK_TEMPLATES email (#5635); an
-  // omitted name is checked as the runtime default "unknown".
+  // name that is or may be omitted is also checked as the default it is sent
+  // under, so it never carries one.
   | { templateName: N; templateData?: SendTemplateData<N, D> }
   | {
-      templateName?: undefined;
-      templateData?: SendTemplateData<"unknown", D>;
+      templateName?: N | undefined;
+      templateData?: SendTemplateData<N | DefaultTemplateName, D>;
     }
 );
 
+const DEFAULT_TEMPLATE_NAME: DefaultTemplateName = "unknown";
+
 export async function sendEmail<
-  N extends string = "unknown",
+  N extends string = DefaultTemplateName,
   D extends EmailTemplateData = never,
 >({
   to,
   subject,
   html,
   text,
-  templateName = "unknown" as N,
+  templateName = DEFAULT_TEMPLATE_NAME as N,
   templateData,
   attachments,
   logRecipient,

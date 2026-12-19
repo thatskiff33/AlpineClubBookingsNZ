@@ -13,7 +13,11 @@
  * - every route `buildTokenLink` is called with belongs to a registered
  *   token-link email, and every registered route is built somewhere;
  * - no template may use the raw `{{token}}`, every token-link email keeps its
- *   rendered HTML out of the logs, and its link never reaches a subject.
+ *   rendered HTML out of the logs, and its link never reaches a subject;
+ * - no call under `src/` but the type test gives `sendEmail`, `sendToAdmins`,
+ *   `sendAdminAlertTo` or `sendUnmuteableAdminAlert` explicit type arguments,
+ *   which would override the inference the `TokenLink` type check reads
+ *   (#5635). The types cannot refuse that; this rule does.
  *
  *
  * What it does not see, stated so nobody takes it for more than it is: a path
@@ -32,7 +36,11 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { balancedBrackets } from "@/lib/__tests__/support/balanced-brackets";
-import { blankLiterals, stripComments } from "@/lib/__tests__/support/strip-comments";
+import {
+  blankLiterals,
+  stripComments,
+  stripCommentsAndStrings,
+} from "@/lib/__tests__/support/strip-comments";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 import {
   APPROVED_EMAIL_TEMPLATE_TOKEN_SET,
@@ -72,6 +80,27 @@ const ENTRIES = Object.entries(TOKEN_LINK_TEMPLATES) as Array<
 const REQUIRED_LINK_TEMPLATES = new Set(
   ENTRIES.filter(([, entry]) => entry.placement === "required").map(([name]) => name),
 );
+
+/** The senders whose `templateData` the `TokenLink` check covers (#5635). */
+const TOKEN_CHECKED_SENDERS = [
+  "sendEmail",
+  "sendToAdmins",
+  "sendAdminAlertTo",
+  "sendUnmuteableAdminAlert",
+] as const;
+
+/**
+ * An explicit type argument list on one of those senders. It overrides the
+ * inference the check reads, so `sendEmail<"waitlist-offer",
+ * EmailTemplateData>` would accept a link the types otherwise refuse. The
+ * declarations (`function sendEmail<`) are not calls.
+ */
+const EXPLICIT_SENDER_TYPE_ARGUMENTS = new RegExp(
+  `(?<!\\bfunction\\s+)\\b(?:${TOKEN_CHECKED_SENDERS.join("|")})\\s*<`,
+);
+
+/** The type test, the one file that writes those type arguments on purpose. */
+const SEND_TYPE_TEST = "src/lib/__tests__/send-email-token-link-types.test.ts";
 
 /** `const NAME = "template-name"` across the tree, so a constant resolves. */
 function templateNameConstants(sources: Map<string, string>): Map<string, string> {
@@ -157,6 +186,45 @@ describe("single-use email links are built in one place", () => {
     },
     CENSUS_TIMEOUT_MS,
   );
+
+  it(
+    "no sender call under src overrides the TokenLink check with explicit type arguments",
+    () => {
+      const found = execFileSync("git", ["ls-files", "src"], { encoding: "utf8" })
+        .split("\n")
+        .filter((file) => /\.(ts|tsx)$/.test(file) && file !== SEND_TYPE_TEST)
+        .flatMap((file) =>
+          stripCommentsAndStrings(readFileSync(file, "utf8"))
+            .split("\n")
+            .flatMap((line, index) =>
+              EXPLICIT_SENDER_TYPE_ARGUMENTS.test(line) ? [`${file}:${index + 1}`] : [],
+            ),
+        );
+      expect(found).toEqual([]);
+    },
+    CENSUS_TIMEOUT_MS,
+  );
+
+  it("recognises an explicit type argument list on each sender, and not a declaration", () => {
+    for (const sample of [
+      'sendEmail<"waitlist-offer", EmailTemplateData>({ templateName: "waitlist-offer" })',
+      'sendEmail<"waitlist-offer", { resetUrl: string }>({})',
+      "sendToAdmins<Wide>({ templateName: n })",
+      "sendAdminAlertTo<Wide & { emails: string[] }>({ emails })",
+      "await sendUnmuteableAdminAlert <Input>({ requirement })",
+    ]) {
+      expect(EXPLICIT_SENDER_TYPE_ARGUMENTS.test(sample), sample).toBe(true);
+    }
+    for (const sample of [
+      "export async function sendEmail<",
+      "export async function sendToAdmins<",
+      "await sendEmail({ to, subject, html })",
+      "vi.mocked(sendAdminAlertTo).mockResolvedValue(result)",
+      "type Options = Parameters<typeof sendEmail>[0];",
+    ]) {
+      expect(EXPLICIT_SENDER_TYPE_ARGUMENTS.test(sample), sample).toBe(false);
+    }
+  });
 
   it("no template may use the raw {{token}}", () => {
     expect(APPROVED_EMAIL_TEMPLATE_TOKEN_SET.has("token")).toBe(false);

@@ -118,17 +118,32 @@ export async function getAdminAlertEmails(
     .map((admin) => admin.email);
 }
 
-type AlertTemplateData<Input> = Input extends { templateData?: infer D }
+/** What one admin alert says. */
+type AdminAlertContent = {
+  subject: UnbrandedEmailString;
+  html: string;
+  templateData?: EmailTemplateData;
+  attachments?: EmailAttachment[];
+};
+
+/** The bag inside `templateData`, when it is one. */
+type DataOf<Content> = Content extends { templateData?: infer D }
   ? NonNullable<D> extends EmailTemplateData
     ? NonNullable<D>
     : never
-  : Input extends { build: () => Promise<infer Content> }
-    ? Content extends { templateData?: infer D }
-      ? NonNullable<D> extends EmailTemplateData
-        ? NonNullable<D>
-        : never
-      : never
-    : never;
+  : never;
+
+/**
+ * The `templateData` an alert input carries, read from `build`'s result when
+ * it has one, else from the input itself (#5635). The wrappers check it with
+ * `SendTemplateData<string, …>`, so a `TokenLink` in it is refused: a wrapper
+ * cannot prove its template is on the token-link list.
+ */
+type AlertTemplateData<Input> = Input extends {
+  build: () => Promise<infer Content>;
+}
+  ? DataOf<Content>
+  : DataOf<Input>;
 
 /**
  * Send an email to all active admins who opted into the alert category, and
@@ -146,21 +161,12 @@ export async function sendToAdmins<
     templateName: string;
     preferenceKey: AdminNotificationPreferenceKey;
   } & (
-    | {
-        subject: UnbrandedEmailString;
-        html: string;
-        templateData?: EmailTemplateData;
-        attachments?: EmailAttachment[];
-        build?: never;
-      }
-    | {
-        build: () => Promise<{
-          subject: UnbrandedEmailString;
-          html: string;
-          templateData?: EmailTemplateData;
-          attachments?: EmailAttachment[];
-        }>;
-      }
+    | (AdminAlertContent & { build?: never })
+    // The build form takes none of the direct fields (#5635): a `templateData`
+    // beside `build` would be the one checked, while `build`'s is the one sent.
+    | ({ build: () => Promise<AdminAlertContent> } & {
+        [Field in keyof AdminAlertContent]?: never;
+      })
   ),
 >(
   input: Input & {
@@ -190,25 +196,22 @@ export async function sendToAdmins<
   const emails = await getAdminAlertEmails(preferenceKey);
   // An empty audience sends nothing, so a builder is not called for it; the
   // delivery half still answers its own empty result.
-  const content =
-    "build" in input && input.build
+  const content: AdminAlertContent =
+    "build" in input
       ? emails.length === 0
         ? { subject: "", html: "" }
-        : await input.build()
-      : {
-          subject: input.subject,
-          html: input.html,
-          templateData: input.templateData,
-          attachments: input.attachments,
-        };
+        : // `!` is type-only: `"build" in input` cannot rule out the direct
+          // form's `build?: never`, and the run-time call is main's.
+          await input.build!()
+      : input;
   return sendAdminAlertTo({
     emails,
     subject: content.subject,
     html: content.html,
     templateName,
     preferenceKey,
-    templateData: "templateData" in content ? content.templateData : undefined,
-    attachments: "attachments" in content ? content.attachments : undefined,
+    templateData: content.templateData,
+    attachments: content.attachments,
   });
 }
 
@@ -223,7 +226,7 @@ export async function sendToAdmins<
  */
 export async function sendAdminAlertTo<
   Input extends {
-    emails: string[];
+    emails: readonly UnbrandedEmailString[];
     subject: UnbrandedEmailString;
     html: string;
     templateName: string;

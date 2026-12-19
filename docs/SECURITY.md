@@ -1270,11 +1270,15 @@ whole value such as `{{resetUrl}}`. For these emails:
 
 `TOKEN_LINK_TEMPLATES` is the one list of these emails.
 `sendEmail`'s `templateData` accepts a `TokenLink` only for a
-`TOKEN_LINK_TEMPLATES` email, under that row's `link` key.
+`TOKEN_LINK_TEMPLATES` email, under that row's `link` key; the admin-alert
+wrappers (`sendToAdmins`, `sendAdminAlertTo`, `sendUnmuteableAdminAlert`)
+refuse one in their data, their `build` result and their recipients.
 `src/lib/__tests__/token-email-sender-census.test.ts` fails when another file
 joins a token-link path to an origin, when a sender of one of these emails does
 not build its link with `buildTokenLink`, or when any template may use
-`{{token}}`. The census still cannot see a path joined without a leading slash.
+`{{token}}`, or when a call under `src/` outside the type test gives one of
+those four senders explicit type arguments. The census still cannot see a path
+joined without a leading slash.
 
 What this does not cover:
 
@@ -1293,6 +1297,9 @@ What this does not cover:
   invisible to the brand. That includes `const wide: EmailTemplateData = { resetUrl }`,
   `{ link: flag ? resetUrl : fallbackString }`, and a template literal holding
   the link.
+- Explicit type arguments (`sendEmail<"waitlist-offer", EmailTemplateData>`,
+  `sendToAdmins<Wide>`) override the inference the check reads, so the types
+  accept a link through them. The census refuses them, not the types.
 - The link's route is not checked: `password-reset` may carry a
   `buildTokenLink("magic-login", t)` value under `resetUrl`.
 
