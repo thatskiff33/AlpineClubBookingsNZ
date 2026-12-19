@@ -489,6 +489,11 @@ import "./cancel-hand-back-reopen-cap.realdb.test";
 // refused, and the money goes back once. Skipped unless
 // RUN_CONCURRENCY_RACE_TESTS=1; it owns and cleans its own `race-alp921-` fixtures.
 import "./appeal-card-refund-in-flight-cap.realdb.test";
+// ALP-1006 reuses it to prove a cancellation's and an edit's card refund, closed
+// after an equal appeal's row was raised, stays the door's: the cap still counts
+// the appeal. Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it owns and cleans its
+// own `race-alp1006-` fixtures.
+import "./door-card-refund-attribution.realdb.test";
 // #3971 reuses it to prove the membership subscription invoice retry: a row
 // stored before the fix comes back PENDING as its bare queue type, two retries
 // requeue it once, and the real active-correlation-key index refuses it while
