@@ -529,6 +529,49 @@ describe("#5635: a TokenLink is accepted only in TOKEN_LINK_TEMPLATES templateDa
     expect(paymentLinkAsChores).toEqual(expect.any(Function));
   });
 
+  it("refuses an unchecked route and conflicting links merged under one key", () => {
+    const uncheckedRoute = (link: TokenLink<any>) =>
+      sendEmail({
+        ...memberMail,
+        subject: "Reset your password",
+        html: "<p>reset</p>",
+        templateName: "password-reset",
+        templateData: {
+          // @ts-expect-error — any does not identify a reset link
+          resetUrl: link,
+        },
+      });
+    const mergedLinks = (token: string) =>
+      sendEmail({
+        ...memberMail,
+        subject: "Spot available",
+        html: "<p>offer</p>",
+        templateName: "waitlist-offer",
+        // @ts-expect-error — merging conflicting links must not erase the brand
+        templateData: Object.assign(
+          { firstName: resetUrl },
+          { firstName: buildTokenLink("magic-login", token) },
+        ),
+      });
+
+    const conflictingResetLinks = (token: string) =>
+      sendEmail({
+        ...memberMail,
+        subject: "Reset your password",
+        html: "<p>reset</p>",
+        templateName: "password-reset",
+        // @ts-expect-error — the merged value is not a reset link
+        templateData: Object.assign(
+          { resetUrl },
+          { resetUrl: buildTokenLink("magic-login", token) },
+        ),
+      });
+
+    expect(conflictingResetLinks).toEqual(expect.any(Function));
+    expect(uncheckedRoute).toEqual(expect.any(Function));
+    expect(mergedLinks).toEqual(expect.any(Function));
+  });
+
   it("accepts each token-link email with a link built for its own route", () => {
     // Every route is named by a row: a route no email can carry fails here.
     const everyRouteHasARow: [

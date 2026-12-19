@@ -57,11 +57,12 @@ export const TOKEN_LINK_PATHS: readonly string[] = [
  * makes one. `sendEmail` accepts it only under the link key of a
  * `TOKEN_LINK_TEMPLATES` row that names `R`, so a link built for one route
  * cannot be sent in another route's email. The bare `TokenLink` is every
- * route, which no row accepts.
+ * route, which no row accepts. Nest the route so intersecting conflicting
+ * links reduces only their route witness to `never`, not the branded string.
  */
 export type TokenLink<R extends TokenLinkRoute = TokenLinkRoute> = string & {
   readonly __tokenLink: unique symbol;
-  readonly __tokenLinkRoute: R;
+  readonly __tokenLinkRoute: { readonly route: R };
 };
 
 function onAppOrigin<R extends TokenLinkRoute>(pathname: string, search = ""): TokenLink<R> {

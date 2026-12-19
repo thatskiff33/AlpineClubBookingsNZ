@@ -47,16 +47,18 @@ type LinkRouteOf<V> =
 /**
  * True when every name in `N` names one and the same route, and the value was
  * built for exactly that route. A bare `TokenLink` (every route), a route
- * picked at run time (a union) and `TokenLink<never>` are all refused. When
+ * picked at run time (a union), `any` and `never` are all refused. When
  * the names' rows differ (or `N` is `never`), `Single` is `never`, which no
  * route other than `never` extends, and `never` is refused first.
  */
 type RouteMatches<N extends TokenLinkTemplateName, V> =
   IsNever<LinkRouteOf<V>> extends true
     ? false
-    : [LinkRouteOf<V>] extends [Single<RouteOf<N>>]
-      ? true
-      : false;
+    : string extends LinkRouteOf<V>
+      ? false
+      : [LinkRouteOf<V>] extends [Single<RouteOf<N>>]
+        ? true
+        : false;
 
 /**
  * A `TokenLink` constituent is `never` unless every name in `N` is a
