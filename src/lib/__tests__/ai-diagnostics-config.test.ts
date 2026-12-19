@@ -145,7 +145,8 @@ describe("getDiagnosticsReadiness — fail-closed gate", () => {
     expect(r.blockers).toEqual(["resolve_error"]);
   });
 
-  // ALP-944 (owner decision, 18 Dec 2026): the read-only database role is still
+  // ALP-944 (the owner decisions are quoted in the ADR-007 addendum): the
+  // read-only database role is still
   // mandatory for a RECORD LOOKUP (ADR-007) and still verified with the server,
   // but it no longer decides whether the product can be asked anything. Every
   // state leaves `ready` to the module, the key and the budget, and is reported

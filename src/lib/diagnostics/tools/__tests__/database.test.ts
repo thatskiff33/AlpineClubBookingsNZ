@@ -51,7 +51,8 @@ describe("resolveDiagnosticsDatabaseConfig (#2374, ADR-007)", () => {
     });
   });
 
-  // ALP-944 (owner decision, 18 Dec 2026): with nothing written, the connection is
+  // ALP-944 (the owner decisions are quoted in the ADR-007 addendum): with
+  // nothing written, the connection is
   // worked out from the application's own. What must stay true is ADR-007's rule,
   // and this is the test of it: the result is NEVER the application's role or its
   // password.

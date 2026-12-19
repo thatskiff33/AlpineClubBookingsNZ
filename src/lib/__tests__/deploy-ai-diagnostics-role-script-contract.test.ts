@@ -1,7 +1,8 @@
 /**
- * ALP-944 (owner decision, 18 Dec 2026): every deploy creates or repairs AI
- * Diagnostics' read-only database role, unless `.env` switches that off, and the
- * step can never fail a deploy or put a secret anywhere a person or a log reads.
+ * ALP-944: every deploy creates or repairs AI Diagnostics' read-only database
+ * role, unless `.env` switches that off (the owner decisions are quoted in the
+ * ADR-007 addendum). By this work's own design, the step can never fail a deploy
+ * or put a secret anywhere a person or a log reads.
  *
  * The deploy script's function is RUN, copied out of the script into a throwaway
  * bash harness (`shellFunctionSource`) the way the sibling suites do, against a

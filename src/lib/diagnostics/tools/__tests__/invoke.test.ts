@@ -487,7 +487,8 @@ describe("invokeDiagnosticsTool — every gate fails closed (#2374)", () => {
     },
   );
 
-  // ALP-944 (owner decision, 18 Dec 2026). The read-only database role refuses
+  // ALP-944 (the owner decisions are quoted in the ADR-007 addendum; how the
+  // refusal lands is this work's design). The read-only database role refuses
   // ONE record lookup at a time, with a reason an operator can act on, and it
   // refuses nothing else: an entry that reads no record through that role still
   // answers, which is how the product says what is wrong with the role at all.
