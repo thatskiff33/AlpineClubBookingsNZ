@@ -626,6 +626,31 @@ describe("the enqueue pass", () => {
     expect(h.rawQueries).toHaveLength(1);
   });
 
+  it.each([
+    ["switched off", { postFrom: null, stripeContactId: "contact-1" }],
+    ["its start date moved past the next fee", { postFrom: day("2026-11-01"), stripeContactId: "contact-1" }],
+  ])("stops claiming when posting is %s during the pass, and rolls that claim back", async (_why, after) => {
+    feeRow("txn_1");
+    feeRow("txn_2");
+    feeRow("txn_3");
+    h.state.feePages = [["txn_1", "txn_2", "txn_3"]];
+    // The first claim commits; a save lands before the second claim's transaction reads the switch.
+    h.prisma.stripeXeroPosting.createMany.mockImplementationOnce(async () => {
+      h.state.settings = after;
+      return { count: 1 };
+    });
+    expect(await poster.enqueueStripeXeroPostings()).toMatchObject({ queued: { fees: 1, payouts: 0, payoutReturns: 0 }, stoppedBySwitch: true, truncated: false });
+    expect(h.startXeroSyncOperation).toHaveBeenCalledTimes(1);
+    expect(h.prisma.stripeXeroPosting.createMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("still claims a payout's return after the start date moved past its date: the handler would send it", async () => {
+    h.state.settings = { postFrom: day("2026-12-01"), stripeContactId: "contact-1" };
+    h.state.evidence.set("txn_fail", evidence("txn_fail", { type: "payout_failure", amountCents: 19_000, feeCents: 0, payoutId: "po_1" }));
+    h.state.returnPage = ["txn_fail"];
+    expect(await poster.enqueueStripeXeroPostings()).toMatchObject({ queued: { fees: 0, payouts: 0, payoutReturns: 1 }, stoppedBySwitch: false });
+  });
+
   it("pages fees past the ones it leaves, stops at its limit and says the rest wait", async () => {
     feeRow("txn_dispute", { reportingCategory: "dispute" });
     feeRow("txn_1");

@@ -1399,8 +1399,9 @@ Stripe's fees and payouts reach Xero once each, keyed by Stripe's own ids,
 and a locked period re-dates a fee but holds a payout (owner, 11 Nov 2026).
 
 - **Off by default.** No `StripeXeroPostingSettings.postFrom` (the start date
-  and the switch, never M8's journal switch) queues nothing; nothing dated
-  before it posts. A switch-off's cancelled posting is never re-sent.
+  and the switch, never M8's journal switch) queues nothing; no fee or payout
+  dated before it posts, but a transferred payout's return always does. A
+  switch-off's cancelled posting is never re-sent.
 - **Released by sandbox capture.** While `STRIPE_XERO_SANDBOX_CAPTURE` is null the
   switch reads off and no start date saves; only the capture's pull request
   sets it.

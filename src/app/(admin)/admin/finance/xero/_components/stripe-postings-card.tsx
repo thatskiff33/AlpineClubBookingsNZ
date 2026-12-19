@@ -228,7 +228,12 @@ function PreviewResult({ preview }: { preview: StripeXeroPostingPreview }) {
         <li>{groupLine(preview.payouts, "payout", "payouts", format)}</li>
         <li>{groupLine(preview.payoutReturns, "payout return", "payout returns", format)}</li>
       </ul>
-      {preview.truncated ? <p>There is more waiting than one preview reads, so every count here is a minimum.</p> : null}
+      {preview.truncated ? (
+        <p>
+          There is more waiting than one preview reads, so every count here is a minimum and the lists below may not be
+          complete. {STRIPE_XERO_FULL_LISTS_NOTE}
+        </p>
+      ) : null}
       <p className="text-muted-foreground">{lockLine(preview.lock)}</p>
       {preview.redatedFeeCount > 0 ? (
         <div className="space-y-1">
@@ -257,7 +262,7 @@ function PreviewResult({ preview }: { preview: StripeXeroPostingPreview }) {
               ))}
             </TableBody>
           </Table>
-          {preview.redatedFeeCount > preview.redatedFees.length ? <p className="text-muted-foreground">{`Showing the first ${preview.redatedFees.length}.`}</p> : null}
+          {preview.redatedFeeCount > preview.redatedFees.length ? <p className="text-muted-foreground">{`Showing the first ${preview.redatedFees.length}. ${STRIPE_XERO_FULL_LISTS_NOTE}`}</p> : null}
         </div>
       ) : null}
       {preview.heldTransferCount > 0 ? (
@@ -287,7 +292,7 @@ function PreviewResult({ preview }: { preview: StripeXeroPostingPreview }) {
               ))}
             </TableBody>
           </Table>
-          {preview.heldTransferCount > preview.heldTransfers.length ? <p className="text-muted-foreground">{`Showing the first ${preview.heldTransfers.length}.`}</p> : null}
+          {preview.heldTransferCount > preview.heldTransfers.length ? <p className="text-muted-foreground">{`Showing the first ${preview.heldTransfers.length}. ${STRIPE_XERO_FULL_LISTS_NOTE}`}</p> : null}
         </div>
       ) : null}
       {preview.blockers.length > 0 ? (
@@ -300,6 +305,26 @@ function PreviewResult({ preview }: { preview: StripeXeroPostingPreview }) {
       ) : null}
     </div>
   )
+}
+
+/** Where every re-dated fee and held payout is listed once posted, when the preview shows only some. */
+const STRIPE_XERO_FULL_LISTS_NOTE =
+  "Once they post, every re-dated fee and every held payout is listed in the Stripe clearing report's Xero sections, and each held payout waits under Xero Operations."
+
+/**
+ * What saving does to postings already queued but not yet sent, or null when it does nothing to them. Clearing the
+ * start date cancels every one; moving it later cancels the fees and payouts dated before the new date (a returned
+ * payout's return still posts). Either way the cancelled ones are never sent again (`stripeXeroCancelReason`).
+ */
+function queuedCancelNote(savedPostFrom: string, draftPostFrom: string): string | null {
+  if (savedPostFrom === "") return null
+  if (draftPostFrom === "") {
+    return "Saving switches posting off. Anything queued but not yet sent to Xero is cancelled and is not sent if posting is switched on again, so enter it in Xero by hand."
+  }
+  if (draftPostFrom > savedPostFrom) {
+    return "Saving moves the start date later. Any fee or payout dated before the new date that is queued but not yet sent to Xero is cancelled and is not sent later, so enter it in Xero by hand."
+  }
+  return null
 }
 
 function PostingNeeds({ checks }: { checks: Draft["checks"] }) {
@@ -392,6 +417,7 @@ export function StripePostingsCard() {
   const shown = preview && preview.key === previewKey(previewDate, contactId) ? preview.data : null
   const startChanged = loaded && draft.postFrom !== "" && draft.postFrom !== section.saved?.postFrom
   const startReady = !startChanged || (shown !== null && shown.blockers.length === 0 && draft.confirmed)
+  const cancelsQueued = loaded && section.editing ? queuedCancelNote(section.saved?.postFrom ?? "", draft.postFrom) : null
 
   async function showPreview() {
     if (previewDate === "") return
@@ -597,19 +623,23 @@ export function StripePostingsCard() {
               Edit
             </ViewOnlyActionButton>
           ) : (
-            <div className="flex gap-2">
-              <ViewOnlyActionButton
-                type="button"
-                canEdit={canEdit}
-                describeReason={false}
-                disabled={!section.dirty || !startReady || section.saving}
-                onClick={() => void section.save()}
-              >
-                Save
-              </ViewOnlyActionButton>
-              <Button type="button" variant="outline" disabled={section.saving} onClick={cancel}>
-                Cancel
-              </Button>
+            <div className="space-y-2">
+              {cancelsQueued ? <p id={`${fieldId}-cancels`} className="text-warning">{cancelsQueued}</p> : null}
+              <div className="flex gap-2">
+                <ViewOnlyActionButton
+                  type="button"
+                  canEdit={canEdit}
+                  describeReason={false}
+                  aria-describedby={cancelsQueued ? `${fieldId}-cancels` : undefined}
+                  disabled={!section.dirty || !startReady || section.saving}
+                  onClick={() => void section.save()}
+                >
+                  Save
+                </ViewOnlyActionButton>
+                <Button type="button" variant="outline" disabled={section.saving} onClick={cancel}>
+                  Cancel
+                </Button>
+              </div>
             </div>
           )}
         </CardContent>

@@ -35,7 +35,7 @@ const h = vi.hoisted(() => {
     lockDay: null as string | null | "throws",
     facts: [] as StripeXeroPostingFact[],
     truncated: false,
-    failedOps: [] as Array<{ lastErrorCode: string | null; _count: { _all: number } }>,
+    failedOps: [] as Array<{ queueType: string; lastErrorCode: string | null; _count: { _all: number } }>,
   };
   const prisma = {
     stripeXeroPostingSettings: {
@@ -484,21 +484,37 @@ describe("saving: a new contact while the start date stays", () => {
 });
 
 describe("the health line", () => {
-  it("reads nothing more, and reports nothing, while posting is off or not released", async () => {
+  it("reads no setup while posting is off or not released, and reports nothing when nothing failed", async () => {
     expect(await settings.readStripeXeroPostingHealth()).toEqual({ problems: [] });
     h.state.row = { postFrom: dateOnly(POST_FROM), stripeContactId: CONTACT };
     h.state.released = false;
-    h.state.failedOps = [{ lastErrorCode: "XERO_PERIOD_LOCKED", _count: { _all: 2 } }];
     expect(await settings.readStripeXeroPostingHealth()).toEqual({ problems: [] });
-    expect(h.prisma.xeroSyncOperation.groupBy).not.toHaveBeenCalled();
     expect(h.readStripeXeroPostingPrerequisites).not.toHaveBeenCalled();
+  });
+
+  it("still reports held and failed postings after posting is switched off", async () => {
+    h.state.failedOps = [
+      { queueType: "STRIPE_PAYOUT_TRANSFER", lastErrorCode: "XERO_PERIOD_LOCKED", _count: { _all: 2 } },
+      { queueType: "STRIPE_FEE_POSTING", lastErrorCode: "XERO_VALIDATION", _count: { _all: 1 } },
+    ];
+    expect((await settings.readStripeXeroPostingHealth()).problems).toEqual([
+      `2 Stripe payouts or payout returns are held because their period is locked in Xero: unlock the period and Retry, or Resolve in Xero, under ${OPERATIONS}.`,
+      `1 Stripe fee or payout posting failed: see ${OPERATIONS}.`,
+    ]);
+    expect(h.readStripeXeroPostingPrerequisites).not.toHaveBeenCalled();
+  });
+
+  it("counts a fee that failed with the period-locked code as failed, never held (the report's rule)", async () => {
+    h.state.row = { postFrom: dateOnly(POST_FROM), stripeContactId: CONTACT };
+    h.state.failedOps = [{ queueType: "STRIPE_FEE_POSTING", lastErrorCode: "XERO_PERIOD_LOCKED", _count: { _all: 1 } }];
+    expect((await settings.readStripeXeroPostingHealth()).problems).toEqual([`1 Stripe fee or payout posting failed: see ${OPERATIONS}.`]);
   });
 
   it("is clean while posting is on and nothing is wrong", async () => {
     h.state.row = { postFrom: dateOnly(POST_FROM), stripeContactId: CONTACT };
     expect(await settings.readStripeXeroPostingHealth()).toEqual({ problems: [] });
     expect(h.prisma.xeroSyncOperation.groupBy).toHaveBeenCalledWith({
-      by: ["lastErrorCode"], _count: { _all: true },
+      by: ["queueType", "lastErrorCode"], _count: { _all: true },
       where: { status: "FAILED", manuallyResolvedAt: null, queueType: { in: ["STRIPE_FEE_POSTING", "STRIPE_PAYOUT_TRANSFER", "STRIPE_PAYOUT_RETURN_TRANSFER"] } },
     });
   });
@@ -507,7 +523,12 @@ describe("the health line", () => {
     h.state.row = { postFrom: dateOnly(POST_FROM), stripeContactId: null };
     h.state.prerequisites = [account("stripeBankAccount", "606", ["fees", "transfers"]), { name: "Stripe supplier contact", neededBy: ["fees"], met: false }];
     h.state.grant = { state: "missing", missing: ["accounting.banktransactions"] };
-    h.state.failedOps = [{ lastErrorCode: "XERO_PERIOD_LOCKED", _count: { _all: 2 } }, { lastErrorCode: "XERO_VALIDATION", _count: { _all: 1 } }, { lastErrorCode: null, _count: { _all: 3 } }];
+    h.state.failedOps = [
+      { queueType: "STRIPE_PAYOUT_TRANSFER", lastErrorCode: "XERO_PERIOD_LOCKED", _count: { _all: 1 } },
+      { queueType: "STRIPE_PAYOUT_RETURN_TRANSFER", lastErrorCode: "XERO_PERIOD_LOCKED", _count: { _all: 1 } },
+      { queueType: "STRIPE_FEE_POSTING", lastErrorCode: "XERO_VALIDATION", _count: { _all: 1 } },
+      { queueType: "STRIPE_PAYOUT_TRANSFER", lastErrorCode: null, _count: { _all: 3 } },
+    ];
     const { problems } = await settings.readStripeXeroPostingHealth();
     expect(problems).toEqual([
       "Stripe fee and payout posting is on but cannot post until these are set: Stripe supplier contact.",
@@ -519,7 +540,7 @@ describe("the health line", () => {
 
   it("uses the singular for one held payout and one failed posting", async () => {
     h.state.row = { postFrom: dateOnly(POST_FROM), stripeContactId: CONTACT };
-    h.state.failedOps = [{ lastErrorCode: "XERO_PERIOD_LOCKED", _count: { _all: 1 } }, { lastErrorCode: "OTHER", _count: { _all: 1 } }];
+    h.state.failedOps = [{ queueType: "STRIPE_PAYOUT_RETURN_TRANSFER", lastErrorCode: "XERO_PERIOD_LOCKED", _count: { _all: 1 } }, { queueType: "STRIPE_FEE_POSTING", lastErrorCode: "OTHER", _count: { _all: 1 } }];
     expect((await settings.readStripeXeroPostingHealth()).problems).toEqual([
       `1 Stripe payout or payout return is held because its period is locked in Xero: unlock the period and Retry, or Resolve in Xero, under ${OPERATIONS}.`,
       `1 Stripe fee or payout posting failed: see ${OPERATIONS}.`,

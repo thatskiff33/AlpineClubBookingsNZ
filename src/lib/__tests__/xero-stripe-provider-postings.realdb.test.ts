@@ -31,6 +31,10 @@
  * 11. The capture gate closed (as it ships, #4997 PR 2b): a start date set in
  *     the row queues nothing, and a posting queued earlier is cancelled with no
  *     Xero call. Every other case runs with the gate mocked open.
+ * 12. The start date cleared between two claims of one pass: the next claim
+ *     reads the switch again, rolls back and ends the pass (PR 2b review).
+ * 13. The preview's way of reading fees (it counts and writes nothing) pages
+ *     past a row the class leaves, never re-reading it (PR 2b review).
  *
  * Ordinary Vitest runs skip the file. Sekreton's `kept-change-realdb` check
  * runs it against a disposable loopback PostgreSQL; it cleans its own rows.
@@ -38,6 +42,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { XeroClient } from "xero-node";
+import { requireCalendarDate } from "@/lib/club-time";
 import { StripeFake } from "@/test/providers/stripe-fake";
 import { stripeTransport } from "@/test/providers/stripe-transport";
 import { XeroFake } from "@/test/providers/xero-fake";
@@ -59,6 +64,31 @@ vi.mock("@/lib/stripe-xero-posting-release", async (importOriginal) => ({
   stripeXeroPostingReleased: () => gate.released,
 }));
 
+// Cases 12 and 13 reach into the pass: a save landing between two claims, and a fee only the class leaves out (the
+// SQL already drops every dispute the class would name, so no stored row can show the skip on its own).
+const hooks = vi.hoisted(() => ({ afterOperationStarted: null as null | (() => Promise<void>), skipFeeCents: null as number | null }));
+vi.mock("@/lib/xero-sync", async (importOriginal) => {
+  const actual = (await importOriginal()) as typeof import("@/lib/xero-sync");
+  return {
+    ...actual,
+    startXeroSyncOperation: async (...args: Parameters<typeof actual.startXeroSyncOperation>) => {
+      const started = await actual.startXeroSyncOperation(...args);
+      const hook = hooks.afterOperationStarted;
+      hooks.afterOperationStarted = null;
+      if (hook) await hook();
+      return started;
+    },
+  };
+});
+vi.mock("@/lib/stripe-xero-posting-plan", async (importOriginal) => {
+  const actual = (await importOriginal()) as typeof import("@/lib/stripe-xero-posting-plan");
+  return {
+    ...actual,
+    stripeFeeEligibility: (input: Parameters<typeof actual.stripeFeeEligibility>[0]) =>
+      input.feeCents === hooks.skipFeeCents ? { eligible: false as const, reason: "left by the class (test)" } : actual.stripeFeeEligibility(input),
+  };
+});
+
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
 const P = "race-4997-";
@@ -74,6 +104,8 @@ const TENANT = "test-tenant";
 let prisma: PrismaClient;
 let sweep: typeof import("@/lib/stripe-balance-evidence-sync");
 let poster: typeof import("@/lib/xero-stripe-provider-postings");
+let eligibility: typeof import("@/lib/stripe-xero-posting-eligibility");
+let plan: typeof import("@/lib/stripe-xero-posting-plan");
 let report: typeof import("@/lib/stripe-clearing-report");
 let outbox: typeof import("@/lib/xero-operation-outbox");
 let retry: typeof import("@/lib/xero-operation-retry");
@@ -138,6 +170,8 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     role = declareEnvironmentRoleForSuite("non-production");
     sweep = await import("@/lib/stripe-balance-evidence-sync");
     poster = await import("@/lib/xero-stripe-provider-postings");
+    eligibility = await import("@/lib/stripe-xero-posting-eligibility");
+    plan = await import("@/lib/stripe-xero-posting-plan");
     report = await import("@/lib/stripe-clearing-report");
     outbox = await import("@/lib/xero-operation-outbox");
     retry = await import("@/lib/xero-operation-retry");
@@ -156,6 +190,8 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     session = xeroTransport(xero);
     xeroOverride.setXeroClientForTests({ tenantId: session.tenantId, xero: session.xero as XeroClient });
     gate.released = true;
+    hooks.afterOperationStarted = null;
+    hooks.skipFeeCents = null;
     organisation.resetXeroLockDatesCacheForTests();
     taxRates.resetXeroTaxRatesCacheForTests();
     await seed();
@@ -432,6 +468,48 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     expect(await prisma.stripeXeroPostingSettings.findUniqueOrThrow({ where: { id: "default" } })).toMatchObject({ postFrom: new Date(`${TODAY}T00:00:00.000Z`) });
     expect(await poster.enqueueStripeXeroPostings()).toEqual({ outcome: "disabled" });
     expect(await prisma.stripeXeroPosting.count({ where: { stripeId: { startsWith: P } } })).toBe(1);
+  });
+
+  it("claims nothing more once the start date is cleared between two claims of one pass", async () => {
+    for (const cents of [501, 502, 503]) stripe.stripeFee(cents);
+    await evidence();
+    // The first claim's operation is in its transaction when the treasurer's switch-off commits on another connection.
+    hooks.afterOperationStarted = async () => {
+      await prisma.stripeXeroPostingSettings.update({ where: { id: "default" }, data: { postFrom: null } });
+    };
+    expect(await poster.enqueueStripeXeroPostings()).toMatchObject({ outcome: "queued", queued: { fees: 1, payouts: 0, payoutReturns: 0 }, stoppedBySwitch: true });
+    // Only the claim that read the switch before the save stands: no record or operation for the other two.
+    expect(await prisma.stripeXeroPosting.count({ where: { stripeId: { startsWith: P } } })).toBe(1);
+    expect(await prisma.xeroSyncOperation.count({ where: postingOperations })).toBe(1);
+  });
+
+  it("pages the preview's fee read past a row the class leaves, never reading it twice", async () => {
+    for (const cents of [501, 502, 503, 504]) stripe.stripeFee(cents);
+    await evidence();
+    const rows = await prisma.stripeBalanceTransactionEvidence.findMany({ where: ours, orderBy: [{ stripeCreatedAt: "asc" }, { id: "asc" }] });
+    expect(rows).toHaveLength(4);
+    // The first row in the read's order is the one left, so the first page counts one fee and a second page is needed.
+    hooks.skipFeeCents = plan.stripeFeeCentsOf(rows[0]!);
+    const counted: string[] = [];
+    const skipped: string[] = [];
+    // As the preview reads: `take` counts and writes no posting record, so only the excluded list keeps a row from coming back.
+    const { truncated } = await eligibility.readEligibleStripeXeroFacts({
+      postFrom: requireCalendarDate(TODAY),
+      transfers: false,
+      fees: true,
+      room: () => 2 - counted.length,
+      take: async (fact) => {
+        counted.push(fact.stripeId);
+      },
+      skip: (id) => {
+        skipped.push(id);
+        if (skipped.length > 3) throw new Error(`the fee read handed ${id} back again`);
+      },
+    });
+    expect(skipped).toEqual([rows[0]!.id]);
+    expect(counted).toEqual([rows[1]!.id, rows[2]!.id]);
+    expect(truncated).toBe(true);
+    expect(await prisma.stripeXeroPosting.count({ where: { stripeId: { startsWith: P } } })).toBe(0);
   });
 
   it("adopts a transfer whose reply was lost though Stripe failed the payout since, and returns it exactly once", async () => {

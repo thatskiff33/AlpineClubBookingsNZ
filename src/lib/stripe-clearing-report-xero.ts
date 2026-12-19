@@ -17,13 +17,14 @@
  *   already (`INV-INT-025`: the row stays FAILED).
  *
  * Two sections name the rows a treasurer acts on. Only a fee is ever re-dated
- * and only a payout or return is ever held (owner, 11 Nov 2026). `stateOf` is
- * the one place that says so: each section is the rows in its state.
+ * and only a payout or return is ever held (owner, 11 Nov 2026): `stateOf`
+ * says which (the hold through `isStripeXeroHeldForLock`, shared with the
+ * health line), and each section is the rows in its state.
  */
 import type { Prisma, StripeXeroPostingKind } from "@prisma/client";
 import { calendarDateOfDateOnlyInstant, requireInstant } from "@/lib/club-time";
 import { STRIPE_TRANSACTION_TYPES } from "@/lib/stripe-balance-classification";
-import { STRIPE_XERO_POSTING_CODES, STRIPE_XERO_POSTING_LOCAL_MODEL, stripeXeroHeldFactsOf } from "@/lib/stripe-xero-posting-payload";
+import { isStripeXeroHeldForLock, STRIPE_XERO_POSTING_CODES, STRIPE_XERO_POSTING_LOCAL_MODEL, stripeXeroHeldFactsOf } from "@/lib/stripe-xero-posting-payload";
 import { stripeFeeCentsOf } from "@/lib/stripe-xero-posting-plan";
 import { z } from "zod";
 
@@ -69,8 +70,7 @@ function stateOf(posting: ClearingXeroPosting): StripeXeroItemState {
   }
   if (operation.status === "CANCELLED") return "CANCELLED";
   if (operation.status !== "FAILED") return "QUEUED";
-  // Only a payout or a return is held for a lock; a fee is re-dated past it.
-  return !isFee(posting) && operation.lastErrorCode === STRIPE_XERO_POSTING_CODES.periodLocked ? "HELD_PERIOD_LOCKED" : "FAILED";
+  return isStripeXeroHeldForLock({ fee: isFee(posting), status: operation.status, lastErrorCode: operation.lastErrorCode }) ? "HELD_PERIOD_LOCKED" : "FAILED";
 }
 
 const dayOf = (posting: ClearingXeroPosting) => calendarDateOfDateOnlyInstant(requireInstant(posting.stripeDate));

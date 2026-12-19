@@ -97,6 +97,16 @@ export const STRIPE_XERO_POSTING_CODES = {
 } as const;
 export type StripeXeroPostingCode = (typeof STRIPE_XERO_POSTING_CODES)[keyof typeof STRIPE_XERO_POSTING_CODES];
 
+/**
+ * Whether a Stripe posting's operation is held for a locked Xero period: FAILED
+ * with `XERO_PERIOD_LOCKED`, and never a fee, which is re-dated past a lock
+ * instead (owner, 11 Nov 2026). The one rule the clearing report and the
+ * health line share.
+ */
+export function isStripeXeroHeldForLock(operation: { fee: boolean; status: string; lastErrorCode: string | null }): boolean {
+  return !operation.fee && operation.status === "FAILED" && operation.lastErrorCode === STRIPE_XERO_POSTING_CODES.periodLocked;
+}
+
 /** What a period-locked hold records beside its message: the lock Xero had then, for the clearing report (PR 2b). */
 const HELD_FACTS = z.object({ stripeDate: z.string(), lockDay: z.string().nullable() });
 export type StripeXeroHeldFacts = z.infer<typeof HELD_FACTS>;

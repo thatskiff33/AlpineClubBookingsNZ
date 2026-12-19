@@ -1864,10 +1864,12 @@ typing it in and Stripe clearing in Xero comes back down. `INV-INT-053`.
   payload hash; an adopted payout transfer also records a null hash. Ledger
   M13 adopts these documents by the link and the Stripe id, never by date.
 
-- **Health.** While posting is on, `checkXero` is an error for an unset
-  prerequisite, a connection without the bank-transactions scope, a payout or
-  return held for a locked period, and any other failed posting
-  (`readStripeXeroPostingHealth`). A posting resolved in Xero is not counted.
+- **Health.** `checkXero` is an error, while posting is on, for an unset
+  prerequisite or a connection without the bank-transactions scope and,
+  whatever the switch says, for a payout or return held for a locked period
+  (`isStripeXeroHeldForLock`, the report's rule too) and any other failed
+  posting (`readStripeXeroPostingHealth`). A posting resolved in Xero is not
+  counted.
 - **Report.** The clearing report's `xero` block
   (`stripe-clearing-report-xero.ts`) gives each fee, payout and return in the
   range one state from its posting record, operation and link, and lists the

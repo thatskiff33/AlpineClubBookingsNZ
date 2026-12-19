@@ -479,9 +479,12 @@ needs finance edit.
    fee is recorded. Check with the club's adviser before turning input GST on;
    it is changed on [the GST page](gst.md#gst-on-stripe-fees).
 4. **Pick the start date: the cutover from hand entry.** Fees and payouts
-   Stripe dated on or after this day post; nothing before it ever does. Enter
-   everything before the date by hand as you do now, and stop entering fees
-   and payouts by hand from the date on. A fee or payout already typed in for
+   Stripe dated on or after this day post; no fee or payout before it ever
+   does. The one exception is a payout return: when Stripe returns a payout
+   the app has already sent, the app always sends the return, whatever its
+   date, so never enter a return of such a payout by hand. Enter everything
+   else before the date by hand as you do now, and stop entering fees and
+   payouts by hand from the date on. A fee or payout already typed in for
    a day on or after the start date would be counted twice, so choose a date
    you have not yet entered. The date cannot be earlier than the oldest Stripe
    record the app holds; the preview names that day if the date is too early.
@@ -523,8 +526,13 @@ locked period, so that is usually the app's re-dated one.
 **Switching off.** **Clear the start date** and save; no preview is needed.
 Fees and payouts already sent stay in Xero. One that was queued but not yet
 sent is cancelled and is not sent when posting is switched on again, so enter
-it by hand. Moving the start date later does the same for anything queued
-before the new date.
+it by hand. Moving the start date later does the same for any fee or payout
+queued before the new date. A return of a payout the app already sent is
+still sent while posting is on, whatever its date, so do not enter it by hand.
+Switching off does not clear a payout already held for a locked period or a
+posting that failed: answer each under **Xero Operations** (Retry, or Resolve
+in Xero after entering it by hand). The Xero check on System Health keeps
+reporting them until you do.
 
 How it works: [Stripe fees and payouts](../xero/ARCHITECTURE.md#stripe-fees-and-payouts-4997).
 

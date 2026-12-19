@@ -324,8 +324,11 @@ and previews what would post. No migration: it writes the settings table the
 section above added. **Posting cannot be switched on in this release.** The
 start date is disabled, the save refuses one, and a start date stored by any
 other route posts nothing, until a later release records the Xero sandbox
-capture that checks these documents (`docs/TESTING.md`). The Xero health check
-gains lines for posting problems, which report nothing while posting is off.
+capture that checks these documents (`docs/TESTING.md`). An operation already
+queued under such a start date is cancelled as `POSTING_SWITCHED_OFF` when it
+runs and is never re-sent. The Xero health check gains lines for posting
+problems: setup problems only while posting is on, and held or failed
+postings whatever the switch says.
 The Stripe clearing report gains an `xero` block; its verdict and exit codes
 are unchanged.
 

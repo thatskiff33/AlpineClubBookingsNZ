@@ -31,6 +31,13 @@ import { StripePostingsCard } from "../stripe-postings-card"
 const GROSS_SENTENCE =
   "Until #4621 is built, record each Stripe payment the app did not create (Payment Links, Checkout pages, dashboard charges) in Xero at its gross amount: the app posts its fee."
 
+const SWITCH_OFF_NOTE =
+  "Saving switches posting off. Anything queued but not yet sent to Xero is cancelled and is not sent if posting is switched on again, so enter it in Xero by hand."
+const MOVED_LATER_NOTE =
+  "Saving moves the start date later. Any fee or payout dated before the new date that is queued but not yet sent to Xero is cancelled and is not sent later, so enter it in Xero by hand."
+const FULL_LISTS_NOTE =
+  "Once they post, every re-dated fee and every held payout is listed in the Stripe clearing report's Xero sections, and each held payout waits under Xero Operations."
+
 const fetchMock = vi.fn()
 
 function signInAs(accessRoles: string[]) {
@@ -270,11 +277,41 @@ describe("once posting is released", () => {
     render(<StripePostingsCard />)
     expect(await screen.findByText("On: fees and payouts dated 2026-07-01 or later post to Xero")).toBeInTheDocument()
     fireEvent.click(screen.getByRole("button", { name: "Edit" }))
+    expect(screen.queryByText(/is cancelled/)).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole("button", { name: "Clear the start date" }))
     expect(screen.getByLabelText("Start date")).toHaveFocus()
-    fireEvent.click(screen.getByRole("button", { name: "Save" }))
+    // Saving cancels what is queued, for good: the line by Save says so before it is pressed.
+    const save = screen.getByRole("button", { name: "Save" })
+    expect(save).toHaveAccessibleDescription(SWITCH_OFF_NOTE)
+    fireEvent.click(save)
     expect(await screen.findByText("Off (no start date)")).toBeInTheDocument()
+    expect(screen.queryByText(SWITCH_OFF_NOTE)).not.toBeInTheDocument()
     expect(calls("PUT").map((call) => call.body)).toEqual([{ postFrom: null, stripeContactId: "contact-1", loaded: { postFrom: "2026-07-01", stripeContactId: "contact-1" } }])
+  })
+
+  it("warns by Save that a later start date cancels what is queued before it, and says nothing for an earlier one", async () => {
+    serve({ settings: { ...RELEASED_WITH_CONTACT, postFrom: "2026-07-01" } })
+    render(<StripePostingsCard />)
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }))
+    const start = screen.getByLabelText("Start date")
+    fireEvent.change(start, { target: { value: "2026-07-05" } })
+    expect(screen.getByRole("button", { name: "Save" })).toHaveAccessibleDescription(MOVED_LATER_NOTE)
+    fireEvent.change(start, { target: { value: "2026-06-20" } })
+    expect(screen.queryByText(/is cancelled/)).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Save" })).not.toHaveAccessibleDescription()
+  })
+
+  it("says a capped preview's counts are minimums, and where every re-dated fee and held payout is listed", async () => {
+    serve({
+      settings: RELEASED_WITH_CONTACT,
+      preview: (url) => ok({ preview: previewOf({ postFrom: url.searchParams.get("postFrom")!, truncated: true, redatedFeeCount: 250, heldTransferCount: 1 }) }),
+    })
+    render(<StripePostingsCard />)
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }))
+    fireEvent.change(screen.getByLabelText("Start date"), { target: { value: "2026-07-01" } })
+    fireEvent.click(screen.getByRole("button", { name: "Show what would post" }))
+    expect(await screen.findByText(/every count here is a minimum and the lists below may not be complete/)).toHaveTextContent(FULL_LISTS_NOTE)
+    expect(screen.getByText("Showing the first 1.", { exact: false })).toHaveTextContent(`Showing the first 1. ${FULL_LISTS_NOTE}`)
   })
 
   it.each([

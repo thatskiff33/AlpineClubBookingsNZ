@@ -31,7 +31,7 @@ import { STRIPE_EVIDENCE_SWEPT_RUN_WHERE } from "@/lib/stripe-balance-evidence-s
 import type { StripeFeeTaxTreatment } from "@/lib/stripe-fee-tax-treatment";
 import { readStripeFeeTaxTreatment } from "@/lib/stripe-fee-tax-treatment-settings";
 import { readEligibleStripeXeroFacts, readStripeXeroPostingPrerequisites, stripeDateOf, unsetStripeXeroPrerequisites } from "@/lib/stripe-xero-posting-eligibility";
-import { STRIPE_XERO_POSTING_CODES, STRIPE_XERO_QUEUE_TYPES, XERO_OUTBOX_STRIPE_FEE_TYPE, XERO_OUTBOX_STRIPE_PAYOUT_TYPE } from "@/lib/stripe-xero-posting-payload";
+import { isStripeXeroHeldForLock, STRIPE_XERO_QUEUE_TYPES, XERO_OUTBOX_STRIPE_FEE_TYPE, XERO_OUTBOX_STRIPE_PAYOUT_TYPE } from "@/lib/stripe-xero-posting-payload";
 import { planStripeFeeDocument, planStripePayoutSend } from "@/lib/stripe-xero-posting-plan";
 import { STRIPE_XERO_POSTING_NOT_RELEASED_MESSAGE, stripeXeroPostingReleased } from "@/lib/stripe-xero-posting-release";
 import { readChartForMappingSave } from "@/lib/xero-account-mapping-save";
@@ -407,29 +407,36 @@ async function writeStripeXeroPostingSettings(
 // ---------------------------------------------------------------------------
 
 /**
- * What `checkXero` reports while posting is on: a prerequisite that has gone
- * missing, the bank-transaction scope gone from the connection, payouts held
- * for a locked period and postings that failed. Nothing while posting is off
- * or not released, when nothing is queued. A grant that cannot be read claims
- * nothing, as the setup check does.
+ * What `checkXero` reports. While posting is on: a prerequisite that has gone
+ * missing and the bank-transaction scope gone from the connection. Whatever
+ * the switch says: payouts held for a locked period and postings that failed,
+ * because switching off leaves them waiting for the treasurer. A grant that
+ * cannot be read claims nothing, as the setup check does.
  */
 export async function readStripeXeroPostingHealth(): Promise<{ problems: string[] }> {
   const posting = await readStripeXeroPostingSwitch();
-  if (!posting.enabled) return { problems: [] };
-  const [prerequisites, grant, failed] = await Promise.all([
-    readStripeXeroPostingPrerequisites(posting.stripeContactId, requireCalendarDate(posting.postFrom)),
-    readXeroScopeGrant([XERO_BANK_TRANSACTIONS_OAUTH_SCOPE]),
+  const [setup, failed] = await Promise.all([
+    posting.enabled
+      ? Promise.all([
+        readStripeXeroPostingPrerequisites(posting.stripeContactId, requireCalendarDate(posting.postFrom)),
+        readXeroScopeGrant([XERO_BANK_TRANSACTIONS_OAUTH_SCOPE]),
+      ])
+      : null,
     // `manuallyResolvedAt: null`: a posting resolved in Xero stays FAILED but is done (`INV-INT-025`).
-    prisma.xeroSyncOperation.groupBy({ by: ["lastErrorCode"], _count: { _all: true }, where: { status: "FAILED", manuallyResolvedAt: null, queueType: { in: [...STRIPE_XERO_QUEUE_TYPES] } } }),
+    prisma.xeroSyncOperation.groupBy({ by: ["queueType", "lastErrorCode"], _count: { _all: true }, where: { status: "FAILED", manuallyResolvedAt: null, queueType: { in: [...STRIPE_XERO_QUEUE_TYPES] } } }),
   ]);
   const problems: string[] = [];
-  const unset = unsetStripeXeroPrerequisites(prerequisites);
-  if (unset.length > 0) problems.push(`Stripe fee and payout posting is on but cannot post until these are set: ${unset.join("; ")}.`);
-  const reconnect = grant.state === "missing" ? xeroReconnectForScopesMessage(grant.missing) : null;
-  if (reconnect) problems.push(reconnect);
+  if (setup) {
+    const [prerequisites, grant] = setup;
+    const unset = unsetStripeXeroPrerequisites(prerequisites);
+    if (unset.length > 0) problems.push(`Stripe fee and payout posting is on but cannot post until these are set: ${unset.join("; ")}.`);
+    const reconnect = grant.state === "missing" ? xeroReconnectForScopesMessage(grant.missing) : null;
+    if (reconnect) problems.push(reconnect);
+  }
 
-  // Only a payout or a return is ever held for a lock; a fee is re-dated past it instead.
-  const countWhere = (held: boolean) => failed.filter((row) => (row.lastErrorCode === STRIPE_XERO_POSTING_CODES.periodLocked) === held).reduce((sum, row) => sum + row._count._all, 0);
+  const heldOf = (row: (typeof failed)[number]) =>
+    isStripeXeroHeldForLock({ fee: row.queueType === XERO_OUTBOX_STRIPE_FEE_TYPE, status: "FAILED", lastErrorCode: row.lastErrorCode });
+  const countWhere = (held: boolean) => failed.filter((row) => heldOf(row) === held).reduce((sum, row) => sum + row._count._all, 0);
   const operations = adminMenuPath("xero", { within: ["Xero Operations"] });
   const held = countWhere(true);
   if (held > 0) {

@@ -171,16 +171,29 @@ const KIND_OF: Record<StripeXeroQueueType, StripeXeroPostingKind> = {
 /** Thrown inside the claim's transaction when the posting record already exists, so its operation rolls back too. */
 class PostingAlreadyClaimed extends Error {}
 
+/** Thrown inside the claim's transaction when posting was switched off, or the start date moved past the fact, since the pass read the switch. */
+class PostingSwitchMoved extends Error {}
+
 /**
  * Insert one fact's operation and posting record in one short transaction.
  * The record's unique key decides: a second pass, or a racing one, rolls back
  * and reports "exists". The operation's partial unique index on an active
  * correlation key can refuse the race first; that is the same answer.
+ *
+ * The switch is read again inside the transaction, so a save that switched
+ * posting off or moved the start date past this fact during the pass claims
+ * nothing more: a claim it would cancel at send rolls back and reports
+ * "stopped" (`stripeXeroCancelReason`, the handler's own rule, so a payout's
+ * return still queues whatever its date). A save that commits after this read
+ * finds the operation queued, as one queued a moment earlier.
  */
-async function claimPosting(claim: StripeXeroPostingFact): Promise<"queued" | "exists"> {
+async function claimPosting(claim: StripeXeroPostingFact): Promise<"queued" | "exists" | "stopped"> {
   const id = randomUUID();
   try {
     await prisma.$transaction(async (tx) => {
+      const now = await readStripeXeroPostingSwitch(tx);
+      const cancel = stripeXeroCancelReason({ queueType: claim.queueType, postFrom: now.enabled ? now.postFrom : null, stripeDate: claim.stripeDate, payoutStatus: null });
+      if (cancel) throw new PostingSwitchMoved();
       const operation = await startXeroSyncOperation({
         direction: "OUTBOUND",
         entityType: stripeXeroExpectedOperation(claim.queueType).entityType,
@@ -203,6 +216,7 @@ async function claimPosting(claim: StripeXeroPostingFact): Promise<"queued" | "e
     });
     return "queued";
   } catch (error) {
+    if (error instanceof PostingSwitchMoved) return "stopped";
     if (error instanceof PostingAlreadyClaimed || isPrismaUniqueConstraintError(error)) return "exists";
     throw error;
   }
@@ -239,6 +253,8 @@ export type StripeXeroEnqueueResult =
       backlogged: Array<{ kind: "fees" | "transfers"; pending: number }>;
       /** More candidates than this pass finished: they wait for the next one. */
       truncated: boolean;
+      /** Posting was switched off, or the start date moved later, during the pass, so it stopped claiming. */
+      stoppedBySwitch: boolean;
     };
 
 const QUEUED_SLOT_OF = {
@@ -269,19 +285,24 @@ export async function enqueueStripeXeroPostings({ limit = 200 }: { limit?: numbe
   const queued = { fees: 0, payouts: 0, payoutReturns: 0 };
   const skipped: Array<{ id: string; reason: string }> = [];
   let alreadyClaimed = 0;
+  // A claim that finds the switch moved ends the pass: no room is left, so the reader hands over nothing more.
+  let stoppedBySwitch = false;
   const { truncated } = await readEligibleStripeXeroFacts({
     postFrom,
     transfers: missing.transfers.length === 0 && pending.transfers < STRIPE_XERO_POSTING_BACKLOG_LIMIT,
     fees: missing.fees.length === 0 && pending.fees < STRIPE_XERO_POSTING_BACKLOG_LIMIT,
-    room: () => limit - queued.fees - queued.payouts - queued.payoutReturns,
+    room: () => (stoppedBySwitch ? 0 : limit - queued.fees - queued.payouts - queued.payoutReturns),
     take: async (fact) => {
-      if ((await claimPosting(fact)) === "queued") queued[QUEUED_SLOT_OF[fact.queueType]] += 1;
+      if (stoppedBySwitch) return;
+      const claimed = await claimPosting(fact);
+      if (claimed === "queued") queued[QUEUED_SLOT_OF[fact.queueType]] += 1;
+      else if (claimed === "stopped") stoppedBySwitch = true;
       else alreadyClaimed += 1;
     },
     skip: (id, reason) => skipped.push({ id, reason }),
   });
 
-  return { outcome: "queued", queued, alreadyClaimed, skipped, waiting, backlogged, truncated };
+  return { outcome: "queued", queued, alreadyClaimed, skipped, waiting, backlogged, truncated: truncated && !stoppedBySwitch, stoppedBySwitch };
 }
 
 // ---------------------------------------------------------------------------
