@@ -79,31 +79,13 @@ fail() {
 
 repo_git() { git -C "${REPO_ROOT}" "$@"; }
 
-# 1. The inputs. A SHA is the only thing either value may be; anything else
-#    (an empty value on a non-pull-request event, a branch name) means the
-#    caller's wiring is wrong, and guessing a range from it would be worse.
-for name in PR_BASE_SHA PR_HEAD_SHA; do
-  value="${!name:-}"
-  if ! [[ "${value}" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
-    fail "${name} is '${value}', not a full commit SHA"
-  fi
-done
-
-# 2. The repository. A shallow clone fails rather than falling back: the walk
-#    would stop at the shallow boundary and treat that commit as a root, so
-#    neither the range nor the whole history would be what it claims.
-#    `ci.yml` checks out with `fetch-depth: 0` for this reason.
-if ! shallow="$(repo_git rev-parse --is-shallow-repository 2>/dev/null)"; then
-  fail "'${REPO_ROOT}' is not a git repository"
-fi
-if [ "${shallow}" != "false" ]; then
-  fail "the checkout is shallow, so the commit history is incomplete (check out with fetch-depth: 0)"
-fi
-
-# 3. The head. Without it there is nothing to scan and nothing to fall back to.
-if ! repo_git cat-file -e "${PR_HEAD_SHA}^{commit}" 2>/dev/null; then
-  fail "the head commit ${PR_HEAD_SHA} is not in the checkout"
-fi
+# 1 to 3. The inputs, the repository and the head: a malformed SHA, a shallow
+#    clone (neither the range nor a fallback would be whole) or a missing head
+#    (nothing to scan and nothing to fall back to) fails. One definition,
+#    shared with `check-pr-commit-identity.sh` (`INV-SSOT`).
+# shellcheck source=scripts/ci/pr-range-preflight.sh
+source "${SCRIPT_DIR}/pr-range-preflight.sh"
+pr_range_preflight "${REPO_ROOT}"
 
 # 4. The base, and what the range holds. Each problem here has a safe answer
 #    that still scans: the head's whole history, which contains every commit
