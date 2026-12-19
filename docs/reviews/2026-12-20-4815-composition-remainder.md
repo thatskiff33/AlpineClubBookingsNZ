@@ -181,7 +181,9 @@ Each entry is: change made; test that went red, with its message; restored.
     landing directory to its hub prefix", `finance: expected 'import type {
     Metadata } from "next";…' to contain 'title: "Finance"'`. Restored:
     reverse edit; clean.
-21. **`admin-url-census`.** This census scans only `e2e/`. Change made: a new
+21. **`admin-url-census`.** Its literal-URL scan covers only `e2e/` (it also
+    reads the source of the two finance pages that move themselves). Change
+    made: a new
     `e2e/zz-admin-url-probe.spec.ts` with
     `expect(page).toHaveURL(/\/admin\/payments/)`. Went red (1 failed, 27
     passed): "no literal admin path in an e2e URL expectation (C17 #4814) >
@@ -314,7 +316,8 @@ No guard reads it.
 
 **Before this PR, no cookie value had a test that ran a guard with the cookie
 set.** The menu side was tested, and the guard census checked only that no
-guard imports the switcher module. This PR adds both access-side tests named
+guard imports the switcher module or names the cookie in its own source. This
+PR adds both access-side tests named
 below.
 
 | Cookie value | Menu changes (or falls back to all the officer's roles) | Access does not change |

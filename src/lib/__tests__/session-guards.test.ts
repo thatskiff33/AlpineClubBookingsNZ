@@ -42,6 +42,7 @@ vi.mock("@/lib/prisma", async () => {
 
 vi.mock("@/lib/auth", () => ({ auth: mockAuth }));
 
+import { ADMIN_MENU_ROLE_COOKIE } from "@/lib/admin-menu-role";
 import { ApiRefusalError, wordedForbiddenRefusal } from "@/lib/api-error-message";
 import {
   requireActiveSession,
@@ -426,7 +427,7 @@ describe("the admin-menu-role cookie never changes access (#4815)", () => {
     ["malformed", ";;;"],
     ["absent", null],
   ])("%s: finance edit is refused and bookings edit admitted", async (_label, value) => {
-    if (value !== null) requestCookies.set("admin-menu-role", value);
+    if (value !== null) requestCookies.set(ADMIN_MENU_ROLE_COOKIE, value);
 
     const finance = await requireAdmin({ permission: { area: "finance", level: "edit" } });
     expect(finance.ok).toBe(false);
