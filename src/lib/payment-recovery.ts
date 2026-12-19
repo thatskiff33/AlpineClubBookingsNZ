@@ -1135,9 +1135,8 @@ function succeededPaymentRecoveryData() {
  * twice. A row it did not close stays with whoever holds it, or waits for the
  * next claim, which re-reads and re-decides. #4125: `store` closes it inside a
  * caller's transaction, which must then honour `false` (write nothing more);
- * `lossExpected` logs a lost close at debug, for a replay whose inline door can
- * close the same row first - the duplicate capture, the treasurer-approved late
- * capture, the capacity race and a settled door whose own mark lost (`settledDoorCloseWon`).
+ * `lossExpected` logs a lost close at debug, for a replay whose inline door can close the same row first - the duplicate
+ * capture, the treasurer-approved late capture, the capacity race and a settled door whose own mark lost to its close.
  */
 async function completePaymentRecoveryOperation(
   claim: PaymentRecoveryClaim,
@@ -2303,7 +2302,7 @@ async function processBookingModificationRefundOperation(
   // own record (the slice marked made with it) - `charge.refunded`'s rule for the same refund (`queueAnsweringRefundNotes`).
   const notesEachRefund = refundRequestRecoveryNotesEachRefund(operation);
   const notes = { paymentId: operation.paymentId, operationId: operation.id, notesEachRefund, plan, cardPart: isRefundRequestRefundRecoveryKey(operation.idempotencyKey) }; // #5877 M2
-  const lost: { mark?: ReadonlyArray<RefundAllocationSlice> } = {}; // ALP-1006 fix round 3: a lost close is debug only after this
+  const lost: { mark?: ReadonlyArray<RefundAllocationSlice> } = {}; // ALP-1006 fix round 3: the close is debug only if this lost
   const refundId = await replayNotingEachRefund(notes, (send) => refundPlanOrRetryRefusals({ operation, plan, format, markLost: (marked) => (lost.mark = marked), refund: (allocation) =>
     send(() => refundPaymentTransactions({
       format,
@@ -2368,10 +2367,7 @@ async function processBookingModificationRefundOperation(
     return;
   }
 
-  // ALP-1006 fix round 3: the door's close can only have won if this attempt's own mark lost to it, and then the row
-  // reads back closed with the refunds this attempt would have marked. A mark that wrote makes a lost close unexpected.
-  const { mark } = lost;
-  await completePaymentRecoveryOperation(operation, { lossExpected: mark !== undefined && (() => settledDoorCloseWon(operation.id, mark)) });
+  await completePaymentRecoveryOperation(operation, { lossExpected: () => settledDoorCloseWon(operation.id, lost.mark) });
 }
 
 /**

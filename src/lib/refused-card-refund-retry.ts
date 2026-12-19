@@ -542,7 +542,7 @@ async function markResentSlices(
   answered: ReadonlyArray<AnsweredRefund>,
   /**
    * #5877 review M1, ALP-1006: a settled door's row (`isSettledPrePersistedDoorKey`) - its door marks every slice it
-   * made on close, so this marks every slice too, and a mark that loses to that close is the expected race.
+   * made on close, so this marks every slice too, and a mark that loses to that close is the expected race (returned).
    */
   everyMade = false,
 ): Promise<RefundAllocationSlice[] | null> {
@@ -558,17 +558,15 @@ async function markResentSlices(
     where: { id: operation.id, ...onPlanWhere(plan) },
     data: { allocationPlan: marked as unknown as Prisma.InputJsonValue },
   });
-  if (written.count !== 1) {
-    // ALP-1006: a settled door's close (plan-fenced, not claim-fenced) can win while this attempt holds the row: debug
-    // only when the row reads back so. A stale, reaped attempt can lose to another plan-fenced writer: that still warns.
-    const expected = everyMade && (await settledDoorCloseWon(operation.id, marked));
-    logger[expected ? "debug" : "warn"](
-      { operationId: operation.id },
-      "A card refund slice this attempt made was not marked: the row's plan changed since this attempt read it - its door's close or another attempt marked it, or a failure re-planned it for its next replay to mark (#4312, ALP-1006)",
-    );
-    return marked;
-  }
-  return null;
+  if (written.count === 1) return null;
+  // ALP-1006: a settled door's close (plan-fenced, not claim-fenced) can win while this attempt holds the row: debug
+  // only when the row reads back so. A stale, reaped attempt can lose to another plan-fenced writer: that still warns.
+  const expected = everyMade && (await settledDoorCloseWon(operation.id, marked));
+  logger[expected ? "debug" : "warn"](
+    { operationId: operation.id },
+    "A card refund slice this attempt made was not marked: the row's plan changed since this attempt read it - its door's close or another attempt marked it, or a failure re-planned it for its next replay to mark (#4312, ALP-1006)",
+  );
+  return everyMade ? marked : null;
 }
 
 /**
@@ -588,21 +586,17 @@ async function moveRefusedSlicesOrMarkResent(
 }
 
 /**
- * #5877 review M1, ALP-1006 (`INV-SSOT`): THE DOORS THAT SETTLE THROUGH
- * `settlePrePersistedCardRefundRow` - an approved appeal's, the cancellation's
- * and a booking edit's own-card refund - each with its row's key prefix and
- * the builder of its row's key. Their close marks every slice it made, and so
- * does the runner's success on their rows (`isSettledPrePersistedDoorKey`), so
- * whichever closes the row, its refund fills its own slice and never a newer
- * row's of the same charge and amount (`attributeRecordedRefunds`).
+ * #5877 review M1, ALP-1006 (`INV-SSOT`): THE DOORS THAT SETTLE THROUGH `settlePrePersistedCardRefundRow` - an approved
+ * appeal's, the cancellation's and a booking edit's own-card refund - each with its row's key prefix and the builder of
+ * its row's key. Their close marks every slice it made, and so does the runner's success on their rows
+ * (`isSettledPrePersistedDoorKey`), so whichever closes the row, its refund fills its own slice and never a newer row's
+ * of the same charge and amount (`attributeRecordedRefunds`).
  *
- * The settle takes a door from this list and the id its key is built from,
- * never a key: it builds the key with the door's own `rowKey`, which spells it
- * under the door's own `prefix`. So the door the close marks for and the
- * prefix the runner marks by cannot disagree. A door moved onto the settle is
- * added here, and the runner marks its rows too; the other doors' rows are
- * marked only for a re-send (`markResentSlices`), and their callers of
- * `closeDoorRow` are pinned (`pre-persisted-door-close-census.test.ts`).
+ * The settle takes a door from this list and the id its key is built from, never a key: it builds the key with the
+ * door's own `rowKey`, which spells it under the door's own `prefix`. So the door the close marks for and the prefix
+ * the runner marks by cannot disagree. A door moved onto the settle is added here, and the runner marks its rows too;
+ * the other doors' rows are marked only for a re-send (`markResentSlices`), and their callers of `closeDoorRow` are
+ * pinned (`pre-persisted-door-close-census.test.ts`).
  */
 export const SETTLED_PRE_PERSISTED_DOORS = {
   "refund-request": { prefix: REFUND_REQUEST_REFUND_RECOVERY_PREFIX, rowKey: buildRefundRequestRefundRecoveryIdempotencyKey },
@@ -612,11 +606,11 @@ export const SETTLED_PRE_PERSISTED_DOORS = {
 
 export type SettledPrePersistedDoor = keyof typeof SETTLED_PRE_PERSISTED_DOORS;
 
-/** ALP-1006: did a settled door's close win the race with a runner attempt whose own mark lost? A plain read-back:
- *  `SUCCEEDED`, every slice marked with exactly `marked`'s refunds - the plan that attempt's lost mark would have
- *  written. Anything else, or a failed read, is not that race. Never throws. Fix round 3: only ever asked after this
- *  attempt's mark lost, for the mark and for the close alike - a mark that wrote makes a lost close unexpected. */
-export async function settledDoorCloseWon(operationId: string, marked: ReadonlyArray<RefundAllocationSlice>): Promise<boolean> {
+/** ALP-1006: did a settled door's close beat a runner attempt's mark? Only if that mark lost (`marked`, the plan it would
+ *  have written; none if it wrote - fix round 3) and the row reads back `SUCCEEDED` with exactly those refunds marked.
+ *  A plain read; anything else, or a failed read, is not that race. Never throws. */
+export async function settledDoorCloseWon(operationId: string, marked: ReadonlyArray<RefundAllocationSlice> | undefined): Promise<boolean> {
+  if (!marked) return false;
   try {
     const row = await prisma.paymentRecoveryOperation.findUnique({ where: { id: operationId }, select: { status: true, allocationPlan: true } });
     const plan = row?.status === PaymentRecoveryOperationStatus.SUCCEEDED ? parseRefundAllocationPlan(row.allocationPlan) : null;
@@ -657,8 +651,7 @@ export async function refundPlanOrRetryRefusals({
   format: ClubFormat;
   /** Sends the slices still to send (`refundPaymentTransactions` with them as the allocation). */
   refund: (plan: RefundAllocationSlice[]) => Promise<{ refunds: ReadonlyArray<AnsweredRefund> }>;
-  /** ALP-1006 fix round 3: told the plan this attempt would have marked when, on a settled door's row, the mark lost. */
-  markLost?: (marked: ReadonlyArray<RefundAllocationSlice>) => void;
+  markLost?: (marked: ReadonlyArray<RefundAllocationSlice>) => void; // ALP-1006 fix round 3: a settled door's row's lost mark
 }): Promise<string | null> {
   // Alerted for each slice refused on its first key, once this attempt moved it.
   const alertIfFirst = async (moved: boolean, answers: ReadonlyArray<AnsweredRefund>) => {
@@ -697,9 +690,8 @@ export async function refundPlanOrRetryRefusals({
     // unmarked, which is the attribution defect M1 fixed. The runner's next attempt runs the resend preflight
     // (`checkCardRefundResend`) before any send: it lists the charge's refunds and marks one found under the
     // slice's key, and a marked slice is not sent again.
-    const everyMade = isSettledPrePersistedDoorKey(operation.idempotencyKey);
-    const lost = await markResentSlices(operation, plan, answered, everyMade);
-    if (lost && everyMade) markLost?.(lost);
+    const lost = await markResentSlices(operation, plan, answered, isSettledPrePersistedDoorKey(operation.idempotencyKey));
+    if (lost) markLost?.(lost);
     return plan[0]?.madeRefundId ?? answered[0]?.refundId ?? null;
   }
   await alertIfFirst(await moveRefusedSlicesOrMarkResent(operation, plan, answered), answered);
