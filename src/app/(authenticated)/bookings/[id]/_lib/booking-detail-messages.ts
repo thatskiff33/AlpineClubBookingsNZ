@@ -45,6 +45,7 @@ export function renderBookingDetailMessages({
     restoredAppliedCreditCents,
     retainedAfterCancellationCents,
     internetBankingPayment,
+    showCancellationCreditLines,
   } = payment;
   const bookingMessageData = {
     bookerFirstName: bookingOwner(booking).member.firstName,
@@ -66,13 +67,16 @@ export function renderBookingDetailMessages({
     refundAmount: cancellationSettlement
       ? money.cents(cancellationSettlement.refundToOriginalMethodCents)
       : "",
-    creditAmount: cancellationSettlement
+    // ALP-1010: the owner's account credit prints blank to a viewer who may
+    // not see it (#3991, a linked guest), as the card hides its credit lines,
+    // so a club's edited message cannot print it either.
+    creditAmount: cancellationSettlement && showCancellationCreditLines
       ? money.cents(cancellationSettlement.accountCreditCents)
       : "",
     // ALP-1001: the figure the Cancellation Outcome card shows, with or
     // without a payment row: credit paid for a booking with no payment row
     // comes back on cancellation too.
-    creditRestored: money.cents(restoredAppliedCreditCents),
+    creditRestored: showCancellationCreditLines ? money.cents(restoredAppliedCreditCents) : "",
     retainedAmount: cancellationSettlement
       ? money.cents(retainedAfterCancellationCents)
       : "",

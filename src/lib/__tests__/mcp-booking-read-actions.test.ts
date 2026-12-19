@@ -78,19 +78,7 @@ import { GET as listPromoCodes } from "@/app/api/promo-codes/available/route";
 import { expectActionContract, officerMemberSession } from "@/lib/__tests__/helpers/mcp-action-contract";
 import { findMcpAction, mcpActionInputSchema } from "@/lib/mcp/catalogue";
 import { MCP_PRINCIPAL_HEADER } from "@/lib/mcp/principal";
-
-/** Every key anywhere in a JSON value. */
-function allKeys(value: unknown, keys = new Set<string>()): Set<string> {
-  if (Array.isArray(value)) {
-    for (const item of value) allKeys(item, keys);
-  } else if (value && typeof value === "object") {
-    for (const [key, inner] of Object.entries(value)) {
-      keys.add(key);
-      allKeys(inner, keys);
-    }
-  }
-  return keys;
-}
+import { objectKeysAndLeaves } from "@/lib/__tests__/support/object-keys-and-leaves";
 
 /** The same GET as a connection and as the officer's browser, for a record that is not the member's. */
 async function statusesFor(
@@ -182,9 +170,9 @@ describe("check_booking_rules", () => {
       cancellationSchedule: ["Full refund up to 14 days before check-in"],
     });
     // The website keeps the policy identity and the review aggregate.
-    expect(allKeys(browser).has("resolvedScope")).toBe(true);
-    expect(allKeys(connection).has("resolvedScope")).toBe(false);
-    expect(allKeys(connection).has("exceptionReview")).toBe(false);
+    expect(objectKeysAndLeaves(browser).keys.includes("resolvedScope")).toBe(true);
+    expect(objectKeysAndLeaves(connection).keys.includes("resolvedScope")).toBe(false);
+    expect(objectKeysAndLeaves(connection).keys.includes("exceptionReview")).toBe(false);
   });
 });
 
@@ -299,9 +287,9 @@ describe("list_booking_change_requests", () => {
     expect(connection).toMatchObject({
       changeRequests: [{ id: "cr-1", requestedChanges: { requested: { summary: "check-out to 2026-08-04" } } }],
     });
-    expect(allKeys(browser).has("stripePaymentIntentId")).toBe(true);
+    expect(objectKeysAndLeaves(browser).keys.includes("stripePaymentIntentId")).toBe(true);
     for (const withheld of ["stripePaymentIntentId", "proposalHash", "requestedBy", "requestedByMemberId"]) {
-      expect(allKeys(connection).has(withheld), withheld).toBe(false);
+      expect(objectKeysAndLeaves(connection).keys.includes(withheld), withheld).toBe(false);
     }
   });
 
@@ -384,8 +372,8 @@ describe("list_my_refund_reviews", () => {
     });
     expect(connection).toMatchObject({ refundReviews: [{ id: "rr-1", status: "APPROVED", approvedAmountCents: 5000 }] });
     expect(browser).toEqual([JSON.parse(JSON.stringify(REVIEW))]);
-    expect(allKeys(connection).has("reviewedBy")).toBe(false);
-    expect(allKeys(connection).has("memberId")).toBe(false);
+    expect(objectKeysAndLeaves(connection).keys.includes("reviewedBy")).toBe(false);
+    expect(objectKeysAndLeaves(connection).keys.includes("memberId")).toBe(false);
   });
 
   it("refuses the connection another member's booking, which the officer's browser may read", async () => {
