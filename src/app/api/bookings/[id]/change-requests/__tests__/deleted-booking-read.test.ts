@@ -11,8 +11,7 @@ import { NextRequest } from "next/server";
  * itself. One of the two reads `INV-ADDPAY-033` tracked. (The issue body named
  * three; a later correction on the thread established that `cancel-preview`
  * GET is not one, because its status gate already rejects every deleted
- * booking with a 400 before any payload is built — see `INV-ADDPAY-030`; the
- * census is on #2674.)
+ * booking with a 400 before any payload is built — see `INV-ADDPAY-030`.)
  *
  * WHAT THE OWNER DECIDED (10 Aug 2026). Refuse, using the SAME sentence as the
  * consent write and the refund-appeal read rather than three variants that
