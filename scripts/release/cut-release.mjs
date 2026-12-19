@@ -1097,7 +1097,7 @@ function requirePublishedImages(cmd, repo, sha, findReleaseMerge = () => null) {
   const newest = findReleaseMerge();
   const releaseMerge = newest?.sha === sha ? null : newest;
   const tagReleaseMerge = releaseMerge
-    ? ` ${short} is not a release merge. The newest release merge on ${MAIN_BRANCH} is ${releaseMerge.sha.slice(0, 12)} ` +
+    ? ` ${short} is not the newest release merge. The newest release merge on ${MAIN_BRANCH} is ${releaseMerge.sha.slice(0, 12)} ` +
       `(${releaseMerge.subject}); a newer merge never cancels its run. Tag it: ` +
       `pnpm run release:cut publish --commit ${releaseMerge.sha} (dry run), then pnpm run release:cut publish --execute --commit ${releaseMerge.sha}.`
     : "";

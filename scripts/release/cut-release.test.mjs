@@ -1887,6 +1887,20 @@ describe("release:cut publish names the release merge when it refuses a later co
     expect(error.recovery).not.toContain("--commit");
   });
 
+  it("names a later -late fold merge when the refused commit is the first release merge", () => {
+    const { repo, release } = releaseMergeFixture({ ordinaryAfter: false });
+    git(repo, "commit", "-q", "--allow-empty", "-m", "Merge pull request #4602 from fixture-owner/release/v0.13.3-late");
+    git(repo, "push", "-q", "origin", "HEAD:main");
+    const fold = git(repo, "rev-parse", "HEAD");
+    const failed = { [GH_RUNS]: ciRuns(ciRun(101, "failure")), [GH_JOBS]: ciJobs(ciJob(2, PUBLISH_IMAGES_JOB_NAME, "skipped")) };
+    const error = expectRefusal(
+      () => publishRelease({ repoRoot: repo, commit: release, run: fixtureRunner(repo, failed), log: silentLog() }),
+      new RegExp(`^${release.slice(0, 12)} has no`),
+    );
+    expect(error.recovery).toContain(`${release.slice(0, 12)} is not the newest release merge. The newest release merge on main is ${fold.slice(0, 12)}`);
+    expect(error.recovery).toContain(tagIt(fold));
+  });
+
   it("does not name it once an earlier publish tagged the later commit, which --commit would then refuse", () => {
     const { repo, tip } = releaseMergeFixture();
     git(repo, "tag", "-a", "v0.13.3", "-m", "v0.13.3", tip);

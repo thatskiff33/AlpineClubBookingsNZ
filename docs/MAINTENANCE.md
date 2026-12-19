@@ -4665,7 +4665,7 @@ are set — see [`DEPLOYMENT.md`](../DEPLOYMENT.md#the-deploy-refuses-a-commit-t
      merge, so this normally refuses only a non-release commit: one given with
      `--commit`, or `origin/main` after another merge landed (for example
      with `--carry-late-fragments`). The refusal names the commit and the
-     run. When nothing is tagged yet and the refused commit is not itself a
+     run. When nothing is tagged yet and the refused commit is not the newest
      release merge, it also names the newest release merge on `main` for the
      same version (a first-parent merge whose message contains `/release/v`,
      the text the workflows test) and gives the commands to tag it instead:
