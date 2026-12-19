@@ -259,15 +259,9 @@ function listedPaymentRow<
     settlementKind: candidate?.settlementKind ?? "none",
     paymentTaken,
     appliedCreditCents,
-    // ALP-1010: the applied credit a cancelled booking's cancellation did not
-    // return, by the rule Net Collected counts it by, less the restored figure
-    // the row's own split shows, so the two lines never share a cent. The
-    // screen shows it; the AI-app payment shape and diagnostics do not carry it.
-    keptAppliedCreditCents: keptAppliedCreditCents({
-      bookingStatus: payment.booking.status,
-      appliedCreditCents,
-      restoredCreditCents: cancellationSettlement.restoredAppliedCreditCents,
-    }),
+    // ALP-1010: applied credit the cancellation did not return, less this row's own restored line so no cent
+    // is on both. The screen shows it; the AI-app payment shape and diagnostics do not carry it.
+    keptAppliedCreditCents: keptAppliedCreditCents({ bookingStatus: payment.booking.status, appliedCreditCents, restoredCreditCents: cancellationSettlement.restoredAppliedCreditCents }),
     refundedReturnedCents,
     disputes,
     // ALP-721: the screen's card-refund and account-credit split, so an AI app reads the same figures.
