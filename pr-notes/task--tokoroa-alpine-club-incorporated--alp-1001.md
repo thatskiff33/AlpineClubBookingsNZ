@@ -15,3 +15,17 @@ None
 - Status-guarded claim and proof that a lost claim runs no side effect: No status transition, claim or side effect; the functions return wording and display figures.
 - Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: PR #5858 (ALP-941) made `paymentTaken` a required badge input; this change reads it for every booking status. Counterpart writers of the rows read (`restoreCreditFromBooking`, `booking-cancel.ts`; the #3924 credit-note fold) are unchanged. Census `booking-payment-taken-census` passes.
 - Provider calls inside a transaction (write `None`, or justify the bounded exception from `docs/CONCURRENCY_AND_LOCKING.md`): None
+
+## Review Notes
+
+- Lane fix list 2, point 3 (two sentences for "no payment, no credit"),
+  left as they are. The narrative's "No payment had been taken, so there is
+  nothing to refund." and the badge's "No original payment was captured for
+  this booking, so nothing needed to be returned." cannot share one
+  definition without changing what another caller shows. The narrative also
+  uses its sentence for a viewer kept from the owner's credit, where the
+  badge deliberately shows a different, shorter neutral sentence. Making
+  them one would change either the guest's headline on the booking page and
+  pay link or the officer's badge on Finance > Payments, and outside this
+  branch 19 test assertions pin the narrative sentence. Both sentences are
+  true.
