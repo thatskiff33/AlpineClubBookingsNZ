@@ -12,6 +12,11 @@ import {
   prepareEmailMessage,
   type EmailTemplateData,
 } from "@/lib/email-message-renderer";
+import type {
+  DefaultTemplateName,
+  SendTemplateData,
+  UnbrandedEmailString,
+} from "./send-template-data";
 import {
   getActiveEmailSuppression,
   normalizeEmailAddress,
@@ -44,6 +49,11 @@ import {
   ensureEmailPaletteReady,
   renderEmailHtml,
 } from "@/lib/email-theme";
+
+export type {
+  SendTemplateData,
+  UnbrandedEmailString,
+} from "./send-template-data";
 
 export type EmailSendOutcome =
   // A durable event already has a log row; FAILED rows remain owned by the
@@ -239,30 +249,14 @@ async function alertAdminsOfFailClosedWithhold(params: {
   }
 }
 
-export async function sendEmail({
-  to,
-  subject,
-  html,
-  text,
-  templateName = "unknown",
-  templateData,
-  attachments,
-  logRecipient,
-  lodgeId,
-  bookingContext,
-  idempotencyKey,
-  deferDelivery,
-  onAttemptLogged,
-  onceEverClaim,
-}: {
-  to: string;
-  subject: string;
+/** What `sendEmail` takes; `N` and `D` drive the TokenLink check (#5635). */
+type SendEmailOptions<N extends string, D extends EmailTemplateData> = {
+  to: UnbrandedEmailString;
+  subject: UnbrandedEmailString;
   html: string;
-  text?: string;
-  templateName?: string;
-  templateData?: EmailTemplateData;
+  text?: UnbrandedEmailString;
   attachments?: EmailAttachment[];
-  logRecipient?: string;
+  logRecipient?: UnbrandedEmailString;
   // Lodge whose identity this message carries (multi-lodge phase 8);
   // omitted/null resolves the club's default lodge identity.
   lodgeId?: string | null;
@@ -281,7 +275,38 @@ export async function sendEmail({
   // is sent exclusively by the retry worker and must carry such an identity.
   | { deferDelivery: true; idempotencyKey: string }
   | { deferDelivery?: false; idempotencyKey?: string }
-)): Promise<EmailSendOutcome> {
+) & (
+  // A TokenLink is accepted only for a TOKEN_LINK_TEMPLATES email (#5635); an
+  // name that is or may be omitted is also checked as the default it is sent
+  // under, so it never carries one.
+  | { templateName: N; templateData?: SendTemplateData<N, D> }
+  | {
+      templateName?: N | undefined;
+      templateData?: SendTemplateData<N | DefaultTemplateName, D>;
+    }
+);
+
+const DEFAULT_TEMPLATE_NAME: DefaultTemplateName = "unknown";
+
+export async function sendEmail<
+  N extends string = DefaultTemplateName,
+  D extends EmailTemplateData = never,
+>({
+  to,
+  subject,
+  html,
+  text,
+  templateName = DEFAULT_TEMPLATE_NAME as N,
+  templateData,
+  attachments,
+  logRecipient,
+  lodgeId,
+  bookingContext,
+  idempotencyKey,
+  deferDelivery,
+  onAttemptLogged,
+  onceEverClaim,
+}: SendEmailOptions<N, D>): Promise<EmailSendOutcome> {
   // Backstop for the render gate (#2900). Callers build `html` inside
   // `renderEmailHtml()`, so the palette is normally loaded before this line —
   // this await then costs nothing. It still matters for the renders that happen

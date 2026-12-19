@@ -1269,10 +1269,16 @@ whole value such as `{{resetUrl}}`. For these emails:
   is read as its link value, keeping the rest of the officer's wording.
 
 `TOKEN_LINK_TEMPLATES` is the one list of these emails.
+`sendEmail`'s `templateData` accepts a `TokenLink` only for a
+`TOKEN_LINK_TEMPLATES` email, under that row's `link` key; the admin-alert
+wrappers (`sendToAdmins`, `sendAdminAlertTo`, `sendUnmuteableAdminAlert`)
+refuse one in their data, their `build` result and their recipients.
 `src/lib/__tests__/token-email-sender-census.test.ts` fails when another file
 joins a token-link path to an origin, when a sender of one of these emails does
 not build its link with `buildTokenLink`, or when any template may use
-`{{token}}`.
+`{{token}}`, or when production code under `src/` reaches one of those four
+senders other than by a direct call. The census still cannot see a path joined
+without a leading slash.
 
 What this does not cover:
 
@@ -1282,6 +1288,29 @@ What this does not cover:
 - A member's own words in an alert (a page title, a description) are shown as
   escaped text. The app makes none of it a link, but a mail client may turn an
   address a member typed into one.
+- The type check reads `templateData`, and refuses a `TokenLink` in `subject`,
+  `text`, `to`, `logRecipient` and the wrappers' `emails`. `html` is a plain
+  string, and a template literal that holds the link widens to `string`. A
+  sender or template function that takes a plain `string` can also carry a
+  link the brand no longer sees.
+- A property typed `any` is refused; a whole `templateData` bag or `build`
+  result typed `any`, or cast (for example `as never`), is not checked.
+- A `TokenLink` widened to `string`, or stored in a wider type first, is
+  invisible to the brand. That includes `const wide: EmailTemplateData = { resetUrl }`,
+  `{ link: flag ? resetUrl : fallbackString }`, and a template literal holding
+  the link.
+- Explicit type arguments (directly or on an alias), `.call` and `.apply` skip
+  the type check; `.bind`, an alias, the function passed as a value or a sender
+  read by a string key can, depending on how it is typed. The census refuses
+  all of these in production code under `src/` (tests are not scanned); the
+  types do not. A string key is refused when it is the sender's whole name as a
+  string; a key assembled at run time is not seen.
+- The census reads tracked files (`git ls-files src`), so a new file is seen
+  once it is added to git; CI always sees committed files. `scripts/` and
+  `e2e/` are not scanned; neither calls a sender today
+  (`e2e/helpers/mailpit.ts` names `sendEmail` only in a comment).
+- The link's route is not checked: `password-reset` may carry a
+  `buildTokenLink("magic-login", t)` value under `resetUrl`.
 
 Before this rule, the issue-report route accepted an origin taken from
 `X-Forwarded-Host` or `Host`; three other places fell back to the request's
