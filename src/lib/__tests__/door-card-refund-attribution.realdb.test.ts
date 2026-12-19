@@ -231,6 +231,32 @@ async function doorThenEqualAppeal(bookingId: string, door: { cents: number; str
     });
   }, 300_000);
 
+  // The other order of the runner against the door (the concurrency review): the runner replays the cancel's row
+  // while the inline call is held, marks every slice and closes it. The door's close then loses its compare-and-set
+  // on the plan it sent and writes nothing: one refund, one REFUNDED event, the row closed marked.
+  it("the runner marks and closes the cancellation's row while its inline refund is held: the door's close writes nothing", async () => {
+    const bookingId = await cardBooking();
+    const gates = refundGates();
+    const inline = gates.hold(bookingCancelRefundStripeKeyPrefix(bookingId));
+    const { cancelBooking } = await import("@/lib/booking-cancel");
+    const cancel = cancelBooking(bookingId, NAMES.officerId, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "card");
+    await inline.reached;
+
+    const { processPaymentRecoveryOperations } = await import("@/lib/payment-recovery");
+    await processPaymentRecoveryOperations({ limit: 50 });
+    const closed = await doorRow(bookingId, { startsWith: "booking_cancel_refund_recovery_" });
+    expect(closed).toMatchObject({ status: "SUCCEEDED" });
+    expect((closed.allocationPlan as Array<{ madeRefundId?: string }>).every((slice) => slice.madeRefundId)).toBe(true);
+
+    inline.release();
+    expect((await cancel).status).toBe(200);
+    expect(await doorRow(bookingId, { startsWith: "booking_cancel_refund_recovery_" })).toEqual(closed);
+    expect(await prisma.bookingEvent.count({ where: { bookingId, type: "REFUNDED" } })).toBe(1);
+    expect(await prisma.paymentRefund.count({ where: { payment: { bookingId } } })).toBe(1);
+    expect(await payment(bookingId)).toMatchObject({ refundedAmountCents: 20_000 });
+    expect(await refundsOwed(bookingId)).toBe(0);
+  }, 300_000);
+
   it("the edit's refund, made after an equal appeal's row was raised: the cap still counts the appeal", async () => {
     const bookingId = await cardBooking();
     const { modifyBookingDates } = await import("@/lib/booking-date-modification-service");

@@ -15,6 +15,9 @@ vi.mock("@/lib/payment-recovery-alert", () => ({ alertPaymentRecoveryOfficers })
 
 import { parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import {
+  buildBookingCancellationRefundIdempotencyKey,
+  buildBookingModificationRefundRecoveryIdempotencyKey,
+  buildRefundRequestRefundRecoveryIdempotencyKey,
   isRefusedRefundKeySuffix,
   nextRefusedRefundKeySuffix,
   refundSliceStripeIdempotencyKey,
@@ -624,7 +627,12 @@ describe("a re-send's slice is marked made on success (#4312 round 7)", () => {
   // #5877 review M1 (ALP-921), ALP-1006: an approved appeal's, a cancellation's and a booking edit's row are written
   // before Stripe answers, so another appeal's row of the same charge and amount can be raised while the refund is in
   // flight; unmarked, that newer row takes the refund. Their doors mark every slice on close, and so does the runner.
-  const MARKS_EVERY_SLICE = ["refund_request_refund_rr_1", "booking_cancel_refund_recovery_b1", "payment_recovery_modification_refund_mod_1"];
+  // The keys the three doors build for their rows: the runner must mark these as their doors' closes do.
+  const MARKS_EVERY_SLICE = [
+    buildRefundRequestRefundRecoveryIdempotencyKey("rr_1"),
+    buildBookingCancellationRefundIdempotencyKey("b1"),
+    buildBookingModificationRefundRecoveryIdempotencyKey("mod_1"),
+  ];
 
   it.each(MARKS_EVERY_SLICE)("MUTATION (#5877 M1, ALP-1006): %s - the replay marks every slice it made, on the plan it was sent from", async (key) => {
     await expect(

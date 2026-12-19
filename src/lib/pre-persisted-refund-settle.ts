@@ -33,7 +33,6 @@ import {
   closeDoorRow,
   closePrePersistedRefundRow,
   PRE_PERSISTED_REFUND_DOORS,
-  type PrePersistedRefundDoor,
   recordPrePersistedRefundInlineError,
 } from "@/lib/pre-persisted-refund-close";
 import { prisma } from "@/lib/prisma";
@@ -43,6 +42,7 @@ import {
   type RefundAttempt,
   type RefusedCardRefundError,
   refundSliceCents,
+  type SettledPrePersistedDoor,
 } from "@/lib/refused-card-refund-retry";
 
 type SettleStore = Prisma.TransactionClient | typeof prisma;
@@ -78,7 +78,8 @@ export async function settlePrePersistedCardRefundRow({
   recordInlineError = (message) => recordPrePersistedRefundInlineError({ idempotencyKey, message }),
   recordRefusal = false,
 }: {
-  door: PrePersistedRefundDoor;
+  /** Only a door the runner marks the same way (`SETTLED_PRE_PERSISTED_DOOR_PREFIXES`). */
+  door: SettledPrePersistedDoor;
   bookingId: string;
   /** The pre-persisted row's own key. */
   idempotencyKey: string;

@@ -8919,13 +8919,19 @@ Stripe call:
   same compare-and-set (`closePrePersistedRefundRow` `madeBy`; the cancel's
   inside `closeRefundRowRecordingEvent`'s transaction), and the runner's
   success on their rows marks every slice it made (`markResentSlices`,
-  `marksEveryMadeSlice`, compare-and-set on the plan it sent; a failed mark
-  fails the attempt, and the replay sends the same keys). Unmarked, a closed
+  `marksEveryMadeSlice`, compare-and-set on the plan it sent; a mark the
+  database refuses fails the attempt, and the replay sends the same keys; a
+  mark that loses its compare-and-set is logged, as the plan there already
+  holds it). A runner that marks first moves the plan, so the door's close
+  then loses and is read back: the runner closes the row and records the
+  cancel's REFUNDED event (`closeCancellationRefundAfterReplay`), with no
+  actor. Unmarked, a closed
   row's refund is matched by amount to the newest open row with a same-sized
   slice raised before Stripe made it - an appeal's row written while the
   door's refund was in flight - so that row read as paid and the appeal
   ceiling freed its cash. The edit review, duplicate capture, late capture and
-  capacity race still close unmarked: a follow-up. Deploy window: an older
+  capacity race still close unmarked
+  (follow-up Sekreton ALP-1012). Deploy window: an older
   runner still closes these rows unmarked; an older door's close on a plan a
   newer runner marked loses its compare-and-set and is read back. One guarded
   single-row write each; no new key or order. The window this shuts:

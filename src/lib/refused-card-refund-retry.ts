@@ -48,11 +48,12 @@ import { UNTOUCHED_PRE_PERSISTED_ROW } from "@/lib/payment-recovery-constants";
 import {
   BOOKING_CANCELLATION_REFUND_RECOVERY_PREFIX,
   BOOKING_MODIFICATION_REFUND_RECOVERY_PREFIX,
-  isRefundRequestRefundRecoveryKey,
   nextRefusedRefundKeySuffix,
+  REFUND_REQUEST_REFUND_RECOVERY_PREFIX,
 } from "@/lib/payment-recovery-keys";
 import { isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 import { PartialRefundError, type RefundAllocationSlice } from "@/lib/payment-transactions";
+import type { PrePersistedRefundDoor } from "@/lib/pre-persisted-refund-close";
 import { prisma } from "@/lib/prisma";
 import { formatCents } from "@/lib/utils";
 
@@ -554,7 +555,7 @@ async function markResentSlices(
   if (written.count !== 1) {
     logger.warn(
       { operationId: operation.id },
-      "A card refund re-send's slice was not marked made: the row's plan changed since this attempt read it - another attempt marked it, or a failure re-planned it for its next replay to mark (#4312)",
+      "A card refund slice this attempt made was not marked: the row's plan changed since this attempt read it - its door's close or another attempt marked it, or a failure re-planned it for its next replay to mark (#4312, ALP-1006)",
     );
   }
 }
@@ -576,20 +577,26 @@ async function moveRefusedSlicesOrMarkResent(
 }
 
 /**
- * #5877 review M1, ALP-1006: the rows whose door marks every slice it made as
- * it closes (`settlePrePersistedCardRefundRow`) - an approved appeal's, the
- * cancellation's and a booking edit's own-card refund. The runner's success
- * marks them the same way, so whichever closes the row, its refund fills its
- * own slice and never a newer row's of the same charge and amount
- * (`attributeRecordedRefunds`). The other doors' rows are marked only for a
- * re-send (`markResentSlices`), until their doors share the settle.
+ * #5877 review M1, ALP-1006 (`INV-SSOT`): THE DOORS THAT SETTLE THROUGH
+ * `settlePrePersistedCardRefundRow`, each with its row's key prefix - an
+ * approved appeal's, the cancellation's and a booking edit's own-card refund.
+ * Their close marks every slice it made, and so does the runner's success on
+ * their rows (`marksEveryMadeSlice`), so whichever closes the row, its refund
+ * fills its own slice and never a newer row's of the same charge and amount
+ * (`attributeRecordedRefunds`). The settle takes only these doors, so a door
+ * moved onto it is added here, and the runner marks its rows too. The other
+ * doors' rows are marked only for a re-send (`markResentSlices`).
  */
+export const SETTLED_PRE_PERSISTED_DOOR_PREFIXES = {
+  "refund-request": REFUND_REQUEST_REFUND_RECOVERY_PREFIX,
+  cancellation: BOOKING_CANCELLATION_REFUND_RECOVERY_PREFIX,
+  "booking-modification": BOOKING_MODIFICATION_REFUND_RECOVERY_PREFIX,
+} as const satisfies Partial<Record<PrePersistedRefundDoor, string>>;
+
+export type SettledPrePersistedDoor = keyof typeof SETTLED_PRE_PERSISTED_DOOR_PREFIXES;
+
 function marksEveryMadeSlice(idempotencyKey: string): boolean {
-  return (
-    isRefundRequestRefundRecoveryKey(idempotencyKey) ||
-    idempotencyKey.startsWith(BOOKING_CANCELLATION_REFUND_RECOVERY_PREFIX) ||
-    idempotencyKey.startsWith(BOOKING_MODIFICATION_REFUND_RECOVERY_PREFIX)
-  );
+  return Object.values(SETTLED_PRE_PERSISTED_DOOR_PREFIXES).some((prefix) => idempotencyKey.startsWith(prefix));
 }
 
 /**

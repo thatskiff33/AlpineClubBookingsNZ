@@ -1874,12 +1874,12 @@ and **`INV-PAY-147`** (slice evidence).
   refund owed. After commit the edit sends exactly those slices through
   `refundPaymentTransactions`.
 - The edit door is pre-persisted (`INV-PAY-130`): a refund made closes its row
-  on the plan it sent; a refusal re-plans it
+  on the sent plan, each slice marked; a refusal re-plans it
   (`keepRefusedPrePersistedRefundOwed`); a throw marks the slices made before
-  it (`markPrePersistedRefundAttempt`) and leaves the rest on their keys for
+  it (`markPrePersistedRefundAttempt`), records its error, and leaves the rest on their keys for
   the runner, which replays them under the edit's own prefix and reason
   (`INV-MOD-061`). Nothing is queued after commit. Within Stripe's 24-hour
-  idempotency window, a recording failure after Stripe succeeds therefore
+  idempotency window, a recording failure after Stripe succeeds
   replays the same refund even if `charge.refunded` records it first. Beyond
   that window, `INV-PAY-147` closes this gap for refunds carrying slice evidence.
   Ledger progress must not change the request's amount or Stripe key.
@@ -2795,7 +2795,7 @@ _Legacy: settles tasks raised before #4317._
     (`refundAppealHandedBackParts`; screens `refundAppealCeilingParts`): every
     OPEN hand-back, any kind, late-cash member credit, and card refunds still
     owed (`openCardRefundOwedCents`, #4124; an appeal's from its claim's
-    commit, ALP-921; a door's close marks each slice's refund, #5877, ALP-1006), read under `lock(1)` and the Payment row. None moves `refundedAmountCents`. Edits and cancels exclude
+    commit, ALP-921; appeal, cancel and edit closes mark each slice's refund, #5877, ALP-1006), read under `lock(1)` and the Payment row. None moves `refundedAmountCents`. Edits and cancels exclude
     the cancellation's own task, whose reopen it caps (less `#4872`'s
     hold-back).
   - **Dismissal asks why** (`INV-PAY-175`), never "the club keeps it" (a
