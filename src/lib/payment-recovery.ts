@@ -51,7 +51,7 @@ import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-bac
 import { parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import { checkCardRefundResend, holdSupersededRowSizedOnAnotherRefund, preflightCardRefundResend, UnattributedCardRefundBeforeResendError } from "@/lib/card-refund-resend-preflight";
 import { cardRefundStillOwedCents } from "@/lib/card-refund-still-owed";
-import { isSettledPrePersistedDoorKey, onPlanWhere, refundPlanOrRetryRefusals } from "@/lib/refused-card-refund-retry";
+import { isSettledPrePersistedDoorKey, onPlanWhere, refundPlanOrRetryRefusals, settledDoorCloseWon } from "@/lib/refused-card-refund-retry";
 import { closePrePersistedRefundRow, type DoorCloseArgs, recordPrePersistedRefundInlineError } from "@/lib/pre-persisted-refund-close";
 import { alertPaymentRecoveryOfficers } from "@/lib/payment-recovery-alert";
 import {
@@ -1141,14 +1141,14 @@ function succeededPaymentRecoveryData() {
  */
 async function completePaymentRecoveryOperation(
   claim: PaymentRecoveryClaim,
-  { store = prisma, lossExpected = false }: { store?: PaymentRecoveryStore; lossExpected?: boolean } = {},
+  { store = prisma, lossExpected = false }: { store?: PaymentRecoveryStore; lossExpected?: boolean | (() => Promise<boolean>) } = {},
 ): Promise<boolean> {
   const closed = await store.paymentRecoveryOperation.updateMany({
     where: heldPaymentRecoveryClaimWhere(claim),
     data: succeededPaymentRecoveryData(),
   });
   if (closed.count === 0) {
-    logger[lossExpected ? "debug" : "warn"](
+    logger[(typeof lossExpected === "function" ? await lossExpected() : lossExpected) ? "debug" : "warn"](
       // The claim this attempt held, so a reaped stale attempt's lost close can be traced.
       { operationId: claim.id, attempts: claim.attempts, processingStartedAt: claim.processingStartedAt },
       "Payment recovery completion matched no live claim of this attempt (already succeeded, handed back or reclaimed after this attempt stalled, or deleted by a manual mark-paid reversal); nothing was closed or resurrected",
@@ -2367,7 +2367,8 @@ async function processBookingModificationRefundOperation(
     return;
   }
 
-  await completePaymentRecoveryOperation(operation, { lossExpected: isSettledPrePersistedDoorKey(operation.idempotencyKey) });
+  // ALP-1006 fix round 2: expected only when the settled door's own close won (read back), never a reaped stale attempt.
+  await completePaymentRecoveryOperation(operation, { lossExpected: isSettledPrePersistedDoorKey(operation.idempotencyKey) && (() => settledDoorCloseWon(operation.id)) });
 }
 
 /**
