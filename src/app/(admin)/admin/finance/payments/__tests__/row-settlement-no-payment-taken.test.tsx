@@ -67,10 +67,15 @@ function bankPayment({
   bookingStatus,
   capturedLedgerRows,
   refundedAmountCents = 2_000,
+  creditsApplied = [],
+  creditsFromCancellation = [],
 }: {
   bookingStatus: string;
   capturedLedgerRows: number;
   refundedAmountCents?: number;
+  /** ALP-1010: the booking's `BOOKING_APPLIED` rows, signed (negative when credit was used). */
+  creditsApplied?: Array<{ type: string; amountCents: number }>;
+  creditsFromCancellation?: Array<{ type: string; amountCents: number; description: string; restoredFromBookingId: string | null }>;
 }) {
   return {
     id: "pay-1",
@@ -99,8 +104,8 @@ function bankPayment({
       parentBookingId: null,
       checkIn: new Date("2026-08-01T00:00:00.000Z"),
       checkOut: new Date("2026-08-03T00:00:00.000Z"),
-      creditsFromCancellation: [],
-      creditsApplied: [],
+      creditsFromCancellation,
+      creditsApplied,
       manualRefundTasks: [],
       member: { id: "member-1", firstName: "Aroha", lastName: "Ngata", email: "a@example.test" },
       organisation: null,
@@ -189,5 +194,58 @@ describe("a payments-list row that took no money shows no refund beside its badg
     expect(row.getByText("$100.00")).toBeInTheDocument();
     expect(row.queryByText(/credited by a Xero credit note/)).not.toBeInTheDocument();
     expect(row.queryByText(/nothing paid/)).not.toBeInTheDocument();
+  });
+});
+
+// ALP-1010: applied account credit a cancellation did not return is a line of
+// the row's settlement, beside the restored credit, from the one rule Net
+// Collected counts it by (`keptAppliedCreditCents`). It is account credit, not
+// part of the payment's refunded total, so no cent is on two lines.
+describe("a cancelled booking's row shows the applied credit its cancellation did not return (ALP-1010)", () => {
+  const applied = (cents: number) => [{ type: "BOOKING_APPLIED", amountCents: -cents }];
+
+  it("MUTATION: a cancelled row with kept credit and no refund or restore shows the line", async () => {
+    const payment = () => bankPayment({ bookingStatus: "CANCELLED", capturedLedgerRows: 1, refundedAmountCents: 0, creditsApplied: applied(3_137) });
+    const body = await serviceBody(payment());
+    expect(body.data[0]).toMatchObject({ keptAppliedCreditCents: 3_137 });
+
+    const row = await renderRow(payment());
+    expect(row.getByText(/^Applied credit not returned:\s*\$31\.37$/)).toBeInTheDocument();
+  });
+
+  it("CONTROL: a live booking's row keeps none, and shows no line", async () => {
+    const payment = () => bankPayment({ bookingStatus: "CONFIRMED", capturedLedgerRows: 1, refundedAmountCents: 0, creditsApplied: applied(3_137) });
+    const body = await serviceBody(payment());
+    expect(body.data[0]).toMatchObject({ keptAppliedCreditCents: 0 });
+
+    const row = await renderRow(payment());
+    expect(row.queryByText(/not returned/)).not.toBeInTheDocument();
+  });
+
+  // The worked example: a $500 booking, $200 of it paid by account credit and
+  // $300 by bank transfer. The cancellation credits the $300 back as account
+  // credit and restores $50 of the $200 applied. $300 + $50 + $150 = $500.
+  it("a row's settlement lines add up to what was paid and applied, with no cent on two lines", async () => {
+    const payment = () =>
+      ({
+        ...bankPayment({
+          bookingStatus: "CANCELLED",
+          capturedLedgerRows: 1,
+          refundedAmountCents: 30_000,
+          creditsApplied: applied(20_000),
+          creditsFromCancellation: [
+            { type: "CANCELLATION_REFUND", amountCents: 30_000, description: "Cancellation refund for booking booking-1", restoredFromBookingId: null },
+            { type: "CANCELLATION_REFUND", amountCents: 5_000, description: "Credit restored from cancelled booking booking-1", restoredFromBookingId: "booking-1" },
+          ],
+        }),
+        amountCents: 30_000,
+        status: "REFUNDED",
+      });
+
+    const row = await renderRow(payment());
+    expect(row.getByText(/^Account credit:\s*\$300\.00$/)).toBeInTheDocument();
+    expect(row.getByText(/^Restored credit:\s*\$50\.00$/)).toBeInTheDocument();
+    expect(row.getByText(/^Applied credit not returned:\s*\$150\.00$/)).toBeInTheDocument();
+    expect(row.queryByText(/^Refund or credit:/)).not.toBeInTheDocument();
   });
 });

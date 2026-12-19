@@ -81,6 +81,13 @@ the payment choices in the booking flow, and the group join and settlement
 screens. If a field has no value for that particular booking it comes out blank —
 you will never see `{{braces}}` in front of a member.
 
+`{{creditAmount}}` (cancellation money held as account credit) and
+`{{creditRestored}}` (account credit applied to the booking and given back on
+cancellation) are the booking owner's account credit. On the booking page they
+come out blank for anyone who may not see the owner's credit, such as a guest
+on the booking viewing it, just as the Cancellation Outcome card hides its
+credit lines from them.
+
 `{{CLUB_LODGE_NAME}}` fills in from the lodge the booking is actually at, so a
 club with more than one lodge sees the right property named in each member's
 message. On the booking-flow payment choices, where there is no booking yet, it

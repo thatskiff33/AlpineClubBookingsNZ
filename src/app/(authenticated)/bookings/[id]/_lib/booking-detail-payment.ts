@@ -10,6 +10,7 @@ import {
   recordedChangeFeeCents,
 } from "@/lib/booking-payment-state";
 import { refundAppealCeilingParts } from "@/lib/manual-refund-task-settlement-rules";
+import { keptAppliedCreditCents as keptAppliedCreditCentsOf } from "@/lib/member-credit-booking-rows";
 import { isBookingOwnAmountOwed } from "@/lib/booking-status";
 import { isSwitchableToInternetBanking } from "@/lib/booking-payment-flow";
 import {
@@ -65,6 +66,14 @@ export function resolveBookingDetailPayment({
   // the booking was made is restored by its cancellation even when no payment
   // was ever taken, or no payment row exists yet (`restoreCreditFromBooking`).
   const restoredAppliedCreditCents = settlementBreakdown.restoredAppliedCreditCents;
+  // ALP-1010: what the cancellation did not return of that applied credit, by
+  // the rule Net Collected counts it by (`keptAppliedCreditCents`), from the
+  // ledger figure the page read once and the restored figure above.
+  const keptAppliedCreditCents = keptAppliedCreditCentsOf({
+    bookingStatus: booking.status,
+    appliedCreditCents: amountOwed.appliedCreditCents,
+    restoredCreditCents: restoredAppliedCreditCents,
+  });
   // The outcome card's sentence when there is no payment row, so no badge:
   // the badge's own sentence for no payment taken (`INV-SSOT`).
   // ALP-1001: told what was applied (the ledger figure the page read once) and
@@ -247,6 +256,7 @@ export function resolveBookingDetailPayment({
   return {
     cancellationSettlement,
     restoredAppliedCreditCents,
+    keptAppliedCreditCents,
     noPaymentRowDetail,
     paymentDisplay,
     internetBankingPayment,

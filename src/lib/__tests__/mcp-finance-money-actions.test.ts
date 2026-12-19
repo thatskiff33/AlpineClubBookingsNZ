@@ -199,6 +199,7 @@ import { expectActionContract } from "@/lib/__tests__/helpers/mcp-action-contrac
 import { adminSession } from "@/lib/__tests__/helpers/sessions";
 import { findMcpAction, MCP_ACTIONS, mcpActionInputSchema } from "@/lib/mcp/catalogue";
 import { MCP_PRINCIPAL_HEADER } from "@/lib/mcp/principal";
+import { objectKeysAndLeaves } from "@/lib/__tests__/support/object-keys-and-leaves";
 
 const financeOfficer = adminSession({ id: "treasurer-1", accessRoles: ["USER", "FINANCE_ADMIN"] });
 
@@ -284,6 +285,29 @@ describe("list_payments", () => {
     expect(h.listAdminPayments).toHaveBeenCalledWith(
       expect.objectContaining({ status: "SUCCEEDED", checkInFrom: "2026-07-01", page: 1 }),
     );
+  });
+
+  // ALP-1010: the screen's row carries the applied credit a cancelled
+  // booking's cancellation did not return. The AI-app payment shape does not:
+  // the lane's choice, the more private and reversible option, not an owner
+  // decision. A shape that named it would send it to the AI provider.
+  it("MUTATION: never carries the applied credit a cancellation kept", async () => {
+    const [row] = PAYMENTS_BODY.data;
+    const body = {
+      ...PAYMENTS_BODY,
+      data: [{ ...row, keptAppliedCreditCents: 3_137, booking: { ...row.booking, status: "CANCELLED" } }],
+    };
+    h.listAdminPayments.mockResolvedValue({ body });
+    const { connection, browser } = await expectActionContract({
+      actionId: "list_payments",
+      handler: listPayments,
+      args: {},
+    });
+
+    expect(browser).toEqual(body);
+    const { keys, leaves } = objectKeysAndLeaves(connection);
+    expect(keys.filter((key) => /kept/i.test(key))).toEqual([]);
+    expect(leaves).not.toContain(3_137);
   });
 
   it("offers no dollar amount filter: an app reads and sends cents", () => {
