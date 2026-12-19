@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { journalKeysOfStripeClearingLegs, memberMoneyEventKeys, readStripeClearingLegs, type StripeClearingLeg } from "@/lib/member-money";
 import { buildStripeClearingReport, type ClearingTransaction, type StripeClearingReportInput } from "@/lib/stripe-clearing-report";
+import type { ClearingXeroPosting } from "@/lib/stripe-clearing-report-xero";
+import { STRIPE_XERO_HELD_WHILE_ON, STRIPE_XERO_WHILE_OFF } from "@/lib/stripe-xero-posting-payload";
 
 // The report's arithmetic over hand-built evidence and journal legs (#5069); the snapshot read is proven on
 // PostgreSQL in `stripe-clearing-report.realdb.test.ts`.
@@ -48,7 +50,7 @@ function scenario(captureLegCents = 5000): StripeClearingReportInput {
     txn("txn-9", "adjustment", -1000, 2500, { reportingCategory: "dispute", sourceId: "dispute-1", paymentIntentId: "intent-1" }),
   ];
   return {
-    from: FROM, to: TO, transactions, legs, coding: CODING, feeTaxTreatment: "STRIPE_FEES", holdsInputGstLegs: false,
+    from: FROM, to: TO, transactions, legs, coding: CODING, feeTaxTreatment: "STRIPE_FEES", holdsInputGstLegs: false, xeroPostings: [],
     coverage: { earliest: at(-48), newest: at(20) },
     sweep: { lastGoodRunAt: at(25), refusedIds: [] },
     context: {
@@ -167,7 +169,7 @@ describe("buildStripeClearingReport (#5069)", () => {
       leg("stripe-payout:txn-p", "CREDIT", 19_680, at(5)),
     ];
     const input: StripeClearingReportInput = {
-      from: FROM, to: TO, legs, coding: CODING, feeTaxTreatment: "STRIPE_FEES", holdsInputGstLegs: false,
+      from: FROM, to: TO, legs, coding: CODING, feeTaxTreatment: "STRIPE_FEES", holdsInputGstLegs: false, xeroPostings: [],
       transactions: [
         txn("txn-a", "charge", 20_000, 320, { paymentIntentId: "intent-a", stripeCreatedAt: at(1) }),
         txn("txn-p", "payout", -19_680, 0, { payoutId: "po-a", stripeCreatedAt: at(5) }),
@@ -222,6 +224,93 @@ describe("buildStripeClearingReport (#5069)", () => {
   });
 });
 
+describe("the report's Xero side (#4997 PR 2b)", () => {
+  const day = (date: string) => new Date(`${date}T00:00:00.000Z`);
+  const posting = (kind: ClearingXeroPosting["kind"], stripeId: string, amountCents: number, operation: Partial<ClearingXeroPosting["operation"]>, facts: unknown = null): ClearingXeroPosting => ({
+    kind, stripeId, amountCents, stripeDate: day(kind === "PAYOUT" ? "2026-07-03" : "2026-07-01"), facts,
+    operation: { status: "SUCCEEDED", lastErrorCode: null, manuallyResolvedAt: null, responsePayload: null, ...operation },
+  });
+  const held = { status: "FAILED", lastErrorCode: "XERO_PERIOD_LOCKED", responsePayload: { name: "StripeXeroPostingStop", code: "XERO_PERIOD_LOCKED", facts: { stripeDate: "2026-07-03", lockDay: "2026-07-04" } } };
+  const redated = { stripeDate: "2026-07-01", documentDate: "2026-07-05", redated: true, lockDay: "2026-07-04" };
+
+  function withPostings(xeroPostings: ClearingXeroPosting[]) {
+    const input = scenario();
+    return buildStripeClearingReport({
+      ...input, xeroPostings,
+      transactions: [...input.transactions, txn("txn-10", "payout_failure", 2810, 0, { payoutId: "payout-1", sourceId: "payout-1" }), txn("txn-11", "stripe_fee", -75, 0, { reportingCategory: "fee" })],
+    }).xero;
+  }
+
+  it("gives every fee, payout and return in the range one Xero state, and none to a transaction with no fee", () => {
+    const xero = withPostings([
+      posting("FEE", "txn-1", 190, {}, { stripeDate: "2026-07-01", documentDate: "2026-07-01", redated: false, lockDay: null }),
+      posting("FEE", "txn-4", 57, {}, redated),
+      posting("FEE", "txn-5", 52, { status: "PENDING" }),
+      posting("FEE", "txn-11", 75, { status: "FAILED", lastErrorCode: "XERO_PERIOD_LOCK_UNEXPLAINED" }),
+      posting("PAYOUT", "payout-1", 2810, held),
+      posting("PAYOUT", "payout-2", 1000, { status: "CANCELLED", lastErrorCode: "PAYOUT_FAILED_BEFORE_SEND" }),
+      posting("PAYOUT_RETURN", "txn-10", 2810, { ...held, manuallyResolvedAt: at(20) }),
+      // Outside the range: named by no transaction or payout the report read.
+      posting("FEE", "txn-elsewhere", 10, {}, redated),
+    ]);
+    expect(xero.items.map((item) => [item.kind, item.stripeId, item.state])).toEqual([
+      ["PAYOUT", "payout-1", "HELD_PERIOD_LOCKED"],
+      ["PAYOUT", "payout-2", "CANCELLED"],
+      ["FEE", "txn-1", "POSTED"],
+      ["FEE", "txn-4", "POSTED_REDATED"],
+      ["FEE", "txn-5", "QUEUED"],
+      // A dispute's fee is never queued (#4911).
+      ["FEE", "txn-9", "NOT_QUEUED"],
+      ["PAYOUT_RETURN", "txn-10", "RESOLVED_IN_XERO"],
+      ["FEE", "txn-11", "FAILED"],
+    ]);
+    expect(xero.items.find((item) => item.stripeId === "txn-11")).toEqual({ kind: "FEE", stripeId: "txn-11", state: "FAILED", stripeDate: "2026-07-01", amountCents: 75, code: "XERO_PERIOD_LOCK_UNEXPLAINED" });
+    expect(xero.items.find((item) => item.stripeId === "txn-9")).toEqual({ kind: "FEE", stripeId: "txn-9", state: "NOT_QUEUED", stripeDate: null, amountCents: null });
+    expect(xero.items.find((item) => item.stripeId === "payout-2")).toMatchObject({ code: "PAYOUT_FAILED_BEFORE_SEND" });
+  });
+
+  it("lists re-dated fees with the date sent and the lock, and held payouts and returns with the next step", () => {
+    const xero = withPostings([
+      posting("FEE", "txn-1", 190, {}, { stripeDate: "2026-07-01", documentDate: "2026-07-01", redated: false, lockDay: null }),
+      posting("FEE", "txn-4", 57, {}, redated),
+      posting("PAYOUT", "payout-1", 2810, held),
+      posting("PAYOUT_RETURN", "txn-10", 2810, { ...held, responsePayload: { name: "StripeXeroPostingStop" } }),
+    ]);
+    expect(xero.redatedFees).toEqual({
+      title: "Re-dated past a Xero lock: check for a hand-typed twin",
+      rows: [{ stripeId: "txn-4", stripeDate: "2026-07-01", amountCents: 57, lockDate: "2026-07-04", sentDated: "2026-07-05" }],
+    });
+    expect(xero.heldTransfers).toEqual({
+      title: "Held: period locked in Xero",
+      nextStep: `While posting is on: ${STRIPE_XERO_HELD_WHILE_ON} ${STRIPE_XERO_WHILE_OFF}`,
+      rows: [
+        { kind: "PAYOUT", stripeId: "payout-1", stripeDate: "2026-07-03", amountCents: 2810, lockDate: "2026-07-04" },
+        // Held by a release that did not record the lock: the row is still listed, with no lock date.
+        { kind: "PAYOUT_RETURN", stripeId: "txn-10", stripeDate: "2026-07-01", amountCents: 2810, lockDate: null },
+      ],
+    });
+  });
+
+  it("keeps each section to its own kinds: a transfer is never listed as re-dated, a fee never as held", () => {
+    const xero = withPostings([
+      // Facts a transfer never carries, and a code a fee never fails with: neither moves section.
+      posting("PAYOUT", "payout-1", 2810, {}, redated),
+      posting("FEE", "txn-1", 190, held),
+      // Resolved in Xero: done, so no longer held.
+      posting("PAYOUT_RETURN", "txn-10", 2810, { ...held, manuallyResolvedAt: at(20) }),
+    ]);
+    expect(xero.redatedFees.rows).toEqual([]);
+    expect(xero.heldTransfers.rows).toEqual([]);
+    expect(xero.items.filter((item) => item.state !== "NOT_QUEUED").map((item) => [item.stripeId, item.state])).toEqual([["payout-1", "POSTED"], ["txn-1", "FAILED"], ["txn-10", "RESOLVED_IN_XERO"]]);
+  });
+
+  it("changes neither the proof nor the verdict", () => {
+    const input = scenario();
+    const plain = buildStripeClearingReport(input);
+    const posted = buildStripeClearingReport({ ...input, xeroPostings: [posting("PAYOUT", "payout-1", 2810, held), posting("FEE", "txn-4", 57, {}, redated)] });
+    expect({ ...posted, xero: null }).toEqual({ ...plain, xero: null });
+  });
+});
 
 describe("group receipt clearing recognition (#4518 finding 8)", () => {
   it("reads the group cash debit as a capture and matches the report to that receipt", async () => {

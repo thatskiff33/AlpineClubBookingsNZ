@@ -445,6 +445,107 @@ cleared by mistake can be set again. Clearing a joining-fee item code
 already worked: it blanks the code and joining-fee lines use the single
 joining-fee item code from the account mappings.
 
+### Post Stripe fees and payouts to Xero
+
+The **Stripe fees and payouts** card on **Finance → Xero**, under the tax
+categories, lets the app send what Stripe keeps and pays out, so nobody types
+it into Xero by hand (#4997). Each fee becomes a Spend Money from the
+**Stripe Bank Account** coded to **Stripe Fees**, and each automatic payout
+becomes a transfer from the **Stripe Bank Account** to the **Stripe Payouts
+Bank Account**, dated as Stripe dated it. A manual payout and a dispute's fee
+are not sent: keep entering those by hand.
+
+**Posting cannot be switched on in this release.** The card says so, and the
+start date stays disabled. These Xero documents have not yet been checked
+against a recorded Xero sandbox; a later release unlocks the start date once
+they have. Until then you can do steps 1 to 3 and run the preview, and nothing
+is sent to Xero whatever is stored.
+
+Anyone with finance view sees the card and can run the preview. Changing it
+needs finance edit.
+
+1. **Set what posting needs.** The card ticks off each item: Xero connected
+   with permission to post bank transactions (reconnect Xero if it is
+   missing), the **Stripe Bank Account**, **Stripe Fees** and **Stripe Payouts
+   Bank Account** mappings on **Xero Setup**, the tax categories a
+   GST-registered club's fees use (Exempt, and Sales tax on expenses when
+   Stripe's GST is recorded as input GST), the Stripe supplier contact, and a
+   finished read of Stripe's balance records, which the payments job makes by
+   itself.
+2. **Choose the Stripe supplier contact.** Choose **Edit**, search your Xero
+   contacts for Stripe and pick it. Every fee names this contact. Create it in
+   Xero first if it is not there. This saves without a start date.
+3. **Check the GST on Stripe fees.** The card shows where Stripe's GST on its
+   fee is recorded. Check with the club's adviser before turning input GST on;
+   it is changed on [the GST page](gst.md#gst-on-stripe-fees).
+4. **Pick the start date: the cutover from hand entry.** Fees and payouts
+   Stripe dated on or after this day post; no fee or payout before it ever
+   does. The one exception is a payout return: while posting is on, when
+   Stripe returns a payout the app has already sent, the app sends the
+   return, whatever its date, so do not enter a return of such a payout by
+   hand. While posting is off the app sends no return, so enter it by hand,
+   as below under **Switching off**. Enter everything
+   else before the date by hand as you do now, and stop entering fees and
+   payouts by hand from the date on. A fee or payout already typed in for
+   a day on or after the start date would be counted twice, so choose a date
+   you have not yet entered. The date cannot be earlier than the oldest Stripe
+   record the app holds; the preview names that day if the date is too early.
+   The app may hold only the later part of that oldest day. If you start on
+   it, check Stripe for fees earlier that day and enter those by hand.
+5. **Read the preview.** **Show what would post** counts the fees, payouts and
+   payout returns from that date, with their totals and Xero's lock date, and
+   lists two groups to act on:
+   - **Fees to be re-dated.** A fee dated on or before Xero's lock date cannot
+     be posted on its own day, so it posts on the first open day after the
+     lock, and its line says "re-dated after Xero lock" with Stripe's date.
+     Check each one for a hand-typed twin: if the fee was already entered in
+     the locked period, the two would count it twice. Choose a later start
+     date to leave those fees out.
+   - **Payouts to be held as "period locked".** A payout is never re-dated.
+     One dated on or before the lock is not sent and waits for you (see
+     below).
+   If something still stops the date being saved, the preview lists it and
+   offers no confirmation.
+6. **Tick the confirmation and save.** The tick records that you have read the
+   preview. Until #4621 is built, also record each Stripe payment the app did
+   not create (Payment Links, Checkout pages, dashboard charges) in Xero at
+   its **gross** amount: the app posts that payment's fee, so entering it net
+   of the fee would take the fee off twice. If what would post has changed
+   since you read the preview, the save says so; read the new preview and save
+   again. Changing the date discards the preview and the tick.
+
+**Answer a held payout.** A held payout shows under **Xero Operations** as a
+failed operation that begins "Period locked", and the Xero check on
+[System Health](health.md) reports an error while one waits. Either unlock the
+period in Xero and press **Retry** (only while posting is on; see
+**Switching off**), or, if you entered the payout by hand,
+use **Resolve (fixed in Xero)** with that entry's date and amount in the
+reason. Never do both. If you have since moved the start date past the
+payout's date, Retry cancels it instead: enter it in Xero by hand if it is not
+already there.
+
+**A re-dated fee that turns out to have a twin.** The app does not send a
+posted fee again, so remove one of the two in Xero. The hand entry sits in a
+locked period, so that is usually the app's re-dated one.
+
+**Switching off.** **Clear the start date** and save; no preview is needed.
+Fees and payouts already sent stay in Xero. One that was queued but not yet
+sent is cancelled and is not sent when posting is switched on again, so enter
+it by hand. Moving the start date later does the same for any fee or payout
+queued before the new date. A return of a payout the app already sent is
+still sent while posting is on, whatever its date, so do not enter it by hand.
+Switching off does not clear a payout already held for a locked period or a
+posting that failed, and the Xero check on System Health keeps reporting
+them. While posting is off, **Retry** sends nothing new. If an earlier try's
+answer was lost and Xero already holds the document, Retry adopts it as
+posted; otherwise it cancels the posting, and the check stops reporting it.
+So press **Retry** first under **Xero Operations**, and enter by hand only a
+posting it cancels: typing in one Retry would have adopted puts it in Xero
+twice. Once posting can be switched on (not in this release), you can instead
+switch it on again first, then answer a held payout as above.
+
+How it works: [Stripe fees and payouts](../xero/ARCHITECTURE.md#stripe-fees-and-payouts-4997).
+
 ### Subscribe to Xero webhooks, including credit notes
 
 This app does not register webhook events. In the Xero developer portal
@@ -884,8 +985,8 @@ Xero organisation provides, so the app never assumes a Xero tax code:
 | Category | Where its Xero tax rate comes from | Used by |
 | --- | --- | --- |
 | Sales tax on income | The **Finance → GST** page, read-only here | Bookings, subscriptions, fees and their credit notes |
-| Sales tax on expenses | This card | Nothing yet |
-| Exempt | This card | A spent opening credit coded to the Opening Credits liability account |
+| Sales tax on expenses | This card | A Stripe fee sent to Xero whose GST is recorded as input GST ([Post Stripe fees and payouts to Xero](#post-stripe-fees-and-payouts-to-xero)) |
+| Exempt | This card | A spent opening credit coded to the Opening Credits liability account; a Stripe fee sent to Xero with no input GST claimed |
 | Zero rated | This card | Nothing yet |
 
 1. A Full Admin chooses **Map** on a category, picks a rate and saves. Other
@@ -986,6 +1087,7 @@ keeps the pause on until it is checked too. How it works:
 | Xero Setup → Mappings | Account/item code mappings and hut/joining fee item codes | Finance edit; joining-fee amounts live in [Fees](fees.md); Age-up Credits falls back to Subscription Income while unset |
 | GST (Finance → GST) | Record the club's GST periods, and where the GST on Stripe's fee is recorded | Full Admin only; on its own page, linked from here; checked against Xero; bookings already made keep their treatment; fee tax already in the journal stays as posted ([guide](gst.md)) |
 | Tax categories | Map Sales tax on expenses, Exempt and Zero rated to Xero tax rates; shows Sales tax on income | Full Admin only; shown once Xero is connected; checked against Xero |
+| Stripe fees and payouts | The start date from which Stripe's fees and payouts post to Xero, and the Stripe supplier contact; previews what would post | Finance view to read and preview, finance edit to save; shown once Xero is connected; the start date is locked in this release ([steps](#post-stripe-fees-and-payouts-to-xero)) |
 | Member grouping | Grouping mode + rules, dry-run, bulk re-sync | Finance edit; never auto-re-groups; runbook-driven cutover |
 | Members with no Xero contact | Dry run over unlinked members, then create or link in small batches | Finance edit to create; needs a Contact Sync first; schools and ambiguous rows are never acted on; the batch size is shown on the button |
 | API budget / Usage | Daily call volume, rate limits, recent failures | Read-only meter |
@@ -1003,6 +1105,9 @@ keeps the pause on until it is checked too. How it works:
 | Operations/events are read-only ("… can view Xero operations but cannot retry…") | Your finance role is view-only | Ask a finance-edit admin |
 | The Xero check on System Health says **Goodwill & Write-Offs** is on an expense account and a tax rate **cannot be used on expenses** | A goodwill credit note carries the club's GST code, and Xero does not allow that rate on an expense account, so Xero would reject the note (#5563) | Follow [the Goodwill & Write-Offs warning](#change-the-clubs-gst-treatment): map **Hut Fee Refunds** to a revenue account if the warning names it; otherwise ask your accountant which account and tax rate goodwill should use. Until that is settled, clearing the **Goodwill & Write-Offs** account sends goodwill to Hut Fee Refunds, which removes the warning only if Hut Fee Refunds is on a revenue account |
 | An outbound operation is stuck **Failed** | A push failed and needs a replay (or was fixed directly in Xero) | **Retry in background**, or **Resolve (fixed in Xero)** with a reason |
+| The start date on **Stripe fees and payouts** is disabled and the card says posting cannot be switched on in this release | The Xero documents the app would send have not yet been checked against a recorded Xero sandbox | Nothing to fix. Choose the contact and run the preview now; a later release unlocks the date ([steps](#post-stripe-fees-and-payouts-to-xero)) |
+| Saving a start date on **Stripe fees and payouts** says what would post has changed since the preview was read | A fee or payout arrived, or Xero's lock date moved, between the preview and the save | Nothing was saved. Read the new preview, tick the confirmation and save again |
+| The Xero check on System Health says Stripe payouts are **held because their period is locked in Xero** | A payout or payout return is dated on or before Xero's lock date, so it was not sent; a payout is never re-dated | [Answer the held payout](#post-stripe-fees-and-payouts-to-xero): unlock the period and **Retry**, or **Resolve (fixed in Xero)** with the hand entry's date and amount. While posting is switched off, **Retry** sends nothing new: it adopts the document if Xero already holds one, and otherwise cancels the posting; enter a cancelled one by hand, as the check says |
 | **Resolve (fixed in Xero)** on a failed refund credit note asks for a credit note number, or refuses the one you typed | The app records which Xero credit note stands for that refund, so one note never records two refunds (#4421) | Type the number of the note you made for this refund, as Xero shows it (for example `CN-0123`). A number with a space before or after it is refused: remove the space. It must be approved or paid, for the amount the box shows and the booking's Xero contact (the member's, or the organisation's), allocated to no other invoice, and not already recorded here; the box says which check failed. If a retry of the job ran meanwhile, wait for it and check Xero first ([Payments guide](payments.md#resolve-a-refund-credit-note-xero-could-not-raise)) |
 | **Resolve (fixed in Xero)** on a failed refund credit note says the app cannot read its amount | The job's stored amount is unreadable, so no note can be checked against it, and **Retry** refuses it too (#4421) | Use **Mark non-replayable** on it (it stops re-runs; the row stays listed) and ask the treasurer what Xero needs for that refund. Don't also make a credit note by hand |
 | **Resolve (fixed in Xero)** on a failed refund credit note says a later run already made its note | A retry of it, or another run of the same note, already raised its credit note in Xero (#4421) | Nothing to resolve: that note records the refund. Don't make another by hand; if you did, ask the treasurer whether to void it. If that earlier note was later voided in Xero, follow the voided-note task on the treasurer's refund list instead |

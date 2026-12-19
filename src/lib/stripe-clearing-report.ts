@@ -35,6 +35,11 @@
  * - the coding: the Xero account each clearing-report leg kind is sent to, read
  *   from the account registry and the club's mappings, so the treasurer can
  *   check them before an export posts them (#4520).
+ * - the Xero side (#4997, `stripe-clearing-report-xero.ts`): what the interim
+ *   poster did with each fee, payout and payout return in the range, and two
+ *   sections to act on: fees re-dated past a Xero lock, and payouts and returns
+ *   held because their period is locked. It changes neither the proof nor the
+ *   verdict.
  *
  * Each payout's composition is read from Stripe live FIRST, then everything else
  * in one READ ONLY RepeatableRead snapshot, so no Stripe call sits in a
@@ -56,9 +61,9 @@ import {
   type StripeBalanceFacts,
 } from "@/lib/stripe-balance-classification";
 import { balanceTransactionEvidence } from "@/lib/stripe-balance-evidence";
+import { buildStripeClearingXero, readStripeClearingXeroPostings, stripeClearingXeroFacts, type ClearingXeroPosting } from "@/lib/stripe-clearing-report-xero";
 import { isStripeReadable, listPayoutBalanceTransactions, retrievePayout } from "@/lib/stripe-balance-read";
-import { STRIPE_EVIDENCE_OVERLAP_MS } from "@/lib/stripe-balance-evidence-sync";
-import { PAYMENTS_CRON_JOB_NAMES } from "@/lib/payments-cron-jobs";
+import { STRIPE_EVIDENCE_OVERLAP_MS, STRIPE_EVIDENCE_SWEPT_RUN_WHERE } from "@/lib/stripe-balance-evidence-sync";
 import { stripeFeeTaxCodingNote, type StripeFeeTaxTreatment } from "@/lib/stripe-fee-tax-treatment";
 import { readStripeFeeTaxTreatment } from "@/lib/stripe-fee-tax-treatment-settings";
 
@@ -115,6 +120,8 @@ export interface StripeClearingReportInput {
   feeTaxTreatment: StripeFeeTaxTreatment;
   /** Whether this snapshot's journal holds any input-GST leg. The "already posted" note follows it. */
   holdsInputGstLegs: boolean;
+  /** The interim poster's record of each fee, payout and return in the range (#4997); none while it has queued nothing. */
+  xeroPostings: readonly ClearingXeroPosting[];
 }
 
 /** The journal accounts R06/R12/R16/R17 post to, whose Xero coding the report shows. */
@@ -293,6 +300,7 @@ export function buildStripeClearingReport(input: StripeClearingReportInput) {
     coding: codingForFeeTax(input),
     payouts: input.payouts.map((payout) => ({ currency: payout.currency, ...payoutSummary(payout, context) })),
     currencies: byCurrency,
+    xero: buildStripeClearingXero({ facts: stripeClearingXeroFacts(input), postings: input.xeroPostings }),
     /** The proof's arithmetic alone: matched journal amounts plus listed items equal Stripe's movement. */
     balanced,
   };
@@ -356,8 +364,7 @@ async function readStripeClearingCoding(tx: SnapshotClient): Promise<StripeClear
  * more than the overlap after it ended). The back-fill command records no run; the newest stored row covers it.
  */
 async function readSweepRecord(tx: SnapshotClient, { from, to }: { from: Date; to: Date }): Promise<StripeClearingReportInput["sweep"]> {
-  const jobName = PAYMENTS_CRON_JOB_NAMES.stripeBalanceEvidence;
-  const swept = { jobName, status: "SUCCESS", resultSummary: { path: ["outcome"], equals: "swept" } } as const;
+  const swept = STRIPE_EVIDENCE_SWEPT_RUN_WHERE;
   const last = await tx.cronJobRun.findFirst({ where: swept, orderBy: { startedAt: "desc" }, select: { startedAt: true } });
   const refusing = await tx.cronJobRun.findMany({
     where: { AND: [swept, { resultSummary: { path: ["refusedCount"], gt: 0 } }], startedAt: { gte: from, lt: new Date(to.getTime() + STRIPE_EVIDENCE_OVERLAP_MS) } },
@@ -403,6 +410,7 @@ export async function readStripeClearingReport(
     const heads = await tx.stripePayout.findMany({
       where: { OR: [{ id: { in: snapshotPayoutIds } }, { stripeCreatedAt: { gte: from, lt: to } }] }, orderBy: [{ stripeCreatedAt: "asc" }, { id: "asc" }],
     });
+    const xeroPostings = await readStripeClearingXeroPostings(tx, stripeClearingXeroFacts({ transactions, payouts: heads }));
     const sweep = await readSweepRecord(tx, { from, to });
     const composed = [...compositions.values()].flatMap((composition) => (composition.listable ? composition.transactions : []));
     const ids = [...transactions, ...composed].flatMap((txn) => [txn.paymentIntentId, txn.sourceId]).filter((id): id is string => Boolean(id));
@@ -412,7 +420,7 @@ export async function readStripeClearingReport(
     const feeTaxTreatment = await readStripeFeeTaxTreatment(tx);
     const holdsInputGstLegs = await journalHoldsInputGstLegs(tx);
     return {
-      from, to, transactions, legs, sweep, coding, feeTaxTreatment, holdsInputGstLegs,
+      from, to, transactions, legs, sweep, coding, feeTaxTreatment, holdsInputGstLegs, xeroPostings,
       coverage: { earliest: coverage._min.stripeCreatedAt, newest: coverage._max.stripeCreatedAt },
       context: { ...journalKeysOfStripeClearingLegs(legs), ...classificationIds },
       // A payout transaction whose head is not stored yet is listed as unattributable, by its transaction alone.
