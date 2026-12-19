@@ -8912,14 +8912,22 @@ Stripe call:
   refusal, or after Stripe's later report that a refund failed, is still owed;
   one re-planned only by the runner marking a slice made is left to the
   runner, whose replay closes it without moving money. An approved refund
-  appeal's close (#5877 review M1) also marks each slice with the refund that
-  made it (`madeRefundId`) in the same compare-and-set
-  (`closePrePersistedRefundRow` `madeBy`), and the runner's success on an
-  appeal's row marks every slice it made (`markResentSlices`, compare-and-set
-  on the plan it sent). Unmarked, a closed row's refund is matched by amount
-  to the newest open row with a same-sized slice raised before Stripe made it -
-  a second appeal's row written while the first's refund was in flight - so
-  that row read as paid and the appeal ceiling freed its cash. One guarded
+  appeal, the cancellation and a booking edit's own-card refund settle through
+  one step (`settlePrePersistedCardRefundRow`,
+  `pre-persisted-refund-settle.ts`; #5877 review M1, ALP-1006): their close
+  also marks each slice with the refund that made it (`madeRefundId`) in the
+  same compare-and-set (`closePrePersistedRefundRow` `madeBy`; the cancel's
+  inside `closeRefundRowRecordingEvent`'s transaction), and the runner's
+  success on their rows marks every slice it made (`markResentSlices`,
+  `marksEveryMadeSlice`, compare-and-set on the plan it sent; a failed mark
+  fails the attempt, and the replay sends the same keys). Unmarked, a closed
+  row's refund is matched by amount to the newest open row with a same-sized
+  slice raised before Stripe made it - an appeal's row written while the
+  door's refund was in flight - so that row read as paid and the appeal
+  ceiling freed its cash. The edit review, duplicate capture, late capture and
+  capacity race still close unmarked: a follow-up. Deploy window: an older
+  runner still closes these rows unmarked; an older door's close on a plan a
+  newer runner marked loses its compare-and-set and is read back. One guarded
   single-row write each; no new key or order. The window this shuts:
   the door's refund is made, the runner claims the row and its attempt fails,
   Stripe's later report that the refund failed re-plans it

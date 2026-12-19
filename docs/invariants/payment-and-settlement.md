@@ -1467,7 +1467,7 @@ one, check the other.
   - **Every other door**: `INV-PAY-130` (#4103).
   - Proven by `refused-card-refund-retry`, `payment-recovery`,
     `own-card-refund-outcome`, `booking-cancel`,
-    `refund-request-card-refund`, `refunds-and-credits-owed`,
+    `pre-persisted-refund-settle`, `refunds-and-credits-owed`,
     `card-refund-failed-later`, `card-refund-paid-another-way-xero` and both
     `.realdb` twins.
 
@@ -1510,27 +1510,28 @@ preview).
 
 **Related: `INV-PAY-128`** (#4103).
 
-- **No card refund door closes a row, or says "refunded", on a refusal.**
-  Stripe's `failed` or `canceled` answer sent nothing back.
-  - **A door whose row predates its attempt** - the cancellation, a booking
+- **No card refund door closes a row, or says "refunded", on a refusal**
+  (`failed` or `canceled`).
+  - **A door whose row predates its attempt** - the cancellation, an
     edit's own-card refund (#4992), edit review, approved late capture,
-    duplicate capture, capacity race and approved refund appeal (ALP-921) -
+    duplicate capture, capacity race and refund appeal (ALP-921) -
     re-plans that row through `keepRefusedPrePersistedRefundOwed`: refused
     slices on their next key,
     made ones marked, a slice after a throw on its own key; only while
     `PENDING` with no attempt, else the worker holding it does; once per
-    refusal (compare-and-set). No close, no
-    REFUNDED event, no refund id. A door with its own failure alert raises it
+    refusal (compare-and-set). No close,
+    REFUNDED event or refund id. A door with its own failure alert raises it
     only when its write moved the row (`RefusedCardRefundError.replanned`).
-    Its happy-path close takes only an open row on the plan it sent
+    Its close takes only an open row on the plan it sent
     (`closePrePersistedRefundRow`; the late capture's, an untouched one;
-    #4144).
+    #4144). The appeal, cancellation and edit share one settle
+    (`settlePrePersistedCardRefundRow`), its close marking each slice.
   - **A late-capture refusal always waits for approval**: the webhooks hold
     it for a treasurer whatever the setting
-    (`holdLateCaptureRefusedByStripe`); the task is the record, and its
+    (`holdLateCaptureRefusedByStripe`); the task is the record; its
     approval asks on the key its recorded refusals count to
     (`sliceAfterRecordedRefusals`).
-  - **The superseded-payment runner** asks under its row's own key first; a
+  - **The superseded-payment runner** asks under its row's own key; a
     refusal moves it to a one-slice plan on its next key.
   - **The Xero repair pass** records only what Stripe made and fails; each
     slice's key generation is the count of refusals recorded for it
@@ -2794,7 +2795,7 @@ _Legacy: settles tasks raised before #4317._
     (`refundAppealHandedBackParts`; screens `refundAppealCeilingParts`): every
     OPEN hand-back, any kind, late-cash member credit, and card refunds still
     owed (`openCardRefundOwedCents`, #4124; an appeal's from its claim's
-    commit, ALP-921, each slice marked with its refund on close, #5877), read under `lock(1)` and the Payment row. None moves `refundedAmountCents`. Edits and cancels exclude
+    commit, ALP-921; a door's close marks each slice's refund, #5877, ALP-1006), read under `lock(1)` and the Payment row. None moves `refundedAmountCents`. Edits and cancels exclude
     the cancellation's own task, whose reopen it caps (less `#4872`'s
     hold-back).
   - **Dismissal asks why** (`INV-PAY-175`), never "the club keeps it" (a
