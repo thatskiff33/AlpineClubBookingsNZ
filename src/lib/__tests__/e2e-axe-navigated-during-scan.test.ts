@@ -107,4 +107,23 @@ describe("auditSettledUrl", () => {
     });
     expect(outcome).toEqual({ closed: true });
   });
+
+  it("keeps a finished audit of a page that closed straight after it", async () => {
+    const page = fakePage("https://club.test/popup");
+    const outcome = await auditSettledUrl(page, async () => {
+      page.close();
+      return "serious violation at popup";
+    });
+    expect(outcome).toEqual({ url: "https://club.test/popup", result: "serious violation at popup" });
+  });
+
+  it("reports nothing for a page that moved and then closed", async () => {
+    const page = fakePage("https://club.test/a");
+    const outcome = await auditSettledUrl(page, async () => {
+      page.moveTo("https://club.test/b");
+      page.close();
+      return "result read across two pages";
+    });
+    expect(outcome).toEqual({ closed: true });
+  });
 });

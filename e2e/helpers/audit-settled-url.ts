@@ -20,6 +20,8 @@ type SettledAudit<R> =
 // old page and partly the new one, so that attempt is discarded, whether it
 // succeeded or threw, and the audit runs again at the new URL. A page still
 // moving after the last retry returns every URL it was seen on, ending at `url`.
+// A closed page returns `closed` only when there is nothing to keep: the audit
+// threw, or the page moved and cannot be audited again.
 export async function auditSettledUrl<R>(
   page: AuditedPage,
   audit: () => Promise<R>,
@@ -35,8 +37,12 @@ export async function auditSettledUrl<R>(
     } catch (error) {
       outcome = { url, error };
     }
+    const stayed = page.url() === url;
+    // A finished audit of the page it started on stands even if the page has
+    // closed since: what axe read was that page, whole.
+    if (stayed && "result" in outcome) return outcome;
     if (page.isClosed()) return { closed: true };
-    if (page.url() === url) return outcome;
+    if (stayed) return outcome;
   }
   const url = page.url();
   visited.push(url);
