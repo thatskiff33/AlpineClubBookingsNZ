@@ -20,7 +20,7 @@
 #
 #   git commit -m, and with --no-verify
 #   git merge --no-ff (a merge commit), and with --no-verify
-#   cherry-pick, revert, rebase
+#   cherry-pick, revert, rebase (its default merge backend)
 #
 # so a `pre-commit` or `pre-merge-commit` copy would add nothing.
 #
@@ -49,7 +49,9 @@
 #     so a commit picked from work under another address passes. With
 #     `cherry-pick -e`, or a conflicted pick finished with `git commit`, the
 #     hook does see the original author and refuses;
-#   * `git am` runs only the applypatch hooks, and `git commit-tree` runs none.
+#   * `git am` runs only the applypatch hooks, and so does `git rebase --apply`,
+#     which applies its commits with `git am` (measured: no run of this hook);
+#     `git commit-tree` runs none.
 #
 # THE RULE, `is_github_noreply_email` below, is the one definition of "a GitHub
 # noreply address" in this repository. `check-pr-commit-identity.sh` asks it
