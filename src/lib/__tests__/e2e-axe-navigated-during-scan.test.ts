@@ -126,4 +126,16 @@ describe("auditSettledUrl", () => {
     });
     expect(outcome).toEqual({ closed: true });
   });
+
+  it("does not audit again a page that moved off the web", async () => {
+    const page = fakePage("https://club.test/a");
+    let calls = 0;
+    const outcome = await auditSettledUrl(page, async () => {
+      calls += 1;
+      page.moveTo("about:blank");
+      return "result read across two pages";
+    });
+    expect(calls).toBe(1);
+    expect(outcome).toEqual({ url: "about:blank", notAuditable: true });
+  });
 });

@@ -4,7 +4,7 @@ import { test as base, expect, type Browser, type BrowserContext, type Locator, 
 import { accessibilityAllowlist } from "./accessibility-allowlist";
 import { TOAST_SELECTOR } from "./toast-selector";
 import { describeFailure, type AuditOrigin, type AxeFailureReport } from "./axe-failure-summary";
-import { auditSettledUrl, NAVIGATED_DURING_SCAN_RETRIES } from "./audit-settled-url";
+import { auditSettledUrl, isAuditableUrl, NAVIGATED_DURING_SCAN_RETRIES } from "./audit-settled-url";
 
 export { expect };
 // Named, not `export type *`: Semgrep's TypeScript parser skips that form, and
@@ -36,7 +36,7 @@ function auditOrigin(trigger: string): AuditOrigin {
 }
 
 async function scan(page: Page, origin: AuditOrigin) {
-  if (page.isClosed() || !/^https?:/.test(page.url())) return;
+  if (page.isClosed() || !isAuditableUrl(page.url())) return;
   const pending = pendingScans.get(page);
   if (pending) return pending;
   const audit = scanPage(page, origin);
@@ -128,7 +128,7 @@ async function scanPage(page: Page, origin: AuditOrigin) {
     await settleTitle(page);
     return analyzeSettledPage(page);
   });
-  if ("closed" in audit) return;
+  if ("closed" in audit || "notAuditable" in audit) return;
   if ("visited" in audit) {
     reports.push({
       url: audit.url,

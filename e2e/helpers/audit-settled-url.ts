@@ -6,12 +6,19 @@
 // moved during the previous attempt. A page still moving after that fails.
 export const NAVIGATED_DURING_SCAN_RETRIES = 2;
 
+// Only a web page is audited: not `about:blank`, a browser error page or a
+// `data:` document, whose pathname would name no page of the app.
+export function isAuditableUrl(url: string) {
+  return /^https?:/.test(url);
+}
+
 type AuditedPage = { url(): string; isClosed(): boolean };
 
 type SettledAudit<R> =
   | { url: string; result: R }
   | { url: string; error: unknown }
   | { closed: true }
+  | { url: string; notAuditable: true }
   | { url: string; visited: string[] };
 
 // Runs `audit` and keeps its outcome only if the page is still on the URL it
@@ -31,6 +38,8 @@ export async function auditSettledUrl<R>(
   for (let attempt = 0; attempt <= retries; attempt += 1) {
     const url = page.url();
     visited.push(url);
+    // Checked on every attempt: a page can move itself off the web mid-audit.
+    if (!isAuditableUrl(url)) return { url, notAuditable: true };
     let outcome: SettledAudit<R>;
     try {
       outcome = { url, result: await audit() };
