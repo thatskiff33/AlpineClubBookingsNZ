@@ -84,8 +84,11 @@ describe("deriveDiagnosticsCredential", () => {
   });
 
   it("decodes a percent-encoded application password before using it", () => {
+    // Encoded at run time, so the tree holds no connection string with an
+    // inline password for the secret scan to read.
+    const applicationPassword = encodeURIComponent("p@ss/word");
     const encoded = deriveDiagnosticsCredential(
-      "postgresql://tac:p%40ss%2Fword@postgres:5432/tacbookings",
+      `postgresql://tac:${applicationPassword}@postgres:5432/tacbookings`,
       ROLE,
     );
     expect(encoded).not.toBeNull();

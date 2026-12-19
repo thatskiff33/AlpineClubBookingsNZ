@@ -48,13 +48,15 @@ export function parseAiDiagnosticsProvisionNote(
   if (typeof value !== "string") return null;
   const match = PROVISION_NOTE_PATTERN.exec(value);
   if (!match) return null;
+  const [, atText, releaseText] = match;
+  if (atText === undefined || releaseText === undefined) return null;
   // A real instant, written the way `formatAiDiagnosticsProvisionNote` writes
   // one. `Date.parse` alone rolls 30 February forward to March, and the page's
   // own date formatting refuses such a value by throwing.
-  const at = new Date(match[1]);
-  if (Number.isNaN(at.getTime()) || at.toISOString() !== match[1]) return null;
+  const at = new Date(atText);
+  if (Number.isNaN(at.getTime()) || at.toISOString() !== atText) return null;
   return {
-    at: match[1],
-    release: match[2] === PROVISION_NOTE_UNKNOWN_RELEASE ? null : match[2],
+    at: atText,
+    release: releaseText === PROVISION_NOTE_UNKNOWN_RELEASE ? null : releaseText,
   };
 }
