@@ -13,17 +13,15 @@ schema = 1
 # setup, to another address; the worktree scope (`extensions.worktreeConfig`)
 # outranks the repository level, so that write no longer changes who commits.
 # Then `scripts/ci/commit-identity-hook.sh` is COPIED in as `prepare-commit-msg`
-# (the one hook git runs for every way a commit is made here; the script's
-# header has the table): it refuses any commit whose author or committer email
+# (the hook git runs for commit, merge, cherry-pick, revert and rebase; the
+# script's header has the table and the stated limits): it refuses any commit whose author or committer email
 # is not a GitHub noreply address, except the platform's own save of
 # uncommitted work, which goes through with a warning. A copy lives in
 # the hooks directory, so it keeps running after a later checkout of a branch
 # that lacks the file. If the tree setup runs in lacks the file, no hook is
 # installed: setup says so on stderr and carries on, because the worktree pin
 # above and the required CI check `check-pr-commit-identity.sh` still apply. A
-# failed copy or chmod still fails setup. Copies at `pre-commit` or
-# `pre-merge-commit` left by an earlier version of this setup are not touched:
-# setup never removes a hook it cannot prove is its own. The CI check catches whatever gets
+# failed copy or chmod still fails setup. The CI check catches whatever gets
 # past both.
 # `commit-identity-hook.test.ts` runs this block, up to the system
 # packages step, in a throwaway repository.
