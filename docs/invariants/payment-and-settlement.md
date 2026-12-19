@@ -1467,7 +1467,8 @@ one, check the other.
   - **Every other door**: `INV-PAY-130` (#4103).
   - Proven by `refused-card-refund-retry`, `payment-recovery`,
     `own-card-refund-outcome`, `booking-cancel`,
-    `admin-refund-request-review-route`, `refunds-and-credits-owed`,
+    `refund-request-card-refund` (an appeal's refusal re-plan, with
+    `appeal-card-refund-in-flight-cap.realdb`), `refunds-and-credits-owed`,
     `card-refund-failed-later`, `card-refund-paid-another-way-xero` and both
     `.realdb` twins.
 
