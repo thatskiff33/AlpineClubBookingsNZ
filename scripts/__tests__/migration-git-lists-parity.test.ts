@@ -242,6 +242,21 @@ const FIXTURES: Fixture[] = [
       base: ["20990101000000_old", '20990101120000_has"quote_base'],
     },
   },
+  {
+    // A newline must not split one path into two, the second looking like a
+    // migration of its own: a path holding a control character is never one.
+    name: "name holding a newline",
+    posixOnly: true,
+    build: (repo) => {
+      repo.addFile("20990101000000_old");
+      const base = repo.commit("base");
+      repo.addFile("20990102000000_a\nprisma/migrations/20990103000000_phantom");
+      repo.commit("branch");
+      repo.addFile("20990104000000_new\nline");
+      return base;
+    },
+    expected: { added: [], base: ["20990101000000_old"] },
+  },
 ];
 
 describe("migration lists: the shell and TypeScript copies agree", () => {

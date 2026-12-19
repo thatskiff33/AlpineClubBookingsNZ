@@ -28,11 +28,15 @@
 # migrations directory as git names it (empty when it is the top of the work
 # tree). A folder counts only through its own migration.sql, so a rollback.sql
 # or a stray file never reads as a migration. One definition for both lists taken
-# from git: what the change adds, and what the base already holds. Sorted by
-# byte (LC_ALL=C), as Prisma orders them, whatever locale the caller runs in.
+# from git: what the change adds, and what the base already holds. A path
+# holding a control character is never a migration: Prisma names hold none, and
+# a newline in one would otherwise split it into two lines here, the second
+# free to look like a migration of its own. Sorted by byte (LC_ALL=C), as Prisma
+# orders them, whatever locale the caller runs in.
 migration_names_from_paths() {
   awk -v prefix="$1" '
     $0 == "" { next }
+    /[\001-\037\177]/ { next }
     {
       rest = $0
       if (prefix != "") {
@@ -56,8 +60,9 @@ migration_names_from_paths() {
 # backslash in quotes with escapes, which migration_names_from_paths would not
 # recognise as lying under the migrations directory: the folder would drop out
 # of the list silently, and a list missing the base's newest migration reads as
-# a pass. Under -z git prints every path as it is. A folder name holding a
-# newline is still not listed.
+# a pass. Under -z git prints every path as it is. A newline inside a path is
+# turned into \001 first, so the path stays one line and
+# migration_names_from_paths drops it.
 #
 # git's own exit status is returned, whatever the caller's pipefail setting.
 #
@@ -67,7 +72,7 @@ git_migration_paths() {
   local subcommand="$1" listing
   shift
   listing="$(
-    git -C "$migrations_git_root" "$subcommand" -z "$@" ${migrations_prefix:+-- "$migrations_prefix"} | tr '\0' '\n'
+    git -C "$migrations_git_root" "$subcommand" -z "$@" ${migrations_prefix:+-- "$migrations_prefix"} | tr '\n\0' '\001\n'
     exit "${PIPESTATUS[0]}"
   )" || return
   [ -z "$listing" ] || printf '%s\n' "$listing"
@@ -95,7 +100,8 @@ added_migration_paths() {
 # own reason rather than an empty list: an empty added set reads as "this change
 # adds nothing", and an empty base as "nothing to sort after", and both of those
 # pass. On a failure it returns non-zero with migration_list_failure naming the
-# command that failed: ls-tree, ls-files or diff.
+# step that failed: ls-tree, ls-files or diff, or names when reading the folder
+# names out of the listings did.
 read_migration_lists() {
   local base_migration_paths untracked_paths tracked_added_paths
   base_migrations=""
@@ -115,8 +121,16 @@ read_migration_lists() {
   fi
   # No migrations on the base at all is a real answer: git exits zero and prints
   # nothing.
-  base_migrations="$(printf '%s\n' "$base_migration_paths" | migration_names_from_paths "$migrations_prefix")"
+  # Checked too: called as a condition, this function runs with set -e off, so a
+  # failing awk or sort would otherwise leave an empty list behind.
+  if ! base_migrations="$(printf '%s\n' "$base_migration_paths" | migration_names_from_paths "$migrations_prefix")"; then
+    migration_list_failure="names"
+    return 1
+  fi
   # Untracked files are included so a local run catches a new migration before
   # the commit that would carry it.
-  added_migrations="$(printf '%s\n%s\n' "$tracked_added_paths" "$untracked_paths" | migration_names_from_paths "$migrations_prefix")"
+  if ! added_migrations="$(printf '%s\n%s\n' "$tracked_added_paths" "$untracked_paths" | migration_names_from_paths "$migrations_prefix")"; then
+    migration_list_failure="names"
+    return 1
+  fi
 }

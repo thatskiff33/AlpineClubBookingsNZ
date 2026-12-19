@@ -432,8 +432,14 @@ else
       ls-files)
         same_release_base_failure "git could not list the untracked files under ${MIGRATIONS_DIR} (git ls-files failed), so the migrations this change adds are unknown." "run git status in this checkout and repair what it reports"
         ;;
-      *)
+      diff)
         same_release_base_failure "git could not compare this checkout with the merge base ${base_sha} (git diff failed), so the migrations this change adds are unknown." "run git diff ${base_sha} in this checkout and repair what it reports"
+        ;;
+      *)
+        # awk or sort failed on a listing git did return. Before the library,
+        # set -e ended the run at this point with no message of its own; it
+        # still does, rather than going on with an empty list.
+        exit 1
         ;;
     esac
   else

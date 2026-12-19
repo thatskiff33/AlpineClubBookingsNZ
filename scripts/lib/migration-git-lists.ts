@@ -17,6 +17,9 @@ import { execFileSync } from "node:child_process";
 /** The migrations directory as git names it: the pathspec and the prefix. */
 export const MIGRATIONS_GIT_PREFIX = "prisma/migrations/";
 
+// eslint-disable-next-line no-control-regex -- matching control characters is the point.
+const CONTROL_CHARACTER = /[\x01-\x1f\x7f]/;
+
 /**
  * git, asked for a list of paths under the migrations directory: the one way
  * this module asks, so each list is narrowed and spelled the same way.
@@ -44,12 +47,15 @@ function gitMigrationPaths(
 /**
  * The folder names of the migrations among a list of repository paths. A folder
  * counts only through its own `migration.sql`, so a `rollback.sql` or a stray
- * file never reads as a migration. Sorted, as Prisma orders them.
+ * file never reads as a migration. A path holding a control character is never
+ * one either: Prisma names hold none, and the shell twin reads paths one a line.
+ * Sorted, as Prisma orders them.
  */
 function migrationNamesFromPaths(paths: string[]): string[] {
   const names = new Set<string>();
   for (const filePath of paths) {
     if (!filePath.startsWith(MIGRATIONS_GIT_PREFIX)) continue;
+    if (CONTROL_CHARACTER.test(filePath)) continue;
     const rest = filePath.slice(MIGRATIONS_GIT_PREFIX.length);
     const slash = rest.indexOf("/");
     if (slash <= 0 || rest.slice(slash + 1) !== "migration.sql") continue;
