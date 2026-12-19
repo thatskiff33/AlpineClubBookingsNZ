@@ -19,7 +19,15 @@
  * - a throw: the slices made before it are marked on the row
  *   (`markPrePersistedRefundAttempt`) and the error recorded on it while it is
  *   still PENDING; the runner replays the rest under the same keys, so a refund
- *   Stripe made unrecorded is answered, never repeated.
+ *   Stripe made unrecorded is answered, never repeated;
+ * - no answer at all to a plan it sent (#4070): not a refund made. Nothing is
+ *   written; the row is left open for the runner, whose replay of the same
+ *   keys Stripe answers. This is the rule for every door, not one door's.
+ *
+ * The door names itself and the id its row's key is built from (`rowKeyOf`),
+ * never the key: the settle builds it with that door's own builder
+ * (`SETTLED_PRE_PERSISTED_DOORS`), so the close that marks because of `door`
+ * and the runner that marks because of the key's prefix always agree.
  *
  * Never throws: a write lost here leaves the row open, and the runner replays
  * the same keys. The door says what it tells the member from the outcome.
@@ -42,6 +50,7 @@ import {
   type RefundAttempt,
   type RefusedCardRefundError,
   refundSliceCents,
+  SETTLED_PRE_PERSISTED_DOORS,
   type SettledPrePersistedDoor,
 } from "@/lib/refused-card-refund-retry";
 
@@ -56,7 +65,8 @@ type CloseRow = typeof closePrePersistedRefundRow;
  *   (true moved, false lost and reported, null failed and left to the runner);
  * - `refused`: Stripe refused a slice, the row is kept owed;
  * - `threw`: the attempt threw, the row is left to the runner's replay;
- * - `unsettled`: the settle's own writes failed (logged); the row is left open.
+ * - `unsettled`: Stripe answered nothing, or the settle's own writes failed
+ *   (logged); the row is left open for the runner.
  */
 export type PrePersistedRefundSettle =
   | { outcome: "made"; closed: boolean | null }
@@ -67,7 +77,7 @@ export type PrePersistedRefundSettle =
 export async function settlePrePersistedCardRefundRow({
   door,
   bookingId,
-  idempotencyKey,
+  rowKeyOf,
   plan,
   attempt,
   format,
@@ -75,14 +85,14 @@ export async function settlePrePersistedCardRefundRow({
   context,
   closeRow = closePrePersistedRefundRow,
   close = (write) => write(prisma),
-  recordInlineError = (message) => recordPrePersistedRefundInlineError({ idempotencyKey, message }),
+  recordInlineError,
   recordRefusal = false,
 }: {
-  /** Only a door the runner marks the same way (`SETTLED_PRE_PERSISTED_DOOR_PREFIXES`). */
+  /** Only a door the runner marks the same way (`SETTLED_PRE_PERSISTED_DOORS`). */
   door: SettledPrePersistedDoor;
   bookingId: string;
-  /** The pre-persisted row's own key. */
-  idempotencyKey: string;
+  /** The id the door's row key is built from: the request's (appeal), the booking's (cancellation), the edit's (edit). */
+  rowKeyOf: string;
   /** The plan the inline attempt sent: the plan the row holds. */
   plan: ReadonlyArray<RefundAllocationSlice>;
   attempt: RefundAttempt;
@@ -98,12 +108,18 @@ export async function settlePrePersistedCardRefundRow({
    * event with it (`closeRefundRowRecordingEvent`). Says whether the row moved.
    */
   close?: (write: (store: SettleStore) => Promise<boolean>) => Promise<boolean>;
-  /** Records why the inline attempt failed on the row while it is still PENDING. */
+  /** Records why the inline attempt failed on the row while it is still PENDING; the shared recorder unless the door has its own. */
   recordInlineError?: (message: string) => Promise<unknown>;
   /** The cancellation records a refusal's message as its inline error too, as it always has. */
   recordRefusal?: boolean;
 }): Promise<PrePersistedRefundSettle> {
+  const idempotencyKey = SETTLED_PRE_PERSISTED_DOORS[door].rowKey(rowKeyOf);
   const log = { ...context, door, bookingId, idempotencyKey };
+  if ("refunds" in attempt && attempt.refunds.length === 0 && plan.length > 0) {
+    // #4070, ALP-1006 fix round (`INV-SSOT`): no answer is not a refund made - never closed, nothing marked.
+    logger.warn(log, `Stripe gave no answer to ${PRE_PERSISTED_REFUND_DOORS[door].name}'s card refund; its recovery row is left open for the runner's replay`);
+    return { outcome: "unsettled" };
+  }
   try {
     const refused = await keepRefusedPrePersistedRefundOwed({ bookingId, idempotencyKey, plan, attempt, format });
     if ("error" in attempt) {
@@ -129,7 +145,7 @@ export async function settlePrePersistedCardRefundRow({
 
   async function recordError(message: string): Promise<void> {
     try {
-      await recordInlineError(message);
+      await (recordInlineError ? recordInlineError(message) : recordPrePersistedRefundInlineError({ idempotencyKey, message }));
     } catch (err) {
       logger.error({ err, ...log }, `Failed to record ${PRE_PERSISTED_REFUND_DOORS[door].name}'s inline card refund failure on its recovery row`);
     }

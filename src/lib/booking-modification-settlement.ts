@@ -39,7 +39,6 @@ import type { BookingModifiedRefundDestination } from "@/lib/booking-modified-em
 import {
   buildAdditionalIntentRecoveryIdempotencyKey,
   buildBookingModificationRefundStripeKeyPrefix,
-  buildBookingModificationRefundRecoveryIdempotencyKey,
   type BookingModificationRefundDoor,
   bookingModificationRefundReasonForKeyPrefix,
   buildBookingModificationRefundMetadata,
@@ -302,7 +301,6 @@ export async function executeBookingModificationRefund({
     return { stripeRefundId: undefined, refundDestination: "own_card_pending" };
   }
   const stripeKeyPrefix = buildBookingModificationRefundStripeKeyPrefix(door, bookingId, result.bookingModificationId);
-  const idempotencyKey = buildBookingModificationRefundRecoveryIdempotencyKey(result.bookingModificationId);
   const paymentId = result.paymentId;
   let attempt: RefundAttempt;
   try {
@@ -318,18 +316,18 @@ export async function executeBookingModificationRefund({
   } catch (err) {
     attempt = { error: err };
   }
-  // #4070: no answer from Stripe is not a refund made: the row is left open for the runner, unsettled.
-  if ("refunds" in attempt && attempt.refunds.length === 0) return { stripeRefundId: undefined, refundDestination: "own_card_pending" };
   // ALP-1006 (`INV-SSOT`): the one settle every pre-persisted door shares - closed on the plan sent with each slice
   // marked with its refund, kept owed on a refusal, and on a throw the made slices marked and the error recorded.
   const settled = await settlePrePersistedCardRefundRow({
-    door: "booking-modification", bookingId, idempotencyKey, plan, attempt, format,
+    door: "booking-modification", bookingId, rowKeyOf: result.bookingModificationId, plan, attempt, format,
     amountCents: result.pendingRefundAmountCents, context: { paymentId, bookingModificationId: result.bookingModificationId },
     closeRow: markBookingModificationRefundRecoverySucceeded,
   });
   // `own` only when Stripe's answer says it was made (`ownCardRefundMade`), whatever became of the row's close.
   if ("refunds" in attempt && ownCardRefundMade(attempt.refunds)) return { stripeRefundId: attempt.refunds[0]?.refundId, refundDestination: "own" };
-  logger.error({ err: "error" in attempt ? attempt.error : settled.outcome === "refused" ? settled.refused : undefined, bookingId, amountCents: result.pendingRefundAmountCents }, failureMessage);
+  // A throw or a refusal is the door's failure; no answer at all is the settle's to log (it leaves the row open).
+  const err = "error" in attempt ? attempt.error : settled.outcome === "refused" ? settled.refused : null;
+  if (err) logger.error({ err, bookingId, amountCents: result.pendingRefundAmountCents }, failureMessage);
   return { stripeRefundId: undefined, refundDestination: "own_card_pending" };
 }
 

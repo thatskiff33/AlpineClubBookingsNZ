@@ -2929,7 +2929,7 @@ describe("cancelBooking credit refunds", () => {
     // A thrown call, or (#4083, `INV-PAY-128`) a refund Stripe refused, records
     // an inline error and leaves the pre-persisted recovery operation open; the
     // cancel queues nothing new, the debt committed with the claim.
-    it.each(OWN_CARD_REFUND_STATES)("$label", async ({ answer, rowOpen, destination }) => {
+    it.each(OWN_CARD_REFUND_STATES)("$label", async ({ answer, rowOpen, inlineError, destination }) => {
       primeOwnCardRefund(mocks.refundPaymentTransactions, answer);
       const method = destination === "own" ? "card" : "card_pending";
 
@@ -2947,7 +2947,7 @@ describe("cancelBooking credit refunds", () => {
       expect(mocks.logAudit).toHaveBeenCalledWith(
         expect.objectContaining({ metadata: expect.objectContaining({ refundMethod: "card" }) }),
       );
-      expect(mocks.recordBookingCancellationRefundRecoveryInlineError).toHaveBeenCalledTimes(rowOpen ? 1 : 0);
+      expect(mocks.recordBookingCancellationRefundRecoveryInlineError).toHaveBeenCalledTimes(inlineError ? 1 : 0);
       expect(mocks.markBookingCancellationRefundRecoverySucceeded).toHaveBeenCalledTimes(rowOpen ? 0 : 1);
       // #4145: REFUNDED only with the close that recorded the refund made; one
       // still owed is the runner's to record when its close moves the row.

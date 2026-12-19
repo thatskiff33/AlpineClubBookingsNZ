@@ -48,6 +48,9 @@ import { UNTOUCHED_PRE_PERSISTED_ROW } from "@/lib/payment-recovery-constants";
 import {
   BOOKING_CANCELLATION_REFUND_RECOVERY_PREFIX,
   BOOKING_MODIFICATION_REFUND_RECOVERY_PREFIX,
+  buildBookingCancellationRefundIdempotencyKey,
+  buildBookingModificationRefundRecoveryIdempotencyKey,
+  buildRefundRequestRefundRecoveryIdempotencyKey,
   nextRefusedRefundKeySuffix,
   REFUND_REQUEST_REFUND_RECOVERY_PREFIX,
 } from "@/lib/payment-recovery-keys";
@@ -537,7 +540,10 @@ async function markResentSlices(
   operation: Pick<PaymentRecoveryOperation, "id" | "idempotencyKey">,
   plan: ReadonlyArray<RefundAllocationSlice>,
   answered: ReadonlyArray<AnsweredRefund>,
-  /** #5877 review M1, ALP-1006: a row whose door marks every slice it made on close does so here too (`marksEveryMadeSlice`). */
+  /**
+   * #5877 review M1, ALP-1006: a settled door's row (`isSettledPrePersistedDoorKey`) - its door marks every slice it
+   * made on close, so this marks every slice too, and a mark that loses to that close is the expected race.
+   */
   everyMade = false,
 ): Promise<void> {
   const resent = plan.map((slice) => !slice.madeRefundId && (everyMade || cardRefundSliceFailedRefundIds(operation, slice).length > 0));
@@ -553,7 +559,9 @@ async function markResentSlices(
     data: { allocationPlan: marked as unknown as Prisma.InputJsonValue },
   });
   if (written.count !== 1) {
-    logger.warn(
+    // ALP-1006 fix round: on a settled door's row the door's close, fenced on the plan it sent and not on this claim,
+    // can mark and close the row while this attempt holds it - expected, so debug. Elsewhere it is worth a warning.
+    logger[everyMade ? "debug" : "warn"](
       { operationId: operation.id },
       "A card refund slice this attempt made was not marked: the row's plan changed since this attempt read it - its door's close or another attempt marked it, or a failure re-planned it for its next replay to mark (#4312, ALP-1006)",
     );
@@ -578,32 +586,39 @@ async function moveRefusedSlicesOrMarkResent(
 
 /**
  * #5877 review M1, ALP-1006 (`INV-SSOT`): THE DOORS THAT SETTLE THROUGH
- * `settlePrePersistedCardRefundRow`, each with its row's key prefix - an
- * approved appeal's, the cancellation's and a booking edit's own-card refund.
- * Their close marks every slice it made, and so does the runner's success on
- * their rows (`marksEveryMadeSlice`), so whichever closes the row, its refund
- * fills its own slice and never a newer row's of the same charge and amount
- * (`attributeRecordedRefunds`). The settle takes only these doors, so a door
- * moved onto it is added here, and the runner marks its rows too. The other
- * doors' rows are marked only for a re-send (`markResentSlices`).
+ * `settlePrePersistedCardRefundRow` - an approved appeal's, the cancellation's
+ * and a booking edit's own-card refund - each with its row's key prefix and
+ * the builder of its row's key. Their close marks every slice it made, and so
+ * does the runner's success on their rows (`isSettledPrePersistedDoorKey`), so
+ * whichever closes the row, its refund fills its own slice and never a newer
+ * row's of the same charge and amount (`attributeRecordedRefunds`).
+ *
+ * The settle takes a door from this list and the id its key is built from,
+ * never a key: it builds the key with the door's own `rowKey`, which spells it
+ * under the door's own `prefix`. So the door the close marks for and the
+ * prefix the runner marks by cannot disagree. A door moved onto the settle is
+ * added here, and the runner marks its rows too; the other doors' rows are
+ * marked only for a re-send (`markResentSlices`), and their callers of
+ * `closeDoorRow` are pinned (`pre-persisted-door-close-census.test.ts`).
  */
-export const SETTLED_PRE_PERSISTED_DOOR_PREFIXES = {
-  "refund-request": REFUND_REQUEST_REFUND_RECOVERY_PREFIX,
-  cancellation: BOOKING_CANCELLATION_REFUND_RECOVERY_PREFIX,
-  "booking-modification": BOOKING_MODIFICATION_REFUND_RECOVERY_PREFIX,
-} as const satisfies Partial<Record<PrePersistedRefundDoor, string>>;
+export const SETTLED_PRE_PERSISTED_DOORS = {
+  "refund-request": { prefix: REFUND_REQUEST_REFUND_RECOVERY_PREFIX, rowKey: buildRefundRequestRefundRecoveryIdempotencyKey },
+  cancellation: { prefix: BOOKING_CANCELLATION_REFUND_RECOVERY_PREFIX, rowKey: buildBookingCancellationRefundIdempotencyKey },
+  "booking-modification": { prefix: BOOKING_MODIFICATION_REFUND_RECOVERY_PREFIX, rowKey: buildBookingModificationRefundRecoveryIdempotencyKey },
+} as const satisfies Partial<Record<PrePersistedRefundDoor, { prefix: string; rowKey: (id: string) => string }>>;
 
-export type SettledPrePersistedDoor = keyof typeof SETTLED_PRE_PERSISTED_DOOR_PREFIXES;
+export type SettledPrePersistedDoor = keyof typeof SETTLED_PRE_PERSISTED_DOORS;
 
-function marksEveryMadeSlice(idempotencyKey: string): boolean {
-  return Object.values(SETTLED_PRE_PERSISTED_DOOR_PREFIXES).some((prefix) => idempotencyKey.startsWith(prefix));
+/** Is this a settled door's row (`SETTLED_PRE_PERSISTED_DOORS`)? Its made slices are all marked, and its door's close can win a race with the runner. */
+export function isSettledPrePersistedDoorKey(idempotencyKey: string): boolean {
+  return Object.values(SETTLED_PRE_PERSISTED_DOORS).some(({ prefix }) => idempotencyKey.startsWith(prefix));
 }
 
 /**
  * The recovery runner's refund of a frozen plan. Returns when Stripe made every
  * slice, each slice sent for a failed refund - and, on an approved appeal's,
  * a cancellation's or an edit's row, every slice (#5877 review M1, ALP-1006,
- * `marksEveryMadeSlice`) - marked with the refund it made
+ * `isSettledPrePersistedDoorKey`) - marked with the refund it made
  * (`markResentSlices`); otherwise moves what it refused to fresh keys and throws, so the
  * attempt fails and is retried (or, retries spent, dies owed).
  *
@@ -661,7 +676,7 @@ export async function refundPlanOrRetryRefusals({
     // unmarked, which is the attribution defect M1 fixed. The runner's next attempt runs the resend preflight
     // (`checkCardRefundResend`) before any send: it lists the charge's refunds and marks one found under the
     // slice's key, and a marked slice is not sent again.
-    await markResentSlices(operation, plan, answered, marksEveryMadeSlice(operation.idempotencyKey));
+    await markResentSlices(operation, plan, answered, isSettledPrePersistedDoorKey(operation.idempotencyKey));
     return plan[0]?.madeRefundId ?? answered[0]?.refundId ?? null;
   }
   await alertIfFirst(await moveRefusedSlicesOrMarkResent(operation, plan, answered), answered);

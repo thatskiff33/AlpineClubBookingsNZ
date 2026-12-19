@@ -25,7 +25,6 @@
  */
 import type { ClubFormat } from "@/lib/club-format";
 import logger from "@/lib/logger";
-import { buildRefundRequestRefundRecoveryIdempotencyKey } from "@/lib/payment-recovery-keys";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
 import { settlePrePersistedCardRefundRow } from "@/lib/pre-persisted-refund-settle";
 import type { InlineRefundRead, RefundAttempt } from "@/lib/refused-card-refund-retry";
@@ -86,7 +85,7 @@ export async function settleRefundRequestCardRefundRow({
   const settled = await settlePrePersistedCardRefundRow({
     door: "refund-request",
     bookingId,
-    idempotencyKey: buildRefundRequestRefundRecoveryIdempotencyKey(refundRequestId),
+    rowKeyOf: refundRequestId,
     plan,
     attempt,
     format,

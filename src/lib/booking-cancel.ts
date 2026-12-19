@@ -78,7 +78,7 @@ import {
   organiserChildRefundMade,
   reserveOrganiserChildRefund,
 } from "@/lib/organiser-child-refund";
-import { buildBookingCancellationRefundIdempotencyKey, buildOrganiserChildCancellationRefundKey } from "@/lib/payment-recovery-keys";
+import { buildOrganiserChildCancellationRefundKey } from "@/lib/payment-recovery-keys";
 import { releaseBookingPromoRedemptions } from "@/lib/promo";
 import {
   RELEASE_ADMIN_CAPACITY_HOLD_UPDATE,
@@ -2404,7 +2404,7 @@ async function performBookingCancellation(
       // Stripe refused is still owed, re-planned on a fresh key; #4103/#4104:
       // a throw marks the slices made before it.
       const settled = await settlePrePersistedCardRefundRow({
-        door: "cancellation", bookingId, idempotencyKey: buildBookingCancellationRefundIdempotencyKey(bookingId),
+        door: "cancellation", bookingId, rowKeyOf: bookingId,
         plan: cardRefundPlan, attempt, format, amountCents: plannedCardRefundCents, context: { paymentId },
         closeRow: markBookingCancellationRefundRecoverySucceeded,
         close: (write) => closeRefundRowRecordingEvent({
