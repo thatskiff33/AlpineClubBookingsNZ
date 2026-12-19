@@ -54,9 +54,14 @@ import {
   BOOKING_MESSAGE_DEFINITION_BY_KEY,
   EMAIL_TEMPLATE_PAYMENT_INSTRUCTIONS_WEBSITE_ONLY,
 } from "@/lib/booking-message-definitions";
+import * as bookingMessageDefinitions from "@/lib/booking-message-definitions";
+import * as bookingMessageSettings from "@/lib/booking-message-settings";
 import { EMAIL_TOKENS_RENDERING_BOOKING_MESSAGES } from "@/lib/credit-release-bank-transfer";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { escapeRegExp } from "@/lib/escape-regexp";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
+import { stripComments } from "@/lib/__tests__/support/strip-comments";
 import { MCP_PRINCIPAL_HEADER } from "@/lib/mcp/principal";
 import { NextRequest } from "next/server";
 import { findMcpAction } from "@/lib/mcp/catalogue";
@@ -289,29 +294,211 @@ describe("templates printing the club's bank-transfer instructions (ALP-724)", (
     expect(response.status).not.toBe(403);
   });
 
-  // The one case here that reads every file under src/lib, so it carries the shared census budget.
-  it("finds every lib module that renders a booking message, so a new email token built from one is declared", { timeout: CENSUS_TIMEOUT_MS }, () => {
+  it("classifies every runtime export of the booking-message modules as wording or not", () => {
+    expect(unclassifiedBookingMessageExports()).toEqual([]);
+    expect(missingClassifiedBookingMessageExports()).toEqual([]);
+  });
+
+  // Walks every production file under src/, so it carries the shared census budget.
+  it("finds every module that reads or renders booking-message wording, so a new email token built from one is declared", { timeout: CENSUS_TIMEOUT_MS }, () => {
     // A module reading or rendering booking-message wording outside the booking-message modules
     // could put it into an email token. Each such token must sit in
     // EMAIL_TOKENS_RENDERING_BOOKING_MESSAGES, or the refusal above cannot see it.
-    const libRoot = join(process.cwd(), "src/lib");
-    const readers: string[] = [];
-    const walk = (dir: string) => {
-      for (const name of readdirSync(dir)) {
-        const path = join(dir, name);
-        if (statSync(path).isDirectory()) {
-          if (name !== "__tests__") walk(path);
-        } else if (/\.tsx?$/.test(name) && /\b(renderBookingMessageTemplate|loadPublicBookingMessages)\(/.test(readFileSync(path, "utf8"))) {
-          readers.push(relative(libRoot, path));
-        }
-      }
-    };
-    walk(libRoot);
-    expect(readers.sort()).toEqual([
-      "booking-message-definitions.ts",
-      "booking-message-settings.ts",
-      // Declares `bankTransferNote` in EMAIL_TOKENS_RENDERING_BOOKING_MESSAGES.
-      "credit-release-bank-transfer.ts",
-    ]);
+    // After comment-strip, intended hits are value imports, calls, aliases, re-exports, and
+    // identifier string literals (fail closed). Type-only imports of these function names would
+    // also hit; none exist today. Comments are not hits.
+    const readers = findBookingMessageWordingReaders(join(process.cwd(), "src"), "src");
+    expect(censusMismatches(readers)).toEqual({ undeclared: [], missing: [], staleAllowList: [] });
+  });
+
+  it("fails the census when a fixture module loads a flagged message through loadEffectiveBookingMessages", { timeout: CENSUS_TIMEOUT_MS }, () => {
+    const fixtureRoot = mkdtempSync(join(tmpdir(), "booking-message-census-"));
+    try {
+      writeFileSync(
+        join(fixtureRoot, "credit-released-payment-request-token.ts"),
+        [
+          'import { loadEffectiveBookingMessages } from "@/lib/booking-message-settings";',
+          "",
+          "export async function creditReleasedPaymentRequestTokens() {",
+          "  const messages = await loadEffectiveBookingMessages();",
+          '  const instructions = messages.find((message) => message.key === "paymentRequest.bankTransfer.instructions");',
+          '  return { bankTransferNote: instructions?.bodyText ?? "" };',
+          "}",
+          "",
+        ].join("\n"),
+      );
+      const readers = findBookingMessageWordingReaders(fixtureRoot);
+      expect(readers).toEqual(["credit-released-payment-request-token.ts"]);
+      expect(censusMismatches(readers).undeclared).toEqual(["credit-released-payment-request-token.ts"]);
+    } finally {
+      rmSync(fixtureRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("treats an alias of loadEffectiveBookingMessages as a wording reader", { timeout: CENSUS_TIMEOUT_MS }, () => {
+    const fixtureRoot = mkdtempSync(join(tmpdir(), "booking-message-census-alias-"));
+    try {
+      writeFileSync(
+        join(fixtureRoot, "alias-reader.ts"),
+        [
+          'import { loadEffectiveBookingMessages } from "@/lib/booking-message-settings";',
+          "const load = loadEffectiveBookingMessages;",
+          "export { load };",
+          "",
+        ].join("\n"),
+      );
+      expect(findBookingMessageWordingReaders(fixtureRoot)).toEqual(["alias-reader.ts"]);
+    } finally {
+      rmSync(fixtureRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("treats a re-export of loadEffectiveBookingMessages as a wording reader", { timeout: CENSUS_TIMEOUT_MS }, () => {
+    const fixtureRoot = mkdtempSync(join(tmpdir(), "booking-message-census-reexport-"));
+    try {
+      writeFileSync(
+        join(fixtureRoot, "reexport-reader.ts"),
+        'export { loadEffectiveBookingMessages } from "@/lib/booking-message-settings";\n',
+      );
+      expect(findBookingMessageWordingReaders(fixtureRoot)).toEqual(["reexport-reader.ts"]);
+    } finally {
+      rmSync(fixtureRoot, { recursive: true, force: true });
+    }
   });
 });
+
+/**
+ * Runtime exports that return or render booking-message wording. The matcher is
+ * built from this set (`INV-SSOT`): a new wording export fails classification
+ * until it is named here, and a stale name fails until it is removed.
+ */
+const WORDING_EXPORTS = [
+  "loadEffectiveBookingMessages",
+  "loadPublicBookingMessages",
+  "getDefaultBookingMessages",
+  "renderBookingMessageTemplate",
+  "renderClientBookingMessage",
+] as const;
+
+/**
+ * Runtime exports that do not carry message wording: merge values, validators,
+ * constants and refusal strings. Types are erased, so they never appear here.
+ */
+const NOT_WORDING_EXPORTS = [
+  "BOOKING_MESSAGE_KEYS",
+  "BOOKING_MESSAGE_DEFINITIONS",
+  "BOOKING_PAYMENT_INSTRUCTIONS_WEBSITE_ONLY",
+  "EMAIL_TEMPLATE_PAYMENT_INSTRUCTIONS_WEBSITE_ONLY",
+  "BOOKING_MESSAGE_DEFINITION_BY_KEY",
+  "extractBookingMessageTokens",
+  "validateBookingMessageContent",
+  "buildBookingMessageGlobalData",
+  "buildSampleBookingMessageData",
+] as const;
+
+const HOME_MODULES = [
+  "src/lib/booking-message-definitions.ts",
+  "src/lib/booking-message-settings.ts",
+] as const;
+
+const DECLARED_TOKEN_BUILDERS = [
+  // Declares `bankTransferNote` in EMAIL_TOKENS_RENDERING_BOOKING_MESSAGES.
+  "src/lib/credit-release-bank-transfer.ts",
+] as const;
+
+/**
+ * Readers that load or render booking-message wording without building an email
+ * `templateData`. Each reason states what the file does with the wording. A
+ * stale entry fails the census.
+ */
+const NOT_EMAIL_TOKEN_READERS: Readonly<Record<string, string>> = {
+  "src/app/api/admin/booking-messages/route.ts":
+    "GET returns loadEffectiveBookingMessages() as JSON for the editor and list_booking_message_wording. Builds no email templateData.",
+  "src/app/api/admin/booking-messages/preview/route.ts":
+    "Renders the request draft with sample data into { rendered } JSON. Builds no email templateData.",
+  "src/app/api/booking-messages/route.ts":
+    "Returns public bodies and club tokens as JSON for the UI and get_booking_messages. Builds no email templateData.",
+  "src/app/(authenticated)/bookings/[id]/page.tsx":
+    "Loads the map and passes it to page renderers and BookingStatusSection. Builds no email templateData.",
+  "src/app/(authenticated)/bookings/[id]/_lib/booking-detail-messages.ts":
+    "Renders five member-page strings; booking-payment-cards.tsx and booking-status-banners.tsx put them on screen. Builds no email templateData.",
+  "src/app/(public)/pay/[token]/page.tsx":
+    "Renders the payment-link sentence into a <p>. Builds no email templateData.",
+  "src/app/(authenticated)/book/_hooks/use-booking-wizard.ts":
+    "Renders three payment-method descriptions for the wizard. Builds no email templateData.",
+  "src/app/(website-dynamic)/join/[code]/member-group-join-panel.tsx":
+    "Renders join and pay copy into JSX. Builds no email templateData.",
+  "src/components/group-booking/organiser-group-booking-card.tsx":
+    "Renders invoice-sent and internet-banking copy into JSX. Builds no email templateData.",
+  "src/components/switch-to-internet-banking-button.tsx":
+    "Default confirm-dialog sentence for the button. Builds no email templateData.",
+};
+
+function runtimeBookingMessageExports(): string[] {
+  return [...Object.keys(bookingMessageDefinitions), ...Object.keys(bookingMessageSettings)].sort();
+}
+
+function classifiedBookingMessageExports(): Set<string> {
+  return new Set<string>([...WORDING_EXPORTS, ...NOT_WORDING_EXPORTS]);
+}
+
+function unclassifiedBookingMessageExports(): string[] {
+  const classified = classifiedBookingMessageExports();
+  return runtimeBookingMessageExports().filter((name) => !classified.has(name));
+}
+
+function missingClassifiedBookingMessageExports(): string[] {
+  const runtime = new Set(runtimeBookingMessageExports());
+  return [...classifiedBookingMessageExports()].filter((name) => !runtime.has(name)).sort();
+}
+
+function wordingExportMatcher(): RegExp {
+  return new RegExp(`\\b(${WORDING_EXPORTS.map(escapeRegExp).join("|")})\\b`);
+}
+
+function isScannedSourceFile(name: string): boolean {
+  return /\.tsx?$/.test(name) && !/\.(?:test|spec)\.tsx?$/.test(name);
+}
+
+function posixRelative(root: string, path: string): string {
+  return relative(root, path).split("\\").join("/");
+}
+
+function findBookingMessageWordingReaders(root: string, pathPrefix = ""): string[] {
+  const matcher = wordingExportMatcher();
+  const readers: string[] = [];
+  const walk = (dir: string) => {
+    for (const name of readdirSync(dir)) {
+      const path = join(dir, name);
+      if (statSync(path).isDirectory()) {
+        if (name !== "__tests__") walk(path);
+      } else if (isScannedSourceFile(name) && matcher.test(stripComments(readFileSync(path, "utf8")))) {
+        const relativePath = posixRelative(root, path);
+        readers.push(pathPrefix ? `${pathPrefix}/${relativePath}` : relativePath);
+      }
+    }
+  };
+  walk(root);
+  return readers.sort();
+}
+
+function declaredWordingReaders(): Set<string> {
+  return new Set<string>([...HOME_MODULES, ...DECLARED_TOKEN_BUILDERS, ...Object.keys(NOT_EMAIL_TOKEN_READERS)]);
+}
+
+function censusMismatches(readers: readonly string[]): {
+  undeclared: string[];
+  missing: string[];
+  staleAllowList: string[];
+} {
+  const declared = declaredWordingReaders();
+  const found = new Set(readers);
+  return {
+    undeclared: readers.filter((reader) => !declared.has(reader)),
+    missing: [...declared].filter((reader) => !found.has(reader)).sort(),
+    staleAllowList: Object.entries(NOT_EMAIL_TOKEN_READERS)
+      .filter(([path, reason]) => reason.trim() === "" || !found.has(path))
+      .map(([path]) => path)
+      .sort(),
+  };
+}
