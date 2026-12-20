@@ -63,7 +63,7 @@ vi.mock("@/lib/booking-ledger-cancellation-sync", () => cancellationLedger);
 // #5604: a June club. The process cache is never seeded, so it still says
 // March; the month resolved before the transaction is what hosting must get.
 vi.mock("@/lib/financial-year-server", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/financial-year-server")>()),
+  ...((await importOriginal()) as typeof import("@/lib/financial-year-server")),
   clubFinancialYearEndMonth: vi.fn(async () => 6),
   refreshFinancialYearConfig: vi.fn(async () => 6),
 }));

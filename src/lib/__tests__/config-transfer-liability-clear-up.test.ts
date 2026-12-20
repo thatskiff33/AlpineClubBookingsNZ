@@ -16,7 +16,7 @@ vi.mock("@/lib/club-time-zone-runtime", () => ({
 }));
 // #5604: a June club, resolved without touching the process cache (still March).
 vi.mock("@/lib/financial-year-server", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/financial-year-server")>()),
+  ...((await importOriginal()) as typeof import("@/lib/financial-year-server")),
   refreshFinancialYearConfig: async () => 6,
 }));
 

@@ -17,7 +17,7 @@ vi.mock("@/lib/require-recent-auth", () => ({
 // cache, which stays at March, as on a worker that has resolved nothing.
 const juneYearEnd = vi.hoisted(() => ({ on: false }));
 vi.mock("@/lib/financial-year-server", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/financial-year-server")>();
+  const actual = (await importOriginal()) as typeof import("@/lib/financial-year-server");
   return {
     ...actual,
     clubCurrentSeason: async (...args: Parameters<typeof actual.clubCurrentSeason>) =>
