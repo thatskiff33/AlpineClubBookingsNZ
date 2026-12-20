@@ -91,8 +91,8 @@ gate reads. Wave 3 compacted the eleven `INV-ADDPAY` rows: four reached 300 and
 left, and `INV-ADDPAY-017`, `-023`, `-034`, `-036`, `-037`, `-038` and `-039`
 keep their rows at their new counts, as #4990's wave rule allows for an entry a
 wave cannot finish. Whether any of the seven becomes an approved exception is a
-later owner decision; wave 3 proposes none. The table now holds 71 rows and
-42,541 words.
+later owner decision; wave 3 proposes none. The table then held 71 rows and
+42,541 words; it holds 42,540 since `INV-ADDPAY-036` lost one (#4990).
 
 | ID | Words |
 | --- | ---: |
@@ -112,7 +112,7 @@ later owner decision; wave 3 proposes none. The table now holds 71 rows and
 | `INV-OPS-012` | 1198 |
 | `INV-PAY-047` | 1160 |
 | `INV-MOD-055` | 1002 |
-| `INV-ADDPAY-036` | 622 |
+| `INV-ADDPAY-036` | 621 |
 | `INV-SSOT-003` | 920 |
 | `INV-ADDPAY-038` | 568 |
 | `INV-CONFIG-002` | 874 |
