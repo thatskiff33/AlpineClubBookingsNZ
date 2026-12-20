@@ -3,13 +3,14 @@
 
 import { isMainModule } from "./lib/is-main-module.mjs";
 import { STALE_HOURS, collectReservations, staleReservations } from "./lib/lane-reservations.mjs";
+import { REPOSITORY_SLUG } from "./lib/repository.mjs";
 
 // The parsing, stale rule and GitHub reads live in `lib/lane-reservations.mjs`,
 // shared with the status board (#4464); re-exported for this tool's own suite.
 export { collectReservations, staleReservations };
 
 async function main() {
-  const repo = process.argv[2] ?? "thatskiff33/AlpineClubBookingsNZ";
+  const repo = process.argv[2] ?? REPOSITORY_SLUG;
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || process.argv.length > 3) {
     throw new Error("Usage: pnpm run lanes:stale [owner/repo]");
   }
