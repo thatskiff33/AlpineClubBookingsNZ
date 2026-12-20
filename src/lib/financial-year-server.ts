@@ -92,7 +92,6 @@ export async function clubFinancialYearEndMonthForLayout(
     if (month !== TIMED_OUT) return month;
     // Keep the abandoned read from surfacing as an unhandled rejection.
     live.catch(() => undefined);
-    // eslint-disable-next-line no-restricted-syntax -- #5604: the layout's bounded-wait exception above
     const fallback = getFinancialYearEndMonth();
     logger.warn(
       { waitMs, fallbackMonth: fallback },
@@ -100,7 +99,6 @@ export async function clubFinancialYearEndMonthForLayout(
     );
     return fallback;
   } catch (err) {
-    // eslint-disable-next-line no-restricted-syntax -- #5604: the layout's bounded-wait exception above
     const fallback = getFinancialYearEndMonth();
     logger.warn(
       { err, fallbackMonth: fallback },

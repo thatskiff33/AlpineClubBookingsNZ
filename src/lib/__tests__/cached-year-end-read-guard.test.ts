@@ -62,7 +62,7 @@ async function messagesFor(code: string, file: string): Promise<string[]> {
     .flatMap((result) => result.messages)
     .filter(
       (message) =>
-        message.ruleId === "no-restricted-syntax" &&
+        (message.ruleId === "no-restricted-syntax" || message.ruleId === "ssot/no-cached-year-end") &&
         (message.message ?? "").startsWith(PREFIX),
     )
     .map((message) => message.message ?? "");
@@ -93,8 +93,7 @@ describe("the lint arm bans every direct call to a cached reader", () => {
     ).map((exemption) => JSON.stringify(exemption.files));
     expect(
       lifting,
-      "A block lifts the #5604 arm. The one legitimate reader disables it on its " +
-        "own lines with a reason; a path-wide exemption would re-open every file.",
+      "A block lifts the #5604 arm. Only the layout fallback initializer is exempt.",
     ).toEqual([]);
   });
 
@@ -116,6 +115,12 @@ describe("the lint arm bans every direct call to a cached reader", () => {
     });
     expect(problems).toEqual([]);
   }, 120_000);
+
+  it("also reaches JavaScript and explicitly named module formats", async () => {
+    for (const file of ["scripts/job.mjs", "scripts/job.cjs", "src/lib/x.js", "src/app/x.jsx", "prisma/seed.cts", "scripts/job.mts"]) {
+      expect(await messagesFor("getFinancialYearEndMonth();", file), file).toHaveLength(1);
+    }
+  });
 
   it("reports each callee spelling, for both names", async () => {
     for (const name of CACHED_YEAR_END_READERS) {
@@ -148,7 +153,7 @@ function walk(dir: string, out: string[] = []): string[] {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       if (entry.name !== "__tests__" && entry.name !== "node_modules") walk(full, out);
-    } else if (/\.(ts|tsx)$/.test(entry.name) && !/\.(test|spec)\.(ts|tsx)$/.test(entry.name)) {
+    } else if (/\.(?:[cm]?[jt]s|[jt]sx)$/.test(entry.name) && !/\.(test|spec)\.[^.]+$/.test(entry.name)) {
       out.push(path.relative(ROOT, full).replaceAll("\\", "/"));
     }
   }
@@ -190,7 +195,6 @@ function cachedReads(code: string, file: string): CachedRead[] {
     code,
     ts.ScriptTarget.Latest,
     true,
-    file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
   );
   const local = new Map<string, string>(names.map((name) => [name, name]));
   const found: CachedRead[] = [];

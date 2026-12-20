@@ -1728,8 +1728,8 @@ const NO_AMBIENT_AUTHORITY_RESOLVER_DEFAULT = [
 // Tests are exempt (`no-restricted-syntax` is off there): they seed and restore
 // the cache on purpose. One production reader stays: the admin layout's
 // bounded-wait fallback (`clubFinancialYearEndMonthForLayout` in
-// `financial-year-server.ts`), on its timeout and rejection branches only, each
-// with an `eslint-disable-next-line` and its reason. The fallback supplies
+// `financial-year-server.ts`), on its timeout and rejection branches only.
+// Exclude only the fallback initializer, never another rule. The fallback supplies
 // admin labels and picker defaults, not the server's year-end month.
 // `cached-year-end-read-guard.test.ts` is the second instrument: it resolves
 // aliases, references and re-exports this selector cannot see, and pins that
@@ -1739,7 +1739,7 @@ const CACHED_YEAR_END_READER_NAMES = `^(${CACHED_YEAR_END_READERS.join("|")})$`;
 const CACHED_YEAR_END_READ_MESSAGE =
   "#5604 (INV-SSOT-003): this reads the financial year-end PROCESS CACHE, which is March on any process that has not resolved the year-end yet, so a cron or worker reaching it first dates a June club's season from April. Resolve the month and pass it: `await clubFinancialYearEndMonth()` or `clubCurrentSeason(zone)` inside a request, `await refreshFinancialYearConfig()` once per run outside one (never inside a transaction or per row), then `seasonStartCalendarDateUnder(seasonYear, yearEndMonth)` / `getSeasonStartDate(seasonYear, yearEndMonth)`.";
 const CACHED_YEAR_END_READ_RESTRICTIONS = [
-  `CallExpression[callee.name=/${CACHED_YEAR_END_READER_NAMES}/]`,
+  `CallExpression[callee.name=/${CACHED_YEAR_END_READER_NAMES}/]:not(FunctionDeclaration[id.name='clubFinancialYearEndMonthForLayout'] VariableDeclarator[id.name='fallback'] > CallExpression)`,
   `CallExpression[callee.property.name=/${CACHED_YEAR_END_READER_NAMES}/]`,
   `CallExpression[callee.property.value=/${CACHED_YEAR_END_READER_NAMES}/]`,
 ].map((selector) => ({ selector, message: CACHED_YEAR_END_READ_MESSAGE }));
@@ -2183,7 +2183,16 @@ const noLocalCommentStripper = {
  * through the SHIPPED config rather than through a copy of the rule.
  */
 export const SSOT_LOCAL_RULES = {
-  rules: { "no-local-comment-stripper": noLocalCommentStripper },
+  rules: {
+    "no-local-comment-stripper": noLocalCommentStripper,
+    "no-cached-year-end": {
+      create(context) {
+        return Object.fromEntries(CACHED_YEAR_END_READ_RESTRICTIONS.map(({ selector, message }) => [
+          selector, (node) => context.report({ node, message }),
+        ]));
+      },
+    },
+  },
 };
 
 // ---------------------------------------------------------------------------
@@ -3178,6 +3187,11 @@ const eslintConfig = defineConfig([
         ...DATE_RENDERING_RESTRICTIONS,
       ),
     },
+  },
+  {
+    files: ["{src,scripts,prisma}/**/*.{mts,cts,js,jsx,mjs,cjs}"],
+    ignores: ["**/__tests__/**", "**/*.{spec,test}.*"],
+    rules: { "ssot/no-cached-year-end": "error" },
   },
   {
     // Test expectation builders mirror the component format under test.
