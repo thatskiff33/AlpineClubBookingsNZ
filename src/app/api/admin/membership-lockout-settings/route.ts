@@ -162,6 +162,13 @@ export async function PUT(request: NextRequest) {
     ...liabilityChoice,
     updatedByMemberId: session.user.id,
   };
+  const { financialYearEndMonthOverride } = normalizeMembershipLockoutSettings(data);
+  if (liabilityChoice && financialYearEndMonthOverride !== stored.financialYearEndMonthOverride) {
+    return NextResponse.json(
+      { error: "Save the year-end override and liability rule separately. Preview the rule before saving it." },
+      { status: 400 },
+    );
+  }
   // #5190: a save that leaves the club on a chosen rule also runs the stale-row
   // clear-up, in the same transaction (`saveLockoutSettings`). Its season is
   // the current one under the year-end THIS save leaves in effect (ALP-1037):
@@ -171,8 +178,7 @@ export async function PUT(request: NextRequest) {
   const zone = await clubTimeZone();
   const { seasonYear, yearEndMonth } = await clubCurrentSeasonUnderOverride(
     zone,
-    // Normalised as `getFinancialYearResolution` reads the row once it is saved.
-    normalizeMembershipLockoutSettings(data).financialYearEndMonthOverride,
+    financialYearEndMonthOverride,
   );
   const saved = await saveLockoutSettingsUnlessBusy(prisma, {
     data,

@@ -294,6 +294,8 @@ const DUAL_ROLE_CALLEES = [
  * resolves the club's zone for itself.
  */
 const VALUE_ONLY_CALLEES = [
+  "src/lib/subscription-liability-settings-write.ts",
+  "src/lib/member-subscription-defaults.ts",
   "src/lib/policies/cancellation.ts",
   "src/lib/policies/booking-route-decisions.ts",
   // The person-night guard itself, and the policy-exception approval executor

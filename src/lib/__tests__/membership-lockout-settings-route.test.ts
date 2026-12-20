@@ -558,6 +558,39 @@ describe("membership lockout settings route: a year-end change moves the clear-u
     );
   });
 
+  const changedRule = { ...chosen, requiredTypeAgeRule: "ALWAYS_OWES" };
+  const june = { financialYearEndMonthOverride: 6 };
+  const marchSettings = { id: "default", mode: "HARD_BLOCK", financialYearEndMonthOverride: 3, ...chosen };
+
+  it.each([
+    { ...changedRule, ...june },
+    { ...june, ...changedRule },
+    { ...changedRule, financialYearEndMonthOverride: null },
+  ])("rejects a rule and year-end change together before writing: %j", async (changes) => {
+    mocks.findUnique.mockResolvedValue(marchSettings);
+    const response = await putLockoutSettings(request(changes));
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toMatch(/separately.*preview/i);
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.upsert).not.toHaveBeenCalled();
+    expect(mocks.auditLogCreate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["rule first", changedRule, june, 2026, 3],
+    ["year-end first", june, changedRule, 2025, 6],
+  ] as const)("accepts separate saves, %s, including unchanged echoes", async (_, first, second, season, month) => {
+    mocks.findUnique.mockResolvedValue(marchSettings);
+    const intermediate = { ...marchSettings, ...first };
+    expect((await putLockoutSettings(request({ ...chosen, financialYearEndMonthOverride: 3, ...first }))).status).toBe(200);
+    mocks.findUnique.mockResolvedValue(intermediate);
+    expect((await putLockoutSettings(request({ ...first, ...second }))).status).toBe(200);
+    expect(mocks.order).toEqual([
+      `lock:${season}`, "upsert", `clear:${season}/${month}`,
+      "lock:2025", "upsert", "clear:2025/6",
+    ]);
+  });
+
   it("a March-to-June save locks and clears the June season, under June", async () => {
     mocks.findUnique.mockResolvedValue({
       id: "default",

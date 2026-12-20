@@ -33,7 +33,7 @@ import type { McpAction } from "../catalogue";
 import { MESSAGE_BOARD_OFF } from "./membership-notices";
 
 const LIABILITY_RULE_NEEDS_FINANCE =
-  "Changing `requiredTypeAgeRule` or `liabilityAgeSource` (the subscription-liability rule, sent together) also needs Finance edit access; without it the save is refused (403) and nothing changes. Run `preview_subscription_liability_rule` first to see who it changes; the answer's `clearedStaleRecords` says how many \"Not required\" records the save reset (null when the club has no rule chosen, so no clear-up ran).";
+  "Changing `requiredTypeAgeRule` or `liabilityAgeSource` (send both) also needs Finance edit access (403 without it). Save any `financialYearEndMonthOverride` change separately (400 if combined). Run `preview_subscription_liability_rule` before saving the rule; it uses the stored year-end. `clearedStaleRecords` counts the \"Not required\" records reset by the save (null if no rule is chosen).";
 
 export const MEMBERSHIP_CONFIG_SETTINGS_MCP_ACTIONS: readonly McpAction[] = [
   {

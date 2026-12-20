@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { subscriptionResetMessage } from "@/components/admin/subscription-reset-message";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -293,6 +294,9 @@ export function SubscriptionLockoutSettingsPanel({
           toast.error(lockoutBody.error ?? "Failed to save settings");
           return;
         }
+        if (lockoutBody.clearedStaleRecords > 0) {
+          toast.success(subscriptionResetMessage(lockoutBody.clearedStaleRecords));
+        }
         if (lockoutBody.settings) {
           setSettings(lockoutBody.settings as LockoutSettings);
         }
@@ -534,7 +538,9 @@ export function SubscriptionLockoutSettingsPanel({
               Changing the financial year-end month changes how every existing
               and future subscription season is calculated. Only set an override
               if your membership year genuinely differs from your Xero accounting
-              year. Existing subscription records are not migrated.
+              year. Records stay in their original seasons. If a liability rule
+              is chosen, saving resets stale &ldquo;Not required&rdquo; records
+              to Not Invoiced in the current season under the new month.
             </div>
           )}
         </CardContent>

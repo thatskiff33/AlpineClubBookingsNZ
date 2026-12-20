@@ -6,6 +6,7 @@ import type {
   SubscriptionRequiredTypeAgeRule,
 } from "@prisma/client";
 import { Button } from "@/components/ui/button";
+import { subscriptionResetMessage } from "@/components/admin/subscription-reset-message";
 import {
   Card,
   CardContent,
@@ -405,7 +406,7 @@ export function SubscriptionLiabilityRuleSection() {
 function saveMessage(save: { cleared: number; previewed: number } | null): string {
   const saved = "Rule saved. Billing and booking now both follow it.";
   if (save === null || (save.cleared === 0 && save.previewed === 0)) return saved;
-  const reset = `${save.cleared} "Not required" ${save.cleared === 1 ? "record was" : "records were"} reset to Not Invoiced.`;
+  const reset = subscriptionResetMessage(save.cleared);
   return save.cleared === save.previewed
     ? `${saved} ${reset}`
     : `${saved} ${reset} The preview listed ${save.previewed}: records changed between the preview and the save.`;
