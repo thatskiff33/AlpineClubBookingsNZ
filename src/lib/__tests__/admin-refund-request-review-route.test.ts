@@ -22,6 +22,9 @@ const mocks = vi.hoisted(() => ({
   paymentFindUnique: vi.fn(),
   paymentUpdate: vi.fn(),
   executeRaw: vi.fn(),
+  // ALP-1024: the card plan's hold-back asks whether lock(1) is held, then reads the payment's charges.
+  queryRaw: vi.fn(),
+  paymentTransactionFindMany: vi.fn(),
   // #4124 review F2: the Payment row, after lock(1) and before the cap's reads.
   lockPaymentForRefundedTotal: vi.fn(),
   manualRefundTaskAggregate: vi.fn(),
@@ -210,6 +213,8 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
       refundedAmountCents: 0,
     });
     mocks.executeRaw.mockResolvedValue(1);
+    mocks.queryRaw.mockResolvedValue([{ held: true }]);
+    mocks.paymentTransactionFindMany.mockResolvedValue([]);
     mocks.lockedRefundRequestFindUnique.mockResolvedValue({ status: "PENDING" });
     mocks.manualRefundTaskAggregate.mockResolvedValue({ _sum: { amountCents: null } });
     mocks.memberCreditAggregate.mockResolvedValue({ _sum: { amountCents: null } });
@@ -219,6 +224,8 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
     mocks.transaction.mockImplementation(async (callback: (tx: unknown) => Promise<unknown>) =>
       callback({
         $executeRaw: mocks.executeRaw,
+        $queryRaw: mocks.queryRaw,
+        paymentTransaction: { findMany: mocks.paymentTransactionFindMany },
         manualRefundTask: {
           aggregate: mocks.manualRefundTaskAggregate,
           createMany: mocks.manualRefundTaskCreateMany,
@@ -454,11 +461,13 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
 
     it("passes the superseded-capture hold-back into the frozen card plan (#4872)", async () => {
       const held = new Map([["txn_superseded", 4_000]]);
-      mocks.readSupersededCaptureHeldBack.mockResolvedValueOnce({ byTransaction: held, totalCents: 4_000 });
+      mocks.readSupersededCaptureHeldBack.mockResolvedValue({ byTransaction: held, totalCents: 4_000 });
 
       const response = await PUT(approveFor(2500), { params: Promise.resolve({ id: "refund_1" }) });
 
       expect(response.status).toBe(200);
+      // Read twice under the locks: once for the cap, once by the card plan's own reader (`readCardPlanHeldBack`, ALP-1024).
+      expect(mocks.readSupersededCaptureHeldBack).toHaveBeenCalledTimes(2);
       expect(mocks.planStripeRefundAllocation).toHaveBeenCalledWith(
         expect.objectContaining({
           paymentId: "payment_1",
@@ -527,10 +536,13 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
         ...mocks.manualRefundTaskAggregate.mock.invocationCallOrder,
         ...mocks.memberCreditAggregate.mock.invocationCallOrder,
         ...mocks.paymentFindUnique.mock.invocationCallOrder,
+        ...mocks.paymentTransactionFindMany.mock.invocationCallOrder,
       ];
-      // The two sums, the card-debt read, the payment and (ALP-1024) the card plan's per-charge read of open rows.
-      expect(reads).toHaveLength(5);
+      // The two sums, the card-debt read and the payment; then (ALP-1024) the card plan's own reads: the open rows
+      // (`readOpenCardRefundDebt`) and the charges, after its lock(1) check.
+      expect(reads).toHaveLength(6);
       for (const readAt of reads) expect(paymentRowAt).toBeLessThan(readAt);
+      expect(mocks.queryRaw.mock.invocationCallOrder[0]).toBeLessThan(mocks.paymentTransactionFindMany.mock.invocationCallOrder[0]!);
       expect(mocks.manualRefundTaskAggregate.mock.invocationCallOrder[0]).toBeLessThan(
         mocks.paymentFindUnique.mock.invocationCallOrder[0]!,
       );
@@ -752,6 +764,10 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
       mocks.transaction.mockImplementationOnce(async (callback: (tx: unknown) => Promise<unknown>) =>
         callback({
           $executeRaw: mocks.executeRaw,
+          $queryRaw: mocks.queryRaw,
+          paymentTransaction: { findMany: mocks.paymentTransactionFindMany },
+        $queryRaw: mocks.queryRaw,
+        paymentTransaction: { findMany: mocks.paymentTransactionFindMany },
           manualRefundTask: {
             aggregate: mocks.manualRefundTaskAggregate,
             createMany: mocks.manualRefundTaskCreateMany,

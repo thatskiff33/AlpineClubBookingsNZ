@@ -295,15 +295,14 @@ describe("the refund appeal ceiling (INV-PAY-118)", () => {
     ).resolves.toBe(0);
   });
 
-  // #4872 (`INV-PAY-150`): a live superseded capture's hold-back comes off the ceiling, read before the payment,
-  // and goes back to the approval for its card plan.
+  // #4872 (`INV-PAY-150`): a live superseded capture's hold-back comes off the ceiling, read before the payment.
+  // The approval's card plan reads it again, per charge, itself (`readCardPlanHeldBack`, ALP-1024).
   it("server: less a live superseded capture's hold-back, read before the payment", async () => {
     heldBack.cents = 2500;
     try {
       const store = capStore(4000, 3000);
       const ceiling = await refundAppealApprovalCeiling(store as never, payment);
       expect(ceiling.ceilingCents).toBe(500);
-      expect(ceiling.heldBack.totalCents).toBe(2500);
       expect(ceiling.handedBack).toEqual({ handBackCents: 4000, lateCashCreditCents: 3000, cardRefundOwedCents: 0 });
       expect(heldBack.read).toHaveBeenCalledWith(store, "pay-1");
       expect(heldBack.read.mock.invocationCallOrder.at(-1)).toBeLessThan(store.payment.findUnique.mock.invocationCallOrder.at(-1)!);

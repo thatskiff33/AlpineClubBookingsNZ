@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { cardPlanHeldBackByTransaction } from "@/lib/card-plan-held-back";
 import { type CardRefundOperationRow } from "@/lib/open-card-refund-owed";
 import { planCardRefundFromLedger } from "@/lib/payment-transactions";
-import { supersededCaptureHeldBack, type SupersededHoldBackCharge } from "@/lib/superseded-capture-hold-back";
+import { supersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
 
 const at = new Date(Date.UTC(2026, 5, 20));
 
@@ -122,7 +122,7 @@ describe("cardPlanHeldBackByTransaction (ALP-1024)", () => {
 
   it("a superseded intent's own row is held back once, by the superseded-capture hold-back alone", () => {
     const superseded = charge("txn-s", 6_000, 3);
-    const charges: SupersededHoldBackCharge[] = [charge("txn-a", 40_000, 0), superseded];
+    const charges = [charge("txn-a", 40_000, 0), superseded];
     const r = row({ id: "op-r", type: "REFUND_SUPERSEDED_PAYMENT", idempotencyKey: "refund_superseded_payment_pi_txn-s", amountCents: 6_000, paymentTransactionId: "txn-s" });
     const heldBack = supersededCaptureHeldBack({ owning: [{ ...r, paymentId: "pay-1", type: "REFUND_SUPERSEDED_PAYMENT" }], owedAgainByIntent: new Map() }, charges);
     expect(heldBack.byTransaction.get("txn-s")).toBe(6_000);
@@ -134,7 +134,7 @@ describe("cardPlanHeldBackByTransaction (ALP-1024)", () => {
     // R refunded all $60.00 of the superseded charge, then Stripe failed that refund later: $60.00 is back on the
     // charge, owed again by its own failed-later row, which the superseded reading counts too (`owedAgainByIntent`).
     const superseded = charge("txn-s", 6_000, 3);
-    const charges: SupersededHoldBackCharge[] = [charge("txn-a", 40_000, 0), superseded];
+    const charges = [charge("txn-a", 40_000, 0), superseded];
     const owedAgain = row({ id: "op-again", idempotencyKey: "card_refund_failed_later_re_s", status: "FAILED", amountCents: 6_000, allocationPlan: [{ paymentTransactionId: "txn-s", amountCents: 6_000 }] });
     const heldBack = supersededCaptureHeldBack({ owning: [], owedAgainByIntent: new Map([["pi_txn-s", 6_000]]) }, charges);
     expect(heldBack.byTransaction.get("txn-s")).toBe(6_000);

@@ -15,7 +15,7 @@ import {
   type CardRefundOwedPaymentRow,
   type RecordedCardRefundRow,
 } from "@/lib/open-card-refund-owed";
-import { openCardRefundOwedByTransaction } from "@/lib/open-card-refund-owed-by-charge";
+import { openCardRefundOwedByTransaction, openPlanlessCardRefundUnsentCents } from "@/lib/open-card-refund-owed-by-charge";
 
 const at = (minute: number) => new Date(Date.UTC(2026, 5, 20, 0, minute));
 
@@ -577,13 +577,36 @@ describe("openCardRefundOwedByTransaction: what open rows still owe out of each 
     expect(Object.fromEntries(openCardRefundOwedByTransaction(payment([doorRow, handed], [failed])))).toEqual({ "txn-a": 5_000 });
   });
 
-  it("names nothing for a closed row, a plan-less row or a superseded intent's row", () => {
+  it("review F1: sums every unsent slice on one charge, across rows and within one row", () => {
+    // Two open rows owe $10 and $15 out of txn-a; a third row's plan has two slices on txn-b ($20 and $5).
+    const cancellation = operation({ id: "op-cancel", status: "PENDING", amountCents: 1_000, allocationPlan: [{ paymentTransactionId: "txn-a", amountCents: 1_000 }] });
+    const edit = operation({ id: "op-edit", status: "PENDING", createdAt: at(11), amountCents: 1_500, allocationPlan: [{ paymentTransactionId: "txn-a", amountCents: 1_500 }] });
+    const twoSlices = operation({
+      id: "op-two",
+      status: "FAILED",
+      createdAt: at(12),
+      amountCents: 2_500,
+      allocationPlan: [
+        { paymentTransactionId: "txn-b", amountCents: 2_000 },
+        { paymentTransactionId: "txn-b", amountCents: 500, stripeKeySuffix: "refused1" },
+      ],
+    });
+    expect(Object.fromEntries(openCardRefundOwedByTransaction(payment([cancellation, edit, twoSlices], [])))).toEqual({ "txn-a": 2_500, "txn-b": 2_500 });
+  });
+
+  it("names no charge for a closed row, a plan-less row or a superseded intent's row", () => {
     const closed = operation({ id: "op-closed", status: "SUCCEEDED", succeededAt: at(12), amountCents: 4_000, allocationPlan: [{ paymentTransactionId: "txn-a", amountCents: 4_000 }] });
     const planless = operation({ id: "op-planless", status: "PENDING", amountCents: 2_000 });
     const superseded = operation({ id: "op-r", type: "REFUND_SUPERSEDED_PAYMENT", idempotencyKey: "refund_superseded_payment_pi_x", status: "PENDING", amountCents: 6_000, paymentTransactionId: "txn-s" });
-    const state = payment([closed, planless, superseded], []);
+    // A superseded intent's row naming no charge reads as one plan-less slice; INV-PAY-150's hold-back owns it all the same.
+    const supersededNoCharge = operation({ id: "op-r2", type: "REFUND_SUPERSEDED_PAYMENT", idempotencyKey: "refund_superseded_payment_pi_y", status: "PENDING", amountCents: 3_000 });
+    // A closed row that never stored a plan owes nothing, so has nothing to place.
+    const closedPlanless = operation({ id: "op-closed-planless", status: "SUCCEEDED", succeededAt: at(13), amountCents: 7_000 });
+    const state = payment([closed, closedPlanless, planless, superseded, supersededNoCharge], []);
     expect(openCardRefundOwedByTransaction(state).size).toBe(0);
-    // Each is still read by the per-operation figure: the plan-less and the superseded row owe.
-    expect(Object.fromEntries(openCardRefundOwedByOperation(state))).toEqual({ "op-planless": 2_000, "op-r": 6_000 });
+    // Review F2: the plan-less row is handed to the caller to place, alone (a superseded intent's row never is).
+    expect(openPlanlessCardRefundUnsentCents(state)).toEqual([2_000]);
+    // Each is still read by the per-operation figure: the plan-less and the superseded rows owe.
+    expect(Object.fromEntries(openCardRefundOwedByOperation(state))).toEqual({ "op-planless": 2_000, "op-r": 6_000, "op-r2": 3_000 });
   });
 });
