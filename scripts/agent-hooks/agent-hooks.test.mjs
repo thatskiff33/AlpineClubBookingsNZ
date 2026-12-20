@@ -233,6 +233,10 @@ describe("squash and rebase merges are refused only for this repository", () => 
     "echo u | xar''gs -I@ gh pr merge --squash -R other/repo @",
     `bash -c 'gh pr merge 1 --squash -R ${OWNER}/A$'"(echo lpineClubBookingsNZ)"`,
     `eval gh pr merge 1 --squash -R other/repo $(echo https://github.com/${SLUG}/pull/1)`,
+    // Bash keeps the words after a process substitution in the same command.
+    `gh pr merge 1 --squash -R other/repo -b <(true) -R ${SLUG}`,
+    `gh pr merge 1 --squash -R other/repo -F >(cat) --repo ${SLUG}`,
+    `gh pr merge 1 --squash -R other/repo -b @(a|b) -R ${SLUG}`,
   ];
   it.each(refused)("refuses %j", (command) => {
     expect(ruleFor(command)).toBe("squash-or-rebase-merge");
@@ -257,6 +261,7 @@ describe("squash and rebase merges are refused only for this repository", () => 
     "gh api -X PUT /repos/other/repo/pulls/1/merge -f merge_method=rebase",
     `gh pr merge 1 --merge -R ${SLUG}`,
     `gh api -X PUT repos/${SLUG}/pulls/1/merge -f merge_method=merge`,
+    "(cd x && gh pr merge 1 --squash -R other/repo)",
   ];
   it.each(allowed)("allows %j", (command) => {
     expect(ruleFor(command)).toBeNull();

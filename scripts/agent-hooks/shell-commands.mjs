@@ -261,11 +261,16 @@ function parseSequence(src, start, terminator, depth) {
       i += 1;
       while (src[i] === ";" || src[i] === "|" || src[i] === "&") i += 1;
     } else if (c === "(") {
+      // Mid-command, `(` is a process substitution (`<(…)`, `>(…)`) or an
+      // extglob: one word to bash, so the words after `)` still belong to
+      // this command. Here they start another, so this one is inexact.
+      if (words.length > 0 || word !== null || redirectTarget) markInexact();
       endCommand();
       const inner = parseSequence(src, i + 1, ")", depth + 1);
       commands.push(...inner.commands);
       i = inner.end;
     } else if (c === ")") {
+      if (words.length > 0 || word !== null) markInexact();
       endCommand();
       i += 1;
     } else if (c === "<" || c === ">") {
