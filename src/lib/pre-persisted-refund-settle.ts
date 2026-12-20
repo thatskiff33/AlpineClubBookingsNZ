@@ -53,9 +53,8 @@ import {
   type RefundAttempt,
   type RefusedCardRefundError,
   refundSliceCents,
-  SETTLED_PRE_PERSISTED_DOORS,
-  type SettledPrePersistedDoor,
 } from "@/lib/refused-card-refund-retry";
+import { SETTLED_PRE_PERSISTED_DOORS, type SettledPrePersistedDoor } from "@/lib/settled-pre-persisted-doors";
 
 type SettleStore = Prisma.TransactionClient | typeof prisma;
 

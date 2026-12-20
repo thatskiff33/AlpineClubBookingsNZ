@@ -1135,9 +1135,8 @@ function succeededPaymentRecoveryData() {
  * twice. A row it did not close stays with whoever holds it, or waits for the
  * next claim, which re-reads and re-decides. #4125: `store` closes it inside a
  * caller's transaction, which must then honour `false` (write nothing more);
- * `lossExpected` logs a lost close at debug, for a replay whose inline door can close the same row first - the duplicate
- * capture, the treasurer-approved late capture and the capacity race always (their epilogue hangs off this close), and
- * any other settled door (ALP-1012: every pre-persisted door) only when its own mark lost to the door's close.
+ * `lossExpected` logs a lost close at debug, for a replay whose inline door can close the same row first: always for the
+ * duplicate capture, late capture and capacity race; for any other door (ALP-1012) only if its mark lost to that close.
  */
 async function completePaymentRecoveryOperation(
   claim: PaymentRecoveryClaim,
