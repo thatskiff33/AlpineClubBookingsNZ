@@ -17,40 +17,19 @@
  * - every production reference to `sendEmail`, `sendToAdmins`,
  *   `sendAdminAlertTo` or `sendUnmuteableAdminAlert` is a direct call, apart
  *   from its declaration, an import, a re-export and `typeof`, and no
- *   production string is a sender's whole name (#5635). Explicit type
- *   arguments (directly or on an alias), `.call` and `.apply` skip the type
- *   check; `.bind`, an alias, the function passed as a value or a sender read
- *   by a string key can, depending on how it is typed. The census refuses all
- *   of these in production code under `src/` (tests are not scanned); the
- *   types do not. A string key is refused when it is the sender's whole name
- *   as a string; a key assembled at run time is not seen. Tests, including
- *   the type test, are not scanned: they mock and probe the senders.
+ *   production string is a sender's whole name (#5635). The type check reads
+ *   a direct call's arguments, so `.call`, `.apply`, `.bind`, an alias, the
+ *   function passed as a value, explicit type arguments or a sender read by
+ *   a string key could skip it; tests, including the type test, are not
+ *   scanned: they mock and probe the senders;
+ * - no production file declares a type parameter constrained by `TokenLink`
+ *   (`<L extends TokenLink<"magic-login">>`). The route check cannot resolve
+ *   a link held in such a parameter, under any template or key, so this rule
+ *   is what polices that gap. It reads the name `TokenLink` lexically.
  *
- * What it does not see, stated so nobody takes it for more than it is:
- *
- * - a path held in a variable and joined later, or a path joined without a
- *   leading slash (`new URL("reset-password?token=" + t, base)`,
- *   `[base, "pay", t].join("/")`), since the path rule is lexical;
- * - a `templateName` passed through a helper other than `sendEmail` (the
- *   chores and calendar links are built in the files that call
- *   `buildTokenLink` directly, and the path rule covers them);
- * - The type check reads `templateData`, and refuses a `TokenLink` in `subject`,
- *   `text`, `to`, `logRecipient` and the wrappers' `emails`. `html` is a plain
- *   string, and a template literal that holds the link widens to `string`. A
- *   sender or template function that takes a plain `string` can also carry a
- *   link the brand no longer sees. A sender that takes a link as a parameter
- *   must type its route (`TokenLink<"chores">`).
- * - A property typed `any` is refused; a whole `templateData` bag or `build`
- *   result typed `any`, or cast, is not checked.
- * - A `TokenLink` widened to `string`, or stored in a wider type first, is
- *   invisible to the brand. Two senders do this today, each with the link for its own route:
- *   `bookingIcsDownloadUrl` returns a `string`, composed into `{{ical}}`, and
- *   the chores sender composes `choreLinkNote` from its link. Neither value is
- *   checked by route.
- * - The census reads tracked files (`git ls-files src`), so a new file is seen
- *   once it is added to git; CI always sees committed files. `scripts/` and
- *   `e2e/` are not scanned; neither calls a sender today
- *   (`e2e/helpers/mailpit.ts` names `sendEmail` only in a comment).
+ * The census reads tracked files (`git ls-files src`). What it and the types
+ * do not cover is listed once, in `docs/SECURITY.md` under "Single-use links
+ * in email (INV-AUTH-015)", "What this does not cover".
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -194,6 +173,24 @@ const NOTICE_FLAG_REFERENCES = [
   "src/lib/mcp/catalogue/membership-notices.ts:89: body: updateNoticeSchema.omit({ sendEmail: true }),",
 ];
 
+/**
+ * A type parameter constrained by `TokenLink`: `<L extends TokenLink>`,
+ * `<A, const L extends TokenLink<"chores"> = …>`. A conditional type
+ * (`V extends TokenLink<infer R> ? R : never`) is followed by `?` and is not
+ * matched. `code` has comments and strings blanked.
+ */
+const TOKEN_LINK_TYPE_PARAMETER =
+  /[<,]\s*(?:(?:const|in|out)\s+)*[A-Za-z_$][\w$]*\s+extends\s+TokenLink\b(?:\s*<[^<>]*>)?\s*[,>=]/g;
+
+/** Every type parameter in `code` constrained by `TokenLink`, as `line: text`. */
+function tokenLinkTypeParameters(code: string): string[] {
+  const lines = code.split("\n");
+  return [...code.matchAll(TOKEN_LINK_TYPE_PARAMETER)].map((match) => {
+    const line = code.slice(0, (match.index ?? 0) + 1).split("\n").length;
+    return `${line}: ${lines[line - 1]!.trim()}`;
+  });
+}
+
 /** `const NAME = "template-name"` across the tree, so a constant resolves. */
 function templateNameConstants(sources: Map<string, string>): Map<string, string> {
   const constants = new Map<string, string>();
@@ -304,6 +301,40 @@ describe("single-use email links are built in one place", () => {
     },
     CENSUS_TIMEOUT_MS,
   );
+
+  it(
+    "no production file holds a link in a type parameter constrained by TokenLink",
+    () => {
+      const found = productionSourceFiles().flatMap((file) =>
+        tokenLinkTypeParameters(stripCommentsAndStrings(readFileSync(file, "utf8"))).map(
+          (reference) => `${file}:${reference}`,
+        ),
+      );
+      expect(found).toEqual([]);
+    },
+    CENSUS_TIMEOUT_MS,
+  );
+
+  it("refuses a type parameter constrained by TokenLink, and allows conditional types", () => {
+    for (const sample of [
+      'function relay<L extends TokenLink<"magic-login">>(l: L) {}',
+      "function relay<L extends TokenLink>(l: L) {}",
+      "const relay = <A, L extends TokenLink>(a: A, l: L) => l;",
+      'function relay<\n  const L extends TokenLink<"chores"> = TokenLink<"chores">,\n>(l: L) {}',
+      "type Holder<in out L extends TokenLink> = { link: L };",
+    ]) {
+      expect(tokenLinkTypeParameters(sample), sample).toHaveLength(1);
+    }
+    for (const sample of [
+      "type LinkRouteOf<V> = Extract<V, TokenLink> extends TokenLink<infer R> ? R : never;",
+      "type Pick<V> = Wrap<V extends TokenLink ? V : never>;",
+      'export type TokenLink<R extends TokenLinkRoute = TokenLinkRoute> = string;',
+      'function send(link: TokenLink<"chores">) {}',
+      "function relay<T extends { resetUrl: TokenLink }>(bag: T) {}",
+    ]) {
+      expect(tokenLinkTypeParameters(sample), sample).toEqual([]);
+    }
+  });
 
   it("refuses a sender's name as a string, and allows prose and other strings", () => {
     for (const sample of [

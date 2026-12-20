@@ -1281,8 +1281,10 @@ their `build` result and their recipients.
 joins a token-link path to an origin, when a sender of one of these emails does
 not build its link with `buildTokenLink`, or when any template may use
 `{{token}}`, or when production code under `src/` reaches one of those four
-senders other than by a direct call. The census still cannot see a path joined
-without a leading slash.
+senders other than by a direct call or declares a type parameter constrained
+by `TokenLink`. The census still cannot see a path held in a variable and
+joined later, a path joined without a leading slash, or a `templateName`
+passed through a helper other than `sendEmail`.
 
 What this does not cover:
 
@@ -1297,7 +1299,16 @@ What this does not cover:
   string, and a template literal that holds the link widens to `string`. A
   sender or template function that takes a plain `string` can also carry a
   link the brand no longer sees. A sender that takes a link as a parameter
-  must type its route (`TokenLink<"chores">`).
+  must type its route (`TokenLink<"chores">`). Even then, a value merged from
+  two links (`Object.assign({ x: chores }, { x: login }).x`, or any helper
+  returning `A & B`) passes either route's parameter type, since `A & B` is
+  assignable to `A`; passed to `sendEmail` directly, it is refused.
+- A link held in a generic type parameter (`<L extends TokenLink<"magic-login">>`)
+  is not checked by the type: the route check cannot resolve `L` inside the
+  function, under any template or key. The census refuses a type parameter
+  constrained by `TokenLink` in production code under `src/`. A generic data
+  bag (`<T extends { resetUrl: TokenLink<"magic-login"> }>`) is refused by the
+  type itself.
 - A property typed `any` is refused; a whole `templateData` bag or `build`
   result typed `any`, or cast, is not checked.
 - A `TokenLink` widened to `string`, or stored in a wider type first, is
