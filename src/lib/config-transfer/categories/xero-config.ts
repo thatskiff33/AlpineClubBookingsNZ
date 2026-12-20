@@ -644,7 +644,7 @@ async function planXeroConfig(ctx: PlanContext): Promise<CategoryPlanResult> {
   const errors: string[] = [];
   const fingerprintParts: string[] = [];
   const batch = await loadXeroBatch(ctx.db);
-  // #4988: every account code as it would read once this bundle is applied.
+  // #4988, #5917: every account code, and each item code the bundle writes, as it would read once applied.
   const codesAfterImport = new Map([...batch.accounts.values()].map(({ key, code }) => [key, code]));
   const itemCodesAfterImport = new Map<string, string | null>();
   const seenKeys = new Set<string>();
@@ -665,15 +665,12 @@ async function planXeroConfig(ctx: PlanContext): Promise<CategoryPlanResult> {
     const write = updateDataForMode(ctx.mode, raw, { code: nz(raw.code), itemCode: nz(raw.itemCode) });
     const changed = changedFields(write, current);
     items.push({ entity: "xero-account-mapping", key, action: planActionFor(current, changed), changedFields: changed.length ? changed : undefined });
-    // As `applyRow` writes it: a new row takes the bundle's code, an existing one only if this mode writes the field.
-    if (!current) codesAfterImport.set(key, nz(raw.code));
-    else if ("code" in write) codesAfterImport.set(key, write.code ?? null);
-    if (!current) itemCodesAfterImport.set(key, nz(raw.itemCode));
-    else if ("itemCode" in write) itemCodesAfterImport.set(key, write.itemCode ?? null);
+    // As `applyRow` writes it: a new row takes the bundle's fields, an existing one only those this mode writes.
+    const written = current ? write : { code: nz(raw.code), itemCode: nz(raw.itemCode) };
+    for (const [field, after] of [["code", codesAfterImport], ["itemCode", itemCodesAfterImport]] as const) if (field in written) after.set(key, written[field] ?? null);
   });
 
-  // #4988, #5235: the account mapping screen's rules for the kind of account and for
-  // Opening Credits, applied to the import, which writes the same rows. An error blocks the apply.
+  // #4988, #5235, #5917: the account mapping screen's rules, applied to the import, which writes the same rows. An error blocks the apply.
   const accountFindings = await accountMappingImportFindings(ctx.db, batch.accounts.values(), codesAfterImport, itemCodesAfterImport);
   errors.push(...accountFindings.errors.map((error) => `${ACCOUNT_FILE}: ${error}`));
   warnings.push(...accountFindings.warnings);
