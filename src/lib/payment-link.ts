@@ -64,7 +64,7 @@ export class PaymentLinkError extends Error {
   `payment-link-*` modules import these rather than spelling a second copy, so
   every path refuses in the same words.
 */
-const INVALID_LINK_MESSAGE = "This payment link is not valid.";
+export const INVALID_LINK_MESSAGE = "This payment link is not valid.";
 const EXPIRED_LINK_MESSAGE =
   "This payment link has expired. Please contact the club if you still wish to pay for your stay.";
 export const USED_LINK_MESSAGE = "This payment link has already been used.";

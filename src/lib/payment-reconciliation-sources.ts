@@ -83,6 +83,8 @@ export type MarkBookingPaymentSucceededInput = {
   capturedAt?: Date;
   /** #5433: the caller delivers the paid confirmation (`StripeSettlementSource.owesPaidConfirmation`). */
   owesPaidConfirmation?: boolean;
+  /** #5604: the year-end a caller settling many bookings in one run resolved once; else resolved per call. */
+  yearEndMonth?: number;
 };
 
 /**
@@ -94,6 +96,7 @@ export type MarkBookingPaymentSucceededInput = {
  */
 export type StripeSettlementSource = {
   kind: "stripe";
+  yearEndMonth: number;
   capturedAt?: Date;
   paymentIntentId: string;
   amountCents: number;

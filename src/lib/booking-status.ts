@@ -212,6 +212,15 @@ export const DUPLICATE_STAY_BOOKING_STATUSES = [
   BookingStatus.COMPLETED,
 ] as const;
 
+/**
+ * A real stay, live or finished (`DUPLICATE_STAY_BOOKING_STATUSES`). Also the
+ * statuses the cash-cover reader answers for, and so the ones the booking
+ * narrative words from its answer (`INV-PAY-177`): both ask here.
+ */
+export function isRealStayBookingStatus(status: string): boolean {
+  return (DUPLICATE_STAY_BOOKING_STATUSES as readonly string[]).includes(status);
+}
+
 export function isPaymentOwedBookingStatus(status: string) {
   return (PAYMENT_OWED_BOOKING_STATUSES as readonly string[]).includes(status);
 }

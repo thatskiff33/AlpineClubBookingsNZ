@@ -60,6 +60,9 @@ const txClient = {
   },
 };
 
+// #5604: a June club, resolved once per run without touching the process cache.
+const yearEnd = vi.hoisted(() => ({ refresh: vi.fn(async () => 6) }));
+vi.mock("@/lib/financial-year-server", () => ({ refreshFinancialYearConfig: yearEnd.refresh }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     groupBookingSettlement: {
@@ -1025,14 +1028,31 @@ describe("resume of interrupted organiser-cancel cleanups (#1236)", () => {
 
     expect(mocks.settleGroupBookingOnOrganiserCancel).toHaveBeenCalledTimes(1);
     // Actor is the real organiser Member FK; the cron tag stands in for an IP.
+    // #5604: and the year-end this run resolved, so the cleanup does not re-read it.
     expect(mocks.settleGroupBookingOnOrganiserCancel).toHaveBeenCalledWith(
       "org-booking-9",
       "member-9",
       "cron:group-cancel-resume",
       CLUB_FORMAT_TEST,
+      6,
     );
     expect(result.scannedInterruptedCancels).toBe(1);
     expect(result.resumedInterruptedCancels).toBe(1);
+  });
+
+  it("resolves the year-end once per run, and not at all with nothing to resume (#5604)", async () => {
+    mocks.settlementFindMany.mockResolvedValue([]);
+    mocks.groupBookingFindMany.mockResolvedValue([]);
+    yearEnd.refresh.mockClear();
+    await reapStaleGroupSettlements(NOW);
+    expect(yearEnd.refresh).not.toHaveBeenCalled();
+
+    mocks.groupBookingFindMany.mockResolvedValue([
+      { organiserBookingId: "org-booking-1", organiserMemberId: "member-1" },
+      { organiserBookingId: "org-booking-2", organiserMemberId: "member-2" },
+    ]);
+    await reapStaleGroupSettlements(NOW);
+    expect(yearEnd.refresh).toHaveBeenCalledTimes(1);
   });
 
   it("scans fenced ORGANISER_PAYS groups only when active cleanup children remain past grace", async () => {

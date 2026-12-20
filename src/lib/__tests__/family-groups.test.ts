@@ -2,6 +2,17 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
 // Mock modules before imports
+// #5604: a June club whose year-end resolves WITHOUT reseeding the process
+// cache, which stays at March, as on a worker that has resolved nothing.
+const juneYearEnd = vi.hoisted(() => ({ on: false }));
+vi.mock("@/lib/financial-year-server", async (importOriginal) => {
+  const actual = (await importOriginal()) as typeof import("@/lib/financial-year-server");
+  return {
+    ...actual,
+    clubCurrentSeason: async (...args: Parameters<typeof actual.clubCurrentSeason>) =>
+      juneYearEnd.on ? { seasonYear: 2026, yearEndMonth: 6 } : actual.clubCurrentSeason(...args),
+  };
+});
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     seasonalMembershipAssignment: { findUnique: vi.fn().mockResolvedValue(null) },
@@ -805,6 +816,47 @@ describe("PUT /api/members/family/[memberId]/details", () => {
     expect(syncManagedXeroContactGroupForMember).not.toHaveBeenCalled();
   });
 
+  it("re-tiers a corrected date of birth at a June club's July season start (#5604)", async () => {
+    // 18 on 30 June 2026: an adult at a 1 July season start, a youth at 1 April's,
+    // which a process cache still holding March would have written.
+    juneYearEnd.on = true;
+    try {
+      mockedAuth.mockResolvedValue({ user: { id: "adult-1", role: "USER", accessRoles: [{ role: "USER" }] } } as any);
+      vi.mocked(isXeroConnected).mockResolvedValue(false);
+      const youth = {
+        ...completeAdult,
+        id: "youth-1",
+        canLogin: false,
+        ageTier: "YOUTH",
+        detailsConfirmedAt: null,
+        detailsConfirmedByMemberId: null,
+      };
+      mockedPrisma.member.findUnique
+        .mockResolvedValueOnce(completeAdult as any)
+        .mockResolvedValueOnce(youth as any);
+      mockedPrisma.member.update.mockResolvedValue({ ...youth, ageTier: "ADULT" } as any);
+
+      const { PUT } = await import("@/app/api/members/family/[memberId]/details/route");
+      const res = await PUT(
+        makeReq("/api/members/family/youth-1/details", "PUT", {
+          firstName: "Alice",
+          lastName: "Smith",
+          dateOfBirth: "2008-06-30",
+          inheritContactFromSelf: true,
+        }),
+        { params: Promise.resolve({ memberId: "youth-1" }) },
+      );
+
+      expect(res.status).toBe(200);
+      expect(mockedPrisma.member.update).toHaveBeenCalledWith(expect.objectContaining({
+        where: { id: "youth-1" },
+        data: expect.objectContaining({ ageTier: "ADULT" }),
+      }));
+    } finally {
+      juneYearEnd.on = false;
+    }
+  });
+
   // Owner-boundary regressions (issue #812): an adult must not be able to
   // confirm details for a member they have no shared family group with, for a
   // member who owns their own login, and a non-adult/non-login requester must
@@ -1186,6 +1238,39 @@ describe("Family change request endpoints", () => {
         requestedEmail: "dad@test.com",
       }),
     });
+  });
+
+  it("accepts an adult at a June club's July season start while the cache says March (#5604)", async () => {
+    // 18 on 30 June 2026: an adult at a 1 July season start, a youth at 1 April's.
+    juneYearEnd.on = true;
+    try {
+      mockedAuth.mockResolvedValue(memberSession);
+      mockedPrisma.member.findUnique.mockResolvedValue({
+        id: "member-1",
+        email: "dad@test.com",
+        firstName: "Dad",
+        lastName: "Smith",
+        active: true,
+        ageTier: "ADULT",
+        canLogin: true,
+        familyGroupMemberships: [{ familyGroupId: "fg1" }],
+      } as any);
+      mockedPrisma.familyGroupJoinRequest.findFirst.mockResolvedValue(null);
+      mockedPrisma.familyGroupJoinRequest.create.mockResolvedValue({ id: "adult-req-1" } as any);
+      mockedPrisma.familyGroup.findUnique.mockResolvedValue({ name: "Smith Family" } as any);
+
+      const { POST } = await import("@/app/api/members/family/request-adult/route");
+      const res = await POST(makeReq("/api/members/family/request-adult", "POST", {
+        familyGroupId: "fg1",
+        firstName: "Sam",
+        lastName: "Smith",
+        dateOfBirth: "2008-06-30",
+      }));
+
+      expect(res.status).toBe(201);
+    } finally {
+      juneYearEnd.on = false;
+    }
   });
 
   it("rejects a same-email adult request with a non-existent day of birth (ALP-574)", async () => {
@@ -1956,6 +2041,56 @@ describe("Admin Family Group Join Requests", () => {
       const body = await res.json();
       expect(body.error).toMatch(/not configured/i);
       expect(mockedPrisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it("tiers child requests at a June club's July season start, listing and approving (#5604)", async () => {
+      // 10 on 30 June 2026: a youth at a 1 July season start, a child at 1 April's
+      // (which the process cache, still March, would have used).
+      juneYearEnd.on = true;
+      try {
+        mockedAuth.mockResolvedValue(adminSession);
+        const childRequest = {
+          id: "req-june",
+          familyGroupId: "fg1",
+          requesterId: "parent-1",
+          status: "PENDING",
+          type: "CHILD_REQUEST",
+          createdAt: new Date("2026-06-10T00:00:00.000Z"),
+          childFirstName: "Sam",
+          childLastName: "Smith",
+          childDateOfBirth: new Date("2016-06-30T00:00:00.000Z"),
+          requester: {
+            id: "parent-1",
+            firstName: "Alice",
+            lastName: "Smith",
+            email: "alice@test.com",
+            active: true,
+            ageTier: "ADULT",
+            archivedAt: null,
+            inheritEmailFromId: null,
+          },
+          familyGroup: { id: "fg1", name: "Smith Family", memberships: [] },
+        };
+        mockedPrisma.familyGroupJoinRequest.findMany.mockResolvedValue([childRequest] as any);
+        mockedPrisma.member.findMany.mockResolvedValue([] as any);
+        const { GET, PUT } = await import("@/app/api/admin/family-groups/requests/route");
+        const listed = await (await GET(makeReq("/api/admin/family-groups/requests", "GET"))).json();
+        expect(listed.requests[0].requestedAgeTier).toBe("YOUTH");
+
+        mockedPrisma.familyGroupJoinRequest.findUnique.mockResolvedValue(childRequest as any);
+        const res = await PUT(
+          makeReq("/api/admin/family-groups/requests", "PUT", {
+            requestId: "req-june",
+            action: "approve",
+            createNewMember: true,
+          })
+        );
+        expect(res.status).toBe(422);
+        expect((await res.json()).error).toMatch(/not configured/i);
+        expect(mockedPrisma.$transaction).not.toHaveBeenCalled();
+      } finally {
+        juneYearEnd.on = false;
+      }
     });
 
     it("rejects create-new approval for legacy child requests without DOB", async () => {

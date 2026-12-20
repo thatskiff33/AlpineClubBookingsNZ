@@ -1,6 +1,7 @@
 # Paid From Cash — Blueprint
 
-**Status:** Stage 1 is built: the reader and the exception-approved email.
+**Status:** Stages 1 and 2 are built: the reader and the exception-approved
+email, then the booking narrative on the booking page and the public pay link.
 The inventory is complete on `main` at `da2c858ec`
 ([inventory](paid-from-cash-inventory.md)). Three review lenses read this
 blueprint and the build; §6 records what they found and what was done. This
@@ -341,7 +342,27 @@ reverts alone.
    capacity hold is released must not make the sentence claim beds are held.
    If the snapshot cannot be read, the email still goes, with the neutral
    line.
-2. Booking narrative (booking page, public pay link).
+2. **Booking narrative** (booking page, public pay link; built,
+   `INV-PAY-177`). Both loaders read the events, the pay step's amount
+   (`readBookingAmountOwed`, unchanged) and the cover in one snapshot
+   (`booking-narrative-snapshot.ts`). `covered` reads paid on `PAID` or
+   `COMPLETED`, and on `CONFIRMED` where a payment was taken; otherwise
+   nothing to pay. `owes` equal to the pay step's figure is payable on an
+   unpaid status; any other `owes` reads "Balance to pay" with the cover's
+   cents. `organiser_pays` and `unknown` have their own neutral wording, with
+   no amount. The pay link offers a payment only in the `payable` state.
+   The booking page leaves its "Payment required" card out beside "Your
+   group organiser pays": every pay door refuses an organiser-settled
+   booking, and a joiner released to pay for themselves
+   (`releaseUnpaidJoinersToMemberPaysInTx`) reads `owes` again. Until stage 3
+   the card otherwise still follows status, so beside a "Balance to pay", "We
+   can't show what is still to pay" or (a capture before the `PAID` flip)
+   "Payment received" headline it can still ask for the full amount. A linked
+   guest reads "Booking confirmed" only where the owner's wording says so.
+   `bookingPaymentTaken` (ALP-941)
+   stays: it asks whether money was ever taken, gross, which a cancelled
+   booking's sentence needs and the cover, answering `unknown` there, cannot
+   give.
 3. Booking page pay card and breakdown gate.
 4. Dashboard Payment Owed card.
 5. Confirmation email's due line.
@@ -478,6 +499,9 @@ inventory. No production data or live provider was used.
 
 ### 6.3 Limits
 
+- Stage 2's PostgreSQL suite reaches "a capture before the `PAID` flip" by
+  settling by card and then setting the status back to `CONFIRMED` with a
+  fixture write; the saved-card charge's own ordering is the reader suite's.
 - The approval harness runs the real approval engine, bank-switch route,
   exclusive-hold route, reader and sender over a simulated transaction. Reads
   against PostgreSQL are proved by the reader's own suite, not by the email
@@ -486,6 +510,31 @@ inventory. No production data or live provider was used.
   suite.
 - The dead-cancel case reaches its state through the real hand-off, then
   marks the cancel row's attempts spent with a fixture write.
+- **A refund that leaves the price alone reads as a balance.** A refund made
+  in the Stripe dashboard on a live card-paid booking is recorded on its rows
+  and mirror (`charge.refunded`, `syncRefundsFromStripeCharge`), and nothing
+  lowers the price, so the cover answers `owes` and the narrative says
+  "Balance to pay" for money the club gave back (`INV-PAY-176`). An old
+  `EDIT_FINANCIAL_REVIEW` task closed with a refund above the price drop does
+  the same. The reader is unchanged here; ALP-1039 decides what such a
+  booking should read.
 - The inventory's pass cannot see a status held under another name (§2 of
   the inventory). Three such sites were found by reading callers; there may
   be others, and each display stage re-reads its own callers before it moves.
+
+### 6.4 Stage 2 review
+
+Three lenses reviewed the stage 2 build for issue #4069 at `9c22c681b0`:
+money and attribution; concurrency and snapshot; wording, docs and `INV-SSOT`.
+The [review fixes](https://github.com/thatskiff33/AlpineClubBookingsNZ/commit/1dae269cdd)
+include the snapshot and wording changes. Mutation probes, each seen red and then
+restored: a pending face amount counted as cash, the status-only paid
+dispatch, an omitted refund, omitted credit, the organiser's money counted
+twice, `tx` dropped from the snapshot, and `cashCover` made optional.
+
+A fourth lens, money on display, read `9d0be3ea43`. Its fixes: no pay card
+beside "Your group organiser pays"; a linked guest's "Booking confirmed" only
+where the owner's wording says confirmed; the banner's audience as one
+exhaustive map; and tests for the pay link's tones, credit named only where it
+alone covers, and a status that changed after the link was read. Each new
+guard and test was seen red under its mutation and restored.

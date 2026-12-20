@@ -542,7 +542,7 @@ owner decisions on #3820):
   frame** (#3082). `computeAge` (`src/lib/policies/age-tier.ts`) decodes its date
   of birth **and** its reference date in UTC through `requireStoredCalendarDay`,
   which refuses a value carrying a UTC time of day; `getSeasonStartDate` is that
-  day at UTC midnight and `getSeasonStartCalendarDate` the same day as text. Do
+  day at UTC midnight and `seasonStartCalendarDateUnder` the same day as text. Do
   not correct one half.
 
   `member-age.ts` reads `formatDateOnly` now; "today" on the other side of that comparison is still the club's, and correctly so. Its 29

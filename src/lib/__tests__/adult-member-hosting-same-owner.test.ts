@@ -331,6 +331,7 @@ async function uncoveredNights(rows: FakeBooking[], policies?: unknown[]) {
   const { violation } = await evaluateBookingAdultMemberHosting(
     rows[0] as never,
     db,
+    3,
   );
   return violation?.affectedNights ?? [];
 }
@@ -357,6 +358,7 @@ describe("persisted read-only same-owner evidence (#2376)", () => {
     const result = await evaluatePersistedBookingAdultMemberHostingReadOnly(
       "b-main",
       db,
+      { season: { seasonYear: 2026, yearEndMonth: 3 } },
     );
     expect(result?.violation).toMatchObject({
       reasonCode: "ADULT_MEMBER_HOSTING_REQUIRED",
@@ -565,6 +567,7 @@ describe("the same lodge and the exact night (#2576 §4)", () => {
     const { violation } = await evaluateBookingAdultMemberHosting(
       rows[0] as never,
       db,
+      3,
     );
     const byNight = new Map(
       violation!.requirements.qualifyingHostsByNight.map((row) => [
@@ -690,6 +693,7 @@ describe("who may host, and ownership is never attendance (#2576 §2)", () => {
     const { violation } = await evaluateBookingAdultMemberHosting(
       rows[0] as never,
       db,
+      3,
     );
     expect(violation).toBeNull();
   });
@@ -775,7 +779,7 @@ describe("the scope is opt-in (#2576 §12, §13)", () => {
     const { db } = makeStore(rows, {
       policies: [policyRow({ hostScopeSameBookingOwner: false })],
     });
-    await evaluateBookingAdultMemberHosting(rows[0] as never, db);
+    await evaluateBookingAdultMemberHosting(rows[0] as never, db, 3);
     // One read only: the split-sibling borrow, which predates this scope.
     expect(db.booking.findMany).toHaveBeenCalledTimes(1);
   });
@@ -824,7 +828,7 @@ describe("a change that would strand another booking (#2576 §6, §7, §14)", ()
       reconcileAdultMemberHostingReviewWithSiblings(
         "b-source",
         db,
-        hostingCoverageActorOptions({ vacatedRange: null, actorRole: "MEMBER", actorMemberId: "owner-1" }),
+        { yearEndMonth: 3, ...hostingCoverageActorOptions({ vacatedRange: null, actorRole: "MEMBER", actorMemberId: "owner-1" }) },
       ),
     ).rejects.toBeInstanceOf(SameOwnerCoverageWouldBreakError);
 
@@ -839,12 +843,12 @@ describe("a change that would strand another booking (#2576 §6, §7, §14)", ()
       await reconcileAdultMemberHostingReviewWithSiblings(
         "b-source",
         db,
-        hostingCoverageActorOptions({
+        { yearEndMonth: 3, ...hostingCoverageActorOptions({
           // #3232: this fixture's change does not move a stay.
           vacatedRange: null,
           actorRole: "MEMBER",
           actorMemberId: "owner-1",
-        }),
+        }) },
       );
     } catch (err) {
       error = err as SameOwnerCoverageWouldBreakError;
@@ -877,7 +881,7 @@ describe("a change that would strand another booking (#2576 §6, §7, §14)", ()
       reconcileAdultMemberHostingReviewWithSiblings(
         "b-source",
         db,
-        hostingCoverageActorOptions({ vacatedRange: null, actorRole: "MEMBER", actorMemberId: "owner-1" }),
+        { yearEndMonth: 3, ...hostingCoverageActorOptions({ vacatedRange: null, actorRole: "MEMBER", actorMemberId: "owner-1" }) },
       ),
     ).resolves.toBeTruthy();
     // Existential coverage: nothing stranded, nothing to settle, no queue row, so
@@ -913,7 +917,7 @@ describe("a change that would strand another booking (#2576 §6, §7, §14)", ()
       reconcileAdultMemberHostingReviewWithSiblings(
         "b-source",
         db,
-        hostingCoverageActorOptions({ vacatedRange: null, actorRole: "MEMBER", actorMemberId: "owner-1" }),
+        { yearEndMonth: 3, ...hostingCoverageActorOptions({ vacatedRange: null, actorRole: "MEMBER", actorMemberId: "owner-1" }) },
       ),
     ).resolves.toBeTruthy();
   });
@@ -942,6 +946,7 @@ describe("a change that would strand another booking (#2576 §6, §7, §14)", ()
     const { violation } = await evaluateBookingAdultMemberHosting(
       rows[1] as never,
       db,
+      3,
     );
     expect(violation).not.toBeNull();
     const seeded = makeStore(rows, {
@@ -957,7 +962,7 @@ describe("a change that would strand another booking (#2576 §6, §7, §14)", ()
       reconcileAdultMemberHostingReviewWithSiblings(
         "b-source",
         seeded.db,
-        hostingCoverageActorOptions({ vacatedRange: null, actorRole: "MEMBER", actorMemberId: "owner-1" }),
+        { yearEndMonth: 3, ...hostingCoverageActorOptions({ vacatedRange: null, actorRole: "MEMBER", actorMemberId: "owner-1" }) },
       ),
     ).resolves.toBeTruthy();
     // The change is permitted, AND the standing incident is still queued for
@@ -971,7 +976,7 @@ describe("a change that would strand another booking (#2576 §6, §7, §14)", ()
     const prompt = await reconcileAdultMemberHostingReviewWithSiblings(
       "b-source",
       first.db,
-      hostingCoverageActorOptions({ vacatedRange: null, actorRole: "ADMIN", actorMemberId: "officer-1" }),
+      { yearEndMonth: 3, ...hostingCoverageActorOptions({ vacatedRange: null, actorRole: "ADMIN", actorMemberId: "officer-1" }) },
     ).then(
       () => null,
       (error: unknown) => error,
@@ -984,7 +989,7 @@ describe("a change that would strand another booking (#2576 §6, §7, §14)", ()
     await reconcileAdultMemberHostingReviewWithSiblings(
       "b-source",
       db,
-      hostingCoverageActorOptions({
+      { yearEndMonth: 3, ...hostingCoverageActorOptions({
         // #3232: this fixture's change does not move a stay.
         vacatedRange: null,
         actorRole: "ADMIN",
@@ -994,7 +999,7 @@ describe("a change that would strand another booking (#2576 §6, §7, §14)", ()
           reason: "Member rang; taking the adult off at their request",
           strandedStateKey: prompt.strandedStateKey,
         },
-      }),
+      }) },
     );
     // TWO ROWS, AND THE SECOND ONE IS THE OFFICER'S RECORD (#3241,
     // `INV-HOST-053`). The changed booking's own row is bounded to the nights it
@@ -1038,7 +1043,7 @@ describe("a change that would strand another booking (#2576 §6, §7, §14)", ()
     const prompt = await reconcileAdultMemberHostingReviewWithSiblings(
       "b-source",
       first.db,
-      hostingCoverageActorOptions({ vacatedRange: null, actorRole: "ADMIN", actorMemberId: "officer-1" }),
+      { yearEndMonth: 3, ...hostingCoverageActorOptions({ vacatedRange: null, actorRole: "ADMIN", actorMemberId: "officer-1" }) },
     ).then(
       () => null,
       (error: unknown) => error,
@@ -1054,7 +1059,7 @@ describe("a change that would strand another booking (#2576 §6, §7, §14)", ()
     await reconcileAdultMemberHostingReviewWithSiblings(
       "b-source",
       accepted.db,
-      hostingCoverageActorOptions({
+      { yearEndMonth: 3, ...hostingCoverageActorOptions({
         // #3232: this fixture's change does not move a stay.
         vacatedRange: null,
         actorRole: "ADMIN",
@@ -1064,7 +1069,7 @@ describe("a change that would strand another booking (#2576 §6, §7, §14)", ()
           reason: "Member rang; pending booking will be reviewed before confirmation",
           strandedStateKey: prompt.strandedStateKey,
         },
-      }),
+      }) },
     );
     // Two rows since #3241: the changed booking's own, and one for the dependent
     // the officer was shown and confirmed, which is where §7's reason has to land
@@ -1079,6 +1084,7 @@ describe("a change that would strand another booking (#2576 §6, §7, §14)", ()
 
     const incident = await reconcileSameOwnerCoverageIncident(
       {
+        yearEndMonth: 3,
         bookingId: "b-main",
         cause: "OFFICER_OVERRIDE",
         actorMemberId: "officer-1",
@@ -1099,6 +1105,7 @@ describe("a change that would strand another booking (#2576 §6, §7, §14)", ()
     const { db, queued } = makeStore(rows);
     await expect(
       reconcileAdultMemberHostingReviewWithSiblings("b-source", db, {
+        yearEndMonth: 3,
         dependentCoverage: "ESCALATE",
         coverageChange: { cause: "OFFICER_OVERRIDE", actorMemberId: "officer-1" },
       }),
@@ -1201,7 +1208,7 @@ describe("a change that would strand another booking (#2576 §6, §7, §14)", ()
     const thrown = await reconcileAdultMemberHostingReviewWithSiblings(
       "b-source",
       db,
-      hostingCoverageActorOptions({ vacatedRange: null, actorRole: "ADMIN", actorMemberId: "officer-1" }),
+      { yearEndMonth: 3, ...hostingCoverageActorOptions({ vacatedRange: null, actorRole: "ADMIN", actorMemberId: "officer-1" }) },
     ).then(
       () => null,
       (err: unknown) => err,
@@ -1254,7 +1261,7 @@ describe("a change that would strand another booking (#2576 §6, §7, §14)", ()
     const first = await reconcileAdultMemberHostingReviewWithSiblings(
       "b-source",
       original.db,
-      hostingCoverageActorOptions({ vacatedRange: null, actorRole: "ADMIN", actorMemberId: "officer-1" }),
+      { yearEndMonth: 3, ...hostingCoverageActorOptions({ vacatedRange: null, actorRole: "ADMIN", actorMemberId: "officer-1" }) },
     ).then(
       () => null,
       (error: unknown) => error,
@@ -1271,7 +1278,7 @@ describe("a change that would strand another booking (#2576 §6, §7, §14)", ()
     const fresh = await reconcileAdultMemberHostingReviewWithSiblings(
       "b-source",
       changed.db,
-      hostingCoverageActorOptions({
+      { yearEndMonth: 3, ...hostingCoverageActorOptions({
         // #3232: this fixture's change does not move a stay.
         vacatedRange: null,
         actorRole: "ADMIN",
@@ -1281,7 +1288,7 @@ describe("a change that would strand another booking (#2576 §6, §7, §14)", ()
           reason: "Member rang; taking the adult off at their request",
           strandedStateKey: first.strandedStateKey,
         },
-      }),
+      }) },
     ).then(
       () => null,
       (error: unknown) => error,
@@ -1303,7 +1310,7 @@ describe("a change that would strand another booking (#2576 §6, §7, §14)", ()
     const first = await reconcileAdultMemberHostingReviewWithSiblings(
       "b-source",
       original.db,
-      hostingCoverageActorOptions({ vacatedRange: null, actorRole: "ADMIN", actorMemberId: "officer-1" }),
+      { yearEndMonth: 3, ...hostingCoverageActorOptions({ vacatedRange: null, actorRole: "ADMIN", actorMemberId: "officer-1" }) },
     ).then(
       () => null,
       (error: unknown) => error,
@@ -1330,7 +1337,7 @@ describe("a change that would strand another booking (#2576 §6, §7, §14)", ()
       reconcileAdultMemberHostingReviewWithSiblings(
         "b-source",
         improved.db,
-        hostingCoverageActorOptions({
+        { yearEndMonth: 3, ...hostingCoverageActorOptions({
           // #3232: this fixture's change does not move a stay.
           vacatedRange: null,
           actorRole: "ADMIN",
@@ -1340,7 +1347,7 @@ describe("a change that would strand another booking (#2576 §6, §7, §14)", ()
             reason: "Member rang; taking the adult off at their request",
             strandedStateKey: first.strandedStateKey,
           },
-        }),
+        }) },
       ),
     ).resolves.toBeTruthy();
     expect(improved.queued).toEqual([]);
@@ -1411,7 +1418,7 @@ describe("a change that would strand another booking (#2576 §6, §7, §14)", ()
       reconcileAdultMemberHostingReviewWithSiblings(
         "b-source",
         db,
-        hostingCoverageActorOptions({ vacatedRange: null, actorRole: "ADMIN", actorMemberId: "officer-1" }),
+        { yearEndMonth: 3, ...hostingCoverageActorOptions({ vacatedRange: null, actorRole: "ADMIN", actorMemberId: "officer-1" }) },
       ),
     ).resolves.toBeTruthy();
     expect(queued).toEqual([]);
@@ -1430,13 +1437,13 @@ describe("a change that would strand another booking (#2576 §6, §7, §14)", ()
       reconcileAdultMemberHostingReviewWithSiblings(
         "b-source",
         db,
-        hostingCoverageActorOptions({
+        { yearEndMonth: 3, ...hostingCoverageActorOptions({
           // #3232: this fixture's change does not move a stay.
           vacatedRange: null,
           actorRole: "MEMBER",
           // A DIFFERENT account from `owner-1`, who owns both bookings.
           actorMemberId: "guest-member-9",
-        }),
+        }) },
       ),
     ).resolves.toBeTruthy();
     // Allowed and escalated: the owner is emailed, the incident is raised, the
@@ -1457,7 +1464,7 @@ describe("a change that would strand another booking (#2576 §6, §7, §14)", ()
       reconcileAdultMemberHostingReviewWithSiblings(
         "b-source",
         db,
-        hostingCoverageActorOptions({ vacatedRange: null, actorRole: "MEMBER", actorMemberId: "owner-1" }),
+        { yearEndMonth: 3, ...hostingCoverageActorOptions({ vacatedRange: null, actorRole: "MEMBER", actorMemberId: "owner-1" }) },
       ),
     ).rejects.toThrow(SameOwnerCoverageWouldBreakError);
     // A site that forgot to pass the actor at all fails towards escalation — an
@@ -1465,6 +1472,7 @@ describe("a change that would strand another booking (#2576 §6, §7, §14)", ()
     const bare = makeStore(strandingPair([REMAINING_MEMBER_CHILD]));
     await expect(
       reconcileAdultMemberHostingReviewWithSiblings("b-source", bare.db, {
+        yearEndMonth: 3,
         dependentCoverage: "BLOCK",
       }),
     ).resolves.toBeTruthy();
@@ -1501,7 +1509,7 @@ describe("a change that would strand another booking (#2576 §6, §7, §14)", ()
     await reconcileAdultMemberHostingReviewWithSiblings(
       "b-main",
       db,
-      hostingCoverageActorOptions({ vacatedRange: null, actorRole: "MEMBER", actorMemberId: "owner-1" }),
+      { yearEndMonth: 3, ...hostingCoverageActorOptions({ vacatedRange: null, actorRole: "MEMBER", actorMemberId: "owner-1" }) },
     );
     expect(incidents[0]).toMatchObject({
       resolvedAt: expect.any(Date),
@@ -1531,7 +1539,7 @@ describe("a change that would strand another booking (#2576 §6, §7, §14)", ()
     await reconcileAdultMemberHostingReviewWithSiblings(
       "b-main",
       db,
-      hostingCoverageActorOptions({ vacatedRange: null, actorRole: "MEMBER", actorMemberId: "owner-1" }),
+      { yearEndMonth: 3, ...hostingCoverageActorOptions({ vacatedRange: null, actorRole: "MEMBER", actorMemberId: "owner-1" }) },
     );
     expect(incidents[0]).toMatchObject({ resolution: "BOOKING_CANCELLED" });
   });
@@ -1554,6 +1562,7 @@ describe("a change that would strand another booking (#2576 §6, §7, §14)", ()
     const { violation } = await evaluateBookingAdultMemberHosting(
       plain.rowFor("b-main") as never,
       plain.db,
+      3,
     );
     const { db, incidents } = makeStore(
       [
@@ -1569,7 +1578,7 @@ describe("a change that would strand another booking (#2576 §6, §7, §14)", ()
       },
     );
     await reconcileSameOwnerCoverageIncident(
-      { bookingId: "b-main", cause: "SYSTEM_CHANGE" },
+      { yearEndMonth: 3, bookingId: "b-main", cause: "SYSTEM_CHANGE" },
       db,
     );
     expect(incidents[0]).toMatchObject({ resolution: "EXCEPTION_APPROVED" });
@@ -1605,7 +1614,7 @@ describe("a change that would strand another booking (#2576 §6, §7, §14)", ()
       },
     );
     await reconcileSameOwnerCoverageIncident(
-      { bookingId: "b-main", cause: "SYSTEM_CHANGE" },
+      { yearEndMonth: 3, bookingId: "b-main", cause: "SYSTEM_CHANGE" },
       db,
     );
     expect(incidents[0]).not.toHaveProperty("resolution", "EXCEPTION_APPROVED");
@@ -1629,7 +1638,7 @@ describe("a change that would strand another booking (#2576 §6, §7, §14)", ()
     await reconcileAdultMemberHostingReviewWithSiblings(
       "b-source",
       db,
-      hostingCoverageActorOptions({ vacatedRange: null, actorRole: "MEMBER", actorMemberId: "owner-1" }),
+      { yearEndMonth: 3, ...hostingCoverageActorOptions({ vacatedRange: null, actorRole: "MEMBER", actorMemberId: "owner-1" }) },
     );
     expect(queued).toHaveLength(1);
   });
@@ -1646,7 +1655,7 @@ describe("a change that would strand another booking (#2576 §6, §7, §14)", ()
       reconcileAdultMemberHostingReviewWithSiblings(
         "b-source",
         db,
-        hostingCoverageActorOptions({ vacatedRange: null, actorRole: "MEMBER", actorMemberId: "owner-1" }),
+        { yearEndMonth: 3, ...hostingCoverageActorOptions({ vacatedRange: null, actorRole: "MEMBER", actorMemberId: "owner-1" }) },
       ),
     ).resolves.toBeTruthy();
     // ...but the dependent's own snapshot DOES have to be refreshed, and this is the
@@ -1675,7 +1684,7 @@ describe("a change that would strand another booking (#2576 §6, §7, §14)", ()
     });
     await expect(
       reconcileSameOwnerCoverageIncident(
-        { bookingId: "b-main", cause: "SYSTEM_CHANGE" },
+        { yearEndMonth: 3, bookingId: "b-main", cause: "SYSTEM_CHANGE" },
         db,
       ),
     ).resolves.toEqual({ action: "none" });
@@ -1853,7 +1862,7 @@ describe("settling a dependent booking after the change (#2576 §7, §14, §16)"
     });
 
     await reconcileSameOwnerCoverageIncident(
-      { bookingId: "b-main", cause: "SYSTEM_CHANGE" },
+      { yearEndMonth: 3, bookingId: "b-main", cause: "SYSTEM_CHANGE" },
       db,
     );
 
@@ -1872,14 +1881,14 @@ describe("settling a dependent booking after the change (#2576 §7, §14, §16)"
     ];
     const { db, incidents } = makeStore(rows);
     const first = await reconcileSameOwnerCoverageIncident(
-      { bookingId: "b-main", cause: "SYSTEM_CHANGE" },
+      { yearEndMonth: 3, bookingId: "b-main", cause: "SYSTEM_CHANGE" },
       db,
     );
     expect(first.action).toBe("opened");
     // Idempotent: the drain is at-least-once, so the same facts must write nothing
     // the second time and must not notify again.
     const second = await reconcileSameOwnerCoverageIncident(
-      { bookingId: "b-main", cause: "SYSTEM_CHANGE" },
+      { yearEndMonth: 3, bookingId: "b-main", cause: "SYSTEM_CHANGE" },
       db,
     );
     expect(second.action).toBe("unchanged");
@@ -1913,6 +1922,7 @@ describe("settling a dependent booking after the change (#2576 §7, §14, §16)"
     const { db } = makeStore(rows);
     const outcome = await reconcileSameOwnerCoverageIncident(
       {
+        yearEndMonth: 3,
         bookingId: "b-main",
         cause: "OWNER_DECLINED_LINKED_MOVE",
         reason: LINKED_MOVE_DECLINED_INCIDENT_REASON,
@@ -1960,7 +1970,7 @@ describe("settling a dependent booking after the change (#2576 §7, §14, §16)"
       incidents: [{ id: "incident-1", bookingId: "b-main", stateKey: "v1:old" }],
     });
     const outcome = await reconcileSameOwnerCoverageIncident(
-      { bookingId: "b-main", cause: "SYSTEM_CHANGE" },
+      { yearEndMonth: 3, bookingId: "b-main", cause: "SYSTEM_CHANGE" },
       db,
     );
     // No false incident, no misleading loss-of-cover email, and the standing
@@ -1980,7 +1990,7 @@ describe("settling a dependent booking after the change (#2576 §7, §14, §16)"
         booking({ id: "b-main", status, guests: [guestRow("kid", KID_NIGHTS)] }),
       ]);
       const outcome = await reconcileSameOwnerCoverageIncident(
-        { bookingId: "b-main", cause: "SYSTEM_CHANGE" },
+        { yearEndMonth: 3, bookingId: "b-main", cause: "SYSTEM_CHANGE" },
         db,
       );
       expect(outcome.action, status).toBe("none");
@@ -1997,7 +2007,7 @@ describe("settling a dependent booking after the change (#2576 §7, §14, §16)"
       },
     );
     const outcome = await reconcileSameOwnerCoverageIncident(
-      { bookingId: "b-main", cause: "SYSTEM_CHANGE" },
+      { yearEndMonth: 3, bookingId: "b-main", cause: "SYSTEM_CHANGE" },
       db,
     );
     // An incident is the ENFORCED instrument; under review mode the pending review
@@ -2012,6 +2022,7 @@ describe("settling a dependent booking after the change (#2576 §7, §14, §16)"
     ]);
     await reconcileSameOwnerCoverageIncident(
       {
+        yearEndMonth: 3,
         bookingId: "b-main",
         cause: "OFFICER_OVERRIDE",
         actorMemberId: "officer-1",
@@ -2034,6 +2045,7 @@ describe("settling a dependent booking after the change (#2576 §7, §14, §16)"
     await expect(
       reconcileSameOwnerCoverageIncident(
         {
+          yearEndMonth: 3,
           bookingId: "b-main",
           cause: "OFFICER_OVERRIDE",
           actorMemberId: "missing-officer",
@@ -2064,7 +2076,7 @@ describe("settling a dependent booking after the change (#2576 §7, §14, §16)"
     ]);
     await expect(
       reconcileSameOwnerCoverageIncident(
-        { bookingId: "b-main", cause: "SYSTEM_CHANGE" },
+        { yearEndMonth: 3, bookingId: "b-main", cause: "SYSTEM_CHANGE" },
         db,
       ),
     ).resolves.toMatchObject({ action: "opened" });
@@ -2309,7 +2321,7 @@ describe("the participant fence is not taken for a rule the club is not using (#
       });
 
       await expect(
-        reconcileAdultMemberHostingReviewWithSiblings("b-main", db),
+        reconcileAdultMemberHostingReviewWithSiblings("b-main", db, { yearEndMonth: 3 }),
       ).resolves.toMatchObject({ mode: "DISABLED" });
       expect(db.$executeRaw).not.toHaveBeenCalled();
     } finally {
@@ -2337,7 +2349,7 @@ describe("the participant fence is not taken for a rule the club is not using (#
       );
 
       await expect(
-        reconcileAdultMemberHostingReviewWithSiblings("b-main", db),
+        reconcileAdultMemberHostingReviewWithSiblings("b-main", db, { yearEndMonth: 3 }),
       ).resolves.toMatchObject({ action: "cleared" });
       expect(updates).toHaveLength(1);
       expect(updates[0].data).toMatchObject({
@@ -2360,7 +2372,7 @@ describe("the participant fence is not taken for a rule the club is not using (#
       });
 
       await expect(
-        reconcileAdultMemberHostingReviewWithSiblings("b-main", db),
+        reconcileAdultMemberHostingReviewWithSiblings("b-main", db, { yearEndMonth: 3 }),
       ).rejects.toBeInstanceOf(HostingCoverageParticipantRetryError);
       expect(db.$executeRaw).toHaveBeenCalled();
     } finally {
@@ -2440,7 +2452,7 @@ describe("the SOURCE read gets an evidence ceiling of its own (#2376)", () => {
     // indexed, single-owner read costs a writer nothing, so both cross-booking
     // source reads take `COVERAGE_READ_ORDER` unconditionally.
     const { db } = makeSameOwnerStore(1);
-    await reconcileAdultMemberHostingReviewWithSiblings("b-main", db);
+    await reconcileAdultMemberHostingReviewWithSiblings("b-main", db, { yearEndMonth: 3 });
     const args = sourceReadArgs(db);
     expect(args?.take).toBe(25);
     expect(args?.orderBy).toEqual([{ checkIn: "asc" }, { id: "asc" }]);
@@ -2452,6 +2464,7 @@ describe("the SOURCE read gets an evidence ceiling of its own (#2376)", () => {
     // reproducibly.
     const { db } = makeSameOwnerStore(2);
     await evaluatePersistedBookingAdultMemberHostingReadOnly("b-main", db, {
+      season: { seasonYear: 2026, yearEndMonth: 3 },
       sameOwnerSourceCeiling: 3,
     });
     const args = sourceReadArgs(db);
@@ -2465,6 +2478,7 @@ describe("the SOURCE read gets an evidence ceiling of its own (#2376)", () => {
     const { db } = makeSameOwnerStore(4);
     await expect(
       evaluatePersistedBookingAdultMemberHostingReadOnly("b-main", db, {
+        season: { seasonYear: 2026, yearEndMonth: 3 },
         sameOwnerSourceCeiling: 3,
       }),
     ).rejects.toThrow(/same-owner bookings at this lodge/);
@@ -2479,7 +2493,7 @@ describe("the SOURCE read gets an evidence ceiling of its own (#2376)", () => {
     const error = await evaluatePersistedBookingAdultMemberHostingReadOnly(
       "b-main",
       db,
-      { sameOwnerSourceCeiling: 3 },
+      { season: { seasonYear: 2026, yearEndMonth: 3 }, sameOwnerSourceCeiling: 3 },
     ).catch((caught: unknown) => caught as Error);
     expect(error).toBeInstanceOf(HostingSameOwnerSourceCeilingExceededError);
     expect((error as Error).message).not.toContain("sibling bookings could cover");
@@ -2493,7 +2507,7 @@ describe("the SOURCE read gets an evidence ceiling of its own (#2376)", () => {
     const result = await evaluatePersistedBookingAdultMemberHostingReadOnly(
       "b-main",
       db,
-      { sameOwnerSourceCeiling: 3 },
+      { season: { seasonYear: 2026, yearEndMonth: 3 }, sameOwnerSourceCeiling: 3 },
     );
     expect(result?.violation).toBeNull();
   });
@@ -2532,7 +2546,7 @@ describe("the dependent reads truncate reproducibly (#2576 §10)", () => {
     await reconcileAdultMemberHostingReviewWithSiblings(
       "b-source",
       db,
-      hostingCoverageActorOptions({ vacatedRange: null, actorRole: "ADMIN", actorMemberId: "officer-1" }),
+      { yearEndMonth: 3, ...hostingCoverageActorOptions({ vacatedRange: null, actorRole: "ADMIN", actorMemberId: "officer-1" }) },
     ).catch(() => undefined);
     await loadSameOwnerCoverageDependentIds(
       {
@@ -2722,7 +2736,7 @@ describe("a system cancellation records the hazard instead of refusing it (#3209
     rowFor("b-parent").status = "CANCELLED";
 
     await expect(
-      reconcileAdultMemberHostingReviewWithSiblings("b-parent", db),
+      reconcileAdultMemberHostingReviewWithSiblings("b-parent", db, { yearEndMonth: 3 }),
     ).rejects.toBeInstanceOf(AdultMemberHostingRequiredError);
   });
 
@@ -2734,7 +2748,7 @@ describe("a system cancellation records the hazard instead of refusing it (#3209
     rowFor("b-parent").status = "CANCELLED";
 
     await expect(
-      reconcileHostingReviewForSystemCancellation("b-parent", db),
+      reconcileHostingReviewForSystemCancellation("b-parent", db, 3),
     ).resolves.toBeUndefined();
 
     const child = rowFor("b-child");
@@ -2761,7 +2775,7 @@ describe("a system cancellation records the hazard instead of refusing it (#3209
     const { db, rowFor } = makeStore(rows, { policies: DEFAULT_SCOPES });
     rowFor("b-parent").status = "CANCELLED";
 
-    await reconcileHostingReviewForSystemCancellation("b-parent", db);
+    await reconcileHostingReviewForSystemCancellation("b-parent", db, 3);
 
     expect(rowFor("b-child").adultMemberHostingReviewStatus).toBeNull();
   });
@@ -2781,7 +2795,7 @@ describe("a system cancellation records the hazard instead of refusing it (#3209
     const { db, queued, incidents, rowFor } = makeStore(rows);
     rowFor("b-source").status = "CANCELLED";
 
-    await reconcileHostingReviewForSystemCancellation("b-source", db);
+    await reconcileHostingReviewForSystemCancellation("b-source", db, 3);
 
     // The bounded obligation, committed with the cancellation: the owner, the
     // lodge, this booking's own nights, and no actor because nobody did this.
@@ -2798,7 +2812,7 @@ describe("a system cancellation records the hazard instead of refusing it (#3209
     // And the drain's per-dependent step — the half that reaches the officer queue
     // and the owner's inbox — opens the incident on `b-main`.
     const outcome = await reconcileSameOwnerCoverageIncident(
-      { bookingId: "b-main", cause: "SYSTEM_CHANGE" },
+      { yearEndMonth: 3, bookingId: "b-main", cause: "SYSTEM_CHANGE" },
       db,
     );
     expect(outcome.action).toBe("opened");
@@ -2814,7 +2828,7 @@ describe("a system cancellation records the hazard instead of refusing it (#3209
     const { db, rowFor } = makeStore(splitPair(), { policies: DEFAULT_SCOPES });
     rowFor("b-parent").status = "CANCELLED";
 
-    await reconcileHostingReviewForSystemCancellation("b-parent", db);
+    await reconcileHostingReviewForSystemCancellation("b-parent", db, 3);
 
     expect(
       db.booking.update.mock.calls.some((call: any) => "status" in call[0].data),
@@ -2904,7 +2918,7 @@ describe("the mode gate reads the RELATED bookings' lodges too (#3209)", () => {
       policies: [CLUB_OFF, OTHER_LODGE_ON],
     });
 
-    await reconcileAdultMemberHostingReviewWithSiblings("b-parent", db);
+    await reconcileAdultMemberHostingReviewWithSiblings("b-parent", db, { yearEndMonth: 3 });
 
     const child = rowFor("b-child");
     expect(child.adultMemberHostingReviewStatus).toBe("PENDING");
@@ -2932,7 +2946,7 @@ describe("the mode gate reads the RELATED bookings' lodges too (#3209)", () => {
     });
 
     await expect(
-      reconcileAdultMemberHostingReviewWithSiblings("b-parent", db),
+      reconcileAdultMemberHostingReviewWithSiblings("b-parent", db, { yearEndMonth: 3 }),
     ).resolves.toMatchObject({ mode: "DISABLED" });
     expect(db.$executeRaw).not.toHaveBeenCalled();
     // ZERO extra policy reads, because every related booking is at this same
@@ -2953,7 +2967,7 @@ describe("the mode gate reads the RELATED bookings' lodges too (#3209)", () => {
     });
 
     await expect(
-      reconcileAdultMemberHostingReviewWithSiblings("b-parent", db),
+      reconcileAdultMemberHostingReviewWithSiblings("b-parent", db, { yearEndMonth: 3 }),
     ).resolves.toMatchObject({ mode: "DISABLED" });
     expect(db.$executeRaw).not.toHaveBeenCalled();
     expect(policyLodgesQueried(db)).toEqual([LODGE, OTHER_LODGE, LODGE]);
@@ -2984,7 +2998,7 @@ describe("the mode gate reads the RELATED bookings' lodges too (#3209)", () => {
     });
 
     await expect(
-      reconcileAdultMemberHostingReviewWithSiblings("b-parent", db),
+      reconcileAdultMemberHostingReviewWithSiblings("b-parent", db, { yearEndMonth: 3 }),
     ).resolves.toMatchObject({ mode: "DISABLED" });
     expect(db.$executeRaw).not.toHaveBeenCalled();
     expect(policyLodgesQueried(db)).toEqual([LODGE, LODGE]);
@@ -3140,7 +3154,7 @@ describe("a date move must not strand another of the owner's bookings (#3232)", 
     await reconcileAdultMemberHostingReviewWithSiblings(
       "b-source",
       db,
-      hostingCoverageActorOptions({
+      { yearEndMonth: 3, ...hostingCoverageActorOptions({
         actorRole: "ADMIN",
         actorMemberId: "officer-1",
         vacatedRange: {
@@ -3168,7 +3182,7 @@ describe("a date move must not strand another of the owner's bookings (#3232)", 
             "b-source",
           ),
         },
-      }),
+      }) },
     );
 
     const dependentItem = queued.find((item) => item.sourceBookingId === "b-main");
@@ -3206,7 +3220,7 @@ describe("a date move must not strand another of the owner's bookings (#3232)", 
     await reconcileAdultMemberHostingReviewWithSiblings(
       "b-source",
       db,
-      hostingCoverageActorOptions({
+      { yearEndMonth: 3, ...hostingCoverageActorOptions({
         actorRole: "ADMIN",
         actorMemberId: "officer-1",
         vacatedRange: null,
@@ -3215,7 +3229,7 @@ describe("a date move must not strand another of the owner's bookings (#3232)", 
           reason: "Officer took the adult off at the member's request",
           strandedStateKey: "v1:" + "0".repeat(64),
         },
-      }),
+      }) },
     ).catch(() => undefined);
     expect(
       queued.filter((item) => item.sourceBookingId === "b-main"),
@@ -3239,11 +3253,11 @@ describe("a member is offered the linked move, never deadlocked (#3232)", () => 
       await reconcileAdultMemberHostingReviewWithSiblings(
         "b-source",
         db,
-        hostingCoverageActorOptions({
+        { yearEndMonth: 3, ...hostingCoverageActorOptions({
           actorRole: "MEMBER",
           actorMemberId: "owner-1",
           vacatedRange: vacated,
-        }),
+        }) },
       );
       return null;
     } catch (error) {
@@ -3284,11 +3298,11 @@ describe("a member is offered the linked move, never deadlocked (#3232)", () => 
       await reconcileAdultMemberHostingReviewWithSiblings(
         "b-source",
         db,
-        hostingCoverageActorOptions({
+        { yearEndMonth: 3, ...hostingCoverageActorOptions({
           actorRole: "MEMBER",
           actorMemberId: "owner-1",
           vacatedRange: null,
-        }),
+        }) },
       );
     } catch (caught) {
       error = caught as SameOwnerCoverageWouldBreakError;
@@ -3328,7 +3342,7 @@ describe("a member is offered the linked move, never deadlocked (#3232)", () => 
       await reconcileAdultMemberHostingReviewWithSiblings(
         "b-source",
         db,
-        hostingCoverageActorOptions({
+        { yearEndMonth: 3, ...hostingCoverageActorOptions({
           actorRole: "MEMBER",
           actorMemberId: "owner-1",
           // Ten to fifteen August, cut back to ten to twelve: the check-out moved
@@ -3337,7 +3351,7 @@ describe("a member is offered the linked move, never deadlocked (#3232)", () => 
             checkIn: new Date("2026-08-10T00:00:00.000Z"),
             checkOut: new Date("2026-08-15T00:00:00.000Z"),
           },
-        }),
+        }) },
       );
     } catch (caught) {
       error = caught as SameOwnerCoverageWouldBreakError;
@@ -3458,7 +3472,7 @@ describe("a member is offered the linked move, never deadlocked (#3232)", () => 
       reconcileAdultMemberHostingReviewWithSiblings(
         "b-source",
         db,
-        hostingCoverageActorOptions({
+        { yearEndMonth: 3, ...hostingCoverageActorOptions({
           actorRole: "MEMBER",
           actorMemberId: "owner-1",
           vacatedRange: VACATED,
@@ -3470,7 +3484,7 @@ describe("a member is offered the linked move, never deadlocked (#3232)", () => 
             },
             bookingOwnerMemberId: "owner-1",
           },
-        }),
+        }) },
       ),
       "INV-HOST-050: a member who declined the offer is allowed through, not refused",
     ).resolves.toBeTruthy();
@@ -3501,11 +3515,11 @@ describe("a member is offered the linked move, never deadlocked (#3232)", () => 
     const refusal = await reconcileAdultMemberHostingReviewWithSiblings(
       "b-source",
       makeStore(rows).db,
-      hostingCoverageActorOptions({
+      { yearEndMonth: 3, ...hostingCoverageActorOptions({
         actorRole: "ADMIN",
         actorMemberId: "officer-1",
         vacatedRange: VACATED,
-      }),
+      }) },
     ).then(
       () => null,
       (err: unknown) => err as SameOwnerCoverageOverrideRequiredError,
@@ -3517,7 +3531,7 @@ describe("a member is offered the linked move, never deadlocked (#3232)", () => 
       reconcileAdultMemberHostingReviewWithSiblings(
         "b-source",
         db,
-        hostingCoverageActorOptions({
+        { yearEndMonth: 3, ...hostingCoverageActorOptions({
           actorRole: "ADMIN",
           actorMemberId: "officer-1",
           vacatedRange: VACATED,
@@ -3526,7 +3540,7 @@ describe("a member is offered the linked move, never deadlocked (#3232)", () => 
             reason: "Spoke with the family; they are cancelling the other one",
             strandedStateKey: refusal!.strandedStateKey,
           },
-        }),
+        }) },
       ),
     ).resolves.toBeTruthy();
 
@@ -3590,7 +3604,7 @@ describe("a member is offered the linked move, never deadlocked (#3232)", () => 
     const refusal = await reconcileAdultMemberHostingReviewWithSiblings(
       "b-source",
       makeStore(rows).db,
-      declineOptions(),
+      { yearEndMonth: 3, ...declineOptions() },
     ).then(
       () => null,
       (err: unknown) => err as SameOwnerCoverageWouldBreakError,
@@ -3600,7 +3614,7 @@ describe("a member is offered the linked move, never deadlocked (#3232)", () => 
 
     const { db, queued } = makeStore(rows);
     await expect(
-      reconcileAdultMemberHostingReviewWithSiblings("b-source", db, declineOptions(stateKey)),
+      reconcileAdultMemberHostingReviewWithSiblings("b-source", db, { yearEndMonth: 3, ...declineOptions(stateKey) }),
     ).resolves.toBeTruthy();
 
     expect(queued.find((item) => item.sourceBookingId === "b-main")).toMatchObject({
@@ -3666,7 +3680,7 @@ describe("a member is offered the linked move, never deadlocked (#3232)", () => 
     const error = await reconcileAdultMemberHostingReviewWithSiblings(
       "b-source",
       refused.db,
-      memberOptions(),
+      { yearEndMonth: 3, ...memberOptions() },
     ).then(
       () => null,
       (err: unknown) => err as SameOwnerCoverageWouldBreakError,
@@ -3679,7 +3693,7 @@ describe("a member is offered the linked move, never deadlocked (#3232)", () => 
       reconcileAdultMemberHostingReviewWithSiblings(
         "b-source",
         db,
-        hostingCoverageActorOptions({
+        { yearEndMonth: 3, ...hostingCoverageActorOptions({
           actorRole: "MEMBER",
           actorMemberId: "owner-1",
           vacatedRange: {
@@ -3690,7 +3704,7 @@ describe("a member is offered the linked move, never deadlocked (#3232)", () => 
             answer: { choice: "LEAVE_UNCOVERED", acknowledged: true, stateKey },
             bookingOwnerMemberId: "owner-1",
           },
-        }),
+        }) },
       ),
     ).resolves.toBeTruthy();
 
@@ -3736,7 +3750,7 @@ describe("a member is offered the linked move, never deadlocked (#3232)", () => 
       await reconcileAdultMemberHostingReviewWithSiblings(
         "b-source",
         db,
-        hostingCoverageActorOptions({
+        { yearEndMonth: 3, ...hostingCoverageActorOptions({
           actorRole: "ADMIN",
           actorMemberId: "officer-1",
           vacatedRange: VACATED,
@@ -3750,7 +3764,7 @@ describe("a member is offered the linked move, never deadlocked (#3232)", () => 
             },
             bookingOwnerMemberId: "owner-1",
           },
-        }),
+        }) },
       );
     } catch (caught) {
       error = caught;
@@ -3774,7 +3788,7 @@ describe("a member is offered the linked move, never deadlocked (#3232)", () => 
       await reconcileAdultMemberHostingReviewWithSiblings(
         "b-source",
         db,
-        hostingCoverageActorOptions({
+        { yearEndMonth: 3, ...hostingCoverageActorOptions({
           actorRole: "MEMBER",
           actorMemberId: "owner-1",
           vacatedRange: VACATED,
@@ -3786,7 +3800,7 @@ describe("a member is offered the linked move, never deadlocked (#3232)", () => 
             },
             bookingOwnerMemberId: "owner-1",
           },
-        }),
+        }) },
       );
     } catch (caught) {
       error = caught as SameOwnerCoverageWouldBreakError;
@@ -3820,7 +3834,7 @@ describe("a member is offered the linked move, never deadlocked (#3232)", () => 
       await reconcileAdultMemberHostingReviewWithSiblings(
         "b-source",
         db,
-        hostingCoverageActorOptions({
+        { yearEndMonth: 3, ...hostingCoverageActorOptions({
           actorRole: "MEMBER",
           actorMemberId: "owner-1",
           // Ten to fifteen August, cut back to ten to twelve: the arrival did not
@@ -3837,7 +3851,7 @@ describe("a member is offered the linked move, never deadlocked (#3232)", () => 
             },
             bookingOwnerMemberId: "owner-1",
           },
-        }),
+        }) },
       );
     } catch (caught) {
       error = caught as SameOwnerCoverageWouldBreakError;
@@ -3862,11 +3876,11 @@ describe("a member is offered the linked move, never deadlocked (#3232)", () => 
       reconcileAdultMemberHostingReviewWithSiblings(
         "b-source",
         db,
-        hostingCoverageActorOptions({
+        { yearEndMonth: 3, ...hostingCoverageActorOptions({
           actorRole: "MEMBER",
           actorMemberId: "somebody-else",
           vacatedRange: VACATED,
-        }),
+        }) },
       ),
     ).resolves.toBeTruthy();
     expect(queued.length).toBeGreaterThan(0);
@@ -3963,7 +3977,7 @@ describe("#3480: an organisation-owned booking is not a hosting-coverage partici
       const outcome = await reconcileAdultMemberHostingReviewWithSiblings(
         "b-school",
         db,
-        { enforcement: "REVIEW_ONLY" },
+        { yearEndMonth: 3, enforcement: "REVIEW_ONLY" },
       );
 
       expect(outcome.mode).toBe("ENFORCED");
@@ -4060,7 +4074,7 @@ describe("the confirming and settle seams queue at every active mode (#5239 foll
       await reconcileAdultMemberHostingReviewWithSiblings(
         "b-main",
         db,
-        hostingCoverageActorOptions({ vacatedRange: null, actorRole: "MEMBER", actorMemberId: "owner-1" }),
+        { yearEndMonth: 3, ...hostingCoverageActorOptions({ vacatedRange: null, actorRole: "MEMBER", actorMemberId: "owner-1" }) },
       );
       expect(
         queued,
@@ -4121,6 +4135,7 @@ describe("#3232 `INV-HOST-050`: a linked-move answer is honoured only for the me
 
       await expect(
         reconcileAdultMemberHostingReviewWithSiblings("b-main", db, {
+          yearEndMonth: 3,
           // Hand-assembled: the flag without the actor it is supposed to belong to.
           coverageChange: { cause: "SYSTEM_CHANGE", strandingAcceptedByOwner: true },
         }),
@@ -4141,6 +4156,7 @@ describe("#3232 `INV-HOST-050`: a linked-move answer is honoured only for the me
 
       await expect(
         reconcileAdultMemberHostingReviewWithSiblings("b-main", db, {
+          yearEndMonth: 3,
           coverageChange: {
             cause: "SYSTEM_CHANGE",
             actorMemberId: "somebody-else",
@@ -4163,6 +4179,7 @@ describe("#3232 `INV-HOST-050`: a linked-move answer is honoured only for the me
 
       await expect(
         reconcileAdultMemberHostingReviewWithSiblings("b-main", db, {
+          yearEndMonth: 3,
           coverageChange: {
             cause: "SYSTEM_CHANGE",
             actorMemberId: "owner-1",
@@ -4199,6 +4216,7 @@ describe("#3232 `INV-HOST-050`: a linked-move answer is honoured only for the me
 
       await expect(
         reconcileAdultMemberHostingReviewWithSiblings("b-school", db, {
+          yearEndMonth: 3,
           enforcement: "REVIEW_ONLY",
           coverageChange: {
             cause: "SYSTEM_CHANGE",

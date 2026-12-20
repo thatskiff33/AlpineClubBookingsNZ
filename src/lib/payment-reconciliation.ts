@@ -116,6 +116,7 @@ import { DEPOSIT_SETTLE_RECEIPT_REASON, isDepositSettledPayment, prepareDepositS
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { clubToday, parseCalendarDate } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
+import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
 import { readClearedCreditElectionCents, readSettledAdditionalPayment } from "@/lib/manual-mark-paid-metadata";
 import { owePaidConfirmationAfterFreshClaim } from "@/lib/paid-booking-confirmation-owed";
 import { consumeCaptureAwaitingSettle } from "@/lib/unsettled-capture-marker";
@@ -1049,15 +1050,14 @@ async function settleBookingPaymentInTransaction(
 
       // #3209 (`INV-HOST-041`). The beds are reconciled above; ADULT SUPERVISION
       // was not. `PAYABLE_SUCCESS_STATUS_LIST` includes CONFIRMED — a coverage
-      // source — so this void can take the qualifying adult off another booking of
-      // the same member. The `enqueueOwnHostingCoverageReevaluation` further down
-      // is NOT this branch's: it is on the mutually exclusive settle path and this
-      // branch returns first, which is why a whole-file census passed here.
+      // source — so this void can take the qualifying adult off another booking of the
+      // same member. The `enqueueOwnHostingCoverageReevaluation` below is NOT this branch's:
+      // it is on the exclusive settle path, so a whole-file census passed here wrongly.
       // Through the system-cancellation seam because a capacity-failed void has no
       // actor to refuse, and last in the transaction because the coverage-owner key
       // comes after the lodge and credit-ledger keys (`INV-LOCK-002`). Drained by
       // `markBookingPaymentSucceeded`, which settles coverage on every outcome.
-      await reconcileHostingReviewForSystemCancellation(booking.id, tx);
+      await reconcileHostingReviewForSystemCancellation(booking.id, tx, settlement.yearEndMonth);
 
       return {
         outcome: "capacity_failed" as const,
@@ -1512,9 +1512,9 @@ export async function markBookingPaymentSucceeded({
   paymentMethodId,
   format,
   capturedAt,
-  owesPaidConfirmation = false,
+  owesPaidConfirmation = false, yearEndMonth: runYearEndMonth,
 }: MarkBookingPaymentSucceededInput): Promise<MarkBookingPaymentSucceededResult> {
-  const journal = await resolveBookingMoneyPostingContext();
+  const [journal, yearEndMonth] = await Promise.all([resolveBookingMoneyPostingContext(), runYearEndMonth ?? clubFinancialYearEndMonth()]);
   const reconciliation = await prisma.$transaction((tx) =>
     settleAndPostBookingReceipts(tx, bookingId, {
       kind: "stripe",
@@ -1522,7 +1522,7 @@ export async function markBookingPaymentSucceeded({
       amountCents,
       paymentMethodId,
       format,
-      capturedAt, owesPaidConfirmation,
+      capturedAt, owesPaidConfirmation, yearEndMonth,
     }, journal), LOCK1_HOLDER_TRANSACTION_BUDGET
   );
 
@@ -1531,7 +1531,7 @@ export async function markBookingPaymentSucceeded({
   // claim. Drain it now the confirmation has committed, so an uncovered booking
   // reaches the officer queue and the owner's inbox immediately rather than on the
   // next cron pass. Best-effort; the cron sweep is the authority on completion.
-  await settleHostingCoverageAfterCommit({ bookingId });
+  await settleHostingCoverageAfterCommit({ bookingId, yearEndMonth });
 
   if (reconciliation.outcome === "manual_paid") {
     // Unreachable: the Stripe settlement source never produces it. Narrowing
@@ -2051,7 +2051,7 @@ export async function settleBookingByDeposit({
     // Unreachable: the deposit source pays or throws, as the manual one does.
     throw new Error(`Unexpected settlement outcome on the deposit path: ${result.outcome}`);
   }
-  await settleHostingCoverageAfterCommit({ bookingId });
+  await settleHostingCoverageAfterCommit({ bookingId, yearEndMonth: "provider-free" });
   await recordDepositPaidEvent({ bookingId, isGuestBooking: result.booking.parentBookingId !== null, actingAdminMemberId, note, depositCents: result.effectiveAmountCents, balanceCents: result.uncollectedAdditionalCents, balanceDueOn: dueOn });
   for (const paymentIntentId of result.outstandingIntentIds) {
     await cancelPaymentIntentIfCancellable(paymentIntentId).catch((err) =>
@@ -2117,7 +2117,7 @@ export async function markBookingPaymentManuallySettled({
   // claim. Drain it now the confirmation has committed, so an uncovered booking
   // reaches the officer queue and the owner's inbox immediately rather than on the
   // next cron pass. Best-effort; the cron sweep is the authority on completion.
-  await settleHostingCoverageAfterCommit({ bookingId });
+  await settleHostingCoverageAfterCommit({ bookingId, yearEndMonth: "provider-free" });
 
   if (reconciliation.outcome !== "manual_paid") {
     // Unreachable: the manual settlement source produces exactly this outcome

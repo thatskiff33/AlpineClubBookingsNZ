@@ -91,6 +91,8 @@ export async function evaluateProposedAdultMemberHosting(
      * the club's resolved year-end month, never from a default.
      */
     seasonYear: number;
+    /** The club's resolved year-end month, which dates `seasonYear` (#5604). */
+    yearEndMonth: number;
     guests: ReadonlyArray<{
       firstName: string;
       lastName: string;
@@ -185,7 +187,10 @@ export async function evaluateProposedAdultMemberHosting(
   return evaluateAdultMemberHostingWithPolicy(
     // #2543 — the same bridge the persisted path applies, so a proposed party
     // and the booking it becomes cannot disagree about who may host.
-    await withSubscriptionSettlement(participants, db, input.seasonYear),
+    await withSubscriptionSettlement(participants, db, {
+      seasonYear: input.seasonYear,
+      yearEndMonth: input.yearEndMonth,
+    }),
     resolved,
   );
 }

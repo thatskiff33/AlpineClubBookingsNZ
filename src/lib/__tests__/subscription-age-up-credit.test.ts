@@ -43,6 +43,7 @@ const db = vi.hoisted(() => ({
 }));
 
 const mocks = vi.hoisted(() => ({
+  refreshFinancialYearConfig: vi.fn(async () => 3),
   lockMemberCreditLedger: vi.fn(),
   postAgeUpCreditLot: vi.fn(),
   getInvoice: vi.fn(),
@@ -57,6 +58,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
+vi.mock("@/lib/financial-year-server", () => ({ refreshFinancialYearConfig: mocks.refreshFinancialYearConfig }));
 vi.mock("@/lib/logger", () => ({
   default: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -582,6 +584,20 @@ describe("creditAgeUpAdjustmentToAccount: the claim (#5190 PR 3)", () => {
 });
 
 describe("createAgeUpCredit: when it does nothing yet, or at all (#5190 PR 3)", () => {
+  it("still waits on June 30 when a June year-end resolves without warming the March cache", async ({ onTestFinished }) => {
+    const previous = new Date();
+    onTestFinished(() => { vi.setSystemTime(previous); });
+    vi.setSystemTime(new Date("2026-06-30T00:00:00.000Z"));
+    mocks.refreshFinancialYearConfig.mockResolvedValueOnce(6);
+    store.adjustment!.seasonYear = 2025;
+    store.seasonCharge.status = "VOIDED";
+    store.subscription.coverChargeIds = [];
+
+    await expect(run()).rejects.toMatchObject({ waitCode: AGE_UP_CREDIT_AWAITING_SEASON_INVOICE_CODE });
+    expect(mocks.failXeroSyncOperation).not.toHaveBeenCalled();
+    expect(mocks.postAgeUpCreditLot).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["the season charge has no invoice yet", { id: "charge-season", xeroInvoiceId: null, status: "QUEUED" }, []],
     ["the season invoice was voided and the season is not over", { id: "charge-season", xeroInvoiceId: "inv-season", status: "VOIDED" }, []],

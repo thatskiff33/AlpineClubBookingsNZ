@@ -194,10 +194,7 @@ import { getInductionStatusForMember } from "@/lib/induction";
 import { asClubTimeZone } from "@/lib/club-time";
 import { adminHref } from "@/lib/admin-hubs";
 import { CLUB_TIME_SETTINGS_ID } from "@/lib/club-time-zone";
-import {
-  clubSeasonYear,
-  seasonYearOfStoredDate,
-} from "@/lib/financial-year";
+import { clubCurrentSeasonUnder, clubSeasonOfStoredDateUnder, type ClubSeason } from "@/lib/financial-year";
 import { getStoredFinancialYearResolution } from "@/lib/financial-year-server";
 import type { SubscriptionLockoutMode } from "@/lib/membership-lockout-settings";
 import { peekSubscriptionLockoutModeStrict } from "@/lib/member-subscription-eligibility";
@@ -475,11 +472,11 @@ async function requireStoredYearEndMonth(
  * check-in was judged in the previous season, and the paid-up-adult rule then read
  * `MemberSubscription` by the wrong `(memberId, seasonYear)`.
  */
-async function resolveStoredNightSeasonYear(
+async function resolveStoredNightSeason(
   date: Date,
   tx: Prisma.TransactionClient,
-): Promise<number> {
-  return seasonYearOfStoredDate(date, await requireStoredYearEndMonth(tx));
+): Promise<ClubSeason> {
+  return clubSeasonOfStoredDateUnder(date, await requireStoredYearEndMonth(tx));
 }
 
 /**
@@ -543,14 +540,14 @@ async function requireStoredClubTimeZone(tx: Prisma.TransactionClient) {
  * nothing escapes the seam its caller opened. See `requireStoredClubTimeZone`
  * above for why the zone half is not the canonical reader.
  */
-async function resolveStoredClubSeasonYear(
+async function resolveStoredClubSeason(
   tx: Prisma.TransactionClient,
-): Promise<number> {
+): Promise<ClubSeason> {
   const [yearEndMonth, zone] = await Promise.all([
     requireStoredYearEndMonth(tx),
     requireStoredClubTimeZone(tx),
   ]);
-  return clubSeasonYear(zone, undefined, yearEndMonth);
+  return clubCurrentSeasonUnder(zone, undefined, yearEndMonth);
 }
 
 /**
@@ -563,13 +560,13 @@ async function resolveStoredClubSeasonYear(
  * process-level cache this whole helper exists to avoid. A `?? undefined` in its
  * place would be exactly that silent revert.
  */
-function requireResolvedSeasonYear(seasonYear: number | null): number {
-  if (seasonYear === null) {
+function requireResolvedSeason(season: ClubSeason | null): ClubSeason {
+  if (season === null) {
     throw new Error(
       "AI Diagnostics AID-6B: a subscription-sensitive rule was reached before the membership season was resolved from stored state; refusing rather than judging the party in whichever season this process happens to have cached",
     );
   }
-  return seasonYear;
+  return season;
 }
 
 type GuestNightFootprint = {
@@ -996,7 +993,7 @@ async function readOwnerSubscriptionHardBlock(
   tx: Prisma.TransactionClient,
   input: {
     memberId: string;
-    seasonYear: number;
+    seasonYear: number; yearEndMonth: number; // one stored resolution (#5604)
     /**
      * The row's ONE strict, transaction-bound age-tier observation, shared with the
      * policy evaluator and the hosting bridge so all three subscription rules on a
@@ -1016,7 +1013,7 @@ async function readOwnerSubscriptionHardBlock(
   // doc) and the no-invoice coverage, and returns only the verdict.
   const settlements = await loadMemberSubscriptionSettlements(tx, {
     memberIds: [input.memberId],
-    seasonYear: input.seasonYear,
+    seasonYear: input.seasonYear, yearEndMonth: input.yearEndMonth,
     subscriptionBehaviorByMember: new Map(
       typePolicy ? [[input.memberId, typePolicy.subscriptionBehavior]] : [],
     ),
@@ -1136,10 +1133,10 @@ async function readBookingBlockState(
    * evidence about a cancelled booking over a question that booking never asks.
    * `null` on those rows is "not needed", and it is never passed anywhere.
    */
-  const seasonYear =
+  const season =
     deleted || terminal
       ? null
-      : await resolveStoredNightSeasonYear(booking.checkIn, tx);
+      : await resolveStoredNightSeason(booking.checkIn, tx);
 
   /**
    * The club's subscription-lockout mode, read ONCE and STRICTLY, then handed to
@@ -1281,7 +1278,7 @@ async function readBookingBlockState(
             // `(memberId, seasonYear)`. Left to itself it would take the season from
             // the process-level financial-year cache no diagnostics path seeds, and
             // the mode from a reader that swallows a failure into `NO_BLOCK`.
-            seasonYear: requireResolvedSeasonYear(seasonYear),
+            ...requireResolvedSeason(season),
             subscriptionLockoutMode: requireResolvedLockoutMode(
               subscriptionLockoutMode,
             ),
@@ -1296,7 +1293,7 @@ async function readBookingBlockState(
       : evaluatePersistedBookingAdultMemberHostingReadOnly(booking.id, tx, {
           // Same two reasons, for #2543's subscription bridge inside the hosting
           // rule — and the same single mode value, so the two rules cannot disagree.
-          seasonYear: requireResolvedSeasonYear(seasonYear),
+          season: requireResolvedSeason(season),
           /**
            * THE WIDEST FAN-OUT IN EITHER PACK, given a deterministic ceiling.
            *
@@ -1408,7 +1405,7 @@ async function readBookingBlockState(
         ? Promise.resolve(false)
         : readOwnerSubscriptionHardBlock(tx, {
           memberId: bookingOwner(booking).memberId as string,
-          seasonYear: requireResolvedSeasonYear(seasonYear),
+          ...requireResolvedSeason(season),
           readAgeTierSettings,
         }),
     ]);
@@ -1993,12 +1990,12 @@ async function readMemberEligibility(
    * instant and takes the club's PERSISTED zone. One helper answering both had to
    * read a `Date`'s host-local components, which made this pack's own answer depend
    * on where the container ran. So the pair is
-   * `resolveStoredNightSeasonYear` / `resolveStoredClubSeasonYear`, sharing one
+   * `resolveStoredNightSeason` / `resolveStoredClubSeason`, sharing one
    * year-end resolution (`requireStoredYearEndMonth`) — which is what keeps the two
    * entries agreeing, and what keeps neither depending on the process-level
    * financial-year cache.
    */
-  const seasonYear = await resolveStoredClubSeasonYear(tx);
+  const { seasonYear, yearEndMonth } = await resolveStoredClubSeason(tx);
 
   const member = await tx.member.findUnique({
     where: { id: memberId },
@@ -2073,7 +2070,7 @@ async function readMemberEligibility(
   const settlement = (
     await loadMemberSubscriptionSettlements(tx, {
       memberIds: [memberId],
-      seasonYear,
+      seasonYear, yearEndMonth,
       subscriptionBehaviorByMember: new Map(
         typePolicy ? [[memberId, typePolicy.subscriptionBehavior]] : [],
       ),

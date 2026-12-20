@@ -83,6 +83,8 @@ export interface LiabilityImpactFacts {
  */
 export function classifyLiabilityImpact(input: {
   seasonYear: number;
+  /** The club's resolved year-end month, which dates `seasonYear` (#5604). */
+  yearEndMonth: number;
   /** The club's today: the day "Age today" reads the age on. */
   today: CalendarDate;
   current: SubscriptionLiabilitySettings;
@@ -112,6 +114,7 @@ export function classifyLiabilityImpact(input: {
         member: facts.member,
         seasonRowStatus: facts.seasonRow?.status,
         seasonYear: input.seasonYear,
+        yearEndMonth: input.yearEndMonth,
         asOf: input.today,
         rule,
         ageTierSettings: input.ageTierSettings,
@@ -160,12 +163,14 @@ export async function buildSubscriptionLiabilityImpact(
   db: ImpactReadDb,
   params: {
     seasonYear: number;
+    /** The club's resolved year-end month, which dates `seasonYear` (#5604). */
+    yearEndMonth: number;
     proposed: SubscriptionLiabilitySettings;
     /** The club's today, resolved by the route (`INV-CONFIG-002`). */
     today: CalendarDate;
   },
 ): Promise<SubscriptionLiabilityImpact> {
-  const { seasonYear, today } = params;
+  const { seasonYear, yearEndMonth, today } = params;
   // Stored settings first: the stale list states each row's members-list
   // status under them, which is what the members list shows today.
   const lockoutSettings = await loadMembershipLockoutSettingsStrict(db);
@@ -195,6 +200,7 @@ export async function buildSubscriptionLiabilityImpact(
     // The rows saving the proposed rule would reset, as the clear-up selects them.
     findStaleNotRequiredRows(db, {
       seasonYear,
+      yearEndMonth,
       settings: params.proposed,
       listSettings: current,
       today,
@@ -206,6 +212,7 @@ export async function buildSubscriptionLiabilityImpact(
   });
   return classifyLiabilityImpact({
     seasonYear,
+    yearEndMonth,
     today,
     current,
     proposed: params.proposed,

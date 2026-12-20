@@ -9,6 +9,17 @@ import { NextRequest } from "next/server";
 vi.mock("@/lib/require-recent-auth", () => ({
   requireRecentAuth: async () => ({ ok: true }),
 }));
+// #5604: a June club whose year-end resolves WITHOUT reseeding the process
+// cache, which stays at March, as on a worker that has resolved nothing.
+const juneYearEnd = vi.hoisted(() => ({ on: false }));
+vi.mock("@/lib/financial-year-server", async (importOriginal) => {
+  const actual = (await importOriginal()) as typeof import("@/lib/financial-year-server");
+  return {
+    ...actual,
+    clubCurrentSeason: async (...args: Parameters<typeof actual.clubCurrentSeason>) =>
+      juneYearEnd.on ? { seasonYear: 2026, yearEndMonth: 6 } : actual.clubCurrentSeason(...args),
+  };
+});
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     member: { findMany: vi.fn() },
@@ -28,9 +39,9 @@ vi.mock("@/lib/session-guards", () => ({
 vi.mock("@/lib/logger", () => ({
   default: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
-vi.mock("@/lib/age-tier", () => ({
+vi.mock("@/lib/age-tier", async () => ({
   computeAgeTier: vi.fn().mockResolvedValue("ADULT"),
-  getSeasonStartDate: vi.fn().mockReturnValue(new Date("2026-04-01")),
+  getSeasonStartDate: vi.fn((await import("@/lib/policies/age-tier")).getSeasonStartDate),
 }));
 vi.mock("@/lib/rate-limit", () => ({
   applyRateLimit: vi.fn().mockReturnValue(null),
@@ -50,6 +61,7 @@ vi.mock("@/lib/seasonal-membership-assignments", () => ({
   saveSeasonalMembershipAssignment: (...args: unknown[]) => mockSave(...args),
 }));
 
+import { computeAgeTier, getSeasonStartDate } from "@/lib/age-tier";
 import { prisma } from "@/lib/prisma";
 import { createAuditLog } from "@/lib/audit";
 import { POST as importMembers } from "@/app/api/admin/members/import/route";
@@ -162,6 +174,26 @@ describe("#4988 member import: Membership Type and Family Key", () => {
         skipXeroContactGroupSync: true,
       }),
     );
+  });
+
+  it("tiers imported rows at a June club's July season start, not the cached March (#5604)", async () => {
+    juneYearEnd.on = true;
+    try {
+      const res = await importRequest([
+        {
+          firstName: "Ada",
+          lastName: "Lovelace",
+          email: "ada@example.com",
+          dateOfBirth: "2008-06-30",
+          membershipType: "Full Member",
+        },
+      ]);
+      expect(res.status).toBe(200);
+      expect(getSeasonStartDate).toHaveBeenCalledWith(2026, 6);
+      expect(computeAgeTier).toHaveBeenCalledWith(expect.any(Date), new Date("2026-07-01T00:00:00.000Z"));
+    } finally {
+      juneYearEnd.on = false;
+    }
   });
 
   it("blocks the whole import when a row names no active type", async () => {

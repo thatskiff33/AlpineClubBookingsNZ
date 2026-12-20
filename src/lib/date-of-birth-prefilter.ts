@@ -108,7 +108,7 @@ import {
  * than after it.
  *
  * @param seasonStart the day the age is read on, a club calendar day with no
- *   zone and no instant: the season's first day as `getSeasonStartCalendarDate`
+ *   zone and no instant: the season's first day as `seasonStartCalendarDateUnder`
  *   builds it, or any day in the season under "Age today" (#5190 PR 3).
  * @param minAge the configured minimum age of the tier being selected for.
  */

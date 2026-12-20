@@ -293,6 +293,7 @@ describe("built-in membership type seed helpers", () => {
         member: { ageTier: input.ageTier, dateOfBirth: null },
         seasonRowStatus: input.seasonRowStatus ?? null,
         seasonYear: 2026,
+        yearEndMonth: 3,
         today: requireCalendarDate("2026-07-01"),
         ageTierSettings: tiers(input.exemptTiers ?? []),
         liabilitySettings: input.liabilitySettings ?? {

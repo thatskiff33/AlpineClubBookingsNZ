@@ -16,7 +16,7 @@ import {
 } from "@/lib/subscription-lockout-facts";
 import { fixedClubClock } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
-import { clubCurrentSeasonYear } from "@/lib/financial-year-server";
+import { clubCurrentSeason } from "@/lib/financial-year-server";
 import { compareOrdinal } from "@/lib/ordinal-order";
 
 // ---------------------------------------------------------------------------
@@ -59,11 +59,11 @@ type FinancialDb = Parameters<typeof requiresPaidSubscriptionForMemberForBooking
  */
 export async function isMemberFinancial(
   db: FinancialDb,
-  params: { memberId: string; seasonYear: number },
+  params: { memberId: string; seasonYear: number; yearEndMonth: number },
 ): Promise<boolean> {
   const required = await requiresPaidSubscriptionForMemberForBooking(db, {
     memberId: params.memberId,
-    seasonYear: params.seasonYear,
+    seasonYear: params.seasonYear, yearEndMonth: params.yearEndMonth,
   });
   if (!required) {
     return true;
@@ -93,7 +93,7 @@ export async function isMemberFinancial(
  */
 export async function resolveFinancialStatusForMembers(
   members: ReadonlyArray<{ id: string; ageTier: AgeTier | null }>,
-  seasonYear: number,
+  seasonYear: number, yearEndMonth: number,
 ): Promise<Map<string, boolean>> {
   const result = new Map<string, boolean>();
   if (members.length === 0) {
@@ -116,7 +116,7 @@ export async function resolveFinancialStatusForMembers(
   // liability rule, and a no-invoice fee settles a member as PAID does.
   const settlements = await loadMemberSubscriptionSettlements(prisma, {
     memberIds,
-    seasonYear,
+    seasonYear, yearEndMonth,
     subscriptionBehaviorByMember: new Map(
       [...policies].map(([memberId, policy]) => [memberId, policy.subscriptionBehavior]),
     ),
@@ -141,7 +141,7 @@ export async function getMemberAudienceKeys(
   // The CLUB's season at the caller's moment (INV-CONFIG-002). `options.now`
   // stays a pinnable instant; it becomes the clock rather than a value read with
   // host-local getters.
-  const seasonYear = await clubCurrentSeasonYear(
+  const { seasonYear, yearEndMonth } = await clubCurrentSeason(
     await readClubTimeZoneOutsideRequest(),
     options.now ? fixedClubClock(options.now) : undefined,
   );
@@ -190,7 +190,7 @@ export async function getMemberAudienceKeys(
 
   const isFinancial = await isMemberFinancial(prisma, {
     memberId,
-    seasonYear,
+    seasonYear, yearEndMonth,
   });
 
   return {
@@ -495,7 +495,7 @@ export async function resolveNoticeAudienceMembers(
   options: { now?: Date } = {},
 ): Promise<ResolvedAudienceMember[]> {
   const now = options.now ?? new Date();
-  const seasonYear = await clubCurrentSeasonYear(await readClubTimeZoneOutsideRequest(), fixedClubClock(now));
+  const { seasonYear, yearEndMonth } = await clubCurrentSeason(await readClubTimeZoneOutsideRequest(), fixedClubClock(now));
 
   const notice = await prisma.notice.findUnique({
     where: { id: noticeId },
@@ -659,7 +659,7 @@ export async function resolveNoticeAudienceMembers(
   // a CONSTANT number of queries — batched — instead of the old per-member N+1;
   // skip the work entirely when the notice is not financialMembersOnly.
   const financialByMember = notice.financialMembersOnly
-    ? await resolveFinancialStatusForMembers(members, seasonYear)
+    ? await resolveFinancialStatusForMembers(members, seasonYear, yearEndMonth)
     : null;
 
   const result: ResolvedAudienceMember[] = [];

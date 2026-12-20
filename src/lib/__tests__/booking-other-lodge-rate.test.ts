@@ -447,6 +447,7 @@ describe("resolveGuestRateMembershipTypes — other-lodge members", () => {
   it("prices a ticked non-member from the FULL member rows", async () => {
     const rated = await resolveGuestRateMembershipTypes(makeRateDb(), {
       seasonYear: 2026,
+      yearEndMonth: 3,
       guests: [
         { isMember: false, memberId: null, otherLodgeMember: true },
         { isMember: false, memberId: null, otherLodgeMember: false },
@@ -467,6 +468,7 @@ describe("resolveGuestRateMembershipTypes — other-lodge members", () => {
   it("leaves a guest with no flag exactly as it was before the field existed", async () => {
     const rated = await resolveGuestRateMembershipTypes(makeRateDb(), {
       seasonYear: 2026,
+      yearEndMonth: 3,
       guests: [{ isMember: false, memberId: null }],
     });
 
@@ -482,6 +484,7 @@ describe("resolveGuestRateMembershipTypes — other-lodge members", () => {
     // member's own membership type rather than the other-lodge branch.
     const rated = await resolveGuestRateMembershipTypes(makeRateDb(), {
       seasonYear: 2026,
+      yearEndMonth: 3,
       guests: [{ isMember: true, memberId: "member-1", otherLodgeMember: true }],
     });
 
@@ -503,6 +506,7 @@ describe("resolveGuestRateMembershipTypes — other-lodge members", () => {
       ],
       seasons: seasonRates,
       seasonYear: 2026,
+      yearEndMonth: 3,
     });
 
     // Two nights each: 1000 and 500 at the member rates, 2400 at non-member.
@@ -555,10 +559,11 @@ describe("who the booking page tells about eligibility, and in which season", ()
     //
     // THIS SUITE READS THE PAGE FROM DISK, so `vitest related` cannot reach it
     // through the module graph and a rename in the page is CI-caught by design.
-    const derivation = bookingPage.indexOf("seasonYear: seasonYearOfStoredDate(");
+    // #5604: the season and its year-end month arrive as one resolved pair.
+    const derivation = bookingPage.indexOf("resolveOtherLodgeRateEligibleGuestIds(prisma, {");
     expect(derivation).toBeGreaterThan(-1);
     const call = bookingPage.slice(derivation, bookingPage.indexOf("guests:", derivation));
-    expect(call).toContain("await clubFinancialYearEndMonth()");
+    expect(call).toContain("...(await clubSeasonOfStoredDate(booking.checkIn))");
     expect(bookingPage).not.toContain("getFinancialYearEndMonth");
   });
 });

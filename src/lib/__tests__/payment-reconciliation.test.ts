@@ -122,6 +122,13 @@ vi.mock("@/lib/superseded-capture-ownership", async (importOriginal) => ({
   supersededMachineryOwnsCapture: async () => false,
 }));
 
+// #5604: a June club. The process cache is never seeded, so it still says
+// March; the month resolved before the transaction is what hosting must get.
+vi.mock("@/lib/financial-year-server", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/financial-year-server")),
+  clubFinancialYearEndMonth: vi.fn(async () => 6),
+  refreshFinancialYearConfig: vi.fn(async () => 6),
+}));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     $transaction: (...args: unknown[]) => mocks.transaction(...args),
@@ -1148,13 +1155,15 @@ describe("markBookingPaymentSucceeded", () => {
     // test rather than a comment: a whole-file census could not see it.
     expect(mocks.reconcileHostingForSystemCancellation).toHaveBeenCalledWith(
       "booking-1",
-      expect.anything()
+      expect.anything(),
+      6
     );
     expect(mocks.enqueueOwnHostingCoverage).not.toHaveBeenCalled();
     // The post-commit drain is unconditional on this door, so the obligation the
     // reconcile recorded reaches the officer queue and the owner immediately.
     expect(mocks.settleHostingCoverage).toHaveBeenCalledWith({
       bookingId: "booking-1",
+      yearEndMonth: 6,
     });
   });
 
@@ -1397,6 +1406,7 @@ describe("markBookingPaymentSucceeded", () => {
       const written = bookingEvents.create.mock.calls.map(([args]) => (args as { data: Omit<NarrativeEvent, "occurredAt"> }).data);
       expect(written.find((event) => event.type === "CANCELLED")?.snapshot).toMatchObject({ paidAmountCents: 10000, settledAmountCents: 9000, retainedAmountCents: 0 });
       const narrative = resolveBookingNarrative({
+        cashCover: null,
         paymentTaken: null,
         cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
         club: bindClubTime(requireClubTimeZone("Pacific/Auckland"), CLUB_FORMAT_TEST),

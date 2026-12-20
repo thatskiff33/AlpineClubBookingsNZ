@@ -360,6 +360,7 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
       const settlements = await lockoutFacts.loadMemberSubscriptionSettlements(prisma, {
         memberIds: [memberId],
         seasonYear: SEASON_YEAR,
+        yearEndMonth: YEAR_END_MONTH,
         subscriptionBehaviorByMember: new Map([[memberId, "BASED_ON_AGE_TIER" as const]]),
         readAgeTierSettings: async () => ageTierSettings,
         today: clubTime.calendarDateOfDateOnlyInstant(RUN_DATE),

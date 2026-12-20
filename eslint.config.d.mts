@@ -83,7 +83,12 @@ export declare const CLUB_FORMAT_GUARD_ARMS: {
 };
 export declare const SSOT_GUARD_ARMS: {
   readonly authorityDefault: readonly string[];
+  /** #5604: the call ban on the financial year-end process cache. */
+  readonly cachedYearEndRead: readonly string[];
 };
+
+/** The cached year-end readers the #5604 arm bans as calls in production code. */
+export declare const CACHED_YEAR_END_READERS: readonly string[];
 
 export declare const COMMENT_STRIPPER_ALLOWLIST: readonly FileExemption[];
 export declare const UNCONVERGED_COMMENT_SCANNERS: readonly FileExemption[];

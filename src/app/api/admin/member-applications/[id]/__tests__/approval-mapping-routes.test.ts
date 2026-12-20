@@ -22,6 +22,10 @@ vi.mock("@/lib/nomination", () => ({
 vi.mock("@/lib/logger", () => ({
   default: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
+// #5604: a June club, resolved as one pair without touching the process cache.
+vi.mock("@/lib/financial-year-server", () => ({
+  clubCurrentSeason: async () => ({ seasonYear: 2026, yearEndMonth: 6 }),
+}));
 
 import { POST } from "@/app/api/admin/member-applications/[id]/approval-preview/route";
 import { PUT } from "@/app/api/admin/member-applications/[id]/route";
@@ -91,6 +95,8 @@ describe("POST /approval-preview", () => {
       applicationId: "app-1",
       personDecisions,
       seasonYear: 2026,
+      // The engine dates the season start from the month resolved with it.
+      yearEndMonth: 6,
       actor: { id: "admin-1", isFullAdmin: true },
     });
   });

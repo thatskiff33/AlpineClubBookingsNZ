@@ -6,8 +6,8 @@
  *   2. the connected Xero organisation's accounting financial year
  *   3. March (the default)
  *
- * The resolved value is written into the synchronous cache in
- * `financial-year.ts` so the season helpers stay synchronous. This module is
+ * Pass the resolved value to season helpers. The process cache is only a
+ * fallback for the admin layout's bounded wait. This module is
  * server-only (it touches Prisma and Xero), so it must never be imported into
  * client bundles.
  */
@@ -19,10 +19,11 @@ import { isConnectedTenant, readXeroConnection } from "@/lib/xero-connection";
 import type { ClubClock, ClubTimeZone } from "@/lib/club-time";
 import {
   DEFAULT_FINANCIAL_YEAR_END_MONTH,
-  clubSeasonYear,
+  clubCurrentSeasonUnder,
+  clubSeasonOfStoredDateUnder,
   getFinancialYearEndMonth,
-  seasonYearOfStoredDate,
   setFinancialYearEndMonth,
+  type ClubSeason,
 } from "@/lib/financial-year";
 import logger from "@/lib/logger";
 import {
@@ -31,12 +32,13 @@ import {
   normalizeMembershipLockoutSettings,
 } from "@/lib/membership-lockout-settings";
 import { prisma } from "@/lib/prisma";
-import { getXeroFinancialYearEndMonth } from "@/lib/xero-organisation";
+import {
+  getXeroFinancialYearEndMonth,
+  peekXeroFinancialYearEndMonth,
+} from "@/lib/xero-organisation";
 
 /**
- * Resolve the effective year-end month, update the in-process cache, and return
- * it. Safe to call on every gated request: it reseeds the cache for this
- * instance so the synchronous helpers are correct.
+ * Return the effective year-end month and refresh the admin layout fallback.
  */
 export async function refreshFinancialYearConfig(): Promise<number> {
   const month = await resolveFinancialYearEndMonth();
@@ -71,6 +73,9 @@ const TIMED_OUT = Symbol("year-end wait timed out");
  *
  * Past the bound, or on a rejection, it returns `getFinancialYearEndMonth()`:
  * the last month any resolution in this process seeded (March before the first).
+ * These two branches are the ONE exception to lint's ban on reading the process
+ * cache in production code (#5604). A stale month can affect admin labels and
+ * the season initially selected in a picker. It is not a server-side authority.
  * The stored resolution adds nothing here: an override never reaches Xero, so it
  * cannot be what is slow, and with none set a connected club's month is not
  * stored. The resolution keeps running and reseeds the process cache when it
@@ -117,16 +122,32 @@ export async function clubCurrentSeasonYear(
   zone: ClubTimeZone,
   clock?: ClubClock,
 ): Promise<number> {
-  return clubSeasonYear(zone, clock, await clubFinancialYearEndMonth());
+  return (await clubCurrentSeason(zone, clock)).seasonYear;
 }
 
 /**
- * The membership season a stored `@db.Date` day falls in, under the club's
- * resolved year-end (#5259). It resolves the month, which may reach Xero, so a
- * caller holding a transaction resolves the month first and derives instead.
+ * {@link clubCurrentSeasonYear} with the year-end month it was derived under,
+ * for a caller that also dates the season's start or end (#5604). Both come
+ * from ONE resolution, so the season year and its start cannot disagree, and
+ * neither reads the process cache.
  */
-export async function clubSeasonYearOfStoredDate(value: Date): Promise<number> {
-  return seasonYearOfStoredDate(value, await clubFinancialYearEndMonth());
+export async function clubCurrentSeason(
+  zone: ClubTimeZone,
+  clock?: ClubClock,
+): Promise<ClubSeason> {
+  return clubCurrentSeasonUnder(zone, clock, await clubFinancialYearEndMonth());
+}
+
+/**
+ * The membership season a stored `@db.Date` day falls in, with the club's
+ * resolved year-end it was derived under (#5259, #5604). It resolves the month,
+ * which may reach Xero, so a caller holding a transaction resolves the month
+ * first and derives instead.
+ */
+export async function clubSeasonOfStoredDate(
+  value: Date,
+): Promise<ClubSeason> {
+  return clubSeasonOfStoredDateUnder(value, await clubFinancialYearEndMonth());
 }
 
 /**
@@ -170,7 +191,8 @@ export type StoredFinancialYearResolution =
   | { ok: false; reason: "connected_xero_month_not_stored" };
 
 /**
- * Provider-free resolution for read-only diagnostics.
+ * Provider-free resolution for diagnostics, and the stored half of
+ * {@link financialYearEndMonthWithoutProvider}.
  *
  * A stored override is authoritative. With no override, March is authoritative
  * only when persisted state proves there is no connected Xero tenant. The
@@ -213,6 +235,27 @@ export async function getStoredFinancialYearResolution(
         effectiveMonth: DEFAULT_FINANCIAL_YEAR_END_MONTH,
         source: "default_without_xero",
       };
+}
+
+/**
+ * The month {@link getFinancialYearResolution} would return now, when that can
+ * be known WITHOUT a provider call, else `null`. For manual settlement's hosting
+ * drain, which must never reach Xero (`INV-PAY-039`).
+ *
+ * The stored resolution answers for an override and for a club with no connected
+ * tenant. A connected club following Xero is answered from this process's fresh
+ * Xero read, the value the full resolution would return without a call; with
+ * none, only a live read could answer, so the caller defers rather than guess.
+ * This is not the banned process cache (#5604): cold, it answers `null`, never
+ * March.
+ */
+export async function financialYearEndMonthWithoutProvider(
+  db: StoredFinancialYearDb = prisma,
+): Promise<number | null> {
+  const stored = await getStoredFinancialYearResolution(db);
+  if (stored.ok) return stored.effectiveMonth;
+  const fresh = peekXeroFinancialYearEndMonth();
+  return fresh === undefined ? null : (fresh ?? DEFAULT_FINANCIAL_YEAR_END_MONTH);
 }
 
 export async function getFinancialYearResolution(): Promise<FinancialYearResolution> {

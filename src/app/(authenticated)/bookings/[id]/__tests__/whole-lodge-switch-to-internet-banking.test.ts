@@ -83,6 +83,7 @@ describe("the booking page's pay doors on an approved whole-lodge booking", () =
       access: liveAccess,
       party: noLinkedParty,
       amountOwed: { owedCents: 30000, dueCents: 30000, appliedCreditCents: 0 },
+      narrativeState: "payable",
     });
     expect(payment.showCompletePaymentCard).toBe(true);
     expect(payment.canSwitchToInternetBanking).toBe(true);
@@ -111,6 +112,7 @@ describe("the booking page's pay doors on an approved whole-lodge booking", () =
       access: liveAccess,
       party: noLinkedParty,
       amountOwed: { owedCents: 30000, dueCents: 30000, appliedCreditCents: 0 },
+      narrativeState: "payable",
     });
     expect(payment.showCompletePaymentCard).toBe(false);
     expect(payment.canSwitchToInternetBanking).toBe(false);
@@ -125,6 +127,7 @@ describe("the booking page's pay doors on an approved whole-lodge booking", () =
       access: liveAccess,
       party: noLinkedParty,
       amountOwed: { owedCents: 30000, dueCents: 30000, appliedCreditCents: 0 },
+      narrativeState: "payable",
     });
     expect(noHold.canSwitchToInternetBanking).toBe(false);
 
@@ -139,6 +142,7 @@ describe("the booking page's pay doors on an approved whole-lodge booking", () =
         access: liveAccess,
         party: noLinkedParty,
         amountOwed: { owedCents: 30000, dueCents: 30000, appliedCreditCents: 0 },
+        narrativeState: "payable",
       });
       expect(payment.canSwitchToInternetBanking, JSON.stringify(modules)).toBe(false);
     }
@@ -157,6 +161,7 @@ describe("the booking page's pay doors on an approved whole-lodge booking", () =
       access: liveAccess,
       party: noLinkedParty,
       amountOwed: { owedCents: 30000, dueCents: 30000, appliedCreditCents: 0 },
+      narrativeState: "payable",
     });
     expect(payment.canSwitchToInternetBanking).toBe(false);
     expect(payment.showCompletePaymentCard).toBe(false);

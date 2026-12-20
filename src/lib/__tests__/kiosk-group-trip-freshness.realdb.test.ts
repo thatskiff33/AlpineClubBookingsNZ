@@ -284,6 +284,7 @@ describe("kiosk Group Trip freshness race DB safety guard (#5239)", () => {
     function evaluateJoiner(client: PrismaClient) {
       return client.$transaction((tx) =>
         review.reconcileAdultMemberHostingReview(IDS.joinerBooking, tx as never, {
+          yearEndMonth: 3,
           enforcement: "REVIEW_ONLY",
         }),
       );
@@ -627,6 +628,7 @@ describe("kiosk Group Trip freshness race DB safety guard (#5239)", () => {
         await release.promise;
         // Re-entrant on the same session: the evaluator's own acquisition passes.
         return review.reconcileAdultMemberHostingReview(IDS.joinerBooking, tx as never, {
+          yearEndMonth: 3,
           enforcement: "REVIEW_ONLY",
         });
       });
