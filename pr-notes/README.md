@@ -11,12 +11,27 @@ that way failed `verify` on otherwise finished work.
 
 ## Which sections
 
-Only these two, copied from
+Two of the description's sections, copied from
 [`.github/pull_request_template.md`](../.github/pull_request_template.md) with
 the heading and field labels unchanged:
 
 - `## Plan Deviation`
 - `## Concurrency And Lock Impact`
+
+A third section lives only here: `## Citations Left On Moved Invariants`
+(ALP-1029). When a pull request moves invariant text from one id to another,
+`docs:indexcheck` fails every citation of the old id it did not retarget. Each
+citation that rightly stays on the old id is listed under that heading, one
+line per file and id, with the reason:
+
+```text
+`src/lib/example.ts` `INV-<PREFIX>-<NNN>` — names the rule as it stood when the code was written
+```
+
+The check reads the section only from the notes files the pull request adds or
+edits, and fails a line that matches no remaining citation, so the list cannot
+outlive the citations it excuses. [`docs/invariants/SCHEME.md`](../docs/invariants/SCHEME.md)
+§8, item 16, is the rule.
 
 Everything else stays in the description. In particular a `changelog: none`
 line or a `large-pr:` reason in this file counts for nothing: the changelog,
