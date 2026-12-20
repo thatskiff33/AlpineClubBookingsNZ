@@ -3126,7 +3126,7 @@ window, not the record: the row and the
 the card — calling a booking's own payment a "booking modification payment" would
 print an operator-facing falsehood.
 
-**Two exceptions in `INV-ADDPAY-037` remain, and a reader of this diagram should not
+**Two exceptions in `INV-ADDPAY-061` remain, and a reader of this diagram should not
 assume them away.** An operator who resolves the `OPEN` task by hand before the
 refund lands leaves a row that matches neither the close nor the card's filter, so
 that refund reaches no card and is named only at WARN — the carve-out #2774 D1 keeps,
@@ -3174,7 +3174,7 @@ row would write a second refund allocation — and its copy names the one thing 
 operator may still have to do: if the deletion rather than the payment was the
 mistake, the booking has to be made again and the member charged again, because
 the refund has already gone out. The rows it shows are defined once, in
-`automaticallyRefundedManualRefundTaskFilter` (`INV-ADDPAY-037`), which the
+`automaticallyRefundedManualRefundTaskFilter` (`INV-ADDPAY-064`), which the
 route uses rather than restating; an operator's own dismissal never appears
 there.
 
