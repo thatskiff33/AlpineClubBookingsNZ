@@ -277,8 +277,7 @@ export async function PUT(
         paymentId: payment.id,
         amountCents: approvedAmountCents,
         store: tx,
-        // ALP-1024 (`INV-PAY-118`): leave alone each charge's cash a superseded capture or an open card refund row holds.
-        heldBackByTransaction: await readCardPlanHeldBack(tx, payment.id),
+        heldBackByTransaction: await readCardPlanHeldBack(tx, payment.id), // ALP-1024: cash a superseded capture or open card refund holds
       });
 
       // #3827 (owner decision D-3813-7, `INV-PAY-118`): on a booking paid by
