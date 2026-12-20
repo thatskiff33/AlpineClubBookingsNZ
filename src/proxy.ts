@@ -279,8 +279,8 @@ const API_NAMESPACE_ANY_CASE_PATTERN = /^\/api(?:\/|$)/i;
  * `planFamilyInviteReturnAddress()`, and only the append is here.
  *
  * Note this says nothing about which addresses are the public WEBSITE — that is
- * `isPublicWebsitePath()`. A member page, `/login`, `/robots.txt` and `/sitemap.xml`
- * are all page-shaped and all outside the website territory.
+ * `isPublicWebsitePath()`. A member page, `/login` and the `/robots.txt` and
+ * `/sitemap.xml` routes are all page-shaped and all outside the website territory.
  */
 function isPageShapedPath(path: string): boolean {
   // The real handler namespace, as the route table matches it.
@@ -989,7 +989,7 @@ export default proxy;
  *     matcher, the shorter lookahead is marginally CHEAPER per request (~1.4ns),
  *     and the genuinely hot shape — the dozens of `/_next/static/…` chunk
  *     requests one page load issues — is still excluded by its own alternative.
- *     `public/` holds `branding/*` and `robots.txt` and nothing else, so the real
+ *     `public/` holds `branding/*` and nothing else, so the real
  *     asset requests newly running the proxy are few, and they gain `nosniff`,
  *     `X-Frame-Options` and the rest of `SECURITY_HEADERS` they did not have.
  *  3. **`favicon.ico` and `logo.png` excluded nothing whatsoever.** Neither file

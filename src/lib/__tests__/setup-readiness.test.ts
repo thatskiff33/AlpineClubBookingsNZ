@@ -379,8 +379,44 @@ describe("setup-readiness", () => {
       expect(authUrlDetails).toEqual([]);
     } else {
       expect(check?.status).toBe("warning");
+      expect(check?.message).toContain("check AUTH_URL");
       expect(authUrlDetails).toEqual([expect.stringContaining(expected)]);
       expect(authUrlDetails[0]).toContain(expected === BLANK ? "delete the AUTH_URL= line" : PROBLEM);
+    }
+  });
+
+  // next-auth takes a path in its site URL as its routes' base path, so with
+  // AUTH_URL unset a NEXTAUTH_URL path moves sign-in away from /api/auth, where
+  // this app serves it. Links ignore the path, so the report only warns.
+  const NEXTAUTH_PATH = "NEXTAUTH_URL must have no path while AUTH_URL is unset";
+  it.each([
+    ["no path", "https://club.example.org", undefined, null],
+    ["a bare slash", "https://club.example.org/", undefined, null],
+    ["exactly the auth routes' path", "https://club.example.org/api/auth", undefined, null],
+    ["a path", "https://club.example.org/app", undefined, NEXTAUTH_PATH],
+    ["a path with a trailing slash", "https://club.example.org/app/", undefined, NEXTAUTH_PATH],
+    ["the auth path with a trailing slash", "https://club.example.org/api/auth/", undefined, NEXTAUTH_PATH],
+    // Sign-in then follows AUTH_URL, which has its own warning.
+    ["a path, with AUTH_URL set to the same origin", "https://club.example.org/app", "https://club.example.org", null],
+  ])("warns about, and never blocks on, a NEXTAUTH_URL with %s", (_label, nextAuthUrl, authUrl, expected) => {
+    const readiness = buildSetupReadiness({
+      env: { ...baseEnv, NEXTAUTH_URL: nextAuthUrl, ...(authUrl === undefined ? {} : { AUTH_URL: authUrl }) },
+      configDir: makeConfigDir(),
+      database: completeDatabase,
+    });
+    const check = findStep(readiness, "runtime-env");
+    const pathDetails = (check?.details ?? []).filter((detail) => detail.startsWith("Check NEXTAUTH_URL"));
+    expect(check?.required).toBe(true);
+    expect(readiness.status).not.toBe("blocked");
+    expect(readiness.summary.blocked).toBe(0);
+    if (expected === null) {
+      expect(check?.status).toBe("complete");
+      expect(pathDetails).toEqual([]);
+    } else {
+      expect(check?.status).toBe("warning");
+      expect(check?.message).toContain("check NEXTAUTH_URL");
+      expect(pathDetails).toEqual([expect.stringContaining(expected)]);
+      expect(pathDetails[0]).toContain("/api/auth");
     }
   });
 

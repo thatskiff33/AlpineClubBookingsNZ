@@ -119,12 +119,14 @@
  *    readable fixed nonce — the security regression, not the fix.
  *
  * The one thing Next DOES resolve from a decoded path is a static FILE, which has an
- * `fsPath` and is served directly: `/robots%2Etxt` returns the real `robots.txt`
- * (measured). The consequence is confined to the pre-setup gate and is recorded rather
- * than fixed, because it is inert in both directions: while `ClubTheme.completedAt` is
- * NULL, `/robots%2Etxt` and `/branding/logo%2Epng` are claimed as website addresses and
- * answered with the 503 holding screen even though the file itself would have been
- * served — and no browser or crawler emits that form, they ask for `/robots.txt`. After
+ * `fsPath` and is served directly. It was measured on `/robots%2Etxt` while
+ * robots.txt was a file in `public/`; since #5660 it is the `src/app/robots.ts`
+ * route, so the static files this applies to are `public/branding/*` alone. The
+ * consequence is confined to the pre-setup gate and is recorded rather than fixed,
+ * because it is inert in both directions: while `ClubTheme.completedAt` is NULL,
+ * `/branding/logo%2Epng` is claimed as a website address and answered with the 503
+ * holding screen even though the file itself would have been served — and no
+ * browser or crawler emits that form. After
  * setup the classifier's answer for an asset URL only picks a nonce for a response that
  * carries no document at all.
  *

@@ -10,7 +10,7 @@ import type { Metadata } from "next";
 // menu title, at which point that page's own `generateMetadata()` overrides it
 // (#2818 decision 1).
 //
-// `public/robots.txt` must NOT disallow the prefix: a disallowed crawler never
+// `src/app/robots.ts` must NOT disallow the prefix: a disallowed crawler never
 // fetches the page, so it never sees this noindex, and could still list a bare
 // token URL shared elsewhere.
 export const metadata: Metadata = {
