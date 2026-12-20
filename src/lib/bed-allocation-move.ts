@@ -29,6 +29,7 @@ import { prisma } from "@/lib/prisma";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 // The move scopes are the request schema's vocabulary, held with it (ALP-719).
 import { BED_ALLOCATION_MOVE_SCOPES } from "@/lib/admin-bookings-schemas/beds";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 export const BED_ALLOCATION_MOVE_DIGEST_VERSION = "v1" as const;
 export const MAX_BED_ALLOCATION_PERSON_MOVE_NIGHTS = 366;
@@ -415,10 +416,10 @@ function timestamp(value: Date | null | undefined) {
 
 function compareRows(left: MoveAllocationRow, right: MoveAllocationRow) {
   return (
-    left.bedId.localeCompare(right.bedId) ||
+    compareOrdinal(left.bedId, right.bedId) ||
     dateKey(left.stayDate).localeCompare(dateKey(right.stayDate)) ||
     Number(left.isSecondOccupant) - Number(right.isSecondOccupant) ||
-    left.id.localeCompare(right.id)
+    compareOrdinal(left.id, right.id)
   );
 }
 
@@ -502,7 +503,7 @@ function canonicalAllocation(row: MoveAllocationRow) {
         .sort(
           (left, right) =>
             left.stayDate.localeCompare(right.stayDate) ||
-            left.id.localeCompare(right.id),
+            compareOrdinal(left.id, right.id),
         ),
       booking: canonicalBooking(row.bookingGuest.booking),
     },
@@ -902,20 +903,20 @@ function evaluateMove(input: Omit<MoveState, "preview" | "targetSecondByAllocati
     .slice()
     .sort((left, right) =>
       dateKey(left.stayDate).localeCompare(dateKey(right.stayDate)) ||
-      left.id.localeCompare(right.id),
+      compareOrdinal(left.id, right.id),
     )
     .map(rowDetail);
   const unchanged = input.selectedRows
     .filter((row) => row.bedId === input.destination.id)
     .sort((left, right) =>
       dateKey(left.stayDate).localeCompare(dateKey(right.stayDate)) ||
-      left.id.localeCompare(right.id),
+      compareOrdinal(left.id, right.id),
     )
     .map(rowDetail);
   const sortedConflicts = conflicts.sort(
     (left, right) =>
       (left.stayDate ?? "").localeCompare(right.stayDate ?? "") ||
-      left.allocationId.localeCompare(right.allocationId) ||
+      compareOrdinal(left.allocationId, right.allocationId) ||
       left.code.localeCompare(right.code),
   );
   const previewWithoutDigest = {
@@ -1010,7 +1011,7 @@ function digestMoveState(
         startDate: hold.startDate,
         endDate: hold.endDate,
       }))
-      .sort((left, right) => left.assignmentId.localeCompare(right.assignmentId)),
+      .sort((left, right) => compareOrdinal(left.assignmentId, right.assignmentId)),
     wholeLodgeHolds: state.wholeLodgeHolds.map((hold) => ({
       id: hold.id,
       status: hold.status,
@@ -1023,7 +1024,7 @@ function digestMoveState(
       updatedAt: timestamp(hold.updatedAt),
     })),
     targetSecond: [...evaluation.targetSecondByAllocationId.entries()].sort(
-      ([left], [right]) => left.localeCompare(right),
+      ([left], [right]) => compareOrdinal(left, right),
     ),
     promotions: evaluation.promotionRows.map(canonicalAllocation),
     conflicts: evaluation.conflicts,

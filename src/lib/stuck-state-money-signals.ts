@@ -52,6 +52,7 @@ import {
   type StuckStateDetail,
   type StuckStateDetailFormat,
 } from "@/lib/stuck-state-payment-signals";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 /** The command that returns orphaned applied credit once the cause is known (`docs/MAINTENANCE.md`). */
 const ORPHANED_CREDIT_BACKFILL_COMMAND = "pnpm run payments:backfill-orphaned-credits";
@@ -142,7 +143,7 @@ export const defaultStuckStateMoneyDependencies: StuckStateMoneyDependencies = {
   listNegativeCreditBalances: async () =>
     (await readMemberCreditBalances())
       .filter((balance) => balance.balanceCents < 0)
-      .sort((a, b) => a.balanceCents - b.balanceCents || a.memberId.localeCompare(b.memberId)),
+      .sort((a, b) => a.balanceCents - b.balanceCents || compareOrdinal(a.memberId, b.memberId)),
   findOrphanedAppliedCredits: () => findOrphanedAppliedCredits(),
   listMoneyCheckBookings: (bookingIds) =>
     prisma.booking.findMany({ where: { id: { in: [...bookingIds] } }, select: OWNED_BOOKING_SELECT }),

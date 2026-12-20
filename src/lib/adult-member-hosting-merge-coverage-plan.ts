@@ -33,6 +33,7 @@ import {
   hostingModeIsActive,
   type ResolvedAdultMemberHostingPolicy,
 } from "@/lib/policies/adult-member-hosting";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 export type MemberMergeHostingCoveragePlan = Readonly<{
   items: readonly HostingCoverageReevaluationInput[];
@@ -92,7 +93,7 @@ export async function buildMemberMergeHostingCoveragePlan(
     candidatesById.set(booking.id, booking);
   }
   const candidates = [...candidatesById.values()].sort((a, b) =>
-    a.id.localeCompare(b.id),
+    compareOrdinal(a.id, b.id),
   );
   const policyByLodge = new Map<string, ResolvedAdultMemberHostingPolicy>();
   for (const booking of candidates) {
@@ -141,7 +142,7 @@ export async function buildMemberMergeHostingCoveragePlan(
     items: Object.freeze(items.map((item) => Object.freeze(item))),
     sources: Object.freeze(
       [...sourcesByBooking.values()].sort((a, b) =>
-        a.bookingId.localeCompare(b.bookingId),
+        compareOrdinal(a.bookingId, b.bookingId),
       ),
     ),
     coverageOwnerIds: Object.freeze(

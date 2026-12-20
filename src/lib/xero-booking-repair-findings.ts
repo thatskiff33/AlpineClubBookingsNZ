@@ -26,6 +26,7 @@ import { refundRequestNoteVoidedWithNoLive } from "@/lib/xero-refund-note-status
 import { isResolvedInXero } from "@/lib/xero-operation-resolution";
 import { isXeroCashCreditRefusalCode } from "@/lib/xero-cash-credit-refusal";
 import { toRetryableOperationMatch } from "./xero-booking-repair-object-resolution";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 export function addAction(
   actionMap: Map<string, BookingXeroRepairAction>,
@@ -324,7 +325,7 @@ export function recoverStoredXeroAmountCents(params: {
         aExact - bExact ||
         aCancelled - bCancelled ||
         a.createdAt.getTime() - b.createdAt.getTime() ||
-        a.id.localeCompare(b.id)
+        compareOrdinal(a.id, b.id)
       );
     });
 

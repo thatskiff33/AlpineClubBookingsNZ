@@ -83,6 +83,7 @@ import {
 import type { ExceptionQueueStatusFilter } from "@/lib/booking-exception-request-shared";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { optionalDateOnly, optionalNightList } from "@/lib/booking-exception-delta-values";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 /**
  * The canonical global booking/money lock(1). A HELD modification request now
@@ -2226,7 +2227,7 @@ export async function readUnifiedExceptionQueue(input: {
   ];
 
   const sign = direction === "asc" ? 1 : -1;
-  items.sort((a, b) => sign * (a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id)));
+  items.sort((a, b) => sign * (a.createdAt.getTime() - b.createdAt.getTime() || compareOrdinal(a.id, b.id)));
 
   return { data: items.slice(start, windowEnd), ...envelope };
 }

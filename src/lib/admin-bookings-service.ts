@@ -60,6 +60,7 @@ import {
 } from "@/lib/booking-money-reconciliation";
 import { readBookingInvoiceEvidenceForPayments } from "@/lib/xero-booking-invoice-evidence";
 import { dateOnlyStringSchema } from "@/lib/date-only-schema";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 export type BookingSortBy = "member" | "lastUpdated" | "checkIn" | "guests" | "total" | "status";
 export type SortDir = "asc" | "desc";
@@ -1530,7 +1531,7 @@ export async function listAdminBookings(
         compareValues(sortRowValue(left, sortBy), sortRowValue(right, sortBy)) *
         direction;
       if (primary !== 0) return primary;
-      return left.id.localeCompare(right.id);
+      return compareOrdinal(left.id, right.id);
     });
 
     const { pageItems, total, page, totalPages } = clampPageWindow(
@@ -1616,7 +1617,7 @@ export async function listAdminBookings(
   matches.sort((left, right) => {
     const primary = compareValues(left.key, right.key) * direction;
     if (primary !== 0) return primary;
-    return left.id.localeCompare(right.id);
+    return compareOrdinal(left.id, right.id);
   });
 
   const { pageItems, total, page, totalPages } = clampPageWindow(

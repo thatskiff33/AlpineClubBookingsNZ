@@ -32,6 +32,7 @@ import {
   notRequiredRowBillingNote,
   UNTOUCHED_NOT_REQUIRED_ROW,
 } from "@/lib/subscription-season-row-note";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 // Structural client type so the helper works with PrismaClient, a transaction
 // client, and the seed script alike. `membershipType` reads the club's stored
@@ -405,7 +406,7 @@ export async function findStaleNotRequiredRows(
       (a, b) =>
         byText(a.lastName, b.lastName) ||
         byText(a.firstName, b.firstName) ||
-        a.id.localeCompare(b.id),
+        compareOrdinal(a.id, b.id),
     )
     .map((member) => {
       // As `admin-members-service.ts` derives a list row's status and note.

@@ -19,6 +19,7 @@ import {
 import { fixedClubClock } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { clubCurrentSeasonYear } from "@/lib/financial-year-server";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 // ---------------------------------------------------------------------------
 // Member Notices audience resolution (server-only).
@@ -694,7 +695,7 @@ export async function resolveNoticeAudienceMembers(
 
   // Stable order: name then id.
   result.sort(
-    (a, b) => a.name.localeCompare(b.name) || a.memberId.localeCompare(b.memberId),
+    (a, b) => a.name.localeCompare(b.name) || compareOrdinal(a.memberId, b.memberId),
   );
   return result;
 }

@@ -24,6 +24,7 @@ import { RowValidator, nz, readCsvRows } from "../values";
 import { formatDateOnly } from "@/lib/date-only";
 import { formatCents } from "@/lib/utils";
 import type { ClubFormat } from "@/lib/club-format";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 // membership-fees category (#1941, follow-up to #1931/#1932): the first-class
 // transfer of the MEMBERSHIP FEE SCHEDULES — joining fees (JoiningFee, #1931/E5)
@@ -365,14 +366,14 @@ export const membershipFeesExporter: CategoryExporter = {
       }))
       .sort(
         (a, b) =>
-          a.membershipTypeKey.localeCompare(b.membershipTypeKey) ||
+          compareOrdinal(a.membershipTypeKey, b.membershipTypeKey) ||
           a.ageTier.localeCompare(b.ageTier) ||
           a.effectiveFrom.localeCompare(b.effectiveFrom),
       );
 
     const sortedAnnual = [...annualFees].sort(
       (a, b) =>
-        a.membershipType.key.localeCompare(b.membershipType.key) ||
+        compareOrdinal(a.membershipType.key, b.membershipType.key) ||
         (a.ageTier ?? "").localeCompare(b.ageTier ?? "") ||
         toDateStr(a.effectiveFrom).localeCompare(toDateStr(b.effectiveFrom)),
     );

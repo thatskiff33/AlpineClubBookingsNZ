@@ -129,6 +129,7 @@ import {
   type DietaryAccessGrant,
 } from "@/lib/member-dietary";
 import { dateOnlyStringSchema } from "@/lib/date-only-schema";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 const maxStr = (len: number) => z.string().max(len).optional().nullable();
 
@@ -904,7 +905,7 @@ export async function listAdminMembers(
       return (
         left.lastName.localeCompare(right.lastName) ||
         left.firstName.localeCompare(right.firstName) ||
-        left.id.localeCompare(right.id)
+        compareOrdinal(left.id, right.id)
       );
     });
     total = accessCandidates.length;

@@ -70,6 +70,7 @@ import { readCardRefundBankCashByPayment } from "@/lib/card-refund-paid-another-
 import { withReadOnlySnapshot } from "@/lib/read-only-snapshot";
 import { ACCOUNT_CREDIT_DISPOSITION_WHERE } from "@/lib/stripe-cash-refund-evidence";
 import { formatCents } from "@/lib/utils";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 /**
  * #4280, #4488: with the bank cash its card refund's bank records hold, by kind
@@ -208,7 +209,7 @@ async function auditInSnapshot(db: Prisma.TransactionClient): Promise<RefundedTo
     (a, b) =>
       b.attributableCents - a.attributableCents ||
       b.shortfallCents - a.shortfallCents ||
-      a.paymentId.localeCompare(b.paymentId)
+      compareOrdinal(a.paymentId, b.paymentId)
   );
   return result;
 }

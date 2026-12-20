@@ -51,6 +51,7 @@ import { CLEARING_ALLOCATION_LINK_WHERE } from "@/lib/xero-clearing-allocations"
 import { asRecord, readString } from "@/lib/xero-json";
 import { getRefundContributionCentsFromCreditNoteMetadata } from "./amounts";
 import { paymentsOfInvoices } from "./bank-transfer-payment-of-invoice";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 type Store = Pick<Prisma.TransactionClient, "xeroObjectLink" | "bookingModification" | "payment">;
 
@@ -120,7 +121,7 @@ export function spilledNoteCents(
 ): Map<string, number> {
   let left = Math.max(0, linkedCents - keptCents);
   const spilled = new Map<string, number>();
-  for (const note of [...spillable].sort((a, b) => a.creditNoteId.localeCompare(b.creditNoteId))) {
+  for (const note of [...spillable].sort((a, b) => compareOrdinal(a.creditNoteId, b.creditNoteId))) {
     const cents = Math.min(left, Math.max(0, note.cents));
     if (cents > 0) spilled.set(note.creditNoteId, cents);
     left -= cents;
@@ -135,7 +136,7 @@ export function spilledNoteCents(
  */
 export function spillShareCents(spilledCents: number, elsewhere: ReadonlyArray<{ invoiceId: string; cents: number }>, invoiceId: string): number {
   let left = spilledCents;
-  for (const allocation of [...elsewhere].sort((a, b) => a.invoiceId.localeCompare(b.invoiceId))) {
+  for (const allocation of [...elsewhere].sort((a, b) => compareOrdinal(a.invoiceId, b.invoiceId))) {
     const cents = Math.min(left, Math.max(0, allocation.cents));
     if (allocation.invoiceId === invoiceId) return cents;
     left -= cents;

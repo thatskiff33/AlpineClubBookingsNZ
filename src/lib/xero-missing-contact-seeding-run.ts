@@ -84,6 +84,7 @@ import {
   type SeedingFailureKind,
   type SeedingRunResult,
 } from "@/lib/xero-missing-contact-seeding-shape";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 /** The one contact-home refusal, recognised without depending on a message. */
 function isTwoHomesRefusal(error: unknown): boolean {
@@ -207,7 +208,7 @@ export async function runXeroMissingContactSeedingChunk(options: {
     snapshot.pushableRows.map((row) => [row.memberId, row]),
   );
   const reviewed = [...new Set(options.reviewedMemberIds)].sort((left, right) =>
-    left.localeCompare(right),
+    compareOrdinal(left, right),
   );
   /*
     Which reviewed members already hold a contact. This is what separates "an

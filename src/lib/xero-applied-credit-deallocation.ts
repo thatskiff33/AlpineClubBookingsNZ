@@ -27,6 +27,7 @@ import { exactProviderAmountToCents } from "@/lib/money-provider-amount";
 import { getClubFormat } from "@/lib/club-format-settings";
 import { formatCents } from "@/lib/utils";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 const APPLIED_CREDIT_REMAINDER_ALLOCATION_ROLE =
   "APPLIED_CREDIT_REMAINDER_ALLOCATION";
@@ -124,7 +125,7 @@ export function planAppliedCreditDeallocation(
   let toRelease = Math.max(0, total - Math.max(0, desiredAppliedCents));
   const targets = new Map<string, number>();
   for (const row of [...rows].sort(
-    (a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id)
+    (a, b) => b.createdAt.getTime() - a.createdAt.getTime() || compareOrdinal(b.id, a.id)
   )) {
     const released = Math.min(row.amountCents, toRelease);
     targets.set(row.id, row.amountCents - released);

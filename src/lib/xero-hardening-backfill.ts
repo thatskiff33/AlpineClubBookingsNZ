@@ -14,6 +14,7 @@ import type {
   XeroHistoricalBackfillResult,
   XeroLinkBackfillCategoryResult,
 } from "./xero-hardening-types";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 const XERO_BACKFILL_OPERATION_TYPE = "BACKFILL_LINK";
 
@@ -315,7 +316,7 @@ async function backfillMemberContactLinks(
     existingOperations: 0,
     createdOperations: 0,
   };
-  for (const member of [...members].sort((a, b) => a.id.localeCompare(b.id))) {
+  for (const member of [...members].sort((a, b) => compareOrdinal(a.id, b.id))) {
     if (!member.xeroContactId) continue;
     const memberResult = await backfillMemberContactLink(
       member.id,

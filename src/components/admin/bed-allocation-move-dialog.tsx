@@ -23,6 +23,7 @@ import type {
   BedAllocationMovePreview,
   BedAllocationMoveScope,
 } from "@/lib/bed-allocation-move";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 export interface BedAllocationMoveDialogAnchor {
   allocationId: string;
@@ -328,7 +329,7 @@ export function BedAllocationMoveDialog({
             .sort(
               (left, right) =>
                 left.stayDate.localeCompare(right.stayDate) ||
-                left.allocationId.localeCompare(right.allocationId),
+                compareOrdinal(left.allocationId, right.allocationId),
             )
             .map((detail) => ({
               ...detail,

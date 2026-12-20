@@ -66,7 +66,9 @@ const CANONICAL_SPECIFIER = "@/lib/ordinal-order";
  * path-keyed guard goes quietly green (`docs/TESTING.md`).
  */
 const IDENTITY_MODULES = [
+  // The removal digest a confirm re-derives and compares (409 on a mismatch).
   "src/lib/bed-allocation-removal.ts",
+  // The reviewed member-id order a seeding run works through, chunk by chunk.
   "src/lib/xero-missing-contact-seeding-run.ts",
   // Opening-credit file identity and member ledger lock order.
   "src/lib/opening-credit-batch.ts",
@@ -126,6 +128,11 @@ const READER_FACING_KEY_SORTS: readonly {
     file: "src/components/admin/display-token-textarea.tsx",
     receiver: "key",
     reason: "Editors browse token names in the picker.",
+  },
+  {
+    file: "src/lib/roster-eligibility.ts",
+    receiver: "id",
+    reason: "Guests are listed by first and last name; the id only follows the names inside one locale-ordered string.",
   },
 ];
 
@@ -189,6 +196,7 @@ describe("identity ordering census (#3252)", { timeout: CENSUS_TIMEOUT_MS }, () 
 
   it("allows only reviewed reader-facing id or key sorts across src", () => {
     const allowed = READER_FACING_KEY_SORTS.map(({ file, receiver }) => `${file}:${receiver}`);
+    expect(READER_FACING_KEY_SORTS.filter(({ reason }) => reason.trim() === "")).toEqual([]);
     expect(new Set(allowed).size).toBe(allowed.length);
     const actual = sources.flatMap((file) =>
       Array.from(code(file).matchAll(IDENTITY_RECEIVER), (match) => `${file}:${match[1]}`),
