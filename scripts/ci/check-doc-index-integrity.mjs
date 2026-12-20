@@ -87,6 +87,13 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { isMainModule } from "../lib/is-main-module.mjs";
+import {
+  MOVED_CITATIONS_HEADING,
+  detectInvariantMoves,
+  parseMovedCitationAcknowledgements,
+} from "../lib/invariant-moves.mjs";
+import { changedPrNotesFiles } from "../lib/pr-notes.mjs";
+import { gitDiffChangedFiles, parseNameStatus } from "./pr-body.mjs";
 
 /** The index every invariant file and every id must be reachable from. */
 export const INVARIANT_INDEX = "docs/DOMAIN_INVARIANTS.md";
@@ -1100,6 +1107,21 @@ function readsAsInvariantHeading(heading) {
  * {@link auditInvariantIds}, so the first occurrence is measured here.
  */
 export function measureInvariantEntryWords(files) {
+  const measured = new Map();
+  for (const [id, { at, body }] of invariantEntries(files)) {
+    measured.set(id, { at, words: countWords(body) });
+  }
+  return measured;
+}
+
+/**
+ * Every invariant entry: id -> { at, body }, where `body` is the text from the
+ * line after the definition heading to the end of the entry. The span rule is
+ * the one {@link measureInvariantEntryWords} documents; this is its one home,
+ * so the word budget and the moved-citation audit cannot disagree about where
+ * an entry ends (INV-SSOT).
+ */
+export function invariantEntries(files) {
   const entries = new Map();
   const ordered = [...files].sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
   for (const [rel, text] of ordered) {
@@ -1145,11 +1167,8 @@ export function measureInvariantEntryWords(files) {
           break;
         }
       }
-      let words = 0;
-      for (let number = heading.startLine + 1; number < end; number += 1) {
-        words += countWords(lines[number - 1]);
-      }
-      if (!entries.has(id)) entries.set(id, { at: `${rel}:${heading.startLine}`, words });
+      const body = lines.slice(heading.startLine, end - 1).join("\n");
+      if (!entries.has(id)) entries.set(id, { at: `${rel}:${heading.startLine}`, body });
     }
   }
   return entries;
@@ -2315,6 +2334,84 @@ export function auditPermanentInvariantIds(
   return problems;
 }
 
+/**
+ * A change that moves invariant text from one id to another retargets every
+ * citation of the old id, or acknowledges it (ALP-1029, after #5930 left
+ * citations on ids whose text had moved). `detectInvariantMoves` in
+ * `scripts/lib/invariant-moves.mjs` finds the moves between `baselineFiles` and
+ * `files`; every citation of a moved-from id is then a problem unless one of
+ * `notesPaths` (the `pr-notes/` files this change writes) acknowledges that
+ * file and id under `## Citations Left On Moved Invariants`. The old id's own
+ * heading and its index row are never citations here: ids are permanent, so
+ * both stay. An acknowledgement that matches no such citation is a problem
+ * too, so the notes cannot drift from the tree.
+ *
+ * Only the change's own moves are judged: the baseline is its branch point
+ * (`resolveInvariantBaselineRef`), so a move already merged is never re-judged.
+ */
+export function auditMovedInvariantCitations(files, baselineFiles, { notesPaths = [] } = {}) {
+  const toBodies = (entries) => new Map([...entries].map(([id, { body }]) => [id, body]));
+  const moves = detectInvariantMoves(
+    toBodies(invariantEntries(baselineFiles)),
+    toBodies(invariantEntries(files)),
+  );
+
+  const problems = [];
+  const acknowledgements = [];
+  for (const rel of notesPaths) {
+    if (!files.has(rel)) continue;
+    const parsed = parseMovedCitationAcknowledgements(rel, files.get(rel));
+    problems.push(...parsed.problems);
+    acknowledgements.push(...parsed.acknowledgements);
+  }
+
+  // The places an id is written that are not citations of its rule: its
+  // definition heading and its catalogue row.
+  const ownPlaces = new Set(
+    [...collectDefinitions(files)].flatMap(([id, places]) => places.map((at) => `${id}@${at}`)),
+  );
+  for (const { number, text: line } of scannableLines(files.get(INVARIANT_INDEX) ?? "")) {
+    const row = line.match(INDEX_ROW_PATTERN);
+    if (row) ownPlaces.add(`${row[1]}@${INVARIANT_INDEX}:${number}`);
+  }
+  // An acknowledgement line names the old id; it is the record, not a citation.
+  for (const { id, at } of acknowledgements) ownPlaces.add(`${id}@${at}`);
+
+  const fileOf = (at) => at.slice(0, at.lastIndexOf(":"));
+  const acknowledged = new Set(acknowledgements.map(({ file, id }) => `${id}@${file}`));
+  const matched = new Set();
+  const stale = new Map();
+  for (const { id, at } of collectCitations(files)) {
+    if (!moves.has(id) || ownPlaces.has(`${id}@${at}`)) continue;
+    const key = `${id}@${fileOf(at)}`;
+    if (acknowledged.has(key)) {
+      matched.add(key);
+      continue;
+    }
+    if (!stale.has(id)) stale.set(id, []);
+    stale.get(id).push(at);
+  }
+
+  for (const [id, places] of stale) {
+    const { targets, sentence } = moves.get(id);
+    problems.push(
+      `${id} at ${places.join(", ")}: this change moved text from ${id} to ` +
+        `${[...targets].sort().join(", ")} ("${sentence}"), and these citations still point ` +
+        `at ${id}. Retarget each to the id that now holds the rule it relies on, or, where ` +
+        "the old id is still right, acknowledge the file and id with a reason under " +
+        `\`## ${MOVED_CITATIONS_HEADING}\` in this change's pr-notes file (pr-notes/README.md).`,
+    );
+  }
+  for (const { file, id, at } of acknowledgements) {
+    if (matched.has(`${id}@${file}`)) continue;
+    problems.push(
+      `${at} acknowledges ${id} in ${file}, but ${moves.has(id) ? "that file no longer cites it" : `this change moves no text out of ${id}`}. ` +
+        "Remove the line, so the notes say only what the tree still holds.",
+    );
+  }
+  return problems;
+}
+
 /** Screen coverage and reading budget for the navigable UX map (#4469). */
 export function auditUxFlowMap(files) {
   const mapPath = "docs/UX_FLOW_MAP.md";
@@ -2384,6 +2481,7 @@ export function auditDocs(
     stableIndexHeadings = null,
     hiddenFilesWithEarlyNul = [],
     invalidUtf8Files = [],
+    changedNotesPaths = [],
   } = {},
 ) {
   return [
@@ -2406,6 +2504,9 @@ export function auditDocs(
     ...auditNumberSequences(files),
     ...(baselineFiles
       ? auditPermanentInvariantIds(files, baselineFiles, baselineLabel)
+      : []),
+    ...(baselineFiles
+      ? auditMovedInvariantCitations(files, baselineFiles, { notesPaths: changedNotesPaths })
       : []),
     ...(stableIndexHeadings
       ? auditStableIndexHeadings(files, stableIndexHeadings)
@@ -2965,6 +3066,11 @@ if (isMainModule(import.meta.url)) {
       stableIndexHeadings: STABLE_INDEX_HEADINGS,
       hiddenFilesWithEarlyNul: textScan.hiddenWithEarlyNul,
       invalidUtf8Files: findInvalidUtf8Bytes(repoRoot),
+      // The same baseline again: acknowledgements count only from the notes
+      // files this change writes (ALP-1029).
+      changedNotesPaths: changedPrNotesFiles(
+        parseNameStatus(gitDiffChangedFiles(baselineRef, "HEAD", { cwd: repoRoot })),
+      ),
     });
 
     if (problems.length > 0) {
@@ -2982,6 +3088,7 @@ if (isMainModule(import.meta.url)) {
           `${prefixes.size} prefix(es), each numbering densely from 001 so the next id in ` +
           "a prefix can only be max + 1, every citation resolves, every id is indexed, " +
           `every id present at base ${baselineRef.slice(0, 12)} is still defined, ` +
+          "every citation of an id this change moved text out of is retargeted or acknowledged, " +
           `every index row is within ${INDEX_ROW_WORD_CAP} words and every entry within its ` +
           `word budget (${INVARIANT_ENTRY_WORD_BUDGET} by default, ${wordRegister.exceptions.size} approved ` +
           `exception(s), ${wordRegister.ratchet.size} ratchet record(s)), ` +

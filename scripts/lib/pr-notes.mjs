@@ -48,6 +48,18 @@ function writtenNotesPaths(changes) {
 }
 
 /**
+ * The notes files a change adds or edits, from `parseNameStatus` records: its
+ * own notes, never the directory's `README.md`. The doc-index check reads the
+ * moved-citation acknowledgements from these only (ALP-1029), so a notes file
+ * an earlier change merged cannot acknowledge this change's citations.
+ */
+export function changedPrNotesFiles(changes) {
+  return writtenNotesPaths(changes).filter(
+    (path) => path.endsWith(".md") && !isReservedAllowanceName(path.slice(PR_NOTES_DIR.length + 1)),
+  );
+}
+
+/**
  * The paths this pull request adds or edits that `git diff --name-status`
  * printed QUOTED under `PR_NOTES_DIR`, as git printed them. Without `-z`, git
  * wraps a path in double quotes when it holds a double quote, a backslash, a
