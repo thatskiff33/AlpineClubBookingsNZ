@@ -22,7 +22,8 @@ registered in the PR were added. Entries compacted under #4990 are the
 exception: each keeps the rule, the code that enforces it and a link, and the
 passages removed from it are archived as comments on the deciding issue it
 cites. Do not restore that text; [`WORD_BUDGETS.md`](WORD_BUDGETS.md) holds each
-entry to its length.
+entry to its length. `INV-ADDPAY-054` to `INV-ADDPAY-068` are splits made on
+20 Dec 2026 under [`SCHEME.md`](SCHEME.md) §1.4.
 
 ## Additional-payment chasing (#2350), request holds and refund settlement
 
@@ -1014,7 +1015,7 @@ finance card; a primary capture never reuses the modification wording.
 
 Split from INV-ADDPAY-037 (20 Dec 2026).
 
-The record writer of `INV-ADDPAY-037`:
+The record writer of `INV-ADDPAY-037` has a lock and a budget, neither optional:
 
 - **Under `pg_advisory_xact_lock(1)`**: the same canonical global key the raise
   and `booking-cancel.ts` take when they create a `ManualRefundTask`, and nothing

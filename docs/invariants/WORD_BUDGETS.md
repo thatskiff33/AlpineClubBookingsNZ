@@ -96,7 +96,7 @@ one (#4990).
 
 The owner decided on 20 Dec 2026 (a decision pop-up, no GitHub issue) that none
 of the seven becomes an exception. Each was split, by moves with only linking
-words changed, into new ids, `INV-ADDPAY-054` to `INV-ADDPAY-068`, every one within 300, and all
+and pointer wording changed, into new ids, `INV-ADDPAY-054` to `INV-ADDPAY-068`, every one within 300, and all
 seven rows left. The table now holds 64 rows and 38,020 words (42,540 less
 4,520).
 
