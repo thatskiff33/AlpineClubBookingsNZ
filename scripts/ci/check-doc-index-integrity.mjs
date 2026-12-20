@@ -92,7 +92,7 @@ import {
   detectInvariantMoves,
   parseMovedCitationAcknowledgements,
 } from "../lib/invariant-moves.mjs";
-import { changedPrNotesFiles } from "../lib/pr-notes.mjs";
+import { PR_NOTES_DIR, changedPrNotesFiles } from "../lib/pr-notes.mjs";
 import { gitDiffChangedFiles, parseNameStatus } from "./pr-body.mjs";
 
 /** The index every invariant file and every id must be reachable from. */
@@ -2335,6 +2335,14 @@ export function auditPermanentInvariantIds(
 }
 
 /**
+ * Records of earlier changes, which the moved-citation audit leaves alone: a
+ * pull request's notes, a changelog fragment and the released changelog say
+ * what an id meant when they were written, and are never retargeted. Measured
+ * on #5930's split, 54 of its 227 citations were in `pr-notes/`.
+ */
+export const CHANGE_RECORD_PATHS = ["CHANGELOG.md", "changelog.d/", `${PR_NOTES_DIR}/`];
+
+/**
  * A change that moves invariant text from one id to another retargets every
  * citation of the old id, or acknowledges it (ALP-1029, after #5930 left
  * citations on ids whose text had moved). `detectInvariantMoves` in
@@ -2343,7 +2351,7 @@ export function auditPermanentInvariantIds(
  * `notesPaths` (the `pr-notes/` files this change writes) acknowledges that
  * file and id under `## Citations Left On Moved Invariants`. The old id's own
  * heading and its index row are never citations here: ids are permanent, so
- * both stay. An acknowledgement that matches no such citation is a problem
+ * both stay. Nor is anything under {@link CHANGE_RECORD_PATHS}. An acknowledgement that matches no such citation is a problem
  * too, so the notes cannot drift from the tree.
  *
  * Only the change's own moves are judged: the baseline is its branch point
@@ -2374,8 +2382,6 @@ export function auditMovedInvariantCitations(files, baselineFiles, { notesPaths 
     const row = line.match(INDEX_ROW_PATTERN);
     if (row) ownPlaces.add(`${row[1]}@${INVARIANT_INDEX}:${number}`);
   }
-  // An acknowledgement line names the old id; it is the record, not a citation.
-  for (const { id, at } of acknowledgements) ownPlaces.add(`${id}@${at}`);
 
   const fileOf = (at) => at.slice(0, at.lastIndexOf(":"));
   const acknowledged = new Set(acknowledgements.map(({ file, id }) => `${id}@${file}`));
@@ -2383,6 +2389,7 @@ export function auditMovedInvariantCitations(files, baselineFiles, { notesPaths 
   const stale = new Map();
   for (const { id, at } of collectCitations(files)) {
     if (!moves.has(id) || ownPlaces.has(`${id}@${at}`)) continue;
+    if (CHANGE_RECORD_PATHS.some((record) => at.startsWith(record.endsWith("/") ? record : `${record}:`))) continue;
     const key = `${id}@${fileOf(at)}`;
     if (acknowledged.has(key)) {
       matched.add(key);

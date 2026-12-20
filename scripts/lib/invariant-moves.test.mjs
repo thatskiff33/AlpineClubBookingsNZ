@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { auditMovedInvariantCitations } from "../ci/check-doc-index-integrity.mjs";
+import { changedPrNotesFiles } from "./pr-notes.mjs";
 import {
   MOVED_CITATIONS_HEADING,
   detectInvariantMoves,
@@ -96,6 +97,14 @@ describe("detectInvariantMoves", () => {
     expect(detectInvariantMoves(entries, new Map(entries)).size).toBe(0);
   });
 
+  it("records nothing when a sentence is copied to another id and stays under its own", () => {
+    const moves = detectInvariantMoves(
+      entriesOf([[A, `${STAYS} ${MOVED}`], [B, OTHER]]),
+      entriesOf([[A, `${STAYS} ${MOVED}`], [B, `${OTHER} ${MOVED}`]]),
+    );
+    expect(moves.size).toBe(0);
+  });
+
   it("records nothing when a sentence is only reworded in place", () => {
     const moves = detectInvariantMoves(
       entriesOf([[A, MOVED], [B, OTHER]]),
@@ -140,6 +149,20 @@ describe("parseMovedCitationAcknowledgements", () => {
   });
 });
 
+describe("changedPrNotesFiles", () => {
+  it("reads the notes files a change adds or edits, never one it deletes or the README", () => {
+    expect(
+      changedPrNotesFiles([
+        { status: "A", path: "pr-notes/new.md" },
+        { status: "M", path: "pr-notes/edited.md" },
+        { status: "D", path: "pr-notes/gone.md" },
+        { status: "M", path: "pr-notes/README.md" },
+        { status: "M", path: "docs/README.md" },
+      ]),
+    ).toEqual(["pr-notes/new.md", "pr-notes/edited.md"]);
+  });
+});
+
 describe("auditMovedInvariantCitations", () => {
   it("flags a citation of the moved-from id, naming the file, the new id and the fix", () => {
     const problems = auditMovedInvariantCitations(movedTree(), BASELINE, { notesPaths: [] });
@@ -151,6 +174,16 @@ describe("auditMovedInvariantCitations", () => {
 
   it("never flags the old id's own heading or its index row", () => {
     const tree = movedTree();
+    tree.delete("src/lib/refunds.ts");
+    expect(auditMovedInvariantCitations(tree, BASELINE, { notesPaths: [] })).toEqual([]);
+  });
+
+  it("leaves records of earlier changes alone: notes, changelog fragments and the changelog", () => {
+    const tree = movedTree({
+      "pr-notes/old.md": `Moved a sentence out of ${A}.\n`,
+      "changelog.d/1-x.md": `Split ${A}.\n`,
+      "CHANGELOG.md": `- Split ${A}.\n`,
+    });
     tree.delete("src/lib/refunds.ts");
     expect(auditMovedInvariantCitations(tree, BASELINE, { notesPaths: [] })).toEqual([]);
   });
