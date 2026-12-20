@@ -1079,6 +1079,7 @@ headings the index keeps verbatim.
 | `INV-CONFIG-007` | One GST schedule, dated periods; Xero and the journal resolve it |
 | `INV-CONFIG-008` | Tax categories map to the club's own Xero rates; none hard-coded |
 | `INV-CONFIG-009` | One chosen liability rule for billing and access; NOT_CHOSEN changes nobody |
+| `INV-CONFIG-010` | A goodwill line on an expense account carries Sales tax on expenses |
 
 ## Single Source Of Truth
 

@@ -460,17 +460,16 @@ home for that explanation and is not repeated here.
 - **A Xero line's tax comes from one of four club tax categories, mapped to the
   club's own Xero tax rates, never a code in the source** (#5209, owner,
   17 Nov 2026): Sales tax on income, Sales tax on expenses, Exempt and
-  Zero rated (`xero-tax-categories.ts`). `xeroCategoryLineTax` in
-  `xero-tax-rendering.ts` renders all four; `resolveXeroCategoryLineTax`
-  resolves one for a document's anchor.
+  Zero rated (`xero-tax-categories.ts`). `xeroCategoryLineTax` renders all
+  four; `resolveXeroCategoryLineTax` resolves one per document anchor.
 - **Sales tax on income is `INV-CONFIG-007`'s dated schedule**, never stored
   again: the mapping enum has no income value. The other three are undated
   `XeroTaxCategoryMapping` rows, each stamped with the organisation it was
   chosen in; another's row reads as unmapped.
 - **An unregistered period renders no tax type in any category.** In a
   registered one, a line whose category is unmapped, mapped in another
-  organisation or to a rate failing `xeroTaxCategoryRateFault` (the writer's
-  test), or whose rates cannot be read, throws
+  organisation or to a rate failing `xeroTaxCategoryRateFault`, or whose
+  rates cannot be read, throws
   `XeroTaxCategoryUnavailableError` before any provider write, with no
   fallback code.
 - **Sends read cached rates up to 15 minutes old** (owner, #5375), so one
@@ -488,7 +487,42 @@ home for that explanation and is not repeated here.
   with another role (owner, 21 Nov 2026); settings refuse it before Exempt,
   and Exempt cleared under it (`xero-opening-credits-exempt-guards.ts`).
   Registration is allowed (owner, 22 Nov 2026); the health check warns, by
-  today's date, and reports a stored shared account (#5391).
+  today's date, and reports a stored shared account (#5391). Goodwill on an
+  expense account: `INV-CONFIG-010`.
+
+## INV-CONFIG-010
+
+**Related:** **`INV-CONFIG-008`** (the categories), **`INV-INT-021`** (the
+mapping), **`INV-LOCK-004`** (reads outside transactions).
+
+- **Goodwill & Write-Offs takes an income or an expense account** (#5917;
+  owner, 20 Dec 2026, replacing the 10 Aug 2026 expense-only rule). Xero
+  refuses an income rate on an expense account, so a goodwill line whose
+  account the club's own Xero chart classes `EXPENSE` carries the Sales tax on
+  expenses category; an income account keeps sales tax on income.
+  `codeMintLine` decides for both senders: a grant's own note and a legacy
+  grant's share of a booking's remainder note. It applies whichever mapping
+  supplied the account, goodwill's own or its `hutFeeRefunds` fallback; a line
+  whose account comes from an item is unchanged. Refund lines are out of scope.
+- **The class comes from the chart, never a guess.** `resolveMintLines`
+  reads the stored chart while fresh, else asks Xero once, outside any
+  transaction and before the first provider write. A code neither classes
+  fails the send, which is retried. An untaxed note reads no chart: its
+  lines carry no tax in any category.
+- **The category's tax is resolved like the Exempt line's**
+  (`resolveXeroCategoryLineTax` for the note's anchor); a line in a category
+  never resolved is refused, never sent under the income code, and lines in
+  different categories never merge. An unconfigured club's note is
+  byte-identical.
+- **Set up unbroken:** the mapping save refuses goodwill on an expense account
+  while a registered period is in force or scheduled and Sales tax on expenses
+  has no usable rate (`categoryPrerequisiteProblem`; 409, or 503 when rates
+  cannot be read). The health check warns only when such a line could not be
+  coded: Sales tax on expenses unmapped, or mapped to a rate Xero refuses on
+  expenses.
+- Proven by `goodwill-write-off-account.test.ts`,
+  `xero-admin-grant-credit-note.test.ts`, `xero-tax-categories.test.ts`,
+  `xero-tax-health.test.ts` and the account-mappings `route.test.ts`.
 
 ## INV-CONFIG-009
 
