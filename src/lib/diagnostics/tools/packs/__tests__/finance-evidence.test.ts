@@ -1058,9 +1058,11 @@ describe("booking finance state is read-only AT THE DATABASE (#2786)", () => {
 });
 
 // ALP-1010: the Finance > Payments row and the booking page show the applied
-// credit a cancellation did not return. The diagnostics finance state does
-// not: the lane's choice, the more private and reversible option, not an
-// owner decision. Here $50.00 was applied and $18.63 restored, so $31.37 was
+// credit a cancellation did not return, and since ALP-1018 so does the AI-app
+// payments answer. The diagnostics finance state does not: the owner's
+// 20 Dec 2026 decision ("Should AI apps see it?", "Show it to AI apps") was
+// asked about AI apps only, and reading it as not reaching diagnostics is the
+// lane's choice. Here $50.00 was applied and $18.63 restored, so $31.37 was
 // kept; neither the evidence row nor the tool's output carries it.
 describe("booking finance state: no kept-credit figure (ALP-1010)", () => {
   it("carries no kept key and no kept figure, in the row or the tool's output", async () => {
