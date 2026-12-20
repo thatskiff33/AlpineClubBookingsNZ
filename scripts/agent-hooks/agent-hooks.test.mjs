@@ -220,6 +220,13 @@ describe("squash and rebase merges are refused only for this repository", () => 
     `bash -c $'gh pr merge 1 --squash -R ${OWNER}/A\\x24(echo lpineClubBookingsNZ)'`,
     "echo '-R " + SLUG + "' | xargs gh pr merge 1 --squash -R other/repo",
     `pnpm exec gh pr merge 1 --squash -R "${OWNER}/Alpine$(echo ClubBookingsNZ)"`,
+    // A word that expands can add a repository or a PR URL the hook never reads.
+    `U=https://github.com/${SLUG}/pull/1; gh pr merge --squash -R other/repo $U`,
+    'gh pr merge --squash -R other/repo "$U"',
+    'gh pr merge 1 --squash -R other/repo ${F}',
+    'bash -c "gh pr merge 1 --squash -R other/repo \\$F"',
+    `gh pr merge --squash -R other/repo https:{/,/}/github.com/${SLUG}/pull/1`,
+    "gh pr merge --squash -R other/repo https:/?github.com/x/y/pull/1",
   ];
   it.each(refused)("refuses %j", (command) => {
     expect(ruleFor(command)).toBe("squash-or-rebase-merge");

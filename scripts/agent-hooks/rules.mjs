@@ -189,14 +189,18 @@ function repositorySlug(word) {
  * `xargs`, which appends arguments the hook never sees.
  */
 const HIDDEN_WORDS = /\$\(|`|\$'|\bxargs\b/;
+/** A word the shell may expand into other words: a variable, braces, a glob or a tilde. */
+const EXPANDABLE_WORD = /[${}*?[\]~]/;
 
 /**
- * Whether every place the command names a repository names one other than
- * this, in a Bash call with no shell text that could change those names:
- * `-R "owner/Alp$(…)"` reads as `owner/Alp` but runs as something else.
+ * Whether a squash or rebase may go ahead because the command names only other
+ * repositories. Every word must reach gh as the hook reads it: no shell text
+ * that could change the words (`-R "owner/Alp$(…)"` reads as `owner/Alp`), and
+ * no word that could expand into another repository or a PR URL (`$U`,
+ * `https:{/,/}/…`).
  */
-function onlyOtherRepositories(targets, text) {
-  if (HIDDEN_WORDS.test(text)) return false;
+function onlyOtherRepositories(targets, words, text) {
+  if (HIDDEN_WORDS.test(text) || words.some((word) => EXPANDABLE_WORD.test(word))) return false;
   return targets.length > 0 && targets.every((slug) => slug !== null && slug !== THIS_REPOSITORY);
 }
 
@@ -263,12 +267,12 @@ function ghPrMerge(words) {
 function isSquashOrRebaseMerge(words, text) {
   if (words[0] !== "gh") return false;
   const merge = ghPrMerge(words);
-  if (merge !== null) return merge.squashOrRebase && !onlyOtherRepositories(merge.targets, text);
+  if (merge !== null) return merge.squashOrRebase && !onlyOtherRepositories(merge.targets, words, text);
   const call = ghApiCall(words);
   if (call === null || !/(?:^|\/)pulls\/\d+\/merge$/.test(call.endpoint)) return false;
   if (!call.fields.some((field) => /^merge_method=(?:squash|rebase)$/.test(field))) return false;
   const match = call.endpoint.match(MERGE_ENDPOINT);
-  return !onlyOtherRepositories([match ? repositorySlug(`${match[1]}/${match[2]}`) : null], text);
+  return !onlyOtherRepositories([match ? repositorySlug(`${match[1]}/${match[2]}`) : null], words, text);
 }
 
 function isGhIssueView(words) {
@@ -340,7 +344,7 @@ export const BASH_RULES = [
       "A PR in this repository merges with a merge commit: `gh pr merge <n> --merge`, or `--auto --merge`. " +
       "A squash or rebase is allowed only for another repository named in the command: " +
       "`-R <owner>/<repo>`, a PR URL, or `repos/<owner>/<repo>/pulls/<n>/merge`, " +
-      "in a call with no `$(…)`, backticks, `$'…'` or `xargs`.",
+      "in a call with no `$(…)`, backticks, `$'…'` or `xargs`, and no `$`, braces, glob or `~` in a gh word.",
     source: "AGENTS.md -> Safety",
   },
   {
