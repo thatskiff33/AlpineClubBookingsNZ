@@ -448,7 +448,7 @@ async function asMember<T>(run: () => Promise<T>): Promise<T> {
     const result = await told(bookingId);
     expect(result.state).toBe("payment_unconfirmed");
     expect(said(result.page)).not.toMatch(/\$|\bpaid\b|payment received|nothing to pay/i);
-    expect(result.page.nextStep).toMatch(/contact the club/);
+    expect(result.page.nextStep).toMatch(/contact the club/i);
     expect(result.payable).toBeNull();
   });
 
