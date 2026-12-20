@@ -2434,21 +2434,41 @@ export function auditMovedInvariantCitations(files, baselineFiles, { notes = [],
   return problems;
 }
 
+/**
+ * The notes that may acknowledge a moved citation, for
+ * {@link auditMovedInvariantCitations}: `[{ rel, text }]`. Only a pull
+ * request's own notes file, `prNotesPath(<head branch>)`, ever counts, read
+ * from the committed tree by `readPrNotes` (the same reader `verify` uses), so
+ * a sibling notes file, an uncommitted edit, or a file deleted later in the
+ * range acknowledges nothing.
+ *
+ * - A pull request (`GITHUB_EVENT_NAME=pull_request`): `GITHUB_HEAD_REF`'s
+ *   notes at HEAD. Locally: the current branch's.
+ * - A push: each first-parent `Merge pull request #N from owner/branch`
+ *   commit in the range, its branch's notes read at that merge's second
+ *   parent (the PR's head) against its first. A release in the same push that
+ *   has since retired the file does not take the acknowledgement away.
+ */
 export function loadChangedNotes(repoRoot, baselineRef, env = process.env) {
   const git = (...args) => execFileSync("git", args, { cwd: repoRoot, encoding: "utf8" }).trim();
-  let branches;
+  let reads;
   if (env.GITHUB_EVENT_NAME === "push") {
-    branches = git("log", "--first-parent", "--merges", "--format=%s", `${baselineRef}..HEAD`)
+    reads = git("log", "--first-parent", "--merges", "--format=%H %s", `${baselineRef}..HEAD`)
       .split("\n")
-      .map((subject) => /^Merge pull request #\d+ from [^/]+\/(\S+)$/.exec(subject)?.[1])
-      .filter(Boolean);
+      .map((line) => /^(\S+) Merge pull request #\d+ from [^/\s]+\/(\S+)$/.exec(line))
+      .filter(Boolean)
+      .map(([, sha, branch]) => ({ branch, base: `${sha}^1`, head: `${sha}^2` }));
   } else {
-    branches = [env.GITHUB_EVENT_NAME === "pull_request" ? env.GITHUB_HEAD_REF : git("branch", "--show-current")];
+    const branch = env.GITHUB_EVENT_NAME === "pull_request" ? env.GITHUB_HEAD_REF : git("branch", "--show-current");
+    reads = [{ branch, base: baselineRef, head: "HEAD" }];
   }
-  return [...new Set(branches)].flatMap((branch) => {
-    const note = readPrNotes({ branch, base: baselineRef, head: "HEAD", cwd: repoRoot });
-    return note ? [{ rel: note.path, text: note.text }] : [];
-  });
+  // Newest first, so a branch merged twice counts with its latest notes once.
+  const notes = new Map();
+  for (const read of reads) {
+    const note = readPrNotes({ ...read, cwd: repoRoot });
+    if (note && !notes.has(note.path)) notes.set(note.path, { rel: note.path, text: note.text });
+  }
+  return [...notes.values()];
 }
 
 /** Screen coverage and reading budget for the navigable UX map (#4469). */

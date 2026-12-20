@@ -24,7 +24,7 @@ const BIN = path.join(WORK, "bin");
 mkdirSync(BIN);
 writeFileSync(
   path.join(BIN, "pnpm"),
-  '#!/bin/sh\necho "pnpm $*"\necho "NODE_OPTIONS=$NODE_OPTIONS"\necho "DATABASE_URL=$DATABASE_URL"\nif [ "$2" = test:related ]; then echo "No affected test files found" >&2; fi\n',
+  '#!/bin/sh\necho "pnpm $*"\necho "NODE_OPTIONS=$NODE_OPTIONS"\necho "DATABASE_URL=$DATABASE_URL"\nif [ "$2" = test:related ]; then echo "No affected test files found" >&2; exit "${FAKE_TEST_STATUS:-0}"; fi\n',
 );
 chmodSync(path.join(BIN, "pnpm"), 0o755);
 
@@ -56,7 +56,7 @@ function repoWith(change: string) {
 }
 
 /** Runs the script in `repo` on a fake runner: host MemTotal of 64 GiB, cgroup v2 limit `cgroupBytes`. */
-function runOn(cgroupBytes: number, repo: string) {
+function runOn(cgroupBytes: number, repo: string, extraEnv: NodeJS.ProcessEnv = {}) {
   const dir = path.join(WORK, `runner-${++count}`);
   mkdirSync(path.join(dir, "cgroup"), { recursive: true });
   writeFileSync(path.join(dir, "meminfo"), `MemTotal:       ${64 * 1024 * 1024} kB\n`);
@@ -66,6 +66,7 @@ function runOn(cgroupBytes: number, repo: string) {
     PATH: `${BIN}:${process.env.PATH ?? ""}`,
     SEKRETON_RUNNER_MEMINFO: path.join(dir, "meminfo"),
     SEKRETON_RUNNER_CGROUP_ROOT: path.join(dir, "cgroup"),
+    ...extraEnv,
   };
   delete env.NODE_OPTIONS;
   delete env.DATABASE_URL;
@@ -97,6 +98,12 @@ describe("sekreton-related-tests.sh", () => {
     expect(run.stdout).toMatch(/^Related tests took \d+ s\.$/m);
   });
 
+  it("fails with the tests' own status through the SKIPPED filter", () => {
+    const run = runOn(8 * GIB, repoWith("echo 'export const kept = 2;' > kept.ts"), { FAKE_TEST_STATUS: "3" });
+    expect(run.status).toBe(3);
+    expect(run.stdout).toMatch(/^Related tests took \d+ s\.$/m);
+  });
+
   it("leaves a file the change deleted out of the list", () => {
     const run = runOn(8 * GIB, repoWith("rm gone.ts && echo 'export const kept = 2;' > kept.ts"));
     expect(run.stdout).toContain("pnpm run test:related kept.ts --passWithNoTests");
@@ -108,7 +115,7 @@ describe("sekreton-related-tests.sh", () => {
     git(repo, "update-ref", "-d", "refs/remotes/origin/main");
     const run = runOn(8 * GIB, repo);
     expect(run.status).not.toBe(0);
-    expect(run.stdout).not.toMatch(/No related tests to run/);
+    expect(run.stdout).not.toMatch(/SKIPPED related-tests/);
     expect(run.stdout).not.toContain("pnpm run");
   });
 

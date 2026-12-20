@@ -328,7 +328,7 @@ describe("loadChangedNotes", () => {
     expect(auditHead()).toEqual([expect.stringContaining("src/lib/refunds.ts:1")]);
   });
 
-  it("does not reject an earlier PR's acknowledgement after a later PR retargets the citation on push", () => {
+  it("on push, reads each merged PR's notes at its head and does not reject an acknowledgement a later PR retargeted", () => {
     const root = mkdtempSync(path.join(repo, "push-"));
     const pushGit = (...args) => git("-C", root, ...args);
     pushGit("init", "-q", "-b", "main");
@@ -346,6 +346,13 @@ describe("loadChangedNotes", () => {
       pushGit("checkout", "-q", "main");
       pushGit("merge", "--no-ff", branch, "-m", `Merge pull request #${number} from owner/${branch}`);
     }
+    // A release in the same push retires the notes file; the merged PR's own
+    // head still holds it.
+    pushGit("checkout", "-q", "-b", "release");
+    pushGit("rm", "-q", notesFile.rel);
+    pushGit("commit", "-q", "-m", "retire notes");
+    pushGit("checkout", "-q", "main");
+    pushGit("merge", "--no-ff", "release", "-m", "Merge pull request #3 from owner/release");
     const loaded = loadChangedNotes(root, base, { GITHUB_EVENT_NAME: "push" });
     expect(loaded).toEqual([notesFile]);
     const options = { notes: loaded, isPush: true };

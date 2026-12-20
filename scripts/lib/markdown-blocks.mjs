@@ -2,6 +2,13 @@
 /** The underline that turns the active paragraph into a Setext heading. */
 export const SETEXT_HEADING_UNDERLINE_PATTERN = /^ {0,3}(?:=+|-+)[ \t]*$/;
 
+/**
+ * The text of a `##` ATX heading (exactly level 2), with trailing spaces and
+ * a closing `#` run removed, or `null`. One home for the index sections, the
+ * docs/agents budget register and the notes acknowledgement section
+ * (INV-SSOT). Linear on any input: the old `/^ {0,3}##\s+(.+?)\s*#*\s*$/`
+ * backtracked cubically on a long run of spaces in PR-authored text.
+ */
 export function sectionHeading(line) {
   const match = /^ {0,3}##[ \t]+(.*)$/.exec(line);
   if (!match) return null;

@@ -260,7 +260,7 @@ The [orchestrator](COORDINATION.md#lanes-and-assignments) owns `AGENTS.md`
 local checks; PR CI owns the full suite, build, migrations and E2E.
 
 `scripts/ci/disposable-postgres.sh` starts and stops fresh loopback-only clusters
-using setup's PostgreSQL binaries; missing binaries fail. `kept-change-realdb` runs
+using setup's PostgreSQL binaries; missing binaries fail, and unit-shard success is not database evidence. `kept-change-realdb` runs
 `bash scripts/ci/kept-change-realdb.sh`: the kept-change, superseded-invoice
 carry, change-receipt, primary-invoice race and unpaid-edit change-fee (#4661)
 suites, serially, then `unexercisedRealdbFiles` on the Vitest report: every
