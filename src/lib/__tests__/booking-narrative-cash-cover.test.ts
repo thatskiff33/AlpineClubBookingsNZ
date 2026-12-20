@@ -183,4 +183,10 @@ describe("the booking narrative reads the cash cover, never the status (#4069 st
       expect(narrate(status, COVERED).state, status).not.toMatch(/^(?:paid|balance_owing|organiser_pays|payment_unconfirmed)$/);
     }
   });
+
+  it("requires the cash cover: a caller cannot leave it out and fall back to the status", () => {
+    // @ts-expect-error `cashCover` is required, with no default (`tsc -p tsconfig.test.json` holds this).
+    const input: ResolveBookingNarrativeInput = { club: CLUB, events: [], paymentTaken: null, cancellationDetailsShown: true, cancellationRestoredCreditCents: 0, booking: booking("PAID") };
+    expect(resolveBookingNarrative(input, CLUB_FORMAT_TEST).state).toBe("payment_unconfirmed");
+  });
 });
