@@ -141,7 +141,7 @@ import {
   resolveGroupDiscountRateType,
   resolveGuestRateMembershipTypes,
 } from "@/lib/membership-type-policy";
-import { clubFinancialYearEndMonth, clubSeasonYearOfStoredDate } from "@/lib/financial-year-server";
+import { clubFinancialYearEndMonth, clubSeasonOfStoredDate } from "@/lib/financial-year-server";
 import { getDefaultLodgeId, lodgeNullTolerantScope } from "@/lib/lodges";
 import { prisma } from "@/lib/prisma";
 import { planAcceptedSchoolHeldPrices, readAcceptedSchoolTerms } from "@/lib/school-pending-adult-price-plan";
@@ -438,7 +438,7 @@ async function priceSchoolGuests(input: {
   // School requests are non-member (NON_MEMBER_DEFAULT); resolve the rate
   // membership type so pricing keys on the NON_MEMBER type (#1930, E4).
   const ratedGuests = await resolveGuestRateMembershipTypes(prisma, {
-    seasonYear: await clubSeasonYearOfStoredDate(input.checkIn),
+    ...(await clubSeasonOfStoredDate(input.checkIn)),
     guests: input.guests.map((guest) => ({
       ageTier: guest.ageTier,
       isMember: false,

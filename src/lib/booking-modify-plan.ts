@@ -846,6 +846,7 @@ export async function prepareGuestPlan(
   const otherLodgeEligibleGuestIds = requestCarriesOtherLodgeElection(input)
     ? await resolveOtherLodgeRateEligibleGuestIds(tx, {
         seasonYear: seasonYearOfStoredDate(booking.checkIn, yearEndMonth),
+        yearEndMonth,
         guests: booking.guests,
       })
     : new Set<string>();
@@ -1223,6 +1224,7 @@ export async function prepareGuestPlan(
       mode: subscriptionLockoutMode,
       lodgeId: bookingLodgeId,
       seasonYear: seasonYearOfStoredDate(newCheckIn, yearEndMonth),
+      yearEndMonth,
       checkIn: newCheckIn,
       checkOut: newCheckOut,
       // Owner decision, 3 Aug 2026. On the apply path this also closes the
@@ -1659,18 +1661,21 @@ export async function calculateModifiedPricing(
 
   const policyAdjustedGuestsForPricing = await resolveGuestRateMembershipTypes(tx, {
     seasonYear,
+    yearEndMonth,
     guests: guestsForPricing,
     subscriptionLockoutMode,
   });
   const policyAdjustedAddGuests = normalizedAddGuests
     ? await resolveGuestRateMembershipTypes(tx, {
         seasonYear,
+        yearEndMonth,
         guests: normalizedAddGuests,
         subscriptionLockoutMode,
       })
     : undefined;
   const policyAdjustedExistingGuests = await resolveGuestRateMembershipTypes(tx, {
     seasonYear,
+    yearEndMonth,
     guests: booking.guests.map((guest) => ({
       ...guest,
       ageTier: guest.ageTier as AgeTier,
@@ -1864,6 +1869,7 @@ export async function calculateModifiedPricing(
           // branches cannot price a night differently.
           groupDiscount,
           seasonYear,
+          yearEndMonth,
           skipAuthorization,
           subscriptionLockoutMode,
         });

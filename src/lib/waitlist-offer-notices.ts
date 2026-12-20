@@ -254,6 +254,7 @@ async function offerRateNotice(notice: WaitlistOfferNotice, mode: SubscriptionLo
       mode,
       lodgeId: notice.offeredLodgeId ?? notice.lodgeId ?? "",
       seasonYear: await clubSeasonYearOfStoredDate(notice.checkIn),
+      yearEndMonth,
       checkIn: notice.checkIn,
       checkOut: notice.checkOut,
       // Owner decision, 3 Aug 2026: threaded for consistency with the confirm

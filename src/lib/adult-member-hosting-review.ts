@@ -1398,6 +1398,7 @@ export async function withSubscriptionSettlement(
   const unpaid = await loadUnpaidSubscriptionMemberIds(db, {
     memberIds: participants.map((participant) => participant.member?.id),
     seasonYear,
+    yearEndMonth,
     mode,
     ...(readAgeTierSettings ? { readAgeTierSettings } : {}),
   });

@@ -133,6 +133,7 @@ export async function estimateChangeRequestAddedGuests(
   // Non-members only, and with no member id, so the resolver reads no member.
   const rated = await resolveGuestRateMembershipTypes(prisma, {
     seasonYear,
+    yearEndMonth,
     subscriptionLockoutMode,
     guests: nonMembers.map(({ guest, index }) => {
       const range = cardRange(index);

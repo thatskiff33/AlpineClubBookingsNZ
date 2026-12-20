@@ -489,6 +489,7 @@ export async function POST(
           mode: subscriptionLockoutMode,
           lodgeId: bookingLodgeId,
           seasonYear,
+          yearEndMonth,
           checkIn: booking.checkIn,
           checkOut: booking.checkOut,
           // Owner decision, 3 Aug 2026: an unfinancial owner triggers the
@@ -621,6 +622,7 @@ export async function POST(
           // (#1036, INV-MOD-005).
           groupDiscount: toEditTimeGroupDiscountConfig(groupDiscountSetting),
           seasonYear,
+          yearEndMonth,
           // #2543 — the mode this request already resolved. This call runs inside
           // the transaction holding the per-lodge capacity lock, so being handed
           // the mode also removes a second pooled connection from under the lock.

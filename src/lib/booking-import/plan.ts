@@ -471,6 +471,7 @@ async function appRateCents(
       guests: toGuestPricingInputs(booking.guests),
       seasons: toSeasonRateData(seasons),
       seasonYear: seasonYearOfStoredDate(booking.checkIn, yearEndMonth),
+      yearEndMonth,
       skipAuthorization: true,
     });
     return quote.totalPriceCents;

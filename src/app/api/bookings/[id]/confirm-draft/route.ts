@@ -188,6 +188,7 @@ export async function POST(
     (await requiresPaidSubscriptionForMemberForBooking(prisma, {
       memberId: bookingOwner(booking).memberId as string,
       seasonYear,
+      yearEndMonth,
     }))
   ) {
     const paidSub = await prisma.memberSubscription.findFirst({
@@ -214,6 +215,7 @@ export async function POST(
       mode: subscriptionLockoutMode,
       lodgeId: booking.lodgeId ?? (await getDefaultLodgeId(prisma)),
       seasonYear,
+      yearEndMonth,
       checkIn: booking.checkIn,
       checkOut: booking.checkOut,
       // Owner decision, 3 Aug 2026: the requirement follows an unfinancial member

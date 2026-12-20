@@ -331,6 +331,7 @@ export async function POST(request: NextRequest) {
       seasons: seasonData,
       groupDiscount,
       seasonYear,
+      yearEndMonth,
       subscriptionLockoutMode,
     });
     // Deferred non-member "guest portion" (#2003): when a split creates a
@@ -382,6 +383,7 @@ export async function POST(request: NextRequest) {
       mode: subscriptionLockoutMode,
       lodgeId: quoteLodgeId,
       seasonYear,
+      yearEndMonth,
       checkIn,
       checkOut,
       // Owner decision, 3 Aug 2026: an unfinancial member triggers the

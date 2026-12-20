@@ -885,6 +885,7 @@ export async function joinGroupBookingAsMember(
       (await requiresPaidSubscriptionForMemberForBooking(prisma, {
         memberId: sessionUserId,
         seasonYear,
+        yearEndMonth,
       }))
     ) {
       const paidSub = await prisma.memberSubscription.findFirst({
@@ -929,6 +930,7 @@ export async function joinGroupBookingAsMember(
       mode: subscriptionLockoutMode,
       lodgeId: groupLodgeId,
       seasonYear,
+      yearEndMonth,
       checkIn,
       checkOut,
       // Owner decision, 3 Aug 2026: the joiner OWNS the booking they are creating,
@@ -1680,6 +1682,7 @@ export async function verifyAndCreateNonMemberJoin(
     checkIn,
     checkOut,
     seasonYear: seasonYearOfStoredDate(checkIn, yearEndMonth),
+    yearEndMonth,
     guests: toGuestPricingInputs(guests),
     seasons: toSeasonRateData(seasons),
     groupDiscount: toGroupDiscountConfig(gds),

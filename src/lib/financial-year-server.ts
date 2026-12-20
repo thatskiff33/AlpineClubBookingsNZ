@@ -143,7 +143,18 @@ export async function clubCurrentSeason(
  * caller holding a transaction resolves the month first and derives instead.
  */
 export async function clubSeasonYearOfStoredDate(value: Date): Promise<number> {
-  return seasonYearOfStoredDate(value, await clubFinancialYearEndMonth());
+  return (await clubSeasonOfStoredDate(value)).seasonYear;
+}
+
+/**
+ * {@link clubSeasonYearOfStoredDate} with the year-end month it was derived
+ * under, from one resolution, for a caller that also dates the season (#5604).
+ */
+export async function clubSeasonOfStoredDate(
+  value: Date,
+): Promise<{ seasonYear: number; yearEndMonth: number }> {
+  const yearEndMonth = await clubFinancialYearEndMonth();
+  return { seasonYear: seasonYearOfStoredDate(value, yearEndMonth), yearEndMonth };
 }
 
 /**

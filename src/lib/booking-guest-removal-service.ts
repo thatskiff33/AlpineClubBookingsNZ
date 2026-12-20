@@ -601,6 +601,7 @@ export async function removeBookingGuestInTransaction({
       mode: subscriptionLockoutMode,
       lodgeId: bookingLodgeId,
       seasonYear,
+      yearEndMonth,
       checkIn: booking.checkIn,
       checkOut: booking.checkOut,
       // Owner decision, 3 Aug 2026. It matters most on this path: an unfinancial
@@ -660,6 +661,7 @@ export async function removeBookingGuestInTransaction({
       // removal another.
       groupDiscount: toEditTimeGroupDiscountConfig(groupDiscountSetting),
       seasonYear,
+      yearEndMonth,
       skipAuthorization: actorRole === "ADMIN",
     }),
     guestsForPricing,

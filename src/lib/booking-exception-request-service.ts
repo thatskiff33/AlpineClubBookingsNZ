@@ -908,6 +908,7 @@ async function evaluatePartyViolations(
       operationallyPresent: operationallyPresentFor(guest.memberId),
     })),
     seasonYear,
+    yearEndMonth,
     mode: subscriptionLockoutMode,
     ...(readAgeTierSettings ? { readAgeTierSettings } : {}),
   });

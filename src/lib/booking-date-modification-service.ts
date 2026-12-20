@@ -571,6 +571,7 @@ export async function modifyBookingDates({
         // would at a club with no group discount at all.
         groupDiscount: toEditTimeGroupDiscountConfig(groupDiscountSetting),
         seasonYear,
+        yearEndMonth,
         skipAuthorization: actor.role === "ADMIN",
       });
     } catch (error) {

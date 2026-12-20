@@ -359,6 +359,7 @@ export async function buildApprovalGuestCreates(
   const guestCreates: HeldBookingGuestInput[] = (
     await resolveGuestRateMembershipTypes(tx, {
       seasonYear,
+      yearEndMonth,
       guests: unratedGuestCreates,
     })
   ).map((guest, index) => ({

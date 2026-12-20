@@ -320,6 +320,7 @@ export async function priceDeferredNonMemberPortion(
     seasons: input.seasons,
     groupDiscount: input.groupDiscount,
     seasonYear: input.seasonYear,
+    yearEndMonth: input.yearEndMonth,
   });
 }
 

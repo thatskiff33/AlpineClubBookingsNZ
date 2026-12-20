@@ -699,6 +699,7 @@ export async function POST(
       isAdmin && requestCarriesOtherLodgeElection(otherLodgeInput)
         ? await resolveOtherLodgeRateEligibleGuestIds(prisma, {
             seasonYear: seasonYearOfStoredDate(booking.checkIn, yearEndMonth),
+            yearEndMonth,
             guests: booking.guests,
           })
         : new Set<string>();
@@ -1391,6 +1392,7 @@ export async function POST(
       mode: subscriptionLockoutMode,
       lodgeId: bookingLodgeId,
       seasonYear,
+      yearEndMonth,
       checkIn: newCheckIn,
       checkOut: newCheckOut,
       // Owner decision, 3 Aug 2026: an unfinancial owner triggers the requirement
@@ -1499,6 +1501,7 @@ export async function POST(
   // the rated guests feed every pricing pass below and carry the snapshot.
   const policyAdjustedGuestsForPricing = await resolveGuestRateMembershipTypes(prisma, {
     seasonYear,
+    yearEndMonth,
     guests: guestsForPricing,
     // #2543: this route performed SEVEN or more pricing passes in one request and
     // differenced two of them into the member's settlement delta, so every pass
@@ -1510,12 +1513,14 @@ export async function POST(
   const policyAdjustedAddGuests = normalizedAddGuestsWithRanges
     ? await resolveGuestRateMembershipTypes(prisma, {
         seasonYear,
+        yearEndMonth,
         guests: normalizedAddGuestsWithRanges,
         subscriptionLockoutMode,
       })
     : undefined;
   const policyAdjustedExistingGuests = await resolveGuestRateMembershipTypes(prisma, {
     seasonYear,
+    yearEndMonth,
     guests: booking.guests.map((guest) => ({
       ...guest,
       ageTier: guest.ageTier as AgeTier,
@@ -1705,6 +1710,7 @@ export async function POST(
           seasons: seasonRateData,
           groupDiscount,
           seasonYear,
+          yearEndMonth,
           subscriptionLockoutMode,
         }),
         guestsForPricing,

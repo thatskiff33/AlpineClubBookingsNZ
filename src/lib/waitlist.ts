@@ -197,6 +197,7 @@ async function repriceWaitlistCandidate(
       seasons: seasonRateData,
       groupDiscount: toGroupDiscountConfig(groupDiscountSetting),
       seasonYear: seasonYearOfStoredDate(candidate.checkIn, yearEndMonth),
+      yearEndMonth,
       subscriptionLockoutMode,
       // Finding 2 (privacy re-review of MG3 #2308). An unattended sweep with no
       // member on the other end of the response: there is nobody to collapse the
@@ -886,6 +887,7 @@ export async function confirmWaitlistOffer(
       mode: await resolveSubscriptionLockoutMode(),
       lodgeId: offerLodgeId,
       seasonYear: await clubSeasonYearOfStoredDate(offerKind.checkIn),
+      yearEndMonth,
       checkIn: offerKind.checkIn,
       checkOut: offerKind.checkOut,
       // Owner decision, 3 Aug 2026. The guard above has already established that

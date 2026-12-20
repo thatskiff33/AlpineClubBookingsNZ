@@ -1017,6 +1017,7 @@ async function readOwnerSubscriptionHardBlock(
   const settlements = await loadMemberSubscriptionSettlements(tx, {
     memberIds: [input.memberId],
     seasonYear: input.seasonYear,
+    yearEndMonth: input.yearEndMonth,
     subscriptionBehaviorByMember: new Map(
       typePolicy ? [[input.memberId, typePolicy.subscriptionBehavior]] : [],
     ),
@@ -2074,6 +2075,7 @@ async function readMemberEligibility(
     await loadMemberSubscriptionSettlements(tx, {
       memberIds: [memberId],
       seasonYear,
+      yearEndMonth,
       subscriptionBehaviorByMember: new Map(
         typePolicy ? [[memberId, typePolicy.subscriptionBehavior]] : [],
       ),
