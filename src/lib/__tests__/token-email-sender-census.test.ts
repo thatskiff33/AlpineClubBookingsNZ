@@ -24,7 +24,8 @@
  *   scanned: they mock and probe the senders;
  * - no production file declares a type parameter whose constraint names
  *   `TokenLink` (`<L extends TokenLink<"magic-login"> | undefined>`), or
- *   renames `TokenLink` on import or re-export. The route check cannot
+ *   renames `TokenLink` on import or re-export. Object-type data bags are
+ *   checked by the type system instead. The route check cannot
  *   resolve a link held in such a parameter, under any template or key, so
  *   this rule is what polices that gap.
  *
@@ -34,6 +35,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 import { balancedBrackets } from "@/lib/__tests__/support/balanced-brackets";
@@ -174,84 +176,29 @@ const NOTICE_FLAG_REFERENCES = [
   "src/lib/mcp/catalogue/membership-notices.ts:89: body: updateNoticeSchema.omit({ sendEmail: true }),",
 ];
 
-const OPENERS = "<([{";
-const CLOSERS = ">)]}";
-
-/**
- * The constraint after the `extends` that ends at `from`, up to the `,`, `>`
- * or `=` that closes it at bracket depth 0 (`<>`, `()`, `[]`, `{}`; the `>` of
- * `=>` is not a bracket). `undefined` when a `?` or `;` ends it first, or a
- * closer at depth 0, so the `extends` is a conditional type or a heritage
- * clause rather than a type parameter's constraint.
- */
-function constraintAfter(code: string, from: number): string | undefined {
-  let depth = 0;
-  for (let at = from; at < code.length; at++) {
-    const char = code[at]!;
-    if (char === "=" && code[at + 1] === ">") {
-      at++;
-    } else if (OPENERS.includes(char)) {
-      depth++;
-    } else if (CLOSERS.includes(char)) {
-      if (depth === 0) return char === ">" ? code.slice(from, at) : undefined;
-      depth--;
-    } else if (depth === 0 && (char === "," || char === "=")) {
-      return code.slice(from, at);
-    } else if (depth === 0 && (char === "?" || char === ";")) {
-      return undefined;
-    }
-  }
-  return undefined;
+function namesTokenLink(node: ts.Node): boolean {
+  return (ts.isIdentifier(node) && node.text === "TokenLink") ||
+    !!ts.forEachChild(node, namesTokenLink);
 }
 
-/**
- * A type parameter whose constraint names `TokenLink` (#5635). Each `extends`
- * opening a type parameter (`<` or `,`, optional `const`/`in`/`out`, a name)
- * is read to the end of its constraint, which is refused when the identifier
- * `TokenLink` appears in it anywhere: `TokenLink & {}`, a union, parentheses,
- * a nested type argument. A constraint that is one object type
- * (`<T extends { resetUrl: TokenLink }>`) is a generic data bag, which the
- * type check itself refuses, so it is allowed. `code` has comments and
- * strings blanked. Returns `line: text` for each parameter found.
- */
-function tokenLinkTypeParameters(code: string): string[] {
-  const lines = code.split("\n");
+function tokenLinkViolations(code: string, file = "sample.ts"): string[] {
+  if (!code.includes("TokenLink") && !code.includes("\\u")) return [];
+  const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest);
   const found: string[] = [];
-  for (const match of code.matchAll(
-    /[<,]\s*(?:(?:const|in|out)\s+)*[A-Za-z_$][\w$]*\s+extends\b/g,
-  )) {
-    const constraint = constraintAfter(code, (match.index ?? 0) + match[0].length);
-    if (!constraint || !/\bTokenLink\b/.test(constraint)) continue;
-    const trimmed = constraint.trim();
-    if (trimmed.startsWith("{") && balancedObjectType(trimmed)) continue;
-    const line = code.slice(0, (match.index ?? 0) + 1).split("\n").length;
-    found.push(`${line}: ${lines[line - 1]!.trim()}`);
+  function visit(node: ts.Node): void {
+    if (
+      (ts.isTypeParameterDeclaration(node) && node.constraint &&
+        !ts.isTypeLiteralNode(node.constraint) && namesTokenLink(node.constraint)) ||
+      ((ts.isImportSpecifier(node) || ts.isExportSpecifier(node)) &&
+        node.propertyName?.text === "TokenLink" && node.name.text !== "TokenLink")
+    ) {
+      const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
+      found.push(`${line + 1}: ${node.getText(source)}`);
+    }
+    ts.forEachChild(node, visit);
   }
+  visit(source);
   return found;
-}
-
-/** True when `type`, starting with `{`, is one object type closed at its end. */
-function balancedObjectType(type: string): boolean {
-  let depth = 0;
-  for (let at = 0; at < type.length; at++) {
-    if (type[at] === "=" && type[at + 1] === ">") at++;
-    else if (OPENERS.includes(type[at]!)) depth++;
-    else if (CLOSERS.includes(type[at]!) && --depth === 0) return at === type.length - 1;
-  }
-  return false;
-}
-
-/** An import or re-export that renames `TokenLink`, hiding it from the scan above. */
-const TOKEN_LINK_RENAMED = /\b(?:import|export)\s+(?:type\s+)?\{[^}]*\bTokenLink\s+as\b/g;
-
-/** Every import or re-export in `code` that renames `TokenLink`, as `line: text`. */
-function tokenLinkRenames(code: string): string[] {
-  const lines = code.split("\n");
-  return [...code.matchAll(TOKEN_LINK_RENAMED)].map((match) => {
-    const at = (match.index ?? 0) + match[0].lastIndexOf("TokenLink");
-    const line = code.slice(0, at).split("\n").length;
-    return `${line}: ${lines[line - 1]!.trim()}`;
-  });
 }
 
 /** `const NAME = "template-name"` across the tree, so a constant resolves. */
@@ -366,10 +313,10 @@ describe("single-use email links are built in one place", () => {
   );
 
   it(
-    "no production file holds a link in a type parameter whose constraint names TokenLink",
+    "no production file constrains a link parameter by TokenLink or renames TokenLink",
     () => {
       const found = productionSourceFiles().flatMap((file) =>
-        tokenLinkTypeParameters(stripCommentsAndStrings(readFileSync(file, "utf8"))).map(
+        tokenLinkViolations(readFileSync(file, "utf8"), file).map(
           (reference) => `${file}:${reference}`,
         ),
       );
@@ -378,22 +325,12 @@ describe("single-use email links are built in one place", () => {
     CENSUS_TIMEOUT_MS,
   );
 
-  it(
-    "no production file renames TokenLink on import or re-export",
-    () => {
-      const found = productionSourceFiles().flatMap((file) =>
-        tokenLinkRenames(stripCommentsAndStrings(readFileSync(file, "utf8"))).map(
-          (reference) => `${file}:${reference}`,
-        ),
-      );
-      expect(found).toEqual([]);
-    },
-    CENSUS_TIMEOUT_MS,
-  );
-
-  it("refuses a type parameter whose constraint names TokenLink, and allows conditional types", () => {
+  it("refuses TokenLink constraints, not standalone conditional types or data bags", () => {
     for (const sample of [
       'function relay<L extends TokenLink<"magic-login">>(l: L) {}',
+      'function relay<L extends true extends true ? TokenLink<"magic-login"> : never>(l: L) {}',
+      'function relay<L extends links.TokenLink<"magic-login">>(l: L) {}',
+      'function relay<Ł extends/* link */TokenLink<"magic-login">>(link: Ł) {}',
       "function relay<L extends TokenLink>(l: L) {}",
       "const relay = <A, L extends TokenLink>(a: A, l: L) => l;",
       'function relay<\n  const L extends TokenLink<"chores"> = TokenLink<"chores">,\n>(l: L) {}',
@@ -409,7 +346,7 @@ describe("single-use email links are built in one place", () => {
       'function relay<L extends { link: TokenLink<"magic-login"> }["link"]>(l: L) {}',
       'function relay<L extends TokenLink<"magic-login"> = TokenLink<"magic-login">>(l: L) {}',
     ]) {
-      expect(tokenLinkTypeParameters(sample), sample).toHaveLength(1);
+      expect(tokenLinkViolations(sample), sample).toHaveLength(1);
     }
     for (const sample of [
       "type LinkRouteOf<V> = Extract<V, TokenLink> extends TokenLink<infer R> ? R : never;",
@@ -422,25 +359,28 @@ describe("single-use email links are built in one place", () => {
       "class Relay<T> extends Base<TokenLink> {}",
       "interface Bag extends Holder<TokenLink> {}",
     ]) {
-      expect(tokenLinkTypeParameters(sample), sample).toEqual([]);
+      expect(tokenLinkViolations(sample), sample).toEqual([]);
     }
   });
 
   it("refuses an import or re-export that renames TokenLink, and allows the plain name", () => {
     for (const sample of [
       'import type { TokenLink as Link } from "@/lib/email-token-links";',
+      'import defaultExport, { type TokenLink as Link } from "./links";',
+      'import type { "TokenLink" as Link } from "./links";',
+      'export type { TokenLink/* link */as Link } from "./links";',
       'import { buildTokenLink, type TokenLink as Link } from "@/lib/email-token-links";',
       'import type {\n  TokenLinkRoute,\n  TokenLink as Link,\n} from "@/lib/email-token-links";',
       'export type { TokenLink as Link } from "@/lib/email-token-links";',
     ]) {
-      expect(tokenLinkRenames(sample), sample).toHaveLength(1);
+      expect(tokenLinkViolations(sample), sample).toHaveLength(1);
     }
     for (const sample of [
       'import type { TokenLink } from "@/lib/email-token-links";',
       'import type { TokenLinkRoute as Route } from "@/lib/email-token-links";',
       'export type { TokenLink } from "@/lib/email-token-links";',
     ]) {
-      expect(tokenLinkRenames(sample), sample).toEqual([]);
+      expect(tokenLinkViolations(sample), sample).toEqual([]);
     }
   });
 

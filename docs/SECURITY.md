@@ -1282,7 +1282,8 @@ joins a token-link path to an origin, when a sender of one of these emails does
 not build its link with `buildTokenLink`, or when any template may use
 `{{token}}`, or when production code under `src/` reaches one of those four
 senders other than by a direct call, declares a type parameter whose
-constraint names `TokenLink`, or renames `TokenLink` on import or re-export. The census still cannot see a path held in a variable and
+constraint names `TokenLink` outside a plain data bag, or renames `TokenLink`
+on import or re-export. The census still cannot see a path held in a variable and
 joined later, a path joined without a leading slash, or a `templateName`
 passed through a helper other than `sendEmail`.
 
@@ -1310,11 +1311,11 @@ What this does not cover:
   (`TokenLink & {}`, a union, parentheses, a nested type argument), unless the
   whole constraint is one object type: a generic data bag
   (`<T extends { resetUrl: TokenLink<"magic-login"> }>`) is refused by the type
-  itself. It reads the name lexically, so it does not see a constraint written
-  through a local type alias of `TokenLink`, through
-  `ReturnType<typeof buildTokenLink<"magic-login">>`, or through a namespaced
-  reference (`links.TokenLink` after `import * as links`). A renamed import
-  (`TokenLink as Link`) is refused.
+  itself. The census parses TypeScript, so it catches `links.TokenLink` and
+  conditional constraints. It does not resolve a local type alias,
+  `ReturnType<typeof buildTokenLink<"magic-login">>`, or a second parameter
+  constrained by a bag's property (`L extends T["link"]`). A renamed
+  import (`TokenLink as Link`) is refused.
 - A property typed `any` is refused; a whole `templateData` bag or `build`
   result typed `any`, or cast, is not checked.
 - A `TokenLink` widened to `string`, or stored in a wider type first, is
