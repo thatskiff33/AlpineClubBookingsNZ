@@ -1248,6 +1248,23 @@ describe("Admin: Member update with postalSameAsPhysical", () => {
     });
   }
 
+  it("re-tiers an admin DOB edit at a June club's July season start (#5604)", async () => {
+    juneYearEnd.on = true;
+    try {
+      vi.mocked(auth).mockResolvedValue(adminSession);
+      vi.mocked(prisma.member.findUnique).mockResolvedValue(baseMember as any);
+      vi.mocked(prisma.member.update).mockResolvedValue({ ...baseMember, xeroContactId: null } as any);
+      const res = await updateMember(
+        makePutRequest("m1", { dateOfBirth: "2008-06-30" }),
+        { params: Promise.resolve({ id: "m1" }) },
+      );
+      expect(res.status).toBe(200);
+      expect(getSeasonStartDate).toHaveBeenCalledWith(2026, 6);
+    } finally {
+      juneYearEnd.on = false;
+    }
+  });
+
   it("copies street to postal when postalSameAsPhysical is true", async () => {
     vi.mocked(auth).mockResolvedValue(adminSession);
     vi.mocked(prisma.member.findUnique).mockResolvedValue(baseMember as any);
