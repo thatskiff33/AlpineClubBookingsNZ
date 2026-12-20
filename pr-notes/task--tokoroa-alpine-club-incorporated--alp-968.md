@@ -1,0 +1,34 @@
+## Plan Deviation
+
+- None that changes the issue's agreed outcome; the approved plan for #5604 is
+  recorded on the Sekreton task, and three implementation adjustments are named
+  here so a reviewer can weigh them (#5604):
+  - The census for the lint arm lives in its own suite,
+    `src/lib/__tests__/cached-year-end-read-guard.test.ts`, rather than inside
+    `ssot-authority-default-guard.test.ts` (already 1,286 lines). It covers
+    what the plan asked for: shipped lint fixtures at every production path,
+    an AST census following aliases and re-exports, and the layout exception
+    pinned by file, function and count.
+  - Threading the month grew 42 files already over the size budget, about 20
+    of them past the hard ceiling where no allowance is possible. Instead of
+    proposing waves or an allowance, every touched file ends at or under its
+    length on `main` (arguments folded onto neighbouring lines, this change's
+    own comments shortened, one shared `ClubSeason` type). `quality:budget`
+    passes with no allowance file.
+  - Three existing expectations changed because the API they pinned was the
+    subject of the issue: the hosting read-only form's "derives the season
+    when no caller supplies one" pair now runs through the writer path with
+    the caller's month; the booking page census in
+    `booking-other-lodge-rate.test.ts` now reads the paired season call; the
+    config-import clear-up and application-preview call expectations gained
+    the resolved month.
+
+## Concurrency And Lock Impact
+
+- [ ] N/A — no transaction, lifecycle, capacity, settlement, credit, webhook,
+      cron, or concurrency-sensitive writer changed.
+- Writer class(es), canonical lock key(s), and acquisition order: unchanged in every writer. The change adds one value, the club's financial year-end month, resolved BEFORE each transaction opens and passed in as a number, so no key, tier or order moves (`INV-LOCK-001`, `INV-LOCK-002`; no new site to register under `INV-LOCK-003`). Touched writers and their resolution points: Stripe/manual/deposit settlement `src/lib/payment-reconciliation.ts:1517,2043,2103` (global `lock(1)` then lodge, :531/:546, unchanged); booking cancellation `src/lib/booking-cancel.ts:534` (before every `lock(1)` transaction in `performBookingCancellation`); Internet Banking hold release cron `src/lib/internet-banking-payment-cron.ts:414`, once per run, outside `releaseOneHold`'s `lock(1)` (:96) and lodge key (:138); organiser group cancel `src/lib/group-cancel.ts:242`, before the cancellation fence's `lock(1)` (:250); request hold `src/lib/booking-request-quotes.ts:1656`, before the hold's `lock(1)` (:1877) and lodge key (:1881); admin date shift `src/lib/booking-date-modification-service.ts:1614`, before `lock(1)` (:1629); same-lodge waitlist confirm `src/lib/waitlist.ts:803`; coverage re-evaluation drain `src/lib/adult-member-hosting-coverage-drain.ts:272`, once per drain, lazily on the first claimed item and outside each item's transaction (policy-set key, member rows and coverage keys inside it unchanged). Every other hosting writer (booking create, guests, confirm-draft, group join, request approvals, batch and linked date moves, guest removal, cross-lodge waitlist, booking import) already held a month its caller resolved before the transaction and now forwards it.
+- Immutable pre-lock key source and mutable under-lock re-read: unchanged. The year-end month is a club setting read outside the locks exactly as the club zone, format and journal context already are on these paths; each booking's settlement season is derived inside the evaluator from its stored check-in under that month (`evaluateBookingAdultMemberHosting`), from the row re-read under the locks.
+- Status-guarded claim and proof that a lost claim runs no side effect: unchanged; no claim, guard or side effect moved. The drain's month is resolved before the item transaction, so a lost or deferred claim has resolved at most one read and performed no write.
+- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: last ten merged PRs touching `src/lib/subscription*.ts`, `adult-member-hosting-review.ts`, `seasonal-membership-assignments.ts` and `membership-subscription-billing.ts`: #5833 #5788 #5772 #5632 #5547 #5572 #5555 #5509 #5513 #5463; touching the hosting drain, cancellation, settlement, hold-release and group-cancel writers: #5926 #5918 #5906 #5905 #5829 #5858 #5833 #5788 #5650 #5609. `origin/main` was merged in (two import-line conflicts, `notices.ts` and `adult-member-hosting-review.ts`, resolved keeping both sides). Open pull requests could not be listed from this sandbox (no GitHub credentials); the lane should check them before merge. Lock tests run green: `adult-member-hosting-coverage-lock.test.ts` (now also pins the drain's resolution before the item transaction), `adult-member-hosting-call-sites.test.ts`, `adult-member-hosting-deletion-barrier.test.ts`, `roster-lock-contract.test.ts`, `internet-banking-payment-cron.test.ts`, `payment-reconciliation.test.ts`.
+- Provider calls inside a transaction (write `None`, or justify the bounded exception from `docs/CONCURRENCY_AND_LOCKING.md`): None. The year-end resolution can reach Xero, which is why every new resolution sits before its transaction; the hosting writers, which used to read the process cache under their locks instead, now never resolve anything there.
