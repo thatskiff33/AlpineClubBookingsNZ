@@ -26,6 +26,7 @@ import {
   type BookingXeroBillingFacts,
 } from "@/lib/booking-ledger-verdict";
 import { prisma } from "@/lib/prisma";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 export interface BookingLedgerCensusRow extends BookingLedgerIdentityRow, BookingXeroBillingFacts {
   bookingId: string;
@@ -126,5 +127,5 @@ export async function loadBookingLedgerCensus(db: CensusClient = prisma): Promis
       verdict: bookingLedgerVerdict(entry.residualCents, billing) as BookingLedgerCensusRow["verdict"],
     };
   });
-  return rows.sort((a, b) => b.residualCents - a.residualCents || a.bookingId.localeCompare(b.bookingId));
+  return rows.sort((a, b) => b.residualCents - a.residualCents || compareOrdinal(a.bookingId, b.bookingId));
 }

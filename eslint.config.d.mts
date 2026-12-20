@@ -71,7 +71,9 @@ export declare const ENVIRONMENT_FORMAT_ARMS: readonly string[];
 export declare const CLIENT_IP_HEADER_ARMS: readonly string[];
 /** #5499: the NEXTAUTH_URL direct-read arm, as bare selectors. */
 export declare const APP_ORIGIN_ENV_ARMS: readonly string[];
-/** #5499: the modules allowed to read NEXTAUTH_URL itself, each with its reason. */
+/** #5660: the site address setting's names: NEXTAUTH_URL and Auth.js's AUTH_URL. */
+export declare const APP_ORIGIN_ENV_NAMES: readonly string[];
+/** #5499: the modules allowed to read NEXTAUTH_URL or AUTH_URL itself, each with its reason. */
 export declare const APP_ORIGIN_ENV_READERS: ReadonlyArray<{
   readonly file: string;
   readonly reason: string;

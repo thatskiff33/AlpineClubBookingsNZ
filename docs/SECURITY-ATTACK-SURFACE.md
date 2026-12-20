@@ -510,9 +510,14 @@ Admin route subfamilies are:
     `admin-menu-role` cookie to a role the caller holds, or clears it; any
     other role is 400. The cookie picks the sidebar's hubs and nothing else,
     and is ignored for a Full Admin, who always sees every hub: a forged or
-    stale value only falls back to all the caller's roles, and
+    stale value only falls back to all the caller's roles. CSRF: no token, and
+    neither Origin, `sec-fetch-site` nor `Content-Type` is checked. As for
+    `admin/preview-role` (see [Admin](#admin)), a cross-site `POST` reaches
+    `requireAdmin` signed out; a request from another origin on the same site
+    carries the session, and can only change that officer's own menu.
     `admin-menu-role-guard-census.test.ts` checks guard imports and cookie names,
-    and limits tracked non-test uses to the definition, sidebar and save route.
+    and limits tracked non-test uses (the name, or a run-time import of the
+    switcher or the sidebar reader) to the definition, reader, layouts and route.
   - `admin/preview-role` (C15 #4812): `POST` starts and `DELETE` ends a
     view-only preview as one access role, Full Admin only. `POST` is audited
     before the cookie changes; `DELETE` writes its audit row first only when
@@ -2236,7 +2241,9 @@ The security-relevant properties:
   !headers.get('Cache-Control')` — that third clause is false here, so
   `getCacheControlHeader()` is never reached for this URL and the year-long value was
   never on the wire. This is the same measured-versus-derived trap the `s-maxage=15`
-  paragraph in `src/proxy.ts` warns about, caught on the other side.
+  paragraph in `src/proxy.ts` warns about, caught on the other side. (Since #5660
+  the sitemap is generated per request, not prerendered, so the manifest no longer
+  holds this entry; the proxy's private-only header still applies to it.)
 
   **The real residual on that URL, and why the fix still matters there.** `public,
   max-age=0, must-revalidate` forces validation on every reuse, so nothing stale

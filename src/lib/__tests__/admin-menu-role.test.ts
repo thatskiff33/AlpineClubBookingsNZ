@@ -121,19 +121,21 @@ describe("hubs for each seeded admin role", () => {
 });
 
 describe("no choice, a stale choice, and a Full Admin's cookie", () => {
+  const bookingsAssignment = {
+    role: "ADMIN_BOOKINGS",
+    roleDefinition: DEFAULT_ACCESS_ROLE_DEFINITIONS.find(
+      (row) => row.systemRole === "ADMIN_BOOKINGS",
+    ),
+  };
+  const financeAssignment = {
+    role: "FINANCE_ADMIN",
+    roleDefinition: DEFAULT_ACCESS_ROLE_DEFINITIONS.find(
+      (row) => row.systemRole === "FINANCE_ADMIN",
+    ),
+  };
   const both = memberWith([
-    {
-      role: "ADMIN_BOOKINGS",
-      roleDefinition: DEFAULT_ACCESS_ROLE_DEFINITIONS.find(
-        (row) => row.systemRole === "ADMIN_BOOKINGS",
-      ),
-    },
-    {
-      role: "FINANCE_ADMIN",
-      roleDefinition: DEFAULT_ACCESS_ROLE_DEFINITIONS.find(
-        (row) => row.systemRole === "FINANCE_ADMIN",
-      ),
-    },
+    bookingsAssignment,
+    financeAssignment,
     { role: "USER" },
     { role: "LODGE" },
   ]);
@@ -197,6 +199,57 @@ describe("no choice, a stale choice, and a Full Admin's cookie", () => {
       { token: "ardef_custom", label: "Hut editor" },
     ]);
     expect(labels(custom.hubKeys)).toEqual(["Home", "Website"]);
+  });
+
+  it("falls back to the union for a role saved earlier and since removed", () => {
+    expect(resolveAdminMenu(both, "FINANCE_ADMIN").selected).toBe("FINANCE_ADMIN");
+
+    const bookingsOnly = resolveAdminMenu(
+      memberWith([bookingsAssignment, { role: "USER" }]),
+      "FINANCE_ADMIN",
+    );
+    expect(bookingsOnly.selected).toBeNull();
+    expect(labels(bookingsOnly.hubKeys)).toEqual(SEEDED_ROLE_HUB_LABELS.ADMIN_BOOKINGS);
+    expect(bookingsOnly.hubKeys).not.toContain("finance");
+  });
+
+  it("falls back to the union for a role still held but showing no menu", () => {
+    // A custom role whose definition gives every area `none` is held, but it
+    // is not offered as a menu role, so naming it selects nothing.
+    const noMenuDefinition = {
+      id: "ardef_none",
+      label: "Retired",
+      overviewLevel: "NONE" as const,
+      bookingsLevel: "NONE" as const,
+      membershipLevel: "NONE" as const,
+      financeLevel: "NONE" as const,
+      lodgeLevel: "NONE" as const,
+      contentLevel: "NONE" as const,
+      supportLevel: "NONE" as const,
+    };
+    const member = memberWith([
+      bookingsAssignment,
+      financeAssignment,
+      { role: null, roleDefinitionId: "ardef_none", roleDefinition: noMenuDefinition },
+      { role: "USER" },
+      { role: "LODGE" },
+    ]);
+    for (const cookie of ["ardef_none", "LODGE", "USER"]) {
+      const menu = resolveAdminMenu(member, cookie);
+      expect(menu.selected).toBeNull();
+      expect(labels(menu.hubKeys)).toEqual(union);
+      expect(menu.roles.map((role) => role.token)).toEqual([
+        "ADMIN_BOOKINGS",
+        "FINANCE_ADMIN",
+      ]);
+    }
+  });
+
+  it("keeps the union for another officer's role, and does not add that role's hubs", () => {
+    const menu = resolveAdminMenu(both, "ADMIN_CONTENT");
+    expect(menu.selected).toBeNull();
+    expect(labels(menu.hubKeys)).toEqual(union);
+    expect(labels(menu.hubKeys)).not.toContain("Website");
   });
 
   it("ignores the cookie for a Full Admin and still shows every hub", () => {

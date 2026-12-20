@@ -39,6 +39,7 @@ import { readFailedCardRefundRecountCentsByPayment, readFailedCardRefundRecountC
 import { paymentsCountingInvoiceCorrections, type ReceiptRow } from "./invoice-correction-payments";
 import { CLEARING_ALLOCATION_LINK_WHERE, distinctClearingAllocations, NOTE_ALLOCATION_ROLE } from "@/lib/xero-clearing-allocations";
 import { decisionInvoiceIdsOf, paymentsOfInvoices } from "./bank-transfer-payment-of-invoice";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 type Store = Prisma.TransactionClient;
 
@@ -176,7 +177,7 @@ async function decideLinked(
     // payment (`decisionInvoiceIdsOf`): its own, or the one its only link names
     // while none is stamped; a caller deciding with the settle's invoice passes it
     // as `xeroInvoiceId` (the keep). An older invoice it is still linked to is never added.
-    const decisionInvoices = [...(await decisionInvoiceIdsOf(payments, db))].sort(([a], [b]) => a.localeCompare(b));
+    const decisionInvoices = [...(await decisionInvoiceIdsOf(payments, db))].sort(([a], [b]) => compareOrdinal(a, b));
     const invoiceIds = [...new Set(decisionInvoices.map(([, invoiceId]) => invoiceId))];
     // #4786: by invoice, also a role-less link an older repair wrote on the note's anchor.
     const invoiceAllocationLinks =
@@ -390,14 +391,14 @@ async function decideLinked(
   // receipt no longer counts, may have spilled before), and up to what it counts, its cents can spill.
   const spillableByPayment = new Map<string, Spillable[]>();
   const followNoteIdsByPayment = new Map<string, string[]>();
-  for (const [creditNoteId, { anchorPaymentId: paymentId }] of [...owners].sort(([a], [b]) => a.localeCompare(b))) {
+  for (const [creditNoteId, { anchorPaymentId: paymentId }] of [...owners].sort(([a], [b]) => compareOrdinal(a, b))) {
     if (creditNoteId === excluded || paymentId === undefined || !linkedCents.has(paymentId)) continue;
     const ownInvoiceId = invoiceOfPayment.get(paymentId);
     const elsewhere = anchoredAllocations
       .filter((allocation) => allocation.creditNoteId === creditNoteId && allocation.invoiceId !== ownInvoiceId && allocation.amountCents !== null)
       .filter((allocation) => (spillPaymentOfInvoice.get(allocation.invoiceId) ?? paymentId) !== paymentId)
       .map((allocation) => ({ invoiceId: allocation.invoiceId, cents: Math.round(allocation.amountCents!) }))
-      .sort((a, b) => a.invoiceId.localeCompare(b.invoiceId));
+      .sort((a, b) => compareOrdinal(a.invoiceId, b.invoiceId));
     const elsewhereCents = elsewhere.reduce((sum, allocation) => sum + allocation.cents, 0);
     if (elsewhereCents <= 0) continue;
     followNoteIdsByPayment.set(paymentId, [...(followNoteIdsByPayment.get(paymentId) ?? []), creditNoteId]);

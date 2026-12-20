@@ -16,6 +16,8 @@ import {
  * `scripts/ci/check-website-prerender-manifest.mjs` records that a container build
  * of this branch produced `dynamicRoutes: ["/[...slug]"]` and
  * `routes: ["/_global-error", "/sitemap.xml"]`, with every other app route dynamic.
+ * The sitemap has been per-request since #5660; it stays here as the example of a
+ * route frozen at build, which the classification still has to handle.
  * The regex is Next's own form for a one-or-more catch-all.
  */
 const CATCH_ALL_REGEX = "^/(.+?)(?:/)?$";

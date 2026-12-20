@@ -39,6 +39,7 @@ import {
   validateFeeComponents,
   validateFeeWindows,
 } from "./subscription-category-rows";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 
 // subscription-categories entity (#5248): the club's SUBSCRIPTION CATEGORIES
@@ -116,7 +117,7 @@ function bundleCarriesSubscriptionCategories(files: Map<string, Uint8Array>): bo
 // ---- Export ------------------------------------------------------------------
 
 function byStableOrder(a: { sortOrder: number; key: string }, b: { sortOrder: number; key: string }) {
-  return a.sortOrder - b.sortOrder || a.key.localeCompare(b.key);
+  return a.sortOrder - b.sortOrder || compareOrdinal(a.key, b.key);
 }
 
 export const subscriptionCategoriesExporter: CategoryExporter = {
@@ -135,7 +136,7 @@ export const subscriptionCategoriesExporter: CategoryExporter = {
       .filter((fee) => exported.has(fee.categoryKey))
       .sort(
         (a, b) =>
-          a.categoryKey.localeCompare(b.categoryKey) ||
+          compareOrdinal(a.categoryKey, b.categoryKey) ||
           calendarDateOfDateOnlyInstant(a.effectiveFrom).localeCompare(
             calendarDateOfDateOnlyInstant(b.effectiveFrom),
           ),

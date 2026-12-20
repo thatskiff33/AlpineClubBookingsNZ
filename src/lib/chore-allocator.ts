@@ -12,6 +12,7 @@ import {
 } from "@/lib/club-time";
 import { FALLBACK_LODGE_CAPACITY } from "@/lib/lodge-capacity";
 import { must } from "@/lib/indexed-access";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -368,7 +369,7 @@ export function allocateChores(
       }
 
       // Stable tie-breaker by guest ID for deterministic ordering
-      return a.id.localeCompare(b.id);
+      return compareOrdinal(a.id, b.id);
     });
 
     /**
@@ -390,7 +391,7 @@ export function allocateChores(
         const bFamily = b.bookingId === firstBookingId ? 0 : 1;
         if (aFamily !== bFamily) return aFamily - bFamily;
 
-        return a.id.localeCompare(b.id);
+        return compareOrdinal(a.id, b.id);
       });
     }
 

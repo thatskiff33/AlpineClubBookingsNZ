@@ -53,9 +53,7 @@ import {
   strandedCoverageReference,
   type StrandedCoverageBooking,
 } from "@/lib/adult-member-hosting-same-owner";
-import {
-  linkedMoveWouldRestoreCover,
-} from "@/lib/adult-member-hosting-linked-move";
+import { linkedMoveWouldRestoreCover } from "@/lib/adult-member-hosting-linked-move";
 import { AdultMemberHostingRequiredError } from "@/lib/adult-member-hosting-refusal";
 import {
   COVERAGE_READ_ORDER,
@@ -117,6 +115,7 @@ import {
 } from "@/lib/subscription-lockout-enforcement";
 import type { AgeTierSettingsReader } from "@/lib/subscription-lockout-facts";
 import { seasonYearOfStoredDate } from "@/lib/financial-year";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 /**
  * Booking-side integration for the adult-member hosting policy (#2364).
@@ -4099,7 +4098,7 @@ export async function enqueueHostingCoverageReevaluationForMember(
     });
   }
   const plannedGroupTrips = [...plannedGroupTripByTrip.entries()]
-    .sort(([left], [right]) => left.localeCompare(right))
+    .sort(([left], [right]) => compareOrdinal(left, right))
     .map(([, entry]) => entry);
   const plannedSources = [
     ...plannedAttended.filter(active).map(sourceParticipant),

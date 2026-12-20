@@ -338,6 +338,68 @@ describe("setup-readiness", () => {
     }
   });
 
+  // #5660: next-auth reads AUTH_URL ?? NEXTAUTH_URL, so an AUTH_URL that names
+  // another site, or carries a path next-auth would take as its routes' base
+  // path, sends sign-in somewhere the links do not go. The report warns and
+  // never blocks: the shipped Compose files do not pass AUTH_URL to the app.
+  const PROBLEM = "sign-in follows AUTH_URL, so a mismatch breaks sign-in";
+  const BLANK = "AUTH_URL is set but blank, so sign-in ignores NEXTAUTH_URL and takes the site address from each request's host";
+  it.each([
+    ["unset", undefined, null],
+    ["the same origin", "https://club.example.org", null],
+    ["the same origin with a trailing slash", "https://club.example.org/", null],
+    ["the same origin at the auth routes' own path", "https://club.example.org/api/auth", null],
+    ["the auth path with a trailing slash", "https://club.example.org/api/auth/", "AUTH_URL must have no path"],
+    ["a doubled trailing slash", "https://club.example.org/api/auth//", "AUTH_URL must have no path"],
+    ["a query", "https://club.example.org/?site=club", "AUTH_URL must not include"],
+    ["a fragment", "https://club.example.org/api/auth#club", "AUTH_URL must not include"],
+    ["an empty query", "https://club.example.org/?", "AUTH_URL must not include"],
+    ["credentials", "https://user:pass@club.example.org", "AUTH_URL must not include"],
+    ["another origin", "https://other.example.org", "AUTH_URL must have the same origin as NEXTAUTH_URL"],
+    ["another scheme", "http://club.example.org", "AUTH_URL must have the same origin as NEXTAUTH_URL"],
+    ["not a URL", "club.example.org", "AUTH_URL must be a valid http(s) URL"],
+    // next-auth's `AUTH_URL ?? NEXTAUTH_URL` takes a blank value as set.
+    ["empty", "", BLANK],
+    ["blank", "   ", BLANK],
+    ["a path", "https://club.example.org/bookings", "AUTH_URL must have no path"],
+  ])("warns about, and never blocks on, an AUTH_URL that is %s", (_label, authUrl, expected) => {
+    const readiness = buildSetupReadiness({
+      env: { ...baseEnv, ...(authUrl === undefined ? {} : { AUTH_URL: authUrl }) },
+      configDir: makeConfigDir(),
+      database: completeDatabase,
+    });
+    const check = readiness.categories.flatMap((category) => category.checks)
+      .find((candidate) => candidate.id === "runtime-env");
+    const authUrlDetails = (check?.details ?? []).filter((detail) => detail.startsWith("Check AUTH_URL"));
+    expect(check?.required).toBe(true);
+    expect(readiness.status).not.toBe("blocked");
+    expect(readiness.summary.blocked).toBe(0);
+    if (expected === null) {
+      expect(check?.status).toBe("complete");
+      expect(authUrlDetails).toEqual([]);
+    } else {
+      expect(check?.status).toBe("warning");
+      expect(authUrlDetails).toEqual([expect.stringContaining(expected)]);
+      expect(authUrlDetails[0]).toContain(expected === BLANK ? "delete the AUTH_URL= line" : PROBLEM);
+    }
+  });
+
+  it("still blocks on an invalid NEXTAUTH_URL, alongside an AUTH_URL warning", () => {
+    const readiness = buildSetupReadiness({
+      env: { ...baseEnv, NEXTAUTH_URL: "club.example.org", AUTH_URL: "https://club.example.org" },
+      configDir: makeConfigDir(),
+      database: completeDatabase,
+    });
+    const check = readiness.categories.flatMap((category) => category.checks)
+      .find((candidate) => candidate.id === "runtime-env");
+    expect(check?.status).toBe("blocked");
+    expect(readiness.status).toBe("blocked");
+    expect(check?.details).toEqual(expect.arrayContaining([
+      "Fix NEXTAUTH_URL must be a valid http(s) URL",
+      expect.stringContaining("Check AUTH_URL must have the same origin as NEXTAUTH_URL"),
+    ]));
+  });
+
   it("reminds the wizard about a data key without requiring it to boot", () => {
     expect(getSetupRequiredEnvNames()).toContain("DATA_ENCRYPTION_KEYS");
     const env = { ...baseEnv, DATA_ENCRYPTION_KEYS: "" };

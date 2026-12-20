@@ -8,6 +8,7 @@ import {
   loadServerNzSettings,
   lockServerNzSettings,
 } from "@/lib/servernz-settings";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 /**
  * Which LOCAL lodge a central lodge id means (triyder/AlpineClubBookingsNZ#62, owner decision D5).
@@ -212,7 +213,7 @@ export async function saveCentralLodgeLinks(
     return { ok: false, reason: "duplicate" };
   }
   // Id order, so two batch saves lock their rows in the same order.
-  const ordered = [...changes].sort((a, b) => a.lodgeId.localeCompare(b.lodgeId));
+  const ordered = [...changes].sort((a, b) => compareOrdinal(a.lodgeId, b.lodgeId));
   try {
     return await prisma.$transaction(async (tx): Promise<CentralLodgeLinkSaveResult> => {
       await lockServerNzSettings(tx);

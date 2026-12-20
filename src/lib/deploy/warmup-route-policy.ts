@@ -76,9 +76,10 @@ import {
  *    populate, so "warm" is meaningless and a cache-hit header is not required —
  *    and, since next sets one on any `isSSG` response, one is ACCEPTED rather than
  *    treated as a fault (`warmup-run.ts` → `warmOneRoute`). Nothing discovery
- *    produces classifies here today (`/sitemap.xml` and `/_global-error` are the
- *    only two, and neither is a page a visitor reads); it exists so #2352 slice 3
- *    has to state its intent rather than silently changing what the gate proves.
+ *    produces classifies here today (`/_global-error` is the only one, and it is
+ *    not a page a visitor reads; `/sitemap.xml` is per-request since #5660); it
+ *    exists so #2352 slice 3 has to state its intent rather than silently
+ *    changing what the gate proves.
  *  • `render-only` — rendered per request. Warming it still buys the thing
  *    `DEPLOYMENT.md` → "App CPU sizing" measures — the first render of a route
  *    costs several CPU-seconds of engine re-warm — and it is a real smoke test of
