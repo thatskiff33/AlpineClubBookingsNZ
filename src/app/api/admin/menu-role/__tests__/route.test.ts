@@ -124,6 +124,32 @@ describe("POST /api/admin/menu-role", () => {
     expect(response.headers.getSetCookie()).toEqual([]);
   });
 
+  it("refuses a held role that gives no menu, and sets nothing", async () => {
+    mocks.live = true;
+    admit();
+    mocks.findUnique.mockResolvedValue({
+      canLogin: true,
+      accessRoles: [
+        { role: "FINANCE_ADMIN", roleDefinition: treasurerDefinition },
+        { role: "LODGE" },
+      ],
+    });
+
+    const response = await POST(post({ role: "LODGE" }));
+    expect(response.status).toBe(400);
+    expect(response.headers.getSetCookie()).toEqual([]);
+  });
+
+  it("refuses a member who cannot log in, and sets nothing", async () => {
+    mocks.live = true;
+    admit();
+    mocks.findUnique.mockResolvedValue({ ...treasurerMember(), canLogin: false });
+
+    const response = await POST(post({ role: "FINANCE_ADMIN" }));
+    expect(response.status).toBe(403);
+    expect(response.headers.getSetCookie()).toEqual([]);
+  });
+
   it("clears the cookie when role is null", async () => {
     mocks.live = true;
     admit();
