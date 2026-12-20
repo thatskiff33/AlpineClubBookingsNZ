@@ -735,7 +735,14 @@ test("same-owner cover can be removed with authority and restored by another act
 
   const incidentPage = await adminContext.newPage();
   await incidentPage.goto("/admin/bookings#hosting-coverage-incidents");
-  const incidentSection = incidentPage.locator("#hosting-coverage-incidents");
+  // By role, not by `#hosting-coverage-incidents`: the bookings route streams
+  // (flake invariant 2), so for a beat the section is in the DOM twice, once in
+  // a hidden template. A bare id locator then resolves to two elements and
+  // strict mode fails the assertion without retrying; the hidden copy is out of
+  // the accessibility tree, so a role locator only ever finds the live one.
+  const incidentSection = incidentPage.getByRole("region", {
+    name: /Adult member cover needs attention/,
+  });
   await expect(incidentSection).toContainText(stranded.reference);
   await expect(incidentSection).toContainText("officer override");
   await incidentPage.close();
@@ -792,6 +799,9 @@ test("same-owner cover can be removed with authority and restored by another act
     .poll(
       async () => {
         await restoredIncidentPage.reload();
+        // "Gone" is read on the unfiltered id locator on purpose (flake
+        // invariant 2): it counts the hidden streamed copy too, so 0 means the
+        // row has left the DOM, not that it is merely out of sight.
         return restoredIncidentPage
           .locator("#hosting-coverage-incidents")
           .getByText(stranded.reference)
