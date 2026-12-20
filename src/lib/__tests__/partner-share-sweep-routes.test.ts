@@ -13,6 +13,17 @@ import { NextRequest } from "next/server";
 vi.mock("@/lib/require-recent-auth", () => ({
   requireRecentAuth: async () => ({ ok: true }),
 }));
+// #5604: a June club whose year-end resolves WITHOUT reseeding the process
+// cache, which stays at March, as on a worker that has resolved nothing.
+const juneYearEnd = vi.hoisted(() => ({ on: false }));
+vi.mock("@/lib/financial-year-server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/financial-year-server")>();
+  return {
+    ...actual,
+    clubCurrentSeason: async (...args: Parameters<typeof actual.clubCurrentSeason>) =>
+      juneYearEnd.on ? { seasonYear: 2026, yearEndMonth: 6 } : actual.clubCurrentSeason(...args),
+  };
+});
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     $queryRaw: vi.fn().mockResolvedValue([{ held: true }]),
@@ -138,6 +149,7 @@ vi.mock("@/lib/audit", () => ({
 }));
 
 import { prisma } from "@/lib/prisma";
+import { getSeasonStartDate } from "@/lib/age-tier";
 import { createAuditLog } from "@/lib/audit";
 import { sendAdminPartnerShareSweptAlert } from "@/lib/email";
 import { PUT as updateMember } from "@/app/api/admin/members/[id]/route";
@@ -474,6 +486,25 @@ describe("#2106 bulk set-role ORG grant — linked-guest N/A block", () => {
     expect(prisma.member.update).not.toHaveBeenCalled();
     expect(prisma.bedAllocation.deleteMany).not.toHaveBeenCalled();
     expect(sendAdminPartnerShareSweptAlert).not.toHaveBeenCalled();
+  });
+
+  it("dates the batch's season start from a June club's July, not the cached March (#5604)", async () => {
+    vi.mocked(getSeasonStartDate).mockClear();
+    juneYearEnd.on = true;
+    try {
+      vi.mocked(prisma.member.findMany).mockResolvedValue([userTarget] as never);
+      vi.mocked(prisma.bookingGuest.findMany).mockResolvedValue([futureLinkedGuestRow] as never);
+      await bulkUpdate(
+        jsonRequest("http://localhost/api/admin/members/bulk-update", {
+          ids: ["user2"],
+          action: "set-role",
+          role: "SCHOOL",
+        }),
+      );
+      expect(getSeasonStartDate).toHaveBeenCalledWith(2026, 6);
+    } finally {
+      juneYearEnd.on = false;
+    }
   });
 
   it("proceeds with the ORG grant (forcing N/A) when there are no linked-guest bookings", async () => {
