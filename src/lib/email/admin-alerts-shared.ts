@@ -384,7 +384,7 @@ export async function sendAdminAlertTo<
  *    area from the one that owns the alert, so a club whose custom role set has a
  *    tech-support editor and no finance editor mails that person a body carrying
  *    the member's name, stay, refunded amount and payment identifiers. That is a
- *    declared trade-off, recorded in `INV-ADDPAY-038` and
+ *    declared trade-off, recorded in `INV-ADDPAY-065` and
  *    `docs/guides/notification-recipients.md`: reaching somebody in a degraded
  *    state beats reaching nobody, and the state is logged.
  * 3. the club's own SUPPORT ADDRESS, resolved the way every other outbound mail
