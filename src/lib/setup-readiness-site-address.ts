@@ -61,3 +61,22 @@ export function authUrlWarning(
   }
   return null;
 }
+
+/**
+ * With `AUTH_URL` unset, next-auth takes its site URL from `NEXTAUTH_URL`, and
+ * a path in it becomes the base path of next-auth's routes
+ * (`authRoutesBasePath`), moving sign-in away from `/api/auth` where this app
+ * serves it. Links and passkeys use the origin alone, so they still work, and
+ * this is a warning like `authUrlWarning`. With `AUTH_URL` set, sign-in follows
+ * that instead and `authUrlWarning` judges it. An invalid `NEXTAUTH_URL` is
+ * `nextAuthUrlIssue`'s, so this says nothing about it.
+ */
+export function nextAuthUrlPathWarning(
+  authUrl: string | undefined,
+  nextAuthUrl: string | undefined,
+): string | null {
+  if (authUrl !== undefined || !nextAuthUrl || appOriginOf(nextAuthUrl) === null) return null;
+  return authRoutesBasePath(new URL(nextAuthUrl)) !== authRoutesBasePath(null)
+    ? "NEXTAUTH_URL must have no path while AUTH_URL is unset (sign-in takes the path as the base of its routes, which this app serves at /api/auth)"
+    : null;
+}
