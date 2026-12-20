@@ -56,7 +56,7 @@ function repoWith(change: string) {
 }
 
 /** Runs the script in `repo` on a fake runner: host MemTotal of 64 GiB, cgroup v2 limit `cgroupBytes`. */
-function runOn(cgroupBytes: number, repo: string, extraEnv: NodeJS.ProcessEnv = {}) {
+function runOn(cgroupBytes: number, repo: string, extraEnv: Record<string, string> = {}) {
   const dir = path.join(WORK, `runner-${++count}`);
   mkdirSync(path.join(dir, "cgroup"), { recursive: true });
   writeFileSync(path.join(dir, "meminfo"), `MemTotal:       ${64 * 1024 * 1024} kB\n`);
