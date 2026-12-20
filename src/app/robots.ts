@@ -9,15 +9,18 @@ export const dynamic = "force-dynamic";
 export default function robots(): MetadataRoute.Robots {
   // The configured origin only (INV-SSOT-012): never the request's `Host`, and
   // never `CLUB_PUBLIC_URL`, which falls back to the safe default's address.
-  // Unconfigured, crawlers still find `/sitemap.xml` by convention.
+  // Unconfigured, robots.txt names no sitemap; production readiness already
+  // fails in that state (`runtime-config.ts` requires a valid NEXTAUTH_URL).
   const origin = configuredAppOrigin();
 
   return {
     rules: {
       userAgent: "*",
       allow: "/",
-      // `/booking-requests` and `/school-bookings` must stay crawlable: their
-      // token pages answer with `noindex`, which a disallowed crawler never sees.
+      // Rules are prefix matches, and the longer `/book` beats `allow: "/"`, so
+      // `/book` also disallows every `/booking-requests/...` URL today.
+      // `/school-bookings` is not disallowed; its token pages answer with
+      // `noindex`, which only a crawler allowed to fetch them can see.
       disallow: [
         // Private areas
         "/admin/",
