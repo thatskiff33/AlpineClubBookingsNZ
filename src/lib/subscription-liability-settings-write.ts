@@ -139,9 +139,10 @@ export function liabilityChoiceToWrite(
  * each, and a seasonal-assignment reconcile runs wholly before or after the
  * clear-up. The caller resolves the club's
  * `seasonYear` before the transaction opens, under the year-end THIS save
- * leaves in effect (`clubCurrentSeasonUnderOverride`, ALP-1037): the clear-up
- * re-reads the saved override, so the season must be dated by it too. `clearedStaleRows` is null when no
- * clear-up ran.
+ * leaves in effect (`clubCurrentSeasonUnderOverride`, ALP-1037), so a save
+ * that moves the month clears the club's new current season, not its old one.
+ * Nothing in the transaction re-reads the month. `clearedStaleRows` is null
+ * when no clear-up ran.
  */
 export async function saveLockoutSettings(
   db: PrismaClient,

@@ -268,10 +268,12 @@ export async function getFinancialYearResolution(): Promise<FinancialYearResolut
 /**
  * The resolution {@link getFinancialYearResolution} gives once
  * `overrideMonth` is the stored override: the override when set, otherwise the
- * Xero month, otherwise March. The ONE place that order is written. A writer
- * that is about to save an override resolves under it here, before its
- * transaction opens, so the season it locks is the season its own save puts
- * the club in (ALP-1037), not the one the stored row still names.
+ * Xero month, otherwise March. The one place that order is written for a
+ * resolution that may read Xero; {@link getStoredFinancialYearResolution} is
+ * its provider-free counterpart, which never guesses a connected club's month.
+ * A writer that is about to save an override resolves under it here, before
+ * its transaction opens, so the season it locks is the season its own save
+ * puts the club in (ALP-1037), not the one the stored row still names.
  */
 async function financialYearResolutionUnderOverride(
   overrideMonth: number | null,

@@ -380,6 +380,7 @@ const LOCK_BOUND_INDIRECT_RESOLVERS = [
   "clubFinancialYearEndMonth(",
   "refreshFinancialYearConfig(",
   "clubCurrentSeason(",
+  "clubCurrentSeasonUnderOverride(",
   "clubCurrentSeasonYear(",
   "clubSeasonOfStoredDate(",
   "financialYearEndMonthWithoutProvider(",

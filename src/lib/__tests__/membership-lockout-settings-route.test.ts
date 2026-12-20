@@ -535,8 +535,7 @@ describe("membership lockout settings route: contention (#5190 review)", () => {
 });
 
 // ALP-1037: a save that moves the year-end must lock and clear the season its
-// OWN override puts the club in. The clear-up re-reads the settings after the
-// upsert, so a season taken from the stored override mixed two months.
+// OWN override puts the club in, not the one the stored override names.
 describe("membership lockout settings route: a year-end change moves the clear-up's season (ALP-1037)", () => {
   // Midday 1 May 2026 in New Zealand: season 2026 under a March year-end
   // (April start), season 2025 under a June one (July 2025 start).

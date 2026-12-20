@@ -347,8 +347,8 @@ leave them and the next billing run bills them as their fee says. For the
 current season the note goes once the club chooses, because the member then
 either stops owing or their record is updated to "Not invoiced"; the choice's
 clear-up reaches only the current season, so a record for another season keeps
-its note. A save that changes the financial year-end month clears the current
-season under the new month. A record a no-invoice fee covers, or one already invoiced, paid or
+its note. Once a rule is chosen, a save that changes the financial year-end
+month clears the current season under the new month. A record a no-invoice fee covers, or one already invoiced, paid or
 marked paid, never gets the note.
 
 ## Settings reference

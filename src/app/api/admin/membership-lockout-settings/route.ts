@@ -164,10 +164,10 @@ export async function PUT(request: NextRequest) {
   };
   // #5190: a save that leaves the club on a chosen rule also runs the stale-row
   // clear-up, in the same transaction (`saveLockoutSettings`). Its season is
-  // the one under the year-end THIS save leaves in effect (ALP-1037): the
-  // clear-up re-reads the settings after the upsert, so a season derived from
-  // the stored override would lock and clear one month's season while judging
-  // it under another.
+  // the current one under the year-end THIS save leaves in effect (ALP-1037):
+  // from the stored override, a save that moves the month would lock and clear
+  // the season it moves the club out of, unserialised with confirms of the new
+  // one.
   const zone = await clubTimeZone();
   const { seasonYear, yearEndMonth } = await clubCurrentSeasonUnderOverride(
     zone,
