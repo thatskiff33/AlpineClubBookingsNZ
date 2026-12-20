@@ -486,7 +486,9 @@ import "./hand-back-dismiss-reasons.realdb.test";
 import "./cancel-hand-back-reopen-cap.realdb.test";
 // ALP-921 reuses it to prove an approved appeal's card refund is counted by the
 // cash cap while Stripe has not answered: a second approval and a reopen are
-// refused, and the money goes back once. Skipped unless
+// refused, and the money goes back once. ALP-1004 adds a dismissed edit
+// hand-back's reopen, refused while that card refund is held or after Stripe
+// refused it. Skipped unless
 // RUN_CONCURRENCY_RACE_TESTS=1; it owns and cleans its own `race-alp921-` fixtures.
 import "./appeal-card-refund-in-flight-cap.realdb.test";
 // ALP-1006 reuses it to prove a cancellation's and an edit's card refund, closed

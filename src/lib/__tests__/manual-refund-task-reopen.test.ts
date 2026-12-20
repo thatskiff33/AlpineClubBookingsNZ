@@ -75,6 +75,8 @@ const mocks = vi.hoisted(() => ({
   latestCancellation: null as { occurredAt: Date; type?: string; reason?: string | null } | null,
   dismissalAudit: null as { metadata: Record<string, unknown> } | null,
   alertCooldownUpsert: vi.fn(),
+  /** ALP-1004: the payment as read under its row lock, when it differs from the task read's snapshot. */
+  freshPayment: null as object | null,
   /** ALP-907: a live superseded capture's hold-back on the payment (none unless a test says). */
   heldBackCents: 0,
   heldBackRead: vi.fn(),
@@ -187,7 +189,7 @@ const tx = {
     findUnique: async (...a: unknown[]) => {
       mocks.paymentRead(...a);
       const task = (await mocks.findUnique.getMockImplementation()?.()) ?? null;
-      const payment = (task as { payment?: object } | null)?.payment ?? null;
+      const payment = mocks.freshPayment ?? (task as { payment?: object } | null)?.payment ?? null;
       // #4124: the appeal cap's card-debt read sees the test's card refund rows.
       return payment && { recoveryOperations: mocks.cardRefundOperations, refunds: [], ...payment };
     },
@@ -220,6 +222,7 @@ beforeEach(() => {
   calls.length = 0;
   mocks.cardRefundOperations = [];
   mocks.heldBackCents = 0;
+  mocks.freshPayment = null;
   mocks.disputes = [];
   mocks.latestCancellation = null;
   mocks.dismissalAudit = null;
@@ -767,7 +770,10 @@ describe("reopening a dismissed refund APPEAL hand-back (#3827, D-3813-7, INV-PA
 
     await reopen();
 
-    expect(calls.filter((call) => !call.startsWith("lock:"))).toEqual(["findUnique", "bookingRow", "findUniqueOrThrow", "paymentRow", "updateMany"]);
+    // ALP-1004: the cap takes the Payment row a second time, re-entrant on the row the dismissal branch already holds
+    // for every journal edit hand-back (kept as a defence in case that condition is ever narrowed), then reads the
+    // payment afresh.
+    expect(calls.filter((call) => !call.startsWith("lock:"))).toEqual(["findUnique", "bookingRow", "findUniqueOrThrow", "paymentRow", "paymentRow", "updateMany"]);
     expect(mocks.creditAggregate).not.toHaveBeenCalled();
   });
 
@@ -985,6 +991,79 @@ describe("reopening a dispute-loss hand-back (#5197)", () => {
 
     await expect(reopen()).rejects.toMatchObject({ message: REOPEN_RACED_MESSAGE });
     expect(mocks.restoreHandBackObligation).not.toHaveBeenCalled();
+  });
+
+  /**
+   * ALP-1004 (`INV-PAY-117`): an edit's dismissed after the cancel for a lost dispute passes the timing check, then is
+   * capped by the cash left once the open hand-backs AND the card refunds the payment still owes (an appeal's in flight,
+   * or refused by Stripe) are counted. Past it, refused at either door, never reopened for less.
+   */
+  describe("capped by the card refunds the payment still owes (ALP-1004)", () => {
+    /** An approved appeal's card refund on the $400.00 payment, not yet made. */
+    const owedCard = (amountCents: number) => [{
+      id: "op-appeal", type: "REFUND_BOOKING_MODIFICATION", status: "PENDING", idempotencyKey: "refund_request_req-1", amountCents,
+      allocationPlan: [{ paymentTransactionId: "txn-1", amountCents }], paymentTransactionId: null,
+      createdAt: new Date("2026-06-25T00:00:00.000Z"), succeededAt: null,
+    }];
+    const doors = [
+      ["the officer", () => reopen()],
+      ["a late win", () => reopenHandBackAfterLateWin({ taskId: "task-1", disputeId: "dp_1" })],
+    ] as const;
+
+    beforeEach(() => {
+      mocks.findUnique.mockResolvedValue(LOST_EDIT);
+      mocks.dismissalAudit = dismissedOn("CANCELLED");
+      mocks.disputes = [dispute("WON")];
+    });
+
+    it.each(doors)("%s: one cent short of the $100.00 once $300.01 is owed by card, refused with nothing written", async (_door, door) => {
+      mocks.cardRefundOperations = owedCard(30_001);
+
+      await expect(door()).rejects.toMatchObject({ status: 409, message: REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE });
+      expect(mocks.updateMany).not.toHaveBeenCalled();
+      expect(mocks.restoreHandBackObligation).not.toHaveBeenCalled();
+      expect(mocks.lowerReopenedHandBackObligation).not.toHaveBeenCalled();
+      expect(mocks.createAuditLog).not.toHaveBeenCalled();
+    });
+
+    it.each(doors)("%s: the whole $400.00 owed by card leaves nothing, refused", async (_door, door) => {
+      mocks.cardRefundOperations = owedCard(40_000);
+
+      await expect(door()).rejects.toMatchObject({ status: 409, message: REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE });
+      expect(mocks.updateMany).not.toHaveBeenCalled();
+    });
+
+    it.each(doors)("%s: exactly $100.00 left once $300.00 is owed by card, reopened whole", async (_door, door) => {
+      mocks.cardRefundOperations = owedCard(30_000);
+
+      await expect(door()).resolves.toBeTruthy();
+      expect(mocks.updateMany).toHaveBeenCalledTimes(1);
+      expect(mocks.updateMany.mock.calls[0]![0].data).not.toHaveProperty("amountCents");
+    });
+
+    it("reads the payment afresh under its row, not the task read's snapshot", async () => {
+      // The snapshot says nothing refunded; under the lock $300.01 has gone back, so only $99.99 is free.
+      mocks.freshPayment = { ...LOST_EDIT.payment, refundedAmountCents: 30_001 };
+
+      await expect(reopen()).rejects.toMatchObject({ status: 409, message: REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE });
+      expect(mocks.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("takes the Payment row after lock(1) and before the cap's reads", async () => {
+      mocks.cardRefundOperations = owedCard(30_000);
+
+      await reopen();
+
+      const paymentRowAt = mocks.lockPaymentForRefundedTotal.mock.invocationCallOrder.at(-1)!;
+      expect(mocks.lockPaymentForRefundedTotal).toHaveBeenLastCalledWith(tx, "pay-1");
+      expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(paymentRowAt);
+      const reads = [...mocks.aggregate.mock.invocationCallOrder, ...mocks.paymentRead.mock.invocationCallOrder];
+      expect(reads).toHaveLength(2); // the open hand-backs, then the payment with its card refund rows
+      for (const readAt of reads) expect(paymentRowAt).toBeLessThan(readAt);
+      // Never the appeal's own parts: no late-cash credit, no hold-back.
+      expect(mocks.creditAggregate).not.toHaveBeenCalled();
+      expect(mocks.heldBackRead).not.toHaveBeenCalled();
+    });
   });
 
   describe("by the app, for a late win", () => {

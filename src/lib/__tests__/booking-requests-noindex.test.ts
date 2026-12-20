@@ -24,7 +24,7 @@ vi.mock("@/lib/public-layout-config", () => ({
   getCachedDefaultLodgeCapacity: async () => 47,
 }));
 
-import robots from "@/app/robots";
+import { crawlerMayFetch } from "@/test/robots-precedence";
 import { metadata as bookingRequestsLayoutMetadata } from "@/app/(website-dynamic)/booking-requests/layout";
 import { metadata as schoolBookingsLayoutMetadata } from "@/app/(website-dynamic)/school-bookings/layout";
 import { metadata as respondMetadata } from "@/app/(website-dynamic)/booking-requests/respond/[token]/page";
@@ -46,8 +46,9 @@ import { generateMetadata as schoolBookingsMetadata } from "@/app/(website-dynam
  * nav and the robots tag can never disagree. The seeded value is empty, so every
  * deployment stays unlisted until somebody chooses otherwise.
  *
- * `src/app/robots.ts` must NOT disallow either prefix, and that half is what
- * someone is most likely to re-add as a "hardening" tidy-up. A disallowed crawler
+ * `src/app/robots.ts` must let a crawler fetch both prefixes, and that half is
+ * what someone is most likely to undo as a "hardening" tidy-up, or by a shorter
+ * disallow such as `/book` that happens to prefix one. A disallowed crawler
  * never fetches the page, so it never sees the noindex, and it can still list a
  * bare token URL found in a shared link. Allowing the crawl and answering with
  * noindex is what actually removes a token page from an index.
@@ -80,10 +81,17 @@ describe("tokenised links stay out of search engines in every configuration (#24
     expect(schoolConfirmMetadata.robots).toEqual(NOINDEX);
   });
 
-  it("does not disallow either path in robots.txt, which would hide the noindex", () => {
-    const robotsTxt = JSON.stringify(robots());
-    expect(robotsTxt).not.toContain("booking-requests");
-    expect(robotsTxt).not.toContain("school-bookings");
+  // Decided by longest match, as a crawler does: `Disallow: /book` names
+  // neither path, yet would disallow every `/booking-requests` URL without the
+  // longer `Allow: /booking-requests`.
+  it.each([
+    "/booking-requests",
+    "/booking-requests/respond/a-token",
+    "/booking-requests/verify/a-token",
+    "/school-bookings",
+    "/school-bookings/confirm/a-token",
+  ])("lets a crawler fetch %s, so robots.txt never hides the noindex", (path) => {
+    expect(crawlerMayFetch(path)).toBe(true);
   });
 });
 
