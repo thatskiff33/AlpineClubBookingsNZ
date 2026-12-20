@@ -1,3 +1,4 @@
+import { notFound } from "next/navigation";
 import { additionalAskCause } from "@/lib/additional-ask-cause";
 import { bookingOwner } from "@/lib/booking-owner";
 import { prisma } from "@/lib/prisma";
@@ -16,7 +17,8 @@ import {
   isDuplicateCaptureRefundEvent,
 } from "@/lib/duplicate-capture-refund-event";
 import { settlementMarkerTimelineEntries } from "@/lib/manual-settlement-reversal-event";
-import { readBookingAmountOwed } from "@/lib/booking-amount-owed";
+import { readBookingNarrativeMoneyFacts } from "@/lib/booking-narrative-snapshot";
+import { withReadOnlySnapshot } from "@/lib/read-only-snapshot";
 import { bookingPaymentTaken } from "@/lib/payment-net-collected";
 import { getCancellationSettlementBreakdown } from "@/lib/payment-status-display";
 import { readCancelledCardRefund, readCardShortfallTaskStatuses } from "@/lib/cancel-card-refund-shortfall-status";
@@ -90,40 +92,49 @@ export async function loadBookingDetailHistory({
     },
   });
 
-  // Durable lifecycle events (issue #740) drive the same plain-language
-  // narrative shown on the public payment-link page, so guests and admins read
-  // identical wording for every booking state.
-  const bookingEvents = await prisma.bookingEvent.findMany({
-    where: { bookingId: booking.id },
-    orderBy: { occurredAt: "asc" },
-    select: {
-      id: true,
-      type: true,
-      occurredAt: true,
-      amountCents: true,
-      reason: true,
-      snapshot: true,
-    },
-  });
   /*
-    #3991 (`INV-PAY-119`): what this booking owes — the price plus a change fee
-    recorded on the payment, less the credit applied in the ledger — read ONCE
-    for the whole page, through the same read as the payment-link page and its
-    intent. The narrative quotes it, and it is returned so the pay card and the
-    `{amountDue}` token are sized from this same figure rather than from the
-    payment row's mirror column. At or below zero the narrative says there is
-    nothing to pay.
+    #4069 stage 2 (`INV-PAY-159`): the narrative's money facts, read in ONE
+    read-only snapshot (`booking-narrative-snapshot.ts`) with the cancelled-only
+    reads beside them, so the headline, the amount it quotes and the pay card
+    describe one moment:
+
+    - the durable lifecycle events (issue #740), which drive the same
+      plain-language narrative shown on the public payment-link page;
+    - #3991 (`INV-PAY-119`): what this booking owes — the price plus a change
+      fee recorded on the payment, less the credit applied in the ledger — read
+      ONCE for the whole page, through the same read as the payment-link page
+      and its intent. It is returned so the pay card and the `{amountDue}`
+      token are sized from this same figure rather than from the payment row's
+      mirror column;
+    - the cash cover, which alone decides whether the money is in.
 
     A viewer who cannot see the owner's account credit (`canSeeOwnerCredit`
     false — a linked guest) is not told it here either: the narrative names no
     credit (`ownerCreditHidden`) and the timeline is built for the
     `linked_guest` audience below. The amount owed is the same for everyone.
   */
-  const amountOwed = await readBookingAmountOwed(booking);
-  // ALP-941: asked once here, and handed to the headline and the timeline, so
-  // neither can disagree with the Cancellation Outcome's "Original payment"
-  // line about this booking.
-  const paymentTaken = bookingPaymentTaken(booking);
+  const { facts, cardShortfallStatuses, cancelledCardRefund } = await withReadOnlySnapshot(prisma, async (tx) => {
+    const read = await readBookingNarrativeMoneyFacts(tx, booking.id);
+    // Gone since the page read it (a draft deleted): not found, as a fresh load would say.
+    if (!read) notFound();
+    const cancelled = read.booking.status === "CANCELLED";
+    return {
+      facts: read,
+      // #4097: a card cancel's shortfall tasks, so the narrative says where each part stands.
+      cardShortfallStatuses: cancelled ? await readCardShortfallTaskStatuses(booking.id, tx) : {},
+      // #4125: a card cancel's refund with no REFUNDED event - still being sent, made, or stalled;
+      // #4145: closed "Paid another way", what the officer paid back.
+      cancelledCardRefund: cancelled ? await readCancelledCardRefund(booking.id, tx) : {},
+    };
+  });
+  const bookingEvents = facts.events;
+  const { amountOwed } = facts;
+  // ALP-941: asked once here, on the snapshot's booking, and handed to the
+  // headline and the timeline, so they cannot disagree with each other. The
+  // Cancellation Outcome's "Original payment" line reads the page's earlier
+  // load: a payment or cancellation landing between the two reads can leave
+  // them apart until the page is reloaded (display only).
+  const paymentTaken = bookingPaymentTaken(facts.booking);
   const narrativeEvents = bookingEvents.map(
     (event): NarrativeEvent => ({
       type: event.type,
@@ -140,27 +151,27 @@ export async function loadBookingDetailHistory({
     club,
     ownerCreditHidden: !canSeeOwnerCredit,
     paymentTaken,
+    cashCover: facts.cashCover,
     // This page shows the Cancellation Outcome beside the headline.
     cancellationDetailsShown: true,
-    // ALP-1001: the restored figure the Cancellation Outcome card shows.
-    cancellationRestoredCreditCents: getCancellationSettlementBreakdown(0, booking.creditsFromCancellation)
+    // ALP-1001: the restored figure the Cancellation Outcome card shows, by its
+    // rule, from the snapshot's rows, so a cancellation landing after the page's
+    // own read is never told with no restore.
+    cancellationRestoredCreditCents: getCancellationSettlementBreakdown(0, facts.booking.creditsFromCancellation)
       .restoredAppliedCreditCents,
-    // #4097: a card cancel's shortfall tasks, so the narrative says where each part stands.
-    cardShortfallStatuses: booking.status === "CANCELLED" ? await readCardShortfallTaskStatuses(booking.id) : {},
+    cardShortfallStatuses,
     additionalCollectionPending,
-    // #4125: a card cancel's refund with no REFUNDED event - still being sent, made, or stalled;
-    // #4145: closed "Paid another way", what the officer paid back.
-    ...(booking.status === "CANCELLED" ? await readCancelledCardRefund(booking.id) : {}),
+    ...cancelledCardRefund,
     booking: {
-      status: booking.status,
-      finalPriceCents: booking.finalPriceCents,
+      status: facts.booking.status,
+      finalPriceCents: facts.booking.finalPriceCents,
       amountOwed,
-      checkIn: booking.checkIn,
-      checkOut: booking.checkOut,
+      checkIn: facts.booking.checkIn,
+      checkOut: facts.booking.checkOut,
       firstName: bookingOwner(booking).member.firstName,
-      adminReviewStatus: booking.adminReviewStatus,
-      adminReviewNotes: booking.adminReviewNotes,
-      adminReviewReason: booking.adminReviewReason,
+      adminReviewStatus: facts.booking.adminReviewStatus,
+      adminReviewNotes: facts.booking.adminReviewNotes,
+      adminReviewReason: facts.booking.adminReviewReason,
     },
     events: narrativeEvents,
   }, format);
@@ -236,6 +247,7 @@ export async function loadBookingDetailHistory({
 
   return {
     amountOwed,
+    narrativeStatus: facts.booking.status,
     bookingNarrative,
     bookingHistory,
     // This is the booking's current derived state, not a durable past event.

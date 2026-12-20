@@ -47,6 +47,7 @@ function resolve(
     access: { isDeleted: false } as never,
     party: { hasProvisionalChildren: false, isProvisionalChild: false, isFlaggedProvisional: false } as never,
     amountOwed: { owedCents: 15000, dueCents: 15000, appliedCreditCents: 0 },
+    narrativeState: "cancelled_post_payment",
     supersededHeldBackCents: options.supersededHeldBackCents,
   });
 }
