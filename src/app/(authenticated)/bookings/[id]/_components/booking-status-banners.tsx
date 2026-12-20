@@ -13,40 +13,42 @@ import type { BookingDetailHistory } from "../_lib/booking-detail-history";
 import type { BookingDetailMessages } from "../_lib/booking-detail-messages";
 import { BookingMoneyReconciliationNotice } from "./booking-money-reconciliation-notice";
 
-// States with a self-contained outcome worth surfacing as a banner. Active
-// states (payable / under_review) already have their own dedicated UI below.
-const NARRATIVE_BANNER_STATES = new Set<BookingNarrativeState>([
-  "paid",
-  "bumped",
-  "cancelled_pre_payment",
-  "cancelled_post_payment",
-  "declined",
-  // #4069 stage 2: what the cash cover says that the pay card does not yet.
-  "balance_owing",
-  "organiser_pays",
-  "payment_unconfirmed",
-]);
-
 /**
- * Whether each state describes the owner's money, so a viewer kept from it
- * reads it neutrally. Every state is listed, so a new one cannot reach a
- * linked guest unclassified. The cancelled states keep their own wording:
- * the narrative already names no credit to them (`ownerCreditHidden`).
+ * Who is shown each state's banner (`INV-PAY-177`). Every state is listed, so
+ * `tsc` makes a new one choose for both audiences.
+ *
+ * - `ownerMoneyViewer`: a viewer who sees the owner's money (the owner, an
+ *   officer) reads the narrative's own wording. A state with a self-contained
+ *   outcome gets a banner; the active states (payable, under review) have
+ *   their own dedicated UI below.
+ * - `linkedGuest`: a viewer kept from the owner's money.
+ *   - `own_wording`: the state names none of it. The cancelled states already
+ *     name no credit to them (`ownerCreditHidden`).
+ *   - `confirmed_only`: the state's own wording says the stay is confirmed
+ *     wherever its status confirms it (`narrativeStayConfirmed`). The guest
+ *     reads only "Booking confirmed" there, and nothing otherwise.
+ *   - `none`: the state does not say the stay is confirmed. The owner is still
+ *     asked to pay to confirm it, or the group organiser pays.
  */
-const OWNER_MONEY_NARRATIVE_STATES: Record<BookingNarrativeState, boolean> = {
-  payable: true,
-  expired_payable: true,
-  nothing_to_pay: true,
-  paid: true,
-  balance_owing: true,
-  organiser_pays: true,
-  payment_unconfirmed: true,
-  bumped: false,
-  cancelled_pre_payment: false,
-  cancelled_post_payment: false,
-  declined: false,
-  under_review: false,
-  unknown: false,
+type NarrativeBannerAudience = {
+  ownerMoneyViewer: boolean;
+  linkedGuest: "own_wording" | "confirmed_only" | "none";
+};
+const NARRATIVE_BANNER_AUDIENCE: Record<BookingNarrativeState, NarrativeBannerAudience> = {
+  payable: { ownerMoneyViewer: false, linkedGuest: "none" },
+  expired_payable: { ownerMoneyViewer: false, linkedGuest: "none" },
+  nothing_to_pay: { ownerMoneyViewer: false, linkedGuest: "none" },
+  paid: { ownerMoneyViewer: true, linkedGuest: "confirmed_only" },
+  // #4069 stage 2: what the cash cover says that the pay card does not yet.
+  balance_owing: { ownerMoneyViewer: true, linkedGuest: "confirmed_only" },
+  payment_unconfirmed: { ownerMoneyViewer: true, linkedGuest: "confirmed_only" },
+  organiser_pays: { ownerMoneyViewer: true, linkedGuest: "none" },
+  bumped: { ownerMoneyViewer: true, linkedGuest: "own_wording" },
+  cancelled_pre_payment: { ownerMoneyViewer: true, linkedGuest: "own_wording" },
+  cancelled_post_payment: { ownerMoneyViewer: true, linkedGuest: "own_wording" },
+  declined: { ownerMoneyViewer: true, linkedGuest: "own_wording" },
+  under_review: { ownerMoneyViewer: false, linkedGuest: "none" },
+  unknown: { ownerMoneyViewer: false, linkedGuest: "none" },
 };
 
 const infoClasses = "border-info-6 bg-info-3 text-info-11";
@@ -100,16 +102,18 @@ export function BookingStatusBanners({
   const { showCompletePaymentCard } = payment;
   const { bookingNarrative } = history;
   // #4069 stage 2: a viewer without the owner's money view (a linked guest) is
-  // told no money state. The cash cover, not the status, now picks the state, so
-  // `paid` is reachable from CONFIRMED as well as PAID or COMPLETED; the
-  // neutral "confirmed" wording is said only where the narrative would say it
-  // (`narrativeStayConfirmed`, never of an organiser-paid stay), and otherwise
-  // the banner is left out.
-  const neutralFinancialNarrative =
-    !viewer.canSeeOwnerCredit && OWNER_MONEY_NARRATIVE_STATES[bookingNarrative.state];
-  const showNarrative = neutralFinancialNarrative
-    ? narrativeStayConfirmed(history.narrativeStatus) && bookingNarrative.state !== "organiser_pays"
-    : NARRATIVE_BANNER_STATES.has(bookingNarrative.state);
+  // told no money state. The cash cover, not the status, now picks the state,
+  // and the snapshot's status (`history.narrativeStatus`) says whether that
+  // state's wording calls the stay confirmed.
+  const audience = NARRATIVE_BANNER_AUDIENCE[bookingNarrative.state];
+  const linkedGuestBanner = viewer.canSeeOwnerCredit ? null : audience.linkedGuest;
+  const neutralFinancialNarrative = linkedGuestBanner === "confirmed_only";
+  const showNarrative =
+    linkedGuestBanner === null
+      ? audience.ownerMoneyViewer
+      : neutralFinancialNarrative
+        ? narrativeStayConfirmed(history.narrativeStatus)
+        : linkedGuestBanner === "own_wording";
   const { paymentRequiredDescription } = messages;
   return (
     <>

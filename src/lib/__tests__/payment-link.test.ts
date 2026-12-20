@@ -629,6 +629,25 @@ describe("getPaymentLinkContext", () => {
       await expect(getPaymentLinkContext(RAW_TOKEN)).rejects.toMatchObject({ name: "PaymentLinkError", status: 404 });
     });
 
+    it("a request rejected after the link was read is told as declined, from the snapshot's status, and offers no payment", async () => {
+      // The link's record still says payable; the snapshot read after it does not.
+      const linked = baseBooking({ status: BookingStatus.PAYMENT_PENDING });
+      mockedFindUnique.mockResolvedValue(baseLink({ booking: linked }) as never);
+      vi.mocked(prisma.booking.findUnique).mockResolvedValue({
+        ...linked,
+        status: BookingStatus.CANCELLED,
+        adminReviewStatus: "REJECTED",
+        adminReviewNotes: "No adult in the party",
+      } as never);
+
+      const context = await getPaymentLinkContext(RAW_TOKEN);
+
+      expect(context.state).toBe("declined");
+      expect(context.narrative.message).toBe("This booking request was declined: No adult in the party");
+      expect(context.payable).toBeNull();
+      expect(context.canRequestFreshLink).toBe(false);
+    });
+
     it("an organiser-paid joiner is never offered a payment for the organiser's money", async () => {
       mockedFindUnique.mockResolvedValue(baseLink({ booking: baseBooking({ status: BookingStatus.PAYMENT_PENDING }) }) as never);
       mockedCashCover.mockResolvedValue({ kind: "organiser_pays" });

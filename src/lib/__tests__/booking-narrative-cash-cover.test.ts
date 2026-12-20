@@ -118,6 +118,17 @@ describe("the booking narrative reads the cash cover, never the status (#4069 st
     expect(result.message).toContain("account credit");
   });
 
+  it("covered with credit applied beside other cover never says the credit covers it", () => {
+    // The cash cover says covered while the owed reader still quotes a figure
+    // (cash it does not count): the credit is not what covers the booking.
+    const result = narrate("PAYMENT_PENDING", COVERED, {
+      booking: { amountOwed: { owedCents: 7_000, dueCents: 7_000, appliedCreditCents: 5_000 } },
+    });
+    expect(result.state).toBe("nothing_to_pay");
+    expect(text(result)).not.toMatch(/credit/i);
+    expect(text(result)).not.toContain("$");
+  });
+
   it("CONFIRMED on a bed-holding bank transfer still owing it all is payable, quoting the pay step's figure", () => {
     const result = narrate("CONFIRMED", OWES_ALL);
     expect(result.state).toBe("payable");

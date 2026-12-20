@@ -11,9 +11,9 @@ import { BookingStatusBanners } from "../_components/booking-status-banners";
 /**
  * #4069 stage 2: the booking page shows the three narrative states the cash
  * cover adds (`balance_owing`, `organiser_pays`, `payment_unconfirmed`) as a
- * banner, and a viewer kept from the owner's money (a linked guest) reads every
- * money state neutrally: "confirmed" only of a stay whose status confirms it,
- * and nothing otherwise.
+ * banner, and a viewer kept from the owner's money (a linked guest) reads no
+ * money state: "Booking confirmed" only where the state's own wording says the
+ * stay is confirmed, and nothing otherwise.
  */
 const club = bindClubTime(requireClubTimeZone("Pacific/Auckland"), CLUB_FORMAT_TEST);
 
@@ -53,7 +53,7 @@ function render(status: string, cashCover: BookingCashCover | null, canSeeOwnerC
       messages={{} as never}
     />,
   );
-  return { state: bookingNarrative.state, html };
+  return { state: bookingNarrative.state, html, message: bookingNarrative.message };
 }
 
 describe("the booking page banner for each cash-cover state (#4069 stage 2)", () => {
@@ -73,14 +73,30 @@ describe("the booking page banner for each cash-cover state (#4069 stage 2)", ()
     expect(html).not.toMatch(/\$|\bpaid\b|payment received/i);
   });
 
-  it("a linked guest reads a confirmed stay's money state as only 'confirmed'", () => {
-    const confirmed = render("CONFIRMED", { kind: "covered" }, false).html;
-    expect(render("CONFIRMED", { kind: "covered" }, false, "CONFIRMED", null).html).toBe(confirmed);
-    for (const cover of [{ kind: "owes", cents: 3000 }, { kind: "owes", cents: 1200 }, { kind: "unknown", reason: "legacy-history" }] as const) {
-      const { html } = render("CONFIRMED", cover, false);
-      expect(html, cover.kind).toBe(confirmed);
-      expect(html, cover.kind).toContain("This stay is confirmed.");
-      expect(html, cover.kind).not.toMatch(/\$|organiser|still to pay/);
+  // Each state's own wording to the owner says the stay is confirmed; the guest reads only that.
+  it("a linked guest reads 'confirmed' only of a state whose own wording says so, and no money with it", () => {
+    const paid = render("CONFIRMED", { kind: "covered" }, false);
+    expect(paid.state).toBe("paid");
+    expect(paid.html).toContain("This stay is confirmed.");
+    for (const [state, cover] of [["balance_owing", { kind: "owes", cents: 1200 }], ["payment_unconfirmed", { kind: "unknown", reason: "legacy-history" }]] as const) {
+      const guest = render("CONFIRMED", cover, false);
+      expect(guest.state).toBe(state);
+      expect(guest.html, state).toBe(paid.html);
+      expect(guest.html, state).not.toMatch(/\$|organiser|still to pay/);
+      expect(guest.message, state).toContain("is confirmed");
+    }
+  });
+
+  // The owner is asked to pay, or to finish, to confirm the booking: a guest is not told it is confirmed.
+  it("a linked guest is not told 'confirmed' while the owner is still asked to pay or finish to confirm", () => {
+    for (const [state, cover, paymentTaken] of [
+      ["payable", { kind: "owes", cents: 3000 }, { amountCents: 3000 }],
+      ["nothing_to_pay", { kind: "covered" }, null],
+    ] as const) {
+      const guest = render("CONFIRMED", cover, false, "CONFIRMED", paymentTaken);
+      expect(guest.state).toBe(state);
+      expect(guest.html, state).not.toMatch(/confirmed|\$|to pay/i);
+      expect(guest.message, state).not.toContain("confirmed");
     }
   });
 

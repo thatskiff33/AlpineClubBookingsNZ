@@ -5091,9 +5091,13 @@ One live answer per Stripe dashboard refund. Never by time and amount.
   cover is `unknown`. Both build on `netCollectedPaymentTookMoney`. In a live
   booking's narrative it picks wording only.
 - **A linked guest is told no money state.** On the booking page they see
-  "Booking confirmed" for any money state of a `CONFIRMED`, `PAID` or
-  `COMPLETED` stay (`narrativeStayConfirmed`), and no banner otherwise or for
-  `organiser_pays`.
+  "Booking confirmed" only where the state's own wording says so: `paid`,
+  `balance_owing` or `payment_unconfirmed` on a `CONFIRMED`, `PAID` or
+  `COMPLETED` stay (`narrativeStayConfirmed`). `NARRATIVE_BANNER_AUDIENCE`
+  holds every state's audience.
+- **No pay card beside `organiser_pays`** (`resolveBookingDetailPayment`):
+  every pay door refuses an organiser-settled booking. The card's other gates
+  stay on status until stage 3.
 - Pinned by `booking-narrative-cash-cover.test.ts`, its `.realdb` twin,
   `booking-status-banners-cash-cover.test.tsx`,
   `booking-detail-history-amount-owed.test.ts`, `payment-link.test.ts` and

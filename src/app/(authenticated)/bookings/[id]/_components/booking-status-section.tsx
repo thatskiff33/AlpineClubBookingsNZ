@@ -27,7 +27,7 @@ export async function BookingStatusSection(props: ComponentProps<typeof BookingS
   const access = { ...props.access, isDeleted: state.booking.deletedAt !== null };
   const party = resolveBookingDetailLinkedParty({ booking: state.booking, modules, viewer: state.viewer, access });
   const supersededHeldBackCents = await loadSupersededHeldBackCents(state.booking);
-  const payment = resolveBookingDetailPayment({ booking: state.booking, modules, viewer: state.viewer, access, party, amountOwed: history.amountOwed, supersededHeldBackCents });
+  const payment = resolveBookingDetailPayment({ booking: state.booking, modules, viewer: state.viewer, access, party, amountOwed: history.amountOwed, narrativeState: history.bookingNarrative.state, supersededHeldBackCents });
   const messages = renderBookingDetailMessages({ booking: state.booking, club: props.club, money, modules,
     bookingMessages: props.bookingMessages, bookingLodgeEmailSettings: props.bookingLodgeEmailSettings, payment });
   return <>

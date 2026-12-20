@@ -63,6 +63,7 @@ import { bookingAppliedCreditWhere } from "@/lib/member-credit-booking-rows";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { givenCardRefundPaidInPart } from "@/lib/__tests__/support/card-refund-paid-in-part";
 import { fixtureCashCover } from "@/lib/__tests__/support/narrative-snapshot-double";
+import type { BookingCashCover } from "@/lib/booking-cash-evidence";
 
 const CLUB = bindClubTime(requireClubTimeZone("Pacific/Auckland"), CLUB_FORMAT_TEST);
 
@@ -309,6 +310,7 @@ describe("booking page data: the card, the {amountDue} token and the narrative a
       access: { isDeleted: false } as never,
       party: { hasProvisionalChildren: false, isProvisionalChild: false, isFlaggedProvisional: false } as never,
       amountOwed: history.amountOwed,
+      narrativeState: history.bookingNarrative.state,
     });
     const messages = renderBookingDetailMessages({
       booking,
@@ -378,6 +380,46 @@ describe("booking page history narrative reads its money facts in one snapshot (
     expect(narrative.state).toBe("balance_owing");
     expect(narrative.message).toContain("$25.00 still to pay");
     expect(narrative.message).not.toContain("$225.00");
+  });
+});
+
+/*
+  #4069 stage 2, money-display review: the pay card and its "Payment required"
+  banner are left out beside "Your group organiser pays", decided from the
+  narrative state the same snapshot produced. No pay door takes an
+  organiser-settled booking's money, so the card could not pay there. Every
+  other cash-cover state keeps it: a member who owes must still be able to pay.
+*/
+describe("booking page pay card beside each cash-cover state (#4069 stage 2)", () => {
+  const viewer = { ...OWNER, canManageBooking: true, isBookingOwner: true, nonOwnerAdminViewer: false };
+
+  async function payCardFor(cover: BookingCashCover) {
+    mocks.cashCover.mockResolvedValueOnce(cover);
+    // A joiner the organiser pays for, confirmed and with no payment of their own.
+    const booking = { ...(bookingWith(null) as object), status: "CONFIRMED", organiserSettled: true, parentBookingId: "organiser-booking" } as never;
+    const history = await historyFor(booking, viewer);
+    const payment = resolveBookingDetailPayment({
+      booking,
+      modules: {} as never,
+      viewer: viewer as never,
+      access: { isDeleted: false } as never,
+      party: { hasProvisionalChildren: false, isProvisionalChild: false, isFlaggedProvisional: false } as never,
+      amountOwed: history.amountOwed,
+      narrativeState: history.bookingNarrative.state,
+    });
+    return { state: history.bookingNarrative.state, shown: payment.showCompletePaymentCard };
+  }
+
+  it("leaves the card out where the narrative says the group organiser pays", async () => {
+    expect(await payCardFor({ kind: "organiser_pays" })).toEqual({ state: "organiser_pays", shown: false });
+  });
+
+  it.each([
+    ["payable", { kind: "owes", cents: 20000 }],
+    ["balance_owing", { kind: "owes", cents: 5000 }],
+    ["payment_unconfirmed", { kind: "unknown", reason: "organiser-share-unproven" }],
+  ] as const)("keeps the card on %s", async (state, cover) => {
+    expect(await payCardFor(cover)).toEqual({ state, shown: true });
   });
 });
 

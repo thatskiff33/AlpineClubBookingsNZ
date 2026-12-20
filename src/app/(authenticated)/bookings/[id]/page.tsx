@@ -278,6 +278,7 @@ export default async function BookingDetailPage({
     party,
     // #3991: the same read the narrative quoted, so the two cannot disagree.
     amountOwed: history.amountOwed,
+    narrativeState: history.bookingNarrative.state,
     supersededHeldBackCents: await loadSupersededHeldBackCents(booking),
   });
   // #3956 (`INV-PAY-123`): an appeal on a booking the organiser paid for by card

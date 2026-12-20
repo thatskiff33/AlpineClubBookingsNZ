@@ -145,6 +145,7 @@ async function page(booking: BookingDetailRecord, viewer: typeof OWNER = OWNER) 
     access: { isDeleted: false } as never,
     party: { hasProvisionalChildren: false, isProvisionalChild: false, isFlaggedProvisional: false } as never,
     amountOwed: history.amountOwed,
+    narrativeState: history.bookingNarrative.state,
   });
   const outcome = renderToStaticMarkup(<BookingCancellationOutcome booking={booking} money={money} payment={payment} />);
   const timeline = renderToStaticMarkup(
