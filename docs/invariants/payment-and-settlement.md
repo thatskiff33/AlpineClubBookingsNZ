@@ -2743,11 +2743,11 @@ _Legacy: settles tasks raised before #4317._
   (`src/lib/edit-refund-hand-back.ts`) is the one writer and
   `editRefundGoesBackByHand` the one test. A guest add raises none.
   - **One task per edit**: occurrence key
-    `edit-refund-hand-back:<BookingModification id>`, unique, inserted
+    `edit-refund-hand-back:<BookingModification id>`, unique,
     `ON CONFLICT DO NOTHING`: a replay neither duplicates it nor aborts the
     edit.
   - **Kind `CANCELLED_BOOKING_HAND_BACK`, marked by that key**, reused so
-    the previous app version reads it as a hand-back.
+    older versions read it as a hand-back.
     `isEditRefundHandBackTask` and `NOT_NON_CANCELLATION_HAND_BACK_WHERE`
     (`manual-refund-task-settlement-rules.ts`) are the one spelling; every
     reader selecting a cancellation's hand-backs by kind spreads the
@@ -2759,14 +2759,14 @@ _Legacy: settles tasks raised before #4317._
   - **Promised cash is not refundable twice.** Until it closes, later edits,
     acceptances and paid cancels size refunds off captured cash less open
     tasks, `INV-PAY-118`'s too (`refundableCashNetOfOpenHandBacks`). A by-hand
-    review or a reopen also nets owed card refunds (`editHandBackCashCeiling`,
-    ALP-1004), under `lock(1)` and the Payment row, and is refused past it.
-    Once cancelled it is only paid
+    review or its reopen nets owed card refunds (`editHandBackCashCeiling`,
+    ALP-1004) under the Payment row, and is refused past it. Completing one, or
+    approving an appeal, takes `lock(1)`. Once cancelled it is only paid
     (`INV-PAY-175`): the cancel counted it, unless dismissed after it (#5197).
   - **The member is told the club WILL refund by bank transfer**, never that a
     refund "has been processed" (`bookingModifiedRefundSentence`).
-  - **Owed, not kept** (#3372): Net Collected subtracts an open one
-    at once; "Refunds owed" counts it until paid (`openTaskOwedCents`).
+  - **Owed, not kept** (#3372): Net Collected subtracts an open one;
+    "Refunds owed" counts it until paid (`openTaskOwedCents`).
 
 ## INV-PAY-118
 
