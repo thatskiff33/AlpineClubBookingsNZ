@@ -227,6 +227,12 @@ describe("squash and rebase merges are refused only for this repository", () => 
     'bash -c "gh pr merge 1 --squash -R other/repo \\$F"',
     `gh pr merge --squash -R other/repo https:{/,/}/github.com/${SLUG}/pull/1`,
     "gh pr merge --squash -R other/repo https:/?github.com/x/y/pull/1",
+    // Quoting hides `xargs` and `$(` from the raw text, not from the splitter.
+    `echo https://github.com/${SLUG}/pull/1 | "x"args gh pr merge --squash -R other/repo`,
+    "echo u | xar\\gs gh pr merge --squash -R other/repo",
+    "echo u | xar''gs -I@ gh pr merge --squash -R other/repo @",
+    `bash -c 'gh pr merge 1 --squash -R ${OWNER}/A$'"(echo lpineClubBookingsNZ)"`,
+    `eval gh pr merge 1 --squash -R other/repo $(echo https://github.com/${SLUG}/pull/1)`,
   ];
   it.each(refused)("refuses %j", (command) => {
     expect(ruleFor(command)).toBe("squash-or-rebase-merge");

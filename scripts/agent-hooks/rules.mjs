@@ -22,7 +22,7 @@
  * settings file and the tests read one list (INV-SSOT).
  */
 import { REPOSITORY_SLUG } from "../lib/repository.mjs";
-import { programName, simpleCommands } from "./shell-commands.mjs";
+import { hasInexactWords, programName, simpleCommands } from "./shell-commands.mjs";
 
 /** The `.claude/agents/` role whose push and GitHub access the hook removes. */
 export const IMPLEMENTOR_ROLE = "implementor";
@@ -183,24 +183,18 @@ function repositorySlug(word) {
   return `${owner}/${repo}`.toLowerCase();
 }
 
-/**
- * Shell text that can change a command's words after the splitter reads them:
- * a command substitution (which it reads as empty), ANSI-C quoting, and
- * `xargs`, which appends arguments the hook never sees.
- */
-const HIDDEN_WORDS = /\$\(|`|\$'|\bxargs\b/;
 /** A word the shell may expand into other words: a variable, braces, a glob or a tilde. */
 const EXPANDABLE_WORD = /[${}*?[\]~]/;
 
 /**
  * Whether a squash or rebase may go ahead because the command names only other
- * repositories. Every word must reach gh as the hook reads it: no shell text
- * that could change the words (`-R "owner/Alp$(…)"` reads as `owner/Alp`), and
- * no word that could expand into another repository or a PR URL (`$U`,
- * `https:{/,/}/…`).
+ * repositories. Every word must reach gh as the hook reads it: none the
+ * splitter could not read exactly (`-R "owner/Alp$(…)"` reads as `owner/Alp`;
+ * `xargs` appends words), and none the shell could expand into another
+ * repository or a PR URL (`$U`, `https:{/,/}/…`). `exact` is false for the first.
  */
-function onlyOtherRepositories(targets, words, text) {
-  if (HIDDEN_WORDS.test(text) || words.some((word) => EXPANDABLE_WORD.test(word))) return false;
+function onlyOtherRepositories(targets, words, exact) {
+  if (!exact || words.some((word) => EXPANDABLE_WORD.test(word))) return false;
   return targets.length > 0 && targets.every((slug) => slug !== null && slug !== THIS_REPOSITORY);
 }
 
@@ -262,17 +256,17 @@ function ghPrMerge(words) {
  * A squash or rebase merge of a PR in this repository. Another repository's
  * PR may squash, but only when the command names that repository where the
  * hook can read it; a command that names none, or one it cannot read, is
- * taken to target this repository. `text` is the whole Bash call.
+ * taken to target this repository.
  */
-function isSquashOrRebaseMerge(words, text) {
+function isSquashOrRebaseMerge(words, { exact }) {
   if (words[0] !== "gh") return false;
   const merge = ghPrMerge(words);
-  if (merge !== null) return merge.squashOrRebase && !onlyOtherRepositories(merge.targets, words, text);
+  if (merge !== null) return merge.squashOrRebase && !onlyOtherRepositories(merge.targets, words, exact);
   const call = ghApiCall(words);
   if (call === null || !/(?:^|\/)pulls\/\d+\/merge$/.test(call.endpoint)) return false;
   if (!call.fields.some((field) => /^merge_method=(?:squash|rebase)$/.test(field))) return false;
   const match = call.endpoint.match(MERGE_ENDPOINT);
-  return !onlyOtherRepositories([match ? repositorySlug(`${match[1]}/${match[2]}`) : null], words, text);
+  return !onlyOtherRepositories([match ? repositorySlug(`${match[1]}/${match[2]}`) : null], words, exact);
 }
 
 function isGhIssueView(words) {
@@ -306,7 +300,8 @@ function isGhIssueMetadataRead(rest) {
 
 /**
  * Bash rules. `implementorOnly` rules apply only to the implementor role.
- * `test` gets one simple command's words and the whole Bash call's text.
+ * `test` gets one simple command's words and `{ exact }`: whether the shell
+ * passes exactly those words ({@link hasInexactWords}).
  * `reason` is what the agent reads when it is blocked, so it says what to do
  * instead; `source` is where the rule was decided.
  */
@@ -344,7 +339,7 @@ export const BASH_RULES = [
       "A PR in this repository merges with a merge commit: `gh pr merge <n> --merge`, or `--auto --merge`. " +
       "A squash or rebase is allowed only for another repository named in the command: " +
       "`-R <owner>/<repo>`, a PR URL, or `repos/<owner>/<repo>/pulls/<n>/merge`, " +
-      "in a call with no `$(…)`, backticks, `$'…'` or `xargs`, and no `$`, braces, glob or `~` in a gh word.",
+      "with every gh word literal: no `$`, `$(…)`, backticks, `$'…'`, braces, glob or `~`, and no `xargs`.",
     source: "AGENTS.md -> Safety",
   },
   {
@@ -414,10 +409,10 @@ export function findViolation(input, role = null) {
   if (tool !== "Bash") return null;
   const implementor = isImplementor(input, role);
   const rules = BASH_RULES.filter((rule) => implementor || !rule.implementorOnly);
-  const text = commandText(input?.tool_input);
-  for (const words of simpleCommands(text)) {
+  for (const words of simpleCommands(commandText(input?.tool_input))) {
+    const context = { exact: !hasInexactWords(words) };
     for (const candidate of [words, ...launched(words)]) {
-      const rule = rules.find((entry) => entry.test(candidate, text));
+      const rule = rules.find((entry) => entry.test(candidate, context));
       if (rule) return rule;
     }
   }
