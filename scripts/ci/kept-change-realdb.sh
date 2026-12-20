@@ -27,6 +27,8 @@ files=(
   src/lib/__tests__/xero-refund-note-link-repair-void-race.realdb.test.ts
   # #4069: cash-cover evidence and snapshot coherence over the real writers.
   src/lib/__tests__/booking-cash-evidence.realdb.test.ts
+  # #4069 stage 2: the booking page's and the pay link's narrative over those writers.
+  src/lib/__tests__/booking-narrative-cash-cover.realdb.test.ts
   src/lib/__tests__/kept-change-capture-record.realdb.test.ts
   src/lib/__tests__/superseded-ask-invoice-carry.realdb.test.ts
   src/lib/__tests__/additional-capture-receipt.realdb.test.ts

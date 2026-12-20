@@ -87,10 +87,10 @@ Journey: Find a stay and open its detail. Review lodge, status, guests and amoun
 
 Screen: Booking detail and its payment action, or an emailed payment link.
 
-Journey: Open the booking, check the lodge it names (`INV-CAP-039`), inspect what is owed and choose an available payment method. Switching an unpaid card booking to internet banking asks for confirmation first, because the member cannot switch back to card. Read the resulting status before leaving; bank payments can remain pending while settlement is checked.
+Journey: Open the booking, check the lodge it names (`INV-CAP-039`), inspect what is owed and choose an available payment method. Switching an unpaid card booking to internet banking asks for confirmation first, because the member cannot switch back to card. Bank payments can stay pending while settlement is checked. Page and link say paid only from cash records (`INV-PAY-177`).
 
-The card form and success message use the intent's server `chargedAmountCents`,
-including for non-split bookings. `creditElection` on fresh, reused, already-paid
+The card form and success message use the intent's server `chargedAmountCents`.
+`creditElection` on fresh, reused, already-paid
 and the processing, superseded and below-minimum 409 responses explains the amount applied and any balance/price
 shortfall. Credit-only completion waits for **Continue**, so both the wizard
 and booking page let the member read the outcome before moving on. Recovery
