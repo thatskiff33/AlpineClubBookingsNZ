@@ -16,11 +16,19 @@ export default function robots(): MetadataRoute.Robots {
   return {
     rules: {
       userAgent: "*",
-      allow: "/",
-      // Rules are prefix matches, and the longer `/book` beats `allow: "/"`, so
-      // `/book` also disallows every `/booking-requests/...` URL today.
-      // `/school-bookings` is not disallowed; its token pages answer with
-      // `noindex`, which only a crawler allowed to fetch them can see.
+      // Rules are prefix matches and the longest matching rule wins (RFC 9309),
+      // so `/book` and `/lodge` below would also disallow the public token pages
+      // that merely share their first letters. Those pages answer with
+      // `noindex`, which only a crawler allowed to fetch them can see, so each
+      // is allowed back by a longer rule. `/school-bookings` matches no
+      // disallow rule and needs none.
+      allow: [
+        "/",
+        // Beats `/book`: the guest request form and its token links.
+        "/booking-requests",
+        // Beats `/lodge`: the unauthenticated QR-code maintenance report.
+        "/lodge-maintenance/",
+      ],
       disallow: [
         // Private areas
         "/admin/",

@@ -256,7 +256,7 @@ describe("POST /api/bookings/[id]/refund-request — soft-deleted booking (#2674
  * - the **POST** keeps `INV-ADDPAY-031`'s byte-identical `Booking not found`,
  *   settled by #2674;
  * - the **GET** carries the shared cancelled-or-removed sentence, the owner's
- *   10 Aug 2026 decision for the read surfaces (`INV-ADDPAY-034`).
+ *   10 Aug 2026 decision for the read surfaces (`INV-ADDPAY-056`).
  *
  * Nothing leaks either way: both sit after the same 403, so only somebody
  * already entitled to the booking sees either answer, and that person learns

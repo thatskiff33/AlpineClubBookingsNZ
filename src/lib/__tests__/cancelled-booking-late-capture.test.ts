@@ -376,7 +376,7 @@ describe("reportWithheldLateCaptureRefund (#2774 — the fenced path)", () => {
   });
 
   it("sends the conflict alert and never the 'refunded automatically' one", async () => {
-    // Exactly one notification for the event (`INV-ADDPAY-037`), and sending the
+    // Exactly one notification for the event (`INV-ADDPAY-062`), and sending the
     // cheerful mail here would be the #2761 defect at the opposite polarity: a
     // subject asserting a refund that was withheld.
     await reportWithheldLateCaptureRefund({
@@ -464,7 +464,7 @@ describe("recordAutomaticLateCaptureRefund (#2773 — the record)", () => {
     /*
       The caller must answer 200 — the money is back with the member and a 500
       replays the refund path — so Stripe never redelivers and NOTHING else in the
-      tree ever writes that row. `INV-ADDPAY-037`'s second named exception: the audit
+      tree ever writes that row. `INV-ADDPAY-061`'s second named exception: the audit
       entry is the only surface a lost record appears on.
     */
     mocks.recordAutomaticCancelledBookingRefundTask.mockRejectedValueOnce(

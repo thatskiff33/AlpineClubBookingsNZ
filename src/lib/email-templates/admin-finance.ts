@@ -232,7 +232,7 @@ export function adminDuplicateCaptureRefundTemplate(data: {
  * outcome and there is usually nothing to do at all. `bookingDeleted` selects the
  * wording (the one-template-with-boolean precedent used by
  * `adminDuplicateCaptureRefundTemplate`), so there is still exactly ONE
- * notification for this event (`INV-ADDPAY-037`).
+ * notification for this event (`INV-ADDPAY-062`).
  *
  * No bearer token and no member address, so this is not sensitive-log material.
  */
