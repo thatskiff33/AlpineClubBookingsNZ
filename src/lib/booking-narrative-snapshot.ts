@@ -11,8 +11,11 @@
  * - `amountOwed`: what a pay step asks (`readBookingAmountOwed`,
  *   `INV-PAY-119`), unchanged: it sizes the pay link's card intent and the
  *   booking page's pay card.
- * - `booking`: the fields the narrative and `bookingPaymentTaken` read. The
- *   caller asks `bookingPaymentTaken` itself, once (ALP-941's census).
+ * - `booking`: the fields the narrative and `bookingPaymentTaken` read, its
+ *   status and review outcome and its cancellation's restore rows included,
+ *   so a cancellation landing between the page's own read and this one is
+ *   told whole. The caller asks `bookingPaymentTaken` itself, once (ALP-941's
+ *   census).
  * - `events`: the booking's durable lifecycle events, oldest first.
  *
  * It writes nothing, takes no lock and has no default client:
@@ -31,6 +34,11 @@ const narrativeMoneyBookingSelect = {
   checkOut: true,
   organiserSettled: true,
   parentBookingId: true,
+  adminReviewStatus: true,
+  adminReviewNotes: true,
+  adminReviewReason: true,
+  // The restore rows the Cancellation Outcome reads (`isCancellationCreditRestoreRow`).
+  creditsFromCancellation: { select: { amountCents: true, description: true, type: true, restoredFromBookingId: true } },
   payment: {
     select: {
       source: true,

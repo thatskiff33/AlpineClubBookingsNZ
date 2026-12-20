@@ -605,6 +605,11 @@ describe("the booking narrative's money facts come from one snapshot (#4069 stag
         expect(call, `${file}: ${call}`).toMatch(/,\s*tx\)$/);
       }
       expect(text, `${file} hands the narrative the cash cover`).toMatch(/\bcashCover: facts\.cashCover\b/);
+      // Nothing inside the snapshot reads through the module client beside it.
+      const opened = text.indexOf("withReadOnlySnapshot(prisma, async (tx) => {");
+      const body = text.slice(opened, text.indexOf("\n  });", opened));
+      expect(body.length, `${file}: the census found the snapshot's body`).toBeGreaterThan(100);
+      expect(body, `${file} reads through the module client inside its snapshot`).not.toMatch(/\bprisma\./);
     }
   });
 

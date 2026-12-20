@@ -622,6 +622,13 @@ describe("getPaymentLinkContext", () => {
       expect(context.payable).toBeNull();
     });
 
+    it("a booking deleted after the link was read is an invalid link (404), never a server error", async () => {
+      mockedFindUnique.mockResolvedValue(baseLink() as never);
+      vi.mocked(prisma.booking.findUnique).mockResolvedValue(null as never);
+
+      await expect(getPaymentLinkContext(RAW_TOKEN)).rejects.toMatchObject({ name: "PaymentLinkError", status: 404 });
+    });
+
     it("an organiser-paid joiner is never offered a payment for the organiser's money", async () => {
       mockedFindUnique.mockResolvedValue(baseLink({ booking: baseBooking({ status: BookingStatus.PAYMENT_PENDING }) }) as never);
       mockedCashCover.mockResolvedValue({ kind: "organiser_pays" });

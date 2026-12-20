@@ -5073,12 +5073,14 @@ One live answer per Stripe dashboard refund. Never by time and amount.
 - **The booking narrative says the money is in only where the cash cover
   says so** (#4069 stage 2). The booking page's headline and the public pay
   link's (`resolveBookingNarrative`) word a live or finished stay from
-  `readBookingCashCover`'s answer; the status says only whether the stay is
-  confirmed. `covered` is paid where a payment was taken (`CONFIRMED`
-  included, before its `PAID` flip), else nothing to pay. `owes` below the
-  pay step's figure is a balance quoting the cover's cents, never the price
-  again. `organiser_pays` asks the member for nothing. `unknown`, or no
-  answer, names no amount and never "paid".
+  `readBookingCashCover`'s answer. `covered` is paid on `PAID` or
+  `COMPLETED`, and on `CONFIRMED` where a payment was taken (a capture before
+  its `PAID` flip); otherwise nothing to pay. `owes` equal to the pay step's
+  figure (nothing held: both are `bookingAmountOwedCents` in one snapshot) is
+  payable on an unpaid status; any other `owes` is a balance quoting the
+  cover's cents, never the price again. `organiser_pays` asks the member for
+  nothing and never says confirmed. `unknown`, or no answer, names no amount
+  and never "paid".
 - **One snapshot.** Each loader reads the events, `readBookingAmountOwed`
   (`INV-PAY-119`, still the amount a pay step asks) and the cover through
   `readBookingNarrativeMoneyFacts` inside one `withReadOnlySnapshot`, with

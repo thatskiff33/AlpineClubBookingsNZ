@@ -55,7 +55,7 @@ import { buildCancelledPostPaymentNarrative, capacityRacePaidEvent, REBOOK_NEXT_
 import type { CardRefundState, CardShortfallTaskStatuses } from "@/lib/manual-refund-task-settlement-rules";
 import type { BookingCashCover } from "@/lib/booking-cash-evidence";
 import { DUPLICATE_STAY_BOOKING_STATUSES, isPaidLikeBookingStatus } from "@/lib/booking-status";
-import { balanceOwingNarrative, organiserPaysNarrative, paymentUnconfirmedNarrative } from "@/lib/booking-narrative-cash-cover";
+import { balanceOwingNarrative, narrativeStayConfirmed, organiserPaysNarrative, paymentUnconfirmedNarrative } from "@/lib/booking-narrative-cash-cover";
 
 export type BookingNarrativeState =
   | "payable"
@@ -506,8 +506,9 @@ export function resolveBookingNarrative({
   // for; AWAITING_REVIEW is handled above) is worded from that answer, never its
   // status. The status says only whether the stay is confirmed (beds held).
   if ((DUPLICATE_STAY_BOOKING_STATUSES as readonly string[]).includes(status)) {
-    const stayConfirmed = status === "CONFIRMED" || isPaidLikeBookingStatus(status);
+    const stayConfirmed = narrativeStayConfirmed(status);
     const range = dateRange(booking, format);
+    const onPayLink = link != null;
     switch (cashCover?.kind) {
       case "covered":
         // A CONFIRMED booking a capture has covered before its status catches up
@@ -517,14 +518,16 @@ export function resolveBookingNarrative({
           : buildPayableNarrative(booking, link, now, format, ownerCreditHidden, additionalCollectionPending, true);
       case "owes":
         // The whole amount owed, on an unpaid booking: the pay step's own figure.
+        // Equal exactly when no cash is held: both are `bookingAmountOwedCents`
+        // with the ledger's credit, read in this one snapshot (`INV-PAY-177`).
         return cashCover.cents === booking.amountOwed.owedCents && !isPaidLikeBookingStatus(status)
           ? buildPayableNarrative(booking, link, now, format, ownerCreditHidden, additionalCollectionPending)
-          : balanceOwingNarrative({ range, amount: formatCents(cashCover.cents, format), stayConfirmed, additionalCollectionPending });
+          : balanceOwingNarrative({ range, amount: formatCents(cashCover.cents, format), stayConfirmed, additionalCollectionPending, onPayLink });
       case "organiser_pays":
-        return organiserPaysNarrative({ range, stayConfirmed });
+        return organiserPaysNarrative({ range });
       case "unknown":
       case undefined:
-        return paymentUnconfirmedNarrative({ range, stayConfirmed });
+        return paymentUnconfirmedNarrative({ range, stayConfirmed, onPayLink });
     }
   }
 

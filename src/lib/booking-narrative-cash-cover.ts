@@ -13,21 +13,26 @@
  * - `payment_unconfirmed`: the records cannot prove the figure (owner decision
  *   3, 16 Oct 2026): no amount and never "paid".
  *
- * `stayConfirmed` is the lifecycle fact (the beds are held: `CONFIRMED`, or
- * `PAID` or `COMPLETED`), said only where it is true. It says nothing about
- * money.
+ * `stayConfirmed` (`narrativeStayConfirmed`) is the lifecycle fact the
+ * narrative has always said of a `CONFIRMED`, `PAID` or `COMPLETED` booking:
+ * the stay is confirmed. It says nothing about money. `onPayLink` picks the
+ * next step: the pay link points the reader to the booking and the club, the
+ * booking page (already open) to the club.
  */
 import type { BookingNarrative } from "@/lib/booking-narrative";
+import { isPaidLikeBookingStatus } from "@/lib/booking-status";
 
-/** Where to look next. The pay link is opened without an account, so it points at the club too. */
-const UNCONFIRMED_NEXT_STEP =
-  "To see whether anything is still to pay on this booking, open it from your account or contact the club.";
+/** Whether the narrative says "your stay is confirmed" of this status. One rule for the narrative and the booking page's banner. */
+export function narrativeStayConfirmed(status: string): boolean {
+  return status === "CONFIRMED" || isPaidLikeBookingStatus(status);
+}
 
 export function balanceOwingNarrative(args: {
   range: string;
   amount: string;
   stayConfirmed: boolean;
   additionalCollectionPending: boolean;
+  onPayLink: boolean;
 }): BookingNarrative {
   const { range, amount } = args;
   return {
@@ -38,28 +43,35 @@ export function balanceOwingNarrative(args: {
       : `Your booking for ${range} has ${amount} still to pay.`,
     nextStep: args.additionalCollectionPending
       ? "See the additional-payment information below."
-      : "Open the booking from your account to see how to pay it, or contact the club if something looks wrong.",
+      : args.onPayLink
+        ? "Open the booking from your account to see how to pay it, or contact the club if something looks wrong."
+        : "Contact the club to arrange paying it, or if something looks wrong.",
   };
 }
 
-export function organiserPaysNarrative(args: { range: string; stayConfirmed: boolean }): BookingNarrative {
+/**
+ * Never "confirmed": before the organiser pays, the group's beds can still be
+ * released if the settlement lapses (`INV-PAY-032`), and the answer cannot
+ * tell that apart from a rise after the settle.
+ */
+export function organiserPaysNarrative(args: { range: string }): BookingNarrative {
   return {
     state: "organiser_pays",
     headline: "Your group organiser pays",
-    message: args.stayConfirmed
-      ? `Your stay from ${args.range} is confirmed. Your group organiser pays for it, so there is nothing for you to pay.`
-      : `Your group organiser pays for your stay from ${args.range}, so there is nothing for you to pay.`,
+    message: `Your group organiser pays for your stay from ${args.range}, so there is nothing for you to pay.`,
     nextStep: "If you have a question about the cost, ask your group organiser.",
   };
 }
 
-export function paymentUnconfirmedNarrative(args: { range: string; stayConfirmed: boolean }): BookingNarrative {
+export function paymentUnconfirmedNarrative(args: { range: string; stayConfirmed: boolean; onPayLink: boolean }): BookingNarrative {
   return {
     state: "payment_unconfirmed",
     headline: args.stayConfirmed ? "Booking confirmed" : "Your booking",
     message: args.stayConfirmed
       ? `Your stay from ${args.range} is confirmed. We can't show what is still to pay on it here.`
       : `We can't show what is still to pay on your booking for ${args.range} here.`,
-    nextStep: UNCONFIRMED_NEXT_STEP,
+    nextStep: args.onPayLink
+      ? "To see whether anything is still to pay on this booking, open it from your account or contact the club."
+      : "Contact the club to find out whether anything is still to pay on it.",
   };
 }

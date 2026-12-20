@@ -143,11 +143,22 @@ describe("the booking narrative reads the cash cover, never the status (#4069 st
     }
   });
 
-  it("says the stay is confirmed only where the status confirms it", () => {
+  it("says the stay is confirmed only where the status confirms it, and never of an organiser-paid stay", () => {
     for (const status of LIVE_STATUSES) {
-      for (const cover of [OWES_PART, ORGANISER_PAYS, UNKNOWN]) {
+      for (const cover of [OWES_PART, UNKNOWN]) {
         expect(narrate(status, cover).message.includes("is confirmed"), `${status} ${cover.kind}`).toBe(CONFIRMED_STAY.includes(status));
       }
+      // Before the organiser pays, the group's beds can still be released (INV-PAY-032).
+      expect(narrate(status, ORGANISER_PAYS).message, status).not.toContain("confirmed");
+    }
+  });
+
+  it("points the booking page at the club and the pay link at the booking, never back at the page it is on", () => {
+    const LINK = { expiresAt: new Date("2099-01-01T00:00:00.000Z"), usedAt: null, revokedAt: null };
+    for (const cover of [OWES_PART, UNKNOWN]) {
+      expect(narrate("PAID", cover).nextStep, cover.kind).toMatch(/^Contact the club/);
+      expect(narrate("PAID", cover).nextStep, cover.kind).not.toMatch(/open (?:it|the booking) from your account/i);
+      expect(narrate("PAID", cover, { link: LINK }).nextStep, cover.kind).toMatch(/from your account/);
     }
   });
 
@@ -156,7 +167,7 @@ describe("the booking narrative reads the cash cover, never the status (#4069 st
       for (const cover of [UNKNOWN, null]) {
         const result = narrate(status, cover, { paymentTaken: { amountCents: PRICE }, events: [PAID_EVENT] });
         expect(text(result), status).not.toMatch(/\$|\bpaid\b|payment received|nothing to pay|is due/i);
-        expect(result.nextStep).toMatch(/contact the club/);
+        expect(result.nextStep).toMatch(/contact the club/i);
       }
     }
   });

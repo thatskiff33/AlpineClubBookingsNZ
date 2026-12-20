@@ -345,14 +345,16 @@ reverts alone.
 2. **Booking narrative** (booking page, public pay link; built,
    `INV-PAY-177`). Both loaders read the events, the pay step's amount
    (`readBookingAmountOwed`, unchanged) and the cover in one snapshot
-   (`booking-narrative-snapshot.ts`). The status says only whether the stay
-   is confirmed. `covered` reads paid where a payment was taken, `CONFIRMED`
-   included, else nothing to pay; `owes` below the pay step's figure reads
-   "Balance to pay" with the cover's cents; `organiser_pays` and `unknown`
-   have their own neutral wording, with no amount. The pay link offers a
-   payment only in the `payable` state. Until stage 3 the booking page's pay
-   card still follows status, so it can disagree with a "Balance to pay" or
-   "Your group organiser pays" headline. `bookingPaymentTaken` (ALP-941)
+   (`booking-narrative-snapshot.ts`). `covered` reads paid on `PAID` or
+   `COMPLETED`, and on `CONFIRMED` where a payment was taken; otherwise
+   nothing to pay. `owes` equal to the pay step's figure is payable on an
+   unpaid status; any other `owes` reads "Balance to pay" with the cover's
+   cents. `organiser_pays` and `unknown` have their own neutral wording, with
+   no amount. The pay link offers a payment only in the `payable` state.
+   Until stage 3 the booking page's "Payment required" card still follows
+   status, so beside a "Balance to pay", "Your group organiser pays", "We
+   can't show what is still to pay" or (a capture before the `PAID` flip)
+   "Payment received" headline it can still ask for the full amount. `bookingPaymentTaken` (ALP-941)
    stays: it asks whether money was ever taken, gross, which a cancelled
    booking's sentence needs and the cover, answering `unknown` there, cannot
    give.

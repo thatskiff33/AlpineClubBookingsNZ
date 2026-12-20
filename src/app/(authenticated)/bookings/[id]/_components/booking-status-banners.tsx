@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { BoundClubFormat } from "@/lib/club-format-bound";
 import type { BookingNarrativeState } from "@/lib/booking-narrative";
-import { isPaidLikeBookingStatus } from "@/lib/booking-status";
+import { narrativeStayConfirmed } from "@/lib/booking-narrative-cash-cover";
 import { resolveCreditElectionNoticeAudience } from "@/lib/booking-credit-election";
 import type { BookingDetailRecord } from "../_lib/load-booking-detail";
 import type { BoundClubTime } from "@/lib/club-time";
@@ -87,11 +87,12 @@ export function BookingStatusBanners({
   // #4069 stage 2: a viewer without the owner's money view (a linked guest) is
   // told no money state. The cash cover, not the status, now picks the state, so
   // `paid` is reachable from CONFIRMED as well as PAID or COMPLETED; the
-  // neutral "confirmed" wording is said only of a stay whose status confirms it,
-  // and otherwise the banner is left out.
+  // neutral "confirmed" wording is said only where the narrative would say it
+  // (`narrativeStayConfirmed`, never of an organiser-paid stay), and otherwise
+  // the banner is left out.
   const neutralFinancialNarrative =
     !viewer.canSeeOwnerCredit && OWNER_MONEY_NARRATIVE_STATES.has(bookingNarrative.state);
-  const stayConfirmed = booking.status === "CONFIRMED" || isPaidLikeBookingStatus(booking.status);
+  const stayConfirmed = narrativeStayConfirmed(booking.status) && bookingNarrative.state !== "organiser_pays";
   const { paymentRequiredDescription } = messages;
   return (
     <>

@@ -380,3 +380,44 @@ describe("booking page history narrative reads its money facts in one snapshot (
     expect(narrative.message).not.toContain("$225.00");
   });
 });
+
+/*
+  #4069 stage 2, concurrency review: a cancellation landing between the page's
+  own read and the narrative's snapshot is told whole, from the snapshot - its
+  status, review outcome and restore rows together - never a CANCELLED status
+  beside the stale record's "no restore".
+*/
+describe("booking page history narrative tells a cancellation from its snapshot alone (#4069 stage 2)", () => {
+  it("a credit-paid booking cancelled after the page's read says its credit came back", async () => {
+    ledgerCredit(20000);
+    const record = bookingWith(null);
+    const cancelled = {
+      ...(record as object),
+      status: "CANCELLED",
+      creditsFromCancellation: [{ type: "CANCELLATION_REFUND", amountCents: 20000, description: null, restoredFromBookingId: "booking-1" }],
+    };
+    mocks.bookingEvents.mockResolvedValue([
+      { type: BookingEventType.CANCELLED, occurredAt: new Date("2026-07-02T00:00:00.000Z"), amountCents: 0, reason: null, snapshot: null },
+    ]);
+    mocks.bookingRow.mockResolvedValue(cancelled);
+
+    const history = await loadBookingDetailHistory({ booking: record, club: CLUB, viewer: OWNER as never, format: CLUB_FORMAT_TEST });
+
+    expect(history.bookingNarrative.state).toBe("cancelled_pre_payment");
+    expect(history.bookingNarrative.message).toContain("The account credit used for it was returned to the member's account.");
+  });
+
+  it("a request rejected after the page's read is told as declined, with the officer's reason", async () => {
+    const record = bookingWith(null);
+    mocks.bookingRow.mockResolvedValue({
+      ...(record as object),
+      status: "CANCELLED",
+      adminReviewStatus: "REJECTED",
+      adminReviewNotes: "No adult in the party",
+    });
+
+    const history = await loadBookingDetailHistory({ booking: record, club: CLUB, viewer: OWNER as never, format: CLUB_FORMAT_TEST });
+
+    expect(history.bookingNarrative).toMatchObject({ state: "declined", message: "This booking request was declined: No adult in the party" });
+  });
+});

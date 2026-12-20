@@ -74,11 +74,16 @@ describe("the booking page banner for each cash-cover state (#4069 stage 2)", ()
   });
 
   it("a linked guest reads a confirmed stay's money state as only 'confirmed'", () => {
-    for (const cover of [{ kind: "owes", cents: 1200 }, { kind: "organiser_pays" }, { kind: "unknown", reason: "legacy-history" }] as const) {
+    for (const cover of [{ kind: "owes", cents: 1200 }, { kind: "unknown", reason: "legacy-history" }] as const) {
       const { html } = render("CONFIRMED", cover, false);
       expect(html, cover.kind).toContain("This stay is confirmed.");
       expect(html, cover.kind).not.toMatch(/\$|organiser|still to pay/);
     }
+  });
+
+  it("an organiser-paid stay is never called confirmed, to the owner or a linked guest", () => {
+    expect(render("CONFIRMED", { kind: "organiser_pays" }).html).not.toContain("confirmed");
+    expect(render("CONFIRMED", { kind: "organiser_pays" }, false).html).not.toMatch(/confirmed|organiser|\$/);
   });
 
   it("a linked guest is shown no money banner, and no false 'confirmed', on a booking not yet confirmed", () => {

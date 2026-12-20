@@ -22,7 +22,7 @@ import { bindClubTime } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import logger from "@/lib/logger";
 import { loadEffectiveModuleFlags } from "@/lib/module-settings";
-import { isPaidLikeStatus, loadPaymentLinkRecord } from "@/lib/payment-link";
+import { INVALID_LINK_MESSAGE, isPaidLikeStatus, loadPaymentLinkRecord, PaymentLinkError } from "@/lib/payment-link";
 import { bookingPaymentTaken } from "@/lib/payment-net-collected";
 import { cancellationCreditRestoreWhere } from "@/lib/member-credit-booking-rows";
 import { prisma } from "@/lib/prisma";
@@ -112,7 +112,8 @@ export async function getPaymentLinkContext(
   // and quotes `dueCents`); the payable figure below is the unfloored `owedCents`.
   const snapshot = await withReadOnlySnapshot(prisma, async (tx) => {
     const facts = await readBookingNarrativeMoneyFacts(tx, booking.id);
-    if (!facts) throw new Error(`Booking ${booking.id} vanished while its payment link was read`);
+    // Gone since the link was read (a draft deleted): an invalid link, as before it.
+    if (!facts) throw new PaymentLinkError(INVALID_LINK_MESSAGE, 404);
     const cancelled = facts.booking.status === BookingStatus.CANCELLED;
     return {
       facts,
@@ -153,9 +154,9 @@ export async function getPaymentLinkContext(
       checkIn: facts.booking.checkIn,
       checkOut: facts.booking.checkOut,
       firstName: bookingOwner(booking).member.firstName,
-      adminReviewStatus: booking.adminReviewStatus,
-      adminReviewNotes: booking.adminReviewNotes,
-      adminReviewReason: booking.adminReviewReason,
+      adminReviewStatus: facts.booking.adminReviewStatus,
+      adminReviewNotes: facts.booking.adminReviewNotes,
+      adminReviewReason: facts.booking.adminReviewReason,
     },
     events: facts.events.map(
       (event): NarrativeEvent => ({

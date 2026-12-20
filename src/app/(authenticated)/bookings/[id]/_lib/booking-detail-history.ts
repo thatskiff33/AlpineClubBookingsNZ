@@ -1,3 +1,4 @@
+import { notFound } from "next/navigation";
 import { additionalAskCause } from "@/lib/additional-ask-cause";
 import { bookingOwner } from "@/lib/booking-owner";
 import { prisma } from "@/lib/prisma";
@@ -114,7 +115,8 @@ export async function loadBookingDetailHistory({
   */
   const { facts, cardShortfallStatuses, cancelledCardRefund } = await withReadOnlySnapshot(prisma, async (tx) => {
     const read = await readBookingNarrativeMoneyFacts(tx, booking.id);
-    if (!read) throw new Error(`Booking ${booking.id} vanished while its history was read`);
+    // Gone since the page read it (a draft deleted): not found, as a fresh load would say.
+    if (!read) notFound();
     const cancelled = read.booking.status === "CANCELLED";
     return {
       facts: read,
@@ -150,8 +152,10 @@ export async function loadBookingDetailHistory({
     cashCover: facts.cashCover,
     // This page shows the Cancellation Outcome beside the headline.
     cancellationDetailsShown: true,
-    // ALP-1001: the restored figure the Cancellation Outcome card shows.
-    cancellationRestoredCreditCents: getCancellationSettlementBreakdown(0, booking.creditsFromCancellation)
+    // ALP-1001: the restored figure the Cancellation Outcome card shows, by its
+    // rule, from the snapshot's rows, so a cancellation landing after the page's
+    // own read is never told with no restore.
+    cancellationRestoredCreditCents: getCancellationSettlementBreakdown(0, facts.booking.creditsFromCancellation)
       .restoredAppliedCreditCents,
     cardShortfallStatuses,
     additionalCollectionPending,
@@ -163,9 +167,9 @@ export async function loadBookingDetailHistory({
       checkIn: facts.booking.checkIn,
       checkOut: facts.booking.checkOut,
       firstName: bookingOwner(booking).member.firstName,
-      adminReviewStatus: booking.adminReviewStatus,
-      adminReviewNotes: booking.adminReviewNotes,
-      adminReviewReason: booking.adminReviewReason,
+      adminReviewStatus: facts.booking.adminReviewStatus,
+      adminReviewNotes: facts.booking.adminReviewNotes,
+      adminReviewReason: facts.booking.adminReviewReason,
     },
     events: narrativeEvents,
   }, format);
