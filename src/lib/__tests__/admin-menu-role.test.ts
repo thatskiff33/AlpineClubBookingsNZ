@@ -12,9 +12,11 @@ import { MODULE_KEYS } from "@/config/modules";
 import type { FeatureFlags } from "@/config/schema";
 import { DEFAULT_ACCESS_ROLE_DEFINITIONS } from "@/lib/access-role-definitions";
 import type { PrivilegeCheckInput } from "@/lib/access-roles";
-import { ADMIN_HUBS } from "@/lib/admin-hubs";
+import { ADMIN_HUBS, ADMIN_MENU_DESTINATIONS } from "@/lib/admin-hubs";
 import { hubMenuModel } from "@/lib/admin-hub-menu";
 import {
+  ADMIN_PERMISSION_AREAS,
+  canOpenAdminPathWithMatrix,
   emptyAdminPermissionMatrix,
   getAdminPermissionMatrix,
   type AdminPermissionMatrix,
@@ -259,5 +261,88 @@ describe("no choice, a stale choice, and a Full Admin's cookie", () => {
     );
     expect(labels(menu.hubKeys)).toEqual(SEEDED_ROLE_HUB_LABELS.ADMIN);
     expect(menu.selected).toBeNull();
+  });
+});
+
+/**
+ * A view-only matrix takes the menu's view branch, which must list exactly the
+ * hubs the admission rule opens a destination in (`INV-SSOT`). The menu leaves
+ * out `any-admin` and `fullAdminOnly` pages on purpose; nothing else differs.
+ */
+describe("view-only menu equals the admission rule", () => {
+  function admittedHubs(matrix: AdminPermissionMatrix): string[] {
+    const keys = new Set<string>();
+    for (const { page, href } of ADMIN_MENU_DESTINATIONS) {
+      if (page.fullAdminOnly || page.admission === "any-admin") continue;
+      if (canOpenAdminPathWithMatrix(matrix, href)) keys.add(page.hub);
+    }
+    return ADMIN_HUBS.map((hub) => hub.key).filter((key) => keys.has(key));
+  }
+
+  function viewOnly(matrix: AdminPermissionMatrix): AdminPermissionMatrix {
+    const copy = { ...matrix };
+    for (const { key } of ADMIN_PERMISSION_AREAS) {
+      if (copy[key] === "edit") copy[key] = "view";
+    }
+    return copy;
+  }
+
+  // Every matrix whose areas are each none or view: 2^7 grids.
+  function noneOrViewGrids(): AdminPermissionMatrix[] {
+    const areas = ADMIN_PERMISSION_AREAS.map((area) => area.key);
+    const grids: AdminPermissionMatrix[] = [];
+    for (let bits = 0; bits < 2 ** areas.length; bits++) {
+      const matrix = emptyAdminPermissionMatrix();
+      areas.forEach((area, index) => {
+        if (bits & (1 << index)) matrix[area] = "view";
+      });
+      grids.push(matrix);
+    }
+    return grids;
+  }
+
+  it.each([
+    ...DEFAULT_ACCESS_ROLE_DEFINITIONS.map((definition) => definition.systemRole),
+    "ADMIN",
+  ])("matches for %s with every edit downgraded to view", (systemRole) => {
+    const definition = DEFAULT_ACCESS_ROLE_DEFINITIONS.find(
+      (row) => row.systemRole === systemRole,
+    );
+    const matrix = viewOnly(
+      getAdminPermissionMatrix(
+        memberWith([
+          definition
+            ? { role: definition.systemRole, roleDefinition: definition }
+            : { role: systemRole },
+        ]),
+      ),
+    );
+    expect(hubsForRoleMatrix(matrix)).toEqual(admittedHubs(matrix));
+  });
+
+  it("matches for every none-or-view grid", () => {
+    const grids = noneOrViewGrids();
+    expect(grids).toHaveLength(2 ** ADMIN_PERMISSION_AREAS.length);
+    for (const matrix of grids) {
+      expect(hubsForRoleMatrix(matrix), JSON.stringify(matrix)).toEqual(
+        admittedHubs(matrix),
+      );
+    }
+  });
+
+  it("is not blind: every hub with a counted page shows for some grid, and a content viewer sees no system or settings hub", () => {
+    const counted = new Set(
+      ADMIN_MENU_DESTINATIONS.filter(
+        ({ page }) => !page.fullAdminOnly && page.admission !== "any-admin",
+      ).map(({ page }) => page.hub),
+    );
+    const shown = new Set(noneOrViewGrids().flatMap((grid) => [...hubsForRoleMatrix(grid)]));
+    expect([...counted].sort()).toEqual([...shown].sort());
+
+    const contentOnly = { ...emptyAdminPermissionMatrix(), content: "view" as const };
+    const hubs = hubsForRoleMatrix(contentOnly);
+    expect(hubs).not.toContain("system");
+    expect(hubs).not.toContain("settings");
+    expect(hubs).toEqual(admittedHubs(contentOnly));
   });
 });
