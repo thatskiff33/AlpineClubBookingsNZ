@@ -2125,7 +2125,7 @@ export async function holdBookingRequestSlots(input: {
     // booking that has just RESTORED cover would leave a critical incident standing,
     // or one that removed it would leave the owner un-notified. Best-effort and
     // scoped to this booking's owner; the cron sweep is the authority on completion.
-    await settleHostingCoverageAfterCommit({ bookingId: booking.id });
+    await settleHostingCoverageAfterCommit({ bookingId: booking.id, yearEndMonth });
 
     // MG4-D-b (#2309), AFTER the commit and outside the capacity lock: no
     // provider call may sit inside a booking transaction. The dispatcher is

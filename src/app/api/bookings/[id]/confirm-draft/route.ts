@@ -387,7 +387,7 @@ export async function POST(
   }
 
   // #2576 §7/§9: drain what the confirmation queued, now that it has committed.
-  await settleHostingCoverageAfterCommit({ bookingId: id });
+  await settleHostingCoverageAfterCommit({ bookingId: id, yearEndMonth });
 
   // Fire-and-forget: confirmation email + Xero invoice
   sendBookingConfirmedEmail(

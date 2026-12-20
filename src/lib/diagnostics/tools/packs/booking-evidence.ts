@@ -194,7 +194,7 @@ import { getInductionStatusForMember } from "@/lib/induction";
 import { asClubTimeZone } from "@/lib/club-time";
 import { adminHref } from "@/lib/admin-hubs";
 import { CLUB_TIME_SETTINGS_ID } from "@/lib/club-time-zone";
-import { clubSeasonYear, seasonYearOfStoredDate, type ClubSeason } from "@/lib/financial-year";
+import { clubCurrentSeasonUnder, clubSeasonOfStoredDateUnder, type ClubSeason } from "@/lib/financial-year";
 import { getStoredFinancialYearResolution } from "@/lib/financial-year-server";
 import type { SubscriptionLockoutMode } from "@/lib/membership-lockout-settings";
 import { peekSubscriptionLockoutModeStrict } from "@/lib/member-subscription-eligibility";
@@ -476,8 +476,7 @@ async function resolveStoredNightSeason(
   date: Date,
   tx: Prisma.TransactionClient,
 ): Promise<ClubSeason> {
-  const yearEndMonth = await requireStoredYearEndMonth(tx);
-  return { seasonYear: seasonYearOfStoredDate(date, yearEndMonth), yearEndMonth };
+  return clubSeasonOfStoredDateUnder(date, await requireStoredYearEndMonth(tx));
 }
 
 /**
@@ -548,7 +547,7 @@ async function resolveStoredClubSeason(
     requireStoredYearEndMonth(tx),
     requireStoredClubTimeZone(tx),
   ]);
-  return { seasonYear: clubSeasonYear(zone, undefined, yearEndMonth), yearEndMonth };
+  return clubCurrentSeasonUnder(zone, undefined, yearEndMonth);
 }
 
 /**

@@ -5130,11 +5130,15 @@ and no generation, held until the next refresh. That residual is single-request
 and pre-existing; the counter's job is to stop a stale answer being **repeated**
 for a whole TTL.
 
-**Do not read that module global to decide anything on a background path
-(#3116).** `financial-year.ts`'s cached year-end is written only by
-`refreshFinancialYearConfig`, and nothing on the Xero cron, the outbox worker or
-any other non-request path calls it — so on those paths it is the March default
-whatever the club has configured. Two places got that wrong and both are fixed:
+**Do not read that module global to decide anything (#3116, #5604).**
+`financial-year.ts`'s cached year-end is written only by
+`refreshFinancialYearConfig`, and a process that has not called it yet holds the
+March default whatever the club has configured. Background paths that need the
+month (the membership sweep, the invoice and credit-note writers, the inbound
+Xero handlers, the payment and settlement crons) now call
+`refreshFinancialYearConfig()` once per run and pass the month on, and since
+#5604 lint and a census ban reading the cache outside the admin layout's
+bounded-wait fallback. Two places once got that wrong and both are fixed:
 the membership sweep, which used it to decide **which season a Xero invoice
 falls in** (and to bound the invoice query it sends), and four invoice and
 credit-note descriptions, which used it to **name** the season. The sweep's

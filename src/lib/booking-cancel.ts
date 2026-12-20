@@ -274,8 +274,9 @@ export async function cancelBooking(
     sessionUserRole !== "ADMIN" && !(options.hasBookingsEditAccess ?? false)
       ? true
       : options.notifyMember !== false;
+  const yearEndMonth = await clubFinancialYearEndMonth(); // #5604: once, before any transaction, for every step
   const result = await performBookingCancellation(
-    bookingId,
+    yearEndMonth, bookingId,
     sessionUserId,
     sessionUserRole,
     ipAddress,
@@ -310,7 +311,7 @@ export async function cancelBooking(
       bookingId,
       sessionUserId,
       ipAddress,
-      format,
+      format, yearEndMonth,
     ).catch((err) =>
       logger.error(
         { err, bookingId },
@@ -324,7 +325,7 @@ export async function cancelBooking(
     // it. This is the "immediate re-evaluation" half: re-read the now-committed
     // facts, open or resolve the incident, and notify the owner once. Best-effort —
     // the cancellation is done, and the cron sweep is the authority on completion.
-    await settleHostingCoverageAfterCommit({ bookingId });
+    await settleHostingCoverageAfterCommit({ bookingId, yearEndMonth });
   }
 
   return result;
@@ -484,7 +485,7 @@ async function cancelLinkedProvisionalChildBookings(
 }
 
 async function performBookingCancellation(
-  bookingId: string,
+  yearEndMonth: number, bookingId: string, // #5604: the month cancelBooking resolved first
   sessionUserId: string,
   sessionUserRole: string,
   ipAddress: string,
@@ -531,7 +532,6 @@ async function performBookingCancellation(
   // #4627: the journal's posting context, resolved here for the same reason
   // and on the same zone, so the cancellation has one club day.
   const journal = await resolveBookingMoneyPostingContext({ zone: clubZone });
-  const yearEndMonth = await clubFinancialYearEndMonth(); // #5604: hosting's seasons, likewise
   const booking = await prisma.booking.findUnique({
     where: { id: bookingId },
     include: {

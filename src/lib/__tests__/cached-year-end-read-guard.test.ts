@@ -38,6 +38,16 @@ const EXCEPTION_FILE = "src/lib/financial-year-server.ts";
 const EXCEPTION_FUNCTION = "clubFinancialYearEndMonthForLayout";
 /** Its timeout branch and its rejection branch; a third read is a new reader. */
 const EXCEPTION_READS = 2;
+/** The one production caller of the exception: the admin layout. */
+const LAYOUT_FILE = "src/app/(admin)/layout.tsx";
+/** The cache variable, and the only functions that may touch it. */
+const CACHE_FILE = "src/lib/financial-year.ts";
+const CACHE_VARIABLE = "cachedYearEndMonth";
+const CACHE_ACCESSORS = [
+  "getFinancialYearEndMonth",
+  "setFinancialYearEndMonth",
+  "__setFinancialYearEndMonthForTesting",
+] as const;
 
 const VIOLATION = `
 import { getFinancialYearEndMonth } from "@/lib/financial-year";
@@ -188,8 +198,11 @@ function enclosingFunction(node: ts.Node): string | null {
  * of a local binding, hands the reader on under a name lint cannot see. Only the
  * import itself and the reader's own declaration are not uses.
  */
-function cachedReads(code: string, file: string): CachedRead[] {
-  const names: readonly string[] = CACHED_YEAR_END_READERS;
+function cachedReads(
+  code: string,
+  file: string,
+  names: readonly string[] = CACHED_YEAR_END_READERS,
+): CachedRead[] {
   const source = ts.createSourceFile(
     file,
     code,
@@ -311,4 +324,49 @@ describe("the census: only the admin layout's bounded wait reads the cache", () 
         "only. A different count means a reader was added or the exception moved.",
     ).toHaveLength(EXCEPTION_READS);
   });
+});
+
+describe("the census: the exception's reach and the cache's own module", () => {
+  const production = () =>
+    ["src", "scripts", "prisma"].flatMap((root) => walk(path.join(ROOT, root)));
+
+  it("only the admin layout calls the bounded layout wait", () => {
+    const uses = production().flatMap((file) =>
+      cachedReads(fs.readFileSync(path.join(ROOT, file), "utf8"), file, [EXCEPTION_FUNCTION]),
+    );
+    expect(
+      uses.filter((use) => use.file !== LAYOUT_FILE),
+      `${EXCEPTION_FUNCTION} may draw one admin page from a stale month, so it ` +
+        "is for the admin layout alone; a route or job deciding money resolves " +
+        "the month with `clubFinancialYearEndMonth()` and waits for it.",
+    ).toEqual([]);
+    // NOT VACUOUS: the layout really does call it.
+    expect(uses.filter((use) => use.file === LAYOUT_FILE).length).toBeGreaterThan(0);
+  }, 120_000);
+
+  it("touches the cache variable only in its declaration and three accessors", () => {
+    const uses = cachedReads(
+      fs.readFileSync(path.join(ROOT, CACHE_FILE), "utf8"),
+      CACHE_FILE,
+      [CACHE_VARIABLE],
+    );
+    const outside = uses.filter(
+      (use) => !(CACHE_ACCESSORS as readonly string[]).includes(use.enclosing ?? ""),
+    );
+    expect(
+      outside,
+      `${CACHE_VARIABLE} is the process cache (#5604). Only its declaration and ` +
+        `${CACHE_ACCESSORS.join(", ")} may touch it; anything else reading it is a ` +
+        "new cached reader the lint arm does not know by name.",
+    ).toEqual([]);
+    // Every accessor still touches it, so the list cannot go stale unnoticed.
+    expect(new Set(uses.map((use) => use.enclosing))).toEqual(new Set(CACHE_ACCESSORS));
+    // And no other module can see it.
+    const elsewhere = production().filter(
+      (file) =>
+        file !== CACHE_FILE &&
+        cachedReads(fs.readFileSync(path.join(ROOT, file), "utf8"), file, [CACHE_VARIABLE]).length > 0,
+    );
+    expect(elsewhere).toEqual([]);
+  }, 120_000);
 });

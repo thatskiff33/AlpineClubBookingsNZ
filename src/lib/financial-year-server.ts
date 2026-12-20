@@ -19,9 +19,9 @@ import { isConnectedTenant, readXeroConnection } from "@/lib/xero-connection";
 import type { ClubClock, ClubTimeZone } from "@/lib/club-time";
 import {
   DEFAULT_FINANCIAL_YEAR_END_MONTH,
-  clubSeasonYear,
+  clubCurrentSeasonUnder,
+  clubSeasonOfStoredDateUnder,
   getFinancialYearEndMonth,
-  seasonYearOfStoredDate,
   setFinancialYearEndMonth,
   type ClubSeason,
 } from "@/lib/financial-year";
@@ -135,8 +135,7 @@ export async function clubCurrentSeason(
   zone: ClubTimeZone,
   clock?: ClubClock,
 ): Promise<ClubSeason> {
-  const yearEndMonth = await clubFinancialYearEndMonth();
-  return { seasonYear: clubSeasonYear(zone, clock, yearEndMonth), yearEndMonth };
+  return clubCurrentSeasonUnder(zone, clock, await clubFinancialYearEndMonth());
 }
 
 /**
@@ -148,8 +147,7 @@ export async function clubCurrentSeason(
 export async function clubSeasonOfStoredDate(
   value: Date,
 ): Promise<ClubSeason> {
-  const yearEndMonth = await clubFinancialYearEndMonth();
-  return { seasonYear: seasonYearOfStoredDate(value, yearEndMonth), yearEndMonth };
+  return clubSeasonOfStoredDateUnder(value, await clubFinancialYearEndMonth());
 }
 
 /**

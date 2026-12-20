@@ -410,8 +410,10 @@ export async function releaseExpiredInternetBankingHolds(
   const clubToday = await clubTodayForStartedStay(now);
   // #4627: the journal's posting context, likewise one read outside every transaction.
   const journal = await resolveBookingMoneyPostingContext();
-  // #5604: the year-end the hosting review dates seasons under, likewise.
-  const yearEndMonth = await refreshFinancialYearConfig();
+  // #5604: the year-end the hosting review dates seasons under, likewise once per
+  // run and outside every transaction, but lazily at the first release, so a run
+  // with nothing to release waits on no year-end (and no Xero) read.
+  let yearEndMonth: number | undefined;
 
   // #3643: only a booking the release could act on is asked about — one no
   // longer CONFIRMED is skipped by the transaction's guard set, and an alert
@@ -468,7 +470,7 @@ export async function releaseExpiredInternetBankingHolds(
         clubToday,
         format,
         journal,
-        yearEndMonth,
+        (yearEndMonth ??= await refreshFinancialYearConfig()),
       );
     } catch (err) {
       // One poisoned candidate must not starve the rest of the queue: its

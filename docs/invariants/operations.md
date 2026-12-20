@@ -206,10 +206,10 @@ rules first written here. #2765 extended it with the measured-audience half.
   this in two ways. Three families take a trailing `db` that an in-transaction
   caller MUST supply: `validateMinimumStay` (`booking-policies.ts`),
   `loadAdultMemberHostingPolicy` (`adult-member-hosting-review.ts`), and the
-  three cancellation and non-member-hold readers in `cancellation.ts`. Three more
-  cannot take one - the subscription-lockout mode, the club timezone, and (since
-  #3232) the club's Xero lock dates, which are not a database read at all but an
-  outbound HTTPS request with a possible OAuth refresh - and are
+  three cancellation and non-member-hold readers in `cancellation.ts`. Four more
+  cannot take one - the subscription-lockout mode, the club timezone, its
+  financial year-end (#5604) and (since #3232) its Xero lock dates, an outbound
+  HTTPS request with a possible OAuth refresh - and are
   resolved before the transaction opens and passed in as a value instead. A
   transaction-AWARE service is the trap here, and it caught this repository twice:
   code above its `withOptionalTransaction` call READS as "before the transaction"

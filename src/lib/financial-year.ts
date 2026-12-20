@@ -184,6 +184,11 @@ export function seasonYearOfStoredDate(
  */
 export type ClubSeason = { seasonYear: number; yearEndMonth: number };
 
+/** The {@link ClubSeason} a stored `@db.Date` day falls in, under a resolved year-end. */
+export function clubSeasonOfStoredDateUnder(value: Date, yearEndMonth: number): ClubSeason {
+  return { seasonYear: seasonYearOfStoredDate(value, yearEndMonth), yearEndMonth };
+}
+
 /**
  * THE CLUB'S CURRENT SEASON YEAR. Needs the club's PERSISTED zone
  * (`INV-CONFIG-002`), because "what season is it now" is a club business decision
@@ -209,6 +214,15 @@ export function clubSeasonYear(
   yearEndMonth: number,
 ): number {
   return seasonYearOfCalendarDate(clubToday(zone, clock), yearEndMonth);
+}
+
+/** {@link clubSeasonYear} as a {@link ClubSeason}, under a resolved year-end. */
+export function clubCurrentSeasonUnder(
+  zone: ClubTimeZone,
+  clock: ClubClock | undefined,
+  yearEndMonth: number,
+): ClubSeason {
+  return { seasonYear: clubSeasonYear(zone, clock, yearEndMonth), yearEndMonth };
 }
 
 // test seam

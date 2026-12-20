@@ -1334,7 +1334,7 @@ export async function modifyBookingDates({
   // #2576 §7/§8: drain the bounded re-evaluation this edit committed, if any, now
   // that the dates really are what the queue row says they are. Best-effort; the
   // cron sweep is the authority on completion.
-  await settleHostingCoverageAfterCommit({ bookingId });
+  await settleHostingCoverageAfterCommit({ bookingId, yearEndMonth });
 
   await dispatchDatePostTransactionSideEffects({
     bookingId,
@@ -2092,7 +2092,7 @@ export async function adminShiftBookingDates({
   // #2576 §7/§8. An officer's date shift is never refused, so this is the path on
   // which the escalation actually happens: the shift committed a bounded
   // re-evaluation row, and this opens the urgent incident and notifies the owner.
-  await settleHostingCoverageAfterCommit({ bookingId });
+  await settleHostingCoverageAfterCommit({ bookingId, yearEndMonth });
 
   return {
     booking: result.booking,

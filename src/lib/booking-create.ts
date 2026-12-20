@@ -1442,7 +1442,7 @@ export async function createConfirmedBooking(input: ConfirmedBookingInput): Prom
     // it only now, after either our transaction or the caller-owned transaction
     // has committed, so the drain re-reads authoritative rows and keeps all
     // notification providers outside the booking transaction.
-    await settleHostingCoverageAfterCommit({ bookingId: booking.id });
+    await settleHostingCoverageAfterCommit({ bookingId: booking.id, yearEndMonth: input.yearEndMonth });
 
     logAudit({
       action: "booking.created",

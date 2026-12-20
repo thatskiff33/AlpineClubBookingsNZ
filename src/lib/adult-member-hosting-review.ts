@@ -114,7 +114,7 @@ import {
   type SubscriptionLockoutDb,
 } from "@/lib/subscription-lockout-enforcement";
 import type { AgeTierSettingsReader } from "@/lib/subscription-lockout-facts";
-import { seasonYearOfStoredDate, type ClubSeason } from "@/lib/financial-year";
+import { clubSeasonOfStoredDateUnder, type ClubSeason } from "@/lib/financial-year";
 import { compareOrdinal } from "@/lib/ordinal-order";
 
 /**
@@ -1185,7 +1185,7 @@ export async function evaluateBookingAdultMemberHosting(
       await acquireGroupKey(groupBookingId);
       groupTripCoverFreshness = await readGroupTripCoverFreshness(db, groupBookingId);
     },
-    { season: { seasonYear: seasonYearOfStoredDate(booking.checkIn, yearEndMonth), yearEndMonth } },
+    { season: clubSeasonOfStoredDateUnder(booking.checkIn, yearEndMonth) },
   );
   return { ...evaluated, groupTripCoverFreshness };
 }

@@ -1150,8 +1150,8 @@ export async function confirmPendingBookings(): Promise<CronConfirmResult> {
   // ONE settings read per run, outside every transaction, so no lock waits on
   // it and two bookings in one tick share a club day (`payment-link-expiry.ts`).
   const clubZone = await readClubTimeZoneOutsideRequest();
-  // #4627: and the journal's posting context, likewise once per run, and (#5604) the year-end.
-  const [journal, yearEndMonth] = await Promise.all([resolveBookingMoneyPostingContext({ zone: clubZone }), refreshFinancialYearConfig()]);
+  const journal = await resolveBookingMoneyPostingContext({ zone: clubZone }); // #4627: likewise once per run
+  let yearEndMonth: number | undefined; // #5604: once per run, outside transactions, lazily at the first settle
 
   // #4993: first hand stale saved-card claims back to PENDING, with their hold
   // at the claim time, so the pass below selects and replays them this run.
@@ -1517,7 +1517,7 @@ export async function confirmPendingBookings(): Promise<CronConfirmResult> {
           format,
           bookingId: resolution.booking.id,
           paymentIntentId: paymentIntent.id,
-          amountCents: paymentIntent.amount, yearEndMonth,
+          amountCents: paymentIntent.amount, yearEndMonth: (yearEndMonth ??= await refreshFinancialYearConfig()),
           paymentMethodId, owesPaidConfirmation: true, // #5433: delivered below, or by the sweep
         });
 
