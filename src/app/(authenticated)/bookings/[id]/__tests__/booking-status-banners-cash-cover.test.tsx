@@ -74,8 +74,10 @@ describe("the booking page banner for each cash-cover state (#4069 stage 2)", ()
   });
 
   it("a linked guest reads a confirmed stay's money state as only 'confirmed'", () => {
+    const confirmed = render("CONFIRMED", { kind: "covered" }, false).html;
     for (const cover of [{ kind: "owes", cents: 1200 }, { kind: "unknown", reason: "legacy-history" }] as const) {
       const { html } = render("CONFIRMED", cover, false);
+      expect(html, cover.kind).toBe(confirmed);
       expect(html, cover.kind).toContain("This stay is confirmed.");
       expect(html, cover.kind).not.toMatch(/\$|organiser|still to pay/);
     }

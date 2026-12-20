@@ -35,15 +35,16 @@ const OWNER_MONEY_NARRATIVE_STATES = new Set<BookingNarrativeState>([
   "payment_unconfirmed",
 ]);
 
+const infoClasses = "border-info-6 bg-info-3 text-info-11";
 const narrativeBannerClasses: Record<string, string> = {
   paid: "border-success-6 bg-success-3 text-success-11",
-  bumped: "border-info-6 bg-info-3 text-info-11",
+  bumped: infoClasses,
   cancelled_pre_payment: "border-warning-6 bg-warning-3 text-warning-11",
   cancelled_post_payment: "border-warning-6 bg-warning-3 text-warning-11",
   declined: "border-danger-6 bg-danger-3 text-danger-11",
   balance_owing: "border-warning-6 bg-warning-3 text-warning-11",
-  organiser_pays: "border-info-6 bg-info-3 text-info-11",
-  payment_unconfirmed: "border-info-6 bg-info-3 text-info-11",
+  organiser_pays: infoClasses,
+  payment_unconfirmed: infoClasses,
 };
 
 /**
@@ -134,8 +135,7 @@ export function BookingStatusBanners({
       {NARRATIVE_BANNER_STATES.has(bookingNarrative.state) && (!neutralFinancialNarrative || stayConfirmed) ? (
         <div
           className={`space-y-1 rounded-md border px-4 py-3 text-sm ${
-            narrativeBannerClasses[bookingNarrative.state] ??
-            "border-border bg-muted text-foreground"
+            neutralFinancialNarrative ? infoClasses : narrativeBannerClasses[bookingNarrative.state] ?? "border-border bg-muted text-foreground"
           }`}
         >
           <p className="font-medium">{neutralFinancialNarrative ? "Booking confirmed" : bookingNarrative.headline}</p>
