@@ -519,6 +519,16 @@ describe("Goodwill & Write-Offs takes a revenue or an expense account; an expens
       expect((await save({ goodwillWriteOffs: { code: null } })).status).toBe(200);
     });
 
+    it("MUTATION: judges the application default the line falls back to when neither mapping has a code", async () => {
+      // Clearing goodwill with Hut Fee Refunds unset puts the line on the default account, which this chart does not list.
+      store({ hutFeesIncome: "200", goodwillWriteOffs: "429" });
+      cacheChart(CHART.filter((row) => row.code !== "200"));
+      const { status, error, key } = await save({ goodwillWriteOffs: { code: null } });
+      expect(status).toBe(409);
+      expect(key).toBe("hutFeeRefunds");
+      expect(error).toContain("is not listed with a class in the connected Xero organisation's chart of accounts");
+    });
+
     it("answers 503 when the chart cannot be had for a save that sets no code", async () => {
       store({ hutFeesIncome: "200", hutFeeRefunds: "429", goodwillWriteOffs: "200" });
       cacheChart(null);
