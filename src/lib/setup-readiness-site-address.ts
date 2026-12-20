@@ -38,7 +38,7 @@ export function nextAuthUrlIssue(nextAuthUrl: string | undefined): string | null
  * value, untrimmed: `??` takes a blank one as set, and next-auth then ignores
  * `NEXTAUTH_URL` and uses each request's own host (`next-auth/lib/env.js`).
  */
-export function authUrlWarning(
+function authUrlWarning(
   authUrl: string | undefined,
   nextAuthUrl: string | undefined,
 ): string | null {
@@ -71,7 +71,7 @@ export function authUrlWarning(
  * that instead and `authUrlWarning` judges it. An invalid `NEXTAUTH_URL` is
  * `nextAuthUrlIssue`'s, so this says nothing about it.
  */
-export function nextAuthUrlPathWarning(
+function nextAuthUrlPathWarning(
   authUrl: string | undefined,
   nextAuthUrl: string | undefined,
 ): string | null {
@@ -79,4 +79,18 @@ export function nextAuthUrlPathWarning(
   return authRoutesBasePath(new URL(nextAuthUrl)) !== authRoutesBasePath(null)
     ? "NEXTAUTH_URL must have no path while AUTH_URL is unset (sign-in takes the path as the base of its routes, which this app serves at /api/auth)"
     : null;
+}
+
+/**
+ * The runtime-env step's one site address warning, with the setting it
+ * concerns. At most one applies: `authUrlWarning` needs `AUTH_URL` set, the
+ * path warning needs it unset.
+ */
+export function siteAddressWarning(
+  authUrl: string | undefined,
+  nextAuthUrl: string | undefined,
+): { readonly setting: "AUTH_URL" | "NEXTAUTH_URL"; readonly text: string } | null {
+  const text = authUrlWarning(authUrl, nextAuthUrl) ?? nextAuthUrlPathWarning(authUrl, nextAuthUrl);
+  if (text === null) return null;
+  return { setting: authUrl === undefined ? "NEXTAUTH_URL" : "AUTH_URL", text };
 }
