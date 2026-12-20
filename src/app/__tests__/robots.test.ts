@@ -1,5 +1,5 @@
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { crawlerMayFetch } from "@/test/robots-precedence";
 import robots, { dynamic } from "../robots";
@@ -33,6 +33,29 @@ const PREVIOUS_DISALLOW = [
   "/confirm-email-change",
 ];
 
+/** Signed-in pages that say `noindex` too; robots.txt may disallow them. */
+const PRIVATE_NOINDEX_ROUTES = new Set(["/admin/system/testing/route-error"]);
+
+/**
+ * The address of every page or layout under `src/app` whose metadata says
+ * `index: false`, with route groups dropped and each dynamic segment filled in.
+ */
+function noindexRoutes(): string[] {
+  const appDir = join(process.cwd(), "src", "app");
+  const routes = new Set<string>();
+  for (const entry of readdirSync(appDir, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() || !/^(page|layout)\.tsx$/.test(entry.name)) continue;
+    const file = join(entry.parentPath, entry.name);
+    if (!readFileSync(file, "utf8").includes("index: false")) continue;
+    const segments = relative(appDir, entry.parentPath)
+      .split(/[\\/]/)
+      .filter((segment) => segment !== "" && !/^\(.*\)$/.test(segment))
+      .map((segment) => segment.replace(/^\[(?:\.\.\.)?(.+)\]$/, "a-$1"));
+    routes.add(`/${segments.join("/")}`);
+  }
+  return [...routes].filter((route) => !PRIVATE_NOINDEX_ROUTES.has(route)).sort();
+}
+
 function onlyRule() {
   const { rules } = robots();
   expect(Array.isArray(rules)).toBe(false);
@@ -54,20 +77,18 @@ describe("robots.txt", () => {
     expect(rule.disallow).toEqual(PREVIOUS_DISALLOW);
   });
 
-  // Public pages that answer with `noindex`. A crawler only sees that answer if
-  // robots.txt lets it fetch the page; a disallowed URL can still be listed,
-  // without its content, from a link shared elsewhere. `/booking-requests` and
-  // `/school-bookings` are checked with their noindex, in
-  // `src/lib/__tests__/booking-requests-noindex.test.ts`.
-  it.each([
-    "/lodge-maintenance/a-token",
-    "/join/a-code",
-    "/join/verify/a-token",
-    "/hut-leader-instructions",
-    "/display",
-    "/pay/a-token",
-  ])("lets a crawler fetch %s, so it sees the noindex", (path) => {
+  // A page that answers with `noindex` is only kept out of an index if
+  // robots.txt lets a crawler fetch it; a disallowed URL can still be listed,
+  // without its content, from a link shared elsewhere. Found from the source so
+  // a page added later is checked too, under whichever prefix it lands.
+  it.each(noindexRoutes())("lets a crawler fetch %s, so it sees the noindex", (path) => {
     expect(crawlerMayFetch(path)).toBe(true);
+  });
+
+  it("finds the noindex pages behind a longer disallow prefix", () => {
+    expect(noindexRoutes()).toEqual(
+      expect.arrayContaining(["/booking-requests/respond/a-token", "/lodge-maintenance/a-token"]),
+    );
   });
 
   // The allow rules that reopen those pages must not reopen their neighbours.
