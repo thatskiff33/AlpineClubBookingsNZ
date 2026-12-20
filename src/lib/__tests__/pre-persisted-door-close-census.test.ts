@@ -66,9 +66,14 @@ const ALLOWED_CALLERS: Record<string, { references: number; why: string }> = {
     references: 1,
     why: "the late capture's close, unmarked, Sekreton ALP-1012",
   },
-  "src/lib/payment-reconciliation.ts#closeDoorRow": { references: 2, why: "the duplicate capture and the capacity race: close unmarked, Sekreton ALP-1012" },
-  "src/lib/payment-reconciliation.ts#markDuplicateCaptureRefundRecoverySucceeded": { references: 1, why: "the duplicate capture's close, unmarked, Sekreton ALP-1012" },
-  "src/lib/payment-reconciliation.ts#markCapacityClaimFailedRefundRecoverySucceeded": { references: 1, why: "the capacity race's close, unmarked, Sekreton ALP-1012" },
+  "src/lib/payment-reconciliation.ts#markDuplicateCaptureRefundRecoverySucceeded": {
+    references: 1,
+    why: "handed to the shared settle as the duplicate capture's close; the settle passes the marks",
+  },
+  "src/lib/payment-reconciliation.ts#markCapacityClaimFailedRefundRecoverySucceeded": {
+    references: 1,
+    why: "handed to the shared settle as the capacity race's close, inside its event transaction; the settle passes the marks",
+  },
   "src/lib/group-cancel.ts#markGroupSettlementRefundRecoverySucceeded": {
     references: 1,
     why: "the legacy group settlement refund (plans frozen before #3653): a key-only close of a plan-less row, nothing to mark",

@@ -537,7 +537,11 @@ beforeEach(() => {
   mocks.sendAdminDuplicateCaptureRefundAlert.mockResolvedValue(undefined);
   mocks.recordBookingEvent.mockResolvedValue(undefined);
   mocks.recordDuplicateCaptureRefundEvent.mockResolvedValue(undefined);
-  mocks.refundPaymentTransactions.mockResolvedValue({ refunds: [] });
+  // ALP-1012: Stripe makes every slice it is sent - an empty answer to a plan is "no answer", which leaves the
+  // pre-persisted row open for the runner (`settlePrePersistedCardRefundRow`) and is not a refund made.
+  mocks.refundPaymentTransactions.mockImplementation(async ({ allocation }: { allocation: Array<{ paymentTransactionId: string; amountCents: number }> }) => ({
+    refunds: allocation.map((slice) => ({ status: "succeeded", slice, refundId: `re_${slice.paymentTransactionId}`, paymentIntentId: `pi_${slice.paymentTransactionId}`, amountCents: slice.amountCents })),
+  }));
   mocks.enqueueDuplicateCaptureRefundRecovery.mockResolvedValue({
     id: "dup-op-1",
   });
@@ -649,6 +653,8 @@ describe("#1992 duplicate-capture auto-refund", () => {
         idempotencyKey: `duplicate_capture_booking-1_${DUPLICATE_PI}`,
         // #4144: fenced on the plan this attempt sent, so a re-planned row stays owed.
         sentPlan: [{ paymentTransactionId: "txn-duplicate", amountCents: 10000 }],
+        // ALP-1012: each slice marked with the refund that made it, so an equal appeal on the duplicate never takes it.
+        madeBy: [expect.objectContaining({ status: "succeeded", refundId: "re_txn-duplicate" })],
       })
     );
     // #2007: the dedicated duplicate-capture template is sent (success variant),
