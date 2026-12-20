@@ -399,46 +399,6 @@ describe("a cancelled booking that took no payment says what became of its appli
     cancelledBooking({ status: "SUCCEEDED", amountCents: 0, refundedAmountCents: 0 }, { creditsFromCancellation: restoredCents ? [restore(restoredCents)] : [] });
   // Credit applied when the booking was made, cancelled before any payment row existed.
   const noPaymentRow = (restoredCents: number) => cancelledBooking(null, { creditsFromCancellation: restoredCents ? [restore(restoredCents)] : [] });
-  const officer = { ...OWNER, canAccessAdmin: true, canSeeAdminTools: true, isBookingOwner: false, nonOwnerAdminViewer: true };
-  const rows = (markup: string) => markup.split("</div>").map((part) => part.replace(/<[^>]+>/g, ""));
-
-  it.each([
-    [CARD_PAYMENT_SOURCE, "Returned to original payment method"],
-    [INTERNET_BANKING_PAYMENT_SOURCE, "Refund or credit"],
-  ])("shows the exact %s refund remainder without disclosing private credit to guests", async (source, label) => {
-    const mixed = (held: number, restored: number) => cancelledBooking(
-      { source, status: "PARTIALLY_REFUNDED", capturedRows: 1, amountCents: 10000, refundedAmountCents: held + 2000 },
-      { creditsFromCancellation: [heldAsCredit(held), restore(restored)] },
-    );
-    appliedCredit(2000);
-    for (const viewer of [OWNER, officer]) {
-      const { outcome } = await page(mixed(4000, 1000), viewer);
-      expect(rows(outcome)).toContain(`${label}: $20.00`);
-      expect(rows(outcome)).toContain("Held as account credit: $40.00");
-      expect(rows(outcome)).toContain("Previously applied credit not returned: $10.00");
-    }
-    for (const booking of [mixed(4000, 1000), mixed(3000, 500)]) {
-      const { outcome } = await page(booking, LINKED_GUEST);
-      expect(rows(outcome)).toContain(`${label}: $20.00`);
-      expect(outcome).toContain("Partly Settled on Cancellation");
-      expect(outcome).not.toMatch(/Held as account credit|Previously applied credit|Partial Credit|\$(5|10|15)\.00/);
-    }
-  });
-
-  it.each([[0, 0], [50, 50], [50, 60]])("keeps a zero remainder for %i refunded and %i held", async (refundedAmountCents, held) => {
-    const { outcome } = await page(cancelledBooking(
-      { source: INTERNET_BANKING_PAYMENT_SOURCE, capturedRows: 1, status: refundedAmountCents ? "PARTIALLY_REFUNDED" : "SUCCEEDED", refundedAmountCents },
-      { creditsFromCancellation: held ? [heldAsCredit(held)] : [] },
-    ));
-    expect(rows(outcome)).toContain("Refund or credit: $0.00");
-  });
-
-  it("omits the refund row without a payment or capture", async () => {
-    for (const booking of [cancelledBooking(null), cancelledBooking({ source: INTERNET_BANKING_PAYMENT_SOURCE, status: "PARTIALLY_REFUNDED", refundedAmountCents: 40 })]) {
-      expect((await page(booking)).outcome).not.toMatch(/Refund or credit:|Returned to original payment method:/);
-    }
-  });
-
   /** What a reader of the card sees: its text, without the markup. */
   const text = (markup: string) => markup.replace(/<[^>]+>/g, " ");
 
@@ -651,5 +611,75 @@ describe("the Cancellation Outcome card shows the applied credit the cancellatio
 
     expect(await render(OWNER)).toBe("$0.20|$1.00");
     expect(await render(LINKED_GUEST)).toBe("|");
+  });
+});
+
+// ALP-1016: the card's refund remainder names the original payment method only
+// for a card payment (`refundMethodWording`). Any other payment's remainder may
+// have gone back by bank transfer or in cash, as edit-reduction account credit,
+// or as a Xero credit note, so it reads "Refund or credit", the badge's and
+// Finance > Payments' word. The figure, and who sees the row, are unchanged.
+describe("the Cancellation Outcome card names the original payment method only for a card payment (ALP-1016)", () => {
+  const restore = (amountCents: number) => ({
+    amountCents,
+    description: "Credit restored from cancelled booking booking-1",
+    type: "CANCELLATION_REFUND",
+    restoredFromBookingId: "booking-1",
+  });
+  const heldAsCredit = (amountCents: number) => ({
+    amountCents,
+    description: "Cancellation refund for booking booking-1",
+    type: "CANCELLATION_REFUND",
+    restoredFromBookingId: null,
+  });
+  const officer = { ...OWNER, canAccessAdmin: true, canSeeAdminTools: true, isBookingOwner: false, nonOwnerAdminViewer: true };
+  /** Each grid row's text, exactly as read: label, colon, space and figure. */
+  const rows = (markup: string) => markup.split("</div>").map((part) => part.replace(/<!-- -->/g, "").replace(/<[^>]+>/g, ""));
+
+  it.each([
+    [CARD_PAYMENT_SOURCE, "Returned to original payment method"],
+    [INTERNET_BANKING_PAYMENT_SOURCE, "Refund or credit"],
+  ])("MUTATION: shows the exact %s refund remainder, and no private credit to a linked guest", async (source, label) => {
+    // $100.00 paid; $20.00 refunded plus `held` kept as cancellation credit; $20.00 applied credit, `restored` of it given back.
+    const mixed = (held: number, restored: number) => cancelledBooking(
+      { source, status: "PARTIALLY_REFUNDED", capturedRows: 1, amountCents: 10000, refundedAmountCents: held + 2000 },
+      { creditsFromCancellation: [heldAsCredit(held), restore(restored)] },
+    );
+    appliedCredit(2000);
+    // An officer's timeline shows the booking's money verdict, so the officer's booking carries one.
+    const reconciled = { state: "RECONCILED", reasons: [] };
+    for (const [viewer, booking] of [[OWNER, mixed(4000, 1000)], [officer, { ...mixed(4000, 1000), moneyReconciliation: reconciled } as BookingDetailRecord]] as const) {
+      const { outcome } = await page(booking, viewer);
+      expect(rows(outcome)).toContain(`${label}: $20.00`);
+      expect(rows(outcome)).toContain("Held as account credit: $40.00");
+      expect(rows(outcome)).toContain("Previously applied credit not returned: $10.00");
+    }
+    // Two bookings with the same remainder and different private credit read the same to a guest.
+    const guestViews = [];
+    for (const booking of [mixed(4000, 1000), mixed(3000, 500)]) {
+      const { outcome } = await page(booking, LINKED_GUEST);
+      expect(rows(outcome)).toContain(`${label}: $20.00`);
+      // The retained figure differs and is shown, as before (#3991); the credit lines, figures and credit badge are not.
+      expect(outcome).not.toMatch(/Held as account credit|Previously applied credit|Partial Credit|\$(5|10|15|30)\.00/);
+      guestViews.push(rows(outcome).filter((row) => row.includes(`${label}:`)));
+    }
+    expect(guestViews[0]).toEqual(guestViews[1]);
+  });
+
+  it.each([[0, 0], [50, 50], [50, 60]])("keeps a $0.00 remainder when %i cents were refunded and %i held as credit", async (refundedAmountCents, held) => {
+    const { outcome } = await page(cancelledBooking(
+      { source: INTERNET_BANKING_PAYMENT_SOURCE, capturedRows: 1, status: refundedAmountCents ? "PARTIALLY_REFUNDED" : "SUCCEEDED", refundedAmountCents },
+      { creditsFromCancellation: held ? [heldAsCredit(held)] : [] },
+    ));
+    expect(rows(outcome)).toContain("Refund or credit: $0.00");
+  });
+
+  it("shows no refund row without a payment, or for a payment never captured", async () => {
+    for (const booking of [
+      cancelledBooking(null),
+      cancelledBooking({ source: INTERNET_BANKING_PAYMENT_SOURCE, status: "PARTIALLY_REFUNDED", refundedAmountCents: 40 }),
+    ]) {
+      expect((await page(booking)).outcome).not.toMatch(/Refund or credit:|Returned to original payment method:/);
+    }
   });
 });
