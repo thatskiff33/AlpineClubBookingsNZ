@@ -317,7 +317,7 @@ function ghPrMerge(words) {
  * may be anything, a shell variable such as `$N` included, and a format suffix
  * (`merge.json`) counts: this only decides which calls the rule guards.
  */
-const MERGE_PATH = /(?:^|\/)pulls\/[^/]+\/merge(?:\.[a-z0-9]+)?$/;
+const MERGE_PATH = /(?:^|\/)pulls\/[^/]+\/merge(?:\.[^/]*)?$/;
 /** The GraphQL endpoint, likewise: `graphql`, or a host's `api/graphql`, alone or in a full URL. */
 const GRAPHQL_PATH = /^(?:https?:\/[^/]+\/)?(?:api\/)?graphql$/;
 
@@ -352,15 +352,15 @@ const GRAPHQL_OTHER_MERGE_METHOD = new RegExp(
 /**
  * A `gh api graphql` call the hook cannot clear: its query is not written out
  * in the command (`--input`, `-F query=@file`, a shell variable), or merges a
- * pull request with a method that does not read as `MERGE`. A `query` in the
- * endpoint's query string (`parameters`) is read like a `query` field. GraphQL
- * names a pull request by node ID, so there is no repository to read and no
- * other-repository allowance.
+ * pull request with a method that does not read as `MERGE`. `given` holds the
+ * call's `[key, value]` pairs, so a `query` in the endpoint's query string is
+ * read like a `query` field. GraphQL names a pull request by node ID, so there
+ * is no repository to read and no other-repository allowance.
  */
-function isUnclearedGraphqlCall(call, parameters) {
-  if (call.input) return true;
-  return [...call.fields.map(fieldPair), ...parameters]
-    .filter(([key]) => key === "query")
+function isUnclearedGraphqlCall(input, given) {
+  if (input) return true;
+  return given
+    .filter(([key]) => key.trim().toLowerCase() === "query")
     .some(([, text]) => !GRAPHQL_DOCUMENT.test(text) || (GRAPHQL_MERGE_MUTATION.test(text) && GRAPHQL_OTHER_MERGE_METHOD.test(text)));
 }
 
@@ -378,11 +378,13 @@ function isSquashOrRebaseMerge(words, text) {
   const call = ghApiCall(words);
   if (call === null) return false;
   const { path, parameters } = endpointParts(call.endpoint);
-  if (GRAPHQL_PATH.test(path)) return isUnclearedGraphqlCall(call, parameters);
+  // Every `key=value` the command gives: its fields, then its query string.
+  const given = [...call.fields.map(fieldPair), ...parameters];
+  if (GRAPHQL_PATH.test(path)) return isUnclearedGraphqlCall(call.input, given);
   if (!MERGE_PATH.test(path)) return false;
   // With no method named, GitHub's default is a merge commit. A body from
   // `--input` could name any.
-  if (!call.input && ![...call.fields.map(fieldPair), ...parameters].some(isOtherMergeMethod)) return false;
+  if (!call.input && !given.some(isOtherMergeMethod)) return false;
   const match = call.endpoint.match(MERGE_ENDPOINT);
   return !onlyOtherRepositories([match ? repositorySlug(`${match[1]}/${match[2]}`) : null], text);
 }
