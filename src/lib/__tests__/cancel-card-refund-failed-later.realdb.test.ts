@@ -201,6 +201,7 @@ let markerFinishedAt: Date | null = null;
       return resolveBookingNarrative(
         {
           paymentTaken: null,
+          cashCover: null,
           cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
           club,
           booking: {

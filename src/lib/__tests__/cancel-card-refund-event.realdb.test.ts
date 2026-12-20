@@ -230,6 +230,7 @@ let CLUB_FORMAT_TEST: (typeof import("@/lib/__tests__/support/club-format-fixtur
       return resolveBookingNarrative(
         {
           paymentTaken: null,
+          cashCover: null,
           cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
           club,
           booking: {
