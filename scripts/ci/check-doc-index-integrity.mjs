@@ -2357,8 +2357,9 @@ export const CHANGE_RECORD_PATHS = ["CHANGELOG.md", "changelog.d/", `${PR_NOTES_
  * move's own record, "split from …"); anything under
  * {@link CHANGE_RECORD_PATHS}.
  *
- * A PR must remove unmatched acknowledgements. On a push a later merge
- * may already have corrected an earlier PR's acknowledged citation.
+ * A PR must remove unmatched acknowledgements. On a push or a composed range
+ * (`isPush`, {@link mergedPullRequests}) a later merge may already have
+ * corrected an earlier PR's acknowledged citation.
  *
  * Only the change's own moves are judged: the baseline is its branch point
  * (`resolveInvariantBaselineRef`), so a move already merged is never re-judged.
@@ -2434,6 +2435,49 @@ export function auditMovedInvariantCitations(files, baselineFiles, { notes = [],
   return problems;
 }
 
+const PULL_REQUEST_MERGE = /^Merge pull request #\d+ from [^/\s]+\/(\S+)$/;
+
+/**
+ * The pull-request merges a run judges as a range of merged pull requests, or
+ * `null` when it judges one change: `[{ sha, branch }]`, newest first.
+ *
+ * - A push: each first-parent `Merge pull request #N from owner/branch`
+ *   commit in `baselineRef..HEAD`. A merge without that subject, such as one
+ *   made by hand, names no branch and contributes none.
+ * - A composed range (no pull-request or push event, `DOC_INDEX_BASE_REF`
+ *   set; `ci:fast-censuses --base` sets it, as the epic-branch sync does on a
+ *   detached epic-plus-main tree): the same walk, except that a merge without
+ *   that subject, such as the sync's own merge of main, is followed along its
+ *   second parent's first-parent line, so main's pull requests count. A merge
+ *   inside a pull request is never followed. A range with no pull-request
+ *   merge is `null`, and the plain local path decides.
+ */
+export function mergedPullRequests(repoRoot, baselineRef, env = process.env) {
+  const event = env.GITHUB_EVENT_NAME;
+  const composed = event !== "push" && event !== "pull_request" && Boolean(env.DOC_INDEX_BASE_REF?.trim());
+  if (event !== "push" && !composed) return null;
+  const merges = [];
+  const seen = new Set();
+  const walk = (tip) => {
+    const log = execFileSync(
+      "git",
+      ["log", "--first-parent", "--merges", "--format=%H %P%x09%s", tip, `^${baselineRef}`],
+      { cwd: repoRoot, encoding: "utf8" },
+    ).trim();
+    for (const line of log ? log.split("\n") : []) {
+      const tab = line.indexOf("\t");
+      const [sha, , second] = line.slice(0, tab).split(" ");
+      if (seen.has(sha)) continue;
+      seen.add(sha);
+      const pullRequest = PULL_REQUEST_MERGE.exec(line.slice(tab + 1));
+      if (pullRequest) merges.push({ sha, branch: pullRequest[1] });
+      else if (composed) walk(second);
+    }
+  };
+  walk("HEAD");
+  return composed && merges.length === 0 ? null : merges;
+}
+
 /**
  * The notes that may acknowledge a moved citation, for
  * {@link auditMovedInvariantCitations}: `[{ rel, text }]`. Every file is read
@@ -2443,19 +2487,18 @@ export function auditMovedInvariantCitations(files, baselineFiles, { notes = [],
  *
  * - A pull request (`GITHUB_EVENT_NAME=pull_request`): only
  *   `prNotesPath(GITHUB_HEAD_REF)`, at HEAD.
- * - A push: each first-parent `Merge pull request #N from owner/branch`
- *   commit in the range, its branch's notes read at that merge's second
- *   parent (the PR's head) against its first. One entry per merge, so two pull
- *   requests that share a branch name both count, and a release in the same
- *   push that has since retired the file does not take the acknowledgement
- *   away. A merge without that subject, such as one made by hand, names no
- *   branch and reads no notes.
- * - Anything else (a local run, a Sekreton sandbox): the notes of the first of
- *   `GITHUB_HEAD_REF`, `DOC_INDEX_HEAD_BRANCH` and the current branch that is
- *   set. A sandbox branch is not the branch's name on GitHub and a detached
- *   HEAD has no name, so when that reads nothing and the change writes exactly
- *   one notes file, that file is read and `log` is told which. CI never takes
- *   this path: the runner always names its event.
+ * - A push, or a composed range ({@link mergedPullRequests}): each merged
+ *   pull request's branch notes, read at that merge's second parent (the PR's
+ *   head) against its first. One entry per merge, so two pull requests that
+ *   share a branch name both count, and a release in the same range that has
+ *   since retired the file does not take the acknowledgement away.
+ * - A plain local run (a developer, a Sekreton sandbox): the notes of the
+ *   first of `GITHUB_HEAD_REF`, `DOC_INDEX_HEAD_BRANCH` and the current branch
+ *   that is set. A sandbox branch is not the branch's name on GitHub and a
+ *   detached HEAD has no name, so when that reads nothing and the change
+ *   writes exactly one notes file, that file is read and `log` is told which.
+ *   Only this path falls back. CI's pull-request and push runs never reach it,
+ *   and a composed range reaches it only when it holds no pull-request merge.
  */
 export function loadChangedNotes(repoRoot, baselineRef, env = process.env, { log = console.log } = {}) {
   const git = (...args) => execFileSync("git", args, { cwd: repoRoot, encoding: "utf8" }).trim();
@@ -2463,13 +2506,8 @@ export function loadChangedNotes(repoRoot, baselineRef, env = process.env, { log
     const note = readPrNotes({ branch, base, head, cwd: repoRoot });
     return note ? [{ rel: note.path, text: note.text }] : [];
   };
-  if (env.GITHUB_EVENT_NAME === "push") {
-    return git("log", "--first-parent", "--merges", "--format=%H %s", `${baselineRef}..HEAD`)
-      .split("\n")
-      .map((line) => /^(\S+) Merge pull request #\d+ from [^/\s]+\/(\S+)$/.exec(line))
-      .filter(Boolean)
-      .flatMap(([, sha, branch]) => read(branch, `${sha}^1`, `${sha}^2`));
-  }
+  const merges = mergedPullRequests(repoRoot, baselineRef, env);
+  if (merges) return merges.flatMap(({ sha, branch }) => read(branch, `${sha}^1`, `${sha}^2`));
   if (env.GITHUB_EVENT_NAME === "pull_request") return read(env.GITHUB_HEAD_REF, baselineRef, "HEAD");
 
   const branch =
@@ -3160,7 +3198,8 @@ if (isMainModule(import.meta.url)) {
       // The same baseline again: acknowledgements count only from the
       // branch's own notes file, and only when this change wrote it (ALP-1029).
       changedNotes: loadChangedNotes(repoRoot, baselineRef),
-      isPush: process.env.GITHUB_EVENT_NAME === "push",
+      // A push or a composed range of merged pull requests (ALP-1029).
+      isPush: mergedPullRequests(repoRoot, baselineRef) !== null,
     });
 
     if (problems.length > 0) {

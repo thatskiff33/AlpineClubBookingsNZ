@@ -43,10 +43,14 @@ a notes file the change wrote. Which file depends on where the check runs:
   on the pushed branch, that branch's file as it stood at the pull request's
   head. A merge made by hand, without that subject, names no branch and reads
   no notes, so any citation it leaves on a moved id fails.
+- **A composed range** (`ci:fast-censuses --base`, as the epic-branch sync
+  runs it) reads like a push, but follows a hand-made merge, such as the
+  sync's own merge of `main`, to the pull requests behind it.
 - **An epic's merge to `main`** is a pull request from the epic branch, so it
   reads only the epic branch's file. Copy each child's acknowledgement lines
   into it.
-- **A local or Sekreton sandbox run** takes the branch name from
+- **A plain local or Sekreton sandbox run**, or a composed range with no
+  pull-request merge, takes the branch name from
   `GITHUB_HEAD_REF`, else `DOC_INDEX_HEAD_BRANCH`, else the current branch.
   A sandbox branch is not the branch's name on GitHub, so when that branch has
   no changed notes file and the change writes exactly one, that file is read

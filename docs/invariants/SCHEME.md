@@ -816,10 +816,10 @@ shape guard flags every Xero invoice fixture in the test suite (§1.2.1).
     `CHANGELOG.md`), unless a line under `## Citations Left On Moved
     Invariants` in the branch's own changed notes at HEAD reads
     `` `<file>` `<ID>` — <reason> `` for that file and ID. Use at least three
-    words, not placeholders. Unmatched acknowledgements fail except on pushes,
-    where a later merge may have retargeted the citation. The base is
-    the one item 14 uses, so a move already merged is never judged again. A move
-    in which every sentence was also reworded is not seen.
+    words, not placeholders. Unmatched acknowledgements fail except on pushes
+    and composed ranges, where a later merge may have retargeted the citation.
+    The base is the one item 14 uses, so a move already merged is never judged
+    again. A move in which every sentence was also reworded is not seen.
 
 The catalogue assertion is what stops the index rotting, which is the thing most
 likely to rot. Density makes §1.3's allocation rule mechanical rather than

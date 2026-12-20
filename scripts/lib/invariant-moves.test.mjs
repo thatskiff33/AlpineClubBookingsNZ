@@ -5,7 +5,7 @@ import path from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
-import { auditMovedInvariantCitations, loadChangedNotes } from "../ci/check-doc-index-integrity.mjs";
+import { auditMovedInvariantCitations, loadChangedNotes, mergedPullRequests } from "../ci/check-doc-index-integrity.mjs";
 import { realElapsedMs, linearReadBudgetMs } from "../../src/lib/__tests__/helpers/clock";
 import { sectionHeading } from "./markdown-blocks.mjs";
 import {
@@ -467,8 +467,8 @@ describe("loadChangedNotes", () => {
     // The file's own name finds it without the fallback, and says nothing.
     expect(load({ DOC_INDEX_HEAD_BRANCH: "task/team/alp-1" })).toEqual([onGitHub]);
     expect(logged).toHaveLength(2);
-    // CI never falls back: a pull request reads its head branch's file or
-    // nothing, and a push reads merges.
+    // CI's events never fall back: a pull request reads its head branch's
+    // file or nothing, and a push reads merges.
     expect(load({ GITHUB_EVENT_NAME: "pull_request", GITHUB_HEAD_REF: "alp-1" })).toEqual([]);
     expect(load(push)).toEqual([]);
     // Against the first commit the earlier notes file is written too, so there are two.
@@ -486,5 +486,40 @@ describe("loadChangedNotes", () => {
     expect(load({ DOC_INDEX_HEAD_BRANCH: "missing" })).toEqual([]);
     expect(logged[2]).toContain("DOC_INDEX_HEAD_BRANCH");
     expect(logged[2]).toContain("writes 4");
+  });
+
+  it("on a composed range, follows the sync's own merge into main but never a merge inside a pull request, and falls back when it holds none", () => {
+    const { root, run, branch, mergePr, base } = mainRepo("composed-");
+    run("checkout", "-q", "-b", "epic/x");
+    const epicNotes = { rel: "pr-notes/epic--x.md", text: ack("the epic's own") };
+    branch("epic-work", { [epicNotes.rel]: epicNotes.text });
+    run("checkout", "-q", "epic/x");
+    run("merge", "-q", "--ff-only", "epic-work");
+    const epic = run("rev-parse", "HEAD");
+    run("checkout", "-q", "main");
+    branch("outer", { "pr-notes/outer.md": ack("outer keeps the citation") });
+    run("checkout", "-q", "main");
+    branch("inner", { "pr-notes/inner.md": ack("inner keeps the citation") });
+    mergePr(7, "inner", "outer");
+    mergePr(8, "outer");
+    branch("fix", { "pr-notes/fix.md": ack("fix keeps the citation") });
+    mergePr(9, "fix");
+    run("checkout", "-q", "--detach", epic);
+    run("merge", "-q", "--no-edit", "main");
+    const composed = { DOC_INDEX_BASE_REF: epic };
+
+    expect(mergedPullRequests(root, epic, composed).map(({ branch: name }) => name)).toEqual(["fix", "outer"]);
+    expect(loadChangedNotes(root, epic, composed)).toEqual([
+      { rel: "pr-notes/fix.md", text: ack("fix keeps the citation") },
+      { rel: "pr-notes/outer.md", text: ack("outer keeps the citation") },
+    ]);
+    // Without a base it is a plain local run, and a pull request or a push keeps its own walk.
+    expect(mergedPullRequests(root, epic, {})).toBeNull();
+    expect(mergedPullRequests(root, epic, { ...composed, GITHUB_EVENT_NAME: "pull_request" })).toBeNull();
+    expect(mergedPullRequests(root, epic, { ...composed, ...push })).toEqual([]);
+    // A range with no pull-request merge takes the plain local path and its one-file fallback.
+    run("checkout", "-q", "epic/x");
+    expect(mergedPullRequests(root, base, composed)).toBeNull();
+    expect(loadChangedNotes(root, base, composed, { log: () => {} })).toEqual([epicNotes]);
   });
 });

@@ -2325,6 +2325,50 @@ describe("doc-index CLI moved-citation wiring (ALP-1029)", () => {
     const retargeted = runChecker(repoRoot, push);
     expect(retargeted.status, retargeted.stderr).toBe(0);
   });
+
+  it("on a composed range (no event, a base) counts every merged pull request's acknowledgement, as the epic-branch sync composes it", () => {
+    const { repoRoot } = checkerRepo();
+    const ack = (file) => `## Citations Left On Moved Invariants\n\n\`${file}\` \`INV-MONEY-001\` — still enforces integer cents\n`;
+    const mergePr = (number, branch) => {
+      git(repoRoot, "checkout", "main");
+      git(repoRoot, "merge", "--no-ff", branch, "-m", `Merge pull request #${number} from owner/${branch}`);
+    };
+    git(repoRoot, "checkout", "-b", "epic/feature");
+    const epic = commitFiles(repoRoot, "epic work", { "src/epic.ts": "// epic work\n" });
+    git(repoRoot, "checkout", "main");
+    // Two pull requests on main, each acknowledging a different citation of the moved id.
+    git(repoRoot, "checkout", "-b", "fix/refunds");
+    commitFiles(repoRoot, "move the sentence", {
+      [RULES]: rules("", `- ${SENTENCE}\n`),
+      [NOTES]: ack("src/refund.ts"),
+    });
+    mergePr(1, "fix/refunds");
+    git(repoRoot, "checkout", "-b", "fix/ledger");
+    commitFiles(repoRoot, "cite the old id", {
+      "src/ledger.ts": "// INV-MONEY-001\n",
+      "pr-notes/fix--ledger.md": ack("src/ledger.ts"),
+    });
+    mergePr(2, "fix/ledger");
+    // The sync's tree: the epic, detached, with main merged in by hand.
+    const compose = () => {
+      git(repoRoot, "checkout", "--detach", epic);
+      git(repoRoot, "merge", "--no-edit", "main");
+      return runChecker(repoRoot, { DOC_INDEX_BASE_REF: epic });
+    };
+    const composed = compose();
+    expect(composed.status, composed.stderr).toBe(0);
+    expect(composed.stdout).toContain("retargeted or acknowledged");
+    expect(composed.stdout).not.toContain("no acknowledgement was read");
+
+    // A third pull request retargets one citation, leaving the first one's
+    // acknowledgement matching nothing; as on a push, that passes.
+    git(repoRoot, "checkout", "main");
+    git(repoRoot, "checkout", "-b", "retarget");
+    commitFiles(repoRoot, "retarget the citation", { "src/refund.ts": "// INV-MONEY-002\n" });
+    mergePr(3, "retarget");
+    const retargeted = compose();
+    expect(retargeted.status, retargeted.stderr).toBe(0);
+  });
 });
 
 describe("auditInvariantFilesLinkedFromIndex", () => {
