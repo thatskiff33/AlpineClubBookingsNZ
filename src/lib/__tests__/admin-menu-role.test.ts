@@ -268,6 +268,9 @@ describe("no choice, a stale choice, and a Full Admin's cookie", () => {
  * A view-only matrix takes the menu's view branch, which must list exactly the
  * hubs the admission rule opens a destination in (`INV-SSOT`). The menu leaves
  * out `any-admin` and `fullAdminOnly` pages on purpose; nothing else differs.
+ * Only the `any-admin` exclusion changes a hub set today: every `fullAdminOnly`
+ * page sits in a hub that another viewable page already lists, so these cases
+ * do not pin the `fullAdminOnly` exclusion (it is defensive).
  */
 describe("view-only menu equals the admission rule", () => {
   function admittedHubs(matrix: AdminPermissionMatrix): string[] {
