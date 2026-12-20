@@ -151,7 +151,10 @@ describe("the edit financial review's card refund (#4103)", () => {
     const result = await settle();
 
     expect(result.stripeRefundId).toBe("re_txn_a");
-    expect(markEditFinancialReviewRefundRecoverySucceeded).toHaveBeenCalledWith({ idempotencyKey: key, sentPlan: [a, b] });
+    // ALP-1012: each slice marked with the refund that made it, in the close's own compare-and-set.
+    expect(markEditFinancialReviewRefundRecoverySucceeded).toHaveBeenCalledWith({
+      idempotencyKey: key, sentPlan: [a, b], madeBy: [answer(a, "succeeded"), answer(b, "pending")], store: expect.anything(),
+    });
     expect(recordBookingEvent).toHaveBeenCalledWith(expect.objectContaining({ type: "REFUNDED", amountCents: 5000 }));
     expect(replanOn(key)).toBeUndefined();
   });

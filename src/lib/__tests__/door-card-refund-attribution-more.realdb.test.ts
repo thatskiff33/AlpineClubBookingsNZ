@@ -1,0 +1,417 @@
+/**
+ * Real-PostgreSQL proof that the edit financial review's, the duplicate capture's, the treasurer-approved late
+ * capture's and the capacity race's card refunds stay the door's own (`INV-PAY-118`, `INV-PAY-130`; Sekreton
+ * ALP-1012, the follow-up to ALP-1006's `door-card-refund-attribution.realdb.test.ts`).
+ *
+ * Each door writes its refund row before Stripe is asked, then settles it after the inline attempt through the one
+ * shared settle (`settlePrePersistedCardRefundRow`), which marks each made slice with its refund (`madeRefundId`).
+ * Unmarked, "Refunds owed" matches the refund by amount to the NEWEST open row with a same-sized slice raised before
+ * Stripe made it: an equal appeal's row raised on the same charge while the door's refund was held reads paid, the
+ * refund cash cap (`refundAppealApprovalCeiling`) frees its cash, and a further appeal is approved that the club cannot
+ * pay. The first three doors run that race here, as ALP-1006's proof runs it for the cancellation and the edit.
+ *
+ * The capacity race cannot run it: on a full card plan it refunds every refundable card cent, so no equal appeal can
+ * be approved beside it; and the hold-back shape that leaves card cash (a superseded capture still owned by its own
+ * refund row) leaves that cash to the superseded-intent machinery, which the appeal's planner holds back too
+ * (`INV-PAY-150`), so no appeal can plan the same transaction while the race's refund is in flight. Its marks and its
+ * epilogue are proven against the runner instead.
+ *
+ * Every door is also raced against the recovery runner, both orders: the door's close lands while the runner holds
+ * the row (the runner's mark and close lose, at debug), and the runner marks and closes first (the door's close is
+ * read back). In both, the door's epilogue - the duplicate capture's event, the capacity race's REFUNDED event, the
+ * late capture's record and Xero step - is written exactly once, by whichever close moved the row. The edit review's
+ * REFUNDED event is not a close's: its door writes it for a refund its own call was answered with, as on main, so it
+ * too is written once here (a door whose call throws writes none, and the runner none either: Sekreton ALP-1022).
+ *
+ * The edit review and the late capture are driven from their after-commit step (`executeEditReviewCardRefund`,
+ * `executeLateCaptureApprovalRefund`) on a row their own enqueue wrote with the plan their completion would freeze:
+ * the completion's transaction is theirs to prove (`manual-refund-task.test.ts`); the settle is this file's. The late
+ * capture's "capture" is the booking's own card charge, the same shape on the transaction it refunds. The duplicate
+ * capture and the capacity race run through the real `markBookingPaymentSucceeded`.
+ *
+ * Ordinary Vitest runs skip the whole file. `concurrency-lock-races.realdb.test.ts` imports it and
+ * `scripts/ci/kept-change-realdb.sh` names it; it owns and cleans its own `race-alp1012-` fixtures.
+ */
+import { type PrismaClient } from "@prisma/client";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+
+import { cleanHistories, createHistoryBooking, historyNames, seedHistoryFixtures } from "@/lib/__tests__/support/booking-ledger-history";
+import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
+import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
+import { CARD_BOOKING_PAID_CENTS, doorCardRefundRace } from "./support/door-card-refund-race";
+import { resetStripeRaceHooks } from "./support/stripe-race-double";
+
+vi.hoisted(() => {
+  if (process.env.RUN_CONCURRENCY_RACE_TESTS === "1" && process.env.CONCURRENCY_RACE_DATABASE_URL) {
+    process.env.DATABASE_URL = process.env.CONCURRENCY_RACE_DATABASE_URL;
+  }
+});
+
+/** The one shared double: the LAST file to register a factory wins, so every realdb file registers this same one. */
+vi.mock("@/lib/stripe", async (importOriginal) =>
+  (await import("./support/stripe-race-double")).stripeRaceDouble(await importOriginal()),
+);
+vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
+
+const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
+const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
+const PREFIX = "race-alp1012-";
+const NAMES = historyNames(PREFIX);
+/** The history booking's four $100.00 nights, settled by card (`cardBooking`). */
+const PAID_CENTS = CARD_BOOKING_PAID_CENTS;
+/** Each door's refund, and the equal appeal raised while it is held. */
+const DOOR_CENTS = 15_000;
+let sequence = 0;
+let prisma: PrismaClient;
+const { cardBooking, doorRow, refundGates, fileAppeal, putApproval, payment, ceiling, refundsOwed } = doorCardRefundRace(() => prisma, PREFIX, "ALP-1012 appeal");
+
+
+/** The booking's one card charge: the transaction every plan here refunds. */
+const cardCharge = (bookingId: string) =>
+  prisma.paymentTransaction.findFirstOrThrow({ where: { payment: { bookingId }, stripePaymentIntentId: `pi_${bookingId}` }, select: { id: true, paymentId: true } });
+
+/** A door, as the shared races drive it. */
+type Door = {
+  /** The booking's money as this door leaves it: what was captured, so what the ceiling starts from. */
+  paidCents: number;
+  /** A fragment of the door's Stripe key, so its call (and the runner's replay of it) can be held. */
+  stripeFragment: string;
+  /** The door's own refund row. */
+  rowKey: { startsWith: string };
+  /** Writes the door's row (where the door's own step does not) and runs the door. */
+  run: () => Promise<unknown>;
+  /** How many times the door's once-only epilogue was written. */
+  epilogues: () => Promise<number>;
+};
+
+const everySliceMarked = (plan: unknown) => (plan as Array<{ madeRefundId?: string }>).every((slice) => Boolean(slice.madeRefundId));
+
+/**
+ * The race of ALP-1006's proof: the door's refund is held at Stripe, an equal appeal is approved (its own refund held
+ * too), the door's refund is released and its row closes. The cap must still count the appeal: a further appeal for
+ * the cash the appeal holds is refused.
+ *
+ * `appealSent: false` is the duplicate capture's: the appeal plans the newest charge, the duplicate, and the
+ * member-money journal refuses its reservation there (`C1_source_cap`: the duplicate's receipt already funds the
+ * door's refund), so Stripe is never asked for it and its row stays owed for the runner. The attribution race is the
+ * same: unmarked, the door's refund fills that row's same-sized slice.
+ */
+async function doorThenEqualAppeal(bookingId: string, door: Door, { appealSent = true }: { appealSent?: boolean } = {}) {
+  const gates = refundGates();
+  const heldDoor = gates.hold(door.stripeFragment);
+  const doorRun = door.run();
+  await heldDoor.reached;
+  expect(await doorRow(bookingId, door.rowKey)).toMatchObject({ status: "PENDING", amountCents: DOOR_CENTS });
+  expect(await ceiling(bookingId)).toBe(door.paidCents - DOOR_CENTS);
+
+  const appeal = await fileAppeal(bookingId, "b", DOOR_CENTS);
+  const heldAppeal = gates.hold(appeal);
+  const approval = putApproval(appeal, DOOR_CENTS);
+  if (appealSent) {
+    // An approval answered before it asks Stripe was refused: fail on its answer rather than wait for a call never made.
+    await Promise.race([heldAppeal.reached, approval.then((answer) => { throw new Error(`the equal appeal did not reach Stripe: ${JSON.stringify(answer)}`); })]);
+  } else {
+    expect(await approval).toMatchObject({ status: 200, body: { status: "APPROVED", cardRefundOwedCents: DOOR_CENTS, cardRefundUnansweredCents: DOOR_CENTS } });
+  }
+  expect(await ceiling(bookingId)).toBe(door.paidCents - 2 * DOOR_CENTS);
+
+  heldDoor.release();
+  await doorRun;
+  expect(await doorRow(bookingId, door.rowKey)).toMatchObject({ status: "SUCCEEDED" });
+  expect(await payment(bookingId)).toMatchObject({ refundedAmountCents: DOOR_CENTS });
+
+  // Unmarked, the door's refund is read as the appeal's: the appeal owes nothing, the ceiling reads the appeal's
+  // cash as free again and a further appeal for it is approved, more promised back than the payment holds.
+  expect(await refundsOwed(bookingId)).toBe(DOOR_CENTS);
+  expect(await ceiling(bookingId)).toBe(door.paidCents - 2 * DOOR_CENTS);
+  const further = await fileAppeal(bookingId, "c", door.paidCents - DOOR_CENTS);
+  expect((await putApproval(further, door.paidCents - DOOR_CENTS)).status).toBe(400);
+  // What keeps it the door's: each slice marked with the refund that made it, in the close.
+  expect(everySliceMarked((await doorRow(bookingId, door.rowKey)).allocationPlan)).toBe(true);
+  expect(await door.epilogues()).toBe(1);
+  if (!appealSent) return;
+
+  heldAppeal.release();
+  expect((await approval).status).toBe(200);
+  expect(await payment(bookingId)).toMatchObject({ refundedAmountCents: 2 * DOOR_CENTS });
+  expect(await refundsOwed(bookingId)).toBe(0);
+}
+
+/** A lost mark or close that warned: on a settled door's row the race below is expected, and logged at debug. */
+const lostMarkOrClose = ([, message]: unknown[]) =>
+  typeof message === "string" && (message.includes("was not marked") || message.includes("completion matched no live claim"));
+
+/**
+ * The runner claims the door's row and its replay is held at Stripe while the door's inline call is answered. The
+ * door's close (fenced on the plan it sent, not the claim) marks and closes the row; the runner, answered with the same
+ * refund, loses its mark and its close - the expected race, so no warning - and writes nothing. `closes: "runner"` is
+ * the late capture, whose close takes only an untouched row (#4126): its close loses to the held row instead, and the
+ * runner marks, closes and writes the epilogue.
+ */
+async function doorWhileRunnerHolds(bookingId: string, door: Door & { cents: number; closes?: "door" | "runner" }) {
+  const gates = refundGates();
+  const inline = gates.hold(door.stripeFragment);
+  const doorRun = door.run();
+  await inline.reached;
+
+  const replayed = gates.hold(door.stripeFragment);
+  const { processPaymentRecoveryOperations } = await import("@/lib/payment-recovery");
+  const runner = processPaymentRecoveryOperations({ limit: 50 });
+  await replayed.reached;
+  expect(await doorRow(bookingId, door.rowKey)).toMatchObject({ status: "PROCESSING" });
+
+  const { default: logger } = await import("@/lib/logger");
+  const warn = vi.spyOn(logger, "warn");
+  const debug = vi.spyOn(logger, "debug");
+  try {
+    inline.release();
+    await doorRun;
+    if ((door.closes ?? "door") === "door") {
+      const closed = await doorRow(bookingId, door.rowKey);
+      expect(closed).toMatchObject({ status: "SUCCEEDED", amountCents: door.cents });
+      expect(everySliceMarked(closed.allocationPlan)).toBe(true);
+      replayed.release();
+      await runner;
+      expect(await doorRow(bookingId, door.rowKey)).toEqual(closed);
+      // The runner did try to mark the row (it is a settled door's), and lost that mark to the door's close: at debug.
+      expect(debug.mock.calls.filter(([, message]) => typeof message === "string" && message.includes("was not marked"))).toHaveLength(1);
+    } else {
+      expect(await doorRow(bookingId, door.rowKey)).toMatchObject({ status: "PROCESSING" });
+      replayed.release();
+      await runner;
+      const closed = await doorRow(bookingId, door.rowKey);
+      expect(closed).toMatchObject({ status: "SUCCEEDED", amountCents: door.cents });
+      expect(everySliceMarked(closed.allocationPlan)).toBe(true);
+    }
+    expect(warn.mock.calls.filter(lostMarkOrClose)).toEqual([]);
+  } finally {
+    warn.mockRestore();
+    debug.mockRestore();
+  }
+  expect(await prisma.paymentRefund.count({ where: { payment: { bookingId } } })).toBe(1);
+  expect(await payment(bookingId)).toMatchObject({ refundedAmountCents: door.cents });
+  expect(await refundsOwed(bookingId)).toBe(0);
+  expect(await door.epilogues()).toBe(1);
+}
+
+/**
+ * The other order: the runner replays the door's row while the inline call is held, marks every slice, closes it and
+ * writes the epilogue. The door's close then loses its compare-and-set on the plan it sent and writes nothing.
+ */
+async function runnerFirst(bookingId: string, door: Door & { cents: number }) {
+  const gates = refundGates();
+  const inline = gates.hold(door.stripeFragment);
+  const doorRun = door.run();
+  await inline.reached;
+
+  const { processPaymentRecoveryOperations } = await import("@/lib/payment-recovery");
+  await processPaymentRecoveryOperations({ limit: 50 });
+  const closed = await doorRow(bookingId, door.rowKey);
+  expect(closed).toMatchObject({ status: "SUCCEEDED", amountCents: door.cents });
+  expect(everySliceMarked(closed.allocationPlan)).toBe(true);
+
+  inline.release();
+  await doorRun;
+  expect(await doorRow(bookingId, door.rowKey)).toEqual(closed);
+  expect(await prisma.paymentRefund.count({ where: { payment: { bookingId } } })).toBe(1);
+  expect(await payment(bookingId)).toMatchObject({ refundedAmountCents: door.cents });
+  expect(await refundsOwed(bookingId)).toBe(0);
+  expect(await door.epilogues()).toBe(1);
+}
+
+/** REFUNDED events on the booking with this reason. */
+const refundedEvents = (bookingId: string, reason: string) => prisma.bookingEvent.count({ where: { bookingId, type: "REFUNDED", reason } });
+
+/** The edit financial review's card refund of `cents` on the booking's card charge, from its after-commit step. */
+async function editReviewDoor(bookingId: string, cents = DOOR_CENTS): Promise<Door & { cents: number }> {
+  const { buildEditFinancialReviewRefundStripeKeyPrefix } = await import("@/lib/payment-recovery-keys");
+  const charge = await cardCharge(bookingId);
+  const taskId = `${bookingId}-review`;
+  const allocation = [{ paymentTransactionId: charge.id, amountCents: cents }];
+  return {
+    cents,
+    paidCents: PAID_CENTS,
+    stripeFragment: buildEditFinancialReviewRefundStripeKeyPrefix(taskId),
+    rowKey: { startsWith: "edit_financial_review_refund_recovery_" },
+    run: async () => {
+      const { enqueueEditFinancialReviewRefundRecovery } = await import("@/lib/payment-recovery");
+      await enqueueEditFinancialReviewRefundRecovery({ bookingId, paymentId: charge.paymentId, taskId, amountCents: cents, allocationPlan: allocation });
+      const { executeEditReviewCardRefund } = await import("@/lib/edit-financial-review-card-refund");
+      return executeEditReviewCardRefund({
+        bookingId, taskId, actingMemberId: NAMES.officerId, format: CLUB_FORMAT_TEST,
+        route: { paymentId: charge.paymentId, allocation, refundCents: cents },
+      });
+    },
+    epilogues: () => refundedEvents(bookingId, "edit_financial_review_completed"),
+  };
+}
+
+/** A second capture of `cents` on the paid booking: the duplicate the reconciliation refunds. */
+async function duplicateCaptureDoor(bookingId: string, cents = DOOR_CENTS): Promise<Door & { cents: number }> {
+  const { buildDuplicateCaptureRefundStripeKeyPrefix } = await import("@/lib/payment-recovery-keys");
+  const { DUPLICATE_CAPTURE_REFUND_EVENT_KIND } = await import("@/lib/duplicate-capture-refund-event");
+  const duplicate = `pi_${bookingId}_duplicate`;
+  return {
+    cents,
+    paidCents: PAID_CENTS + cents,
+    stripeFragment: buildDuplicateCaptureRefundStripeKeyPrefix(bookingId, duplicate),
+    rowKey: { startsWith: `duplicate_capture_${bookingId}_` },
+    run: async () => {
+      const { markBookingPaymentSucceeded } = await import("@/lib/payment-reconciliation");
+      const settled = await markBookingPaymentSucceeded({ bookingId, paymentIntentId: duplicate, amountCents: cents, paymentMethodId: null, format: CLUB_FORMAT_TEST });
+      expect(settled.outcome).toBe("duplicate_capture_refunded");
+    },
+    epilogues: async () =>
+      (await prisma.bookingEvent.findMany({ where: { bookingId, type: "REFUNDED" }, select: { snapshot: true } }))
+        .filter(({ snapshot }) => (snapshot as { kind?: string } | null)?.kind === DUPLICATE_CAPTURE_REFUND_EVENT_KIND).length,
+  };
+}
+
+/** A treasurer-approved late-capture refund of `cents` of the booking's card charge, from its after-commit step. */
+async function lateCaptureDoor(bookingId: string, cents = DOOR_CENTS): Promise<Door & { cents: number }> {
+  const { buildLateCaptureRefundStripeKeyPrefix } = await import("@/lib/payment-recovery-keys");
+  const charge = await cardCharge(bookingId);
+  const paymentIntentId = `pi_${bookingId}`;
+  const allocation = [{ paymentTransactionId: charge.id, amountCents: cents }];
+  return {
+    cents,
+    paidCents: PAID_CENTS,
+    stripeFragment: buildLateCaptureRefundStripeKeyPrefix(bookingId, paymentIntentId),
+    rowKey: { startsWith: "late_capture_approval_refund_recovery_" },
+    run: async () => {
+      const { enqueueLateCaptureApprovalRefundRecovery } = await import("@/lib/payment-recovery");
+      await enqueueLateCaptureApprovalRefundRecovery({ bookingId, paymentId: charge.paymentId, paymentIntentId, amountCents: cents, allocationPlan: allocation });
+      const { executeLateCaptureApprovalRefund } = await import("@/lib/late-capture-refund-approval");
+      return executeLateCaptureApprovalRefund({
+        bookingId, taskId: `${bookingId}-late`, actingMemberId: NAMES.officerId, amountCents: cents, format: CLUB_FORMAT_TEST,
+        route: { kind: "late-capture-refund", paymentId: charge.paymentId, paymentIntentId, captureKind: "primary", bookingModificationId: null, allocation },
+      });
+    },
+    // The record and the Xero step are one finisher (`finishApprovedLateCaptureRefund`, inline or replayed): its record
+    // is the audit entry, written fire-and-forget. So the count is read once it is non-zero and again after a pause,
+    // and must not have moved: a second finisher's entry still in flight would show by then.
+    epilogues: async () => {
+      const count = () => prisma.auditLog.count({ where: { action: "booking.payment.refunded_after_cancellation", entityId: bookingId } });
+      await vi.waitFor(async () => expect(await count()).toBeGreaterThan(0), { timeout: 10_000 });
+      const first = await count();
+      await prisma.$executeRaw`SELECT pg_sleep(1)`;
+      expect(await count()).toBe(first);
+      return first;
+    },
+  };
+}
+
+/**
+ * A $400.00 card payment completing after the dates filled: the booking is not admitted over capacity, at a lodge
+ * with no capacity setting, so the final capacity claim fails and the whole charge is refunded.
+ */
+async function capacityRaceDoor(): Promise<{ bookingId: string; door: Door & { cents: number } }> {
+  const bookingId = `${PREFIX}c${++sequence}`;
+  const night = { priceCents: 10_000, priceSource: "SOLD" as const };
+  await createHistoryBooking(prisma, NAMES, bookingId, { payment: { amountCents: PAID_CENTS, source: "STRIPE", intent: `pi_${bookingId}` }, guests: [[night, night], [night, night]] });
+  await prisma.booking.update({ where: { id: bookingId }, data: { capacityOverriddenAt: null, capacityOverriddenByMemberId: null } });
+  const { buildCapacityClaimFailedRefundStripeKeyPrefix } = await import("@/lib/payment-recovery-keys");
+  const { CAPACITY_RACE_REFUND_EVENT_REASON } = await import("@/lib/cancel-card-refund-event-reason");
+  const intent = `pi_${bookingId}`;
+  return {
+    bookingId,
+    door: {
+      cents: PAID_CENTS,
+      paidCents: PAID_CENTS,
+      stripeFragment: buildCapacityClaimFailedRefundStripeKeyPrefix(bookingId, intent),
+      rowKey: { startsWith: "capacity_claim_failed_refund_recovery_" },
+      run: async () => {
+        const { markBookingPaymentSucceeded } = await import("@/lib/payment-reconciliation");
+        const settled = await markBookingPaymentSucceeded({ bookingId, paymentIntentId: intent, amountCents: PAID_CENTS, paymentMethodId: null, format: CLUB_FORMAT_TEST });
+        expect(settled.outcome).toBe("cancelled_refunded");
+      },
+      epilogues: () => refundedEvents(bookingId, CAPACITY_RACE_REFUND_EVENT_REASON),
+    },
+  };
+}
+
+(RUN ? describe : describe.skip)("ALP-1012: the edit review's, duplicate capture's, late capture's and capacity race's card refunds stay the door's, against PostgreSQL", () => {
+  beforeAll(async () => {
+    assertSafeRaceDbUrl(RACE_DB_URL, "door card refund attribution (ALP-1012)");
+    ({ prisma } = await import("@/lib/prisma"));
+    await cleanup();
+    await seedHistoryFixtures(prisma, PREFIX);
+    await prisma.member.update({ where: { id: NAMES.officerId }, data: { canLogin: true, accessRoles: { create: { role: "ADMIN" } } } });
+  }, 300_000);
+
+  afterEach(() => resetStripeRaceHooks());
+
+  afterAll(async () => {
+    resetStripeRaceHooks();
+    if (prisma) await cleanup();
+  }, 120_000);
+
+  async function cleanup() {
+    // Audit rows are keyed by booking or request id, which restart at the same `race-alp1012-<n>` each run.
+    await prisma.auditLog.deleteMany({ where: { OR: [{ entityId: { startsWith: PREFIX } }, { targetId: { startsWith: PREFIX } }] } });
+    await prisma.refundRequest.deleteMany({ where: { bookingId: { startsWith: PREFIX } } });
+    await cleanHistories(prisma, PREFIX);
+  }
+
+  describe("an equal appeal raised while the door's refund is held: the cap still counts the appeal", () => {
+    it("the edit financial review's refund", async () => {
+      const bookingId = await cardBooking();
+      await doorThenEqualAppeal(bookingId, await editReviewDoor(bookingId));
+    }, 300_000);
+
+    it("the duplicate capture's refund, the appeal planned on the duplicate", async () => {
+      const bookingId = await cardBooking();
+      await doorThenEqualAppeal(bookingId, await duplicateCaptureDoor(bookingId), { appealSent: false });
+    }, 300_000);
+
+    it("the treasurer-approved late capture's refund: the record and the Xero step written once", async () => {
+      const bookingId = await cardBooking();
+      await doorThenEqualAppeal(bookingId, await lateCaptureDoor(bookingId));
+    }, 300_000);
+  });
+
+  describe("the door's close lands while the runner holds its row: the runner's mark and close lose, at debug", () => {
+    it("the edit financial review", async () => {
+      const bookingId = await cardBooking();
+      await doorWhileRunnerHolds(bookingId, await editReviewDoor(bookingId));
+    }, 300_000);
+
+    it("the duplicate capture", async () => {
+      const bookingId = await cardBooking();
+      await doorWhileRunnerHolds(bookingId, await duplicateCaptureDoor(bookingId));
+    }, 300_000);
+
+    it("the capacity race", async () => {
+      const { bookingId, door } = await capacityRaceDoor();
+      await doorWhileRunnerHolds(bookingId, door);
+    }, 300_000);
+
+    // #4126: the late capture closes only a row no worker has touched, so a held row is the runner's to close.
+    it("the late capture: its close leaves the held row to the runner, which marks it, closes it and writes the record once", async () => {
+      const bookingId = await cardBooking();
+      await doorWhileRunnerHolds(bookingId, { ...(await lateCaptureDoor(bookingId)), closes: "runner" });
+    }, 300_000);
+  });
+
+  describe("the runner marks and closes the door's row while its inline refund is held: the door's close writes nothing", () => {
+    it("the edit financial review", async () => {
+      const bookingId = await cardBooking();
+      await runnerFirst(bookingId, await editReviewDoor(bookingId));
+    }, 300_000);
+
+    it("the duplicate capture", async () => {
+      const bookingId = await cardBooking();
+      await runnerFirst(bookingId, await duplicateCaptureDoor(bookingId));
+    }, 300_000);
+
+    it("the capacity race", async () => {
+      const { bookingId, door } = await capacityRaceDoor();
+      await runnerFirst(bookingId, door);
+    }, 300_000);
+
+    it("the late capture", async () => {
+      const bookingId = await cardBooking();
+      await runnerFirst(bookingId, await lateCaptureDoor(bookingId));
+    }, 300_000);
+  });
+});

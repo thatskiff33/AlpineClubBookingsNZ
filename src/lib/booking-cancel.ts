@@ -105,7 +105,7 @@ import { clubToday, dateOnlyInstantOf } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { CAPTURED_TRANSACTION_STATUS_LIST, ownCardRefundMade } from "@/lib/payment-transaction-status";
 import type { RefundAttempt } from "@/lib/refused-card-refund-retry";
-import { settlePrePersistedCardRefundRow } from "@/lib/pre-persisted-refund-settle";
+import { inlineCardRefundFailure, settlePrePersistedCardRefundRow } from "@/lib/pre-persisted-refund-settle";
 import { paymentShowsCaptureEvidence } from "@/lib/booking-payment-state";
 
 // #3497: the cancellable sets live in `booking-cancel-eligibility.ts`, a leaf
@@ -2414,7 +2414,7 @@ async function performBookingCancellation(
         recordInlineError: (message) => recordBookingCancellationRefundRecoveryInlineError({ bookingId, message }),
         recordRefusal: true,
       });
-      const err = "error" in attempt ? attempt.error : settled.outcome === "refused" ? settled.refused : null;
+      const err = inlineCardRefundFailure(attempt, settled);
       if (err) {
         const completedRefundCents = err instanceof PartialRefundError ? err.completedRefundCents : 0;
         logger.error(

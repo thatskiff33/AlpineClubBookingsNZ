@@ -8911,17 +8911,21 @@ Stripe call:
   writer re-planned is not on that plan and is left open: one moved after a
   refusal, or after Stripe's later report that a refund failed, is still owed;
   one re-planned only by the runner marking a slice made is left to the
-  runner, whose replay closes it without moving money. An approved refund
-  appeal, the cancellation and a booking edit's own-card refund settle through
-  one step (`settlePrePersistedCardRefundRow`,
-  `pre-persisted-refund-settle.ts`; #5877 review M1, ALP-1006): their close
+  runner, whose replay closes it without moving money. Every pre-persisted
+  door - an approved refund appeal, the cancellation, a booking edit's
+  own-card refund and (ALP-1012) the edit financial review, the duplicate
+  capture, the capacity race and the treasurer-approved late capture - settles
+  through one step (`settlePrePersistedCardRefundRow`,
+  `pre-persisted-refund-settle.ts`; #5877 review M1, ALP-1006): its close
   also marks each slice with the refund that made it (`madeRefundId`) in the
   same compare-and-set (`closePrePersistedRefundRow` `madeBy`; the cancel's
-  inside `closeRefundRowRecordingEvent`'s transaction), and the runner's
+  and the capacity race's inside `closeRefundRowRecordingEvent`'s
+  transaction, the late capture's only on an untouched row), and the runner's
   success on their rows marks every slice it made (`markResentSlices`,
   `isSettledPrePersistedDoorKey`, compare-and-set on the plan it sent; a mark
   the database refuses fails the attempt, and the replay sends the same keys).
-  The three doors are one list, `SETTLED_PRE_PERSISTED_DOORS`: the settle takes
+  The seven doors are one list, `SETTLED_PRE_PERSISTED_DOORS`, typed over
+  every pre-persisted door: the settle takes
   a door from it and builds the row's key with that door's own builder, so the
   door its close marks for and the prefix the runner marks by cannot disagree;
   `pre-persisted-door-close-census.test.ts` pins every other close of a
@@ -8937,13 +8941,17 @@ Stripe call:
   with the plan that mark would have written. A lost mark is debug only when
   the row is `SUCCEEDED` with every slice marked by exactly those refunds
   (the door's close won); otherwise it warns, as a lost re-send mark did on
-  main. The runner's close of an appeal's or an edit's row is debug only when
-  its own mark lost and that same read-back passes: the door's close cannot
+  main. The runner's close of an appeal's, an edit's or an edit review's row
+  is debug only when its own mark lost and that same read-back passes: the door's close cannot
   have won if the runner's mark wrote. When its mark wrote, or there was
   nothing to mark, a lost close warns - as on main for the edit, and now also
   for the appeal, whose lost close main logged at debug whatever the row
   showed. The cancellation's replay close (`closeCancellationRefundAfterReplay`)
-  stays debug, as on main. A stalled attempt whose row the treasurer closed
+  and the duplicate capture's, the capacity race's and the late capture's
+  replay closes (`lossExpected`) stay debug, as on main; each of those writes
+  its epilogue (the duplicate capture's event, the capacity race's REFUNDED
+  event, the late capture's record and Xero step) only on the close that
+  moved the row, so once. A stalled attempt whose row the treasurer closed
   "Paid another way" still marks the unchanged plan and loses its close: on
   an appeal's or an edit's row that warns; on a cancellation's it is debug,
   as on main. Either way the double payment is listed by the paid-twice check
@@ -8951,7 +8959,9 @@ Stripe call:
   the door's close then loses and is read back: the runner closes the row and
   records the cancel's REFUNDED event (`closeCancellationRefundAfterReplay`),
   with no actor. Both orders, on a cancellation's and an edit's row, are
-  proven on PostgreSQL in `door-card-refund-attribution.realdb.test.ts`; the
+  proven on PostgreSQL in `door-card-refund-attribution.realdb.test.ts`, and
+  on the four ALP-1012 doors' rows in
+  `door-card-refund-attribution-more.realdb.test.ts`; the
   read-back's branches, the "Paid another way" close that warns, and the
   appeal's row, in the mocked
   `refused-card-refund-retry.test.ts` and `payment-recovery.test.ts`. Two
@@ -8969,9 +8979,7 @@ Stripe call:
   row's refund is matched by amount to the newest open row with a same-sized
   slice raised before Stripe made it - an appeal's row written while the
   door's refund was in flight - so that row read as paid and the appeal
-  ceiling freed its cash. The edit review, duplicate capture, late capture and
-  capacity race still close unmarked
-  (follow-up Sekreton ALP-1012). Deploy window: an older
+  ceiling freed its cash. Deploy window: an older
   runner still closes these rows unmarked; an older door's close on a plan a
   newer runner marked loses its compare-and-set and is read back. One guarded
   single-row write each; no new key or order. The window this shuts:
