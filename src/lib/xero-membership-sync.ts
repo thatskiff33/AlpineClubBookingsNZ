@@ -572,6 +572,7 @@ export async function checkMembershipStatus(
     member,
     seasonRowStatus: manualPaidGuard?.status,
     seasonYear: year,
+    yearEndMonth,
   });
 
   if (!subscriptionRequired) {

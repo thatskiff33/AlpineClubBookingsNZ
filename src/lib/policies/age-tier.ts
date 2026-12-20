@@ -7,7 +7,7 @@ import {
   requireStoredCalendarDay,
   type CalendarDate,
 } from "@/lib/club-time";
-import { getSeasonStartMonth, seasonStartMonthOf } from "@/lib/financial-year";
+import { seasonStartMonthOf } from "@/lib/financial-year";
 
 /**
  * THE AGE-TIER COMPARISON HAS TWO SIDES AND THEY SHARE ONE FRAME (#3082).
@@ -64,21 +64,16 @@ import { getSeasonStartMonth, seasonStartMonthOf } from "@/lib/financial-year";
 
 /**
  * The club calendar day a season year starts on - the start of the membership
- * financial year. For the default 31 March year-end that is 1 April
- * (`getSeasonStartCalendarDate(2026)` is `"2026-04-01"`).
+ * financial year - under a year-end the caller already resolved. For the
+ * default 31 March year-end that is 1 April
+ * (`seasonStartCalendarDateUnder(2026, 3)` is `"2026-04-01"`).
  *
  * NO `Date`, so nothing here can be moved by a host zone. This is the canonical
- * form; {@link getSeasonStartDate} is the encoding of it that the existing call
- * sites take.
- */
-export function getSeasonStartCalendarDate(seasonYear: number): CalendarDate {
-  return calendarDateFromParts(seasonYear, getSeasonStartMonth(), 1);
-}
-
-/**
- * The same day under a year-end the caller already resolved (#5259), for a run
- * that derived its season year from that month and must date the season's
- * start from it too, not from the process cache the form above reads.
+ * form; {@link getSeasonStartDate} is its stored encoding.
+ *
+ * `yearEndMonth` IS REQUIRED (#5604). The retired `getSeasonStartCalendarDate`
+ * read the process cache, which says March on a process that has resolved
+ * nothing, so a worker reaching it cold dated a June club's season from April.
  */
 export function seasonStartCalendarDateUnder(
   seasonYear: number,
@@ -96,8 +91,8 @@ export function seasonStartCalendarDateUnder(
  * which is a different instant in every zone. See the module doc above for why
  * that survived as long as it did and why it could not be corrected alone.
  */
-export function getSeasonStartDate(seasonYear: number): Date {
-  return dateOnlyInstantOf(getSeasonStartCalendarDate(seasonYear));
+export function getSeasonStartDate(seasonYear: number, yearEndMonth: number): Date {
+  return dateOnlyInstantOf(seasonStartCalendarDateUnder(seasonYear, yearEndMonth));
 }
 
 /**
@@ -118,7 +113,7 @@ export function getSeasonStartDate(seasonYear: number): Date {
  * shape, a 29 February date of birth against a 28 February reference date, and in
  * **zero** cases where the reference day is the 1st. Every reference date this
  * function is given on the price path comes from
- * {@link getSeasonStartCalendarDate}, which always returns day 1 of a month, so
+ * {@link seasonStartCalendarDateUnder}, which always returns day 1 of a month, so
  * 28 February is unreachable as a reference and aligning the conventions would
  * move nobody's tier at any configured year-end month. The LIABILITY path under
  * "Age today" (#5190 PR 3) does read any day: there a 29 February birthday
@@ -177,8 +172,8 @@ export function computeAge(dateOfBirth: Date, referenceDate: Date): number {
       requireStoredCalendarDay(referenceDate, {
         subject: "computeAge's referenceDate",
         instead:
-          "Pass getSeasonStartDate(seasonYear) - the season start at UTC midnight - from a " +
-          "season the caller resolved once.",
+          "Pass getSeasonStartDate(seasonYear, yearEndMonth) - the season start at UTC midnight - " +
+          "from a season and year-end the caller resolved once.",
       }),
     ),
   );

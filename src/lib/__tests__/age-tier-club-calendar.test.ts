@@ -222,7 +222,7 @@ describe("computeAge reads a stored date of birth as the day it names (#3082)", 
     // vacuous. A real clock-derived reference is spelled out instead.
     expect(() =>
       computeAge(storedDay("2008-04-02"), new Date("2026-04-01T13:00:00.000Z")),
-    ).toThrow(/getSeasonStartDate\(seasonYear\)/);
+    ).toThrow(/getSeasonStartDate\(seasonYear, yearEndMonth\)/);
   });
 
   it("refuses an invalid Date instead of answering NaN", () => {

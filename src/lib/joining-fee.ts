@@ -28,7 +28,7 @@ import { resolveMembershipTypePolicyForMember } from "@/lib/membership-type-poli
 import { computeAgeTier } from "@/lib/age-tier";
 import { getSeasonStartDate } from "@/lib/policies/age-tier";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
-import { clubCurrentSeasonYear } from "@/lib/financial-year-server";
+import { clubCurrentSeason, clubCurrentSeasonYear } from "@/lib/financial-year-server";
 
 type JoiningFeeStore = Prisma.TransactionClient | typeof prisma;
 
@@ -305,7 +305,11 @@ export async function getJoiningFeePreviewForInputs(
     /** See {@link getJoiningFeePreviewForMember} — required for the same reason. */
     asOf: Date;
     store?: JoiningFeeStore;
-    seasonYear?: number;
+    /**
+     * A season the caller already resolved, WITH the year-end it was derived
+     * under (#5604): a year alone would leave its start to the process cache.
+     */
+    season?: { seasonYear: number; yearEndMonth: number };
   },
 ): Promise<JoiningFeePreview> {
   const store = options.store ?? prisma;
@@ -316,14 +320,14 @@ export async function getJoiningFeePreviewForInputs(
   // what this read-only preview route is. It was the LAST call site in the tree
   // omitting it, and closing it is what let `age-tier.ts` drop the uncached
   // zone-reading default that three other paths were reaching through a lock.
+  const season = inputs.ageTier || !inputs.dateOfBirth
+    ? null
+    : options.season ?? await clubCurrentSeason(await readClubTimeZoneOutsideRequest());
   const ageTier: AgeTier | null = inputs.ageTier
-    ?? (inputs.dateOfBirth
+    ?? (inputs.dateOfBirth && season
       ? await computeAgeTier(
           inputs.dateOfBirth,
-          getSeasonStartDate(
-            options.seasonYear
-              ?? await clubCurrentSeasonYear(await readClubTimeZoneOutsideRequest()),
-          ),
+          getSeasonStartDate(season.seasonYear, season.yearEndMonth),
         )
       : null);
 

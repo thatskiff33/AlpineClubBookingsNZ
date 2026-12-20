@@ -22,21 +22,29 @@ export class SubscriptionBillingError extends Error {
   }
 }
 
-/** The membership year's first and last days, as date-only instants. */
-export function seasonBounds(seasonYear: number) {
-  return { start: getSeasonStartDate(seasonYear), end: getSeasonEndDate(seasonYear) };
+/**
+ * The membership year's first and last days, as date-only instants, under the
+ * club's resolved year-end (#5604: never the process cache).
+ */
+export function seasonBounds(seasonYear: number, yearEndMonth: number) {
+  return {
+    start: getSeasonStartDate(seasonYear, yearEndMonth),
+    end: getSeasonEndDate(seasonYear, yearEndMonth),
+  };
 }
 
 export function calculateMembershipCharge(input: {
   annualAmountCents: number;
   prorationRule: MembershipFeeProrationRule;
   seasonYear: number;
+  /** The club's resolved year-end month, which dates `seasonYear`. */
+  yearEndMonth: number;
   decisionDate: Date;
 }) {
   if (!Number.isSafeInteger(input.annualAmountCents) || input.annualAmountCents < 0) {
     throw new SubscriptionBillingError("Annual membership fee must be a non-negative integer number of cents.");
   }
-  const { start, end } = seasonBounds(input.seasonYear);
+  const { start, end } = seasonBounds(input.seasonYear, input.yearEndMonth);
   const decision = new Date(Date.UTC(
     input.decisionDate.getUTCFullYear(),
     input.decisionDate.getUTCMonth(),
@@ -55,7 +63,11 @@ export function calculateMembershipCharge(input: {
   }
   // Whole months from the decision month to season end, both counted, and
   // half-up cent rounding: the one rule age-up parts share (`INV-MONEY-051`).
-  const coveredMonths = remainingSeasonMonthsInclusive(input.seasonYear, calendarDateOfDateOnlyInstant(decision));
+  const coveredMonths = remainingSeasonMonthsInclusive(
+    input.seasonYear,
+    calendarDateOfDateOnlyInstant(decision),
+    input.yearEndMonth,
+  );
   return {
     amountCents: prorateAnnualCents(input.annualAmountCents, coveredMonths),
     coveredMonths,

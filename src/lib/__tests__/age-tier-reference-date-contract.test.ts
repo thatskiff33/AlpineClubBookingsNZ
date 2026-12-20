@@ -132,7 +132,7 @@ describe("computeAgeTier always receives an explicit reference date (#2870)", ()
         "against. Omitting it used to resolve the club's timezone from the database " +
         "on the global client — see this file's header for the three places that " +
         "reached it from inside a lock or a loop. Pass " +
-        "getSeasonStartDate(seasonYear) from a season the caller resolved once.",
+        "getSeasonStartDate(seasonYear, yearEndMonth) from a season and year-end the caller resolved once.",
     ).toEqual([]);
   }, CENSUS_TIMEOUT_MS);
 

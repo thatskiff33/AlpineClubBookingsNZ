@@ -81,11 +81,12 @@ export function normalizeYearEndMonth(value: number | null | undefined): number 
  * NO SEASON DERIVATION BELOW DEFAULTS TO THIS (#5259, `INV-SSOT-003`). It is the
  * last value this process resolved, which is March on a process that has
  * resolved nothing, so a derivation that fell back to it answered for the
- * shipped default and looked exactly like an answer for the club. What still
- * reads it says so by name: the season-EDGE accessor below, the admin layout's
- * bounded wait in `financial-year-server.ts`, the adult-member hosting
- * reconciler's writer path, and the finance dashboard's `??` fallbacks in
- * `finance-dashboard-ranges.ts` (whose one caller passes the month).
+ * shipped default and looked exactly like an answer for the club.
+ *
+ * NO BUSINESS DECISION READS IT EITHER (#5604). Its one production reader is the
+ * admin layout's bounded wait in `financial-year-server.ts`, on its timeout and
+ * rejection branches only, where a stale month can only mislabel a page for one
+ * render. Lint bans every other production call (`eslint.config.mjs`).
  */
 export function getFinancialYearEndMonth(): number {
   return cachedYearEndMonth;
@@ -110,15 +111,6 @@ export function setFinancialYearEndMonth(month: number): void {
  */
 export function seasonStartMonthOf(yearEndMonth: number): number {
   return (normalizeYearEndMonth(yearEndMonth) % 12) + 1;
-}
-
-/**
- * The 1-based calendar month in which the membership season starts, for the
- * club's CONFIGURED year-end. A cache accessor, so it takes no override; every
- * DERIVATION in this module takes one.
- */
-export function getSeasonStartMonth(): number {
-  return seasonStartMonthOf(getFinancialYearEndMonth());
 }
 
 /**

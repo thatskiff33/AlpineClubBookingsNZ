@@ -38,6 +38,8 @@ import {
  */
 export function subscriptionNotRequiredMemberConditions(input: {
   seasonYear: number;
+  /** The club's resolved year-end month, which dates `seasonYear` (#5604). */
+  yearEndMonth: number;
   /** The club's today: the day "Age today" reads the age on (#5190 PR 3). */
   today: CalendarDate;
   ageTierSettings: AgeTierSettingData[];
@@ -79,7 +81,7 @@ export function subscriptionNotRequiredMemberConditions(input: {
     };
   };
   const exemptOn = (source: LiabilityAgeTierSource) =>
-    exemptAgeTierWhere(source, seasonYear, input.today, input.ageTierSettings);
+    exemptAgeTierWhere(source, seasonYear, input.yearEndMonth, input.today, input.ageTierSettings);
   // `resolveMemberSeasonLiability`: under "Age today" a member is exempt for
   // the season only when the tier today AND the season-start tier, which the
   // season charge is billed at, are both exempt.
@@ -120,6 +122,7 @@ export function subscriptionNotRequiredMemberConditions(input: {
 function exemptAgeTierWhere(
   source: LiabilityAgeTierSource,
   seasonYear: number,
+  yearEndMonth: number,
   today: CalendarDate,
   ageTierSettings: AgeTierSettingData[],
 ): Prisma.MemberWhereInput {
@@ -130,7 +133,7 @@ function exemptAgeTierWhere(
     ageTier: { in: [...exemptSettings.map((setting) => setting.tier), "NOT_APPLICABLE"] },
   };
   if (source === "STORED_TIER") return storedTierExempt;
-  const reference = liabilityReferenceDate(source, seasonYear, today);
+  const reference = liabilityReferenceDate(source, seasonYear, today, yearEndMonth);
   return {
     OR: [
       { AND: [{ dateOfBirth: null }, storedTierExempt] },

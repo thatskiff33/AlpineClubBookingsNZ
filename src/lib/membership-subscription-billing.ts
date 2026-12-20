@@ -267,7 +267,7 @@ export async function buildSubscriptionBillingPreview(input: {
   const yearEndMonth = input.yearEndMonth ?? (await refreshFinancialYearConfig());
   // Validate the date against the selected membership year before querying,
   // including an otherwise-empty preview.
-  const bounds = seasonBounds(input.seasonYear);
+  const bounds = seasonBounds(input.seasonYear, yearEndMonth);
   if (decisionDate < bounds.start || decisionDate > bounds.end) {
     throw new SubscriptionBillingError(`Decision date must fall within membership year ${input.seasonYear}.`);
   }
@@ -893,6 +893,7 @@ export async function buildSubscriptionBillingPreview(input: {
       member,
       seasonRowStatus: null,
       seasonYear: input.seasonYear,
+      yearEndMonth,
       asOf: calendarDateOfDateOnlyInstant(decisionDate),
       rule: ageUp.seasonChargeRule,
       ageTierSettings: await getAgeTierSettingsMemoized(),
@@ -1308,6 +1309,7 @@ export async function buildSubscriptionBillingPreview(input: {
         annualAmountCents: categoryFee.amountCents,
         prorationRule: categoryFee.prorationRule,
         seasonYear: input.seasonYear,
+        yearEndMonth,
         decisionDate,
       });
       // Family/recipient resolution, reusing the SAME category-agnostic
@@ -1633,6 +1635,7 @@ export async function buildSubscriptionBillingPreview(input: {
       annualAmountCents: fee.amountCents,
       prorationRule,
       seasonYear: input.seasonYear,
+      yearEndMonth,
       decisionDate: partSeason?.decisionDate ?? decisionDate,
     });
     let familyGroupId: string | null = null;

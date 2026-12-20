@@ -39,7 +39,7 @@ import {
 } from "@/lib/email";
 import { acquireMemberLifecycleLocks } from "@/lib/member-lifecycle-lock";
 import { acquireMemberPartnerLinkLocks } from "@/lib/member-partner-lock";
-import { clubCurrentSeasonYear } from "@/lib/financial-year-server";
+import { clubCurrentSeason } from "@/lib/financial-year-server";
 import {
   MEMBER_PARTNER_RELATIONSHIP_SELECT,
   MEMBER_PARENT_PARTNER_CONFLICT_MESSAGE,
@@ -361,7 +361,8 @@ export async function listAdminFamilyGroupRequests(): Promise<JsonRouteResult> {
   // looking at, so every row must be judged against the same season AND the
   // same day; two reads on one path can straddle club midnight and disagree.
   const clubZone = await readClubTimeZoneOutsideRequest();
-  const clubSeasonStart = getSeasonStartDate(await clubCurrentSeasonYear(clubZone));
+  const clubSeason = await clubCurrentSeason(clubZone);
+  const clubSeasonStart = getSeasonStartDate(clubSeason.seasonYear, clubSeason.yearEndMonth);
   const clubDay = clubToday(clubZone);
 
   const mapped = await Promise.all(
@@ -404,6 +405,15 @@ export async function listAdminFamilyGroupRequests(): Promise<JsonRouteResult> {
   );
 
   return jsonResult({ requests: mapped });
+}
+
+/**
+ * The club's current season start under its resolved year-end (#5604), read
+ * before the review's transaction opens: the resolution may reach Xero.
+ */
+async function currentClubSeasonStart(): Promise<Date> {
+  const { seasonYear, yearEndMonth } = await clubCurrentSeason(await readClubTimeZoneOutsideRequest());
+  return getSeasonStartDate(seasonYear, yearEndMonth);
 }
 
 async function validateLinkedMemberForRequest(params: {
@@ -652,7 +662,7 @@ export async function reviewAdminFamilyGroupRequest(params: {
         const childRequestTier = getChildRequestTierMetadata(
           request,
           ageTierSettings,
-          getSeasonStartDate(await clubCurrentSeasonYear(await readClubTimeZoneOutsideRequest())),
+          await currentClubSeasonStart(),
         );
         if (
           !childRequestTier.requestedAgeTier ||
@@ -787,7 +797,7 @@ export async function reviewAdminFamilyGroupRequest(params: {
 
         const ageTier = await computeAgeTier(
           request.requestedDateOfBirth,
-          getSeasonStartDate(await clubCurrentSeasonYear(await readClubTimeZoneOutsideRequest()))
+          await currentClubSeasonStart(),
         );
         if (ageTier !== "ADULT") {
           return jsonResult(

@@ -4,7 +4,7 @@ import { previewBulkSubscriptionCategory } from "@/lib/bulk-subscription-categor
 import { requireAdmin } from "@/lib/session-guards";
 import { clubTimeZone } from "@/lib/club-time/server";
 import { clubToday, dateOnlyInstantOf } from "@/lib/club-time";
-import { clubCurrentSeasonYear } from "@/lib/financial-year-server";
+import { clubCurrentSeason } from "@/lib/financial-year-server";
 import { bulkSubscriptionCategoryPreviewSchema } from "../schema";
 
 /** #5248: preview who a bulk subscription-category change moves. */
@@ -32,12 +32,14 @@ export async function POST(request: NextRequest) {
   // member's age tier and "still to come" bookings are judged against the same
   // day and season.
   const clubZone = await clubTimeZone();
+  const clubSeason = await clubCurrentSeason(clubZone);
   const result = await previewBulkSubscriptionCategory({
     ids: parsed.data.ids,
     seasonYear: parsed.data.seasonYear,
     subscriptionCategoryId: parsed.data.subscriptionCategoryId,
     now: dateOnlyInstantOf(clubToday(clubZone)),
-    clubCurrentSeasonYear: await clubCurrentSeasonYear(clubZone),
+    clubCurrentSeasonYear: clubSeason.seasonYear,
+    yearEndMonth: clubSeason.yearEndMonth,
   });
 
   return NextResponse.json(result.body, result.init);

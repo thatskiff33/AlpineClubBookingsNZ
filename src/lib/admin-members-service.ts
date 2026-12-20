@@ -22,7 +22,10 @@ import {
   parseCalendarDate,
 } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
-import { clubCurrentSeasonYear as resolveClubCurrentSeasonYear } from "@/lib/financial-year-server";
+import {
+  clubCurrentSeason,
+  clubCurrentSeasonYear as resolveClubCurrentSeasonYear,
+} from "@/lib/financial-year-server";
 import { UNASSIGNED_MEMBERSHIP_TYPE_VALUE } from "@/lib/membership-type-filter";
 import { subscriptionCategoryFilterWhere } from "@/lib/subscription-category-filter";
 import { serializeSubscriptionCategorySummary, subscriptionCategorySummarySelect } from "@/lib/subscription-categories";
@@ -1350,9 +1353,10 @@ export async function createAdminMember(
   const clubZoneForCreate = await readClubTimeZoneOutsideRequest();
   // The club's resolved year-end, not the process cache (#5259); it may read
   // Xero, which is one more reason this stays outside the transaction.
-  const clubCurrentSeasonYear = await resolveClubCurrentSeasonYear(clubZoneForCreate);
+  const { seasonYear: clubCurrentSeasonYear, yearEndMonth } =
+    await clubCurrentSeason(clubZoneForCreate);
   const clubTodayForCreate = dateOnlyInstantOf(clubToday(clubZoneForCreate));
-  const clubCurrentSeasonStart = getSeasonStartDate(clubCurrentSeasonYear);
+  const clubCurrentSeasonStart = getSeasonStartDate(clubCurrentSeasonYear, yearEndMonth);
   // Determine age tier from DOB if provided, otherwise use explicit value or default
   let ageTier = data.ageTier || "ADULT";
   let dateOfBirth: Date | null = null;

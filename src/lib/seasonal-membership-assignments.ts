@@ -24,7 +24,7 @@ import { getDisplayedWaitlistPositions } from "@/lib/waitlist-queue";
 import { getAuthSecret, requireAuthSecret } from "@/lib/runtime-config";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { calendarDateOfDateOnlyInstant, clubToday, dateOnlyInstantOf } from "@/lib/club-time";
-import { clubCurrentSeasonYear } from "@/lib/financial-year-server";
+import { clubCurrentSeason, clubCurrentSeasonYear } from "@/lib/financial-year-server";
 import { computeAgeTier, getSeasonStartDate } from "@/lib/age-tier";
 import {
   isOrganisationMember,
@@ -567,6 +567,7 @@ async function resolvePreviewAgeTiers(input: {
   member: AccessRoleInput & { ageTier: AgeTier | null; dateOfBirth: Date | null };
   allowedAgeTiers: AgeTier[];
   clubCurrentSeasonYear: number;
+  yearEndMonth: number;
 }): Promise<{ currentAgeTier: AgeTier; resultingAgeTier: AgeTier }> {
   const { member } = input;
   const currentAgeTier: AgeTier = member.ageTier ?? "ADULT";
@@ -581,7 +582,7 @@ async function resolvePreviewAgeTiers(input: {
       : member.dateOfBirth
         ? await computeAgeTier(
             member.dateOfBirth,
-            getSeasonStartDate(input.clubCurrentSeasonYear),
+            getSeasonStartDate(input.clubCurrentSeasonYear, input.yearEndMonth),
           )
         : "ADULT";
   const resolvedAgeTier = resolveEnforcedAgeTier({
@@ -650,6 +651,12 @@ export async function getSeasonalMembershipChangePreview(params: {
    * structural rather than a convention.
    */
   clubCurrentSeasonYear: number;
+  /**
+   * The club's resolved year-end month that `clubCurrentSeasonYear` was derived
+   * under (#5604), from the same single read, so the age-tier restore dates the
+   * season start from it rather than the process cache.
+   */
+  yearEndMonth: number;
 }): Promise<JsonRouteResult> {
   const db = params.db ?? prisma;
   const today = params.now;
@@ -816,6 +823,7 @@ export async function getSeasonalMembershipChangePreview(params: {
     member,
     allowedAgeTiers: (newMembershipType.allowedAgeTiers ?? []).map((tier) => tier.ageTier),
     clubCurrentSeasonYear: params.clubCurrentSeasonYear,
+    yearEndMonth: params.yearEndMonth,
   });
 
   const previousMembershipType = previousAssignment?.membershipType ?? null;
@@ -971,7 +979,7 @@ export async function saveSeasonalMembershipAssignment(params: {
   // one season for the whole save, so the re-derived preview cannot differ from
   // the one the admin was shown for a reason nobody can see.
   const clubZone = await readClubTimeZoneOutsideRequest();
-  const currentSeasonYear = await clubCurrentSeasonYear(clubZone);
+  const { seasonYear: currentSeasonYear, yearEndMonth } = await clubCurrentSeason(clubZone);
   const clubTodayDateOnly = dateOnlyInstantOf(clubToday(clubZone));
   const previewResult = await getSeasonalMembershipChangePreview({
     memberId: params.memberId,
@@ -981,6 +989,7 @@ export async function saveSeasonalMembershipAssignment(params: {
     applyFrom: params.applyFrom,
     now: clubTodayDateOnly,
     clubCurrentSeasonYear: currentSeasonYear,
+    yearEndMonth,
     db,
   });
   if (previewResult.init?.status && previewResult.init.status >= 400) {
@@ -1531,7 +1540,7 @@ export async function rollForwardSeasonalMembershipAssignments(params: {
   // "is the target the current season?" differently at its start and its end,
   // and the age-tier reconcile below reads its reference day from the same value.
   const clubZone = await readClubTimeZoneOutsideRequest();
-  const currentSeasonYear = await clubCurrentSeasonYear(clubZone);
+  const { seasonYear: currentSeasonYear, yearEndMonth } = await clubCurrentSeason(clubZone);
   // #3123 — and from the SAME read, one club day for every chunk below. Each
   // chunk opens its own transaction and takes the global cohort key plus every
   // affected lodge key, so the day cannot be resolved in there
@@ -1539,7 +1548,7 @@ export async function rollForwardSeasonalMembershipAssignments(params: {
   // its first and last members against different days.
   const clubTodayDateOnly = dateOnlyInstantOf(clubToday(clubZone));
   const targetIsCurrentSeason = params.toSeasonYear === currentSeasonYear;
-  const clubCurrentSeasonStart = getSeasonStartDate(currentSeasonYear);
+  const clubCurrentSeasonStart = getSeasonStartDate(currentSeasonYear, yearEndMonth);
   const rollSweptByMember: Array<{
     memberId: string;
     memberName: string;

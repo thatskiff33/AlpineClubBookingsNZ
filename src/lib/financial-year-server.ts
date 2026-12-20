@@ -71,6 +71,9 @@ const TIMED_OUT = Symbol("year-end wait timed out");
  *
  * Past the bound, or on a rejection, it returns `getFinancialYearEndMonth()`:
  * the last month any resolution in this process seeded (March before the first).
+ * THESE TWO BRANCHES ARE THE ONLY PRODUCTION READS OF THE PROCESS CACHE (#5604),
+ * and lint allows them by name: a stale month here only labels one admin page,
+ * and decides no date, tier or amount.
  * The stored resolution adds nothing here: an override never reaches Xero, so it
  * cannot be what is slow, and with none set a connected club's month is not
  * stored. The resolution keeps running and reseeds the process cache when it
@@ -117,7 +120,21 @@ export async function clubCurrentSeasonYear(
   zone: ClubTimeZone,
   clock?: ClubClock,
 ): Promise<number> {
-  return clubSeasonYear(zone, clock, await clubFinancialYearEndMonth());
+  return (await clubCurrentSeason(zone, clock)).seasonYear;
+}
+
+/**
+ * {@link clubCurrentSeasonYear} with the year-end month it was derived under,
+ * for a caller that also dates the season's start or end (#5604). Both come
+ * from ONE resolution, so the season year and its start cannot disagree, and
+ * neither reads the process cache.
+ */
+export async function clubCurrentSeason(
+  zone: ClubTimeZone,
+  clock?: ClubClock,
+): Promise<{ seasonYear: number; yearEndMonth: number }> {
+  const yearEndMonth = await clubFinancialYearEndMonth();
+  return { seasonYear: clubSeasonYear(zone, clock, yearEndMonth), yearEndMonth };
 }
 
 /**
