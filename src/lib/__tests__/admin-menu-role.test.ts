@@ -169,6 +169,13 @@ describe("no choice, a stale choice, and a Full Admin's cookie", () => {
     );
   });
 
+  it("keeps the union for a cookie holding Full Admin that the member does not hold", () => {
+    const menu = resolveAdminMenu(both, "ADMIN");
+    expect(labels(menu.hubKeys)).toEqual(union);
+    expect(menu.selected).toBeNull();
+    expect(parseMenuRoleCookie("ADMIN", ["ADMIN_BOOKINGS", "FINANCE_ADMIN"])).toBeNull();
+  });
+
   it("shows the chosen role's hubs, and a custom role under its own label", () => {
     const menu = resolveAdminMenu(both, "FINANCE_ADMIN");
     expect(labels(menu.hubKeys)).toEqual(SEEDED_ROLE_HUB_LABELS.FINANCE_ADMIN);
