@@ -5,6 +5,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import {
   APP_ORIGIN_ENV_ARMS,
+  APP_ORIGIN_ENV_NAMES,
   APP_ORIGIN_ENV_READERS,
   MANDATORY_SRC_RESTRICTIONS,
   SRC_RESTRICTION_EXEMPTIONS,
@@ -58,7 +59,7 @@ const exemptFiles = new Set(
   ).flatMap((exemption) => exemption.files),
 );
 
-const NAMES = ["NEXTAUTH_URL", "AUTH_URL"] as const;
+const NAMES = APP_ORIGIN_ENV_NAMES;
 
 describe("#5499: no direct read of NEXTAUTH_URL or AUTH_URL", () => {
   it("is on the mandatory set, lifted only for the listed readers, each with a reason", () => {
@@ -146,11 +147,14 @@ describe("#5499 census: where NEXTAUTH_URL or AUTH_URL is read in code", () => {
   // A property read (`.NEXTAUTH_URL`, which also catches an alias such as
   // `env.NEXTAUTH_URL`), the bare name as a string (a bracket read, a wrapper
   // call, a required-variable list), or a destructured key. Prose that merely
-  // mentions the setting inside a longer string is not a read. `(?:NEXT)?`
-  // covers AUTH_URL (#5660); each arm is anchored at `.`, a quote or a word
-  // boundary, so NEXTAUTH_URL never also counts as AUTH_URL.
-  const READS =
-    /\.(?:NEXT)?AUTH_URL\b|["'`](?:NEXT)?AUTH_URL["'`]|\{[^}]*\b(?:NEXT)?AUTH_URL\b[^}]*\}\s*=/;
+  // mentions the setting inside a longer string is not a read. The names are
+  // the lint rule's own list (AUTH_URL since #5660); each arm is anchored at
+  // `.`, a quote or a word boundary, so NEXTAUTH_URL never also counts as
+  // AUTH_URL.
+  const name = `(?:${NAMES.join("|")})`;
+  const READS = new RegExp(
+    `\\.${name}\\b|["'\`]${name}["'\`]|\\{[^}]*\\b${name}\\b[^}]*\\}\\s*=`,
+  );
 
   it("counts a read of AUTH_URL as a read of the setting", () => {
     for (const code of [

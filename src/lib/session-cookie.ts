@@ -17,6 +17,18 @@ export function authEnvUrl(): URL | null {
 }
 
 /**
+ * The base path `next-auth` gives its routes for an Auth.js URL
+ * (`setEnvDefaults`): the URL's path when it is not `/`, else `/api/auth`,
+ * where this app mounts them (`src/app/api/auth/[...nextauth]`). Any trailing
+ * slash is dropped, so two spellings of one path compare equal.
+ */
+export function authRoutesBasePath(envUrl: URL | null): string {
+  const envPath = envUrl?.pathname;
+  const base = envPath && envPath !== "/" ? envPath : "/api/auth";
+  return base.replace(/\/+$/, "");
+}
+
+/**
  * The name Auth.js gives the session cookie. Mirrors `@auth/core`'s `init`
  * (`useSecureCookies ?? url.protocol === "https:"`) over the URL `next-auth`'s
  * route handlers pass it (`reqWithEnvURL`: the `AUTH_URL`/`NEXTAUTH_URL`

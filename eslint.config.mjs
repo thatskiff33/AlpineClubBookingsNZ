@@ -1082,7 +1082,7 @@ export const CLIENT_IP_HEADER_ARMS = CLIENT_IP_HEADER_RESTRICTIONS.map((entry) =
 // #5660 — `AUTH_URL` is the same setting under Auth.js's newer name: next-auth
 // reads `AUTH_URL ?? NEXTAUTH_URL`, so a direct read of either is closed, with
 // the same readers allowed.
-const APP_ORIGIN_ENV_NAMES = ["NEXTAUTH_URL", "AUTH_URL"];
+export const APP_ORIGIN_ENV_NAMES = ["NEXTAUTH_URL", "AUTH_URL"];
 const APP_ORIGIN_ENV_MESSAGE =
   "#5499: Read the site's own address with getAppBaseUrl() from @/lib/app-url, or configuredAppOrigin() from @/config/app-origin where an unset setting must give no address at all (a provider callback, the bootstrap identity). Both return a bare origin, so `${origin}/path` never doubles a slash or keeps a path the setting happened to carry; a direct read of NEXTAUTH_URL or AUTH_URL does neither.";
 const APP_ORIGIN_ENV_RESTRICTIONS = APP_ORIGIN_ENV_NAMES.flatMap((name) => {

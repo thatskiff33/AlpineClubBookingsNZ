@@ -16,8 +16,8 @@ import { hasHttpProtocol } from "@/lib/http-url";
  * - `configuredAppOrigin()` returns `null`, so a caller that must not invent an
  *   address (a provider callback the setup wizard shows, an OAuth redirect)
  *   can tell "not configured" apart from any real address.
- * - `getAppBaseUrl()` (`@/lib/app-url`) returns `LOCAL_APP_BASE_URL`,
- *   `http://localhost:3000`, for callers that need an address whatever
+ * - `getAppBaseUrl()` (`@/lib/app-url`) returns `LOCAL_APP_BASE_URL`, the
+ *   local development address, for callers that need an address whatever
  *   happens: on a developer's machine that is where the app runs.
  * - `resolveBootstrapPublicUrl()` (`@/config/club-identity`) returns
  *   `SAFE_DEFAULT_CONFIG.publicUrl`, a real-looking host, because the identity

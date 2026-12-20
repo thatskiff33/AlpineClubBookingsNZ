@@ -349,6 +349,9 @@ describe("setup-readiness", () => {
     ["another origin", "https://other.example.org", "AUTH_URL must have the same origin as NEXTAUTH_URL"],
     ["another scheme", "http://club.example.org", "AUTH_URL must have the same origin as NEXTAUTH_URL"],
     ["not a URL", "club.example.org", "AUTH_URL must be a valid http(s) URL"],
+    // next-auth's `AUTH_URL ?? NEXTAUTH_URL` takes a blank value as set.
+    ["empty", "", "AUTH_URL must be a valid http(s) URL"],
+    ["blank", "   ", "AUTH_URL must be a valid http(s) URL"],
     ["a path", "https://club.example.org/bookings", "AUTH_URL must have no path"],
   ])("judges an AUTH_URL that is %s", (_label, authUrl, expected) => {
     const readiness = buildSetupReadiness({

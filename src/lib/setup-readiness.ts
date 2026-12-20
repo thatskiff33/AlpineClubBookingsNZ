@@ -1162,7 +1162,7 @@ function buildRuntimeEnvCheck(
   }
   const issues = [
     ...missing,
-    ...siteAddressIssues(readEnv(env, "NEXTAUTH_URL"), readEnv(env, "AUTH_URL")),
+    ...siteAddressIssues(readEnv(env, "NEXTAUTH_URL"), env.AUTH_URL),
   ];
   const authTrustHost = readEnv(env, "AUTH_TRUST_HOST");
   if (authTrustHost && authTrustHost !== "true" && authTrustHost !== "false") {

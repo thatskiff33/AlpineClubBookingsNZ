@@ -7,13 +7,7 @@
  * deploy; `runtime-config.ts` alone does that, and only for `NEXTAUTH_URL`.
  */
 import { appOriginOf } from "@/config/app-origin";
-
-/**
- * The base path next-auth gives its routes when the URL it reads has no path
- * of its own (`next-auth/lib/env.js` `setEnvDefaults`), which is where this
- * app mounts them (`src/app/api/auth/[...nextauth]`).
- */
-const AUTH_ROUTES_BASE_PATH = "/api/auth";
+import { authRoutesBasePath } from "@/lib/session-cookie";
 
 const AUTH_URL_PROBLEM = "sign-in follows AUTH_URL, so a mismatch breaks sign-in";
 
@@ -22,12 +16,14 @@ const AUTH_URL_PROBLEM = "sign-in follows AUTH_URL, so a mismatch breaks sign-in
  * "valid" here and "links have an origin" are one answer.
  *
  * `AUTH_URL` is optional. next-auth reads `AUTH_URL ?? NEXTAUTH_URL`, so with
- * both set sign-in follows `AUTH_URL` while every link the app builds, the
- * passkey relying party and the provider callbacks follow `NEXTAUTH_URL`.
- * Another origin sends sign-in to another site, and a path is taken as the base
- * path of next-auth's routes, so either breaks sign-in. Unset, or the same
- * origin with no path (or the auth routes' own path, which changes nothing),
- * is fine.
+ * both set sign-in follows `AUTH_URL` while every link the app builds and the
+ * passkey relying party follow `NEXTAUTH_URL`. Another origin sends sign-in to
+ * another site, and a path moves next-auth's routes, so either breaks sign-in.
+ * Unset, or the same origin with no path (or the auth routes' own path, which
+ * changes nothing), is fine. `authUrl` is the raw value, untrimmed: next-auth
+ * treats a blank one as set (`??`), so it is flagged, not taken as unset.
+ *
+ * `nextAuthUrl` is already trimmed, blank as `undefined`.
  */
 export function siteAddressIssues(
   nextAuthUrl: string | undefined,
@@ -38,15 +34,14 @@ export function siteAddressIssues(
   if (nextAuthUrl && origin === null) {
     issues.push("NEXTAUTH_URL must be a valid http(s) URL");
   }
-  if (!authUrl) return issues;
+  if (authUrl === undefined) return issues;
 
   const authOrigin = appOriginOf(authUrl);
   if (authOrigin === null) {
     issues.push(`AUTH_URL must be a valid http(s) URL, or be left unset (${AUTH_URL_PROBLEM})`);
     return issues;
   }
-  const pathname = new URL(authUrl).pathname.replace(/\/+$/, "");
-  if (pathname !== "" && pathname !== AUTH_ROUTES_BASE_PATH) {
+  if (authRoutesBasePath(new URL(authUrl.trim())) !== authRoutesBasePath(null)) {
     issues.push(`AUTH_URL must have no path, or be left unset (${AUTH_URL_PROBLEM})`);
   } else if (authOrigin !== origin) {
     issues.push(

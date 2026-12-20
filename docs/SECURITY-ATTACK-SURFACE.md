@@ -2236,7 +2236,9 @@ The security-relevant properties:
   !headers.get('Cache-Control')` — that third clause is false here, so
   `getCacheControlHeader()` is never reached for this URL and the year-long value was
   never on the wire. This is the same measured-versus-derived trap the `s-maxage=15`
-  paragraph in `src/proxy.ts` warns about, caught on the other side.
+  paragraph in `src/proxy.ts` warns about, caught on the other side. (Since #5660
+  the sitemap is generated per request, not prerendered, so the manifest no longer
+  holds this entry; the proxy's private-only header still applies to it.)
 
   **The real residual on that URL, and why the fix still matters there.** `public,
   max-age=0, must-revalidate` forces validation on every reuse, so nothing stale

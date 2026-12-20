@@ -15,3 +15,7 @@ None. Two small departures sit inside the approved plan's own terms. `public/rob
 - Status-guarded claim and proof that a lost claim runs no side effect: N/A. No status transition or claim.
 - Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: N/A. No concurrency-sensitive writer is edited. PR #5646 (#5499) introduced the site-address helpers and guard this builds on and is merged into this branch's base.
 - Provider calls inside a transaction (write `None`, or justify the bounded exception from `docs/CONCURRENCY_AND_LOCKING.md`): None
+
+## Review Findings
+
+One independent auth and configuration lens with INV-SSOT in its brief (Opus, 20 Dec 2026) read ddcb727b6e. Fixed: a blank `AUTH_URL=` was taken as unset although next-auth's `??` treats it as set (now flagged, with tests); the next-auth base-path rule had a second copy (now `authRoutesBasePath` in `session-cookie.ts`, used by the idle-expiry check and the setup report); the census copied the setting names (now built from the lint rule's exported `APP_ORIGIN_ENV_NAMES`); stale sitemap notes in the warm-up test fixtures and `SECURITY-ATTACK-SURFACE.md`; a comment that repeated the localhost value. Not fixed here, older than this branch and to be filed: a path in `NEXTAUTH_URL` itself also moves next-auth's routes and is not flagged; `public/robots.txt` still names `https://example.org/sitemap.xml`.
