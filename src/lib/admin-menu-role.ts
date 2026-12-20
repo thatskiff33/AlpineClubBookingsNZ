@@ -22,8 +22,7 @@ import { ADMIN_HUBS, ADMIN_MENU_DESTINATIONS } from "@/lib/admin-hubs";
 import type { AdminHubPage } from "@/lib/admin-hubs/define";
 import {
   ADMIN_PERMISSION_AREAS,
-  canAccessConsolidatedFeesPage,
-  canAccessRoomsBedsPage,
+  canOpenAdminPathWithMatrix,
   getAdminPermissionMatrix,
   hasAnyAdminAreaFromMatrix,
   type AdminPermissionMatrix,
@@ -91,18 +90,18 @@ function destinationEditable(
   return page.admission === "area" && matrix[page.area] === "edit";
 }
 
-/** Viewable menu destination: the view fallback, including edit. */
+/**
+ * Viewable menu destination: the admission rule itself, so the view branch
+ * cannot drift from what the officer may open (`INV-SSOT`). `any-admin` and
+ * `fullAdminOnly` pages never count toward a role's menu.
+ */
 function destinationViewable(
   page: AdminHubPage,
+  href: string,
   matrix: AdminPermissionMatrix,
 ): boolean {
   if (page.fullAdminOnly || page.admission === "any-admin") return false;
-  if (page.admission === "fees-or") return canAccessConsolidatedFeesPage(matrix);
-  if (page.admission === "rooms-beds-or") return canAccessRoomsBedsPage(matrix);
-  return (
-    page.admission === "area" &&
-    (matrix[page.area] === "view" || matrix[page.area] === "edit")
-  );
+  return canOpenAdminPathWithMatrix(matrix, href);
 }
 
 /**
@@ -110,8 +109,9 @@ function destinationViewable(
  *
  * One editable menu destination: Home when overview is view or edit, plus
  * every hub that has an editable destination. None editable: the hubs that
- * have a viewable destination. A matrix that edits every area (Full Admin's
- * hardcoded bundle, or a custom role edited to the same) shows every hub.
+ * have a destination the admission rule (`canOpenAdminPathWithMatrix`) opens.
+ * A matrix that edits every area (Full Admin's hardcoded bundle, or a custom
+ * role edited to the same) shows every hub.
  * `any-admin` and `fullAdminOnly` pages never count.
  */
 export function hubsForRoleMatrix(
@@ -134,8 +134,8 @@ export function hubsForRoleMatrix(
   }
 
   const viewable = new Set<string>();
-  for (const { page } of ADMIN_MENU_DESTINATIONS) {
-    if (destinationViewable(page, matrix)) viewable.add(page.hub);
+  for (const { page, href } of ADMIN_MENU_DESTINATIONS) {
+    if (destinationViewable(page, href, matrix)) viewable.add(page.hub);
   }
   return hubKeysInOrder(viewable);
 }
