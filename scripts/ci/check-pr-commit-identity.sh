@@ -1,14 +1,23 @@
 #!/usr/bin/env bash
-# Refuses a pull request that adds a commit whose author or committer email is
-# not a GitHub noreply address (ALP-1007).
+# Reports a pull request that adds a commit whose author or committer email is
+# not a GitHub noreply address (ALP-1007), and passes it (ALP-1019).
 #
 # WHY. This repository is public. Every commit publishes its author and
 # committer email, and history here is never rewritten (`AGENTS.md` "Safety"),
-# so a commit merged under another address stays public for good. The rule
-# applies to every contributor, not only agents: that is the lane's choice, not
-# an owner decision. Sandboxes also pin a noreply identity and install
-# `commit-identity-hook.sh` at setup, but a hook is a local aid anyone can
-# switch off. This required check is the gate.
+# so a commit merged under another address stays public for good. Asking every
+# contributor, not only agents, to commit under a noreply address is the lane's
+# choice, not an owner decision. Sandboxes also pin a noreply identity and
+# install `commit-identity-hook.sh` at setup, but a hook is a local aid anyone
+# can switch off. This required check is the backstop that tells the author.
+#
+# WHY IT REPORTS AND DOES NOT REFUSE. ALP-1007 made this check fail the pull
+# request. The owner then decided (owner decision, 20 Dec 2026, decision
+# pop-up; Sekreton ALP-1019, no GitHub issue) to stop rebuilding pull requests
+# for a commit on a non-noreply address: such an address is already widely on
+# `main`, so refusing new commits protected little and forced finished pull
+# requests to be rebuilt. The owner chose to accept such commits; making the
+# check warn and pass, rather than removing it, is the lane's design, not an
+# owner decision. The wiring still fails closed, as the table below shows.
 #
 # THE RULE is `is_github_noreply_email` in `commit-identity-hook.sh`, asked
 # through `--is-github-noreply`: one definition for the hook and this check
@@ -36,7 +45,9 @@
 # NEVER THE WHOLE HISTORY. `gitleaks-pr-range.sh` falls back to the head's whole
 # history when the range is unusable; that is safe for a secret scan and wrong
 # here, because `main`'s history already holds thousands of commits under
-# other addresses and would fail every pull request. So:
+# other addresses, and would report them on every pull request as this one's.
+# So the range is either worked out whole or the check fails; reporting never
+# widens it:
 #
 #   missing or malformed SHA          fail   the workflow wiring is broken
 #   missing or malformed base ref     fail   the workflow wiring is broken
@@ -45,12 +56,21 @@
 #   shallow clone                     fail   the range would not be whole
 #   head commit not present           fail   the commits to check are not here
 #   base SHA and base ref both absent fail   which commits are added is unknown
+#   noreply rule does not answer      fail   the commits cannot be judged
+#   commit list does not parse, or
+#     its count differs from git's    fail   not every commit was read
+#   remedy text cannot be printed     fail   a report that cannot be made whole
 #   base SHA absent, base ref present check  excluding what the ref reaches
 #   default branch ref absent         check  note it; the base exclusions decide
 #   zero commits added                pass   the head is already in the base
+#   every commit noreply              pass   say how many were read
+#   some commit not noreply           warn   report each, exit 0 (ALP-1019)
 #
-# The first four and the head check are `pr-range-preflight.sh`, shared with
-# `gitleaks-pr-range.sh`.
+# A "check" row goes on to the last three. The exit status is 1 only on a
+# "fail" row. The SHA, repository, shallow and head rows are
+# `pr-range-preflight.sh`, shared with `gitleaks-pr-range.sh`. An advisory check
+# that quietly checked nothing would be worse than none, so no "fail" row was
+# relaxed.
 #
 # STATED LIMITS.
 #   * The merge commit GitHub makes when a pull request is merged is not in the
@@ -62,11 +82,16 @@
 #     change to either is caught by review, not by this check. A
 #     `pull_request_target` workflow would close that gap, but was rejected: a
 #     privileged trigger running on pull requests is a bigger risk than the gap.
+#   * Nothing stops a commit under another address from being merged: the
+#     warning is a report, and a pull request that ignores it still merges.
 #
-# OUTPUT. For each failing commit: its short SHA, its subject (truncated, with
-# anything shaped like an email address replaced) and which of author or
-# committer failed. NEVER the address, its local part or its domain: this
-# repository's Actions logs are public.
+# OUTPUT. When some commits are not noreply: one `::warning::` summary line
+# with the counts, then for each such commit its short SHA, its subject
+# (truncated, with anything shaped like an email address replaced, and each
+# `##[` printed as `## [`) and which of author or committer is not noreply,
+# then how to commit under a noreply address. NEVER the address, its local part
+# or its domain: this repository's Actions logs are public. No `::error::`
+# command is printed except by a "fail" row.
 #
 # Usage, as `ci.yml` calls it. The values come in through `env:`, never spliced
 # into the program (the GitHub Actions script-injection class):
@@ -174,11 +199,16 @@ is_noreply() {
   esac
 }
 
-# A subject is printed, but never an address that happens to be in it, and
-# never a control character that could start a workflow command.
+# A subject is printed, but never an address that happens to be in it, never a
+# control character that could start a workflow command on a line of its own,
+# and never the legacy `##[command]` form: GitHub's runner may read that one
+# anywhere in a line, not only at its start, so each `##[` is printed `## [`.
+# The steps run in this order: control characters, addresses, then `##[`, all
+# before truncation.
 safe_subject() {
   local subject
   subject="$(printf '%s' "$1" | tr -d '\000-\037\177' | sed -E 's/[^[:space:]]*@[^[:space:]]*/[address hidden]/g')"
+  subject="${subject//'##['/'## ['}"
   if [ "${#subject}" -gt "${SUBJECT_WIDTH}" ]; then
     subject="${subject:0:$((SUBJECT_WIDTH - 3))}..."
   fi
@@ -226,13 +256,15 @@ if [ "${failed}" -eq 0 ]; then
   exit 0
 fi
 
-echo "::error::${failed} of the ${total} commits this pull request adds have an author or committer email that is not a GitHub noreply address. This repository is public: every commit publishes both emails."
+# Some commits are not noreply. The range was read whole and every commit was
+# judged, so this is a report, not a failure (ALP-1019): a warning, then exit 0.
+echo "::warning::${failed} of the ${total} commits this pull request adds have an author or committer email that is not a GitHub noreply address. This repository is public: every commit publishes both emails. This check reports and does not block the pull request."
 printf '%s\n' "${listed[@]}"
 if [ "${failed}" -gt "${MAX_LISTED}" ]; then
   echo "  ... and $((failed - MAX_LISTED)) more."
 fi
 echo
-echo "How to fix it:"
+echo "What to do next:"
 # The shared lines come from the hook, so the two never drift apart (`INV-SSOT`).
 if ! remedy="$(sh "${RULE}" --remedy)"; then
   fail "the remedy text in ${RULE} could not be printed"
@@ -244,10 +276,11 @@ Then:
   * Commits NOT yet pushed: make them again under that address. For the last
     commit: git commit --amend --reset-author --no-edit
   * A branch ALREADY pushed is never rewritten here (AGENTS.md "Safety"): no
-    force-push. Build the change again on a fresh branch from the base, under
-    the noreply address, and open a new pull request from it.
+    force-push. This check does not block this pull request. If you would
+    rather the address was not on it, build the change again on a fresh branch
+    from the base, under the noreply address, and open a new pull request.
 Commits made on GitHub's website (its "Update branch" button, say) use the
 email your GitHub account commits with: see GitHub > Settings > Emails.
 CONTRIBUTING.md "Commit under your GitHub noreply address" has the detail.
 EOF
-exit 1
+exit 0
