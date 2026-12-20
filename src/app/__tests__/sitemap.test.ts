@@ -17,6 +17,11 @@ describe("sitemap.xml", () => {
     expect(sitemapModule.dynamic).toBe("force-dynamic");
   });
 
+  it("does not report the request time as every page's last edit", async () => {
+    const { default: sitemap } = await import("../sitemap");
+    for (const entry of sitemap()) expect(entry.lastModified).toBeUndefined();
+  });
+
   it("lists the pages under the configured site address, as a bare origin", async () => {
     vi.stubEnv("NEXTAUTH_URL", "https://bookings.club.example/");
     vi.resetModules();
