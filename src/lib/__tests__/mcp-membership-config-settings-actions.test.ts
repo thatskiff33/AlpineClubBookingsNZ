@@ -57,6 +57,10 @@ vi.mock("@/lib/financial-year-server", async () => {
       seasonYear: clubSeasonYear(zone, undefined, 3),
       yearEndMonth: 3,
     }),
+    clubCurrentSeasonUnderOverride: async (zone: ClubTimeZone, override: number | null) => ({
+      seasonYear: clubSeasonYear(zone, undefined, override ?? 3),
+      yearEndMonth: override ?? 3,
+    }),
   };
 });
 vi.mock("@/lib/xero-mappings", () => ({

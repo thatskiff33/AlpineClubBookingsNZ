@@ -260,10 +260,42 @@ export async function financialYearEndMonthWithoutProvider(
 
 export async function getFinancialYearResolution(): Promise<FinancialYearResolution> {
   const settings = await loadMembershipLockoutSettings();
-  const overrideMonth = settings.financialYearEndMonthOverride;
+  return financialYearResolutionUnderOverride(
+    settings.financialYearEndMonthOverride,
+  );
+}
+
+/**
+ * The resolution {@link getFinancialYearResolution} gives once
+ * `overrideMonth` is the stored override: the override when set, otherwise the
+ * Xero month, otherwise March. The ONE place that order is written. A writer
+ * that is about to save an override resolves under it here, before its
+ * transaction opens, so the season it locks is the season its own save puts
+ * the club in (ALP-1037), not the one the stored row still names.
+ */
+async function financialYearResolutionUnderOverride(
+  overrideMonth: number | null,
+): Promise<FinancialYearResolution> {
   const xeroMonth =
     overrideMonth == null ? await getXeroFinancialYearEndMonth() : null;
   const effectiveMonth =
     overrideMonth ?? xeroMonth ?? DEFAULT_FINANCIAL_YEAR_END_MONTH;
   return { overrideMonth, xeroMonth, effectiveMonth };
+}
+
+/**
+ * {@link clubCurrentSeason} under the month
+ * {@link financialYearResolutionUnderOverride} gives for `overrideMonth`: the
+ * club's current season as it stands once a settings save has written that
+ * override. It may reach Xero (no override), so resolve it before a
+ * transaction opens (`INV-LOCK-004`).
+ */
+export async function clubCurrentSeasonUnderOverride(
+  zone: ClubTimeZone,
+  overrideMonth: number | null,
+  clock?: ClubClock,
+): Promise<ClubSeason> {
+  const { effectiveMonth } =
+    await financialYearResolutionUnderOverride(overrideMonth);
+  return clubCurrentSeasonUnder(zone, clock, effectiveMonth);
 }

@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   lockSeason: vi.fn(),
   lockRule: vi.fn(),
   clearStale: vi.fn(),
+  xeroYearEndMonth: vi.fn(),
   order: [] as string[],
 }));
 
@@ -49,20 +50,17 @@ vi.mock("@/lib/member-subscription-defaults", async (importOriginal) => ({
   clearStaleNotRequiredRows: mocks.clearStale,
 }));
 
-vi.mock("@/lib/financial-year-server", async () => {
-  const { clubSeasonYear } = await import("@/lib/financial-year");
-  type ClubTimeZone = Parameters<typeof clubSeasonYear>[0];
-  return {
-    getFinancialYearResolution: mocks.getFinancialYearResolution,
-    refreshFinancialYearConfig: mocks.refreshFinancialYearConfig,
-    // The route's current season, under a March year-end (#5259).
-    clubCurrentSeasonYear: async (zone: ClubTimeZone) => clubSeasonYear(zone, undefined, 3),
-    clubCurrentSeason: async (zone: ClubTimeZone) => ({
-      seasonYear: clubSeasonYear(zone, undefined, 3),
-      yearEndMonth: 3,
-    }),
-  };
-});
+// ALP-1037: the save's season is resolved by the REAL precedence (override, else
+// Xero, else March), so only the Xero read is stubbed.
+vi.mock("@/lib/xero-organisation", () => ({
+  getXeroFinancialYearEndMonth: mocks.xeroYearEndMonth,
+  peekXeroFinancialYearEndMonth: () => undefined,
+}));
+vi.mock("@/lib/financial-year-server", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/financial-year-server")),
+  getFinancialYearResolution: mocks.getFinancialYearResolution,
+  refreshFinancialYearConfig: mocks.refreshFinancialYearConfig,
+}));
 
 import {
   GET as getLockoutSettings,
@@ -108,6 +106,7 @@ function setUpMocks() {
   mocks.auditLogCreate.mockResolvedValue({});
   mocks.getFinancialYearResolution.mockResolvedValue({});
   mocks.refreshFinancialYearConfig.mockResolvedValue(3);
+  mocks.xeroYearEndMonth.mockResolvedValue(null);
   mocks.order.length = 0;
   const tx = {
     membershipLockoutSettings: {
@@ -532,5 +531,73 @@ describe("membership lockout settings route: contention (#5190 review)", () => {
         request({ requiredTypeAgeRule: "ALWAYS_OWES", liabilityAgeSource: "SEASON_START" }),
       ),
     ).rejects.toThrow("boom");
+  });
+});
+
+// ALP-1037: a save that moves the year-end must lock and clear the season its
+// OWN override puts the club in. The clear-up re-reads the settings after the
+// upsert, so a season taken from the stored override mixed two months.
+describe("membership lockout settings route: a year-end change moves the clear-up's season (ALP-1037)", () => {
+  // Midday 1 May 2026 in New Zealand: season 2026 under a March year-end
+  // (April start), season 2025 under a June one (July 2025 start).
+  const firstOfMay = new Date("2026-05-01T00:00:00.000Z");
+  const chosen = { requiredTypeAgeRule: "AGE_TIER_EXEMPTS", liabilityAgeSource: "SEASON_START" };
+
+  beforeEach(() => {
+    setUpMocks();
+    vi.setSystemTime(firstOfMay);
+    mocks.requireAdmin.mockResolvedValue({ ok: true, session: liabilitySession });
+    mocks.upsert.mockImplementation(async (args: { update: object }) => ({
+      id: "default",
+      ...args.update,
+    }));
+    mocks.clearStale.mockImplementation(
+      async (_tx: unknown, seasonYear: number, yearEndMonth: number) => {
+        mocks.order.push(`clear:${seasonYear}/${yearEndMonth}`);
+        return { clearedCount: 0, clearedMemberIds: [] };
+      },
+    );
+  });
+
+  it("a March-to-June save locks and clears the June season, under June", async () => {
+    mocks.findUnique.mockResolvedValue({
+      id: "default",
+      mode: "HARD_BLOCK",
+      financialYearEndMonthOverride: 3,
+      ...chosen,
+    });
+    const response = await putLockoutSettings(request({ financialYearEndMonthOverride: 6 }));
+    expect(response.status).toBe(200);
+    expect(mocks.order).toEqual(["lock:2025", "upsert", "clear:2025/6"]);
+    const audit = mocks.auditLogCreate.mock.calls[0]?.[0] as {
+      data: { metadata: { clearedStaleNotRequiredRows: { seasonYear: number } } };
+    };
+    expect(audit.data.metadata.clearedStaleNotRequiredRows.seasonYear).toBe(2025);
+  });
+
+  it("a save that removes the override follows the Xero month, not the old override", async () => {
+    mocks.xeroYearEndMonth.mockResolvedValue(6);
+    mocks.findUnique.mockResolvedValue({
+      id: "default",
+      mode: "HARD_BLOCK",
+      financialYearEndMonthOverride: 3,
+      ...chosen,
+    });
+    const response = await putLockoutSettings(request({ financialYearEndMonthOverride: null }));
+    expect(response.status).toBe(200);
+    expect(mocks.order).toEqual(["lock:2025", "upsert", "clear:2025/6"]);
+  });
+
+  it("a save that leaves the override alone keeps the stored month's season", async () => {
+    mocks.xeroYearEndMonth.mockResolvedValue(3);
+    mocks.findUnique.mockResolvedValue({
+      id: "default",
+      mode: "HARD_BLOCK",
+      financialYearEndMonthOverride: 6,
+      ...chosen,
+    });
+    const response = await putLockoutSettings(request({ textFallbackEnabled: false }));
+    expect(response.status).toBe(200);
+    expect(mocks.order).toEqual(["lock:2025", "upsert", "clear:2025/6"]);
   });
 });

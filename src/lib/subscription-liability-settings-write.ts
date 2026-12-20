@@ -138,7 +138,9 @@ export function liabilityChoiceToWrite(
  * sees the rule and the rows from before the save or after it, never half of
  * each, and a seasonal-assignment reconcile runs wholly before or after the
  * clear-up. The caller resolves the club's
- * `seasonYear` before the transaction opens. `clearedStaleRows` is null when no
+ * `seasonYear` before the transaction opens, under the year-end THIS save
+ * leaves in effect (`clubCurrentSeasonUnderOverride`, ALP-1037): the clear-up
+ * re-reads the saved override, so the season must be dated by it too. `clearedStaleRows` is null when no
  * clear-up ran.
  */
 export async function saveLockoutSettings(

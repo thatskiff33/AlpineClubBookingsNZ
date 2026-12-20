@@ -8,7 +8,8 @@ import { buildSubscriptionLiabilityImpact } from "@/lib/subscription-liability-i
 import { liabilityImpactQuerySchema } from "@/lib/admin-membership-api/config-settings";
 import { connectionJson } from "@/lib/mcp-connection-request";
 import { LIABILITY_IMPACT_CONNECTION_SHAPE } from "@/lib/connection-shapes/membership-config";
-import { clubCurrentSeason } from "@/lib/financial-year-server";
+import { clubCurrentSeasonUnderOverride } from "@/lib/financial-year-server";
+import { loadMembershipLockoutSettings } from "@/lib/membership-lockout-settings";
 
 /**
  * Who a proposed liability rule would change, for the club's current season
@@ -37,7 +38,14 @@ export async function GET(request: NextRequest) {
   }
 
   const zone = await clubTimeZone();
-  const { seasonYear, yearEndMonth } = await clubCurrentSeason(zone);
+  // The season the save of this rule would clear (ALP-1037): a rule-only save
+  // keeps the stored override, so it is resolved under that, through the same
+  // helper the settings `PUT` uses.
+  const { financialYearEndMonthOverride } = await loadMembershipLockoutSettings();
+  const { seasonYear, yearEndMonth } = await clubCurrentSeasonUnderOverride(
+    zone,
+    financialYearEndMonthOverride,
+  );
   const impact = await buildSubscriptionLiabilityImpact(prisma, {
     seasonYear,
     yearEndMonth,

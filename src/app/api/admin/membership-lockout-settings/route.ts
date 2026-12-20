@@ -9,7 +9,7 @@ import {
 import {
   getFinancialYearResolution,
   refreshFinancialYearConfig,
-  clubCurrentSeason,
+  clubCurrentSeasonUnderOverride,
 } from "@/lib/financial-year-server";
 import {
   MEMBERSHIP_LOCKOUT_SETTINGS_ID,
@@ -163,9 +163,17 @@ export async function PUT(request: NextRequest) {
     updatedByMemberId: session.user.id,
   };
   // #5190: a save that leaves the club on a chosen rule also runs the stale-row
-  // clear-up, in the same transaction (`saveLockoutSettings`).
+  // clear-up, in the same transaction (`saveLockoutSettings`). Its season is
+  // the one under the year-end THIS save leaves in effect (ALP-1037): the
+  // clear-up re-reads the settings after the upsert, so a season derived from
+  // the stored override would lock and clear one month's season while judging
+  // it under another.
   const zone = await clubTimeZone();
-  const { seasonYear, yearEndMonth } = await clubCurrentSeason(zone);
+  const { seasonYear, yearEndMonth } = await clubCurrentSeasonUnderOverride(
+    zone,
+    // Normalised as `getFinancialYearResolution` reads the row once it is saved.
+    normalizeMembershipLockoutSettings(data).financialYearEndMonthOverride,
+  );
   const saved = await saveLockoutSettingsUnlessBusy(prisma, {
     data,
     liabilityAfterSave: liabilityChoice ?? stored,
