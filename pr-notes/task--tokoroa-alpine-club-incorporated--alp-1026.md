@@ -4,11 +4,7 @@
 
 ## Plan Deviation
 
-- `src/lib/__tests__/booking-requests-noindex.test.ts` read `public/robots.txt`
-  from disk and was not in the plan's file list; it now checks the
-  `src/app/robots.ts` output for the same two paths.
-- The changelog fragment is named `alp-1026-site-address-robots.md`, since the
-  pull request number was not known when it was written.
+None.
 
 ## Concurrency And Lock Impact
 
