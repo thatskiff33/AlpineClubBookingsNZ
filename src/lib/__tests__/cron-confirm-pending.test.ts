@@ -376,6 +376,11 @@ const markerKeysWrittenInTransaction: string[] = [];
 const eventTypesWrittenInTransaction: string[] = [];
 const transactionCommit = { failNext: false };
 
+// #5604: a June club, resolved once per run without touching the process cache.
+vi.mock("@/lib/financial-year-server", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/financial-year-server")),
+  refreshFinancialYearConfig: async () => 6,
+}));
 vi.mock("../prisma", () => ({
   prisma: {
     booking: {
@@ -1096,7 +1101,8 @@ describe("Cron: Confirm Pending Bookings", () => {
 
     // #5433 PR 3: the settle records the confirmation as owed; the job delivers the
     // marker it handed back, after queueing the invoice, as it sent the email before.
-    expect(mockMarkBookingPaymentSucceeded).toHaveBeenCalledWith(expect.objectContaining({ bookingId: "b1", owesPaidConfirmation: true }));
+    // #5604: with the year-end this run resolved, so the settle does not re-read it per booking.
+    expect(mockMarkBookingPaymentSucceeded).toHaveBeenCalledWith(expect.objectContaining({ bookingId: "b1", owesPaidConfirmation: true, yearEndMonth: 6 }));
     expect(confirmation.deliver).toHaveBeenCalledTimes(1);
     expect(confirmation.deliver).toHaveBeenCalledWith(confirmation.marker, CLUB_FORMAT_TEST, "confirmPendingBookings");
     expect(confirmation.sendUnrecorded).not.toHaveBeenCalled();

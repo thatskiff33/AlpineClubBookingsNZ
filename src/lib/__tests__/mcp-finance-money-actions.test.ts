@@ -149,6 +149,10 @@ vi.mock("@/lib/financial-year-server", () => ({
   clubFinancialYearEndMonth: async () => 3,
   clubCurrentSeasonYear: async (zone: ClubTimeZone) =>
     (await import("@/lib/financial-year")).clubSeasonYear(zone, undefined, 3),
+  clubCurrentSeason: async (zone: ClubTimeZone) => ({
+    seasonYear: (await import("@/lib/financial-year")).clubSeasonYear(zone, undefined, 3),
+    yearEndMonth: 3,
+  }),
 }));
 vi.mock("@/lib/audit", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/audit")),
