@@ -115,27 +115,82 @@ function isGitPush(words) {
   return words[0] === "git" && gitSubcommand(words)[0] === "push";
 }
 
+/** `gh api` long options that take a value, as the next word or after `=`. */
+const GH_API_VALUED = new Set(["--method", "--header", "--field", "--raw-field", "--input", "--jq", "--template", "--hostname", "--cache", "--preview"]);
+/** The short ones; every other `gh api` short option is a switch. */
+const GH_API_VALUED_SHORT = "XHfFqtp";
+const GH_API_FIELD_OPTIONS = new Set(["-f", "-F", "--field", "--raw-field"]);
+
 /**
- * `{ endpoint, fields }` for a `gh api` call: the first positional argument,
- * and every `-f`/`-F`/`--field`/`--raw-field` value. Other options that take a
- * value are skipped, so a header or a jq filter is never read as a field.
+ * `{ endpoint, fields, input }` for a `gh api` call: the first positional
+ * argument, every `-f`/`-F`/`--field`/`--raw-field` value, and whether
+ * `--input` supplies the request body. Options are read as gh reads them (a
+ * short cluster such as `-iX PUT`, a value after `=`), so another option's
+ * value is never taken for the endpoint or a field.
  */
 function ghApiCall(words) {
   const args = ghArgs(words);
   if (args[0] !== "api") return null;
-  const fieldFlags = new Set(["-f", "-F", "--field", "--raw-field"]);
-  const valued = new Set(["-X", "--method", "-H", "--header", "--input", "-q", "--jq", "-t", "--template", "--hostname", "--cache", "-p", "--preview"]);
   let endpoint = null;
+  let input = false;
   const fields = [];
+  const option = (name, value) => {
+    if (name === "--input") input = true;
+    else if (GH_API_FIELD_OPTIONS.has(name)) fields.push(value);
+  };
   for (let i = 1; i < args.length; i += 1) {
     const word = args[i];
-    const inline = word.match(/^(--field|--raw-field)=(.*)$/s) ?? word.match(/^(-[fF])(.+)$/s);
-    if (inline) fields.push(inline[2]);
-    else if (fieldFlags.has(word)) fields.push(args[(i += 1)] ?? "");
-    else if (valued.has(word)) i += 1;
-    else if (!word.startsWith("-") && endpoint === null) endpoint = word;
+    if (word === "--") {
+      endpoint ??= args[i + 1] ?? null;
+      break;
+    }
+    if (!word.startsWith("-") || word === "-") {
+      endpoint ??= word;
+    } else if (word.startsWith("--")) {
+      const name = word.split("=", 1)[0];
+      if (GH_API_VALUED.has(name)) option(name, name === word ? (args[(i += 1)] ?? "") : word.slice(name.length + 1));
+    } else {
+      // A short cluster, read letter by letter as gh does: the first
+      // value-taking letter takes the rest of the word (past one `=`), or the
+      // next word when it is the last letter.
+      for (let j = 1; j < word.length && /[A-Za-z]/.test(word[j]); j += 1) {
+        if (!GH_API_VALUED_SHORT.includes(word[j])) continue;
+        option(`-${word[j]}`, j === word.length - 1 ? (args[(i += 1)] ?? "") : word.slice(j + 1).replace(/^=/, ""));
+        break;
+      }
+    }
   }
-  return { endpoint: endpoint ?? "", fields };
+  return { endpoint: endpoint ?? "", fields, input };
+}
+
+/** `[key, value]` for a `key=value` field; the value is empty without an `=`. */
+function fieldPair(field) {
+  const equals = field.indexOf("=");
+  return equals === -1 ? [field, ""] : [field.slice(0, equals), field.slice(equals + 1)];
+}
+
+/** Text with each `%XX` escape replaced by the character it encodes. */
+function percentDecoded(text) {
+  return text.replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+}
+
+/**
+ * `{ path, parameters }` for a `gh api` endpoint, as a server may read it: the
+ * fragment dropped and percent-encoding decoded; the path with its case folded
+ * and its empty, `.` and `..` segments resolved, so `Pulls/1/merge/` and
+ * `pulls/1/files/../merg%65` both end `pulls/1/merge`; the query string as
+ * `[key, value]` pairs, split at `&` and `;`. This widens which calls a rule
+ * guards; it never allows one (the other-repository allowance needs the exact
+ * {@link MERGE_ENDPOINT}).
+ */
+function endpointParts(endpoint) {
+  const [, rawPath, rawQuery = ""] = endpoint.match(/^([^?#]*)(?:\?([^#]*))?/s);
+  const segments = [];
+  for (const segment of percentDecoded(rawPath).toLowerCase().split("/")) {
+    if (segment === "..") segments.pop();
+    else if (segment !== "" && segment !== ".") segments.push(segment);
+  }
+  return { path: segments.join("/"), parameters: percentDecoded(rawQuery).split(/[&;]/).map(fieldPair) };
 }
 
 /** A `gh api` call that force-updates a ref: `…/git/refs/… -f force=true`. */
@@ -258,19 +313,73 @@ function ghPrMerge(words) {
   return { squashOrRebase, targets };
 }
 
+/** A `pulls/<n>/merge` endpoint, as {@link endpointParts} gives its path. */
+const MERGE_PATH = /(?:^|\/)pulls\/\d+\/merge$/;
+/** The GraphQL endpoint, likewise: `graphql`, or a host's `api/graphql`, alone or in a full URL. */
+const GRAPHQL_PATH = /^(?:https?:\/[^/]+\/)?(?:api\/)?graphql$/;
+
 /**
- * A squash or rebase merge of a PR in this repository. Another repository's
- * PR may squash, but only when the command names that repository where the
- * hook can read it; a command that names none, or one it cannot read, is
- * taken to target this repository.
+ * A `merge_method` parameter, in a field or a query string, that is anything
+ * but `merge`: `squash` and `rebase`, and a value the hook cannot read, such as
+ * the `@file` a `-F` field loads.
+ */
+function isOtherMergeMethod([key, value]) {
+  return key.trim().toLowerCase().startsWith("merge_method") && value !== "merge";
+}
+
+/** What GraphQL skips between tokens: whitespace, commas, and `#` comments to the end of the line. */
+const GRAPHQL_IGNORED = String.raw`(?:[\s,]|#[^\n\r]*(?=[\n\r]|$))*`;
+const GRAPHQL_NAME_END = "(?![A-Za-z0-9_])";
+/** Text that starts as a GraphQL document does, which a file reference, a shell variable or an empty word does not. */
+const GRAPHQL_DOCUMENT = new RegExp(`^${GRAPHQL_IGNORED}(?:\\{|(?:query|mutation|subscription|fragment)${GRAPHQL_NAME_END})`);
+/** The mutations that merge a pull request, now or when its checks pass. */
+const GRAPHQL_MERGE_MUTATION = /mergePullRequest|enablePullRequestAutoMerge/i;
+/**
+ * In a query naming one of them, what stops the hook reading a merge commit:
+ * a `mergeMethod:` that is not the literal `MERGE` (`SQUASH`, `REBASE`, a
+ * variable), or an `input:` that is not a literal `{…}`, since a variable can
+ * carry the method. GitHub's default for both mutations is `MERGE`.
+ */
+const GRAPHQL_OTHER_MERGE_METHOD = new RegExp(
+  `mergeMethod${GRAPHQL_IGNORED}:(?!${GRAPHQL_IGNORED}MERGE${GRAPHQL_NAME_END})` +
+    `|(?<![A-Za-z0-9_])input${GRAPHQL_IGNORED}:(?!${GRAPHQL_IGNORED}\\{)`,
+  "i",
+);
+
+/**
+ * A `gh api graphql` call the hook cannot clear: its query is not written out
+ * in the command (`--input`, `-F query=@file`, a shell variable), or merges a
+ * pull request with a method that does not read as `MERGE`. GraphQL names a
+ * pull request by node ID, so there is no repository to read and no
+ * other-repository allowance.
+ */
+function isUnclearedGraphqlCall(call) {
+  if (call.input) return true;
+  return call.fields
+    .map(fieldPair)
+    .filter(([key]) => key === "query")
+    .some(([, text]) => !GRAPHQL_DOCUMENT.test(text) || (GRAPHQL_MERGE_MUTATION.test(text) && GRAPHQL_OTHER_MERGE_METHOD.test(text)));
+}
+
+/**
+ * A merge of a PR in this repository that is, or may be, a squash or rebase:
+ * the method must read as a merge commit in the command itself. Another
+ * repository's PR may squash, but only when the command names that repository
+ * where the hook can read it; a command that names none, or one it cannot
+ * read, is taken to target this repository.
  */
 function isSquashOrRebaseMerge(words, text) {
   if (words[0] !== "gh") return false;
   const merge = ghPrMerge(words);
   if (merge !== null) return merge.squashOrRebase && !onlyOtherRepositories(merge.targets, text);
   const call = ghApiCall(words);
-  if (call === null || !/(?:^|\/)pulls\/\d+\/merge$/.test(call.endpoint)) return false;
-  if (!call.fields.some((field) => /^merge_method=(?:squash|rebase)$/.test(field))) return false;
+  if (call === null) return false;
+  const { path, parameters } = endpointParts(call.endpoint);
+  if (GRAPHQL_PATH.test(path)) return isUnclearedGraphqlCall(call);
+  if (!MERGE_PATH.test(path)) return false;
+  // With no method named, GitHub's default is a merge commit. A body from
+  // `--input` could name any.
+  if (!call.input && ![...call.fields.map(fieldPair), ...parameters].some(isOtherMergeMethod)) return false;
   const match = call.endpoint.match(MERGE_ENDPOINT);
   return !onlyOtherRepositories([match ? repositorySlug(`${match[1]}/${match[2]}`) : null], text);
 }
@@ -342,6 +451,10 @@ export const BASH_RULES = [
     test: isSquashOrRebaseMerge,
     reason:
       "A PR in this repository merges with a merge commit: `gh pr merge <n> --merge`, or `--auto --merge`. " +
+      "The method must be readable in the command. `gh api` on `pulls/<n>/merge` takes no `--input`, " +
+      "and no `merge_method` but `merge` as a field or in the query string. " +
+      "`gh api graphql` needs its query written out in the command (no `--input`, `query=@file` or shell variable holding it), " +
+      "and a `mergePullRequest` or `enablePullRequestAutoMerge` in it needs a literal `input: {…}` whose `mergeMethod` is left out or `MERGE`. " +
       "A squash or rebase is allowed only for another repository named in the command: " +
       "`-R <owner>/<repo>`, a PR URL, or `repos/<owner>/<repo>/pulls/<n>/merge`, " +
       "in a Bash call that is that `gh` command alone, with only letters, digits, spaces, quotes and `_ . / : = , -`.",

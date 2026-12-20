@@ -304,6 +304,8 @@ describe("a merge whose method the hook cannot read is refused", () => {
     `gh api -X PUT '${MERGE}?merge_method=rebase'`,
     `gh api -X PUT '${MERGE}?sha=abc&merge_method=squash'`,
     `gh api -X PUT '${MERGE}?merge_method=merge&merge_method=squash'`,
+    `gh api -X PUT '${MERGE}?sha=abc;merge_method=squash'`,
+    `gh api -X PUT '${MERGE}?merge_method[]=squash'`,
     `gh api -X PUT '${MERGE}?merge%5Fmethod=squash'`,
     `gh api -X PUT '${MERGE}?merge_method=s%71uash'`,
     `gh api -X PUT '${MERGE}/?merge_method=squash#top'`,
@@ -396,7 +398,8 @@ describe("a GraphQL merge is refused unless it reads as a merge commit", () => {
     `gh api /graphql -f query='${mutation("mergePullRequest", "mergeMethod: SQUASH")}'`,
     `gh api graphql/ -f query='${mutation("mergePullRequest", "mergeMethod: SQUASH")}'`,
     `gh api https://api.github.com/graphql -f query='${mutation("mergePullRequest", "mergeMethod: SQUASH")}'`,
-    `gh api GraphQL --input body.json`,
+    "gh api GraphQL --input body.json",
+    "gh api https://ghe.example.com/api/v3/../graphql --input body.json",
     `cd ../other && gh api graphql -f query='${mutation("mergePullRequest", "mergeMethod: SQUASH")}'`,
   ];
   it.each(refused)("refuses %j", (command) => {
@@ -410,6 +413,7 @@ describe("a GraphQL merge is refused unless it reads as a merge commit", () => {
     query(mutation("enablePullRequestAutoMerge", 'pullRequestId: "PR_x",\n  mergeMethod : MERGE\n')),
     query(mutation("mergePullRequest", 'pullRequestId: "PR_x", mergeMethod: # the default\n MERGE, commitHeadline: "x"')),
     query("mutation($id: ID!) { mergePullRequest(input: {pullRequestId: $id}) { clientMutationId } }", " -f id=PR_x"),
+    query('mutation { enablePullRequestAutoMerge(input: {pullRequestId: "PR_x", mergeMethod: MERGE}) { pullRequest { autoMergeRequest { mergeMethod } } } }'),
     // Queries and mutations that merge nothing.
     query("query { viewer { login } }"),
     query("{ viewer { login } }"),
@@ -425,6 +429,7 @@ describe("a GraphQL merge is refused unless it reads as a merge commit", () => {
     // Not a GraphQL call.
     "gh api repos/o/r/contents/graphql.md",
     "gh api repos/o/graphql/issues -f query=@notes.txt",
+    "gh api -X PATCH repos/o/graphql --input body.json",
     `git commit -m 'never gh api graphql -f query="mutation { mergePullRequest(input: {mergeMethod: SQUASH}) }"'`,
   ];
   it.each(allowed)("allows %j", (command) => {
