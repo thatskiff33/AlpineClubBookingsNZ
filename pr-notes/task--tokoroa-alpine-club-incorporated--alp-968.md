@@ -16,9 +16,8 @@
     of them past the hard ceiling where no allowance is possible. Instead of
     proposing waves or an allowance, each of those files ends at or under its
     length on `main` (arguments folded onto neighbouring lines, this change's
-    own comments shortened, one shared `ClubSeason` type). One allowance,
-    `size-allowances.d/alp-968-provider-free-year-end.md`, covers eight lines
-    in `src/lib/xero-organisation.ts` (see the next point).
+    own comments shortened, one shared `ClubSeason` type). `quality:budget`
+    passes with no allowance file.
   - Manual and deposit settlement may not reach Xero (`INV-PAY-039`), so
     their post-commit hosting drain cannot use the full resolution. It asks
     `financialYearEndMonthWithoutProvider` instead: a stored override, March
@@ -34,7 +33,11 @@
     the caller's month; the booking page census in
     `booking-other-lodge-rate.test.ts` now reads the paired season call; the
     config-import clear-up and application-preview call expectations gained
-    the resolved month.
+    the resolved month. Call-argument expectations for the post-commit drain
+    also gained it in `group-cancel.test.ts` and
+    `internet-banking-payment-cron.test.ts`, and the manual-settlement mode's
+    name in `manual-booking-payment.test.ts`. No expected amount, date, tier
+    or liability changed.
 
 ## Concurrency And Lock Impact
 

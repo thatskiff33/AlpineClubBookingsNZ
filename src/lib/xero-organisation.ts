@@ -350,6 +350,10 @@ async function readXeroFinancialYearEndMonth(): Promise<number | null> {
   }
 }
 
+/** The fresh cached answer of {@link getXeroFinancialYearEndMonth}; `undefined` when it would need a Xero read. Never a provider call (`INV-PAY-039`, #5604). */
+export const peekXeroFinancialYearEndMonth = (): number | null | undefined =>
+  cached && Date.now() - cached.fetchedAt < ORG_CACHE_TTL_MS ? cached.month : undefined;
+
 /**
  * Returns the Xero organisation's financial year-end month (1-12), or null if
  * Xero is not connected or the value is unavailable. Cached in-process, and
@@ -369,9 +373,7 @@ async function readXeroFinancialYearEndMonth(): Promise<number | null> {
  * {@link yearEndFailureThrottleMs}); `forceRefresh` bypasses both and always
  * goes live.
  */
-export async function getXeroFinancialYearEndMonth(
-  forceRefresh = false,
-): Promise<number | null> {
+export async function getXeroFinancialYearEndMonth(forceRefresh = false): Promise<number | null> {
   if (!forceRefresh) {
     const fresh = peekXeroFinancialYearEndMonth();
     if (fresh !== undefined) return fresh;
@@ -388,21 +390,11 @@ export async function getXeroFinancialYearEndMonth(
   // `readXeroFinancialYearEndMonth` never rejects, so a joiner can never be
   // handed a rejection; the `finally` still clears the slot defensively so a
   // future failure mode cannot wedge this into "permanently in flight".
-  const inFlight: Promise<number | null> =
-    readXeroFinancialYearEndMonth().finally(() => {
-      if (yearEndInFlight === inFlight) yearEndInFlight = null;
-    });
+  const inFlight: Promise<number | null> = readXeroFinancialYearEndMonth().finally(() => {
+    if (yearEndInFlight === inFlight) yearEndInFlight = null;
+  });
   yearEndInFlight = inFlight;
   return inFlight;
-}
-
-/**
- * What {@link getXeroFinancialYearEndMonth} would answer from its fresh cache,
- * and `undefined` when it would have to wait on or make a Xero read. Never a
- * provider call, for a caller that must not make one (`INV-PAY-039`, #5604).
- */
-export function peekXeroFinancialYearEndMonth(): number | null | undefined {
-  return cached && Date.now() - cached.fetchedAt < ORG_CACHE_TTL_MS ? cached.month : undefined;
 }
 
 // ---------------------------------------------------------------------------
