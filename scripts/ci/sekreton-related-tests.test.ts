@@ -101,6 +101,15 @@ describe("sekreton-related-tests.sh", () => {
     expect(run.stdout).not.toContain("gone.ts");
   });
 
+  it("fails, rather than running nothing, when there is no origin/main to diff against", () => {
+    const repo = repoWith("echo 'export const kept = 2;' > kept.ts");
+    git(repo, "update-ref", "-d", "refs/remotes/origin/main");
+    const run = runOn(8 * GIB, repo);
+    expect(run.status).not.toBe(0);
+    expect(run.stdout).not.toMatch(/No related tests to run/);
+    expect(run.stdout).not.toContain("pnpm run");
+  });
+
   it("runs nothing when the change has no file it did not delete, since no file would run the whole suite", () => {
     const run = runOn(8 * GIB, repoWith("rm gone.ts"));
     expect(run.status).toBe(0);

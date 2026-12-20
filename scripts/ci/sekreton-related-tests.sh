@@ -36,7 +36,13 @@ if [ "$mem_kb" -lt "$MIN_KB" ]; then
   exit 0
 fi
 
-mapfile -d '' changed < <(git -c core.quotePath=false diff -z --name-only --diff-filter=d origin/main...HEAD)
+# Through a variable, not a process substitution, so a failed diff stops the
+# job instead of reading as a change with no files. Bash drops the NUL bytes
+# from the variable, so the list is newline-separated here, and a path holding
+# a newline is not supported.
+changed_list=$(git -c core.quotePath=false diff --name-only --diff-filter=d origin/main...HEAD)
+changed=()
+if [ -n "$changed_list" ]; then mapfile -t changed <<< "$changed_list"; fi
 if [ "${#changed[@]}" -eq 0 ]; then
   echo "No related tests to run: this change has no file against origin/main that it did not delete."
   exit 0

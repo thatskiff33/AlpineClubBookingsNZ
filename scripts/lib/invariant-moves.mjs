@@ -38,8 +38,10 @@ export const MOVED_CITATIONS_HEADING = "Citations Left On Moved Invariants";
 
 const LIST_MARKER = /^(?:[-*+]|\d+[.)])\s+/;
 const QUOTE_MARKER = /^(?:>\s?)+/;
-const ACKNOWLEDGEMENT_LINE =
-  /^(?:[-*+]\s+)?`([^`\s]+)`\s+`(INV-[A-Z][A-Z0-9]*-\d{3})`\s+(?:—|--?)\s+(\S.*)$/;
+// The id cell is loose on purpose: the id shape has one home, the doc-index
+// check, and an acknowledgement of anything that is not a moved id's citation
+// fails there as matching nothing.
+const ACKNOWLEDGEMENT_LINE = /^(?:[-*+]\s+)?`([^`\s]+)`\s+`(INV-[^`\s]+)`\s+(?:—|--?)\s+(\S.*)$/;
 const SECTION_HEADING = /^ {0,3}##\s+(.+?)\s*#*\s*$/;
 
 /**

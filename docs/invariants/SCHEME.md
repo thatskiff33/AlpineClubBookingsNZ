@@ -811,10 +811,13 @@ shape guard flags every Xero invoice fixture in the test suite (§1.2.1).
     least eight words that sat under ID A at the base revision, has left A and
     now sits under ID B, where it did not sit at the base, records the move
     A → B. Every citation of A then fails, except A's own heading, its index
-    row and the change records (`pr-notes/`, `changelog.d/`, `CHANGELOG.md`),
-    unless a line under `## Citations Left On Moved Invariants` in a notes file
-    this change writes reads `` `<file>` `<ID>` — <reason> `` for that file and
-    ID. An acknowledgement that matches no such citation fails too. The base is
+    and word-budget rows, a mention inside A's entry or B's (the move's own
+    record), and the change records (`pr-notes/`, `changelog.d/`,
+    `CHANGELOG.md`), unless a line under `## Citations Left On Moved
+    Invariants` in a notes file this change writes reads
+    `` `<file>` `<ID>` — <reason> `` for that file and ID. An acknowledgement
+    that matches no such citation fails too, unless a release has since retired
+    its notes file. The base is
     the one item 14 uses, so a move already merged is never judged again. A move
     in which every sentence was also reworded is not seen.
 

@@ -93,7 +93,7 @@ import {
   parseMovedCitationAcknowledgements,
 } from "../lib/invariant-moves.mjs";
 import { PR_NOTES_DIR, changedPrNotesFiles } from "../lib/pr-notes.mjs";
-import { gitDiffChangedFiles, parseNameStatus } from "./pr-body.mjs";
+import { parseNameStatus } from "./pr-body.mjs";
 
 /** The index every invariant file and every id must be reachable from. */
 export const INVARIANT_INDEX = "docs/DOMAIN_INVARIANTS.md";
@@ -1115,8 +1115,9 @@ export function measureInvariantEntryWords(files) {
 }
 
 /**
- * Every invariant entry: id -> { at, body }, where `body` is the text from the
- * line after the definition heading to the end of the entry. The span rule is
+ * Every invariant entry: id -> { at, rel, startLine, endLine, body }, where
+ * `body` is the text from the line after the definition heading up to
+ * `endLine`, the first line after the entry. The span rule is
  * the one {@link measureInvariantEntryWords} documents; this is its one home,
  * so the word budget and the moved-citation audit cannot disagree about where
  * an entry ends (INV-SSOT).
@@ -1168,7 +1169,9 @@ export function invariantEntries(files) {
         }
       }
       const body = lines.slice(heading.startLine, end - 1).join("\n");
-      if (!entries.has(id)) entries.set(id, { at: `${rel}:${heading.startLine}`, body });
+      if (!entries.has(id)) {
+        entries.set(id, { at: `${rel}:${heading.startLine}`, rel, startLine: heading.startLine, endLine: end, body });
+      }
     }
   }
   return entries;
@@ -2347,48 +2350,65 @@ export const CHANGE_RECORD_PATHS = ["CHANGELOG.md", "changelog.d/", `${PR_NOTES_
  * citation of the old id, or acknowledges it (ALP-1029, after #5930 left
  * citations on ids whose text had moved). `detectInvariantMoves` in
  * `scripts/lib/invariant-moves.mjs` finds the moves between `baselineFiles` and
- * `files`; every citation of a moved-from id is then a problem unless one of
- * `notesPaths` (the `pr-notes/` files this change writes) acknowledges that
- * file and id under `## Citations Left On Moved Invariants`. The old id's own
- * heading and its index row are never citations here: ids are permanent, so
- * both stay. Nor is anything under {@link CHANGE_RECORD_PATHS}. An acknowledgement that matches no such citation is a problem
- * too, so the notes cannot drift from the tree.
+ * `files`; every citation of a moved-from id is then a problem unless a notes
+ * file this change wrote acknowledges that file and id under
+ * `## Citations Left On Moved Invariants`.
+ *
+ * Not citations here: the old id's heading, its index row and its row in the
+ * word-budget register (ids are permanent, and both rows can only name it);
+ * a mention inside the old entry or an entry that received its text (the
+ * move's own record, "split from …"); anything under
+ * {@link CHANGE_RECORD_PATHS}.
+ *
+ * `notes` is `[{ rel, text, current }]` (`loadChangedNotes`). An
+ * acknowledgement in a `current` file, one still in the tree, that matches no
+ * such citation is a problem too, so the notes cannot drift from the tree. A
+ * notes file the range wrote and a release then retired still acknowledges,
+ * but is not judged: nobody can edit it any more.
  *
  * Only the change's own moves are judged: the baseline is its branch point
  * (`resolveInvariantBaselineRef`), so a move already merged is never re-judged.
  */
-export function auditMovedInvariantCitations(files, baselineFiles, { notesPaths = [] } = {}) {
+export function auditMovedInvariantCitations(files, baselineFiles, { notes = [] } = {}) {
+  const currentEntries = invariantEntries(files);
   const toBodies = (entries) => new Map([...entries].map(([id, { body }]) => [id, body]));
-  const moves = detectInvariantMoves(
-    toBodies(invariantEntries(baselineFiles)),
-    toBodies(invariantEntries(files)),
-  );
+  const moves = detectInvariantMoves(toBodies(invariantEntries(baselineFiles)), toBodies(currentEntries));
 
   const problems = [];
   const acknowledgements = [];
-  for (const rel of notesPaths) {
-    if (!files.has(rel)) continue;
-    const parsed = parseMovedCitationAcknowledgements(rel, files.get(rel));
-    problems.push(...parsed.problems);
-    acknowledgements.push(...parsed.acknowledgements);
+  for (const { rel, text, current } of notes) {
+    const parsed = parseMovedCitationAcknowledgements(rel, text);
+    if (current) problems.push(...parsed.problems);
+    acknowledgements.push(...parsed.acknowledgements.map((entry) => ({ ...entry, current })));
   }
 
   // The places an id is written that are not citations of its rule: its
-  // definition heading and its catalogue row.
+  // definition heading, its catalogue row and its word-budget row.
   const ownPlaces = new Set(
     [...collectDefinitions(files)].flatMap(([id, places]) => places.map((at) => `${id}@${at}`)),
   );
-  for (const { number, text: line } of scannableLines(files.get(INVARIANT_INDEX) ?? "")) {
-    const row = line.match(INDEX_ROW_PATTERN);
-    if (row) ownPlaces.add(`${row[1]}@${INVARIANT_INDEX}:${number}`);
+  for (const register of [INVARIANT_INDEX, WORD_BUDGET_REGISTER]) {
+    for (const { number, text: line } of scannableLines(files.get(register) ?? "")) {
+      const row = line.match(INDEX_ROW_PATTERN);
+      if (row) ownPlaces.add(`${row[1]}@${register}:${number}`);
+    }
   }
+  const insideMoveRecord = (id, at) => {
+    const separator = at.lastIndexOf(":");
+    const rel = at.slice(0, separator);
+    const line = Number(at.slice(separator + 1));
+    return [id, ...moves.get(id).targets].some((entryId) => {
+      const entry = currentEntries.get(entryId);
+      return entry?.rel === rel && line > entry.startLine && line < entry.endLine;
+    });
+  };
 
   const fileOf = (at) => at.slice(0, at.lastIndexOf(":"));
   const acknowledged = new Set(acknowledgements.map(({ file, id }) => `${id}@${file}`));
   const matched = new Set();
   const stale = new Map();
   for (const { id, at } of collectCitations(files)) {
-    if (!moves.has(id) || ownPlaces.has(`${id}@${at}`)) continue;
+    if (!moves.has(id) || ownPlaces.has(`${id}@${at}`) || insideMoveRecord(id, at)) continue;
     if (CHANGE_RECORD_PATHS.some((record) => at.startsWith(record.endsWith("/") ? record : `${record}:`))) continue;
     const key = `${id}@${fileOf(at)}`;
     if (acknowledged.has(key)) {
@@ -2409,14 +2429,51 @@ export function auditMovedInvariantCitations(files, baselineFiles, { notesPaths 
         `\`## ${MOVED_CITATIONS_HEADING}\` in this change's pr-notes file (pr-notes/README.md).`,
     );
   }
-  for (const { file, id, at } of acknowledgements) {
-    if (matched.has(`${id}@${file}`)) continue;
+  for (const { file, id, at, current } of acknowledgements) {
+    if (!current || matched.has(`${id}@${file}`)) continue;
     problems.push(
       `${at} acknowledges ${id} in ${file}, but ${moves.has(id) ? "that file no longer cites it" : `this change moves no text out of ${id}`}. ` +
         "Remove the line, so the notes say only what the tree still holds.",
     );
   }
   return problems;
+}
+
+/**
+ * The notes files written between `baselineRef` and `HEAD`, for
+ * {@link auditMovedInvariantCitations}: `[{ rel, text, current }]`. Read from
+ * every commit in the range, not from the range's end-to-end diff, so a push
+ * to `main` that holds both a pull request and the release that retired its
+ * notes still reads them; `current` is whether the file is still in the tree,
+ * where the working-tree text wins. `changedPrNotesFiles` decides which paths
+ * are notes. A pull request's range starts at its branch point, so a notes
+ * file another change merged is never read.
+ */
+export function loadChangedNotes(repoRoot, baselineRef, files) {
+  const log = execFileSync(
+    "git",
+    ["-c", "core.quotePath=false", "log", "--format=commit %H", "--name-status", "--diff-filter=AMR",
+      `${baselineRef}..HEAD`, "--", `${PR_NOTES_DIR}/`],
+    { cwd: repoRoot, encoding: "utf8", maxBuffer: 1 << 26 },
+  );
+  const notes = new Map();
+  for (const block of log.split(/^commit /m).filter(Boolean)) {
+    const [sha, ...rest] = block.split("\n");
+    for (const rel of changedPrNotesFiles(parseNameStatus(rest.join("\n")))) {
+      if (notes.has(rel)) continue;
+      notes.set(
+        rel,
+        files.has(rel)
+          ? { rel, text: files.get(rel), current: true }
+          : {
+              rel,
+              text: execFileSync("git", ["show", `${sha.trim()}:${rel}`], { cwd: repoRoot, encoding: "utf8" }),
+              current: false,
+            },
+      );
+    }
+  }
+  return [...notes.values()];
 }
 
 /** Screen coverage and reading budget for the navigable UX map (#4469). */
@@ -2488,7 +2545,7 @@ export function auditDocs(
     stableIndexHeadings = null,
     hiddenFilesWithEarlyNul = [],
     invalidUtf8Files = [],
-    changedNotesPaths = [],
+    changedNotes = [],
   } = {},
 ) {
   return [
@@ -2513,7 +2570,7 @@ export function auditDocs(
       ? auditPermanentInvariantIds(files, baselineFiles, baselineLabel)
       : []),
     ...(baselineFiles
-      ? auditMovedInvariantCitations(files, baselineFiles, { notesPaths: changedNotesPaths })
+      ? auditMovedInvariantCitations(files, baselineFiles, { notes: changedNotes })
       : []),
     ...(stableIndexHeadings
       ? auditStableIndexHeadings(files, stableIndexHeadings)
@@ -3075,9 +3132,7 @@ if (isMainModule(import.meta.url)) {
       invalidUtf8Files: findInvalidUtf8Bytes(repoRoot),
       // The same baseline again: acknowledgements count only from the notes
       // files this change writes (ALP-1029).
-      changedNotesPaths: changedPrNotesFiles(
-        parseNameStatus(gitDiffChangedFiles(baselineRef, "HEAD", { cwd: repoRoot })),
-      ),
+      changedNotes: loadChangedNotes(repoRoot, baselineRef, files),
     });
 
     if (problems.length > 0) {

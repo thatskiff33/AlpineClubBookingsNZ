@@ -1,6 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
-import { auditMovedInvariantCitations } from "../ci/check-doc-index-integrity.mjs";
+import { afterAll, describe, expect, it } from "vitest";
+
+import { auditMovedInvariantCitations, loadChangedNotes } from "../ci/check-doc-index-integrity.mjs";
 import { changedPrNotesFiles } from "./pr-notes.mjs";
 import {
   MOVED_CITATIONS_HEADING,
@@ -163,19 +168,36 @@ describe("changedPrNotesFiles", () => {
   });
 });
 
+/** The notes files of `tree` named in `paths`, as the change's own and still in the tree. */
+const notesOf = (tree, paths) => paths.map((rel) => ({ rel, text: tree.get(rel), current: true }));
+const audit = (tree, paths = [], baseline = BASELINE) =>
+  auditMovedInvariantCitations(tree, baseline, { notes: notesOf(tree, paths) });
+
 describe("auditMovedInvariantCitations", () => {
   it("flags a citation of the moved-from id, naming the file, the new id and the fix", () => {
-    const problems = auditMovedInvariantCitations(movedTree(), BASELINE, { notesPaths: [] });
+    const problems = audit(movedTree());
     expect(problems).toHaveLength(1);
     expect(problems[0]).toContain(`${A} at src/lib/refunds.ts:1`);
     expect(problems[0]).toContain(B);
     expect(problems[0]).toContain(MOVED_CITATIONS_HEADING);
   });
 
-  it("never flags the old id's own heading or its index row", () => {
+  it("never flags the old id's own heading, its index row or its word-budget row", () => {
+    const tree = movedTree({
+      "docs/invariants/WORD_BUDGETS.md": `| Id | Ceiling |\n| --- | --- |\n| \`${A}\` | 320 |\n`,
+    });
+    tree.delete("src/lib/refunds.ts");
+    expect(audit(tree)).toEqual([]);
+  });
+
+  it("never flags a mention inside the old entry or the entry that received its text", () => {
     const tree = movedTree();
     tree.delete("src/lib/refunds.ts");
-    expect(auditMovedInvariantCitations(tree, BASELINE, { notesPaths: [] })).toEqual([]);
+    tree.set(
+      INVARIANT_FILE,
+      invariantFile([[A, `${STAYS} Moved to ${B}; ${A} keeps the rest.`], [B, `${OTHER} ${MOVED} Split from ${A}.`]]),
+    );
+    expect(audit(tree)).toEqual([]);
   });
 
   it("leaves records of earlier changes alone: notes, changelog fragments and the changelog", () => {
@@ -185,21 +207,21 @@ describe("auditMovedInvariantCitations", () => {
       "CHANGELOG.md": `- Split ${A}.\n`,
     });
     tree.delete("src/lib/refunds.ts");
-    expect(auditMovedInvariantCitations(tree, BASELINE, { notesPaths: [] })).toEqual([]);
+    expect(audit(tree)).toEqual([]);
   });
 
   it("passes a citation acknowledged in a notes file the change writes", () => {
     const tree = movedTree({
       "pr-notes/x.md": notes([`\`src/lib/refunds.ts\` \`${A}\` — the comment names the rule's origin`]),
     });
-    expect(auditMovedInvariantCitations(tree, BASELINE, { notesPaths: ["pr-notes/x.md"] })).toEqual([]);
+    expect(audit(tree, ["pr-notes/x.md"])).toEqual([]);
   });
 
   it("does not read an acknowledgement from a notes file the change did not write", () => {
     const tree = movedTree({
       "pr-notes/old.md": notes([`\`src/lib/refunds.ts\` \`${A}\` — from an earlier change`]),
     });
-    expect(auditMovedInvariantCitations(tree, BASELINE, { notesPaths: [] })).toHaveLength(1);
+    expect(audit(tree)).toHaveLength(1);
   });
 
   it("fails an acknowledgement that matches no remaining citation", () => {
@@ -209,7 +231,7 @@ describe("auditMovedInvariantCitations", () => {
         `\`src/lib/gone.ts\` \`${A}\` — this file no longer cites it`,
       ]),
     });
-    const problems = auditMovedInvariantCitations(tree, BASELINE, { notesPaths: ["pr-notes/x.md"] });
+    const problems = audit(tree, ["pr-notes/x.md"]);
     expect(problems).toHaveLength(1);
     expect(problems[0]).toContain("pr-notes/x.md:8");
     expect(problems[0]).toContain("src/lib/gone.ts");
@@ -221,12 +243,57 @@ describe("auditMovedInvariantCitations", () => {
       ["src/lib/refunds.ts", `// Enforces ${A}.\n`],
       ["pr-notes/x.md", notes([`\`src/lib/refunds.ts\` \`${A}\` — stale`])],
     ]);
-    expect(auditMovedInvariantCitations(tree, BASELINE, { notesPaths: ["pr-notes/x.md"] })).toHaveLength(1);
+    expect(audit(tree, ["pr-notes/x.md"])).toHaveLength(1);
+  });
+
+  it("reads, but does not judge, the notes of a change a release has since retired", () => {
+    const retired = notes([
+      `\`src/lib/refunds.ts\` \`${A}\` — kept on purpose`,
+      `\`src/lib/gone.ts\` \`${A}\` — nobody can edit this file now`,
+    ]);
+    const problems = auditMovedInvariantCitations(movedTree(), BASELINE, {
+      notes: [{ rel: "pr-notes/x.md", text: retired, current: false }],
+    });
+    expect(problems).toEqual([]);
   });
 
   it("does not judge a move the baseline already holds", () => {
     const after = movedTree().get(INVARIANT_FILE);
-    const tree = movedTree();
-    expect(auditMovedInvariantCitations(tree, new Map([[INVARIANT_FILE, after]]), { notesPaths: [] })).toEqual([]);
+    expect(audit(movedTree(), [], new Map([[INVARIANT_FILE, after]]))).toEqual([]);
+  });
+});
+
+describe("loadChangedNotes", () => {
+  const repo = mkdtempSync(path.join(os.tmpdir(), "invariant-moves-"));
+  afterAll(() => rmSync(repo, { recursive: true, force: true }));
+  const git = (...args) =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], {
+      cwd: repo,
+      encoding: "utf8",
+    }).trim();
+
+  it("reads every notes file the range wrote, a retired one from its last commit", () => {
+    git("init", "-q", "-b", "main");
+    mkdirSync(path.join(repo, "pr-notes"));
+    writeFileSync(path.join(repo, "pr-notes", "README.md"), "readme\n");
+    writeFileSync(path.join(repo, "pr-notes", "earlier.md"), "earlier\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", "base");
+    const base = git("rev-parse", "HEAD");
+    writeFileSync(path.join(repo, "pr-notes", "kept.md"), "kept\n");
+    writeFileSync(path.join(repo, "pr-notes", "retired.md"), "first\n");
+    writeFileSync(path.join(repo, "pr-notes", "README.md"), "readme, edited\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", "a change");
+    writeFileSync(path.join(repo, "pr-notes", "retired.md"), "second\n");
+    git("commit", "-q", "-am", "the change again");
+    git("rm", "-q", "pr-notes/retired.md");
+    git("commit", "-q", "-m", "a release retires it");
+
+    const files = new Map([["pr-notes/kept.md", "kept, in the working tree\n"]]);
+    expect(loadChangedNotes(repo, base, files).sort((a, b) => a.rel.localeCompare(b.rel))).toEqual([
+      { rel: "pr-notes/kept.md", text: "kept, in the working tree\n", current: true },
+      { rel: "pr-notes/retired.md", text: "second\n", current: false },
+    ]);
   });
 });
