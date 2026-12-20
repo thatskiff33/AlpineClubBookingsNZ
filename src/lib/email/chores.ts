@@ -32,7 +32,7 @@ export async function sendChoreRosterEmail(
   guestName: string,
   date: string,
   chores: Array<{ name: string; description: string | null }>,
-  choreLink?: TokenLink,
+  choreLink?: TokenLink<"chores">,
   // Booking's lodge (multi-lodge phase 8): see sendBookingConfirmedEmail.
   lodgeId?: string | null,
 ) {

@@ -3,7 +3,8 @@
  *
  * `sendEmail` and the admin-alert wrappers read these types so a `TokenLink`
  * can sit in `templateData` only for a `TOKEN_LINK_TEMPLATES` email, under
- * that row's link key. Runtime sending does not import this module.
+ * that row's link key, and only when the link was built for that row's route.
+ * Runtime sending does not import this module.
  */
 import type {
   TOKEN_LINK_TEMPLATES,
@@ -22,14 +23,53 @@ type IsNever<T> = [T] extends [never] ? true : false;
 type LinkKeyOf<N extends TokenLinkTemplateName> =
   (typeof TOKEN_LINK_TEMPLATES)[N]["link"];
 
+/** The route each row of `N` names, read from the table itself. */
+type RouteOf<N extends TokenLinkTemplateName> =
+  (typeof TOKEN_LINK_TEMPLATES)[N]["route"];
+
+type UnionToIntersection<U> = (
+  U extends unknown ? (arg: U) => void : never
+) extends (arg: infer I) => void
+  ? I
+  : never;
+
+/**
+ * `T` when it is exactly one route, else `never`. Two different string
+ * literals intersect to `never`, so a union's intersection is `never` and a
+ * single literal's is itself.
+ */
+type Single<T> = IsNever<UnionToIntersection<T>> extends true ? never : T;
+
+/** The route a branded value was built for: a union if it may be several. */
+type LinkRouteOf<V> =
+  Extract<V, TokenLink> extends TokenLink<infer R> ? R : never;
+
+/**
+ * True when every name in `N` names one and the same route, and the value was
+ * built for exactly that route. A bare `TokenLink` (every route), a route
+ * picked at run time (a union), `any` and `never` are all refused. When
+ * the names' rows differ (or `N` is `never`), `Single` is `never`, which no
+ * route other than `never` extends, and `never` is refused first.
+ */
+type RouteMatches<N extends TokenLinkTemplateName, V> =
+  IsNever<LinkRouteOf<V>> extends true
+    ? false
+    : string extends LinkRouteOf<V>
+      ? false
+      : [LinkRouteOf<V>] extends [Single<RouteOf<N>>]
+        ? true
+        : false;
+
 /**
  * A `TokenLink` constituent is `never` unless every name in `N` is a
- * `TOKEN_LINK_TEMPLATES` key and the property is a link key shared by all of
- * them. `[N] extends […]` stops a union from distributing, which would accept
- * the link when only one arm is a token-link email. A `string` index key is
- * refused before the link-key test, because `[LinkKeyOf<N>] extends [string]`
- * is true. A `string` or `any` name is refused first (`string extends N`);
- * `never` is refused next, because it satisfies the token-link name test.
+ * `TOKEN_LINK_TEMPLATES` key, the property is a link key shared by all of
+ * them, and the link was built for the one route those rows name
+ * (`RouteMatches`). `[N] extends […]` stops a union from distributing, which
+ * would accept the link when only one arm is a token-link email. A `string`
+ * index key is refused before the link-key test, because
+ * `[LinkKeyOf<N>] extends [string]` is true. A `string` or `any` name is
+ * refused first (`string extends N`); `never` is refused next, because it
+ * satisfies the token-link name test.
  * Plain `string` stays allowed in the data, so a composed `ical` block and a
  * stored renderer bag still type-check.
  *
@@ -46,7 +86,9 @@ type CheckedData<N extends string, D> = {
           ? never
           : [N] extends [TokenLinkTemplateName]
             ? [LinkKeyOf<N>] extends [K]
-              ? D[K]
+              ? RouteMatches<N, D[K]> extends true
+                ? D[K]
+                : never
               : never
             : never
     : D[K];

@@ -43,7 +43,8 @@ export type TokenLinkKind = keyof typeof TOKEN_LINK_ROUTES;
 /** The signed calendar file: `/api/booking-calendar/<booking>?token=…&exp=…`. */
 const BOOKING_CALENDAR_PATH = "/api/booking-calendar/";
 
-type TokenLinkRoute = TokenLinkKind | "booking-calendar";
+/** Every route a token link is built on: a `TOKEN_LINK_TEMPLATES` row names one. */
+export type TokenLinkRoute = TokenLinkKind | "booking-calendar";
 
 /** Every path a token link is built on: `token-email-sender-census.test.ts` reads it. */
 export const TOKEN_LINK_PATHS: readonly string[] = [
@@ -51,17 +52,27 @@ export const TOKEN_LINK_PATHS: readonly string[] = [
   BOOKING_CALENDAR_PATH,
 ];
 
-/** A token link built on the configured origin. Only this module makes one. */
-export type TokenLink = string & { readonly __tokenLink: unique symbol };
+/**
+ * A token link built on the configured origin, for route `R`. Only this module
+ * makes one. `sendEmail` accepts it only under the link key of a
+ * `TOKEN_LINK_TEMPLATES` row that names `R`, so a link built for one route
+ * cannot be sent in another route's email. The bare `TokenLink` is every
+ * route, which no row accepts. Nest the route so intersecting conflicting
+ * links reduces only their route witness to `never`, not the branded string.
+ */
+export type TokenLink<R extends TokenLinkRoute = TokenLinkRoute> = string & {
+  readonly __tokenLink: unique symbol;
+  readonly __tokenLinkRoute: { readonly route: R };
+};
 
-function onAppOrigin(pathname: string, search = ""): TokenLink {
+function onAppOrigin<R extends TokenLinkRoute>(pathname: string, search = ""): TokenLink<R> {
   const url = new URL(pathname, getAppBaseUrl());
   url.search = search;
-  return url.toString() as TokenLink;
+  return url.toString() as TokenLink<R>;
 }
 
 /** The link for `kind`, carrying `token`, on the configured origin. */
-export function buildTokenLink(kind: TokenLinkKind, token: string): TokenLink {
+export function buildTokenLink<R extends TokenLinkKind>(kind: R, token: string): TokenLink<R> {
   const route = TOKEN_LINK_ROUTES[kind];
   const encoded = encodeURIComponent(token);
   return route.token === "query"
@@ -74,7 +85,7 @@ export function buildBookingCalendarLink(params: {
   bookingId: string;
   token: string;
   expiresAtSeconds: number;
-}): TokenLink {
+}): TokenLink<"booking-calendar"> {
   return onAppOrigin(
     `${BOOKING_CALENDAR_PATH}${encodeURIComponent(params.bookingId)}`,
     `?token=${encodeURIComponent(params.token)}&exp=${params.expiresAtSeconds}`,

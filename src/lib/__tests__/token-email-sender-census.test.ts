@@ -17,36 +17,26 @@
  * - every production reference to `sendEmail`, `sendToAdmins`,
  *   `sendAdminAlertTo` or `sendUnmuteableAdminAlert` is a direct call, apart
  *   from its declaration, an import, a re-export and `typeof`, and no
- *   production string is a sender's whole name (#5635). Explicit type
- *   arguments (directly or on an alias), `.call` and `.apply` skip the type
- *   check; `.bind`, an alias, the function passed as a value or a sender read
- *   by a string key can, depending on how it is typed. The census refuses all
- *   of these in production code under `src/` (tests are not scanned); the
- *   types do not. A string key is refused when it is the sender's whole name
- *   as a string; a key assembled at run time is not seen. Tests, including
- *   the type test, are not scanned: they mock and probe the senders.
+ *   production string is a sender's whole name (#5635). The type check reads
+ *   a direct call's arguments, so `.call`, `.apply`, `.bind`, an alias, the
+ *   function passed as a value, explicit type arguments or a sender read by
+ *   a string key could skip it; tests, including the type test, are not
+ *   scanned: they mock and probe the senders;
+ * - no production file declares a type parameter whose constraint names
+ *   `TokenLink` (`<L extends TokenLink<"magic-login"> | undefined>`), or
+ *   renames `TokenLink` on import (`as`, or `import Link = ns.TokenLink`)
+ *   or re-export. Object-type data bags are
+ *   checked by the type system instead. The route check cannot
+ *   resolve a link held in such a parameter, under any template or key, so
+ *   this rule is what polices that gap.
  *
- * What it does not see, stated so nobody takes it for more than it is:
- *
- * - a path held in a variable and joined later, or a path joined without a
- *   leading slash (`new URL("reset-password?token=" + t, base)`,
- *   `[base, "pay", t].join("/")`), since the path rule is lexical;
- * - a `templateName` passed through a helper other than `sendEmail` (the
- *   chores and calendar links are built in the files that call
- *   `buildTokenLink` directly, and the path rule covers them);
- * - a link sent through `html` or a string-typed sender parameter, since the
- *   brand is checked on `templateData`, `subject`, `text`, `to`,
- *   `logRecipient` and the wrappers' `emails` only;
- * - a property typed `any` is refused; a whole `templateData` bag or `build`
- *   result typed `any`, or cast (for example `as never`), is not checked;
- * - files git does not track: the census reads tracked files
- *   (`git ls-files src`), so a new file is seen once it is added to git; CI
- *   always sees committed files. `scripts/` and `e2e/` are not scanned;
- *   neither calls a sender today (`e2e/helpers/mailpit.ts` names `sendEmail`
- *   only in a comment).
+ * The census reads tracked files (`git ls-files src`). What it and the types
+ * do not cover is listed once, in `docs/SECURITY.md` under "Single-use links
+ * in email (INV-AUTH-015)", "What this does not cover".
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 import { balancedBrackets } from "@/lib/__tests__/support/balanced-brackets";
@@ -187,6 +177,35 @@ const NOTICE_FLAG_REFERENCES = [
   "src/lib/mcp/catalogue/membership-notices.ts:89: body: updateNoticeSchema.omit({ sendEmail: true }),",
 ];
 
+function namesTokenLink(node: ts.Node): boolean {
+  return (ts.isIdentifier(node) && node.text === "TokenLink") ||
+    !!ts.forEachChild(node, namesTokenLink);
+}
+
+function tokenLinkViolations(code: string, file = "sample.ts"): string[] {
+  if (!code.includes("TokenLink") && !code.includes("\\u")) return [];
+  const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest);
+  const found: string[] = [];
+  function visit(node: ts.Node): void {
+    if (
+      (ts.isTypeParameterDeclaration(node) && node.constraint &&
+        !ts.isTypeLiteralNode(node.constraint) && namesTokenLink(node.constraint)) ||
+      ((ts.isImportSpecifier(node) || ts.isExportSpecifier(node)) &&
+        node.propertyName?.text === "TokenLink" && node.name.text !== "TokenLink") ||
+      (ts.isImportEqualsDeclaration(node) && node.name.text !== "TokenLink" &&
+        (ts.isQualifiedName(node.moduleReference)
+          ? node.moduleReference.right.text === "TokenLink"
+          : ts.isIdentifier(node.moduleReference) && node.moduleReference.text === "TokenLink"))
+    ) {
+      const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
+      found.push(`${line + 1}: ${node.getText(source)}`);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  return found;
+}
+
 /** `const NAME = "template-name"` across the tree, so a constant resolves. */
 function templateNameConstants(sources: Map<string, string>): Map<string, string> {
   const constants = new Map<string, string>();
@@ -297,6 +316,83 @@ describe("single-use email links are built in one place", () => {
     },
     CENSUS_TIMEOUT_MS,
   );
+
+  it(
+    "no production file constrains a link parameter by TokenLink or renames TokenLink",
+    () => {
+      const found = productionSourceFiles().flatMap((file) =>
+        tokenLinkViolations(readFileSync(file, "utf8"), file).map(
+          (reference) => `${file}:${reference}`,
+        ),
+      );
+      expect(found).toEqual([]);
+    },
+    CENSUS_TIMEOUT_MS,
+  );
+
+  it("refuses TokenLink constraints, not standalone conditional types or data bags", () => {
+    for (const sample of [
+      'function relay<L extends TokenLink<"magic-login">>(l: L) {}',
+      'function relay<L extends true extends true ? TokenLink<"magic-login"> : never>(l: L) {}',
+      'function relay<L extends links.TokenLink<"magic-login">>(l: L) {}',
+      'function relay<Ł extends/* link */TokenLink<"magic-login">>(link: Ł) {}',
+      "function relay<L extends TokenLink>(l: L) {}",
+      "const relay = <A, L extends TokenLink>(a: A, l: L) => l;",
+      'function relay<\n  const L extends TokenLink<"chores"> = TokenLink<"chores">,\n>(l: L) {}',
+      "type Holder<in out L extends TokenLink> = { link: L };",
+      "function relay<L extends TokenLink & {}>(l: L) {}",
+      'function relay<L extends (TokenLink<"magic-login">)>(l: L) {}',
+      'function relay<L extends TokenLink<"magic-login"> | undefined>(l: L) { return l ?? ""; }',
+      'function relay<L extends TokenLink<"magic-login"> | TokenLink<"password-reset">>(l: L) {}',
+      'function relay<L extends TokenLink<Extract<TokenLinkRoute, "magic-login">>>(l: L) {}',
+      'function relay<\n  L extends\n    | TokenLink<"magic-login">\n    | undefined,\n>(l: L) {}',
+      'class Relay { send<L extends TokenLink<"magic-login">>(l: L) {} }',
+      "function relay<L extends (link: string) => TokenLink>(l: L) {}",
+      'function relay<L extends { link: TokenLink<"magic-login"> }["link"]>(l: L) {}',
+      'function relay<L extends TokenLink<"magic-login"> = TokenLink<"magic-login">>(l: L) {}',
+    ]) {
+      expect(tokenLinkViolations(sample), sample).toHaveLength(1);
+    }
+    for (const sample of [
+      "type LinkRouteOf<V> = Extract<V, TokenLink> extends TokenLink<infer R> ? R : never;",
+      "type Pick<V> = Wrap<V extends TokenLink ? V : never>;",
+      "type Pick<V> = Wrap<A, V extends TokenLink<infer R> ? R : never>;",
+      "export type TokenLink<R extends TokenLinkRoute = TokenLinkRoute> = string;",
+      'function send(link: TokenLink<"chores">) {}',
+      "function relay<T extends { resetUrl: TokenLink }>(bag: T) {}",
+      "function relay<T extends {\n  resetUrl: TokenLink;\n}>(bag: T) {}",
+      "class Relay<T> extends Base<TokenLink> {}",
+      "interface Bag extends Holder<TokenLink> {}",
+    ]) {
+      expect(tokenLinkViolations(sample), sample).toEqual([]);
+    }
+  });
+
+  it("refuses an import or re-export that renames TokenLink, and allows the plain name", () => {
+    for (const sample of [
+      'import type { TokenLink as Link } from "@/lib/email-token-links";',
+      'import defaultExport, { type TokenLink as Link } from "./links";',
+      'import type { "TokenLink" as Link } from "./links";',
+      'export type { TokenLink/* link */as Link } from "./links";',
+      'import { buildTokenLink, type TokenLink as Link } from "@/lib/email-token-links";',
+      'import type {\n  TokenLinkRoute,\n  TokenLink as Link,\n} from "@/lib/email-token-links";',
+      'export type { TokenLink as Link } from "@/lib/email-token-links";',
+      'import * as links from "@/lib/email-token-links";\nimport Link = links.TokenLink;',
+      "import Link = email.links.TokenLink;",
+      "export import Link = links.TokenLink;",
+    ]) {
+      expect(tokenLinkViolations(sample), sample).toHaveLength(1);
+    }
+    for (const sample of [
+      'import type { TokenLink } from "@/lib/email-token-links";',
+      'import type { TokenLinkRoute as Route } from "@/lib/email-token-links";',
+      'export type { TokenLink } from "@/lib/email-token-links";',
+      'import * as links from "@/lib/email-token-links";\nimport TokenLink = links.TokenLink;',
+      "import Route = links.TokenLinkRoute;",
+    ]) {
+      expect(tokenLinkViolations(sample), sample).toEqual([]);
+    }
+  });
 
   it("refuses a sender's name as a string, and allows prose and other strings", () => {
     for (const sample of [
