@@ -64,5 +64,3 @@ export async function readBookingNarrativeMoneyFacts(tx: Prisma.TransactionClien
   const cashCover = await readBookingCashCover(tx, bookingId);
   return { booking, events, amountOwed, cashCover };
 }
-
-export type BookingNarrativeMoneyFacts = NonNullable<Awaited<ReturnType<typeof readBookingNarrativeMoneyFacts>>>;
