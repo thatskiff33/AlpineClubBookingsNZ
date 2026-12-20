@@ -319,23 +319,25 @@ export async function refundableCashNetOfOpenHandBacks(
  * while an edit's own sizing does (`refundableCashForModification`,
  * `INV-PAY-150`). 0 with no payment or no capture.
  *
- * `withoutCardDebtCents` is the same figure before the card part and
- * `refundableCents` the figure before either part, so a refusal can say which
- * of the card refund still owed and the open hand-backs lowers the cap. Both
+ * `withoutCardDebtCents` is the same figure before the card part,
+ * `refundableCents` the figure before either part and `cardRefundOwedCents` the
+ * card part itself, so a refusal can say which of the card refund still owed
+ * and the open hand-backs it is up against. Both
  * callers hold `lock(1)` and then the Payment row (`INV-LOCK-002`): the
  * failed-later card debt is written under the Payment row alone (#4104).
  */
 export async function editHandBackCashCeiling(
   db: OpenNonCancellationHandBackDb & Pick<PrismaClient, "payment">,
   paymentId: string | null | undefined,
-): Promise<{ ceilingCents: number; withoutCardDebtCents: number; refundableCents: number }> {
-  if (!paymentId) return { ceilingCents: 0, withoutCardDebtCents: 0, refundableCents: 0 };
+): Promise<{ ceilingCents: number; withoutCardDebtCents: number; refundableCents: number; cardRefundOwedCents: number }> {
+  if (!paymentId) return { ceilingCents: 0, withoutCardDebtCents: 0, refundableCents: 0, cardRefundOwedCents: 0 };
   const handBackCents = await openNonCancellationHandBackCents(db, paymentId);
   const { payment, cardRefundOwedCents } = await readOpenCardRefundDebt(db, paymentId);
   return {
     ceilingCents: getRemainingRefundableCentsNetOf(payment, handBackCents + cardRefundOwedCents),
     withoutCardDebtCents: getRemainingRefundableCentsNetOf(payment, handBackCents),
     refundableCents: getRemainingRefundableCents(payment),
+    cardRefundOwedCents,
   };
 }
 
@@ -345,9 +347,11 @@ export async function editHandBackCashCeiling(
  * lock(1) and the Payment row, so the task stays OPEN. The ledger cap inside
  * `applyLocalRefundAllocation` counts only what was already refunded, so on
  * its own it would let the review promise an open hand-back's cash, or a card
- * refund's still owed, again. The refusal names the card refund whenever the
- * card debt lowers the cap (owner decision, 20 Dec 2026: name the card refund),
- * and the hand-backs as well when they lower it too: dismissing them alone would
+ * refund's still owed, again. The refusal names the card refund whenever one
+ * is still owed on the payment (owner decision, 20 Dec 2026: name the card
+ * refund), judged by the debt's own amount rather than by how far it lowers the
+ * cap, so a payment the hand-backs already over-promise still names it; and the
+ * hand-backs as well when they lower the cap too: dismissing them alone would
  * still refuse the amount. Otherwise it keeps the hand-backs' wording.
  */
 export async function assertByHandReviewRefundWithinUnpromisedCash(
@@ -355,12 +359,12 @@ export async function assertByHandReviewRefundWithinUnpromisedCash(
   paymentId: string,
   amountCents: number,
 ): Promise<void> {
-  const { ceilingCents, withoutCardDebtCents, refundableCents } = await editHandBackCashCeiling(db, paymentId);
+  const { ceilingCents, withoutCardDebtCents, refundableCents, cardRefundOwedCents } = await editHandBackCashCeiling(db, paymentId);
   if (amountCents <= ceilingCents) return;
-  const cardDebtLowers = ceilingCents < withoutCardDebtCents;
+  const cardRefundOwed = cardRefundOwedCents > 0;
   const handBacksLower = withoutCardDebtCents < refundableCents;
   throw new ManualBookingPaymentError(
-    !cardDebtLowers ? REVIEW_REFUND_EXCEEDS_UNPROMISED_CASH_MESSAGE
+    !cardRefundOwed ? REVIEW_REFUND_EXCEEDS_UNPROMISED_CASH_MESSAGE
       : handBacksLower ? REVIEW_REFUND_EXCEEDS_CASH_CARD_REFUND_AND_HAND_BACKS_MESSAGE
       : REVIEW_REFUND_EXCEEDS_CASH_CARD_REFUND_OWED_MESSAGE,
     400,

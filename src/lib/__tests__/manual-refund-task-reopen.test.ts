@@ -770,8 +770,9 @@ describe("reopening a dismissed refund APPEAL hand-back (#3827, D-3813-7, INV-PA
 
     await reopen();
 
-    // ALP-1004: the cap takes the Payment row again for itself (re-entrant here; the only one on an edit hand-back the
-    // journal rule leaves out), then reads the payment afresh.
+    // ALP-1004: the cap takes the Payment row a second time, re-entrant on the row the dismissal branch already holds
+    // for every journal edit hand-back (kept as a defence in case that condition is ever narrowed), then reads the
+    // payment afresh.
     expect(calls.filter((call) => !call.startsWith("lock:"))).toEqual(["findUnique", "bookingRow", "findUniqueOrThrow", "paymentRow", "paymentRow", "updateMany"]);
     expect(mocks.creditAggregate).not.toHaveBeenCalled();
   });

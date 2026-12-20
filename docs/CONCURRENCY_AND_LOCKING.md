@@ -6169,19 +6169,21 @@ any one's restored R05 reads its debtor under it; an appeal's then takes its
 Payment row for the ceiling, the completion's order. **ALP-907:** a
 cancellation's own hand-back on a payment that took money reads the appeal's
 ceiling and a superseded capture's hold-back under the Payment row its
-dispute-loss branch already took, before the claim: no new acquisition.
-**ALP-1004:** an edit's hand-back is capped by `editHandBackCashCeiling`,
-which nets the card refunds the payment still owes, so it takes its Payment row
-(`lockPaymentForRefundedTotal`) after `lock(1)` and reads the payment afresh
-under it: a re-take where its journal branch took the row already, and the
-only one on an edit hand-back the journal rule leaves out. Past
+dispute-loss branch already took, before the claim: no new acquisition. Past
 that ceiling it goes back for the ceiling (owner decision, 18 Dec 2026;
 refused only at 0, and always at the late-win door): the reduced amount is
 written by the same status-guarded claim, and its debt is restored, or lowered
 (`lowerReopenedHandBackObligation`, which re-takes the Payment row the restore
-just took), only after that claim wins. Its
-restored R05 reads its debtor under that booking row, so the reopen never adds
-a Payment → booking edge, and it takes the booking row before its audit row's
+just took), only after that claim wins. **ALP-1004:** an edit's hand-back is
+capped by `editHandBackCashCeiling`, which nets the card refunds the payment
+still owes, and past it is refused, never reopened for less. Every journal edit
+hand-back already holds its Payment row from the dispute-loss branch
+(`isDisputeLossHandBack` covers them all), so `reopenCashCeiling` takes it a
+second time (`lockPaymentForRefundedTotal`, re-entrant) before reading the
+payment afresh: kept as a defence in case that condition is ever narrowed. A
+reopened hand-back's restored R05 reads its debtor under that booking row, so
+the reopen never adds a Payment → booking edge, and it takes the booking row
+before its audit row's
 Member key share, as member merge (which never waits for a Payment row, #4823)
 orders them. **The bounded-exception rule that keeps the closure path key-free
 has nothing to apply to here**: the reopen calls no provider, sends no email,
