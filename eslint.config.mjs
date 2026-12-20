@@ -1729,8 +1729,8 @@ const NO_AMBIENT_AUTHORITY_RESOLVER_DEFAULT = [
 // the cache on purpose. One production reader stays: the admin layout's
 // bounded-wait fallback (`clubFinancialYearEndMonthForLayout` in
 // `financial-year-server.ts`), on its timeout and rejection branches only, each
-// with an `eslint-disable-next-line` and its reason. A stale month there labels
-// one admin render and decides no date, tier or amount.
+// with an `eslint-disable-next-line` and its reason. The fallback supplies
+// admin labels and picker defaults, not the server's year-end month.
 // `cached-year-end-read-guard.test.ts` is the second instrument: it resolves
 // aliases, references and re-exports this selector cannot see, and pins that
 // exception by file, function and count.

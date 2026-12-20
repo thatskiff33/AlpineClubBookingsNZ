@@ -86,7 +86,7 @@ export function normalizeYearEndMonth(value: number | null | undefined): number 
  * Lint bans calling it in production code (#5604, `eslint.config.mjs`). One
  * named exception remains, disabled on its own lines with its reason: the admin
  * layout's bounded wait in `financial-year-server.ts`, on its timeout and
- * rejection branches, where a stale month only mislabels one render.
+ * rejection branches, for admin labels and initial season selections.
  */
 export function getFinancialYearEndMonth(): number {
   return cachedYearEndMonth;

@@ -158,8 +158,7 @@ History, measurements and rejected alternatives: #3126 (and #3123, #3131,
     list and its pinned count went with it.
   - **Nor may production code call it** (#5604): a second arm and a census
     ban the call. A writer under locks gets the month from its caller. One
-    reader is left, the admin layout's bounded-wait fallback, which decides
-    nothing.
+    reader remains: the admin layout's bounded-wait fallback for labels and pickers.
 - **What no syntactic arm here reaches**, stated plainly rather than left as a
   discovered gap: a default that calls a **club-time** resolver
   (`= await clubTimeZone()`), which returns the club's own answer and is not

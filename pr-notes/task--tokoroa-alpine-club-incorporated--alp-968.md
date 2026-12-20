@@ -8,10 +8,13 @@
     `ssot-authority-default-guard.test.ts` (already 1,286 lines). It covers
     what the plan asked for: shipped lint fixtures at every production path,
     an AST census following aliases and re-exports, and the layout exception
-    pinned by file, function and count.
+    pinned by file, function and count. `clubFinancialYearEndMonthForLayout`
+    alone reads `getFinancialYearEndMonth()` on timeout or rejection, so a
+    queued Xero read cannot stall every admin page. Labels and initial season
+    selections may be stale; server calculations resolve their own month.
   - Threading the month grew 42 files already over the size budget, about 20
     of them past the hard ceiling where no allowance is possible. Instead of
-    proposing waves or an allowance, every touched file ends at or under its
+    proposing waves or an allowance, each of those files ends at or under its
     length on `main` (arguments folded onto neighbouring lines, this change's
     own comments shortened, one shared `ClubSeason` type). `quality:budget`
     passes with no allowance file.

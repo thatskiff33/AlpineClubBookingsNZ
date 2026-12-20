@@ -6,8 +6,8 @@
  *   2. the connected Xero organisation's accounting financial year
  *   3. March (the default)
  *
- * The resolved value is written into the synchronous cache in
- * `financial-year.ts` so the season helpers stay synchronous. This module is
+ * Pass the resolved value to season helpers. The process cache is only a
+ * fallback for the admin layout's bounded wait. This module is
  * server-only (it touches Prisma and Xero), so it must never be imported into
  * client bundles.
  */
@@ -35,9 +35,7 @@ import { prisma } from "@/lib/prisma";
 import { getXeroFinancialYearEndMonth } from "@/lib/xero-organisation";
 
 /**
- * Resolve the effective year-end month, update the in-process cache, and return
- * it. Safe to call on every gated request: it reseeds the cache for this
- * instance so the synchronous helpers are correct.
+ * Return the effective year-end month and refresh the admin layout fallback.
  */
 export async function refreshFinancialYearConfig(): Promise<number> {
   const month = await resolveFinancialYearEndMonth();
@@ -73,8 +71,8 @@ const TIMED_OUT = Symbol("year-end wait timed out");
  * Past the bound, or on a rejection, it returns `getFinancialYearEndMonth()`:
  * the last month any resolution in this process seeded (March before the first).
  * These two branches are the ONE exception to lint's ban on reading the process
- * cache in production code (#5604): a stale month here only labels one admin
- * page, and decides no date, tier or amount.
+ * cache in production code (#5604). A stale month can affect admin labels and
+ * the season initially selected in a picker. It is not a server-side authority.
  * The stored resolution adds nothing here: an override never reaches Xero, so it
  * cannot be what is slow, and with none set a connected club's month is not
  * stored. The resolution keeps running and reseeds the process cache when it
