@@ -31,6 +31,7 @@ import { matchesWhere } from "@/lib/__tests__/support/prisma-where";
 import {
   assertByHandReviewRefundWithinUnpromisedCash,
   assertGroupMirrorHandBackWithinUnpromisedCash,
+  editHandBackCashCeiling,
   editRefundBankTransferPayee,
   editRefundGoesBackByHand,
   raiseEditRefundHandBackIfOwed,
@@ -39,6 +40,7 @@ import {
 } from "@/lib/edit-refund-hand-back";
 import {
   GROUP_MIRROR_HAND_BACK_EXCEEDS_CASH_MESSAGE,
+  REVIEW_REFUND_EXCEEDS_CASH_CARD_REFUND_OWED_MESSAGE,
   REVIEW_REFUND_EXCEEDS_UNPROMISED_CASH_MESSAGE,
 } from "@/lib/edit-financial-review-refund-refusals";
 import { GROUP_CANCEL_IN_PROGRESS_RAISE_MESSAGE } from "@/lib/group-cancel-in-progress";
@@ -458,9 +460,10 @@ describe("#3949 review round 4: no refund to the organiser is raised while the g
 */
 describe("the caps on a refund sent by hand (INV-PAY-117, INV-PAY-137)", () => {
   // pay-1: $300 captured, $50 already refunded, so $250 refundable. Another payment comes first.
+  // Neither owes a card refund unless a case says (ALP-1004).
   const payments: Row[] = [
-    { id: "pay-2", status: "SUCCEEDED", amountCents: 90000, refundedAmountCents: 0 },
-    { id: "pay-1", status: "SUCCEEDED", amountCents: 30000, refundedAmountCents: 5000 },
+    { id: "pay-2", status: "SUCCEEDED", amountCents: 90000, refundedAmountCents: 0, recoveryOperations: [], refunds: [] },
+    { id: "pay-1", status: "SUCCEEDED", amountCents: 30000, refundedAmountCents: 5000, recoveryOperations: [], refunds: [] },
   ];
   // Netted on pay-1: an open edit hand-back ($100) and an open appeal hand-back ($60), so $90 is unpromised.
   // Not netted: the cancellation's own (keyless), a dismissed edit's, and one on pay-2.
@@ -510,6 +513,60 @@ describe("the caps on a refund sent by hand (INV-PAY-117, INV-PAY-137)", () => {
     // Completing the cancellation's own hand-back: both the edit and the appeal are netted, so $90 is left for it.
     await expect(assertGroupMirrorHandBackWithinUnpromisedCash(capStore() as never, { paymentId: "pay-1", taskId: "task-cancel", amountCents: 9000 })).resolves.toBeUndefined();
     await expect(assertGroupMirrorHandBackWithinUnpromisedCash(capStore() as never, { paymentId: "pay-1", taskId: "task-cancel", amountCents: 9001 })).rejects.toMatchObject({ status: 400 });
+  });
+
+  /** ALP-1004: an approved appeal's card refund on pay-1 that Stripe has not made (in flight, or refused): one slice per cents. */
+  const OWED_AT = new Date("2026-06-25T00:00:00.000Z");
+  function owingByCard(slices: number[], extra: Row = {}, madeRefundIds: Array<string | undefined> = []): Row[] {
+    const operation = {
+      id: "op-appeal", type: "REFUND_BOOKING_MODIFICATION", status: "PENDING", idempotencyKey: "refund_request_rr-2", paymentTransactionId: null,
+      amountCents: slices.reduce((sum, cents) => sum + cents, 0), createdAt: OWED_AT, succeededAt: null,
+      allocationPlan: slices.map((amountCents, index) => ({
+        paymentTransactionId: "txn-1", amountCents, ...(madeRefundIds[index] ? { madeRefundId: madeRefundIds[index] } : {}),
+      })),
+    };
+    return payments.map((row) => (row.id === "pay-1" ? { ...row, recoveryOperations: [operation], ...extra } : row));
+  }
+
+  describe("the edit hand-back's cap nets the card refunds still owed (ALP-1004, INV-PAY-117)", () => {
+    it("the open hand-backs and the owed card refund together, and the figure without the card part beside it", async () => {
+      // $250 refundable, $160 open by hand, $50 owed by card: $40 free, $90 before the card part.
+      await expect(editHandBackCashCeiling(capStore(owingByCard([5000])) as never, "pay-1")).resolves.toEqual({ ceilingCents: 4000, withoutCardDebtCents: 9000 });
+      await expect(editHandBackCashCeiling(capStore() as never, "pay-1")).resolves.toEqual({ ceilingCents: 9000, withoutCardDebtCents: 9000 });
+    });
+
+    it("never below nothing, however much is owed", async () => {
+      await expect(editHandBackCashCeiling(capStore(owingByCard([20000])) as never, "pay-1")).resolves.toEqual({ ceilingCents: 0, withoutCardDebtCents: 9000 });
+    });
+
+    it("nothing with no payment, no such payment or nothing captured, and reads no hand-backs without a payment", async () => {
+      const store = capStore();
+      await expect(editHandBackCashCeiling(store as never, null)).resolves.toEqual({ ceilingCents: 0, withoutCardDebtCents: 0 });
+      expect(store.manualRefundTask.aggregate).not.toHaveBeenCalled();
+      await expect(editHandBackCashCeiling(capStore() as never, "pay-gone")).resolves.toEqual({ ceilingCents: 0, withoutCardDebtCents: 0 });
+      const pending = owingByCard([5000], { status: "PENDING" });
+      await expect(editHandBackCashCeiling(capStore(pending) as never, "pay-1")).resolves.toEqual({ ceilingCents: 0, withoutCardDebtCents: 0 });
+    });
+
+    it("a part Stripe made is counted once: in the refunded total, not again as owed", async () => {
+      // Of a $50 refund in two slices, the $30 one was made and recorded ($80 refunded now, $220 refundable); $20 owed.
+      const made = { stripeRefundId: "re_s0", paymentTransactionId: "txn-1", amountCents: 3000, status: "succeeded", createdAt: OWED_AT, stripeCreatedAt: OWED_AT };
+      const partly = owingByCard([3000, 2000], { refundedAmountCents: 8000, refunds: [made] }, ["re_s0"]);
+      await expect(editHandBackCashCeiling(capStore(partly) as never, "pay-1")).resolves.toEqual({ ceilingCents: 4000, withoutCardDebtCents: 6000 });
+    });
+
+    it("a by-hand review takes the free cash to the cent, and one cent more names the card refund still owed", async () => {
+      const owing = owingByCard([5000]);
+      await expect(assertByHandReviewRefundWithinUnpromisedCash(capStore(owing) as never, "pay-1", 4000)).resolves.toBeUndefined();
+      await expect(assertByHandReviewRefundWithinUnpromisedCash(capStore(owing) as never, "pay-1", 4001))
+        .rejects.toMatchObject({ status: 400, message: REVIEW_REFUND_EXCEEDS_CASH_CARD_REFUND_OWED_MESSAGE });
+      // Still within the cash before the card part: the card refund is what stands in the way.
+      await expect(assertByHandReviewRefundWithinUnpromisedCash(capStore(owing) as never, "pay-1", 9000))
+        .rejects.toMatchObject({ status: 400, message: REVIEW_REFUND_EXCEEDS_CASH_CARD_REFUND_OWED_MESSAGE });
+      // Past even that: the hand-backs alone refuse it, in the existing words.
+      await expect(assertByHandReviewRefundWithinUnpromisedCash(capStore(owing) as never, "pay-1", 9001))
+        .rejects.toMatchObject({ status: 400, message: REVIEW_REFUND_EXCEEDS_UNPROMISED_CASH_MESSAGE });
+    });
   });
 
   it("the advisory figure reads no hand-backs when nothing is left to refund", async () => {

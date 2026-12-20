@@ -49,6 +49,8 @@ const mocks = vi.hoisted(() => ({
   // against the applied credit a case sets (none by default) and gives that back.
   giveBackAppliedCredit: vi.fn(),
   lockMemberCreditLedger: vi.fn<(...args: unknown[]) => Promise<void>>(async () => undefined),
+  // ALP-1004: the edit review's owner credit key, ordered before the by-hand cap's Payment row.
+  lockBookingOwnerCreditLedger: vi.fn<(...args: unknown[]) => Promise<void>>(async () => undefined),
   appliedCredit: { cents: 0, payment: null as null | { id: string; creditAppliedCents: number } },
   // #3791: the booking as the give-back reads it, under the ledger lock.
   bookingFindUniqueOrThrow: vi.fn(),
@@ -307,7 +309,7 @@ vi.mock("@/lib/member-credit", () => {
   }
   return {
     // #4517 M5b review M1: the edit review's owner key before its claim and any Payment row.
-    lockBookingOwnerCreditLedger: async () => undefined,
+    lockBookingOwnerCreditLedger: (...a: unknown[]) => mocks.lockBookingOwnerCreditLedger(...a),
     createBookingModificationCredit: (...a: unknown[]) =>
       mocks.createBookingModificationCredit(...a),
     giveBackAppliedCredit: (...a: unknown[]) => mocks.giveBackAppliedCredit(...a),
@@ -349,7 +351,7 @@ import { bookingCancelCardRefundRecoveryWhere, buildEditFinancialReviewRefundStr
 import { deletedBookingModificationRefundReason } from "@/lib/deleted-booking-modification-payment";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { requireClubTimeZone } from "@/lib/club-time/zone";
-import { REVIEW_CANCELLATION_ORGANISER_PAID_BY_BANK_MESSAGE, REVIEW_REFUND_EXCEEDS_UNPROMISED_CASH_MESSAGE } from "@/lib/edit-financial-review-refund-refusals";
+import { REVIEW_CANCELLATION_ORGANISER_PAID_BY_BANK_MESSAGE, REVIEW_REFUND_EXCEEDS_CASH_CARD_REFUND_OWED_MESSAGE, REVIEW_REFUND_EXCEEDS_UNPROMISED_CASH_MESSAGE } from "@/lib/edit-financial-review-refund-refusals";
 
 const tx = {
   xeroSyncOperation: {
@@ -441,7 +443,12 @@ const tx = {
   // #3791: the mirror a give-back lowers.
   payment: {
     update: (...a: unknown[]) => mocks.paymentUpdate(...a),
-    findUnique: (...a: unknown[]) => mocks.txPaymentFindUnique(...a),
+    // ALP-1004: a read selecting the card refund rows gets them, as Prisma returns a selected relation (none unless given).
+    findUnique: async (...a: unknown[]) => {
+      const row = await mocks.txPaymentFindUnique(...a);
+      const wantsRecovery = (a[0] as { select?: { recoveryOperations?: unknown } } | undefined)?.select?.recoveryOperations;
+      return row && wantsRecovery && !("recoveryOperations" in row) ? { ...row, recoveryOperations: [] } : row;
+    },
     // #3949: the group child's mirror, re-read under its row lock before the write.
     findUniqueOrThrow: (...a: unknown[]) => mocks.txPaymentFindUnique(...a),
     // #3980 review round 2 F4: a re-price claims the closure's unlinked invoice.
@@ -4983,6 +4990,77 @@ describe("#3194 - a review raised before the member paid still refunds to their 
     expect(mocks.txPaymentFindUnique).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: "payment-9" } })
     );
+  });
+
+  // ALP-1004 (`INV-PAY-117`): $300 taken by bank transfer, of which an approved appeal's $250 card refund is still owed
+  // (in flight, or refused by Stripe). Only $50 is free, so a review confirming $100 is refused before its claim, in
+  // the card wording (owner decision, 20 Dec 2026): it fits the cash before the card part.
+  describe("a by-hand review over a card refund still owed (ALP-1004)", () => {
+    const owedPayment = {
+      id: "payment-9", status: "SUCCEEDED", amountCents: 30000, refundedAmountCents: 0, refunds: [],
+      recoveryOperations: [{
+        id: "op-appeal", type: "REFUND_BOOKING_MODIFICATION", status: "PENDING", idempotencyKey: "refund_request_rr-1", amountCents: 25000,
+        allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 25000 }], paymentTransactionId: null,
+        createdAt: new Date("2026-06-25T00:00:00.000Z"), succeededAt: null,
+      }],
+    };
+    const ibTask = () => editReviewTask({
+      paymentId: "payment-9",
+      payment: { source: PaymentSource.INTERNET_BANKING },
+      booking: paidBooking({ payment: { ...owedPayment, source: PaymentSource.INTERNET_BANKING, stripeCustomerId: null } }),
+    });
+    const settle = (confirmedAmountCents: number) => resolveManualRefundTask({
+      taskId: "task-1", resolution: "completed", note: "Refunded by bank transfer.", actingMemberId: "admin-1",
+      confirmedAmountCents, direction: "REFUND_TO_MEMBER", recordedNightPrices: null,
+    }, CLUB_FORMAT_TEST);
+    /** The cap's read: the payment with its card refund rows. */
+    const capReadAt = () => mocks.txPaymentFindUnique.mock.calls.findIndex(([args]) => (args as { select?: { recoveryOperations?: unknown } }).select?.recoveryOperations);
+
+    beforeEach(() => {
+      mocks.manualRefundTaskFindUnique.mockResolvedValue(ibTask());
+      mocks.txPaymentFindUnique.mockResolvedValue(owedPayment);
+    });
+
+    it("refuses before the claim: the task stays OPEN and nothing is allocated", async () => {
+      await expect(settle(10000)).rejects.toMatchObject({ status: 400, message: REVIEW_REFUND_EXCEEDS_CASH_CARD_REFUND_OWED_MESSAGE });
+      expect(mocks.manualRefundTaskUpdateMany).not.toHaveBeenCalled();
+      expect(mocks.applyLocalRefundAllocation).not.toHaveBeenCalled();
+    });
+
+    it("settles the $50 still free, to the cent", async () => {
+      await settle(5000);
+      expect(mocks.applyLocalRefundAllocation).toHaveBeenCalledWith(expect.objectContaining({ paymentId: "payment-9", amountCents: 5000 }));
+    });
+
+    it("MUTATION: takes the owner's credit key, then the Payment row, before the cap reads the payment", async () => {
+      await settle(5000);
+
+      expect(mocks.lockPaymentForRefundedTotal).toHaveBeenCalledWith(tx, "payment-9");
+      const ownerKeyAt = mocks.lockBookingOwnerCreditLedger.mock.invocationCallOrder[0]!;
+      const paymentRowAt = mocks.lockPaymentForRefundedTotal.mock.invocationCallOrder[0]!;
+      expect(String((mocks.executeRaw.mock.calls[0]![0] as TemplateStringsArray).join(""))).toContain("pg_advisory_xact_lock(1)");
+      expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(ownerKeyAt);
+      expect(ownerKeyAt).toBeLessThan(paymentRowAt);
+      expect(capReadAt()).toBeGreaterThanOrEqual(0);
+      expect(paymentRowAt).toBeLessThan(mocks.txPaymentFindUnique.mock.invocationCallOrder[capReadAt()]!);
+      expect(paymentRowAt).toBeLessThan(mocks.manualRefundTaskUpdateMany.mock.invocationCallOrder[0]!);
+    });
+
+    it("the read-only preview reads the same cap without taking the Payment row", async () => {
+      const route = await chooseEditReviewSettlementRoute({
+        task: ibTask() as unknown as Parameters<typeof chooseEditReviewSettlementRoute>[0]["task"],
+        amountCents: 5000,
+        hasIssuedXeroInvoice: false,
+        direction: "REFUND_TO_MEMBER",
+        club: { zone: requireClubTimeZone("Pacific/Auckland"), format: CLUB_FORMAT_TEST },
+        store: tx as unknown as Parameters<typeof chooseEditReviewSettlementRoute>[0]["store"],
+        readOnlyPreview: true,
+      });
+
+      expect(route?.kind).toBe("local-allocation");
+      expect(capReadAt()).toBeGreaterThanOrEqual(0);
+      expect(mocks.lockPaymentForRefundedTotal).not.toHaveBeenCalled();
+    });
   });
 
   it("CONTROL: a booking that still has no payment at all becomes account credit, exactly as before", async () => {
