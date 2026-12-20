@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Sekreton's related-tests job (ALP-1029): the unit tests that import a file
+# this change touches, run before the change reaches diff review. PR CI runs
+# the full suite either way; this catches a change whose own tests were never
+# run against the files it edited (#5924).
+#
+# The changed files are `origin/main...HEAD`, deleted files left out, so run
+# `sekreton-prepare-base.sh` first. A change with no changed file runs
+# nothing: `vitest related` with no file would run the whole suite.
+#
+# The rule: it skips below 6 GiB. Measured 20 Dec 2026 on an 8 GiB sandbox:
+# two vitest workers peaked at 4.8 GiB of process memory. Each process gets
+# a heap of the runner's memory less 1.5 GiB of headroom, halved for the two
+# workers, unless the caller already chose a heap size; a chosen heap size
+# does not lift the floor. Usable memory comes from
+# `sekreton-runner-memory.sh`, shared with the typecheck job.
+#
+# The inert environment the suites need merely to import their modules is
+# `INERT_TEST_ENV` in `run-fast-censuses.mjs`, read from there (INV-SSOT); a
+# variable already set wins. Run from the checkout root.
+set -euo pipefail
+
+MIN_GIB=6
+MIN_KB=$((MIN_GIB * 1024 * 1024))
+WORKERS=2
+# shellcheck source=scripts/ci/sekreton-runner-memory.sh
+source "$(dirname "${BASH_SOURCE[0]}")/sekreton-runner-memory.sh"
+
+if [ "$mem_kb" -lt "$MIN_KB" ]; then
+  echo "Skipped the related tests: this runner has $((mem_kb / 1024)) MiB, under the $MIN_GIB GiB two test workers need. PR CI runs the full suite."
+  exit 0
+fi
+
+mapfile -d '' changed < <(git -c core.quotePath=false diff -z --name-only --diff-filter=d origin/main...HEAD)
+if [ "${#changed[@]}" -eq 0 ]; then
+  echo "No related tests to run: this change has no file against origin/main that it did not delete."
+  exit 0
+fi
+
+heap_mb=$(( (mem_kb / 1024 - 1536) / WORKERS ))
+case " ${NODE_OPTIONS:-} " in
+  *" --max-old-space-size="* | *" --max_old_space_size="*) ;;
+  *) export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=$heap_mb" ;;
+esac
+
+# The module's path goes in an environment variable, not an argument: as
+# argv[1] it would read as the main module and run every census.
+inert_env=$(FAST_CENSUSES_MODULE="$(dirname "${BASH_SOURCE[0]}")/run-fast-censuses.mjs" node --input-type=module -e '
+  import { pathToFileURL } from "node:url";
+  const { INERT_TEST_ENV } = await import(pathToFileURL(process.env.FAST_CENSUSES_MODULE).href);
+  for (const [key, value] of Object.entries(INERT_TEST_ENV)) {
+    if (process.env[key] === undefined) console.log(`${key}=${value}`);
+  }
+')
+while IFS= read -r assignment; do
+  if [ -n "$assignment" ]; then export "${assignment?}"; fi
+done <<< "$inert_env"
+
+echo "Running the tests related to ${#changed[@]} changed file(s) with $WORKERS workers."
+started=$SECONDS
+status=0
+pnpm run test:related -- "${changed[@]}" --passWithNoTests --maxWorkers=$WORKERS || status=$?
+echo "Related tests took $((SECONDS - started)) s."
+exit "$status"
