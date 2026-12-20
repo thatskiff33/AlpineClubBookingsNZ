@@ -1,12 +1,15 @@
 /**
- * Goodwill posts to its own EXPENSE account, and to exactly where it used to
- * while that mapping is unset (#2717; owner decision, 10 Aug 2026). Goodwill
+ * Goodwill posts to its own account, and to exactly where it used to while
+ * that mapping is unset (#2717; owner decision, 10 Aug 2026). On an expense
+ * account, by the club's Xero chart, its line carries the Sales tax on expenses
+ * category (#5917; owner decision, 20 Dec 2026). Goodwill
  * means an ADMIN ADJUSTMENT: credit a club chose to grant and was never owed.
  * A noteless lot that is a member's own refunded money is not goodwill and is
  * pinned here too, because "has it got a Xero note yet?" cannot tell them apart.
  *
  * These drive the REAL mapping resolver through the real credit-note builder —
- * only the Xero client, the ledger lock and the outbox are stubbed — so the
+ * only the Xero client, the ledger lock, the outbox and the chart's storage
+ * and Xero fetch are stubbed — so the
  * assertions are about the line that would actually reach Xero. Mocking
  * `xero-mappings` here would have made every one of them vacuous.
  */
@@ -43,6 +46,12 @@ const h = vi.hoisted(() => {
     failingMappingReads: new Set<string>(),
     /** #4988: the join row of a lot allocated from its own floating note; null when every lot is noteless. */
     floatingSlice: null as { id: string; amountCents: number } | null,
+    /** #5917: the chart of accounts the app stored for the connected organisation, or null for none. */
+    storedChart: null as Array<{ code: string; name: string; type: string; class: string }> | null,
+    /** #5917: whether that stored chart is still fresh (its hour not up). */
+    storedChartFresh: true,
+    /** #5917: how often the stored chart was read. */
+    storedChartReads: 0,
   };
 
   const prismaStub = {
@@ -109,6 +118,15 @@ const h = vi.hoisted(() => {
         return state.taxCategoryRows;
       },
     },
+    // #5917: the stored chart a goodwill line's account is classed by (`readStoredChartOfAccounts`).
+    xeroAdminCache: {
+      findUnique: async () => {
+        state.storedChartReads += 1;
+        if (!state.storedChart) return null;
+        const expiresAt = new Date(Date.now() + (state.storedChartFresh ? 60_000 : -60_000));
+        return { payload: state.storedChart, expiresAt };
+      },
+    },
     // #4431: a mint asks whether a lot is waiting on its grant note. None here.
     xeroSyncOperation: {
       findMany: async () => [],
@@ -117,7 +135,7 @@ const h = vi.hoisted(() => {
       cb(prismaStub),
   };
 
-  return { state, mappingRows, prismaStub, readXeroTaxRates: vi.fn() };
+  return { state, mappingRows, prismaStub, readXeroTaxRates: vi.fn(), fetchChart: vi.fn() };
 });
 
 vi.mock("@/lib/xero-tax-anchors", () => import("./support/xero-tax-anchors-baseline"));
@@ -155,6 +173,8 @@ vi.mock("@/lib/xero-connection", () => ({
   readXeroConnection: async () => ({ tenantId: "tenant-1", expiresAt: new Date() }),
 }));
 // #5368: the resolver reads through the mapping-judging reader; one double serves both names.
+// #5917: asking Xero for a fresh chart is the one provider read a goodwill line can add.
+vi.mock("@/lib/xero-chart-of-accounts-fetch", () => ({ fetchChartOfAccountsFromXero: h.fetchChart }));
 vi.mock("@/lib/xero-tax-rates", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/xero-tax-rates")),
   readXeroTaxRates: h.readXeroTaxRates,
@@ -182,6 +202,28 @@ const taxRate = (taxType: string, rateBasisPoints = 0) => ({
   expenses: true,
 });
 
+/**
+ * #5917: the club's chart. 200, 202 and 404 are income accounts and 2100 a
+ * liability, so every case written before goodwill could take an expense
+ * account codes its lines exactly as it did; 6100 is an expense account.
+ */
+const CHART = [
+  { code: "200", name: "Hut Fees", type: "REVENUE", class: "REVENUE" },
+  { code: "202", name: "Hut Fee Refunds", type: "REVENUE", class: "REVENUE" },
+  { code: "404", name: "Goodwill", type: "OTHERINCOME", class: "REVENUE" },
+  { code: "2100", name: "Member Credits Held", type: "CURRLIAB", class: "LIABILITY" },
+  { code: "6100", name: "Goodwill Written Off", type: "OVERHEADS", class: "EXPENSE" },
+];
+
+/** #5917: map the club's Sales tax on expenses category in the connected organisation, to a rate usable on expenses. */
+function mapExpenses(taxType = "EXPCODE", { expenses = true } = {}) {
+  h.state.taxCategoryRows = [
+    ...h.state.taxCategoryRows.filter((row) => row.category !== "SALES_TAX_ON_EXPENSES"),
+    { category: "SALES_TAX_ON_EXPENSES", taxType, xeroTenantId: "tenant-1" },
+  ];
+  h.readXeroTaxRates.mockResolvedValue([{ ...taxRate(taxType, 1500), revenue: false, expenses }]);
+}
+
 /** #4988: map the club's Exempt category in the connected organisation, to a rate Xero carries at `rateBasisPoints`. */
 function mapExempt(taxType: string, rateBasisPoints = 0) {
   h.state.taxCategoryRows = [{ category: "EXEMPT", taxType, xeroTenantId: "tenant-1" }];
@@ -208,6 +250,11 @@ beforeEach(() => {
   h.state.failingMappingReads.clear();
   h.readXeroTaxRates.mockReset();
   h.readXeroTaxRates.mockResolvedValue([]);
+  h.state.storedChart = CHART;
+  h.state.storedChartFresh = true;
+  h.state.storedChartReads = 0;
+  h.fetchChart.mockReset();
+  h.fetchChart.mockResolvedValue({ accounts: CHART, cache: null });
   resolveXeroTaxRendering.mockResolvedValue(BASELINE_XERO_TAX_RENDERING);
   retryWrite.mockReset();
 });
@@ -281,7 +328,7 @@ describe("goodwill credit spent on a booking (#2717)", () => {
     retryWrite.mockReset();
   });
 
-  it("posts to the club's chosen EXPENSE account once goodwillWriteOffs is set", async () => {
+  it("posts to the club's chosen account once goodwillWriteOffs is set", async () => {
     h.mappingRows.set("hutFeeRefunds", { code: "200", itemCode: null });
     h.mappingRows.set("goodwillWriteOffs", { code: "404", itemCode: null });
     const line = await mintedGoodwillLine();
@@ -623,17 +670,18 @@ describe("which minted line is Exempt, and what it is sent with (#4988)", () => 
     sourceKey,
     usingFallback,
   });
+  const liability = () => "LIABILITY" as const;
 
   it("is the line whose account the Opening Credits mapping itself supplied, and no other", () => {
-    expect(codeMintLine(resolved("openingCredits", false), 3000)).toEqual({
+    expect(codeMintLine("openingCredits", resolved("openingCredits", false), 3000, liability)).toEqual({
       amountCents: 3000,
       accountCode: "2100",
       taxCategory: "EXEMPT",
     });
     // Unset: resolved through the fallback, so coded with no category, as before.
-    expect(codeMintLine(resolved("hutFeeRefunds", true), 3000)).toEqual({ amountCents: 3000, accountCode: "2100" });
-    expect(codeMintLine(resolved("hutFeeRefunds", false), 3000)).toEqual({ amountCents: 3000, accountCode: "2100" });
-    expect(codeMintLine(resolved("goodwillWriteOffs", false), 3000)).toEqual({ amountCents: 3000, accountCode: "2100" });
+    expect(codeMintLine("openingCredits", resolved("hutFeeRefunds", true), 3000, liability)).toEqual({ amountCents: 3000, accountCode: "2100" });
+    expect(codeMintLine("hutFeeRefunds", resolved("hutFeeRefunds", false), 3000, liability)).toEqual({ amountCents: 3000, accountCode: "2100" });
+    expect(codeMintLine("goodwillWriteOffs", resolved("goodwillWriteOffs", false), 3000, liability)).toEqual({ amountCents: 3000, accountCode: "2100" });
   });
 
   it("MUTATION: an Exempt line given no resolved tax is refused, never sent under the income code", () => {
@@ -642,7 +690,7 @@ describe("which minted line is Exempt, and what it is sent with (#4988)", () => 
       /never sent under the income code/,
     );
     // Resolved for an unregistered club it is an empty field, which is an answer.
-    expect(mintLineItems([exempt], "Credit applied", xeroTaxRenderingOf({ registered: false }), {})).toEqual([
+    expect(mintLineItems([exempt], "Credit applied", xeroTaxRenderingOf({ registered: false }), { EXEMPT: {} })).toEqual([
       { description: "Credit applied", quantity: 1, unitAmount: 30, accountCode: "2100" },
     ]);
   });
@@ -674,6 +722,194 @@ describeExemptLineContract("the applied-credit remainder note's spent opening cr
     return lines[0];
   },
   providerWrites,
+});
+
+/**
+ * The owner's 20 Dec 2026 decision on #5917: Goodwill & Write-Offs takes an
+ * income or an expense account, and a goodwill line on an expense account, by
+ * the club's own Xero chart, carries the Sales tax on expenses category. Every
+ * other line, and every goodwill line on an income account, is taxed as before.
+ */
+describe("a goodwill line on an expense account (#5917)", () => {
+  const goodwill = (amountCents = 3000): TestLot => ({ id: "g1", amountCents, type: CreditType.ADMIN_ADJUSTMENT });
+  const refund = (amountCents = 2000): TestLot => ({ id: "r1", amountCents, type: CreditType.CANCELLATION_REFUND });
+  const coded = (lines: LineItem[]) => lines.map((line) => [line.accountCode, line.unitAmount, line.taxType]);
+
+  it("MUTATION: carries the Sales tax on expenses rate when goodwill's own account is an expense account", async () => {
+    h.mappingRows.set("hutFeeRefunds", { code: "202", itemCode: null });
+    h.mappingRows.set("goodwillWriteOffs", { code: "6100", itemCode: null });
+    mapExpenses("EXPCODE");
+    expect(coded(await mintedLines([refund(), goodwill()]))).toEqual([
+      ["202", 20, "OUTPUT2"],
+      ["6100", 30, "EXPCODE"],
+    ]);
+  });
+
+  it("keeps sales tax on income on an income account, reading no tax category", async () => {
+    h.mappingRows.set("goodwillWriteOffs", { code: "404", itemCode: null });
+    mapExpenses("EXPCODE");
+    h.state.taxCategoryReads = 0;
+    expect(coded(await mintedLines([goodwill()]))).toEqual([["404", 30, "OUTPUT2"]]);
+    expect(h.state.taxCategoryReads).toBe(0);
+    expect(h.readXeroTaxRates).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: applies to goodwill falling back to an expense Hut Fee Refunds account, and never merges it into the refund line", async () => {
+    // Same account, two tax types: one merged line could carry only one of them.
+    h.mappingRows.set("hutFeeRefunds", { code: "6100", itemCode: null });
+    mapExpenses("EXPCODE");
+    expect(coded(await mintedLines([refund(), goodwill()]))).toEqual([
+      ["6100", 20, "OUTPUT2"],
+      ["6100", 30, "EXPCODE"],
+    ]);
+  });
+
+  it("leaves a line whose account comes from a Xero item as it was, without reading the chart", async () => {
+    h.mappingRows.set("hutFeeRefunds", { code: null, itemCode: "REFUND-ITEM" });
+    const [line] = await mintedLines([goodwill()]);
+    expect(line).toEqual(expect.objectContaining({ itemCode: "REFUND-ITEM", taxType: "OUTPUT2" }));
+    expect(line.accountCode).toBeUndefined();
+    expect(h.state.storedChartReads).toBe(0);
+    expect(h.fetchChart).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: fails, sending nothing, when the chart cannot class the goodwill account: it never guesses income", async () => {
+    // A floating note is planned too: the class is asked before the first provider write.
+    h.mappingRows.set("goodwillWriteOffs", { code: "7777", itemCode: null });
+    h.state.floatingSlice = { id: "jr-floating", amountCents: 1500 };
+    await expect(
+      mintedNote([{ ...refund(1500), xeroCreditNoteId: "cn-floating" }, goodwill()]),
+    ).rejects.toThrow(/does not list account 7777 with a class/);
+    // The stored chart did not list it, so Xero was asked once, and did not either.
+    expect(h.fetchChart).toHaveBeenCalled();
+    expect(providerWrites()).toBe(0);
+  });
+
+  it("fails, sending nothing, when no chart is stored and Xero cannot be asked for one", async () => {
+    h.mappingRows.set("goodwillWriteOffs", { code: "6100", itemCode: null });
+    mapExpenses("EXPCODE");
+    h.state.storedChart = null;
+    h.fetchChart.mockRejectedValue(new Error("Xero is unavailable"));
+    await expect(mintedNote([goodwill()])).rejects.toThrow("Xero is unavailable");
+    expect(providerWrites()).toBe(0);
+  });
+
+  it("asks Xero once for a fresh chart when the stored one has expired or does not list the code, and uses its answer", async () => {
+    h.mappingRows.set("goodwillWriteOffs", { code: "6100", itemCode: null });
+    mapExpenses("EXPCODE");
+    // Stored and fresh, and it lists the code: Xero is not asked.
+    await mintedLines([goodwill()]);
+    expect(h.fetchChart).not.toHaveBeenCalled();
+    // Expired: the account may have changed in Xero since.
+    h.state.storedChartFresh = false;
+    expect(coded(await mintedLines([goodwill()]))).toEqual([["6100", 30, "EXPCODE"]]);
+    expect(h.fetchChart).toHaveBeenCalled();
+    // Fresh but without the code, which Xero's own chart lists.
+    h.fetchChart.mockClear();
+    h.state.storedChartFresh = true;
+    h.state.storedChart = CHART.filter((row) => row.code !== "6100");
+    expect(coded(await mintedLines([goodwill()]))).toEqual([["6100", 30, "EXPCODE"]]);
+    expect(h.fetchChart).toHaveBeenCalled();
+  });
+
+  it("MUTATION: waits for the Sales tax on expenses mapping before the first provider write, so nothing is part-allocated", async () => {
+    h.mappingRows.set("goodwillWriteOffs", { code: "6100", itemCode: null });
+    h.state.floatingSlice = { id: "jr-floating", amountCents: 1500 };
+    const error = await mintedNote([{ ...refund(1500), xeroCreditNoteId: "cn-floating" }, goodwill()]).catch(
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(XeroTaxCategoryUnavailableError);
+    expect((error as XeroTaxCategoryUnavailableError).message).toBe(
+      "The Sales tax on expenses tax category is not mapped to a Xero tax rate; map it on the Xero setup screen.",
+    );
+    expect(providerWrites()).toBe(0);
+  });
+
+  it("refuses a mapped rate Xero will not use on expenses", async () => {
+    h.mappingRows.set("goodwillWriteOffs", { code: "6100", itemCode: null });
+    mapExpenses("EXPCODE", { expenses: false });
+    const error = await mintedNote([goodwill()]).catch((caught: unknown) => caught);
+    expect((error as XeroTaxCategoryUnavailableError).reason).toBe("unfit");
+    expect(providerWrites()).toBe(0);
+  });
+
+  it("MUTATION: sends nothing when Xero is reconnected to another organisation between the check and the send (#5368)", async () => {
+    h.mappingRows.set("goodwillWriteOffs", { code: "6100", itemCode: null });
+    mapExpenses("EXPCODE");
+    vi.mocked(getAuthenticatedXeroClient).mockResolvedValueOnce({
+      xero: { accountingApi: { createCreditNotes: vi.fn() } },
+      tenantId: "tenant-2",
+    } as unknown as Awaited<ReturnType<typeof getAuthenticatedXeroClient>>);
+    const error = await mintedNote([goodwill()]).catch((caught: unknown) => caught);
+    expect((error as XeroTaxCategoryUnavailableError).reason).toBe("rates-other-organisation");
+    expect(providerWrites()).toBe(0);
+  });
+
+  it("carries the Exempt and the expenses lines side by side, each with its own rate", async () => {
+    h.mappingRows.set("openingCredits", { code: "2100", itemCode: null });
+    h.mappingRows.set("goodwillWriteOffs", { code: "6100", itemCode: null });
+    h.state.taxCategoryRows = [
+      { category: "EXEMPT", taxType: "EXEMPTCODE", xeroTenantId: "tenant-1" },
+      { category: "SALES_TAX_ON_EXPENSES", taxType: "EXPCODE", xeroTenantId: "tenant-1" },
+    ];
+    h.readXeroTaxRates.mockResolvedValue([taxRate("EXEMPTCODE"), { ...taxRate("EXPCODE", 1500), revenue: false }]);
+    expect(
+      coded(await mintedLines([{ id: "o1", amountCents: 1000, type: CreditType.ADMIN_ADJUSTMENT, openingCreditBatchId: "b" }, goodwill()])),
+    ).toEqual([
+      ["2100", 10, "EXEMPTCODE"],
+      ["6100", 30, "EXPCODE"],
+    ]);
+  });
+
+  it("MUTATION: a Sales tax on expenses line given no resolved tax is refused, never sent under the income code", () => {
+    const expense = { amountCents: 3000, accountCode: "6100", taxCategory: "SALES_TAX_ON_EXPENSES" as const };
+    // An Exempt tax resolved for the note does not stand in for the expenses one.
+    expect(() => mintLineItems([expense], "Credit applied", BASELINE_XERO_TAX_RENDERING, { EXEMPT: { taxType: "EXEMPTCODE" } })).toThrow(
+      "A minted line in the Sales tax on expenses tax category was given no resolved tax; it is never sent under the income code.",
+    );
+  });
+
+  it("MUTATION: codes by the class the chart gives, refusing a code it cannot class and asking nothing of an untaxed note", () => {
+    const mapping = { code: "6100", itemCode: null, codeExplicitlyConfigured: true, sourceKey: "goodwillWriteOffs" as const, usingFallback: false };
+    expect(codeMintLine("goodwillWriteOffs", mapping, 3000, () => "EXPENSE")).toEqual({
+      amountCents: 3000,
+      accountCode: "6100",
+      taxCategory: "SALES_TAX_ON_EXPENSES",
+    });
+    expect(codeMintLine("goodwillWriteOffs", mapping, 3000, () => "REVENUE")).toEqual({ amountCents: 3000, accountCode: "6100" });
+    expect(() => codeMintLine("goodwillWriteOffs", mapping, 3000, () => null)).toThrow(/cannot be decided/);
+    expect(codeMintLine("goodwillWriteOffs", mapping, 3000, null)).toEqual({ amountCents: 3000, accountCode: "6100" });
+    // Only the goodwill share is asked: a refund share on the same expense account is unchanged.
+    expect(codeMintLine("hutFeeRefunds", { ...mapping, sourceKey: "hutFeeRefunds" }, 3000, () => "EXPENSE")).toEqual({
+      amountCents: 3000,
+      accountCode: "6100",
+    });
+  });
+
+  it("MUTATION: an unregistered club's note reads no chart and is coded as before, on one merged line", async () => {
+    resolveXeroTaxRendering.mockResolvedValue(xeroTaxRenderingOf({ registered: false }));
+    h.mappingRows.set("hutFeeRefunds", { code: "6100", itemCode: null });
+    const note = await mintedNote([refund(), goodwill()]);
+    expect(note.lineItems).toEqual([
+      { description: "Account credit applied to booking b1", quantity: 1, unitAmount: 50, accountCode: "6100" },
+    ]);
+    expect(h.state.storedChartReads).toBe(0);
+    expect(h.fetchChart).not.toHaveBeenCalled();
+    expect(h.state.taxCategoryReads).toBe(0);
+  });
+
+  it("MUTATION: with goodwill unset on an income refund account the note is byte-identical to the one sent before #5917", async () => {
+    // Captured from this same case run against the code before #5917 (main at
+    // 6ed7a07e48): never regenerated from the code under test.
+    const BEFORE_5917 =
+      '{"type":"ACCRECCREDIT","contact":{"contactID":"contact-1"},"date":"2026-07-01","lineAmountTypes":"Inclusive",' +
+      '"lineItems":[{"description":"Account credit applied to booking b1","quantity":1,"unitAmount":50,"taxType":"OUTPUT2","accountCode":"200"}],' +
+      '"reference":"Applied credit - Booking b1","status":"AUTHORISED"}';
+    mapExpenses("EXPCODE");
+    const note = await mintedNote([refund(), goodwill()]);
+    expect(JSON.stringify(note)).toBe(BEFORE_5917);
+    expect(h.state.taxCategoryReads).toBe(0);
+  });
 });
 
 describe("an unconfigured club's note is unchanged by the split (#2717)", () => {

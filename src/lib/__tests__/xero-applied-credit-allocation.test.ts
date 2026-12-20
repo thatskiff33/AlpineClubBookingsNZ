@@ -258,6 +258,11 @@ vi.mock("@/lib/xero-api-client", () => ({
 }));
 vi.mock("@/lib/member-credit", () => ({ lockMemberCreditLedger: vi.fn() }));
 vi.mock("@/lib/xero-credit-notes", () => ({ allocateCreditNoteToInvoice: vi.fn() }));
+// #5917: a goodwill share's account is classed by the stored chart before the
+// mint authenticates. The default refund account, 200, is an income account here.
+vi.mock("@/lib/xero-admin-cache", () => ({
+  readStoredChartOfAccounts: vi.fn(async () => [{ code: "200", name: "Hut Fees", type: "REVENUE", class: "REVENUE" }]),
+}));
 // #4219: the converge routine is proved against real PostgreSQL; here only whether the worker calls it.
 vi.mock("@/lib/xero-applied-credit-spent-outside-app", () => ({ convergedForNamedFailure: vi.fn(async () => false) }));
 vi.mock("@/lib/xero-sync", () => ({

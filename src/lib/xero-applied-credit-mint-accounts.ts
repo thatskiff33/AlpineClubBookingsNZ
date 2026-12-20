@@ -6,15 +6,22 @@
  * the accounting POLICY that note's lines follow — which Xero mapping each
  * share posts to, and how a share becomes a coded line — kept apart from the
  * orchestration because it is a rule a treasurer can be shown, with no Prisma,
- * no provider client and no outbox in it.
+ * no provider client and no outbox in it. A grant's own note (#4431) codes its
+ * one line by the same rule. What the senders read for it (the chart, the
+ * category taxes) is `xero-mint-line-resolution.ts`.
  *
  * The rule the owner settled on 10 Aug 2026 is in `mintSliceMappingKey`.
  */
 import { CreditType } from "@prisma/client";
 import type { LineItem } from "xero-node";
+import type { XeroAccountClass } from "./xero-account-class";
 import { xeroLineTax, type XeroTaxRendering } from "./xero-tax-rendering";
-import type { XeroTaxCategoryKey } from "./xero-tax-categories";
-import { OPENING_CREDITS_MAPPING_KEY } from "./xero-account-mapping-keys";
+import { xeroTaxCategoryLabel, type XeroTaxCategoryKey } from "./xero-tax-categories";
+import {
+  MAPPING_LABELS,
+  OPENING_CREDITS_MAPPING_KEY,
+  type AccountMappingKey,
+} from "./xero-account-mapping-keys";
 import { hutFeeMappingLineCodes } from "./xero-hut-fee-account-rule";
 import type { ResolvedAccountMappingWithFallback } from "./xero-mappings";
 
@@ -115,11 +122,20 @@ export function planMintGroups(
 }
 
 /**
- * The tax category a minted line carries when it is NOT sales tax on income
- * (#4988; owner, 17 Nov 2026). One today: Exempt, on the share the club's own
- * Opening Credits mapping codes.
+ * The tax category a minted line carries when it is NOT sales tax on income.
+ * Two (owner decisions, `INV-PAY-162` and #5917):
+ *  - Exempt (#4988; 17 Nov 2026), on the share the club's own Opening Credits
+ *    mapping codes;
+ *  - Sales tax on expenses (#5917; 20 Dec 2026), on a goodwill share whose
+ *    account the club's Xero chart classes as an expense account.
  */
-type MintLineTaxCategory = Extract<XeroTaxCategoryKey, "EXEMPT">;
+export type MintLineTaxCategory = Extract<XeroTaxCategoryKey, "EXEMPT" | "SALES_TAX_ON_EXPENSES">;
+
+/**
+ * Each category's resolved line tax, from `resolveXeroCategoryLineTax` for the
+ * note's anchor. A category no line carries is absent.
+ */
+export type MintLineCategoryTaxes = Partial<Record<MintLineTaxCategory, { taxType?: string }>>;
 
 /**
  * The account and item coding ONE minted line carries, before it becomes a
@@ -131,10 +147,31 @@ export interface MintLineCoding {
   itemCode?: string;
   amountCents: number;
   /**
-   * Absent on every line but one: the line is sales tax on income and takes
-   * the note's own treatment, as it always has. Set by `codeMintLine` alone.
+   * Absent on an income line, which takes the note's own treatment, as it
+   * always has. Set by `codeMintLine` alone.
    */
   taxCategory?: MintLineTaxCategory;
+}
+
+/**
+ * The class the club's Xero chart of accounts gives an account code, or null
+ * when the chart does not list the code or does not say (`chartAccountClass`).
+ */
+export type MintLineAccountClassOf = (accountCode: string) => XeroAccountClass | null;
+
+/**
+ * The account code whose chart class decides a minted line's tax (#5917), or
+ * null when no class is asked: the share is not goodwill, or its line names no
+ * account (an item carries it). A goodwill share is asked whichever mapping
+ * supplied its account, its own or the Hut Fee Refunds one it falls back to,
+ * because the line lands on that account either way.
+ */
+export function mintLineAccountToClassify(
+  mappingKey: AccountMappingKey,
+  mapping: ResolvedAccountMappingWithFallback,
+): string | null {
+  if (mappingKey !== "goodwillWriteOffs") return null;
+  return hutFeeMappingLineCodes(mapping).accountCode ?? null;
 }
 
 /**
@@ -142,7 +179,8 @@ export interface MintLineCoding {
  * shared `hutFeeMappingLineCodes` (#5703): the default hut-fee account is left
  * OFF the line when an item code carries the account and the club never chose
  * a code of its own, so Xero takes the account from the item exactly as it did
- * before.
+ * before. `mappingKey` is the mapping the share ASKED for, not the one that
+ * answered (`mapping.sourceKey`).
  *
  * THE EXEMPT LINE (#4988; owner decisions of 17 Nov 2026, `INV-PAY-162`). A
  * share is in the Exempt tax category when, and only when, the Opening Credits
@@ -152,15 +190,38 @@ export interface MintLineCoding {
  * (`sourceKey` is then `hutFeeRefunds`), carries no category, and is coded and
  * taxed exactly as it was before the mapping existed. No other key is ever the
  * source of an Exempt line.
+ *
+ * THE GOODWILL LINE ON AN EXPENSE ACCOUNT (#5917; owner, 20 Dec 2026). Xero
+ * refuses a sales-tax-on-income rate on an expense account, so a goodwill share
+ * whose account the club's chart classes as EXPENSE carries the Sales tax on
+ * expenses category (`INV-CONFIG-008`). `accountClassOf` is the chart's answer
+ * (`mintLineAccountToClassify` names the code it is asked of), or null when
+ * the note carries no tax at all (an unregistered period), where the class
+ * decides nothing and is not asked. A code the chart cannot class is refused
+ * here: the send fails and is retried, and the line is never sent under the
+ * income code on a guess. Any other class (revenue, say) leaves the line as it
+ * always was.
  */
 export function codeMintLine(
+  mappingKey: AccountMappingKey,
   mapping: ResolvedAccountMappingWithFallback,
   amountCents: number,
+  accountClassOf: MintLineAccountClassOf | null,
 ): MintLineCoding {
   const coding: MintLineCoding = { amountCents, ...hutFeeMappingLineCodes(mapping) };
   if (mapping.sourceKey === OPENING_CREDITS_MAPPING_KEY) {
     coding.taxCategory = "EXEMPT";
+    return coding;
   }
+  const accountCode = mintLineAccountToClassify(mappingKey, mapping);
+  if (accountCode === null || accountClassOf === null) return coding;
+  const accountClass = accountClassOf(accountCode);
+  if (accountClass === null) {
+    throw new Error(
+      `${MAPPING_LABELS.goodwillWriteOffs}: the club's Xero chart of accounts does not list account ${accountCode} with a class, so whether the goodwill line is income or an expense, and so its tax, cannot be decided. Nothing was sent; check the account mapping on the Xero setup screen.`,
+    );
+  }
+  if (accountClass === "EXPENSE") coding.taxCategory = "SALES_TAX_ON_EXPENSES";
   return coding;
 }
 
@@ -170,9 +231,9 @@ export function codeMintLine(
  * `openingCredits` a no-op: each share resolves to the hut-fee-refund mapping
  * and collapses back into the single line an upgrading club has always had.
  *
- * The tax category is part of the coding (#4988): an Exempt share is never
- * folded into an income line, even where the two name the same account, because
- * the merged line could carry only one of the two tax types.
+ * The tax category is part of the coding (#4988, #5917): lines in different
+ * categories are never folded together, even where they name the same
+ * account, because the merged line could carry only one of the tax types.
  */
 export function mintLineItems(
   codings: readonly MintLineCoding[],
@@ -180,11 +241,11 @@ export function mintLineItems(
   /** The note's tax treatment (#4632), resolved from its anchor by the caller. */
   taxRendering: XeroTaxRendering,
   /**
-   * The Exempt line's tax field (#4988), from `resolveXeroCategoryLineTax` for
-   * the same anchor. The sender resolves it only when a coding is Exempt, and
-   * before any provider write.
+   * Each non-income category's tax field (#4988, #5917), from
+   * `resolveXeroCategoryLineTax` for the same anchor. The sender resolves only
+   * the categories its codings carry, and before any provider write.
    */
-  exemptLineTax?: { taxType?: string },
+  categoryTaxes: MintLineCategoryTaxes = {},
 ): LineItem[] {
   const merged: MintLineCoding[] = [];
   for (const coding of codings) {
@@ -205,7 +266,7 @@ export function mintLineItems(
       description,
       quantity: 1,
       unitAmount: coding.amountCents / 100,
-      ...mintLineTax(coding, taxRendering, exemptLineTax),
+      ...mintLineTax(coding, taxRendering, categoryTaxes),
     };
     if (coding.itemCode) {
       lineItem.itemCode = coding.itemCode;
@@ -219,20 +280,21 @@ export function mintLineItems(
 
 /**
  * The tax field one minted line spreads in. An income line takes the note's
- * treatment, exactly as before #4988. An Exempt line takes the field its sender
- * resolved; one that was never resolved is refused here rather than sent under
- * the income code.
+ * treatment, exactly as before #4988. A line in another category takes the
+ * field its sender resolved for that category; one that was never resolved is
+ * refused here rather than sent under the income code.
  */
 function mintLineTax(
   coding: MintLineCoding,
   taxRendering: XeroTaxRendering,
-  exemptLineTax: { taxType?: string } | undefined,
+  categoryTaxes: MintLineCategoryTaxes,
 ): { taxType?: string } {
   if (coding.taxCategory === undefined) return xeroLineTax(taxRendering);
-  if (exemptLineTax === undefined) {
+  const resolved = categoryTaxes[coding.taxCategory];
+  if (resolved === undefined) {
     throw new Error(
-      "A minted line in the Exempt tax category was given no resolved tax; it is never sent under the income code.",
+      `A minted line in the ${xeroTaxCategoryLabel(coding.taxCategory)} tax category was given no resolved tax; it is never sent under the income code.`,
     );
   }
-  return exemptLineTax;
+  return resolved;
 }

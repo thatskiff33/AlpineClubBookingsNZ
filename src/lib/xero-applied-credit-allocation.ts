@@ -42,19 +42,17 @@ import {
 import { callXeroApi, getAuthenticatedXeroClient } from "./xero-api-client";
 import { getResolvedAccountMappingWithFallback } from "./xero-mappings";
 import {
-  codeMintLine,
   mintLineItems,
   planMintGroups,
   type PlannedMintGroup,
 } from "./xero-applied-credit-mint-accounts";
+import { assertMintLinesSentToJudgedOrganisation, resolveMintLines as resolveMintLineShares } from "./xero-mint-line-resolution";
 import {
   findOrCreateXeroContact,
   retryXeroWriteWithContactRepair,
 } from "./xero-contacts";
 import { bookingOwner } from "@/lib/booking-owner";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
-import { resolveXeroTaxRendering } from "@/lib/xero-tax-anchors";
-import { assertXeroLineTaxSentToJudgedOrganisation, resolveXeroCategoryLineTax } from "@/lib/xero-tax-category-mappings";
 import { OPENING_CREDITS_MAPPING_KEY } from "@/lib/xero-account-mapping-keys";
 import { xeroDocumentDateForClubToday } from "@/lib/xero-provider-dates";
 import logger from "@/lib/logger";
@@ -118,25 +116,30 @@ async function existingRemainderNoteId(paymentId: string): Promise<string | null
 
 /**
  * The coded shares of a remainder note and the tax its lines carry. Reads
- * only: the account mappings, the booking's tax treatment and, for an Exempt
- * share, the club's Exempt mapping checked against Xero's rates.
+ * only: the account mappings, then `resolveMintLineShares` for the booking's
+ * tax treatment, the chart for a goodwill share's account, and each non-income
+ * category's mapping checked against Xero's rates.
  *
  * THE EXEMPT LINE (#4988; owner, 17 Nov 2026). A spent opening credit coded to
  * the club's mapped Opening Credits account is in the Exempt tax category
- * (`codeMintLine`). Its tax field comes from `resolveXeroCategoryLineTax`, the
- * one resolver (#5209, `INV-CONFIG-008`): the club's mapped Exempt rate while a
- * registered period applies, no tax type otherwise. A registered club whose
- * Exempt category Xero cannot carry gets `XeroTaxCategoryUnavailableError` from
- * here, and there is no fallback code. Every caller runs this BEFORE its first
- * provider write, so nothing reaches Xero for an operation that must wait.
+ * (`codeMintLine`). THE GOODWILL LINE ON AN EXPENSE ACCOUNT (#5917; owner,
+ * 20 Dec 2026) is in the Sales tax on expenses category. Each tax field comes
+ * from `resolveXeroCategoryLineTax`, the one resolver (#5209,
+ * `INV-CONFIG-008`): the club's mapped rate while a registered period applies,
+ * no tax type otherwise. A registered club whose category Xero cannot carry
+ * gets `XeroTaxCategoryUnavailableError` from here, and a goodwill account the
+ * chart cannot class an error, with no fallback code either way. Every caller
+ * runs this BEFORE its first provider write, so nothing reaches Xero for an
+ * operation that must wait.
  *
- * With no Exempt share the resolver is not asked, so a club that has not mapped
- * Opening Credits reads exactly what it read before.
+ * With no such share nothing more is read, so a club that has not mapped
+ * Opening Credits, and whose goodwill names no account or is untaxed, reads
+ * exactly what it read before.
  */
 async function resolveMintLines(bookingId: string, mintGroups: readonly PlannedMintGroup[]) {
   // Resolve each destination once; `mintLineItems` merges shares whose coding is
   // identical, which is what makes an unset `goodwillWriteOffs` a no-op.
-  const codings = [];
+  const shares = [];
   for (const group of mintGroups) {
     // A failed read of the Opening Credits mapping must not look like "unset":
     // the share would go out on the refund account under the income code. It
@@ -144,16 +147,14 @@ async function resolveMintLines(bookingId: string, mintGroups: readonly PlannedM
     const mapping = await getResolvedAccountMappingWithFallback(group.mappingKey, prisma, {
       throwOnReadError: group.mappingKey === OPENING_CREDITS_MAPPING_KEY,
     });
-    codings.push(codeMintLine(mapping, group.amountCents));
+    shares.push({ mappingKey: group.mappingKey, mapping, amountCents: group.amountCents });
   }
   // #4632: the note settles the booking's invoice, so it carries the booking's treatment.
-  const anchor = { kind: "booking", bookingId } as const;
-  const taxRendering = await resolveXeroTaxRendering(anchor);
-  const exemptLine = codings.some((coding) => coding.taxCategory === "EXEMPT")
-    ? await resolveXeroCategoryLineTax(anchor, "EXEMPT")
-    : undefined;
-  return { codings, taxRendering, exemptLine };
+  return resolveMintLineShares({ kind: "booking", bookingId }, shares);
 }
+
+/** The shares whose line can be refused at the mint (#4988, #5917), so they are asked before the first provider write. */
+const MINT_KEYS_ASKED_FIRST: ReadonlySet<PlannedMintGroup["mappingKey"]> = new Set([OPENING_CREDITS_MAPPING_KEY, "goodwillWriteOffs"]);
 
 /**
  * What must hold before the operation's FIRST provider write for a plan that
@@ -165,10 +166,12 @@ async function resolveMintLines(bookingId: string, mintGroups: readonly PlannedM
  * #4988: the Exempt line's tax is asked for here, not only at the mint.
  * Without this a booking that also spends a credit holding its own floating
  * note would allocate that note, then stop at the mint, and sit part-allocated
- * for as long as the Exempt category stays unavailable. Asked only when an
- * opening-credit share is planned and its note is not minted yet, so every
- * other operation reads nothing extra and a retry that already holds its note
- * is never stopped here.
+ * for as long as the Exempt category stays unavailable. #5917: a goodwill
+ * share is asked the same, because its account's class and the Sales tax on
+ * expenses category can stop the mint too. Asked only when an opening-credit
+ * or goodwill share is planned and its note is not minted yet, so every other
+ * operation reads nothing extra and a retry that already holds its note is
+ * never stopped here.
  */
 async function assertMintMayProceed(
   bookingId: string,
@@ -177,7 +180,7 @@ async function assertMintMayProceed(
 ): Promise<void> {
   await assertMintSlicesWaitForAdminGrantNotes(mintSlices);
   const mintGroups = planMintGroups(mintSlices);
-  if (!mintGroups.some((group) => group.mappingKey === OPENING_CREDITS_MAPPING_KEY)) return;
+  if (!mintGroups.some((group) => MINT_KEYS_ASKED_FIRST.has(group.mappingKey))) return;
   if (await existingRemainderNoteId(paymentId)) return;
   await resolveMintLines(bookingId, mintGroups);
 }
@@ -191,11 +194,12 @@ async function assertMintMayProceed(
  * accounting question and was never the owner's: the decision is about
  * DISCRETIONARY GOODWILL — credit a club chose to grant and was never owed —
  * which is a cost the club bears rather than a reduction of what it billed.
- * Revenue stays at the billed figure and the goodwill shows as its own expense
- * line, so a committee can say at year end that it billed one amount and chose
- * not to collect another. That is an `ADMIN_ADJUSTMENT` lot, and only that, so
- * only that share posts to `goodwillWriteOffs` (the EXPENSE mapping the admin
- * picker offers expense accounts for).
+ * Revenue stays at the billed figure and the goodwill shows as its own line,
+ * so a committee can say at year end that it billed one amount and chose not
+ * to collect another. That is an `ADMIN_ADJUSTMENT` lot, and only that, so
+ * only that share posts to `goodwillWriteOffs`. That mapping takes an income or
+ * an expense account (#5917; owner, 20 Dec 2026); on an expense account the
+ * line carries the Sales tax on expenses category (`codeMintLine`).
  *
  * The rest of a noteless remainder is the MEMBER'S OWN MONEY — #1547-restored
  * cancellation credit whose funding note a prior cancel consumed, a downward
@@ -243,18 +247,19 @@ async function mintAppliedCreditRemainderNote(params: {
   }
 
   // Before the contact lookup, which can create a Xero contact: a line whose
-  // tax Xero cannot carry is refused with nothing written (#4988).
-  const { codings, taxRendering, exemptLine } = await resolveMintLines(bookingId, mintGroups);
+  // tax Xero cannot carry is refused with nothing written (#4988, #5917).
+  const lines = await resolveMintLines(bookingId, mintGroups);
+  const { taxRendering } = lines;
   const lineItems = mintLineItems(
-    codings,
+    lines.codings,
     `Account credit applied to booking ${storedShortBookingId(bookingId)}`,
     taxRendering,
-    exemptLine?.lineTax,
+    lines.categoryTaxes,
   );
 
   const { xero, tenantId } = await getAuthenticatedXeroClient();
-  // #5368: a reconnect since the Exempt code was judged sends nothing.
-  if (exemptLine) assertXeroLineTaxSentToJudgedOrganisation(exemptLine, tenantId);
+  // #5368: a reconnect since a category's code was judged sends nothing.
+  assertMintLinesSentToJudgedOrganisation(lines, tenantId);
   const contactId = await findOrCreateXeroContact(memberId, { createdByMemberId });
 
   // Club calendar day: the note's date decides its GST period, and the UTC day

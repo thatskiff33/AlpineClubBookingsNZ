@@ -44,6 +44,12 @@ const mocks = vi.hoisted(() => ({
     sourceKey: "hutFeeRefunds",
     usingFallback: false,
   })),
+  // #5917: the chart a goodwill line's account is classed by, the category mappings and Xero's rates.
+  storedChart: vi.fn(async () => null as Array<{ code: string; name: string; type: string; class: string }> | null),
+  fetchChart: vi.fn(async () => ({ accounts: [] as Array<{ code: string; name: string; type: string; class: string }>, cache: null })),
+  taxCategoryRows: [] as Array<{ category: string; taxType: string; xeroTenantId: string }>,
+  readXeroTaxRates: vi.fn(async () => [] as unknown[]),
+  sendingTenantId: "tenant-1",
   completeXeroSyncOperation: vi.fn(async () => ({ id: "op-grant" })),
   failXeroSyncOperation: vi.fn(async () => ({ id: "op-grant" })),
   repairPayloads: [] as unknown[],
@@ -86,7 +92,15 @@ vi.mock("@/lib/prisma", () => ({
           (link) => link.localId === where.localId && link.role === where.role && link.active === where.active,
         ) ?? null,
     },
+    xeroTaxCategoryMapping: { findMany: async () => mocks.taxCategoryRows },
   },
+}));
+vi.mock("@/lib/xero-admin-cache", () => ({ readStoredChartOfAccounts: mocks.storedChart }));
+vi.mock("@/lib/xero-chart-of-accounts-fetch", () => ({ fetchChartOfAccountsFromXero: mocks.fetchChart }));
+vi.mock("@/lib/xero-connection", () => ({ readXeroConnection: async () => ({ tenantId: "tenant-1" }) }));
+vi.mock("@/lib/xero-tax-rates", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/xero-tax-rates")),
+  readXeroTaxRatesForMappings: mocks.readXeroTaxRates,
 }));
 
 vi.mock("@/lib/xero-contacts", () => ({
@@ -104,7 +118,7 @@ vi.mock("@/lib/xero-contacts", () => ({
 vi.mock("@/lib/xero-api-client", () => ({
   getAuthenticatedXeroClient: async () => ({
     xero: { accountingApi: { createCreditNotes: mocks.createCreditNotes } },
-    tenantId: "tenant-1",
+    tenantId: mocks.sendingTenantId,
   }),
   callXeroApi: async (fn: () => Promise<unknown>) => fn(),
 }));
@@ -130,6 +144,7 @@ vi.mock("@/lib/xero-sync", () => ({
 import { ADMIN_GRANT_CREDIT_NOTE_ROLE } from "@/lib/admin-grant-credit-note";
 import { readAdminGrantCreditNotePayload } from "@/lib/admin-grant-credit-note-payload";
 import { createAdminGrantCreditNote } from "@/lib/xero-admin-grant-credit-note";
+import { XeroTaxCategoryUnavailableError } from "@/lib/xero-tax-categories";
 import { xeroClaim } from "@/lib/__tests__/helpers/xero-claim";
 
 const CREDIT_ID = "credit_12345678";
@@ -274,6 +289,130 @@ describe("createAdminGrantCreditNote (#4431)", () => {
     await createAdminGrantCreditNote({ syncOperation: xeroClaim("op-grant"), payload });
     expect(mocks.createCreditNotes).toHaveBeenCalledTimes(1);
     expect(state.credits.get(CREDIT_ID)?.xeroCreditNoteId).toBe("cn-new");
+    expect(mocks.completeXeroSyncOperation).toHaveBeenCalled();
+  });
+});
+
+/**
+ * #5917 (owner, 20 Dec 2026): a grant's own note coded to an expense Goodwill &
+ * Write-Offs account carries the Sales tax on expenses rate; on an income
+ * account, or under any other mapping, it is the note it always was.
+ */
+describe("createAdminGrantCreditNote: a goodwill line on an expense account (#5917)", () => {
+  const CHART = [
+    { code: "404", name: "Goodwill", type: "OTHERINCOME", class: "REVENUE" },
+    { code: "610", name: "Refunds", type: "REVENUE", class: "REVENUE" },
+    { code: "6100", name: "Goodwill Written Off", type: "OVERHEADS", class: "EXPENSE" },
+  ];
+  const mapped = (code: string, sourceKey = "goodwillWriteOffs", usingFallback = false) => ({
+    code,
+    itemCode: null,
+    codeExplicitlyConfigured: true,
+    sourceKey,
+    usingFallback,
+  });
+  const goodwillPayload = { ...payload, mappingKey: "goodwillWriteOffs" as const };
+  const sentLine = () => mocks.createCreditNotes.mock.calls[0]?.[1]?.creditNotes[0]?.lineItems?.[0];
+  const mapExpenses = (expenses = true) => {
+    mocks.taxCategoryRows = [{ category: "SALES_TAX_ON_EXPENSES", taxType: "EXPCODE", xeroTenantId: "tenant-1" }];
+    mocks.readXeroTaxRates.mockResolvedValue([
+      { taxType: "EXPCODE", name: "GST on Expenses", rateBasisPoints: 1500, active: true, revenue: false, expenses },
+    ]);
+  };
+
+  beforeEach(() => {
+    state.credits.clear();
+    state.links.length = 0;
+    vi.clearAllMocks();
+    seedCredit();
+    mocks.sendingTenantId = "tenant-1";
+    mocks.taxCategoryRows = [];
+    mocks.readXeroTaxRates.mockResolvedValue([]);
+    mocks.storedChart.mockResolvedValue(CHART);
+    mocks.fetchChart.mockResolvedValue({ accounts: CHART, cache: null });
+  });
+
+  it("MUTATION: carries the Sales tax on expenses rate on an expense goodwill account", async () => {
+    mocks.getResolvedAccountMappingWithFallback.mockResolvedValueOnce(mapped("6100"));
+    mapExpenses();
+    await createAdminGrantCreditNote({ syncOperation: xeroClaim("op-grant"), payload: goodwillPayload });
+    expect(sentLine()).toEqual({
+      description: "Account credit granted: Double charge",
+      quantity: 1,
+      unitAmount: 25,
+      taxType: "EXPCODE",
+      accountCode: "6100",
+    });
+  });
+
+  it("applies to goodwill falling back to an expense Hut Fee Refunds account", async () => {
+    mocks.getResolvedAccountMappingWithFallback.mockResolvedValueOnce(mapped("6100", "hutFeeRefunds", true));
+    mapExpenses();
+    await createAdminGrantCreditNote({ syncOperation: xeroClaim("op-grant"), payload: goodwillPayload });
+    expect(sentLine()).toEqual(expect.objectContaining({ taxType: "EXPCODE", accountCode: "6100" }));
+  });
+
+  it("keeps sales tax on income on an income goodwill account, reading no tax category", async () => {
+    mocks.getResolvedAccountMappingWithFallback.mockResolvedValueOnce(mapped("404"));
+    mapExpenses();
+    await createAdminGrantCreditNote({ syncOperation: xeroClaim("op-grant"), payload: goodwillPayload });
+    expect(sentLine()).toEqual(expect.objectContaining({ taxType: "OUTPUT2", accountCode: "404" }));
+    expect(mocks.readXeroTaxRates).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: leaves a refund or age-up grant on an expense account exactly as it was, reading no chart", async () => {
+    // Refund lines on an expense account are out of #5917's scope (owner, 20 Dec 2026).
+    for (const mappingKey of ["hutFeeRefunds", "ageUpCredit"] as const) {
+      vi.clearAllMocks();
+      state.links.length = 0;
+      seedCredit();
+      mocks.getResolvedAccountMappingWithFallback.mockResolvedValueOnce(mapped("6100", mappingKey));
+      await createAdminGrantCreditNote({ syncOperation: xeroClaim("op-grant"), payload: { ...payload, mappingKey } });
+      expect(sentLine()).toEqual(expect.objectContaining({ taxType: "OUTPUT2", accountCode: "6100" }));
+      expect(mocks.storedChart).not.toHaveBeenCalled();
+    }
+  });
+
+  it("MUTATION: refuses before the contact lookup or any write while Sales tax on expenses is unmapped", async () => {
+    mocks.getResolvedAccountMappingWithFallback.mockResolvedValueOnce(mapped("6100"));
+    await expect(
+      createAdminGrantCreditNote({ syncOperation: xeroClaim("op-grant"), payload: goodwillPayload }),
+    ).rejects.toBeInstanceOf(XeroTaxCategoryUnavailableError);
+    expect(mocks.findOrCreateXeroContact).not.toHaveBeenCalled();
+    expect(mocks.createCreditNotes).not.toHaveBeenCalled();
+    expect(mocks.failXeroSyncOperation).toHaveBeenCalled();
+    expect(state.credits.get(CREDIT_ID)?.xeroCreditNoteId).toBeNull();
+  });
+
+  it("refuses, writing nothing, an account the chart cannot class, after asking Xero once", async () => {
+    mocks.getResolvedAccountMappingWithFallback.mockResolvedValueOnce(mapped("7777"));
+    await expect(
+      createAdminGrantCreditNote({ syncOperation: xeroClaim("op-grant"), payload: goodwillPayload }),
+    ).rejects.toThrow(/does not list account 7777 with a class/);
+    expect(mocks.fetchChart).toHaveBeenCalledTimes(1);
+    expect(mocks.findOrCreateXeroContact).not.toHaveBeenCalled();
+    expect(mocks.createCreditNotes).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: sends nothing when Xero is reconnected to another organisation after the rate was judged (#5368)", async () => {
+    mocks.getResolvedAccountMappingWithFallback.mockResolvedValueOnce(mapped("6100"));
+    mapExpenses();
+    mocks.sendingTenantId = "tenant-2";
+    const error = await createAdminGrantCreditNote({ syncOperation: xeroClaim("op-grant"), payload: goodwillPayload }).catch(
+      (caught: unknown) => caught,
+    );
+    expect((error as XeroTaxCategoryUnavailableError).reason).toBe("rates-other-organisation");
+    expect(mocks.findOrCreateXeroContact).not.toHaveBeenCalled();
+    expect(mocks.createCreditNotes).not.toHaveBeenCalled();
+  });
+
+  it("finishes a note already created on a replay without classing anything", async () => {
+    seedCredit({ xeroCreditNoteId: "cn-new" });
+    state.links.push({ localId: CREDIT_ID, xeroObjectId: "cn-new", role: ADMIN_GRANT_CREDIT_NOTE_ROLE, active: true });
+    await createAdminGrantCreditNote({ syncOperation: xeroClaim("op-grant"), payload: goodwillPayload });
+    expect(mocks.getResolvedAccountMappingWithFallback).not.toHaveBeenCalled();
+    expect(mocks.storedChart).not.toHaveBeenCalled();
+    expect(mocks.createCreditNotes).not.toHaveBeenCalled();
     expect(mocks.completeXeroSyncOperation).toHaveBeenCalled();
   });
 });
