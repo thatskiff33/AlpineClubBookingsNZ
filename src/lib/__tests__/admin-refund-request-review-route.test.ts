@@ -528,7 +528,8 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
         ...mocks.memberCreditAggregate.mock.invocationCallOrder,
         ...mocks.paymentFindUnique.mock.invocationCallOrder,
       ];
-      expect(reads).toHaveLength(4); // the two sums, the card-debt read and the payment
+      // The two sums, the card-debt read, the payment and (ALP-1024) the card plan's per-charge read of open rows.
+      expect(reads).toHaveLength(5);
       for (const readAt of reads) expect(paymentRowAt).toBeLessThan(readAt);
       expect(mocks.manualRefundTaskAggregate.mock.invocationCallOrder[0]).toBeLessThan(
         mocks.paymentFindUnique.mock.invocationCallOrder[0]!,

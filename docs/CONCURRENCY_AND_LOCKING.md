@@ -9196,8 +9196,8 @@ counts an approved appeal's refund from the approval's commit, before Stripe
 answers, because the approval writes the refund's recovery row in its claim
 (ALP-921; proven by `appeal-card-refund-in-flight-cap.realdb.test.ts`).
 The approval's card plan leaves alone, per charge, what open card refund rows
-still owe (ALP-1024, `cardPlanHeldBackByTransaction`), read in the same locked
-reads: a writer that skips the Payment row (a door's or the runner's mark and
+still owe (ALP-1024, `readAppealCardPlanHeldBack`), read after the cap under
+the same locks: a writer that skips the Payment row (a door's or the runner's mark and
 close, after its refund is recorded under that row; a refusal's re-key) moves
 no owed cents from one charge to another.
 `lock(1)`, then the Payment row, is the order every holder of both already

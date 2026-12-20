@@ -18,7 +18,7 @@ import {
   composeOptionalEmailLine,
 } from "@/lib/email-message-notes";
 import logger from "@/lib/logger";
-import { raiseRefundRequestHandBack, refundAppealApprovalCeiling } from "@/lib/edit-refund-hand-back";
+import { raiseRefundRequestHandBack, readAppealCardPlanHeldBack, refundAppealApprovalCeiling } from "@/lib/edit-refund-hand-back";
 import {
   lockPaymentForRefundedTotal,
   planStripeRefundAllocation,
@@ -202,7 +202,7 @@ export async function PUT(
       const {
         ceilingCents: maxRefundable,
         handedBack,
-        cardPlanHeldBackByTransaction,
+        heldBack,
         payment: lockedPayment,
       } = await refundAppealApprovalCeiling(tx, { id: payment.id, bookingId: booking.id });
       // #3956 (`INV-PAY-123`): a joiner's booking the group organiser paid for
@@ -273,11 +273,13 @@ export async function PUT(
       // original refunds (the PaymentRefund ledger dedupes on refund id). This
       // also makes the inline path deterministic. Planned here, under the lock,
       // because the part it cannot carry decides the task below.
+      // ALP-1024 (`INV-PAY-118`): clear of the cash open card refund rows still owe on each charge too, under
+      // the same locks, or the member-money journal refuses the plan (`C1_source_cap`) and it is left owed.
       const plan = await planStripeRefundAllocation({
         paymentId: payment.id,
         amountCents: approvedAmountCents,
         store: tx,
-        heldBackByTransaction: cardPlanHeldBackByTransaction, // ALP-1024: and cash open card refund rows owe
+        heldBackByTransaction: await readAppealCardPlanHeldBack(tx, payment.id, heldBack.byTransaction),
       });
 
       // #3827 (owner decision D-3813-7, `INV-PAY-118`): on a booking paid by
