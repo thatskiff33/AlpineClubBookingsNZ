@@ -18,7 +18,12 @@ import {
   OPEN_NON_CANCELLATION_HAND_BACKS_SELECT,
   refundRequestHandBackOccurrenceKey,
 } from "@/lib/manual-refund-task-settlement-rules";
-import { GROUP_MIRROR_HAND_BACK_EXCEEDS_CASH_MESSAGE, REVIEW_REFUND_EXCEEDS_UNPROMISED_CASH_MESSAGE } from "@/lib/edit-financial-review-refund-refusals";
+import {
+  GROUP_MIRROR_HAND_BACK_EXCEEDS_CASH_MESSAGE,
+  REVIEW_REFUND_EXCEEDS_CASH_CARD_REFUND_AND_HAND_BACKS_MESSAGE,
+  REVIEW_REFUND_EXCEEDS_CASH_CARD_REFUND_OWED_MESSAGE,
+  REVIEW_REFUND_EXCEEDS_UNPROMISED_CASH_MESSAGE,
+} from "@/lib/edit-financial-review-refund-refusals";
 import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
 import { openCardRefundOwedCents } from "@/lib/open-card-refund-owed";
 import { openCardRefundOwedByTransaction } from "@/lib/open-card-refund-owed-by-charge";
@@ -282,9 +287,12 @@ export async function openNonCancellationHandBackCents(
 /**
  * #3827 (`INV-PAY-117`): THE REFUNDABLE CASH ON A PAYMENT, NET OF REFUNDS
  * ALREADY PROMISED BACK BY HAND (an edit's, or an approved refund request's).
- * The one figure an edit, a guest's acceptance, a cancellation and a refund
+ * The figure an edit, a guest's acceptance, a cancellation and a refund
  * appeal's approval size their refund from, so what the club promises back
- * never exceeds what it took. Read under the locks the caller already holds
+ * never exceeds what it took. The other `INV-PAY-117` figure is
+ * `editHandBackCashCeiling` below, which also nets the card refunds still owed,
+ * for the two readers that size an edit's hand-back after the fact. Read under
+ * the locks the caller already holds
  * (the global cohort key on every edit, acceptance, paid cancel and appeal
  * approval), which every raise of such a task also holds, so no task can
  * appear between this read and the caller's own raise.
@@ -301,24 +309,68 @@ export async function refundableCashNetOfOpenHandBacks(
 }
 
 /**
- * #3827 (`INV-PAY-117`): an edit review refunded BY HAND is refused past the
- * payment's cash net of open hand-backs - before its claim, under the
- * caller's lock(1), so the task stays OPEN. The ledger cap inside
+ * #3827, ALP-1004 (`INV-PAY-117`): THE MOST AN EDIT'S HAND-BACK MAY PROMISE BACK
+ * ON ONE PAYMENT, for the two readers that size it after the fact: the reopen of
+ * a dismissed edit hand-back and an edit review refunded by hand. The
+ * refundable cash less the open non-cancellation hand-backs and (ALP-1004) the
+ * card refunds the payment still owes, the appeal cap's shared card part
+ * (`INV-PAY-118`). A card refund in flight or refused by Stripe has not moved
+ * `refundedAmountCents`, so without it a reopen after an appeal's card refund
+ * reads that cash as free. The late-cash credit stays the appeal's alone, and
+ * so does a superseded capture's hold-back here: these two readers do not net it,
+ * while an edit's own sizing does (`refundableCashForModification`,
+ * `INV-PAY-150`). 0 with no payment or no capture.
+ *
+ * `withoutCardDebtCents` is the same figure before the card part,
+ * `refundableCents` the figure before either part and `cardRefundOwedCents` the
+ * card part itself, so a refusal can say which of the card refund still owed
+ * and the open hand-backs it is up against. Both
+ * callers hold `lock(1)` and then the Payment row (`INV-LOCK-002`): the
+ * failed-later card debt is written under the Payment row alone (#4104).
+ */
+export async function editHandBackCashCeiling(
+  db: OpenNonCancellationHandBackDb & Pick<PrismaClient, "payment">,
+  paymentId: string | null | undefined,
+): Promise<{ ceilingCents: number; withoutCardDebtCents: number; refundableCents: number; cardRefundOwedCents: number }> {
+  if (!paymentId) return { ceilingCents: 0, withoutCardDebtCents: 0, refundableCents: 0, cardRefundOwedCents: 0 };
+  const handBackCents = await openNonCancellationHandBackCents(db, paymentId);
+  const { payment, cardRefundOwedCents } = await readOpenCardRefundDebt(db, paymentId);
+  return {
+    ceilingCents: getRemainingRefundableCentsNetOf(payment, handBackCents + cardRefundOwedCents),
+    withoutCardDebtCents: getRemainingRefundableCentsNetOf(payment, handBackCents),
+    refundableCents: getRemainingRefundableCents(payment),
+    cardRefundOwedCents,
+  };
+}
+
+/**
+ * #3827, ALP-1004 (`INV-PAY-117`): an edit review refunded BY HAND is refused
+ * past `editHandBackCashCeiling` - before its claim, under the caller's
+ * lock(1) and the Payment row, so the task stays OPEN. The ledger cap inside
  * `applyLocalRefundAllocation` counts only what was already refunded, so on
- * its own it would let the review promise an open hand-back's cash again.
+ * its own it would let the review promise an open hand-back's cash, or a card
+ * refund's still owed, again. The refusal names the card refund whenever one
+ * is still owed on the payment (owner decision, 20 Dec 2026: name the card
+ * refund), judged by the debt's own amount rather than by how far it lowers the
+ * cap, so a payment the hand-backs already over-promise still names it; and the
+ * hand-backs as well when they lower the cap too: dismissing them alone would
+ * still refuse the amount. Otherwise it keeps the hand-backs' wording.
  */
 export async function assertByHandReviewRefundWithinUnpromisedCash(
   db: OpenNonCancellationHandBackDb & Pick<PrismaClient, "payment">,
   paymentId: string,
   amountCents: number,
 ): Promise<void> {
-  const payment = await db.payment.findUnique({
-    where: { id: paymentId },
-    select: { id: true, status: true, amountCents: true, refundedAmountCents: true },
-  });
-  if (amountCents > (await refundableCashNetOfOpenHandBacks(db, payment))) {
-    throw new ManualBookingPaymentError(REVIEW_REFUND_EXCEEDS_UNPROMISED_CASH_MESSAGE, 400);
-  }
+  const { ceilingCents, withoutCardDebtCents, refundableCents, cardRefundOwedCents } = await editHandBackCashCeiling(db, paymentId);
+  if (amountCents <= ceilingCents) return;
+  const cardRefundOwed = cardRefundOwedCents > 0;
+  const handBacksLower = withoutCardDebtCents < refundableCents;
+  throw new ManualBookingPaymentError(
+    !cardRefundOwed ? REVIEW_REFUND_EXCEEDS_UNPROMISED_CASH_MESSAGE
+      : handBacksLower ? REVIEW_REFUND_EXCEEDS_CASH_CARD_REFUND_AND_HAND_BACKS_MESSAGE
+      : REVIEW_REFUND_EXCEEDS_CASH_CARD_REFUND_OWED_MESSAGE,
+    400,
+  );
 }
 
 /**
@@ -422,14 +474,20 @@ export function totalRefundAppealHandedBackCents(parts: RefundAppealHandedBack):
  * row's slices Stripe refused or never answered, or a refund it failed later -
  * the same figure "Refunds owed" counts (`openCardRefundOwedCents`). That money
  * is out of `refundedAmountCents` (it never went back) yet a row is set to send
- * it, so an appeal approved against it would return it twice.
+ * it, so a refund approved or reopened against it would return it twice.
+ * ALP-1004: the one read of it, with the payment's cash columns it was read
+ * with, for the appeal's parts and the edit hand-back's cap alike.
  */
-async function openCardRefundDebtCents(db: Pick<PrismaClient, "payment">, paymentId: string): Promise<number> {
+async function readOpenCardRefundDebt(db: Pick<PrismaClient, "payment">, paymentId: string) {
   const payment = await db.payment.findUnique({
     where: { id: paymentId },
     select: { status: true, amountCents: true, refundedAmountCents: true, ...netCollectedCardRefundSelect },
   });
-  return payment ? openCardRefundOwedCents(payment) : 0;
+  return { payment, cardRefundOwedCents: payment ? openCardRefundOwedCents(payment) : 0 };
+}
+
+async function openCardRefundDebtCents(db: Pick<PrismaClient, "payment">, paymentId: string): Promise<number> {
+  return (await readOpenCardRefundDebt(db, paymentId)).cardRefundOwedCents;
 }
 
 /**
