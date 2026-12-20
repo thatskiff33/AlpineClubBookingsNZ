@@ -2,7 +2,7 @@ import { adminMenuPath } from "@/lib/admin-menu-path";
 import fs from "node:fs";
 import path from "node:path";
 import { bookableAgeTierEnum } from "@/lib/age-tier-schema";
-import { siteAddressIssues } from "@/lib/setup-readiness-site-address";
+import { authUrlWarning, nextAuthUrlIssue } from "@/lib/setup-readiness-site-address";
 import { adminHref, adminTabHref } from "@/lib/admin-hubs";
 import {
   CLUB_TIME_ZONE_FALLBACK,
@@ -1160,10 +1160,9 @@ function buildRuntimeEnvCheck(
   if (!hasEnv(env, "AUTH_SECRET") && !hasEnv(env, "NEXTAUTH_SECRET")) {
     missing.push("AUTH_SECRET or NEXTAUTH_SECRET");
   }
-  const issues = [
-    ...missing,
-    ...siteAddressIssues(readEnv(env, "NEXTAUTH_URL"), env.AUTH_URL),
-  ];
+  const nextAuthUrl = readEnv(env, "NEXTAUTH_URL");
+  const issues = [...missing, nextAuthUrlIssue(nextAuthUrl)].filter((issue) => issue !== null);
+  const warning = authUrlWarning(env.AUTH_URL, nextAuthUrl);
   const authTrustHost = readEnv(env, "AUTH_TRUST_HOST");
   if (authTrustHost && authTrustHost !== "true" && authTrustHost !== "false") {
     issues.push("AUTH_TRUST_HOST must be true or false");
@@ -1175,20 +1174,19 @@ function buildRuntimeEnvCheck(
       title: "Runtime Environment",
       description:
         "Database, auth, app origin, cron, and seed-admin environment contract.",
-      status: issues.length === 0 ? "complete" : "blocked",
+      status: issues.length > 0 ? "blocked" : warning ? "warning" : "complete",
       required: true,
       message:
-        issues.length === 0
-          ? "Required runtime variables are present and well formed."
-          : "Required runtime variables are missing or invalid.",
-      details:
-        issues.length === 0
-          ? REQUIRED_RUNTIME_ENV.map((name) => `${name}: set`).concat([
-              hasEnv(env, "AUTH_SECRET")
-                ? "AUTH_SECRET: set"
-                : "NEXTAUTH_SECRET: set",
-            ])
-          : issues.map((issue) => `Fix ${issue}`),
+        issues.length > 0
+          ? "Required runtime variables are missing or invalid."
+          : warning
+            ? "Required runtime variables are present and well formed; check AUTH_URL."
+            : "Required runtime variables are present and well formed.",
+      details: (issues.length === 0
+        ? REQUIRED_RUNTIME_ENV.map((name) => `${name}: set`)
+          .concat([hasEnv(env, "AUTH_SECRET") ? "AUTH_SECRET: set" : "NEXTAUTH_SECRET: set"])
+        : issues.map((issue) => `Fix ${issue}`)
+      ).concat(warning ? [`Check ${warning}`] : []),
     },
     progress,
   );

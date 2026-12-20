@@ -30,6 +30,10 @@ describe("sitemap.xml", () => {
     const urls = sitemap().map((entry) => entry.url);
     expect(urls[0]).toBe("https://bookings.club.example");
     expect(urls).toContain("https://bookings.club.example/join");
-    for (const url of urls) expect(url.startsWith("https://bookings.club.example")).toBe(true);
+    for (const url of urls) {
+      const parsed = new URL(url);
+      expect(parsed.origin).toBe("https://bookings.club.example");
+      expect(parsed.pathname).toMatch(/^\/(?!\/)/);
+    }
   });
 });
