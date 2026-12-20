@@ -322,9 +322,10 @@ guides document:
   (`/booking-requests`, `/booking-requests/respond/[token]`) are editable CMS
   pages that ship **unlisted by default** (#2421, #2818): each seeds an empty
   menu title, which keeps it out of the site menu *and* out of search engines —
-  one field drives both, so the two can never disagree. `robots.txt` deliberately
-  does not disallow either path, so a crawler fetches the page and sees the
-  `noindex` rather than merely listing the bare URL. On that default the club
+  one field drives both, so the two can never disagree. `robots.txt` lets a
+  crawler fetch both paths (an explicit `Allow: /booking-requests` outranks the
+  shorter `Disallow: /book`), so it sees the `noindex` rather than merely
+  listing the bare URL. On that default the club
   shares the direct URL only with guests it has agreed to host — an admin copies
   it from the **Public Requests** tab of `/admin/booking-requests` — and the only
   other path in is the rebook button on a tokenised `/pay/[token]` link the club
