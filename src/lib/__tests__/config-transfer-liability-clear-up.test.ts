@@ -14,6 +14,11 @@ vi.mock("@/lib/member-subscription-defaults", async (importOriginal) => ({
 vi.mock("@/lib/club-time-zone-runtime", () => ({
   readClubTimeZoneOutsideRequest: async () => "Pacific/Auckland",
 }));
+// #5604: a June club, resolved without touching the process cache (still March).
+vi.mock("@/lib/financial-year-server", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/financial-year-server")>()),
+  refreshFinancialYearConfig: async () => 6,
+}));
 
 import type { PrismaClient } from "@prisma/client";
 import { createAuditLog } from "@/lib/audit";
@@ -128,7 +133,8 @@ describe("config-transfer import of the subscription-liability rule (#5190)", ()
     expect(clearUp.clearStaleNotRequiredRows).toHaveBeenCalledTimes(1);
     // The frozen test clock is 1 July 2026: season 2026, and the club's today
     // that "Age today" reads ages on (#5190 PR 3).
-    expect(clearUp.clearStaleNotRequiredRows).toHaveBeenCalledWith(db.tx, 2026, "2026-07-01");
+    // The clear-up dates that season under the month the import resolved (#5604).
+    expect(clearUp.clearStaleNotRequiredRows).toHaveBeenCalledWith(db.tx, 2026, 6, "2026-07-01");
     // The clear-up waits on the billing season key, which a confirm may hold
     // for its whole budget, so its transaction outlasts confirm's.
     expect(db.$transaction.mock.calls[1]![1]).toEqual({

@@ -27,6 +27,7 @@ vi.mock("@/lib/xero-sync", () => ({
 }));
 
 import { AGE_TIER_DEFAULTS, type AgeTierSettingData } from "@/lib/policies/age-tier";
+import { __setFinancialYearEndMonthForTesting, getFinancialYearEndMonth } from "@/lib/financial-year";
 import { liabilityRuleFor, seasonChargeLiabilityRule, type SubscriptionLiabilitySettings } from "@/lib/policies/subscription";
 import { ageUpAdjustmentTotals } from "@/lib/membership-charge-calculation";
 import type {
@@ -766,12 +767,33 @@ describe("confirmAgeUpAdjustments", () => {
     return { tx, client: tx as unknown as Prisma.TransactionClient };
   }
 
-  const confirm = (client: Prisma.TransactionClient, items: SubscriptionBillingAgeUpAdjustment[]) =>
+  const confirm = (
+    client: Prisma.TransactionClient,
+    items: SubscriptionBillingAgeUpAdjustment[],
+    yearEndMonth = 3,
+  ) =>
     confirmAgeUpAdjustments(client, {
-      preview: { ageUpAdjustments: items, dueDays: 30, yearEndMonth: 3 },
+      preview: { ageUpAdjustments: items, dueDays: 30, yearEndMonth },
       source: "ANNUAL_BATCH",
       confirmedByMemberId: "officer-1",
     });
+
+  it("ends a June club's top-up coverage on 30 June, whatever the process cache says (#5604)", async () => {
+    // The persisted coverage end is the preview's resolved year-end, not the
+    // cache's March, which a cold worker would still hold.
+    const previous = getFinancialYearEndMonth();
+    __setFinancialYearEndMonthForTesting(3);
+    try {
+      const { tx, client } = transaction();
+      await confirm(client, [item()], 6);
+      const charge = tx.membershipSubscriptionCharge.upsert.mock.calls[0]![0 as never] as unknown as {
+        create: Record<string, unknown>;
+      };
+      expect(charge.create.coverageEnd).toEqual(day("2027-06-30"));
+    } finally {
+      __setFinancialYearEndMonthForTesting(previous);
+    }
+  });
 
   it("writes a top-up as a charge with one line and no coverage, links it, and queues its invoice", async () => {
     const { tx, client } = transaction();
@@ -789,7 +811,6 @@ describe("confirmAgeUpAdjustments", () => {
     expect(charge.create).toMatchObject({
       idempotencyKey: key,
       seasonYear: SEASON,
-      yearEndMonth: 3,
       source: "ANNUAL_BATCH",
       status: "QUEUED",
       billingBasis: "PER_MEMBER",

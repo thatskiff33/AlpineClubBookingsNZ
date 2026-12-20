@@ -559,10 +559,11 @@ describe("who the booking page tells about eligibility, and in which season", ()
     //
     // THIS SUITE READS THE PAGE FROM DISK, so `vitest related` cannot reach it
     // through the module graph and a rename in the page is CI-caught by design.
-    const derivation = bookingPage.indexOf("seasonYear: seasonYearOfStoredDate(");
+    // #5604: the season and its year-end month arrive as one resolved pair.
+    const derivation = bookingPage.indexOf("resolveOtherLodgeRateEligibleGuestIds(prisma, {");
     expect(derivation).toBeGreaterThan(-1);
     const call = bookingPage.slice(derivation, bookingPage.indexOf("guests:", derivation));
-    expect(call).toContain("await clubFinancialYearEndMonth()");
+    expect(call).toContain("...(await clubSeasonOfStoredDate(booking.checkIn))");
     expect(bookingPage).not.toContain("getFinancialYearEndMonth");
   });
 });

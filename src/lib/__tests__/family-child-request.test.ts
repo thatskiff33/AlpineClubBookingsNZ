@@ -1,6 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
+// #5604: a June club whose year-end resolves WITHOUT reseeding the process
+// cache, which stays at March, as on a worker that has resolved nothing.
+const juneYearEnd = vi.hoisted(() => ({ on: false }));
+vi.mock("@/lib/financial-year-server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/financial-year-server")>();
+  return {
+    ...actual,
+    clubCurrentSeason: async (...args: Parameters<typeof actual.clubCurrentSeason>) =>
+      juneYearEnd.on ? { seasonYear: 2026, yearEndMonth: 6 } : actual.clubCurrentSeason(...args),
+  };
+});
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     member: { count: vi.fn(), findUnique: vi.fn() },
@@ -153,6 +164,21 @@ describe("POST /api/members/family/request-child", () => {
     expect(res.status).toBe(422);
     const body = await res.json();
     expect(body.error).toMatch(/adult request flow/i);
+  });
+
+  it("dates the tier from a June club's July season start, not the cached March (#5604)", async () => {
+    // 18 on 30 June 2026: an adult at a 1 July season start, a youth at 1 April's.
+    juneYearEnd.on = true;
+    try {
+      mockedAuth.mockResolvedValue(adultSession);
+      const res = await requestChild(makeRequest({
+        familyGroupId: "g1", firstName: "Sam", lastName: "Smith", dateOfBirth: "2008-06-30",
+      }));
+      expect(res.status).toBe(422);
+      expect((await res.json()).error).toMatch(/adult request flow/i);
+    } finally {
+      juneYearEnd.on = false;
+    }
   });
 
   it("creates child request successfully", async () => {
