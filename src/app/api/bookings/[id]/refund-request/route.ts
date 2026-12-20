@@ -284,8 +284,7 @@ export async function GET(
   // open decision, is now a superseded stub pointing there. Note the POST above
   // deliberately keeps `INV-ADDPAY-031`'s byte-identical body while this GET
   // carries the shared sentence (`INV-ADDPAY-056`) — both are correct, and the
-  // difference is asserted in this route's deleted-booking test rather than
-  // accidental.
+  // difference is asserted in this route's deleted-booking test, not accidental.
   //
   // #2700 — one of the two reads `INV-ADDPAY-033` tracked: it served a deleted
   // booking's own refund appeals to its owner, while the booking page that links
