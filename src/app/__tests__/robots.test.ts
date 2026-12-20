@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 import { crawlerMayFetch } from "@/test/robots-precedence";
 import robots, { dynamic } from "../robots";
 
@@ -62,7 +63,8 @@ function onlyRule() {
   return rules as Exclude<typeof rules, unknown[]>;
 }
 
-describe("robots.txt", () => {
+// noindexRoutes() reads every page and layout under src/app (#5439).
+describe("robots.txt", { timeout: CENSUS_TIMEOUT_MS }, () => {
   afterEach(() => {
     vi.unstubAllEnvs();
   });
