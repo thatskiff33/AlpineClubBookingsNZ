@@ -273,8 +273,6 @@ export async function PUT(
       // original refunds (the PaymentRefund ledger dedupes on refund id). This
       // also makes the inline path deterministic. Planned here, under the lock,
       // because the part it cannot carry decides the task below.
-      // ALP-1024 (`INV-PAY-118`): clear of the cash open card refund rows still owe on each charge too, under
-      // the same locks, or the member-money journal refuses the plan (`C1_source_cap`) and it is left owed.
       const plan = await planStripeRefundAllocation({
         paymentId: payment.id,
         amountCents: approvedAmountCents,

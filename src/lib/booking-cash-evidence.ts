@@ -66,7 +66,8 @@ import {
   isCapturedTransactionStatus,
   LEGACY_BACKFILL_REASONS,
 } from "@/lib/payment-transaction-status";
-import { CARD_REFUND_RECOVERY_OPERATION_TYPES, openCardRefundUnsentByTransaction } from "@/lib/open-card-refund-owed";
+import { CARD_REFUND_RECOVERY_OPERATION_TYPES } from "@/lib/open-card-refund-owed";
+import { openCardRefundUnsentByTransaction } from "@/lib/open-card-refund-owed-by-charge";
 import { disputedCaptureCents, paymentDisputedCaptureCents } from "@/lib/stripe-dispute-hold";
 import { supersededCaptureHeldBack, type SupersededCaptureOwnership } from "@/lib/superseded-capture-hold-back";
 import { readSupersededCaptureOwnership } from "@/lib/superseded-intent-ownership";

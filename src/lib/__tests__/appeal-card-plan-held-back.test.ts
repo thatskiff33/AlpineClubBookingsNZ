@@ -6,7 +6,8 @@
 import { describe, expect, it } from "vitest";
 
 import { appealCardPlanHeldBackByTransaction } from "@/lib/edit-refund-hand-back";
-import { openCardRefundOwedByTransaction, type CardRefundOperationRow } from "@/lib/open-card-refund-owed";
+import { type CardRefundOperationRow } from "@/lib/open-card-refund-owed";
+import { openCardRefundOwedByTransaction } from "@/lib/open-card-refund-owed-by-charge";
 import { planCardRefundFromLedger } from "@/lib/payment-transactions";
 import { supersededCaptureHeldBack, type SupersededHoldBackCharge } from "@/lib/superseded-capture-hold-back";
 

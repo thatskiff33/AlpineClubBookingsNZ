@@ -10,12 +10,12 @@ import {
   parseRefundAllocationPlan,
   isOwedCardRefundOperation,
   openCardRefundOwedByOperation,
-  openCardRefundOwedByTransaction,
   openCardRefundOwedCents,
   type CardRefundOperationRow,
   type CardRefundOwedPaymentRow,
   type RecordedCardRefundRow,
 } from "@/lib/open-card-refund-owed";
+import { openCardRefundOwedByTransaction } from "@/lib/open-card-refund-owed-by-charge";
 
 const at = (minute: number) => new Date(Date.UTC(2026, 5, 20, 0, minute));
 
