@@ -494,6 +494,13 @@ import "./appeal-card-refund-in-flight-cap.realdb.test";
 // the appeal. Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it owns and cleans its
 // own `race-alp1006-` fixtures.
 import "./door-card-refund-attribution.realdb.test";
+// ALP-1012 reuses it to prove the edit financial review's, the duplicate
+// capture's, the late capture's and the capacity race's card refunds stay the
+// door's: an equal appeal's row raised while each is in flight stays owed, and
+// each door against the recovery runner, both orders, writes its epilogue once.
+// Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it owns and cleans its own
+// `race-alp1012-` fixtures.
+import "./door-card-refund-attribution-more.realdb.test";
 // #3971 reuses it to prove the membership subscription invoice retry: a row
 // stored before the fix comes back PENDING as its bare queue type, two retries
 // requeue it once, and the real active-correlation-key index refuses it while

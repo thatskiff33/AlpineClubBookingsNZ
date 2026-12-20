@@ -1,16 +1,17 @@
 // ALP-1006 fix round (`INV-PAY-130`, `INV-SSOT`): WHO MAY CLOSE A PRE-PERSISTED DOOR'S CARD REFUND ROW.
 //
-// A door that writes its card refund's row before Stripe is asked closes it through `closeDoorRow`. The appeal, the
-// cancellation and the booking edit close through the one shared settle (`settlePrePersistedCardRefundRow`), which
-// marks each made slice with the refund that made it, as the runner does on their rows. A close that does not mark
-// leaves "Refunds owed" to match the refund by amount to the newest open row with a same-sized slice - an equal
-// appeal's row raised while the refund was in flight - and the refund cash cap (`INV-PAY-118`) reads too high.
+// A door that writes its card refund's row before Stripe is asked closes it through `closeDoorRow`. Every such door -
+// the appeal, the cancellation, the booking edit and (ALP-1012) the edit financial review, the duplicate capture, the
+// capacity race and the treasurer-approved late capture - closes through the one shared settle
+// (`settlePrePersistedCardRefundRow`), which marks each made slice with the refund that made it, as the runner does on
+// their rows. A close that does not mark leaves "Refunds owed" to match the refund by amount to the newest open row
+// with a same-sized slice - an equal appeal's row raised while the refund was in flight - and the refund cash cap
+// (`INV-PAY-118`) reads too high.
 //
 // So every close is pinned - `closeDoorRow`, the plan-fenced write `closePrePersistedRefundRow` and each door's
-// `mark<Door>RecoverySucceeded` - to the shared settle, the four doors that still close unmarked and are the recorded
-// follow-up (Sekreton ALP-1012), and the legacy group settlement refund (a plan-less row). A new caller fails here:
-// move the new door onto the settle (and into `SETTLED_PRE_PERSISTED_DOORS`) instead. When ALP-1012 moves one of the
-// four, delete its entries.
+// `mark<Door>RecoverySucceeded` - to the shared settle (a door's named close only as the `closeRow` it hands the
+// settle), the named closes' own definitions, and the legacy group settlement refund (a plan-less row). A new caller
+// fails here: move the new door onto the settle (and into `SETTLED_PRE_PERSISTED_DOORS`) instead.
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
@@ -32,11 +33,11 @@ const CLOSE_NAME = /^(?:closeDoorRow|closePrePersistedRefundRow|mark\w*RecoveryS
 const ALLOWED_CALLERS: Record<string, { references: number; why: string }> = {
   "src/lib/pre-persisted-refund-settle.ts#closeDoorRow": {
     references: 1,
-    why: "the one shared settle: the appeal, the cancellation and the booking edit, each made slice marked on close",
+    why: "the one shared settle: every pre-persisted door, each made slice marked on close",
   },
   "src/lib/pre-persisted-refund-settle.ts#closePrePersistedRefundRow": {
     references: 2,
-    why: "the settle's close write, its type and its default; called with Stripe's answers, so it marks",
+    why: "the settle's close write, its type and its default; called with Stripe's answers, so it marks (the late capture's untouched-only too)",
   },
   "src/lib/booking-cancel.ts#markBookingCancellationRefundRecoverySucceeded": {
     references: 1,
@@ -46,30 +47,22 @@ const ALLOWED_CALLERS: Record<string, { references: number; why: string }> = {
     references: 1,
     why: "handed to the shared settle as the edit's close; the settle passes the marks",
   },
-  "src/lib/payment-recovery.ts#closePrePersistedRefundRow": {
-    references: 7,
-    why: "the named closes of the cancellation, edit, edit review, capacity race and duplicate capture are this write",
-  },
-  "src/lib/edit-financial-review-card-refund.ts#closeDoorRow": { references: 1, why: "the edit financial review: closes unmarked, Sekreton ALP-1012" },
   "src/lib/edit-financial-review-card-refund.ts#markEditFinancialReviewRefundRecoverySucceeded": {
     references: 1,
-    why: "the edit financial review's close, unmarked, Sekreton ALP-1012",
+    why: "handed to the shared settle as the edit financial review's close; the settle passes the marks",
   },
-  "src/lib/late-capture-refund-approval.ts#closeDoorRow": {
+  "src/lib/payment-reconciliation.ts#markDuplicateCaptureRefundRecoverySucceeded": {
     references: 1,
-    why: "the treasurer-approved late capture: closes an untouched row unmarked, Sekreton ALP-1012",
+    why: "handed to the shared settle as the duplicate capture's close; the settle passes the marks",
   },
-  "src/lib/late-capture-refund-approval.ts#closePrePersistedRefundRow": {
+  "src/lib/payment-reconciliation.ts#markCapacityClaimFailedRefundRecoverySucceeded": {
     references: 1,
-    why: "the late capture's untouched-only close, unmarked, Sekreton ALP-1012",
+    why: "handed to the shared settle as the capacity race's close, inside its event transaction; the settle passes the marks",
   },
-  "src/lib/late-capture-refund-approval.ts#markLateCaptureApprovalRefundRecoverySucceeded": {
-    references: 1,
-    why: "the late capture's close, unmarked, Sekreton ALP-1012",
+  "src/lib/payment-recovery.ts#closePrePersistedRefundRow": {
+    references: 10,
+    why: "the named closes of the cancellation, edit, edit review, capacity race and duplicate capture: each typed as and defined by this write",
   },
-  "src/lib/payment-reconciliation.ts#closeDoorRow": { references: 2, why: "the duplicate capture and the capacity race: close unmarked, Sekreton ALP-1012" },
-  "src/lib/payment-reconciliation.ts#markDuplicateCaptureRefundRecoverySucceeded": { references: 1, why: "the duplicate capture's close, unmarked, Sekreton ALP-1012" },
-  "src/lib/payment-reconciliation.ts#markCapacityClaimFailedRefundRecoverySucceeded": { references: 1, why: "the capacity race's close, unmarked, Sekreton ALP-1012" },
   "src/lib/group-cancel.ts#markGroupSettlementRefundRecoverySucceeded": {
     references: 1,
     why: "the legacy group settlement refund (plans frozen before #3653): a key-only close of a plan-less row, nothing to mark",
@@ -103,7 +96,7 @@ function closeReferences(file: string, code: string): Reference[] {
   return found;
 }
 
-describe("ALP-1006: a pre-persisted row is closed only by the shared settle, the four unmarked doors of ALP-1012 and the legacy group refund", () => {
+describe("ALP-1006, ALP-1012: a pre-persisted row is closed only by the shared settle and the legacy group refund", () => {
   it("counts a call, a property call and a passed reference; skips comments, plain imports and the definition", () => {
     expect(closeReferences("src/lib/new-door.ts", `
       import { closeDoorRow } from "@/lib/pre-persisted-refund-close";
