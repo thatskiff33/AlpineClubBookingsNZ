@@ -16,6 +16,17 @@ import { NextRequest } from "next/server";
 vi.mock("@/lib/require-recent-auth", () => ({
   requireRecentAuth: async () => ({ ok: true }),
 }));
+// #5604: a June club whose year-end resolves WITHOUT reseeding the process
+// cache, which stays at March, as on a worker that has resolved nothing.
+const juneYearEnd = vi.hoisted(() => ({ on: false }));
+vi.mock("@/lib/financial-year-server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/financial-year-server")>();
+  return {
+    ...actual,
+    clubCurrentSeason: async (...args: Parameters<typeof actual.clubCurrentSeason>) =>
+      juneYearEnd.on ? { seasonYear: 2026, yearEndMonth: 6 } : actual.clubCurrentSeason(...args),
+  };
+});
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     // #5451: the stored role-default types the lists fall back to; none here.
@@ -175,6 +186,7 @@ import {
   pickMemberPhoneValues,
 } from "@/lib/member-address";
 import { DEPENDENT_PARENT_CREATE_ERRORS } from "@/lib/dependent-link-eligibility";
+import { getSeasonStartDate } from "@/lib/age-tier";
 import { NO_INHERITABLE_EMAIL_SOURCE_MESSAGE } from "@/lib/member-parent-links";
 
 const adminSession = { user: { id: "admin1", role: "ADMIN", accessRoles: [{ role: "ADMIN" }] } } as any;
@@ -439,6 +451,35 @@ describe("Profile update with postalSameAsPhysical", () => {
   });
 });
 
+describe("the profile's season start is the club's resolved one (#5604)", () => {
+  beforeEach(() => { vi.clearAllMocks(); });
+
+  it("dates a DOB change's tier from a June club's July season, not the cached March", async () => {
+    juneYearEnd.on = true;
+    try {
+      vi.mocked(auth).mockResolvedValue(memberSession);
+      vi.mocked(prisma.member.findUnique).mockResolvedValue(baseMember as any);
+      vi.mocked(prisma.member.update).mockResolvedValue({ ...baseMember } as any);
+      const res = await updateProfile(new NextRequest("http://localhost/api/profile", {
+        method: "PUT",
+        body: JSON.stringify({
+          firstName: "Alice", lastName: "Smith",
+          phoneCountryCode: "64", phoneAreaCode: "27", phoneNumber: "4224115",
+          dateOfBirth: "2008-06-30",
+          streetAddressLine1: "42 Lodge Rd", streetCity: "Whakapapa",
+          streetRegion: "Manawatu-Wanganui", streetPostalCode: "3951", streetCountry: "NZ",
+          postalSameAsPhysical: true,
+        }),
+        headers: { "Content-Type": "application/json" },
+      }));
+      expect(res.status).toBe(200);
+      expect(getSeasonStartDate).toHaveBeenCalledWith(2026, 6);
+    } finally {
+      juneYearEnd.on = false;
+    }
+  });
+});
+
 // ─────────────────────────────────────────────────────────────────
 // Admin: Create dependent member
 // ─────────────────────────────────────────────────────────────────
@@ -494,6 +535,37 @@ describe("Admin: Create dependent member", () => {
       postalSameAsPhysical: true,
     }));
     expect(res.status).toBe(201);
+  });
+
+  it("tiers a new member at a June club's July season start, not the cached March (#5604)", async () => {
+    juneYearEnd.on = true;
+    try {
+      vi.mocked(auth).mockResolvedValue(adminSession);
+      vi.mocked(prisma.member.findFirst).mockResolvedValue(null);
+      vi.mocked(prisma.member.findUnique).mockResolvedValue({
+        id: "parent1", ageTier: "ADULT", active: true, archivedAt: null,
+      } as any);
+      vi.mocked(prisma.$transaction).mockImplementation(async (cb: any) => cb({
+        membershipType: { findMany: async () => [] },
+        member: { create: vi.fn().mockResolvedValue({
+          id: "dep1", firstName: "Child", lastName: "Smith", email: "alice@test.com",
+          role: "MEMBER", ageTier: "CHILD", active: true, canLogin: false, parentMemberId: "parent1",
+          inheritParentEmail: true, inheritEmailFromId: "parent1", xeroContactId: null,
+          joinedDate: null, createdAt: new Date(), dateOfBirth: new Date("2020-06-15"),
+        }) },
+        familyGroupMember: { createMany: vi.fn() },
+      }));
+      const res = await createMember(makePostRequest({
+        email: "alice@test.com", firstName: "Child", lastName: "Smith",
+        dateOfBirth: "2020-06-15", parentMemberId: "parent1",
+        inheritParentEmail: true, inheritEmailFromId: "parent1", canLogin: false,
+        streetAddressLine1: "123 Main St", streetCity: "Example", postalSameAsPhysical: true,
+      }));
+      expect(res.status).toBe(201);
+      expect(getSeasonStartDate).toHaveBeenCalledWith(2026, 6);
+    } finally {
+      juneYearEnd.on = false;
+    }
   });
 
   // #2255: routed by the id asked for, not by call ORDER. The resolver makes

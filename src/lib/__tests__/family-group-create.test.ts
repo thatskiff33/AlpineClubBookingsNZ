@@ -2,6 +2,17 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 
 vi.mock("server-only", () => ({}));
+// #5604: a June club whose year-end resolves WITHOUT reseeding the process
+// cache, which stays at March, as on a worker that has resolved nothing.
+const juneYearEnd = vi.hoisted(() => ({ on: false }));
+vi.mock("@/lib/financial-year-server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/financial-year-server")>();
+  return {
+    ...actual,
+    clubCurrentSeason: async (...args: Parameters<typeof actual.clubCurrentSeason>) =>
+      juneYearEnd.on ? { seasonYear: 2026, yearEndMonth: 6 } : actual.clubCurrentSeason(...args),
+  };
+});
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     member: { count: vi.fn(), findUnique: vi.fn(), findFirst: vi.fn() },
@@ -381,6 +392,26 @@ describe("POST /api/members/family/create-group", () => {
     expect(res.status).toBe(422);
     const body = await res.json();
     expect(body.error).toMatch(/adult request flow/i);
+  });
+
+  it("tiers a child at a June club's July season start while the cache says March (#5604)", async () => {
+    // 18 on 30 June 2026: an adult at a 1 July season start, a youth at 1 April's.
+    juneYearEnd.on = true;
+    try {
+      mockedAuth.mockResolvedValue(adultSession);
+      vi.mocked(prisma.member.findUnique).mockResolvedValue(groupLessRequester() as any);
+      vi.mocked(prisma.familyGroupJoinRequest.findFirst).mockResolvedValue(null);
+
+      const res = await createGroup(
+        makeRequest({
+          children: [{ firstName: "Sam", lastName: "Smith", dateOfBirth: "2008-06-30" }],
+        })
+      );
+      expect(res.status).toBe(422);
+      expect((await res.json()).error).toMatch(/adult request flow/i);
+    } finally {
+      juneYearEnd.on = false;
+    }
   });
 
   it("rejects more than 6 children", async () => {
