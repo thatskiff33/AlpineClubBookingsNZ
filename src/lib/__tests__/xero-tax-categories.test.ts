@@ -15,6 +15,7 @@ import {
   xeroTaxCategoryRateProblem,
 } from "@/lib/xero-tax-categories";
 import {
+  categoryPrerequisiteProblem,
   exemptPrerequisiteProblem,
   openingCreditsAccountConflicts,
   registeredNowOrLater,
@@ -56,8 +57,11 @@ describe("the category registry (#5209)", () => {
   });
 
   it("says on the screen which categories no document uses yet", () => {
+    // #5917: Sales tax on expenses carries a goodwill line on an expense account (and a Stripe fee's input GST).
     const withoutSender = XERO_TAX_CATEGORIES.filter((category) => "noSenderYet" in category).map((category) => category.key);
-    expect(withoutSender).toEqual(["SALES_TAX_ON_EXPENSES", "ZERO_RATED"]);
+    expect(withoutSender).toEqual(["ZERO_RATED"]);
+    const expenses = XERO_TAX_CATEGORIES.find((category) => category.key === "SALES_TAX_ON_EXPENSES");
+    expect(expenses?.description).toMatch(/goodwill credit note's line on an expense account/);
   });
 });
 
@@ -114,6 +118,46 @@ describe("exemptPrerequisiteProblem (#5209, for #4988's Opening Credits account)
   it("refuses a mapped rate Xero no longer carries, and one it cannot check", () => {
     expect(exemptPrerequisiteProblem({ schedule: registered, today, exemptTaxType: "GONE", rates: RATES })).toMatch(/no tax rate/);
     expect(exemptPrerequisiteProblem({ schedule: registered, today, exemptTaxType: "EXEMPTOUTPUT", rates: null })).toMatch(/could not be read/);
+  });
+});
+
+describe("categoryPrerequisiteProblem for Sales tax on expenses (#5917, a goodwill expense account)", () => {
+  const registered: ClubTaxSchedule = [CLUB_TAX_SETTINGS_DEFAULTS];
+  const notRegistered: ClubTaxSchedule = [CLUB_TAX_SETTINGS_DEFAULTS, unregistered("2026-01-01")];
+  const scheduledRegistration: ClubTaxSchedule = [...notRegistered, period({ effectiveFrom: requireCalendarDate("2026-10-01") })];
+  const problem = (schedule: ClubTaxSchedule, taxType: string | null, rates: readonly XeroTaxRateOption[] | null = RATES) =>
+    categoryPrerequisiteProblem("SALES_TAX_ON_EXPENSES", { schedule, today, taxType, rates });
+
+  it("asks for the mapping while the club is registered today, or a registration is scheduled", () => {
+    expect(problem(registered, null)).toBe(
+      "The club is, or is scheduled to be, GST-registered: map the Sales tax on expenses tax category on the Xero setup screen first.",
+    );
+    expect(problem(scheduledRegistration, null)).toMatch(/map the Sales tax on expenses/);
+  });
+
+  it("is satisfied by a rate Xero allows on expenses", () => {
+    expect(problem(registered, "INPUT2")).toBeNull();
+  });
+
+  it("MUTATION: refuses a mapped rate Xero will not use on expenses, one it no longer has, and one it cannot check", () => {
+    expect(problem(registered, "OUTPUT2")).toMatch(/Sales tax on expenses: .* cannot be used on expenses/);
+    expect(problem(registered, "GONE")).toMatch(/no tax rate with the code GONE/);
+    expect(problem(registered, "INPUT2", null)).toBe(
+      "Xero's tax rates could not be read, so the Sales tax on expenses tax category cannot be checked. Try again.",
+    );
+  });
+
+  it("needs nothing for a club that is not registered and has no registration scheduled", () => {
+    expect(problem(notRegistered, null, null)).toBeNull();
+  });
+
+  it("words the Exempt prerequisite exactly as before it was shared", () => {
+    expect(exemptPrerequisiteProblem({ schedule: registered, today, exemptTaxType: null, rates: RATES })).toBe(
+      "The club is, or is scheduled to be, GST-registered: map the Exempt tax category on the Xero setup screen first.",
+    );
+    expect(exemptPrerequisiteProblem({ schedule: registered, today, exemptTaxType: "EXEMPTOUTPUT", rates: null })).toBe(
+      "Xero's tax rates could not be read, so the Exempt tax category cannot be checked. Try again.",
+    );
   });
 });
 

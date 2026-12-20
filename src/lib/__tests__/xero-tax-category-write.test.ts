@@ -21,12 +21,17 @@ const h = vi.hoisted(() => {
     prisma: {
       xeroConnection: { findUnique: vi.fn() },
       // #4988: whether the Opening Credits account is mapped, and where Exempt was mapped, read before a clear of Exempt.
-      xeroAccountMapping: { findUnique: vi.fn() },
+      xeroAccountMapping: { findUnique: vi.fn(), findMany: vi.fn() },
       xeroTaxCategoryMapping: { findMany: vi.fn() },
+      // #5917 review: the reach a goodwill note's tax can still have (`readGoodwillNoteTaxTypes`).
+      booking: { findFirst: vi.fn(async () => null) },
+      xeroSyncOperation: { findFirst: vi.fn(async () => null as unknown) },
       $transaction: vi.fn(async (callback: (client: unknown) => unknown, _options?: unknown) => callback(tx)),
     },
     readXeroTaxRates: vi.fn(),
     schedule: vi.fn(),
+    // #5917: the decision chart a goodwill line's account is classed by.
+    freshChart: vi.fn(),
   };
 });
 vi.mock("server-only", () => ({}));
@@ -38,6 +43,7 @@ vi.mock("@/lib/xero-tax-rates", async (importOriginal) => ({
 }));
 vi.mock("@/lib/xero-tax-anchors", () => import("./support/xero-tax-anchors-baseline"));
 vi.mock("@/lib/club-time-zone-runtime", () => ({ readClubTimeZoneOutsideRequest: async () => "Pacific/Auckland" }));
+vi.mock("@/lib/xero-chart-of-accounts-fresh", () => ({ readFreshChartOfAccounts: h.freshChart }));
 vi.mock("@/lib/club-tax-settings", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/club-tax-settings")),
   loadClubTaxSchedule: h.schedule,
@@ -66,6 +72,11 @@ const REGISTERING_LATER: ClubTaxSchedule = [
   { gstRegistered: true, taxRateBasisPoints: 1500, xeroTaxType: "OUTPUT2", effectiveFrom: requireCalendarDate("2026-10-01"), returnFrequency: null, accountingBasis: null },
 ];
 
+const GOODWILL_CHART = [
+  { code: "200", name: "Hut Fees", type: "REVENUE", class: "REVENUE" },
+  { code: "6100", name: "Goodwill Written Off", type: "OVERHEADS", class: "EXPENSE" },
+];
+
 function auditData(): Record<string, unknown> {
   expect(h.tx.auditLog.create).toHaveBeenCalledTimes(1);
   return (h.tx.auditLog.create.mock.calls[0][0] as { data: Record<string, unknown> }).data;
@@ -78,6 +89,9 @@ beforeEach(() => {
   h.tx.xeroConnection.findUnique.mockResolvedValue(connected(TENANT));
   h.tx.xeroTaxCategoryMapping.findUnique.mockResolvedValue(null);
   h.prisma.xeroAccountMapping.findUnique.mockResolvedValue(null);
+  h.prisma.xeroAccountMapping.findMany.mockResolvedValue([]);
+  h.prisma.xeroSyncOperation.findFirst.mockResolvedValue(null);
+  h.freshChart.mockResolvedValue({ tenantId: TENANT, accounts: GOODWILL_CHART });
   h.prisma.xeroTaxCategoryMapping.findMany.mockResolvedValue([]);
   h.schedule.mockResolvedValue(REGISTERED);
 });
@@ -261,6 +275,81 @@ describe("clearXeroTaxCategory", () => {
     it("still answers not-found when Exempt was never mapped", async () => {
       h.tx.xeroTaxCategoryMapping.findUnique.mockResolvedValue(null);
       await expect(clearExempt()).resolves.toEqual({ refused: "not-found" });
+    });
+  });
+
+  describe("Sales tax on expenses while a goodwill line is on an expense account (#5917)", () => {
+    const clearExpenses = () => clearXeroTaxCategory({ category: "SALES_TAX_ON_EXPENSES", actingMemberId: ACTOR, request });
+    const rows = (codes: Record<string, string>) =>
+      h.prisma.xeroAccountMapping.findMany.mockResolvedValue(
+        Object.entries(codes).map(([key, code]) => ({ key, code, itemCode: null })),
+      );
+
+    beforeEach(() => {
+      h.tx.xeroTaxCategoryMapping.findUnique.mockResolvedValue({ taxType: "INPUT2" });
+      h.prisma.xeroTaxCategoryMapping.findMany.mockResolvedValue([
+        { category: "SALES_TAX_ON_EXPENSES", taxType: "INPUT2", xeroTenantId: TENANT },
+      ]);
+      rows({ goodwillWriteOffs: "6100", hutFeeRefunds: "200" });
+    });
+
+    it("MUTATION: refuses the clear for a registered club while goodwill is on an expense account, and deletes nothing", async () => {
+      const outcome = await clearExpenses();
+      expect(outcome).toEqual({ refused: "in-use", message: expect.stringContaining("The Sales tax on expenses tax category is in use") });
+      expect((outcome as { message: string }).message).toContain("the account chosen for Goodwill & Write-Offs is an expense account");
+      expect(h.tx.xeroTaxCategoryMapping.delete).not.toHaveBeenCalled();
+    });
+
+    it("refuses it for goodwill falling back to an expense Hut Fee Refunds account, and for a club only scheduled to register", async () => {
+      rows({ hutFeeRefunds: "6100" });
+      await expect(clearExpenses()).resolves.toMatchObject({ refused: "in-use" });
+      rows({ goodwillWriteOffs: "6100" });
+      h.schedule.mockResolvedValue(REGISTERING_LATER);
+      await expect(clearExpenses()).resolves.toMatchObject({ refused: "in-use" });
+    });
+
+    it("clears it while goodwill is on a revenue account, for a club not registered, or for a mapping of another organisation", async () => {
+      rows({ goodwillWriteOffs: "200" });
+      await expect(clearExpenses()).resolves.toEqual({ changed: true });
+      rows({ goodwillWriteOffs: "6100" });
+      h.schedule.mockResolvedValue(NOT_REGISTERED);
+      await expect(clearExpenses()).resolves.toEqual({ changed: true });
+      h.schedule.mockResolvedValue(REGISTERED);
+      h.prisma.xeroTaxCategoryMapping.findMany.mockResolvedValue([
+        { category: "SALES_TAX_ON_EXPENSES", taxType: "INPUT2", xeroTenantId: "tenant-before" },
+      ]);
+      await expect(clearExpenses()).resolves.toEqual({ changed: true });
+    });
+
+    it("MUTATION: refuses it for a club registered no longer while a goodwill grant queued under its registration is still unsent (#5917 review)", async () => {
+      // Registered until 1 January 2026, as the health check would judge it: a grant queued in 2025 carries that period's tax.
+      h.schedule.mockResolvedValue(NOT_REGISTERED);
+      await expect(clearExpenses()).resolves.toEqual({ changed: true });
+      h.prisma.xeroSyncOperation.findFirst.mockResolvedValue({ createdAt: new Date("2025-11-10T00:00:00.000Z") });
+      const outcome = await clearExpenses();
+      expect(outcome).toMatchObject({ refused: "in-use" });
+      expect((outcome as { message: string }).message).toContain("goodwill credit notes can still carry GST");
+    });
+
+    it("refuses when the chart cannot be read, since whether the account is an expense one cannot be told", async () => {
+      h.freshChart.mockRejectedValue(new Error("Xero down"));
+      await expect(clearExpenses()).resolves.toEqual({
+        refused: "in-use",
+        message: expect.stringContaining("chart of accounts could not be read"),
+      });
+      expect(h.tx.xeroTaxCategoryMapping.delete).not.toHaveBeenCalled();
+    });
+
+    it("leaves Exempt's refusal to Exempt: clearing Sales tax on expenses never reads the Opening Credits mapping", async () => {
+      rows({ goodwillWriteOffs: "200" });
+      await clearExpenses();
+      expect(h.prisma.xeroAccountMapping.findUnique).not.toHaveBeenCalled();
+    });
+
+    it("still refuses remapping it to a rate Xero will not use on expenses", async () => {
+      const outcome = await mapXeroTaxCategory({ category: "SALES_TAX_ON_EXPENSES", taxType: "OUTPUT2", actingMemberId: ACTOR, request });
+      expect(outcome).toMatchObject({ refused: "xero-code" });
+      expect(h.prisma.$transaction).not.toHaveBeenCalled();
     });
   });
 });
