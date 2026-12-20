@@ -49,9 +49,9 @@ vi.mock("@/lib/financial-year-server", async (importOriginal) => {
   };
 });
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
-vi.mock("@/lib/age-tier", () => ({
+vi.mock("@/lib/age-tier", async () => ({
   computeAgeTier: vi.fn().mockResolvedValue("ADULT"),
-  getSeasonStartDate: vi.fn().mockReturnValue(new Date("2026-04-01T00:00:00.000Z")),
+  getSeasonStartDate: vi.fn((await import("@/lib/policies/age-tier")).getSeasonStartDate),
 }));
 vi.mock("@/lib/email", () => emailMock);
 vi.mock("@/lib/xero-token-store", () => ({ isXeroConnected: xeroMock.isXeroConnected }));
@@ -355,6 +355,7 @@ describe("the approval's season start is the club's resolved one (#5604)", () =>
       await approveMemberApplication("app-1", "admin-1", null, null, undefined, APPLICANT_MAP, token);
 
       expect(getSeasonStartDate).toHaveBeenCalledWith(2026, 6);
+      expect(getSeasonStartDate).toHaveReturnedWith(new Date("2026-07-01T00:00:00.000Z"));
       expect(getSeasonStartDate).not.toHaveBeenCalledWith(2026, 3);
     } finally {
       juneYearEnd.on = false;

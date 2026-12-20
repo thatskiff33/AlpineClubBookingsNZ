@@ -39,9 +39,9 @@ vi.mock("@/lib/session-guards", () => ({
 vi.mock("@/lib/logger", () => ({
   default: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
-vi.mock("@/lib/age-tier", () => ({
+vi.mock("@/lib/age-tier", async () => ({
   computeAgeTier: vi.fn().mockResolvedValue("ADULT"),
-  getSeasonStartDate: vi.fn().mockReturnValue(new Date("2026-04-01")),
+  getSeasonStartDate: vi.fn((await import("@/lib/policies/age-tier")).getSeasonStartDate),
 }));
 vi.mock("@/lib/rate-limit", () => ({
   applyRateLimit: vi.fn().mockReturnValue(null),
@@ -61,7 +61,7 @@ vi.mock("@/lib/seasonal-membership-assignments", () => ({
   saveSeasonalMembershipAssignment: (...args: unknown[]) => mockSave(...args),
 }));
 
-import { getSeasonStartDate } from "@/lib/age-tier";
+import { computeAgeTier, getSeasonStartDate } from "@/lib/age-tier";
 import { prisma } from "@/lib/prisma";
 import { createAuditLog } from "@/lib/audit";
 import { POST as importMembers } from "@/app/api/admin/members/import/route";
@@ -190,6 +190,7 @@ describe("#4988 member import: Membership Type and Family Key", () => {
       ]);
       expect(res.status).toBe(200);
       expect(getSeasonStartDate).toHaveBeenCalledWith(2026, 6);
+      expect(computeAgeTier).toHaveBeenCalledWith(expect.any(Date), new Date("2026-07-01T00:00:00.000Z"));
     } finally {
       juneYearEnd.on = false;
     }

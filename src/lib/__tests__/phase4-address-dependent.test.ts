@@ -109,9 +109,9 @@ vi.mock("@/lib/auth", () => ({ auth: vi.fn() }));
 vi.mock("@/lib/logger", () => ({
   default: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
-vi.mock("@/lib/age-tier", () => ({
+vi.mock("@/lib/age-tier", async () => ({
   computeAgeTier: vi.fn().mockResolvedValue("ADULT"),
-  getSeasonStartDate: vi.fn().mockReturnValue(new Date("2026-04-01")),
+  getSeasonStartDate: vi.fn((await import("@/lib/policies/age-tier")).getSeasonStartDate),
 }));
 vi.mock("@/lib/xero-token-store", () => ({
   isXeroConnected: vi.fn().mockResolvedValue(false),
@@ -186,7 +186,7 @@ import {
   pickMemberPhoneValues,
 } from "@/lib/member-address";
 import { DEPENDENT_PARENT_CREATE_ERRORS } from "@/lib/dependent-link-eligibility";
-import { getSeasonStartDate } from "@/lib/age-tier";
+import { computeAgeTier, getSeasonStartDate } from "@/lib/age-tier";
 import { NO_INHERITABLE_EMAIL_SOURCE_MESSAGE } from "@/lib/member-parent-links";
 
 const adminSession = { user: { id: "admin1", role: "ADMIN", accessRoles: [{ role: "ADMIN" }] } } as any;
@@ -474,6 +474,7 @@ describe("the profile's season start is the club's resolved one (#5604)", () => 
       }));
       expect(res.status).toBe(200);
       expect(getSeasonStartDate).toHaveBeenCalledWith(2026, 6);
+      expect(computeAgeTier).toHaveBeenCalledWith(expect.any(Date), new Date("2026-07-01T00:00:00.000Z"));
     } finally {
       juneYearEnd.on = false;
     }
@@ -563,6 +564,7 @@ describe("Admin: Create dependent member", () => {
       }));
       expect(res.status).toBe(201);
       expect(getSeasonStartDate).toHaveBeenCalledWith(2026, 6);
+      expect(computeAgeTier).toHaveBeenCalledWith(expect.any(Date), new Date("2026-07-01T00:00:00.000Z"));
     } finally {
       juneYearEnd.on = false;
     }
@@ -1260,6 +1262,7 @@ describe("Admin: Member update with postalSameAsPhysical", () => {
       );
       expect(res.status).toBe(200);
       expect(getSeasonStartDate).toHaveBeenCalledWith(2026, 6);
+      expect(computeAgeTier).toHaveBeenCalledWith(expect.any(Date), new Date("2026-07-01T00:00:00.000Z"));
     } finally {
       juneYearEnd.on = false;
     }

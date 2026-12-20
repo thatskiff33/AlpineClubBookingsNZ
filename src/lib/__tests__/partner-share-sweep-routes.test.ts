@@ -118,9 +118,9 @@ vi.mock("@/lib/adult-member-hosting-coverage-drain", () => ({
     hostingMocks.drain(...args),
 }));
 
-vi.mock("@/lib/age-tier", () => ({
+vi.mock("@/lib/age-tier", async () => ({
   computeAgeTier: vi.fn().mockResolvedValue("ADULT"),
-  getSeasonStartDate: vi.fn().mockReturnValue(new Date("2026-04-01")),
+  getSeasonStartDate: vi.fn((await import("@/lib/policies/age-tier")).getSeasonStartDate),
 }));
 vi.mock("@/lib/xero-token-store", () => ({
   isXeroConnected: vi.fn().mockResolvedValue(false),
@@ -502,6 +502,7 @@ describe("#2106 bulk set-role ORG grant — linked-guest N/A block", () => {
         }),
       );
       expect(getSeasonStartDate).toHaveBeenCalledWith(2026, 6);
+      expect(getSeasonStartDate).toHaveReturnedWith(new Date("2026-07-01T00:00:00.000Z"));
     } finally {
       juneYearEnd.on = false;
     }

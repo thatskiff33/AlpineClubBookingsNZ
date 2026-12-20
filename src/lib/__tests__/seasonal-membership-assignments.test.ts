@@ -49,12 +49,12 @@ const mockComputeAgeTier = vi.fn().mockResolvedValue("ADULT");
 // liability rule (#5190); with no rows the real reader returns the documented
 // defaults, so the mock does the same.
 vi.mock("@/lib/age-tier", async () => {
-  const { AGE_TIER_DEFAULTS, cloneAgeTierSettings } = (await vi.importActual(
+  const { AGE_TIER_DEFAULTS, cloneAgeTierSettings, getSeasonStartDate } = (await vi.importActual(
     "@/lib/policies/age-tier",
   )) as typeof import("@/lib/policies/age-tier");
   return {
     computeAgeTier: (...args: unknown[]) => mockComputeAgeTier(...args),
-    getSeasonStartDate: vi.fn(() => new Date("2026-04-01")),
+    getSeasonStartDate: vi.fn(getSeasonStartDate),
     getAgeTierSettingsStrict: vi.fn(async () =>
       cloneAgeTierSettings(AGE_TIER_DEFAULTS),
     ),
@@ -905,6 +905,7 @@ describe("seasonal membership assignment preview and save", () => {
       db: db as never,
     });
     expect(getSeasonStartDate).toHaveBeenCalledWith(2026, 6);
+    expect(mockComputeAgeTier).toHaveBeenCalledWith(expect.any(Date), new Date("2026-07-01T00:00:00.000Z"));
   });
 
   it("#2106 blocks a flip to N/A while the member is a future linked guest on others' bookings", async () => {
@@ -1146,6 +1147,7 @@ describe("seasonal membership assignment roll-forward", () => {
         db: makeRollForwardDb() as never,
       });
       expect(getSeasonStartDate).toHaveBeenCalledWith(2026, 6);
+      expect(getSeasonStartDate).toHaveReturnedWith(new Date("2026-07-01T00:00:00.000Z"));
     } finally {
       juneYearEnd.on = false;
     }
