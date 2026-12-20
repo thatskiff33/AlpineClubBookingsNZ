@@ -353,11 +353,19 @@ account (#5917), listed under **Revenue accounts** and **Expense accounts**:
 
 Which kind the account is comes from your Xero chart of accounts. A
 GST-registered club, or one with a registration scheduled, maps **Sales tax on
-expenses** first: the account mapping refuses an expense account for
-**Goodwill & Write-Offs** until that category has a rate Xero allows on
-expenses. The same applies to goodwill sent to the **Hut Fee Refunds** account
-while no goodwill account is chosen, if that account is an expense account. A
-goodwill line whose account comes from a Xero item is unchanged.
+expenses** first. On save, the account mapping checks the account goodwill
+credit notes will use once the save lands: the **Goodwill & Write-Offs** one,
+or the **Hut Fee Refunds** one while no goodwill account is chosen. So it
+checks a save that sets or clears **Goodwill & Write-Offs**, and one that
+changes **Hut Fee Refunds** while goodwill has no account. It refuses that
+account when it is an expense account and **Sales tax on expenses** has no
+rate Xero allows on expenses, or when your chart of accounts does not list it
+with a class, so the app cannot tell which kind it is. A save that leaves that
+account as it is, such as one changing only another mapping, is not refused.
+While **Goodwill & Write-Offs** relies on an expense account, **Sales tax on
+expenses** cannot be cleared on the Tax categories card, and a configuration
+import that puts goodwill on an expense account without it warns. A goodwill
+line whose account comes from a Xero item is unchanged.
 
 **Hut Fee Refunds**, the account refund credit notes are coded to, takes
 either kind your club prefers (#5235), and its list is headed **Revenue
@@ -961,14 +969,23 @@ warns when goodwill lands on an expense account, the **Goodwill & Write-Offs**
 one or the **Hut Fee Refunds** one standing in while no goodwill account is
 chosen, and **Sales tax on expenses** is not mapped for the connected Xero
 organisation, or is mapped to a rate Xero does not allow on expenses. Until it
-is fixed those goodwill credit notes cannot be sent: a goodwill share of a
-booking's credit note waits in the Xero queue and is tried again every few
-minutes, and a grant's own note fails and is retried from the **Xero
-Operations** list. The warning names the account, and says when it is the Hut
-Fee Refunds account standing in. It is judged while a goodwill note can still
-carry tax: a registration in force or scheduled, or a refundable booking made
-under an earlier one. A club whose goodwill is on a revenue account, or whose
-**Sales tax on expenses** rate is usable, sees no goodwill warning.
+is fixed those goodwill credit notes cannot be sent: a grant's own note, and a
+goodwill share of a booking's credit note, wait in the Xero queue and are
+tried again every few minutes. On a card booking, the booking's Xero invoice
+operation fails instead; retry it from the **Xero Operations** list once
+**Sales tax on expenses** is mapped. The warning names the account, and says
+when it is the Hut Fee Refunds account standing in. It is judged while a
+goodwill note can still carry tax: a registration in force or scheduled, a
+refundable booking made under an earlier one, or a grant whose credit note
+was queued under an earlier one and has not yet been sent. A club whose
+goodwill is on a revenue account, or whose **Sales tax on expenses** rate is
+usable, sees no goodwill warning.
+
+The check also warns when the account goodwill credit notes use is not in the
+stored chart of accounts with a class. The app cannot tell whether such a line
+is income or an expense, so it sends none: each operation fails and is retried
+from the **Xero Operations** list once the account is fixed. Refresh the chart
+of accounts, and choose another account if that one has gone.
 
 - Map **Sales tax on expenses** to a rate Xero allows on expenses on the
   [Tax categories card](#map-the-clubs-tax-categories-xero-setup). That clears
@@ -1119,7 +1136,9 @@ keeps the pause on until it is checked too. How it works:
 | The Connect step shows the organisation as **"the last organisation we saw"** rather than a green tick | The name came from cache because the live re-check failed — most often because the club revoked this app inside Xero's own **Connected apps** screen, which leaves the stored connection looking healthy | Treat the name as unconfirmed. Follow the warning above it: usually disconnect and connect again, re-authorising the app in Xero |
 | Operations/events are read-only ("… can view Xero operations but cannot retry…") | Your finance role is view-only | Ask a finance-edit admin |
 | The Xero check on System Health says goodwill credit notes use an expense account and **Sales tax on expenses** has no usable Xero tax rate | A goodwill line on an expense account carries the Sales tax on expenses rate, which is unmapped or mapped to a rate Xero does not allow on expenses, so those notes cannot be sent (#5563, #5917) | Follow [the Goodwill & Write-Offs warning](#change-the-clubs-gst-treatment): map **Sales tax on expenses** to a rate usable on expenses on the Tax categories card, or choose a revenue account for **Goodwill & Write-Offs** |
-| Saving **Goodwill & Write-Offs** says it **needs the Sales tax on expenses tax category** | The club is, or is scheduled to be, GST-registered, the chosen account is an expense account, and Sales tax on expenses has no usable rate (#5917) | Map **Sales tax on expenses** on the Tax categories card, then save the account again; or choose a revenue account |
+| Saving the account mappings says a goodwill line **needs the Sales tax on expenses tax category** | The club is, or is scheduled to be, GST-registered, the account goodwill credit notes would use (the **Goodwill & Write-Offs** one, or **Hut Fee Refunds** while goodwill has none) is an expense account, and Sales tax on expenses has no usable rate (#5917) | Map **Sales tax on expenses** on the Tax categories card, then save again; or choose a revenue account for **Goodwill & Write-Offs** |
+| Saving the account mappings says the goodwill account **is not listed with a class** in the chart of accounts | The account goodwill credit notes would use is not in the connected organisation's chart with a class, so its tax cannot be decided (#5917) | Use **Refresh Xero reference data**, then choose an account the chart lists |
+| Clearing **Sales tax on expenses** says it **is in use** | Goodwill credit notes use an expense account and the club is, or is scheduled to be, GST-registered, so each one carries that rate (#5917) | Choose a revenue account for **Goodwill & Write-Offs** first, or map Sales tax on expenses to another rate Xero allows on expenses |
 | An outbound operation is stuck **Failed** | A push failed and needs a replay (or was fixed directly in Xero) | **Retry in background**, or **Resolve (fixed in Xero)** with a reason |
 | The start date on **Stripe fees and payouts** is disabled and the card says posting cannot be switched on in this release | The Xero documents the app would send have not yet been checked against a recorded Xero sandbox | Nothing to fix. Choose the contact and run the preview now; a later release unlocks the date ([steps](#post-stripe-fees-and-payouts-to-xero)) |
 | Saving a start date on **Stripe fees and payouts** says what would post has changed since the preview was read | A fee or payout arrived, or Xero's lock date moved, between the preview and the save | Nothing was saved. Read the new preview, tick the confirmation and save again |

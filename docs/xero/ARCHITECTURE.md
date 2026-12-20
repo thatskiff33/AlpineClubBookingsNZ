@@ -646,26 +646,44 @@ note can be read.
 2026). `codeMintLine` codes the line for both senders: a grant's own note,
 anchored on its operation (`xero-admin-grant-credit-note.ts`), and a legacy
 grant's share of a booking's remainder note, anchored on the booking
-(`xero-applied-credit-allocation.ts`). Both read through one helper,
+(`xero-applied-credit-allocation.ts`). Both read the goodwill mapping loudly
+(`MINT_LINE_CATEGORY_KEYS`: a failed read fails the send rather than falling
+back to the refund account's income code), then call one helper,
 `resolveMintLines` (`xero-mint-line-resolution.ts`), before their first
 provider write and outside any transaction. When the note carries tax and the
-goodwill line names an account, that account is classed by the club's chart:
-the stored chart while fresh, else one fetch from Xero
-(`readMintLineAccountClasses`; a code neither lists with a class fails the
-send, which is retried, and never falls back to income). On `EXPENSE` the line
-is in the Sales tax on expenses category, resolved by
-`resolveXeroCategoryLineTax` like the Exempt line, checked against the sending
-organisation (`assertMintLinesSentToJudgedOrganisation`), and never merged
-with an income line. That holds whether goodwill's own mapping or its
-`hutFeeRefunds` fallback (`INV-INT-021`) supplied the account; an item-coded
-line, and any line of an untaxed note, is coded as before. The mapping save
-refuses an expense goodwill account while a registered period is in force or
-scheduled and the category has no usable rate (`goodwillExpenseTaxRefusal`,
-through `readCategoryPrerequisiteProblem`). `readXeroTaxHealth` warns only when
-such a line could not be coded, judging the account against the chart last
-stored, while a note can still carry tax (`readRefundableTaxTypes`).
-`goodwill-write-off-account.test.ts`, `xero-admin-grant-credit-note.test.ts`
-and `xero-tax-health.test.ts` pin it.
+goodwill line names an account, that account is classed by the decision chart
+(`readFreshChartOfAccounts`, `xero-chart-of-accounts-fresh.ts`: the stored
+chart while fresh, else one fetch from Xero, the same chart the mapping save
+refuses by). A code it does not list with a class is refused: the operation
+ends FAILED and an officer retries it from the Xero Operations list; it never
+falls back to income. On `EXPENSE` the line is in the Sales tax on expenses
+category, resolved by `resolveXeroCategoryLineTax` like the Exempt line, and
+never merged with an income line. At the send,
+`assertMintLinesSentToJudgedOrganisation` refuses a category code, or a chart,
+judged in another organisation than the one sent to. That holds whether
+goodwill's own mapping or its `hutFeeRefunds` fallback (`INV-INT-021`)
+supplied the account; an item-coded line, and any line of an untaxed note, is
+coded as before. A category Xero cannot carry is a wait the outbox holds: the
+grant note's handler rethrows it with its row RUNNING, as the allocation's
+does. On a card booking the legacy share mints inside the invoice operation,
+which fails instead and needs an officer's Retry.
+
+The settings rules are `xero-goodwill-expense-guards.ts`, the Exempt rules'
+counterpart, all judged on the account the line names once a write lands
+(`goodwillLineAccount`, through the pure `resolveAccountMappingFromRows`):
+while a registered period is in force or scheduled, the mapping save refuses
+an expense account without a usable Sales tax on expenses rate, or one the
+chart cannot class (`goodwillMappingSaveRefusal`, re-checked under the save's
+lock by `goodwillLineAccountDrifted`); clearing that category is refused while
+the line needs it (`salesTaxOnExpensesClearRefusal`); the configuration import
+warns (`goodwillImportWarning`). `readXeroTaxHealth` warns when the line
+cannot be coded (`goodwillLineHealthProblems`), judging the account against
+the chart last stored, while a goodwill note can still carry tax
+(`readGoodwillNoteTaxTypes`, which counts unsent grant notes' operations).
+`goodwill-write-off-account.test.ts`, `xero-admin-grant-credit-note.test.ts`,
+`xero-tax-health.test.ts`, `xero-tax-category-write.test.ts`,
+`config-transfer-xero-goodwill-expense.test.ts` and the account-mappings
+`route.test.ts` pin it.
 
 ### The journal's GST on each line (#5208)
 
@@ -1019,6 +1037,12 @@ module every provider call goes through (`INV-OPS-013`). Shared JSON-guard micro
 | `xero-account-mapping-write-checks` | What both writers of the mapping rows ask before they write (#5235): `changedMappingCodes` picks the codes a write sets or changes, `changedCodeRefusals` refuses one the chart does not list or shows is the wrong kind, and `accountMappingImportFindings` applies both, with the Opening Credits rules, to the config import against its stored chart. The save (`xero-account-mapping-save`) reads its chart through `fetchChartOfAccountsFromXero` when the stored one is stale. |
 | `xero-account-mapping-save` | The Account Mapping screen's save, behind `PUT /api/admin/xero/account-mappings` (#5235, #5391): the account-class check and the Opening Credits refusals, then the writes in one transaction under the config-import key ([locking guide](../CONCURRENCY_AND_LOCKING.md#the-xero-account-mapping-save-takes-the-config-import-key-5391)). A refused save writes nothing. |
 | `xero-applied-credit-mint-accounts` | Leaf, pure: where a minted remainder note for a noteless lot lands (#2717). It is the noteless remainder, not a manual grant that already queued its own note. `mintSliceMappingKey` still sends a noteless legacy `ADMIN_ADJUSTMENT` to `goodwillWriteOffs` and a member's own money to `hutFeeRefunds`; an opening credit (#4988) goes to the optional `openingCredits` mapping, which falls back to `hutFeeRefunds` while unset. The line coding beside it keeps an unconfigured club's note unchanged, marks the share the Opening Credits mapping itself coded as the note's one Exempt line, and a goodwill share on an expense account as a Sales tax on expenses line (#5917), never merged into an income line. Its reads (the chart, each category's tax) are `xero-mint-line-resolution.ts`, shared by both senders. |
+| `xero-mint-line-resolution` | What a minted credit note's lines need read before they are sent (#4988, #5917), shared by the grant note and the remainder note: the note's treatment, the decision chart for a goodwill account, each category's tax, and the send's same-organisation check for both. |
+| `xero-goodwill-expense-guards` | The settings rules that keep a goodwill line codable (#5917, `INV-CONFIG-010`): the mapping save's refusal and its in-lock drift check, the Sales tax on expenses clear refusal, the config import's warning and the health check's lines, all judged on the account the line names once a write lands. |
+| `xero-chart-account-class` | Leaf, pure: the class the chart gives an account code (`chartAccountClass`, `expenseChartAccountNamed`), so "is this an expense account?" has one answer (#5917). |
+| `xero-mapping-code` | Leaf, no imports: `normalizeMappingCode` (re-exported by the registry) and `chartAccountNamed`, the one lookup of a chart row by a mapping or line code (#5917). |
+| `xero-chart-of-accounts-fresh` | The decision chart (#5235, #5917): the stored chart while fresh, else one fetch from Xero, with the organisation it was read for; the mapping save refuses by it and a goodwill line's tax is set by it. |
+| `xero-tax-category-prerequisite-read` | The account-mapping save's read of a tax category prerequisite (#4988, #5917): Exempt for Opening Credits, Sales tax on expenses for a goodwill expense account, one rule and one sentence; and whether the club is registered now or later. |
 | `xero-mappings` | Account-code / item-code resolution from `XeroAccountMapping`/`XeroItemCodeMapping` (with legacy fallbacks), entrance-fee categorisation and idempotency keys. `getResolvedAccountMappingWithFallback` applies a key's registered one-hop fallback (`INV-INT-021`), and `isCodeExplicitlyConfigured` is the one definition of a club having CHOSEN a code. |
 
 ### Contacts and membership
