@@ -18,6 +18,7 @@ import {
 import { expectRecoveryAlertToHoldFocus } from "@/lib/__tests__/helpers/focus";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { expectOneLevelOneHeading } from "@/lib/__tests__/support/heading-outline";
+import type { BookingCashCover } from "@/lib/booking-cash-evidence";
 
 vi.mock("next/navigation", () => ({
   useParams: () => ({ token: "public-token" }),
@@ -1159,7 +1160,7 @@ describe("#4955: Stripe returns to the payment link", () => {
 // #4069 stage 2 (`INV-PAY-159`): the pay link's three cash-cover states render
 // as the narrative card with the server's own words, and offer no payment.
 describe("public payment-link page for each cash-cover state (#4069 stage 2)", () => {
-  async function contextFor(cover: import("@/lib/booking-cash-evidence").BookingCashCover, status: string) {
+  async function contextFor(cover: BookingCashCover, status: string) {
     const { resolveBookingNarrative } = await import("@/lib/booking-narrative");
     const { bindClubTime, requireClubTimeZone } = await import("@/lib/club-time");
     const narrative = resolveBookingNarrative(

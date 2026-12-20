@@ -131,7 +131,7 @@ vi.mock("@/lib/xero-booking-invoice-queue", () => ({
 
 // #4069 stage 2: the pay link reads the one cash-cover answer in its snapshot.
 vi.mock("@/lib/booking-cash-evidence", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/booking-cash-evidence")>()),
+  ...((await importOriginal()) as typeof import("@/lib/booking-cash-evidence")),
   readBookingCashCover: vi.fn(),
 }));
 

@@ -39,7 +39,7 @@ vi.mock("@/lib/prisma", async () => ({
   }),
 }));
 vi.mock("@/lib/booking-cash-evidence", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/booking-cash-evidence")>()),
+  ...((await importOriginal()) as typeof import("@/lib/booking-cash-evidence")),
   readBookingCashCover: (await import("@/lib/__tests__/support/narrative-snapshot-double")).fixtureCashCover,
 }));
 vi.mock("@/lib/rate-membership-label", () => ({ loadRateMembershipLabelResolver: vi.fn() }));
