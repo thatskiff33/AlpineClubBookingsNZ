@@ -3820,8 +3820,8 @@ describe("member eligibility: the season year is the SEASON's, not the calendar'
 
   it("moves the boundary with the CLUB's financial year-end rather than assuming April", async () => {
     // The assertion that separates "calls the platform's helper" from "hard-codes
-    // the NZ default". The season derivation reads `getSeasonStartMonth()`, which is the
-    // month after the club's configured `financialYearEndMonth`; a club on a
+    // the NZ default". The season derivation takes the stored year-end and starts the
+    // season the month after the club's configured `financialYearEndMonth`; a club on a
     // December year-end starts its season in January, so the same January instant
     // belongs to the NEW season year there. A local re-derivation would have to
     // reach for the same configuration to agree, and the point of using the shared
