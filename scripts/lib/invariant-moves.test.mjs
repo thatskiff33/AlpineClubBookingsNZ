@@ -152,6 +152,21 @@ describe("parseMovedCitationAcknowledgements", () => {
     expect(problems).toHaveLength(2);
     expect(problems[0]).toContain("pr-notes/x.md:7");
   });
+
+  it("ignores HTML comments in the section, a multi-line one included", () => {
+    const { acknowledgements, problems } = parseMovedCitationAcknowledgements(
+      "pr-notes/x.md",
+      notes([
+        `<!-- \`src/lib/refunds.ts\` \`${A}\` — a one-line comment -->`,
+        "<!--",
+        `\`src/lib/refunds.ts\` \`${B}\` — hidden in a multi-line comment`,
+        "a template hint that is not an acknowledgement",
+        "-->",
+      ]),
+    );
+    expect(problems).toEqual([]);
+    expect(acknowledgements).toEqual([]);
+  });
 });
 
 describe("changedPrNotesFiles", () => {

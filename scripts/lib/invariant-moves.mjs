@@ -126,7 +126,9 @@ export function parseMovedCitationAcknowledgements(rel, text) {
       inSection = heading[1] === MOVED_CITATIONS_HEADING;
       continue;
     }
-    if (!inSection || line.trim() === "" || /^\s*<!--.*-->\s*$/.test(line)) continue;
+    // HTML comments, one line or many, never reach here: scannableLines drops
+    // raw HTML blocks the way GitHub's CommonMark renderer hides them.
+    if (!inSection || line.trim() === "") continue;
     const match = line.trim().match(ACKNOWLEDGEMENT_LINE);
     if (match) {
       acknowledgements.push({ file: match[1], id: match[2], at: `${rel}:${number}` });
