@@ -5,20 +5,16 @@
  * payment; these read the same slices by the transaction each names, through
  * that module's own attribution (`cardRefundSlicesByOperation`,
  * `unsentSliceCents`) and its one test of an open row
- * (`isOpenCardRefundOperationStatus`). Plain module (a type-only Prisma
- * import), as the owed figure's is.
+ * (`isOpenCardRefundOperationStatus`). Plain module, as the owed figure's is.
  */
-import type { PaymentRecoveryOperationType } from "@prisma/client";
-
 import {
   cardRefundSlicesByOperation,
   isOpenCardRefundOperationStatus,
+  SUPERSEDED_REFUND_OPERATION_TYPE,
   unsentSliceCents,
   type CardRefundOperationRow,
   type CardRefundOwedPaymentRow,
 } from "@/lib/open-card-refund-owed";
-
-const SUPERSEDED = "REFUND_SUPERSEDED_PAYMENT" satisfies PaymentRecoveryOperationType;
 
 /**
  * What open card refund rows still have to send out of each charge, in cents,
@@ -54,7 +50,7 @@ export function openCardRefundUnsentByTransaction(
  * with something owed; uncapped.
  */
 export function openCardRefundOwedByTransaction(payment: CardRefundOwedPaymentRow): Map<string, number> {
-  const owed = openCardRefundUnsentByTransaction(payment, (operation) => operation.type !== SUPERSEDED);
+  const owed = openCardRefundUnsentByTransaction(payment, (operation) => operation.type !== SUPERSEDED_REFUND_OPERATION_TYPE);
   owed.delete("");
   for (const [transactionId, cents] of owed) if (cents <= 0) owed.delete(transactionId);
   return owed;

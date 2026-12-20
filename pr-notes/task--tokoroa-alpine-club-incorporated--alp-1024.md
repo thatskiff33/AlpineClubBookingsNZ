@@ -24,8 +24,9 @@ None.
   under `lock(1)` and the Payment row), so the approval sees both or neither.
 - Status-guarded claim and proof that a lost claim runs no side effect: Unchanged: the PENDING -> APPROVED `updateMany` claim runs before the plan; a lost claim returns before any read added here or any Stripe call.
 - Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: Last ten merged PRs on the touched files: #5918 (ALP-1012), #5906 (ALP-1006), #5887 (ALP-921), #5829 (ALP-907), #5810, #5793, #5650, #5461, #5367, #5427; none assumes the approval's plan ignores open card refund rows.
-  Open #5933 (ALP-1023, the same duplicate-capture door's "unsettled" answer) touches the door, not the approval's plan:
-  no conflict. Evidence: `door-card-refund-attribution-more.realdb.test.ts`, `appeal-card-refund-in-flight-cap.realdb.test.ts`,
+  #5933 (ALP-1023, the same duplicate-capture door's "unsettled" answer), open when this lane started, is now merged
+  on main and merged into this branch; it changed only the doc comment on `inlineCardRefundFailure` in
+  `pre-persisted-refund-settle.ts`, not the door's transaction or the approval's plan: no conflict. Evidence: `door-card-refund-attribution-more.realdb.test.ts`, `appeal-card-refund-in-flight-cap.realdb.test.ts`,
   `member-money-refund-appeal-merge.realdb.test.ts` and `booking-cash-evidence.realdb.test.ts` green on real PostgreSQL;
   `admin-refund-request-review-route.test.ts` pins all five cap/plan reads after the Payment row.
 - Provider calls inside a transaction (write `None`, or justify the bounded exception from `docs/CONCURRENCY_AND_LOCKING.md`): None.
