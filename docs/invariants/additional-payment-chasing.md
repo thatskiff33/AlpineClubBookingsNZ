@@ -859,9 +859,11 @@ second bullet of `INV-ADDPAY-032`). Every obligation below is the rule:
   reaches the raise again.
 - **The raise is fenced against a refund that already happened**, under the same
   `pg_advisory_xact_lock(1)`: it re-reads the transaction row and skips when
-  `refundedAmountCents` covers the capture. That field, not `status`, decides
-  it: `markPaymentIntentTransactionSucceeded` overwrites the status but never
-  the refunded total.
+  nothing is held: `refundedAmountCents` covers the capture, or the status is
+  `REFUNDED` (`captureRefundState`). `markPaymentIntentTransactionSucceeded`
+  rewrites the status to `SUCCEEDED`, never the refunded total. A partial
+  refund still raises one task, for the amount still held (#3639), proven by
+  `deleted-booking-modification-payment.test.ts`.
 - **The deletion path closes the window rather than only handling the fallout.**
   `softDeleteCancelledBooking` cancels the booking's in-flight PaymentIntents —
   both the base and the modification one — **after** the transaction commits,
@@ -895,9 +897,7 @@ booking is always `CANCELLED`. The two orderings must not pay the member twice:
 
 Closing a task whose subject is already resolved, or writing an
 already-`DISMISSED` row, moves no money, so neither contradicts the
-no-automatic-refund rule. On the common path where webhooks are healthy, the
-member is refunded automatically and the task is a record rather than a
-decision.
+no-automatic-refund rule.
 
 History and rejected alternatives: #2700 (and #2760, #1350).
 
