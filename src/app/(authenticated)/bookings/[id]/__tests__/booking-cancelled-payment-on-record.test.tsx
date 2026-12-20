@@ -633,8 +633,12 @@ describe("the Cancellation Outcome card names the original payment method only f
     restoredFromBookingId: null,
   });
   const officer = { ...OWNER, canAccessAdmin: true, canSeeAdminTools: true, isBookingOwner: false, nonOwnerAdminViewer: true };
-  /** Each grid row's text, exactly as read: label, colon, space and figure. */
-  const rows = (markup: string) => markup.split("</div>").map((part) => part.replace(/<!-- -->/g, "").replace(/<[^>]+>/g, ""));
+  /**
+   * Each grid row's text, exactly as read: label, colon, space and figure.
+   * React's `<!-- -->` text separators are removed as a string: Semgrep's TSX
+   * parser cannot read that comment inside a regex literal.
+   */
+  const rows = (markup: string) => markup.split("</div>").map((part) => part.replaceAll("<!-- -->", "").replace(/<[^>]+>/g, ""));
 
   it.each([
     [CARD_PAYMENT_SOURCE, "Returned to original payment method"],
