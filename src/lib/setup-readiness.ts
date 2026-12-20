@@ -1180,7 +1180,7 @@ function buildRuntimeEnvCheck(
         issues.length > 0
           ? "Required runtime variables are missing or invalid."
           : warning
-            ? `Required runtime variables are present and well formed; check ${warning.setting}.`
+            ? `Required runtime variables are present and well formed; ${warning.hint}.`
             : "Required runtime variables are present and well formed.",
       details: (issues.length === 0
         ? REQUIRED_RUNTIME_ENV.map((name) => `${name}: set`)

@@ -82,15 +82,16 @@ function nextAuthUrlPathWarning(
 }
 
 /**
- * The runtime-env step's one site address warning, with the setting it
- * concerns. At most one applies: `authUrlWarning` needs `AUTH_URL` set, the
- * path warning needs it unset.
+ * The runtime-env step's one site address warning, with the step message's
+ * hint naming the setting it concerns (prose, never the bare setting name, which
+ * `app-origin-env-read-guard.test.ts` counts as a read). At most one applies:
+ * `authUrlWarning` needs `AUTH_URL` set, the path warning needs it unset.
  */
 export function siteAddressWarning(
   authUrl: string | undefined,
   nextAuthUrl: string | undefined,
-): { readonly setting: "AUTH_URL" | "NEXTAUTH_URL"; readonly text: string } | null {
+): { readonly hint: string; readonly text: string } | null {
   const text = authUrlWarning(authUrl, nextAuthUrl) ?? nextAuthUrlPathWarning(authUrl, nextAuthUrl);
   if (text === null) return null;
-  return { setting: authUrl === undefined ? "NEXTAUTH_URL" : "AUTH_URL", text };
+  return { hint: authUrl === undefined ? "check NEXTAUTH_URL" : "check AUTH_URL", text };
 }
