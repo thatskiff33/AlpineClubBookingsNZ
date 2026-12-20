@@ -227,6 +227,7 @@ export async function checkImportBooking(
     checkIn: booking.checkIn,
     checkOut: booking.checkOut,
     seasonYear: seasonYearOfStoredDate(booking.checkIn, context.yearEndMonth),
+    yearEndMonth: context.yearEndMonth,
     guests: booking.guests.map((guest) => ({
       firstName: guest.firstName,
       lastName: guest.lastName,

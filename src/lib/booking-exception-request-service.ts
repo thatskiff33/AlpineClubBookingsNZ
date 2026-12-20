@@ -782,7 +782,15 @@ export async function evaluateProposalPartyViolations(
     bookingId?: string | null;
   },
 ): Promise<PolicyExceptionViolation[]> {
-  return evaluatePartyViolations(db, lodgeId, party, presence, true, seasonYearOfStoredDate(parseDateOnly(party.checkIn), yearEndMonth));
+  return evaluatePartyViolations(
+    db,
+    lodgeId,
+    party,
+    presence,
+    true,
+    seasonYearOfStoredDate(parseDateOnly(party.checkIn), yearEndMonth),
+    yearEndMonth,
+  );
 }
 
 /**
@@ -803,6 +811,8 @@ export async function evaluatePersistedBookingNonHostingPolicyViolations(
      * `evaluateProposedPaidUpAdultPresence` on why never from a process cache.
      */
     seasonYear: number;
+    /** The year-end month `seasonYear` was resolved under, from the same read (#5604). */
+    yearEndMonth: number;
     /**
      * The club's subscription-lockout mode, read authoritatively by the caller. Same
      * reason as `seasonYear`: left to itself the paid-up-adult rule peeks it through
@@ -829,6 +839,7 @@ export async function evaluatePersistedBookingNonHostingPolicyViolations(
     presence,
     false,
     options.seasonYear,
+    options.yearEndMonth,
     options.subscriptionLockoutMode,
     options.readAgeTierSettings,
   );
@@ -843,6 +854,7 @@ async function evaluatePartyViolations(
     | undefined,
   includeProposedHosting: boolean,
   seasonYear: number,
+  yearEndMonth: number,
   subscriptionLockoutMode?: SubscriptionLockoutMode,
   readAgeTierSettings?: AgeTierSettingsReader,
 ): Promise<PolicyExceptionViolation[]> {
@@ -873,7 +885,7 @@ async function evaluatePartyViolations(
         groupBookingId,
         lodgeId,
         checkIn,
-        checkOut, seasonYear,
+        checkOut, seasonYear, yearEndMonth,
         guests: party.guests.map((guest) => ({
           firstName: guest.firstName,
           lastName: guest.lastName,

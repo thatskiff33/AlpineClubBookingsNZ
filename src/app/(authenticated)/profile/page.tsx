@@ -243,6 +243,7 @@ export default async function ProfilePage({
     await requiresPaidSubscriptionForMemberForBooking(prisma, {
       memberId: member.id,
       seasonYear: currentSeasonYear,
+      yearEndMonth: season.yearEndMonth,
     });
   const subscriptionStatus = subscriptionRequired
     ? (currentSub ? seasonRowStatusOwed(currentSub) : null)

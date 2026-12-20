@@ -1430,7 +1430,7 @@ export async function POST(request: NextRequest) {
       groupBookingId: null,
       lodgeId: bookingLodgeId,
       checkIn,
-      checkOut, seasonYear,
+      checkOut, seasonYear, yearEndMonth,
       guests: guestInputs,
     });
     if (hostingViolation && isAuthorizedOnBehalf) {

@@ -943,6 +943,7 @@ export async function joinGroupBookingAsMember(
     const hostingViolation = await evaluateProposedAdultMemberHosting(prisma, {
       bookingOwnerMemberId: sessionUserId,
       seasonYear,
+      yearEndMonth,
       // #3038. The joiner's booking does not exist yet, but the Group Trip they
       // are joining does, and its id came from the join code they redeemed — so
       // where the club has `SAME_GROUP_TRIP` on, a qualifying adult travelling

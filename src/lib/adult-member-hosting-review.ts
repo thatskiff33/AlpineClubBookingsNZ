@@ -999,13 +999,13 @@ async function evaluateLoadedBookingAdultMemberHosting(
    */
   options: {
     /**
-     * The season the subscription bridge judges settlement in, when the caller has
-     * already resolved it: evidence callers. A writer omits it and gets the month this
-     * process last resolved, BY NAME (#5259): resolving it would read, maybe reach Xero,
-     * under the writer's locks (`INV-LOCK-004`). See
+     * The season the subscription bridge judges settlement in, with the year-end
+     * month it was resolved under (#5604), when the caller has already resolved
+     * both: evidence callers. A writer omits it and gets
+     * {@link hostingWriterYearEndMonth}. See
      * `evaluatePersistedBookingAdultMemberHostingReadOnly`.
      */
-    seasonYear?: number;
+    season?: { seasonYear: number; yearEndMonth: number };
     /**
      * The club's lockout mode, when the caller has read it authoritatively. Same
      * reason as `seasonYear`: the bridge otherwise peeks it through readers that turn
@@ -1143,7 +1143,7 @@ async function evaluateLoadedBookingAdultMemberHosting(
         ...groupTrip.participants,
       ],
       db,
-      options.seasonYear ?? seasonYearOfStoredDate(booking.checkIn, getFinancialYearEndMonth()),
+      options.season ?? hostingWriterSeason(booking.checkIn),
       options.subscriptionLockoutMode,
       options.readAgeTierSettings,
     );
@@ -1258,7 +1258,7 @@ function acquireHostingCoverageGroupKey(
  * diagnostic read may span READ COMMITTED instants and must report that limitation,
  * but it must never join a writer lock cohort or mutate database state.
  *
- * `seasonYear` EXISTS BECAUSE THIS FORM HAS NO GATED REQUEST BEHIND IT. The
+ * `season` EXISTS BECAUSE THIS FORM HAS NO GATED REQUEST BEHIND IT. The
  * subscription bridge (#2543) judges settlement in a membership season, and a
  * writer's season comes from the year-end the process last resolved (the
  * financial-year cache in `financial-year.ts`). Writers reach this rule through routes that have
@@ -1273,7 +1273,7 @@ export async function evaluatePersistedBookingAdultMemberHostingReadOnly(
   bookingId: string,
   db: AdultMemberHostingReadDb = prisma,
   options?: {
-    seasonYear?: number;
+    season?: { seasonYear: number; yearEndMonth: number };
     subscriptionLockoutMode?: SubscriptionLockoutMode;
     /**
      * A deterministic ceiling on the sibling fan-out. An evidence caller passes one
@@ -1299,7 +1299,7 @@ export async function evaluatePersistedBookingAdultMemberHostingReadOnly(
     groupTripSourceCeiling?: number;
     /**
      * How the subscription bridge reads the age-tier rule. Same split as
-     * `seasonYear` and `subscriptionLockoutMode`: this form has no gated request
+     * `season` and `subscriptionLockoutMode`: this form has no gated request
      * behind it, so it cannot accept a reader that answers a failed database read
      * with the platform's default tiers. See `AgeTierSettingsReader`.
      */
@@ -1379,6 +1379,26 @@ export async function isHostingCoverageSourceBookingTerminal(
 }
 
 /**
+ * The season a WRITER's subscription bridge judges a booking in, and THE ONE
+ * BUSINESS READ OF THE PROCESS'S CACHED YEAR-END LEFT IN PRODUCTION (#5604).
+ *
+ * A hosting writer runs inside its caller's transaction, under `lock(1)`, lodge,
+ * member and coverage-owner keys, so it cannot resolve the year-end itself: that
+ * may reach Xero (`INV-LOCK-004`). Its callers are every booking, payment,
+ * cancellation, webhook and cron writer that can change who hosts whom, and most
+ * do not hold a resolved month, so threading one through them all is its own
+ * change. Until then this reads the month the process last resolved, which every
+ * request-path writer has just reseeded; a cold worker would date the season
+ * from March. It decides anything only for a club in `NON_MEMBER_PRICING` whose
+ * hosting policy already resolved to admin review. Lint allows this one call.
+ */
+function hostingWriterSeason(checkIn: Date): { seasonYear: number; yearEndMonth: number } {
+  // eslint-disable-next-line no-restricted-syntax -- #5604: the named hosting-writer exception above
+  const yearEndMonth = getFinancialYearEndMonth();
+  return { seasonYear: seasonYearOfStoredDate(checkIn, yearEndMonth), yearEndMonth };
+}
+
+/**
  * Stamp #2543's `subscriptionSettled` onto participants, so a member the club is
  * charging as a non-member stops counting as a host.
  *
@@ -1391,14 +1411,15 @@ export async function isHostingCoverageSourceBookingTerminal(
 export async function withSubscriptionSettlement(
   participants: HostingParticipant[],
   db: SubscriptionLockoutDb,
-  seasonYear: number,
+  /** The season to judge settlement in, and the year-end it was resolved under. */
+  season: { seasonYear: number; yearEndMonth: number },
   mode?: SubscriptionLockoutMode,
   readAgeTierSettings?: AgeTierSettingsReader,
 ): Promise<HostingParticipant[]> {
   const unpaid = await loadUnpaidSubscriptionMemberIds(db, {
     memberIds: participants.map((participant) => participant.member?.id),
-    seasonYear,
-    yearEndMonth,
+    seasonYear: season.seasonYear,
+    yearEndMonth: season.yearEndMonth,
     mode,
     ...(readAgeTierSettings ? { readAgeTierSettings } : {}),
   });
