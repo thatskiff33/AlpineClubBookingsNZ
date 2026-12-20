@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { stripComments } from "@/lib/__tests__/support/strip-comments";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 import { crawlerMayFetch } from "@/test/robots-precedence";
 import robots, { dynamic } from "../robots";
@@ -41,39 +42,55 @@ const EXPECTED_DISALLOW = [
 const PRIVATE_NOINDEX_ROUTES = new Set(["/admin/system/testing/route-error"]);
 
 /**
- * The noindex pages robots.txt must keep disallowed. Each one's script sends
- * the browser, with no click, to a GET under `/api/` that spends the token in
- * the page's address. A crawler that runs scripts and was let in to read the
- * `noindex` would be one rule (`Disallow: /api/`) away from spending a member's
- * token, so these stay out of reach and their `noindex` goes unseen by a
- * crawler that obeys robots.txt.
+ * The noindex pages robots.txt must keep disallowed, because loading one
+ * spends the token in its address: the page's script goes, with no click, to
+ * a GET under `/api/auth/` that changes the member's sign-in details. A
+ * crawler that runs scripts and was let in to read the `noindex` would be one
+ * rule (`Disallow: /api/`) away from spending a member's token, so these stay
+ * out of reach and their `noindex` goes unseen by a crawler that obeys
+ * robots.txt.
  *
- * A page leaves this list, and its rule leaves `robots.ts`, when a button
- * spends its token instead (Sekreton ALP-1041); `NAVIGATES_TO_API` then stops
- * matching it.
+ * This list is the record, and a person keeps it. Take a page off it, and its
+ * rule out of `robots.ts`, only after reading what the page and everything it
+ * imports do on load, once a button spends its token instead (Sekreton
+ * ALP-1041). A page that still spends on load in a way `NAVIGATES_TO_API`
+ * cannot see belongs here just the same.
  *
  * Not on the list, and fetchable since ALP-1031: `/booking-requests/verify/`,
- * where a component the page imports calls a GET under `/api/` that marks the
- * request verified. It changes no sign-in detail, and ALP-1041 covers it too.
+ * where a component the page imports calls `fetch` on a GET under `/api/` that
+ * marks the request verified. It changes no sign-in detail, and ALP-1041
+ * covers it too.
  */
 const SPENDS_TOKEN_ON_LOAD = ["/confirm-email-change", "/verify-email"];
 
-/** A script that sends the browser to an address under `/api/`. */
+/**
+ * A script that sends the browser to an address under `/api/`. It is a
+ * tripwire for that one way of spending a token on load, not a proof that a
+ * page spends nothing: it does not see `fetch`, a sign-in call, or anything in
+ * a file the page imports. So it can only add to `SPENDS_TOKEN_ON_LOAD`.
+ */
 const NAVIGATES_TO_API = /window\.location(?:\.href\s*=|\.(?:assign|replace)\()\s*[`'"]\/api\//;
 
+/** Metadata that says `noindex`, in either form Next.js accepts. */
+const SAYS_NOINDEX = /\bindex:\s*false\b|\brobots:\s*[`'"][^`'"]*noindex/;
+
+/** Whether `source` matches outside its comments, so describing a line does not count. */
+function codeMatches(pattern: RegExp, source: string): boolean {
+  // The cheap test first: stripping every page's comments is the slow part.
+  return pattern.test(source) && pattern.test(stripComments(source));
+}
+
 /**
- * Every page or layout under `src/app` whose metadata says `index: false`: its
+ * Every page or layout under `src/app` whose metadata says `noindex`: its
  * address, with route groups dropped and each dynamic segment filled in, and
- * whether the page file beside it navigates to `/api/`. Only that file is
- * read, so a component the page imports is not seen.
+ * whether the page file beside it navigates to `/api/`.
  */
 function noindexRoutes(): Array<{ route: string; navigatesToApi: boolean }> {
   const appDir = join(process.cwd(), "src", "app");
   const routes = new Map<string, boolean>();
   for (const entry of readdirSync(appDir, { recursive: true, withFileTypes: true })) {
     if (!entry.isFile() || !/^(page|layout)\.tsx$/.test(entry.name)) continue;
-    const file = join(entry.parentPath, entry.name);
-    if (!readFileSync(file, "utf8").includes("index: false")) continue;
+    if (!codeMatches(SAYS_NOINDEX, readFileSync(join(entry.parentPath, entry.name), "utf8"))) continue;
     const segments = relative(appDir, entry.parentPath)
       .split(/[\\/]/)
       .filter((segment) => segment !== "" && !/^\(.*\)$/.test(segment))
@@ -81,7 +98,7 @@ function noindexRoutes(): Array<{ route: string; navigatesToApi: boolean }> {
     const page = join(entry.parentPath, "page.tsx");
     routes.set(
       `/${segments.join("/")}`,
-      existsSync(page) && NAVIGATES_TO_API.test(readFileSync(page, "utf8")),
+      existsSync(page) && codeMatches(NAVIGATES_TO_API, readFileSync(page, "utf8")),
     );
   }
   return [...routes]
@@ -154,14 +171,56 @@ describe("robots.txt", { timeout: CENSUS_TIMEOUT_MS }, () => {
     );
   });
 
-  // The exception is found from the source as well, in both directions: a page
-  // that starts spending its token on load must be listed (and so disallowed),
-  // and one that stops must be taken off the list and let in.
-  it("lists exactly the noindex pages whose script navigates to /api/", () => {
+  // One way only, on purpose. A page the pattern finds must be listed, and so
+  // disallowed. A listed page it does not find stays listed: moving the script
+  // to another file hides it from the pattern without making the page safe, and
+  // a failure here would push its author to let crawlers in.
+  it("lists every noindex page whose script navigates to /api/", () => {
     const found = noindexRoutes()
       .filter(({ navigatesToApi }) => navigatesToApi)
       .map(({ route }) => route);
-    expect(found).toEqual(SPENDS_TOKEN_ON_LOAD);
+    expect(SPENDS_TOKEN_ON_LOAD).toEqual(expect.arrayContaining(found));
+  });
+
+  it("lists only pages that exist and say noindex", () => {
+    expect(noindexRoutes().map(({ route }) => route)).toEqual(expect.arrayContaining(SPENDS_TOKEN_ON_LOAD));
+  });
+
+  // The pattern is checked on its own, so the test above cannot pass just
+  // because the pattern stopped matching anything.
+  it.each([
+    "window.location.href = `/api/auth/verify-email?token=${token}`;",
+    'window.location.href="/api/auth/confirm-email-change?token=" + token;',
+    "window.location.assign('/api/x');",
+    "window.location.replace(`/api/x`);",
+  ])("sees the navigation in %s", (line) => {
+    expect(codeMatches(NAVIGATES_TO_API, line)).toBe(true);
+  });
+
+  it.each([
+    'fetch("/api/auth/password-policy");',
+    'window.location.href = "/login";',
+    'router.push("/api/x");',
+    "// was: window.location.href = `/api/auth/verify-email?token=${token}`;",
+  ])("does not count %s as navigating to /api/", (line) => {
+    expect(codeMatches(NAVIGATES_TO_API, line)).toBe(false);
+  });
+
+  it.each([
+    "robots: { index: false, follow: false },",
+    "robots: { index:false },",
+    'robots: "noindex, nofollow",',
+  ])("reads %s as noindex", (line) => {
+    expect(codeMatches(SAYS_NOINDEX, line)).toBe(true);
+  });
+
+  it.each([
+    "robots: { index: true },",
+    'robots: "index, follow",',
+    "const index = false;",
+    "// robots: { index: false } would hide this page",
+  ])("does not read %s as noindex", (line) => {
+    expect(codeMatches(SAYS_NOINDEX, line)).toBe(false);
   });
 
   it.each(SPENDS_TOKEN_ON_LOAD)("keeps %s out of a crawler's reach, token or not", (path) => {

@@ -1415,17 +1415,20 @@ changes something. That exception is real:
 | Page | Says `noindex` | Crawler may fetch | Why |
 | --- | --- | --- | --- |
 | `/reset-password?token=…` | Yes | Yes | The form spends the token only when it is submitted. |
-| `/register` | Yes | Yes | It carries no token and only redirects to `/join/apply`. |
+| `/register` | Yes | Yes | It carries no token and answers with a redirect to `/join/apply`. A crawler follows the redirect rather than reading the page, so the redirect does the work and the `noindex` is a backstop. |
 | `/verify-email?token=…`, `/confirm-email-change?token=…` | Yes | **No** | The page's script goes straight to a GET under `/api/auth/` that spends the token, with no click. A crawler that runs scripts would have only `Disallow: /api/` between it and the token. |
 | `/booking-requests/respond/<token>`, `/school-bookings/confirm/<token>`, `/lodge-maintenance/<token>`, `/join/verify/<token>` | Yes | Yes | Loading the page only reads; a button does the rest. |
 | `/booking-requests/verify/<token>` | Yes | Yes | Open since ALP-1031, although its script calls a GET under `/api/` that marks the request verified. `Disallow: /api/` is the only guard. |
 
 `src/app/__tests__/robots.test.ts` reads every page and layout under `src/app`
 and fails when a page that says `noindex` is disallowed, unless it is on the
-test's short list of pages that spend a token on load. It checks that list
-against the source in both directions, but only for a page file that sends the
-browser to `/api/` itself: it does not follow imports, which is how
-`/booking-requests/verify/<token>` gets past it.
+test's short list of pages that spend a token on load. A person keeps that
+list: a page comes off it only after someone has read what the page and its
+imports do on load. The test adds one tripwire, and it works one way only: a
+page file whose own script sends the browser to an address under `/api/` must
+be on the list. It does not see `fetch`, a sign-in call, or a component the
+page imports, which is how `/booking-requests/verify/<token>` gets past it, so
+passing it is not proof that a page spends nothing.
 `src/app/__tests__/auth-link-pages-noindex.test.ts` fails if one of the four
 auth pages stops saying `noindex`.
 
@@ -1434,12 +1437,17 @@ Two limits, each with its own follow-up:
 - Three pages spend a token on load. `/verify-email` and
   `/confirm-email-change` change a member's sign-in details, so they stay
   disallowed and stay listable as bare addresses; their tokens are single-use
-  and short-lived (48 hours and 2 hours). `/booking-requests/verify/<token>`
+  and expire (`EMAIL_VERIFICATION_TTL_MS` and `EMAIL_CHANGE_TTL_MS` in
+  `src/lib/verification-tokens.ts`). `/booking-requests/verify/<token>`
   is fetchable and relies on `Disallow: /api/`. All three are settled when a
   button spends the token instead (Sekreton ALP-1041).
-- The other emailed token pages (`/pay/<token>`, `/family-invite/<token>`,
-  `/chores/<token>`, `/membership-cancellation/<token>`, `/login/magic`) do not
-  say `noindex` yet (Sekreton ALP-1042).
+- `TOKEN_LINK_ROUTES` in `src/lib/email-token-links.ts` is the list of emailed
+  token pages. Those not in the table above do not say `noindex` yet, and no
+  test holds the whole list to it (Sekreton ALP-1042). When this was written
+  they were `/pay/<token>`, `/family-invite/<token>`, `/chores/<token>`,
+  `/membership-cancellation/<token>`, `/nominations/<token>` and
+  `/login/magic`. `/login/magic` signs the member in on load, so it joins the
+  pages that stay disallowed.
 
 `Referrer-Policy: strict-origin-when-cross-origin` is set on every page
 (`src/lib/csp.ts`), so a link from one of these pages to another site sends
