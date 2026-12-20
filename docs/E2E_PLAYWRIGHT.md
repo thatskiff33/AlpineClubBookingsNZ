@@ -135,7 +135,7 @@ kept between tests. This is automated page coverage, not proof of complete WCAG 
 
 The sole list of rule exceptions is
 [`accessibility-allowlist.ts`](../e2e/helpers/accessibility-allowlist.ts), initially
-empty. Frames Stripe.js injects are not audited at all
+empty. Frames from Stripe's own origins are not audited at all
 ([invariant 14](#14-a-payment-providers-frame-is-not-the-clubs-to-fix-sekreton-alp-1045)).
 Review an actual report before adding an exact pathname/rule pair with a
 reason and follow-up issue URL (or explicit `TODO(issue)` placeholder). Never
