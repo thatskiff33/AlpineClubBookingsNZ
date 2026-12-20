@@ -1425,16 +1425,18 @@ and fails when a page that says `noindex` is disallowed, unless it is on the
 test's short list of pages that spend a token on load. A person keeps that
 list: a page comes off it only after someone has read what the page and its
 imports do on load. The test adds one tripwire, and it works one way only: a
-page file whose own script sends the browser to an address under `/api/` must
-be on the list. It does not see `fetch`, a sign-in call, or a component the
-page imports, which is how `/booking-requests/verify/<token>` gets past it, so
+`noindex` page whose own page file sets `location` or `location.href`, or
+calls `location.assign`, `location.replace`, `router.push` or `router.replace`,
+with an address under `/api/` written out, must be on the list. It does not see
+`fetch`, a sign-in call, an address built elsewhere, or a component the page
+imports, which is how `/booking-requests/verify/<token>` gets past it, so
 passing it is not proof that a page spends nothing.
 `src/app/__tests__/auth-link-pages-noindex.test.ts` fails if one of the four
 auth pages stops saying `noindex`.
 
 Two limits, each with its own follow-up:
 
-- Three pages spend a token on load. `/verify-email` and
+- Three of the pages that say `noindex` spend a token on load. `/verify-email` and
   `/confirm-email-change` change a member's sign-in details, so they stay
   disallowed and stay listable as bare addresses; their tokens are single-use
   and expire (`EMAIL_VERIFICATION_TTL_MS` and `EMAIL_CHANGE_TTL_MS` in

@@ -64,12 +64,16 @@ const PRIVATE_NOINDEX_ROUTES = new Set(["/admin/system/testing/route-error"]);
 const SPENDS_TOKEN_ON_LOAD = ["/confirm-email-change", "/verify-email"];
 
 /**
- * A script that sends the browser to an address under `/api/`. It is a
- * tripwire for that one way of spending a token on load, not a proof that a
- * page spends nothing: it does not see `fetch`, a sign-in call, or anything in
- * a file the page imports. So it can only add to `SPENDS_TOKEN_ON_LOAD`.
+ * A script that sends the browser to an address under `/api/`: by setting
+ * `location` or `location.href`, or by calling `location.assign`,
+ * `location.replace`, `router.push` or `router.replace`, with the address
+ * written out. It is a tripwire for those ways of spending a token on load,
+ * not a proof that a page spends nothing: it does not see `fetch`, a sign-in
+ * call, an address built elsewhere, or anything in a file the page imports.
+ * So it can only add to `SPENDS_TOKEN_ON_LOAD`.
  */
-const NAVIGATES_TO_API = /window\.location(?:\.href\s*=|\.(?:assign|replace)\()\s*[`'"]\/api\//;
+const NAVIGATES_TO_API =
+  /(?:\blocation(?:\.href)?\s*=|\blocation\.(?:assign|replace)\(|\brouter\.(?:push|replace)\()\s*[`'"]\/api\//;
 
 /** Metadata that says `noindex`, in either form Next.js accepts. */
 const SAYS_NOINDEX = /\bindex:\s*false\b|\brobots:\s*[`'"][^`'"]*noindex/;
@@ -186,13 +190,29 @@ describe("robots.txt", { timeout: CENSUS_TIMEOUT_MS }, () => {
     expect(noindexRoutes().map(({ route }) => route)).toEqual(expect.arrayContaining(SPENDS_TOKEN_ON_LOAD));
   });
 
-  // The pattern is checked on its own, so the test above cannot pass just
-  // because the pattern stopped matching anything.
+  // Proof that the tripwire still reads the real pages, so the test above
+  // cannot pass because it went blind. If this fails while a page still spends
+  // its token on load (its script moved to another file, say), teach the
+  // pattern or change this expectation; leave the page on
+  // `SPENDS_TOKEN_ON_LOAD`. It comes off both only once a button spends the
+  // token (Sekreton ALP-1041).
+  it("still finds the two auth link pages that go to /api/ on load", () => {
+    const found = noindexRoutes()
+      .filter(({ navigatesToApi }) => navigatesToApi)
+      .map(({ route }) => route);
+    expect(found).toEqual(expect.arrayContaining(["/confirm-email-change", "/verify-email"]));
+  });
+
+  // The pattern is checked on its own as well.
   it.each([
     "window.location.href = `/api/auth/verify-email?token=${token}`;",
     'window.location.href="/api/auth/confirm-email-change?token=" + token;',
     "window.location.assign('/api/x');",
     "window.location.replace(`/api/x`);",
+    'window.location = "/api/x";',
+    'location.href = "/api/x";',
+    'router.push("/api/x");',
+    "router.replace(`/api/x/${token}`);",
   ])("sees the navigation in %s", (line) => {
     expect(codeMatches(NAVIGATES_TO_API, line)).toBe(true);
   });
@@ -200,7 +220,8 @@ describe("robots.txt", { timeout: CENSUS_TIMEOUT_MS }, () => {
   it.each([
     'fetch("/api/auth/password-policy");',
     'window.location.href = "/login";',
-    'router.push("/api/x");',
+    'router.push("/dashboard");',
+    'if (location.pathname === "/api/x") return;',
     "// was: window.location.href = `/api/auth/verify-email?token=${token}`;",
   ])("does not count %s as navigating to /api/", (line) => {
     expect(codeMatches(NAVIGATES_TO_API, line)).toBe(false);
