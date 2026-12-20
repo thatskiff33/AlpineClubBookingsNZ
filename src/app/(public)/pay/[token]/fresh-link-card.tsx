@@ -60,7 +60,7 @@ export function FreshLinkCard({ token, narrative }: { token: string; narrative: 
   }
 
   return (
-    <NarrativeCard narrative={narrative} tone="info">
+    <NarrativeCard narrative={narrative}>
       <div className="space-y-2">
         {/* "Email me a new link" unmounts once the link is sent, so the
             confirmation that replaces it takes focus. */}

@@ -24,9 +24,10 @@
  * render costs them the whole payment screen over a date they were only being
  * shown for information.
  */
-import { AlertTriangle, CheckCircle2, Info } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Info, XCircle } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { StatusRegion } from "@/components/status-region";
+import { bookingNarrativeTone, type BookingNarrativeTone } from "@/lib/booking-narrative-tone";
 import {
   parseInstant,
   type BoundClubTime,
@@ -85,16 +86,20 @@ export interface PaymentLinkContext {
   lodgeName?: string;
 }
 
-type Tone = "success" | "warning" | "info";
-
 export type PaymentRecovery = {
   heading: string;
   message: string;
 };
 
-const TONE_STYLES: Record<Tone, { wrap: string; icon: typeof Info }> = {
+/**
+ * How this card draws each tone. Which tone a narrative state takes is not
+ * decided here: `bookingNarrativeTone` is the one map, shared with the booking
+ * page's banner (`INV-SSOT-001`).
+ */
+const TONE_STYLES: Record<BookingNarrativeTone, { wrap: string; icon: typeof Info }> = {
   success: { wrap: "text-success-11", icon: CheckCircle2 },
   warning: { wrap: "text-warning-11", icon: AlertTriangle },
+  danger: { wrap: "text-danger-11", icon: XCircle },
   info: { wrap: "text-info-11", icon: Info },
 };
 
@@ -164,29 +169,19 @@ export function formatLinkExpiry(value: string, club: BoundClubTime): string {
   }
 }
 
-export function toneForState(state: string): Tone {
-  if (state === "paid") return "success";
-  if (
-    state === "cancelled_post_payment" ||
-    state === "cancelled_pre_payment" ||
-    state === "declined" ||
-    // #4069 stage 2: money is still owed, as the booking page's banner warns.
-    state === "balance_owing"
-  ) {
-    return "warning";
-  }
-  return "info";
-}
-
+/**
+ * The card every non-payable state renders through. Its tone comes from the
+ * narrative it shows, so no caller can pick one that disagrees with the
+ * booking page's banner.
+ */
 export function NarrativeCard({
   narrative,
-  tone,
   children,
 }: {
   narrative: Narrative;
-  tone: Tone;
   children?: React.ReactNode;
 }) {
+  const tone = bookingNarrativeTone(narrative.state);
   const { wrap, icon: Icon } = TONE_STYLES[tone];
   return (
     <Card className="w-full max-w-lg">
@@ -196,7 +191,7 @@ export function NarrativeCard({
         <CardTitle headingLevel={1}>{narrative.headline}</CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
-        <div className={`flex items-start gap-2 ${wrap}`}>
+        <div data-tone={tone} className={`flex items-start gap-2 ${wrap}`}>
           <Icon className="h-6 w-6 shrink-0" />
           <p className="font-medium">{narrative.message}</p>
         </div>
