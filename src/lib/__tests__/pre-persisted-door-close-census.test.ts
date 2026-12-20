@@ -47,8 +47,8 @@ const ALLOWED_CALLERS: Record<string, { references: number; why: string }> = {
     why: "handed to the shared settle as the edit's close; the settle passes the marks",
   },
   "src/lib/payment-recovery.ts#closePrePersistedRefundRow": {
-    references: 7,
-    why: "the named closes of the cancellation, edit, edit review, capacity race and duplicate capture are this write",
+    references: 10,
+    why: "the named closes of the cancellation, edit, edit review, capacity race and duplicate capture: each typed as and defined by this write",
   },
   "src/lib/edit-financial-review-card-refund.ts#closeDoorRow": { references: 1, why: "the edit financial review: closes unmarked, Sekreton ALP-1012" },
   "src/lib/edit-financial-review-card-refund.ts#markEditFinancialReviewRefundRecoverySucceeded": {

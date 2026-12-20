@@ -2,20 +2,23 @@
  * ALP-1006 (`INV-PAY-130`, `INV-SSOT`): THE ONE SETTLE OF A PRE-PERSISTED
  * DOOR'S CARD REFUND ROW AFTER ITS INLINE ATTEMPT.
  *
- * The cancellation, a booking edit's own-card refund and an approved refund
- * appeal write their card refund's recovery row, with the frozen plan, before
- * Stripe is asked; then they send that plan inline, outside any transaction,
- * and settle the row here:
+ * Every door that writes its card refund's recovery row, with the frozen plan,
+ * before Stripe is asked - the cancellation, a booking edit's own-card refund,
+ * an approved refund appeal and (ALP-1012) the edit financial review, the
+ * duplicate capture, the capacity race and the treasurer-approved late capture -
+ * sends that plan inline, outside any transaction, and settles the row here:
  *
  * - every slice made: the row is closed `SUCCEEDED`, only on the plan sent
- *   (`closeDoorRow`, `closePrePersistedRefundRow`), each slice marked with the
+ *   (`closeDoorRow`, `closePrePersistedRefundRow`; the late capture only while
+ *   still untouched, `untouchedOnly`), each slice marked with the
  *   refund that made it in the same compare-and-set (`madeRefundId`). Unmarked,
  *   "Refunds owed" would match that refund by amount to the NEWEST open row with
  *   a same-sized slice raised before Stripe made it - an appeal's row written
  *   while this refund was in flight - which would then read as paid while its own
  *   refund is unmade, and the refund cash cap (`INV-PAY-118`) would free its cash;
  * - a slice refused: the row stays open, re-planned on the refused slices' next
- *   keys, and the officers are alerted once (`keepRefusedPrePersistedRefundOwed`);
+ *   keys, and the officers are alerted once (`keepRefusedPrePersistedRefundOwed`)
+ *   - unless the door raises its own failure alert (`alertOfficers: false`);
  * - a throw: the slices made before it are marked on the row
  *   (`markPrePersistedRefundAttempt`) and the error recorded on it while it is
  *   still PENDING; the runner replays the rest under the same keys, so a refund
@@ -24,8 +27,8 @@
  *   written; the row is left open for the runner, whose replay of the same
  *   keys Stripe answers. This is the rule for every door, not one door's.
  *
- * The door names itself and the id its row's key is built from (`rowKeyOf`),
- * never the key: the settle builds it with that door's own builder
+ * The door names itself and the id its row's key is built from (`rowKeyOf`,
+ * with `bookingId` for a door keyed by booking and intent), never the key: the settle builds it with that door's own builder
  * (`SETTLED_PRE_PERSISTED_DOORS`), so the close that marks because of `door`
  * and the runner that marks because of the key's prefix always agree.
  *
@@ -64,14 +67,16 @@ type CloseRow = typeof closePrePersistedRefundRow;
  * - `made`: Stripe made every slice; `closed` is what `closeDoorRow` said
  *   (true moved, false lost and reported, null failed and left to the runner);
  * - `refused`: Stripe refused a slice, the row is kept owed;
- * - `threw`: the attempt threw, the row is left to the runner's replay;
+ * - `threw`: the attempt threw, the row is left to the runner's replay; with
+ *   what it threw, a refusal Stripe answered before it (or null), and the
+ *   message recorded on the row;
  * - `unsettled`: Stripe answered nothing, or the settle's own writes failed
  *   (logged); the row is left open for the runner.
  */
 export type PrePersistedRefundSettle =
   | { outcome: "made"; closed: boolean | null }
   | { outcome: "refused"; refused: RefusedCardRefundError }
-  | { outcome: "threw" }
+  | { outcome: "threw"; error: unknown; refused: RefusedCardRefundError | null; message: string }
   | { outcome: "unsettled" };
 
 export async function settlePrePersistedCardRefundRow({
@@ -87,11 +92,17 @@ export async function settlePrePersistedCardRefundRow({
   close = (write) => write(prisma),
   recordInlineError,
   recordRefusal = false,
+  untouchedOnly = false,
+  alertOfficers = true,
+  refusalBeforeThrowInMessage = false,
 }: {
   /** Only a door the runner marks the same way (`SETTLED_PRE_PERSISTED_DOORS`). */
   door: SettledPrePersistedDoor;
   bookingId: string;
-  /** The id the door's row key is built from: the request's (appeal), the booking's (cancellation), the edit's (edit). */
+  /**
+   * The id the door's row key is built from: the request's (appeal), the booking's (cancellation), the edit's (edit),
+   * the review task's (edit review), the capture's intent (duplicate capture, capacity race, late capture).
+   */
   rowKeyOf: string;
   /** The plan the inline attempt sent: the plan the row holds. */
   plan: ReadonlyArray<RefundAllocationSlice>;
@@ -104,16 +115,23 @@ export async function settlePrePersistedCardRefundRow({
   closeRow?: CloseRow;
   /**
    * Runs the close write (`write`, true when it moved the row) - on the base
-   * client, or (the cancellation) in the transaction that records its REFUNDED
-   * event with it (`closeRefundRowRecordingEvent`). Says whether the row moved.
+   * client, or (the cancellation, the capacity race) in the transaction that
+   * records its REFUNDED event with it (`closeRefundRowRecordingEvent`). Says
+   * whether the row moved.
    */
   close?: (write: (store: SettleStore) => Promise<boolean>) => Promise<boolean>;
   /** Records why the inline attempt failed on the row while it is still PENDING; the shared recorder unless the door has its own. */
   recordInlineError?: (message: string) => Promise<unknown>;
-  /** The cancellation records a refusal's message as its inline error too, as it always has. */
+  /** The cancellation, the duplicate capture and the capacity race record a refusal's message as their inline error too, as they always have. */
   recordRefusal?: boolean;
+  /** #4126: close only a row no worker has touched (the late-capture approval, whose record the close that moves the row writes). */
+  untouchedOnly?: boolean;
+  /** False for a door that raises its own failure alert, carrying the refusal (the duplicate capture, the capacity race). */
+  alertOfficers?: boolean;
+  /** The capacity race records a refusal Stripe answered before a throw ahead of the throw's message, as it always has. */
+  refusalBeforeThrowInMessage?: boolean;
 }): Promise<PrePersistedRefundSettle> {
-  const idempotencyKey = SETTLED_PRE_PERSISTED_DOORS[door].rowKey(rowKeyOf);
+  const idempotencyKey = SETTLED_PRE_PERSISTED_DOORS[door].rowKey(rowKeyOf, bookingId);
   const log = { ...context, door, bookingId, idempotencyKey };
   if ("refunds" in attempt && attempt.refunds.length === 0 && plan.length > 0) {
     // #4070, ALP-1006 fix round (`INV-SSOT`): no answer is not a refund made - never closed, nothing marked.
@@ -121,11 +139,13 @@ export async function settlePrePersistedCardRefundRow({
     return { outcome: "unsettled" };
   }
   try {
-    const refused = await keepRefusedPrePersistedRefundOwed({ bookingId, idempotencyKey, plan, attempt, format });
+    const refused = await keepRefusedPrePersistedRefundOwed({ bookingId, idempotencyKey, plan, attempt, format, ...(alertOfficers ? {} : { alertOfficers }) });
     if ("error" in attempt) {
       if (!refused) await markPrePersistedRefundAttempt({ bookingId, idempotencyKey, plan, error: attempt.error });
-      await recordError(attempt.error instanceof Error ? attempt.error.message : String(attempt.error));
-      return { outcome: "threw" };
+      const thrown = attempt.error instanceof Error ? attempt.error.message : String(attempt.error);
+      const message = refusalBeforeThrowInMessage ? [refused?.message, thrown].filter(Boolean).join(" ") : thrown;
+      await recordError(message);
+      return { outcome: "threw", error: attempt.error, refused, message };
     }
     if (refused) {
       if (recordRefusal) await recordError(refused.message);
@@ -135,7 +155,7 @@ export async function settlePrePersistedCardRefundRow({
     const closed = await closeDoorRow(
       { door, idempotencyKey, bookingId, paymentIntentId: first?.paymentIntentId ?? "", amountCents, refundId: first?.refundId ?? null, format, context },
       // Each slice marked with the refund that made it, in the close's own compare-and-set.
-      (key) => close(async (store) => (await closeRow({ idempotencyKey: key, sentPlan: plan, madeBy: attempt.refunds, store })).count === 1),
+      (key) => close(async (store) => (await closeRow({ idempotencyKey: key, sentPlan: plan, madeBy: attempt.refunds, store, ...(untouchedOnly ? { untouchedOnly } : {}) })).count === 1),
     );
     return { outcome: "made", closed };
   } catch (err) {

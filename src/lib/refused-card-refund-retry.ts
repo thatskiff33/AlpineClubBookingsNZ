@@ -50,7 +50,15 @@ import {
   BOOKING_MODIFICATION_REFUND_RECOVERY_PREFIX,
   buildBookingCancellationRefundIdempotencyKey,
   buildBookingModificationRefundRecoveryIdempotencyKey,
+  buildCapacityClaimFailedRefundRecoveryIdempotencyKey,
+  buildDuplicateCaptureRefundRecoveryIdempotencyKey,
+  buildEditFinancialReviewRefundRecoveryIdempotencyKey,
+  buildLateCaptureApprovalRefundRecoveryIdempotencyKey,
   buildRefundRequestRefundRecoveryIdempotencyKey,
+  CAPACITY_CLAIM_FAILED_REFUND_RECOVERY_PREFIX,
+  DUPLICATE_CAPTURE_REFUND_RECOVERY_PREFIX,
+  EDIT_FINANCIAL_REVIEW_REFUND_RECOVERY_PREFIX,
+  LATE_CAPTURE_APPROVAL_REFUND_RECOVERY_PREFIX,
   nextRefusedRefundKeySuffix,
   REFUND_REQUEST_REFUND_RECOVERY_PREFIX,
 } from "@/lib/payment-recovery-keys";
@@ -586,23 +594,40 @@ async function moveRefusedSlicesOrMarkResent(
 }
 
 /**
- * #5877 review M1, ALP-1006 (`INV-SSOT`): THE DOORS THAT SETTLE THROUGH `settlePrePersistedCardRefundRow` - an approved
- * appeal's, the cancellation's and a booking edit's own-card refund - each with its row's key prefix and the builder of
- * its row's key. Their close marks every slice it made, and so does the runner's success on their rows
- * (`isSettledPrePersistedDoorKey`), so whichever closes the row, its refund fills its own slice and never a newer row's
- * of the same charge and amount (`attributeRecordedRefunds`).
+ * #5877 review M1, ALP-1006, ALP-1012 (`INV-SSOT`): EVERY PRE-PERSISTED DOOR SETTLES THROUGH
+ * `settlePrePersistedCardRefundRow` - an approved appeal's, the cancellation's, a booking edit's own-card refund, the
+ * edit financial review's, the duplicate capture's, the capacity race's and the treasurer-approved late capture's -
+ * each with its row's key prefix and the builder of its row's key. Their close marks every slice it made, and so does
+ * the runner's success on their rows (`isSettledPrePersistedDoorKey`), so whichever closes the row, its refund fills
+ * its own slice and never a newer row's of the same charge and amount (`attributeRecordedRefunds`).
  *
- * The settle takes a door from this list and the id its key is built from, never a key: it builds the key with the
- * door's own `rowKey`, which spells it under the door's own `prefix`. So the door the close marks for and the prefix
- * the runner marks by cannot disagree. A door moved onto the settle is added here, and the runner marks its rows too;
- * the other doors' rows are marked only for a re-send (`markResentSlices`), and their callers of `closeDoorRow` are
- * pinned (`pre-persisted-door-close-census.test.ts`).
+ * The settle takes a door from this list and the ids its key is built from (`rowKeyOf`, and the booking for a door
+ * keyed by booking and intent), never a key: it builds the key with the door's own `rowKey`, which spells it under the
+ * door's own `prefix`. So the door the close marks for and the prefix the runner marks by cannot disagree. Typed over
+ * every door (`PrePersistedRefundDoor`), so a new door cannot be added unmarked; its callers of `closeDoorRow` are
+ * pinned to the settle (`pre-persisted-door-close-census.test.ts`).
  */
 export const SETTLED_PRE_PERSISTED_DOORS = {
-  "refund-request": { prefix: REFUND_REQUEST_REFUND_RECOVERY_PREFIX, rowKey: buildRefundRequestRefundRecoveryIdempotencyKey },
-  cancellation: { prefix: BOOKING_CANCELLATION_REFUND_RECOVERY_PREFIX, rowKey: buildBookingCancellationRefundIdempotencyKey },
-  "booking-modification": { prefix: BOOKING_MODIFICATION_REFUND_RECOVERY_PREFIX, rowKey: buildBookingModificationRefundRecoveryIdempotencyKey },
-} as const satisfies Partial<Record<PrePersistedRefundDoor, { prefix: string; rowKey: (id: string) => string }>>;
+  "refund-request": { prefix: REFUND_REQUEST_REFUND_RECOVERY_PREFIX, rowKey: (refundRequestId) => buildRefundRequestRefundRecoveryIdempotencyKey(refundRequestId) },
+  cancellation: { prefix: BOOKING_CANCELLATION_REFUND_RECOVERY_PREFIX, rowKey: (bookingId) => buildBookingCancellationRefundIdempotencyKey(bookingId) },
+  "booking-modification": {
+    prefix: BOOKING_MODIFICATION_REFUND_RECOVERY_PREFIX,
+    rowKey: (bookingModificationId) => buildBookingModificationRefundRecoveryIdempotencyKey(bookingModificationId),
+  },
+  "edit-review": { prefix: EDIT_FINANCIAL_REVIEW_REFUND_RECOVERY_PREFIX, rowKey: (taskId) => buildEditFinancialReviewRefundRecoveryIdempotencyKey(taskId) },
+  "duplicate-capture": {
+    prefix: DUPLICATE_CAPTURE_REFUND_RECOVERY_PREFIX,
+    rowKey: (paymentIntentId, bookingId) => buildDuplicateCaptureRefundRecoveryIdempotencyKey(bookingId, paymentIntentId),
+  },
+  "capacity-race": {
+    prefix: CAPACITY_CLAIM_FAILED_REFUND_RECOVERY_PREFIX,
+    rowKey: (paymentIntentId, bookingId) => buildCapacityClaimFailedRefundRecoveryIdempotencyKey(bookingId, paymentIntentId),
+  },
+  "late-capture-approval": {
+    prefix: LATE_CAPTURE_APPROVAL_REFUND_RECOVERY_PREFIX,
+    rowKey: (paymentIntentId) => buildLateCaptureApprovalRefundRecoveryIdempotencyKey(paymentIntentId),
+  },
+} as const satisfies Record<PrePersistedRefundDoor, { prefix: string; rowKey: (rowKeyOf: string, bookingId: string) => string }>;
 
 export type SettledPrePersistedDoor = keyof typeof SETTLED_PRE_PERSISTED_DOORS;
 
@@ -628,8 +653,8 @@ export function isSettledPrePersistedDoorKey(idempotencyKey: string): boolean {
 
 /**
  * The recovery runner's refund of a frozen plan. Returns when Stripe made every
- * slice, each slice sent for a failed refund - and, on an approved appeal's,
- * a cancellation's or an edit's row, every slice (#5877 review M1, ALP-1006,
+ * slice, each slice sent for a failed refund - and, on every pre-persisted
+ * door's row, every slice (#5877 review M1, ALP-1006, ALP-1012,
  * `isSettledPrePersistedDoorKey`) - marked with the refund it made
  * (`markResentSlices`); otherwise moves what it refused to fresh keys and throws, so the
  * attempt fails and is retried (or, retries spent, dies owed).
@@ -682,9 +707,8 @@ export async function refundPlanOrRetryRefusals({
   }
   const refused = refusedRefundSlices(answered);
   if (refused.length === 0) {
-    // #5877 review M1 (ALP-921), ALP-1006: an appeal's, a cancellation's and an edit's row are written before
-    // Stripe answers, so another appeal's row of the same charge and amount can be raised while this refund is in
-    // flight. Marked, this refund fills this row's slice, never that newer row's (`attributeRecordedRefunds`).
+    // #5877 review M1 (ALP-921), ALP-1006, ALP-1012: a pre-persisted door's row is written before Stripe answers, so
+    // another appeal's row of the same charge and amount can be raised while this refund is in flight. Marked, this refund fills this row's slice, never that newer row's (`attributeRecordedRefunds`).
     // A database error here fails the attempt after Stripe has made the refund. The replay uses the same keys, so
     // no money moves twice; it spends an attempt. Swallowing the error would let the row close with its slices
     // unmarked, which is the attribution defect M1 fixed. The runner's next attempt runs the resend preflight
