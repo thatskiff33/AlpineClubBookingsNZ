@@ -1406,6 +1406,7 @@ describe("markBookingPaymentSucceeded", () => {
       const written = bookingEvents.create.mock.calls.map(([args]) => (args as { data: Omit<NarrativeEvent, "occurredAt"> }).data);
       expect(written.find((event) => event.type === "CANCELLED")?.snapshot).toMatchObject({ paidAmountCents: 10000, settledAmountCents: 9000, retainedAmountCents: 0 });
       const narrative = resolveBookingNarrative({
+        cashCover: null,
         paymentTaken: null,
         cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
         club: bindClubTime(requireClubTimeZone("Pacific/Auckland"), CLUB_FORMAT_TEST),

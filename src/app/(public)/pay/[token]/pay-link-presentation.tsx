@@ -169,7 +169,9 @@ export function toneForState(state: string): Tone {
   if (
     state === "cancelled_post_payment" ||
     state === "cancelled_pre_payment" ||
-    state === "declined"
+    state === "declined" ||
+    // #4069 stage 2: money is still owed, as the booking page's banner warns.
+    state === "balance_owing"
   ) {
     return "warning";
   }
