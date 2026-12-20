@@ -116,9 +116,6 @@ const UNORDERED_ROW_SETS: Record<string, string> = {
   "src/lib/booking-payment-cleanup.ts > queueSupersededPrimaryIntentCancellations":
     "queues a durable cancellation for EVERY superseded pending PRIMARY intent; each is keyed by its own " +
     "intent, so the order only changes the order they are queued in.",
-  // ALP-1024: each charge's headroom, for the appeal's per-charge hold-back.
-  "src/lib/edit-refund-hand-back.ts > readAppealCardPlanHeldBack":
-    "the payment's charges are looked up by id (`find` on each owed charge) to cap its hold-back; the planner orders the ledger itself.",
   "src/lib/cron-confirm-pending.ts > cancelSupersededLinkIntentsBestEffort":
     "cancels EVERY other in-flight link intent, best effort, each by its own intent id; the order only " +
     "changes the order the cancellations are sent in.",

@@ -92,7 +92,7 @@ const everySliceMarked = (plan: unknown) => (plan as Array<{ madeRefundId?: stri
  * the cash the appeal holds is refused.
  *
  * The duplicate capture's door holds all of the newest charge, the duplicate, while its refund is in flight. The
- * appeal's card plan leaves that cash alone (ALP-1024, `appealCardPlanHeldBackByTransaction`) and plans the first
+ * appeal's card plan leaves that cash alone (ALP-1024, `readCardPlanHeldBack`) and plans the first
  * charge, so it reaches Stripe like the others; planned onto the duplicate, the member-money journal refused it there
  * (`C1_source_cap`) and its row was left owed for good.
  */

@@ -1,13 +1,13 @@
 /**
  * ALP-1024 (`INV-PAY-118`, `INV-PAY-150`): what an approved appeal's card plan leaves alone on each charge - a live
- * superseded capture's hold-back plus what open card refund rows still owe out of the charge, capped at what it holds.
- * The realdb proof is `door-card-refund-attribution-more.realdb.test.ts` (the duplicate capture's door).
+ * superseded capture's hold-back plus what open card refund rows still owe out of the charge (a plan-less row placed
+ * where the runner will derive it), capped at what it holds. The realdb proof is
+ * `door-card-refund-attribution-more.realdb.test.ts` (the duplicate capture's door).
  */
 import { describe, expect, it } from "vitest";
 
-import { appealCardPlanHeldBackByTransaction } from "@/lib/edit-refund-hand-back";
+import { cardPlanHeldBackByTransaction } from "@/lib/card-plan-held-back";
 import { type CardRefundOperationRow } from "@/lib/open-card-refund-owed";
-import { openCardRefundOwedByTransaction } from "@/lib/open-card-refund-owed-by-charge";
 import { planCardRefundFromLedger } from "@/lib/payment-transactions";
 import { supersededCaptureHeldBack, type SupersededHoldBackCharge } from "@/lib/superseded-capture-hold-back";
 
@@ -42,20 +42,28 @@ function row(overrides: Partial<CardRefundOperationRow>): CardRefundOperationRow
   };
 }
 
-const owedPayment = (recoveryOperations: CardRefundOperationRow[]) => ({
+const owedPayment = (recoveryOperations: CardRefundOperationRow[], amountCents = 55_000) => ({
   status: "SUCCEEDED" as const,
-  amountCents: 55_000,
+  amountCents,
   refundedAmountCents: 0,
   recoveryOperations,
   refunds: [],
 });
 
-describe("appealCardPlanHeldBackByTransaction (ALP-1024)", () => {
+/** The pure figure with no superseded hold-back, the shape most cases need. */
+const heldFor = (recoveryOperations: CardRefundOperationRow[], charges: Parameters<typeof cardPlanHeldBackByTransaction>[0]["charges"], superseded = new Map<string, number>()) =>
+  cardPlanHeldBackByTransaction({ supersededByTransaction: superseded, payment: owedPayment(recoveryOperations, charges.reduce((sum, row) => sum + row.amountCents, 0)), charges });
+
+/** An open row owing `cents` out of one charge, by its stored plan. */
+const owing = (id: string, transactionId: string, cents: number, createdMinute = 10) =>
+  row({ id, idempotencyKey: `refund_request_refund_${id}`, amountCents: cents, createdAt: new Date(at.getTime() + createdMinute * 60_000), allocationPlan: [{ paymentTransactionId: transactionId, amountCents: cents }] });
+
+describe("cardPlanHeldBackByTransaction (ALP-1024)", () => {
   it("the duplicate capture's in-flight refund holds its charge: an equal appeal plans onto the first charge", () => {
     const first = charge("txn-first", 40_000, 0);
     const duplicate = charge("txn-dup", 15_000, 5);
     const doorRow = row({ amountCents: 15_000, allocationPlan: [{ paymentTransactionId: "txn-dup", amountCents: 15_000 }] });
-    const held = appealCardPlanHeldBackByTransaction(new Map(), openCardRefundOwedByTransaction(owedPayment([doorRow])), [first, duplicate]);
+    const held = heldFor([doorRow], [first, duplicate]);
     expect(Object.fromEntries(held)).toEqual({ "txn-dup": 15_000 });
     // Newest first, the plan would otherwise take the duplicate the door's row is already sending back.
     expect(planCardRefundFromLedger([first, duplicate], 15_000).slices).toEqual([{ paymentTransactionId: "txn-dup", amountCents: 15_000 }]);
@@ -64,14 +72,52 @@ describe("appealCardPlanHeldBackByTransaction (ALP-1024)", () => {
 
   it("sums both parts on a charge, capped at what the charge still holds", () => {
     const charges = [charge("txn-a", 10_000, 0, 2_000)];
-    const held = appealCardPlanHeldBackByTransaction(new Map([["txn-a", 5_000]]), new Map([["txn-a", 6_000]]), charges);
-    expect(held.get("txn-a")).toBe(8_000);
-    expect(appealCardPlanHeldBackByTransaction(new Map([["txn-a", 1_000]]), new Map([["txn-a", 2_000]]), charges).get("txn-a")).toBe(3_000);
+    expect(heldFor([owing("op-1", "txn-a", 6_000)], charges, new Map([["txn-a", 5_000]])).get("txn-a")).toBe(8_000);
+    expect(heldFor([owing("op-1", "txn-a", 2_000)], charges, new Map([["txn-a", 1_000]])).get("txn-a")).toBe(3_000);
   });
 
   it("keeps a superseded hold-back on a charge no open row names, and a slice naming no charge holds nothing", () => {
-    const held = appealCardPlanHeldBackByTransaction(new Map([["txn-s", 4_000]]), new Map([["txn-gone", 9_000]]), [charge("txn-a", 10_000, 0)]);
+    const held = heldFor([owing("op-1", "txn-gone", 9_000)], [charge("txn-a", 10_000, 0)], new Map([["txn-s", 4_000]]));
     expect(Object.fromEntries(held)).toEqual({ "txn-s": 4_000 });
+  });
+
+  it("review F1: two open rows owing out of one charge hold their sum, and the appeal plans around both", () => {
+    // Older charge B holds $200, newer charge A $300. A cancellation row owes $100 and an edit row $150, both out of A.
+    const chargeB = charge("txn-b", 20_000, 0);
+    const chargeA = charge("txn-a", 30_000, 5);
+    const cancellation = row({ id: "op-cancel", idempotencyKey: "booking_cancellation_refund_b1", amountCents: 10_000, allocationPlan: [{ paymentTransactionId: "txn-a", amountCents: 10_000 }] });
+    const edit = row({ id: "op-edit", idempotencyKey: "booking_modification_refund_m1", amountCents: 15_000, createdAt: new Date(at.getTime() + 60_000), allocationPlan: [{ paymentTransactionId: "txn-a", amountCents: 15_000 }] });
+    const held = heldFor([cancellation, edit], [chargeB, chargeA]);
+    expect(Object.fromEntries(held)).toEqual({ "txn-a": 25_000 });
+    // A $250 appeal takes the $50 of A nobody owes, then $200 of B.
+    expect(planCardRefundFromLedger([chargeB, chargeA], 25_000, held).slices).toEqual([
+      { paymentTransactionId: "txn-a", amountCents: 5_000 },
+      { paymentTransactionId: "txn-b", amountCents: 20_000 },
+    ]);
+  });
+
+  it("review F2: a plan-less open row is held where the runner will derive it, newest charge first", () => {
+    // A $150 row with no stored plan yet: the runner will plan it onto newer charge A ($300). A $300 appeal planned
+    // onto all of A would leave one of the two refused by the journal (`C1_source_cap`); it takes $150 of A and B's $200.
+    const chargeB = charge("txn-b", 20_000, 0);
+    const chargeA = charge("txn-a", 30_000, 5);
+    const planless = row({ id: "op-planless", idempotencyKey: "booking_modification_refund_m2", amountCents: 15_000 });
+    const held = heldFor([planless], [chargeB, chargeA]);
+    expect(Object.fromEntries(held)).toEqual({ "txn-a": 15_000 });
+    expect(planCardRefundFromLedger([chargeB, chargeA], 30_000, held).slices).toEqual([
+      { paymentTransactionId: "txn-a", amountCents: 15_000 },
+      { paymentTransactionId: "txn-b", amountCents: 15_000 },
+    ]);
+  });
+
+  it("review F2: plan-less rows are placed in turn, after the superseded hold-back, as the runner sizes each", () => {
+    // A ($300, newest) is $250 superseded-owned: the first $100 row lands $50 on A and $50 on B, the second $120 on B.
+    const chargeB = charge("txn-b", 20_000, 0);
+    const chargeA = charge("txn-a", 30_000, 5);
+    const first = row({ id: "op-1", idempotencyKey: "booking_modification_refund_m3", amountCents: 10_000 });
+    const second = row({ id: "op-2", idempotencyKey: "booking_modification_refund_m4", amountCents: 12_000, createdAt: new Date(at.getTime() + 60_000) });
+    const held = heldFor([second, first], [chargeB, chargeA], new Map([["txn-a", 25_000]]));
+    expect(Object.fromEntries(held)).toEqual({ "txn-a": 30_000, "txn-b": 17_000 });
   });
 
   it("a superseded intent's own row is held back once, by the superseded-capture hold-back alone", () => {
@@ -80,7 +126,7 @@ describe("appealCardPlanHeldBackByTransaction (ALP-1024)", () => {
     const r = row({ id: "op-r", type: "REFUND_SUPERSEDED_PAYMENT", idempotencyKey: "refund_superseded_payment_pi_txn-s", amountCents: 6_000, paymentTransactionId: "txn-s" });
     const heldBack = supersededCaptureHeldBack({ owning: [{ ...r, paymentId: "pay-1", type: "REFUND_SUPERSEDED_PAYMENT" }], owedAgainByIntent: new Map() }, charges);
     expect(heldBack.byTransaction.get("txn-s")).toBe(6_000);
-    const held = appealCardPlanHeldBackByTransaction(heldBack.byTransaction, openCardRefundOwedByTransaction(owedPayment([r])), charges);
+    const held = cardPlanHeldBackByTransaction({ supersededByTransaction: heldBack.byTransaction, payment: owedPayment([r]), charges });
     expect(Object.fromEntries(held)).toEqual({ "txn-s": 6_000 });
   });
 
@@ -91,8 +137,8 @@ describe("appealCardPlanHeldBackByTransaction (ALP-1024)", () => {
     const charges: SupersededHoldBackCharge[] = [charge("txn-a", 40_000, 0), superseded];
     const owedAgain = row({ id: "op-again", idempotencyKey: "card_refund_failed_later_re_s", status: "FAILED", amountCents: 6_000, allocationPlan: [{ paymentTransactionId: "txn-s", amountCents: 6_000 }] });
     const heldBack = supersededCaptureHeldBack({ owning: [], owedAgainByIntent: new Map([["pi_txn-s", 6_000]]) }, charges);
-    const open = openCardRefundOwedByTransaction(owedPayment([owedAgain]));
-    expect([heldBack.byTransaction.get("txn-s"), open.get("txn-s")]).toEqual([6_000, 6_000]);
-    expect(Object.fromEntries(appealCardPlanHeldBackByTransaction(heldBack.byTransaction, open, charges))).toEqual({ "txn-s": 6_000 });
+    expect(heldBack.byTransaction.get("txn-s")).toBe(6_000);
+    expect(Object.fromEntries(heldFor([owedAgain], charges))).toEqual({ "txn-s": 6_000 });
+    expect(Object.fromEntries(cardPlanHeldBackByTransaction({ supersededByTransaction: heldBack.byTransaction, payment: owedPayment([owedAgain]), charges }))).toEqual({ "txn-s": 6_000 });
   });
 });

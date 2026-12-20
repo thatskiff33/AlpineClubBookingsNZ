@@ -11,7 +11,6 @@ import { matchesWhere } from "@/lib/__tests__/support/prisma-where";
 import {
   openNonCancellationHandBackCents,
   raiseRefundRequestHandBack,
-  readAppealCardPlanHeldBack,
   refundAppealApprovalCeiling,
   refundAppealHandedBackParts,
   totalRefundAppealHandedBackCents,
@@ -30,15 +29,17 @@ import {
   refundAppealCeilingParts,
   refundRequestHandBackOccurrenceKey,
 } from "@/lib/manual-refund-task-settlement-rules";
+import { readCardPlanHeldBack } from "@/lib/card-plan-held-back";
+import { GlobalLockNotHeldError } from "@/lib/global-lock-held";
 import { isRefundOutsideBookingSettlement } from "@/lib/refund-event-outside-settlement";
 import { refundRequestApprovedRefundSentence } from "@/lib/booking-modified-email-copy";
 
 /** #4872: a live superseded capture's hold-back on the payment (none unless a test says). */
-const heldBack = vi.hoisted(() => ({ cents: 0, read: vi.fn() }));
+const heldBack = vi.hoisted(() => ({ cents: 0, byTransaction: new Map<string, number>(), read: vi.fn() }));
 vi.mock("@/lib/superseded-capture-hold-back", () => ({
   readSupersededCaptureHeldBack: async (...args: unknown[]) => {
     heldBack.read(...args);
-    return { byTransaction: new Map(), totalCents: heldBack.cents };
+    return { byTransaction: new Map(heldBack.byTransaction), totalCents: heldBack.cents };
   },
 }));
 
@@ -404,18 +405,33 @@ describe("the refund appeal ceiling (INV-PAY-118)", () => {
 
   it("ALP-1024 server: the approval's card plan leaves alone what an open card refund row still owes on its charge", async () => {
     // $100 captured over two charges; the refused $25 slice is still owed out of txn-1, beside a superseded hold-back on txn-2.
-    const store = selectingStore({
-      refundedAmountCents: 1000,
-      recoveryOperations: [owingOperation],
-      transactions: [
-        { id: "txn-1", amountCents: 6000, refundedAmountCents: 1000 },
-        { id: "txn-2", amountCents: 4000, refundedAmountCents: 0 },
-      ],
+    const charge = (id: string, amountCents: number, refundedAmountCents: number, minute: number) => ({
+      id, source: "STRIPE", stripePaymentIntentId: `pi_${id}`, status: "SUCCEEDED", amountCents, refundedAmountCents,
+      createdAt: new Date(Date.UTC(2026, 5, 20, 0, minute)), insertionSeq: minute,
     });
-    const held = await readAppealCardPlanHeldBack(store as never, payment.id, new Map([["txn-2", 1500]]));
-    expect(Object.fromEntries(held)).toEqual({ "txn-1": 2500, "txn-2": 1500 });
+    const findMany = vi.fn(async () => [charge("txn-1", 6000, 1000, 0), charge("txn-2", 4000, 0, 5)]);
+    const queryRaw = vi.fn(async () => [{ held: true }]);
+    const store = { ...selectingStore({ refundedAmountCents: 1000, recoveryOperations: [owingOperation] }), $queryRaw: queryRaw, paymentTransaction: { findMany } };
+    heldBack.byTransaction = new Map([["txn-2", 1500]]);
+    try {
+      const held = await readCardPlanHeldBack(store as never, payment.id);
+      expect(Object.fromEntries(held)).toEqual({ "txn-1": 2500, "txn-2": 1500 });
+      // Every part read here, after the lock(1) check: the superseded part, then the charges of this payment only.
+      expect(heldBack.read).toHaveBeenCalledWith(store, payment.id);
+      expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { paymentId: payment.id } }));
+      expect(queryRaw.mock.invocationCallOrder[0]).toBeLessThan(findMany.mock.invocationCallOrder[0]!);
+    } finally {
+      heldBack.byTransaction = new Map();
+    }
     // The ceiling's figure is unchanged: it already nets the owed card refund once.
     await expect(approvalCeilingCents(store as never, payment)).resolves.toBe(4000);
+  });
+
+  it("ALP-1024 concurrency F3: the card plan's hold-back refuses to read without lock(1)", async () => {
+    const findMany = vi.fn();
+    const store = { ...selectingStore({}), $queryRaw: vi.fn(async () => [{ held: false }]), paymentTransaction: { findMany } };
+    await expect(readCardPlanHeldBack(store as never, payment.id)).rejects.toBeInstanceOf(GlobalLockNotHeldError);
+    expect(findMany).not.toHaveBeenCalled();
   });
 
   it("#4124 screen: the same figure from the loaded rows", () => {

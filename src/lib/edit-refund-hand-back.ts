@@ -26,8 +26,6 @@ import {
 } from "@/lib/edit-financial-review-refund-refusals";
 import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
 import { openCardRefundOwedCents } from "@/lib/open-card-refund-owed";
-import { openCardRefundOwedByTransaction } from "@/lib/open-card-refund-owed-by-charge";
-import { refundHeadroomIncrementCents } from "@/lib/refund-headroom";
 import { sumInternetBankingMintedCentsForBookings } from "@/lib/internet-banking-late-cash-credit";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
@@ -476,9 +474,10 @@ export function totalRefundAppealHandedBackCents(parts: RefundAppealHandedBack):
  * is out of `refundedAmountCents` (it never went back) yet a row is set to send
  * it, so a refund approved or reopened against it would return it twice.
  * ALP-1004: the one read of it, with the payment's cash columns it was read
- * with, for the appeal's parts and the edit hand-back's cap alike.
+ * with, for the appeal's parts, the edit hand-back's cap and (ALP-1024) a card
+ * plan's per-charge hold-back (`readCardPlanHeldBack`) alike.
  */
-async function readOpenCardRefundDebt(db: Pick<PrismaClient, "payment">, paymentId: string) {
+export async function readOpenCardRefundDebt(db: Pick<PrismaClient, "payment">, paymentId: string) {
   const payment = await db.payment.findUnique({
     where: { id: paymentId },
     select: { status: true, amountCents: true, refundedAmountCents: true, ...netCollectedCardRefundSelect },
@@ -488,31 +487,6 @@ async function readOpenCardRefundDebt(db: Pick<PrismaClient, "payment">, payment
 
 async function openCardRefundDebtCents(db: Pick<PrismaClient, "payment">, paymentId: string): Promise<number> {
   return (await readOpenCardRefundDebt(db, paymentId)).cardRefundOwedCents;
-}
-
-/**
- * ALP-1024 (`INV-PAY-118`): the cents of each charge an appeal's card plan
- * leaves alone - a live superseded capture's hold-back (`INV-PAY-150`) plus
- * what open card refund rows still owe out of that charge
- * (`openCardRefundOwedByTransaction`) - summed per charge and capped at what
- * the charge still holds. Pure. Without the second part an appeal approved
- * while a door's refund is in flight (a duplicate capture's, whose row holds
- * all of the newest charge) is planned onto cash already spoken for; the
- * member-money journal refuses it there (`C1_source_cap`) and the row is left
- * owed for good, a stored plan never being re-planned (`INV-PAY-145`). A
- * slice naming no charge of the payment holds nothing.
- */
-export function appealCardPlanHeldBackByTransaction(
-  supersededByTransaction: ReadonlyMap<string, number>,
-  openOwedByTransaction: ReadonlyMap<string, number>,
-  charges: ReadonlyArray<{ id: string; amountCents: number; refundedAmountCents: number }>,
-): Map<string, number> {
-  const held = new Map(supersededByTransaction);
-  for (const [transactionId, owedCents] of openOwedByTransaction) {
-    const charge = charges.find((row) => row.id === transactionId);
-    if (charge) held.set(transactionId, refundHeadroomIncrementCents(charge, (held.get(transactionId) ?? 0) + owedCents));
-  }
-  return held;
 }
 
 /**
@@ -526,7 +500,7 @@ export function appealCardPlanHeldBackByTransaction(
  * row first (`RefundAppealHandedBack` says why both). The member's request
  * reads it unlocked, as advice. The admin list's screen figure is
  * `refundAppealCeilingParts`, its pure mirror over rows already loaded.
- * The approval plans its card refund around `readAppealCardPlanHeldBack`
+ * The approval plans its card refund around `readCardPlanHeldBack`
  * (ALP-1024), which this figure does not net again: it already nets the owed
  * card refunds (`cardRefundOwedCents`).
  */
@@ -536,8 +510,6 @@ export async function refundAppealApprovalCeiling(
 ): Promise<{
   ceilingCents: number;
   handedBack: RefundAppealHandedBack;
-  /** The hold-back netted above; the approval plans its card refund around `byTransaction` (`readAppealCardPlanHeldBack`). */
-  heldBack: Awaited<ReturnType<typeof readSupersededCaptureHeldBack>>;
   payment: Pick<Payment, "id" | "source" | "status" | "amountCents" | "refundedAmountCents"> | null;
 }> {
   const heldBack = await readSupersededCaptureHeldBack(db, payment.id);
@@ -549,34 +521,6 @@ export async function refundAppealApprovalCeiling(
   return {
     ceilingCents: getRemainingRefundableCentsNetOf(fresh, totalRefundAppealHandedBackCents(handedBack) + heldBack.totalCents),
     handedBack,
-    heldBack,
     payment: fresh,
   };
-}
-
-/**
- * ALP-1024 (`INV-PAY-118`): `appealCardPlanHeldBackByTransaction` on the
- * payment's rows as they stand - what the approval's card plan leaves alone.
- * The approval only, in its claim's transaction, after `lock(1)` and the
- * Payment row and with the superseded hold-back `refundAppealApprovalCeiling`
- * read there; the ceiling's other readers never plan, so never read it.
- */
-export async function readAppealCardPlanHeldBack(
-  db: Pick<PrismaClient, "payment">,
-  paymentId: string,
-  supersededByTransaction: ReadonlyMap<string, number>,
-): Promise<Map<string, number>> {
-  const payment = await db.payment.findUnique({
-    where: { id: paymentId },
-    select: {
-      status: true,
-      amountCents: true,
-      refundedAmountCents: true,
-      ...netCollectedCardRefundSelect,
-      transactions: { select: { id: true, amountCents: true, refundedAmountCents: true } },
-    },
-  });
-  return payment
-    ? appealCardPlanHeldBackByTransaction(supersededByTransaction, openCardRefundOwedByTransaction(payment), payment.transactions)
-    : new Map(supersededByTransaction);
 }

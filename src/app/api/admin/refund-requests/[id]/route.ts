@@ -18,7 +18,8 @@ import {
   composeOptionalEmailLine,
 } from "@/lib/email-message-notes";
 import logger from "@/lib/logger";
-import { raiseRefundRequestHandBack, readAppealCardPlanHeldBack, refundAppealApprovalCeiling } from "@/lib/edit-refund-hand-back";
+import { raiseRefundRequestHandBack, refundAppealApprovalCeiling } from "@/lib/edit-refund-hand-back";
+import { readCardPlanHeldBack } from "@/lib/card-plan-held-back";
 import {
   lockPaymentForRefundedTotal,
   planStripeRefundAllocation,
@@ -202,7 +203,6 @@ export async function PUT(
       const {
         ceilingCents: maxRefundable,
         handedBack,
-        heldBack,
         payment: lockedPayment,
       } = await refundAppealApprovalCeiling(tx, { id: payment.id, bookingId: booking.id });
       // #3956 (`INV-PAY-123`): a joiner's booking the group organiser paid for
@@ -277,7 +277,8 @@ export async function PUT(
         paymentId: payment.id,
         amountCents: approvedAmountCents,
         store: tx,
-        heldBackByTransaction: await readAppealCardPlanHeldBack(tx, payment.id, heldBack.byTransaction),
+        // ALP-1024 (`INV-PAY-118`): leave alone each charge's cash a superseded capture or an open card refund row holds.
+        heldBackByTransaction: await readCardPlanHeldBack(tx, payment.id),
       });
 
       // #3827 (owner decision D-3813-7, `INV-PAY-118`): on a booking paid by
