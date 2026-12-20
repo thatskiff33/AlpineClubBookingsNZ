@@ -13,6 +13,9 @@
  *   the treasurer), dismissed, the dispute then won, is reopened while the appeal's refund is held.
  * - M1 (#5877 review): two equal appeals, the first's refund made after the second's row was raised; the cap read
  *   while the second is held, between the first's refund being recorded and its row closing, and after.
+ * - ALP-1004: the same as Case B for an EDIT hand-back, dismissed after the cancel for a lost dispute, reopened by the
+ *   officer while a $400.00 appeal's refund is held or after Stripe refused it. Its cap read no card refund still owed,
+ *   so it reopened for $100.00: $500.00 promised on $400.00. A $300.00 appeal leaves its $100.00 free.
  * - L4 and M2 (#5877 review): the runner's same-key call held while the inline attempt closes the row; and the
  *   card part's Xero note when only the runner makes the refund.
  *
@@ -35,6 +38,10 @@ import { cleanHistories, createHistoryBooking, historyNames, seedHistoryFixtures
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
 import { raceSession } from "@/lib/__tests__/support/race-session-double";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
+import { memberMoneyTestContext } from "@/lib/__tests__/support/member-money-fixtures";
+import { postHandBackObligation } from "@/lib/member-money/doors";
+import { memberMoneyEventKeys } from "@/lib/member-money";
+import { editRefundHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { resetStripeRaceHooks, stripeRaceHooks } from "./support/stripe-race-double";
 
 vi.hoisted(() => {
@@ -181,12 +188,15 @@ async function owed(bookingId: string) {
   return { heldCashCents: parts.heldCashCents, refundsOwedCents: refundsOwedOfCashParts(parts) };
 }
 
-/** Everything promised back on the payment: refunded, owed on a card refund, or open on the queue. */
+/**
+ * Everything promised back on the payment: refunded, owed on a card refund, or open on the queue. ALP-1004: the card
+ * part alone from the cash parts, whose "Refunds owed" already counts an open hand-back.
+ */
 async function promised(bookingId: string): Promise<number> {
   const paid = await payment(bookingId);
   const open = await prisma.manualRefundTask.findMany({ where: { bookingId, status: "OPEN" }, select: { amountCents: true } });
-  return paid.refundedAmountCents + (await owed(bookingId)).refundsOwedCents
-    + open.reduce((sum, task) => sum + (task.amountCents ?? 0), 0);
+  const parts = getNetCollectedCashParts(await prisma.payment.findUniqueOrThrow({ where: { bookingId }, select: netCollectedPaymentSelect }));
+  return paid.refundedAmountCents + parts.cardRefundOwedCents + open.reduce((sum, task) => sum + (task.amountCents ?? 0), 0);
 }
 
 (RUN ? describe : describe.skip)("ALP-921: an approved appeal's card refund counted by the cap while Stripe has not answered, against PostgreSQL", () => {
@@ -285,6 +295,125 @@ async function promised(bookingId: string): Promise<number> {
     expect((await approval).status).toBe(200);
     expect(await payment(bookingId)).toMatchObject({ refundedAmountCents: PAID_CENTS });
     expect(await promised(bookingId)).toBe(PAID_CENTS);
+  }, 300_000);
+
+  /**
+   * ALP-1004: a $100.00 EDIT hand-back on a disputed card payment (raised with its debt, as the edit doors raise it
+   * under `lock(1)`), the booking then cancelled, the dispute lost and the hand-back dismissed by the officer (the one
+   * dismissal after a cancel the rules allow), and the dispute later won. Written directly, as Case B does: the
+   * webhook's late-win reopen is another door, and these cases are the officer's.
+   */
+  async function dismissedEditHandBack(): Promise<{ bookingId: string; editId: string }> {
+    const bookingId = await cardBooking();
+    const disputeId = `dp_${bookingId}`;
+    const editId = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+      const task = await tx.manualRefundTask.create({ data: {
+        bookingId, paymentId: `${bookingId}-payment`, amountCents: 10_000, raisedAmountCents: 10_000, kind: "CANCELLED_BOOKING_HAND_BACK",
+        occurrenceKey: editRefundHandBackOccurrenceKey(`${bookingId}-mod-1`), createdAt: new Date("2026-06-21T00:00:00.000Z"),
+        reason: `Booking ${bookingId} lowered by a date change while its card payment is disputed by the cardholder.`,
+      } });
+      await postHandBackObligation(tx, memberMoneyTestContext(), { bookingId, taskId: task.id, amountCents: 10_000, origin: "APP", debtorRead: "booking-row" });
+      return task.id;
+    });
+    const cancelledAt = new Date("2026-06-25T00:00:00.000Z");
+    await prisma.booking.update({ where: { id: bookingId }, data: { status: "CANCELLED" } });
+    await prisma.bookingEvent.create({ data: { bookingId, type: "CANCELLED", occurredAt: cancelledAt, createdAt: cancelledAt } });
+    const capture = await prisma.paymentTransaction.findFirstOrThrow({ where: { paymentId: `${bookingId}-payment`, stripePaymentIntentId: `pi_${bookingId}` }, select: { id: true } });
+    await prisma.stripeDispute.create({ data: { stripeDisputeId: disputeId, stripeChargeId: `ch_${bookingId}`, stripePaymentIntentId: `pi_${bookingId}`,
+      paymentTransactionId: capture.id, paymentId: `${bookingId}-payment`, bookingId, amountCents: PAID_CENTS, currency: "nzd", reason: "fraudulent",
+      status: "LOST", stripeStatus: "lost", stripeCreatedAt: OPENED, lastEventCreatedAt: OPENED, stripeEventId: `evt_${disputeId}`,
+      openedAlertedAt: OPENED, closedAlertedAt: OPENED } });
+    const { resolveManualRefundTask } = await import("@/lib/manual-refund-task-resolution");
+    await resolveManualRefundTask({ taskId: editId, resolution: "dismissed", note: "Dispute lost", actingMemberId: NAMES.officerId, recordedNightPrices: null }, CLUB_FORMAT_TEST);
+    expect(await editTask(editId)).toEqual({ status: "DISMISSED", amountCents: 10_000 });
+    await prisma.stripeDispute.update({ where: { stripeDisputeId: disputeId }, data: { status: "WON", stripeStatus: "won" } });
+    return { bookingId, editId };
+  }
+
+  const editTask = (taskId: string) => prisma.manualRefundTask.findUniqueOrThrow({ where: { id: taskId }, select: { status: true, amountCents: true } });
+  const officerReopen = async (taskId: string) =>
+    (await import("@/lib/manual-refund-task-reopen")).reopenManualRefundTask({ taskId, actingMemberId: NAMES.officerId, note: "Dispute won" });
+  const reopenAudits = (taskId: string) => prisma.auditLog.count({ where: { entityId: taskId, action: "booking-payment.manual-refund-task.reopen" } });
+  /** The hand-back's refund debt still standing in the journal (the dismissal withdrew it; a reopen posts it again). */
+  const liveHandBackDebts = (taskId: string) => prisma.memberMoneyEvent.count({ where: {
+    eventKey: { startsWith: memberMoneyEventKeys.refundObligation("hand-back", taskId) }, journal: { reversedBy: null },
+  } });
+
+  /** The reopen refused, and nothing it would write written: no audit row, no debt, the task as dismissed. */
+  async function expectReopenRefused(editId: string) {
+    await expect(officerReopen(editId)).rejects.toMatchObject({ status: 409 });
+    expect(await editTask(editId)).toEqual({ status: "DISMISSED", amountCents: 10_000 });
+    expect(await reopenAudits(editId)).toBe(0);
+    expect(await liveHandBackDebts(editId)).toBe(0);
+  }
+
+  it("ALP-1004 Case 1: a dismissed edit hand-back is not reopened while a $400.00 appeal's card refund is held", async () => {
+    const { bookingId, editId } = await dismissedEditHandBack();
+    const appeal = await fileAppeal(bookingId, "1", PAID_CENTS);
+    const stripe = holdFirstRefundOf(appeal);
+    const approval = putApproval(appeal, PAID_CENTS);
+    try {
+      await stripe.reached;
+      // The appeal's $400.00 is owed on its row from the claim's commit.
+      expect(await recoveryRow(appeal)).toMatchObject({ status: "PENDING", amountCents: PAID_CENTS });
+      // Before this fix the edit's cap read the whole $400.00 free and reopened it for $100.00: $500.00 promised.
+      await expectReopenRefused(editId);
+      expect(await promised(bookingId)).toBe(PAID_CENTS);
+    } finally {
+      stripe.release();
+    }
+    expect((await approval).status).toBe(200);
+    expect(await payment(bookingId)).toMatchObject({ refundedAmountCents: PAID_CENTS });
+    expect(await promised(bookingId)).toBe(PAID_CENTS);
+    // Once the refund is made nothing is free either.
+    await expectReopenRefused(editId);
+  }, 300_000);
+
+  it("ALP-1004 Case 2: a dismissed edit hand-back is not reopened over a $400.00 appeal's card refund Stripe refused", async () => {
+    const { bookingId, editId } = await dismissedEditHandBack();
+    const appeal = await fileAppeal(bookingId, "1", PAID_CENTS);
+    stripeRaceHooks.refund = async (args) => stripeRefund(args, "failed");
+    const answer = await putApproval(appeal, PAID_CENTS);
+    expect(answer.status).toBe(200);
+    expect(answer.body).toMatchObject({ cardRefundOwedCents: PAID_CENTS, cardRefundRefusedCents: PAID_CENTS });
+    expect(await recoveryRow(appeal)).toMatchObject({ status: "PENDING", amountCents: PAID_CENTS });
+    expect(await payment(bookingId)).toMatchObject({ refundedAmountCents: 0 });
+
+    // Before this fix the refused refund's cash read free: reopened for $100.00, $500.00 promised on $400.00.
+    await expectReopenRefused(editId);
+    expect(await promised(bookingId)).toBe(PAID_CENTS);
+  }, 300_000);
+
+  it("ALP-1004 control: a $300.00 appeal leaves the edit hand-back's $100.00 free, held or made", async () => {
+    // Reopened while the $300.00 refund is held: $300.00 owed on the row, $100.00 free.
+    const held = await dismissedEditHandBack();
+    const heldAppeal = await fileAppeal(held.bookingId, "1", 30_000);
+    const stripe = holdFirstRefundOf(heldAppeal);
+    const approval = putApproval(heldAppeal, 30_000);
+    try {
+      await stripe.reached;
+      expect(await recoveryRow(heldAppeal)).toMatchObject({ status: "PENDING", amountCents: 30_000 });
+      await officerReopen(held.editId);
+      expect(await editTask(held.editId)).toEqual({ status: "OPEN", amountCents: 10_000 });
+    } finally {
+      stripe.release();
+    }
+    expect((await approval).status).toBe(200);
+    expect(await reopenAudits(held.editId)).toBe(1);
+    expect(await liveHandBackDebts(held.editId)).toBe(1);
+    expect(await payment(held.bookingId)).toMatchObject({ refundedAmountCents: 30_000 });
+    expect(await promised(held.bookingId)).toBe(PAID_CENTS);
+
+    // Reopened after the $300.00 refund is made: the refunded total, not the row, now counts it.
+    const made = await dismissedEditHandBack();
+    const madeAppeal = await fileAppeal(made.bookingId, "1", 30_000);
+    stripeRaceHooks.refund = async (args) => stripeRefund(args);
+    expect((await putApproval(madeAppeal, 30_000)).status).toBe(200);
+    expect(await recoveryRow(madeAppeal)).toMatchObject({ status: "SUCCEEDED" });
+    await officerReopen(made.editId);
+    expect(await editTask(made.editId)).toEqual({ status: "OPEN", amountCents: 10_000 });
+    expect(await promised(made.bookingId)).toBe(PAID_CENTS);
   }, 300_000);
 
   it("the recovery runner replaying the row while the inline refund is held: one refund, one note, the row closed once", async () => {
