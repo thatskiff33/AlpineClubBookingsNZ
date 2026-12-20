@@ -436,6 +436,15 @@ describe("membership subscription billing", () => {
       expect(preview.yearEndMonth).toBe(12);
     });
 
+    it("rejects June 30 before a July season even if the cached season has started", async () => {
+      await expect(buildSubscriptionBillingPreview({
+        seasonYear: 2026,
+        decisionDate: new Date("2026-06-30T00:00:00.000Z"),
+        yearEndMonth: 6,
+        store: billingTransactionClient() as never,
+      })).rejects.toThrow(/Decision date must fall within membership year/);
+    });
+
     it("still honours an explicit decision date", async () => {
       mocks.clubTimeSettings.findUnique.mockResolvedValue({
         timeZone: "America/Denver",

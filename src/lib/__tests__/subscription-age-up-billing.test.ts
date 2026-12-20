@@ -138,6 +138,7 @@ function entryFor(memberId: string, annualAmountCents: number, overrides: Record
 }
 
 function planner(options: {
+  yearEndMonth?: number;
   settings?: SubscriptionLiabilitySettings;
   decisionDate?: string;
   scoped?: boolean;
@@ -160,7 +161,7 @@ function planner(options: {
     db: db as unknown as Prisma.TransactionClient,
     seasonYear: SEASON,
     decisionDate: day(options.decisionDate ?? "2026-07-01"),
-    yearEndMonth: 3,
+    yearEndMonth: options.yearEndMonth ?? 3,
     rule: liabilityRuleFor("billing", options.settings ?? AGE_TODAY),
     scoped: options.scoped ?? false,
     xeroInvoicingOff: options.xeroInvoicingOff ?? false,
@@ -379,6 +380,11 @@ describe("a member who ages into owing: the part-season charge (INV-MONEY-051)",
 });
 
 describe("a member who moves to a dearer tier: the top-up (INV-MONEY-052)", () => {
+  it("does not top up a June birthday that preceded a July season", async () => {
+    const { plan } = planner({ yearEndMonth: 6 });
+    expect(await plan([turnsEighteen()], [entryFor("ella", 6_000)])).toEqual([]);
+  });
+
   const expectedTopUp: SubscriptionBillingAgeUpAdjustment = {
     key: "2026:age-up:ella:2026-06-15",
     kind: "TOP_UP",
