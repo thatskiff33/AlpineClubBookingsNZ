@@ -1708,6 +1708,34 @@ const NO_AMBIENT_AUTHORITY_RESOLVER_DEFAULT = [
   message: AUTHORITY_RESOLVER_DEFAULT_MESSAGE,
 }));
 
+// #5604 — the year-end process cache may not be READ in production code at all,
+// not only as a default. `getFinancialYearEndMonth()` is the month this process
+// last resolved, and March on a process that resolved nothing, so a cron or
+// worker that reaches a season derivation before resolving the year-end dates a
+// June club's season from April. Every season start, end and liability now takes
+// the club's resolved month as an argument. `getSeasonStartMonth`, the cached
+// season-start accessor, was deleted with its last caller and is listed so it
+// cannot come back under its old name.
+//
+// The same three callee shapes as the default arm above, for the same reasons.
+// Tests are exempt (`no-restricted-syntax` is off there): they seed and restore
+// the cache on purpose. Two production reads stay, each with an
+// `eslint-disable-next-line` and its reason on the line above it: the admin
+// layout's bounded-wait fallback (`financial-year-server.ts`) and the hosting
+// writer's season (`hostingWriterSeason`, `adult-member-hosting-review.ts`).
+// `ssot-authority-default-guard.test.ts` is the second instrument: it resolves
+// aliases, namespace imports and re-exports this selector cannot see, and pins
+// those exceptions by file and function.
+const CACHED_YEAR_END_READERS = ["getFinancialYearEndMonth", "getSeasonStartMonth"];
+const CACHED_YEAR_END_READER_NAMES = `^(${CACHED_YEAR_END_READERS.join("|")})$`;
+const CACHED_YEAR_END_READ_MESSAGE =
+  "#5604 (INV-SSOT-003): this reads the financial year-end PROCESS CACHE, which is March on any process that has not resolved the year-end yet, so a cron or worker reaching it first dates a June club's season from April. Resolve the month and pass it: `await clubFinancialYearEndMonth()` or `clubCurrentSeason(zone)` inside a request, `await refreshFinancialYearConfig()` once per run outside one (never inside a transaction or per row), then `seasonStartCalendarDateUnder(seasonYear, yearEndMonth)` / `getSeasonStartDate(seasonYear, yearEndMonth)`.";
+const CACHED_YEAR_END_READ_RESTRICTIONS = [
+  `CallExpression[callee.name=/${CACHED_YEAR_END_READER_NAMES}/]`,
+  `CallExpression[callee.property.name=/${CACHED_YEAR_END_READER_NAMES}/]`,
+  `CallExpression[callee.property.value=/${CACHED_YEAR_END_READER_NAMES}/]`,
+].map((selector) => ({ selector, message: CACHED_YEAR_END_READ_MESSAGE }));
+
 const AUTHORITY_DEFAULT_RESTRICTIONS = [
   ...NO_CLUB_AUTHORITY_DEFAULT,
   ...NO_AMBIENT_AUTHORITY_RESOLVER_DEFAULT,
@@ -1734,7 +1762,11 @@ export { AMBIENT_AUTHORITY_RESOLVERS };
  */
 export const SSOT_GUARD_ARMS = {
   authorityDefault: AUTHORITY_DEFAULT_RESTRICTIONS.map((entry) => entry.selector),
+  cachedYearEndRead: CACHED_YEAR_END_READ_RESTRICTIONS.map((entry) => entry.selector),
 };
+
+/** The cached year-end readers the #5604 arm bans, for its census. */
+export { CACHED_YEAR_END_READERS };
 
 // ---------------------------------------------------------------------------
 // INV-SSOT-004 (#3164) — ONE comment stripper, and the rule keys on BEHAVIOUR
@@ -2654,6 +2686,7 @@ const ALWAYS_RESTRICTED_IN_SRC = [
   ...CENTS_IN_PROSE_RESTRICTIONS,
   ...CURRENCY_LOCALE_RESTRICTIONS,
   ...AUTHORITY_DEFAULT_RESTRICTIONS,
+  ...CACHED_YEAR_END_READ_RESTRICTIONS,
   ...CLUB_FORMAT_PARAMETER_RESTRICTIONS,
   ...RETIRED_FORMAT_CONSTANT_RESTRICTIONS,
   ...ENVIRONMENT_FORMAT_RESTRICTIONS,

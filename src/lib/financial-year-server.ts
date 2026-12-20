@@ -71,9 +71,10 @@ const TIMED_OUT = Symbol("year-end wait timed out");
  *
  * Past the bound, or on a rejection, it returns `getFinancialYearEndMonth()`:
  * the last month any resolution in this process seeded (March before the first).
- * THESE TWO BRANCHES ARE THE ONLY PRODUCTION READS OF THE PROCESS CACHE (#5604),
- * and lint allows them by name: a stale month here only labels one admin page,
- * and decides no date, tier or amount.
+ * These two branches are a named exception to lint's ban on reading the process
+ * cache (#5604): a stale month here only labels one admin page, and decides no
+ * date, tier or amount. The only other one is the hosting writer's
+ * `hostingWriterSeason` in `adult-member-hosting-review.ts`.
  * The stored resolution adds nothing here: an override never reaches Xero, so it
  * cannot be what is slow, and with none set a connected club's month is not
  * stored. The resolution keeps running and reseeds the process cache when it
@@ -93,6 +94,7 @@ export async function clubFinancialYearEndMonthForLayout(
     if (month !== TIMED_OUT) return month;
     // Keep the abandoned read from surfacing as an unhandled rejection.
     live.catch(() => undefined);
+    // eslint-disable-next-line no-restricted-syntax -- #5604: the layout's bounded-wait exception above
     const fallback = getFinancialYearEndMonth();
     logger.warn(
       { waitMs, fallbackMonth: fallback },
@@ -100,6 +102,7 @@ export async function clubFinancialYearEndMonthForLayout(
     );
     return fallback;
   } catch (err) {
+    // eslint-disable-next-line no-restricted-syntax -- #5604: the layout's bounded-wait exception above
     const fallback = getFinancialYearEndMonth();
     logger.warn(
       { err, fallbackMonth: fallback },
