@@ -323,6 +323,11 @@ describe("a merge whose method the hook cannot read is refused", () => {
     `gh api -X PUT repos/${SLUG}/pulls/1/./merge -f merge_method=squash`,
     `gh api -X PUT repos/${SLUG}/pulls/1/files/../merge -f merge_method=squash`,
     `gh api -X PUT repos/${SLUG}//pulls/1/merge -f merge_method=squash`,
+    `gh api -X PUT ${MERGE}.json -f merge_method=squash`,
+    // The pull request's number is a shell variable.
+    `gh api -X PUT repos/${SLUG}/pulls/$N/merge -f merge_method=squash`,
+    `gh api -X PUT "repos/${SLUG}/pulls/\${N}/merge" --input body.json`,
+    "gh api -X PUT repos/other/repo/pulls/$N/merge -f merge_method=squash",
     // gh's short options cluster, and take `=` before a value.
     `gh api -iX PUT ${MERGE} -f merge_method=squash`,
     `gh api -iX PUT ${MERGE} --input body.json`,
@@ -330,6 +335,15 @@ describe("a merge whose method the hook cannot read is refused", () => {
     `gh api -X PUT ${MERGE} -f=merge_method=squash`,
     `gh api -X PUT ${MERGE} -iFmerge_method=rebase`,
     `gh api -X PUT -f merge_method=squash -- ${MERGE}`,
+    // An option's value before the endpoint is not the endpoint.
+    `gh api --hostname github.com -X PUT ${MERGE} -f merge_method=squash`,
+    `gh api --header 'Accept: application/vnd.github+json' --method PUT ${MERGE} --input body.json`,
+    `gh api --jq .merged -X PUT ${MERGE} -f merge_method=squash`,
+    `gh api --template '{{.merged}}' -X PUT ${MERGE} -f merge_method=squash`,
+    `gh api --cache 1h -X PUT ${MERGE} -f merge_method=squash`,
+    `gh api --preview corsair -X PUT ${MERGE} -f merge_method=squash`,
+    `gh api -q .merged -X PUT ${MERGE} -f merge_method=squash`,
+    `gh api -t '{{.merged}}' -p corsair -X PUT ${MERGE} -f merge_method=squash`,
   ];
   it.each(refused)("refuses %j", (command) => {
     expect(ruleFor(command)).toBe("squash-or-rebase-merge");
@@ -343,6 +357,9 @@ describe("a merge whose method the hook cannot read is refused", () => {
     `gh api -iX PUT ${MERGE} -f merge_method=merge`,
     `gh api -X PUT '${MERGE}?merge_method=merge'`,
     `gh api ${MERGE}`,
+    `gh api -X PUT repos/${SLUG}/pulls/$N/merge`,
+    // A value-taking letter ends its cluster: this header's value is not a field.
+    `gh api -X PUT ${MERGE} -HFmerge_method=squash`,
     // Another repository, named in a plain call.
     "gh api -X PUT repos/other/repo/pulls/1/merge --input body.json",
     "gh api -X PUT repos/other/repo/pulls/1/merge --input=body.json",
@@ -372,12 +389,14 @@ describe("a GraphQL merge is refused unless it reads as a merge commit", () => {
     query(mutation("mergePullRequest", 'pullRequestId: "PR_x", mergeMethod:,,SQUASH')),
     query(mutation("mergePullRequest", 'pullRequestId: "PR_x", mergeMethod: # MERGE\n SQUASH')),
     query(mutation("mergePullRequest", 'pullRequestId: "PR_x", mergeMethod # x\n : SQUASH')),
+    query(mutation("mergePullRequest", 'pullRequestId: "PR_x", mergeMethod,: SQUASH')),
     query(mutation("mergePullRequest", 'commitHeadline: "mergeMethod: MERGE", pullRequestId: "PR_x", mergeMethod: SQUASH')),
     query(mutation("mergePullRequest", 'pullRequestId: "PR_x", mergeMethod: MERGED')),
     // The method is a GraphQL variable, or the whole input is.
     query("mutation($id: ID!, $m: PullRequestMergeMethod!) { mergePullRequest(input: {pullRequestId: $id, mergeMethod: $m}) { clientMutationId } }", " -f id=PR_x -f m=SQUASH"),
     query("mutation($input: MergePullRequestInput!) { mergePullRequest(input: $input) { clientMutationId } }", " -F 'input[pullRequestId]=PR_x' -F 'input[mergeMethod]=SQUASH'"),
     query("mutation($i: EnablePullRequestAutoMergeInput!) { enablePullRequestAutoMerge(input:\n$i) { clientMutationId } }", " -F 'i[mergeMethod]=REBASE'"),
+    query("mutation($i: MergePullRequestInput!) { mergePullRequest(input,: $i) { clientMutationId } }", " -F 'i[mergeMethod]=SQUASH'"),
     // The query is not written out in the command.
     "gh api graphql -F query=@merge.graphql",
     "gh api graphql --field query=@-",
@@ -395,6 +414,10 @@ describe("a GraphQL merge is refused unless it reads as a merge commit", () => {
     `gh api graphql --raw-field=query='${mutation("mergePullRequest", "mergeMethod: SQUASH")}'`,
     `gh api -H 'X-Note: graphql' graphql -f query='${mutation("mergePullRequest", "mergeMethod: SQUASH")}'`,
     `gh api -i graphql -f query='query { viewer { login } }' -f query='${mutation("mergePullRequest", "mergeMethod: SQUASH")}'`,
+    `gh api graphql -f query='${mutation("mergePullRequest", "mergeMethod: SQUASH")}' -f query='query { viewer { login } }'`,
+    // The query is in the endpoint's query string.
+    "gh api -X POST 'graphql?query=mutation%7BmergePullRequest(input:%7BpullRequestId:%22PR_x%22,mergeMethod:SQUASH%7D)%7BclientMutationId%7D%7D'",
+    "gh api -X POST 'graphql?query=@merge.graphql'",
     `gh api /graphql -f query='${mutation("mergePullRequest", "mergeMethod: SQUASH")}'`,
     `gh api graphql/ -f query='${mutation("mergePullRequest", "mergeMethod: SQUASH")}'`,
     `gh api https://api.github.com/graphql -f query='${mutation("mergePullRequest", "mergeMethod: SQUASH")}'`,
@@ -424,6 +447,7 @@ describe("a GraphQL merge is refused unless it reads as a merge commit", () => {
     query("mutation($id: ID!, $b: String!) { addComment(input: {subjectId: $id, body: $b}) { clientMutationId } }", " -f id=I_x -f b='never mergePullRequest with mergeMethod: SQUASH'"),
     query("fragment F on User { login } query { viewer { ...F } }"),
     'gh api graphql --paginate -f query="query { repository(owner: \\"$OWNER\\", name: \\"r\\") { id } }"',
+    "gh api -X POST 'graphql?query=%7Bviewer%7Blogin%7D%7D'",
     // A file as the value of a variable, not as the query.
     query("mutation($id: ID!, $b: String!) { addComment(input: {subjectId: $id, body: $b}) { clientMutationId } }", " -f id=I_x -F b=@comment.md"),
     // Not a GraphQL call.
