@@ -19,13 +19,12 @@ export function authEnvUrl(): URL | null {
 /**
  * The base path `next-auth` gives its routes for an Auth.js URL
  * (`setEnvDefaults`): the URL's path when it is not `/`, else `/api/auth`,
- * where this app mounts them (`src/app/api/auth/[...nextauth]`). Any trailing
- * slash is dropped, so two spellings of one path compare equal.
+ * where this app mounts them (`src/app/api/auth/[...nextauth]`). Auth.js
+ * preserves trailing slashes when it builds provider callback URLs.
  */
 export function authRoutesBasePath(envUrl: URL | null): string {
   const envPath = envUrl?.pathname;
-  const base = envPath && envPath !== "/" ? envPath : "/api/auth";
-  return base.replace(/\/+$/, "");
+  return envPath && envPath !== "/" ? envPath : "/api/auth";
 }
 
 /**

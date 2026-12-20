@@ -111,8 +111,11 @@ function isSessionAction(
   request: Request,
   basePath: string | undefined,
 ): boolean {
-  const base = basePath?.replace(/\/+$/, "") ?? authRoutesBasePath(authEnvUrl());
-  return new URL(request.url).pathname.replace(/\/+$/, "") === `${base}/session`;
+  const base = basePath ?? authRoutesBasePath(authEnvUrl());
+  return (
+    new URL(request.url).pathname.replace(/\/+$/, "") ===
+    `${base.replace(/\/+$/, "")}/session`
+  );
 }
 
 /**

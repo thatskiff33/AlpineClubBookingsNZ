@@ -7,6 +7,7 @@
  * deploy; `runtime-config.ts` alone does that, and only for `NEXTAUTH_URL`.
  */
 import { appOriginOf } from "@/config/app-origin";
+import { hasHttpProtocol } from "@/lib/http-url";
 import { authRoutesBasePath } from "@/lib/session-cookie";
 
 const AUTH_URL_PROBLEM = "sign-in follows AUTH_URL, so a mismatch breaks sign-in";
@@ -36,14 +37,16 @@ export function siteAddressIssues(
   }
   if (authUrl === undefined) return issues;
 
-  const authOrigin = appOriginOf(authUrl);
-  if (authOrigin === null) {
+  const parsed = URL.parse(authUrl);
+  if (!parsed || !hasHttpProtocol(parsed)) {
     issues.push(`AUTH_URL must be a valid http(s) URL, or be left unset (${AUTH_URL_PROBLEM})`);
     return issues;
   }
-  if (authRoutesBasePath(new URL(authUrl.trim())) !== authRoutesBasePath(null)) {
+  if (parsed.username || parsed.password || /[?#]/.test(parsed.href)) {
+    issues.push(`AUTH_URL must not include credentials, a query or a fragment (${AUTH_URL_PROBLEM})`);
+  } else if (authRoutesBasePath(parsed) !== authRoutesBasePath(null)) {
     issues.push(`AUTH_URL must have no path, or be left unset (${AUTH_URL_PROBLEM})`);
-  } else if (authOrigin !== origin) {
+  } else if (parsed.origin !== origin) {
     issues.push(
       `AUTH_URL must have the same origin as NEXTAUTH_URL, or be left unset (${AUTH_URL_PROBLEM})`,
     );
