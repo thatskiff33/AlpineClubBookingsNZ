@@ -236,6 +236,7 @@ describe("list_payments", () => {
         settlementKind: "none",
         disputes: [{ stripeDisputeId: "dp_secret_ref", status: "needs_response", amountCents: 42_000, paymentId: "pay-1" }],
         cancellationSettlement: { accountCreditCents: 30_000, restoredAppliedCreditCents: 0, refundToOriginalMethodCents: 12_000 },
+        keptAppliedCreditCents: 0,
         booking: {
           id: "booking-1",
           status: "CONFIRMED",

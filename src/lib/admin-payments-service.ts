@@ -260,7 +260,7 @@ function listedPaymentRow<
     paymentTaken,
     appliedCreditCents,
     // ALP-1010: applied credit the cancellation did not return, less this row's own restored line so no cent
-    // is on both. The screen shows it; the AI-app payment shape and diagnostics do not carry it.
+    // is on both. The screen shows it; AI apps carry it (`list_payments`); diagnostics does not.
     keptAppliedCreditCents: keptAppliedCreditCents({ bookingStatus: payment.booking.status, appliedCreditCents, restoredCreditCents: cancellationSettlement.restoredAppliedCreditCents }),
     refundedReturnedCents,
     disputes,
