@@ -379,6 +379,7 @@ describe("setup-readiness", () => {
       expect(authUrlDetails).toEqual([]);
     } else {
       expect(check?.status).toBe("warning");
+      expect(check?.message).toContain("check AUTH_URL");
       expect(authUrlDetails).toEqual([expect.stringContaining(expected)]);
       expect(authUrlDetails[0]).toContain(expected === BLANK ? "delete the AUTH_URL= line" : PROBLEM);
     }
