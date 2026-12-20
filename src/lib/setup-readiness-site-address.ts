@@ -8,9 +8,20 @@
  */
 import { appOriginOf } from "@/config/app-origin";
 import { hasHttpProtocol } from "@/lib/http-url";
-import { authRoutesBasePath } from "@/lib/session-cookie";
+import { authRoutesBasePath, hasNonDefaultAuthPath } from "@/lib/session-cookie";
 
 const AUTH_URL_PROBLEM = "sign-in follows AUTH_URL, so a mismatch breaks sign-in";
+
+/**
+ * A site address warning and the step message's hint naming the setting it
+ * concerns. The hint is prose, never the bare setting name, which
+ * `app-origin-env-read-guard.test.ts` counts as a read.
+ */
+type SiteAddressWarning = { readonly hint: string; readonly text: string };
+
+function authUrlWarningOf(text: string): SiteAddressWarning {
+  return { hint: "check AUTH_URL", text };
+}
 
 /**
  * `NEXTAUTH_URL` must give an origin by the rule links use (`appOriginOf`), so
@@ -38,26 +49,60 @@ export function nextAuthUrlIssue(nextAuthUrl: string | undefined): string | null
  * value, untrimmed: `??` takes a blank one as set, and next-auth then ignores
  * `NEXTAUTH_URL` and uses each request's own host (`next-auth/lib/env.js`).
  */
-export function authUrlWarning(
+function authUrlWarning(
   authUrl: string | undefined,
   nextAuthUrl: string | undefined,
-): string | null {
+): SiteAddressWarning | null {
   if (authUrl === undefined) return null;
   if (authUrl.trim() === "") {
-    return "AUTH_URL is set but blank, so sign-in ignores NEXTAUTH_URL and takes the site address from each request's host; delete the AUTH_URL= line";
+    return authUrlWarningOf("AUTH_URL is set but blank, so sign-in ignores NEXTAUTH_URL and takes the site address from each request's host; delete the AUTH_URL= line");
   }
   const parsed = URL.parse(authUrl);
   if (!parsed || !hasHttpProtocol(parsed)) {
-    return `AUTH_URL must be a valid http(s) URL, or be left unset (${AUTH_URL_PROBLEM})`;
+    return authUrlWarningOf(`AUTH_URL must be a valid http(s) URL, or be left unset (${AUTH_URL_PROBLEM})`);
   }
   if (parsed.username || parsed.password || /[?#]/.test(parsed.href)) {
-    return `AUTH_URL must not include credentials, a query or a fragment (${AUTH_URL_PROBLEM})`;
+    return authUrlWarningOf(`AUTH_URL must not include credentials, a query or a fragment (${AUTH_URL_PROBLEM})`);
   }
-  if (authRoutesBasePath(parsed) !== authRoutesBasePath(null)) {
-    return `AUTH_URL must have no path, or be left unset (${AUTH_URL_PROBLEM})`;
+  if (hasNonDefaultAuthPath(parsed)) {
+    return authUrlWarningOf(`AUTH_URL must have no path, or be left unset (${AUTH_URL_PROBLEM})`);
   }
   if (parsed.origin !== appOriginOf(nextAuthUrl)) {
-    return `AUTH_URL must have the same origin as NEXTAUTH_URL, or be left unset (${AUTH_URL_PROBLEM})`;
+    return authUrlWarningOf(`AUTH_URL must have the same origin as NEXTAUTH_URL, or be left unset (${AUTH_URL_PROBLEM})`);
   }
   return null;
+}
+
+/**
+ * With `AUTH_URL` unset, next-auth takes its site URL from `NEXTAUTH_URL`, and
+ * a path in it becomes the base path of next-auth's routes
+ * (`authRoutesBasePath`), moving sign-in away from `/api/auth` where this app
+ * serves it. Links and passkeys use the origin alone, so they still work, and
+ * this is a warning like `authUrlWarning`. With `AUTH_URL` set, sign-in follows
+ * that instead and `authUrlWarning` judges it. An invalid `NEXTAUTH_URL` is
+ * `nextAuthUrlIssue`'s, so this says nothing about it.
+ */
+function nextAuthUrlPathWarning(
+  authUrl: string | undefined,
+  nextAuthUrl: string | undefined,
+): SiteAddressWarning | null {
+  if (authUrl !== undefined || !nextAuthUrl || appOriginOf(nextAuthUrl) === null) return null;
+  return hasNonDefaultAuthPath(new URL(nextAuthUrl))
+    ? {
+        hint: "check NEXTAUTH_URL",
+        text: `NEXTAUTH_URL must have no path while AUTH_URL is unset (sign-in takes the path as the base of its routes, which this app serves at ${authRoutesBasePath(null)})`,
+      }
+    : null;
+}
+
+/**
+ * The runtime-env step's one site address warning, its hint from the helper
+ * that fired. At most one applies: `authUrlWarning` needs `AUTH_URL` set, the
+ * path warning needs it unset.
+ */
+export function siteAddressWarning(
+  authUrl: string | undefined,
+  nextAuthUrl: string | undefined,
+): SiteAddressWarning | null {
+  return authUrlWarning(authUrl, nextAuthUrl) ?? nextAuthUrlPathWarning(authUrl, nextAuthUrl);
 }

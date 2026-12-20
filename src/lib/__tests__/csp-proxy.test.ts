@@ -1770,7 +1770,7 @@ describe("out-of-territory responses are never offered to a shared cache (#2578)
     ["/_next/imagemap", PRIVATE_ONLY],
     // Static files under `public/` that are NOT one of the seven image extensions in
     // `ASSET_URL_EXTENSIONS`: page-shaped here, so they get the directive. Neither
-    // file exists today (`public/` holds `branding/*` plus `robots.txt`), and they are
+    // file exists today (`public/` holds only `branding/*`), and they are
     // pinned because the one knob that would move them is that extension list — which
     // moves the rewrite and the setup gate's classifier with it. Adding an extension
     // to the proxy alone would hand the framework's `s-maxage` back to every miss of
@@ -2363,8 +2363,8 @@ describe("the proxy matcher covers every path the setup gate would gate", () => 
    * asset-shaped URL could be answered with no policy of ours on it at all.
    *
    * `/favicon.ico` and `/logo.png` are here for a second reason: they were NAMED
-   * carve-outs for files that do not exist (`public/` holds `branding/` and
-   * `robots.txt`; the root layout points at `/branding/favicon.ico`), so they
+   * carve-outs for files that do not exist (`public/` holds only `branding/`;
+   * the root layout points at `/branding/favicon.ico`), so they
    * excluded nothing and left two URL shapes exposed. If either file is ever
    * added, the filesystem serves it ahead of any rewrite.
    */

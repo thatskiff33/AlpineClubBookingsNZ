@@ -318,8 +318,10 @@ describe("which addresses the setup gate covers", { timeout: CENSUS_TIMEOUT_MS }
       unrecognised,
       "unknown root route file — map it to its URL and confirm the gate's answer",
     ).toEqual([]);
-    // Guards the walk: sitemap.ts exists today, so this can never be vacuous.
+    // Guards the walk: sitemap.ts and robots.ts exist today, so this can never
+    // be vacuous.
     expect(rootFiles).toContain("sitemap.ts");
+    expect(rootFiles).toContain("robots.ts");
   });
 });
 

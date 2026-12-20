@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -26,6 +24,7 @@ vi.mock("@/lib/public-layout-config", () => ({
   getCachedDefaultLodgeCapacity: async () => 47,
 }));
 
+import robots from "@/app/robots";
 import { metadata as bookingRequestsLayoutMetadata } from "@/app/(website-dynamic)/booking-requests/layout";
 import { metadata as schoolBookingsLayoutMetadata } from "@/app/(website-dynamic)/school-bookings/layout";
 import { metadata as respondMetadata } from "@/app/(website-dynamic)/booking-requests/respond/[token]/page";
@@ -47,7 +46,7 @@ import { generateMetadata as schoolBookingsMetadata } from "@/app/(website-dynam
  * nav and the robots tag can never disagree. The seeded value is empty, so every
  * deployment stays unlisted until somebody chooses otherwise.
  *
- * `public/robots.txt` must NOT disallow either prefix, and that half is what
+ * `src/app/robots.ts` must NOT disallow either prefix, and that half is what
  * someone is most likely to re-add as a "hardening" tidy-up. A disallowed crawler
  * never fetches the page, so it never sees the noindex, and it can still list a
  * bare token URL found in a shared link. Allowing the crawl and answering with
@@ -82,12 +81,9 @@ describe("tokenised links stay out of search engines in every configuration (#24
   });
 
   it("does not disallow either path in robots.txt, which would hide the noindex", () => {
-    const robots = readFileSync(
-      join(process.cwd(), "public", "robots.txt"),
-      "utf8",
-    );
-    expect(robots).not.toContain("booking-requests");
-    expect(robots).not.toContain("school-bookings");
+    const robotsTxt = JSON.stringify(robots());
+    expect(robotsTxt).not.toContain("booking-requests");
+    expect(robotsTxt).not.toContain("school-bookings");
   });
 });
 

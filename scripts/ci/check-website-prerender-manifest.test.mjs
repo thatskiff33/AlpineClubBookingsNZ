@@ -83,6 +83,16 @@ describe("auditPrerenderManifest", () => {
     expect(problems[0]).toContain("/sitemap.xml");
   });
 
+  // A prerendered robots.txt would name the build's address as its sitemap.
+  it("fails when /robots.txt is prerendered at build time", () => {
+    const problems = auditPrerenderManifest(
+      manifest({ routes: { "/_global-error": {}, "/robots.txt": {} } }),
+    );
+
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain("/robots.txt");
+  });
+
   it("fails on a NEW on-demand-generated route outside the (website) group", () => {
     // The slice-1 review's finding: `dynamicRoutes` was only checked against the
     // seven MUST_STAY_DYNAMIC names, so this manifest returned zero problems — a
