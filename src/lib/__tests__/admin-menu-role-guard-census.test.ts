@@ -189,12 +189,25 @@ const MENU_ROLE_TOUCHERS: Readonly<Record<string, string>> = {
 };
 
 /**
- * The cookie name wherever it is spelled: in a quoted string, a template, or a
- * regular expression such as `/(?:^|;\s*)admin-menu-role=([^;]*)/`. It skips a
- * name that is part of a path (`@/lib/admin-menu-role`, `./admin-menu-role.ts`)
- * or a longer name (`admin-menu-role-guard`), which are not the cookie.
+ * Module paths in `from "..."`, `import "..."`, `import("...")` and
+ * `require("...")`, blanked before the name is matched, so a path ending in
+ * the switcher's file name (`@/lib/admin-menu-role`) is not read as the cookie.
  */
-const COOKIE_NAME = new RegExp(`(?<![\\w/.-])${ADMIN_MENU_ROLE_COOKIE}(?![\\w/-])`);
+const MODULE_PATH = /(\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)(["'`])[^"'`]*\2/g;
+
+/**
+ * The cookie name as written in a string, a template or a regular expression
+ * (`/admin-menu-role=([^;]*)/`, `/\badmin-menu-role=/`). A longer name
+ * (`admin-menu-role-guard`) is not the cookie. A name built at run time
+ * (`"admin-menu-" + "role"`) is not seen.
+ */
+const COOKIE_NAME = new RegExp(
+  `(?:(?<=\\\\b)|(?<![\\w.$-]))${ADMIN_MENU_ROLE_COOKIE}(?![\\w-])`,
+);
+
+function namesCookie(code: string): boolean {
+  return COOKIE_NAME.test(code.replace(MODULE_PATH, "$1$2$2"));
+}
 
 /** Tracked files only, so an untracked probe needs `git add -N` to be seen. */
 function trackedSourceFiles(): string[] {
@@ -217,7 +230,7 @@ function touchesMenuRole(file: string): boolean {
     !source.includes(path.basename(READER, ".ts"))
   ) return false;
   const code = stripComments(source);
-  if (code.includes("ADMIN_MENU_ROLE_COOKIE") || COOKIE_NAME.test(code)) return true;
+  if (code.includes("ADMIN_MENU_ROLE_COOKIE") || namesCookie(code)) return true;
   return specifiers(code).some((specifier) => {
     const resolved = resolveSpecifier(absolute, specifier);
     return resolved === SWITCHER || resolved === READER;
@@ -230,18 +243,22 @@ describe("the cookie-name match", () => {
     "const name = 'admin-menu-role';",
     "header.includes(`admin-menu-role=`)",
     String.raw`const re = /(?:^|;\s*)admin-menu-role=([^;]*)/;`,
+    String.raw`const role = raw.match(/admin-menu-role=([^;]*)/)?.[1];`,
+    String.raw`const role = /\badmin-menu-role=([^;]*)/.exec(raw)?.[1];`,
   ])("flags %s", (code) => {
-    expect(COOKIE_NAME.test(code)).toBe(true);
+    expect(namesCookie(code)).toBe(true);
   });
 
   it.each([
     `import { x } from "@/lib/admin-menu-role";`,
     `import { x } from "./admin-menu-role";`,
     `import("../lib/admin-menu-role.ts")`,
+    `export { x } from "./admin-menu-role";`,
+    `const m = require("./admin-menu-role");`,
     `import "admin-menu-role-guard";`,
     "const key = ADMIN_MENU_ROLE_COOKIE;",
   ])("ignores %s", (code) => {
-    expect(COOKIE_NAME.test(code)).toBe(false);
+    expect(namesCookie(code)).toBe(false);
   });
 });
 
