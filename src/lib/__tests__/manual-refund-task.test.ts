@@ -2241,9 +2241,11 @@ describe("#3032 - routing a confirmed review amount through canonical settlement
       })
     );
     expect(result.stripeRefundId).toBe("re_test");
-    expect(mocks.markEditFinancialReviewRefundRecoverySucceeded).toHaveBeenCalledWith(
-      { idempotencyKey: "edit_financial_review_refund_recovery_task-1", sentPlan: [{ paymentTransactionId: "txn-1", amountCents: 7300 }] }
-    );
+    // ALP-1012: each slice marked with the refund that made it, in the close's own compare-and-set.
+    expect(mocks.markEditFinancialReviewRefundRecoverySucceeded).toHaveBeenCalledWith({
+      idempotencyKey: "edit_financial_review_refund_recovery_task-1", sentPlan: [{ paymentTransactionId: "txn-1", amountCents: 7300 }],
+      madeBy: [expect.objectContaining({ refundId: "re_test" })], store: expect.anything(),
+    });
     expect(mocks.recordBookingEvent).toHaveBeenCalledWith(
       expect.objectContaining({
         type: BookingEventType.REFUNDED,
