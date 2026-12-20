@@ -458,15 +458,16 @@ export function operationWindowTakes(
  * (`operationWindowTakes`: made by Stripe no earlier than it was raised and,
  * once it closed, no later than its close). A refund made BEFORE an operation
  * was raised is never its: every writer that raises one after a partial
- * inline refund carries only the remainder, or marks what was made. The
- * appeal, the cancellation and a booking edit persist their plan before Stripe
- * is asked and mark every made slice with its refund, on close and on the
- * runner's success (`settlePrePersistedCardRefundRow`, ALP-921, ALP-1006), as
- * an equal appeal's row can be raised while their refund is in flight. The
- * edit review, duplicate capture, capacity race and late-capture approval do
- * not yet (ALP-1012): theirs are marked beside a refusal, on a failure's re-send,
- * by a runner attempt that throws partway, or by the resend preflight finding a
- * refund made under the slice's key (#4102, #4312).
+ * inline refund carries only the remainder, or marks what was made. All seven
+ * pre-persisted doors - the appeal, the cancellation, a booking edit, the edit
+ * financial review, the duplicate capture, the capacity race and the
+ * treasurer-approved late capture - persist their plan before Stripe is asked
+ * and mark every made slice with its refund, on close and on the runner's
+ * success (`settlePrePersistedCardRefundRow`, `SETTLED_PRE_PERSISTED_DOORS`;
+ * ALP-921, ALP-1006, ALP-1012), as an equal appeal's row can be raised while
+ * their refund is in flight. Other rows' slices are marked beside a refusal, on
+ * a failure's re-send, by a runner attempt that throws partway, or by the
+ * resend preflight finding a refund made under the slice's key (#4102, #4312).
  *
  * A MARKED SLICE (`madeRefundId`, #4083, #4102) is filled first, by the
  * recorded refund with exactly that Stripe id, whenever Stripe made it - a

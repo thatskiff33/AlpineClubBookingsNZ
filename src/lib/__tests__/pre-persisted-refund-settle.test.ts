@@ -1,9 +1,10 @@
-// ALP-1006 (`INV-PAY-130`, `INV-SSOT`): the one settle of a pre-persisted door's card refund row after its inline
-// attempt - the appeal's, the cancellation's and the booking edit's. Closed only when every slice was made, only on
+// ALP-1006, ALP-1012 (`INV-PAY-130`, `INV-SSOT`): the one settle of a pre-persisted door's card refund row after its
+// inline attempt - every pre-persisted door's. Closed only when every slice was made, only on
 // the plan sent, each slice marked with the refund that made it; a refusal or a throw leaves it owed, with the slices
 // made before a throw marked and the error recorded. The writes themselves are the shared pre-persisted helpers'
 // (`pre-persisted-refund-close.test.ts`, `pre-persisted-card-refund-refusal.test.ts`); the doors' whole paths run on
-// PostgreSQL in `appeal-card-refund-in-flight-cap.realdb.test.ts` and `door-card-refund-attribution.realdb.test.ts`.
+// PostgreSQL in `appeal-card-refund-in-flight-cap.realdb.test.ts`, `door-card-refund-attribution.realdb.test.ts` and
+// `door-card-refund-attribution-more.realdb.test.ts`.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const helpers = vi.hoisted(() => ({
@@ -31,18 +32,18 @@ vi.mock("@/lib/pre-persisted-refund-close", async (importOriginal) => ({
 import {
   buildBookingCancellationRefundIdempotencyKey,
   buildBookingModificationRefundRecoveryIdempotencyKey,
+  buildCapacityClaimFailedRefundRecoveryIdempotencyKey,
+  buildDuplicateCaptureRefundRecoveryIdempotencyKey,
+  buildEditFinancialReviewRefundRecoveryIdempotencyKey,
+  buildLateCaptureApprovalRefundRecoveryIdempotencyKey,
+  buildPaymentIntentCancelRecoveryIdempotencyKey,
   buildRefundRequestRefundRecoveryIdempotencyKey,
 } from "@/lib/payment-recovery-keys";
 import logger from "@/lib/logger";
-import { settlePrePersistedCardRefundRow } from "@/lib/pre-persisted-refund-settle";
+import { inlineCardRefundFailure, settlePrePersistedCardRefundRow } from "@/lib/pre-persisted-refund-settle";
 import { settleRefundRequestCardRefundRow } from "@/lib/refund-request-card-refund";
-import {
-  isSettledPrePersistedDoorKey,
-  type RefundAttempt,
-  RefusedCardRefundError,
-  SETTLED_PRE_PERSISTED_DOORS,
-  type SettledPrePersistedDoor,
-} from "@/lib/refused-card-refund-retry";
+import { type RefundAttempt, RefusedCardRefundError } from "@/lib/refused-card-refund-retry";
+import { isSettledPrePersistedDoorKey, SETTLED_PRE_PERSISTED_DOORS, type SettledPrePersistedDoor } from "@/lib/settled-pre-persisted-doors";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 const a = { paymentTransactionId: "txn_a", amountCents: 3000 };
@@ -62,7 +63,7 @@ beforeEach(() => {
 
 describe("settlePrePersistedCardRefundRow", () => {
   it("every slice made: the row is closed on the plan sent, each slice marked, and nothing else is written", async () => {
-    expect(await settle({ refunds: [made(a), made(b)] }, { context: { paymentId: "pay_1" } })).toEqual({ outcome: "made", closed: true });
+    expect(await settle({ refunds: [made(a), made(b)] }, { context: { paymentId: "pay_1" } })).toEqual({ outcome: "made", closed: true, refundId: "re_txn_a" });
 
     expect(helpers.closeDoorRow).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ door: "cancellation", idempotencyKey: key, bookingId: "booking_1", amountCents: 5000, refundId: "re_txn_a", paymentIntentId: "pi_1", context: { paymentId: "pay_1" } }),
@@ -81,7 +82,7 @@ describe("settlePrePersistedCardRefundRow", () => {
     const closeRow = vi.fn(async () => ({ count: 0 }));
     const close = vi.fn(async (write: (store: never) => Promise<boolean>) => write(tx as never));
 
-    expect(await settle({ refunds: [made(a), made(b)] }, { closeRow, close, amountCents: 4900 })).toEqual({ outcome: "made", closed: false });
+    expect(await settle({ refunds: [made(a), made(b)] }, { closeRow, close, amountCents: 4900 })).toEqual({ outcome: "made", closed: false, refundId: "re_txn_a" });
 
     expect(close).toHaveBeenCalledOnce();
     expect(closeRow).toHaveBeenCalledExactlyOnceWith({ idempotencyKey: key, sentPlan: plan, madeBy: [made(a), made(b)], store: tx });
@@ -115,7 +116,7 @@ describe("settlePrePersistedCardRefundRow", () => {
   it("a throw with nothing refused: the slices made before it are marked and the error recorded; never closed", async () => {
     const error = new Error("stripe down");
 
-    expect(await settle({ error })).toEqual({ outcome: "threw" });
+    expect(await settle({ error })).toEqual({ outcome: "threw", error, refused: null, message: "stripe down" });
 
     // MUTATION: dropping the `!refused` guard re-plans a row the refusal just moved a second time.
     expect(helpers.markAttempt).toHaveBeenCalledExactlyOnceWith({ bookingId: "booking_1", idempotencyKey: key, plan, error });
@@ -125,9 +126,12 @@ describe("settlePrePersistedCardRefundRow", () => {
   });
 
   it("a throw after a refusal: the refusal's re-plan stands, nothing is marked over it, the error is recorded", async () => {
-    helpers.keepRefused.mockResolvedValue(new RefusedCardRefundError("refused", true));
+    const refused = new RefusedCardRefundError("refused", true);
+    helpers.keepRefused.mockResolvedValue(refused);
+    const error = new Error("timed out");
 
-    await settle({ error: new Error("timed out") });
+    // ALP-1012: the door reads what threw and the refusal before it from the outcome.
+    expect(await settle({ error })).toEqual({ outcome: "threw", error, refused, message: "timed out" });
 
     expect(helpers.markAttempt).not.toHaveBeenCalled();
     expect(helpers.recordError).toHaveBeenCalledExactlyOnceWith({ idempotencyKey: key, message: "timed out" });
@@ -137,7 +141,7 @@ describe("settlePrePersistedCardRefundRow", () => {
   it("a failed error record is logged, and the settle still says the attempt threw", async () => {
     helpers.recordError.mockRejectedValueOnce(new Error("database gone"));
 
-    expect(await settle({ error: new Error("stripe down") })).toEqual({ outcome: "threw" });
+    expect(await settle({ error: new Error("stripe down") })).toMatchObject({ outcome: "threw" });
     expect(helpers.logError).toHaveBeenCalledWith(expect.objectContaining({ idempotencyKey: key }), expect.stringContaining("inline card refund failure"));
   });
 
@@ -157,6 +161,58 @@ describe("settlePrePersistedCardRefundRow", () => {
     },
   );
 
+  // ALP-1012: the options the four doors moved onto the settle need, each defaulting to what the first three do.
+  it("MUTATION: `untouchedOnly` (the late capture) closes only a row no worker has touched; omitted, the close is plan-fenced only", async () => {
+    await settle({ refunds: [made(a), made(b)] }, { untouchedOnly: true });
+    expect(helpers.closeRow).toHaveBeenCalledExactlyOnceWith({ idempotencyKey: key, sentPlan: plan, madeBy: [made(a), made(b)], store: root, untouchedOnly: true });
+
+    helpers.closeRow.mockClear();
+    await settle({ refunds: [made(a), made(b)] });
+    expect(helpers.closeRow).toHaveBeenCalledExactlyOnceWith({ idempotencyKey: key, sentPlan: plan, madeBy: [made(a), made(b)], store: root });
+  });
+
+  it("MUTATION: `alertOfficers: false` (a door that raises its own failure alert) reaches the refusal's re-plan; omitted, the re-plan alerts", async () => {
+    const attempt = { refunds: [made(a), { ...made(b), status: "failed" }] };
+    await settle(attempt, { alertOfficers: false });
+    expect(helpers.keepRefused).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ alertOfficers: false }));
+
+    helpers.keepRefused.mockClear();
+    await settle(attempt);
+    expect(helpers.keepRefused).toHaveBeenCalledExactlyOnceWith(expect.not.objectContaining({ alertOfficers: false }));
+  });
+
+  it("MUTATION: `refusalBeforeThrowInMessage` (the capacity race) records the refusal ahead of the throw, as one message", async () => {
+    const refused = new RefusedCardRefundError("Stripe refused $20.00.", true);
+    helpers.keepRefused.mockResolvedValue(refused);
+    const recordInlineError = vi.fn(async () => undefined);
+    const error = new Error("timed out");
+
+    expect(await settle({ error }, { recordInlineError, refusalBeforeThrowInMessage: true })).toEqual({
+      outcome: "threw", error, refused, message: "Stripe refused $20.00. timed out",
+    });
+    expect(recordInlineError).toHaveBeenCalledExactlyOnceWith("Stripe refused $20.00. timed out");
+
+    // With no refusal before it, only the throw's own message.
+    helpers.keepRefused.mockResolvedValue(null);
+    recordInlineError.mockClear();
+    await settle({ error }, { recordInlineError, refusalBeforeThrowInMessage: true });
+    expect(recordInlineError).toHaveBeenCalledExactlyOnceWith("timed out");
+  });
+
+  it("MUTATION: the lost-close alert names the door's own capture when the door names it (the capacity race's plan may lead with another)", async () => {
+    await settle({ refunds: [made(a), made(b)] }, { paymentIntentId: "pi_arriving" });
+    expect(helpers.closeDoorRow).toHaveBeenCalledWith(expect.objectContaining({ paymentIntentId: "pi_arriving", refundId: "re_txn_a" }), expect.any(Function));
+  });
+
+  it("the door's failure: what the attempt threw, else the refusal kept owed, else nothing (made, or no answer)", async () => {
+    const error = new Error("stripe down");
+    const refused = new RefusedCardRefundError("refused", true);
+    expect(inlineCardRefundFailure({ error }, { outcome: "threw", error, refused, message: "stripe down" })).toBe(error);
+    expect(inlineCardRefundFailure({ refunds: [made(a)] }, { outcome: "refused", refused })).toBe(refused);
+    expect(inlineCardRefundFailure({ refunds: [made(a)] }, { outcome: "made", closed: true, refundId: "re_txn_a" })).toBeNull();
+    expect(inlineCardRefundFailure({ refunds: [] }, { outcome: "unsettled" })).toBeNull();
+  });
+
   it("never throws: a write that fails leaves the row open for the runner's replay", async () => {
     helpers.keepRefused.mockRejectedValue(new Error("database gone"));
 
@@ -168,19 +224,24 @@ describe("settlePrePersistedCardRefundRow", () => {
 // ALP-1006 fix round: the door's close marks because of `door`, the runner marks because the row's key starts with a
 // settled door's prefix. The settle takes the id the door's key is built from, never a key, and builds the key with
 // that door's own builder - so a door cannot close a row under another door's (or no settled door's) prefix, which
-// the runner would then close unmarked.
+// the runner would then close unmarked. ALP-1012: the key is byte for byte the one the door's enqueue wrote with its
+// builder in `payment-recovery-keys.ts` - for the doors keyed by booking and intent, in the builder's own order.
 describe("the settle builds each door's row key with the door's own builder", () => {
-  const builders: Record<SettledPrePersistedDoor, (id: string) => string> = {
-    "refund-request": buildRefundRequestRefundRecoveryIdempotencyKey,
-    cancellation: buildBookingCancellationRefundIdempotencyKey,
-    "booking-modification": buildBookingModificationRefundRecoveryIdempotencyKey,
+  const builders: Record<SettledPrePersistedDoor, (rowKeyOf: string, bookingId: string) => string> = {
+    "refund-request": (requestId) => buildRefundRequestRefundRecoveryIdempotencyKey(requestId),
+    cancellation: (bookingId) => buildBookingCancellationRefundIdempotencyKey(bookingId),
+    "booking-modification": (modificationId) => buildBookingModificationRefundRecoveryIdempotencyKey(modificationId),
+    "edit-review": (taskId) => buildEditFinancialReviewRefundRecoveryIdempotencyKey(taskId),
+    "duplicate-capture": (paymentIntentId, bookingId) => buildDuplicateCaptureRefundRecoveryIdempotencyKey(bookingId, paymentIntentId),
+    "capacity-race": (paymentIntentId, bookingId) => buildCapacityClaimFailedRefundRecoveryIdempotencyKey(bookingId, paymentIntentId),
+    "late-capture-approval": (paymentIntentId) => buildLateCaptureApprovalRefundRecoveryIdempotencyKey(paymentIntentId),
   };
 
   it.each(Object.keys(builders) as SettledPrePersistedDoor[])("MUTATION: %s - the key closed is the door's own, and one the runner marks", async (door) => {
     await settle({ refunds: [made(a), made(b)] }, { door, rowKeyOf: "row_1" });
 
-    const built = builders[door]("row_1");
-    expect(SETTLED_PRE_PERSISTED_DOORS[door].rowKey("row_1")).toBe(built);
+    const built = builders[door]("row_1", "booking_1");
+    expect(SETTLED_PRE_PERSISTED_DOORS[door].rowKey("row_1", "booking_1")).toBe(built);
     expect(built.startsWith(SETTLED_PRE_PERSISTED_DOORS[door].prefix)).toBe(true);
     expect(isSettledPrePersistedDoorKey(built)).toBe(true);
     expect(helpers.closeDoorRow).toHaveBeenCalledWith(expect.objectContaining({ door, idempotencyKey: built }), expect.any(Function));
@@ -190,7 +251,8 @@ describe("the settle builds each door's row key with the door's own builder", ()
   it("a key cannot be handed to the settle: only the id its door's builder takes", () => {
     // @ts-expect-error - the settle builds the key; a door cannot pass one under another prefix.
     void (() => settlePrePersistedCardRefundRow({ door: "cancellation", bookingId: "b", idempotencyKey: "duplicate_capture_b_pi", plan, attempt: { refunds: [] }, format: CLUB_FORMAT_TEST }));
-    expect(isSettledPrePersistedDoorKey("duplicate_capture_b_pi")).toBe(false);
+    // ALP-1012: every pre-persisted door is settled; a recovery row of no door's (cancelling an intent) is not.
+    expect(isSettledPrePersistedDoorKey(buildPaymentIntentCancelRecoveryIdempotencyKey("txn_1", "pi_1"))).toBe(false);
   });
 });
 
