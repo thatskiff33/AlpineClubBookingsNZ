@@ -845,7 +845,7 @@ export async function settleGroupBookingOnOrganiserCancel(
     // claims by owner and lodge and every joiner is a different owner, so the
     // organiser's own drain in `booking-cancel.ts` cannot reach them. It never
     // throws, and the cron sweep remains the authority on completion.
-    await settleHostingCoverageAfterCommit({ bookingId: child.id });
+    await settleHostingCoverageAfterCommit({ bookingId: child.id, yearEndMonth });
   }
   } finally {
     // Outside every transaction; a task only a committed claim wrote; any unsent alert, so a crashed run's is retried.

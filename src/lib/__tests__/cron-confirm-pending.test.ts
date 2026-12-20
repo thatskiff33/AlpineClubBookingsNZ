@@ -1527,6 +1527,8 @@ describe("Cron: Confirm Pending Bookings", () => {
     expect(mockEnqueueOwnHostingCoverage.mock.invocationCallOrder[0]).toBeLessThan(
       mockSettleHostingCoverage.mock.invocationCallOrder[0],
     );
+    // #5604: the cycle's drain dates seasons under the year-end this run resolved.
+    expect(mockSettleHostingCoverage).toHaveBeenCalledWith({ limit: 25, yearEndMonth: 6 });
     expect(mockSendBumpedEmail).not.toHaveBeenCalled();
   });
 

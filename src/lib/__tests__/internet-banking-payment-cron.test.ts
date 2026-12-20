@@ -1027,6 +1027,7 @@ describe("releaseExpiredInternetBankingHolds adult-member hosting (#3209)", () =
     // transaction that can still roll back.
     expect(mocks.settleHostingCoverageAfterCommit).toHaveBeenCalledWith({
       bookingId: "booking_ib_1",
+      yearEndMonth: 6,
     });
   });
 

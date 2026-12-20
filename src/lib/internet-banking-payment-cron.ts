@@ -601,7 +601,7 @@ export async function releaseExpiredInternetBankingHolds(
     // resolve the incident, and notify the owner once. Never throws (it logs and
     // returns EMPTY), so a failing drain cannot fail a release that has already
     // committed, and the cron sweep remains the authority on completion.
-    await settleHostingCoverageAfterCommit({ bookingId: payment.bookingId });
+    await settleHostingCoverageAfterCommit({ bookingId: payment.bookingId, yearEndMonth });
   }
 
   return result;
