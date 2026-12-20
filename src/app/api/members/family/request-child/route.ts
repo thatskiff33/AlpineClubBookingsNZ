@@ -15,7 +15,7 @@ import { parseJsonRequestBody } from "@/lib/api-json";
 import { familyChildRequestSchema } from "@/lib/family-group-request-schemas";
 import { connectionJson } from "@/lib/mcp-connection-request";
 import { FAMILY_REQUEST_SUBMITTED_CONNECTION_SHAPE } from "@/lib/connection-shapes";
-import { clubCurrentSeasonYear } from "@/lib/financial-year-server";
+import { clubCurrentSeason } from "@/lib/financial-year-server";
 
 /**
  * POST /api/members/family/request-child
@@ -67,10 +67,8 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const ageTier = await computeAgeTier(
-    childDob,
-    getSeasonStartDate(await clubCurrentSeasonYear(await clubTimeZone())),
-  );
+  const { seasonYear, yearEndMonth } = await clubCurrentSeason(await clubTimeZone());
+  const ageTier = await computeAgeTier(childDob, getSeasonStartDate(seasonYear, yearEndMonth));
   if (ageTier === "ADULT") {
     return NextResponse.json(
       { error: "Use the same-email adult request flow for adult members" },

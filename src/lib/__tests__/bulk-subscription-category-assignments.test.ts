@@ -216,6 +216,7 @@ async function preview(db: any, ids: string[], subscriptionCategoryId: string | 
   return previewBulkSubscriptionCategory({
     ids,
     seasonYear: SEASON,
+    yearEndMonth: 3,
     subscriptionCategoryId,
     now: NOW,
     clubCurrentSeasonYear: SEASON,

@@ -313,9 +313,10 @@ choice of whether it is prorated for a mid-year joiner.
   which printed a season name contradicting the season year beside it for any
   club whose year does not end in March.
   **The year-end is resolved and passed explicitly at every one of these sites,
-  never defaulted.** `seasonYearsLabel` defaults it to a process cache that only
-  request paths seed, so a background worker — the Xero outbox, which is what
-  mints these invoices — would silently answer March.
+  never defaulted.** `seasonYearsLabel(seasonYear, yearEndMonth)` takes it as a
+  required argument: a process cache that only some paths seed would let a
+  background worker — the Xero outbox, which is what mints these invoices —
+  silently answer March.
   `buildComponentLineDescription` therefore **requires** the year-end, making an
   unstated one a compile error. An existing charge is unaffected either way: its
   line text is a persisted column (`MembershipSubscriptionChargeComponent.description`),

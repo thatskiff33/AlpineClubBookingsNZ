@@ -192,7 +192,7 @@ describe("the sweep's subject always carries the club's time zone (round 2, F4)"
 
 describe("the settle's last write (owePaidConfirmationAfterFreshClaim)", () => {
   const card = (owesPaidConfirmation?: boolean) =>
-    ({ kind: "stripe", paymentIntentId: "pi_1", amountCents: 100, paymentMethodId: null, format: CLUB_FORMAT_TEST, owesPaidConfirmation }) as const;
+    ({ kind: "stripe", yearEndMonth: 3, paymentIntentId: "pi_1", amountCents: 100, paymentMethodId: null, format: CLUB_FORMAT_TEST, owesPaidConfirmation }) as const;
   // #5470: the settled intent's attempt row, read for an officer's "do not notify".
   const attemptRow = vi.fn(async (): Promise<{ paidConfirmationWithheld: boolean } | null> => ({ paidConfirmationWithheld: false }));
   const tx = () => ({ owedNotice: owed.store.delegate, paymentTransaction: { findUnique: attemptRow } }) as never;

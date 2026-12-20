@@ -187,7 +187,7 @@ export async function POST(
     bookingOwner(booking).memberId !== null &&
     (await requiresPaidSubscriptionForMemberForBooking(prisma, {
       memberId: bookingOwner(booking).memberId as string,
-      seasonYear,
+      seasonYear, yearEndMonth,
     }))
   ) {
     const paidSub = await prisma.memberSubscription.findFirst({
@@ -213,7 +213,7 @@ export async function POST(
     const nonMemberPricing = await evaluateNonMemberPricingRequirements(prisma, {
       mode: subscriptionLockoutMode,
       lodgeId: booking.lodgeId ?? (await getDefaultLodgeId(prisma)),
-      seasonYear,
+      seasonYear, yearEndMonth,
       checkIn: booking.checkIn,
       checkOut: booking.checkOut,
       // Owner decision, 3 Aug 2026: the requirement follows an unfinancial member
@@ -342,7 +342,7 @@ export async function POST(
     // actor, and the throw rolls the whole claim back — the status flip, the $0
     // payment and the bed allocations — leaving the draft exactly as it was so they
     // can fix the party or ask an officer.
-    await reconcileAdultMemberHostingReviewWithSiblings(id, tx, {
+    await reconcileAdultMemberHostingReviewWithSiblings(id, tx, { yearEndMonth,
       ...hostingCoverageActorOptions({
         // #3232: confirming a draft does not move its stay, so there is no
         // vacated window for the dependent fan-out to also look at.
@@ -387,7 +387,7 @@ export async function POST(
   }
 
   // #2576 §7/§9: drain what the confirmation queued, now that it has committed.
-  await settleHostingCoverageAfterCommit({ bookingId: id });
+  await settleHostingCoverageAfterCommit({ bookingId: id, yearEndMonth });
 
   // Fire-and-forget: confirmation email + Xero invoice
   sendBookingConfirmedEmail(

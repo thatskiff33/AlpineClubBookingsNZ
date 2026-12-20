@@ -75,6 +75,7 @@ function project(booking: ReturnType<typeof cancelledMarkedPaid>, viewer = OFFIC
     // #3991: the page's one read of what is owed. No credit or fee is applied
     // to these bookings, so it is the price; the retained line does not read it.
     amountOwed: { owedCents: booking.finalPriceCents, dueCents: booking.finalPriceCents, appliedCreditCents: 0 },
+    narrativeState: "cancelled_post_payment",
   });
 }
 

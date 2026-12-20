@@ -115,6 +115,8 @@ export function hasNotRequiredRowBillingNote(input: {
   };
   seasonRow: SeasonRowState | null | undefined;
   seasonYear: number;
+  /** The club's resolved year-end month, which dates `seasonYear` (#5604). */
+  yearEndMonth: number;
   /** The club's today: the day "Age today" reads the member's age on. */
   today: CalendarDate;
   ageTierSettings: AgeTierSettingData[];
@@ -127,6 +129,7 @@ export function hasNotRequiredRowBillingNote(input: {
     member: input.member,
     seasonRowStatus: input.seasonRow?.status,
     seasonYear: input.seasonYear,
+    yearEndMonth: input.yearEndMonth,
     asOf: input.today,
     rule: liabilityRuleFor(ADMIN_LIST_LIABILITY_SIDE, input.liabilitySettings),
     ageTierSettings: input.ageTierSettings,

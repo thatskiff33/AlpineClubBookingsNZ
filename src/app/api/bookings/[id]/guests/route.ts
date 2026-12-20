@@ -488,7 +488,7 @@ export async function POST(
         const nonMemberPricing = await evaluateNonMemberPricingRequirements(tx, {
           mode: subscriptionLockoutMode,
           lodgeId: bookingLodgeId,
-          seasonYear,
+          seasonYear, yearEndMonth,
           checkIn: booking.checkIn,
           checkOut: booking.checkOut,
           // Owner decision, 3 Aug 2026: an unfinancial owner triggers the
@@ -620,7 +620,7 @@ export async function POST(
           // already on the booking keeps its locked nightly prices either way
           // (#1036, INV-MOD-005).
           groupDiscount: toEditTimeGroupDiscountConfig(groupDiscountSetting),
-          seasonYear,
+          seasonYear, yearEndMonth,
           // #2543 — the mode this request already resolved. This call runs inside
           // the transaction holding the per-lodge capacity lock, so being handed
           // the mode also removes a second pooled connection from under the lock.
@@ -1000,7 +1000,7 @@ export async function POST(
       // take exact-night cover away from another booking on this account (a night
       // range that shifts, an adult member whose row is replaced). The disposition
       // travels with the actor.
-      await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, {
+      await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth,
           ...hostingCoverageActorOptions({
             // #3232: a guest change moves nobody's dates, so no vacated window.
             vacatedRange: null,

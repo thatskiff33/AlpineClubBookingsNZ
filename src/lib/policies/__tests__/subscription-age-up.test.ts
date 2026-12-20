@@ -40,6 +40,7 @@ function event(input: {
     dateOfBirth: input.dateOfBirth ? date(input.dateOfBirth) : null,
     joinedDate: input.joinedDate ? date(input.joinedDate) : null,
     seasonYear: input.seasonYear ?? 2026,
+    yearEndMonth: 3,
     asOf: day(input.asOf ?? "2027-03-31"),
     rule: liabilityRuleFor("billing", input.settings ?? AGE_TODAY),
     subscriptionBehavior: input.subscriptionBehavior ?? "BASED_ON_AGE_TIER",
@@ -55,7 +56,7 @@ describe("part-season months and cents (#5190 PR 3, INV-MONEY-051)", () => {
     ["2027-01-31", 3],
     ["2027-03-31", 1],
   ] as const)("an age-up on %s covers %i whole months, its own month included", (from, months) => {
-    expect(remainingSeasonMonthsInclusive(2026, day(from))).toBe(months);
+    expect(remainingSeasonMonthsInclusive(2026, day(from), 3)).toBe(months);
   });
 
   it("rounds a part-season amount half-up to the cent", () => {
@@ -160,6 +161,7 @@ describe("resolveAgeUpPart (#5190 PR 3)", () => {
       dateOfBirth: date(dateOfBirth),
       joinedDate: null,
       seasonYear: 2026,
+      yearEndMonth: 3,
       asOf: day("2027-03-31"),
       rule,
       subscriptionBehavior: "BASED_ON_AGE_TIER",

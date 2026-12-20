@@ -51,7 +51,7 @@ import {
   type GroupChildSibling,
 } from "@/lib/booking-ledger-group-child-plan";
 import { bookingAmountOwedCents, isCapturedPaymentStatus } from "@/lib/booking-payment-state";
-import { DUPLICATE_STAY_BOOKING_STATUSES } from "@/lib/booking-status";
+import { isRealStayBookingStatus } from "@/lib/booking-status";
 import { paidByOrganiser, paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 import { organiserPaysForNewJoiner } from "@/lib/group-late-joiner";
 import { deriveBookingAppliedCreditCents } from "@/lib/member-credit";
@@ -153,14 +153,6 @@ export type BookingCashSnapshot = {
   /** The child's group, for an organiser-settled child only; null when it has none. */
   group: GroupChildCashEvidence | null;
 };
-
-/**
- * The statuses whose money this reader answers for: a real stay, live or
- * finished - not cancelled, bumped or a waitlist placeholder. That rule has a
- * home already (ADR-004's `DUPLICATE_STAY_BOOKING_STATUSES`), so it is read
- * there rather than listed again (`INV-SSOT`).
- */
-const COVERS_STATUSES: readonly string[] = DUPLICATE_STAY_BOOKING_STATUSES;
 
 const unknown = (reason: BookingCashUnknownReason): BookingCashCover => ({ kind: "unknown", reason });
 
@@ -304,7 +296,10 @@ function deriveGroupChildCover(snapshot: BookingCashSnapshot): BookingCashCover 
 /** THE answer, from one snapshot (`INV-PAY-159`). Pure. */
 export function deriveBookingCashCover(snapshot: BookingCashSnapshot): BookingCashCover {
   const { booking, payment } = snapshot;
-  if (booking.deletedAt !== null || !COVERS_STATUSES.includes(booking.status)) return unknown("booking-not-live");
+  // The statuses whose money this reader answers for: a real stay, live or
+  // finished, by ADR-004's rule, which the booking narrative also asks
+  // (`isRealStayBookingStatus`, `INV-SSOT`, `INV-PAY-177`).
+  if (booking.deletedAt !== null || !isRealStayBookingStatus(booking.status)) return unknown("booking-not-live");
   if (snapshot.disputedCaptureCents > 0) return unknown("disputed");
   if (booking.organiserSettled && booking.parentBookingId !== null) return deriveGroupChildCover(snapshot);
   const problem = payment ? paymentEvidenceProblem(payment, booking) : null;

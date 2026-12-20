@@ -37,10 +37,21 @@ vi.mock("@/lib/xero-invoicing-guard", () =>
   import("@/lib/__tests__/helpers/xero-invoicing-guard-mock"),
 );
 vi.mock("server-only", () => ({}));
+// #5604: a June club whose year-end resolves WITHOUT reseeding the process
+// cache, which stays at March, as on a worker that has resolved nothing.
+const juneYearEnd = vi.hoisted(() => ({ on: false }));
+vi.mock("@/lib/financial-year-server", async (importOriginal) => {
+  const actual = (await importOriginal()) as typeof import("@/lib/financial-year-server");
+  return {
+    ...actual,
+    clubCurrentSeason: async (...args: Parameters<typeof actual.clubCurrentSeason>) =>
+      juneYearEnd.on ? { seasonYear: 2026, yearEndMonth: 6 } : actual.clubCurrentSeason(...args),
+  };
+});
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
-vi.mock("@/lib/age-tier", () => ({
+vi.mock("@/lib/age-tier", async () => ({
   computeAgeTier: vi.fn().mockResolvedValue("ADULT"),
-  getSeasonStartDate: vi.fn().mockReturnValue(new Date("2026-04-01T00:00:00.000Z")),
+  getSeasonStartDate: vi.fn((await import("@/lib/policies/age-tier")).getSeasonStartDate),
 }));
 vi.mock("@/lib/email", () => emailMock);
 vi.mock("@/lib/xero-token-store", () => ({ isXeroConnected: xeroMock.isXeroConnected }));
@@ -57,6 +68,7 @@ vi.mock("@/lib/logger", () => ({ default: { info: vi.fn(), warn: vi.fn(), error:
 
 import { approveMemberApplication } from "@/lib/nomination";
 import { buildApprovalMappingPreview } from "@/lib/member-application-mapping";
+import { getSeasonStartDate } from "@/lib/age-tier";
 
 const APPLICANT_MAP = {
   applicant: { mode: "MAP" as const, memberId: "member-x" },
@@ -266,6 +278,7 @@ async function tokenFor(
     applicationId: "app-1",
     personDecisions: personDecisions as never,
     seasonYear: 2026,
+    yearEndMonth: 3,
     actor,
   });
   return (result.body as { preview: { previewToken: string } }).preview.previewToken;
@@ -316,6 +329,37 @@ describe("applicant MAP — promotion path (canLogin:false -> true)", () => {
       memberIds: ["member-x"],
       approvedByMemberId: "admin-1",
     });
+  });
+});
+
+describe("the approval's season start is the club's resolved one (#5604)", () => {
+  it("dates the applicant's tier from a June club's July season, not the cached March", async () => {
+    juneYearEnd.on = true;
+    try {
+      const targets = [targetRow({ canLogin: false })];
+      prismaMock.memberApplication.findUnique.mockResolvedValue(applicationRow() as never);
+      prismaMock.member.findMany.mockImplementation(findManyFor(targets));
+      prismaMock.member.findFirst.mockResolvedValue(null as never);
+      const preview = await buildApprovalMappingPreview({
+        applicationId: "app-1",
+        personDecisions: APPLICANT_MAP as never,
+        seasonYear: 2026,
+        yearEndMonth: 6,
+        actor: { id: "admin-1", isFullAdmin: true },
+      });
+      const token = (preview.body as { preview: { previewToken: string } }).preview.previewToken;
+
+      prismaMock.memberApplication.findUnique.mockResolvedValue(applicationRow() as never);
+      const { tx } = makeTx({ targets, loginHolder: null });
+      prismaMock.$transaction.mockImplementation(async (cb: any) => cb(tx));
+      await approveMemberApplication("app-1", "admin-1", null, null, undefined, APPLICANT_MAP, token);
+
+      expect(getSeasonStartDate).toHaveBeenCalledWith(2026, 6);
+      expect(getSeasonStartDate).toHaveReturnedWith(new Date("2026-07-01T00:00:00.000Z"));
+      expect(getSeasonStartDate).not.toHaveBeenCalledWith(2026, 3);
+    } finally {
+      juneYearEnd.on = false;
+    }
   });
 });
 
@@ -461,6 +505,7 @@ describe("collision BLOCKs enforced at the approve layer (valid token, still ref
       applicationId: "app-1",
       personDecisions: decisions as never,
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: { id: "admin-1", isFullAdmin: true },
     });
     const token = (previewResult.body as { preview: { previewToken: string } }).preview.previewToken;
@@ -880,6 +925,7 @@ describe("family MAP", () => {
       applicationId: "app-1",
       personDecisions: familyDecisions as never,
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: { id: "admin-1", isFullAdmin: true },
     });
     const token = (previewResult.body as { preview: { previewToken: string } }).preview.previewToken;
@@ -934,6 +980,7 @@ describe("family MAP", () => {
       applicationId: "app-1",
       personDecisions: decisions,
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: { id: "admin-1", isFullAdmin: true },
     });
     const token = (preview.body as { preview: { previewToken: string } }).preview

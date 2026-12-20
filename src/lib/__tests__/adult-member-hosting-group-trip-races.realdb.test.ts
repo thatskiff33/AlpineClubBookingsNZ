@@ -490,6 +490,7 @@ let HOSTING_COVERAGE_RETRY_CODE: (typeof import("@/lib/adult-member-hosting-queu
           IDS.organiserBooking,
           tx as never,
           {
+            yearEndMonth: 3,
             dependentCoverage: "ESCALATE",
             coverageActorMemberId: IDS.organiserMember,
             coverageChange: {
@@ -540,6 +541,7 @@ let HOSTING_COVERAGE_RETRY_CODE: (typeof import("@/lib/adult-member-hosting-queu
           IDS.organiserBooking,
           tx as never,
           {
+            yearEndMonth: 3,
             dependentCoverage: "ESCALATE",
             coverageActorMemberId: IDS.organiserMember,
             coverageChange: {
@@ -596,6 +598,7 @@ let HOSTING_COVERAGE_RETRY_CODE: (typeof import("@/lib/adult-member-hosting-queu
           IDS.organiserBooking,
           tx as never,
           {
+            yearEndMonth: 3,
             dependentCoverage: "ESCALATE",
             coverageActorMemberId: IDS.organiserMember,
             coverageChange: {
@@ -644,6 +647,7 @@ let HOSTING_COVERAGE_RETRY_CODE: (typeof import("@/lib/adult-member-hosting-queu
           IDS.organiserBooking,
           tx as never,
           {
+            yearEndMonth: 3,
             dependentCoverage: "ESCALATE",
             coverageActorMemberId: IDS.organiserMember,
             coverageChange: {
@@ -705,6 +709,7 @@ let HOSTING_COVERAGE_RETRY_CODE: (typeof import("@/lib/adult-member-hosting-queu
           IDS.organiserBooking,
           tx as never,
           {
+            yearEndMonth: 3,
             dependentCoverage: "ESCALATE",
             coverageActorMemberId: IDS.organiserMember,
             coverageChange: {

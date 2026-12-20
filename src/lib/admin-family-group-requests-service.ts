@@ -15,7 +15,7 @@ import {
   type AgeTierSettingData,
 } from "@/lib/age-tier";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
-import { clubToday, type CalendarDate } from "@/lib/club-time";
+import { clubToday, type CalendarDate, type ClubTimeZone } from "@/lib/club-time";
 import {
   buildParentLinks,
   matchParentLinkIdForNotification,
@@ -39,7 +39,7 @@ import {
 } from "@/lib/email";
 import { acquireMemberLifecycleLocks } from "@/lib/member-lifecycle-lock";
 import { acquireMemberPartnerLinkLocks } from "@/lib/member-partner-lock";
-import { clubCurrentSeasonYear } from "@/lib/financial-year-server";
+import { clubCurrentSeason } from "@/lib/financial-year-server";
 import {
   MEMBER_PARTNER_RELATIONSHIP_SELECT,
   MEMBER_PARENT_PARTNER_CONFLICT_MESSAGE,
@@ -110,11 +110,9 @@ function getRequestName(request: {
 }
 
 /**
- * `seasonStart` is passed in rather than derived here (CT-4, #2870): resolving
- * the club's current season needs the club's PERSISTED zone, which is a database
- * read, and this function is synchronous and called from a `.map`. The caller
- * reads it once for the whole page, which also stops two rows on one screen
- * being judged against two different seasons.
+ * `seasonStart` is passed in (CT-4, #2870): the club's season needs database
+ * reads and this runs synchronously in a `.map`, so the caller resolves it once
+ * per page, which also stops two rows on one screen judging two seasons.
  */
 function getChildRequestTierMetadata(
   request: { type: string; childDateOfBirth?: Date | null },
@@ -355,13 +353,10 @@ export async function listAdminFamilyGroupRequests(): Promise<JsonRouteResult> {
     orderBy: { createdAt: "asc" },
   });
 
-  // ONE read of the club's PERSISTED zone for the whole list (CT-4, #2870;
-  // #3123), answering both temporal questions this screen asks. An age tier
-  // decides a price band and an age label decides WHICH person a reviewer is
-  // looking at, so every row must be judged against the same season AND the
-  // same day; two reads on one path can straddle club midnight and disagree.
+  // ONE zone read for the list (CT-4, #2870; #3123): a tier decides a price band and an
+  // age label WHICH person a reviewer sees, so every row gets one season and one club day.
   const clubZone = await readClubTimeZoneOutsideRequest();
-  const clubSeasonStart = getSeasonStartDate(await clubCurrentSeasonYear(clubZone));
+  const clubSeasonStart = await clubSeasonStartIn(clubZone);
   const clubDay = clubToday(clubZone);
 
   const mapped = await Promise.all(
@@ -404,6 +399,11 @@ export async function listAdminFamilyGroupRequests(): Promise<JsonRouteResult> {
   );
 
   return jsonResult({ requests: mapped });
+}
+
+async function clubSeasonStartIn(zone: ClubTimeZone): Promise<Date> {
+  const { seasonYear, yearEndMonth } = await clubCurrentSeason(zone);
+  return getSeasonStartDate(seasonYear, yearEndMonth);
 }
 
 async function validateLinkedMemberForRequest(params: {
@@ -652,7 +652,7 @@ export async function reviewAdminFamilyGroupRequest(params: {
         const childRequestTier = getChildRequestTierMetadata(
           request,
           ageTierSettings,
-          getSeasonStartDate(await clubCurrentSeasonYear(await readClubTimeZoneOutsideRequest())),
+          await clubSeasonStartIn(await readClubTimeZoneOutsideRequest()),
         );
         if (
           !childRequestTier.requestedAgeTier ||
@@ -787,7 +787,7 @@ export async function reviewAdminFamilyGroupRequest(params: {
 
         const ageTier = await computeAgeTier(
           request.requestedDateOfBirth,
-          getSeasonStartDate(await clubCurrentSeasonYear(await readClubTimeZoneOutsideRequest()))
+          await clubSeasonStartIn(await readClubTimeZoneOutsideRequest()),
         );
         if (ageTier !== "ADULT") {
           return jsonResult(

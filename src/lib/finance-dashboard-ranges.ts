@@ -8,7 +8,6 @@ import {
   financeDashboardMonthLabel,
   monthStartString,
 } from "@/lib/finance-dashboard-labels";
-import { getFinancialYearEndMonth } from "@/lib/financial-year";
 import { isMonthKey, shiftMonthKey } from "@/lib/finance-monthly-facts";
 import { must } from "@/lib/indexed-access";
 import type { ClubDateFormat } from "@/lib/club-time";
@@ -371,13 +370,14 @@ export function resolvePrimaryFinanceRange(input: {
   today: Date;
   /** REQUIRED — the club's date format, for the range labels (#3566). */
   format: ClubDateFormat;
-  financialYearEndMonth?: number;
+  /** REQUIRED — the club's resolved year-end month, never the process cache (#5604). */
+  financialYearEndMonth: number;
   warnings?: string[];
 }): FinanceDashboardDateWindow {
   const today = input.today;
   const format = input.format;
   const warnings = input.warnings ?? [];
-  const yearEndMonth = input.financialYearEndMonth ?? getFinancialYearEndMonth();
+  const yearEndMonth = input.financialYearEndMonth;
   const currentMonth = monthKeyFromDate(today);
   const lastCompleted = shiftMonthKey(currentMonth, -1);
 
@@ -614,12 +614,12 @@ export function resolveFinanceDashboardSelection(input: {
   /** The club's date format for every label (#3566); required, like `today`. */
   format: ClubDateFormat;
   seasons?: FinanceDashboardSeasonWindow[];
-  financialYearEndMonth?: number;
+  /** REQUIRED — the club's resolved year-end month, never the process cache (#5604). */
+  financialYearEndMonth: number;
 }): FinanceDashboardSelection {
   const warnings: string[] = [];
   const today = input.today;
-  const financialYearEndMonth =
-    input.financialYearEndMonth ?? getFinancialYearEndMonth();
+  const financialYearEndMonth = input.financialYearEndMonth;
   const requestedRange = readParam(input.searchParams, "range");
   const requestedCompare = readParam(input.searchParams, "compare");
   const requestedForward = readParam(input.searchParams, "forward");

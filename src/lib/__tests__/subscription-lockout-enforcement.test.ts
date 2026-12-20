@@ -139,6 +139,7 @@ function evaluate(
   return evaluateNonMemberPricingRequirements(makeDb(members), {
     lodgeId: "lodge-1",
     seasonYear: SEASON,
+    yearEndMonth: 3,
     checkIn: CHECK_IN,
     checkOut: CHECK_OUT,
     participants,
@@ -166,6 +167,7 @@ describe("the mode gate (#2543)", () => {
           mode,
           lodgeId: "lodge-1",
           seasonYear: SEASON,
+          yearEndMonth: 3,
           checkIn: CHECK_IN,
           checkOut: CHECK_OUT,
           participants: participantsFor([UNPAID_ADULT]),
@@ -199,6 +201,7 @@ describe("the mode gate (#2543)", () => {
         mode: "NON_MEMBER_PRICING",
         lodgeId: "lodge-1",
         seasonYear: SEASON,
+        yearEndMonth: 3,
         checkIn: CHECK_IN,
         checkOut: CHECK_OUT,
         participants: participantsFor([UNPAID_ADULT, PAID_ADULT]),
@@ -394,6 +397,7 @@ function evaluateFor(
     bookingOwnerMemberId,
     lodgeId: "lodge-1",
     seasonYear: SEASON,
+    yearEndMonth: 3,
     checkIn: CHECK_IN,
     checkOut: CHECK_OUT,
     participants,
@@ -577,6 +581,7 @@ describe("the paid-up-adult trigger follows the unfinancial member, not only the
       bookingOwnerMemberId: "adult-unpaid",
       lodgeId: "lodge-1",
       seasonYear: SEASON,
+      yearEndMonth: 3,
       checkIn: CHECK_IN,
       checkOut: CHECK_OUT,
       participants: [{ isMember: true, memberId: "adult-paid" }],
@@ -669,6 +674,7 @@ describe("the owner arm changes nothing it was not meant to (#2543)", () => {
           bookingOwnerMemberId: "adult-unpaid",
           lodgeId: "lodge-1",
           seasonYear: SEASON,
+          yearEndMonth: 3,
           checkIn: CHECK_IN,
           checkOut: CHECK_OUT,
           participants: [NON_MEMBER],
@@ -721,6 +727,7 @@ describe("the refusal payload (#2543)", () => {
       mode: "NON_MEMBER_PRICING",
       lodgeId: "lodge-1",
       seasonYear: SEASON,
+      yearEndMonth: 3,
       checkIn: CHECK_IN,
       checkOut: CHECK_OUT,
       participants: [
@@ -890,6 +897,7 @@ describe("evaluateProposedPaidUpAdultPresence (#2543 <-> #2365)", () => {
         checkOut: CHECK_OUT,
         guests: [{ isMember: true, memberId: "adult-unpaid", nights: ["2026-07-04"] }],
         seasonYear: seasonYearOfStoredDate(CHECK_IN, 3),
+        yearEndMonth: 3,
       },
     );
     expect(violation?.reasonCode).toBe("PAID_UP_ADULT_MEMBER_REQUIRED");
@@ -907,6 +915,7 @@ describe("evaluateProposedPaidUpAdultPresence (#2543 <-> #2365)", () => {
           { isMember: true, memberId: "adult-paid" },
         ],
         seasonYear: seasonYearOfStoredDate(CHECK_IN, 3),
+        yearEndMonth: 3,
       }),
     ).resolves.toBeNull();
   });
@@ -920,6 +929,7 @@ describe("evaluateProposedPaidUpAdultPresence (#2543 <-> #2365)", () => {
         checkOut: CHECK_OUT,
         guests: [{ isMember: true, memberId: "adult-unpaid" }],
         seasonYear: seasonYearOfStoredDate(CHECK_IN, 3),
+        yearEndMonth: 3,
       }),
     ).resolves.toBeNull();
   });
@@ -938,6 +948,7 @@ describe("evaluateProposedPaidUpAdultPresence (#2543 <-> #2365)", () => {
         bookingOwnerMemberId: "adult-unpaid",
         guests: [{ isMember: false, memberId: null, nights: ["2026-07-04"] }],
         seasonYear: seasonYearOfStoredDate(CHECK_IN, 3),
+        yearEndMonth: 3,
       },
     );
 
@@ -955,6 +966,7 @@ describe("evaluateProposedPaidUpAdultPresence (#2543 <-> #2365)", () => {
         bookingOwnerMemberId: "adult-paid",
         guests: [{ isMember: false, memberId: null }],
         seasonYear: seasonYearOfStoredDate(CHECK_IN, 3),
+        yearEndMonth: 3,
       }),
     ).resolves.toBeNull();
   });
@@ -979,6 +991,7 @@ describe("evaluateProposedPaidUpAdultPresence (#2543 <-> #2365)", () => {
       checkOut: CHECK_OUT,
       guests: [{ isMember: true, memberId: "adult-unpaid" }],
       seasonYear: seasonYearOfStoredDate(CHECK_IN, 3),
+      yearEndMonth: 3,
     });
     expect(seasonAsked()).toBe(SEASON);
   });
@@ -1000,6 +1013,7 @@ describe("evaluateProposedPaidUpAdultPresence (#2543 <-> #2365)", () => {
         guests: [{ isMember: true, memberId: "adult-unpaid", nights: ["2026-07-04"] }],
         mode: "NON_MEMBER_PRICING",
         seasonYear: seasonYearOfStoredDate(CHECK_IN, 3),
+        yearEndMonth: 3,
       },
     );
     expect(violation?.reasonCode).toBe("PAID_UP_ADULT_MEMBER_REQUIRED");
@@ -1021,6 +1035,7 @@ describe("evaluateProposedPaidUpAdultPresence (#2543 <-> #2365)", () => {
       checkOut: CHECK_OUT,
       guests: [{ isMember: true, memberId: "adult-unpaid" }],
       seasonYear: 2029,
+      yearEndMonth: 3,
     });
     expect(seasonAsked()).toBe(2029);
   });
@@ -1033,6 +1048,7 @@ describe("loadUnpaidSubscriptionMemberIds — the hosting bridge (#2543 <-> #236
       {
         memberIds: ["adult-unpaid", "adult-paid", "child-exempt"],
         seasonYear: SEASON,
+        yearEndMonth: 3,
       },
     );
     expect([...unpaid]).toEqual(["adult-unpaid"]);
@@ -1044,7 +1060,7 @@ describe("loadUnpaidSubscriptionMemberIds — the hosting bridge (#2543 <-> #236
       mocks.peekSubscriptionLockoutMode.mockResolvedValue(mode);
       const unpaid = await loadUnpaidSubscriptionMemberIds(
         makeDb([UNPAID_ADULT]),
-        { memberIds: ["adult-unpaid"], seasonYear: SEASON },
+        { memberIds: ["adult-unpaid"], seasonYear: SEASON, yearEndMonth: 3 },
       );
       expect(unpaid.size).toBe(0);
     },
@@ -1054,6 +1070,7 @@ describe("loadUnpaidSubscriptionMemberIds — the hosting bridge (#2543 <-> #236
     const unpaid = await loadUnpaidSubscriptionMemberIds(makeDb([]), {
       memberIds: [null, undefined, "  "],
       seasonYear: SEASON,
+      yearEndMonth: 3,
     });
     expect(unpaid.size).toBe(0);
     expect(mocks.peekSubscriptionLockoutMode).not.toHaveBeenCalled();
@@ -1112,6 +1129,7 @@ describe("the age-tier reader seam (#2376)", () => {
         mode: "NON_MEMBER_PRICING",
         lodgeId: "lodge-1",
         seasonYear: SEASON,
+        yearEndMonth: 3,
         checkIn: CHECK_IN,
         checkOut: CHECK_OUT,
         participants: participantsFor([UNPAID_ADULT]),
@@ -1132,6 +1150,7 @@ describe("the age-tier reader seam (#2376)", () => {
         mode: "NON_MEMBER_PRICING",
         lodgeId: "lodge-1",
         seasonYear: SEASON,
+        yearEndMonth: 3,
         checkIn: CHECK_IN,
         checkOut: CHECK_OUT,
         participants: participantsFor([UNPAID_ADULT]),
@@ -1152,6 +1171,7 @@ describe("the age-tier reader seam (#2376)", () => {
         guests: [{ isMember: true, memberId: "adult-unpaid" }],
         readAgeTierSettings: adultExemptReader,
         seasonYear: seasonYearOfStoredDate(CHECK_IN, 3),
+        yearEndMonth: 3,
       }),
     ).resolves.toBeNull();
     expect(cachedReader()).not.toHaveBeenCalled();
@@ -1164,6 +1184,7 @@ describe("the age-tier reader seam (#2376)", () => {
     const unpaid = await loadUnpaidSubscriptionMemberIds(makeDb([UNPAID_ADULT]), {
       memberIds: ["adult-unpaid"],
       seasonYear: SEASON,
+      yearEndMonth: 3,
       readAgeTierSettings: adultExemptReader,
     });
     expect([...unpaid]).toEqual([]);
@@ -1309,6 +1330,7 @@ describe("the proposed-party evaluator honours D-12 presence (#2543)", () => {
             : guest,
         ),
         seasonYear: seasonYearOfStoredDate(CHECK_IN, 3),
+        yearEndMonth: 3,
       },
     );
 
@@ -1330,6 +1352,7 @@ describe("the proposed-party evaluator honours D-12 presence (#2543)", () => {
             : guest,
         ),
         seasonYear: seasonYearOfStoredDate(CHECK_IN, 3),
+        yearEndMonth: 3,
       },
     );
 
@@ -1345,6 +1368,7 @@ describe("the proposed-party evaluator honours D-12 presence (#2543)", () => {
         checkOut: CHECK_OUT,
         guests: party,
         seasonYear: seasonYearOfStoredDate(CHECK_IN, 3),
+        yearEndMonth: 3,
       },
     );
 

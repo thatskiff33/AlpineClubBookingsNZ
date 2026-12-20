@@ -9,7 +9,7 @@ import {
 import {
   getFinancialYearResolution,
   refreshFinancialYearConfig,
-  clubCurrentSeasonYear,
+  clubCurrentSeason,
 } from "@/lib/financial-year-server";
 import {
   MEMBERSHIP_LOCKOUT_SETTINGS_ID,
@@ -165,11 +165,12 @@ export async function PUT(request: NextRequest) {
   // #5190: a save that leaves the club on a chosen rule also runs the stale-row
   // clear-up, in the same transaction (`saveLockoutSettings`).
   const zone = await clubTimeZone();
-  const seasonYear = await clubCurrentSeasonYear(zone);
+  const { seasonYear, yearEndMonth } = await clubCurrentSeason(zone);
   const saved = await saveLockoutSettingsUnlessBusy(prisma, {
     data,
     liabilityAfterSave: liabilityChoice ?? stored,
     seasonYear,
+    yearEndMonth,
     today: clubToday(zone),
   });
   if (saved === null) {

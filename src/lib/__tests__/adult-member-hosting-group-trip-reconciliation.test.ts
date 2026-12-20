@@ -400,7 +400,7 @@ describe("the Group Trip reconciliation fan-out (#3039, INV-HOST-046)", () => {
     await reconcileAdultMemberHostingReviewWithSiblings(
       `organiser-${TRIP}`,
       db,
-      OFFICER,
+      { yearEndMonth: 3, ...OFFICER },
     );
     const order = coverageLockOrder(locks);
     const firstGroup = order.findIndex((entry) =>
@@ -431,7 +431,7 @@ describe("the Group Trip reconciliation fan-out (#3039, INV-HOST-046)", () => {
     await reconcileAdultMemberHostingReviewWithSiblings(
       `organiser-${TRIP}`,
       db,
-      OFFICER,
+      { yearEndMonth: 3, ...OFFICER },
     );
     const group = locks.filter(
       (lock) => lock.namespace === HOSTING_COVERAGE_GROUP_LOCK_NAMESPACE_FOR_TESTS,
@@ -464,7 +464,7 @@ describe("the Group Trip reconciliation fan-out (#3039, INV-HOST-046)", () => {
       reconcileAdultMemberHostingReviewWithSiblings(
         `organiser-${TRIP}`,
         db,
-        OFFICER,
+        { yearEndMonth: 3, ...OFFICER },
       ),
     ).rejects.toMatchObject({ code: HOSTING_COVERAGE_RETRY_CODE });
     // Nothing queued: a lost race must not half-record the obligation.
@@ -480,7 +480,7 @@ describe("the Group Trip reconciliation fan-out (#3039, INV-HOST-046)", () => {
     await reconcileAdultMemberHostingReviewWithSiblings(
       `organiser-${TRIP}`,
       db,
-      OFFICER,
+      { yearEndMonth: 3, ...OFFICER },
     );
     const siblingItems = queued.filter((item) =>
       siblingSources(queued).includes(item.sourceBookingId as string),
@@ -546,7 +546,7 @@ describe("the Group Trip reconciliation fan-out (#3039, INV-HOST-046)", () => {
         reconcileAdultMemberHostingReviewWithSiblings(
           `organiser-${TRIP}`,
           db,
-          actor,
+          { yearEndMonth: 3, ...actor },
         ),
         "INV-HOST-046: a change that strands another account's Group Trip booking must proceed, not refuse",
       ).resolves.toBeDefined();
@@ -574,7 +574,7 @@ describe("the Group Trip reconciliation fan-out (#3039, INV-HOST-046)", () => {
       reconcileAdultMemberHostingReviewWithSiblings(
         `organiser-${TRIP}`,
         db,
-        OFFICER,
+        { yearEndMonth: 3, ...OFFICER },
       ),
     ).rejects.toMatchObject({ code: HOSTING_COVERAGE_RETRY_CODE });
     expect(
@@ -594,7 +594,7 @@ describe("the Group Trip reconciliation fan-out (#3039, INV-HOST-046)", () => {
     await reconcileAdultMemberHostingReviewWithSiblings(
       `organiser-${TRIP}`,
       db,
-      OFFICER,
+      { yearEndMonth: 3, ...OFFICER },
     );
     expect(
       siblingSources(queued),
@@ -609,7 +609,7 @@ describe("the Group Trip reconciliation fan-out (#3039, INV-HOST-046)", () => {
     await reconcileAdultMemberHostingReviewWithSiblings(
       `organiser-${TRIP}`,
       db,
-      OFFICER,
+      { yearEndMonth: 3, ...OFFICER },
     );
     expect(
       locks.filter(
@@ -633,7 +633,7 @@ describe("the Group Trip reconciliation fan-out (#3039, INV-HOST-046)", () => {
         ],
       }),
     ]);
-    await reconcileAdultMemberHostingReviewWithSiblings("b-main", db, OFFICER);
+    await reconcileAdultMemberHostingReviewWithSiblings("b-main", db, { yearEndMonth: 3, ...OFFICER });
     expect(
       locks.filter(
         (lock) =>
@@ -654,7 +654,7 @@ describe("the Group Trip reconciliation fan-out (#3039, INV-HOST-046)", () => {
     await reconcileAdultMemberHostingReviewWithSiblings(
       `organiser-${TRIP}`,
       db,
-      OFFICER,
+      { yearEndMonth: 3, ...OFFICER },
     );
     expect(queued.map((item) => item.sourceBookingId)).not.toContain("outsider");
   });
@@ -678,7 +678,7 @@ describe("the Group Trip reconciliation fan-out (#3039, INV-HOST-046)", () => {
     await reconcileAdultMemberHostingReviewWithSiblings(
       `organiser-${TRIP}`,
       db,
-      OFFICER,
+      { yearEndMonth: 3, ...OFFICER },
     );
     expect(siblingSources(queued)).toHaveLength(
       GROUP_TRIP_COVERAGE_DEPENDENT_LIMIT,
@@ -717,7 +717,7 @@ describe("the Group Trip reconciliation fan-out (#3039, INV-HOST-046)", () => {
     await reconcileAdultMemberHostingReviewWithSiblings(
       `organiser-${TRIP}`,
       db,
-      OFFICER,
+      { yearEndMonth: 3, ...OFFICER },
     );
     expect(
       siblingSources(queued),
@@ -753,7 +753,7 @@ describe("the Group Trip reconciliation fan-out (#3039, INV-HOST-046)", () => {
     await reconcileAdultMemberHostingReviewWithSiblings(
       `organiser-${TRIP}`,
       db,
-      OFFICER,
+      { yearEndMonth: 3, ...OFFICER },
     );
     expect(
       siblingSources(queued),
@@ -798,7 +798,7 @@ describe("the Group Trip reconciliation fan-out (#3039, INV-HOST-046)", () => {
     await reconcileAdultMemberHostingReviewWithSiblings(
       `organiser-${TRIP}`,
       db,
-      OFFICER,
+      { yearEndMonth: 3, ...OFFICER },
     );
     const truncations = audits.filter(
       (row) =>
@@ -839,7 +839,7 @@ describe("the Group Trip reconciliation fan-out (#3039, INV-HOST-046)", () => {
     await reconcileAdultMemberHostingReviewWithSiblings(
       `organiser-${TRIP}`,
       db,
-      OFFICER,
+      { yearEndMonth: 3, ...OFFICER },
     );
     const truncations = audits.filter(
       (row) => row.action === "booking.hostingCoverage.groupTripFanoutTruncated",
@@ -858,7 +858,7 @@ describe("the Group Trip reconciliation fan-out (#3039, INV-HOST-046)", () => {
     await reconcileAdultMemberHostingReviewWithSiblings(
       `organiser-${TRIP}`,
       db,
-      OFFICER,
+      { yearEndMonth: 3, ...OFFICER },
     );
     expect(
       audits.filter(
@@ -896,13 +896,13 @@ describe("the Group Trip reconciliation fan-out (#3039, INV-HOST-046)", () => {
     await reconcileAdultMemberHostingReviewWithSiblings(
       `organiser-${TRIP}`,
       first.db,
-      OFFICER,
+      { yearEndMonth: 3, ...OFFICER },
     );
     const second = makeStore(rows);
     await reconcileAdultMemberHostingReviewWithSiblings(
       `organiser-${TRIP}`,
       second.db,
-      OFFICER,
+      { yearEndMonth: 3, ...OFFICER },
     );
     expect(second.queued).toEqual(first.queued);
   });
@@ -1121,6 +1121,7 @@ describe("what the actor is told, and what the owner queue resolves (#3039)", ()
       `organiser-${TRIP}`,
       db,
       {
+        yearEndMonth: 3,
         dependentCoverage: "BLOCK",
         coverageActorMemberId: `organiser-member-${TRIP}`,
         coverageChange: {
@@ -1423,7 +1424,7 @@ describe("what the kiosk relies on from the fan-out and the evaluator (#5239, IN
       await reconcileAdultMemberHostingReviewWithSiblings(
         `organiser-${TRIP}`,
         db,
-        OFFICER,
+        { yearEndMonth: 3, ...OFFICER },
       );
       for (const dependent of ["joiner-a", "joiner-b"]) {
         const owner = ownerOf(rows, dependent);
@@ -1456,6 +1457,7 @@ describe("what the kiosk relies on from the fan-out and the evaluator (#5239, IN
       revisions: { [TRIP]: 3 },
     });
     const outcome = await reconcileAdultMemberHostingReview("joiner-a", db, {
+      yearEndMonth: 3,
       enforcement: "REVIEW_ONLY",
     });
     expect(outcome.action).toBe("opened");
@@ -1491,6 +1493,7 @@ describe("what the kiosk relies on from the fan-out and the evaluator (#5239, IN
     const rows = partlyCoveredTrip();
     const first = makeStore(rows, { revisions: { [TRIP]: 3 } });
     await reconcileAdultMemberHostingReview("joiner-a", first.db, {
+      yearEndMonth: 3,
       enforcement: "REVIEW_ONLY",
     });
     // An officer approved it; then a truncated fan-out moved the revision on.
@@ -1504,6 +1507,7 @@ describe("what the kiosk relies on from the fan-out and the evaluator (#5239, IN
       { revisions: { [TRIP]: 4 } },
     );
     const outcome = await reconcileAdultMemberHostingReview("joiner-a", later.db, {
+      yearEndMonth: 3,
       enforcement: "REVIEW_ONLY",
     });
     expect(outcome.action).toBe("unchanged");
@@ -1532,6 +1536,7 @@ describe("what the kiosk relies on from the fan-out and the evaluator (#5239, IN
       { revisions: { [TRIP]: 4 } },
     );
     await reconcileAdultMemberHostingReview("joiner-a", settled.db, {
+      yearEndMonth: 3,
       enforcement: "REVIEW_ONLY",
     });
     expect(settled.db.booking.update).not.toHaveBeenCalled();

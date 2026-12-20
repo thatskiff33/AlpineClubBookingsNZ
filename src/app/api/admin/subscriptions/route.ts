@@ -4,7 +4,7 @@ import { requireAdmin } from "@/lib/session-guards";
 import { prisma } from "@/lib/prisma";
 import { clubToday } from "@/lib/club-time";
 import { clubTimeZone } from "@/lib/club-time/server";
-import { clubCurrentSeasonYear } from "@/lib/financial-year-server";
+import { clubCurrentSeason } from "@/lib/financial-year-server";
 import logger from "@/lib/logger";
 import { getAgeTierSettings } from "@/lib/age-tier";
 import {
@@ -148,7 +148,8 @@ export async function GET(request: NextRequest) {
 
   const { status, ageTier, xeroContactGroup, sortBy, sortDir, page, pageSize } = parsed.data;
   const zone = await clubTimeZone();
-  const seasonYear = parsed.data.seasonYear ?? (await clubCurrentSeasonYear(zone));
+  const current = await clubCurrentSeason(zone); // its month dates a requested season too (#5604)
+  const seasonYear = parsed.data.seasonYear ?? current.seasonYear;
 
   try {
     const [ageTierSettings, lockoutSettings, roleDefaults] = await Promise.all([
@@ -158,8 +159,7 @@ export async function GET(request: NextRequest) {
       loadRoleDefaultSubscriptionBehaviors(prisma),
     ]);
     const liabilityRule = {
-      seasonYear,
-      today: clubToday(zone),
+      seasonYear, yearEndMonth: current.yearEndMonth, today: clubToday(zone),
       ageTierSettings,
       liabilitySettings: lockoutSettings,
       roleDefaults,

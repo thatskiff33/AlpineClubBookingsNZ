@@ -110,6 +110,7 @@ export async function createImportFamilyGroups(
 export async function assignImportedMembershipTypes({
   members: createdMembers,
   seasonYear,
+  yearEndMonth,
   clubTodayDateOnly,
   adminMemberId,
   request,
@@ -122,6 +123,8 @@ export async function assignImportedMembershipTypes({
     cancelled: boolean;
   }>;
   seasonYear: number;
+  /** The year-end month `seasonYear` was derived under, read once (#5604). */
+  yearEndMonth: number;
   clubTodayDateOnly: Date;
   adminMemberId: string;
   request: Request;
@@ -165,6 +168,7 @@ export async function assignImportedMembershipTypes({
         memberId: member.id,
         membershipTypeId,
         seasonYear,
+        yearEndMonth,
         clubTodayDateOnly,
         adminMemberId,
         reason: "Member CSV import",

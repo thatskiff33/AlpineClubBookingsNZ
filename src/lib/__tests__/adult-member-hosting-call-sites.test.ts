@@ -829,7 +829,7 @@ describe("the school and organisation carve-out, and only that (#2569 §13)", ()
     // The member whole-lodge approval still RECORDS the hazard; what changed is
     // that an enforcing lodge refuses it rather than approving into a review.
     expect(source.slice(memberWholeLodge)).toContain(
-      "reconcileAdultMemberHostingReviewWithSiblings(booking.id, tx)",
+      "reconcileAdultMemberHostingReviewWithSiblings(booking.id, tx, { yearEndMonth })",
     );
   });
 
@@ -839,7 +839,7 @@ describe("the school and organisation carve-out, and only that (#2569 §13)", ()
     // not take. It reconciles with no enforcement argument, so it refuses.
     const source = readRepoCode("src/lib/booking-request.ts");
     expect(source).toContain(
-      "reconcileAdultMemberHostingReviewWithSiblings(booking.id, tx)",
+      "reconcileAdultMemberHostingReviewWithSiblings(booking.id, tx, { yearEndMonth })",
     );
     expect(source).not.toContain('enforcement: "REVIEW_ONLY"');
   });

@@ -228,6 +228,8 @@ export async function previewBulkSubscriptionCategory(params: {
   /** The club's today and current season, read ONCE for the batch by the caller. */
   now: Date;
   clubCurrentSeasonYear: number;
+  /** The year-end month `clubCurrentSeasonYear` was derived under (#5604). */
+  yearEndMonth: number;
   db?: BulkDb;
 }): Promise<JsonRouteResult> {
   const db = params.db ?? prisma;
@@ -255,6 +257,7 @@ export async function previewBulkSubscriptionCategory(params: {
       subscriptionCategoryId: params.subscriptionCategoryId,
       now: params.now,
       clubCurrentSeasonYear: params.clubCurrentSeasonYear,
+      yearEndMonth: params.yearEndMonth,
       db,
     });
     const status = result.init?.status;

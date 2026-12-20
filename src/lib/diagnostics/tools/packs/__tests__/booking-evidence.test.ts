@@ -3820,8 +3820,8 @@ describe("member eligibility: the season year is the SEASON's, not the calendar'
 
   it("moves the boundary with the CLUB's financial year-end rather than assuming April", async () => {
     // The assertion that separates "calls the platform's helper" from "hard-codes
-    // the NZ default". The season derivation reads `getSeasonStartMonth()`, which is the
-    // month after the club's configured `financialYearEndMonth`; a club on a
+    // the NZ default". The season derivation takes the stored year-end and starts the
+    // season the month after the club's configured `financialYearEndMonth`; a club on a
     // December year-end starts its season in January, so the same January instant
     // belongs to the NEW season year there. A local re-derivation would have to
     // reach for the same configuration to agree, and the point of using the shared
@@ -3938,7 +3938,8 @@ describe("booking block state: the season comes from STORED state, not the proce
     nonHosting:
       { seasonYear?: number; subscriptionLockoutMode?: string } | undefined;
     hosting:
-      { seasonYear?: number; subscriptionLockoutMode?: string } | undefined;
+      | { season?: { seasonYear: number }; subscriptionLockoutMode?: string }
+      | undefined;
   } {
     const nonHostingArgs = evaluatePersistedNonHostingViolationsMock.mock
       .calls[0] as [
@@ -3951,7 +3952,7 @@ describe("booking block state: the season comes from STORED state, not the proce
     const hostingArgs = evaluatePersistedHostingMock.mock.calls[0] as [
       unknown,
       unknown,
-      { seasonYear?: number; subscriptionLockoutMode?: string }?,
+      { season?: { seasonYear: number }; subscriptionLockoutMode?: string }?,
     ];
     return { nonHosting: nonHostingArgs?.[4], hosting: hostingArgs?.[2] };
   }
@@ -3961,7 +3962,7 @@ describe("booking block state: the season comes from STORED state, not the proce
     const passed = optionsPassed();
     return {
       nonHosting: passed.nonHosting?.seasonYear,
-      hosting: passed.hosting?.seasonYear,
+      hosting: passed.hosting?.season?.seasonYear,
     };
   }
 
@@ -3992,6 +3993,24 @@ describe("booking block state: the season comes from STORED state, not the proce
     seedSeasonBoundaryBooking();
     await blockStateRow();
     expect(seasonsPassed()).toEqual({ nonHosting: 2027, hosting: 2027 });
+  });
+
+  it("hands both rules a June club's stored month with its season (#5604)", async () => {
+    // 30 June 2026 is the last night of season 2025 under a 30 June year-end and
+    // season 2026 under March, which the process cache still holds. Both rules
+    // date the season's start from the month, so the month travels with the year.
+    __setFinancialYearEndMonthForTesting(DEFAULT_FINANCIAL_YEAR_END_MONTH);
+    prismaMock.membershipLockoutSettings.findUnique.mockResolvedValue({
+      financialYearEndMonthOverride: 6,
+    });
+    seedBooking({ checkIn: "2026-06-30", checkOut: "2026-07-01" });
+    await blockStateRow();
+    const passed = optionsPassed() as {
+      nonHosting?: { seasonYear?: number; yearEndMonth?: number };
+      hosting?: { season?: { seasonYear: number; yearEndMonth?: number } };
+    };
+    expect(passed.nonHosting).toMatchObject({ seasonYear: 2025, yearEndMonth: 6 });
+    expect(passed.hosting?.season).toEqual({ seasonYear: 2025, yearEndMonth: 6 });
   });
 
   it("refuses rather than guessing March when the club follows Xero", async () => {
