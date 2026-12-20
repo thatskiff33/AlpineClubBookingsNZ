@@ -542,7 +542,8 @@ function reopenForLess(task: ReopenTask, ceiling: number | null, reopenBy: Reope
  * here, so every OPEN sum below leaves it out.
  * - An edit's (ALP-1004): `editHandBackCashCeiling`, the refundable cash net of the other open non-cancellation
  *   hand-backs and the card refunds still owed (an appeal's in flight, or refused by Stripe). Past it the reopen is
- *   refused, never made for less.
+ *   refused, never made for less. Every journal edit hand-back already holds its Payment row from above
+ *   (`isDisputeLossHandBack` covers them all); taking it again here keeps the cap's read locked on its own.
  * - An approved appeal's (D-3813-7) and a cancellation's own (ALP-907): an appeal's approval ceiling
  *   (`refundAppealApprovalCeiling`): every open hand-back of any kind, the late-cash credit, (#4124) the card refunds
  *   still owed and (#4872) a live superseded capture's hold-back. A cancellation's dismissal freed its amount for an

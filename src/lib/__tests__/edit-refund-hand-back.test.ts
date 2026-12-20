@@ -40,6 +40,7 @@ import {
 } from "@/lib/edit-refund-hand-back";
 import {
   GROUP_MIRROR_HAND_BACK_EXCEEDS_CASH_MESSAGE,
+  REVIEW_REFUND_EXCEEDS_CASH_CARD_REFUND_AND_HAND_BACKS_MESSAGE,
   REVIEW_REFUND_EXCEEDS_CASH_CARD_REFUND_OWED_MESSAGE,
   REVIEW_REFUND_EXCEEDS_UNPROMISED_CASH_MESSAGE,
 } from "@/lib/edit-financial-review-refund-refusals";
@@ -475,13 +476,13 @@ describe("the caps on a refund sent by hand (INV-PAY-117, INV-PAY-137)", () => {
     { ...handBack, id: "task-dismissed", status: "DISMISSED", occurrenceKey: "edit-refund-hand-back:mod-0", amountCents: 3000 },
     { ...handBack, id: "task-elsewhere", paymentId: "pay-2", occurrenceKey: "edit-refund-hand-back:mod-9", amountCents: 7000 },
   ];
-  function capStore(rows: Row[] = payments) {
+  function capStore(rows: Row[] = payments, taskRows: Row[] = tasks) {
     return {
       payment: { findUnique: findRow(rows, "Payment") },
       manualRefundTask: {
         // Sums only what `_sum` asks for, as the client does.
         aggregate: vi.fn(async ({ where, _sum }: { where: Row; _sum: { amountCents?: boolean } }) => {
-          const matched = tasks.filter((task) => matchesWhere(task, where));
+          const matched = taskRows.filter((task) => matchesWhere(task, where));
           if (_sum.amountCents !== true) return { _sum: {} };
           return { _sum: { amountCents: matched.length === 0 ? null : matched.reduce((sum, task) => sum + Number(task.amountCents ?? 0), 0) } };
         }),
@@ -531,41 +532,55 @@ describe("the caps on a refund sent by hand (INV-PAY-117, INV-PAY-137)", () => {
   describe("the edit hand-back's cap nets the card refunds still owed (ALP-1004, INV-PAY-117)", () => {
     it("the open hand-backs and the owed card refund together, and the figure without the card part beside it", async () => {
       // $250 refundable, $160 open by hand, $50 owed by card: $40 free, $90 before the card part.
-      await expect(editHandBackCashCeiling(capStore(owingByCard([5000])) as never, "pay-1")).resolves.toEqual({ ceilingCents: 4000, withoutCardDebtCents: 9000 });
-      await expect(editHandBackCashCeiling(capStore() as never, "pay-1")).resolves.toEqual({ ceilingCents: 9000, withoutCardDebtCents: 9000 });
+      await expect(editHandBackCashCeiling(capStore(owingByCard([5000])) as never, "pay-1")).resolves.toEqual({ ceilingCents: 4000, withoutCardDebtCents: 9000, refundableCents: 25000 });
+      await expect(editHandBackCashCeiling(capStore() as never, "pay-1")).resolves.toEqual({ ceilingCents: 9000, withoutCardDebtCents: 9000, refundableCents: 25000 });
     });
 
     it("never below nothing, however much is owed", async () => {
-      await expect(editHandBackCashCeiling(capStore(owingByCard([20000])) as never, "pay-1")).resolves.toEqual({ ceilingCents: 0, withoutCardDebtCents: 9000 });
+      await expect(editHandBackCashCeiling(capStore(owingByCard([20000])) as never, "pay-1")).resolves.toEqual({ ceilingCents: 0, withoutCardDebtCents: 9000, refundableCents: 25000 });
     });
 
     it("nothing with no payment, no such payment or nothing captured, and reads no hand-backs without a payment", async () => {
       const store = capStore();
-      await expect(editHandBackCashCeiling(store as never, null)).resolves.toEqual({ ceilingCents: 0, withoutCardDebtCents: 0 });
+      await expect(editHandBackCashCeiling(store as never, null)).resolves.toEqual({ ceilingCents: 0, withoutCardDebtCents: 0, refundableCents: 0 });
       expect(store.manualRefundTask.aggregate).not.toHaveBeenCalled();
-      await expect(editHandBackCashCeiling(capStore() as never, "pay-gone")).resolves.toEqual({ ceilingCents: 0, withoutCardDebtCents: 0 });
+      await expect(editHandBackCashCeiling(capStore() as never, "pay-gone")).resolves.toEqual({ ceilingCents: 0, withoutCardDebtCents: 0, refundableCents: 0 });
       const pending = owingByCard([5000], { status: "PENDING" });
-      await expect(editHandBackCashCeiling(capStore(pending) as never, "pay-1")).resolves.toEqual({ ceilingCents: 0, withoutCardDebtCents: 0 });
+      await expect(editHandBackCashCeiling(capStore(pending) as never, "pay-1")).resolves.toEqual({ ceilingCents: 0, withoutCardDebtCents: 0, refundableCents: 0 });
     });
 
     it("a part Stripe made is counted once: in the refunded total, not again as owed", async () => {
       // Of a $50 refund in two slices, the $30 one was made and recorded ($80 refunded now, $220 refundable); $20 owed.
       const made = { stripeRefundId: "re_s0", paymentTransactionId: "txn-1", amountCents: 3000, status: "succeeded", createdAt: OWED_AT, stripeCreatedAt: OWED_AT };
       const partly = owingByCard([3000, 2000], { refundedAmountCents: 8000, refunds: [made] }, ["re_s0"]);
-      await expect(editHandBackCashCeiling(capStore(partly) as never, "pay-1")).resolves.toEqual({ ceilingCents: 4000, withoutCardDebtCents: 6000 });
+      await expect(editHandBackCashCeiling(capStore(partly) as never, "pay-1")).resolves.toEqual({ ceilingCents: 4000, withoutCardDebtCents: 6000, refundableCents: 22000 });
     });
 
     it("a by-hand review takes the free cash to the cent, and one cent more names the card refund still owed", async () => {
+      // No open hand-back on pay-1: $250 refundable, $50 owed by card, $200 free. Only the card refund lowers the cap.
       const owing = owingByCard([5000]);
-      await expect(assertByHandReviewRefundWithinUnpromisedCash(capStore(owing) as never, "pay-1", 4000)).resolves.toBeUndefined();
-      await expect(assertByHandReviewRefundWithinUnpromisedCash(capStore(owing) as never, "pay-1", 4001))
+      await expect(assertByHandReviewRefundWithinUnpromisedCash(capStore(owing, []) as never, "pay-1", 20000)).resolves.toBeUndefined();
+      await expect(assertByHandReviewRefundWithinUnpromisedCash(capStore(owing, []) as never, "pay-1", 20001))
         .rejects.toMatchObject({ status: 400, message: REVIEW_REFUND_EXCEEDS_CASH_CARD_REFUND_OWED_MESSAGE });
-      // Still within the cash before the card part: the card refund is what stands in the way.
-      await expect(assertByHandReviewRefundWithinUnpromisedCash(capStore(owing) as never, "pay-1", 9000))
+      await expect(assertByHandReviewRefundWithinUnpromisedCash(capStore(owing, []) as never, "pay-1", 25001))
         .rejects.toMatchObject({ status: 400, message: REVIEW_REFUND_EXCEEDS_CASH_CARD_REFUND_OWED_MESSAGE });
-      // Past even that: the hand-backs alone refuse it, in the existing words.
-      await expect(assertByHandReviewRefundWithinUnpromisedCash(capStore(owing) as never, "pay-1", 9001))
+      // Nothing owed by card: the hand-backs' words, however far past.
+      await expect(assertByHandReviewRefundWithinUnpromisedCash(capStore() as never, "pay-1", 9001))
         .rejects.toMatchObject({ status: 400, message: REVIEW_REFUND_EXCEEDS_UNPROMISED_CASH_MESSAGE });
+    });
+
+    it("when the open hand-backs and the card refund both lower the cap, the refusal names both, wherever the amount falls", async () => {
+      // $250 refundable, a $100 open edit hand-back and $100 owed by card: $50 free, $150 before the card part. A $200
+      // review is past even that, but dismissing the hand-back alone would still refuse it, so the card refund is named.
+      const owing = owingByCard([10000]);
+      const editOnly = tasks.filter((task) => task.id === "task-edit");
+      await expect(editHandBackCashCeiling(capStore(owing, editOnly) as never, "pay-1"))
+        .resolves.toEqual({ ceilingCents: 5000, withoutCardDebtCents: 15000, refundableCents: 25000 });
+      await expect(assertByHandReviewRefundWithinUnpromisedCash(capStore(owing, editOnly) as never, "pay-1", 5000)).resolves.toBeUndefined();
+      for (const amountCents of [5001, 15000, 20000]) {
+        await expect(assertByHandReviewRefundWithinUnpromisedCash(capStore(owing, editOnly) as never, "pay-1", amountCents))
+          .rejects.toMatchObject({ status: 400, message: REVIEW_REFUND_EXCEEDS_CASH_CARD_REFUND_AND_HAND_BACKS_MESSAGE });
+      }
     });
   });
 

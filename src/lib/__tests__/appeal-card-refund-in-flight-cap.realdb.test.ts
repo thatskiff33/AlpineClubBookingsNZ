@@ -310,16 +310,7 @@ async function promised(bookingId: string): Promise<number> {
   async function dismissedEditHandBack(): Promise<{ bookingId: string; editId: string }> {
     const bookingId = await cardBooking();
     const disputeId = `dp_${bookingId}`;
-    const editId = await prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-      const task = await tx.manualRefundTask.create({ data: {
-        bookingId, paymentId: `${bookingId}-payment`, amountCents: 10_000, raisedAmountCents: 10_000, kind: "CANCELLED_BOOKING_HAND_BACK",
-        occurrenceKey: editRefundHandBackOccurrenceKey(`${bookingId}-mod-1`), createdAt: new Date("2026-06-21T00:00:00.000Z"),
-        reason: `Booking ${bookingId} lowered by a date change while its card payment is disputed by the cardholder.`,
-      } });
-      await postHandBackObligation(tx, memberMoneyTestContext(), { bookingId, taskId: task.id, amountCents: 10_000, origin: "APP", debtorRead: "booking-row" });
-      return task.id;
-    });
+    const editId = await raiseEditHandBack(bookingId);
     const cancelledAt = new Date("2026-06-25T00:00:00.000Z");
     await prisma.booking.update({ where: { id: bookingId }, data: { status: "CANCELLED" } });
     await prisma.bookingEvent.create({ data: { bookingId, type: "CANCELLED", occurredAt: cancelledAt, createdAt: cancelledAt } });
@@ -333,6 +324,20 @@ async function promised(bookingId: string): Promise<number> {
     expect(await editTask(editId)).toEqual({ status: "DISMISSED", amountCents: 10_000 });
     await prisma.stripeDispute.update({ where: { stripeDisputeId: disputeId }, data: { status: "WON", stripeStatus: "won" } });
     return { bookingId, editId };
+  }
+
+  /** A $100.00 open EDIT hand-back with its debt, raised under `lock(1)` as the edit doors raise it. */
+  async function raiseEditHandBack(bookingId: string): Promise<string> {
+    return prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+      const task = await tx.manualRefundTask.create({ data: {
+        bookingId, paymentId: `${bookingId}-payment`, amountCents: 10_000, raisedAmountCents: 10_000, kind: "CANCELLED_BOOKING_HAND_BACK",
+        occurrenceKey: editRefundHandBackOccurrenceKey(`${bookingId}-mod-1`), createdAt: new Date("2026-06-21T00:00:00.000Z"),
+        reason: `Booking ${bookingId} lowered by a date change while its card payment is disputed by the cardholder.`,
+      } });
+      await postHandBackObligation(tx, memberMoneyTestContext(), { bookingId, taskId: task.id, amountCents: 10_000, origin: "APP", debtorRead: "booking-row" });
+      return task.id;
+    });
   }
 
   const editTask = (taskId: string) => prisma.manualRefundTask.findUniqueOrThrow({ where: { id: taskId }, select: { status: true, amountCents: true } });
@@ -427,6 +432,37 @@ async function promised(bookingId: string): Promise<number> {
     return count;
   }
 
+  /**
+   * The writer: the Payment row alone, no lock(1), as the failed-later card refund debt is kept owed (#4104). It leaves
+   * $350.00 owed by card on the payment, and holds its transaction open until `commit`, which also disconnects it.
+   */
+  async function cardDebtWriter(bookingId: string, paymentId: string): Promise<{ held: Promise<number>; commit: () => Promise<void> }> {
+    const { PrismaClient: Client } = await import("@prisma/client");
+    const { createPrismaPgAdapter } = await import("@/lib/prisma-adapter");
+    const writerClient = new Client({ adapter: createPrismaPgAdapter(RACE_DB_URL) });
+    let release!: () => void;
+    const committing = new Promise<void>((resolve) => { release = resolve; });
+    let holding!: (pid: number) => void;
+    const held = new Promise<number>((resolve) => { holding = resolve; });
+    const writer = writerClient.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT 1 FROM "Payment" WHERE "id" = ${paymentId} FOR NO KEY UPDATE`;
+      await tx.paymentRecoveryOperation.create({ data: {
+        type: "REFUND_BOOKING_MODIFICATION", status: "PENDING", bookingId, paymentId, paymentIntentId: `pi_${bookingId}`,
+        amountCents: 35_000, idempotencyKey: `${bookingId}-failed-later-debt`, nextRetryAt: new Date(0),
+      } });
+      const [{ pid }] = await tx.$queryRaw<[{ pid: number }]>`SELECT pg_backend_pid() AS pid`;
+      holding(pid);
+      await committing;
+    }, { timeout: 60_000, maxWait: 10_000 });
+    return {
+      held,
+      commit: async () => {
+        release();
+        try { await writer; } finally { await writerClient.$disconnect(); }
+      },
+    };
+  }
+
   it("ALP-1004 race: a by-hand edit review waits on the Payment row for a card refund debt, then is refused and stays OPEN", async () => {
     // A $400.00 card capture on a payment settled by hand (internet banking), so its edit review is refunded by hand.
     const bookingId = await cardBooking();
@@ -435,30 +471,13 @@ async function promised(bookingId: string): Promise<number> {
     const reviewId = await raiseHistoryReview(prisma, NAMES, bookingId, `${bookingId}-g2`, `${bookingId}-mod`);
     const paid = await payment(bookingId);
 
-    // The writer: the Payment row alone, no lock(1), as the failed-later card refund debt is kept owed (#4104). It
-    // leaves $350.00 owed by card on the payment, so $50.00 is free and the review's $100.00 is not.
-    const { PrismaClient: Client } = await import("@prisma/client");
-    const { createPrismaPgAdapter } = await import("@/lib/prisma-adapter");
-    const writerClient = new Client({ adapter: createPrismaPgAdapter(RACE_DB_URL) });
-    let commit!: () => void;
-    const committing = new Promise<void>((resolve) => { commit = resolve; });
-    let holding!: (pid: number) => void;
-    const held = new Promise<number>((resolve) => { holding = resolve; });
-    const writer = writerClient.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT 1 FROM "Payment" WHERE "id" = ${paid.id} FOR NO KEY UPDATE`;
-      await tx.paymentRecoveryOperation.create({ data: {
-        type: "REFUND_BOOKING_MODIFICATION", status: "PENDING", bookingId, paymentId: paid.id, paymentIntentId: `pi_${bookingId}`,
-        amountCents: 35_000, idempotencyKey: `${bookingId}-failed-later-debt`, nextRetryAt: new Date(0),
-      } });
-      const [{ pid }] = await tx.$queryRaw<[{ pid: number }]>`SELECT pg_backend_pid() AS pid`;
-      holding(pid);
-      await committing;
-    }, { timeout: 60_000, maxWait: 10_000 });
+    // $350.00 owed by card, so $50.00 is free and the review's $100.00 is not.
+    const writer = await cardDebtWriter(bookingId, paid.id);
 
     const { resolveManualRefundTask } = await import("@/lib/manual-refund-task-resolution");
     let review: Promise<unknown> | undefined;
     try {
-      const writerPid = await held;
+      const writerPid = await writer.held;
       review = resolveManualRefundTask(
         { taskId: reviewId, resolution: "completed", note: "ALP-1004 review", actingMemberId: NAMES.officerId, confirmedAmountCents: 10_000, direction: "REFUND_TO_MEMBER", recordedNightPrices: null },
         CLUB_FORMAT_TEST,
@@ -467,9 +486,7 @@ async function promised(bookingId: string): Promise<number> {
       // The review queues behind the writer's Payment row before reading its cap; nothing it read yet saw the debt.
       await waitUntilReal(async () => (await waitingOn(writerPid)) > 0, "the review never waited on the writer's Payment row");
     } finally {
-      commit();
-      await writer;
-      await writerClient.$disconnect();
+      await writer.commit();
     }
 
     // Read after the writer commits, the cap counts the debt: refused before the claim, in the card wording.
@@ -479,6 +496,40 @@ async function promised(bookingId: string): Promise<number> {
     expect(await prisma.paymentRefund.count({ where: { paymentId: paid.id } })).toBe(0);
     expect(await prisma.paymentTransaction.aggregate({ where: { paymentId: paid.id }, _sum: { refundedAmountCents: true } }))
       .toEqual({ _sum: { refundedAmountCents: 0 } });
+  }, 300_000);
+
+  it("ALP-1004 race: an edit hand-back dismissed as raised in error waits on the Payment row for a card refund debt, then is not reopened", async () => {
+    // No cancellation and no lost dispute. The reopen still takes the Payment row before the cap reads: first with every
+    // journal edit hand-back (`isDisputeLossHandBack` covers them all), then again in `reopenCashCeiling`. Removing
+    // only the second leaves this green; removing both turns it red ($450.00 promised on $400.00).
+    const bookingId = await cardBooking();
+    const editId = await raiseEditHandBack(bookingId);
+    const { resolveManualRefundTask } = await import("@/lib/manual-refund-task-resolution");
+    await resolveManualRefundTask(
+      { taskId: editId, resolution: "dismissed", dismissReason: "raised-in-error", note: "Raised in error", actingMemberId: NAMES.officerId, recordedNightPrices: null },
+      CLUB_FORMAT_TEST,
+    );
+    expect(await prisma.manualRefundTask.findUniqueOrThrow({ where: { id: editId }, select: { status: true, dismissalOutcome: true } }))
+      .toEqual({ status: "DISMISSED", dismissalOutcome: "RAISED_IN_ERROR" });
+    // $350.00 owed by card, so $50.00 is free and the hand-back's $100.00 is not.
+    const writer = await cardDebtWriter(bookingId, `${bookingId}-payment`);
+
+    let reopen: Promise<unknown> | undefined;
+    try {
+      const writerPid = await writer.held;
+      reopen = officerReopen(editId);
+      reopen.catch(() => undefined);
+      // The reopen queues behind the writer's Payment row before reading its cap.
+      await waitUntilReal(async () => (await waitingOn(writerPid)) > 0, "the reopen never waited on the writer's Payment row");
+    } finally {
+      await writer.commit();
+    }
+
+    // Read after the writer commits, the cap counts the debt: refused, nothing written.
+    await expect(reopen).rejects.toMatchObject({ status: 409 });
+    expect(await editTask(editId)).toEqual({ status: "DISMISSED", amountCents: 10_000 });
+    expect(await reopenAudits(editId)).toBe(0);
+    expect(await liveHandBackDebts(editId)).toBe(0);
   }, 300_000);
 
   it("the recovery runner replaying the row while the inline refund is held: one refund, one note, the row closed once", async () => {

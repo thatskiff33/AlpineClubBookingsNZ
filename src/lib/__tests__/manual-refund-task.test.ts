@@ -4994,7 +4994,7 @@ describe("#3194 - a review raised before the member paid still refunds to their 
 
   // ALP-1004 (`INV-PAY-117`): $300 taken by bank transfer, of which an approved appeal's $250 card refund is still owed
   // (in flight, or refused by Stripe). Only $50 is free, so a review confirming $100 is refused before its claim, in
-  // the card wording (owner decision, 20 Dec 2026): it fits the cash before the card part.
+  // the card wording (owner decision, 20 Dec 2026): the card debt lowers the cap and no open hand-back does.
   describe("a by-hand review over a card refund still owed (ALP-1004)", () => {
     const owedPayment = {
       id: "payment-9", status: "SUCCEEDED", amountCents: 30000, refundedAmountCents: 0, refunds: [],

@@ -9214,16 +9214,24 @@ non-cancellation hand-backs and the same owed card part the appeal reads
 (`openCardRefundOwedCents`, one fresh read shared with
 `refundAppealHandedBackParts`), without the appeal's late-cash credit or
 hold-back. Both take the Payment row after `lock(1)` and before that read: the
-reopen inside `reopenCashCeiling` (`reopenInTransaction#1`), the review
+reopen after its booking row with every journal edit hand-back
+(`isDisputeLossHandBack` covers them all, "raised in error" ones too), and again
+inside `reopenCashCeiling` (`reopenInTransaction#1`), the review
 (`resolveManualRefundTask#1`) after its booking row and the owner's credit key
 and before its pre-claim check, as its card plan already does, then the
 status-guarded claim; the allocation re-takes the row it holds. Its
 counterparts: the approval and the recovery runner write a card refund's row,
 and the failed-later card refund debt keeps one owed under the Payment row
-alone, without `lock(1)`. So a debt committed while the review waits is read
-after it, and the review is refused with the task still OPEN
-(`appeal-card-refund-in-flight-cap.realdb.test.ts`). The still-owed preview
-reads it lock-free, as advice. No new key, transaction or provider call. A cancellation hand-back's completion holds `lock(1)`,
+alone, without `lock(1)`. Every other writer that creates or raises a card
+refund row holds `lock(1)` or the Payment row. The runner's claim, FAILED mark
+and SUCCEEDED close take no lock, and are safe because they never raise the
+owed figure. So a debt committed while the review or the reopen waits is read
+after it: the review is refused with the task still OPEN, and the reopen with
+the task still DISMISSED (`appeal-card-refund-in-flight-cap.realdb.test.ts`).
+The still-owed preview reads it lock-free, as advice. No new key, transaction
+or provider call.
+
+A cancellation hand-back's completion holds `lock(1)`,
 then the booking row, then the Payment row (#4516 M4d), so its cash posts
 against the owner. A card shortfall part to check's dismissal, and a disputed
 card payment's hand-back's, take the same three before the claim, then withdraw

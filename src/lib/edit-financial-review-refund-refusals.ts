@@ -103,12 +103,21 @@ export const REVIEW_REFUND_EXCEEDS_UNPROMISED_CASH_MESSAGE =
   "That is more than this booking's payment still holds once the refunds already promised back by hand are counted - settle or dismiss those refund tasks first, or confirm a smaller amount.";
 
 /**
- * ALP-1004 (`INV-PAY-117`, owner decision 20 Dec 2026): the same cap, when what
- * stands in the way is a card refund the payment still owes (in flight, or
- * refused by Stripe and queued again). Only then: otherwise the message above.
+ * ALP-1004 (`INV-PAY-117`, owner decision 20 Dec 2026: name the card refund):
+ * the same cap, when a card refund the payment still owes (in flight, or
+ * refused by Stripe and queued again) lowers it and no open hand-back does.
+ * When the card debt does not lower it: the message above.
  */
 export const REVIEW_REFUND_EXCEEDS_CASH_CARD_REFUND_OWED_MESSAGE =
   "Part of this payment is still owed as a card refund. Check the booking's payments or confirm a smaller amount.";
+
+/**
+ * ALP-1004 (`INV-PAY-117`): the same cap, when both a card refund still owed
+ * and refunds already promised back by hand lower it, so dismissing the
+ * hand-backs alone would still leave the amount refused. It names both.
+ */
+export const REVIEW_REFUND_EXCEEDS_CASH_CARD_REFUND_AND_HAND_BACKS_MESSAGE =
+  "Part of this payment is still owed as a card refund, and other refunds are already promised back by hand. Check the booking's payments, settle or dismiss those refund tasks, or confirm a smaller amount.";
 
 /**
  * #3949 (`INV-PAY-137`): the cap of a hand-back paid back to the group
