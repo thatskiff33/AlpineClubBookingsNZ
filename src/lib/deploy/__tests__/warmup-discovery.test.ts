@@ -61,6 +61,8 @@ function writeManifests(
   );
 }
 
+// A real build's manifest from before #5660, when the sitemap was still
+// prerendered; it stays as the example of a route frozen at build.
 const REAL_PRERENDER_MANIFEST = {
   version: 4,
   routes: {

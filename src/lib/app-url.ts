@@ -1,7 +1,13 @@
 import { configuredAppOrigin } from "@/config/app-origin";
 import { hasHttpProtocol } from "@/lib/http-url";
 
-const DEFAULT_APP_BASE_URL = "http://localhost:3000";
+/**
+ * The local development address, the last fallback for the site's own
+ * address. The one definition (#5660): what each helper returns with the
+ * setting unset, and why, is on `configuredAppOrigin()` in
+ * `@/config/app-origin`.
+ */
+export const LOCAL_APP_BASE_URL = "http://localhost:3000";
 
 /**
  * The site's own origin, from configuration (`NEXTAUTH_URL`, read once in
@@ -15,7 +21,7 @@ const DEFAULT_APP_BASE_URL = "http://localhost:3000";
  * is a well-formed link whatever the setting looks like (#5499).
  */
 export function getAppBaseUrl(): string {
-  return configuredAppOrigin() ?? DEFAULT_APP_BASE_URL;
+  return configuredAppOrigin() ?? LOCAL_APP_BASE_URL;
 }
 
 function resolveUrlCandidate(input: string, baseUrl: string): URL | null {

@@ -44,6 +44,8 @@ import { DEFAULT_HUT_LEADER_LABEL } from "@/config/hut-leader-label";
  * to the safe default's public URL rather than localhost, so
  * `publicHost` stays a real host for `clubDomainEmail`. Guaranteed to return a
  * valid absolute http(s) URL, so callers can `new URL()` it without guarding.
+ * How this fallback compares with the other helpers': see
+ * `configuredAppOrigin()` in `@/config/app-origin`.
  */
 function resolveBootstrapPublicUrl(): string {
   return configuredAppOrigin() ?? SAFE_DEFAULT_CONFIG.publicUrl;

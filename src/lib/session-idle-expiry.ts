@@ -65,7 +65,7 @@ import {
   isRevokedMemberSession,
   loadSessionMemberSecurity,
 } from "./session-member-security";
-import { authEnvUrl, readSessionCookie } from "./session-cookie";
+import { authEnvUrl, authRoutesBasePath, readSessionCookie } from "./session-cookie";
 
 /** Idle window of an ordinary account's session, in seconds. */
 export const ACCOUNT_SESSION_IDLE_SECONDS = 8 * 60 * 60;
@@ -102,18 +102,16 @@ export function sessionIdleSecondsForClaims(
 }
 
 /**
- * Is this request Auth.js's `session` action? Mirrors `next-auth`'s base path
- * (`setEnvDefaults`: the `AUTH_URL`/`NEXTAUTH_URL` path when it is not `/`,
- * else `/api/auth`). Any other action — above all a sign-in callback, which
+ * Is this request Auth.js's `session` action? Under `next-auth`'s base path
+ * (`authRoutesBasePath`, over the `AUTH_URL`/`NEXTAUTH_URL` it reads). Any
+ * other action — above all a sign-in callback, which
  * mints a new member's token — must not take its window from the old cookie.
  */
 function isSessionAction(
   request: Request,
   basePath: string | undefined,
 ): boolean {
-  const envPath = authEnvUrl()?.pathname;
-  const base =
-    basePath ?? (envPath && envPath !== "/" ? envPath : "/api/auth");
+  const base = basePath ?? authRoutesBasePath(authEnvUrl());
   return (
     new URL(request.url).pathname.replace(/\/+$/, "") ===
     `${base.replace(/\/+$/, "")}/session`

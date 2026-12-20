@@ -3284,8 +3284,9 @@ would fail anything else:
 `scripts/ci/check-website-prerender-manifest.mjs` runs after the build and reads
 `.next/prerender-manifest.json`, which is the only place the framework's own answer
 is written down. BOTH halves are closed allowlists: the catch-all must still be the
-only on-demand-generated route, the only build-time prerendered routes are the
-sitemap and Next's own error shell, and the held-back and token-bearing routes must
+only on-demand-generated route, the only build-time prerendered route is Next's
+own error shell (the sitemap is per-request since #5660, so it names the live
+site address), and the held-back and token-bearing routes must
 appear in neither list. The on-demand half being closed is the more important one —
 a stored route is one visitor's render handed to the next, and a route outside
 `(website)` becoming storable was invisible to both guards before the slice-1

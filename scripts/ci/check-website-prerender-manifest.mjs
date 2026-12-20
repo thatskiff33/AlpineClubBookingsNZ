@@ -37,6 +37,7 @@ import { isMainModule } from "../lib/is-main-module.mjs";
  * manifest listed `dynamicRoutes: ["/[...slug]"]` and
  * `routes: ["/_global-error", "/sitemap.xml"]`, and the build's own route table
  * marked `/[...slug]` `●  (SSG)` with every other app route `ƒ  (Dynamic)`.
+ * (`/sitemap.xml` has been per-request since #5660.)
  */
 
 const DIST_DIR = ".next";
@@ -90,19 +91,22 @@ const MUST_STAY_DYNAMIC = [
 /**
  * Routes allowed to be prerendered AT BUILD TIME, as a closed list.
  *
- * Both are deliberate and neither is a page a visitor navigates to:
- *  • `/sitemap.xml` — generated synchronously with no database read (#1985), and
- *    XML, so it carries no inline script for a nonce to be missing from;
+ * The one entry is deliberate and is not a page a visitor navigates to:
  *  • `/_global-error` — Next's own built-in error shell, which it prerenders
  *    itself. It is the documented exception in
  *    `check-prerendered-script-nonces.mjs`, and nothing in this repository
  *    controls how it is emitted.
  *
+ * `/sitemap.xml` was the second until #5660: prerendered at build, where there is
+ * no `NEXTAUTH_URL`, it named the safe default's address instead of the club's.
+ * It is `force-dynamic` now, and listed here no longer, so this check fails if it
+ * is ever frozen at build again.
+ *
  * Anything else appearing here is a route that was quietly frozen at build time,
  * where there is no database (`Dockerfile` points `DATABASE_URL` at an
  * unreachable host) and no request and therefore no CSP nonce.
  */
-const ALLOWED_BUILD_TIME_ROUTES = new Set(["/_global-error", "/sitemap.xml"]);
+const ALLOWED_BUILD_TIME_ROUTES = new Set(["/_global-error"]);
 
 /**
  * Routes allowed to be generated ON DEMAND and then STORED, as a closed list.
