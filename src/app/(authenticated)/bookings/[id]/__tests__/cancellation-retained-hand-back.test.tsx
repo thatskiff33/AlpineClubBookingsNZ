@@ -185,7 +185,7 @@ describe("the cancellation outcome's retained line (#3811)", () => {
     // non-card payment's refund line reads "Refund or credit" to every viewer,
     // whatever credit the owner holds, so it says nothing of theirs.
     expect(guest).toContain("Refund or credit:</span> $0.00");
-    expect(guest.replace("Refund or credit:", "")).not.toMatch(/credit/i);
+    expect(guest.replaceAll("Refund or credit:", "")).not.toMatch(/credit/i);
     expect(render(OWNER)).toMatch(/Credit/);
     // What they could already see stays: the original payment and its outcome.
     expect(guest).toContain("Original payment:");

@@ -49,6 +49,7 @@ import { bindClubFormat } from "@/lib/club-format-bound";
 import { bindClubTime, requireClubTimeZone } from "@/lib/club-time";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { escapeRegExp } from "@/lib/escape-regexp";
+import { JSDOM } from "jsdom";
 import { CARD_PAYMENT_SOURCE, INTERNET_BANKING_PAYMENT_SOURCE } from "@/lib/payment-source";
 
 const CLUB = bindClubTime(requireClubTimeZone("Pacific/Auckland"), CLUB_FORMAT_TEST);
@@ -633,12 +634,9 @@ describe("the Cancellation Outcome card names the original payment method only f
     restoredFromBookingId: null,
   });
   const officer = { ...OWNER, canAccessAdmin: true, canSeeAdminTools: true, isBookingOwner: false, nonOwnerAdminViewer: true };
-  /**
-   * Each grid row's text, exactly as read: label, colon, space and figure.
-   * React's `<!-- -->` text separators are removed as a string: Semgrep's TSX
-   * parser cannot read that comment inside a regex literal.
-   */
-  const rows = (markup: string) => markup.split("</div>").map((part) => part.replaceAll("<!-- -->", "").replace(/<[^>]+>/g, ""));
+  /** Each figure row's text on the card, exactly as read: label, colon, space and figure. */
+  const rows = (markup: string) =>
+    [...JSDOM.fragment(markup).querySelectorAll(".grid > div")].map((row) => row.textContent ?? "");
 
   it.each([
     [CARD_PAYMENT_SOURCE, "Returned to original payment method"],
