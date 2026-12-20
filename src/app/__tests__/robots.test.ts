@@ -63,6 +63,22 @@ function onlyRule() {
   return rules as Exclude<typeof rules, unknown[]>;
 }
 
+describe("crawlerMayFetch", () => {
+  it("lets allow win an equal-length tie", () => {
+    expect(crawlerMayFetch("/a/b", { userAgent: "*", allow: "/a", disallow: "/a" })).toBe(true);
+  });
+
+  it("uses the longest matching prefix on either side", () => {
+    const rules = { userAgent: "*", allow: ["/", "/a/b"], disallow: "/a" };
+    expect(crawlerMayFetch("/a/b/c", rules)).toBe(true);
+    expect(crawlerMayFetch("/a/c", rules)).toBe(false);
+  });
+
+  it.each(["/a/*", "/a$"])("rejects unsupported rule %s", (disallow) => {
+    expect(() => crawlerMayFetch("/a", { userAgent: "*", disallow })).toThrow(/wildcard/);
+  });
+});
+
 // noindexRoutes() reads every page and layout under src/app (#5439).
 describe("robots.txt", { timeout: CENSUS_TIMEOUT_MS }, () => {
   afterEach(() => {
@@ -104,6 +120,8 @@ describe("robots.txt", { timeout: CENSUS_TIMEOUT_MS }, () => {
     "/lodge-roster",
     "/lodge-instructions",
     "/admin/",
+    "/api/booking-requests/verify/a-token",
+    "/api/booking-requests/respond/a-token",
     "/api/lodge-maintenance/a-token",
     "/reset-password",
   ])("keeps %s disallowed", (path) => {

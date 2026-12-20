@@ -9,8 +9,7 @@ import robots from "@/app/robots";
  * A substring check of the rules cannot answer this: `/book` names no
  * `/booking-requests` URL, yet disallows every one of them.
  */
-export function crawlerMayFetch(path: string): boolean {
-  const { rules } = robots();
+export function crawlerMayFetch(path: string, rules = robots().rules): boolean {
   if (Array.isArray(rules)) {
     throw new Error("robots.ts now has several rule groups; teach crawlerMayFetch to pick one");
   }
