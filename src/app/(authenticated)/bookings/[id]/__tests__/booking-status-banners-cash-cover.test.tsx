@@ -1,0 +1,91 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+import type { BookingCashCover } from "@/lib/booking-cash-evidence";
+import { resolveBookingNarrative } from "@/lib/booking-narrative";
+import { bindClubTime, requireClubTimeZone } from "@/lib/club-time";
+import { bindClubFormat } from "@/lib/club-format-bound";
+import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
+import { BookingStatusBanners } from "../_components/booking-status-banners";
+
+/**
+ * #4069 stage 2: the booking page shows the three narrative states the cash
+ * cover adds (`balance_owing`, `organiser_pays`, `payment_unconfirmed`) as a
+ * banner, and a viewer kept from the owner's money (a linked guest) reads every
+ * money state neutrally: "confirmed" only of a stay whose status confirms it,
+ * and nothing otherwise.
+ */
+const club = bindClubTime(requireClubTimeZone("Pacific/Auckland"), CLUB_FORMAT_TEST);
+
+function render(status: string, cashCover: BookingCashCover | null, canSeeOwnerCredit = true) {
+  const bookingNarrative = resolveBookingNarrative(
+    {
+      paymentTaken: { amountCents: 3000 },
+      cashCover,
+      cancellationDetailsShown: true,
+      cancellationRestoredCreditCents: 0,
+      booking: {
+        status,
+        firstName: "Member",
+        finalPriceCents: 3000,
+        adminReviewStatus: null,
+        adminReviewNotes: null,
+        adminReviewReason: null,
+        amountOwed: { owedCents: 3000, dueCents: 3000, appliedCreditCents: 0 },
+        checkIn: new Date("2026-08-01T00:00:00Z"),
+        checkOut: new Date("2026-08-02T00:00:00Z"),
+      },
+      events: [],
+      club,
+    },
+    CLUB_FORMAT_TEST,
+  );
+  const html = renderToStaticMarkup(
+    <BookingStatusBanners
+      booking={{ status, creditElectionCents: null } as never}
+      club={club}
+      money={bindClubFormat(CLUB_FORMAT_TEST)}
+      viewer={{ isBookingOwner: canSeeOwnerCredit, nonOwnerAdminViewer: false, isLinkedGuestViewer: !canSeeOwnerCredit, canSeeOwnerCredit } as never}
+      access={{ isDeleted: false } as never}
+      party={{} as never}
+      payment={{ showCompletePaymentCard: false } as never}
+      history={{ bookingNarrative, moneyReconciliation: { visibility: "WITHHELD" } } as never}
+      messages={{} as never}
+    />,
+  );
+  return { state: bookingNarrative.state, html };
+}
+
+describe("the booking page banner for each cash-cover state (#4069 stage 2)", () => {
+  it.each([
+    ["balance_owing", "PAID", { kind: "owes", cents: 1200 }, "Balance to pay", "$12.00 still to pay"],
+    ["organiser_pays", "CONFIRMED", { kind: "organiser_pays" }, "Your group organiser pays", "nothing for you to pay"],
+    ["payment_unconfirmed", "PAID", { kind: "unknown", reason: "legacy-history" }, "Booking confirmed", "can&#x27;t show what is still to pay"],
+  ] as const)("shows %s to the owner", (state, status, cover, headline, said) => {
+    const { state: resolved, html } = render(status, cover);
+    expect(resolved).toBe(state);
+    expect(html).toContain(headline);
+    expect(html).toContain(said);
+  });
+
+  it("the unknown banner names no amount and never says paid", () => {
+    const { html } = render("PAID", { kind: "unknown", reason: "stored-figure-bank-receipt" });
+    expect(html).not.toMatch(/\$|\bpaid\b|payment received/i);
+  });
+
+  it("a linked guest reads a confirmed stay's money state as only 'confirmed'", () => {
+    for (const cover of [{ kind: "owes", cents: 1200 }, { kind: "organiser_pays" }, { kind: "unknown", reason: "legacy-history" }] as const) {
+      const { html } = render("CONFIRMED", cover, false);
+      expect(html, cover.kind).toContain("This stay is confirmed.");
+      expect(html, cover.kind).not.toMatch(/\$|organiser|still to pay/);
+    }
+  });
+
+  it("a linked guest is shown no money banner, and no false 'confirmed', on a booking not yet confirmed", () => {
+    for (const cover of [{ kind: "owes", cents: 1200 }, { kind: "organiser_pays" }, { kind: "unknown", reason: "legacy-history" }] as const) {
+      const { html } = render("PAYMENT_PENDING", cover, false);
+      expect(html, cover.kind).not.toContain("confirmed");
+      expect(html, cover.kind).not.toMatch(/\$|organiser|still to pay/);
+    }
+  });
+});

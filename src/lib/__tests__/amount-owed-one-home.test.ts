@@ -77,21 +77,21 @@ const PAY_STEPS = [
   // route, which charge what the cron does.
   "src/app/api/payments/charge-saved-method/route.ts",
   "src/app/api/admin/bookings/[id]/confirm-pending-guests/route.ts",
-  // #3955 round 3: the public pay page's amount, which its intent charges.
-  // #4058: it reads `readBookingAmountOwed`, the one reader the pay-link emails
-  // share, so the page and the email agree.
-  "src/lib/payment-link-context.ts",
-  // #3991: the booking page's history narrative, which quotes the amount due,
-  // and the one read every surface here shares.
-  "src/app/(authenticated)/bookings/[id]/_lib/booking-detail-history.ts",
+  // #3955 round 3: the public pay page's amount, which its intent charges, and
+  // #3991: the booking page's history narrative, which quotes the amount due.
+  // #4069 stage 2: both read it in their one snapshot, through
+  // `booking-narrative-snapshot.ts` (`NARRATIVE_LOADERS` below). #4058: it reads
+  // `readBookingAmountOwed`, the one reader the pay-link emails share, so the
+  // page and the email agree. Then the one read every surface here shares.
+  "src/lib/booking-narrative-snapshot.ts",
   "src/lib/booking-amount-owed.ts",
 ];
 const ONE_HOME_READ = "src/lib/booking-amount-owed.ts";
 // #3991, #4058: the surfaces that read what is owed ONLY through the one read —
 // what they quote and what they charge cannot part.
 const ONE_READ_USERS = [
-  "src/app/(authenticated)/bookings/[id]/_lib/booking-detail-history.ts",
-  "src/lib/payment-link-context.ts",
+  // #4069 stage 2: the booking page's and the pay link's narrative snapshot.
+  "src/lib/booking-narrative-snapshot.ts",
   "src/lib/payment-link-intent.ts",
   "src/app/api/payments/create-payment-intent/route.ts",
   // #4058: the emails that quote what is owed, read through the same helper.
@@ -121,6 +121,12 @@ const KNOWN_COMPOSERS = [
 // the composers `booking-amount-owed.ts` still has to absorb.
 const CASH_COVER_HOME = "src/lib/booking-cash-evidence.ts";
 const CASH_COVER_EMAIL = "src/lib/booking-exception-approval.ts";
+// #4069 stage 2: the narrative's money facts, read in one snapshot, and the two loaders that read them.
+const NARRATIVE_SNAPSHOT = "src/lib/booking-narrative-snapshot.ts";
+const NARRATIVE_LOADERS = [
+  "src/app/(authenticated)/bookings/[id]/_lib/booking-detail-history.ts",
+  "src/lib/payment-link-context.ts",
+];
 // #5288 (`INV-PAY-163`): what a new primary invoice shows as due. It composes
 // `bookingAmountOwedCents` with the credit the allocation engine allocates
 // (`unallocatedAppliedCents`), by design, so the ask and the invoice cannot
@@ -375,10 +381,12 @@ describe("the amount an unpaid booking owes has one home (#3750)", () => {
     );
     expect(callers.length, "the census found no narrative caller").toBeGreaterThan(0);
     for (const file of callers) {
-      expect(read(file), `INV-PAY-119: ${file} reads it through readBookingAmountOwed`).toMatch(
+      // #4069 stage 2: through its snapshot, which reads the one home.
+      const through = NARRATIVE_LOADERS.includes(file) ? NARRATIVE_SNAPSHOT : file;
+      expect(read(through), `INV-PAY-119: ${file} reads it through readBookingAmountOwed`).toMatch(
         /\breadBookingAmountOwed\(/,
       );
-      expect(PAY_STEPS, `INV-PAY-119: add ${file} to PAY_STEPS`).toContain(file);
+      expect(PAY_STEPS, `INV-PAY-119: add ${through} to PAY_STEPS`).toContain(through);
     }
     const bareDue = sourceFiles(path.join(REPO, "src")).filter((file) => BARE_PRICE_DUE.test(read(file)));
     expect(bareDue, "INV-PAY-119: the narrative's dueCents comes from bookingAmountOwedCents").toEqual([]);
@@ -563,5 +571,46 @@ describe("the cash-cover reader keeps its boundaries (#4069)", () => {
     expect(text, "the email takes a cash cover, never an amount it composed").not.toMatch(
       /\b(?:amountDueCents|readBookingAmountOwed|bookingAmountOwedCents|deriveBookingAppliedCreditCents)\b/,
     );
+  });
+});
+
+// #4069 stage 2 (`INV-PAY-159`): the booking page's and the pay link's narrative
+// read their money facts - the events, the pay step's figure and the cash cover -
+// in ONE read-only snapshot, so the headline and what it quotes are one moment's.
+describe("the booking narrative's money facts come from one snapshot (#4069 stage 2)", () => {
+  it("the snapshot reads only through the client it is handed, and writes nothing", () => {
+    const text = read(NARRATIVE_SNAPSHOT);
+    expect(text, "no default client").not.toMatch(/from\s*"@\/lib\/prisma"/);
+    expect(text).not.toMatch(/\.(?:create|createMany|update|updateMany|upsert|delete|deleteMany)\(|\$executeRaw|\$queryRaw/);
+    // `readBookingAmountOwed` defaults to the module client (`db = prisma`), so a
+    // dropped argument would read outside the snapshot with nothing else failing.
+    const awaited = [...text.matchAll(/\bawait\s+([\w.]+)\(([^\n]*)/g)];
+    expect(awaited.map(([, callee]) => callee).sort(), "the census read the snapshot's awaited calls").toEqual(
+      ["readBookingAmountOwed", "readBookingCashCover", "tx.booking.findUnique", "tx.bookingEvent.findMany"],
+    );
+    for (const [call, callee, args] of awaited) {
+      expect(callee.startsWith("tx.") || /(?:^|,\s*)tx\s*[,)]/.test(args), call).toBe(true);
+    }
+  });
+
+  it("each loader reads it inside withReadOnlySnapshot, and reads none of those facts itself", () => {
+    for (const file of NARRATIVE_LOADERS) {
+      const text = read(file);
+      expect(text, file).toMatch(/\bwithReadOnlySnapshot\(prisma, async \(tx\) => \{\s*const \w+ = await readBookingNarrativeMoneyFacts\(tx, booking\.id\)/);
+      expect(text, `${file} reads a money fact outside the snapshot`).not.toMatch(
+        /\b(?:readBookingAmountOwed|readBookingCashCover|deriveBookingCashCover)\(|\bbookingEvent\.findMany\(/,
+      );
+      // The cancelled-only reads beside it take the snapshot's client too.
+      for (const [call] of text.matchAll(/\b(?:readCardShortfallTaskStatuses|readCancelledCardRefund)\([^)]*\)/g)) {
+        expect(call, `${file}: ${call}`).toMatch(/,\s*tx\)$/);
+      }
+      expect(text, `${file} hands the narrative the cash cover`).toMatch(/\bcashCover: facts\.cashCover\b/);
+    }
+  });
+
+  it("the narrative keeps no status list of its own that stands for 'paid'", () => {
+    const text = read("src/lib/booking-narrative.ts");
+    expect(text).not.toMatch(/\bPAYABLE_STATUSES\b/);
+    expect(text).toMatch(/switch \(cashCover\?\.kind\)/);
   });
 });

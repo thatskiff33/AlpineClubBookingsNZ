@@ -327,3 +327,56 @@ describe("booking page data: the card, the {amountDue} token and the narrative a
     expect(history.bookingNarrative.message).toContain("$175.00 is due");
   });
 });
+
+/*
+  #4069 stage 2 (`INV-PAY-159`): the narrative's money facts - its events, the
+  amount owed and the cash cover - are read through the snapshot's client, in a
+  read-only RepeatableRead transaction, never the module client beside it.
+*/
+describe("booking page history narrative reads its money facts in one snapshot (#4069 stage 2)", () => {
+  it("reads the events, the amount owed and the cash cover through the snapshot's client only", async () => {
+    const { prisma } = await import("@/lib/prisma");
+    const booking = bookingWith({ changeFeeCents: 2500 });
+    const outside = () => {
+      throw new Error("read outside the snapshot");
+    };
+    const executed: string[] = [];
+    const tx = {
+      $executeRaw: (strings: TemplateStringsArray) => {
+        executed.push(strings.join(""));
+        return Promise.resolve(0);
+      },
+      booking: { findUnique: vi.fn().mockResolvedValue(booking) },
+      bookingEvent: { findMany: vi.fn().mockResolvedValue([]) },
+      memberCredit: { aggregate: vi.fn().mockResolvedValue({ _sum: { amountCents: -5000 } }) },
+    };
+    const transaction = vi
+      .spyOn(prisma as unknown as { $transaction: (...args: unknown[]) => unknown }, "$transaction")
+      .mockImplementationOnce(async (run) => (run as (client: typeof tx) => unknown)(tx));
+    mocks.bookingRow.mockImplementation(outside);
+    mocks.bookingEvents.mockImplementation(outside);
+    mocks.memberCreditAggregate.mockImplementation(outside);
+    mocks.cashCover.mockImplementation(async (client: unknown, bookingId: string) => {
+      expect(client, "the cash cover is read through the snapshot's client").toBe(tx);
+      return fixtureCashCover(client as never, bookingId);
+    });
+
+    const history = await loadBookingDetailHistory({ booking, club: CLUB, viewer: OWNER as never, format: CLUB_FORMAT_TEST });
+
+    expect(transaction).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({ isolationLevel: "RepeatableRead" }));
+    expect(executed).toEqual(["SET TRANSACTION READ ONLY"]);
+    expect(tx.bookingEvent.findMany).toHaveBeenCalledTimes(1);
+    expect(mocks.cashCover).toHaveBeenCalledTimes(1);
+    // 200.00 + 25.00 - 50.00, from the snapshot's credit.
+    expect(history.amountOwed).toEqual({ owedCents: 17500, dueCents: 17500, appliedCreditCents: 5000 });
+    expect(history.bookingNarrative.message).toContain("$175.00 is due");
+  });
+
+  it("quotes the cash cover's figure, not the price again, when cash already covers part of a paid booking", async () => {
+    mocks.cashCover.mockResolvedValueOnce({ kind: "owes", cents: 2500 });
+    const narrative = await narrativeFor({ ...(bookingWith({ changeFeeCents: 2500 }) as object), status: "PAID" } as never);
+    expect(narrative.state).toBe("balance_owing");
+    expect(narrative.message).toContain("$25.00 still to pay");
+    expect(narrative.message).not.toContain("$225.00");
+  });
+});
