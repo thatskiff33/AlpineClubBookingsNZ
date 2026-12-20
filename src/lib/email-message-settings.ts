@@ -1,5 +1,5 @@
 import { clubConfig } from "@/config/club";
-import { getAppBaseUrl } from "@/lib/app-url";
+import { getAppBaseUrl, LOCAL_APP_BASE_URL } from "@/lib/app-url";
 import { escapeHtml } from "@/lib/email-templates/escape";
 import { normalizeEmailMessagePublicUrl } from "@/lib/email-message-public-url";
 import { lodgeOrderBy } from "@/lib/lodges";
@@ -13,7 +13,6 @@ export const EMAIL_MESSAGE_SETTINGS_ID = "default";
 // settings id coinciding. Mirrors club-identity-settings.ts's CLUB_IDENTITY_SETTINGS_ID
 // (not imported: that module is server-only and would change this import graph).
 const CLUB_IDENTITY_SETTINGS_ID = "default";
-const FALLBACK_PUBLIC_URL = "http://localhost:3000";
 
 // STABLE SEARCH-REPLACE KEY INVARIANT (E3 #1929): email template FILE defaults
 // bake the config-derived lodge name as a literal search key, and
@@ -101,10 +100,11 @@ function trimOptional(value: string | null | undefined): string | null {
 
 function getDefaultEmailMessageSettings(): EmailMessageSettings {
   const clubName = clubConfig.name;
+  // With the site address unset: see configuredAppOrigin() in @/config/app-origin.
   const publicUrl =
     configuredAppOrigin() ??
     normalizeEmailMessagePublicUrl(clubConfig.publicUrl) ??
-    FALLBACK_PUBLIC_URL;
+    LOCAL_APP_BASE_URL;
   return {
     clubName,
     bookingsName: `${clubName} - Bookings`,
