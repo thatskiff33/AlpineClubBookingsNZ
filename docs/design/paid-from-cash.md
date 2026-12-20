@@ -167,11 +167,17 @@ helpers and count each obligation once. The deduction order is:
    bank transfer and cash are not told apart (ALP-991); a card payment the
    treasurer refunded another way, or given edit-reduction credit, still
    reads "Refunded to Card"; the AI-app field
-   `cancellationSettlement.refundToOriginalMethodCents` keeps its name; and
-   two lines outside the badge still print that figure in the old words, the
-   booking page's Cancellation Outcome card ("Returned to original payment
-   method") and Finance > Refund Requests ("To card"), queued as Sekreton
-   ALP-1016.
+   `cancellationSettlement.refundToOriginalMethodCents` keeps its name.
+
+   The two lines outside the badge that print that figure, the refund
+   remainder less cancellation credit, ask the same rule
+   (`refundMethodWording`, ALP-1016): the booking page's Cancellation Outcome
+   card reads "Returned to original payment method" and Finance > Refund
+   Requests "To card" only for a card payment. Any other reads "Refund or
+   credit", the word Finance > Payments uses, because the figure may be a bank
+   or cash hand-back, an edit's account credit or a Xero credit note; it says
+   neither which nor that money moved. A card source is still not proof of
+   where the money went, so the card exceptions above keep the card words.
 
    The rule decides the headline only when no payment event names an amount.
    When one does, the headline tells that event's story even if the payment

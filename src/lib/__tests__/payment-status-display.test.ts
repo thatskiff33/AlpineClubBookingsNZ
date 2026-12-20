@@ -561,13 +561,19 @@ describe("a refund reads 'to Card' only for a card payment (ALP-1009)", () => {
     expect(getPaymentListRowDisplayStatus(row(PaymentSource.STRIPE)).label).toBe("Partially Refunded to Card");
   });
 
-  it("the list's refund chip, line and filter name a card only for a card payment", () => {
+  it("refund wording names a card only for a card payment", () => {
     expect(refundWentToCard(PaymentSource.STRIPE)).toBe(true);
     expect(refundWentToCard(PaymentSource.INTERNET_BANKING)).toBe(false);
     expect(refundWentToCard(null)).toBe(false);
-    expect(refundMethodWording(PaymentSource.STRIPE)).toEqual({ chip: "Card refund", line: "Card refund", filter: "Card refund" });
+    expect(refundMethodWording(PaymentSource.STRIPE)).toEqual({
+      chip: "Card refund", line: "Card refund", filter: "Card refund",
+      cancellationLine: "Returned to original payment method", requestLine: "To card",
+    });
     for (const source of [PaymentSource.INTERNET_BANKING, null]) {
-      expect(refundMethodWording(source)).toEqual({ chip: "Refund or credit", line: "Refund or credit", filter: "Refund or credit (not to card)" });
+      expect(refundMethodWording(source)).toEqual({
+        chip: "Refund or credit", line: "Refund or credit", filter: "Refund or credit (not to card)",
+        cancellationLine: "Refund or credit", requestLine: "Refund or credit",
+      });
     }
   });
 });
