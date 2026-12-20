@@ -6,6 +6,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { PRE_PUSH_REMINDER, changedSourceFiles, defaultStateDir, roleFromArgv, runHook } from "./dispatch.mjs";
+import { REPOSITORY_SLUG } from "../lib/repository.mjs";
 import { BASH_RULES, FORBIDDEN_EFFORT, IMPLEMENTOR_ROLE, PERMISSION_DENY_RULES, findViolation } from "./rules.mjs";
 import { simpleCommands } from "./shell-commands.mjs";
 
@@ -50,10 +51,10 @@ describe("the Bash rules, for the main session and orchestrators", () => {
     ["gh pr merge 1 --rebase --auto", "squash-or-rebase-merge"],
     ["gh pr merge 1 -r", "squash-or-rebase-merge"],
     ["gh pr merge 1 -ds", "squash-or-rebase-merge"],
-    ["gh api -X PUT repos/o/r/pulls/1/merge -f merge_method=squash", "squash-or-rebase-merge"],
+    [`gh api -X PUT repos/${REPOSITORY_SLUG}/pulls/1/merge -f merge_method=squash`, "squash-or-rebase-merge"],
     ["gh api -X PUT /repos/{owner}/{repo}/pulls/12/merge --field merge_method=rebase", "squash-or-rebase-merge"],
-    ["gh api repos/o/r/pulls/12/merge --raw-field=merge_method=squash -X PUT", "squash-or-rebase-merge"],
-    ["gh api repos/o/r/pulls/12/merge -Fmerge_method=squash", "squash-or-rebase-merge"],
+    [`gh api repos/${REPOSITORY_SLUG}/pulls/12/merge --raw-field=merge_method=squash -X PUT`, "squash-or-rebase-merge"],
+    [`gh api repos/${REPOSITORY_SLUG}/pulls/12/merge -Fmerge_method=squash`, "squash-or-rebase-merge"],
     ["gh pr merge 1 --squash=true", "squash-or-rebase-merge"],
     ["gh pr merge 1 --rebase=1", "squash-or-rebase-merge"],
     ["gh pr merge 1 -b body --squash", "squash-or-rebase-merge"],
@@ -159,10 +160,91 @@ describe("review-round bypasses (#4462)", () => {
     expect(ruleFor("cat <<$'EOF'\nnpx is data here\nEOF")).toBeNull();
   });
   it("reads past gh's -R/--repo value to the subcommand", () => {
-    expect(ruleFor("gh -R o/r pr merge 1 --squash")).toBe("squash-or-rebase-merge");
-    expect(ruleFor("gh --repo o/r pr merge 1 --squash")).toBe("squash-or-rebase-merge");
+    expect(ruleFor(`gh -R ${REPOSITORY_SLUG} pr merge 1 --squash`)).toBe("squash-or-rebase-merge");
+    expect(ruleFor(`gh --repo ${REPOSITORY_SLUG} pr merge 1 --squash`)).toBe("squash-or-rebase-merge");
     expect(ruleFor("gh -R o/r pr merge 1 --merge")).toBeNull();
     expect(ruleFor("gh -R o/r issue view 1")).toBe("gh-issue-view");
+  });
+});
+
+describe("squash and rebase merges are refused only for this repository", () => {
+  const SLUG = REPOSITORY_SLUG;
+  const OWNER = SLUG.split("/")[0];
+  const refused = [
+    "gh pr merge 1 --squash",
+    `gh pr merge 1 --squash -R ${SLUG}`,
+    `gh pr merge 1 -R ${SLUG.toLowerCase()} --squash`,
+    `gh pr merge 1 -R ${SLUG.toUpperCase()} --rebase`,
+    `gh pr merge 1 --squash -R github.com/${SLUG}`,
+    `gh pr merge 1 --squash -R https://github.com/${SLUG}`,
+    `gh pr merge 1 --squash -R https://github.com/${SLUG}.git`,
+    `gh pr merge 1 --squash -R HTTPS://GitHub.com/${SLUG}/`,
+    `gh pr merge 1 --squash --repo=${SLUG}`,
+    `gh pr merge 1 --squash --repo ${SLUG}`,
+    `gh pr merge 1 -R ${SLUG} --squash`,
+    `gh pr merge 1 -sR ${SLUG}`,
+    `gh pr merge 1 -sR${SLUG}`,
+    `gh pr merge 1 -sR=${SLUG}`,
+    `gh pr merge 1 -R${SLUG} -s`,
+    `gh -R ${SLUG} pr merge 1 --squash`,
+    `gh pr -R ${SLUG} merge 1 --squash`,
+    // Every repository named must be another one.
+    `gh pr merge 1 --squash -R other/repo -R ${SLUG}`,
+    `gh pr merge 1 --squash -R ${SLUG} -R other/repo`,
+    // gh prefers a PR URL to -R.
+    `gh pr merge https://github.com/${SLUG}/pull/5 --squash -R other/repo`,
+    `gh pr merge https://github.com/${SLUG}/pull/5 --squash`,
+    // A repository the hook cannot read is refused.
+    'gh pr merge 1 --squash -R "$REPO"',
+    'gh pr merge 1 --squash -R "$OWNER/AlpineClubBookingsNZ"',
+    `gh pr merge 1 --squash -R ${OWNER}/$(echo x)`,
+    "gh pr merge 1 --squash -R git@github.com:other/repo.git",
+    "gh pr merge 1 --squash -R",
+    "gh pr merge 1 --squash --repo=",
+    "gh pr merge 1 --squash -R other/..",
+    "GH_REPO=other/repo gh pr merge 1 --squash",
+    "cd ../other && gh pr merge 1 --squash",
+    "gh pr merge 1 -sbfoo.bar",
+    `gh pr merge 1 -s=true -R ${SLUG}`,
+    `gh api -X PUT repos/${SLUG}/pulls/1/merge -f merge_method=squash`,
+    `gh api -X PUT /repos/${SLUG}/pulls/1/merge -f merge_method=squash`,
+    `gh api -X PUT /repos/${SLUG.toLowerCase()}/pulls/1/merge -f merge_method=rebase`,
+    "gh api -X PUT repositories/123/pulls/1/merge -f merge_method=squash",
+    "gh api -X PUT https://api.github.com/repos/other/repo/pulls/1/merge -f merge_method=squash",
+    "gh api -X PUT repos/$O/$R/pulls/1/merge -f merge_method=squash",
+  ];
+  it.each(refused)("refuses %j", (command) => {
+    expect(ruleFor(command)).toBe("squash-or-rebase-merge");
+  });
+
+  const allowed = [
+    "gh pr merge 1 --squash -R other/repo",
+    "gh pr merge 1 -R other/repo --squash",
+    "gh pr merge 1 --rebase --repo=other/repo",
+    "gh pr merge 1 --squash --repo other/repo --delete-branch",
+    "gh pr merge 1 -sR other/repo",
+    "gh pr merge 1 -sRother/repo",
+    "gh pr merge 1 -dsR other/repo",
+    "gh -R other/repo pr merge 1 --squash",
+    "gh pr -R other/repo merge 1 --squash",
+    "gh pr merge 1 --squash -R github.com/other/repo",
+    "gh pr merge 1 --squash -R https://github.com/other/repo",
+    "gh pr merge https://github.com/other/repo/pull/5 --squash",
+    `gh pr merge 1 --squash -R ${SLUG}-docs`,
+    "gh pr merge 1 --squash -R other/AlpineClubBookingsNZ",
+    "gh api -X PUT repos/other/repo/pulls/1/merge -f merge_method=squash",
+    "gh api -X PUT /repos/other/repo/pulls/1/merge -f merge_method=rebase",
+    `gh pr merge 1 --merge -R ${SLUG}`,
+    `gh api -X PUT repos/${SLUG}/pulls/1/merge -f merge_method=merge`,
+  ];
+  it.each(allowed)("allows %j", (command) => {
+    expect(ruleFor(command)).toBeNull();
+  });
+
+  it("names the repository package.json names", () => {
+    const pkg = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8"));
+    const match = pkg.repository.url.match(/github\.com\/([^/]+\/[^/]+?)(?:\.git)?$/);
+    expect(match?.[1]).toBe(REPOSITORY_SLUG);
   });
 });
 
