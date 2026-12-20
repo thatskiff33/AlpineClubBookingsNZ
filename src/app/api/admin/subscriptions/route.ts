@@ -4,7 +4,8 @@ import { requireAdmin } from "@/lib/session-guards";
 import { prisma } from "@/lib/prisma";
 import { clubToday } from "@/lib/club-time";
 import { clubTimeZone } from "@/lib/club-time/server";
-import { clubCurrentSeasonYear } from "@/lib/financial-year-server";
+import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
+import { clubSeasonYear } from "@/lib/financial-year";
 import logger from "@/lib/logger";
 import { getAgeTierSettings } from "@/lib/age-tier";
 import {
@@ -147,7 +148,9 @@ export async function GET(request: NextRequest) {
 
   const { status, ageTier, xeroContactGroup, sortBy, sortDir, page, pageSize } = parsed.data;
   const zone = await clubTimeZone();
-  const seasonYear = parsed.data.seasonYear ?? (await clubCurrentSeasonYear(zone));
+  // One resolution dates both the default season and any requested one (#5604).
+  const yearEndMonth = await clubFinancialYearEndMonth();
+  const seasonYear = parsed.data.seasonYear ?? clubSeasonYear(zone, undefined, yearEndMonth);
 
   try {
     const [ageTierSettings, lockoutSettings, roleDefaults] = await Promise.all([
@@ -158,6 +161,7 @@ export async function GET(request: NextRequest) {
     ]);
     const liabilityRule = {
       seasonYear,
+      yearEndMonth,
       today: clubToday(zone),
       ageTierSettings,
       liabilitySettings: lockoutSettings,

@@ -1153,6 +1153,7 @@ export async function saveSeasonalMembershipAssignment(params: {
     await reconcileSeasonSubscriptionForAssignment(tx, {
       memberId: params.memberId,
       seasonYear: params.seasonYear,
+      yearEndMonth,
       subscriptionBehavior: saved.membershipType.subscriptionBehavior,
       today: calendarDateOfDateOnlyInstant(clubTodayDateOnly),
     });
@@ -1773,6 +1774,7 @@ export async function rollForwardSeasonalMembershipAssignments(params: {
               await reconcileSeasonSubscriptionForAssignment(tx, {
                 memberId,
                 seasonYear: params.toSeasonYear,
+                yearEndMonth,
                 subscriptionBehavior,
                 today: calendarDateOfDateOnlyInstant(clubTodayDateOnly),
               });

@@ -39,7 +39,7 @@ import {
   readMemberDietaryRequirementsByIds,
 } from "@/lib/member-dietary";
 import { requireRecentAuth } from "@/lib/require-recent-auth";
-import { clubCurrentSeasonYear } from "@/lib/financial-year-server";
+import { clubCurrentSeason } from "@/lib/financial-year-server";
 
 const AGE_TIER_VALUES = Object.values(AgeTier);
 const MEMBER_LIFECYCLE_STATUS_FILTERS = [
@@ -75,7 +75,10 @@ export async function GET(req: NextRequest) {
   // The season the CLUB is in at `now`, from its persisted zone rather than the
   // container's month (CT-4, #2870). `now` is pinned so the whole export is one
   // moment's answer.
-  const currentSeasonYear = await clubCurrentSeasonYear(club.zone, fixedClubClock(now));
+  const { seasonYear: currentSeasonYear, yearEndMonth } = await clubCurrentSeason(
+    club.zone,
+    fixedClubClock(now),
+  );
   const [ageTierSettings, lockoutSettings, roleDefaults] = await Promise.all([
     getAgeTierSettings(),
     loadMembershipLockoutSettings(),
@@ -90,6 +93,7 @@ export async function GET(req: NextRequest) {
   const today = clubToday(club.zone, fixedClubClock(now));
   const notRequiredSubscriptionConditions = subscriptionNotRequiredMemberConditions({
     seasonYear: currentSeasonYear,
+    yearEndMonth,
     today,
     ageTierSettings,
     liabilitySettings: lockoutSettings,
@@ -325,6 +329,7 @@ export async function GET(req: NextRequest) {
       ),
       member: m,
       seasonYear: currentSeasonYear,
+      yearEndMonth,
       today,
       ageTierSettings,
       liabilitySettings: lockoutSettings,

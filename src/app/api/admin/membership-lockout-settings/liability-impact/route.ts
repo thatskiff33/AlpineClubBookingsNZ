@@ -8,7 +8,7 @@ import { buildSubscriptionLiabilityImpact } from "@/lib/subscription-liability-i
 import { liabilityImpactQuerySchema } from "@/lib/admin-membership-api/config-settings";
 import { connectionJson } from "@/lib/mcp-connection-request";
 import { LIABILITY_IMPACT_CONNECTION_SHAPE } from "@/lib/connection-shapes/membership-config";
-import { clubCurrentSeasonYear } from "@/lib/financial-year-server";
+import { clubCurrentSeason } from "@/lib/financial-year-server";
 
 /**
  * Who a proposed liability rule would change, for the club's current season
@@ -37,9 +37,10 @@ export async function GET(request: NextRequest) {
   }
 
   const zone = await clubTimeZone();
-  const seasonYear = await clubCurrentSeasonYear(zone);
+  const { seasonYear, yearEndMonth } = await clubCurrentSeason(zone);
   const impact = await buildSubscriptionLiabilityImpact(prisma, {
     seasonYear,
+    yearEndMonth,
     proposed: parsed.data,
     today: clubToday(zone),
   });

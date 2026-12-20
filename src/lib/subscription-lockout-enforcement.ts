@@ -432,6 +432,8 @@ export async function evaluateNonMemberPricingRequirements(
     mode?: SubscriptionLockoutMode;
     lodgeId: string;
     seasonYear: number;
+    /** The club's resolved year-end month, which dates `seasonYear` (#5604). */
+    yearEndMonth: number;
     checkIn: Date;
     checkOut: Date;
     participants: ReadonlyArray<SubscriptionLockoutParticipant>;
@@ -516,6 +518,7 @@ export async function evaluateNonMemberPricingRequirements(
   const settlements = await loadMemberSubscriptionSettlements(db, {
     memberIds: settlementMemberIds,
     seasonYear: input.seasonYear,
+    yearEndMonth: input.yearEndMonth,
     subscriptionBehaviorByMember: new Map(
       [...policies].map(([memberId, policy]) => [
         memberId,
@@ -696,6 +699,8 @@ export async function evaluateProposedPaidUpAdultPresence(
      * `resolveMembershipTypePolicy`'s own `seasonYear` input.
      */
     seasonYear: number;
+    /** The club's resolved year-end month, which dates `seasonYear` (#5604). */
+    yearEndMonth: number;
     /**
      * The club's lockout mode, when the caller has already read it.
      *
@@ -722,6 +727,7 @@ export async function evaluateProposedPaidUpAdultPresence(
       : {}),
     lodgeId: input.lodgeId,
     seasonYear: input.seasonYear,
+    yearEndMonth: input.yearEndMonth,
     checkIn: input.checkIn,
     checkOut: input.checkOut,
     bookingOwnerMemberId: input.bookingOwnerMemberId ?? null,
@@ -748,6 +754,8 @@ export async function loadUnpaidSubscriptionMemberIds(
   params: {
     memberIds: ReadonlyArray<string | null | undefined>;
     seasonYear: number;
+    /** The club's resolved year-end month, which dates `seasonYear` (#5604). */
+    yearEndMonth: number;
     mode?: SubscriptionLockoutMode;
     /** See `AgeTierSettingsReader`; supplied only by a read-only evidence caller. */
     readAgeTierSettings?: AgeTierSettingsReader;
@@ -773,6 +781,7 @@ export async function loadUnpaidSubscriptionMemberIds(
   const settlements = await loadMemberSubscriptionSettlements(db, {
     memberIds,
     seasonYear: params.seasonYear,
+    yearEndMonth: params.yearEndMonth,
     subscriptionBehaviorByMember: new Map(
       [...policies].map(([memberId, policy]) => [
         memberId,

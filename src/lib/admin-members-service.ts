@@ -22,10 +22,7 @@ import {
   parseCalendarDate,
 } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
-import {
-  clubCurrentSeason,
-  clubCurrentSeasonYear as resolveClubCurrentSeasonYear,
-} from "@/lib/financial-year-server";
+import { clubCurrentSeason } from "@/lib/financial-year-server";
 import { UNASSIGNED_MEMBERSHIP_TYPE_VALUE } from "@/lib/membership-type-filter";
 import { subscriptionCategoryFilterWhere } from "@/lib/subscription-category-filter";
 import { serializeSubscriptionCategorySummary, subscriptionCategorySummarySelect } from "@/lib/subscription-categories";
@@ -291,7 +288,10 @@ export async function listAdminMembers(
   // than the container's month (INV-CONFIG-002). `now` is pinned so the whole
   // listing is judged against one moment.
   const zone = await readClubTimeZoneOutsideRequest();
-  const currentSeasonYear = await resolveClubCurrentSeasonYear(zone, fixedClubClock(now));
+  const { seasonYear: currentSeasonYear, yearEndMonth } = await clubCurrentSeason(
+    zone,
+    fixedClubClock(now),
+  );
   // The club's today at the same moment: the day "Age today" reads ages on.
   const today = clubToday(zone, fixedClubClock(now));
   const [ageTierSettings, lockoutSettings, roleDefaults] = await Promise.all([
@@ -306,6 +306,7 @@ export async function listAdminMembers(
   // `subscriptionNotRequiredMemberConditions`.
   const notRequiredSubscriptionConditions = subscriptionNotRequiredMemberConditions({
     seasonYear: currentSeasonYear,
+    yearEndMonth,
     today,
     ageTierSettings,
     liabilitySettings: lockoutSettings,
@@ -1074,6 +1075,7 @@ export async function listAdminMembers(
       ),
       member: m,
       seasonYear: currentSeasonYear,
+      yearEndMonth,
       today,
       ageTierSettings,
       liabilitySettings: lockoutSettings,

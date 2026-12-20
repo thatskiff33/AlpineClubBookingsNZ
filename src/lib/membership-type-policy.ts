@@ -707,6 +707,8 @@ async function resolveUnpaidSubscriptionRepricedMemberIds(
   db: unknown,
   params: {
     seasonYear: number;
+    /** The club's resolved year-end month, which dates `seasonYear` (#5604). */
+    yearEndMonth: number;
     memberIds: ReadonlyArray<string | null | undefined>;
     policies: ReadonlyMap<string, ResolvedMembershipTypePolicy>;
     /** The mode this request already resolved, when the caller holds one. */
@@ -739,6 +741,7 @@ async function resolveUnpaidSubscriptionRepricedMemberIds(
   return readMemberIdsOwingSubscription(db, {
     candidateIds,
     seasonYear: params.seasonYear,
+    yearEndMonth: params.yearEndMonth,
     policies: params.policies,
   });
 }
@@ -767,6 +770,8 @@ async function readMemberIdsOwingSubscription(
   db: UnpaidSubscriptionRepriceDb,
   params: {
     seasonYear: number;
+    /** The club's resolved year-end month, which dates `seasonYear` (#5604). */
+    yearEndMonth: number;
     candidateIds: ReadonlyArray<string>;
     policies: ReadonlyMap<string, ResolvedMembershipTypePolicy>;
   },
@@ -780,6 +785,7 @@ async function readMemberIdsOwingSubscription(
   const settlements = await loadMemberSubscriptionSettlements(db, {
     memberIds: params.candidateIds,
     seasonYear: params.seasonYear,
+    yearEndMonth: params.yearEndMonth,
     subscriptionBehaviorByMember: behaviorByMember,
   });
 
@@ -829,6 +835,8 @@ async function resolveMemberIdsOwingSubscription(
   db: unknown,
   params: {
     seasonYear: number;
+    /** The club's resolved year-end month, which dates `seasonYear` (#5604). */
+    yearEndMonth: number;
     memberIds: ReadonlyArray<string | null | undefined>;
     policies: ReadonlyMap<string, ResolvedMembershipTypePolicy>;
   },
@@ -851,6 +859,7 @@ async function resolveMemberIdsOwingSubscription(
   return readMemberIdsOwingSubscription(db, {
     candidateIds,
     seasonYear: params.seasonYear,
+    yearEndMonth: params.yearEndMonth,
     policies: params.policies,
   });
 }
@@ -932,6 +941,8 @@ export async function resolveOtherLodgeRateEligibleGuestIds(
   db: unknown,
   params: {
     seasonYear: number;
+    /** The club's resolved year-end month, which dates `seasonYear` (#5604). */
+    yearEndMonth: number;
     guests: ReadonlyArray<{
       id: string;
       isMember: boolean;
@@ -954,6 +965,7 @@ export async function resolveOtherLodgeRateEligibleGuestIds(
   });
   const owingSubscriptionMemberIds = await resolveMemberIdsOwingSubscription(db, {
     seasonYear: params.seasonYear,
+    yearEndMonth: params.yearEndMonth,
     memberIds: params.guests
       .filter((guest) => guest.isMember)
       .map((guest) => guest.memberId),
@@ -1034,6 +1046,8 @@ export async function resolveGuestRateMembershipTypes<
   db: unknown,
   params: {
     seasonYear: number;
+    /** The club's resolved year-end month, which dates `seasonYear` (#5604). */
+    yearEndMonth: number;
     guests: ReadonlyArray<Guest>;
     /**
      * The subscription-lockout mode this REQUEST already resolved (#2543).
@@ -1077,6 +1091,7 @@ export async function resolveGuestRateMembershipTypes<
     db,
     {
       seasonYear: params.seasonYear,
+      yearEndMonth: params.yearEndMonth,
       memberIds: params.guests
         .filter((guest) => guest.isMember)
         .map((guest) => guest.memberId),
@@ -1235,6 +1250,8 @@ export async function priceBookingGuestsWithMembershipTypePolicy(
     groupDiscount?: GroupDiscountConfig;
     /** REQUIRED (#5259): from the club's resolved year-end, never a default. */
     seasonYear: number;
+    /** The club's resolved year-end month, which dates `seasonYear` (#5604). */
+    yearEndMonth: number;
     /**
      * Forwarded to the policy guard below (privacy re-review of MG3 #2308,
      * finding 2). An admin/on-behalf or unattended system path passes `true` and
@@ -1262,6 +1279,7 @@ export async function priceBookingGuestsWithMembershipTypePolicy(
   const [ratedGuests, groupDiscount] = await Promise.all([
     resolveGuestRateMembershipTypes(db, {
       seasonYear,
+      yearEndMonth: input.yearEndMonth,
       guests: input.guests,
       subscriptionLockoutMode: input.subscriptionLockoutMode,
     }),
@@ -1291,6 +1309,8 @@ export async function requiresPaidSubscriptionForMemberForBooking(
   params: {
     memberId: string;
     seasonYear: number;
+    /** The club's resolved year-end month, which dates `seasonYear` (#5604). */
+    yearEndMonth: number;
   },
 ): Promise<boolean> {
   const policy = await resolveMembershipTypePolicyForMember(db, {
@@ -1314,6 +1334,7 @@ export async function requiresPaidSubscriptionForMemberForBooking(
   const settlements = await loadMemberSubscriptionSettlements(db, {
     memberIds: [params.memberId],
     seasonYear: params.seasonYear,
+    yearEndMonth: params.yearEndMonth,
     subscriptionBehaviorByMember: new Map(
       policy ? [[params.memberId, policy.subscriptionBehavior]] : [],
     ),
