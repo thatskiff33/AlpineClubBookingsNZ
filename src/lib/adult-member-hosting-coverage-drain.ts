@@ -36,7 +36,7 @@ import {
 } from "@/lib/adult-member-hosting-review";
 import { sendHostingCoverageLostEmail } from "@/lib/email/booking";
 import logger from "@/lib/logger";
-import { clubFinancialYearEndMonth, getStoredFinancialYearResolution } from "@/lib/financial-year-server";
+import { clubFinancialYearEndMonth, financialYearEndMonthWithoutProvider } from "@/lib/financial-year-server";
 import { prisma } from "@/lib/prisma";
 
 /**
@@ -88,8 +88,8 @@ const EMPTY_RESULT: HostingCoverageDrainResult = {
  * (#2576 §7's "immediate re-evaluation", §8's "re-read current facts after commit").
  *
  * Best-effort: log failures and leave unfinished work to the cron sweep.
- * Manual settlement must not reach Xero (`INV-PAY-039`), so `stored-only`
- * leaves work unclaimed for cron when only Xero knows the year-end.
+ * Manual settlement must not reach Xero (`INV-PAY-039`), so `provider-free`
+ * leaves work unclaimed for cron when only a live Xero read knows the year-end.
  *
  * MUST BE CALLED AFTER THE COMMIT, never inside the transaction. Inside, it would
  * read the uncommitted rows it exists to re-read, and it would send email from a
@@ -107,7 +107,7 @@ export async function settleHostingCoverageAfterCommit(
   options: {
     /** The booking whose transaction just committed; scopes the claim. */
     bookingId?: string | null;
-    yearEndMonth?: number | "stored-only";
+    yearEndMonth?: number | "provider-free";
     memberId?: string | null;
     lodgeId?: string | null;
     limit?: number;
@@ -116,10 +116,10 @@ export async function settleHostingCoverageAfterCommit(
 ): Promise<HostingCoverageDrainResult> {
   try {
     let yearEndMonth = options.yearEndMonth;
-    if (yearEndMonth === "stored-only") {
-      const stored = await getStoredFinancialYearResolution(db);
-      if (!stored.ok) return { ...EMPTY_RESULT };
-      yearEndMonth = stored.effectiveMonth;
+    if (yearEndMonth === "provider-free") {
+      const known = await financialYearEndMonthWithoutProvider(db);
+      if (known === null) return { ...EMPTY_RESULT };
+      yearEndMonth = known;
     }
     let { memberId, lodgeId } = options;
     // #3039: a Group Trip fan-out writes items for OTHER accounts, so resolving the

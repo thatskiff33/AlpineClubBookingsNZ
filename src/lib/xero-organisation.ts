@@ -373,9 +373,8 @@ export async function getXeroFinancialYearEndMonth(
   forceRefresh = false,
 ): Promise<number | null> {
   if (!forceRefresh) {
-    if (cached && Date.now() - cached.fetchedAt < ORG_CACHE_TTL_MS) {
-      return cached.month;
-    }
+    const fresh = peekXeroFinancialYearEndMonth();
+    if (fresh !== undefined) return fresh;
     if (yearEndInFlight) return yearEndInFlight;
     if (yearEndSuppressedUntil !== null && Date.now() < yearEndSuppressedUntil) {
       // A live attempt failed recently. Hand back the same value a fresh
@@ -395,6 +394,15 @@ export async function getXeroFinancialYearEndMonth(
     });
   yearEndInFlight = inFlight;
   return inFlight;
+}
+
+/**
+ * What {@link getXeroFinancialYearEndMonth} would answer from its fresh cache,
+ * and `undefined` when it would have to wait on or make a Xero read. Never a
+ * provider call, for a caller that must not make one (`INV-PAY-039`, #5604).
+ */
+export function peekXeroFinancialYearEndMonth(): number | null | undefined {
+  return cached && Date.now() - cached.fetchedAt < ORG_CACHE_TTL_MS ? cached.month : undefined;
 }
 
 // ---------------------------------------------------------------------------

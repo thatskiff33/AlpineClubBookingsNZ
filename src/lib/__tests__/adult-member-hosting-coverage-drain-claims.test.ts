@@ -29,7 +29,7 @@ const mocks = vi.hoisted(() => ({
   warn: vi.fn(),
   error: vi.fn(),
   yearEndMonth: vi.fn(),
-  storedYearEnd: vi.fn(),
+  providerFreeYearEnd: vi.fn(),
 }));
 
 vi.mock("@/lib/adult-member-hosting-coverage-queue", () => ({
@@ -95,7 +95,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 // item's transaction. A June club, so a reconcile handed the cache's March fails.
 vi.mock("@/lib/financial-year-server", () => ({
   clubFinancialYearEndMonth: mocks.yearEndMonth,
-  getStoredFinancialYearResolution: mocks.storedYearEnd,
+  financialYearEndMonthWithoutProvider: mocks.providerFreeYearEnd,
 }));
 
 import {
@@ -595,22 +595,24 @@ describe("hosting coverage drain claim fences (#2596)", () => {
     );
   });
 
-  it("leaves manual settlement work unclaimed for cron when only Xero knows the year-end", async () => {
-    mocks.storedYearEnd.mockResolvedValueOnce({ ok: false, reason: "connected_xero_month_not_stored" });
-    const result = await settleHostingCoverageAfterCommit({ yearEndMonth: "stored-only" }, makeDb());
+  it("leaves manual settlement work unclaimed for cron when only a live Xero read knows the year-end", async () => {
+    mocks.providerFreeYearEnd.mockResolvedValueOnce(null);
+    const result = await settleHostingCoverageAfterCommit({ yearEndMonth: "provider-free" }, makeDb());
     expect(result.claimed).toBe(0);
-    expect(mocks.storedYearEnd).toHaveBeenCalledOnce();
+    expect(mocks.providerFreeYearEnd).toHaveBeenCalledOnce();
     expect(mocks.claim).not.toHaveBeenCalled();
     expect(mocks.yearEndMonth).not.toHaveBeenCalled();
   });
 
-  it("uses a stored June override immediately without reaching Xero", async () => {
-    mocks.storedYearEnd.mockResolvedValueOnce({ ok: true, source: "override", effectiveMonth: 6 });
+  it("drains manual settlement at once under a June year-end known without reaching Xero", async () => {
+    mocks.providerFreeYearEnd.mockResolvedValueOnce(6);
     mocks.loadPolicy.mockResolvedValue({ hostScopes: { sameBookingOwner: false } });
     mocks.reconcile.mockResolvedValue({ action: "none" });
     mocks.claim.mockReset().mockResolvedValueOnce([{ ...CLAIMED_ITEM, sourceBookingId: "source-1" }]).mockResolvedValue([]);
     mocks.loadClaimed.mockResolvedValue({ ...CLAIMED_ITEM, sourceBookingId: "source-1" });
-    const result = await settleHostingCoverageAfterCommit({ yearEndMonth: "stored-only" }, makeDb());
+    const db = makeDb();
+    const result = await settleHostingCoverageAfterCommit({ yearEndMonth: "provider-free" }, db);
+    expect(mocks.providerFreeYearEnd).toHaveBeenCalledWith(db);
     expect(result.processed).toBe(1);
     expect(mocks.yearEndMonth).not.toHaveBeenCalled();
     expect(mocks.reconcile.mock.calls[0]?.[0]).toMatchObject({ yearEndMonth: 6 });

@@ -5,4 +5,8 @@
   not looked the year-end up yet treated a club with a June (or any non-March)
   year-end as a March club, so it could tier a member, price an age-up or judge
   a host against the wrong season. Clubs with a March year-end see no change.
-  Nothing to do after upgrading.
+  One timing difference for a club that follows its Xero year-end: when an
+  admin marks a booking paid by hand on a server that has not yet read the
+  year-end from Xero, the adult-member hosting re-check waits for the next
+  scheduled pass rather than running at once under March. Nothing to do after
+  upgrading.

@@ -2051,7 +2051,7 @@ export async function settleBookingByDeposit({
     // Unreachable: the deposit source pays or throws, as the manual one does.
     throw new Error(`Unexpected settlement outcome on the deposit path: ${result.outcome}`);
   }
-  await settleHostingCoverageAfterCommit({ bookingId, yearEndMonth: "stored-only" });
+  await settleHostingCoverageAfterCommit({ bookingId, yearEndMonth: "provider-free" });
   await recordDepositPaidEvent({ bookingId, isGuestBooking: result.booking.parentBookingId !== null, actingAdminMemberId, note, depositCents: result.effectiveAmountCents, balanceCents: result.uncollectedAdditionalCents, balanceDueOn: dueOn });
   for (const paymentIntentId of result.outstandingIntentIds) {
     await cancelPaymentIntentIfCancellable(paymentIntentId).catch((err) =>
@@ -2117,7 +2117,7 @@ export async function markBookingPaymentManuallySettled({
   // claim. Drain it now the confirmation has committed, so an uncovered booking
   // reaches the officer queue and the owner's inbox immediately rather than on the
   // next cron pass. Best-effort; the cron sweep is the authority on completion.
-  await settleHostingCoverageAfterCommit({ bookingId, yearEndMonth: "stored-only" });
+  await settleHostingCoverageAfterCommit({ bookingId, yearEndMonth: "provider-free" });
 
   if (reconciliation.outcome !== "manual_paid") {
     // Unreachable: the manual settlement source produces exactly this outcome

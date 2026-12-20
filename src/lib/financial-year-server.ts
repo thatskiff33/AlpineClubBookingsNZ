@@ -32,7 +32,10 @@ import {
   normalizeMembershipLockoutSettings,
 } from "@/lib/membership-lockout-settings";
 import { prisma } from "@/lib/prisma";
-import { getXeroFinancialYearEndMonth } from "@/lib/xero-organisation";
+import {
+  getXeroFinancialYearEndMonth,
+  peekXeroFinancialYearEndMonth,
+} from "@/lib/xero-organisation";
 
 /**
  * Return the effective year-end month and refresh the admin layout fallback.
@@ -190,7 +193,8 @@ export type StoredFinancialYearResolution =
   | { ok: false; reason: "connected_xero_month_not_stored" };
 
 /**
- * Provider-free resolution for diagnostics and manual settlement's hosting drain.
+ * Provider-free resolution for diagnostics, and the stored half of
+ * {@link financialYearEndMonthWithoutProvider}.
  *
  * A stored override is authoritative. With no override, March is authoritative
  * only when persisted state proves there is no connected Xero tenant. The
@@ -233,6 +237,27 @@ export async function getStoredFinancialYearResolution(
         effectiveMonth: DEFAULT_FINANCIAL_YEAR_END_MONTH,
         source: "default_without_xero",
       };
+}
+
+/**
+ * The month {@link getFinancialYearResolution} would return now, when that can
+ * be known WITHOUT a provider call, else `null`. For manual settlement's hosting
+ * drain, which must never reach Xero (`INV-PAY-039`).
+ *
+ * The stored resolution answers for an override and for a club with no connected
+ * tenant. A connected club following Xero is answered from this process's fresh
+ * Xero read, the value the full resolution would return without a call; with
+ * none, only a live read could answer, so the caller defers rather than guess.
+ * This is not the banned process cache (#5604): cold, it answers `null`, never
+ * March.
+ */
+export async function financialYearEndMonthWithoutProvider(
+  db: StoredFinancialYearDb = prisma,
+): Promise<number | null> {
+  const stored = await getStoredFinancialYearResolution(db);
+  if (stored.ok) return stored.effectiveMonth;
+  const fresh = peekXeroFinancialYearEndMonth();
+  return fresh === undefined ? null : (fresh ?? DEFAULT_FINANCIAL_YEAR_END_MONTH);
 }
 
 export async function getFinancialYearResolution(): Promise<FinancialYearResolution> {
