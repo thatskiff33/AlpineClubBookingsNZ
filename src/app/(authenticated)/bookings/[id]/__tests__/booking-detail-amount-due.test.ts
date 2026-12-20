@@ -58,6 +58,7 @@ function resolve(
     access: { isDeleted: false } as never,
     party: { hasProvisionalChildren: false, isProvisionalChild: false, isFlaggedProvisional: false } as never,
     amountOwed,
+    narrativeState: "payable",
   });
 }
 

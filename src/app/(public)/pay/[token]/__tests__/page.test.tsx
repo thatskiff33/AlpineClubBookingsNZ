@@ -18,6 +18,7 @@ import {
 import { expectRecoveryAlertToHoldFocus } from "@/lib/__tests__/helpers/focus";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { expectOneLevelOneHeading } from "@/lib/__tests__/support/heading-outline";
+import type { BookingCashCover } from "@/lib/booking-cash-evidence";
 
 vi.mock("next/navigation", () => ({
   useParams: () => ({ token: "public-token" }),
@@ -1153,5 +1154,65 @@ describe("#4955: Stripe returns to the payment link", () => {
     expect(screen.queryByText(/Payment received/)).toBeNull();
     expect(screen.queryByText("card-entry-form")).toBeNull();
     expect(screen.queryByRole("button", { name: "Pay by card" })).toBeNull();
+  });
+});
+
+// #4069 stage 2 (`INV-PAY-159`): the pay link's three cash-cover states render
+// as the narrative card with the server's own words, and offer no payment.
+describe("public payment-link page for each cash-cover state (#4069 stage 2)", () => {
+  async function contextFor(cover: BookingCashCover, status: string) {
+    const { resolveBookingNarrative } = await import("@/lib/booking-narrative");
+    const { bindClubTime, requireClubTimeZone } = await import("@/lib/club-time");
+    const narrative = resolveBookingNarrative(
+      {
+        club: bindClubTime(requireClubTimeZone("Pacific/Auckland"), CLUB_FORMAT_TEST),
+        paymentTaken: { amountCents: 12500 },
+        cashCover: cover,
+        cancellationDetailsShown: false,
+        cancellationRestoredCreditCents: 0,
+        events: [],
+        booking: {
+          status,
+          finalPriceCents: 12500,
+          amountOwed: { owedCents: 12500, dueCents: 12500, appliedCreditCents: 0 },
+          checkIn: new Date("2026-09-01T00:00:00.000Z"),
+          checkOut: new Date("2026-09-03T00:00:00.000Z"),
+          firstName: "Riley",
+          adminReviewStatus: null,
+          adminReviewNotes: null,
+          adminReviewReason: null,
+        },
+      },
+      CLUB_FORMAT_TEST,
+    );
+    return { state: narrative.state, narrative, firstName: "Riley", payable: null, canRequestFreshLink: false, lodgeName: "Second Lodge" };
+  }
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    [{ kind: "owes", cents: 4500 } as const, "PAID", "Balance to pay", /\$45\.00 still to pay/],
+    [{ kind: "organiser_pays" } as const, "PAYMENT_PENDING", "Your group organiser pays", /nothing for you to pay/],
+    [{ kind: "unknown", reason: "legacy-history" } as const, "PAID", "Booking confirmed", /can't show what is still to pay/],
+  ])("renders %o on a %s booking with its own words and no way to pay", async (cover, status, headline, said) => {
+    const context = await contextFor(cover, status);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/pay/public-token") return { ok: true, json: async () => context } as Response;
+        if (url === "/api/booking-messages") return { ok: true, json: async () => ({ messages: {} }) } as Response;
+        throw new Error(`Unexpected request: ${url}`);
+      }) as typeof fetch,
+    );
+    render(<PayByLinkPage />);
+
+    expect(await screen.findByRole("heading", { level: 1, name: headline })).toBeInTheDocument();
+    expect(screen.getByText(said)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Pay by card" })).toBeNull();
+    expect(screen.queryByText(/Book these dates again/)).toBeNull();
+    expect(screen.queryByText(/Amount due/)).toBeNull();
   });
 });

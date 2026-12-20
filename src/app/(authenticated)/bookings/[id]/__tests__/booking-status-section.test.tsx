@@ -25,7 +25,7 @@ const props = () => ({ actorId: "owner", booking, club, money: bindClubFormat(CL
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(readBookingOutstandingAction).mockResolvedValue({ view: { kind: "hidden" }, state: { booking, viewer, format: CLUB_FORMAT_TEST, modules: { xeroIntegration: true } } } as never);
-  vi.mocked(loadBookingDetailHistory).mockResolvedValue({ amountOwed, bookingNarrative: resolveBookingNarrative({ paymentTaken: null, cancellationDetailsShown: true, cancellationRestoredCreditCents: 0, booking: { ...booking, firstName: "Owner", amountOwed }, events: [], club }, CLUB_FORMAT_TEST), moneyReconciliation: { visibility: "WITHHELD" } } as never);
+  vi.mocked(loadBookingDetailHistory).mockResolvedValue({ amountOwed, bookingNarrative: resolveBookingNarrative({ paymentTaken: null, cashCover: null, cancellationDetailsShown: true, cancellationRestoredCreditCents: 0, booking: { ...booking, firstName: "Owner", amountOwed }, events: [], club }, CLUB_FORMAT_TEST), moneyReconciliation: { visibility: "WITHHELD" } } as never);
 });
 describe("streamed status projections", () => {
   it("recomputes the primary pay prompt after cancellation during the provider wait", async () => {
@@ -44,9 +44,10 @@ describe("streamed status projections", () => {
       view: { kind: "ready", audience: "owner", bookingStatus: "COMPLETED", revision: "revision", cardDueCents: 0, cardRevision: "card", incomplete, nextCursor: null,
         observations: incomplete ? [] : [{ kind: "payable", invoiceId: "extra", invoiceNumber: "INV-EXTRA", reference: null, dueCents: 1234, observedAt: "2026-07-01T00:00:00Z" }] } } as never);
     vi.mocked(loadBookingDetailHistory).mockImplementation(async ({ additionalCollectionPending }) => ({ amountOwed,
-      bookingNarrative: resolveBookingNarrative({ paymentTaken: null, cancellationDetailsShown: true, cancellationRestoredCreditCents: 0, booking: { ...completed, firstName: "Owner", amountOwed }, events: [], club, additionalCollectionPending }, CLUB_FORMAT_TEST), moneyReconciliation: { visibility: "WITHHELD" } }) as never);
+      bookingNarrative: resolveBookingNarrative({ paymentTaken: null, cashCover: { kind: "covered" }, cancellationDetailsShown: true, cancellationRestoredCreditCents: 0, booking: { ...completed, firstName: "Owner", amountOwed }, events: [], club, additionalCollectionPending }, CLUB_FORMAT_TEST), moneyReconciliation: { visibility: "WITHHELD" } }) as never);
     const html = renderToStaticMarkup(await BookingStatusSection(props()));
     expect(html).not.toContain("No payment was required"); expect(html).not.toContain("Nothing more to do");
+    expect(html).toContain("See the additional-payment information below.");
     expect(loadBookingDetailHistory).toHaveBeenCalledWith(expect.objectContaining({ additionalCollectionPending: true }));
   });
 });

@@ -21,8 +21,10 @@ import { deriveBookingAppliedCreditCents } from "@/lib/member-credit";
  * NOT "IS IT PAID?" (#4069, `INV-PAY-159`). This sizes what an UNPAID booking's
  * pay step asks; it takes off credit, never cash already received. Whether a
  * booking's cash covers it is `readBookingCashCover` (`booking-cash-evidence.ts`),
- * which the exception-approved email reads; it builds on the same
- * `bookingAmountOwedCents` and never calls this.
+ * which the exception-approved email and the booking narrative read; it builds
+ * on the same `bookingAmountOwedCents` and never calls this. The booking page
+ * and the pay page read this through `booking-narrative-snapshot.ts`, beside
+ * the cover in one snapshot (`INV-PAY-177`).
  *
  * The credit is the LEDGER's (`deriveBookingAppliedCreditCents`, the sum of the
  * booking's `BOOKING_APPLIED` rows), which every intent is minted against —

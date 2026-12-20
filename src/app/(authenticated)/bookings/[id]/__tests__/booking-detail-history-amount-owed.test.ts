@@ -25,10 +25,14 @@ const mocks = vi.hoisted(() => ({
   closeRecord: vi.fn(),
   record: vi.fn(),
   payments: vi.fn(),
+  // #4069 stage 2: the booking the snapshot reads, and the cash cover read in it.
+  bookingRow: vi.fn(),
+  cashCover: vi.fn(),
 }));
 
-vi.mock("@/lib/prisma", () => ({
-  prisma: {
+vi.mock("@/lib/prisma", async () => ({
+  prisma: (await import("@/lib/__tests__/support/narrative-snapshot-double")).servesItsOwnSnapshot({
+    booking: { findUnique: mocks.bookingRow },
     auditLog: { findMany: vi.fn().mockResolvedValue([]) },
     bookingEvent: { findMany: mocks.bookingEvents },
     memberCredit: { aggregate: mocks.memberCreditAggregate },
@@ -37,7 +41,11 @@ vi.mock("@/lib/prisma", () => ({
     manualRefundTask: { findMany: vi.fn().mockResolvedValue([]), count: vi.fn().mockResolvedValue(0), findFirst: mocks.closeRecord, findUnique: mocks.record },
     paymentRecoveryOperation: { findUnique: mocks.recoveryRow, findMany: mocks.recoveryRows },
     payment: { findMany: mocks.payments },
-  },
+  }),
+}));
+vi.mock("@/lib/booking-cash-evidence", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/booking-cash-evidence")),
+  readBookingCashCover: mocks.cashCover,
 }));
 vi.mock("@/lib/booking-history", () => ({
   buildBookingHistoryItems: vi.fn().mockReturnValue([]),
@@ -54,6 +62,8 @@ import { bindClubTime, requireClubTimeZone } from "@/lib/club-time";
 import { bookingAppliedCreditWhere } from "@/lib/member-credit-booking-rows";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { givenCardRefundPaidInPart } from "@/lib/__tests__/support/card-refund-paid-in-part";
+import { fixtureCashCover } from "@/lib/__tests__/support/narrative-snapshot-double";
+import type { BookingCashCover } from "@/lib/booking-cash-evidence";
 
 const CLUB = bindClubTime(requireClubTimeZone("Pacific/Auckland"), CLUB_FORMAT_TEST);
 
@@ -113,6 +123,7 @@ const OWNER = { canSeeAdminTools: false, canSeeOwnerCredit: true };
 const LINKED_GUEST = { canSeeAdminTools: false, canSeeOwnerCredit: false };
 
 async function historyFor(booking: never, viewer = OWNER) {
+  mocks.bookingRow.mockResolvedValue(booking);
   return loadBookingDetailHistory({ booking, club: CLUB, viewer: viewer as never, format: CLUB_FORMAT_TEST });
 }
 
@@ -129,6 +140,7 @@ beforeEach(() => {
   mocks.closeRecord.mockResolvedValue(null);
   mocks.record.mockResolvedValue(null);
   mocks.payments.mockResolvedValue([]);
+  mocks.cashCover.mockImplementation(fixtureCashCover);
 });
 
 // #4125: the booking page reads a cancelled booking's card refund row, so a
@@ -231,8 +243,9 @@ describe("booking page history narrative quotes the amount owed (#3991, INV-PAY-
     expect(narrative.message).toContain("$200.00 is due");
   });
 
-  it("CONTROL: a paid booking's narrative is untouched by what is owed", async () => {
+  it("CONTROL: a booking its cash covers keeps its paid narrative, untouched by what is owed", async () => {
     ledgerCredit(5000);
+    mocks.cashCover.mockResolvedValueOnce({ kind: "covered" });
     const { prisma } = await import("@/lib/prisma");
     vi.mocked(prisma.bookingEvent.findMany).mockResolvedValueOnce([
       {
@@ -297,6 +310,7 @@ describe("booking page data: the card, the {amountDue} token and the narrative a
       access: { isDeleted: false } as never,
       party: { hasProvisionalChildren: false, isProvisionalChild: false, isFlaggedProvisional: false } as never,
       amountOwed: history.amountOwed,
+      narrativeState: history.bookingNarrative.state,
     });
     const messages = renderBookingDetailMessages({
       booking,
@@ -313,5 +327,147 @@ describe("booking page data: the card, the {amountDue} token and the narrative a
     expect(payment.cardAmountDueCents).toBe(17500);
     expect(messages.paymentRequiredDescription).toBe("$175.00");
     expect(history.bookingNarrative.message).toContain("$175.00 is due");
+  });
+});
+
+/*
+  #4069 stage 2 (`INV-PAY-159`): the narrative's money facts - its events, the
+  amount owed and the cash cover - are read through the snapshot's client, in a
+  read-only RepeatableRead transaction, never the module client beside it.
+*/
+describe("booking page history narrative reads its money facts in one snapshot (#4069 stage 2)", () => {
+  it("reads the events, the amount owed and the cash cover through the snapshot's client only", async () => {
+    const { prisma } = await import("@/lib/prisma");
+    const booking = bookingWith({ changeFeeCents: 2500 });
+    const outside = () => {
+      throw new Error("read outside the snapshot");
+    };
+    const executed: string[] = [];
+    const tx = {
+      $executeRaw: (strings: TemplateStringsArray) => {
+        executed.push(strings.join(""));
+        return Promise.resolve(0);
+      },
+      booking: { findUnique: vi.fn().mockResolvedValue(booking) },
+      bookingEvent: { findMany: vi.fn().mockResolvedValue([]) },
+      memberCredit: { aggregate: vi.fn().mockResolvedValue({ _sum: { amountCents: -5000 } }) },
+    };
+    const transaction = vi
+      .spyOn(prisma as unknown as { $transaction: (...args: unknown[]) => unknown }, "$transaction")
+      .mockImplementationOnce(async (run) => (run as (client: typeof tx) => unknown)(tx));
+    mocks.bookingRow.mockImplementation(outside);
+    mocks.bookingEvents.mockImplementation(outside);
+    mocks.memberCreditAggregate.mockImplementation(outside);
+    mocks.cashCover.mockImplementation(async (client: unknown, bookingId: string) => {
+      expect(client, "the cash cover is read through the snapshot's client").toBe(tx);
+      return fixtureCashCover(client as never, bookingId);
+    });
+
+    const history = await loadBookingDetailHistory({ booking, club: CLUB, viewer: OWNER as never, format: CLUB_FORMAT_TEST });
+
+    expect(transaction).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({ isolationLevel: "RepeatableRead" }));
+    expect(executed).toEqual(["SET TRANSACTION READ ONLY"]);
+    expect(tx.bookingEvent.findMany).toHaveBeenCalledTimes(1);
+    expect(mocks.cashCover).toHaveBeenCalledTimes(1);
+    // 200.00 + 25.00 - 50.00, from the snapshot's credit.
+    expect(history.amountOwed).toEqual({ owedCents: 17500, dueCents: 17500, appliedCreditCents: 5000 });
+    expect(history.bookingNarrative.message).toContain("$175.00 is due");
+  });
+
+  it("quotes the cash cover's figure, not the price again, when cash already covers part of a paid booking", async () => {
+    mocks.cashCover.mockResolvedValueOnce({ kind: "owes", cents: 2500 });
+    const narrative = await narrativeFor({ ...(bookingWith({ changeFeeCents: 2500 }) as object), status: "PAID" } as never);
+    expect(narrative.state).toBe("balance_owing");
+    expect(narrative.message).toContain("$25.00 still to pay");
+    expect(narrative.message).not.toContain("$225.00");
+  });
+});
+
+/*
+  #4069 stage 2, money-display review: the pay card and its "Payment required"
+  banner are left out beside "Your group organiser pays", decided from the
+  narrative state the same snapshot produced. No pay door takes an
+  organiser-settled booking's money, so the card could not pay there. Every
+  other cash-cover state keeps it: a member who owes must still be able to pay.
+*/
+describe("booking page pay card beside each cash-cover state (#4069 stage 2)", () => {
+  const viewer = { ...OWNER, canManageBooking: true, isBookingOwner: true, nonOwnerAdminViewer: false };
+
+  async function payCardFor(cover: BookingCashCover) {
+    mocks.cashCover.mockResolvedValueOnce(cover);
+    // A joiner the organiser pays for, confirmed and with no payment of their own.
+    const booking = { ...(bookingWith(null) as object), status: "CONFIRMED", organiserSettled: true, parentBookingId: "organiser-booking" } as never;
+    const history = await historyFor(booking, viewer);
+    const payment = resolveBookingDetailPayment({
+      booking,
+      modules: {} as never,
+      viewer: viewer as never,
+      access: { isDeleted: false } as never,
+      party: { hasProvisionalChildren: false, isProvisionalChild: false, isFlaggedProvisional: false } as never,
+      amountOwed: history.amountOwed,
+      narrativeState: history.bookingNarrative.state,
+    });
+    return { state: history.bookingNarrative.state, shown: payment.showCompletePaymentCard };
+  }
+
+  it("leaves the card out where the narrative says the group organiser pays", async () => {
+    expect(await payCardFor({ kind: "organiser_pays" })).toEqual({ state: "organiser_pays", shown: false });
+  });
+
+  it.each([
+    ["payable", { kind: "owes", cents: 20000 }],
+    ["balance_owing", { kind: "owes", cents: 5000 }],
+    ["payment_unconfirmed", { kind: "unknown", reason: "organiser-share-unproven" }],
+  ] as const)("keeps the card on %s", async (state, cover) => {
+    expect(await payCardFor(cover)).toEqual({ state, shown: true });
+  });
+});
+
+/*
+  #4069 stage 2, concurrency review: a cancellation landing between the page's
+  own read and the narrative's snapshot is told whole, from the snapshot - its
+  status, review outcome and restore rows together - never a CANCELLED status
+  beside the stale record's "no restore".
+*/
+describe("booking page history narrative tells a status change from its snapshot alone (#4069 stage 2)", () => {
+  it("passes the snapshot status to the guest banner when payment completes after the page read", async () => {
+    const record = bookingWith(null);
+    mocks.bookingRow.mockResolvedValue({ ...(record as object), status: "PAID" });
+    mocks.cashCover.mockResolvedValueOnce({ kind: "covered" });
+    const history = await loadBookingDetailHistory({ booking: record, club: CLUB, viewer: LINKED_GUEST as never, format: CLUB_FORMAT_TEST });
+    expect(history.narrativeStatus).toBe("PAID");
+  });
+
+  it("a credit-paid booking cancelled after the page's read says its credit came back", async () => {
+    ledgerCredit(20000);
+    const record = bookingWith(null);
+    const cancelled = {
+      ...(record as object),
+      status: "CANCELLED",
+      creditsFromCancellation: [{ type: "CANCELLATION_REFUND", amountCents: 20000, description: null, restoredFromBookingId: "booking-1" }],
+    };
+    mocks.bookingEvents.mockResolvedValue([
+      { type: BookingEventType.CANCELLED, occurredAt: new Date("2026-07-02T00:00:00.000Z"), amountCents: 0, reason: null, snapshot: null },
+    ]);
+    mocks.bookingRow.mockResolvedValue(cancelled);
+
+    const history = await loadBookingDetailHistory({ booking: record, club: CLUB, viewer: OWNER as never, format: CLUB_FORMAT_TEST });
+
+    expect(history.bookingNarrative.state).toBe("cancelled_pre_payment");
+    expect(history.bookingNarrative.message).toContain("The account credit used for it was returned to the member's account.");
+  });
+
+  it("a request rejected after the page's read is told as declined, with the officer's reason", async () => {
+    const record = bookingWith(null);
+    mocks.bookingRow.mockResolvedValue({
+      ...(record as object),
+      status: "CANCELLED",
+      adminReviewStatus: "REJECTED",
+      adminReviewNotes: "No adult in the party",
+    });
+
+    const history = await loadBookingDetailHistory({ booking: record, club: CLUB, viewer: OWNER as never, format: CLUB_FORMAT_TEST });
+
+    expect(history.bookingNarrative).toMatchObject({ state: "declined", message: "This booking request was declined: No adult in the party" });
   });
 });
