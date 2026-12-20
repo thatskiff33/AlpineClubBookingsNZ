@@ -1,8 +1,8 @@
-import fs from "node:fs";
-import path from "node:path";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { NARRATIVE_STATES } from "@/lib/__tests__/support/expected-narrative-tones";
+import { productionSourceFiles } from "@/lib/__tests__/support/static-import-graph";
 import { stripComments } from "@/lib/__tests__/support/strip-comments";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
@@ -38,7 +38,6 @@ import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
  * pin (`booking-status-banners-tone.test.tsx`, `pay-link-tone.test.tsx`).
  */
 
-const REPO = path.resolve(__dirname, "..", "..", "..");
 const HOME = "src/lib/booking-narrative-tone.ts";
 
 const ANY_STATE = NARRATIVE_STATES.join("|");
@@ -72,22 +71,11 @@ function secondMapsIn(text: string): string[] {
   return found;
 }
 
-function sourceFiles(dir: string, found: string[] = []): string[] {
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      if (entry.name !== "__tests__" && entry.name !== "node_modules") sourceFiles(full, found);
-    } else if (/\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name)) {
-      found.push(path.relative(REPO, full).split(path.sep).join("/"));
-    }
-  }
-  return found;
-}
-const read = (file: string) => stripComments(fs.readFileSync(path.join(REPO, file), "utf8"));
+const read = (file: string) => stripComments(readFileSync(file, "utf8"));
 
 describe("a booking narrative state's tone has one home (ALP-1040)", () => {
   it("no file but the home gives a narrative state a tone", { timeout: CENSUS_TIMEOUT_MS }, () => {
-    const secondMaps = sourceFiles(path.join(REPO, "src"))
+    const secondMaps = productionSourceFiles()
       .filter((file) => file !== HOME)
       .flatMap((file) => secondMapsIn(read(file)).map((found) => `${file}: ${found}`));
     expect(
