@@ -8,11 +8,13 @@ import { auditPrerenderManifest } from "./check-website-prerender-manifest.mjs";
  * The shape below is the one a real `docker build --target builder` of this branch
  * produced, copied out of the image rather than imagined: `dynamicRoutes` held
  * exactly `/[...slug]` and `routes` held Next's own error shell plus the sitemap.
+ * The sitemap has since moved to per-request (#5660), so `routes` holds the error
+ * shell alone.
  */
 function manifest(overrides = {}) {
   return {
     version: 4,
-    routes: { "/_global-error": {}, "/sitemap.xml": {} },
+    routes: { "/_global-error": {} },
     dynamicRoutes: { "/[...slug]": {} },
     notFoundRoutes: [],
     ...overrides,
@@ -36,7 +38,7 @@ describe("auditPrerenderManifest", () => {
 
   it("fails when a held-back website route is prerendered at build time", () => {
     const problems = auditPrerenderManifest(
-      manifest({ routes: { "/_global-error": {}, "/sitemap.xml": {}, "/join": {} } }),
+      manifest({ routes: { "/_global-error": {}, "/join": {} } }),
     );
 
     expect(problems.some((p) => p.includes("/join") && p.includes("BUILD"))).toBe(
@@ -61,13 +63,24 @@ describe("auditPrerenderManifest", () => {
   it("fails on a NEW build-time prerendered route rather than accepting it", () => {
     const problems = auditPrerenderManifest(
       manifest({
-        routes: { "/_global-error": {}, "/sitemap.xml": {}, "/some-new-page": {} },
+        routes: { "/_global-error": {}, "/some-new-page": {} },
       }),
     );
 
     expect(problems).toHaveLength(1);
     expect(problems[0]).toContain("/some-new-page");
     expect(problems[0]).toContain("ALLOWED_BUILD_TIME_ROUTES");
+  });
+
+  // #5660: a prerendered sitemap names the build's address, and the build has no
+  // NEXTAUTH_URL, so every URL in it would be the safe default's host.
+  it("fails when the sitemap is prerendered at build time again", () => {
+    const problems = auditPrerenderManifest(
+      manifest({ routes: { "/_global-error": {}, "/sitemap.xml": {} } }),
+    );
+
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain("/sitemap.xml");
   });
 
   it("fails on a NEW on-demand-generated route outside the (website) group", () => {

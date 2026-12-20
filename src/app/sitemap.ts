@@ -1,9 +1,14 @@
 import type { MetadataRoute } from "next";
 import { CLUB_PUBLIC_URL } from "@/config/club-identity";
 
+// #5660: generated per request, never at build. The build has no NEXTAUTH_URL
+// (the Dockerfile sets none), so a sitemap prerendered there named the safe
+// default's address instead of the club's.
+export const dynamic = "force-dynamic";
+
 export default function sitemap(): MetadataRoute.Sitemap {
-  // Bootstrap layer (C6 #1985): the sitemap runs synchronously at build/request
-  // time with no DB, so the app origin is the bootstrap `CLUB_PUBLIC_URL`: the
+  // Bootstrap layer (C6 #1985): the sitemap runs synchronously at request time
+  // with no DB, so the app origin is the bootstrap `CLUB_PUBLIC_URL`: the
   // `NEXTAUTH_URL` origin, falling back to `SAFE_DEFAULT_CONFIG.publicUrl` —
   // never `config/club.json`.
   const baseUrl = CLUB_PUBLIC_URL;
