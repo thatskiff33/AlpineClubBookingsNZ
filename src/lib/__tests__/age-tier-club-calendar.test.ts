@@ -6,13 +6,10 @@ import {
   computeAge,
   computeAgeOnCalendarDays,
   computeAgeTierWithSettings,
-  getSeasonStartCalendarDate,
   getSeasonStartDate,
+  seasonStartCalendarDateUnder,
 } from "@/lib/policies/age-tier";
-import {
-  __setFinancialYearEndMonthForTesting,
-  DEFAULT_FINANCIAL_YEAR_END_MONTH,
-} from "@/lib/financial-year";
+import { DEFAULT_FINANCIAL_YEAR_END_MONTH } from "@/lib/financial-year";
 import { withTimeZone } from "@/lib/__tests__/helpers/timezone";
 
 /**
@@ -113,7 +110,7 @@ describe("computeAge reads a stored date of birth as the day it names (#3082)", 
     // different price band for the season.
     withTimeZone(BEHIND_GREENWICH, () => {
       const dob = storedDay("2008-04-02");
-      const seasonStart = getSeasonStartDate(2026);
+      const seasonStart = getSeasonStartDate(2026, DEFAULT_FINANCIAL_YEAR_END_MONTH);
 
       expect(computeAge(dob, seasonStart)).toBe(17);
       expect(
@@ -127,7 +124,7 @@ describe("computeAge reads a stored date of birth as the day it names (#3082)", 
     // here, and none may now.
     const answers = HOST_ZONES.map((hostZone) =>
       withTimeZone(hostZone, () =>
-        computeAge(storedDay("2008-04-02"), getSeasonStartDate(2026)),
+        computeAge(storedDay("2008-04-02"), getSeasonStartDate(2026, DEFAULT_FINANCIAL_YEAR_END_MONTH)),
       ),
     );
 
@@ -140,7 +137,7 @@ describe("computeAge reads a stored date of birth as the day it names (#3082)", 
     // would be the opposite off-by-one, and this is what refuses that.
     onEveryHostZone((hostZone) => {
       const dob = storedDay("2008-04-01");
-      const seasonStart = getSeasonStartDate(2026);
+      const seasonStart = getSeasonStartDate(2026, DEFAULT_FINANCIAL_YEAR_END_MONTH);
 
       expect(computeAge(dob, seasonStart), hostZone).toBe(18);
       expect(
@@ -160,28 +157,23 @@ describe("computeAge reads a stored date of birth as the day it names (#3082)", 
     //
     // Born 1 March 2008, judged at the 1 March 2026 season start: they turn 18
     // that very day, so they are 18 and ADULT.
-    try {
-      __setFinancialYearEndMonthForTesting(2);
-      withTimeZone(BEHIND_GREENWICH, () => {
-        const dob = storedDay("2008-03-01");
-        const seasonStart = getSeasonStartDate(2026);
+    withTimeZone(BEHIND_GREENWICH, () => {
+      const dob = storedDay("2008-03-01");
+      const seasonStart = getSeasonStartDate(2026, 2);
 
-        expect(seasonStart.toISOString()).toBe("2026-03-01T00:00:00.000Z");
-        expect(computeAge(dob, seasonStart)).toBe(18);
-        expect(
-          computeAgeTierWithSettings(dob, seasonStart, AGE_TIER_DEFAULTS),
-        ).toBe("ADULT");
-      });
-    } finally {
-      __setFinancialYearEndMonthForTesting(DEFAULT_FINANCIAL_YEAR_END_MONTH);
-    }
+      expect(seasonStart.toISOString()).toBe("2026-03-01T00:00:00.000Z");
+      expect(computeAge(dob, seasonStart)).toBe(18);
+      expect(
+        computeAgeTierWithSettings(dob, seasonStart, AGE_TIER_DEFAULTS),
+      ).toBe("ADULT");
+    });
   });
 
   it("moves the INFANT and CHILD boundaries too, not only ADULT", () => {
     // The same +1 crosses every configured boundary, so the exposure is not one
     // tier. Both of these were the next tier up under the old reading.
     withTimeZone(BEHIND_GREENWICH, () => {
-      const seasonStart = getSeasonStartDate(2026);
+      const seasonStart = getSeasonStartDate(2026, DEFAULT_FINANCIAL_YEAR_END_MONTH);
 
       // Turns 5 on 2 April 2026: still 4, still INFANT (0-4) this season.
       expect(
@@ -209,7 +201,7 @@ describe("computeAge reads a stored date of birth as the day it names (#3082)", 
     // database — both columns are `@db.Date` — so it fires for a value some code
     // path built from the clock.
     expect(() =>
-      computeAge(new Date("2008-04-02T06:00:00.000Z"), getSeasonStartDate(2026)),
+      computeAge(new Date("2008-04-02T06:00:00.000Z"), getSeasonStartDate(2026, DEFAULT_FINANCIAL_YEAR_END_MONTH)),
     ).toThrow(/computeAge's dateOfBirth takes a stored calendar day, not a moment/);
     expect(() =>
       computeAge(storedDay("2008-04-02"), new Date("2026-04-01T00:00:00.001Z")),
@@ -222,14 +214,14 @@ describe("computeAge reads a stored date of birth as the day it names (#3082)", 
     // vacuous. A real clock-derived reference is spelled out instead.
     expect(() =>
       computeAge(storedDay("2008-04-02"), new Date("2026-04-01T13:00:00.000Z")),
-    ).toThrow(/getSeasonStartDate\(seasonYear\)/);
+    ).toThrow(/getSeasonStartDate\(seasonYear, yearEndMonth\)/);
   });
 
   it("refuses an invalid Date instead of answering NaN", () => {
     // The old body returned NaN, and `computeAgeTierWithSettings` then matched
     // no tier and fell through to its ADULT default — a silent wrong price band
     // from a value nobody could read as a birthday.
-    expect(() => computeAge(new Date("not a date"), getSeasonStartDate(2026))).toThrow(
+    expect(() => computeAge(new Date("not a date"), getSeasonStartDate(2026, DEFAULT_FINANCIAL_YEAR_END_MONTH))).toThrow(
       /valid Date holding a @db.Date/,
     );
   });
@@ -242,10 +234,10 @@ describe("getSeasonStartDate is the season's calendar day, encoded in UTC", () =
     // `Pacific/Auckland` pin, which is the value that had to change for
     // `computeAge` to be able to read both its arguments the same way.
     onEveryHostZone((hostZone) => {
-      expect(getSeasonStartDate(2026).toISOString(), hostZone).toBe(
+      expect(getSeasonStartDate(2026, DEFAULT_FINANCIAL_YEAR_END_MONTH).toISOString(), hostZone).toBe(
         "2026-04-01T00:00:00.000Z",
       );
-      expect(getSeasonStartCalendarDate(2026), hostZone).toBe("2026-04-01");
+      expect(seasonStartCalendarDateUnder(2026, DEFAULT_FINANCIAL_YEAR_END_MONTH), hostZone).toBe("2026-04-01");
     });
   });
 
@@ -254,24 +246,19 @@ describe("getSeasonStartDate is the season's calendar day, encoded in UTC", () =
     // so December wraps to January and is the only case where the season start
     // and the season year share a January - the one a two-month sample was most
     // likely to be missing.
-    try {
-      for (let yearEndMonth = 1; yearEndMonth <= 12; yearEndMonth += 1) {
-        __setFinancialYearEndMonthForTesting(yearEndMonth);
-        const startMonth = (yearEndMonth % 12) + 1;
-        const expected = `2026-${String(startMonth).padStart(2, "0")}-01`;
-        onEveryHostZone((hostZone) => {
-          expect(
-            getSeasonStartCalendarDate(2026),
-            `${hostZone} yearEnd=${yearEndMonth}`,
-          ).toBe(expected);
-          expect(
-            getSeasonStartDate(2026).toISOString(),
-            `${hostZone} yearEnd=${yearEndMonth}`,
-          ).toBe(`${expected}T00:00:00.000Z`);
-        });
-      }
-    } finally {
-      __setFinancialYearEndMonthForTesting(DEFAULT_FINANCIAL_YEAR_END_MONTH);
+    for (let yearEndMonth = 1; yearEndMonth <= 12; yearEndMonth += 1) {
+      const startMonth = (yearEndMonth % 12) + 1;
+      const expected = `2026-${String(startMonth).padStart(2, "0")}-01`;
+      onEveryHostZone((hostZone) => {
+        expect(
+          seasonStartCalendarDateUnder(2026, yearEndMonth),
+          `${hostZone} yearEnd=${yearEndMonth}`,
+        ).toBe(expected);
+        expect(
+          getSeasonStartDate(2026, yearEndMonth).toISOString(),
+          `${hostZone} yearEnd=${yearEndMonth}`,
+        ).toBe(`${expected}T00:00:00.000Z`);
+      });
     }
   });
 });

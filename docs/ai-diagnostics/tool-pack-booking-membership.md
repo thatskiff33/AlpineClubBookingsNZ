@@ -1396,7 +1396,8 @@ the boundary, including a club on a December year-end.
 The shared derivation used to default its year-end month to the value **cached
 in the process** by `refreshFinancialYearConfig()`, and since #5259 it requires
 the month instead. Product requests and workers resolve it through that call;
-**no diagnostics path does**, and the cache can still be read by name. So a
+**no diagnostics path does**. Since #5604 lint and a census forbid reading the
+cache anywhere but the admin layout's bounded-wait fallback, but before that a
 diagnostics read that took the cached month was reading, on a cold process, the
 March default: a club with any other financial year-end would have the
 paid-up-adult rule and the hosting subscription bridge look up `MemberSubscription`

@@ -21,6 +21,17 @@ const {
   membershipTypeFindFirst: vi.fn(),
 }));
 
+// #5604: a June club whose year-end resolves WITHOUT reseeding the process
+// cache, which stays at March, as on a worker that has resolved nothing.
+const juneYearEnd = vi.hoisted(() => ({ on: false }));
+vi.mock("@/lib/financial-year-server", async (importOriginal) => {
+  const actual = (await importOriginal()) as typeof import("@/lib/financial-year-server");
+  return {
+    ...actual,
+    clubCurrentSeason: async (...args: Parameters<typeof actual.clubCurrentSeason>) =>
+      juneYearEnd.on ? { seasonYear: 2026, yearEndMonth: 6 } : actual.clubCurrentSeason(...args),
+  };
+});
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     joiningFee: { findFirst: joiningFeeFindFirst },
@@ -237,6 +248,28 @@ describe("getJoiningFeePreviewForInputs", () => {
     expect(txJoiningFee).toHaveBeenCalled();
     // The global prisma joiningFee mock was never touched.
     expect(joiningFeeFindFirst).not.toHaveBeenCalled();
+  });
+
+  it("prices a DOB at a June club's July season start, supplied or resolved (#5604)", async () => {
+    // 18 on 30 June 2026: the adult fee at a 1 July season start, the youth fee
+    // at 1 April's, which the process cache (still March) would have chosen.
+    membershipTypeFindFirst.mockResolvedValue({ id: "type-full" });
+    stubJoiningFee({ ADULT: 10_000, YOUTH: 5_000 }, null);
+    const inputs = { membershipTypeKey: "FULL", dateOfBirth: new Date("2008-06-30T00:00:00.000Z") };
+
+    const supplied = await getJoiningFeePreviewForInputs(inputs, {
+      asOf: CLUB_TODAY,
+      season: { seasonYear: 2026, yearEndMonth: 6 },
+    });
+    expect(supplied.defaultAmountCents).toBe(10_000);
+
+    juneYearEnd.on = true;
+    try {
+      const resolved = await getJoiningFeePreviewForInputs(inputs, { asOf: CLUB_TODAY });
+      expect(resolved.defaultAmountCents).toBe(10_000);
+    } finally {
+      juneYearEnd.on = false;
+    }
   });
 
   it("exempts a NOT_APPLICABLE age tier in raw-inputs mode", async () => {

@@ -63,6 +63,7 @@ function settle(input: {
     issuedUnpaidAgeUpTopUp: input.issuedUnpaidAgeUpTopUp ?? false,
     member: input.member ?? TURNS_TEN,
     seasonYear: SEASON,
+    yearEndMonth: 3,
     today: requireCalendarDate(input.today ?? "2026-07-01"),
     ageTierSettings: input.ageTierSettings ?? AGE_TIER_DEFAULTS,
     liabilitySettings: input.liabilitySettings ?? AGE_TODAY,
@@ -167,6 +168,7 @@ describe("ageing into a free tier clears the months from the birthday only (owne
       issuedUnpaidAgeUpTopUp: false,
       member: TURNS_TEN,
       seasonYear: SEASON,
+      yearEndMonth: 3,
       today: requireCalendarDate("2026-07-01"),
       ageTierSettings: YOUTH_FREE,
       liabilitySettings: AGE_TODAY,
@@ -233,6 +235,7 @@ async function loaded(adjustments: Adjustment[], today: string | null = "2026-07
   const settlements = await loadMemberSubscriptionSettlements(db, {
     memberIds: ["member-1"],
     seasonYear: SEASON,
+    yearEndMonth: 3,
     subscriptionBehaviorByMember: new Map([["member-1", "BASED_ON_AGE_TIER" as const]]),
     readAgeTierSettings: async () => AGE_TIER_DEFAULTS,
     ...(today ? { today: requireCalendarDate(today) } : {}),
@@ -314,6 +317,7 @@ describe("the day the loader reads ages on", () => {
     const settlements = loadMemberSubscriptionSettlements(db, {
       memberIds: ["member-1"],
       seasonYear: SEASON,
+      yearEndMonth: 3,
       subscriptionBehaviorByMember: new Map([["member-1", "BASED_ON_AGE_TIER" as const]]),
       readAgeTierSettings: async () => AGE_TIER_DEFAULTS,
       ...(today ? { today: requireCalendarDate(today) } : {}),

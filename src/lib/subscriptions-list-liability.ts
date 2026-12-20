@@ -36,6 +36,8 @@ export function isSubscriptionsListMemberNotRequired(
   },
   rule: {
     seasonYear: number;
+    /** The club's resolved year-end month, which dates `seasonYear` (#5604). */
+    yearEndMonth: number;
     /** The club's today: the day "Age today" reads the age on. */
     today: CalendarDate;
     ageTierSettings: AgeTierSettingData[];

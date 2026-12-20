@@ -124,7 +124,13 @@ export async function findUnpaidMemberGuests(
       ageUpAdjustments: ISSUED_UNPAID_AGE_UP_TOP_UP,
     },
   });
-  const today = await resolveSettlementToday(db, lockout.liabilitySettings, seasonYear);
+  const today = await resolveSettlementToday(
+    db,
+    lockout.liabilitySettings,
+    seasonYear,
+    undefined,
+    params.yearEndMonth,
+  );
   const membershipTypePolicies = await resolveMembershipTypePoliciesForMembers(db, {
     memberIds: uniqueIds,
     seasonYear,
@@ -154,6 +160,7 @@ export async function findUnpaidMemberGuests(
         issuedUnpaidAgeUpTopUp: hasIssuedUnpaidAgeUpTopUp(subscriptionById.get(id)),
         member: memberById.get(id) ?? null,
         seasonYear,
+        yearEndMonth: params.yearEndMonth,
         today,
         ageTierSettings,
         liabilitySettings: lockout.liabilitySettings,

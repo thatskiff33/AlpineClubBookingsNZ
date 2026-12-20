@@ -1,5 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+// #5604: a June club whose year-end resolves WITHOUT reseeding the process
+// cache, which stays at March, as on a worker that has resolved nothing.
+const juneYearEnd = vi.hoisted(() => ({ on: false }));
+vi.mock("@/lib/financial-year-server", async (importOriginal) => {
+  const actual = (await importOriginal()) as typeof import("@/lib/financial-year-server");
+  return {
+    ...actual,
+    clubCurrentSeason: async (...args: Parameters<typeof actual.clubCurrentSeason>) =>
+      juneYearEnd.on ? { seasonYear: 2026, yearEndMonth: 6 } : actual.clubCurrentSeason(...args),
+  };
+});
 vi.mock("@/lib/prisma", () => ({
   prisma: {},
 }));
@@ -38,12 +49,12 @@ const mockComputeAgeTier = vi.fn().mockResolvedValue("ADULT");
 // liability rule (#5190); with no rows the real reader returns the documented
 // defaults, so the mock does the same.
 vi.mock("@/lib/age-tier", async () => {
-  const { AGE_TIER_DEFAULTS, cloneAgeTierSettings } = (await vi.importActual(
+  const { AGE_TIER_DEFAULTS, cloneAgeTierSettings, getSeasonStartDate } = (await vi.importActual(
     "@/lib/policies/age-tier",
   )) as typeof import("@/lib/policies/age-tier");
   return {
     computeAgeTier: (...args: unknown[]) => mockComputeAgeTier(...args),
-    getSeasonStartDate: vi.fn(() => new Date("2026-04-01")),
+    getSeasonStartDate: vi.fn(getSeasonStartDate),
     getAgeTierSettingsStrict: vi.fn(async () =>
       cloneAgeTierSettings(AGE_TIER_DEFAULTS),
     ),
@@ -62,6 +73,7 @@ vi.mock("@/lib/age-tier", async () => {
  */
 const CLUB_CURRENT_SEASON_YEAR = 2026;
 
+import { getSeasonStartDate } from "@/lib/age-tier";
 import {
   getSeasonalMembershipChangePreview,
   rollForwardSeasonalMembershipAssignments,
@@ -373,6 +385,7 @@ describe("seasonal membership assignment preview and save", () => {
     const result = await getSeasonalMembershipChangePreview({
       memberId: "member-1",
       seasonYear: 2026,
+      yearEndMonth: 3,
       membershipTypeId: "type-associate",
       applyFrom: "2026-07-15",
       now: new Date("2026-07-01T00:00:00.000Z"),
@@ -424,6 +437,7 @@ describe("seasonal membership assignment preview and save", () => {
         getSeasonalMembershipChangePreview({
           memberId: "member-1",
           seasonYear: 2026,
+          yearEndMonth: 3,
           membershipTypeId: "type-associate",
           now: new Date("2026-07-01T00:00:00.000Z"),
           clubCurrentSeasonYear: 2026,
@@ -490,6 +504,7 @@ describe("seasonal membership assignment preview and save", () => {
     const previewResult = await getSeasonalMembershipChangePreview({
       memberId: "member-1",
       seasonYear: 2026,
+      yearEndMonth: 3,
       membershipTypeId: "type-associate",
       applyFrom: "2026-07-15",
       now: new Date("2026-07-01T00:00:00.000Z"),
@@ -584,6 +599,7 @@ describe("seasonal membership assignment preview and save", () => {
     const previewResult = await getSeasonalMembershipChangePreview({
       memberId: "member-1",
       seasonYear: 2026,
+      yearEndMonth: 3,
       membershipTypeId: "type-associate",
       // subscriptionCategoryId deliberately omitted.
       now: new Date("2026-07-01T00:00:00.000Z"),
@@ -639,6 +655,7 @@ describe("seasonal membership assignment preview and save", () => {
     const previewResult = await getSeasonalMembershipChangePreview({
       memberId: "member-1",
       seasonYear: 2026,
+      yearEndMonth: 3,
       membershipTypeId: "type-associate",
       subscriptionCategoryId: "cat-individual",
       now: new Date("2026-07-01T00:00:00.000Z"),
@@ -670,6 +687,7 @@ describe("seasonal membership assignment preview and save", () => {
     const previewResult = await getSeasonalMembershipChangePreview({
       memberId: "member-1",
       seasonYear: 2026,
+      yearEndMonth: 3,
       membershipTypeId: "type-associate",
       // subscriptionCategoryId deliberately omitted — bulk/import shape.
       now: new Date("2026-07-01T00:00:00.000Z"),
@@ -717,6 +735,7 @@ describe("seasonal membership assignment preview and save", () => {
     const previewResult = await getSeasonalMembershipChangePreview({
       memberId: "member-1",
       seasonYear: 2026,
+      yearEndMonth: 3,
       membershipTypeId: "type-associate",
       subscriptionCategoryId: "cat-old", // explicit, same as the member already has
       now: new Date("2026-07-01T00:00:00.000Z"),
@@ -749,6 +768,7 @@ describe("seasonal membership assignment preview and save", () => {
     const previewResult = await getSeasonalMembershipChangePreview({
       memberId: "member-1",
       seasonYear: 2026,
+      yearEndMonth: 3,
       membershipTypeId: "type-exempt",
       now: new Date("2026-07-01T00:00:00.000Z"),
       // #3123 - required now, so the preview makes NO ClubTimeSettings read of
@@ -828,6 +848,7 @@ describe("seasonal membership assignment preview and save", () => {
     const previewResult = await getSeasonalMembershipChangePreview({
       memberId: "member-1",
       seasonYear: 2026,
+      yearEndMonth: 3,
       membershipTypeId: "type-full",
       applyFrom: "2026-05-15",
       now: new Date("2026-07-01T00:00:00.000Z"),
@@ -860,6 +881,33 @@ describe("seasonal membership assignment preview and save", () => {
     );
   });
 
+  it("restores an un-forced tier from a June club's July season start (#5604)", async () => {
+    vi.mocked(getSeasonStartDate).mockClear();
+    const db = makePreviewDb();
+    db.member.findUnique.mockResolvedValue({
+      id: "member-1",
+      ageTier: "NOT_APPLICABLE",
+      dateOfBirth: new Date("2008-06-30T00:00:00.000Z"),
+      role: "USER",
+      canLogin: true,
+      accessRoles: [{ role: "USER" }],
+      firstName: "Member",
+      lastName: "One",
+    });
+    await getSeasonalMembershipChangePreview({
+      memberId: "member-1",
+      seasonYear: 2026,
+      yearEndMonth: 6,
+      membershipTypeId: "type-full",
+      applyFrom: "2026-07-15",
+      now: new Date("2026-07-01T00:00:00.000Z"),
+      clubCurrentSeasonYear: 2026,
+      db: db as never,
+    });
+    expect(getSeasonStartDate).toHaveBeenCalledWith(2026, 6);
+    expect(mockComputeAgeTier).toHaveBeenCalledWith(expect.any(Date), new Date("2026-07-01T00:00:00.000Z"));
+  });
+
   it("#2106 blocks a flip to N/A while the member is a future linked guest on others' bookings", async () => {
     const db = makePreviewDb();
     db.bookingGuest.findMany.mockResolvedValue([
@@ -880,6 +928,7 @@ describe("seasonal membership assignment preview and save", () => {
     const previewResult = await getSeasonalMembershipChangePreview({
       memberId: "member-1",
       seasonYear: 2026,
+      yearEndMonth: 3,
       membershipTypeId: "type-exempt",
       now: new Date("2026-07-01T00:00:00.000Z"),
       // #3123 - required now, so the preview makes NO ClubTimeSettings read of
@@ -914,6 +963,7 @@ describe("seasonal membership assignment preview and save", () => {
     const previewResult = await getSeasonalMembershipChangePreview({
       memberId: "member-1",
       seasonYear: 2026,
+      yearEndMonth: 3,
       membershipTypeId: "type-associate",
       now: new Date("2026-07-01T00:00:00.000Z"),
       // #3123 - required now, so the preview makes NO ClubTimeSettings read of
@@ -958,6 +1008,7 @@ describe("seasonal membership assignment preview and save", () => {
       const previewResult = await getSeasonalMembershipChangePreview({
         memberId: "member-1",
         seasonYear,
+        yearEndMonth: 3,
         membershipTypeId: "type-associate",
         now: new Date("2026-07-01T00:00:00.000Z"),
         clubCurrentSeasonYear: 2026,
@@ -1083,6 +1134,23 @@ describe("seasonal membership assignment roll-forward", () => {
         }),
       }),
     );
+  });
+
+  it("dates the roll-forward's tier reconcile from a June club's July season start (#5604)", async () => {
+    vi.mocked(getSeasonStartDate).mockClear();
+    juneYearEnd.on = true;
+    try {
+      await rollForwardSeasonalMembershipAssignments({
+        fromSeasonYear: 2026,
+        toSeasonYear: 2027,
+        adminMemberId: "admin-1",
+        db: makeRollForwardDb() as never,
+      });
+      expect(getSeasonStartDate).toHaveBeenCalledWith(2026, 6);
+      expect(getSeasonStartDate).toHaveReturnedWith(new Date("2026-07-01T00:00:00.000Z"));
+    } finally {
+      juneYearEnd.on = false;
+    }
   });
 
   it("does not fire the Xero contact-group trigger when rolling forward to a non-current season", async () => {

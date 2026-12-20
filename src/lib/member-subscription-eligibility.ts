@@ -30,8 +30,9 @@ export type StrictLockoutModeDb = Pick<
  * members could never reach PAID, and neither refusing them nor repricing them
  * would be honest. Otherwise it is exactly the admin's stored three-way mode.
  *
- * This call also reseeds the financial-year cache for the current instance, so
- * the synchronous season helpers stay correct on every gated booking request.
+ * This call also reseeds the financial-year cache for the current instance. No
+ * season derivation reads that cache since #5604 (each takes the resolved month
+ * as an argument); only the admin layout's bounded fallback does.
  *
  * SINGLE SOURCE. Every consumer — the booking gates, the pricing reprice, the
  * paid-up-adult requirement and the hosting bridge — reads the mode through
@@ -63,9 +64,10 @@ export async function resolveSubscriptionLockoutPolicy(): Promise<SubscriptionLo
     // this function (the five booking write paths, `findUnpaidMemberGuests` and
     // the member notice builder), so narrowing it left such a club with no
     // request-path reseed at all: after a container restart, the season helpers
-    // and `computeAgeTier` would resolve against the March default instead of the
-    // club's real year-end month, and the rate resolved for a booking can differ
-    // from the correct one. Restored to the pre-#2543 condition.
+    // and `computeAgeTier` resolved against the March default instead of the
+    // club's real year-end month. Restored to the pre-#2543 condition. Since
+    // #5604 those helpers take the resolved month as an argument and cannot read
+    // the cache; the reseed now only keeps the admin layout's fallback warm.
     await refreshFinancialYearConfig();
   }
   return { mode: policy.mode, liabilitySettings: policy.liabilitySettings };

@@ -57,6 +57,10 @@ vi.mock("@/lib/financial-year-server", async () => {
     refreshFinancialYearConfig: mocks.refreshFinancialYearConfig,
     // The route's current season, under a March year-end (#5259).
     clubCurrentSeasonYear: async (zone: ClubTimeZone) => clubSeasonYear(zone, undefined, 3),
+    clubCurrentSeason: async (zone: ClubTimeZone) => ({
+      seasonYear: clubSeasonYear(zone, undefined, 3),
+      yearEndMonth: 3,
+    }),
   };
 });
 

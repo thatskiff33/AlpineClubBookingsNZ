@@ -249,6 +249,7 @@ describe("membership type booking and subscription policy", () => {
         guests: [{ ageTier: "ADULT", isMember: true, memberId: "guest-1" }],
         seasons: seasonRates,
         seasonYear: seasonYearOfStoredDate(new Date("2026-05-01T00:00:00.000Z"), 3),
+        yearEndMonth: 3,
       }),
     ).rejects.toMatchObject({
       code: "MEMBERSHIP_TYPE_BLOCKS_BOOKING",
@@ -263,6 +264,7 @@ describe("membership type booking and subscription policy", () => {
         guests: [{ ageTier: "ADULT", isMember: true, memberId: "guest-1" }],
         seasons: seasonRates,
         seasonYear: seasonYearOfStoredDate(new Date("2026-05-01T00:00:00.000Z"), 3),
+        yearEndMonth: 3,
       });
     } catch (error) {
       expect(error).toBeInstanceOf(MembershipTypeBookingPolicyError);
@@ -298,6 +300,7 @@ describe("membership type booking and subscription policy", () => {
       seasons: seasonRates,
       groupDiscount: { enabled: true, minGroupSize: 1, summerOnly: false },
       seasonYear: seasonYearOfStoredDate(new Date("2026-05-01T00:00:00.000Z"), 3),
+      yearEndMonth: 3,
     });
 
     expect(price.totalPriceCents).toBe(2400);
@@ -323,6 +326,7 @@ describe("membership type booking and subscription policy", () => {
 
     const rated = await resolveGuestRateMembershipTypes(db, {
       seasonYear: 2026,
+      yearEndMonth: 3,
       guests: [
         { isMember: true, memberId: "full-1" },
         { isMember: true, memberId: "assoc-1" },
@@ -361,6 +365,7 @@ describe("membership type booking and subscription policy", () => {
       requiresPaidSubscriptionForMemberForBooking(db, {
         memberId: "member-1",
         seasonYear: 2026,
+        yearEndMonth: 3,
       }),
     ).resolves.toBe(false);
   });
@@ -400,6 +405,7 @@ describe("membership type booking and subscription policy", () => {
         requiresPaidSubscriptionForMemberForBooking(db, {
           memberId: "member-1",
           seasonYear: 2026,
+          yearEndMonth: 3,
         }),
       ).resolves.toBe(true);
     });
@@ -415,6 +421,7 @@ describe("membership type booking and subscription policy", () => {
         requiresPaidSubscriptionForMemberForBooking(db, {
           memberId: "member-1",
           seasonYear: 2026,
+          yearEndMonth: 3,
         }),
       ).resolves.toBe(false);
     });
@@ -449,6 +456,7 @@ describe("membership type booking and subscription policy", () => {
         requiresPaidSubscriptionForMemberForBooking(seasonBoundaryDb, {
           memberId: "lodge-1",
           seasonYear: 2027,
+          yearEndMonth: 3,
         }),
       ).resolves.toBe(false);
     });
@@ -496,6 +504,7 @@ describe("membership type booking and subscription policy", () => {
       requiresPaidSubscriptionForMemberForBooking(db, {
         memberId: "member-1",
         seasonYear: 2026,
+        yearEndMonth: 3,
       });
     const chooseRule = (requiredTypeAgeRule: string) => {
       lockoutPolicy.liabilitySettings = {
@@ -588,6 +597,7 @@ describe("group-discount NULL substitution target fallback (#1930, E4 review F2)
         rateMembershipTypeId: null,
       },
       seasonYear: seasonYearOfStoredDate(new Date("2026-05-01T00:00:00.000Z"), 3),
+      yearEndMonth: 3,
     });
 
     // Substituted to FULL's 1000 rate, not the NON_MEMBER 2400 rate.

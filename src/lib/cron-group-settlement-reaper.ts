@@ -103,6 +103,7 @@ import {
 import logger from "@/lib/logger";
 import { resendUnsentGroupOrganiserHandBackAlerts } from "@/lib/group-organiser-hand-back";
 import { clubFormatValues } from "@/lib/club-format-server";
+import { refreshFinancialYearConfig } from "@/lib/financial-year-server";
 import type { ClubFormat } from "@/lib/club-format";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 
@@ -354,8 +355,7 @@ async function resumeInterruptedOrganiserCancels(
   result: GroupSettlementReapResult,
   format: ClubFormat,
 ): Promise<void> {
-  const graceMs = GROUP_CANCEL_RESUME_GRACE_MINUTES * 60 * 1000;
-  const cutoff = new Date(now.getTime() - graceMs);
+  const cutoff = new Date(now.getTime() - GROUP_CANCEL_RESUME_GRACE_MINUTES * 60 * 1000);
 
   const interrupted = await prisma.groupBooking.findMany({
     where: {
@@ -377,7 +377,7 @@ async function resumeInterruptedOrganiserCancels(
   });
 
   result.scannedInterruptedCancels += interrupted.length;
-
+  let yearEndMonth: number | undefined; // #5604: once per run, and only when there is work
   for (const group of interrupted) {
     try {
       // Actor = organiserMemberId (a real Member FK); ipAddress is the cron tag.
@@ -385,7 +385,7 @@ async function resumeInterruptedOrganiserCancels(
         group.organiserBookingId,
         group.organiserMemberId,
         "cron:group-cancel-resume",
-        format
+        format, (yearEndMonth ??= await refreshFinancialYearConfig()),
       );
       result.resumedInterruptedCancels += 1;
     } catch (err) {

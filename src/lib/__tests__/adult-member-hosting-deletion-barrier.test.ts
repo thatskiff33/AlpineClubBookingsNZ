@@ -212,7 +212,7 @@ describe("standing fanout and booking-request linked-member fencing (#2597)", ()
     const lockCall = `await lockActiveBookingRequestLinkedMembers(\n        tx,\n        [...currentLinkedMembers.values()],\n      );`;
     const create = "const held = await tx.booking.create({";
     const reconcile =
-      "await reconcileAdultMemberHostingReviewWithSiblings(held.id, tx);";
+      "await reconcileAdultMemberHostingReviewWithSiblings(held.id, tx, { yearEndMonth });";
     const movedHoldBody = hold
       .replace(lockCall, "")
       .replace(reconcile, `${lockCall}\n\n      ${reconcile}`);
@@ -234,7 +234,7 @@ describe("standing fanout and booking-request linked-member fencing (#2597)", ()
   it("keeps linked-member fencing and adds global before lodge only for unnamed-adult holds", () => {
     const hold = holdBody(quotes);
     const reconcile = hold.indexOf(
-      "reconcileAdultMemberHostingReviewWithSiblings(held.id, tx)",
+      "reconcileAdultMemberHostingReviewWithSiblings(held.id, tx, { yearEndMonth })",
     );
 
     expect(reconcile).toBeGreaterThanOrEqual(0);

@@ -66,7 +66,7 @@ import type {
   SubscriptionBillingPlanEntry,
   SubscriptionBillingPreview,
 } from "@/lib/membership-subscription-billing-types";
-import { getSeasonStartCalendarDate, type AgeTierSettingData } from "@/lib/policies/age-tier";
+import { seasonStartCalendarDateUnder, type AgeTierSettingData } from "@/lib/policies/age-tier";
 import {
   getSeasonEndDate,
   priceAgeUpEvent,
@@ -187,6 +187,7 @@ function joinedDateDoubt(
   member: Pick<AgeUpPlanMember, "joinedDate" | "createdAt">,
   event: Pick<AgeUpEvent, "ageUpDate">,
   seasonYear: number,
+  yearEndMonth: number,
   billedThisSeason: boolean,
 ): string | null {
   if (!member.joinedDate) {
@@ -194,7 +195,7 @@ function joinedDateDoubt(
     return member.createdAt < dayBefore ? null : "they were added on or after that day and have no Joined Date";
   }
   const joinedOn = calendarDateOfDateOnlyInstant(member.joinedDate);
-  if (billedThisSeason || compareCalendarDates(joinedOn, getSeasonStartCalendarDate(seasonYear)) >= 0) return null;
+  if (billedThisSeason || compareCalendarDates(joinedOn, seasonStartCalendarDateUnder(seasonYear, yearEndMonth)) >= 0) return null;
   return `their Joined Date (${joinedOn}) is before this season and they have no membership record for this season`;
 }
 
@@ -220,10 +221,11 @@ function lazyClubZone(db: Db): () => ReturnType<typeof readClubTimeZoneThrough> 
 async function partSeasonJoin(
   member: Pick<AgeUpPlanMember, "joinedDate" | "seasonalMembershipAssignments" | "subscriptions">,
   seasonYear: number,
+  yearEndMonth: number,
   clubZone: ReturnType<typeof lazyClubZone>,
 ): Promise<{ joinedDate: Date | null; inSeason: boolean }> {
   const stored = member.joinedDate ? calendarDateOfDateOnlyInstant(member.joinedDate) : null;
-  if (stored && compareCalendarDates(stored, getSeasonStartCalendarDate(seasonYear)) >= 0) {
+  if (stored && compareCalendarDates(stored, seasonStartCalendarDateUnder(seasonYear, yearEndMonth)) >= 0) {
     return { joinedDate: member.joinedDate, inSeason: true };
   }
   const [first] = [member.seasonalMembershipAssignments[0]?.createdAt, member.subscriptions[0]?.createdAt]
@@ -263,6 +265,7 @@ export function createAgeUpPlanner(input: {
       dateOfBirth: member.dateOfBirth,
       joinedDate,
       seasonYear: input.seasonYear,
+      yearEndMonth: input.yearEndMonth,
       asOf,
       rule: input.rule,
       subscriptionBehavior,
@@ -300,7 +303,7 @@ export function createAgeUpPlanner(input: {
     event: AgeUpEvent,
     billedThisSeason: boolean,
   ) => {
-    const why = joinedDateDoubt(member, event, input.seasonYear, billedThisSeason);
+    const why = joinedDateDoubt(member, event, input.seasonYear, input.yearEndMonth, billedThisSeason);
     if (why === null) return;
     input.warn({
       kind: "check-joined-date",
@@ -330,7 +333,7 @@ export function createAgeUpPlanner(input: {
 
     async partSeasonCharge(member, membershipType) {
       if (!active || membershipType.subscriptionBehavior === "NOT_REQUIRED") return null;
-      const join = await partSeasonJoin(member, input.seasonYear, clubZone);
+      const join = await partSeasonJoin(member, input.seasonYear, input.yearEndMonth, clubZone);
       const event = await eventFor(member, membershipType.subscriptionBehavior, join.joinedDate);
       if (!event || event.fromOwes || !event.toOwes) return null;
       const fromFee = await input.feeFor(membershipType.id, feeTierOf(member, membershipType, event.fromTier));
@@ -494,7 +497,7 @@ export function createAgeUpPlanner(input: {
         }
         // No more months than the season charge billed: a member approved
         // part-way through the season paid the old tier only from then.
-        const part = priceAgeUpEvent(event, input.seasonYear, (tier) =>
+        const part = priceAgeUpEvent(event, input.seasonYear, input.yearEndMonth, (tier) =>
           tier === event.fromTier ? season.annualCents : toAnnualCents, season.coveredMonths);
         if (!part) continue;
         warnIfJoinedDateUnsure(member, type, event, true);
@@ -574,7 +577,7 @@ async function enqueueTopUpInvoice(tx: Prisma.TransactionClient, chargeId: strin
 export async function confirmAgeUpAdjustments(
   tx: Prisma.TransactionClient,
   input: {
-    preview: Pick<SubscriptionBillingPreview, "ageUpAdjustments" | "dueDays">;
+    preview: Pick<SubscriptionBillingPreview, "ageUpAdjustments" | "dueDays" | "yearEndMonth">;
     source: MembershipSubscriptionChargeSource;
     confirmedByMemberId?: string;
   },
@@ -645,7 +648,7 @@ export async function confirmAgeUpAdjustments(
         coveredMonths: item.coveredMonths,
         decisionDate: ageUpDate,
         coverageStart: dateOnlyInstantOf(startOfCalendarMonth(requireCalendarDate(item.ageUpDate))),
-        coverageEnd: getSeasonEndDate(item.seasonYear),
+        coverageEnd: getSeasonEndDate(item.seasonYear, input.preview.yearEndMonth),
         recipientMemberId: item.recipient.id,
         recipientName: item.recipient.name,
         recipientEmail: item.recipient.email,

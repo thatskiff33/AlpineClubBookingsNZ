@@ -60,6 +60,13 @@ vi.mock("@/lib/promo", async (importOriginal) => ({
 const cancellationLedger = vi.hoisted(() => ({ postCancellationLedgerLines: vi.fn<(input: unknown) => Promise<void>>(async () => {}) }));
 vi.mock("@/lib/booking-ledger-cancellation-sync", () => cancellationLedger);
 
+// #5604: a June club. The process cache is never seeded, so it still says
+// March; the month resolved before the transaction is what hosting must get.
+vi.mock("@/lib/financial-year-server", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/financial-year-server")),
+  clubFinancialYearEndMonth: vi.fn(async () => 6),
+  refreshFinancialYearConfig: vi.fn(async () => 6),
+}));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     payment: {
@@ -168,6 +175,7 @@ vi.mock("@/lib/xero-applied-credit-allocation-repair", () => ({
 
 import { releaseExpiredInternetBankingHolds } from "@/lib/internet-banking-payment-cron";
 import { decideExpiredHold } from "@/lib/internet-banking-hold-kept";
+import { refreshFinancialYearConfig } from "@/lib/financial-year-server";
 
 const NOW = new Date("2026-07-06T08:00:00Z");
 
@@ -432,6 +440,16 @@ describe("releaseExpiredInternetBankingHolds credit-note durability (#1357)", ()
       claimedAt: claim.now,
     });
     expect(mocks.deferAlertCooldown).not.toHaveBeenCalled();
+  });
+
+  it("resolves the year-end once, at the first release, and not at all for an empty run (#5604)", async () => {
+    mocks.paymentFindMany.mockResolvedValueOnce([]);
+    await releaseExpiredInternetBankingHolds(NOW);
+    expect(refreshFinancialYearConfig).not.toHaveBeenCalled();
+
+    withCheckIn("2026-07-07");
+    await releaseExpiredInternetBankingHolds(NOW);
+    expect(refreshFinancialYearConfig).toHaveBeenCalledTimes(1);
   });
 
   it("still releases an expired hold whose check-in is tomorrow", async () => {
@@ -1014,12 +1032,13 @@ describe("releaseExpiredInternetBankingHolds adult-member hosting (#3209)", () =
     expect(txRef.current).not.toBeNull();
     expect(
       mocks.reconcileHostingReviewForSystemCancellation,
-    ).toHaveBeenCalledWith("booking_ib_1", txRef.current);
+    ).toHaveBeenCalledWith("booking_ib_1", txRef.current, 6);
     // And the drain runs AFTER, on the module client: inside the transaction it
     // would read the uncommitted rows it exists to re-read, and send email from a
     // transaction that can still roll back.
     expect(mocks.settleHostingCoverageAfterCommit).toHaveBeenCalledWith({
       bookingId: "booking_ib_1",
+      yearEndMonth: 6,
     });
   });
 

@@ -35,6 +35,13 @@ const h = vi.hoisted(() => {
   return { order, tx, prisma };
 });
 
+// #5604: a June club. The process cache is never seeded, so it still says
+// March; the month resolved before the transaction is what hosting must get.
+vi.mock("@/lib/financial-year-server", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/financial-year-server")),
+  clubFinancialYearEndMonth: vi.fn(async () => 6),
+  refreshFinancialYearConfig: vi.fn(async () => 6),
+}));
 vi.mock("@/lib/prisma", () => ({ prisma: h.prisma }));
 vi.mock("@/lib/booking-import/plan", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/booking-import/plan")),
@@ -405,7 +412,7 @@ describe("confirmBookingImport: one paid booking", () => {
     vi.mocked(planBookingImport).mockResolvedValue(planFor(bookings));
     vi.mocked(recordAdultMemberHostingReviewForNewBooking).mockResolvedValue({ violation: true } as never);
     await confirm(bookings);
-    expect(vi.mocked(recordAdultMemberHostingReviewForNewBooking)).toHaveBeenCalledWith("booking-1", tx, null);
+    expect(vi.mocked(recordAdultMemberHostingReviewForNewBooking)).toHaveBeenCalledWith("booking-1", tx, null, 6);
     expect(prisma.bookingImportRow.updateMany.mock.calls[0]![0].data).toMatchObject({
       refusalReason: BOOKING_IMPORT_HOSTING_REFUSAL.message,
       refusalCode: "HOSTING",
