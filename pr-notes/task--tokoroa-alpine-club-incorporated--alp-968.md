@@ -1,7 +1,7 @@
 ## Plan Deviation
 
 - None that changes the issue's agreed outcome; the approved plan for #5604 is
-  recorded on the Sekreton task, and three implementation adjustments are named
+  recorded on the Sekreton task, and these implementation adjustments are named
   here so a reviewer can weigh them (#5604):
   - The census for the lint arm lives in its own suite,
     `src/lib/__tests__/cached-year-end-read-guard.test.ts`, rather than inside
