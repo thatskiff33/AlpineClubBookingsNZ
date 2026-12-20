@@ -181,8 +181,11 @@ describe("the cancellation outcome's retained line (#3811)", () => {
     expect(guest).not.toContain("Previously applied credit restored");
     expect(guest).not.toContain("$20.00");
     expect(guest).not.toContain("$15.00");
-    // #3991: nor the "Credit Issued" badge or its sentence.
-    expect(guest).not.toMatch(/credit/i);
+    // #3991: nor the "Credit Issued" badge or its sentence. ALP-1016: a
+    // non-card payment's refund line reads "Refund or credit" to every viewer,
+    // whatever credit the owner holds, so it says nothing of theirs.
+    expect(guest).toContain("Refund or credit:</span> $0.00");
+    expect(guest.replaceAll("Refund or credit:", "")).not.toMatch(/credit/i);
     expect(render(OWNER)).toMatch(/Credit/);
     // What they could already see stays: the original payment and its outcome.
     expect(guest).toContain("Original payment:");

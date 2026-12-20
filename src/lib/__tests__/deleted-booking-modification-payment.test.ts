@@ -323,6 +323,25 @@ describe("raiseDeletedBookingModificationRefundTask (#2700)", () => {
     expect(mocks.manualRefundTaskCreate).not.toHaveBeenCalled();
   });
 
+  it("still skips when the status is REFUNDED but no refunded total was written", async () => {
+    // The refund arrived before the ledger knew the capture, so the status is
+    // the only field that says the money already went back.
+    mocks.paymentTransactionFindUnique.mockResolvedValue({
+      status: "REFUNDED",
+      refundedAmountCents: 0,
+      amountCents: AMOUNT_CENTS,
+    });
+
+    const result = await raise();
+
+    expect(result).toEqual({
+      taskId: null,
+      created: false,
+      alreadyRefunded: true,
+    });
+    expect(mocks.manualRefundTaskCreate).not.toHaveBeenCalled();
+  });
+
   it("still skips when the status was overwritten back to SUCCEEDED", async () => {
     // The producible shape, and the reason `refundedAmountCents` decides this
     // rather than `status`: `markPaymentIntentTransactionSucceeded` writes
