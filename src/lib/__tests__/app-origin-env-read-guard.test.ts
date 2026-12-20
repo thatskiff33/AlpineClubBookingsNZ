@@ -23,6 +23,10 @@ import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
  * shipping config at real paths, and walks `src/` for the setting named in
  * code (comments stripped) so a spelling past every selector still shows up.
  * Disk-scanning: run by name.
+ *
+ * #5660: `AUTH_URL` is the same setting under Auth.js's newer name (next-auth
+ * reads `AUTH_URL ?? NEXTAUTH_URL`), so both names are held to the same rule
+ * and the same readers.
  */
 const ROOT = process.cwd();
 const PREFIX = "#5499: Read the site's own address";
@@ -54,7 +58,9 @@ const exemptFiles = new Set(
   ).flatMap((exemption) => exemption.files),
 );
 
-describe("#5499: no direct read of NEXTAUTH_URL", () => {
+const NAMES = ["NEXTAUTH_URL", "AUTH_URL"] as const;
+
+describe("#5499: no direct read of NEXTAUTH_URL or AUTH_URL", () => {
   it("is on the mandatory set, lifted only for the listed readers, each with a reason", () => {
     const mandatory = new Set(
       MANDATORY_SRC_RESTRICTIONS.map((r: { selector: string }) => r.selector),
@@ -67,16 +73,16 @@ describe("#5499: no direct read of NEXTAUTH_URL", () => {
   });
 
   it("refuses every spelling of a read, on routes, libraries, screens and scripts", async () => {
-    const spellings = [
-      READ,
-      'export const base = process.env.NEXTAUTH_URL || "http://localhost:3000";',
-      'export const base = process.env["NEXTAUTH_URL"];',
-      "export const base = process.env[`NEXTAUTH_URL`];",
-      "export const { NEXTAUTH_URL } = process.env;",
-      'export const { "NEXTAUTH_URL": base } = process.env;',
+    const spellings = NAMES.flatMap((name) => [
+      `export const base = process.env.${name};`,
+      `export const base = process.env.${name} || "http://localhost:3000";`,
+      `export const base = process.env["${name}"];`,
+      `export const base = process.env[\`${name}\`];`,
+      `export const { ${name} } = process.env;`,
+      `export const { "${name}": base } = process.env;`,
       // A wrapper read, which is how the Xero redirect address used to do it.
-      'declare function readEnv(name: string): string | undefined;\nexport const base = readEnv("NEXTAUTH_URL");',
-    ];
+      `declare function readEnv(name: string): string | undefined;\nexport const base = readEnv("${name}");`,
+    ]);
     for (const file of [
       "src/app/api/admin/x/route.ts",
       "src/lib/email/x.ts",
@@ -87,16 +93,29 @@ describe("#5499: no direct read of NEXTAUTH_URL", () => {
     }
   });
 
+  // #5660: the sign-in library reads AUTH_URL first, so a module reading it
+  // on its own would see a different site address from the one links use.
+  it("refuses the Auth.js spelling of the setting, AUTH_URL", async () => {
+    expect(await hits("export const base = process.env.AUTH_URL;\n", "src/lib/x.ts")).toBe(1);
+    expect(
+      await hits("export const base = process.env.AUTH_URL ?? process.env.NEXTAUTH_URL;\n", "src/lib/x.ts"),
+    ).toBe(2);
+  });
+
   it("leaves the helpers, prose and the listed readers alone", async () => {
     for (const code of [
       'import { getAppBaseUrl } from "@/lib/app-url";\nexport const link = `${getAppBaseUrl()}/admin`;',
       'import { configuredAppOrigin } from "@/config/app-origin";\nexport const link = configuredAppOrigin();',
       'export const hint = "Set NEXTAUTH_URL so the redirect URI can be derived.";',
       'export const missing = () => new Error("NEXTAUTH_URL is required");',
+      'export const hint = "Leave AUTH_URL unset, or give it the NEXTAUTH_URL origin.";',
     ]) {
       expect(await hits(code, "src/lib/x.ts"), code).toBe(0);
     }
-    for (const file of readerFiles) expect(await hits(READ, file), file).toBe(0);
+    for (const file of readerFiles) {
+      expect(await hits(READ, file), file).toBe(0);
+      expect(await hits("export const base = process.env.AUTH_URL;\n", file), file).toBe(0);
+    }
   });
 
   it("fires at every production path on the shared roster", async () => {
@@ -123,12 +142,26 @@ function walk(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-describe("#5499 census: where NEXTAUTH_URL is read in code", () => {
+describe("#5499 census: where NEXTAUTH_URL or AUTH_URL is read in code", () => {
   // A property read (`.NEXTAUTH_URL`, which also catches an alias such as
   // `env.NEXTAUTH_URL`), the bare name as a string (a bracket read, a wrapper
   // call, a required-variable list), or a destructured key. Prose that merely
-  // mentions the setting inside a longer string is not a read.
-  const READS = /\.NEXTAUTH_URL\b|["'`]NEXTAUTH_URL["'`]|\{[^}]*\bNEXTAUTH_URL\b[^}]*\}\s*=/;
+  // mentions the setting inside a longer string is not a read. `(?:NEXT)?`
+  // covers AUTH_URL (#5660); each arm is anchored at `.`, a quote or a word
+  // boundary, so NEXTAUTH_URL never also counts as AUTH_URL.
+  const READS =
+    /\.(?:NEXT)?AUTH_URL\b|["'`](?:NEXT)?AUTH_URL["'`]|\{[^}]*\b(?:NEXT)?AUTH_URL\b[^}]*\}\s*=/;
+
+  it("counts a read of AUTH_URL as a read of the setting", () => {
+    for (const code of [
+      "const base = env.AUTH_URL;",
+      'const base = process.env["AUTH_URL"];',
+      "const { AUTH_URL } = process.env;",
+    ]) {
+      expect(READS.test(code), code).toBe(true);
+    }
+    expect(READS.test('const hint = "Leave AUTH_URL unset";')).toBe(false);
+  });
 
   it("finds the setting read only by the listed readers", () => {
     const files = [

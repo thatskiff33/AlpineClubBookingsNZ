@@ -1079,21 +1079,27 @@ export const CLIENT_IP_HEADER_ARMS = CLIENT_IP_HEADER_RESTRICTIONS.map((entry) =
 // setting's name passed to a call, which is how a wrapper (`readEnv("...")`)
 // reads it. An alias (`const env = process.env; env.NEXTAUTH_URL`) is past any
 // selector; the census in app-origin-env-read-guard.test.ts closes that.
-const APP_ORIGIN_ENV = '"NEXTAUTH_URL"';
+// #5660 — `AUTH_URL` is the same setting under Auth.js's newer name: next-auth
+// reads `AUTH_URL ?? NEXTAUTH_URL`, so a direct read of either is closed, with
+// the same readers allowed.
+const APP_ORIGIN_ENV_NAMES = ["NEXTAUTH_URL", "AUTH_URL"];
 const APP_ORIGIN_ENV_MESSAGE =
-  "#5499: Read the site's own address with getAppBaseUrl() from @/lib/app-url, or configuredAppOrigin() from @/config/app-origin where an unset setting must give no address at all (a provider callback, the bootstrap identity). Both return a bare origin, so `${origin}/path` never doubles a slash or keeps a path the setting happened to carry; a direct read of NEXTAUTH_URL does neither.";
-const APP_ORIGIN_ENV_RESTRICTIONS = [
-  `MemberExpression[object.object.name="process"][object.property.name="env"][property.name=${APP_ORIGIN_ENV}]`,
-  `MemberExpression[object.object.name="process"][object.property.name="env"][property.value=${APP_ORIGIN_ENV}]`,
-  `MemberExpression[object.object.name="process"][object.property.name="env"][property.type="TemplateLiteral"]:has(TemplateElement[value.raw=${APP_ORIGIN_ENV}])`,
-  `VariableDeclarator[init.object.name="process"][init.property.name="env"] > ObjectPattern > Property[key.name=${APP_ORIGIN_ENV}]`,
-  `VariableDeclarator[init.object.name="process"][init.property.name="env"] > ObjectPattern > Property[key.value=${APP_ORIGIN_ENV}]`,
-  `CallExpression > Literal[value=${APP_ORIGIN_ENV}]`,
-].map((selector) => ({ selector, message: APP_ORIGIN_ENV_MESSAGE }));
+  "#5499: Read the site's own address with getAppBaseUrl() from @/lib/app-url, or configuredAppOrigin() from @/config/app-origin where an unset setting must give no address at all (a provider callback, the bootstrap identity). Both return a bare origin, so `${origin}/path` never doubles a slash or keeps a path the setting happened to carry; a direct read of NEXTAUTH_URL or AUTH_URL does neither.";
+const APP_ORIGIN_ENV_RESTRICTIONS = APP_ORIGIN_ENV_NAMES.flatMap((name) => {
+  const quoted = `"${name}"`;
+  return [
+    `MemberExpression[object.object.name="process"][object.property.name="env"][property.name=${quoted}]`,
+    `MemberExpression[object.object.name="process"][object.property.name="env"][property.value=${quoted}]`,
+    `MemberExpression[object.object.name="process"][object.property.name="env"][property.type="TemplateLiteral"]:has(TemplateElement[value.raw=${quoted}])`,
+    `VariableDeclarator[init.object.name="process"][init.property.name="env"] > ObjectPattern > Property[key.name=${quoted}]`,
+    `VariableDeclarator[init.object.name="process"][init.property.name="env"] > ObjectPattern > Property[key.value=${quoted}]`,
+    `CallExpression > Literal[value=${quoted}]`,
+  ];
+}).map((selector) => ({ selector, message: APP_ORIGIN_ENV_MESSAGE }));
 
 /**
- * The modules allowed to read `NEXTAUTH_URL` itself, each with its reason. The
- * guard test reads this list, so a reason cannot go missing.
+ * The modules allowed to read `NEXTAUTH_URL` or `AUTH_URL` itself, each with
+ * its reason. The guard test reads this list, so a reason cannot go missing.
  */
 export const APP_ORIGIN_ENV_READERS = [
   {
@@ -1116,7 +1122,8 @@ export const APP_ORIGIN_ENV_READERS = [
   },
   {
     file: "src/lib/setup-readiness.ts",
-    reason: "The setup readiness report: names and validates the raw setting for the operator, as the boot check does.",
+    reason:
+      "The setup readiness report: names and validates the raw setting for the operator, as the boot check does, and checks an `AUTH_URL` against it, since sign-in follows `AUTH_URL` when both are set.",
   },
 ];
 
