@@ -21,6 +21,7 @@
  * Everything the hook decides is in this module, so the dispatcher, the
  * settings file and the tests read one list (INV-SSOT).
  */
+import { REPOSITORY_SLUG } from "../lib/repository.mjs";
 import { programName, simpleCommands } from "./shell-commands.mjs";
 
 /** The `.claude/agents/` role whose push and GitHub access the hook removes. */
@@ -160,41 +161,102 @@ function isForcePush(words) {
 const GH_PR_MERGE_VALUED = new Set(["-b", "--body", "-t", "--subject", "-F", "--body-file", "-A", "--author-email", "-R", "--repo", "--match-head-commit"]);
 const GH_PR_MERGE_VALUED_SHORT = "btFAR";
 
-/** Whether `gh pr merge` arguments ask for a squash or a rebase. */
-function mergeArgsSquashOrRebase(args) {
-  for (let i = 0; i < args.length; i += 1) {
-    const word = args[i];
-    if (GH_PR_MERGE_VALUED.has(word)) {
+const SEGMENT = "[A-Za-z0-9_.-]+";
+/** `owner/repo`, `host/owner/repo` or `http(s)://host/owner/repo`, with an optional `.git` and trailing `/`. */
+const REPOSITORY_NAME = new RegExp(`^(?:https?://${SEGMENT}/|${SEGMENT}/)?(${SEGMENT})/(${SEGMENT})/?$`, "i");
+/** A pull request's URL: `http(s)://host/owner/repo/pull/<n>`, with anything after a `/`, `?` or `#`. */
+const PULL_REQUEST_URL = new RegExp(`^https?://${SEGMENT}/(${SEGMENT})/(${SEGMENT})/pull/\\d+(?:[/?#].*)?$`, "i");
+/** The REST endpoint that merges a pull request. */
+const MERGE_ENDPOINT = new RegExp(`^/?repos/(${SEGMENT})/(${SEGMENT})/pulls/\\d+/merge$`);
+const THIS_REPOSITORY = REPOSITORY_SLUG.toLowerCase();
+
+/**
+ * The lowercased `owner/repo` a word names, or `null` when it names none this
+ * hook can read: a shell variable, an SSH remote, a path with `.` or `..`.
+ */
+function repositorySlug(word) {
+  const match = word.match(REPOSITORY_NAME) ?? word.match(PULL_REQUEST_URL);
+  if (!match) return null;
+  const owner = match[1];
+  const repo = match[2].replace(/\.git$/i, "");
+  if ([owner, repo].some((segment) => segment === "" || segment === "." || segment === "..")) return null;
+  return `${owner}/${repo}`.toLowerCase();
+}
+
+/** Whether every place the command names a repository names one other than this. */
+function onlyOtherRepositories(targets) {
+  return targets.length > 0 && targets.every((slug) => slug !== null && slug !== THIS_REPOSITORY);
+}
+
+/**
+ * `{ squashOrRebase, targets }` for `gh … pr … merge …`, else `null`. Reads
+ * every word after `gh`, so a flag before `pr` or between `pr` and `merge`
+ * counts. `targets` holds one entry (a slug, or `null` when unreadable) for
+ * each place a repository is named: `-R`, `--repo`, `--repo=`, and a PR URL,
+ * which gh prefers to `-R`.
+ */
+function ghPrMerge(words) {
+  const positionals = [];
+  const targets = [];
+  let squashOrRebase = false;
+  let flagsEnded = false;
+  for (let i = 1; i < words.length; i += 1) {
+    const word = words[i];
+    if (flagsEnded || !word.startsWith("-") || word === "-") {
+      positionals.push(word);
+      if (word.includes("://")) targets.push(repositorySlug(word));
+    } else if (word === "--") {
+      flagsEnded = true;
+    } else if (word === "-R" || word === "--repo") {
+      targets.push(repositorySlug(words[(i += 1)] ?? ""));
+    } else if (word.startsWith("--repo=")) {
+      targets.push(repositorySlug(word.slice("--repo=".length)));
+    } else if (GH_PR_MERGE_VALUED.has(word)) {
       i += 1;
     } else if (word === "--squash" || word === "--rebase") {
-      return true;
+      squashOrRebase = true;
     } else if (/^--(?:squash|rebase)=/.test(word)) {
-      if (word.slice(word.indexOf("=") + 1).toLowerCase() !== "false") return true;
-    } else if (/^-[A-Za-z]+$/.test(word)) {
-      // A short cluster: a value-taking letter consumes the rest of the
-      // cluster, or the next word when it is the last letter.
-      for (let j = 1; j < word.length; j += 1) {
-        if (word[j] === "s" || word[j] === "r") return true;
-        if (GH_PR_MERGE_VALUED_SHORT.includes(word[j])) {
-          if (j === word.length - 1) i += 1;
+      if (word.slice(word.indexOf("=") + 1).toLowerCase() !== "false") squashOrRebase = true;
+    } else if (!word.startsWith("--")) {
+      // A short cluster, read letter by letter as gh does: a value-taking
+      // letter takes the rest of the word (past one `=`), or the next word
+      // when it is the last letter; `x=` gives a boolean letter its value.
+      for (let j = 1; j < word.length && /[A-Za-z]/.test(word[j]); j += 1) {
+        const letter = word[j];
+        if (letter === "s" || letter === "r") {
+          if (word[j + 1] === "=") {
+            if (word.slice(j + 2).toLowerCase() !== "false") squashOrRebase = true;
+            break;
+          }
+          squashOrRebase = true;
+        } else if (GH_PR_MERGE_VALUED_SHORT.includes(letter)) {
+          let value = word.slice(j + 1).replace(/^=/, "");
+          if (j === word.length - 1) value = words[(i += 1)] ?? "";
+          if (letter === "R") targets.push(repositorySlug(value));
           break;
         }
       }
     }
   }
-  return false;
+  if (positionals[0] !== "pr" || positionals[1] !== "merge") return null;
+  return { squashOrRebase, targets };
 }
 
+/**
+ * A squash or rebase merge of a PR in this repository. Another repository's
+ * PR may squash, but only when the command names that repository where the
+ * hook can read it; a command that names none, or one it cannot read, is
+ * taken to target this repository.
+ */
 function isSquashOrRebaseMerge(words) {
   if (words[0] !== "gh") return false;
-  const args = ghArgs(words);
-  if (args[0] === "pr" && args[1] === "merge") return mergeArgsSquashOrRebase(args.slice(2));
+  const merge = ghPrMerge(words);
+  if (merge !== null) return merge.squashOrRebase && !onlyOtherRepositories(merge.targets);
   const call = ghApiCall(words);
-  return (
-    call !== null &&
-    /(?:^|\/)pulls\/\d+\/merge$/.test(call.endpoint) &&
-    call.fields.some((field) => /^merge_method=(?:squash|rebase)$/.test(field))
-  );
+  if (call === null || !/(?:^|\/)pulls\/\d+\/merge$/.test(call.endpoint)) return false;
+  if (!call.fields.some((field) => /^merge_method=(?:squash|rebase)$/.test(field))) return false;
+  const match = call.endpoint.match(MERGE_ENDPOINT);
+  return !onlyOtherRepositories([match ? repositorySlug(`${match[1]}/${match[2]}`) : null]);
 }
 
 function isGhIssueView(words) {
@@ -261,7 +323,10 @@ export const BASH_RULES = [
     id: "squash-or-rebase-merge",
     implementorOnly: false,
     test: isSquashOrRebaseMerge,
-    reason: "A PR merges with a merge commit: `gh pr merge <n> --merge`, or `--auto --merge`.",
+    reason:
+      "A PR in this repository merges with a merge commit: `gh pr merge <n> --merge`, or `--auto --merge`. " +
+      "A squash or rebase is allowed only for another repository named in the command: " +
+      "`-R <owner>/<repo>`, a PR URL, or `repos/<owner>/<repo>/pulls/<n>/merge`.",
     source: "AGENTS.md -> Safety",
   },
   {
