@@ -698,7 +698,7 @@ export async function POST(
     const otherLodgeEligibleGuestIds =
       isAdmin && requestCarriesOtherLodgeElection(otherLodgeInput)
         ? await resolveOtherLodgeRateEligibleGuestIds(prisma, {
-            seasonYear: seasonYearOfStoredDate(booking.checkIn, yearEndMonth),
+            seasonYear: seasonYearOfStoredDate(booking.checkIn, yearEndMonth), yearEndMonth,
             guests: booking.guests,
           })
         : new Set<string>();
@@ -1390,7 +1390,7 @@ export async function POST(
     const nonMemberPricing = await evaluateNonMemberPricingRequirements(prisma, {
       mode: subscriptionLockoutMode,
       lodgeId: bookingLodgeId,
-      seasonYear,
+      seasonYear, yearEndMonth,
       checkIn: newCheckIn,
       checkOut: newCheckOut,
       // Owner decision, 3 Aug 2026: an unfinancial owner triggers the requirement
@@ -1498,7 +1498,7 @@ export async function POST(
   // Resolve each guest's rate membership type + rateSource once (#1930, E4);
   // the rated guests feed every pricing pass below and carry the snapshot.
   const policyAdjustedGuestsForPricing = await resolveGuestRateMembershipTypes(prisma, {
-    seasonYear,
+    seasonYear, yearEndMonth,
     guests: guestsForPricing,
     // #2543: this route performed SEVEN or more pricing passes in one request and
     // differenced two of them into the member's settlement delta, so every pass
@@ -1509,13 +1509,13 @@ export async function POST(
   });
   const policyAdjustedAddGuests = normalizedAddGuestsWithRanges
     ? await resolveGuestRateMembershipTypes(prisma, {
-        seasonYear,
+        seasonYear, yearEndMonth,
         guests: normalizedAddGuestsWithRanges,
         subscriptionLockoutMode,
       })
     : undefined;
   const policyAdjustedExistingGuests = await resolveGuestRateMembershipTypes(prisma, {
-    seasonYear,
+    seasonYear, yearEndMonth,
     guests: booking.guests.map((guest) => ({
       ...guest,
       ageTier: guest.ageTier as AgeTier,
@@ -1704,7 +1704,7 @@ export async function POST(
           guests: policyAdjustedGuestsForPricing,
           seasons: seasonRateData,
           groupDiscount,
-          seasonYear,
+          seasonYear, yearEndMonth,
           subscriptionLockoutMode,
         }),
         guestsForPricing,

@@ -198,6 +198,7 @@ describe("resolveGuestRateMembershipTypes — the #2543 reprice", () => {
 
     const rated = await resolveGuestRateMembershipTypes(twoMemberDb(), {
       seasonYear: 2026,
+      yearEndMonth: 3,
       guests,
     });
 
@@ -224,6 +225,7 @@ describe("resolveGuestRateMembershipTypes — the #2543 reprice", () => {
 
       const rated = await resolveGuestRateMembershipTypes(db, {
         seasonYear: 2026,
+        yearEndMonth: 3,
         guests,
       });
 
@@ -248,6 +250,7 @@ describe("resolveGuestRateMembershipTypes — the #2543 reprice", () => {
 
     const rated = await resolveGuestRateMembershipTypes(twoMemberDb(), {
       seasonYear: 2026,
+      yearEndMonth: 3,
       guests: [guests[1]],
     });
 
@@ -269,6 +272,7 @@ describe("resolveGuestRateMembershipTypes — the #2543 reprice", () => {
       }),
       {
         seasonYear: 2026,
+        yearEndMonth: 3,
         guests: [
           { ageTier: "ADULT" as const, isMember: true, memberId: "m-req" },
         ],
@@ -287,6 +291,7 @@ describe("resolveGuestRateMembershipTypes — the #2543 reprice", () => {
       makeDb({ members: ["m-life"], subscriptions: [], type: lifeType }),
       {
         seasonYear: 2026,
+        yearEndMonth: 3,
         guests: [
           { ageTier: "ADULT" as const, isMember: true, memberId: "m-life" },
         ],
@@ -305,6 +310,7 @@ describe("resolveGuestRateMembershipTypes — the #2543 reprice", () => {
 
     const rated = await resolveGuestRateMembershipTypes(db, {
       seasonYear: 2026,
+      yearEndMonth: 3,
       guests: [{ ageTier: "ADULT" as const, isMember: false, memberId: null }],
     });
 
@@ -326,6 +332,7 @@ describe("the price in cents (#2543)", () => {
         guests,
         seasons: seasonRates,
         seasonYear: 2026,
+        yearEndMonth: 3,
       },
     );
 
@@ -350,6 +357,7 @@ describe("the price in cents (#2543)", () => {
           guests,
           seasons: seasonRates,
           seasonYear: 2026,
+          yearEndMonth: 3,
         },
       );
 
@@ -369,6 +377,7 @@ describe("the price in cents (#2543)", () => {
       guests,
       seasons: seasonRates,
       seasonYear: 2026,
+      yearEndMonth: 3,
     };
 
     mocks.peekSubscriptionLockoutMode.mockResolvedValue("HARD_BLOCK");
@@ -440,6 +449,7 @@ describe("the group discount treats a repriced member as a real non-member (#254
         seasons: seasonRates,
         groupDiscount,
         seasonYear: 2026,
+        yearEndMonth: 3,
       },
     );
 
@@ -478,6 +488,7 @@ describe("the group discount treats a repriced member as a real non-member (#254
         seasons: seasonRates,
         groupDiscount,
         seasonYear: 2026,
+        yearEndMonth: 3,
       },
     );
 
@@ -497,6 +508,7 @@ describe("the mode is taken from the caller when the caller holds one (#2543)", 
 
     const rated = await resolveGuestRateMembershipTypes(twoMemberDb(), {
       seasonYear: 2026,
+      yearEndMonth: 3,
       guests,
       subscriptionLockoutMode: "NON_MEMBER_PRICING",
     });
@@ -510,6 +522,7 @@ describe("the mode is taken from the caller when the caller holds one (#2543)", 
 
     const rated = await resolveGuestRateMembershipTypes(twoMemberDb(), {
       seasonYear: 2026,
+      yearEndMonth: 3,
       guests,
       subscriptionLockoutMode: "HARD_BLOCK",
     });
@@ -530,6 +543,7 @@ describe("the mode is taken from the caller when the caller holds one (#2543)", 
         guests,
         seasons: seasonRates,
         seasonYear: 2026,
+        yearEndMonth: 3,
         subscriptionLockoutMode: "NON_MEMBER_PRICING",
       },
     );
@@ -552,6 +566,7 @@ describe("the mode is taken from the caller when the caller holds one (#2543)", 
     await expect(
       resolveGuestRateMembershipTypes(twoMemberDb(), {
         seasonYear: 2026,
+        yearEndMonth: 3,
         guests,
       }),
     ).rejects.toThrow("pool timeout");
@@ -619,6 +634,7 @@ describe("membership, not the subscription, gates member-only promotions (#2543)
 
     const rated = await resolveGuestRateMembershipTypes(db, {
       seasonYear: 2026,
+      yearEndMonth: 3,
       subscriptionLockoutMode: "NON_MEMBER_PRICING",
       guests: [
         {
@@ -660,6 +676,7 @@ describe("membership, not the subscription, gates member-only promotions (#2543)
 
     const rated = await resolveGuestRateMembershipTypes(db, {
       seasonYear: 2026,
+      yearEndMonth: 3,
       subscriptionLockoutMode: "NON_MEMBER_PRICING",
       guests: [
         {
@@ -702,6 +719,7 @@ describe("resolveOtherLodgeRateEligibleGuestIds (#2978)", () => {
 
     const eligible = await resolveOtherLodgeRateEligibleGuestIds(db, {
       seasonYear: 2026,
+      yearEndMonth: 3,
       guests: [
         { id: "g-1", isMember: false, memberId: null },
         { id: "g-2", isMember: false, memberId: null },
@@ -734,6 +752,7 @@ describe("resolveOtherLodgeRateEligibleGuestIds (#2978)", () => {
 
     const eligible = await resolveOtherLodgeRateEligibleGuestIds(db, {
       seasonYear: 2026,
+      yearEndMonth: 3,
       guests: [{ id: "g-full", isMember: true, memberId: "m-full" }],
     });
 
@@ -750,6 +769,7 @@ describe("resolveOtherLodgeRateEligibleGuestIds (#2978)", () => {
 
     const eligible = await resolveOtherLodgeRateEligibleGuestIds(db, {
       seasonYear: 2026,
+      yearEndMonth: 3,
       guests: [{ id: "g-associate", isMember: true, memberId: "m-associate" }],
     });
 
@@ -773,6 +793,7 @@ describe("resolveOtherLodgeRateEligibleGuestIds (#2978)", () => {
 
     const eligible = await resolveOtherLodgeRateEligibleGuestIds(db, {
       seasonYear: 2026,
+      yearEndMonth: 3,
       guests: [{ id: "g-blocked", isMember: true, memberId: "m-blocked" }],
     });
 
@@ -792,6 +813,7 @@ describe("resolveOtherLodgeRateEligibleGuestIds (#2978)", () => {
       {} as unknown,
       {
         seasonYear: 2026,
+        yearEndMonth: 3,
         guests: [
           { id: "g-member", isMember: true, memberId: "m-1" },
           // …and the true non-member beside them is still eligible, because that
@@ -816,6 +838,7 @@ describe("resolveOtherLodgeRateEligibleGuestIds (#2978)", () => {
 
     const eligible = await resolveOtherLodgeRateEligibleGuestIds(db, {
       seasonYear: 2026,
+      yearEndMonth: 3,
       guests: [{ id: "g-ghost", isMember: true, memberId: "m-missing" }],
     });
 
@@ -852,6 +875,7 @@ describe("resolveOtherLodgeRateEligibleGuestIds (#2978)", () => {
 
       const eligible = await resolveOtherLodgeRateEligibleGuestIds(db, {
         seasonYear: 2026,
+        yearEndMonth: 3,
         guests: [
           { id: "g-unpaid", isMember: true, memberId: "m-associate-unpaid" },
         ],
@@ -875,6 +899,7 @@ describe("resolveOtherLodgeRateEligibleGuestIds (#2978)", () => {
 
     const eligible = await resolveOtherLodgeRateEligibleGuestIds(db, {
       seasonYear: 2026,
+      yearEndMonth: 3,
       guests: [
         { id: "g-visitor", isMember: false, memberId: null },
         { id: "g-unpaid", isMember: true, memberId: "m-unpaid" },

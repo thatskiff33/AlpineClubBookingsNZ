@@ -516,6 +516,26 @@ The lease is released in `finally`. Member merge relies on the same fresh-read
 rule. The isolation census shares the inventory's raw-lock matcher and derives
 helper reachability from source instead of keeping another list of lock names.
 
+### Which client reads the club's financial year-end (#5604)
+
+The year-end month dates every season, so a writer that judges liability,
+age tier or a hosting season needs it, and none may read it under its locks
+(`INV-LOCK-004`). `clubFinancialYearEndMonth`, `refreshFinancialYearConfig`,
+`clubCurrentSeason`, `clubCurrentSeasonYear` and `clubSeasonOfStoredDate`
+read the admin override on the module client and, with none set, may call the
+Xero organisation; `financialYearEndMonthWithoutProvider` reads two stored rows
+and never calls Xero. A writer resolves the month once, before its transaction
+opens, and passes it in as a value, as it does the club's timezone: a request
+once per request, a cron or worker once per run (lazily, at its first settle).
+A post-commit hosting drain uses the month its writer hands it. Handed none
+(most request writers), it resolves one itself, once per drain, at the first
+item it claims and before that item's transaction. The process cache in
+`financial-year.ts` is never the answer (lint bans it outside the admin
+layout's fallback).
+`lock-bound-club-zone-outside-transaction.test.ts` lists all six resolvers in
+`LOCK_BOUND_INDIRECT_RESOLVERS`, so a call inside a transaction-aware service
+outside its named pre-transaction function fails.
+
 ### Status-guarded claims (defense in depth)
 
 Every status-transition write in the cluster is a **status-guarded

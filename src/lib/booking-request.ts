@@ -94,7 +94,7 @@ import {
   toSeasonRateData,
 } from "@/lib/policies/booking-route-decisions";
 import { resolveGuestRateMembershipTypes } from "@/lib/membership-type-policy";
-import { clubFinancialYearEndMonth, clubSeasonYearOfStoredDate } from "@/lib/financial-year-server";
+import { clubFinancialYearEndMonth, clubSeasonOfStoredDate } from "@/lib/financial-year-server";
 import {
   getDefaultLodgeId,
   lodgeNullTolerantScope,
@@ -587,7 +587,7 @@ export async function calculateIndicativeNonMemberPriceCents(input: {
   // (all NON_MEMBER_DEFAULT here) so pricing keys on the NON_MEMBER type
   // (#1930, E4).
   const ratedGuests = await resolveGuestRateMembershipTypes(prisma, {
-    seasonYear: await clubSeasonYearOfStoredDate(input.checkIn),
+    ...(await clubSeasonOfStoredDate(input.checkIn)),
     guests: input.guests.map((guest) => ({
       ageTier: guest.ageTier,
       isMember: false,
@@ -2575,7 +2575,7 @@ export async function approveBookingRequest(input: {
       // another lodge, or change the lodge's setting. School and organisation
       // requests are exempt (§13) and pass `enforcement: "REVIEW_ONLY"` in
       // `school-booking-request.ts`; this general path is not one of them.
-      await reconcileAdultMemberHostingReviewWithSiblings(booking.id, tx);
+      await reconcileAdultMemberHostingReviewWithSiblings(booking.id, tx, { yearEndMonth });
 
       await tx.payment.create({
         data: {

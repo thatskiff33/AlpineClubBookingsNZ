@@ -120,6 +120,7 @@ import { enqueueXeroGroupSettlementInvoiceVoidOperation } from "@/lib/xero-group
 import logger from "@/lib/logger";
 import { clubToday } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
+import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
 import type { ClubFormat } from "@/lib/club-format";
 import { isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 import { keyAfterStripeRefusals, refusedRefundMessage } from "@/lib/refused-card-refund-retry";
@@ -208,7 +209,7 @@ export async function settleGroupBookingOnOrganiserCancel(
   organiserBookingId: string,
   sessionUserId: string,
   ipAddress: string,
-  format: ClubFormat,
+  format: ClubFormat, runYearEndMonth?: number, // #5604: a cron passes the one it resolved per run
 ): Promise<void> {
   const group = await prisma.groupBooking.findUnique({
     where: { organiserBookingId },
@@ -232,14 +233,13 @@ export async function settleGroupBookingOnOrganiserCancel(
   // It is the REFUND TIER for every paid child (`daysUntilDate` against the
   // cancellation policy's thresholds), and this module's own header already
   // states that the tier must be frozen once because it can drift across a
-  // >24h re-drive. Resolving it once, out here, is what makes that true for the
-  // day as well as for the plan. `INV-LOCK-004`: the club timezone is one of
-  // only two reads that cannot take a transaction client, and the fence below
-  // holds `pg_advisory_xact_lock(1)`.
-  //
-  // The runtime reader, not `club-time/server`: this module is reachable from
-  // `src/instrumentation.node.ts` through `payment-recovery.ts`.
+  // >24h re-drive. Resolving it once, out here, makes that true for the day as
+  // well as the plan. `INV-LOCK-004`: the zone cannot take a transaction client and
+  // the fence holds `lock(1)`; the year-end each child's hosting review needs
+  // (#5604) is read here likewise. The runtime reader, not `club-time/server`:
+  // `src/instrumentation.node.ts` reaches this module through `payment-recovery.ts`.
   const todayAtClub = clubToday(await readClubTimeZoneOutsideRequest());
+  const yearEndMonth = runYearEndMonth ?? (await clubFinancialYearEndMonth());
 
   // Durable cancellation fence: settle/reaper/cancel all serialize on lock(1).
   // Once CANCELLED commits, a later settlement apply must refuse to promote
@@ -720,7 +720,7 @@ export async function settleGroupBookingOnOrganiserCancel(
         // organiser cancel must never be refusable. Fan-out stays one booking's
         // worth per child: `hostingSiblingWhere` is same-member only, so a joiner
         // never drags in the organiser or the other joiners.
-        await reconcileHostingReviewForSystemCancellation(child.id, tx);
+        await reconcileHostingReviewForSystemCancellation(child.id, tx, yearEndMonth);
         // #3611: the child's stay is taken back under the lock(1) this
         // transaction took first. #3854: beside the mirror above, its plan's
         // refund posts; the club keeps the child's share of the settlement less
@@ -845,7 +845,7 @@ export async function settleGroupBookingOnOrganiserCancel(
     // claims by owner and lodge and every joiner is a different owner, so the
     // organiser's own drain in `booking-cancel.ts` cannot reach them. It never
     // throws, and the cron sweep remains the authority on completion.
-    await settleHostingCoverageAfterCommit({ bookingId: child.id });
+    await settleHostingCoverageAfterCommit({ bookingId: child.id, yearEndMonth });
   }
   } finally {
     // Outside every transaction; a task only a committed claim wrote; any unsent alert, so a crashed run's is retried.

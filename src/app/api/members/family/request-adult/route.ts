@@ -15,7 +15,7 @@ import { parseJsonRequestBody } from "@/lib/api-json";
 import { familyAdultRequestSchema } from "@/lib/family-group-request-schemas";
 import { connectionJson } from "@/lib/mcp-connection-request";
 import { FAMILY_REQUEST_SUBMITTED_CONNECTION_SHAPE } from "@/lib/connection-shapes";
-import { clubCurrentSeasonYear } from "@/lib/financial-year-server";
+import { clubCurrentSeason } from "@/lib/financial-year-server";
 
 /**
  * POST /api/members/family/request-adult
@@ -65,10 +65,8 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const ageTier = await computeAgeTier(
-    dateOfBirth,
-    getSeasonStartDate(await clubCurrentSeasonYear(await clubTimeZone())),
-  );
+  const { seasonYear, yearEndMonth } = await clubCurrentSeason(await clubTimeZone());
+  const ageTier = await computeAgeTier(dateOfBirth, getSeasonStartDate(seasonYear, yearEndMonth));
   if (ageTier !== "ADULT") {
     return NextResponse.json(
       { error: "Use the infant/child/youth request flow for members under 18" },

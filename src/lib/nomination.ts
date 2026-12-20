@@ -111,7 +111,7 @@ import {
   type ApplicationFamilyMember,
 } from "@/lib/member-application-fields";
 import { pickMemberAddressValues, pickMemberPhoneValues } from "@/lib/member-address";
-import { clubCurrentSeasonYear } from "@/lib/financial-year-server";
+import { clubCurrentSeason } from "@/lib/financial-year-server";
 import {
   MEMBER_PARENT_PARTNER_CONFLICT_MESSAGE,
   acquireMemberParentPartnerPairLocks,
@@ -1150,7 +1150,7 @@ export async function approveMemberApplication(
   // the same day, rather than two independent reads that an approval straddling
   // club midnight could answer differently.
   const clubZone = await readClubTimeZoneOutsideRequest();
-  const seasonYear = await clubCurrentSeasonYear(clubZone);
+  const { seasonYear, yearEndMonth } = await clubCurrentSeason(clubZone);
   const joiningFeeAsOf = dateOnlyInstantOf(clubToday(clubZone));
   const preFamilyMembers = parseApplicationFamilyMembers(application.familyMembers);
   const resolution = resolvePersonDecisions(preFamilyMembers.length, personDecisions);
@@ -1300,7 +1300,7 @@ export async function approveMemberApplication(
     const mappingAgeTierSettings = hasMappings
       ? await loadMappingAgeTierSettings(tx)
       : null;
-    const mappingSeasonStart = getSeasonStartDate(seasonYear);
+    const mappingSeasonStart = getSeasonStartDate(seasonYear, yearEndMonth);
     const applicantAgeTier = mappingAgeTierSettings
       ? computeAgeTierWithSettings(
           lockedApplication.applicantDateOfBirth,
@@ -1368,7 +1368,7 @@ export async function approveMemberApplication(
         decisions,
         targetsById,
         loginHolderId,
-        seasonYear,
+        seasonYear, yearEndMonth,
         actor: { id: adminMemberId, isFullAdmin: actorIsFullAdmin },
         ageTierSettings: mappingAgeTierSettings ?? [],
       });

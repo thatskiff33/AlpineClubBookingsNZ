@@ -253,6 +253,7 @@ async function tokenFor(
   const result = await getSeasonalMembershipChangePreview({
     memberId,
     seasonYear,
+    yearEndMonth: 3,
     membershipTypeId,
     // #3123 - both are REQUIRED now, so the preview performs no
     // `ClubTimeSettings` read of its own on any path. The frozen clock is

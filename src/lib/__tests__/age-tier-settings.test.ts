@@ -21,7 +21,7 @@ import type { AgeTier } from "@prisma/client";
 // ---------------------------------------------------------------------------
 
 describe("computeAgeTierWithSettings — TAC default boundaries", () => {
-  const ref2026 = getSeasonStartDate(2026); // April 1, 2026
+  const ref2026 = getSeasonStartDate(2026, 3); // April 1, 2026
 
   it("INFANT: age 0-4", () => {
     // Newborn-ish
@@ -144,27 +144,27 @@ describe("Season start date as reference", () => {
   it("April 1 of season year is used for classification", () => {
     const maliaDOB = new Date("2014-08-28");
     // On April 1 2026 she is 11 (turns 12 in August)
-    expect(computeAge(maliaDOB, getSeasonStartDate(2026))).toBe(11);
+    expect(computeAge(maliaDOB, getSeasonStartDate(2026, 3))).toBe(11);
     expect(
-      computeAgeTierWithSettings(maliaDOB, getSeasonStartDate(2026), AGE_TIER_DEFAULTS)
+      computeAgeTierWithSettings(maliaDOB, getSeasonStartDate(2026, 3), AGE_TIER_DEFAULTS)
     ).toBe("YOUTH");
   });
 
   it("someone turning 10 on March 31 is YOUTH for that season", () => {
     // Born March 31 2016: on April 1 2026 they are already 10 (birthday was yesterday)
     const dob = new Date("2016-03-31");
-    expect(computeAge(dob, getSeasonStartDate(2026))).toBe(10);
+    expect(computeAge(dob, getSeasonStartDate(2026, 3))).toBe(10);
     expect(
-      computeAgeTierWithSettings(dob, getSeasonStartDate(2026), AGE_TIER_DEFAULTS)
+      computeAgeTierWithSettings(dob, getSeasonStartDate(2026, 3), AGE_TIER_DEFAULTS)
     ).toBe("YOUTH");
   });
 
   it("someone born April 2 is still CHILD on April 1 of the 10th-birthday year", () => {
     // Born April 2 2016: on April 1 2026 they are 9 (turns 10 the next day)
     const dob = new Date("2016-04-02");
-    expect(computeAge(dob, getSeasonStartDate(2026))).toBe(9);
+    expect(computeAge(dob, getSeasonStartDate(2026, 3))).toBe(9);
     expect(
-      computeAgeTierWithSettings(dob, getSeasonStartDate(2026), AGE_TIER_DEFAULTS)
+      computeAgeTierWithSettings(dob, getSeasonStartDate(2026, 3), AGE_TIER_DEFAULTS)
     ).toBe("CHILD");
   });
 
@@ -172,7 +172,7 @@ describe("Season start date as reference", () => {
     // In UTC, because that is the encoding (#3082). Host-local getters answer
     // 31 March on any host behind Greenwich.
     [2024, 2025, 2026, 2027].forEach((year) => {
-      expect(getSeasonStartDate(year).toISOString()).toBe(
+      expect(getSeasonStartDate(year, 3).toISOString()).toBe(
         `${year}-04-01T00:00:00.000Z`,
       );
     });
@@ -695,7 +695,7 @@ describe("validateAgeTierPartition — subset validity rule (#2009)", () => {
 });
 
 describe("computeAgeTierWithSettings — 2-tier subset club (#2009)", () => {
-  const ref = getSeasonStartDate(2026); // April 1, 2026
+  const ref = getSeasonStartDate(2026, 3); // April 1, 2026
   // CHILD 0-17 + ADULT 18+.
   const subset: AgeTierSettingData[] = [
     { tier: "CHILD", minAge: 0, maxAge: 17, label: "Child (0-17)", sortOrder: 0 },

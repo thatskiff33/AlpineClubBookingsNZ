@@ -884,7 +884,7 @@ export async function joinGroupBookingAsMember(
       subscriptionLockoutMode === "HARD_BLOCK" &&
       (await requiresPaidSubscriptionForMemberForBooking(prisma, {
         memberId: sessionUserId,
-        seasonYear,
+        seasonYear, yearEndMonth,
       }))
     ) {
       const paidSub = await prisma.memberSubscription.findFirst({
@@ -928,7 +928,7 @@ export async function joinGroupBookingAsMember(
     const nonMemberPricing = await evaluateNonMemberPricingRequirements(prisma, {
       mode: subscriptionLockoutMode,
       lodgeId: groupLodgeId,
-      seasonYear,
+      seasonYear, yearEndMonth,
       checkIn,
       checkOut,
       // Owner decision, 3 Aug 2026: the joiner OWNS the booking they are creating,
@@ -940,7 +940,7 @@ export async function joinGroupBookingAsMember(
     });
     const hostingViolation = await evaluateProposedAdultMemberHosting(prisma, {
       bookingOwnerMemberId: sessionUserId,
-      seasonYear,
+      seasonYear, yearEndMonth,
       // #3038. The joiner's booking does not exist yet, but the Group Trip they
       // are joining does, and its id came from the join code they redeemed — so
       // where the club has `SAME_GROUP_TRIP` on, a qualifying adult travelling
@@ -1679,7 +1679,7 @@ export async function verifyAndCreateNonMemberJoin(
   const price = await priceBookingGuestsWithMembershipTypePolicy(prisma, {
     checkIn,
     checkOut,
-    seasonYear: seasonYearOfStoredDate(checkIn, yearEndMonth),
+    seasonYear: seasonYearOfStoredDate(checkIn, yearEndMonth), yearEndMonth,
     guests: toGuestPricingInputs(guests),
     seasons: toSeasonRateData(seasons),
     groupDiscount: toGroupDiscountConfig(gds),
@@ -1841,7 +1841,7 @@ export async function verifyAndCreateNonMemberJoin(
       // whole verified join back. Every uncovered non-member join at such a lodge
       // is refused — see the catch below for the generic sentence this
       // unauthenticated path answers with.
-      await reconcileAdultMemberHostingReviewWithSiblings(booking.id, tx);
+      await reconcileAdultMemberHostingReviewWithSiblings(booking.id, tx, { yearEndMonth });
 
       await tx.payment.create({
         data: {

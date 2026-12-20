@@ -259,6 +259,7 @@ describe("the approval preview reports it, rather than throwing (#3082)", () => 
       targetsById: new Map(),
       loginHolderId: null,
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: FULL_ADMIN,
       ageTierSettings: DEFAULT_SETTINGS,
     });
@@ -286,6 +287,7 @@ describe("the approval preview reports it, rather than throwing (#3082)", () => 
       targetsById: new Map(),
       loginHolderId: null,
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: FULL_ADMIN,
       ageTierSettings: DEFAULT_SETTINGS,
     });
@@ -306,6 +308,7 @@ describe("the approval preview reports it, rather than throwing (#3082)", () => 
       targetsById: new Map(),
       loginHolderId: null,
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: FULL_ADMIN,
       ageTierSettings: DEFAULT_SETTINGS,
     });

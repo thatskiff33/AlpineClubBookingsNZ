@@ -148,6 +148,7 @@ const priorBuiltIns = new Map<string, MembershipTypeSubscriptionBehavior | null>
     ) {
       const rule = {
         seasonYear: SEASON_YEAR,
+        yearEndMonth: YEAR_END_MONTH,
         // The club's today, the day "Age today" reads ages on (#5547).
         today: clubTime.calendarDateOfDateOnlyInstant(DECISION_DATE),
         ageTierSettings: [...AGE_TIER_SETTINGS],
@@ -270,6 +271,7 @@ const priorBuiltIns = new Map<string, MembershipTypeSubscriptionBehavior | null>
           member,
           seasonRow: { status: "NOT_REQUIRED", xeroInvoiceId: null, manuallyMarkedPaidAt: null, chargeCoverage: [] },
           seasonYear: SEASON_YEAR,
+          yearEndMonth: YEAR_END_MONTH,
           today: clubTime.calendarDateOfDateOnlyInstant(DECISION_DATE),
           ageTierSettings: [...AGE_TIER_SETTINGS],
           liabilitySettings: NOT_CHOSEN,
@@ -295,6 +297,7 @@ const priorBuiltIns = new Map<string, MembershipTypeSubscriptionBehavior | null>
         const stale = (
           await defaults.findStaleNotRequiredRows(prisma, {
             seasonYear: SEASON_YEAR,
+            yearEndMonth: YEAR_END_MONTH,
             settings: CHOSEN_ALWAYS,
             listSettings: NOT_CHOSEN,
             today: clubTime.calendarDateOfDateOnlyInstant(DECISION_DATE),

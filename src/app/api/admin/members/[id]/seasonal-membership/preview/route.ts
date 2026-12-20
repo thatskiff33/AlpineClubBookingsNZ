@@ -4,7 +4,7 @@ import { parseJsonRequestBody } from "@/lib/api-json";
 import { getSeasonalMembershipChangePreview } from "@/lib/seasonal-membership-assignments";
 import { clubTimeZone } from "@/lib/club-time/server";
 import { clubToday, dateOnlyInstantOf } from "@/lib/club-time";
-import { clubCurrentSeasonYear } from "@/lib/financial-year-server";
+import { clubCurrentSeason } from "@/lib/financial-year-server";
 import { requireAdmin } from "@/lib/session-guards";
 import { dateOnlyStringSchema } from "@/lib/date-only-schema";
 
@@ -65,6 +65,7 @@ export async function POST(
   // used to be defaulted inside the preview — the day from the ENVIRONMENT's
   // zone, which is a different day for a club configured behind its container.
   const clubZone = await clubTimeZone();
+  const clubSeason = await clubCurrentSeason(clubZone);
   const result = await getSeasonalMembershipChangePreview({
     memberId: parsedParams.data.id,
     seasonYear: parsedBody.data.seasonYear,
@@ -76,7 +77,8 @@ export async function POST(
     applyFrom: parsedBody.data.applyFrom ?? null,
     now: dateOnlyInstantOf(clubToday(clubZone)),
     // Under the resolved year-end (#5259), as the save re-derives it.
-    clubCurrentSeasonYear: await clubCurrentSeasonYear(clubZone),
+    clubCurrentSeasonYear: clubSeason.seasonYear,
+    yearEndMonth: clubSeason.yearEndMonth,
   });
 
   return NextResponse.json(result.body, result.init);

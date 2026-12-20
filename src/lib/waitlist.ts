@@ -59,10 +59,7 @@ import {
   toGroupDiscountConfig,
 } from "@/lib/policies/booking-route-decisions";
 import { seasonYearOfStoredDate } from "@/lib/financial-year";
-import {
-  clubSeasonYearOfStoredDate,
-  refreshFinancialYearConfig,
-} from "@/lib/financial-year-server";
+import { refreshFinancialYearConfig } from "@/lib/financial-year-server";
 import type { SubscriptionLockoutMode } from "@/lib/membership-lockout-settings";
 import { resolveSubscriptionLockoutMode } from "@/lib/member-subscription-eligibility";
 import { clubToday, type CalendarDate } from "@/lib/club-time";
@@ -196,7 +193,7 @@ async function repriceWaitlistCandidate(
       guests: guestsForPricing,
       seasons: seasonRateData,
       groupDiscount: toGroupDiscountConfig(groupDiscountSetting),
-      seasonYear: seasonYearOfStoredDate(candidate.checkIn, yearEndMonth),
+      seasonYear: seasonYearOfStoredDate(candidate.checkIn, yearEndMonth), yearEndMonth,
       subscriptionLockoutMode,
       // Finding 2 (privacy re-review of MG3 #2308). An unattended sweep with no
       // member on the other end of the response: there is nobody to collapse the
@@ -800,10 +797,10 @@ export async function confirmWaitlistOffer(
 
   // Did the same-lodge minimum-stay check below ACTUALLY run against this offer?
   // The check is conditional (the pre-read has to have seen a live same-lodge
-  // offer this member owns), and its inputs come from an unlocked read, so this
-  // flag — not the presence of the check in the source — is what the claiming
-  // transaction treats as evidence that the policy was evaluated.
+  // offer this member owns), and its inputs come from an unlocked read, so this flag,
+  // not the check's presence in the source, is the claim's evidence it was evaluated.
   let minimumStayCheckedOffer = false;
+  const yearEndMonth = await refreshFinancialYearConfig(); // #5604: once, outside the transaction
   // #2543 — set by the pre-transaction check below and returned on success.
   let subscriptionMemberRateNotice: string | null = null;
 
@@ -885,7 +882,7 @@ export async function confirmWaitlistOffer(
     const nonMemberPricing = await evaluateNonMemberPricingRequirements(prisma, {
       mode: await resolveSubscriptionLockoutMode(),
       lodgeId: offerLodgeId,
-      seasonYear: await clubSeasonYearOfStoredDate(offerKind.checkIn),
+      seasonYear: seasonYearOfStoredDate(offerKind.checkIn, yearEndMonth), yearEndMonth,
       checkIn: offerKind.checkIn,
       checkOut: offerKind.checkOut,
       // Owner decision, 3 Aug 2026. The guard above has already established that
@@ -1094,7 +1091,7 @@ export async function confirmWaitlistOffer(
       // ENFORCED consequence it throws, which rolls this whole claim back — the
       // status flip, the bed allocations and the price rebase — and the catch
       // below turns it into the member's exception door.
-      await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx);
+      await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth });
 
       return { success: true, newStatus };
     }, LOCK1_HOLDER_TRANSACTION_BUDGET);

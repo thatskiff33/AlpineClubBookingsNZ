@@ -780,7 +780,7 @@ export async function evaluateProposalPartyViolations(
     bookingId?: string | null;
   },
 ): Promise<PolicyExceptionViolation[]> {
-  return evaluatePartyViolations(db, lodgeId, party, presence, true, seasonYearOfStoredDate(parseDateOnly(party.checkIn), yearEndMonth));
+  return evaluatePartyViolations(db, lodgeId, party, presence, true, seasonYearOfStoredDate(parseDateOnly(party.checkIn), yearEndMonth), yearEndMonth);
 }
 
 /**
@@ -800,7 +800,7 @@ export async function evaluatePersistedBookingNonHostingPolicyViolations(
      * The membership season, resolved by the caller from stored state (#5259); see
      * `evaluateProposedPaidUpAdultPresence` on why never from a process cache.
      */
-    seasonYear: number;
+    seasonYear: number; yearEndMonth: number;
     /**
      * The club's subscription-lockout mode, read authoritatively by the caller. Same
      * reason as `seasonYear`: left to itself the paid-up-adult rule peeks it through
@@ -826,7 +826,7 @@ export async function evaluatePersistedBookingNonHostingPolicyViolations(
     party,
     presence,
     false,
-    options.seasonYear,
+    options.seasonYear, options.yearEndMonth,
     options.subscriptionLockoutMode,
     options.readAgeTierSettings,
   );
@@ -840,7 +840,7 @@ async function evaluatePartyViolations(
     | { requestedByMemberId?: string | null; bookingId?: string | null }
     | undefined,
   includeProposedHosting: boolean,
-  seasonYear: number,
+  seasonYear: number, yearEndMonth: number,
   subscriptionLockoutMode?: SubscriptionLockoutMode,
   readAgeTierSettings?: AgeTierSettingsReader,
 ): Promise<PolicyExceptionViolation[]> {
@@ -871,7 +871,7 @@ async function evaluatePartyViolations(
         groupBookingId,
         lodgeId,
         checkIn,
-        checkOut, seasonYear,
+        checkOut, seasonYear, yearEndMonth,
         guests: party.guests.map((guest) => ({
           firstName: guest.firstName,
           lastName: guest.lastName,
@@ -905,7 +905,7 @@ async function evaluatePartyViolations(
       ...guest,
       operationallyPresent: operationallyPresentFor(guest.memberId),
     })),
-    seasonYear,
+    seasonYear, yearEndMonth,
     mode: subscriptionLockoutMode,
     ...(readAgeTierSettings ? { readAgeTierSettings } : {}),
   });
