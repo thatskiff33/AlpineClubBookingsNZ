@@ -28,11 +28,30 @@ line per file and id. Give at least three words of explanation, without
 `src/lib/example.ts` `INV-<PREFIX>-<NNN>` — names the rule as it stood when the code was written
 
 Run `pnpm run docs:indexcheck` after committing; `pr:check` and `verify` do
-not read acknowledgements. Only the current branch's own changed notes at HEAD
-count (the head branch on a pull request). Lines inside code fences and HTML
-comments are ignored. A pull request fails if a line matches no remaining
-citation. [`docs/invariants/SCHEME.md`](../docs/invariants/SCHEME.md)
-§8, item 16, is the rule.
+not read acknowledgements. Lines inside code fences and HTML comments are
+ignored. A pull request fails if a line matches no remaining citation. The
+three-word minimum and the placeholder list are a speed bump against an empty
+reason, not a guarantee of a good one: a reviewer still reads each reason.
+[`docs/invariants/SCHEME.md`](../docs/invariants/SCHEME.md) §8, item 16, is
+the rule.
+
+Acknowledgements are read from a commit, never the working tree, and only from
+a notes file the change wrote. Which file depends on where the check runs:
+
+- **A pull request** reads only its head branch's file.
+- **A push** reads, for each `Merge pull request #N from owner/branch` commit
+  on the pushed branch, that branch's file as it stood at the pull request's
+  head. A merge made by hand, without that subject, names no branch and reads
+  no notes, so any citation it leaves on a moved id fails.
+- **An epic's merge to `main`** is a pull request from the epic branch, so it
+  reads only the epic branch's file. Copy each child's acknowledgement lines
+  into it.
+- **A local or Sekreton sandbox run** takes the branch name from
+  `GITHUB_HEAD_REF`, else `DOC_INDEX_HEAD_BRANCH`, else the current branch.
+  A sandbox branch is not the branch's name on GitHub, so when that branch has
+  no changed notes file and the change writes exactly one, that file is read
+  and the check prints its name. When the change writes several, set
+  `DOC_INDEX_HEAD_BRANCH` to the branch's name on GitHub.
 
 Everything else stays in the description. In particular a `changelog: none`
 line or a `large-pr:` reason in this file counts for nothing: the changelog,

@@ -251,8 +251,9 @@ contracts, and records the relevant PR numbers in the PR lock-impact section.
 
 [`.sekreton/config.toml`](../../.sekreton/config.toml) pins Node (`.nvmrc`) and
 pnpm (`package.json`), installs frozen dependencies and generates Prisma with
-a placeholder URL. Node download failure stops extraction. Providers must add
-`SETUP_TOOL_DIR/bin` to `PATH`; fallback targets Linux x86-64.
+a placeholder URL. Node download failure stops setup before extraction.
+Providers must add `SETUP_TOOL_DIR/bin` to `PATH`; fallback targets Linux
+x86-64.
 Commit identity: the config's header and
 [`CONTRIBUTING.md`](../../CONTRIBUTING.md#commit-under-your-github-noreply-address).
 
@@ -276,7 +277,9 @@ with no surviving changed files or when no tests match. Skipped realdb tests
 do not count as database evidence.
 `related-tests`, `fast-censuses` (`pnpm run ci:fast-censuses`) and `migrations` first run
 `sekreton-prepare-base.sh`: fetch `origin` (failure fails), or without one use
-local `main`.
+local `main`. Off CI, `docs:indexcheck` reads a change's one notes file;
+several need `DOC_INDEX_HEAD_BRANCH`
+([`pr-notes/README.md`](../../pr-notes/README.md)).
 On GitHub, four `realdb-all` shards run every realdb file with no-skip checks;
 required `verify` fails unless all passed (#4907).
 

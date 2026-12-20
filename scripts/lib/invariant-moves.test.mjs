@@ -161,6 +161,12 @@ describe("parseMovedCitationAcknowledgements", () => {
     expect(parse(`~~~\n${notes([line])}~~~`)).toEqual({ acknowledgements: [], problems: [] });
   });
 
+  it("reads only the exact section title, not another heading that starts the same way", () => {
+    for (const title of ["Citations", `${MOVED_CITATIONS_HEADING} Elsewhere`, "Citations Left On Other Rules"]) {
+      expect(parse(`## ${title}\n\n${line}\nnot an acknowledgement\n`)).toEqual({ acknowledgements: [], problems: [] });
+    }
+  });
+
   it("reads both duplicate sections with CRLF and either ASCII dash form", () => {
     const text = ["--", "-"].map((dash) => notes([line.replace("—", dash)])).join("\n");
     const result = parse(text.replaceAll("\n", "\r\n"));
@@ -282,6 +288,19 @@ describe("auditMovedInvariantCitations", () => {
     expect(audit(tree, ["pr-notes/x.md"])).toHaveLength(1);
   });
 
+  it("reports a malformed or placeholder line in the section, and does not count it", () => {
+    const good = `\`src/lib/refunds.ts\` \`${A}\` — the comment names the rule's origin`;
+    const malformed = audit(movedTree({ "pr-notes/x.md": notes([good, "the refunds file still cites it"]) }), ["pr-notes/x.md"]);
+    expect(malformed).toEqual([expect.stringContaining("pr-notes/x.md:8 is in")]);
+    const placeholder = audit(
+      movedTree({ "pr-notes/x.md": notes([`\`src/lib/refunds.ts\` \`${A}\` — TBD for now`]) }),
+      ["pr-notes/x.md"],
+    );
+    expect(placeholder).toEqual([
+      expect.stringContaining("pr-notes/x.md:7 is in"),
+      expect.stringContaining(`${A} at src/lib/refunds.ts:1`),
+    ]);
+  });
 
   it("does not judge a move the baseline already holds", () => {
     const after = movedTree().get(INVARIANT_FILE);
@@ -359,5 +378,113 @@ describe("loadChangedNotes", () => {
     expect(auditMovedInvariantCitations(tree, BASELINE, options)).toEqual([]);
     expect(auditMovedInvariantCitations(movedTree(), BASELINE, options)).toEqual([]);
     expect(auditMovedInvariantCitations(movedTree(), BASELINE, { isPush: true })).toHaveLength(1);
+  });
+
+  /** A repository on `main` with one empty commit, and the helpers the push cases share. */
+  function mainRepo(prefix) {
+    const root = mkdtempSync(path.join(repo, prefix));
+    const run = (...args) => git("-C", root, ...args);
+    run("init", "-q", "-b", "main");
+    run("commit", "-q", "--allow-empty", "-m", "base");
+    const commit = (message, files) => {
+      // A checkout that leaves `pr-notes/` empty removes it.
+      mkdirSync(path.join(root, "pr-notes"), { recursive: true });
+      for (const [rel, text] of Object.entries(files)) writeFileSync(path.join(root, rel), text);
+      run("add", "-A");
+      run("commit", "-q", "-m", message);
+    };
+    const branch = (name, files) => {
+      run("checkout", "-q", "-b", name);
+      commit(name, files);
+    };
+    const mergePr = (number, name, into = "main") => {
+      run("checkout", "-q", into);
+      run("merge", "-q", "--no-ff", name, "-m", `Merge pull request #${number} from owner/${name}`);
+    };
+    return { root, run, commit, branch, mergePr, base: run("rev-parse", "HEAD") };
+  }
+  const push = { GITHUB_EVENT_NAME: "push" };
+  const ack = (reason) => notes([`\`src/lib/refunds.ts\` \`${A}\` — ${reason}`]);
+
+  it("on push, reads the pushed branch's own merges only, not a merge inside a pull request", () => {
+    const { root, run, branch, mergePr, base } = mainRepo("inner-");
+    branch("outer", { "pr-notes/outer.md": ack("outer keeps the citation") });
+    run("checkout", "-q", "main");
+    branch("inner", { "pr-notes/inner.md": ack("inner keeps the citation") });
+    mergePr(7, "inner", "outer");
+    mergePr(8, "outer");
+    expect(loadChangedNotes(root, base, push)).toEqual([
+      { rel: "pr-notes/outer.md", text: ack("outer keeps the citation") },
+    ]);
+  });
+
+  it("on push, reads the notes at the pull request's head, not as the merge commit left them", () => {
+    const { root, run, branch, base } = mainRepo("evil-");
+    branch("fix", { "pr-notes/fix.md": ack("written on the branch") });
+    run("checkout", "-q", "main");
+    run("merge", "-q", "--no-ff", "--no-commit", "fix");
+    writeFileSync(path.join(root, "pr-notes/fix.md"), ack("rewritten in the merge"));
+    run("add", "-A");
+    run("commit", "-q", "-m", "Merge pull request #1 from owner/fix");
+    expect(loadChangedNotes(root, base, push)).toEqual([
+      { rel: "pr-notes/fix.md", text: ack("written on the branch") },
+    ]);
+  });
+
+  it("on push, keeps both pull requests' notes when two share a head branch name, and reads none for a hand-made merge", () => {
+    const { root, run, branch, mergePr, base } = mainRepo("shared-");
+    branch("fix", { "pr-notes/fix.md": ack("the first pull request") });
+    mergePr(1, "fix");
+    run("branch", "-q", "-D", "fix");
+    branch("fix", { "pr-notes/fix.md": ack("the second pull request") });
+    mergePr(2, "fix");
+    branch("manual", { "pr-notes/manual.md": ack("merged by hand") });
+    run("checkout", "-q", "main");
+    run("merge", "-q", "--no-ff", "manual", "-m", "Merge branch 'manual'");
+    expect(loadChangedNotes(root, base, push)).toEqual([
+      { rel: "pr-notes/fix.md", text: ack("the second pull request") },
+      { rel: "pr-notes/fix.md", text: ack("the first pull request") },
+    ]);
+  });
+
+  it("off CI, picks the branch from GITHUB_HEAD_REF, then DOC_INDEX_HEAD_BRANCH, then the current branch, and falls back to the one notes file the change writes", () => {
+    const { root, run, commit, base } = mainRepo("local-");
+    commit("earlier notes", { "pr-notes/README.md": "format", "pr-notes/earlier.md": ack("an earlier change") });
+    const branchPoint = run("rev-parse", "HEAD");
+    run("checkout", "-q", "-b", "alp-1");
+    // The sandbox branch is not the branch's name on GitHub.
+    const onGitHub = { rel: "pr-notes/task--team--alp-1.md", text: ack("named for the GitHub branch") };
+    commit("notes", { [onGitHub.rel]: onGitHub.text, "pr-notes/README.md": "format, edited" });
+    const logged = [];
+    const load = (env) => loadChangedNotes(root, branchPoint, env, { log: (message) => logged.push(message) });
+
+    expect(load({})).toEqual([onGitHub]);
+    expect(logged).toEqual([expect.stringContaining(`read from ${onGitHub.rel}`)]);
+    expect(logged[0]).toContain('branch "alp-1"');
+    run("checkout", "-q", "--detach");
+    expect(load({})).toEqual([onGitHub]);
+    expect(logged[1]).toContain("a detached HEAD");
+    // The file's own name finds it without the fallback, and says nothing.
+    expect(load({ DOC_INDEX_HEAD_BRANCH: "task/team/alp-1" })).toEqual([onGitHub]);
+    expect(logged).toHaveLength(2);
+    // CI never falls back: a pull request reads its head branch's file or
+    // nothing, and a push reads merges.
+    expect(load({ GITHUB_EVENT_NAME: "pull_request", GITHUB_HEAD_REF: "alp-1" })).toEqual([]);
+    expect(load(push)).toEqual([]);
+    // Against the first commit the earlier notes file is written too, so there are two.
+    expect(loadChangedNotes(root, base, {}, { log: () => {} })).toEqual([]);
+    expect(logged).toHaveLength(2);
+
+    run("checkout", "-q", "alp-1");
+    const named = (name) => ({ rel: `pr-notes/${name}.md`, text: ack(`notes for ${name}`) });
+    commit("more notes", Object.fromEntries(["alp-1", "doc", "gh"].map((name) => [named(name).rel, named(name).text])));
+    expect(load({})).toEqual([named("alp-1")]);
+    expect(load({ DOC_INDEX_HEAD_BRANCH: "doc" })).toEqual([named("doc")]);
+    expect(load({ GITHUB_HEAD_REF: "gh", DOC_INDEX_HEAD_BRANCH: "doc" })).toEqual([named("gh")]);
+    expect(logged).toHaveLength(2);
+    // Several written files and no name to choose by: none is read.
+    expect(load({ DOC_INDEX_HEAD_BRANCH: "missing" })).toEqual([]);
+    expect(logged[2]).toContain("DOC_INDEX_HEAD_BRANCH");
+    expect(logged[2]).toContain("writes 4");
   });
 });

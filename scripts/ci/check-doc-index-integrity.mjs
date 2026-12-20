@@ -92,8 +92,8 @@ import {
   detectInvariantMoves,
   parseMovedCitationAcknowledgements,
 } from "../lib/invariant-moves.mjs";
-import { PR_NOTES_DIR } from "../lib/pr-notes.mjs";
-import { readPrNotes } from "./pr-body.mjs";
+import { PR_NOTES_DIR, prNotesPath, writtenNotesPaths } from "../lib/pr-notes.mjs";
+import { gitDiffChangedFiles, parseNameStatus, readPrNotes } from "./pr-body.mjs";
 
 /** The index every invariant file and every id must be reachable from. */
 export const INVARIANT_INDEX = "docs/DOMAIN_INVARIANTS.md";
@@ -2436,39 +2436,70 @@ export function auditMovedInvariantCitations(files, baselineFiles, { notes = [],
 
 /**
  * The notes that may acknowledge a moved citation, for
- * {@link auditMovedInvariantCitations}: `[{ rel, text }]`. Only a pull
- * request's own notes file, `prNotesPath(<head branch>)`, ever counts, read
- * from the committed tree by `readPrNotes` (the same reader `verify` uses), so
- * a sibling notes file, an uncommitted edit, or a file deleted later in the
- * range acknowledges nothing.
+ * {@link auditMovedInvariantCitations}: `[{ rel, text }]`. Every file is read
+ * from the committed tree by `readPrNotes` (the same reader `verify` uses),
+ * and only when the change wrote it, so a sibling notes file, an uncommitted
+ * edit, or a file deleted later in the range acknowledges nothing.
  *
- * - A pull request (`GITHUB_EVENT_NAME=pull_request`): `GITHUB_HEAD_REF`'s
- *   notes at HEAD. Locally: the current branch's.
+ * - A pull request (`GITHUB_EVENT_NAME=pull_request`): only
+ *   `prNotesPath(GITHUB_HEAD_REF)`, at HEAD.
  * - A push: each first-parent `Merge pull request #N from owner/branch`
  *   commit in the range, its branch's notes read at that merge's second
- *   parent (the PR's head) against its first. A release in the same push that
- *   has since retired the file does not take the acknowledgement away.
+ *   parent (the PR's head) against its first. One entry per merge, so two pull
+ *   requests that share a branch name both count, and a release in the same
+ *   push that has since retired the file does not take the acknowledgement
+ *   away. A merge without that subject, such as one made by hand, names no
+ *   branch and reads no notes.
+ * - Anything else (a local run, a Sekreton sandbox): the notes of the first of
+ *   `GITHUB_HEAD_REF`, `DOC_INDEX_HEAD_BRANCH` and the current branch that is
+ *   set. A sandbox branch is not the branch's name on GitHub and a detached
+ *   HEAD has no name, so when that reads nothing and the change writes exactly
+ *   one notes file, that file is read and `log` is told which. CI never takes
+ *   this path: the runner always names its event.
  */
-export function loadChangedNotes(repoRoot, baselineRef, env = process.env) {
+export function loadChangedNotes(repoRoot, baselineRef, env = process.env, { log = console.log } = {}) {
   const git = (...args) => execFileSync("git", args, { cwd: repoRoot, encoding: "utf8" }).trim();
-  let reads;
+  const read = (branch, base, head) => {
+    const note = readPrNotes({ branch, base, head, cwd: repoRoot });
+    return note ? [{ rel: note.path, text: note.text }] : [];
+  };
   if (env.GITHUB_EVENT_NAME === "push") {
-    reads = git("log", "--first-parent", "--merges", "--format=%H %s", `${baselineRef}..HEAD`)
+    return git("log", "--first-parent", "--merges", "--format=%H %s", `${baselineRef}..HEAD`)
       .split("\n")
       .map((line) => /^(\S+) Merge pull request #\d+ from [^/\s]+\/(\S+)$/.exec(line))
       .filter(Boolean)
-      .map(([, sha, branch]) => ({ branch, base: `${sha}^1`, head: `${sha}^2` }));
-  } else {
-    const branch = env.GITHUB_EVENT_NAME === "pull_request" ? env.GITHUB_HEAD_REF : git("branch", "--show-current");
-    reads = [{ branch, base: baselineRef, head: "HEAD" }];
+      .flatMap(([, sha, branch]) => read(branch, `${sha}^1`, `${sha}^2`));
   }
-  // Newest first, so a branch merged twice counts with its latest notes once.
-  const notes = new Map();
-  for (const read of reads) {
-    const note = readPrNotes({ ...read, cwd: repoRoot });
-    if (note && !notes.has(note.path)) notes.set(note.path, { rel: note.path, text: note.text });
+  if (env.GITHUB_EVENT_NAME === "pull_request") return read(env.GITHUB_HEAD_REF, baselineRef, "HEAD");
+
+  const branch =
+    env.GITHUB_HEAD_REF?.trim() || env.DOC_INDEX_HEAD_BRANCH?.trim() || git("branch", "--show-current");
+  const own = read(branch, baselineRef, "HEAD");
+  if (own.length > 0) return own;
+  // A written path counts only when it is some branch's notes path, which
+  // leaves out the README and anything nested.
+  const stem = (rel) => rel.slice(PR_NOTES_DIR.length + 1, -".md".length);
+  const written = writtenNotesPaths(
+    parseNameStatus(gitDiffChangedFiles(baselineRef, "HEAD", { cwd: repoRoot })),
+  ).filter((rel) => prNotesPath(stem(rel)) === rel);
+  if (written.length === 0) return [];
+  const named = branch ? `branch ${JSON.stringify(branch)}` : "a detached HEAD";
+  if (written.length > 1) {
+    log(
+      `Note: ${named} has no changed notes file and this change writes ${written.length} ` +
+        `(${written.join(", ")}), so no acknowledgement was read. Set DOC_INDEX_HEAD_BRANCH ` +
+        "to the branch's name on GitHub.",
+    );
+    return [];
   }
-  return [...notes.values()];
+  const only = read(stem(written[0]), baselineRef, "HEAD");
+  if (only.length > 0) {
+    log(
+      `Note: ${named} has no changed notes file, so acknowledgements were read from ` +
+        `${written[0]}, the one notes file this change writes.`,
+    );
+  }
+  return only;
 }
 
 /** Screen coverage and reading budget for the navigable UX map (#4469). */
@@ -3126,8 +3157,8 @@ if (isMainModule(import.meta.url)) {
       stableIndexHeadings: STABLE_INDEX_HEADINGS,
       hiddenFilesWithEarlyNul: textScan.hiddenWithEarlyNul,
       invalidUtf8Files: findInvalidUtf8Bytes(repoRoot),
-      // The same baseline again: acknowledgements count only from the notes
-      // files this change writes (ALP-1029).
+      // The same baseline again: acknowledgements count only from the
+      // branch's own notes file, and only when this change wrote it (ALP-1029).
       changedNotes: loadChangedNotes(repoRoot, baselineRef),
       isPush: process.env.GITHUB_EVENT_NAME === "push",
     });

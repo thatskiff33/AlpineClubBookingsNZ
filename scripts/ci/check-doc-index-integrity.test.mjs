@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+  cpSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -163,6 +164,8 @@ function checkerEnv(overrides = {}) {
     GITHUB_REF_NAME: "",
     PR_BASE_SHA: "",
     PUSH_BASE_SHA: "",
+    DOC_INDEX_HEAD_BRANCH: "",
+    GITHUB_HEAD_REF: "",
     ...overrides,
   };
 }
@@ -2236,6 +2239,91 @@ describe("doc-index CLI baseline wiring", () => {
       "        run: node scripts/ci/check-doc-index-integrity.mjs",
     ]);
     expect(workflow).not.toContain("DOC_INDEX_BASE_REF");
+  });
+});
+
+describe("doc-index CLI moved-citation wiring (ALP-1029)", () => {
+  const RULES = "docs/invariants/money.md";
+  const NOTES = "pr-notes/fix--refunds.md";
+  const SENTENCE = "A refund always uses the original payment as its reference.";
+  const rules = (first, second) =>
+    `${repo().get(RULES)}${first}\n## INV-MONEY-002\n\n- Record every refund in the ledger.\n${second}`;
+
+  /**
+   * A throwaway repository that passes the whole check, with the real checker
+   * in it. The checker takes its repository root from its own location, so its
+   * sources are copied in; git is told to ignore them, so they are never
+   * tracked and never scanned.
+   */
+  function checkerRepo() {
+    const repoRoot = initGitRepo();
+    mkdirSync(path.join(repoRoot, ".git", "info"), { recursive: true });
+    writeFileSync(path.join(repoRoot, ".git", "info", "exclude"), "/scripts/\n", "utf8");
+    for (const dir of ["ci", "lib"]) {
+      cpSync(path.join(REPO_ROOT, "scripts", dir), path.join(repoRoot, "scripts", dir), {
+        recursive: true,
+        filter: (source) => !path.basename(source).includes(".") || /(?<!\.test)\.mjs$/.test(source),
+      });
+    }
+    const files = repo({ [RULES]: rules(`- ${SENTENCE}\n`, ""), "src/refund.ts": "// INV-MONEY-001\n" });
+    const index = "docs/DOMAIN_INVARIANTS.md";
+    files.set(
+      index,
+      `${files.get(index)}| \`INV-MONEY-002\` | Refund ledger records |\n\n` +
+        STABLE_INDEX_HEADINGS.map((heading) => `## ${heading}\n`).join("\n"),
+    );
+    const base = commitFiles(repoRoot, "base", Object.fromEntries(files));
+    return { repoRoot, base };
+  }
+
+  const runChecker = (repoRoot, env) =>
+    spawnSync(process.execPath, [path.join(repoRoot, "scripts", "ci", "check-doc-index-integrity.mjs")], {
+      cwd: repoRoot,
+      encoding: "utf8",
+      env: checkerEnv(env),
+    });
+
+  it("counts the head branch's acknowledgement on a pull request, and on a push passes one a later pull request retargeted", () => {
+    const { repoRoot, base } = checkerRepo();
+    const pullRequest = (headRef) => ({
+      GITHUB_BASE_REF: "main",
+      GITHUB_EVENT_NAME: "pull_request",
+      GITHUB_HEAD_REF: headRef,
+      PR_BASE_SHA: base,
+    });
+    const push = { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main", GITHUB_REF_NAME: "main", PUSH_BASE_SHA: base };
+    const mergePr = (number, branch) => {
+      git(repoRoot, "checkout", "main");
+      git(repoRoot, "merge", "--no-ff", branch, "-m", `Merge pull request #${number} from owner/${branch}`);
+    };
+    expect(runChecker(repoRoot, pullRequest("fix/refunds")).stderr).toBe("");
+
+    // (a) A pull request moves the sentence and acknowledges the citation it leaves.
+    git(repoRoot, "checkout", "-b", "fix/refunds");
+    commitFiles(repoRoot, "move the sentence", {
+      [RULES]: rules("", `- ${SENTENCE}\n`),
+      [NOTES]: "## Citations Left On Moved Invariants\n\n`src/refund.ts` `INV-MONEY-001` — still enforces integer cents\n",
+    });
+    const acknowledged = runChecker(repoRoot, pullRequest("fix/refunds"));
+    expect(acknowledged.status, acknowledged.stderr).toBe(0);
+    expect(acknowledged.stdout).toContain("retargeted or acknowledged");
+    // The acknowledgement is what passes it: under another head branch the citation fails.
+    const unacknowledged = runChecker(repoRoot, pullRequest("another-branch"));
+    expect(unacknowledged.status).toBe(1);
+    expect(unacknowledged.stderr).toContain("INV-MONEY-001 at src/refund.ts:1");
+
+    // (b) The push that merges it reads the notes at the pull request's head.
+    mergePr(1, "fix/refunds");
+    const merged = runChecker(repoRoot, push);
+    expect(merged.status, merged.stderr).toBe(0);
+    // A second pull request in the same push retargets the citation, which
+    // leaves the first one's acknowledgement matching nothing. Only a push
+    // lets that pass.
+    git(repoRoot, "checkout", "-b", "retarget");
+    commitFiles(repoRoot, "retarget the citation", { "src/refund.ts": "// INV-MONEY-002\n" });
+    mergePr(2, "retarget");
+    const retargeted = runChecker(repoRoot, push);
+    expect(retargeted.status, retargeted.stderr).toBe(0);
   });
 });
 
