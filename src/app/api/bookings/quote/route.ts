@@ -330,8 +330,7 @@ export async function POST(request: NextRequest) {
       guests,
       seasons: seasonData,
       groupDiscount,
-      seasonYear,
-      yearEndMonth,
+      seasonYear, yearEndMonth,
       subscriptionLockoutMode,
     });
     // Deferred non-member "guest portion" (#2003): when a split creates a
@@ -349,8 +348,7 @@ export async function POST(request: NextRequest) {
       guests,
       seasons: seasonData,
       groupDiscount,
-      seasonYear,
-      yearEndMonth,
+      seasonYear, yearEndMonth,
     });
     const deferredGuestPortionCents = deferredPortion?.totalPriceCents ?? null;
     const availableCreditCents = await getMemberCreditBalance(effectiveMemberId);
@@ -383,8 +381,7 @@ export async function POST(request: NextRequest) {
     const nonMemberPricing = await evaluateNonMemberPricingRequirements(prisma, {
       mode: subscriptionLockoutMode,
       lodgeId: quoteLodgeId,
-      seasonYear,
-      yearEndMonth,
+      seasonYear, yearEndMonth,
       checkIn,
       checkOut,
       // Owner decision, 3 Aug 2026: an unfinancial member triggers the

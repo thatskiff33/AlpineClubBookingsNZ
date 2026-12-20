@@ -29,6 +29,7 @@ import { computeAgeTier } from "@/lib/age-tier";
 import { getSeasonStartDate } from "@/lib/policies/age-tier";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { clubCurrentSeason, clubCurrentSeasonYear } from "@/lib/financial-year-server";
+import type { ClubSeason } from "@/lib/financial-year";
 
 type JoiningFeeStore = Prisma.TransactionClient | typeof prisma;
 
@@ -309,7 +310,7 @@ export async function getJoiningFeePreviewForInputs(
      * A season the caller already resolved, WITH the year-end it was derived
      * under (#5604): a year alone would leave its start to the process cache.
      */
-    season?: { seasonYear: number; yearEndMonth: number };
+    season?: ClubSeason;
   },
 ): Promise<JoiningFeePreview> {
   const store = options.store ?? prisma;

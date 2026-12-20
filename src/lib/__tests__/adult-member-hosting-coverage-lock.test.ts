@@ -411,7 +411,7 @@ describe("the per-owner coverage lock (#2576 §9)", () => {
     const drain = readRepoFile("src/lib/adult-member-hosting-coverage-drain.ts");
     const itemTransaction = drain.indexOf("await db.$transaction((tx) =>");
     // #5604: the year-end is resolved before the item's transaction, never in it.
-    const yearEnd = drain.indexOf("yearEndMonth ??= await clubFinancialYearEndMonth();");
+    const yearEnd = drain.indexOf("(yearEndMonth ??= await clubFinancialYearEndMonth())");
     const reconciliation = drain.indexOf(
       "processHostingCoverageReevaluation(reconciliationItem, tx, runYearEndMonth)",
       itemTransaction,

@@ -1368,8 +1368,7 @@ export async function approveMemberApplication(
         decisions,
         targetsById,
         loginHolderId,
-        seasonYear,
-        yearEndMonth,
+        seasonYear, yearEndMonth,
         actor: { id: adminMemberId, isFullAdmin: actorIsFullAdmin },
         ageTierSettings: mappingAgeTierSettings ?? [],
       });

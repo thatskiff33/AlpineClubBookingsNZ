@@ -355,8 +355,7 @@ export async function createDraftBooking(input: DraftBookingInput): Promise<Book
       guests: guestInputs,
       seasons: seasonData,
       groupDiscount,
-      seasonYear: seasonYearOfStoredDate(checkIn, input.yearEndMonth),
-      yearEndMonth: input.yearEndMonth,
+      seasonYear: seasonYearOfStoredDate(checkIn, input.yearEndMonth), yearEndMonth: input.yearEndMonth,
       // #2543 — the mode this request resolved, so the price cannot be computed
       // under a different regime than the gate that let the booking through, and
       // no settings read happens under the capacity lock.
@@ -503,8 +502,7 @@ export async function createDraftBooking(input: DraftBookingInput): Promise<Book
     await recordAdultMemberHostingReviewForNewBooking(
       createdBooking.id,
       tx,
-      adultMemberHostingDecision,
-      input.yearEndMonth,
+      adultMemberHostingDecision, input.yearEndMonth,
     );
 
     return createdBooking;
@@ -917,8 +915,7 @@ export async function createConfirmedBooking(input: ConfirmedBookingInput): Prom
         guests: guestInputs,
         seasons: seasonData,
         groupDiscount,
-        seasonYear: seasonYearOfStoredDate(checkIn, input.yearEndMonth),
-        yearEndMonth: input.yearEndMonth,
+        seasonYear: seasonYearOfStoredDate(checkIn, input.yearEndMonth), yearEndMonth: input.yearEndMonth,
         // #2543 — see the draft path above.
         subscriptionLockoutMode: input.subscriptionLockoutMode,
         // Finding 2 (privacy re-review of MG3 #2308).
@@ -1327,8 +1324,7 @@ export async function createConfirmedBooking(input: ConfirmedBookingInput): Prom
           guests,
           seasons: seasonData,
           groupDiscount,
-          seasonYear: seasonYearOfStoredDate(checkIn, input.yearEndMonth),
-          yearEndMonth: input.yearEndMonth,
+          seasonYear: seasonYearOfStoredDate(checkIn, input.yearEndMonth), yearEndMonth: input.yearEndMonth,
         });
         if (!childPrice) {
           throw new Error(
@@ -1410,8 +1406,7 @@ export async function createConfirmedBooking(input: ConfirmedBookingInput): Prom
         await recordAdultMemberHostingReviewForNewBooking(
           childBooking.id,
           tx,
-          adultMemberHostingDecision,
-          input.yearEndMonth,
+          adultMemberHostingDecision, input.yearEndMonth,
         );
         splitChild = {
           id: childBooking.id,
@@ -1424,8 +1419,7 @@ export async function createConfirmedBooking(input: ConfirmedBookingInput): Prom
       await recordAdultMemberHostingReviewForNewBooking(
         newBooking.id,
         tx,
-        adultMemberHostingDecision,
-        input.yearEndMonth,
+        adultMemberHostingDecision, input.yearEndMonth,
       );
 
       return newBooking;
@@ -1818,8 +1812,7 @@ export async function createWaitlistedBooking(input: WaitlistedBookingInput): Pr
     guests: guestInputs,
     seasons: seasonData,
     groupDiscount,
-    seasonYear: seasonYearOfStoredDate(checkIn, input.yearEndMonth),
-    yearEndMonth: input.yearEndMonth,
+    seasonYear: seasonYearOfStoredDate(checkIn, input.yearEndMonth), yearEndMonth: input.yearEndMonth,
     // #2543 — see the draft path above.
     subscriptionLockoutMode: input.subscriptionLockoutMode,
     // Finding 2 (privacy re-review of MG3 #2308).
@@ -2009,8 +2002,7 @@ export async function createWaitlistedBooking(input: WaitlistedBookingInput): Pr
     await recordAdultMemberHostingReviewForNewBooking(
       createdBooking.id,
       tx,
-      adultMemberHostingDecision,
-      input.yearEndMonth,
+      adultMemberHostingDecision, input.yearEndMonth,
     );
 
     return { newBooking: createdBooking, position };

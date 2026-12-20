@@ -566,8 +566,7 @@ async function resolveSubscriptionCategoryChange(input: {
 async function resolvePreviewAgeTiers(input: {
   member: AccessRoleInput & { ageTier: AgeTier | null; dateOfBirth: Date | null };
   allowedAgeTiers: AgeTier[];
-  clubCurrentSeasonYear: number;
-  yearEndMonth: number;
+  clubCurrentSeasonYear: number; yearEndMonth: number;
 }): Promise<{ currentAgeTier: AgeTier; resultingAgeTier: AgeTier }> {
   const { member } = input;
   const currentAgeTier: AgeTier = member.ageTier ?? "ADULT";
@@ -650,13 +649,7 @@ export async function getSeasonalMembershipChangePreview(params: {
    * query at all on any path, which is what makes "once per bulk operation"
    * structural rather than a convention.
    */
-  clubCurrentSeasonYear: number;
-  /**
-   * The club's resolved year-end month that `clubCurrentSeasonYear` was derived
-   * under (#5604), from the same single read, so the age-tier restore dates the
-   * season start from it rather than the process cache.
-   */
-  yearEndMonth: number;
+  clubCurrentSeasonYear: number; yearEndMonth: number; // one resolution, never the cache (#5604)
 }): Promise<JsonRouteResult> {
   const db = params.db ?? prisma;
   const today = params.now;
@@ -822,8 +815,7 @@ export async function getSeasonalMembershipChangePreview(params: {
   const { currentAgeTier, resultingAgeTier } = await resolvePreviewAgeTiers({
     member,
     allowedAgeTiers: (newMembershipType.allowedAgeTiers ?? []).map((tier) => tier.ageTier),
-    clubCurrentSeasonYear: params.clubCurrentSeasonYear,
-    yearEndMonth: params.yearEndMonth,
+    clubCurrentSeasonYear: params.clubCurrentSeasonYear, yearEndMonth: params.yearEndMonth,
   });
 
   const previousMembershipType = previousAssignment?.membershipType ?? null;
@@ -988,8 +980,7 @@ export async function saveSeasonalMembershipAssignment(params: {
     subscriptionCategoryId: params.subscriptionCategoryId,
     applyFrom: params.applyFrom,
     now: clubTodayDateOnly,
-    clubCurrentSeasonYear: currentSeasonYear,
-    yearEndMonth,
+    clubCurrentSeasonYear: currentSeasonYear, yearEndMonth,
     db,
   });
   if (previewResult.init?.status && previewResult.init.status >= 400) {
@@ -1152,8 +1143,7 @@ export async function saveSeasonalMembershipAssignment(params: {
     // season key, so this transaction never waits on a billing confirm.
     await reconcileSeasonSubscriptionForAssignment(tx, {
       memberId: params.memberId,
-      seasonYear: params.seasonYear,
-      yearEndMonth,
+      seasonYear: params.seasonYear, yearEndMonth,
       subscriptionBehavior: saved.membershipType.subscriptionBehavior,
       today: calendarDateOfDateOnlyInstant(clubTodayDateOnly),
     });
@@ -1773,8 +1763,7 @@ export async function rollForwardSeasonalMembershipAssignments(params: {
             for (const [memberId, subscriptionBehavior] of behaviorByMemberId) {
               await reconcileSeasonSubscriptionForAssignment(tx, {
                 memberId,
-                seasonYear: params.toSeasonYear,
-                yearEndMonth,
+                seasonYear: params.toSeasonYear, yearEndMonth,
                 subscriptionBehavior,
                 today: calendarDateOfDateOnlyInstant(clubTodayDateOnly),
               });

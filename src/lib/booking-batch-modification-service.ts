@@ -1916,8 +1916,7 @@ export async function modifyBookingBatch({
     // rule, over a state that was never going to be committed. The obligation
     // travels back to the caller as `pendingHostingReconcile`.
     const reconcileHosting = async () => {
-      await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, {
-      yearEndMonth: preparation.yearEndMonth,
+      await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth: preparation.yearEndMonth,
       ...(approvedExceptionAdultMemberHostingDecision
         ? { decision: approvedExceptionAdultMemberHostingDecision }
         : {}),

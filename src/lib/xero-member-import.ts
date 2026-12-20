@@ -327,9 +327,7 @@ export async function importMembersFromXeroGroups(
   // member, and a long import straddling club midnight judging its first and
   // last members against different days.
   const clubZone = await readClubTimeZoneOutsideRequest();
-  // The year-end comes from the same single resolution (#5604), never the
-  // process cache, and dates every season start below.
-  const { seasonYear, yearEndMonth } = await clubCurrentSeason(clubZone);
+  const { seasonYear, yearEndMonth } = await clubCurrentSeason(clubZone); // one resolution (#5604)
   const clubTodayDateOnly = dateOnlyInstantOf(clubToday(clubZone));
   // Derived from the SAME pinned season as every seasonal assignment below, so one
   // import cannot judge an age tier in one season and assign a membership in
@@ -1105,8 +1103,7 @@ export async function importMembersFromXeroGroups(
         const saved = await saveImportMembershipTypeAssignment({
           memberId,
           membershipTypeId,
-          seasonYear,
-          yearEndMonth,
+          seasonYear, yearEndMonth,
           clubTodayDateOnly,
           adminMemberId,
           reason: `Xero import: group ${context.group}`,

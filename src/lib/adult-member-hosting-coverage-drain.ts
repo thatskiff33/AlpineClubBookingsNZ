@@ -250,10 +250,7 @@ export async function drainHostingCoverageReevaluations(
   // its attempts in one invocation.
   const seenIds = new Set<string>();
   const result: HostingCoverageDrainResult = { ...EMPTY_RESULT };
-  // #5604: the year-end the reconciler dates seasons under, resolved ONCE per
-  // drain and outside every item's transaction (`INV-LOCK-004`). Lazily, so an
-  // empty queue still costs one indexed read and nothing else.
-  let yearEndMonth: number | null = null;
+  let yearEndMonth: number | null = null; // #5604: once per drain, lazily, never in a transaction
   while (result.claimed < limit) {
     const [item] = await claimHostingCoverageReevaluations(
       { ...options, limit: 1, excludeIds: [...seenIds] },
@@ -272,8 +269,7 @@ export async function drainHostingCoverageReevaluations(
       let outcome: HostingCoverageReconciliationOutcome | null = null;
       let claimLost = false;
       let policyLockContended = false;
-      yearEndMonth ??= await clubFinancialYearEndMonth();
-      const runYearEndMonth = yearEndMonth;
+      const runYearEndMonth = (yearEndMonth ??= await clubFinancialYearEndMonth());
       for (
         let attempt = 0;
         attempt < MAX_MEMBER_ID_STABILIZATION_ATTEMPTS;
@@ -465,8 +461,7 @@ export async function drainHostingCoverageReevaluations(
  * bookings uncovered for their own reasons, whose story this is not. */
 async function processHostingCoverageReevaluation(
   item: HostingCoverageReevaluationItem,
-  db: Prisma.TransactionClient,
-  yearEndMonth: number,
+  db: Prisma.TransactionClient, yearEndMonth: number,
 ): Promise<HostingCoverageReconciliationTransactionResult> {
   // MEMBER-MERGE HANDSHAKE FOR AN EXISTING QUEUE ROW. A claim is an in-memory
   // snapshot. Take policy first, then the same sorted lifecycle keys merge takes
@@ -598,8 +593,7 @@ async function processHostingCoverageReevaluation(
         bookingId,
         cause: rowIsAboutThisBooking ? refreshedItem.cause : "SYSTEM_CHANGE",
         actorMemberId: refreshedItem.actorMemberId,
-        reason: rowIsAboutThisBooking ? refreshedItem.reason : null,
-        yearEndMonth,
+        reason: rowIsAboutThisBooking ? refreshedItem.reason : null, yearEndMonth,
       },
       db,
     );

@@ -178,6 +178,13 @@ export function seasonYearOfStoredDate(
 }
 
 /**
+ * A season year with the year-end month it was derived under, as ONE value
+ * (#5604), so a caller that dates the season's start or end cannot take the
+ * month from anywhere else, least of all the process cache.
+ */
+export type ClubSeason = { seasonYear: number; yearEndMonth: number };
+
+/**
  * THE CLUB'S CURRENT SEASON YEAR. Needs the club's PERSISTED zone
  * (`INV-CONFIG-002`), because "what season is it now" is a club business decision
  * and the container's month is not the club's.

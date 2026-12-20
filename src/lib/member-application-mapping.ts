@@ -392,9 +392,7 @@ export async function computeApprovalMappingOutcomes(params: {
   decisions: NormalizedPersonDecision[];
   targetsById: Map<string, MappingTargetRecord>;
   loginHolderId: string | null;
-  seasonYear: number;
-  // The club's resolved year-end month `seasonYear` is dated under (#5604).
-  yearEndMonth: number;
+  seasonYear: number; yearEndMonth: number; // one resolution (#5604)
   // The acting admin (#1026 gate). Preview passes the requireAdmin session
   // actor; the approval transaction passes the PUT actor re-read in-tx. The
   // actor-dependent errors are part of the tokenized outcome, so a preview
@@ -410,8 +408,7 @@ export async function computeApprovalMappingOutcomes(params: {
     decisions,
     targetsById,
     loginHolderId,
-    seasonYear,
-    yearEndMonth,
+    seasonYear, yearEndMonth,
     actor,
     ageTierSettings,
   } = params;
@@ -1068,9 +1065,7 @@ async function suggestCandidates(
 export async function buildApprovalMappingPreview(params: {
   applicationId: string;
   personDecisions?: PersonDecisions | null;
-  seasonYear: number;
-  // The club's resolved year-end month `seasonYear` is dated under (#5604).
-  yearEndMonth: number;
+  seasonYear: number; yearEndMonth: number; // one resolution (#5604)
   // The requireAdmin-verified acting admin (#1026 gate).
   actor: MappingActorContext;
   db?: MappingReadClient;
@@ -1134,8 +1129,7 @@ export async function buildApprovalMappingPreview(params: {
     decisions: resolution.decisions,
     targetsById,
     loginHolderId,
-    seasonYear: params.seasonYear,
-    yearEndMonth: params.yearEndMonth,
+    seasonYear: params.seasonYear, yearEndMonth: params.yearEndMonth,
     actor: params.actor,
     ageTierSettings,
   });

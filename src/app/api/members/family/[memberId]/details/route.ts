@@ -243,9 +243,7 @@ export async function PUT(
   // (CT-4, #2870): the tier the date of birth implies and the exemption that may
   // override it must be judged in the same season, and that tier decides a price
   // band.
-  const { seasonYear: clubCurrentSeasonYear, yearEndMonth } = await clubCurrentSeason(
-    await clubTimeZone(),
-  );
+  const { seasonYear: clubCurrentSeasonYear, yearEndMonth } = await clubCurrentSeason(await clubTimeZone());
   const dobDerivedTier = await computeAgeTier(
     dob,
     getSeasonStartDate(clubCurrentSeasonYear, yearEndMonth),

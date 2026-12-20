@@ -515,9 +515,7 @@ async function settleBookingPaymentInTransaction(
   bookingId: string,
   settlement: BookingSettlementSource,
   /** #4627: the journal's posting context, resolved before the caller's transaction (`INV-LOCK-004`). */
-  journal: BookingJournalContext,
-  /** #5604: the club's year-end month for the hosting review, resolved likewise. */
-  yearEndMonth: number,
+  journal: BookingJournalContext, yearEndMonth: number,
 ) {
     // Two-tier lock protocol (#1881). A Stripe capture does BOTH tiers of work:
     // it flips the booking's status + moves money (the booking-status/money
@@ -1052,10 +1050,9 @@ async function settleBookingPaymentInTransaction(
 
       // #3209 (`INV-HOST-041`). The beds are reconciled above; ADULT SUPERVISION
       // was not. `PAYABLE_SUCCESS_STATUS_LIST` includes CONFIRMED — a coverage
-      // source — so this void can take the qualifying adult off another booking of
-      // the same member. The `enqueueOwnHostingCoverageReevaluation` further down
-      // is NOT this branch's: it is on the mutually exclusive settle path and this
-      // branch returns first, which is why a whole-file census passed here.
+      // source — so this void can take the qualifying adult off another booking of the
+      // same member. The `enqueueOwnHostingCoverageReevaluation` below is NOT this branch's:
+      // it is on the exclusive settle path, so a whole-file census passed here wrongly.
       // Through the system-cancellation seam because a capacity-failed void has no
       // actor to refuse, and last in the transaction because the coverage-owner key
       // comes after the lodge and credit-ledger keys (`INV-LOCK-002`). Drained by
@@ -1517,8 +1514,7 @@ export async function markBookingPaymentSucceeded({
   capturedAt,
   owesPaidConfirmation = false,
 }: MarkBookingPaymentSucceededInput): Promise<MarkBookingPaymentSucceededResult> {
-  const journal = await resolveBookingMoneyPostingContext();
-  const yearEndMonth = await clubFinancialYearEndMonth(); // #5604, before the transaction likewise
+  const [journal, yearEndMonth] = await Promise.all([resolveBookingMoneyPostingContext(), clubFinancialYearEndMonth()]);
   const reconciliation = await prisma.$transaction((tx) =>
     settleAndPostBookingReceipts(tx, bookingId, {
       kind: "stripe",
@@ -1992,9 +1988,7 @@ export async function settleImportedBookingInTransaction(
   tx: Prisma.TransactionClient,
   bookingId: string,
   settlement: { actingAdminMemberId: string; note: string; expectedAmountCents: number },
-  journal: BookingJournalContext,
-  /** #5604: the club's year-end month, resolved before the transaction like `journal`. */
-  yearEndMonth: number,
+  journal: BookingJournalContext, yearEndMonth: number,
 ) {
   const result = await settleAndPostBookingReceipts(tx, bookingId, {
     kind: "manual",
@@ -2046,8 +2040,7 @@ export async function settleBookingByDeposit({
   const dueOn = parseCalendarDate(balanceDueOn);
   if (!dueOn) throw new ManualBookingPaymentError("The balance's due date is not a calendar date.", 400);
   // Read before the transaction: no settings read under the locks (`INV-LOCK-004`).
-  const journal = await resolveBookingMoneyPostingContext();
-  const yearEndMonth = await clubFinancialYearEndMonth();
+  const [journal, yearEndMonth] = await Promise.all([resolveBookingMoneyPostingContext(), clubFinancialYearEndMonth()]);
   const today = clubToday(await readClubTimeZoneOutsideRequest());
   const result = await prisma.$transaction((tx) =>
     settleAndPostBookingReceipts(tx, bookingId, {
@@ -2107,8 +2100,7 @@ export async function markBookingPaymentManuallySettled({
   /** The club's format (#3565), resolved before any transaction by the caller. */
   format: ClubFormat;
 }): Promise<ManualBookingSettlementResult> {
-  const journal = await resolveBookingMoneyPostingContext();
-  const yearEndMonth = await clubFinancialYearEndMonth(); // #5604, before the transaction likewise
+  const [journal, yearEndMonth] = await Promise.all([resolveBookingMoneyPostingContext(), clubFinancialYearEndMonth()]);
   const reconciliation = await prisma.$transaction((tx) =>
     settleAndPostBookingReceipts(tx, bookingId, {
       kind: "manual",

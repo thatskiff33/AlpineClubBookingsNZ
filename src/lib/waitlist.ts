@@ -193,8 +193,7 @@ async function repriceWaitlistCandidate(
       guests: guestsForPricing,
       seasons: seasonRateData,
       groupDiscount: toGroupDiscountConfig(groupDiscountSetting),
-      seasonYear: seasonYearOfStoredDate(candidate.checkIn, yearEndMonth),
-      yearEndMonth,
+      seasonYear: seasonYearOfStoredDate(candidate.checkIn, yearEndMonth), yearEndMonth,
       subscriptionLockoutMode,
       // Finding 2 (privacy re-review of MG3 #2308). An unattended sweep with no
       // member on the other end of the response: there is nobody to collapse the
@@ -798,13 +797,10 @@ export async function confirmWaitlistOffer(
 
   // Did the same-lodge minimum-stay check below ACTUALLY run against this offer?
   // The check is conditional (the pre-read has to have seen a live same-lodge
-  // offer this member owns), and its inputs come from an unlocked read, so this
-  // flag — not the presence of the check in the source — is what the claiming
-  // transaction treats as evidence that the policy was evaluated.
+  // offer this member owns), and its inputs come from an unlocked read, so this flag,
+  // not the check's presence in the source, is the claim's evidence it was evaluated.
   let minimumStayCheckedOffer = false;
-  // #5604: the club's year-end, resolved ONCE and outside the transaction below,
-  // for both the pre-check's season and the claim's hosting review.
-  const yearEndMonth = await refreshFinancialYearConfig();
+  const yearEndMonth = await refreshFinancialYearConfig(); // #5604: once, outside the transaction
   // #2543 — set by the pre-transaction check below and returned on success.
   let subscriptionMemberRateNotice: string | null = null;
 
@@ -886,8 +882,7 @@ export async function confirmWaitlistOffer(
     const nonMemberPricing = await evaluateNonMemberPricingRequirements(prisma, {
       mode: await resolveSubscriptionLockoutMode(),
       lodgeId: offerLodgeId,
-      seasonYear: seasonYearOfStoredDate(offerKind.checkIn, yearEndMonth),
-      yearEndMonth,
+      seasonYear: seasonYearOfStoredDate(offerKind.checkIn, yearEndMonth), yearEndMonth,
       checkIn: offerKind.checkIn,
       checkOut: offerKind.checkOut,
       // Owner decision, 3 Aug 2026. The guard above has already established that

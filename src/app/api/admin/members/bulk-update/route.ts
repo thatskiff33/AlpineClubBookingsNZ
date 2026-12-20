@@ -316,9 +316,7 @@ export async function POST(req: NextRequest) {
       // a bulk run must never be able to judge two members in two seasons. The
       // club's resolved year-end, not the process cache (#5259), and before the
       // transaction below: with no override it may read Xero.
-      const { seasonYear: clubCurrentSeasonYear, yearEndMonth } = await clubCurrentSeason(
-        (await clubTime()).zone,
-      );
+      const { seasonYear: clubCurrentSeasonYear, yearEndMonth } = await clubCurrentSeason((await clubTime()).zone);
       const clubCurrentSeasonStart = getSeasonStartDate(clubCurrentSeasonYear, yearEndMonth);
       for (const { member, nextAccessRoles } of setRoleTargets) {
         const wasOrg = isOrganisationMember({

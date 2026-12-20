@@ -78,10 +78,9 @@ import {
   bookingRequestQuoteInputSchema,
   type SchoolChildCounts,
 } from "@/lib/admin-bookings-schemas/requests";
-import { clubSeasonOfStoredDate } from "@/lib/financial-year-server";
+import { clubFinancialYearEndMonth, clubSeasonOfStoredDate } from "@/lib/financial-year-server";
 import { getCapacityFullNights } from "@/lib/capacity-full-nights";
 import { clubFormatValues } from "@/lib/club-format-server";
-import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
 import { isPendingSchoolAdultsWriteEnabled } from "@/lib/pending-school-adults-gate";
 import { pendingAdultReservationNightsMatch, releasePendingAdultNights, reservePendingAdultNights } from "@/lib/booking-request-pending-adult-reservations";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
@@ -1654,8 +1653,7 @@ export async function holdBookingRequestSlots(input: {
   const clubTodayDateOnly = dateOnlyInstantOf(
     clubToday(await readClubTimeZoneOutsideRequest()),
   );
-  const format = await clubFormatValues(); // the guard's refusal copy (#3566), before the locks
-  const yearEndMonth = await clubFinancialYearEndMonth(); // the hosting review's seasons (#5604), likewise
+  const [format, yearEndMonth] = await Promise.all([clubFormatValues(), clubFinancialYearEndMonth()]); // #3566, #5604
 
   const request = await prisma.bookingRequest.findUnique({
     where: { id: input.requestId },

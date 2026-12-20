@@ -696,8 +696,7 @@ export async function POST(request: NextRequest) {
     !isAuthorizedOnBehalf &&
     await requiresPaidSubscriptionForMemberForBooking(prisma, {
       memberId: effectiveMemberId,
-      seasonYear,
-      yearEndMonth,
+      seasonYear, yearEndMonth,
     })
   ) {
     const paidSub = await prisma.memberSubscription.findFirst({ where: paidSeasonRowWhere(effectiveMemberId, seasonYear) });
@@ -1362,8 +1361,7 @@ export async function POST(request: NextRequest) {
     const nonMemberPricing = await evaluateNonMemberPricingRequirements(prisma, {
       mode: subscriptionLockoutMode,
       lodgeId: bookingLodgeId,
-      seasonYear,
-      yearEndMonth,
+      seasonYear, yearEndMonth,
       checkIn,
       checkOut,
       // Owner decision, 3 Aug 2026: the requirement follows the unfinancial

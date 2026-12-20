@@ -59,17 +59,11 @@ type FinancialDb = Parameters<typeof requiresPaidSubscriptionForMemberForBooking
  */
 export async function isMemberFinancial(
   db: FinancialDb,
-  params: {
-    memberId: string;
-    seasonYear: number;
-    /** The club's resolved year-end month, which dates `seasonYear` (#5604). */
-    yearEndMonth: number;
-  },
+  params: { memberId: string; seasonYear: number; yearEndMonth: number },
 ): Promise<boolean> {
   const required = await requiresPaidSubscriptionForMemberForBooking(db, {
     memberId: params.memberId,
-    seasonYear: params.seasonYear,
-    yearEndMonth: params.yearEndMonth,
+    seasonYear: params.seasonYear, yearEndMonth: params.yearEndMonth,
   });
   if (!required) {
     return true;
@@ -99,9 +93,7 @@ export async function isMemberFinancial(
  */
 export async function resolveFinancialStatusForMembers(
   members: ReadonlyArray<{ id: string; ageTier: AgeTier | null }>,
-  seasonYear: number,
-  /** The club's resolved year-end month, which dates `seasonYear` (#5604). */
-  yearEndMonth: number,
+  seasonYear: number, yearEndMonth: number,
 ): Promise<Map<string, boolean>> {
   const result = new Map<string, boolean>();
   if (members.length === 0) {
@@ -124,8 +116,7 @@ export async function resolveFinancialStatusForMembers(
   // liability rule, and a no-invoice fee settles a member as PAID does.
   const settlements = await loadMemberSubscriptionSettlements(prisma, {
     memberIds,
-    seasonYear,
-    yearEndMonth,
+    seasonYear, yearEndMonth,
     subscriptionBehaviorByMember: new Map(
       [...policies].map(([memberId, policy]) => [memberId, policy.subscriptionBehavior]),
     ),
@@ -199,8 +190,7 @@ export async function getMemberAudienceKeys(
 
   const isFinancial = await isMemberFinancial(prisma, {
     memberId,
-    seasonYear,
-    yearEndMonth,
+    seasonYear, yearEndMonth,
   });
 
   return {
@@ -505,10 +495,7 @@ export async function resolveNoticeAudienceMembers(
   options: { now?: Date } = {},
 ): Promise<ResolvedAudienceMember[]> {
   const now = options.now ?? new Date();
-  const { seasonYear, yearEndMonth } = await clubCurrentSeason(
-    await readClubTimeZoneOutsideRequest(),
-    fixedClubClock(now),
-  );
+  const { seasonYear, yearEndMonth } = await clubCurrentSeason(await readClubTimeZoneOutsideRequest(), fixedClubClock(now));
 
   const notice = await prisma.notice.findUnique({
     where: { id: noticeId },

@@ -285,10 +285,7 @@ export async function listAdminMembers(
   // than the container's month (INV-CONFIG-002). `now` is pinned so the whole
   // listing is judged against one moment.
   const zone = await readClubTimeZoneOutsideRequest();
-  const { seasonYear: currentSeasonYear, yearEndMonth } = await clubCurrentSeason(
-    zone,
-    fixedClubClock(now),
-  );
+  const { seasonYear: currentSeasonYear, yearEndMonth } = await clubCurrentSeason(zone, fixedClubClock(now));
   // The club's today at the same moment: the day "Age today" reads ages on.
   const today = clubToday(zone, fixedClubClock(now));
   const [ageTierSettings, lockoutSettings, roleDefaults] = await Promise.all([
@@ -302,8 +299,7 @@ export async function listAdminMembers(
   // liability rule on the billing side until the club chooses (#5190 Q2). See
   // `subscriptionNotRequiredMemberConditions`.
   const notRequiredSubscriptionConditions = subscriptionNotRequiredMemberConditions({
-    seasonYear: currentSeasonYear,
-    yearEndMonth,
+    seasonYear: currentSeasonYear, yearEndMonth,
     today,
     ageTierSettings,
     liabilitySettings: lockoutSettings,
@@ -1071,8 +1067,7 @@ export async function listAdminMembers(
         roleDefaults,
       ),
       member: m,
-      seasonYear: currentSeasonYear,
-      yearEndMonth,
+      seasonYear: currentSeasonYear, yearEndMonth,
       today,
       ageTierSettings,
       liabilitySettings: lockoutSettings,
@@ -1352,8 +1347,7 @@ export async function createAdminMember(
   const clubZoneForCreate = await readClubTimeZoneOutsideRequest();
   // The club's resolved year-end, not the process cache (#5259); it may read
   // Xero, which is one more reason this stays outside the transaction.
-  const { seasonYear: clubCurrentSeasonYear, yearEndMonth } =
-    await clubCurrentSeason(clubZoneForCreate);
+  const { seasonYear: clubCurrentSeasonYear, yearEndMonth } = await clubCurrentSeason(clubZoneForCreate);
   const clubTodayForCreate = dateOnlyInstantOf(clubToday(clubZoneForCreate));
   const clubCurrentSeasonStart = getSeasonStartDate(clubCurrentSeasonYear, yearEndMonth);
   // Determine age tier from DOB if provided, otherwise use explicit value or default

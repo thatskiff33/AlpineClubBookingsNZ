@@ -263,8 +263,7 @@ async function runLinkedDateMove(
     const stranded = await inspectSameOwnerStrandingForOffer(
       args.bookingId,
       tx,
-      { checkIn: before.checkIn, checkOut: before.checkOut },
-      preTransaction.yearEndMonth,
+      { checkIn: before.checkIn, checkOut: before.checkOut }, preTransaction.yearEndMonth,
     );
 
     const primaryRange = {
@@ -461,8 +460,7 @@ async function runLinkedDateMove(
       // moves changed the world after its own reconciliation ran, so the answer the
       // member gets is derived from the final rows rather than an intermediate one.
       if (linked.length > 0) {
-        await reconcileAdultMemberHostingReviewWithSiblings(args.bookingId, tx, {
-          yearEndMonth: preTransaction.yearEndMonth,
+        await reconcileAdultMemberHostingReviewWithSiblings(args.bookingId, tx, { yearEndMonth: preTransaction.yearEndMonth,
           ...hostingCoverageActorOptions({
             actorRole: args.actor.role,
             actorMemberId: args.actor.id,

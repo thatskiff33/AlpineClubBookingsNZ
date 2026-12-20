@@ -845,8 +845,7 @@ export async function prepareGuestPlan(
   // booking, and a cold cache, all at once.
   const otherLodgeEligibleGuestIds = requestCarriesOtherLodgeElection(input)
     ? await resolveOtherLodgeRateEligibleGuestIds(tx, {
-        seasonYear: seasonYearOfStoredDate(booking.checkIn, yearEndMonth),
-        yearEndMonth,
+        seasonYear: seasonYearOfStoredDate(booking.checkIn, yearEndMonth), yearEndMonth,
         guests: booking.guests,
       })
     : new Set<string>();
@@ -1223,8 +1222,7 @@ export async function prepareGuestPlan(
     const nonMemberPricing = await evaluateNonMemberPricingRequirements(tx, {
       mode: subscriptionLockoutMode,
       lodgeId: bookingLodgeId,
-      seasonYear: seasonYearOfStoredDate(newCheckIn, yearEndMonth),
-      yearEndMonth,
+      seasonYear: seasonYearOfStoredDate(newCheckIn, yearEndMonth), yearEndMonth,
       checkIn: newCheckIn,
       checkOut: newCheckOut,
       // Owner decision, 3 Aug 2026. On the apply path this also closes the
@@ -1660,22 +1658,19 @@ export async function calculateModifiedPricing(
   });
 
   const policyAdjustedGuestsForPricing = await resolveGuestRateMembershipTypes(tx, {
-    seasonYear,
-    yearEndMonth,
+    seasonYear, yearEndMonth,
     guests: guestsForPricing,
     subscriptionLockoutMode,
   });
   const policyAdjustedAddGuests = normalizedAddGuests
     ? await resolveGuestRateMembershipTypes(tx, {
-        seasonYear,
-        yearEndMonth,
+        seasonYear, yearEndMonth,
         guests: normalizedAddGuests,
         subscriptionLockoutMode,
       })
     : undefined;
   const policyAdjustedExistingGuests = await resolveGuestRateMembershipTypes(tx, {
-    seasonYear,
-    yearEndMonth,
+    seasonYear, yearEndMonth,
     guests: booking.guests.map((guest) => ({
       ...guest,
       ageTier: guest.ageTier as AgeTier,
@@ -1868,8 +1863,7 @@ export async function calculateModifiedPricing(
           // the same object the in-progress planner was handed, so the two
           // branches cannot price a night differently.
           groupDiscount,
-          seasonYear,
-          yearEndMonth,
+          seasonYear, yearEndMonth,
           skipAuthorization,
           subscriptionLockoutMode,
         });

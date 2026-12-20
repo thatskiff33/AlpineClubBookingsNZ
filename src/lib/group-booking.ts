@@ -884,8 +884,7 @@ export async function joinGroupBookingAsMember(
       subscriptionLockoutMode === "HARD_BLOCK" &&
       (await requiresPaidSubscriptionForMemberForBooking(prisma, {
         memberId: sessionUserId,
-        seasonYear,
-        yearEndMonth,
+        seasonYear, yearEndMonth,
       }))
     ) {
       const paidSub = await prisma.memberSubscription.findFirst({
@@ -929,8 +928,7 @@ export async function joinGroupBookingAsMember(
     const nonMemberPricing = await evaluateNonMemberPricingRequirements(prisma, {
       mode: subscriptionLockoutMode,
       lodgeId: groupLodgeId,
-      seasonYear,
-      yearEndMonth,
+      seasonYear, yearEndMonth,
       checkIn,
       checkOut,
       // Owner decision, 3 Aug 2026: the joiner OWNS the booking they are creating,
@@ -942,8 +940,7 @@ export async function joinGroupBookingAsMember(
     });
     const hostingViolation = await evaluateProposedAdultMemberHosting(prisma, {
       bookingOwnerMemberId: sessionUserId,
-      seasonYear,
-      yearEndMonth,
+      seasonYear, yearEndMonth,
       // #3038. The joiner's booking does not exist yet, but the Group Trip they
       // are joining does, and its id came from the join code they redeemed — so
       // where the club has `SAME_GROUP_TRIP` on, a qualifying adult travelling
@@ -1682,8 +1679,7 @@ export async function verifyAndCreateNonMemberJoin(
   const price = await priceBookingGuestsWithMembershipTypePolicy(prisma, {
     checkIn,
     checkOut,
-    seasonYear: seasonYearOfStoredDate(checkIn, yearEndMonth),
-    yearEndMonth,
+    seasonYear: seasonYearOfStoredDate(checkIn, yearEndMonth), yearEndMonth,
     guests: toGuestPricingInputs(guests),
     seasons: toSeasonRateData(seasons),
     groupDiscount: toGroupDiscountConfig(gds),

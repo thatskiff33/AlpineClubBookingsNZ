@@ -192,8 +192,7 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // Per-child DOB sanity, mirroring request-child.
-  const { seasonYear, yearEndMonth } = await clubCurrentSeason(await clubTimeZone());
+  const { seasonYear, yearEndMonth } = await clubCurrentSeason(await clubTimeZone()); // per-child DOB sanity, as request-child
   const seasonStart = getSeasonStartDate(seasonYear, yearEndMonth);
   // CT-4 (#2870): "in the future" means a later CLUB calendar day, taken from
   // the persisted ClubTimeSettings zone and not the container's TZ

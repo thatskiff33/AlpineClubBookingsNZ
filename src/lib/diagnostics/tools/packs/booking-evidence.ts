@@ -194,10 +194,7 @@ import { getInductionStatusForMember } from "@/lib/induction";
 import { asClubTimeZone } from "@/lib/club-time";
 import { adminHref } from "@/lib/admin-hubs";
 import { CLUB_TIME_SETTINGS_ID } from "@/lib/club-time-zone";
-import {
-  clubSeasonYear,
-  seasonYearOfStoredDate,
-} from "@/lib/financial-year";
+import { clubSeasonYear, seasonYearOfStoredDate, type ClubSeason } from "@/lib/financial-year";
 import { getStoredFinancialYearResolution } from "@/lib/financial-year-server";
 import type { SubscriptionLockoutMode } from "@/lib/membership-lockout-settings";
 import { peekSubscriptionLockoutModeStrict } from "@/lib/member-subscription-eligibility";
@@ -478,13 +475,10 @@ async function requireStoredYearEndMonth(
 async function resolveStoredNightSeason(
   date: Date,
   tx: Prisma.TransactionClient,
-): Promise<StoredSeason> {
+): Promise<ClubSeason> {
   const yearEndMonth = await requireStoredYearEndMonth(tx);
   return { seasonYear: seasonYearOfStoredDate(date, yearEndMonth), yearEndMonth };
 }
-
-/** A season year with the stored year-end month it was derived under (#5604). */
-type StoredSeason = { seasonYear: number; yearEndMonth: number };
 
 /**
  * The club's persisted timezone, READ THROUGH `tx` — and that is the whole point.
@@ -549,7 +543,7 @@ async function requireStoredClubTimeZone(tx: Prisma.TransactionClient) {
  */
 async function resolveStoredClubSeason(
   tx: Prisma.TransactionClient,
-): Promise<StoredSeason> {
+): Promise<ClubSeason> {
   const [yearEndMonth, zone] = await Promise.all([
     requireStoredYearEndMonth(tx),
     requireStoredClubTimeZone(tx),
@@ -567,7 +561,7 @@ async function resolveStoredClubSeason(
  * process-level cache this whole helper exists to avoid. A `?? undefined` in its
  * place would be exactly that silent revert.
  */
-function requireResolvedSeason(season: StoredSeason | null): StoredSeason {
+function requireResolvedSeason(season: ClubSeason | null): ClubSeason {
   if (season === null) {
     throw new Error(
       "AI Diagnostics AID-6B: a subscription-sensitive rule was reached before the membership season was resolved from stored state; refusing rather than judging the party in whichever season this process happens to have cached",
@@ -1000,9 +994,7 @@ async function readOwnerSubscriptionHardBlock(
   tx: Prisma.TransactionClient,
   input: {
     memberId: string;
-    seasonYear: number;
-    /** The stored year-end month `seasonYear` was derived under (#5604). */
-    yearEndMonth: number;
+    seasonYear: number; yearEndMonth: number; // one stored resolution (#5604)
     /**
      * The row's ONE strict, transaction-bound age-tier observation, shared with the
      * policy evaluator and the hosting bridge so all three subscription rules on a
@@ -1022,8 +1014,7 @@ async function readOwnerSubscriptionHardBlock(
   // doc) and the no-invoice coverage, and returns only the verdict.
   const settlements = await loadMemberSubscriptionSettlements(tx, {
     memberIds: [input.memberId],
-    seasonYear: input.seasonYear,
-    yearEndMonth: input.yearEndMonth,
+    seasonYear: input.seasonYear, yearEndMonth: input.yearEndMonth,
     subscriptionBehaviorByMember: new Map(
       typePolicy ? [[input.memberId, typePolicy.subscriptionBehavior]] : [],
     ),
@@ -2080,8 +2071,7 @@ async function readMemberEligibility(
   const settlement = (
     await loadMemberSubscriptionSettlements(tx, {
       memberIds: [memberId],
-      seasonYear,
-      yearEndMonth,
+      seasonYear, yearEndMonth,
       subscriptionBehaviorByMember: new Map(
         typePolicy ? [[memberId, typePolicy.subscriptionBehavior]] : [],
       ),

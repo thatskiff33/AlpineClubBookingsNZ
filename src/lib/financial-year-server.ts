@@ -23,6 +23,7 @@ import {
   getFinancialYearEndMonth,
   seasonYearOfStoredDate,
   setFinancialYearEndMonth,
+  type ClubSeason,
 } from "@/lib/financial-year";
 import logger from "@/lib/logger";
 import {
@@ -134,7 +135,7 @@ export async function clubCurrentSeasonYear(
 export async function clubCurrentSeason(
   zone: ClubTimeZone,
   clock?: ClubClock,
-): Promise<{ seasonYear: number; yearEndMonth: number }> {
+): Promise<ClubSeason> {
   const yearEndMonth = await clubFinancialYearEndMonth();
   return { seasonYear: clubSeasonYear(zone, clock, yearEndMonth), yearEndMonth };
 }
@@ -154,7 +155,7 @@ export async function clubSeasonYearOfStoredDate(value: Date): Promise<number> {
  */
 export async function clubSeasonOfStoredDate(
   value: Date,
-): Promise<{ seasonYear: number; yearEndMonth: number }> {
+): Promise<ClubSeason> {
   const yearEndMonth = await clubFinancialYearEndMonth();
   return { seasonYear: seasonYearOfStoredDate(value, yearEndMonth), yearEndMonth };
 }

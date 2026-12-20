@@ -75,10 +75,7 @@ export async function GET(req: NextRequest) {
   // The season the CLUB is in at `now`, from its persisted zone rather than the
   // container's month (CT-4, #2870). `now` is pinned so the whole export is one
   // moment's answer.
-  const { seasonYear: currentSeasonYear, yearEndMonth } = await clubCurrentSeason(
-    club.zone,
-    fixedClubClock(now),
-  );
+  const { seasonYear: currentSeasonYear, yearEndMonth } = await clubCurrentSeason(club.zone, fixedClubClock(now));
   const [ageTierSettings, lockoutSettings, roleDefaults] = await Promise.all([
     getAgeTierSettings(),
     loadMembershipLockoutSettings(),
@@ -92,8 +89,7 @@ export async function GET(req: NextRequest) {
   // and the download's filename carries it.
   const today = clubToday(club.zone, fixedClubClock(now));
   const notRequiredSubscriptionConditions = subscriptionNotRequiredMemberConditions({
-    seasonYear: currentSeasonYear,
-    yearEndMonth,
+    seasonYear: currentSeasonYear, yearEndMonth,
     today,
     ageTierSettings,
     liabilitySettings: lockoutSettings,
@@ -328,8 +324,7 @@ export async function GET(req: NextRequest) {
         roleDefaults,
       ),
       member: m,
-      seasonYear: currentSeasonYear,
-      yearEndMonth,
+      seasonYear: currentSeasonYear, yearEndMonth,
       today,
       ageTierSettings,
       liabilitySettings: lockoutSettings,

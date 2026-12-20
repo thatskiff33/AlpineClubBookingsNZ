@@ -673,8 +673,7 @@ export async function POST(req: NextRequest) {
     // #4988: the Membership Type column assigns the current season, after commit.
     const assignment = await assignImportedMembershipTypes({
       members: createdMembers,
-      seasonYear: clubSeason,
-      yearEndMonth,
+      seasonYear: clubSeason, yearEndMonth,
       clubTodayDateOnly: dateOnlyInstantOf(club.today()),
       adminMemberId: session.user.id,
       request: req,

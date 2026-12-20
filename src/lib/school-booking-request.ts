@@ -1546,8 +1546,7 @@ export async function approveSchoolBookingRequest(input: {
       // adult club-member host rule. The hazard is still evaluated and recorded so
       // an officer sees it; the booking is never stopped by this policy.
       await reconcileAdultMemberHostingReviewWithSiblings(booking.id, tx, {
-        yearEndMonth,
-        enforcement: "REVIEW_ONLY",
+        yearEndMonth, enforcement: "REVIEW_ONLY",
       });
 
       await tx.payment.create({

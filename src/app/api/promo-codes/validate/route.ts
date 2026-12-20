@@ -256,8 +256,7 @@ export async function POST(req: NextRequest) {
       guests,
       seasons: seasonData,
       groupDiscount,
-      seasonYear: seasonYearOfStoredDate(checkIn, yearEndMonth),
-      yearEndMonth,
+      seasonYear: seasonYearOfStoredDate(checkIn, yearEndMonth), yearEndMonth,
       skipAuthorization: isAuthorizedOnBehalf,
     });
 

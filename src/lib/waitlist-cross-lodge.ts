@@ -149,8 +149,7 @@ export async function quoteWaitlistEntryAtLodge(
         })),
       ),
       seasons: toSeasonRateData(seasons),
-      seasonYear: seasonYearOfStoredDate(entry.checkIn, yearEndMonth),
-      yearEndMonth,
+      seasonYear: seasonYearOfStoredDate(entry.checkIn, yearEndMonth), yearEndMonth,
       groupDiscount: toGroupDiscountConfig(groupDiscountSetting),
       // Finding 2 (privacy re-review of MG3 #2308). An unattended offer sweep
       // that DISCARDS the refusal entirely (see the catch below), so there is
@@ -427,8 +426,7 @@ export async function confirmCrossLodgeWaitlistOffer(
     const nonMemberPricing = await evaluateNonMemberPricingRequirements(prisma, {
       mode: await resolveSubscriptionLockoutMode(),
       lodgeId: offeredLodgeId,
-      seasonYear: seasonYearOfStoredDate(preflight.checkIn, yearEndMonth),
-      yearEndMonth,
+      seasonYear: seasonYearOfStoredDate(preflight.checkIn, yearEndMonth), yearEndMonth,
       checkIn: preflight.checkIn,
       checkOut: preflight.checkOut,
       // Owner decision, 3 Aug 2026: the requirement follows the unfinancial

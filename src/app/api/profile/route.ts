@@ -220,9 +220,7 @@ export async function PUT(req: NextRequest) {
     // ONE season for both halves of this decision, from the club's PERSISTED zone
     // (CT-4, #2870): the tier the date of birth implies and the exemption that may
     // override it must be judged in the same season.
-    const { seasonYear: currentSeasonYear, yearEndMonth } = await clubCurrentSeason(
-      await clubTimeZone(),
-    );
+    const { seasonYear: currentSeasonYear, yearEndMonth } = await clubCurrentSeason(await clubTimeZone());
     const dobDerivedTier = await computeAgeTier(
       updateData.dateOfBirth as Date,
       getSeasonStartDate(currentSeasonYear, yearEndMonth),
