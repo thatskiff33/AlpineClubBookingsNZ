@@ -278,9 +278,9 @@ then Save or Cancel.
 
    **The form is unlisted until you decide otherwise.** Its page ships with an
    empty menu title, so out of the box nothing on your public site links to it
-   and search engines are told to ignore it (`robots.txt` deliberately does
-   *not* disallow it, so a crawler fetches the page and sees that instruction
-   rather than merely listing the bare URL). On that default this field is how a
+   and search engines are told to ignore it (`robots.txt` deliberately
+   *allows* it, so a crawler fetches the page and sees that instruction rather
+   than merely listing the bare URL). On that default this field is how a
    guest gets to the form; the only other path in is the **Book these dates
    again** button on a tokenised payment link the club itself emailed a past
    requester, so it reaches nobody the club has not already dealt with. Send the

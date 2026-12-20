@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { crawlerMayFetch } from "@/test/robots-precedence";
 import robots, { dynamic } from "../robots";
 
 /**
@@ -47,11 +48,43 @@ describe("robots.txt", () => {
     expect(dynamic).toBe("force-dynamic");
   });
 
-  it("keeps every rule the static file had, in the same order", () => {
+  it("keeps every disallow rule the static file had, in the same order", () => {
     const rule = onlyRule();
     expect(rule.userAgent).toBe("*");
-    expect(rule.allow).toBe("/");
     expect(rule.disallow).toEqual(PREVIOUS_DISALLOW);
+  });
+
+  // Public pages that answer with `noindex`. A crawler only sees that answer if
+  // robots.txt lets it fetch the page; a disallowed URL can still be listed,
+  // without its content, from a link shared elsewhere. `/booking-requests` and
+  // `/school-bookings` are checked with their noindex, in
+  // `src/lib/__tests__/booking-requests-noindex.test.ts`.
+  it.each([
+    "/lodge-maintenance/a-token",
+    "/join/a-code",
+    "/join/verify/a-token",
+    "/hut-leader-instructions",
+    "/display",
+    "/pay/a-token",
+  ])("lets a crawler fetch %s, so it sees the noindex", (path) => {
+    expect(crawlerMayFetch(path)).toBe(true);
+  });
+
+  // The allow rules that reopen those pages must not reopen their neighbours.
+  it.each([
+    "/book",
+    "/book/new",
+    "/bookings",
+    "/bookings/an-id",
+    "/lodge",
+    "/lodge/kiosk",
+    "/lodge-roster",
+    "/lodge-instructions",
+    "/admin/",
+    "/api/lodge-maintenance/a-token",
+    "/reset-password",
+  ])("keeps %s disallowed", (path) => {
+    expect(crawlerMayFetch(path)).toBe(false);
   });
 
   it("names the sitemap at the configured site address, as a bare origin", () => {
