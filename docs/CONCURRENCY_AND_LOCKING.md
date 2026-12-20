@@ -527,9 +527,11 @@ Xero organisation; `financialYearEndMonthWithoutProvider` reads two stored rows
 and never calls Xero. A writer resolves the month once, before its transaction
 opens, and passes it in as a value, as it does the club's timezone: a request
 once per request, a cron or worker once per run (lazily, at its first settle).
-Post-commit hosting drains take the month the writer already resolved rather
-than resolving again. The process cache in `financial-year.ts` is never the
-answer (lint bans it outside the admin layout's fallback).
+A post-commit hosting drain uses the month its writer hands it. Handed none
+(most request writers), it resolves one itself, once per drain, at the first
+item it claims and before that item's transaction. The process cache in
+`financial-year.ts` is never the answer (lint bans it outside the admin
+layout's fallback).
 `lock-bound-club-zone-outside-transaction.test.ts` lists all six resolvers in
 `LOCK_BOUND_INDIRECT_RESOLVERS`, so a call inside a transaction-aware service
 outside its named pre-transaction function fails.
