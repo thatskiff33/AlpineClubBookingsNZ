@@ -136,7 +136,7 @@ later owner decision; wave 3 proposes none. The table then held 71 rows and
 | `INV-LIFE-042` | 562 |
 | `INV-OPS-014` | 561 |
 | `INV-LIFE-064` | 516 |
-| `INV-LOCK-004` | 512 |
+| `INV-LOCK-004` | 506 |
 | `INV-EXCEPT-009` | 505 |
 | `INV-INT-017` | 489 |
 | `INV-PRIV-015` | 458 |

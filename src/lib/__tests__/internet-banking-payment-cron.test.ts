@@ -175,6 +175,7 @@ vi.mock("@/lib/xero-applied-credit-allocation-repair", () => ({
 
 import { releaseExpiredInternetBankingHolds } from "@/lib/internet-banking-payment-cron";
 import { decideExpiredHold } from "@/lib/internet-banking-hold-kept";
+import { refreshFinancialYearConfig } from "@/lib/financial-year-server";
 
 const NOW = new Date("2026-07-06T08:00:00Z");
 
@@ -439,6 +440,16 @@ describe("releaseExpiredInternetBankingHolds credit-note durability (#1357)", ()
       claimedAt: claim.now,
     });
     expect(mocks.deferAlertCooldown).not.toHaveBeenCalled();
+  });
+
+  it("resolves the year-end once, at the first release, and not at all for an empty run (#5604)", async () => {
+    mocks.paymentFindMany.mockResolvedValueOnce([]);
+    await releaseExpiredInternetBankingHolds(NOW);
+    expect(refreshFinancialYearConfig).not.toHaveBeenCalled();
+
+    withCheckIn("2026-07-07");
+    await releaseExpiredInternetBankingHolds(NOW);
+    expect(refreshFinancialYearConfig).toHaveBeenCalledTimes(1);
   });
 
   it("still releases an expired hold whose check-in is tomorrow", async () => {

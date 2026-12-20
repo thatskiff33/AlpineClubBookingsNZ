@@ -379,7 +379,7 @@ const transactionCommit = { failNext: false };
 // #5604: a June club, resolved once per run without touching the process cache.
 vi.mock("@/lib/financial-year-server", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/financial-year-server")),
-  refreshFinancialYearConfig: async () => 6,
+  refreshFinancialYearConfig: vi.fn(async () => 6),
 }));
 vi.mock("../prisma", () => ({
   prisma: {
@@ -468,6 +468,7 @@ const {
   isFirstRunInExtensionWindow,
   shouldAlertOnSavedCardChargeRefusal,
 } = await import("../cron-confirm-pending");
+const { refreshFinancialYearConfig } = await import("@/lib/financial-year-server");
 
 /*
   The environment's answer, IMPORTED rather than rebuilt.
@@ -1103,6 +1104,7 @@ describe("Cron: Confirm Pending Bookings", () => {
     // marker it handed back, after queueing the invoice, as it sent the email before.
     // #5604: with the year-end this run resolved, so the settle does not re-read it per booking.
     expect(mockMarkBookingPaymentSucceeded).toHaveBeenCalledWith(expect.objectContaining({ bookingId: "b1", owesPaidConfirmation: true, yearEndMonth: 6 }));
+    expect(refreshFinancialYearConfig).toHaveBeenCalledTimes(1);
     expect(confirmation.deliver).toHaveBeenCalledTimes(1);
     expect(confirmation.deliver).toHaveBeenCalledWith(confirmation.marker, CLUB_FORMAT_TEST, "confirmPendingBookings");
     expect(confirmation.sendUnrecorded).not.toHaveBeenCalled();
@@ -1527,8 +1529,10 @@ describe("Cron: Confirm Pending Bookings", () => {
     expect(mockEnqueueOwnHostingCoverage.mock.invocationCallOrder[0]).toBeLessThan(
       mockSettleHostingCoverage.mock.invocationCallOrder[0],
     );
-    // #5604: the cycle's drain dates seasons under the year-end this run resolved.
-    expect(mockSettleHostingCoverage).toHaveBeenCalledWith({ limit: 25, yearEndMonth: 6 });
+    // #5604: a $0 claim settles no charge, so the run resolved no year-end (it does so
+    // lazily, at its first settle); the drain resolves its own only if it claims work.
+    expect(mockSettleHostingCoverage).toHaveBeenCalledWith({ limit: 25, yearEndMonth: undefined });
+    expect(refreshFinancialYearConfig).not.toHaveBeenCalled();
     expect(mockSendBumpedEmail).not.toHaveBeenCalled();
   });
 

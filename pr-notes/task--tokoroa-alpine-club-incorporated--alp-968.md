@@ -36,8 +36,12 @@
     the resolved month. Call-argument expectations for the post-commit drain
     also gained it in `group-cancel.test.ts` and
     `internet-banking-payment-cron.test.ts`, and the manual-settlement mode's
-    name in `manual-booking-payment.test.ts`. No expected amount, date, tier
-    or liability changed.
+    name in `manual-booking-payment.test.ts`. The review round's lazy cron
+    resolution changed one more call-argument expectation: in
+    `cron-confirm-pending.test.ts` a $0 claim settles no charge, so the
+    cycle's drain now receives no month (`undefined`) and resolves its own
+    only if it claims work. No expected amount, date, tier or liability
+    changed.
 
 ## Concurrency And Lock Impact
 
