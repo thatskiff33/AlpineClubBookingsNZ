@@ -115,6 +115,30 @@ function isGitPush(words) {
   return words[0] === "git" && gitSubcommand(words)[0] === "push";
 }
 
+/**
+ * `[letter, value]` for each option in a short cluster such as `-iX PUT`, read
+ * letter by letter as gh does. A letter in `valued` takes the rest of the word
+ * (past one `=`), or `next()` (the next word) when it is the last letter, and
+ * ends the cluster. Any other letter is a switch: its value is `null`, or the
+ * text after `x=`, which also ends the cluster.
+ */
+function shortOptions(word, valued, next) {
+  const options = [];
+  for (let j = 1; j < word.length && /[A-Za-z]/.test(word[j]); j += 1) {
+    const letter = word[j];
+    if (valued.includes(letter)) {
+      options.push([letter, j === word.length - 1 ? next() : word.slice(j + 1).replace(/^=/, "")]);
+      break;
+    }
+    if (word[j + 1] === "=") {
+      options.push([letter, word.slice(j + 2)]);
+      break;
+    }
+    options.push([letter, null]);
+  }
+  return options;
+}
+
 /** `gh api` long options that take a value, as the next word or after `=`. */
 const GH_API_VALUED = new Set(["--method", "--header", "--field", "--raw-field", "--input", "--jq", "--template", "--hostname", "--cache", "--preview"]);
 /** The short ones; every other `gh api` short option is a switch. */
@@ -125,8 +149,8 @@ const GH_API_FIELD_OPTIONS = new Set(["-f", "-F", "--field", "--raw-field"]);
  * `{ endpoint, fields, input }` for a `gh api` call: the first positional
  * argument, every `-f`/`-F`/`--field`/`--raw-field` value, and whether
  * `--input` supplies the request body. Options are read as gh reads them (a
- * short cluster such as `-iX PUT`, a value after `=`), so another option's
- * value is never taken for the endpoint or a field.
+ * value after `=`, a short cluster through {@link shortOptions}), so another
+ * option's value is never taken for the endpoint or a field.
  */
 function ghApiCall(words) {
   const args = ghArgs(words);
@@ -146,14 +170,7 @@ function ghApiCall(words) {
       const name = word.split("=", 1)[0];
       if (GH_API_VALUED.has(name)) option(name, name === word ? (args[(i += 1)] ?? "") : word.slice(name.length + 1));
     } else {
-      // A short cluster, read letter by letter as gh does: the first
-      // value-taking letter takes the rest of the word (past one `=`), or the
-      // next word when it is the last letter.
-      for (let j = 1; j < word.length && /[A-Za-z]/.test(word[j]); j += 1) {
-        if (!GH_API_VALUED_SHORT.includes(word[j])) continue;
-        option(`-${word[j]}`, j === word.length - 1 ? (args[(i += 1)] ?? "") : word.slice(j + 1).replace(/^=/, ""));
-        break;
-      }
+      for (const [letter, value] of shortOptions(word, GH_API_VALUED_SHORT, () => args[(i += 1)] ?? "")) option(`-${letter}`, value);
     }
   }
   return { endpoint: endpoint ?? "", fields, input };
@@ -285,23 +302,9 @@ function ghPrMerge(words) {
     } else if (/^--(?:squash|rebase)=/.test(word)) {
       if (word.slice(word.indexOf("=") + 1).toLowerCase() !== "false") squashOrRebase = true;
     } else if (!word.startsWith("--")) {
-      // A short cluster, read letter by letter as gh does: a value-taking
-      // letter takes the rest of the word (past one `=`), or the next word
-      // when it is the last letter; `x=` gives a boolean letter its value.
-      for (let j = 1; j < word.length && /[A-Za-z]/.test(word[j]); j += 1) {
-        const letter = word[j];
-        if (letter === "s" || letter === "r") {
-          if (word[j + 1] === "=") {
-            if (word.slice(j + 2).toLowerCase() !== "false") squashOrRebase = true;
-            break;
-          }
-          squashOrRebase = true;
-        } else if (GH_PR_MERGE_VALUED_SHORT.includes(letter)) {
-          let value = word.slice(j + 1).replace(/^=/, "");
-          if (j === word.length - 1) value = words[(i += 1)] ?? "";
-          if (letter === "R") targets.push(repositorySlug(value));
-          break;
-        }
+      for (const [letter, value] of shortOptions(word, GH_PR_MERGE_VALUED_SHORT, () => words[(i += 1)] ?? "")) {
+        if (letter === "R") targets.push(repositorySlug(value));
+        else if ((letter === "s" || letter === "r") && value?.toLowerCase() !== "false") squashOrRebase = true;
       }
     }
   }
@@ -309,8 +312,12 @@ function ghPrMerge(words) {
   return { squashOrRebase, targets };
 }
 
-/** A `pulls/<n>/merge` endpoint, as {@link endpointParts} gives its path. */
-const MERGE_PATH = /(?:^|\/)pulls\/\d+\/merge$/;
+/**
+ * A `pulls/<n>/merge` endpoint, as {@link endpointParts} gives its path. `<n>`
+ * may be anything, a shell variable such as `$N` included, and a format suffix
+ * (`merge.json`) counts: this only decides which calls the rule guards.
+ */
+const MERGE_PATH = /(?:^|\/)pulls\/[^/]+\/merge(?:\.[a-z0-9]+)?$/;
 /** The GraphQL endpoint, likewise: `graphql`, or a host's `api/graphql`, alone or in a full URL. */
 const GRAPHQL_PATH = /^(?:https?:\/[^/]+\/)?(?:api\/)?graphql$/;
 
@@ -345,14 +352,14 @@ const GRAPHQL_OTHER_MERGE_METHOD = new RegExp(
 /**
  * A `gh api graphql` call the hook cannot clear: its query is not written out
  * in the command (`--input`, `-F query=@file`, a shell variable), or merges a
- * pull request with a method that does not read as `MERGE`. GraphQL names a
- * pull request by node ID, so there is no repository to read and no
+ * pull request with a method that does not read as `MERGE`. A `query` in the
+ * endpoint's query string (`parameters`) is read like a `query` field. GraphQL
+ * names a pull request by node ID, so there is no repository to read and no
  * other-repository allowance.
  */
-function isUnclearedGraphqlCall(call) {
+function isUnclearedGraphqlCall(call, parameters) {
   if (call.input) return true;
-  return call.fields
-    .map(fieldPair)
+  return [...call.fields.map(fieldPair), ...parameters]
     .filter(([key]) => key === "query")
     .some(([, text]) => !GRAPHQL_DOCUMENT.test(text) || (GRAPHQL_MERGE_MUTATION.test(text) && GRAPHQL_OTHER_MERGE_METHOD.test(text)));
 }
@@ -371,7 +378,7 @@ function isSquashOrRebaseMerge(words, text) {
   const call = ghApiCall(words);
   if (call === null) return false;
   const { path, parameters } = endpointParts(call.endpoint);
-  if (GRAPHQL_PATH.test(path)) return isUnclearedGraphqlCall(call);
+  if (GRAPHQL_PATH.test(path)) return isUnclearedGraphqlCall(call, parameters);
   if (!MERGE_PATH.test(path)) return false;
   // With no method named, GitHub's default is a merge commit. A body from
   // `--input` could name any.
