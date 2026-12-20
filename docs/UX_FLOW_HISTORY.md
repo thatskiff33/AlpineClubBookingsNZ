@@ -815,7 +815,7 @@ reinstating either claim in the wrong direction is a defect: an operator who rea
 an empty card as proof that no automatic refund happened would be worse off than
 before the card existed, and one told to distrust a complete list stops reading
 it. The exception is deliberately a clause and not a paragraph, for that second
-reason; `INV-ADDPAY-037` carries the full reasoning, and #2774 D1 keeps the
+reason; `INV-ADDPAY-061` carries the full reasoning, and #2774 D1 keeps the
 hand-resolved carve-out as documented behaviour rather than writing a second row
 for one capture — an orchestrator decision the owner has not ruled on, reversible,
 with the authority line under `INV-ADDPAY-039`.

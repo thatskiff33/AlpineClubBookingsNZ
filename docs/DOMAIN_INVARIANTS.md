@@ -798,7 +798,7 @@ Prefix `INV-ADDPAY`.
 | `INV-ADDPAY-037` | Auto-refund leaves DISMISSED task — #2773 orchestrator decision; owner has not ruled; `INV-ADDPAY-039` |
 | `INV-ADDPAY-059` | Auto-refund record: four frozen reasons, one DISMISSED row per capture |
 | `INV-ADDPAY-060` | Auto-refund record writer takes lock(1) with a 5s/10s budget |
-| `INV-ADDPAY-061` | Two auto-refund record exceptions — orchestrator decision; owner has not ruled |
+| `INV-ADDPAY-061` | Two record exceptions; hand-resolved one is orchestrator decision; owner has not ruled |
 | `INV-ADDPAY-062` | One notification per late-capture event; never build a second |
 | `INV-ADDPAY-063` | Payments page shows thirty days of automatic late-capture refunds, read-only |
 | `INV-ADDPAY-064` | One shared filter and pinned note prefix define auto-refund rows |

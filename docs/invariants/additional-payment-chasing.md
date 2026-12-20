@@ -889,6 +889,8 @@ History and rejected alternatives: #2700 (and #2760, #1350).
 
 Split from INV-ADDPAY-036 (20 Dec 2026).
 
+Two more obligations of `INV-ADDPAY-036`'s rule:
+
 - **The raise is fenced against a refund that already happened**, under the same
   `pg_advisory_xact_lock(1)`: it re-reads the transaction row and skips when
   nothing is held: `refundedAmountCents` covers the capture, or the status is
@@ -1009,6 +1011,8 @@ finance card; a primary capture never reuses the modification wording.
 ### INV-ADDPAY-060
 
 Split from INV-ADDPAY-037 (20 Dec 2026).
+
+The record writer of `INV-ADDPAY-037`:
 
 - **Under `pg_advisory_xact_lock(1)`**: the same canonical global key the raise
   and `booking-cancel.ts` take when they create a `ManualRefundTask`, and nothing
@@ -1220,9 +1224,9 @@ History, measurements and rejected alternatives: #2774 (and #2773, #2713).
 
 Split from INV-ADDPAY-039 (20 Dec 2026).
 
-> **It is reversible.** #2774 D2 (this rule) is one read,
-> `findCompletedHandBackForLateCapture`: drop the call and the refund goes out as
-> before, with nothing to migrate. #2774 D1 is the `DISMISSED` branch of
+> **It is reversible.** #2774 D2 (the rule in `INV-ADDPAY-039`) is one
+> read, `findCompletedHandBackForLateCapture`: drop the call and the refund goes
+> out as before, with nothing to migrate. #2774 D1 is the `DISMISSED` branch of
 > `recordAutomaticCancelledBookingRefundTask`. #2773 is the `captureKind` argument
 > threaded from the primary handler; its `reason` sentences stay frozen, so a
 > reversal stops writing them rather than editing them. **#2774 D2 is the one to

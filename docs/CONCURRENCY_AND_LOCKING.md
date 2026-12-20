@@ -5799,7 +5799,7 @@ handler that sits on a lock for 30s trades a lost row for a lost delivery. A
 failure here writes a `critical` `booking.payment.auto_refund_record_failed`
 audit row, and since #4149 the webhook then answers 500 (after its refund entry
 and alert): a replay no longer refunds again (#3639), so Stripe's redelivery
-writes the row (`late-capture-record-recovery.ts`). See `INV-ADDPAY-060`.
+writes the row (`late-capture-record-recovery.ts`). See `INV-ADDPAY-060` and `INV-ADDPAY-061`.
 
 #### The late-capture handlers' shared writer and unlocked read, and settling an edit review on that lockless path (#4149, #3032)
 
