@@ -39,7 +39,8 @@ import {
   useAdminAreaEditAccess,
 } from "@/hooks/use-admin-area-edit-access"
 import { BookingNoEmailsNotice } from "@/components/booking-no-emails-notice"
-import { getCancellationSettlementBreakdown, type CancellationCreditEntry } from "@/lib/payment-status-display"
+import { getCancellationSettlementBreakdown, refundMethodWording, type CancellationCreditEntry } from "@/lib/payment-status-display"
+import type { PaymentSource } from "@prisma/client"
 import { buildHrefWithReturnTo } from "@/lib/internal-return-path"
 import { adminHref, getAdminPage } from "@/lib/admin-hubs"
 import { amountFieldLabel } from "@/lib/amount-field-copy"
@@ -104,6 +105,7 @@ interface RefundRequestData {
     noEmails: boolean
     creditsFromCancellation: Array<CancellationCreditEntry & { description: string | null }>
     payment: {
+      source: PaymentSource
       status: string
       amountCents: number
       refundedAmountCents: number
@@ -615,7 +617,7 @@ export default function RefundRequestsPage() {
                                 : formatCents(maxRefundable, format)}
                             </div>
                             <div>
-                              <span className="text-muted-foreground">To card:</span>{" "}
+                              <span className="text-muted-foreground">{refundMethodWording(payment.source).requestLine}:</span>{" "}
                               {formatCents(settlement?.refundToOriginalMethodCents ?? 0, format)}
                             </div>
                             <div>

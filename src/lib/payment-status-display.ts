@@ -213,7 +213,8 @@ export function refundedCentsReturned(payment: { refundedAmountCents: number; pa
  * hand-back, account credit (a member's own cancellation, an edit's reduction)
  * or a Xero credit note, so it is never "to Card". Null means no payment row,
  * and so no card refund. The badge, the payments list's chip, line and filter
- * label, and the settlement kind all ask it.
+ * label, the settlement kind, and (ALP-1016) the Cancellation Outcome card's
+ * and Refund Requests' refund lines all ask it.
  *
  * The card source is `CARD_PAYMENT_SOURCE` from the client-safe leaf
  * `payment-source.ts`, not `PaymentSource.STRIPE`: the payments page is a
@@ -224,28 +225,47 @@ export function refundWentToCard(source: PaymentSource | null): boolean {
   return source === CARD_PAYMENT_SOURCE;
 }
 
-/** The payments list's wording for a refunded amount: its Settlement chip, its line, and its filter option. */
+/**
+ * How a refunded amount is named, by whether it went to a card: the payments
+ * list's Settlement chip, its line and its filter option, and (ALP-1016) the
+ * Cancellation Outcome card's and Refund Requests' labels for the refunded
+ * remainder, each without its colon.
+ */
 export interface RefundMethodWording {
   chip: string;
   line: string;
   filter: string;
+  cancellationLine: string;
+  requestLine: string;
 }
 
-/** The list's words for a card payment's refund (settlement kind `cardRefund`). */
-export const CARD_REFUND_WORDING: RefundMethodWording = { chip: "Card refund", line: "Card refund", filter: "Card refund" };
-/**
- * The list's words for any other payment's refund (settlement kind
- * `otherRefund`). It may be an edit's account credit or a Xero credit note
- * with no money moving, and the list line has no sentence beside it, so it
- * says "Refund or credit", the page's "Refunded / Credited" vocabulary.
- */
-export const OTHER_REFUND_WORDING: RefundMethodWording = {
-  chip: "Refund or credit",
-  line: "Refund or credit",
-  filter: "Refund or credit (not to card)",
+/** The words for a card payment's refund (settlement kind `cardRefund`). */
+export const CARD_REFUND_WORDING: RefundMethodWording = {
+  chip: "Card refund",
+  line: "Card refund",
+  filter: "Card refund",
+  cancellationLine: "Returned to original payment method",
+  requestLine: "To card",
 };
 
-/** ALP-1009: how the payments list names a refund of a payment from `source`, by `refundWentToCard`. */
+/**
+ * Any other payment's refund. It may have been handed back by bank transfer or
+ * in cash, or be an edit's account credit or a Xero credit note with no money
+ * moving, and the app records none of which, so every line says "Refund or
+ * credit", the page's "Refunded / Credited" vocabulary.
+ */
+const REFUND_OR_CREDIT = "Refund or credit";
+
+/** The words for any other payment's refund (settlement kind `otherRefund`). */
+export const OTHER_REFUND_WORDING: RefundMethodWording = {
+  chip: REFUND_OR_CREDIT,
+  line: REFUND_OR_CREDIT,
+  filter: `${REFUND_OR_CREDIT} (not to card)`,
+  cancellationLine: REFUND_OR_CREDIT,
+  requestLine: REFUND_OR_CREDIT,
+};
+
+/** ALP-1009: how a refund of a payment from `source` is named, by `refundWentToCard`. */
 export function refundMethodWording(source: PaymentSource | null): RefundMethodWording {
   return refundWentToCard(source) ? CARD_REFUND_WORDING : OTHER_REFUND_WORDING;
 }
