@@ -15,7 +15,7 @@ import type { Metadata } from "next";
 // directions and overrides this one when the club has opted in — page metadata
 // wins over layout metadata field by field.
 //
-// `public/robots.txt` must NOT disallow the prefix: a disallowed crawler never
+// `src/app/robots.ts` must NOT disallow the prefix: a disallowed crawler never
 // fetches the page, so it never sees this noindex, and could still list a bare
 // token URL shared elsewhere. Allowing the crawl and answering with noindex is
 // what actually keeps these links out of an index.

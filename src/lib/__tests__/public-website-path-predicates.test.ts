@@ -275,6 +275,8 @@ describe("the two route censuses", () => {
  *     /join/appl%79              404, no ISR headers -> /join/[code], as /join/ANY
  *     /join/verif%79/tok         404, ISR headers    -> the catch-all
  *     /robots%2Etxt              200                 -> the real FILE, served decoded
+ *                                                       (measured while robots.txt was
+ *                                                       a public/ file; a route since #5660)
  *
  * The answers are spelled out as constants rather than derived from the predicate,
  * because a case that asks the predicate what it thinks cannot catch the predicate
@@ -301,11 +303,13 @@ describe("percent-encoded addresses are answered as Next answers them", () => {
     // fixed-length per-request pattern can claim it.
     ["/join%2Fverify%2Ftok", true, true],
     // The one measured divergence, and it is inert: a static FILE has an `fsPath`
-    // and Next does serve it from the decoded path, so `/robots%2Etxt` returns the
-    // real file while this classifier still claims the address. The only effect is
-    // that a URL nothing emits is answered with the 503 holding screen while setup
-    // is incomplete; after setup the answer only picks a nonce for a response that
-    // carries no document. Recorded in the module header rather than chased.
+    // and Next does serve it from the decoded path, so `/robots%2Etxt` returned the
+    // real file while robots.txt was in `public/`, and this classifier still claims
+    // the address. Since #5660 robots.txt is a route and the divergence applies to
+    // `/branding/*` alone; the answer here is unchanged either way. The only effect
+    // is that a URL nothing emits is answered with the 503 holding screen while
+    // setup is incomplete; after setup the answer only picks a nonce for a response
+    // that carries no document. Recorded in the module header rather than chased.
     ["/robots%2Etxt", true, true],
     ["/gallery%2Epng", true, true],
   ] as const)(
