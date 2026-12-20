@@ -82,4 +82,16 @@ describe("appealCardPlanHeldBackByTransaction (ALP-1024)", () => {
     const held = appealCardPlanHeldBackByTransaction(heldBack.byTransaction, openCardRefundOwedByTransaction(owedPayment([r])), charges);
     expect(Object.fromEntries(held)).toEqual({ "txn-s": 6_000 });
   });
+
+  it("a superseded capture's refund owed again is in both readings: the charge's cap holds it once", () => {
+    // R refunded all $60.00 of the superseded charge, then Stripe failed that refund later: $60.00 is back on the
+    // charge, owed again by its own failed-later row, which the superseded reading counts too (`owedAgainByIntent`).
+    const superseded = charge("txn-s", 6_000, 3);
+    const charges: SupersededHoldBackCharge[] = [charge("txn-a", 40_000, 0), superseded];
+    const owedAgain = row({ id: "op-again", idempotencyKey: "card_refund_failed_later_re_s", status: "FAILED", amountCents: 6_000, allocationPlan: [{ paymentTransactionId: "txn-s", amountCents: 6_000 }] });
+    const heldBack = supersededCaptureHeldBack({ owning: [], owedAgainByIntent: new Map([["pi_txn-s", 6_000]]) }, charges);
+    const open = openCardRefundOwedByTransaction(owedPayment([owedAgain]));
+    expect([heldBack.byTransaction.get("txn-s"), open.get("txn-s")]).toEqual([6_000, 6_000]);
+    expect(Object.fromEntries(appealCardPlanHeldBackByTransaction(heldBack.byTransaction, open, charges))).toEqual({ "txn-s": 6_000 });
+  });
 });

@@ -66,12 +66,7 @@ import {
   isCapturedTransactionStatus,
   LEGACY_BACKFILL_REASONS,
 } from "@/lib/payment-transaction-status";
-import {
-  cardRefundSlicesByOperation,
-  CARD_REFUND_RECOVERY_OPERATION_TYPES,
-  isOpenCardRefundOperationStatus,
-  unsentSliceCents,
-} from "@/lib/open-card-refund-owed";
+import { CARD_REFUND_RECOVERY_OPERATION_TYPES, openCardRefundUnsentByTransaction } from "@/lib/open-card-refund-owed";
 import { disputedCaptureCents, paymentDisputedCaptureCents } from "@/lib/stripe-dispute-hold";
 import { supersededCaptureHeldBack, type SupersededCaptureOwnership } from "@/lib/superseded-capture-hold-back";
 import { readSupersededCaptureOwnership } from "@/lib/superseded-intent-ownership";
@@ -176,7 +171,7 @@ const unknown = (reason: BookingCashUnknownReason): BookingCashCover => ({ kind:
  * Net Collected's card-refund operand reads refund rows only and still counts
  * the capture. Who owns a charge, and how much, is the Xero reading's one rule
  * (`supersededCaptureHeldBack`). What an open card refund row already takes
- * off the same charge (`cardRefundSlicesByOperation`) is not taken twice, so
+ * off the same charge (`openCardRefundUnsentByTransaction`) is not taken twice, so
  * the refund row arriving changes nothing.
  */
 function supersededCancelOwnedCents({ payment, supersededOwnership }: BookingCashSnapshot): number {
@@ -189,13 +184,7 @@ function supersededCancelOwnedCents({ payment, supersededOwnership }: BookingCas
     { owning: cancels, owedAgainByIntent: new Map() },
     payment.transactions.map((row) => ({ ...row, paymentId: payment.id })),
   ).byTransaction;
-  const promised = new Map<string, number>();
-  for (const { operation, slices } of cardRefundSlicesByOperation(payment)) {
-    if (!isOpenCardRefundOperationStatus(operation.status)) continue;
-    for (const slice of slices) {
-      promised.set(slice.paymentTransactionId, (promised.get(slice.paymentTransactionId) ?? 0) + unsentSliceCents(slice));
-    }
-  }
+  const promised = openCardRefundUnsentByTransaction(payment);
   let cents = 0;
   for (const [transactionId, ownedCents] of owned) cents += Math.max(0, ownedCents - (promised.get(transactionId) ?? 0));
   return cents;

@@ -671,7 +671,7 @@ export function unsentSliceCents(slice: CardRefundSlice): number {
 
 /** The open card refund operations' slices (`cardRefundSlicesByOperation`): the one walk each open-owed reading takes. */
 function openCardRefundSlices(payment: CardRefundOwedPaymentRow) {
-  return cardRefundSlicesByOperation(payment).filter(({ operation }) => operation.status !== SUCCEEDED);
+  return cardRefundSlicesByOperation(payment).filter(({ operation }) => isOpenCardRefundOperationStatus(operation.status));
 }
 
 /**
@@ -691,27 +691,42 @@ export function openCardRefundOwedByOperation(payment: CardRefundOwedPaymentRow)
 }
 
 /**
- * ALP-1024 (`INV-PAY-118`): what open card refund rows still owe out of each
- * charge, in cents, keyed by transaction id - the unsent part of each slice
- * (`unsentSliceCents`) of every open row, by the attribution the owed figure
- * runs. That cash is out of no charge's `refundedAmountCents` yet, but a row is
- * set to send it, so a new card plan that takes it is refused by the
- * member-money journal (`C1_source_cap`) and left owed. Two kinds of slice name
- * no cash here: a plan-less row's (`""`, no charge chosen yet: the per-payment
- * cap bounds it) and a superseded intent's (`REFUND_SUPERSEDED_PAYMENT`, which
- * the superseded-capture hold-back already holds, `INV-PAY-150`). Uncapped: the
- * caller caps per charge.
+ * What open card refund rows still have to send out of each charge, in cents,
+ * keyed by transaction id: the unsent part of each slice (`unsentSliceCents`)
+ * of every open row `includes` keeps (all by default), by the attribution the
+ * owed figure runs. A plan-less row's slice names no charge and sums under `""`.
  */
-export function openCardRefundOwedByTransaction(payment: CardRefundOwedPaymentRow): Map<string, number> {
-  const owed = new Map<string, number>();
+export function openCardRefundUnsentByTransaction(
+  payment: CardRefundOwedPaymentRow,
+  includes: (operation: CardRefundOperationRow) => boolean = () => true,
+): Map<string, number> {
+  const unsent = new Map<string, number>();
   for (const { operation, slices } of openCardRefundSlices(payment)) {
-    if (operation.type === SUPERSEDED) continue;
+    if (!includes(operation)) continue;
     for (const slice of slices) {
-      const cents = unsentSliceCents(slice);
-      if (!slice.paymentTransactionId || cents <= 0) continue;
-      owed.set(slice.paymentTransactionId, (owed.get(slice.paymentTransactionId) ?? 0) + cents);
+      unsent.set(slice.paymentTransactionId, (unsent.get(slice.paymentTransactionId) ?? 0) + unsentSliceCents(slice));
     }
   }
+  return unsent;
+}
+
+/**
+ * ALP-1024 (`INV-PAY-118`): what open card refund rows still owe out of each
+ * charge, for a new card plan to leave alone (`openCardRefundUnsentByTransaction`).
+ * That cash is out of no charge's `refundedAmountCents` yet, but a row is set
+ * to send it, so a plan that takes it is refused by the member-money journal
+ * (`C1_source_cap`) and left owed. Two kinds of row hold nothing here: a
+ * plan-less one (no charge chosen yet: the per-payment cap bounds it) and a
+ * superseded intent's (`REFUND_SUPERSEDED_PAYMENT`, which the superseded-capture
+ * hold-back holds, `INV-PAY-150`). A row owing a superseded capture's refund
+ * again is in both readings (`supersededRefundsOwedAgainCents`); the caller's
+ * per-charge cap bounds that overlap, holding back rather than refunding
+ * twice. Only charges with something owed; uncapped.
+ */
+export function openCardRefundOwedByTransaction(payment: CardRefundOwedPaymentRow): Map<string, number> {
+  const owed = openCardRefundUnsentByTransaction(payment, (operation) => operation.type !== SUPERSEDED);
+  owed.delete("");
+  for (const [transactionId, cents] of owed) if (cents <= 0) owed.delete(transactionId);
   return owed;
 }
 

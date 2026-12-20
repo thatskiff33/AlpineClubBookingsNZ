@@ -2771,8 +2771,8 @@ _Legacy: settles tasks raised before #4317._
 
 - **An approved refund appeal's non-card part raises ONE officer refund task**
   (#3827; owner decision D-3813-7, #3492). The approval plans the Stripe
-  refund in its transaction, under `lock(1)`; on an internet-banking
-  payment what that plan cannot carry raises a `ManualRefundTask` there
+  refund under `lock(1)`; on an internet-banking payment what that plan
+  cannot carry raises a `ManualRefundTask` in the approval's transaction
   (`raiseRefundRequestHandBack`), netted under that lock. A short card plan
   is logged drift, never a task. An unraisable task refuses the approval.
   - **One task per request**: occurrence key
@@ -2802,11 +2802,11 @@ _Legacy: settles tasks raised before #4317._
     lane decision, #5740; Q3 covers an edit's).
   - **A cash-settled payment is still refused**: a dismissed cancellation
     hand-back reads refundable again.
-  - **Its card plan skips cash open card refund rows owe**, else refused
-    (`C1_source_cap`; ALP-1024, `appeal-card-plan-held-back.test.ts`,
+  - **Its card plan skips cash open card refunds owe** (ALP-1024;
+    `appeal-card-plan-held-back.test.ts`,
     `door-card-refund-attribution-more.realdb.test.ts`).
   - **The member is told the club WILL refund by bank transfer**
-    (`refundRequestApprovedRefundSentence`).
+    (`refundRequestApprovedRefundSentence`); card wording is unchanged.
 
 ## INV-PAY-137
 
