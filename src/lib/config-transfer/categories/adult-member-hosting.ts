@@ -456,7 +456,9 @@ export async function planAdultMemberHosting(
       action: "delete",
     });
   }
-  items.sort((a, b) => compareOrdinal(a.key, b.key));
+  // Scopes are names an admin reads in the preview, so they sort locale-aware;
+  // the ordinal tie-break only settles scopes the locale calls equal.
+  items.sort((a, b) => a.key.localeCompare(b.key) || compareOrdinal(a.key, b.key));
   return { items, warnings: [], errors, fingerprintParts };
 }
 

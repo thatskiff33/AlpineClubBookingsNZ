@@ -917,7 +917,7 @@ function evaluateMove(input: Omit<MoveState, "preview" | "targetSecondByAllocati
     (left, right) =>
       (left.stayDate ?? "").localeCompare(right.stayDate ?? "") ||
       compareOrdinal(left.allocationId, right.allocationId) ||
-      left.code.localeCompare(right.code),
+      compareOrdinal(left.code, right.code),
   );
   const previewWithoutDigest = {
     digestVersion: BED_ALLOCATION_MOVE_DIGEST_VERSION,

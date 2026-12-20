@@ -49,7 +49,10 @@ import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
  * second copy of the comparator and no `localeCompare` inside a listed identity
  * module. The tree-wide receiver check catches id and key names independently
  * of that list. Aliases and destructured map entries with unrelated names
- * still need review.
+ * still need review. The receiver check does not see `a["id"]`, a wrapped
+ * call (`String(a.id)`), a non-null assertion (`a.id!`), a parenthesised
+ * receiver (`(a.id)`), a helper's return value, plural names (`ids`), or other
+ * identity names such as `code` or `ref`.
  */
 
 const REPO_ROOT = path.resolve(__dirname, "../../..");
@@ -128,6 +131,16 @@ const READER_FACING_KEY_SORTS: readonly {
     file: "src/components/admin/display-token-textarea.tsx",
     receiver: "key",
     reason: "Editors browse token names in the picker.",
+  },
+  {
+    file: "src/lib/config-transfer/categories/adult-member-hosting.ts",
+    receiver: "key",
+    reason: "Import-preview rows an admin reads, keyed by club-chosen scope names; not part of the fingerprint.",
+  },
+  {
+    file: "src/lib/config-transfer/categories/booking-policies.ts",
+    receiver: "key",
+    reason: "Import-preview rows an admin reads, keyed by club-chosen policy names; not part of the fingerprint.",
   },
   {
     file: "src/lib/roster-eligibility.ts",

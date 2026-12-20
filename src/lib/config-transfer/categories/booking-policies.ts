@@ -450,8 +450,14 @@ async function planBookingPolicies(ctx: PlanContext): Promise<CategoryPlanResult
   // Grouped by entity first: the two entities share a scope vocabulary, so a
   // plain key sort would interleave "club-wide" (a hosting row) with
   // "club-wide / Winter Saturday" (a minimum-stay row) and read as one list.
+  // Keys are club-chosen names an admin reads in the preview, so they sort
+  // locale-aware; the ordinal tie-break only settles keys the locale calls equal.
+  // The fingerprint does not depend on this order (it uses fingerprintParts).
   items.sort(
-    (a, b) => a.entity.localeCompare(b.entity) || compareOrdinal(a.key, b.key),
+    (a, b) =>
+      a.entity.localeCompare(b.entity) ||
+      a.key.localeCompare(b.key) ||
+      compareOrdinal(a.key, b.key),
   );
   return { items, warnings, errors, fingerprintParts };
 }
