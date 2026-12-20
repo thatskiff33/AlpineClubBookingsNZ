@@ -115,26 +115,16 @@ async function existingRemainderNoteId(paymentId: string): Promise<string | null
 // ---------------------------------------------------------------------------
 
 /**
- * The coded shares of a remainder note and the tax its lines carry. Reads
- * only: the account mappings, then `resolveMintLineShares` for the booking's
- * tax treatment, the chart for a goodwill share's account, and each non-income
- * category's mapping checked against Xero's rates.
- *
- * THE EXEMPT LINE (#4988; owner, 17 Nov 2026). A spent opening credit coded to
- * the club's mapped Opening Credits account is in the Exempt tax category
- * (`codeMintLine`). THE GOODWILL LINE ON AN EXPENSE ACCOUNT (#5917; owner,
- * 20 Dec 2026) is in the Sales tax on expenses category. Each tax field comes
- * from `resolveXeroCategoryLineTax`, the one resolver (#5209,
- * `INV-CONFIG-008`): the club's mapped rate while a registered period applies,
- * no tax type otherwise. A registered club whose category Xero cannot carry
- * gets `XeroTaxCategoryUnavailableError` from here, and a goodwill account the
- * chart cannot class an error, with no fallback code either way. Every caller
- * runs this BEFORE its first provider write, so nothing reaches Xero for an
- * operation that must wait.
- *
- * With no such share nothing more is read, so a club that has not mapped
- * Opening Credits, and whose goodwill names no account or is untaxed, reads
- * exactly what it read before.
+ * The coded shares of a remainder note and the tax its lines carry: the account
+ * mappings, then `resolveMintLineShares` (#4988, #5917), which reads the
+ * booking's treatment, the chart for a goodwill share's account, and each
+ * non-income category's mapping against Xero's rates. The Exempt line (a spent
+ * opening credit on the mapped Opening Credits account) and a goodwill line on
+ * an expense account (Sales tax on expenses) take their tax from
+ * `resolveXeroCategoryLineTax` (`INV-CONFIG-008`, `INV-CONFIG-010`); a category
+ * Xero cannot carry, or a goodwill account the chart cannot class, throws with
+ * no fallback code. Every caller runs this BEFORE its first provider write. With
+ * no such share nothing more is read than before.
  */
 async function resolveMintLines(bookingId: string, mintGroups: readonly PlannedMintGroup[]) {
   // Resolve each destination once; `mintLineItems` merges shares whose coding is
