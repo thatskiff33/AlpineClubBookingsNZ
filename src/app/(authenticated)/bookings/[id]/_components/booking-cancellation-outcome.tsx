@@ -1,29 +1,35 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import type { BoundClubFormat } from "@/lib/club-format-bound";
+import { refundMethodWording } from "@/lib/payment-status-display";
 import { humanizeStatus, paymentStatusClass } from "@/lib/status-colors";
 import type { BookingDetailRecord } from "../_lib/load-booking-detail";
 import type { BookingDetailPayment } from "../_lib/booking-detail-payment";
 
 /**
  * WHAT CANCELLATION RETURNED (#2958): the cancellation outcome card — display
- * status, what went back to the original method, what became account credit,
+ * status, what was refunded, what became account credit,
  * what was retained, restored credit, change fees and the latest refund appeal.
  * Figures come from the payment projection; nothing is recomputed here. Moved
  * verbatim from `page.tsx`.
  *
  * #3991: for a viewer `canSeeOwnerCredit` excludes (a linked guest) the
  * projection hides the two account-credit lines (`showCancellationCreditLines`)
- * and the hand-back note, and gives a neutral badge; what was paid, returned to
- * the card and retained stays, which still lets the credit be worked out.
+ * and the hand-back note, and gives a neutral badge; what was paid, refunded
+ * and retained stays, which still lets the credit be worked out.
  *
  * ALP-1001: the restored-credit line does not wait on a captured payment. A
  * booking paid wholly by account credit took no payment, and its cancellation
  * still gives the credit back.
  *
  * ALP-1010: nor does the line for the applied credit it did not return. That
- * line is account credit only; "Returned to original payment method" is card
- * or bank money, so no cent is on both.
+ * line is account credit only; the refund remainder line is the payment's own
+ * refund, less cancellation credit, so no cent is on both.
+ *
+ * ALP-1016: that remainder line says "Returned to original payment method"
+ * only for a card payment; any other reads "Refund or credit", because it may
+ * be a bank or cash hand-back, an edit's account credit or a Xero credit note
+ * (`refundMethodWording`).
  */
 export function BookingCancellationOutcome({
   booking,
@@ -81,8 +87,9 @@ export function BookingCancellationOutcome({
               {originalPaymentCaptured && cancellationSettlement && (
                 <>
                   <div>
+                    {/* ALP-1016: names the original method only for a card payment. */}
                     <span className="text-muted-foreground">
-                      Returned to original payment method:
+                      {refundMethodWording(booking.payment?.source ?? null).cancellationLine}:
                     </span>{" "}
                     {money.cents(
                       cancellationSettlement.refundToOriginalMethodCents
