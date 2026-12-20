@@ -6,7 +6,7 @@ import type {
   SubscriptionRequiredTypeAgeRule,
 } from "@prisma/client";
 import { Button } from "@/components/ui/button";
-import { subscriptionResetMessage } from "@/components/admin/subscription-reset-message";
+import { subscriptionResetMessage } from "@/components/admin/subscription-reset-feedback";
 import {
   Card,
   CardContent,
