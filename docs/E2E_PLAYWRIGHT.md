@@ -1496,7 +1496,7 @@ why the contract suite forces it instead.
 On 21 Dec 2026 `e2e/multi-lodge/member-guest-edit-path.spec.ts` failed its
 audit of `/bookings/<id>` with `frame-title` on
 `<iframe src="https://m.stripe.network/inner.html#…">` and passed on its retry
-(1 of the last 16 multi-lodge runs). Stripe.js injects that metrics frame with
+(CI job 156305174776 on PR #5927; 1 of the last 16 multi-lodge runs). Stripe.js injects that metrics frame with
 no title; whether it is on the page when axe looks depends on how fast
 Stripe.js loaded.
 
