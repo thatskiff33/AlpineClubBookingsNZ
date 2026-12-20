@@ -82,6 +82,15 @@ export type PrePersistedRefundSettle =
 /**
  * ALP-1012 (`INV-SSOT`): what a door reports as its inline refund's failure - what the attempt threw, else the
  * refusal the settle kept owed; null when the refund was made or Stripe answered nothing (the settle's to log).
+ *
+ * ALP-1023: null means "no failure to report", never proof the refund was made, and a door that reads null on
+ * `unsettled` reports success. The two `payment-reconciliation.ts` doors read it so: the duplicate capture returns
+ * `duplicate_capture_refunded` and sends its alert's refunded-in-full variant, the capacity race returns
+ * `cancelled_refunded`. Neither can get an unanswered return today: each sends a frozen plan of at least one slice
+ * to `refundPaymentTransactions` (`payment-transactions.ts`), which records one answer per slice or throws, and a
+ * throw is the attempt's error, reported here first. The settle's own catch can still return `unsettled` after an
+ * unexpected internal exception; the row then stays open for the runner. A sender allowed to return fewer answers
+ * than slices, or none, must revisit this mapping before it ships.
  */
 export function inlineCardRefundFailure(attempt: RefundAttempt, settled: PrePersistedRefundSettle): unknown {
   return "error" in attempt ? attempt.error : settled.outcome === "refused" ? settled.refused : null;
