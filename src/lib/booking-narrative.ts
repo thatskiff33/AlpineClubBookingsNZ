@@ -503,8 +503,10 @@ export function resolveBookingNarrative({
   }
 
   // #4069 stage 2: a live or finished stay (the statuses the cash cover answers
-  // for; AWAITING_REVIEW is handled above) is worded from that answer, never its
-  // status. The status says only whether the stay is confirmed (beds held).
+  // for; AWAITING_REVIEW is handled above) is worded from that answer: only the
+  // cover says whether the money is in. The status picks among the answer's
+  // wordings (`INV-PAY-177`); `narrativeStayConfirmed` says whether the stay is
+  // confirmed.
   if ((DUPLICATE_STAY_BOOKING_STATUSES as readonly string[]).includes(status)) {
     const stayConfirmed = narrativeStayConfirmed(status);
     const range = dateRange(booking, format);
