@@ -6,6 +6,7 @@ import { bookingOwner } from "@/lib/booking-owner";
 import { hasCapturedPayment } from "@/lib/booking-payment-state";
 import {
   refundAppealApprovalCeiling,
+  editHandBackCashCeiling,
   refundableCashNetOfOpenHandBacks,
 } from "@/lib/edit-refund-hand-back";
 import {
@@ -535,11 +536,14 @@ function reopenForLess(task: ReopenTask, ceiling: number | null, reopenBy: Reope
 /**
  * #3827 (`INV-PAY-117`, `INV-PAY-118`): the most a dismissed hand-back may promise back when it is reopened, or null
  * for a task no cash cap applies to. Read under `lock(1)`, which every edit, acceptance, paid cancel, approval and
- * hand-back dismissal holds. An appeal's and a cancellation's own also read under the Payment row (`lock(1)` then the
- * Payment row, `INV-LOCK-002`), which the refunded-total writers, a hand-back's completion and the failed-later card
- * refund debt hold without `lock(1)`; an edit's reads the payment as the task read found it. The task is DISMISSED
+ * hand-back dismissal holds. An edit's, an appeal's and a cancellation's own also read under the Payment row (`lock(1)`
+ * then the Payment row, `INV-LOCK-002`), which the refunded-total writers, a hand-back's completion and the
+ * failed-later card refund debt hold without `lock(1)`, and read the payment afresh under it. The task is DISMISSED
  * here, so every OPEN sum below leaves it out.
- * - An edit's: the refundable cash net of the other open non-cancellation hand-backs.
+ * - An edit's (ALP-1004): `editHandBackCashCeiling`, the refundable cash net of the other open non-cancellation
+ *   hand-backs and the card refunds still owed (an appeal's in flight, or refused by Stripe). Past it the reopen is
+ *   refused, never made for less. Every journal edit hand-back already holds its Payment row from above
+ *   (`isDisputeLossHandBack` covers them all); taking it again here keeps the cap's read locked on its own.
  * - An approved appeal's (D-3813-7) and a cancellation's own (ALP-907): an appeal's approval ceiling
  *   (`refundAppealApprovalCeiling`): every open hand-back of any kind, the late-cash credit, (#4124) the card refunds
  *   still owed and (#4872) a live superseded capture's hold-back. A cancellation's dismissal freed its amount for an
@@ -549,7 +553,11 @@ function reopenForLess(task: ReopenTask, ceiling: number | null, reopenBy: Reope
  *   appeal's and an edit's ceilings read 0, so nothing can have promised its cash: left uncapped, as before.
  */
 async function reopenCashCeiling(tx: Prisma.TransactionClient, task: ReopenTask): Promise<number | null> {
-  if (isEditRefundHandBackTask(task)) return refundableCashNetOfOpenHandBacks(tx, task.payment);
+  if (isEditRefundHandBackTask(task)) {
+    if (!task.payment) return 0;
+    await lockPaymentForRefundedTotal(tx, task.payment.id);
+    return (await editHandBackCashCeiling(tx, task.payment.id)).ceilingCents;
+  }
   if (isRefundRequestHandBackTask(task)) {
     if (!task.payment) return 0;
     await lockPaymentForRefundedTotal(tx, task.payment.id);
