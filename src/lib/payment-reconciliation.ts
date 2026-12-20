@@ -30,13 +30,12 @@ import {
 } from "@/lib/payment-recovery";
 import {
   buildBookingModificationRefundMetadata,
-  buildCapacityClaimFailedRefundRecoveryIdempotencyKey,
   buildCapacityClaimFailedRefundStripeKeyPrefix,
   buildDuplicateCaptureRefundRecoveryIdempotencyKey,
   buildDuplicateCaptureRefundStripeKeyPrefix,
 } from "@/lib/payment-recovery-keys";
-import { keepRefusedPrePersistedRefundOwed, RefusedCardRefundError, type RefundAttempt } from "@/lib/refused-card-refund-retry";
-import { closeDoorRow } from "@/lib/pre-persisted-refund-close";
+import { RefusedCardRefundError, type RefundAttempt } from "@/lib/refused-card-refund-retry";
+import { inlineCardRefundFailure, settlePrePersistedCardRefundRow } from "@/lib/pre-persisted-refund-settle";
 import { alertCaptureKeptWithoutRecordedSettler, judgeCaptureOnPaidBooking, recordNewCaptureAlertOwed } from "@/lib/duplicate-capture-guard";
 import { CLEAR_SETTLING_TRANSACTION, findSettlingInternetBankingTransactionId, recordSettlingTransaction } from "@/lib/payment-settler";
 import { acquireLodgeCapacityLock, checkCapacityForGuestRanges } from "@/lib/capacity";
@@ -1635,10 +1634,9 @@ export async function markBookingPaymentSucceeded({
     // cancellation. The rest of the audit trail is unchanged: the
     // PaymentRecoveryOperation row, the PaymentRefund ledger entries, this log
     // line and the admin alert below.
-    const keepRefusalOwed = (attempt: RefundAttempt) =>
-      keepRefusedPrePersistedRefundOwed({ bookingId, idempotencyKey: buildDuplicateCaptureRefundRecoveryIdempotencyKey(bookingId, paymentIntentId), plan: refundPlan, attempt, format, alertOfficers: false });
+    let attempt: RefundAttempt;
     try {
-      const refundResult = await refundPaymentTransactions({
+      attempt = await refundPaymentTransactions({
         format,
         paymentId: reconciliation.paymentId,
         amountCents: plannedRefundCents,
@@ -1660,26 +1658,37 @@ export async function markBookingPaymentSucceeded({
         ),
         obligation: { scope: "capture-return", id: paymentIntentId }, // #4516: the R05 the settle posted
       });
-      // #4103 (`INV-PAY-130`): a refusal stays owed, re-planned; the failure branch alerts once.
-      const refused = await keepRefusalOwed(refundResult);
-      if (refused) throw refused;
-
-      // Happy-path close of the pre-persisted operation. Best-effort: a lost
-      // close leaves an open row whose replay re-requests the identical
-      // slice/keys, which Stripe answers with the original refund. #4144: only
-      // on the plan sent, so a row another writer re-planned stays owed.
-      const closed = await closeDoorRow(
-        { door: "duplicate-capture", idempotencyKey: buildDuplicateCaptureRefundRecoveryIdempotencyKey(bookingId, paymentIntentId),
-          bookingId, paymentIntentId, amountCents: plannedRefundCents, refundId: refundResult.refunds[0]?.refundId ?? null, format },
-        async (idempotencyKey) => (await markDuplicateCaptureRefundRecoverySucceeded({ idempotencyKey, sentPlan: refundPlan })).count === 1,
-      );
-
+    } catch (err) {
+      attempt = { error: err };
+    }
+    // ALP-1012 (`INV-SSOT`, `INV-PAY-130`): the one settle every pre-persisted
+    // door shares. Every slice made closes the row on the plan sent, each slice
+    // marked with its refund, so an equal appeal raised on the duplicate while
+    // this refund was in flight never reads it as its own. Best-effort: a lost
+    // close leaves an open row whose replay re-requests the identical
+    // slice/keys, which Stripe answers with the original refund. #4103: a
+    // refusal stays owed, re-planned, and (with a throw) its message is
+    // recorded on the row; the failure branch below alerts once.
+    const settled = await settlePrePersistedCardRefundRow({
+      door: "duplicate-capture", bookingId, rowKeyOf: paymentIntentId, plan: refundPlan, attempt, format,
+      amountCents: plannedRefundCents, paymentIntentId, closeRow: markDuplicateCaptureRefundRecoverySucceeded,
+      alertOfficers: false, recordRefusal: true,
+      recordInlineError: (message) =>
+        recordDuplicateCaptureRefundRecoveryInlineError({ bookingId, paymentIntentId, message }).catch((recordErr) =>
+          logger.error(
+            { err: recordErr, bookingId, paymentIntentId },
+            "Failed to record inline duplicate-capture refund failure on the recovery operation"
+          )
+        ),
+    });
+    const refundError = inlineCardRefundFailure(attempt, settled);
+    if (refundError === null) {
       // #2008 — record the admin-only history event EXACTLY ONCE, gated on this
       // call being the one that flipped the operation to SUCCEEDED. If the
       // close was lost or the cron already closed the operation, this
       // path records nothing and the cron-replay path owns the event, so the
       // inline and cron paths never double-record. Post-commit, base client.
-      if (closed) {
+      if (settled.outcome === "made" && settled.closed === true) {
         await recordDuplicateCaptureRefundEvent({
           bookingId,
           amountCents: plannedRefundCents,
@@ -1712,27 +1721,17 @@ export async function markBookingPaymentSucceeded({
       );
 
       return { outcome: "duplicate_capture_refunded", bookingId, bumpedBookingIds: [], settledByPaymentIntentId: settledPaymentIntentId ?? null };
-    } catch (refundError) {
+    } else {
       // The refund debt already committed with the frozen slice, so nothing
       // needs enqueueing here: the recovery cron replays it with backoff and
-      // alerts on exhaustion. Record the inline error for operator visibility
-      // and alert immediately as well.
+      // alerts on exhaustion. The settle recorded the inline error for
+      // operator visibility; alert immediately as well.
       logger.error(
         { err: refundError, bookingId, paymentIntentId },
         "Failed to auto-refund a duplicate capture; the pre-persisted recovery operation will replay the refund"
       );
       // #4103: one slice (the duplicate's own capture), so no refusal comes before a throw.
       const refundErrorMessage = refundError instanceof Error ? refundError.message : String(refundError);
-      await recordDuplicateCaptureRefundRecoveryInlineError({
-        bookingId,
-        paymentIntentId,
-        message: refundErrorMessage,
-      }).catch((recordErr) =>
-        logger.error(
-          { err: recordErr, bookingId, paymentIntentId },
-          "Failed to record inline duplicate-capture refund failure on the recovery operation"
-        )
-      );
       // #4103: a refusal whose row a worker already holds is alerted by that worker.
       if (!(refundError instanceof RefusedCardRefundError && !refundError.replanned)) {
         sendAdminDuplicateCaptureRefundAlert({
@@ -1791,8 +1790,7 @@ export async function markBookingPaymentSucceeded({
     // payment ledger actually shows refundable; #4125: the officers are told the rest, once.
     await alertCapacityRaceRefundShortfall({ bookingId, paymentIntentId, chargedCents: amountCents, plannedRefundCents, taskRaised: reconciliation.shortfallTaskRaised }, format);
 
-    const keepRefusalOwed = (attempt: RefundAttempt) =>
-      keepRefusedPrePersistedRefundOwed({ bookingId, idempotencyKey: buildCapacityClaimFailedRefundRecoveryIdempotencyKey(bookingId, paymentIntentId), plan: refundPlan, attempt, format, alertOfficers: false });
+    let attempt: RefundAttempt;
     try {
       if (refundPlan.length === 0 || plannedRefundCents <= 0) {
         throw new Error(
@@ -1800,7 +1798,7 @@ export async function markBookingPaymentSucceeded({
         );
       }
 
-      const refundResult = await refundPaymentTransactions({
+      attempt = await refundPaymentTransactions({
         format,
         paymentId: reconciliation.paymentId,
         amountCents: plannedRefundCents,
@@ -1823,52 +1821,52 @@ export async function markBookingPaymentSucceeded({
         ),
         obligation: { scope: "capture-return", id: paymentIntentId }, // #4516: the R05 the settle posted
       });
-      // #4103 (`INV-PAY-130`): a refusal stays owed, re-planned, no REFUNDED event; the failure branch alerts once.
-      const refused = await keepRefusalOwed(refundResult);
-      if (refused) throw refused;
-
-      // Happy-path close of the pre-persisted operation. Best-effort: a lost
-      // close leaves a PENDING row whose replay re-requests the identical
-      // slices/keys, which Stripe answers with the original refunds - and
-      // (#4125) records the REFUNDED event, which commits with this close only
-      // when it is the one that closed the row, for what was refunded.
-      await closeDoorRow({ door: "capacity-race", idempotencyKey: buildCapacityClaimFailedRefundRecoveryIdempotencyKey(bookingId, paymentIntentId),
-        bookingId, paymentIntentId, amountCents: plannedRefundCents, refundId: refundResult.refunds[0]?.refundId ?? null, format }, (idempotencyKey) => closeCapacityRaceRefundRecordingEvent(
-        { bookingId, amountCents: plannedRefundCents, actorMemberId: bookingOwner(reconciliation.booking).memberId },
-        async (tx) => (await markCapacityClaimFailedRefundRecoverySucceeded({ idempotencyKey, sentPlan: refundPlan, store: tx })).count === 1,
-      ));
-
+    } catch (err) {
+      attempt = { error: err };
+    }
+    // ALP-1012 (`INV-SSOT`, `INV-PAY-130`): the one settle every pre-persisted
+    // door shares. Every slice made closes the row on the plan sent, each slice
+    // marked with its refund. Best-effort: a lost close leaves a PENDING row
+    // whose replay re-requests the identical slices/keys, which Stripe answers
+    // with the original refunds - and (#4125) records the REFUNDED event, which
+    // commits with this close only when it is the one that closed the row, for
+    // what was refunded. #4103: a refusal stays owed, re-planned, no REFUNDED
+    // event; a slice refused before a later one threw is re-planned and named in
+    // the recorded error ahead of it; the failure branch below alerts once. A
+    // partial success has recorded its completed slices; the replay re-requests
+    // the SAME slices/keys, so completed slices are replayed by Stripe, not
+    // repeated, and only the remainder moves money.
+    const settled = await settlePrePersistedCardRefundRow({
+      door: "capacity-race", bookingId, rowKeyOf: paymentIntentId, plan: refundPlan, attempt, format,
+      amountCents: plannedRefundCents, paymentIntentId, closeRow: markCapacityClaimFailedRefundRecoverySucceeded,
+      close: (write) => closeCapacityRaceRefundRecordingEvent({ bookingId, amountCents: plannedRefundCents, actorMemberId: bookingOwner(reconciliation.booking).memberId }, write),
+      alertOfficers: false, recordRefusal: true, refusalBeforeThrowInMessage: true,
+      recordInlineError: (message) =>
+        recordCapacityClaimFailedRefundRecoveryInlineError({ bookingId, paymentIntentId, message }).catch((recordErr) =>
+          logger.error(
+            { err: recordErr, bookingId, paymentIntentId },
+            "Failed to record inline capacity-race refund failure on the recovery operation"
+          )
+        ),
+    });
+    const refundError = inlineCardRefundFailure(attempt, settled);
+    if (refundError === null) {
       return {
         outcome: "cancelled_refunded",
         capacityRefund: { chargedAmountCents: amountCents, plannedRefundCents },
         bookingId,
         bumpedBookingIds: [],
       };
-    } catch (refundError) {
+    } else {
       // The cancel claim already committed together with the recovery
       // operation, so nothing needs enqueueing here: the cron replays the
-      // frozen plan with backoff and alerts on exhaustion. A partial success
-      // has recorded its completed slices; the replay re-requests the SAME
-      // slices/keys, so completed slices are replayed by Stripe, not
-      // repeated, and only the remainder moves money. Record the inline
-      // error on the operation and keep the immediate admin alert.
+      // frozen plan with backoff and alerts on exhaustion. The settle recorded
+      // the inline error on the operation; keep the immediate admin alert.
       logger.error(
         { err: refundError, bookingId, paymentIntentId },
         "Failed to auto-refund booking after final capacity claim failed; the pre-persisted recovery operation will replay the refund"
       );
-      // #4103: a slice refused before a later one threw is re-planned now, and named in the alert.
-      const refusedBefore = await keepRefusalOwed({ error: refundError });
-      const refundErrorMessage = [refusedBefore?.message, refundError instanceof Error ? refundError.message : String(refundError)].filter(Boolean).join(" ");
-      await recordCapacityClaimFailedRefundRecoveryInlineError({
-        bookingId,
-        paymentIntentId,
-        message: refundErrorMessage,
-      }).catch((recordErr) =>
-        logger.error(
-          { err: recordErr, bookingId, paymentIntentId },
-          "Failed to record inline capacity-race refund failure on the recovery operation"
-        )
-      );
+      const refundErrorMessage = settled.outcome === "threw" ? settled.message : refundError instanceof Error ? refundError.message : String(refundError);
       // #4103: a refusal whose row a worker already holds is alerted by that worker.
       if (!(refundError instanceof RefusedCardRefundError && !refundError.replanned)) {
         await alertRefundFailure({

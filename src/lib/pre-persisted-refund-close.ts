@@ -45,7 +45,7 @@ import { planAfterAttempt, sentPlanRowWhere, untouchedPrePersistedRowWhere } fro
 type CloseStore = Prisma.TransactionClient | typeof prisma;
 
 /** The fields of a door's close: its row's key, built once by `closeDoorRow`, and the plan it sent. */
-export type DoorCloseArgs = {
+type DoorCloseArgs = {
   idempotencyKey: string;
   /** The plan the door's inline attempt sent. */
   sentPlan: ReadonlyArray<RefundAllocationSlice>;

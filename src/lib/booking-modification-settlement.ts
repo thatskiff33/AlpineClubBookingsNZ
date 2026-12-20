@@ -61,7 +61,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import { chargeCurrencyRefusal } from "@/lib/stripe-charge-currency";
 import { ownCardRefundMade, STRIPE_REFUND_EXCEEDS_CAPTURED_MESSAGE } from "@/lib/payment-transaction-status";
 import type { RefundAttempt } from "@/lib/refused-card-refund-retry";
-import { settlePrePersistedCardRefundRow } from "@/lib/pre-persisted-refund-settle";
+import { inlineCardRefundFailure, settlePrePersistedCardRefundRow } from "@/lib/pre-persisted-refund-settle";
 import { reserveOrganiserChildModificationRefund } from "@/lib/organiser-child-refund";
 
 export type BookingModificationPaymentContext = {
@@ -326,7 +326,7 @@ export async function executeBookingModificationRefund({
   // `own` only when Stripe's answer says it was made (`ownCardRefundMade`), whatever became of the row's close.
   if ("refunds" in attempt && ownCardRefundMade(attempt.refunds)) return { stripeRefundId: attempt.refunds[0]?.refundId, refundDestination: "own" };
   // A throw or a refusal is the door's failure; no answer at all is the settle's to log (it leaves the row open).
-  const err = "error" in attempt ? attempt.error : settled.outcome === "refused" ? settled.refused : null;
+  const err = inlineCardRefundFailure(attempt, settled);
   if (err) logger.error({ err, bookingId, amountCents: result.pendingRefundAmountCents }, failureMessage);
   return { stripeRefundId: undefined, refundDestination: "own_card_pending" };
 }

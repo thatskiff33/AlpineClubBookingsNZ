@@ -13,7 +13,6 @@ import { keptCaptureBilledCents } from "@/lib/late-capture-kept-xero";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { enqueueLateCaptureApprovalRefundRecovery } from "@/lib/payment-recovery";
 import {
-  buildLateCaptureApprovalRefundRecoveryIdempotencyKey,
   buildLateCaptureRefundMetadata,
   buildLateCaptureRefundStripeKeyPrefix,
 } from "@/lib/payment-recovery-keys";
@@ -25,11 +24,8 @@ import {
 } from "@/lib/payment-transactions";
 import { captureRefundState } from "@/lib/payment-transaction-status";
 import { lateCaptureOwnChargeSlice } from "@/lib/late-capture-own-charge-refund";
-import { closeDoorRow, closePrePersistedRefundRow } from "@/lib/pre-persisted-refund-close";
-import {
-  keepRefusedPrePersistedRefundOwed,
-  sliceAfterRecordedRefusals,
-} from "@/lib/refused-card-refund-retry";
+import { inlineCardRefundFailure, settlePrePersistedCardRefundRow } from "@/lib/pre-persisted-refund-settle";
+import { type RefundAttempt, sliceAfterRecordedRefusals } from "@/lib/refused-card-refund-retry";
 
 /**
  * #3639 (owner decision 26 Sep 2026, `INV-PAY-106`): what a treasurer's
@@ -255,24 +251,6 @@ export async function prepareLateCaptureDecision(store: Prisma.TransactionClient
 }
 
 /**
- * Best-effort happy-path close of the debt above, as the edit-review one is: a
- * lost close leaves a PENDING operation whose replay Stripe answers with the
- * original refund under the same keys.
- *
- * #4126: it closes only the row as this approval left it
- * (`closePrePersistedRefundRow`, `untouchedOnly`) - PENDING, never attempted,
- * on the plan it just sent. A row the runner has claimed or tried belongs to
- * the runner: it replays these same keys, Stripe answers with this refund, and
- * its own close writes the record once. A re-plan of this row moves a slice
- * only after Stripe refused it (`keepRefusedPrePersistedRefundOwed`), so it
- * cannot follow an approval whose every slice was made; a close that loses on
- * a row still untouched is an anomaly (`reportLostPrePersistedClose`).
- */
-async function markLateCaptureApprovalRefundRecoverySucceeded(idempotencyKey: string, sentPlan: ReadonlyArray<RefundAllocationSlice>) {
-  return closePrePersistedRefundRow({ idempotencyKey, sentPlan, untouchedOnly: true });
-}
-
-/**
  * After the completion commits: the refund itself, then the record and the Xero
  * correction the automatic path writes. A failed refund is logged and left to
  * the recovery cron, which replays the persisted debt under the same keys and
@@ -297,9 +275,9 @@ export async function executeLateCaptureApprovalRefund({
   amountCents: number;
   format: ClubFormat;
 }): Promise<string | null> {
-  let refundId: string | null;
+  let attempt: RefundAttempt;
   try {
-    const result = await refundPaymentTransactions({
+    attempt = await refundPaymentTransactions({
       format,
       paymentId: route.paymentId,
       amountCents,
@@ -311,50 +289,43 @@ export async function executeLateCaptureApprovalRefund({
       ),
       obligation: { scope: "capture-return", id: route.paymentIntentId }, // #4516: the R05 the completion posted
     });
-    // #4103 (`INV-PAY-130`): a refusal (failed/canceled) is not a refund: the
-    // row stays open, re-planned on fresh keys, and nothing is recorded or noted.
-    const refused = await keepRefusedPrePersistedRefundOwed({
-      bookingId,
-      idempotencyKey: buildLateCaptureApprovalRefundRecoveryIdempotencyKey(route.paymentIntentId),
-      attempt: result,
-      format,
-    });
-    if (refused) throw refused;
-    refundId = result.refunds[0]?.refundId ?? null;
   } catch (err) {
-    // #4103: a slice refused before a later one threw is re-planned now.
-    await keepRefusedPrePersistedRefundOwed({
-      bookingId,
-      idempotencyKey: buildLateCaptureApprovalRefundRecoveryIdempotencyKey(route.paymentIntentId),
-      plan: route.allocation,
-      attempt: { error: err },
-      format,
-    });
+    attempt = { error: err };
+  }
+  // ALP-1012 (`INV-SSOT`, `INV-PAY-130`): the one settle every pre-persisted
+  // door shares, each made slice marked with its refund as the row closes, so
+  // an equal appeal raised on the late capture while this refund was in flight
+  // never reads it as its own. #4103: a refusal (failed/canceled) is not a
+  // refund: the row stays open, re-planned on fresh keys, and nothing is
+  // recorded or noted; a throw marks the slices made before it.
+  //
+  // #4126: it closes only the row as this approval left it (`untouchedOnly`) -
+  // PENDING, never attempted, on the plan it just sent. A row the runner has
+  // claimed or tried belongs to the runner: it replays these same keys, Stripe
+  // answers with this refund, and its own close writes the record once. A
+  // re-plan of this row moves a slice only after Stripe refused it, so it
+  // cannot follow an approval whose every slice was made; a close that loses
+  // on a row still untouched is an anomaly (`reportLostPrePersistedClose`).
+  const settled = await settlePrePersistedCardRefundRow({
+    door: "late-capture-approval", bookingId, rowKeyOf: route.paymentIntentId, plan: route.allocation, attempt, format,
+    amountCents, paymentIntentId: route.paymentIntentId, context: { taskId }, untouchedOnly: true,
+  });
+  const err = inlineCardRefundFailure(attempt, settled);
+  if (err) {
     logger.error(
       { err, bookingId, taskId, paymentIntentId: route.paymentIntentId },
       "Stripe refund failed after a treasurer approved a late-capture refund - the persisted recovery operation will replay it",
     );
     return null;
   }
+  if (settled.outcome !== "made") return null;
+  const { refundId } = settled;
   // The record is written by whichever of this and the cron replay moves the
   // debt to SUCCEEDED - exactly once (delta D6). A lost close here leaves it
   // PENDING, and the replay, answered by Stripe with this refund, writes it.
   // A close that threw is logged and is no anomaly: the row is left to the
   // runner's replay. Only a close that ran and matched nothing is read back.
-  const closed = await closeDoorRow(
-    {
-      door: "late-capture-approval",
-      idempotencyKey: buildLateCaptureApprovalRefundRecoveryIdempotencyKey(route.paymentIntentId),
-      bookingId,
-      paymentIntentId: route.paymentIntentId,
-      amountCents,
-      refundId,
-      format,
-      context: { taskId },
-    },
-    async (idempotencyKey) => (await markLateCaptureApprovalRefundRecoverySucceeded(idempotencyKey, route.allocation)).count === 1,
-  );
-  if (closed) {
+  if (settled.closed === true) {
     await finishApprovedLateCaptureRefund({
       bookingId,
       paymentId: route.paymentId,
