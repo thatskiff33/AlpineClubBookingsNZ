@@ -267,6 +267,9 @@ stores. Settlement rules are in
 | Internet banking says there is nothing to pay by transfer | Your account credit covers the whole booking, so there is no invoice to raise | Go back to the booking page and complete it there — it settles for $0 |
 | Switching to internet banking says your card payment has already gone through | The card payment you started was completed, so switching would charge you twice | Refresh the booking page; it shows as paid once the card payment is recorded. If the switch says it could not confirm the card payment was cancelled, try again in a few minutes |
 | The card payment page says the booking is being paid by Internet Banking | The booking was switched to Internet Banking, here or in another tab, and an invoice was emailed | Reload the booking page and pay the invoice by bank transfer; the card option is closed so you cannot pay twice |
+| The booking page or payment link says **Balance to pay** | Part of what the booking is worth is already paid, for example after a change raised its price, and this is what is left | Open the booking from your account: any additional payment asked of you is shown there. Contact the club if you cannot see how to pay it, or if it looks wrong |
+| It says **We can't show what is still to pay on it here** | The club's payment records for this booking cannot show the figure, often for a booking paid before the current records began | Contact the club; nothing is asked of you until they confirm what, if anything, is owed |
+| It says **Your group organiser pays** | You joined a group whose organiser pays for everyone | Nothing for you to pay; ask your organiser about the cost |
 | Your non-member guests were bumped | No bed remained at the hold deadline | Their provisional hold lapsed; your own place stands — re-add them if beds free up |
 
 ## Related links

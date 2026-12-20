@@ -4500,7 +4500,8 @@ window), **`INV-LOCK-001`** to **`INV-LOCK-003`**.
   caller's client, in one `withReadOnlySnapshot` with what it is shown
   beside. It never reads the ledger balance or `readBookingAmountOwed`
   (unchanged). Ledger M11 (#4523) extends this reader; nothing adds a second.
-- First caller: `INV-EXCEPT-031`'s email. Surfaces still deciding from status:
+- Callers: `INV-EXCEPT-031`'s email, the booking narrative (`INV-PAY-177`).
+  Status-deciding surfaces:
   [`paid-from-cash.md`](../design/paid-from-cash.md).
 - Proven by `booking-cash-evidence.test.ts`, its `.realdb` twin,
   `booking-exception-approved-interleaving.test.ts` and
@@ -5064,3 +5065,30 @@ One live answer per Stripe dashboard refund. Never by time and amount.
 - The re-send hold (INV-PAY-145) clears for an adopted refund.
 - Pinned by `card-refund-dashboard-answer.test.ts` and
   `card-refund-dashboard-answer.realdb.test.ts`.
+
+## INV-PAY-177
+
+**Related: `INV-PAY-159`**, **`INV-PAY-119`**.
+
+- **The booking narrative says the money is in only where the cash cover
+  says so** (#4069 stage 2). The booking page's headline and the public pay
+  link's (`resolveBookingNarrative`) word a live or finished stay from
+  `readBookingCashCover`'s answer; the status says only whether the stay is
+  confirmed. `covered` is paid where a payment was taken (`CONFIRMED`
+  included, before its `PAID` flip), else nothing to pay. `owes` below the
+  pay step's figure is a balance quoting the cover's cents, never the price
+  again. `organiser_pays` asks the member for nothing. `unknown`, or no
+  answer, names no amount and never "paid".
+- **One snapshot.** Each loader reads the events, `readBookingAmountOwed`
+  (`INV-PAY-119`, still the amount a pay step asks) and the cover through
+  `readBookingNarrativeMoneyFacts` inside one `withReadOnlySnapshot`, with
+  the cancelled-only reads beside them. No lock, no write. The pay link's
+  burn (cohort G2) stays on status.
+- **Not a second paid reader.** `bookingPaymentTaken` (ALP-941) asks whether
+  money was ever taken, gross, for a sentence to quote; a cancelled booking's
+  cover is `unknown`. Both build on `netCollectedPaymentTookMoney`. In a live
+  booking's narrative it picks wording only.
+- Pinned by `booking-narrative-cash-cover.test.ts`, its `.realdb` twin,
+  `booking-status-banners-cash-cover.test.tsx`,
+  `booking-detail-history-amount-owed.test.ts`, `payment-link.test.ts` and
+  `amount-owed-one-home.test.ts`.

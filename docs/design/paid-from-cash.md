@@ -1,6 +1,7 @@
 # Paid From Cash — Blueprint
 
-**Status:** Stage 1 is built: the reader and the exception-approved email.
+**Status:** Stages 1 and 2 are built: the reader and the exception-approved
+email, then the booking narrative on the booking page and the public pay link.
 The inventory is complete on `main` at `da2c858ec`
 ([inventory](paid-from-cash-inventory.md)). Three review lenses read this
 blueprint and the build; §6 records what they found and what was done. This
@@ -341,7 +342,20 @@ reverts alone.
    capacity hold is released must not make the sentence claim beds are held.
    If the snapshot cannot be read, the email still goes, with the neutral
    line.
-2. Booking narrative (booking page, public pay link).
+2. **Booking narrative** (booking page, public pay link; built,
+   `INV-PAY-177`). Both loaders read the events, the pay step's amount
+   (`readBookingAmountOwed`, unchanged) and the cover in one snapshot
+   (`booking-narrative-snapshot.ts`). The status says only whether the stay
+   is confirmed. `covered` reads paid where a payment was taken, `CONFIRMED`
+   included, else nothing to pay; `owes` below the pay step's figure reads
+   "Balance to pay" with the cover's cents; `organiser_pays` and `unknown`
+   have their own neutral wording, with no amount. The pay link offers a
+   payment only in the `payable` state. Until stage 3 the booking page's pay
+   card still follows status, so it can disagree with a "Balance to pay" or
+   "Your group organiser pays" headline. `bookingPaymentTaken` (ALP-941)
+   stays: it asks whether money was ever taken, gross, which a cancelled
+   booking's sentence needs and the cover, answering `unknown` there, cannot
+   give.
 3. Booking page pay card and breakdown gate.
 4. Dashboard Payment Owed card.
 5. Confirmation email's due line.
@@ -478,6 +492,9 @@ inventory. No production data or live provider was used.
 
 ### 6.3 Limits
 
+- Stage 2's PostgreSQL suite reaches "a capture before the `PAID` flip" by
+  settling by card and then setting the status back to `CONFIRMED` with a
+  fixture write; the saved-card charge's own ordering is the reader suite's.
 - The approval harness runs the real approval engine, bank-switch route,
   exclusive-hold route, reader and sender over a simulated transaction. Reads
   against PostgreSQL are proved by the reader's own suite, not by the email
@@ -489,3 +506,12 @@ inventory. No production data or live provider was used.
 - The inventory's pass cannot see a status held under another name (§2 of
   the inventory). Three such sites were found by reading callers; there may
   be others, and each display stage re-reads its own callers before it moves.
+
+### 6.4 Stage 2 review
+
+Three lenses read the stage 2 build: money and attribution; concurrency and
+snapshot; wording, docs and `INV-SSOT`. Their findings and what was done are
+in the stage 2 pull request (#4069). Mutation probes, each seen red and then
+restored: a pending face amount counted as cash, the status-only paid
+dispatch, an omitted refund, omitted credit, the organiser's money counted
+twice, `tx` dropped from the snapshot, and `cashCover` made optional.

@@ -99,9 +99,9 @@ What a member or officer is told. These are the display stages.
 | Site | Decides | Moves |
 | --- | --- | --- |
 | `lib/booking-exception-approval.ts` — `notifyApproved` | approval email's amount owed (moved by this PR) | stage 1 |
-| `app/(authenticated)/bookings/[id]/_lib/booking-detail-history.ts` — `amountOwed`, `bookingNarrative` | booking page narrative | stage 2 |
-| `lib/booking-narrative.ts` — `PAYABLE_STATUSES`, `resolveBookingNarrative` | "money arrived" narrative on the booking page and pay link | stage 2 |
-| `lib/payment-link-context.ts` — `amountOwed`, `narrative`, `paymentState` | public pay link's amount and narrative | stage 2 |
+| `app/(authenticated)/bookings/[id]/_lib/booking-detail-history.ts` — `amountOwed`, `bookingNarrative` | booking page narrative, from the cash cover read in one snapshot (moved); `amountOwed` stays the pay amount, its pay card gates move in stage 3 | stage 2 (built) |
+| `lib/booking-narrative.ts` — `PAYABLE_STATUSES`, `resolveBookingNarrative` | "money arrived" narrative on the booking page and pay link: `PAYABLE_STATUSES` deleted, the cash cover decides (moved) | stage 2 (built) |
+| `lib/payment-link-context.ts` — `amountOwed`, `narrative`, `paymentState` | public pay link's amount and narrative, from the cash cover read in one snapshot (moved); `amountOwed` stays what the link charges | stage 2 (built) |
 | `app/(authenticated)/bookings/[id]/_components/booking-payment-cards.tsx` — `BookingPaymentCards` | pay card shows | stage 3 |
 | `app/(authenticated)/bookings/[id]/_lib/booking-detail-payment.ts` — `showCompletePaymentCard`, `showCreditApplied`, `changeFeeOwedCents` | pay card and breakdown show | stage 3 |
 | `lib/booking-status.ts` — `PAYMENT_OWED_BOOKING_STATUSES`, `isPaymentOwedBookingStatus`, `isBookingOwnAmountOwed` | "this booking owes" from status (callers move; the list stays for lifecycle callers) | stages 3, 4, 15 |
