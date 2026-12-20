@@ -3995,6 +3995,24 @@ describe("booking block state: the season comes from STORED state, not the proce
     expect(seasonsPassed()).toEqual({ nonHosting: 2027, hosting: 2027 });
   });
 
+  it("hands both rules a June club's stored month with its season (#5604)", async () => {
+    // 30 June 2026 is the last night of season 2025 under a 30 June year-end and
+    // season 2026 under March, which the process cache still holds. Both rules
+    // date the season's start from the month, so the month travels with the year.
+    __setFinancialYearEndMonthForTesting(DEFAULT_FINANCIAL_YEAR_END_MONTH);
+    prismaMock.membershipLockoutSettings.findUnique.mockResolvedValue({
+      financialYearEndMonthOverride: 6,
+    });
+    seedBooking({ checkIn: "2026-06-30", checkOut: "2026-07-01" });
+    await blockStateRow();
+    const passed = optionsPassed() as {
+      nonHosting?: { seasonYear?: number; yearEndMonth?: number };
+      hosting?: { season?: { seasonYear: number; yearEndMonth?: number } };
+    };
+    expect(passed.nonHosting).toMatchObject({ seasonYear: 2025, yearEndMonth: 6 });
+    expect(passed.hosting?.season).toEqual({ seasonYear: 2025, yearEndMonth: 6 });
+  });
+
   it("refuses rather than guessing March when the club follows Xero", async () => {
     // The month lives in Xero and nowhere local, and this pack does not call
     // providers. `evidence_unavailable` is the honest outcome; the alternative is a
