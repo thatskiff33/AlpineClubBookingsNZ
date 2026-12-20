@@ -45,11 +45,12 @@ export function cardPlanHeldBackByTransaction(input: {
 }): Map<string, number> {
   const { supersededByTransaction, payment, charges } = input;
   const owed = openCardRefundOwedByTransaction(payment);
-  const runnerHeldBack = new Map(supersededByTransaction);
+  // What the runner holds back as it derives each plan-less row: the superseded hold-back, then each row placed before.
+  const heldBackByTransaction = new Map(supersededByTransaction);
   for (const cents of openPlanlessCardRefundUnsentCents(payment)) {
-    for (const slice of planCardRefundFromLedger(charges, cents, runnerHeldBack).slices) {
+    for (const slice of planCardRefundFromLedger(charges, cents, heldBackByTransaction).slices) {
       owed.set(slice.paymentTransactionId, (owed.get(slice.paymentTransactionId) ?? 0) + slice.amountCents);
-      runnerHeldBack.set(slice.paymentTransactionId, (runnerHeldBack.get(slice.paymentTransactionId) ?? 0) + slice.amountCents);
+      heldBackByTransaction.set(slice.paymentTransactionId, (heldBackByTransaction.get(slice.paymentTransactionId) ?? 0) + slice.amountCents);
     }
   }
   const held = new Map(supersededByTransaction);
