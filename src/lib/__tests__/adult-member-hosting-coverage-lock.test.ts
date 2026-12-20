@@ -410,15 +410,18 @@ describe("the per-owner coverage lock (#2576 §9)", () => {
   it("keeps queued reconciliation in a real transaction and email after it", () => {
     const drain = readRepoFile("src/lib/adult-member-hosting-coverage-drain.ts");
     const itemTransaction = drain.indexOf("await db.$transaction((tx) =>");
+    // #5604: the year-end is resolved before the item's transaction, never in it.
+    const yearEnd = drain.indexOf("yearEndMonth ??= await clubFinancialYearEndMonth();");
     const reconciliation = drain.indexOf(
-      "processHostingCoverageReevaluation(reconciliationItem, tx)",
+      "processHostingCoverageReevaluation(reconciliationItem, tx, runYearEndMonth)",
       itemTransaction,
     );
     const notification = drain.indexOf(
       "await notifyOwnerOfLostCoverage(",
       reconciliation,
     );
-    expect(itemTransaction).toBeGreaterThan(-1);
+    expect(yearEnd).toBeGreaterThan(-1);
+    expect(itemTransaction).toBeGreaterThan(yearEnd);
     expect(reconciliation).toBeGreaterThan(itemTransaction);
     expect(notification).toBeGreaterThan(reconciliation);
   });

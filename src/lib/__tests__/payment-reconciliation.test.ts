@@ -122,6 +122,13 @@ vi.mock("@/lib/superseded-capture-ownership", async (importOriginal) => ({
   supersededMachineryOwnsCapture: async () => false,
 }));
 
+// #5604: a June club. The process cache is never seeded, so it still says
+// March; the month resolved before the transaction is what hosting must get.
+vi.mock("@/lib/financial-year-server", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/financial-year-server")>()),
+  clubFinancialYearEndMonth: vi.fn(async () => 6),
+  refreshFinancialYearConfig: vi.fn(async () => 6),
+}));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     $transaction: (...args: unknown[]) => mocks.transaction(...args),
@@ -1148,7 +1155,8 @@ describe("markBookingPaymentSucceeded", () => {
     // test rather than a comment: a whole-file census could not see it.
     expect(mocks.reconcileHostingForSystemCancellation).toHaveBeenCalledWith(
       "booking-1",
-      expect.anything()
+      expect.anything(),
+      6
     );
     expect(mocks.enqueueOwnHostingCoverage).not.toHaveBeenCalled();
     // The post-commit drain is unconditional on this door, so the obligation the

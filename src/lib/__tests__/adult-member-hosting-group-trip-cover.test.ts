@@ -197,6 +197,7 @@ async function evaluate(rows: FakeBooking[], policies?: unknown[]) {
   const { violation } = await evaluateBookingAdultMemberHosting(
     rows[0] as never,
     db,
+    3,
   );
   return { violation, db, bookingWheres };
 }
@@ -710,6 +711,7 @@ describe("cross-booking hosts are host-only and counted once (INV-HOST-044)", ()
     await evaluateBookingAdultMemberHosting(
       joinerNeedingCover() as never,
       db,
+      3,
     );
     const groupRead = db.booking.findMany.mock.calls.find(
       ([args]: [any]) => args?.select?.guests?.where,
@@ -861,7 +863,7 @@ describe("the scope is OFF unless a club turns it on (#3038)", () => {
       [joinerNeedingCover(), withAdult(organiserOf(TRIP), ["2026-08-03"])],
       [policyRow()],
     );
-    await evaluateBookingAdultMemberHosting(joinerNeedingCover() as never, db);
+    await evaluateBookingAdultMemberHosting(joinerNeedingCover() as never, db, 3);
     const namesTheTrip = bookingWheres.some((where) =>
       JSON.stringify(where).includes("groupBooking"),
     );
@@ -932,7 +934,7 @@ describe("the Group Trip source read is bounded (INV-HOST-044)", () => {
       [joinerNeedingCover(), withAdult(organiserOf(TRIP), ["2026-08-03"])],
       GROUP_TRIP_ON,
     );
-    await evaluateBookingAdultMemberHosting(joinerNeedingCover() as never, db);
+    await evaluateBookingAdultMemberHosting(joinerNeedingCover() as never, db, 3);
     const groupRead = db.booking.findMany.mock.calls.find(([args]: [any]) =>
       JSON.stringify(args?.where ?? {}).includes("groupBooking"),
     );

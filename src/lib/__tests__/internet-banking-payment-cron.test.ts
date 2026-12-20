@@ -60,6 +60,13 @@ vi.mock("@/lib/promo", async (importOriginal) => ({
 const cancellationLedger = vi.hoisted(() => ({ postCancellationLedgerLines: vi.fn<(input: unknown) => Promise<void>>(async () => {}) }));
 vi.mock("@/lib/booking-ledger-cancellation-sync", () => cancellationLedger);
 
+// #5604: a June club. The process cache is never seeded, so it still says
+// March; the month resolved before the transaction is what hosting must get.
+vi.mock("@/lib/financial-year-server", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/financial-year-server")>()),
+  clubFinancialYearEndMonth: vi.fn(async () => 6),
+  refreshFinancialYearConfig: vi.fn(async () => 6),
+}));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     payment: {
@@ -1014,7 +1021,7 @@ describe("releaseExpiredInternetBankingHolds adult-member hosting (#3209)", () =
     expect(txRef.current).not.toBeNull();
     expect(
       mocks.reconcileHostingReviewForSystemCancellation,
-    ).toHaveBeenCalledWith("booking_ib_1", txRef.current);
+    ).toHaveBeenCalledWith("booking_ib_1", txRef.current, 6);
     // And the drain runs AFTER, on the module client: inside the transaction it
     // would read the uncommitted rows it exists to re-read, and send email from a
     // transaction that can still roll back.

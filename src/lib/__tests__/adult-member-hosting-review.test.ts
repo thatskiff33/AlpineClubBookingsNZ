@@ -51,6 +51,10 @@ import {
   recordingBookingDouble,
 } from "@/lib/__tests__/support/hosting-participant-fence-double";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
+import {
+  DEFAULT_FINANCIAL_YEAR_END_MONTH,
+  setFinancialYearEndMonth,
+} from "@/lib/financial-year";
 
 const CLUB_ON = {
   id: "policy-club",
@@ -237,7 +241,7 @@ describe("hosting review reconciliation (#2364)", () => {
   it("writes nothing when the policy is off and nothing is recorded", async () => {
     const { db, update } = makeDb(bookingRow(), [CLUB_OFF]);
     await expect(
-      reconcileAdultMemberHostingReview("booking-1", db),
+      reconcileAdultMemberHostingReview("booking-1", db, { yearEndMonth: 3 }),
     ).resolves.toMatchObject({ action: "none" });
     expect(update).not.toHaveBeenCalled();
   });
@@ -245,14 +249,14 @@ describe("hosting review reconciliation (#2364)", () => {
   it("writes nothing for a booking that does not exist", async () => {
     const { db, update } = makeDb(null, [CLUB_ON]);
     await expect(
-      reconcileAdultMemberHostingReview("missing", db),
+      reconcileAdultMemberHostingReview("missing", db, { yearEndMonth: 3 }),
     ).resolves.toMatchObject({ action: "none" });
     expect(update).not.toHaveBeenCalled();
   });
 
   it("opens a PENDING review with the frozen snapshot when the rule trips", async () => {
     const { db, update } = makeDb(bookingRow(), [CLUB_ON]);
-    const outcome = await reconcileAdultMemberHostingReview("booking-1", db);
+    const outcome = await reconcileAdultMemberHostingReview("booking-1", db, { yearEndMonth: 3 });
     expect(outcome.action).toBe("opened");
     const data = update.mock.calls[0][0].data;
     expect(data.adultMemberHostingReviewStatus).toBe(AdminReviewStatus.PENDING);
@@ -277,7 +281,7 @@ describe("hosting review reconciliation (#2364)", () => {
       [CLUB_ON],
     );
     await expect(
-      reconcileAdultMemberHostingReview("booking-1", db),
+      reconcileAdultMemberHostingReview("booking-1", db, { yearEndMonth: 3 }),
     ).resolves.toMatchObject({ action: "none" });
     expect(update).not.toHaveBeenCalled();
   });
@@ -300,7 +304,7 @@ describe("hosting review reconciliation (#2364)", () => {
       }),
       [CLUB_ON],
     );
-    const outcome = await reconcileAdultMemberHostingReview("booking-1", db);
+    const outcome = await reconcileAdultMemberHostingReview("booking-1", db, { yearEndMonth: 3 });
     expect(outcome.action).toBe("cleared");
     const data = update.mock.calls[0][0].data;
     expect(data.adultMemberHostingReviewStatus).toBeNull();
@@ -321,7 +325,7 @@ describe("hosting review reconciliation (#2364)", () => {
       [CLUB_OFF],
     );
     await expect(
-      reconcileAdultMemberHostingReview("booking-1", db),
+      reconcileAdultMemberHostingReview("booking-1", db, { yearEndMonth: 3 }),
     ).resolves.toMatchObject({ action: "cleared" });
     expect(update).toHaveBeenCalled();
   });
@@ -329,7 +333,7 @@ describe("hosting review reconciliation (#2364)", () => {
   it("leaves a decided review alone while the same hazard stands", async () => {
     // Round-trip the real snapshot so the comparison sees identical evidence.
     const first = makeDb(bookingRow(), [CLUB_ON]);
-    await reconcileAdultMemberHostingReview("booking-1", first.db);
+    await reconcileAdultMemberHostingReview("booking-1", first.db, { yearEndMonth: 3 });
     const stored = first.update.mock.calls[0][0].data.adultMemberHostingReview;
 
     const { db, update } = makeDb(
@@ -340,14 +344,14 @@ describe("hosting review reconciliation (#2364)", () => {
       [CLUB_ON],
     );
     await expect(
-      reconcileAdultMemberHostingReview("booking-1", db),
+      reconcileAdultMemberHostingReview("booking-1", db, { yearEndMonth: 3 }),
     ).resolves.toMatchObject({ action: "unchanged" });
     expect(update).not.toHaveBeenCalled();
   });
 
   it("reopens an approved review when a materially different hazard appears", async () => {
     const first = makeDb(bookingRow(), [CLUB_ON]);
-    await reconcileAdultMemberHostingReview("booking-1", first.db);
+    await reconcileAdultMemberHostingReview("booking-1", first.db, { yearEndMonth: 3 });
     const stored = first.update.mock.calls[0][0].data.adultMemberHostingReview;
 
     const { db, update } = makeDb(
@@ -364,7 +368,7 @@ describe("hosting review reconciliation (#2364)", () => {
       }),
       [CLUB_ON],
     );
-    const outcome = await reconcileAdultMemberHostingReview("booking-1", db);
+    const outcome = await reconcileAdultMemberHostingReview("booking-1", db, { yearEndMonth: 3 });
     expect(outcome.action).toBe("reopened");
     const data = update.mock.calls[0][0].data;
     expect(data.adultMemberHostingReviewStatus).toBe(AdminReviewStatus.PENDING);
@@ -381,7 +385,7 @@ describe("hosting review reconciliation (#2364)", () => {
       }),
       [CLUB_ON],
     );
-    const outcome = await reconcileAdultMemberHostingReview("booking-1", db);
+    const outcome = await reconcileAdultMemberHostingReview("booking-1", db, { yearEndMonth: 3 });
     // A status with no snapshot counts as RECORDED, so this is a reopen path,
     // not a first open: there is nothing to compare against, so the safe answer
     // is a fresh decision rather than silently inheriting the old one.
@@ -404,7 +408,7 @@ describe("hosting review reconciliation (#2364)", () => {
     });
     const { db, update } = makeDb(child, [CLUB_ON], [parent]);
     await expect(
-      reconcileAdultMemberHostingReview("child-1", db),
+      reconcileAdultMemberHostingReview("child-1", db, { yearEndMonth: 3 }),
     ).resolves.toMatchObject({ action: "none" });
     expect(update).not.toHaveBeenCalled();
     // Only same-member, live siblings are considered.
@@ -433,14 +437,14 @@ describe("hosting review reconciliation (#2364)", () => {
     });
     const { db, update } = makeDb(parent, [CLUB_ON], [child]);
     await expect(
-      reconcileAdultMemberHostingReview("parent-1", db),
+      reconcileAdultMemberHostingReview("parent-1", db, { yearEndMonth: 3 }),
     ).resolves.toMatchObject({ action: "none" });
     expect(update).not.toHaveBeenCalled();
   });
 
   it("does not borrow anybody when the policy is off — the sibling read is skipped", async () => {
     const { db } = makeDb(bookingRow(), [CLUB_OFF]);
-    await reconcileAdultMemberHostingReview("booking-1", db);
+    await reconcileAdultMemberHostingReview("booking-1", db, { yearEndMonth: 3 });
     expect(db.booking.findMany).not.toHaveBeenCalled();
   });
 
@@ -450,7 +454,7 @@ describe("hosting review reconciliation (#2364)", () => {
     // would silently answer DISABLED at every lodge without its own override,
     // which switches the club's rule off and auto-clears live reviews.
     const { db } = makeDb(bookingRow(), [CLUB_ON]);
-    await reconcileAdultMemberHostingReview("booking-1", db);
+    await reconcileAdultMemberHostingReview("booking-1", db, { yearEndMonth: 3 });
     expect(db.adultMemberHostingPolicy.findMany.mock.calls[0][0].where).toEqual({
       OR: [{ lodgeId: "lodge-1" }, { lodgeId: null }],
     });
@@ -472,7 +476,7 @@ describe("hosting review reconciliation (#2364)", () => {
       [CLUB_ON],
     );
     await expect(
-      reconcileAdultMemberHostingReview("booking-1", pending.db),
+      reconcileAdultMemberHostingReview("booking-1", pending.db, { yearEndMonth: 3 }),
     ).resolves.toMatchObject({ action: "opened" });
 
     // ...and the moment they accept, the review clears with no admin action.
@@ -486,7 +490,7 @@ describe("hosting review reconciliation (#2364)", () => {
       [CLUB_ON],
     );
     await expect(
-      reconcileAdultMemberHostingReview("booking-1", confirmed.db),
+      reconcileAdultMemberHostingReview("booking-1", confirmed.db, { yearEndMonth: 3 }),
     ).resolves.toMatchObject({ action: "none" });
     expect(confirmed.update).not.toHaveBeenCalled();
   });
@@ -508,7 +512,7 @@ describe("persisted read-only hosting evidence (#2376)", () => {
     const { db, update } = makeDb(child, [CLUB_ON], [parent]);
 
     await expect(
-      evaluatePersistedBookingAdultMemberHostingReadOnly("child-1", db),
+      evaluatePersistedBookingAdultMemberHostingReadOnly("child-1", db, { season: { seasonYear: 2026, yearEndMonth: 3 } }),
     ).resolves.toMatchObject({ violation: null });
     expect(update).not.toHaveBeenCalled();
   });
@@ -527,6 +531,7 @@ describe("persisted read-only hosting evidence (#2376)", () => {
     const result = await evaluatePersistedBookingAdultMemberHostingReadOnly(
       "booking-1",
       db,
+      { season: { seasonYear: 2026, yearEndMonth: 3 } },
     );
     expect(result?.violation).toMatchObject({
       reasonCode: "ADULT_MEMBER_HOSTING_REQUIRED",
@@ -581,7 +586,7 @@ describe("split-pair reconciliation (#2364 review finding)", () => {
       splitPair(["2026-07-04"], ["2026-07-04", "2026-07-05"]),
       [CLUB_ON],
     );
-    await reconcileAdultMemberHostingReviewWithSiblings("parent-1", family.db);
+    await reconcileAdultMemberHostingReviewWithSiblings("parent-1", family.db, { yearEndMonth: 3 });
 
     const child = family.rowFor("child-1");
     expect(child.adultMemberHostingReviewStatus).toBe(AdminReviewStatus.PENDING);
@@ -614,7 +619,7 @@ describe("split-pair reconciliation (#2364 review finding)", () => {
       ],
       [CLUB_ON],
     );
-    await reconcileAdultMemberHostingReviewWithSiblings("parent-1", family.db);
+    await reconcileAdultMemberHostingReviewWithSiblings("parent-1", family.db, { yearEndMonth: 3 });
 
     const reconciled = family.rowFor("child-1");
     expect(reconciled.adultMemberHostingReviewStatus).toBeNull();
@@ -628,7 +633,7 @@ describe("split-pair reconciliation (#2364 review finding)", () => {
       splitPair(["2026-07-04"], ["2026-07-04", "2026-07-05"]),
       [CLUB_ON],
     );
-    await reconcileAdultMemberHostingReviewWithSiblings("child-1", family.db);
+    await reconcileAdultMemberHostingReviewWithSiblings("child-1", family.db, { yearEndMonth: 3 });
     expect(family.rowFor("child-1").adultMemberHostingReviewStatus).toBe(
       AdminReviewStatus.PENDING,
     );
@@ -644,6 +649,7 @@ describe("split-pair reconciliation (#2364 review finding)", () => {
       [CLUB_ON],
     );
     await reconcileAdultMemberHostingReviewWithSiblings("parent-1", family.db, {
+      yearEndMonth: 3,
       openedStatus: AdminReviewStatus.APPROVED,
       decision: { reason: "Known to the committee", byMemberId: "admin-9" },
     });
@@ -670,7 +676,7 @@ describe("split-pair reconciliation (#2364 review finding)", () => {
       splitPair(["2026-07-04"], ["2026-07-04", "2026-07-05"]),
       [CLUB_OFF],
     );
-    await reconcileAdultMemberHostingReviewWithSiblings("parent-1", family.db);
+    await reconcileAdultMemberHostingReviewWithSiblings("parent-1", family.db, { yearEndMonth: 3 });
     expect(
       family.siblingFindMany.mock.calls.map(
         (call: unknown[]) => (call[0] as { select: unknown }).select,
@@ -685,7 +691,7 @@ describe("split-pair reconciliation (#2364 review finding)", () => {
       splitPair(["2026-07-04"], ["2026-07-04", "2026-07-05"]),
       [CLUB_ON],
     );
-    await reconcileAdultMemberHostingReviewWithSiblings("parent-1", family.db);
+    await reconcileAdultMemberHostingReviewWithSiblings("parent-1", family.db, { yearEndMonth: 3 });
     // Once for the mutated booking, once for the sibling lookup, once for the
     // sibling's own evaluation — never a third round trip from the sibling.
     //
@@ -724,7 +730,7 @@ describe("split-pair reconciliation (#2364 review finding)", () => {
     await recordAdultMemberHostingReviewForNewBooking("booking-1", approved.db, {
       reason: "Long-standing family friend of the club",
       byMemberId: "admin-9",
-    });
+    }, 3);
     const data = approved.update.mock.calls[0][0].data;
     expect(data.adultMemberHostingReviewStatus).toBe(AdminReviewStatus.APPROVED);
     expect(data.adultMemberHostingReviewReason).toBe(
@@ -734,7 +740,7 @@ describe("split-pair reconciliation (#2364 review finding)", () => {
     expect(data.adultMemberHostingReviewedAt).toBeInstanceOf(Date);
 
     const pending = makeDb(bookingRow(), [CLUB_ON]);
-    await recordAdultMemberHostingReviewForNewBooking("booking-1", pending.db, null);
+    await recordAdultMemberHostingReviewForNewBooking("booking-1", pending.db, null, 3);
     expect(
       pending.update.mock.calls[0][0].data.adultMemberHostingReviewStatus,
     ).toBe(AdminReviewStatus.PENDING);
@@ -744,6 +750,7 @@ describe("split-pair reconciliation (#2364 review finding)", () => {
     const bad = makeDb(bookingRow(), [CLUB_ON]);
     await expect(
       reconcileAdultMemberHostingReview("booking-1", bad.db, {
+        yearEndMonth: 3,
         openedStatus: AdminReviewStatus.APPROVED,
       }),
     ).rejects.toThrow(/explicit decision reason/i);
@@ -780,6 +787,7 @@ describe("split-pair reconciliation (#2364 review finding)", () => {
       "parent-1",
       family.db,
       null,
+      3,
     );
 
     expect(family.rowFor("child-1").adultMemberHostingReviewStatus).toBeNull();
@@ -798,6 +806,7 @@ describe("split-pair reconciliation (#2364 review finding)", () => {
         "parent-1",
         family.db,
         null,
+        3,
       );
       expect(
         family.db.booking.findMany.mock.calls.some(
@@ -1168,21 +1177,20 @@ describe("the read-only form's season basis (#2376)", () => {
     return call?.[1]?.seasonYear;
   }
 
-  it("derives the season from the check-in night when no caller supplies one", async () => {
-    // Unchanged behaviour for every writer: they reach this rule through a gated
-    // request that has already seeded the process-level financial-year cache, so
-    // `seasonYearOfStoredDate(checkIn)` is correct for them. The fixture's check-in is
-    // 4 July 2026, which is season 2026 on the default 31-March year-end.
+  it("derives a writer's season from the check-in night, under the month its caller resolved", async () => {
+    // A writer is handed the year-end month (#5604) and dates the booking's season
+    // from its check-in. The fixture's check-in is 4 July 2026, which is season
+    // 2026 on a 31-March year-end.
     //
-    // ON ITS OWN THIS ASSERTION IS NOT DISCRIMINATING, and the sibling below is why
-    // it needs one. The frozen clock is 1 July 2026, also season 2026, so an
+    // ON ITS OWN THIS ASSERTION IS NOT DISCRIMINATING, and the siblings below are
+    // why it needs them. The frozen clock is 1 July 2026, also season 2026, so an
     // implementation that answered from "now" instead of from the booking would pass
     // here. That is not hypothetical: the retired `getSeasonYear(date = new Date())`
     // silently substituted "now" whenever a caller handed it an absent `checkIn`, and
     // four reuse-path doubles in `booking-request.test.ts` were doing exactly that
     // with nothing failing (#2870, correctness review).
     const { db } = makeDb(bookingRow(), [CLUB_ON]);
-    await evaluatePersistedBookingAdultMemberHostingReadOnly("booking-1", db);
+    await reconcileAdultMemberHostingReview("booking-1", db, { yearEndMonth: 3 });
     expect(seasonAsked()).toBe(2026);
   });
 
@@ -1204,8 +1212,33 @@ describe("the read-only form's season basis (#2376)", () => {
       }),
       [CLUB_ON],
     );
-    await evaluatePersistedBookingAdultMemberHostingReadOnly("booking-1", db);
+    await reconcileAdultMemberHostingReview("booking-1", db, { yearEndMonth: 3 });
     expect(seasonAsked()).toBe(2025);
+  });
+
+  it("dates a June club's season from the month it was handed, never the cold March cache (#5604)", async () => {
+    // A cron or worker that has resolved nothing holds March in the process cache.
+    // A 30 June 2026 check-in is season 2026 under March but the LAST night of
+    // season 2025 under a 30 June year-end, so a writer that fell back to the cache
+    // would judge this club's hosts against the wrong season's subscriptions.
+    setFinancialYearEndMonth(3);
+    try {
+      const { db } = makeDb(
+        bookingRow({
+          checkIn: new Date("2026-06-30T00:00:00.000Z"),
+          checkOut: new Date("2026-07-01T00:00:00.000Z"),
+          guests: [guest("g1", ["2026-06-30"])],
+        }),
+        [CLUB_ON],
+      );
+      await reconcileAdultMemberHostingReview("booking-1", db, { yearEndMonth: 6 });
+      expect(seasonAsked()).toBe(2025);
+      const call = subscriptionBridge.loadUnpaidSubscriptionMemberIds.mock
+        .calls[0] as unknown as [unknown, { yearEndMonth?: number }] | undefined;
+      expect(call?.[1]?.yearEndMonth).toBe(6);
+    } finally {
+      setFinancialYearEndMonth(DEFAULT_FINANCIAL_YEAR_END_MONTH);
+    }
   });
 
   it("leaves the sibling read UNBOUNDED when no ceiling is supplied", async () => {
@@ -1213,7 +1246,7 @@ describe("the read-only form's season basis (#2376)", () => {
     // to see every sibling that could cover a night, so a silent `take` here would
     // change the rule rather than the answer's confidence.
     const { db } = makeDb(bookingRow(), [CLUB_ON]);
-    await evaluatePersistedBookingAdultMemberHostingReadOnly("booking-1", db);
+    await evaluatePersistedBookingAdultMemberHostingReadOnly("booking-1", db, { season: { seasonYear: 2026, yearEndMonth: 3 } });
     const args = db.booking.findMany.mock.calls[0]?.[0] as Record<string, unknown>;
     expect(args.take).toBeUndefined();
     expect(args.orderBy).toBeUndefined();
@@ -1225,6 +1258,7 @@ describe("the read-only form's season basis (#2376)", () => {
     // reproducibly.
     const { db } = makeDb(bookingRow(), [CLUB_ON]);
     await evaluatePersistedBookingAdultMemberHostingReadOnly("booking-1", db, {
+      season: { seasonYear: 2026, yearEndMonth: 3 },
       siblingCeiling: 3,
     });
     const args = db.booking.findMany.mock.calls[0]?.[0] as Record<string, unknown>;
@@ -1241,6 +1275,7 @@ describe("the read-only form's season basis (#2376)", () => {
     const { db } = makeDb(bookingRow(), [CLUB_ON], siblings);
     await expect(
       evaluatePersistedBookingAdultMemberHostingReadOnly("booking-1", db, {
+        season: { seasonYear: 2026, yearEndMonth: 3 },
         siblingCeiling: 3,
       }),
     ).rejects.toThrow(/refusing an inconclusive answer/);
@@ -1252,6 +1287,7 @@ describe("the read-only form's season basis (#2376)", () => {
     // answer for an enforcing club after one transient failure.
     const { db } = makeDb(bookingRow(), [CLUB_ON]);
     await evaluatePersistedBookingAdultMemberHostingReadOnly("booking-1", db, {
+      season: { seasonYear: 2026, yearEndMonth: 3 },
       subscriptionLockoutMode: "NON_MEMBER_PRICING",
     });
     const call = subscriptionBridge.loadUnpaidSubscriptionMemberIds.mock
@@ -1261,7 +1297,7 @@ describe("the read-only form's season basis (#2376)", () => {
 
   it("leaves the mode absent when no caller supplies one, so the bridge peeks as before", async () => {
     const { db } = makeDb(bookingRow(), [CLUB_ON]);
-    await evaluatePersistedBookingAdultMemberHostingReadOnly("booking-1", db);
+    await evaluatePersistedBookingAdultMemberHostingReadOnly("booking-1", db, { season: { seasonYear: 2026, yearEndMonth: 3 } });
     const call = subscriptionBridge.loadUnpaidSubscriptionMemberIds.mock
       .calls[0] as unknown as [unknown, { mode?: string }] | undefined;
     expect(call?.[1]?.mode).toBeUndefined();

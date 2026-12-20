@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   sendEmail: vi.fn(),
   warn: vi.fn(),
   error: vi.fn(),
+  yearEndMonth: vi.fn(),
 }));
 
 vi.mock("@/lib/adult-member-hosting-coverage-queue", () => ({
@@ -89,6 +90,12 @@ vi.mock("@/lib/logger", () => ({
 
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
+// #5604: the drain resolves the club's year-end once per run, outside every
+// item's transaction. A June club, so a reconcile handed the cache's March fails.
+vi.mock("@/lib/financial-year-server", () => ({
+  clubFinancialYearEndMonth: mocks.yearEndMonth,
+}));
+
 import {
   drainHostingCoverageReevaluations,
   settleHostingCoverageAfterCommit,
@@ -141,6 +148,7 @@ function makeCommitDb(booking: { memberId: string; lodgeId: string } | null) {
 describe("hosting coverage drain claim fences (#2596)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.yearEndMonth.mockResolvedValue(6);
     mocks.claim.mockReset();
     mocks.claim.mockResolvedValueOnce([{ ...CLAIMED_ITEM }]).mockResolvedValue([]);
     mocks.complete.mockResolvedValue(true);
@@ -315,6 +323,7 @@ describe("hosting coverage drain claim fences (#2596)", () => {
         cause: "SYSTEM_CHANGE",
         actorMemberId: "actor-master-2",
         reason: null,
+        yearEndMonth: 6,
       },
       expect.anything(),
     );
@@ -360,6 +369,7 @@ describe("hosting coverage drain claim fences (#2596)", () => {
         cause: "OWNER_DECLINED_LINKED_MOVE",
         actorMemberId: "owner-1",
         reason: "The member was asked whether to move this booking",
+        yearEndMonth: 6,
       },
       expect.anything(),
     );
@@ -372,6 +382,7 @@ describe("hosting coverage drain claim fences (#2596)", () => {
         cause: "SYSTEM_CHANGE",
         actorMemberId: "owner-1",
         reason: null,
+        yearEndMonth: 6,
       },
       expect.anything(),
     );
@@ -411,6 +422,7 @@ describe("hosting coverage drain claim fences (#2596)", () => {
         cause: "OFFICER_OVERRIDE",
         actorMemberId: "officer-1",
         reason: "Approved after speaking with the family",
+        yearEndMonth: 6,
       },
       expect.anything(),
     );
@@ -488,6 +500,7 @@ describe("hosting coverage drain claim fences (#2596)", () => {
         cause: "SYSTEM_CHANGE",
         actorMemberId: "owner-1",
         reason: null,
+        yearEndMonth: 6,
       },
       expect.anything(),
     );
@@ -578,6 +591,38 @@ describe("hosting coverage drain claim fences (#2596)", () => {
       }),
       expect.anything(),
     );
+  });
+
+  it("resolves the year-end once per drain, outside the items, and not for an empty queue (#5604)", async () => {
+    // A cold worker's process cache says March. The drain must hand every item
+    // the club's RESOLVED month, resolve it once for the run rather than per row,
+    // and pay nothing for it when there is no work.
+    mocks.claim.mockReset();
+    mocks.claim.mockResolvedValue([]);
+    await drainHostingCoverageReevaluations({}, makeDb());
+    expect(mocks.yearEndMonth).not.toHaveBeenCalled();
+
+    const first = { ...CLAIMED_ITEM, sourceBookingId: "source-1" };
+    const second = { ...CLAIMED_ITEM, id: "queue-2", sourceBookingId: "source-2" };
+    mocks.claim.mockReset();
+    mocks.claim
+      .mockResolvedValueOnce([first])
+      .mockResolvedValueOnce([second])
+      .mockResolvedValue([]);
+    mocks.loadClaimed.mockImplementation(async (claim: { id: string }) =>
+      claim.id === second.id ? second : first,
+    );
+    mocks.loadPolicy.mockResolvedValue({ hostScopes: { sameBookingOwner: false } });
+    mocks.reconcile.mockResolvedValue({ action: "none" });
+
+    const result = await drainHostingCoverageReevaluations({}, makeDb());
+
+    expect(result).toMatchObject({ claimed: 2, processed: 2 });
+    expect(mocks.yearEndMonth).toHaveBeenCalledTimes(1);
+    expect(mocks.reconcile).toHaveBeenCalledTimes(2);
+    for (const [params] of mocks.reconcile.mock.calls) {
+      expect(params).toMatchObject({ yearEndMonth: 6 });
+    }
   });
 
   it("reconciles exactly an active scope-off source without calling the fan-out or cancelling it", async () => {

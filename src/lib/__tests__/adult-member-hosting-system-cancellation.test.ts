@@ -51,9 +51,11 @@ describe("reconcileHostingReviewForSystemCancellation", () => {
     // computes an empty dependent list for a terminal source — so the fallback
     // recorded nothing whatsoever. `REVIEW_ONLY` travels into the sibling loop by
     // design, which removes the refusal at its only throw site instead.
-    await reconcileHostingReviewForSystemCancellation("booking-1", tx);
+    await reconcileHostingReviewForSystemCancellation("booking-1", tx, 6);
 
+    // #5604: and the year-end month the caller resolved, verbatim.
     expect(mocks.reconcileWithSiblings).toHaveBeenCalledWith("booking-1", tx, {
+      yearEndMonth: 6,
       enforcement: "REVIEW_ONLY",
     });
   });
@@ -66,11 +68,11 @@ describe("reconcileHostingReviewForSystemCancellation", () => {
     // `resolveDependentDisposition` has no actor member id it could promote to
     // `BLOCK`. Passing the actor helper here would either refuse the cancellation
     // or ask an officer for a confirmation nobody is present to give.
-    await reconcileHostingReviewForSystemCancellation("booking-1", tx);
+    await reconcileHostingReviewForSystemCancellation("booking-1", tx, 3);
 
     const call = mocks.reconcileWithSiblings.mock.calls[0];
     expect(call?.[1]).toBe(tx);
-    expect(Object.keys(call?.[2] as object)).toEqual(["enforcement"]);
+    expect(Object.keys(call?.[2] as object)).toEqual(["yearEndMonth", "enforcement"]);
   });
 
   it("re-throws a participant retry rather than swallowing it", async () => {
@@ -82,7 +84,7 @@ describe("reconcileHostingReviewForSystemCancellation", () => {
     mocks.reconcileWithSiblings.mockRejectedValue(retry);
 
     await expect(
-      reconcileHostingReviewForSystemCancellation("booking-1", tx),
+      reconcileHostingReviewForSystemCancellation("booking-1", tx, 3),
     ).rejects.toBe(retry);
   });
 
@@ -94,7 +96,7 @@ describe("reconcileHostingReviewForSystemCancellation", () => {
     mocks.reconcileWithSiblings.mockRejectedValue(boom);
 
     await expect(
-      reconcileHostingReviewForSystemCancellation("booking-1", tx),
+      reconcileHostingReviewForSystemCancellation("booking-1", tx, 3),
     ).rejects.toBe(boom);
   });
 });

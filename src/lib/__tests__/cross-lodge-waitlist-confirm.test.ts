@@ -51,6 +51,13 @@ const txClient = {
   groupDiscountSetting: { findUnique: mocks.groupDiscountFindUnique },
 };
 
+// #5604: a June club. The process cache is never seeded, so it still says
+// March; the month resolved before the transaction is what hosting must get.
+vi.mock("@/lib/financial-year-server", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/financial-year-server")>()),
+  clubFinancialYearEndMonth: vi.fn(async () => 6),
+  refreshFinancialYearConfig: vi.fn(async () => 6),
+}));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     $transaction: mocks.transaction,
@@ -872,6 +879,7 @@ describe("confirmCrossLodgeWaitlistOffer paid-up-adult requirement (#2543)", () 
     expect(mocks.reconcileHostingForSystemCancellation).toHaveBeenCalledWith(
       "new-booking",
       expect.anything(),
+      6,
     );
     expect(mocks.settleHostingCoverage).toHaveBeenCalledWith({
       bookingId: "new-booking",
