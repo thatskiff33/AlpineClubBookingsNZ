@@ -102,7 +102,7 @@ export async function sendAdminPaymentFailureAlert(data: {
  * money movement should not be silenceable and the recipient set must not be able
  * to be silently empty. `sendUnmuteableAdminAlert` owns both halves.
  *
- * STILL EXACTLY ONE NOTIFICATION FOR THE EVENT (`INV-ADDPAY-037`). This is not an
+ * STILL EXACTLY ONE NOTIFICATION FOR THE EVENT (`INV-ADDPAY-062`). This is not an
  * addition — the webhook's single `sendAdminPaymentFailureAlert` call became this
  * single call. Nothing else mails on this path, and no badge or digest changed.
  *
@@ -177,13 +177,13 @@ export async function sendAdminLateCaptureAutoRefundAlert(data: {
  * selects the direction.
  *
  * SAME AUDIENCE, SAME UNMUTEABLE DELIVERY, SAME AUDIENCE REASONING as its sibling
- * (`INV-ADDPAY-038`): whoever can EDIT finance, through
+ * (`INV-ADDPAY-065`): whoever can EDIT finance, through
  * `sendUnmuteableAdminAlert`, so neither the per-member `adminPaymentFailure`
  * checkbox nor the club-wide delivery mode can silence it. If anything the case for
  * locking it is stronger — this is the one mail on the path that says money may
  * have left the club twice.
  *
- * STILL ONE NOTIFICATION PER EVENT (`INV-ADDPAY-037`). This alert REPLACES the
+ * STILL ONE NOTIFICATION PER EVENT (`INV-ADDPAY-062`). This alert REPLACES the
  * auto-refund alert whenever it fires; the caller in
  * `cancelled-booking-late-capture.ts` sends exactly one of the two and never both.
  */

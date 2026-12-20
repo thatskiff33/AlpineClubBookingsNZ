@@ -756,6 +756,7 @@ Prefix `INV-ADDPAY`.
 | --- | --- |
 | `INV-ADDPAY-001` | Who is owed an additional payment: booking status and amount together |
 | `INV-ADDPAY-023` | A retired obligation is uncollectable; a superseded intent is cancelled at mint |
+| `INV-ADDPAY-054` | Cancel-at-mint guarantees are best-effort; retired-intent refunds are announced once |
 | `INV-ADDPAY-024` | Two reminders per edit obligation; the chase stops at check-out |
 | `INV-ADDPAY-025` | Nothing before the cron cutover is chased; read failures send nothing |
 | `INV-ADDPAY-026` | Guarded stamps claim before each send, fenced to the current episode |
@@ -778,6 +779,7 @@ Prefix `INV-ADDPAY`.
 | `INV-ADDPAY-015` | Refundable base is capped by booking worth, never the payment mirror |
 | `INV-ADDPAY-016` | A credit-settled reduction allocates against captured transactions in the same transaction |
 | `INV-ADDPAY-017` | Net-positive mixed edits bill one supplementary Xero invoice; repair uses evidence |
+| `INV-ADDPAY-055` | Credit-note repair sizes by stored evidence; captured money goes manual |
 | `INV-ADDPAY-018` | A cancellation's card-refund debt is durable before any external call |
 | `INV-ADDPAY-019` | Xero contact resolution makes every provider call outside any database transaction |
 | `INV-ADDPAY-020` | Stepped Stripe refunds settle as per-delta credit notes summing exactly |
@@ -788,11 +790,24 @@ Prefix `INV-ADDPAY`.
 | `INV-ADDPAY-032` | Superseded by `INV-ADDPAY-035`/`INV-ADDPAY-036`: two writes stay reachable on a soft-deleted booking |
 | `INV-ADDPAY-033` | Superseded by `INV-ADDPAY-034`: two unguarded GETs served a deleted booking's data |
 | `INV-ADDPAY-034` | One shared "cancelled or removed" sentence for surfaces that explain |
+| `INV-ADDPAY-056` | Removed-booking sentence: no names, status 404, refund-request carries both bodies |
 | `INV-ADDPAY-035` | Soft-deleted bookings take no member-guest consent answer, from any role |
 | `INV-ADDPAY-036` | Modification payments captured on deleted bookings are queued for a human |
+| `INV-ADDPAY-057` | Deleted-booking task raise is refund-fenced; deletion cancels in-flight intents |
+| `INV-ADDPAY-058` | Webhook auto-refund and confirm-route task never pay the member twice |
 | `INV-ADDPAY-037` | Auto-refund leaves DISMISSED task — #2773 orchestrator decision; owner has not ruled; `INV-ADDPAY-039` |
+| `INV-ADDPAY-059` | Auto-refund record: four frozen reasons, one DISMISSED row per capture |
+| `INV-ADDPAY-060` | Auto-refund record writer takes lock(1) with a 5s/10s budget |
+| `INV-ADDPAY-061` | Two record exceptions; hand-resolved one is orchestrator decision; owner has not ruled |
+| `INV-ADDPAY-062` | One notification per late-capture event; never build a second |
+| `INV-ADDPAY-063` | Payments page shows thirty days of automatic late-capture refunds, read-only |
+| `INV-ADDPAY-064` | One shared filter and pinned note prefix define auto-refund rows |
 | `INV-ADDPAY-038` | Unmutable alert names population — #2773 orchestrator decision; owner has not ruled; `INV-ADDPAY-039` |
+| `INV-ADDPAY-065` | Late-capture alert delivery is locked and never silently unaddressed |
 | `INV-ADDPAY-039` | Hand-refunded late capture never refunded again — orchestrator decision; owner has not ruled |
+| `INV-ADDPAY-066` | How to reverse the hand-back fence — orchestrator decision; owner has not ruled |
+| `INV-ADDPAY-067` | Only COMPLETED blocks the refund — orchestrator decision; owner has not ruled |
+| `INV-ADDPAY-068` | Hand-back race is detected and alerted — orchestrator decision; owner has not ruled |
 | `INV-ADDPAY-040` | An unpaid review-raised request can be withdrawn; withdrawal retires every instrument, durably |
 | `INV-ADDPAY-041` | A voided refund note is never re-adopted or replayed by Xero |
 | `INV-ADDPAY-042` | A voided bank-transfer refund note is undone once, then asked once |
@@ -1079,6 +1094,7 @@ headings the index keeps verbatim.
 | `INV-CONFIG-007` | One GST schedule, dated periods; Xero and the journal resolve it |
 | `INV-CONFIG-008` | Tax categories map to the club's own Xero rates; none hard-coded |
 | `INV-CONFIG-009` | One chosen liability rule for billing and access; NOT_CHOSEN changes nobody |
+| `INV-CONFIG-010` | A goodwill line on an expense account carries Sales tax on expenses |
 
 ## Single Source Of Truth
 

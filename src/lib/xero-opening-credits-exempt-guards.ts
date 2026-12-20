@@ -19,8 +19,9 @@ import {
   openingCreditsAccountConflicts,
   registeredNowOrLater,
 } from "@/lib/xero-tax-category-prerequisites";
+import { readCategoryPrerequisiteProblem } from "@/lib/xero-tax-category-prerequisite-read";
+import { mappingRowsAfterSave } from "@/lib/xero-goodwill-expense-guards";
 import type { XeroTaxRateOption } from "@/lib/xero-tax-rate-options";
-import { readXeroTaxRatesForMappings, XeroTaxRatesOrganisationMismatchError } from "@/lib/xero-tax-rates";
 
 /**
  * WHAT THE SETTINGS SCREENS REFUSE SO THE EXEMPT LINE CAN ALWAYS BE SENT
@@ -109,48 +110,7 @@ export function openingCreditsSharedAccountSaveProblem(
   stored: readonly MappingCodeRow[],
   updates: Readonly<Record<string, { code?: string | null } | undefined>>,
 ): string | null {
-  return openingCreditsSharedAccountProblem(codesAfterSave(stored, updates));
-}
-
-/** The stored codes as they would read once `updates` is saved over them. */
-function codesAfterSave(
-  stored: readonly MappingCodeRow[],
-  updates: Readonly<Record<string, { code?: string | null } | undefined>>,
-): MappingCodeRow[] {
-  const codes = new Map(stored.map((row) => [row.key, row.code]));
-  for (const [key, update] of Object.entries(updates)) {
-    if (update?.code !== undefined) codes.set(key, update.code);
-  }
-  return [...codes].map(([key, code]) => ({ key, code }));
-}
-
-/**
- * `exemptPrerequisiteProblem` over what is stored now. Xero's rates are read
- * fresh, and only when they are needed. `ratesUnreadable` says the problem is
- * that Xero could not be asked, or was reconnected to another organisation
- * during the save (#5368), which a retry may cure.
- */
-async function readExemptPrerequisiteProblem(): Promise<{ problem: string | null; ratesUnreadable: boolean }> {
-  const [schedule, zone, mappings] = await Promise.all([
-    loadClubTaxSchedule(prisma),
-    readClubTimeZoneOutsideRequest(),
-    loadXeroTaxCategoryMappings(),
-  ]);
-  const today = clubToday(zone);
-  const exemptTaxType = mappedTaxTypeFor(mappings, "EXEMPT");
-  let rates: XeroTaxRateOption[] | null = null;
-  let ratesUnreadable = false;
-  const { tenantId } = mappings;
-  if (exemptTaxType !== null && tenantId !== null && registeredNowOrLater(schedule, today)) {
-    try {
-      // #5368: judged only against the mapping's own organisation.
-      rates = await readXeroTaxRatesForMappings({ tenantId }, { fresh: true });
-    } catch (error) {
-      if (error instanceof XeroTaxRatesOrganisationMismatchError) return { problem: EXEMPT_CHECK_RECONNECTED, ratesUnreadable: true };
-      ratesUnreadable = true;
-    }
-  }
-  return { problem: exemptPrerequisiteProblem({ schedule, today, exemptTaxType, rates }), ratesUnreadable };
+  return openingCreditsSharedAccountProblem(mappingRowsAfterSave(stored, updates));
 }
 
 /** Whether the codes as they would read set the Opening Credits account, or change it. */
@@ -187,22 +147,19 @@ export async function openingCreditsMappingSaveRefusal({
   stored: readonly MappingCodeRow[];
   updates: Readonly<Record<string, { code?: string | null } | undefined>>;
 }): Promise<OpeningCreditsSaveRefusal | null> {
-  const after = codesAfterSave(stored, updates);
+  const after = mappingRowsAfterSave(stored, updates);
   const shared = openingCreditsSharedAccountProblem(after);
   if (shared) return { message: shared, retryable: false };
 
   if (!setsOrChangesOpeningCredits(stored, after)) return null;
   // Named, because the screen saves every mapping at once: the officer must be
   // told which one was refused. The save refuses before its first write.
-  const { problem, ratesUnreadable } = await readExemptPrerequisiteProblem();
+  const { problem, ratesUnreadable } = await readCategoryPrerequisiteProblem("EXEMPT");
   if (problem === null) return null;
   return { message: `${OPENING_CREDITS_NEEDS_EXEMPT} ${problem} Nothing was saved.`, retryable: ratesUnreadable };
 }
 
 const OPENING_CREDITS_NEEDS_EXEMPT = "Opening Credits needs the Exempt tax category.";
-// #5368: a reconnect between the mapping read and the rates read; a retry after a reload can pass.
-const EXEMPT_CHECK_RECONNECTED =
-  "Xero was reconnected to a different organisation while this was being saved, so the Exempt tax category cannot be checked. Reload the page and try again.";
 
 /**
  * What a card booking does where another booking's spent opening credit waits

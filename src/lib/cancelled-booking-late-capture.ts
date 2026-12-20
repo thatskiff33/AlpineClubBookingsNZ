@@ -358,7 +358,7 @@ export type LateCaptureRecordOutcome = {
  * record of this capture, and a second row for one capture is the property every
  * lookup in `deleted-booking-modification-payment.ts` exists to protect.
  *
- * STILL EXACTLY ONE NOTIFICATION FOR THE EVENT (`INV-ADDPAY-037`). This alert
+ * STILL EXACTLY ONE NOTIFICATION FOR THE EVENT (`INV-ADDPAY-062`). This alert
  * REPLACES the auto-refund alert on this path: the caller returns immediately
  * after it, so the two are mutually exclusive. Nothing was refunded, so a Stripe
  * REDELIVERY of the same event reaches the fence again and re-sends it; that is
@@ -507,7 +507,7 @@ async function resolveLateCaptureBookingDeleted(capture: {
  * site: the caller decides what a lost record means. The catch writes
  * `booking.payment.auto_refund_record_failed` at `severity: "critical"` — the one
  * surface a lost record appears on until it is written, and the surface the
- * finance card itself names as permanent. This is `INV-ADDPAY-037`'s second named
+ * finance card itself names as permanent. This is `INV-ADDPAY-061`'s second named
  * exception; removing it or downgrading it to a log line breaks the rule. Since
  * #4149 the webhook's epilogue (`finishAutomaticLateCaptureRefund`) still writes
  * the refund entry and sends the alert on `recorded: false`, then answers 500: a
@@ -522,7 +522,7 @@ async function resolveLateCaptureBookingDeleted(capture: {
  * escalated — no allocation exists, nothing was paid twice, and the only
  * consequence is that the refund reaches no finance card — the carve-out #2774 D1
  * keeps (the orchestrator's call, not the owner's), reported at WARN by the record
- * writer and named in `INV-ADDPAY-037` and the card copy.
+ * writer and named in `INV-ADDPAY-061` and the card copy.
  *
  * A RECORD-WRITE FAILURE REPORTS NO CONFLICT, and that is honest rather than
  * convenient: the writer is the only thing that reads the row's status, so when it
@@ -584,7 +584,7 @@ export async function recordAutomaticLateCaptureRefund(
 }
 
 /**
- * The ONE notification for a late capture the webhook refunded (`INV-ADDPAY-037`).
+ * The ONE notification for a late capture the webhook refunded (`INV-ADDPAY-062`).
  * Fire-and-forget from the caller: webhooks stay non-blocking and the durable
  * records are the row and the audit entries.
  *

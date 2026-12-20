@@ -22,7 +22,8 @@ registered in the PR were added. Entries compacted under #4990 are the
 exception: each keeps the rule, the code that enforces it and a link, and the
 passages removed from it are archived as comments on the deciding issue it
 cites. Do not restore that text; [`WORD_BUDGETS.md`](WORD_BUDGETS.md) holds each
-entry to its length.
+entry to its length. `INV-ADDPAY-054` to `INV-ADDPAY-068` are splits made on
+20 Dec 2026 under [`SCHEME.md`](SCHEME.md) §1.4.
 
 ## Additional-payment chasing (#2350), request holds and refund settlement
 
@@ -70,24 +71,31 @@ admin surface showed one. These rules now hold:
   PaymentIntent queues every other outstanding one on that payment for
   cancellation, a declined one included (#4422).
 
-  All three of these are required. The cancellation is attempted SYNCHRONOUSLY
-  at mint, before the new client secret is returned. The secret route returns
-  the INTENT'S own amount and id, so the figure a member reads and the intent
-  the button confirms cannot come from different places. And `<Elements>` is
-  keyed on the client secret.
+  The guarantees behind the cancellation at mint, and how a refund of a
+  retired intent's capture is announced: `INV-ADDPAY-054`.
 
-  **"Cancelled at mint" is BEST-EFFORT, and the queued operation is the durable
-  guarantee**, including for a provider failure. When the recovery row is not
-  claimable, the retired intent stays confirmable until the cron reaches it, and
-  a capture in that window is caught by the compensating refund below, not
-  prevented. Every declined immediate attempt is logged with the intent it left
-  live.
+### INV-ADDPAY-054
 
-  A refund of a capture on a retired intent is announced once per recovery row
-  (#4690): a `booking.payment.superseded_payment_refunded` audit row, a REFUNDED
-  `BookingEvent` (discriminated so the cancellation narrative never reads it as
-  a settlement clause), an email naming what came back and what is still
-  owing, and an admin alert ([INV-PAY-047]).
+Split from INV-ADDPAY-023 (20 Dec 2026).
+
+All three of these are required. The cancellation is attempted SYNCHRONOUSLY
+at mint, before the new client secret is returned. The secret route returns
+the INTENT'S own amount and id, so the figure a member reads and the intent
+the button confirms cannot come from different places. And `<Elements>` is
+keyed on the client secret.
+
+**"Cancelled at mint" is BEST-EFFORT, and the queued operation is the durable
+guarantee**, including for a provider failure. When the recovery row is not
+claimable, the retired intent stays confirmable until the cron reaches it, and
+a capture in that window is caught by the compensating refund below, not
+prevented. Every declined immediate attempt is logged with the intent it left
+live.
+
+A refund of a capture on a retired intent is announced once per recovery row
+(#4690): a `booking.payment.superseded_payment_refunded` audit row, a REFUNDED
+`BookingEvent` (discriminated so the cancellation narrative never reads it as
+a settlement clause), an email naming what came back and what is still
+owing, and an admin alert ([INV-PAY-047]).
 
 ### INV-ADDPAY-024
 
@@ -532,6 +540,19 @@ rather than gross-bill the fee. The booking-vs-Xero repair pass applies the
 same rule: it verifies supplementary invoices against the modification net and
 queues missing ones with the signed components.
 
+On the credit-note side the repair pass sizes by stored evidence
+(`INV-ADDPAY-055`). The manual retry stack replays the operation's STORED
+amounts first (#1354), so the retry stays deduplicable, keeps a policy-limited
+credit-note settlement, and keeps the enqueue-time `queueType` that tells an
+unapplied account-credit note from an invoice-applied one. Only fully-legacy
+rows fall back to the signed modification record — a rebuilt supplementary
+invoice keeps its reduction and a rebuilt credit note refunds the absolute net,
+never the absolute price component alone.
+
+### INV-ADDPAY-055
+
+Split from INV-ADDPAY-017 (20 Dec 2026).
+
 On the credit-note side the repair pass sizes by STORED evidence (#1427):
 abs(net) is only an upper bound. Queue actions and the amount-evidence
 expectation prefer the resolved note's own enqueue payload (oldest-first;
@@ -542,25 +563,19 @@ resort) a bare legacy payload. Operation evidence, object resolution, and
 blocking detection are all discriminated by the queue-type hint: the immutable
 `queueType` COLUMN (#1347), then the payload's own name, then the
 correlation-key segment. An account-credit-note op beside the invoice-applied
-note (same entityType/operationType) therefore never sizes, resolves as,
-blocks, or pollutes the mismatch evidence of the invoice-applied note. A
-net-negative modification positively settled by an account credit note (link
-role or executed op hint) is complete as-is and produces no finding. A stored
-amount outside (0, abs(net)] is ignored as inconsistent, so an over-sized note
-still flags against abs(net); a wrongly-enqueued amount INSIDE the range reads
-as the app's recorded decision and reports clean. When no stored evidence
-exists and the payment has captured money (by aggregate status or a captured
-transaction row), BOTH the missing-note queue and the missing-allocation queue
-become manual-review findings instead of auto-applying abs(net), which stays
-only for the no-captured-payment case (#1015). A live-but-not-retryable
-credit-note or allocation operation surfaces as blocked rather than silence (a
-FAILED-unretryable one says so, not "pending"). The manual retry stack replays
-the operation's STORED amounts first (#1354), so the retry stays deduplicable,
-keeps a policy-limited credit-note settlement, and keeps the enqueue-time
-`queueType` that tells an unapplied account-credit note from an invoice-applied
-one. Only fully-legacy rows fall back to the signed modification record
-— a rebuilt supplementary invoice keeps its reduction and a rebuilt credit note
-refunds the absolute net, never the absolute price component alone.
+note (same entityType/operationType) therefore never sizes, resolves as, blocks,
+or pollutes the mismatch evidence of the invoice-applied note. A net-negative
+modification positively settled by an account credit note (link role or executed
+op hint) is complete as-is and produces no finding. A stored amount outside (0,
+abs(net)] is ignored as inconsistent, so an over-sized note still flags against
+abs(net); a wrongly-enqueued amount INSIDE the range reads as the app's recorded
+decision and reports clean. When no stored evidence exists and the payment has
+captured money (by aggregate status or a captured transaction row), BOTH the
+missing-note queue and the missing-allocation queue become manual-review
+findings instead of auto-applying abs(net), which stays only for the
+no-captured-payment case (#1015). A live-but-not-retryable credit-note or
+allocation operation surfaces as blocked rather than silence (a
+FAILED-unretryable one says so, not "pending").
 
 ### INV-ADDPAY-018
 
@@ -789,6 +804,13 @@ somebody already entitled to the record sees it (the guest, an accepted
 delegate for them, the owner, or on the APIs an admin). The ordering half has
 no exception.
 
+What the sentence may carry, its status code, and a route with both bodies:
+`INV-ADDPAY-056`.
+
+### INV-ADDPAY-056
+
+Split from INV-ADDPAY-034 (20 Dec 2026).
+
 **The sentence never carries who deleted the booking, nor the booking owner's
 name.**
 
@@ -857,6 +879,19 @@ second bullet of `INV-ADDPAY-032`). Every obligation below is the rule:
   raise failure is logged loudly and never turned into a 500: the money IS
   recorded, and a retry takes the already-captured early return and never
   reaches the raise again.
+
+The raise's refund fence and the deletion path: `INV-ADDPAY-057`. The
+older webhook refund and the orderings that must not pay twice:
+`INV-ADDPAY-058`.
+
+History and rejected alternatives: #2700 (and #2760, #1350).
+
+### INV-ADDPAY-057
+
+Split from INV-ADDPAY-036 (20 Dec 2026).
+
+Two more obligations of `INV-ADDPAY-036`'s rule:
+
 - **The raise is fenced against a refund that already happened**, under the same
   `pg_advisory_xact_lock(1)`: it re-reads the transaction row and skips when
   nothing is held: `refundedAmountCents` covers the capture, or the status is
@@ -870,13 +905,18 @@ second bullet of `INV-ADDPAY-032`). Every obligation below is the rule:
   so no Stripe round trip happens while the global lock is held. It never
   throws, and it marks the local transaction FAILED **only** when Stripe
   confirms the cancel (on `canceled: false` the intent may have succeeded). This
-  makes the race **rare**, not impossible; the residue is what the task above
-  exists for. A cancellation that FAILS is **audited**, not only logged
+  makes capture after deletion **rare**, not impossible; `INV-ADDPAY-036`'s
+  OPEN `ManualRefundTask` covers that race. A cancellation that FAILS is
+  **audited**, not only logged
   (`booking.delete.payment_intent_cancel.failed`, `outcome: "failure"`,
   category `payment`).
 
-**No automatic refund from this path. But a refund can still happen, from a
-DIFFERENT and older path.** Since #1350 the Stripe webhook routes an additional
+### INV-ADDPAY-058
+
+Split from INV-ADDPAY-036 (20 Dec 2026).
+
+**No automatic refund from `confirm-modification-payment`. A DIFFERENT and older
+path can still refund: the Stripe webhook.** Since #1350 it routes an additional
 payment captured on a `CANCELLED` booking through
 `handleCancelledBookingAdditionalPaymentSucceeded`, which refunds it in full
 automatically, and by the first clause of `INV-ADDPAY-030` a soft-deleted
@@ -893,13 +933,12 @@ booking is always `CANCELLED`. The two orderings must not pay the member twice:
   `completedByMemberId` stays null.
 - **Interleaved** — the webhook completes entirely inside the confirm route's
   own Stripe round trip, so neither guard above fires; the raise's own refund
-  fence covers it, which is why that fence sits inside the lock.
+  fence (`INV-ADDPAY-057`) covers it, which is why that fence sits inside the
+  lock.
 
 Closing a task whose subject is already resolved, or writing an
 already-`DISMISSED` row, moves no money, so neither contradicts the
 no-automatic-refund rule.
-
-History and rejected alternatives: #2700 (and #2760, #1350).
 
 ### INV-ADDPAY-037
 
@@ -921,21 +960,81 @@ re-read, one alert decision. The writer,
 populations: a booking the club deleted, and one cancelled but still on file.
 Only the confirm-modification-payment route raises an `OPEN` task under these
 `reason` sentences, for modification intents (#3639's approval task has its
-own), so on the primary path only the create arm fires. Outside the two named
-exceptions below, every ordering on either path leaves exactly one row: a Stripe
-redelivery finds the writer's own row and creates nothing, a deletion between two
-deliveries resolves to the same row, and `booking-cancel.ts`'s cash-settlement
-task on the same booking and payment carries a different `reason`, so it neither
-blocks the create nor is mistaken for this row. Only the card is bounded, to
-thirty days; the row and the `booking.payment.refunded_after_cancellation` audit
-entry are permanent.
+own), so on the primary path only the create arm fires.
+
+The record's reason sentences and row obligations: `INV-ADDPAY-059`; its lock
+and budget: `INV-ADDPAY-060`; the two exceptions: `INV-ADDPAY-061`; the one
+notification: `INV-ADDPAY-062`; the finance card: `INV-ADDPAY-063` and
+`INV-ADDPAY-064`.
+
+**The refund is NOT gated by default. Do not gate it as a side effect of work in
+this area.** The one gate is the club's own choice: owner decision 26 Sep 2026
+([#3639](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/3639#issuecomment-5845224249))
+made treasurer approval a club setting, off by default, stated in `INV-PAY-106`.
+
+History, measurements and rejected alternatives: #2750, #2760 and #2773 (and
+#2774, #4149).
+
+### INV-ADDPAY-059
+
+Split from INV-ADDPAY-037 (20 Dec 2026).
+
+Outside the two exceptions in `INV-ADDPAY-061`, every ordering on either path
+leaves exactly one row: a Stripe redelivery finds the writer's own row and
+creates nothing, a deletion between two deliveries resolves to the same row, and
+`booking-cancel.ts`'s cash-settlement task on the same booking and payment
+carries a different `reason`, so it neither blocks the create nor is mistaken
+for this row.
 
 **Four `reason` sentences, one per (capture kind, population):** "a booking
 modification payment" or "the booking's own payment", "already deleted" or
 "already cancelled". The sentence is stored on the row and printed on the
 finance card; a primary capture never reuses the modification wording.
 
-**The two exceptions**, stated here, on the card and in `docs/guides/payments.md`:
+**The writer's obligations, none of them optional:**
+
+- **Already `DISMISSED`, never `OPEN` and never `COMPLETED`.** No allocation is
+  written, no operator is queued, and the refund's amount and timing are
+  untouched.
+- **Idempotent on the payment intent.** The key is
+  `bookingId + paymentId + reason`, and every lookup matches all four sentences,
+  both populations included (`automaticCancelledBookingRefundTaskReasons`). The
+  confirm route's raise matches the same set, so a webhook-written row of either
+  kind stops it raising a duplicate `OPEN` task.
+- **Every `reason` sentence is frozen once written**, because `reason` is the
+  idempotency key: a reworded sentence no longer matches rows already written.
+  The merely-cancelled
+  population has its own sentence (`cancelledBookingModificationRefundReason`)
+  rather than a generalised one, and each row stores the sentence true when it
+  was written.
+- **Never flips an existing row.** A non-`OPEN` row — this writer's, an
+  operator's dismissal, or `COMPLETED` by a human hand-back — is left exactly as
+  it is, not re-dated, re-noted or duplicated.
+
+### INV-ADDPAY-060
+
+Split from INV-ADDPAY-037 (20 Dec 2026).
+
+The record writer of `INV-ADDPAY-037` has a lock and a budget, neither optional:
+
+- **Under `pg_advisory_xact_lock(1)`**: the same canonical global key the raise
+  and `booking-cancel.ts` take when they create a `ManualRefundTask`, and nothing
+  else, held across an `updateMany`, a `findFirst` and at most one `create`. No
+  provider call happens inside it.
+- **Budgeted `{ maxWait: 5_000, timeout: 10_000 }`**: not Prisma's 2s/5s
+  default, against which the advisory wait counts while `assignBedRange` holds
+  `lock(1)` for up to 30s, and not that 30s admin precedent, which Stripe's
+  delivery timeout rules out for a webhook. It is the `lock(1)` cohort's only
+  webhook-triggered participant, recorded as such in
+  `docs/CONCURRENCY_AND_LOCKING.md`. Changing either number is a decision about
+  which failure the club prefers, not a tuning detail.
+
+### INV-ADDPAY-061
+
+Split from INV-ADDPAY-037 (20 Dec 2026).
+
+**The two exceptions**, stated in `INV-ADDPAY-037`'s family, on the card and in
+`docs/guides/payments.md`:
 
 - **An operator resolved the confirm route's `OPEN` task by hand before Stripe's
   refund landed.** That row carries the operator's note and
@@ -958,42 +1057,16 @@ finance card; a primary capture never reuses the modification wording.
   payment intent). While the row is missing that audit row is the recovery
   surface; removing it, or downgrading it to a log line, breaks this rule.
 
-**The writer's obligations, none of them optional:**
+### INV-ADDPAY-062
 
-- **Already `DISMISSED`, never `OPEN` and never `COMPLETED`.** No allocation is
-  written, no operator is queued, and the refund's amount and timing are
-  untouched.
-- **Idempotent on the payment intent.** The key is
-  `bookingId + paymentId + reason`, and every lookup matches all four sentences,
-  both populations included (`automaticCancelledBookingRefundTaskReasons`). The
-  confirm route's raise matches the same set, so a webhook-written row of either
-  kind stops it raising a duplicate `OPEN` task.
-- **Every `reason` sentence is frozen once written**, because `reason` is the
-  idempotency key: a reworded sentence no longer matches rows already written.
-  The merely-cancelled
-  population has its own sentence (`cancelledBookingModificationRefundReason`)
-  rather than a generalised one, and each row stores the sentence true when it
-  was written.
-- **Under `pg_advisory_xact_lock(1)`**: the same canonical global key the raise
-  and `booking-cancel.ts` take when they create a `ManualRefundTask`, and nothing
-  else, held across an `updateMany`, a `findFirst` and at most one `create`. No
-  provider call happens inside it.
-- **Budgeted `{ maxWait: 5_000, timeout: 10_000 }`**: not Prisma's 2s/5s
-  default, against which the advisory wait counts while `assignBedRange` holds
-  `lock(1)` for up to 30s, and not that 30s admin precedent, which Stripe's
-  delivery timeout rules out for a webhook. It is the `lock(1)` cohort's only
-  webhook-triggered participant, recorded as such in
-  `docs/CONCURRENCY_AND_LOCKING.md`. Changing either number is a decision about
-  which failure the club prefers, not a tuning detail.
-- **Never flips an existing row.** A non-`OPEN` row — this writer's, an
-  operator's dismissal, or `COMPLETED` by a human hand-back — is left exactly as
-  it is, not re-dated, re-noted or duplicated.
+Split from INV-ADDPAY-037 and INV-ADDPAY-038 (20 Dec 2026).
 
 **One notification per event; do not build a second.** The epilogue sends one of
 three: the auto-refund alert, naming the member, the stay, the amount, the
 payment intent, that the capture was auto-refunded and that the supplementary
-Xero invoice was not released (since #2773 the primary handler sends it in
-place of the generic muteable mail); the withheld-refund alert when
+Xero invoice was not released — since #2773 the primary handler sends it in
+place of the generic muteable mail (an orchestrator decision; see
+`INV-ADDPAY-039`); the withheld-refund alert when
 `INV-ADDPAY-039`'s fence fires, which returns before the ordinary path; or the
 possible-double-payment alert when a hand-completion is found after the refund.
 Two exceptions (#4149): a lost record re-sends the ordinary alert (#2761: a
@@ -1001,6 +1074,22 @@ duplicate, never a silence), and a hand-completion found only later raises the
 double-payment alert after it, once. Read `INV-ADDPAY-038` before adding an
 alert. No pending count reaches these rows (every one counts `status: "OPEN"`),
 and #2761's owner decision left badges and the digest alone.
+
+For the alert in `INV-ADDPAY-038`:
+
+- **Still exactly one notification, and no badge or digest changed.** This
+  replaced the previous mail on both paths; it did not join it.
+  `AdminPendingCounts` and the count fixtures are untouched by design, and the
+  digest keeps its explicit template allowlist, so these events are not in its
+  "Payment Failures" count. The webhook still sends it fire-and-forget with a
+  `.catch` that only logs; the durable record is the row plus the audit entry.
+  **The `INV-ADDPAY-039` alert REPLACES this one when it fires.** A capture HELD
+  for a treasurer (`INV-PAY-106`) sends its own `admin-late-capture-held` alert
+  instead, ONCE per payment (claim-guarded).
+
+### INV-ADDPAY-063
+
+Split from INV-ADDPAY-037 (20 Dec 2026).
 
 **The surface:**
 
@@ -1015,6 +1104,17 @@ and #2761's owner decision left badges and the digest alone.
   first**, each group saying which it is and what to do. No row carries a **View
   booking** link; identifiers are printed as text, and **widening who may open a
   deleted booking is not an acceptable fix** without its own owner decision.
+- **No controls.** The copy names the one task that may remain: if the
+  **deletion** was the mistake, the booking is made again and the member charged
+  again, because the refund has already gone out.
+
+Only the card is bounded, to thirty days; the row and the
+`booking.payment.refunded_after_cancellation` audit entry are permanent.
+
+### INV-ADDPAY-064
+
+Split from INV-ADDPAY-037 (20 Dec 2026).
+
 - **Which rows qualify is defined once**, in
   `automaticallyRefundedManualRefundTaskFilter`, which every reader uses rather
   than restating it. It requires **both** the automatic close's note prefix
@@ -1027,17 +1127,6 @@ and #2761's owner decision left badges and the digest alone.
   its own, so it cannot reject the batch carrying the `OPEN` hand-back queue; the
   route answers `autoRefundedUnavailable: true` beside the empty list, and the
   surface prints a could-not-look line for that and for a whole failed load.
-- **No controls.** The copy names the one task that may remain: if the
-  **deletion** was the mistake, the booking is made again and the member charged
-  again, because the refund has already gone out.
-
-**The refund is NOT gated by default. Do not gate it as a side effect of work in
-this area.** The one gate is the club's own choice: owner decision 26 Sep 2026
-([#3639](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/3639#issuecomment-5845224249))
-made treasurer approval a club setting, off by default, stated in `INV-PAY-106`.
-
-History, measurements and rejected alternatives: #2750, #2760 and #2773 (and
-#2774, #4149).
 
 ### INV-ADDPAY-038
 
@@ -1057,7 +1146,8 @@ when one exists. The capture-kind sentence is composed once
 REQUIRED `{{lateCaptureLeadNote}}` token, so an admin's saved default cannot
 describe a different capture, or a different Xero consequence, from the mail.
 
-Four obligations:
+Four obligations: the two below, delivery and recipients (`INV-ADDPAY-065`), and
+exactly one notification (`INV-ADDPAY-062`).
 
 - **Its own template and subject, naming the money movement and which population
   it was.** `admin-late-capture-auto-refund`, subject "Payment refunded
@@ -1070,6 +1160,13 @@ Four obligations:
 - **Its own registry entry, not a variant of `admin-payment-failure`**, so an
   override of the routine payment-failure wording cannot rewrite this notice and
   the two never share a delivery switch.
+
+History, measurements and rejected alternatives: #2761 (and #2773).
+
+### INV-ADDPAY-065
+
+Split from INV-ADDPAY-038 (20 Dec 2026).
+
 - **Delivery is not opt-in, on either mute vector.** The template is in
   `LOCKED_DELIVERY_TEMPLATE_NAMES`, so `/admin/notification-delivery-policies`
   refuses to change its mode; and it ships through `sendUnmuteableAdminAlert`,
@@ -1095,17 +1192,6 @@ Four obligations:
   receives the full body (the member's name, stay dates,
   refunded amount, booking id and Stripe payment-intent id). That is accepted
   deliberately and recorded in `docs/guides/notification-recipients.md`.
-- **Still exactly one notification, and no badge or digest changed.** This
-  replaced the previous mail on both paths; it did not join it.
-  `AdminPendingCounts` and the count fixtures are untouched by design, and the
-  digest keeps its explicit template allowlist, so these events are not in its
-  "Payment Failures" count. The webhook still sends it fire-and-forget with a
-  `.catch` that only logs; the durable record is the row plus the audit entry.
-  **The `INV-ADDPAY-039` alert REPLACES this one when it fires.** A capture HELD
-  for a treasurer (`INV-PAY-106`) sends its own `admin-late-capture-held` alert
-  instead, ONCE per payment (claim-guarded).
-
-History, measurements and rejected alternatives: #2761 (and #2773).
 
 ### INV-ADDPAY-039
 
@@ -1120,9 +1206,9 @@ written and the club is told the money did **not** go out, so a person reconcile
 > every #2773 / #2774 citation in the tree points at.**
 >
 > Every direction attributed to **#2773** or **#2774** anywhere in this repository —
-> this rule, `INV-ADDPAY-037`'s lifted scoping clause and its `DISMISSED` carve-out
-> (#2774 D1), and `INV-ADDPAY-038`'s extension to both handlers — was chosen by the
-> **orchestrator**, taking each issue's own **Recommended** option under the owner's
+> this rule, `INV-ADDPAY-037`'s lifted scoping clause, `INV-ADDPAY-061`'s
+> `DISMISSED` carve-out (#2774 D1), and `INV-ADDPAY-038`'s extension to both
+> handlers — was chosen by the **orchestrator**, taking each issue's own **Recommended** option under the owner's
 > standing instruction to work the backlog down. **The owner has not ruled on #2773
 > or #2774.** Cite it as an orchestrator decision: attributing #2773 or #2774 to the
 > owner is false, as the first version of this branch did in eighteen places
@@ -1130,14 +1216,30 @@ written and the club is told the money did **not** go out, so a person reconcile
 > decisions; check the thread before repeating or removing any citation of this
 > kind: deleting a true one is as damaging as inventing a false one.
 >
-> **It is reversible.** #2774 D2 (this rule) is one read,
-> `findCompletedHandBackForLateCapture`: drop the call and the refund goes out as
-> before, with nothing to migrate. #2774 D1 is the `DISMISSED` branch of
+> **It is reversible**: `INV-ADDPAY-066` says how, and which part goes to the
+> owner first.
+
+What blocks, what the fence keys on and how it fails: `INV-ADDPAY-067`. The
+window it does not close, and the audit rows and alert: `INV-ADDPAY-068`.
+
+History, measurements and rejected alternatives: #2774 (and #2773, #2713).
+
+### INV-ADDPAY-066
+
+Split from INV-ADDPAY-039 (20 Dec 2026).
+
+> **It is reversible.** #2774 D2 (the rule in `INV-ADDPAY-039`) is one
+> read, `findCompletedHandBackForLateCapture`: drop the call and the refund goes
+> out as before, with nothing to migrate. #2774 D1 is the `DISMISSED` branch of
 > `recordAutomaticCancelledBookingRefundTask`. #2773 is the `captureKind` argument
 > threaded from the primary handler; its `reason` sentences stay frozen, so a
 > reversal stops writing them rather than editing them. **#2774 D2 is the one to
 > put to the owner first**; the fence ships ahead of that answer because refunding
 > a member twice is the worse failure while the question is open.
+
+### INV-ADDPAY-067
+
+Split from INV-ADDPAY-039 (20 Dec 2026).
 
 **`COMPLETED` means paid.** `resolveManualRefundTask` writes
 `applyLocalRefundAllocation` on, and only on, the `COMPLETED` resolution, so
@@ -1162,6 +1264,15 @@ idempotent refund keys, so a redelivery reaching a working database refunds
 exactly once. The fence sits BEFORE the refund and AFTER the capture is
 recorded.
 
+**No row is written and no partial top-up is refunded on the fenced path.** The
+operator's `COMPLETED` row is the record of that capture. The hand-back's amount
+is carried into the audit row and the mail, but nothing computes or sends a
+difference without its own owner decision.
+
+### INV-ADDPAY-068
+
+Split from INV-ADDPAY-039 (20 Dec 2026).
+
 **What the fence does not close.** A hand-completion committing after the fence
 read but during the Stripe refund is not caught: `resolveManualRefundTask` takes
 no advisory lock for this kind, and `pg_advisory_xact_lock(1)` is never held
@@ -1185,7 +1296,7 @@ saying the member may have been paid twice.
   and template with two subjects — "Automatic refund withheld — already paid back
   by hand" and "Payment may have been refunded TWICE — reconcile" — and NOT a flag
   on `admin-late-capture-auto-refund`. It is delivery-locked and unmuteable, as
-  in `INV-ADDPAY-038`.
+  in `INV-ADDPAY-065`.
 - **The direction survives an admin's subject override**: it rides as the
   `{{handBackConflictLabel}}` token, and saved copy is refused if it **drops**
   that token (`REQUIRED_SUBJECT_TEMPLATE_TOKENS`) **or states a direction beside
@@ -1194,13 +1305,6 @@ saying the member may have been paid twice.
   the guarantee is the BODY, which states the direction in its heading, its
   alert box, its required `{{handBackConflictNote}}` paragraph and an explicit
   "Automatic refund sent: Yes / No" row.
-
-**No row is written and no partial top-up is refunded on the fenced path.** The
-operator's `COMPLETED` row is the record of that capture. The hand-back's amount
-is carried into the audit row and the mail, but nothing computes or sends a
-difference without its own owner decision.
-
-History, measurements and rejected alternatives: #2774 (and #2773, #2713).
 
 ### INV-ADDPAY-040
 

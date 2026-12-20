@@ -1,5 +1,5 @@
 /**
- * Real-PostgreSQL proof of #4149 (`INV-PAY-106`, `INV-ADDPAY-037`): a late
+ * Real-PostgreSQL proof of #4149 (`INV-PAY-106`, `INV-ADDPAY-060`, `INV-ADDPAY-061`): a late
  * capture whose automatic refund went out while its record did not is recorded
  * exactly once, and the nightly self-heal never over-notes it.
  *
