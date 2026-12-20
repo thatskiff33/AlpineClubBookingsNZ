@@ -336,6 +336,8 @@ describe("a merge whose method the hook cannot read is refused", () => {
     `gh api -X PUT repos/${SLUG}/pulls/$N/merge -f merge_method=squash`,
     `gh api -X PUT "repos/${SLUG}/pulls/\${N}/merge" --input body.json`,
     "gh api -X PUT repos/other/repo/pulls/$N/merge -f merge_method=squash",
+    // With the number a variable, the variable could carry `merge?merge_method=squash`.
+    `gh api -X PUT repos/${SLUG}/pulls/$N/merge`,
     // gh's short options cluster, and take `=` before a value.
     `gh api -iX PUT ${MERGE} -f merge_method=squash`,
     `gh api -iX PUT ${MERGE} --input body.json`,
@@ -365,7 +367,6 @@ describe("a merge whose method the hook cannot read is refused", () => {
     `gh api -iX PUT ${MERGE} -f merge_method=merge`,
     `gh api -X PUT '${MERGE}?merge_method=merge'`,
     `gh api ${MERGE}`,
-    `gh api -X PUT repos/${SLUG}/pulls/$N/merge`,
     // A value-taking letter ends its cluster: this header's value is not a field.
     `gh api -X PUT ${MERGE} -HFmerge_method=squash`,
     // Another repository, named in a plain call.
@@ -475,6 +476,124 @@ describe("a GraphQL merge is refused unless it reads as a merge commit", () => {
   it("tells a blocked agent how to send a merge the hook can read", () => {
     const { reason } = BASH_RULES.find((rule) => rule.id === "squash-or-rebase-merge");
     for (const named of ["--input", "merge_method", "gh api graphql", "mergeMethod"]) expect(reason).toContain(named);
+  });
+});
+
+describe("a merge call with words the hook cannot read is refused", () => {
+  const SLUG = REPOSITORY_SLUG;
+  const MERGE = `repos/${SLUG}/pulls/5/merge`;
+  const DEFAULT_MERGE = "mutation { mergePullRequest(input: {pullRequestId: \"PR_x\"}) { clientMutationId } }";
+  const refused = [
+    // Words after the merge endpoint that the shell fills in.
+    `gh api -X PUT ${MERGE} $ARGS`,
+    `gh api -X PUT ${MERGE} $(cat flags.txt)`,
+    `gh api -X PUT ${MERGE} \`cat flags.txt\``,
+    `gh api -X PUT ${MERGE} "\${ARGS[@]}"`,
+    `gh api -X PUT ${MERGE} -f$(cat field.txt)`,
+    `gh api -X PUT ${MERGE} -f merge_method=$METHOD`,
+    `gh api -X PUT ${MERGE} -f merge_method={squash,merge}`,
+    `gh api -X PUT ${MERGE} -f merge_method=squas?`,
+    `echo "-f merge_method=squash" | xargs gh api -X PUT ${MERGE}`,
+    `gh api -X PUT repos/other/repo/pulls/5/merge -f merge_method=merge $ARGS`,
+    // An endpoint the hook cannot read.
+    "gh api -X PUT $EP -f merge_method=squash",
+    'gh api "$EP"',
+    "gh api $ARGS",
+    "gh api -X PUT repos/$REPO/pulls/5/merge",
+    // GraphQL with an extra word, or a merge mutation with any unreadable text.
+    "gh api graphql $ARGS",
+    `gh api graphql -f query='${DEFAULT_MERGE}' $ARGS`,
+    `gh api graphql -f query='query { viewer { login } }' -F owner=$OWNER`,
+    `gh api graphql -f query="mutation { mergePullRequest(input: {pullRequestId: \\"$ID\\"}) { clientMutationId } }"`,
+    `echo "-f query=@m.graphql" | xargs gh api graphql -f query='${DEFAULT_MERGE}'`,
+    // gh pr merge, the same gap.
+    "gh pr merge 5 $FLAGS",
+    "gh pr merge 5 --merge $FLAGS",
+    'gh pr merge 5 --merge "$(cat flags.txt)"',
+    "echo --squash | xargs gh pr merge 5",
+    "gh pr merge 5 --merge -R other/repo $FLAGS",
+    "gh pr merge 5 --{squash,merge}",
+    "gh pr $(echo merge) 5 --squash",
+    "gh pr $SUB 5",
+  ];
+  it.each(refused)("refuses %j", (command) => {
+    expect(ruleFor(command)).toBe("squash-or-rebase-merge");
+  });
+
+  const allowed = [
+    // A shell variable away from the merge endpoint changes nothing.
+    'gh api repos/o/r/issues/1/comments -f body="$BODY"',
+    `gh api repos/${SLUG}/pulls/5 --jq '.merged'`,
+    "gh pr view $N",
+    "gh pr list --json number --jq '.[].number' | xargs -n1 gh pr view",
+    // A GraphQL variable in single quotes is GraphQL, not shell.
+    `gh api graphql -f query='mutation($id: ID!) { mergePullRequest(input: {pullRequestId: $id}) { clientMutationId } }' -f id=PR_x`,
+    // A plain read whose literal query holds a shell variable.
+    'gh api graphql -f query="query { repository(owner: \\"$OWNER\\", name: \\"r\\") { id } }"',
+    "gh pr merge 5 --merge --subject 'Costs $5'",
+  ];
+  it.each(allowed)("allows %j", (command) => {
+    expect(ruleFor(command)).toBeNull();
+  });
+});
+
+describe("gh aliases and extensions are refused, since the hook cannot see what they run", () => {
+  const refused = [
+    "gh alias set sq 'pr merge --squash'",
+    "gh alias set --shell sq 'gh pr merge --squash \"$1\"'",
+    `gh alias set m 'api -X PUT repos/${REPOSITORY_SLUG}/pulls/$1/merge -f merge_method=squash'`,
+    "gh alias import aliases.yml",
+    "gh alias import - < aliases.yml",
+    "gh alias $SUB sq 'pr merge --squash'",
+    "gh extension install owner/gh-merge",
+    "gh extensions install owner/gh-merge",
+    "gh ext install owner/gh-merge",
+    "gh extension exec merge",
+    "gh ext exec merge 5",
+    // A word gh does not know names an alias or an extension.
+    "gh sq 5",
+    "gh co 5",
+    "gh dash",
+    "gh $CMD 5",
+    "gh -R o/r $CMD",
+  ];
+  it.each(refused)("refuses %j", (command) => {
+    expect(ruleFor(command)).toBe("gh-alias-or-extension");
+  });
+
+  const allowed = ["gh", "gh --version", "gh version", "gh help", "gh alias list", "gh alias delete sq", "gh extension list", "gh ext list", "gh auth status", "gh -R o/r issue list", "gh run list", "gh help reference"];
+  it.each(allowed)("allows %j", (command) => {
+    expect(ruleFor(command)).toBeNull();
+  });
+
+  it("says why", () => {
+    const { reason } = BASH_RULES.find((rule) => rule.id === "gh-alias-or-extension");
+    expect(reason).toContain("cannot see what an alias or extension runs");
+  });
+});
+
+describe("launchers that hide a command", () => {
+  const blocked = [
+    ["env -S 'gh pr merge 5 --squash'", "squash-or-rebase-merge"],
+    ["env --split-string='gh pr merge 5 --squash'", "squash-or-rebase-merge"],
+    ["env --split-string 'git push -f'", "force-push"],
+    ["env -iS 'git push -f'", "force-push"],
+    ["env -S'git push -f' origin", "force-push"],
+    ["env -u X -S 'npx y'", "download-runner"],
+    ["env -S 'git push' -f", "force-push"],
+    ["setsid git push -f", "force-push"],
+    ["setsid -w gh pr merge 1 --squash", "squash-or-rebase-merge"],
+    ["ionice -c 3 git push -f", "force-push"],
+    ["ionice -c3 -n7 npx x", "download-runner"],
+    ["nice -n 5 npx y", "download-runner"],
+    ["stdbuf -oL npx y", "download-runner"],
+  ];
+  it.each(blocked)("blocks %s", (command, id) => {
+    expect(ruleFor(command)).toBe(id);
+  });
+
+  it.each(["env -S 'git push origin x'", "env -u S git status", "setsid sleep 1"])("allows %j", (command) => {
+    expect(ruleFor(command)).toBeNull();
   });
 });
 
