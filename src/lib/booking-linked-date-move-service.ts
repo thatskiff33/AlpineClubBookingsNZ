@@ -672,7 +672,7 @@ export async function applyLinkedDateMove(
   // it here is the one follow-up that gets a second chance.
   for (const bookingId of outcome.movedBookingIds) {
     try {
-      await settleHostingCoverageAfterCommit({ bookingId });
+      await settleHostingCoverageAfterCommit({ bookingId, yearEndMonth: preTransaction.yearEndMonth });
     } catch (error) {
       followUpErrors.push(error);
     }

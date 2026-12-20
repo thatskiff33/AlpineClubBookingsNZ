@@ -969,7 +969,7 @@ export async function finaliseMemberGuestConsentTransition(params: {
     outcome.outcome === "DECLINED" ||
     outcome.outcome === "EXPIRED"
   ) {
-    await settleHostingCoverageAfterCommit({ bookingId });
+    await settleHostingCoverageAfterCommit({ bookingId, yearEndMonth });
   }
 
   // #3809: a decline or expiry REMOVED the guest, repriced the booking and

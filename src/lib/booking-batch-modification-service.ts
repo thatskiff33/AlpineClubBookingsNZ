@@ -2104,7 +2104,7 @@ export async function modifyBookingBatch({
     // settlement and email work because a confirmed booking the club's own rule
     // would refuse is the more urgent of the two. Best-effort: the edit is
     // committed, and the cron sweep is the authority on completion.
-    await settleHostingCoverageAfterCommit({ bookingId });
+    await settleHostingCoverageAfterCommit({ bookingId, yearEndMonth: preparation.yearEndMonth });
 
     // AFTER the commit, and before the settlement work below, so a cross-family
     // guest is asked as promptly as the booking-modified email is sent. Awaited: an

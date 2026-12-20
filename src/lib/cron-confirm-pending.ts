@@ -1151,7 +1151,7 @@ export async function confirmPendingBookings(): Promise<CronConfirmResult> {
   // it and two bookings in one tick share a club day (`payment-link-expiry.ts`).
   const clubZone = await readClubTimeZoneOutsideRequest();
   const journal = await resolveBookingMoneyPostingContext({ zone: clubZone }); // #4627: likewise once per run
-  let yearEndMonth: number | undefined; // #5604: once per run, outside transactions, lazily at the first settle
+  let yearEndMonth: number | undefined; // #5604: once per run, outside transactions, lazily at the first charge
 
   // #4993: first hand stale saved-card claims back to PENDING, with their hold
   // at the claim time, so the pass below selects and replays them this run.
@@ -1480,8 +1480,8 @@ export async function confirmPendingBookings(): Promise<CronConfirmResult> {
       // helper's ordering analysis).
       await cancelSupersededLinkIntentsBestEffort(resolution);
 
+      yearEndMonth ??= await refreshFinancialYearConfig(); // #5604: before the charge, never between capture and settle
       chargeAttempted = true;
-
       // #3267 (`INV-PAY-055`): the one charge call, keyed by the attempt row.
       // It first cancels (best-effort, outside any transaction) the intents of
       // earlier attempts the claim ended — a replaced or retired card — and
@@ -1517,7 +1517,7 @@ export async function confirmPendingBookings(): Promise<CronConfirmResult> {
           format,
           bookingId: resolution.booking.id,
           paymentIntentId: paymentIntent.id,
-          amountCents: paymentIntent.amount, yearEndMonth: (yearEndMonth ??= await refreshFinancialYearConfig()),
+          amountCents: paymentIntent.amount, yearEndMonth,
           paymentMethodId, owesPaidConfirmation: true, // #5433: delivered below, or by the sweep
         });
 

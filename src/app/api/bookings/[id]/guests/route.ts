@@ -1171,7 +1171,7 @@ export async function POST(
     // #2576 §7/§8: drain the bounded re-evaluation this add committed, if any.
     // Adding guests can move an account's cover in either direction, so this both
     // opens incidents and resolves ones the add has just fixed.
-    await settleHostingCoverageAfterCommit({ bookingId });
+    await settleHostingCoverageAfterCommit({ bookingId, yearEndMonth });
 
     // AFTER the commit, and awaited rather than fire-and-forget: an unsent consent
     // request leaves a PENDING row holding a bed (D-4) that nobody was ever asked

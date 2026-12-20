@@ -1141,7 +1141,7 @@ export async function confirmWaitlistOffer(
   // or one that removed it would leave the owner un-notified. Best-effort, for this
   // booking and its Group Trip siblings (#3039); the cron sweep is the authority.
   if (result.success) {
-    await settleHostingCoverageAfterCommit({ bookingId });
+    await settleHostingCoverageAfterCommit({ bookingId, yearEndMonth });
   }
 
   if (result.success) {
