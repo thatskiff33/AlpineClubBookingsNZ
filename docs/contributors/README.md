@@ -121,6 +121,11 @@ method, scope and finish line for each.
 - [`../reviews/2026-10-26-4095-triage.md`](../reviews/2026-10-26-4095-triage.md)
   — the #4095 triage: the bank-transfer settle and refunded-total follow-ups,
   which were fixed and where, and what is still open.
+- [`../reviews/2026-12-20-4815-composition-remainder.md`](../reviews/2026-12-20-4815-composition-remainder.md)
+  — the rest of the #4815 (admin hubs C18) composition record: a deliberate
+  break that turned each of the 21 named hub censuses red, the census list
+  taken from the epic's whole diff with its results, and the role switcher's
+  tests for each cookie value.
 - [`../audits/FRAGILITY_AREAS_PROPOSAL.md`](../audits/FRAGILITY_AREAS_PROPOSAL.md)
   — the owner-confirmed business areas for the "bugs that came back" review, with
   raw repeat counts per area and how far to trust each signal.

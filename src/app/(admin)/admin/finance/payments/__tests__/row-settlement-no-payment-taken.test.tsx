@@ -243,11 +243,14 @@ describe("a cancelled booking's row shows the applied credit its cancellation di
     expect(chip.closest("td")).toBe(line.closest("td"));
   });
 
-  // The AI-app projection of a REAL service row (the mocked absence test in
-  // `mcp-finance-money-actions.test.ts` cannot catch a renamed key): $50.00 was
-  // applied and $18.63 restored, so $31.37 was kept. No other figure on the row
-  // is 3137, so the value check cannot fail for the wrong reason.
-  it("a real service row projected for an AI app carries no kept-credit key and no kept figure, whatever it is called", async () => {
+  // ALP-1018: the AI-app projection of a REAL service row (the mocked case in
+  // `mcp-finance-money-actions.test.ts` cannot catch the figure under a second
+  // name). DECIDED, 20 Dec 2026 (owner, decision pop-up in the Sekreton lane
+  // session), question "Should AI apps see it?", answer "Show it to AI apps".
+  // $50.00 was applied and $18.63 restored, so $31.37 was kept. No other figure
+  // on the row is 3137, so the one-leaf check cannot pass or fail for the wrong
+  // reason.
+  it("a real service row projected for an AI app carries the service row's kept figure under keptAppliedCreditCents and under no other key", async () => {
     // The $100.00 payment took money, so the page's Net Collected total is $131.37
     // and does not itself print 3137.
     const payment = {
@@ -270,8 +273,9 @@ describe("a cancelled booking's row shows the applied credit its cancellation di
     const connection = projectForConnection(body, ADMIN_PAYMENTS_CONNECTION_SHAPE);
     const { keys, leaves } = objectKeysAndLeaves(connection);
     expect(keys).toContain("settlementKind"); // the projection kept the row, so the checks below are not vacuous
-    expect(keys.filter((key) => /kept/i.test(key))).toEqual([]);
-    expect(leaves).not.toContain(3_137);
+    expect((connection as { data: Array<{ keptAppliedCreditCents?: number }> }).data[0].keptAppliedCreditCents).toBe(body.data[0].keptAppliedCreditCents);
+    expect(keys.filter((key) => /kept/i.test(key))).toEqual(["keptAppliedCreditCents"]);
+    expect(leaves.filter((leaf) => leaf === 3_137)).toHaveLength(1);
   });
 
   it("CONTROL: a live booking's row keeps none, and shows no line", async () => {

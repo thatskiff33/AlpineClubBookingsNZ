@@ -295,8 +295,8 @@ export function cancelledBookingKeptCreditCents(booking: {
  * return (`INV-SSOT`): applied less restored, never below zero, and none
  * unless the booking is cancelled. Net Collected counts it (through
  * `cancelledBookingKeptCreditCents`), and the booking page's Cancellation
- * Outcome card and the Finance > Payments row show it, each from the figures
- * it already reads.
+ * Outcome card, the Finance > Payments row and the AI-app payments answer
+ * (`list_payments`) show it, each from the figures it already reads.
  *
  * "Not returned", never "kept under the policy": a policy tier keeps it, an
  * officer can keep more than the policy asks, and a booking cancelled before

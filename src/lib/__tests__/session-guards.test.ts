@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextResponse } from "next/server";
 
-const { mockFindUnique, mockAuth, requestPath } = vi.hoisted(() => ({
+const { mockFindUnique, mockAuth, requestPath, requestCookies } = vi.hoisted(() => ({
   mockFindUnique: vi.fn(),
   mockAuth: vi.fn(),
   /** What `src/proxy.ts` stamped on the request, or null for "no header". */
   requestPath: { value: null as string | null },
+  /** Cookies the request carries, by name. Empty unless a test sets one. */
+  requestCookies: new Map<string, string>(),
 }));
 
 // The proxy writes the served path onto every request it runs on, and both
@@ -13,10 +15,20 @@ const { mockFindUnique, mockAuth, requestPath } = vi.hoisted(() => ({
 // be driven; with `value: null` the header is absent, which is how the guards
 // behave for a route the proxy does not run on.
 vi.mock("next/headers", () => ({
-  // No Full Admin preview cookie (C15 #4812), read once the hubs are live (C18 #4815).
-  cookies: async () => ({ get: () => undefined }),
-  headers: async () =>
-    new Headers(requestPath.value ? { "x-pathname": requestPath.value } : {}),
+  // Answered per cookie name, so a test can set the menu-role cookie while the
+  // Full Admin preview cookie (C15 #4812) stays absent.
+  cookies: async () => ({
+    get: (name: string) =>
+      requestCookies.has(name) ? { name, value: requestCookies.get(name) } : undefined,
+  }),
+  headers: async () => {
+    const headers = new Headers(requestPath.value ? { "x-pathname": requestPath.value } : {});
+    if (requestCookies.size) {
+      const pairs = Array.from(requestCookies, ([name, value]) => `${name}=${value}`);
+      headers.set("cookie", pairs.join("; "));
+    }
+    return headers;
+  },
 }));
 
 // Every fixture below is projected through the guard's own `select` (#3603), so
@@ -36,6 +48,9 @@ vi.mock("@/lib/prisma", async () => {
 
 vi.mock("@/lib/auth", () => ({ auth: mockAuth }));
 
+import { adminHref } from "@/lib/admin-hubs";
+import { guardAdminLayout } from "@/lib/admin-layout-guard";
+import { ADMIN_MENU_ROLE_COOKIE } from "@/lib/admin-menu-role";
 import { ApiRefusalError, wordedForbiddenRefusal } from "@/lib/api-error-message";
 import {
   requireActiveSession,
@@ -386,6 +401,61 @@ describe("requireAdmin", () => {
         error: "Two-factor verification required",
       });
     }
+  });
+});
+
+// #4815, carried from C14 (#4811): the switcher's cookie chooses which hubs
+// the menu lists and nothing else. Each value a browser can send, run through
+// the real guard, must answer exactly as no cookie does. The menu side of the
+// same values is in `admin-menu-role.test.ts`.
+describe("menu-role cookie for a bookings-only officer (#4815)", () => {
+  const bookingsOfficer = {
+    active: true,
+    forcePasswordChange: false,
+    role: "USER",
+    financeAccessLevel: "NONE",
+    accessRoles: [{ role: "ADMIN_BOOKINGS" }],
+  };
+
+  beforeEach(() => {
+    mockFindUnique.mockReset();
+    mockAuth.mockReset();
+    requestCookies.clear();
+    requestPath.value = null;
+    mockAuth.mockResolvedValue({
+      user: { id: "booking-office-1", role: "USER", accessRoles: [{ role: "ADMIN_BOOKINGS" }] },
+    });
+    mockFindUnique.mockResolvedValue(bookingsOfficer);
+  });
+
+  it.each([
+    ["valid: a role the officer holds", "ADMIN_BOOKINGS"],
+    ["stale: a role the officer no longer holds", "ADMIN_CONTENT"],
+    ["another member's role", "FINANCE_ADMIN"],
+    ["forged: Full Admin", "ADMIN"],
+    ["malformed", ";;;"],
+    ["absent", null],
+  ])("%s: finance edit is refused and bookings edit admitted", async (_label, value) => {
+    if (value !== null) requestCookies.set(ADMIN_MENU_ROLE_COOKIE, value);
+
+    const finance = await requireAdmin({ permission: { area: "finance", level: "edit" } });
+    expect(finance.ok).toBe(false);
+    if (!finance.ok) expect(finance.response.status).toBe(403);
+
+    const bookings = await requireAdmin({ permission: { area: "bookings", level: "edit" } });
+    expect(bookings.ok).toBe(true);
+
+    const fullAdmin = await requireAdmin({ permission: false });
+    expect(fullAdmin.ok).toBe(false);
+    if (!fullAdmin.ok) expect(fullAdmin.response.status).toBe(403);
+    expect((await requireAdmin({ permission: "any-admin" })).ok).toBe(true);
+
+    expect((await guardAdminLayout(adminHref("club-identity"))).outcome).toBe("redirect");
+    expect(await guardAdminLayout(adminHref("bookings"))).toMatchObject({
+      outcome: "admitted",
+      isFullAdmin: false,
+      actorIsFullAdmin: false,
+    });
   });
 });
 

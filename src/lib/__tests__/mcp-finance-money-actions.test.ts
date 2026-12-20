@@ -236,6 +236,7 @@ describe("list_payments", () => {
         settlementKind: "none",
         disputes: [{ stripeDisputeId: "dp_secret_ref", status: "needs_response", amountCents: 42_000, paymentId: "pay-1" }],
         cancellationSettlement: { accountCreditCents: 30_000, restoredAppliedCreditCents: 0, refundToOriginalMethodCents: 12_000 },
+        keptAppliedCreditCents: 0,
         booking: {
           id: "booking-1",
           status: "CONFIRMED",
@@ -287,21 +288,20 @@ describe("list_payments", () => {
     );
   });
 
-  // ALP-1010: the screen's row carries the applied credit a cancelled
-  // booking's cancellation did not return. The AI-app payment shape does not:
-  // the lane's choice, the more private and reversible option, not an owner
-  // decision. A shape that named it would send it to the AI provider.
+  // ALP-1010, ALP-1018: the screen's row carries the applied credit a
+  // cancelled booking's cancellation did not return, and so does the AI-app
+  // answer, under the same key. DECIDED, 20 Dec 2026 (owner, decision pop-up
+  // in the Sekreton lane session), question "Should AI apps see it?", answer
+  // "Show it to AI apps".
   //
-  // Limit: the service's answer is mocked, so this proves only that this key
-  // and this value are absent. A differently named key that the shape let
-  // through would not be caught here. (A check against the shape's own key list
-  // would not close the gap: it moves with the shape.) The case "a real service
-  // row projected for an AI app carries no kept-credit key and no kept figure,
-  // whatever it is called", in
+  // Limit: the service's answer is mocked, so this proves only that the shape
+  // lets this key and value through once. The case "a real service row
+  // projected for an AI app carries the service row's kept figure under
+  // keptAppliedCreditCents and under no other key", in
   // `src/app/(admin)/admin/finance/payments/__tests__/row-settlement-no-payment-taken.test.tsx`,
-  // projects a real service row through this shape and checks the value, so it
-  // covers a differently named key. So does the diagnostics absence test.
-  it("MUTATION: never carries the applied credit a cancellation kept", async () => {
+  // projects a real service row, so it also catches the figure leaking under a
+  // second name.
+  it("MUTATION: carries the applied credit a cancellation kept, under keptAppliedCreditCents only", async () => {
     const [row] = PAYMENTS_BODY.data;
     const body = {
       ...PAYMENTS_BODY,
@@ -315,9 +315,20 @@ describe("list_payments", () => {
     });
 
     expect(browser).toEqual(body);
+    expect((connection as { data: Array<{ keptAppliedCreditCents?: number }> }).data[0].keptAppliedCreditCents).toBe(3_137);
     const { keys, leaves } = objectKeysAndLeaves(connection);
-    expect(keys.filter((key) => /kept/i.test(key))).toEqual([]);
-    expect(leaves).not.toContain(3_137);
+    expect(keys.filter((key) => /kept/i.test(key))).toEqual(["keptAppliedCreditCents"]);
+    expect(leaves.filter((leaf) => leaf === 3_137)).toHaveLength(1);
+  });
+
+  // The figure is "not returned", never "kept under the policy": an officer can
+  // keep more than the policy asks, and an older cancellation can hold applied
+  // credit no restore ever ran for (`keptAppliedCreditCents`).
+  it("MUTATION: the summary says what keptAppliedCreditCents is, true for every way credit is kept", () => {
+    const { summary } = findMcpAction("list_payments")!;
+    expect(summary).toContain("`keptAppliedCreditCents`");
+    expect(summary).toContain("did not return");
+    expect(summary).not.toMatch(/under the policy/i);
   });
 
   it("offers no dollar amount filter: an app reads and sends cents", () => {
