@@ -1038,6 +1038,7 @@ describe("pre-persist evaluation for the create path (#2364)", () => {
     checkOut: new Date("2026-07-06T00:00:00.000Z"),
     // The stay's membership season, which the caller resolves (#5259).
     seasonYear: 2026,
+    yearEndMonth: 3,
     guests: [{ firstName: "Non", lastName: "Member" }],
   };
 
@@ -1276,7 +1277,7 @@ describe("the read-only form's season basis (#2376)", () => {
     // so a dropped parameter cannot pass by coincidence.
     const { db } = makeDb(bookingRow(), [CLUB_ON]);
     await evaluatePersistedBookingAdultMemberHostingReadOnly("booking-1", db, {
-      seasonYear: 2029,
+      season: { seasonYear: 2029, yearEndMonth: 3 },
     });
     expect(seasonAsked()).toBe(2029);
   });

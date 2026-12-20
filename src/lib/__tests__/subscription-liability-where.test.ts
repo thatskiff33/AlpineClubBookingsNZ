@@ -154,6 +154,7 @@ function ruleSaysNotRequired(
     member,
     seasonRowStatus,
     seasonYear: SEASON,
+    yearEndMonth: 3,
     today,
     ageTierSettings,
     liabilitySettings,
@@ -167,6 +168,7 @@ describe("subscriptionNotRequiredMemberConditions matches the shared liability r
       const where = {
         OR: subscriptionNotRequiredMemberConditions({
           seasonYear: SEASON,
+          yearEndMonth: 3,
           today,
           ageTierSettings: AGE_TIER_SETTINGS,
           liabilitySettings,
@@ -191,6 +193,7 @@ describe("subscriptionNotRequiredMemberConditions matches the shared liability r
       const where = {
         OR: subscriptionNotRequiredMemberConditions({
           seasonYear: SEASON,
+          yearEndMonth: 3,
           today,
           ageTierSettings: AGE_TIER_SETTINGS,
           liabilitySettings,
@@ -222,6 +225,7 @@ describe("subscriptionNotRequiredMemberConditions matches the shared liability r
       const sql = matchesWhere(asRow(organisation), {
         OR: subscriptionNotRequiredMemberConditions({
           seasonYear: SEASON,
+          yearEndMonth: 3,
           today,
           ageTierSettings: AGE_TIER_SETTINGS,
           liabilitySettings,
@@ -248,6 +252,7 @@ describe("subscriptionNotRequiredMemberConditions matches the shared liability r
         NOT: {
           OR: subscriptionNotRequiredMemberConditions({
             seasonYear: SEASON,
+            yearEndMonth: 3,
             today,
             ageTierSettings: AGE_TIER_SETTINGS,
             liabilitySettings,
@@ -290,6 +295,7 @@ describe("a member who aged into a free tier this season is not listed as not re
   ) => ({
     OR: subscriptionNotRequiredMemberConditions({
       seasonYear: SEASON,
+      yearEndMonth: 3,
       today,
       ageTierSettings: FREE_ADULT_TIERS,
       liabilitySettings,
@@ -411,6 +417,7 @@ describe("memberListSubscriptionFilterConditions matches the displayed status", 
   it.each(CASES)("places every member under the filter its row shows, under $liabilitySettings.requiredTypeAgeRule/$liabilitySettings.liabilityAgeSource for a $club club", ({ liabilitySettings, roleDefaults }) => {
     const notRequiredConditions = subscriptionNotRequiredMemberConditions({
       seasonYear: SEASON,
+      yearEndMonth: 3,
       today,
       ageTierSettings: AGE_TIER_SETTINGS,
       liabilitySettings,
@@ -447,6 +454,7 @@ describe("memberListSubscriptionFilterConditions matches the displayed status", 
     expect(displayed(member, liabilitySettings)).toBe("NOT_INVOICED");
     const notRequiredConditions = subscriptionNotRequiredMemberConditions({
       seasonYear: SEASON,
+      yearEndMonth: 3,
       today,
       ageTierSettings: AGE_TIER_SETTINGS,
       liabilitySettings,

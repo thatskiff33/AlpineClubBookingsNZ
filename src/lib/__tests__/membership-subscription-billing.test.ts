@@ -510,6 +510,7 @@ describe("membership subscription billing", () => {
       annualAmountCents: 12_000,
       prorationRule: "NONE",
       seasonYear: 2026,
+      yearEndMonth: 12,
       decisionDate: new Date("2026-01-01T00:00:00.000Z"),
     })).toMatchObject({
       amountCents: 12_000,
@@ -521,6 +522,7 @@ describe("membership subscription billing", () => {
       annualAmountCents: 12_000,
       prorationRule: "REMAINING_MONTHS_INCLUSIVE",
       seasonYear: 2026,
+      yearEndMonth: 12,
       decisionDate: new Date("2026-10-15T00:00:00.000Z"),
     })).toMatchObject({ amountCents: 3_000, coveredMonths: 3 });
   });
@@ -530,6 +532,7 @@ describe("membership subscription billing", () => {
       annualAmountCents: 12_001,
       prorationRule: "NONE",
       seasonYear: 2026,
+      yearEndMonth: 3,
       decisionDate: new Date("2026-11-15T00:00:00.000Z"),
     })).toMatchObject({ amountCents: 12_001, coveredMonths: 12 });
 
@@ -537,6 +540,7 @@ describe("membership subscription billing", () => {
       annualAmountCents: 12_001,
       prorationRule: "REMAINING_MONTHS_INCLUSIVE",
       seasonYear: 2026,
+      yearEndMonth: 3,
       decisionDate: new Date("2026-07-31T00:00:00.000Z"),
     })).toMatchObject({ amountCents: 9_001, coveredMonths: 9 });
 
@@ -544,6 +548,7 @@ describe("membership subscription billing", () => {
       annualAmountCents: 1,
       prorationRule: "REMAINING_MONTHS_INCLUSIVE",
       seasonYear: 2026,
+      yearEndMonth: 3,
       decisionDate: new Date("2026-04-01T00:00:00.000Z"),
     })).toMatchObject({ amountCents: 1, coveredMonths: 12 });
   });
@@ -553,6 +558,7 @@ describe("membership subscription billing", () => {
       annualAmountCents: 100,
       prorationRule: "NONE",
       seasonYear: 2026,
+      yearEndMonth: 3,
       decisionDate: new Date("2026-03-31T00:00:00.000Z"),
     })).toThrow("within membership year");
   });
@@ -1337,7 +1343,7 @@ describe("membership subscription billing", () => {
       // Per-component floor: floor((3*9+6)/12) = 2 each -> Σ 4. Fee-level floor
       // rounds to 5, so the multi-component total is 1 cent lower (n-1 = 1).
       expect(preview.entries[0].chargedAmountCents).toBe(4);
-      expect(calculateMembershipCharge({ annualAmountCents: 6, prorationRule: "REMAINING_MONTHS_INCLUSIVE", seasonYear: 2026, decisionDate: new Date("2026-07-13T00:00:00.000Z") }).amountCents).toBe(5);
+      expect(calculateMembershipCharge({ annualAmountCents: 6, prorationRule: "REMAINING_MONTHS_INCLUSIVE", seasonYear: 2026, yearEndMonth: 3, decisionDate: new Date("2026-07-13T00:00:00.000Z") }).amountCents).toBe(5);
       expect(preview.entries[0].components).toEqual([
         expect.objectContaining({ label: "Base", annualAmountCents: 3, chargedAmountCents: 2, prorated: true, xeroAccountCode: "203", xeroItemCode: "SUB", sortOrder: 0 }),
         expect.objectContaining({ label: "Levy", annualAmountCents: 3, chargedAmountCents: 2, sortOrder: 1 }),

@@ -56,6 +56,7 @@ function facts(
 function classify(proposed: { requiredTypeAgeRule: "ALWAYS_OWES" | "AGE_TIER_EXEMPTS"; liabilityAgeSource: "SEASON_START" | "SEASON_END" }, members: LiabilityImpactFacts[]) {
   return classifyLiabilityImpact({
     seasonYear: 2026,
+    yearEndMonth: 3,
     today: requireCalendarDate("2026-07-01"),
     current: NOT_CHOSEN,
     proposed,

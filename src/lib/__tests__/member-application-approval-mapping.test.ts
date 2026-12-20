@@ -266,6 +266,7 @@ async function tokenFor(
     applicationId: "app-1",
     personDecisions: personDecisions as never,
     seasonYear: 2026,
+    yearEndMonth: 3,
     actor,
   });
   return (result.body as { preview: { previewToken: string } }).preview.previewToken;
@@ -461,6 +462,7 @@ describe("collision BLOCKs enforced at the approve layer (valid token, still ref
       applicationId: "app-1",
       personDecisions: decisions as never,
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: { id: "admin-1", isFullAdmin: true },
     });
     const token = (previewResult.body as { preview: { previewToken: string } }).preview.previewToken;
@@ -880,6 +882,7 @@ describe("family MAP", () => {
       applicationId: "app-1",
       personDecisions: familyDecisions as never,
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: { id: "admin-1", isFullAdmin: true },
     });
     const token = (previewResult.body as { preview: { previewToken: string } }).preview.previewToken;
@@ -934,6 +937,7 @@ describe("family MAP", () => {
       applicationId: "app-1",
       personDecisions: decisions,
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: { id: "admin-1", isFullAdmin: true },
     });
     const token = (preview.body as { preview: { previewToken: string } }).preview

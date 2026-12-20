@@ -174,12 +174,13 @@ describe("resolveFinancialStatusForMembers parity with isMemberFinancial", () =>
   it("agrees member-for-member on a mixed fixture", async () => {
     const candidates = h.members.map((m) => ({ id: m.id, ageTier: m.ageTier as AgeTier }));
 
-    const batched = await resolveFinancialStatusForMembers(candidates, h.SEASON);
+    const batched = await resolveFinancialStatusForMembers(candidates, h.SEASON, 3);
 
     for (const member of h.members) {
       const single = await isMemberFinancial(h.prismaMock, {
         memberId: member.id,
         seasonYear: h.SEASON,
+        yearEndMonth: 3,
       });
       expect(
         batched.get(member.id),
@@ -190,7 +191,7 @@ describe("resolveFinancialStatusForMembers parity with isMemberFinancial", () =>
 
   it("computes the expected financial status per branch", async () => {
     const candidates = h.members.map((m) => ({ id: m.id, ageTier: m.ageTier as AgeTier }));
-    const batched = await resolveFinancialStatusForMembers(candidates, h.SEASON);
+    const batched = await resolveFinancialStatusForMembers(candidates, h.SEASON, 3);
 
     // m1 exempt type; m2 required+PAID; m5 age-exempt; m6 NOT_REQUIRED dominance;
     // m7 age-tier required + PAID -> financial.
@@ -210,7 +211,7 @@ describe("resolveFinancialStatusForMembers parity with isMemberFinancial", () =>
 
   it("resolves an empty candidate set without querying", async () => {
     const findMany = vi.spyOn(h.prismaMock.memberSubscription, "findMany");
-    const result = await resolveFinancialStatusForMembers([], h.SEASON);
+    const result = await resolveFinancialStatusForMembers([], h.SEASON, 3);
     expect(result.size).toBe(0);
     expect(findMany).not.toHaveBeenCalled();
     findMany.mockRestore();

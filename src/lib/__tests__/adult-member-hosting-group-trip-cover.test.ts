@@ -279,7 +279,7 @@ describe("SAME_GROUP_TRIP supplies cover from a sibling booking (#3038)", () => 
     const result = await evaluatePersistedBookingAdultMemberHostingReadOnly(
       "b-main",
       db,
-      { seasonYear: 2026, subscriptionLockoutMode: "HARD_BLOCK" },
+      { season: { seasonYear: 2026, yearEndMonth: 3 }, subscriptionLockoutMode: "HARD_BLOCK" },
     );
     expect(
       result?.violation,
@@ -900,7 +900,7 @@ describe("the Group Trip source read is bounded (INV-HOST-044)", () => {
     const { db } = makeStore([joinerNeedingCover(), ...siblings], GROUP_TRIP_ON);
     await expect(
       evaluatePersistedBookingAdultMemberHostingReadOnly("b-main", db, {
-        seasonYear: 2026,
+        season: { seasonYear: 2026, yearEndMonth: 3 },
         subscriptionLockoutMode: "HARD_BLOCK",
         groupTripSourceCeiling: 3,
       }),
@@ -916,7 +916,7 @@ describe("the Group Trip source read is bounded (INV-HOST-044)", () => {
       "b-main",
       db,
       {
-        seasonYear: 2026,
+        season: { seasonYear: 2026, yearEndMonth: 3 },
         subscriptionLockoutMode: "HARD_BLOCK",
         groupTripSourceCeiling: 3,
       },
@@ -969,6 +969,7 @@ describe("pre-persist Group Trip cover for a join (#3038)", () => {
       checkOut: new Date("2026-08-05T00:00:00.000Z"),
       guests: proposedGuests,
       seasonYear: seasonYearOfStoredDate(new Date("2026-08-03T00:00:00.000Z"), 3),
+      yearEndMonth: 3,
     });
     expect(violation).toBeNull();
   });
@@ -988,6 +989,7 @@ describe("pre-persist Group Trip cover for a join (#3038)", () => {
       checkOut: new Date("2026-08-05T00:00:00.000Z"),
       guests: proposedGuests,
       seasonYear: seasonYearOfStoredDate(new Date("2026-08-03T00:00:00.000Z"), 3),
+      yearEndMonth: 3,
     });
     expect(violation?.affectedNights).toEqual(["2026-08-03", "2026-08-04"]);
   });
@@ -1005,6 +1007,7 @@ describe("pre-persist Group Trip cover for a join (#3038)", () => {
       checkOut: new Date("2026-08-05T00:00:00.000Z"),
       guests: proposedGuests,
       seasonYear: seasonYearOfStoredDate(new Date("2026-08-03T00:00:00.000Z"), 3),
+      yearEndMonth: 3,
     });
     expect(violation?.affectedNights).toEqual(["2026-08-03", "2026-08-04"]);
   });

@@ -3,8 +3,8 @@ import {
   DEFAULT_FINANCIAL_YEAR_END_MONTH,
   __setFinancialYearEndMonthForTesting,
   getFinancialYearEndMonth,
-  getSeasonStartMonth,
   normalizeYearEndMonth,
+  seasonStartMonthOf,
 } from "@/lib/financial-year";
 import { seasonYearOfStoredDate } from "@/lib/financial-year";
 import { getSeasonStartDate } from "@/lib/policies/age-tier";
@@ -32,18 +32,16 @@ describe("normalizeYearEndMonth", () => {
   });
 });
 
-describe("getSeasonStartMonth", () => {
+describe("seasonStartMonthOf", () => {
   it("defaults to April (month after March)", () => {
     expect(getFinancialYearEndMonth()).toBe(3);
-    expect(getSeasonStartMonth()).toBe(4);
+    expect(seasonStartMonthOf(getFinancialYearEndMonth())).toBe(4);
   });
   it("is January for a December year-end", () => {
-    __setFinancialYearEndMonthForTesting(12);
-    expect(getSeasonStartMonth()).toBe(1);
+    expect(seasonStartMonthOf(12)).toBe(1);
   });
   it("is July for a June year-end", () => {
-    __setFinancialYearEndMonthForTesting(6);
-    expect(getSeasonStartMonth()).toBe(7);
+    expect(seasonStartMonthOf(6)).toBe(7);
   });
 });
 
@@ -74,22 +72,20 @@ describe("getSeasonStartDate with a configurable year-end", () => {
   // Asserted as UTC instants (#3082): the season start is a calendar day encoded
   // at UTC midnight, and the host-local getters these used to read would answer
   // the previous day for any club behind Greenwich.
-  it("returns April 1 by default", () => {
-    expect(getSeasonStartDate(2026).toISOString()).toBe(
+  it("returns April 1 for the March default", () => {
+    expect(getSeasonStartDate(2026, DEFAULT_FINANCIAL_YEAR_END_MONTH).toISOString()).toBe(
       "2026-04-01T00:00:00.000Z",
     );
   });
 
   it("returns July 1 for a June year-end", () => {
-    __setFinancialYearEndMonthForTesting(6);
-    expect(getSeasonStartDate(2026).toISOString()).toBe(
+    expect(getSeasonStartDate(2026, 6).toISOString()).toBe(
       "2026-07-01T00:00:00.000Z",
     );
   });
 
   it("returns January 1 for a December year-end", () => {
-    __setFinancialYearEndMonthForTesting(12);
-    expect(getSeasonStartDate(2026).toISOString()).toBe(
+    expect(getSeasonStartDate(2026, 12).toISOString()).toBe(
       "2026-01-01T00:00:00.000Z",
     );
   });

@@ -373,6 +373,7 @@ describe("seasonal membership assignment preview and save", () => {
     const result = await getSeasonalMembershipChangePreview({
       memberId: "member-1",
       seasonYear: 2026,
+      yearEndMonth: 3,
       membershipTypeId: "type-associate",
       applyFrom: "2026-07-15",
       now: new Date("2026-07-01T00:00:00.000Z"),
@@ -424,6 +425,7 @@ describe("seasonal membership assignment preview and save", () => {
         getSeasonalMembershipChangePreview({
           memberId: "member-1",
           seasonYear: 2026,
+          yearEndMonth: 3,
           membershipTypeId: "type-associate",
           now: new Date("2026-07-01T00:00:00.000Z"),
           clubCurrentSeasonYear: 2026,
@@ -490,6 +492,7 @@ describe("seasonal membership assignment preview and save", () => {
     const previewResult = await getSeasonalMembershipChangePreview({
       memberId: "member-1",
       seasonYear: 2026,
+      yearEndMonth: 3,
       membershipTypeId: "type-associate",
       applyFrom: "2026-07-15",
       now: new Date("2026-07-01T00:00:00.000Z"),
@@ -584,6 +587,7 @@ describe("seasonal membership assignment preview and save", () => {
     const previewResult = await getSeasonalMembershipChangePreview({
       memberId: "member-1",
       seasonYear: 2026,
+      yearEndMonth: 3,
       membershipTypeId: "type-associate",
       // subscriptionCategoryId deliberately omitted.
       now: new Date("2026-07-01T00:00:00.000Z"),
@@ -639,6 +643,7 @@ describe("seasonal membership assignment preview and save", () => {
     const previewResult = await getSeasonalMembershipChangePreview({
       memberId: "member-1",
       seasonYear: 2026,
+      yearEndMonth: 3,
       membershipTypeId: "type-associate",
       subscriptionCategoryId: "cat-individual",
       now: new Date("2026-07-01T00:00:00.000Z"),
@@ -670,6 +675,7 @@ describe("seasonal membership assignment preview and save", () => {
     const previewResult = await getSeasonalMembershipChangePreview({
       memberId: "member-1",
       seasonYear: 2026,
+      yearEndMonth: 3,
       membershipTypeId: "type-associate",
       // subscriptionCategoryId deliberately omitted — bulk/import shape.
       now: new Date("2026-07-01T00:00:00.000Z"),
@@ -717,6 +723,7 @@ describe("seasonal membership assignment preview and save", () => {
     const previewResult = await getSeasonalMembershipChangePreview({
       memberId: "member-1",
       seasonYear: 2026,
+      yearEndMonth: 3,
       membershipTypeId: "type-associate",
       subscriptionCategoryId: "cat-old", // explicit, same as the member already has
       now: new Date("2026-07-01T00:00:00.000Z"),
@@ -749,6 +756,7 @@ describe("seasonal membership assignment preview and save", () => {
     const previewResult = await getSeasonalMembershipChangePreview({
       memberId: "member-1",
       seasonYear: 2026,
+      yearEndMonth: 3,
       membershipTypeId: "type-exempt",
       now: new Date("2026-07-01T00:00:00.000Z"),
       // #3123 - required now, so the preview makes NO ClubTimeSettings read of
@@ -828,6 +836,7 @@ describe("seasonal membership assignment preview and save", () => {
     const previewResult = await getSeasonalMembershipChangePreview({
       memberId: "member-1",
       seasonYear: 2026,
+      yearEndMonth: 3,
       membershipTypeId: "type-full",
       applyFrom: "2026-05-15",
       now: new Date("2026-07-01T00:00:00.000Z"),
@@ -880,6 +889,7 @@ describe("seasonal membership assignment preview and save", () => {
     const previewResult = await getSeasonalMembershipChangePreview({
       memberId: "member-1",
       seasonYear: 2026,
+      yearEndMonth: 3,
       membershipTypeId: "type-exempt",
       now: new Date("2026-07-01T00:00:00.000Z"),
       // #3123 - required now, so the preview makes NO ClubTimeSettings read of
@@ -914,6 +924,7 @@ describe("seasonal membership assignment preview and save", () => {
     const previewResult = await getSeasonalMembershipChangePreview({
       memberId: "member-1",
       seasonYear: 2026,
+      yearEndMonth: 3,
       membershipTypeId: "type-associate",
       now: new Date("2026-07-01T00:00:00.000Z"),
       // #3123 - required now, so the preview makes NO ClubTimeSettings read of
@@ -958,6 +969,7 @@ describe("seasonal membership assignment preview and save", () => {
       const previewResult = await getSeasonalMembershipChangePreview({
         memberId: "member-1",
         seasonYear,
+        yearEndMonth: 3,
         membershipTypeId: "type-associate",
         now: new Date("2026-07-01T00:00:00.000Z"),
         clubCurrentSeasonYear: 2026,

@@ -789,6 +789,7 @@ describe("confirmAgeUpAdjustments", () => {
     expect(charge.create).toMatchObject({
       idempotencyKey: key,
       seasonYear: SEASON,
+      yearEndMonth: 3,
       source: "ANNUAL_BATCH",
       status: "QUEUED",
       billingBasis: "PER_MEMBER",

@@ -54,6 +54,7 @@ describe("buildSubscriptionLiabilityImpact reads the billing population (#5190)"
     ]);
     const impact = await buildSubscriptionLiabilityImpact({ member: { findMany } } as never, {
       seasonYear: 2026,
+      yearEndMonth: 3,
       proposed: { requiredTypeAgeRule: "ALWAYS_OWES", liabilityAgeSource: "SEASON_START" },
       today: requireCalendarDate("2026-07-01"),
     });
