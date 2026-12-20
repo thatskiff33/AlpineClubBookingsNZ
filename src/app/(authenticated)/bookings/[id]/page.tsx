@@ -276,9 +276,8 @@ export default async function BookingDetailPage({
     viewer,
     access,
     party,
-    // #3991: the same read the narrative quoted, so the two cannot disagree.
-    amountOwed: history.amountOwed,
-    narrativeState: history.bookingNarrative.state,
+    // #3991, #4069 stage 2: the narrative's own read and state, so the pay card cannot disagree with it.
+    amountOwed: history.amountOwed, narrativeState: history.bookingNarrative.state,
     supersededHeldBackCents: await loadSupersededHeldBackCents(booking),
   });
   // #3956 (`INV-PAY-123`): an appeal on a booking the organiser paid for by card
