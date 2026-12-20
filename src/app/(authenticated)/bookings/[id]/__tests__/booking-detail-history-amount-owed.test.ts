@@ -25,10 +25,14 @@ const mocks = vi.hoisted(() => ({
   closeRecord: vi.fn(),
   record: vi.fn(),
   payments: vi.fn(),
+  // #4069 stage 2: the booking the snapshot reads, and the cash cover read in it.
+  bookingRow: vi.fn(),
+  cashCover: vi.fn(),
 }));
 
-vi.mock("@/lib/prisma", () => ({
-  prisma: {
+vi.mock("@/lib/prisma", async () => ({
+  prisma: (await import("@/lib/__tests__/support/narrative-snapshot-double")).servesItsOwnSnapshot({
+    booking: { findUnique: mocks.bookingRow },
     auditLog: { findMany: vi.fn().mockResolvedValue([]) },
     bookingEvent: { findMany: mocks.bookingEvents },
     memberCredit: { aggregate: mocks.memberCreditAggregate },
@@ -37,7 +41,11 @@ vi.mock("@/lib/prisma", () => ({
     manualRefundTask: { findMany: vi.fn().mockResolvedValue([]), count: vi.fn().mockResolvedValue(0), findFirst: mocks.closeRecord, findUnique: mocks.record },
     paymentRecoveryOperation: { findUnique: mocks.recoveryRow, findMany: mocks.recoveryRows },
     payment: { findMany: mocks.payments },
-  },
+  }),
+}));
+vi.mock("@/lib/booking-cash-evidence", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/booking-cash-evidence")>()),
+  readBookingCashCover: mocks.cashCover,
 }));
 vi.mock("@/lib/booking-history", () => ({
   buildBookingHistoryItems: vi.fn().mockReturnValue([]),
@@ -54,6 +62,7 @@ import { bindClubTime, requireClubTimeZone } from "@/lib/club-time";
 import { bookingAppliedCreditWhere } from "@/lib/member-credit-booking-rows";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { givenCardRefundPaidInPart } from "@/lib/__tests__/support/card-refund-paid-in-part";
+import { fixtureCashCover } from "@/lib/__tests__/support/narrative-snapshot-double";
 
 const CLUB = bindClubTime(requireClubTimeZone("Pacific/Auckland"), CLUB_FORMAT_TEST);
 
@@ -113,6 +122,7 @@ const OWNER = { canSeeAdminTools: false, canSeeOwnerCredit: true };
 const LINKED_GUEST = { canSeeAdminTools: false, canSeeOwnerCredit: false };
 
 async function historyFor(booking: never, viewer = OWNER) {
+  mocks.bookingRow.mockResolvedValue(booking);
   return loadBookingDetailHistory({ booking, club: CLUB, viewer: viewer as never, format: CLUB_FORMAT_TEST });
 }
 
@@ -129,6 +139,7 @@ beforeEach(() => {
   mocks.closeRecord.mockResolvedValue(null);
   mocks.record.mockResolvedValue(null);
   mocks.payments.mockResolvedValue([]);
+  mocks.cashCover.mockImplementation(fixtureCashCover);
 });
 
 // #4125: the booking page reads a cancelled booking's card refund row, so a
@@ -231,8 +242,9 @@ describe("booking page history narrative quotes the amount owed (#3991, INV-PAY-
     expect(narrative.message).toContain("$200.00 is due");
   });
 
-  it("CONTROL: a paid booking's narrative is untouched by what is owed", async () => {
+  it("CONTROL: a booking its cash covers keeps its paid narrative, untouched by what is owed", async () => {
     ledgerCredit(5000);
+    mocks.cashCover.mockResolvedValueOnce({ kind: "covered" });
     const { prisma } = await import("@/lib/prisma");
     vi.mocked(prisma.bookingEvent.findMany).mockResolvedValueOnce([
       {

@@ -8,7 +8,7 @@ import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { BookingStatusBanners } from "../_components/booking-status-banners";
 const club = bindClubTime(requireClubTimeZone("Pacific/Auckland"), CLUB_FORMAT_TEST);
 function narrative(pending: boolean, events: NarrativeEvent[] = []) {
-  return resolveBookingNarrative({ paymentTaken: null, cancellationDetailsShown: true, cancellationRestoredCreditCents: 0, booking: { status: "COMPLETED", firstName: "Member", finalPriceCents: 3000,
+  return resolveBookingNarrative({ paymentTaken: null, cashCover: { kind: "covered" }, cancellationDetailsShown: true, cancellationRestoredCreditCents: 0, booking: { status: "COMPLETED", firstName: "Member", finalPriceCents: 3000,
     adminReviewStatus: null, adminReviewNotes: null, adminReviewReason: null,
     amountOwed: { owedCents: 3000, dueCents: 3000, appliedCreditCents: 0 }, checkIn: new Date("2026-06-01T00:00:00Z"), checkOut: new Date("2026-06-02T00:00:00Z") },
     events, club, additionalCollectionPending: pending }, CLUB_FORMAT_TEST);

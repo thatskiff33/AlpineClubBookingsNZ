@@ -18,10 +18,13 @@ const mocks = vi.hoisted(() => ({
   bookingEvents: vi.fn(),
   // The ledger sum of the booking's BOOKING_APPLIED rows (`deriveBookingAppliedCreditCents`).
   creditAggregate: vi.fn(),
+  // #4069 stage 2: the booking the narrative's snapshot reads.
+  bookingRow: vi.fn(),
 }));
 
-vi.mock("@/lib/prisma", () => ({
-  prisma: {
+vi.mock("@/lib/prisma", async () => ({
+  prisma: (await import("@/lib/__tests__/support/narrative-snapshot-double")).servesItsOwnSnapshot({
+    booking: { findUnique: mocks.bookingRow },
     auditLog: { findMany: mocks.auditLogs },
     bookingEvent: { findMany: mocks.bookingEvents },
     memberCredit: { aggregate: mocks.creditAggregate },
@@ -33,7 +36,11 @@ vi.mock("@/lib/prisma", () => ({
     },
     paymentRecoveryOperation: { findUnique: vi.fn().mockResolvedValue(null), findMany: vi.fn().mockResolvedValue([]) },
     payment: { findMany: vi.fn().mockResolvedValue([]) },
-  },
+  }),
+}));
+vi.mock("@/lib/booking-cash-evidence", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/booking-cash-evidence")>()),
+  readBookingCashCover: (await import("@/lib/__tests__/support/narrative-snapshot-double")).fixtureCashCover,
 }));
 vi.mock("@/lib/rate-membership-label", () => ({ loadRateMembershipLabelResolver: vi.fn() }));
 // The notes editor is a client form with nothing to say about the timeline.
@@ -129,6 +136,7 @@ const OWNER = { canAccessAdmin: false, canSeeAdminTools: false, canManageBooking
 const LINKED_GUEST = { ...OWNER, canManageBooking: false, isBookingOwner: false, canSeeOwnerCredit: false };
 
 async function page(booking: BookingDetailRecord, viewer: typeof OWNER = OWNER) {
+  mocks.bookingRow.mockResolvedValue(booking);
   const history = await loadBookingDetailHistory({ booking, club: CLUB, viewer: viewer as never, format: CLUB_FORMAT_TEST });
   const payment = resolveBookingDetailPayment({
     booking,
@@ -355,6 +363,10 @@ describe("the rest of the booking page is told the same answer (ALP-941)", () =>
 
   it("a paid booking with no payment event never reads 'No payment was required'", async () => {
     const paid = cancelledBooking({ status: "SUCCEEDED", refundedAmountCents: 0, capturedRows: 1 }, { status: "PAID" });
+    // #4069 stage 2: its one captured row, which the cash cover reads to call it covered.
+    Object.assign((paid as unknown as { payment: object }).payment, {
+      transactions: [{ id: "tx-1", stripePaymentIntentId: "pi_1", kind: "PRIMARY", source: "STRIPE", status: "SUCCEEDED", amountCents: 100, refundedAmountCents: 0, reason: null, createdAt: CREATED }],
+    });
     mocks.auditLogs.mockResolvedValue([]);
 
     const { headline, history } = await page(paid);

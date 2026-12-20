@@ -79,7 +79,7 @@ const REVIEW_CREDITED = event(BookingEventType.CREDITED, "2026-05-07T00:00:00.00
 const REVIEW_REFUNDED = event(BookingEventType.REFUNDED, "2026-05-07T00:00:00.000Z", { amountCents: 2500, reason: "edit_financial_review_completed" });
 
 function narrate(events: NarrativeEvent[], cardRefundState?: CardRefundState, cardShortfallStatuses: CardShortfallTaskStatuses = {}, cardRefundClose?: PaidAnotherWayClose): string {
-  return resolveBookingNarrative({ paymentTaken: null, cancellationDetailsShown: true, cancellationRestoredCreditCents: 0, club: CLUB, booking: BOOKING, events: [PAID, ...events], cardRefundState, cardShortfallStatuses, cardRefundClose }, CLUB_FORMAT_TEST).message;
+  return resolveBookingNarrative({ paymentTaken: null, cashCover: null, cancellationDetailsShown: true, cancellationRestoredCreditCents: 0, club: CLUB, booking: BOOKING, events: [PAID, ...events], cardRefundState, cardShortfallStatuses, cardRefundClose }, CLUB_FORMAT_TEST).message;
 }
 
 /**
@@ -177,7 +177,7 @@ describe("#4145: a member's card cancel is settled by its own card refund event"
       snapshot: { cancelledBecause: "capacity_race", refundMethod: "card", paidAmountCents: 12000, settledAmountCents: 12000, retainedAmountCents: 0, changeFeeCents: 0 },
     });
     const told = (cardRefundState: CardRefundState) =>
-      resolveBookingNarrative({ paymentTaken: null, cancellationDetailsShown: true, cancellationRestoredCreditCents: 0, club: CLUB, booking: BOOKING, events: [raced], cardRefundState, cardRefundPlanCents: 9000 }, CLUB_FORMAT_TEST).message;
+      resolveBookingNarrative({ paymentTaken: null, cashCover: null, cancellationDetailsShown: true, cancellationRestoredCreditCents: 0, club: CLUB, booking: BOOKING, events: [raced], cardRefundState, cardRefundPlanCents: 9000 }, CLUB_FORMAT_TEST).message;
 
     it.each([
       ["settled by the old runner, which wrote no event", "settled", "$90.00 was refunded to your card; the club will be in touch about the remaining $30.00."],
@@ -199,7 +199,7 @@ describe("#4145: a member's card cancel is settled by its own card refund event"
     // Row A: the runner made its $30.00 on 6 May. Row B: closed paid another way for $50.00, nothing made.
     const rowA = event(BookingEventType.REFUNDED, "2026-05-06T00:00:00.000Z", { amountCents: 3000, reason: CAPACITY_RACE_REFUND_EVENT_REASON });
     const message = resolveBookingNarrative(
-      { paymentTaken: null, cancellationDetailsShown: true, cancellationRestoredCreditCents: 0, club: CLUB, booking: BOOKING, events: [raced, rowA], cardRefundState: "paid-another-way", cardRefundClose: closed(5000) },
+      { paymentTaken: null, cashCover: null, cancellationDetailsShown: true, cancellationRestoredCreditCents: 0, club: CLUB, booking: BOOKING, events: [raced, rowA], cardRefundState: "paid-another-way", cardRefundClose: closed(5000) },
       CLUB_FORMAT_TEST,
     ).message;
     expect(message).toContain(
@@ -213,7 +213,7 @@ describe("#4145: a member's card cancel is settled by its own card refund event"
       snapshot: { cancelledBecause: "capacity_race", refundMethod: "card", paidAmountCents: 12000, settledAmountCents: 12000, retainedAmountCents: 0, changeFeeCents: 0 },
     });
     const message = resolveBookingNarrative(
-      { paymentTaken: null, cancellationDetailsShown: true, cancellationRestoredCreditCents: 0, club: CLUB, booking: BOOKING, events: [raced], cardRefundState: "paid-another-way", cardRefundClose: closed(9000) },
+      { paymentTaken: null, cashCover: null, cancellationDetailsShown: true, cancellationRestoredCreditCents: 0, club: CLUB, booking: BOOKING, events: [raced], cardRefundState: "paid-another-way", cardRefundClose: closed(9000) },
       CLUB_FORMAT_TEST,
     ).message;
     expect(message).toContain("$90.00 could not go back to your card and was paid back to you another way; the club will be in touch about the remaining $30.00.");
@@ -253,7 +253,7 @@ describe("#4145: a member's card cancel is settled by its own card refund event"
       snapshot: { ...MADE_BEFORE_PAID_ANOTHER_WAY_SNAPSHOT },
     });
     const message = resolveBookingNarrative(
-      { paymentTaken: null, cancellationDetailsShown: true, cancellationRestoredCreditCents: 0, club: CLUB, booking: BOOKING, events: [raced, made], cardRefundState: "paid-another-way", cardRefundClose: closed(3000, { made: 6000 }) },
+      { paymentTaken: null, cashCover: null, cancellationDetailsShown: true, cancellationRestoredCreditCents: 0, club: CLUB, booking: BOOKING, events: [raced, made], cardRefundState: "paid-another-way", cardRefundClose: closed(3000, { made: 6000 }) },
       CLUB_FORMAT_TEST,
     ).message;
     expect(message).toContain(

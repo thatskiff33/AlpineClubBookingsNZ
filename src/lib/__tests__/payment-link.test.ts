@@ -129,6 +129,12 @@ vi.mock("@/lib/xero-booking-invoice-queue", () => ({
   queueXeroInvoiceForPaidBooking: queueXeroInvoiceForPaidBookingMock,
 }));
 
+// #4069 stage 2: the pay link reads the one cash-cover answer in its snapshot.
+vi.mock("@/lib/booking-cash-evidence", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/booking-cash-evidence")>()),
+  readBookingCashCover: vi.fn(),
+}));
+
 vi.mock("@/lib/logger", () => ({
   default: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
@@ -173,6 +179,8 @@ import {
   revokePaymentLinksForBooking,
 } from "@/lib/payment-link";
 import { getPaymentLinkContext } from "@/lib/payment-link-context";
+import { readBookingCashCover } from "@/lib/booking-cash-evidence";
+import { fixtureCashCover } from "./support/narrative-snapshot-double";
 import { cancellationCreditRestoreWhere } from "@/lib/member-credit-booking-rows";
 import { netCollectedCaptureEvidenceSelect } from "@/lib/additional-ledger-gap";
 import { givenCardRefundPaidInPart, type CardRefundReadFakes } from "./support/card-refund-paid-in-part";
@@ -192,6 +200,7 @@ const mockedUpdate = vi.mocked(prisma.paymentLink.update);
 const mockedUpdateMany = vi.mocked(prisma.paymentLink.updateMany);
 const mockedBookingEventFindMany = vi.mocked(prisma.bookingEvent.findMany);
 const mockedTransaction = vi.mocked(prisma.$transaction);
+const mockedCashCover = vi.mocked(readBookingCashCover);
 const mockedGetPaymentIntent = vi.mocked(getPaymentIntent);
 const mockedCreatePaymentIntent = vi.mocked(createPaymentIntent);
 const mockedFindOrCreateCustomer = vi.mocked(findOrCreateCustomer);
@@ -333,10 +342,40 @@ describe("resolvePaymentLink", () => {
   });
 });
 
+/**
+ * #4069 stage 2: a card payment captured in full, as the real settle leaves it -
+ * the mirror and its one captured ledger row agree - so the cash cover reads
+ * `covered`. A paid status with no such payment is not paid.
+ */
+const CAPTURED_CARD_PAYMENT = {
+  id: "pay-1",
+  source: "STRIPE",
+  status: PaymentStatus.SUCCEEDED,
+  amountCents: 12000,
+  refundedAmountCents: 0,
+  changeFeeCents: null,
+  _count: { transactions: 1 },
+  transactions: [
+    { id: "tx-1", stripePaymentIntentId: "pi_1", kind: "PRIMARY", source: "STRIPE", status: "SUCCEEDED", amountCents: 12000, refundedAmountCents: 0, reason: null },
+  ],
+  recoveryOperations: [],
+  refunds: [],
+};
+
 describe("getPaymentLinkContext", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockedBookingEventFindMany.mockResolvedValue([] as never);
+    // #4069 stage 2: the money facts are read in one read-only snapshot, of the
+    // booking the link loaded; its cash cover is the real pure answer over it.
+    mockedTransaction.mockImplementation((async (run: (tx: unknown) => unknown) => run(prisma)) as never);
+    vi.mocked(prisma.booking.findUnique).mockImplementation((async () => {
+      const loaded = mockedFindUnique.mock.results.at(-1)?.value as Promise<{ booking?: unknown } | null> | undefined;
+      return (await loaded)?.booking ?? null;
+    }) as never);
+    mockedCashCover.mockImplementation(fixtureCashCover);
+    // Read twice in the snapshot (the pay step's figure and the cash cover), so a case sets it for the whole call.
+    vi.mocked(prisma.memberCredit.aggregate).mockResolvedValue({ _sum: { amountCents: null } } as never);
     // Internet Banking module on by default.
     loadEffectiveModuleFlagsMock.mockResolvedValue({
       xeroIntegration: true,
@@ -370,7 +409,7 @@ describe("getPaymentLinkContext", () => {
       }) as never
     );
     // $30 of account credit applied: 120.00 + 25.00 - 30.00.
-    vi.mocked(prisma.memberCredit.aggregate).mockResolvedValueOnce({ _sum: { amountCents: -3000 } } as never);
+    vi.mocked(prisma.memberCredit.aggregate).mockResolvedValue({ _sum: { amountCents: -3000 } } as never);
 
     const context = await getPaymentLinkContext(RAW_TOKEN);
 
@@ -385,7 +424,7 @@ describe("getPaymentLinkContext", () => {
         booking: baseBooking({ status: BookingStatus.PAYMENT_PENDING }),
       }) as never
     );
-    vi.mocked(prisma.memberCredit.aggregate).mockResolvedValueOnce({ _sum: { amountCents: -12000 } } as never);
+    vi.mocked(prisma.memberCredit.aggregate).mockResolvedValue({ _sum: { amountCents: -12000 } } as never);
 
     const context = await getPaymentLinkContext(RAW_TOKEN);
 
@@ -404,7 +443,7 @@ describe("getPaymentLinkContext", () => {
         booking: baseBooking({ status: BookingStatus.PAYMENT_PENDING, finalPriceCents: 0 }),
       }) as never
     );
-    vi.mocked(prisma.memberCredit.aggregate).mockResolvedValueOnce({ _sum: { amountCents: null } } as never);
+    vi.mocked(prisma.memberCredit.aggregate).mockResolvedValue({ _sum: { amountCents: null } } as never);
 
     const context = await getPaymentLinkContext(RAW_TOKEN);
 
@@ -496,7 +535,7 @@ describe("getPaymentLinkContext", () => {
 
   it("returns a paid context and marks the link as used for a PAID booking", async () => {
     mockedFindUnique.mockResolvedValue(
-      baseLink({ booking: baseBooking({ status: BookingStatus.PAID }) }) as never
+      baseLink({ booking: baseBooking({ status: BookingStatus.PAID, payment: CAPTURED_CARD_PAYMENT }) }) as never
     );
     mockedUpdate.mockResolvedValue({} as never);
 
@@ -515,7 +554,7 @@ describe("getPaymentLinkContext", () => {
       baseLink({
         usedAt: new Date(),
         expiresAt: new Date("2000-01-01T00:00:00.000Z"),
-        booking: baseBooking({ status: BookingStatus.COMPLETED }),
+        booking: baseBooking({ status: BookingStatus.COMPLETED, payment: CAPTURED_CARD_PAYMENT }),
       }) as never
     );
 
@@ -530,7 +569,7 @@ describe("getPaymentLinkContext", () => {
     mockedFindUnique.mockResolvedValue(
       baseLink({
         usedAt: new Date(),
-        booking: baseBooking({ status: BookingStatus.PAID }),
+        booking: baseBooking({ status: BookingStatus.PAID, payment: CAPTURED_CARD_PAYMENT }),
       }) as never
     );
 
@@ -538,6 +577,62 @@ describe("getPaymentLinkContext", () => {
 
     expect(context.state).toBe("paid");
     expect(mockedUpdate).not.toHaveBeenCalled();
+  });
+
+  // #4069 stage 2 (`INV-PAY-159`): the cash cover, not the status, decides what this page says.
+  describe("reads the cash cover, never the status (#4069 stage 2)", () => {
+    it("a PAID booking whose payment no captured row proves reads neutrally: no amount, no 'paid', no payment offered", async () => {
+      mockedFindUnique.mockResolvedValue(
+        baseLink({ booking: baseBooking({ status: BookingStatus.PAID, payment: { ...CAPTURED_CARD_PAYMENT, _count: { transactions: 0 }, transactions: [] } }) }) as never,
+      );
+      mockedUpdate.mockResolvedValue({} as never);
+
+      const context = await getPaymentLinkContext(RAW_TOKEN);
+
+      expect(context.state).toBe("payment_unconfirmed");
+      expect(`${context.narrative.headline} ${context.narrative.message}`).not.toMatch(/\$|\bpaid\b|payment received/i);
+      expect(context.payable).toBeNull();
+      expect(context.canRequestFreshLink).toBe(false);
+      // The link burn is cohort G2's, on the status, and unchanged here.
+      expect(mockedUpdate).toHaveBeenCalledWith({ where: { id: "link-1" }, data: { usedAt: expect.any(Date) } });
+    });
+
+    it("a PAID booking repriced upward quotes only what its cash leaves, and offers no payment of the whole price", async () => {
+      mockedFindUnique.mockResolvedValue(
+        baseLink({ booking: baseBooking({ status: BookingStatus.PAID, finalPriceCents: 15000, payment: CAPTURED_CARD_PAYMENT }) }) as never,
+      );
+      mockedUpdate.mockResolvedValue({} as never);
+
+      const context = await getPaymentLinkContext(RAW_TOKEN);
+
+      expect(context.state).toBe("balance_owing");
+      expect(context.narrative.message).toContain("$30.00 still to pay");
+      expect(context.narrative.message).not.toContain("$150.00");
+      expect(context.payable).toBeNull();
+    });
+
+    it("a CONFIRMED booking its card capture covered before the PAID flip reads paid", async () => {
+      mockedFindUnique.mockResolvedValue(
+        baseLink({ booking: baseBooking({ status: BookingStatus.CONFIRMED, payment: CAPTURED_CARD_PAYMENT }) }) as never,
+      );
+
+      const context = await getPaymentLinkContext(RAW_TOKEN);
+
+      expect(context.state).toBe("paid");
+      expect(context.payable).toBeNull();
+    });
+
+    it("an organiser-paid joiner is never offered a payment for the organiser's money", async () => {
+      mockedFindUnique.mockResolvedValue(baseLink({ booking: baseBooking({ status: BookingStatus.PAYMENT_PENDING }) }) as never);
+      mockedCashCover.mockResolvedValue({ kind: "organiser_pays" });
+
+      const context = await getPaymentLinkContext(RAW_TOKEN);
+
+      expect(context.state).toBe("organiser_pays");
+      expect(context.narrative.message).not.toMatch(/\$/);
+      expect(context.payable).toBeNull();
+      expect(context.canRequestFreshLink).toBe(false);
+    });
   });
 
   it("shows an expired-but-payable narrative (not an error) when the link has expired", async () => {

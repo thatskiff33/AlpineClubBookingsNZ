@@ -15,7 +15,8 @@ import {
   type NarrativeEvent,
   type ResolveBookingNarrativeInput,
 } from "@/lib/booking-narrative";
-import { readBookingAmountOwed } from "@/lib/booking-amount-owed";
+import { readBookingNarrativeMoneyFacts } from "@/lib/booking-narrative-snapshot";
+import { withReadOnlySnapshot } from "@/lib/read-only-snapshot";
 import { readCancelledCardRefund, readCardShortfallTaskStatuses } from "@/lib/cancel-card-refund-shortfall-status";
 import { bindClubTime } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
@@ -90,18 +91,6 @@ export async function getPaymentLinkContext(
   const booking = link.booking;
   const now = new Date();
 
-  const events = await prisma.bookingEvent.findMany({
-    where: { bookingId: booking.id },
-    orderBy: { occurredAt: "asc" },
-    select: {
-      type: true,
-      occurredAt: true,
-      amountCents: true,
-      reason: true,
-      snapshot: true,
-    },
-  });
-
   // The narrative names the day a payment, cancellation or settlement landed
   // AT THE CLUB, so it is read in the club's persisted zone rather than the
   // container's (#3123). The runtime reader, not `clubTime()`: this module is
@@ -109,6 +98,11 @@ export async function getPaymentLinkContext(
   // import. Its stay dates are @db.Date lodge nights and take no zone.
   const club = bindClubTime(await readClubTimeZoneOutsideRequest(), format);
 
+  // #4069 stage 2 (`INV-PAY-159`): every money fact this page states, read in
+  // ONE read-only snapshot (`booking-narrative-snapshot.ts`) with the
+  // cancelled-only reads beside them, so the narrative, the amount it quotes
+  // and the payment it offers describe one moment. The cash cover alone
+  // decides whether the money is in.
   // #3955 round 3 (`INV-PAY-119`): the amount this page quotes is what the
   // link's card intent charges — the booking's price plus a change fee
   // recorded on its payment, less applied credit — read from the one home.
@@ -116,42 +110,54 @@ export async function getPaymentLinkContext(
   // offers neither a payment nor a fresh link.
   // #3991: the narrative takes the whole reading (it decides on `owedCents`
   // and quotes `dueCents`); the payable figure below is the unfloored `owedCents`.
-  const amountOwed = await readBookingAmountOwed(booking);
+  const snapshot = await withReadOnlySnapshot(prisma, async (tx) => {
+    const facts = await readBookingNarrativeMoneyFacts(tx, booking.id);
+    if (!facts) throw new Error(`Booking ${booking.id} vanished while its payment link was read`);
+    const cancelled = facts.booking.status === BookingStatus.CANCELLED;
+    return {
+      facts,
+      // ALP-1001: what the cancellation's restore rows gave back, by the one
+      // restore rule, so a booking paid with credit says what became of it.
+      cancellationRestoredCreditCents: cancelled
+        ? ((await tx.memberCredit.aggregate({ where: cancellationCreditRestoreWhere(booking.id), _sum: { amountCents: true } }))
+            ._sum.amountCents ?? 0)
+        : 0,
+      // #4097: a card cancel's shortfall parts, so the page says which are done.
+      cardShortfallStatuses: cancelled ? await readCardShortfallTaskStatuses(booking.id, tx) : {},
+      // #4125: a card cancel's refund with no REFUNDED event - still being sent, made, or stalled;
+      // #4145: closed "Paid another way", what the officer paid back.
+      cancelledCardRefund: cancelled ? await readCancelledCardRefund(booking.id, tx) : {},
+    };
+  });
+  const { facts } = snapshot;
+  const { amountOwed } = facts;
   const { owedCents } = amountOwed;
 
   const narrativeInput = {
     club,
     // ALP-941: the one "was a payment taken?" answer, as on the booking page.
-    paymentTaken: bookingPaymentTaken(booking),
+    paymentTaken: bookingPaymentTaken(facts.booking),
+    cashCover: facts.cashCover,
     // This page shows no cancellation details to point a reader at.
     cancellationDetailsShown: false,
-    // ALP-1001: what the cancellation's restore rows gave back, by the one
-    // restore rule, so a booking paid with credit says what became of it.
     // This page deliberately does not set `ownerCreditHidden`: it already
     // tells a link holder that credit was applied (`nothingToPayNarrative`),
     // and the outcome sentence names no amount.
-    cancellationRestoredCreditCents:
-      booking.status === BookingStatus.CANCELLED
-        ? ((await prisma.memberCredit.aggregate({ where: cancellationCreditRestoreWhere(booking.id), _sum: { amountCents: true } }))
-            ._sum.amountCents ?? 0)
-        : 0,
-    // #4097: a card cancel's shortfall parts, so the page says which are done.
-    cardShortfallStatuses: booking.status === BookingStatus.CANCELLED ? await readCardShortfallTaskStatuses(booking.id) : {},
-    // #4125: a card cancel's refund with no REFUNDED event - still being sent, made, or stalled;
-    // #4145: closed "Paid another way", what the officer paid back.
-    ...(booking.status === BookingStatus.CANCELLED ? await readCancelledCardRefund(booking.id) : {}),
+    cancellationRestoredCreditCents: snapshot.cancellationRestoredCreditCents,
+    cardShortfallStatuses: snapshot.cardShortfallStatuses,
+    ...snapshot.cancelledCardRefund,
     booking: {
-      status: booking.status,
-      finalPriceCents: booking.finalPriceCents,
+      status: facts.booking.status,
+      finalPriceCents: facts.booking.finalPriceCents,
       amountOwed,
-      checkIn: booking.checkIn,
-      checkOut: booking.checkOut,
+      checkIn: facts.booking.checkIn,
+      checkOut: facts.booking.checkOut,
       firstName: bookingOwner(booking).member.firstName,
       adminReviewStatus: booking.adminReviewStatus,
       adminReviewNotes: booking.adminReviewNotes,
       adminReviewReason: booking.adminReviewReason,
     },
-    events: events.map(
+    events: facts.events.map(
       (event): NarrativeEvent => ({
         type: event.type,
         occurredAt: event.occurredAt,
@@ -171,7 +177,9 @@ export async function getPaymentLinkContext(
   const narrative = resolveBookingNarrative(narrativeInput, format);
   const paymentState = narrative.state;
 
-  // A paid/completed booking burns the link so it cannot be replayed.
+  // A paid/completed booking burns the link so it cannot be replayed. Cohort
+  // G2 of #4069 (its own plan): read on the link's record, outside the
+  // snapshot, and unchanged by stage 2.
   if (isPaidLikeStatus(booking.status) && !link.usedAt) {
     await prisma.paymentLink
       .update({ where: { id: link.id }, data: { usedAt: now } })
@@ -190,15 +198,15 @@ export async function getPaymentLinkContext(
   // A switched booking already has its invoice: its bank-transfer details are
   // shown even if the module has since been turned off.
   const payingByInternetBanking =
-    booking.payment?.source === PaymentSource.INTERNET_BANKING;
+    facts.booking.payment?.source === PaymentSource.INTERNET_BANKING;
 
   const payable: PaymentLinkPayable | null =
     paymentState === "payable"
       ? {
-          checkIn: booking.checkIn.toISOString(),
-          checkOut: booking.checkOut.toISOString(),
+          checkIn: facts.booking.checkIn.toISOString(),
+          checkOut: facts.booking.checkOut.toISOString(),
           guestCount: booking.guests.length,
-          status: booking.status,
+          status: facts.booking.status,
           amountCents: owedCents,
           cardPaymentAvailable: !payingByInternetBanking,
           ...(internetBankingEnabled || payingByInternetBanking
