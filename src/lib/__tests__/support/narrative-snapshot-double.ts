@@ -28,13 +28,13 @@ export function servesItsOwnSnapshot<T extends object>(double: T): T {
  * answer says so with its own mock value.
  */
 export async function fixtureCashCover(tx: Prisma.TransactionClient, bookingId: string): Promise<BookingCashCover | null> {
-  const booking = (await tx.booking.findUnique({ where: { id: bookingId } })) as unknown as
-    | (BookingCashSnapshot["booking"] & { payment: BookingCashSnapshot["payment"] })
-    | null;
+  // The fixture is the suite's whole booking row; what it leaves out reads as a plain booking would.
+  const booking = (await tx.booking.findUnique({ where: { id: bookingId } })) as Record<string, unknown> | null;
   if (!booking) return null;
+  const payment = booking.payment as Record<string, unknown> | null;
   return deriveBookingCashCover({
-    booking: { deletedAt: null, manualRefundTasks: [], creditsFromCancellation: [], organiserSettled: false, parentBookingId: null, ...booking },
-    payment: booking.payment ? { transactions: [], ...booking.payment } : null,
+    booking: { deletedAt: null, manualRefundTasks: [], creditsFromCancellation: [], organiserSettled: false, parentBookingId: null, ...booking } as unknown as BookingCashSnapshot["booking"],
+    payment: payment ? ({ transactions: [], ...payment } as unknown as BookingCashSnapshot["payment"]) : null,
     appliedCreditCents: await deriveBookingAppliedCreditCents(bookingId, tx),
     disputedCaptureCents: 0,
     supersededOwnership: { owning: [], owedAgainByIntent: new Map() },

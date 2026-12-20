@@ -63,7 +63,7 @@ const PAID_EVENT: NarrativeEvent = {
 function narrate(
   status: string,
   cashCover: BookingCashCover | null,
-  extra: Partial<ResolveBookingNarrativeInput> & { booking?: Partial<NarrativeBooking> } = {},
+  extra: Omit<Partial<ResolveBookingNarrativeInput>, "booking"> & { booking?: Partial<NarrativeBooking> } = {},
 ): BookingNarrative {
   const { booking: bookingOverrides, ...rest } = extra;
   return resolveBookingNarrative(
