@@ -26,6 +26,8 @@ vi.mock("@/lib/prisma", () => ({
       findUnique: vi.fn(),
       upsert: vi.fn(),
     },
+    // A save that moves the goodwill line asks whether the club is registered now or later (#5917).
+    clubTaxSettings: { findMany: vi.fn(async () => []) },
     // The mapping save writes inside one transaction, under an advisory key.
     $transaction: vi.fn(),
     $executeRaw: vi.fn(),

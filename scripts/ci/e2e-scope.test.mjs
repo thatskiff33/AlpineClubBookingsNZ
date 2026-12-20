@@ -36,7 +36,7 @@ describe("e2e-scope: which pull requests the browser suite can skip (#4397)", ()
     [["playwright.config.ts"]],
     [["vitest.setup.ts"]],
     [["src/lib/__tests__helpers.ts"]],
-    [["public/robots.txt"]],
+    [["src/app/robots.ts"]],
     [["prisma/migrations/20261026000000_x/README.md"]],
     [["src/lib/help/README.md"]],
   ])("runs the suite for a change that can reach it: %j", (files) => {

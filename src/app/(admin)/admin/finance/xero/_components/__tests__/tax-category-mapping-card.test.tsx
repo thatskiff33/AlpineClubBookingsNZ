@@ -63,9 +63,10 @@ const STATE = {
   registeredToday: true,
   categories: [
     category("SALES_TAX_ON_INCOME", "Sales tax on income", { source: "tax-treatment", taxType: "OUTPUT2" }),
-    category("SALES_TAX_ON_EXPENSES", "Sales tax on expenses", { noSenderYet: "No document the app sends uses this category yet." }),
+    category("SALES_TAX_ON_EXPENSES", "Sales tax on expenses"),
     category("EXEMPT", "Exempt", { taxType: "EXEMPTOUTPUT" }),
-    category("ZERO_RATED", "Zero rated", { otherOrganisation: true }),
+    // #5917: Zero rated is the category no document uses yet.
+    category("ZERO_RATED", "Zero rated", { otherOrganisation: true, noSenderYet: "No document the app sends uses this category yet." }),
   ],
   rates: [
     rate("OUTPUT2", "15% GST on Income", 1500),
@@ -106,8 +107,10 @@ describe("a Full Admin", () => {
 
   it("says which categories have no sender yet, and flags one mapped in another organisation", async () => {
     render(<TaxCategoryMappingCard />)
-    expect(await screen.findByTestId("tax-category-SALES_TAX_ON_EXPENSES")).toHaveTextContent(/No document the app sends/)
-    expect(screen.getByTestId("tax-category-ZERO_RATED")).toHaveTextContent(/different Xero organisation/)
+    const zeroRated = await screen.findByTestId("tax-category-ZERO_RATED")
+    expect(zeroRated).toHaveTextContent(/No document the app sends/)
+    expect(zeroRated).toHaveTextContent(/different Xero organisation/)
+    expect(screen.getByTestId("tax-category-SALES_TAX_ON_EXPENSES")).not.toHaveTextContent(/No document the app sends/)
   })
 
   it("offers each picker only the rates its category accepts", async () => {

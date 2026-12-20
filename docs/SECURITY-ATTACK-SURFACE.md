@@ -2221,9 +2221,11 @@ The security-relevant properties:
   which is narrower than "a file under `public/`".** Both halves of the exclusion's
   premise come from that list, so a static file of any other type — a self-hosted
   font, a PDF handbook — counts as page-shaped and is sent `private, no-store`,
-  meaning a browser refetches it on every page view. `/robots.txt` is the only such
-  file shipped today (`send` gave it `public, max-age=0`, i.e. revalidate every
-  time, so the change is negligible), and `/sitemap.xml` is a genuine but NARROWER
+  meaning a browser refetches it on every page view. No such file ships today:
+  `/robots.txt` was one (`send` gave it `public, max-age=0`, i.e. revalidate every
+  time, so the change was negligible) until #5660 made it a per-request route
+  (`src/app/robots.ts`), which still carries the proxy's private-only header.
+  `/sitemap.xml` is a genuine but NARROWER
   closure than an earlier draft of this bullet claimed.
 
   **What `/sitemap.xml` actually shipped, measured rather than derived (review
@@ -3215,9 +3217,10 @@ properties on the wire.
    matcher the shorter lookahead is marginally *cheaper* per request (~1.4 ns);
    the genuinely hot shape — the dozens of `/_next/static/…` chunk requests one
    page load issues — is still excluded by its own alternative; and `public/` holds
-   only `branding/*` and `robots.txt`, so the real asset requests newly running the
-   proxy are few. Those responses serve identical bytes and gain the app's
-   security headers, which they did not previously carry.
+   only `branding/*` (robots.txt is a route since #5660), so the real asset
+   requests newly running the proxy are few. Those responses serve identical
+   bytes and gain the app's security headers, which they did not previously
+   carry.
 
 **How the two layers compose on the wire.** An asset-shaped miss now meets both:
 the proxy answers first and sets the per-request page policy plus the security
@@ -3699,7 +3702,8 @@ nonce, which is the security regression rather than the repair. (On an earlier
 container at 16.2.11 with group bookings enabled, that address answered 200 titled
 "Join a group booking" — the same conclusion read off the body.) The one thing Next
 does resolve from a decoded path is a static FILE, which has an `fsPath` and is
-served directly (`/robots%2Etxt` returns the real `robots.txt`); the only consequence
+served directly (`/robots%2Etxt` returned the real `robots.txt` while it was a file;
+since #5660 it is a route, so this applies to `/branding/*` alone); the only consequence
 is that such a URL is claimed
 as a website address and answered with the 503 holding screen while setup is
 incomplete, which nothing emits and which carries no document risk after setup.

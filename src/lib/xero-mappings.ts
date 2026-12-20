@@ -64,6 +64,24 @@ export type ResolvedAccountMapping = {
 // where every server caller already looks for it.
 export { isCodeExplicitlyConfigured } from "@/lib/xero-account-mapping-keys";
 
+/** A stored mapping row, or what a save or an import would leave stored. */
+type AccountMappingRow = { code: string | null; itemCode?: string | null };
+
+/**
+ * What `getResolvedAccountMapping` answers for a row already read: the one rule,
+ * so a writer judging the rows a save would leave (#5917) codes exactly as the
+ * senders will. Blank is not a choice (#2717): a row stored with an empty code
+ * falls back exactly as an unset one does, rather than sending an empty
+ * accountCode to Xero for the outbox to retry on for ever.
+ */
+function resolvedAccountMappingOfRow(key: string, row: AccountMappingRow | null | undefined): ResolvedAccountMapping {
+  return {
+    code: resolveMappingCode(key, row?.code),
+    itemCode: row?.itemCode ?? null,
+    codeExplicitlyConfigured: isCodeExplicitlyConfigured(row),
+  };
+}
+
 export async function getResolvedAccountMapping(
   key: string,
   store: Prisma.TransactionClient | typeof prisma = prisma,
@@ -75,14 +93,7 @@ export async function getResolvedAccountMapping(
       where: { key },
       select: { code: true, itemCode: true },
     });
-    return {
-      // Blank is not a choice (#2717): a row stored with an empty code falls
-      // back exactly as an unset one does, rather than sending an empty
-      // accountCode to Xero for the outbox to retry on for ever.
-      code: resolveMappingCode(key, mapping?.code),
-      itemCode: mapping?.itemCode ?? null,
-      codeExplicitlyConfigured: isCodeExplicitlyConfigured(mapping),
-    };
+    return resolvedAccountMappingOfRow(key, mapping);
   } catch (error) {
     if (options.throwOnReadError) throw error;
     return {
@@ -122,7 +133,11 @@ export type ResolvedAccountMappingWithFallback = ResolvedAccountMapping & {
 export async function getResolvedAccountMappingWithFallback(
   key: AccountMappingKey,
   store: Prisma.TransactionClient | typeof prisma = prisma,
-  /** Applies to the REQUESTED key's read only; its fallback's read is unchanged. */
+  /**
+   * Applies to the requested key's read AND its fallback's (#5917): a caller
+   * that cannot afford a guessed account (a category-carrying line) must not
+   * get the fallback's application default when the fallback's own read fails.
+   */
   options: { throwOnReadError?: boolean } = {},
 ): Promise<ResolvedAccountMappingWithFallback> {
   const requested = await getResolvedAccountMapping(key, store, options);
@@ -131,8 +146,25 @@ export async function getResolvedAccountMappingWithFallback(
     requested.codeExplicitlyConfigured,
   );
   if (!usingFallback) return { ...requested, sourceKey, usingFallback: false };
-  const fallback = await getResolvedAccountMapping(sourceKey, store);
+  const fallback = await getResolvedAccountMapping(sourceKey, store, options);
   return { ...fallback, sourceKey, usingFallback: true };
+}
+
+/**
+ * `getResolvedAccountMappingWithFallback` over rows already read (#5917): the
+ * mapping save, the configuration import and the tax category clear judge the
+ * account a goodwill line WOULD name once their write lands, by the senders'
+ * own rule. Pure; a key absent from `rows` reads as unset.
+ */
+export function resolveAccountMappingFromRows(
+  key: AccountMappingKey,
+  rows: readonly (AccountMappingRow & { key: string })[],
+): ResolvedAccountMappingWithFallback {
+  const rowOf = (wanted: string) => rows.find((row) => row.key === wanted);
+  const requested = resolvedAccountMappingOfRow(key, rowOf(key));
+  const { sourceKey, usingFallback } = resolveAccountMappingSource(key, requested.codeExplicitlyConfigured);
+  if (!usingFallback) return { ...requested, sourceKey, usingFallback: false };
+  return { ...resolvedAccountMappingOfRow(sourceKey, rowOf(sourceKey)), sourceKey, usingFallback: true };
 }
 
 /**

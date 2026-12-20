@@ -73,8 +73,16 @@ vi.mock("@/lib/xero-tax-rates", async (importOriginal) => ({
   readXeroTaxRatesForMappings: h.readXeroTaxRates,
 }));
 // This suite holds the Opening Credits rules; the chart check (#5235) has its own
-// route suite. Here Xero answers an empty chart and no code is refused against it.
-vi.mock("@/lib/xero-chart-of-accounts-fetch", () => ({ fetchChartOfAccountsFromXero: async () => ({ accounts: [], cache: null }) }));
+// route suite. Here Xero answers a chart of revenue accounts and no code is
+// refused against it, so a goodwill line falling back to the refund account is
+// income and asks nothing (#5917).
+vi.mock("@/lib/xero-chart-of-accounts-fetch", () => ({
+  fetchChartOfAccountsFromXero: async () => ({
+    accounts: ["200", "202", "205", "2100", "2150", "403", "490"].map((code) => ({ code, name: code, type: "REVENUE", class: "REVENUE" })),
+    cache: null,
+    tenantId: "tenant-1",
+  }),
+}));
 vi.mock("@/lib/xero-account-mapping-write-checks", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/xero-account-mapping-write-checks")),
   changedCodeRefusals: () => [],

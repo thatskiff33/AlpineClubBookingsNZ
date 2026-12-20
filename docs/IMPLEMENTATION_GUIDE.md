@@ -204,9 +204,12 @@ For Xero-backed deployments, complete the operational Xero mappings before
 using membership cancellation in production. In `/admin/finance/xero`, set the
 `membershipCancellationCredit` account/item mapping and configure the cancelled
 member contact groups under `/admin/settings/setup`. The same screen offers a
-**Goodwill & Write-Offs** expense account (#2717): credit an admin granted and a
+**Goodwill & Write-Offs** account (#2717): credit an admin granted and a
 member then spent on a booking posts there, so the accounts show what the club
 billed and what it chose not to collect rather than netting the two together.
+It takes a revenue or an expense account (#5917); on an expense account the
+line carries the **Sales tax on expenses** rate, so a GST-registered club maps
+that tax category first.
 Credit a member had already paid for — a cancellation or reprice refund sitting
 on their account — is not goodwill and still posts to the hut-fee-refund
 account. Leaving the new mapping unset is safe: goodwill keeps going to the
