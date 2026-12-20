@@ -3,12 +3,19 @@
  *
  * Walks each guard's import graph, including re-exports and dynamic imports,
  * and fails if `admin-menu-role` is reachable. A hardcoded cookie name in a
- * guard would be the same leak, so the source is checked for that too.
+ * guard, or in any file it reaches, would be the same leak, so their source is
+ * checked for that too.
+ *
+ * A route, page or action outside those graphs could still read the cookie, so
+ * a second census walks every tracked non-test file under `src` and holds the
+ * files that touch the preference to a closed list.
  */
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { ADMIN_MENU_ROLE_COOKIE } from "@/lib/admin-menu-role";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
 import { relative, walk } from "./support/provider-mount-census";
@@ -89,8 +96,12 @@ describe("permission guards do not import the menu-role switcher", () => {
     const reached = reachableFrom(start);
     expect(reached.length).toBeGreaterThan(1);
     expect(reached).not.toContain(SWITCHER);
-    const source = readFileSync(start, "utf8");
-    expect(source).not.toContain("admin-menu-role");
+    // The cookie name spelled out anywhere the guard reaches, not only in the
+    // guard itself, would read the preference without importing the module.
+    const naming = reached
+      .filter((file) => stripComments(readFileSync(file, "utf8")).includes(ADMIN_MENU_ROLE_COOKIE))
+      .map((file) => path.relative(ROOT, file));
+    expect(naming).toEqual([]);
   });
 
   it("the layout guard's graph still reaches the permission matrix, so the walk is not blind", () => {
@@ -157,4 +168,63 @@ describe("the staff layouts read the menu only through the shared rule", () => {
       expect(palette).not.toContain("selectedMenuRole");
     });
   }
+});
+
+/**
+ * Every non-test source file that touches the menu preference, with why. A file
+ * touches it when its code (comments stripped) names `ADMIN_MENU_ROLE_COOKIE`,
+ * spells the cookie name as a string literal, or has a run-time import of the
+ * switcher module. A type-only import does not count: it carries no value.
+ */
+const MENU_ROLE_TOUCHERS: Readonly<Record<string, string>> = {
+  "src/lib/admin-menu-role.ts": "defines the cookie name, its options and the parser",
+  "src/lib/admin-sidebar-menu.ts": "the one reader: chooses which hubs the sidebar lists",
+  "src/app/api/admin/menu-role/route.ts": "the one writer: saves only a role the caller holds",
+};
+
+const COOKIE_LITERAL = new RegExp(`(["'\`])${ADMIN_MENU_ROLE_COOKIE}(?:\\1|=)`);
+
+/** Tracked files only, so an untracked probe needs `git add -N` to be seen. */
+function trackedSourceFiles(): string[] {
+  return execFileSync("git", ["ls-files", "-z", "src"], { cwd: ROOT, encoding: "utf8" })
+    .split("\0")
+    .filter(Boolean)
+    .filter((file) => !/(^|\/)__tests__\//.test(file))
+    .filter((file) => !/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file))
+    .filter((file) => !file.startsWith("src/test/"))
+    .filter((file) => existsSync(path.join(ROOT, file)));
+}
+
+function touchesMenuRole(file: string): boolean {
+  const absolute = path.join(ROOT, file);
+  const source = readFileSync(absolute, "utf8");
+  if (
+    !source.includes(ADMIN_MENU_ROLE_COOKIE) &&
+    !source.includes("ADMIN_MENU_ROLE_COOKIE") &&
+    !source.includes(path.basename(SWITCHER, ".ts"))
+  ) return false;
+  const code = stripComments(source);
+  if (code.includes("ADMIN_MENU_ROLE_COOKIE") || COOKIE_LITERAL.test(code)) return true;
+  return specifiers(code).some(
+    (specifier) => resolveSpecifier(absolute, specifier) === SWITCHER,
+  );
+}
+
+describe("only the listed files touch the menu-role cookie", () => {
+  const touching = () => trackedSourceFiles().filter(touchesMenuRole).sort();
+
+  it("no unlisted file names the cookie or imports the switcher at run time", () => {
+    const unlisted = touching().filter((file) => !(file in MENU_ROLE_TOUCHERS));
+    expect(unlisted).toEqual([]);
+  }, CENSUS_TIMEOUT_MS);
+
+  it("every listed file still touches it, so the list cannot go stale", () => {
+    const found = touching();
+    const stale = Object.keys(MENU_ROLE_TOUCHERS).filter((file) => !found.includes(file));
+    expect(stale).toEqual([]);
+  }, CENSUS_TIMEOUT_MS);
+
+  it("the scan saw the source tree, so an empty walk cannot pass", () => {
+    expect(trackedSourceFiles().length).toBeGreaterThan(100);
+  }, CENSUS_TIMEOUT_MS);
 });
