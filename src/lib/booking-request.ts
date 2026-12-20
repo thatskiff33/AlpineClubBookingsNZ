@@ -2633,7 +2633,7 @@ export async function approveBookingRequest(input: {
   // or one that removed it would leave the owner un-notified. Best-effort and
   // scoped to this booking's owner; the cron sweep is the authority on completion.
   if (!conversion.alreadyConverted) {
-    await settleHostingCoverageAfterCommit({ bookingId: conversion.bookingId, yearEndMonth });
+    await settleHostingCoverageAfterCommit({ bookingId: conversion.bookingId });
   }
 
   // On the idempotent replay path the tx body was skipped, so no new booking,

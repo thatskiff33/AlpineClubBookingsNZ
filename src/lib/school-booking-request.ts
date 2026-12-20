@@ -1799,7 +1799,7 @@ export async function approveSchoolBookingRequest(input: {
   // or one that removed it would leave the owner un-notified. Best-effort and
   // scoped to this booking's owner; the cron sweep is the authority on completion.
   if (!conversion.alreadyConverted) {
-    await settleHostingCoverageAfterCommit({ bookingId: conversion.bookingId, yearEndMonth });
+    await settleHostingCoverageAfterCommit({ bookingId: conversion.bookingId });
   }
 
   // On the idempotent replay path the tx body was skipped: the booking already
@@ -2849,7 +2849,7 @@ export async function approveMemberWholeLodgeRequest(input: {
   // or one that removed it would leave the owner un-notified. Best-effort and
   // scoped to this booking's owner; the cron sweep is the authority on completion.
   if (!conversion.alreadyConverted) {
-    await settleHostingCoverageAfterCommit({ bookingId: conversion.bookingId, yearEndMonth });
+    await settleHostingCoverageAfterCommit({ bookingId: conversion.bookingId });
   }
 
   // Every post-commit side effect is guarded on !alreadyConverted so a replayed

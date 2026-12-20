@@ -882,7 +882,7 @@ export async function confirmCrossLodgeWaitlistOffer(
       // now-committed facts, open or resolve the incident, notify the owner once.
       // Before the early return below, because the obligation is owed whether or
       // not the offer's own quote could be refreshed. Never throws.
-      await settleHostingCoverageAfterCommit({ bookingId: newBooking.id, yearEndMonth });
+      await settleHostingCoverageAfterCommit({ bookingId: newBooking.id });
       if (!refreshedCurrentOffer) {
         logger.warn(
           { bookingId, newBookingId: newBooking.id },

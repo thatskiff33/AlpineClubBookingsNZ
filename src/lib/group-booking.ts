@@ -1923,7 +1923,7 @@ export async function verifyAndCreateNonMemberJoin(
   // booking that has just RESTORED cover would leave a critical incident standing,
   // or one that removed it would leave the owner un-notified. Best-effort and
   // scoped to this booking's owner; the cron sweep is the authority on completion.
-  await settleHostingCoverageAfterCommit({ bookingId: created.bookingId, yearEndMonth });
+  await settleHostingCoverageAfterCommit({ bookingId: created.bookingId });
 
   // Narrative event and pay-link email run after commit (a failed insert inside
   // the transaction would abort the booking creation).
