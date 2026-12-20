@@ -10,7 +10,9 @@ import {
 } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { prisma } from "@/lib/prisma";
+import { XERO_OUTBOX_ADMIN_GRANT_CREDIT_NOTE_TYPE } from "@/lib/admin-grant-credit-note-payload";
 import { MAPPING_LABELS } from "@/lib/xero-account-mapping-keys";
+import { XERO_RERUNNABLE_OPERATION_STATUSES } from "@/lib/xero-active-operation-statuses";
 import type { XeroTaxRateOption } from "@/lib/xero-tax-rate-options";
 
 /**
@@ -70,15 +72,62 @@ async function readEarliestRefundableAnchorDate(today: CalendarDate, zone: Param
   return clubCalendarDateOf(requireInstant(earliest), zone);
 }
 
-/** Every Xero tax code a refund credit note can still carry, for a club registered in any such period. */
-export async function readRefundableTaxTypes(): Promise<string[]> {
+/**
+ * The club day of the oldest goodwill grant credit note still to be sent
+ * (#5917): an `ADMIN_GRANT_CREDIT_NOTE` operation for `goodwillWriteOffs`
+ * queued, running, or failed and still re-runnable. Its note is anchored to
+ * the operation's creation (`xero-tax-anchors.ts`), so a grant queued under an
+ * earlier registration still carries that period's tax. A grant on another
+ * account (a member's own money, an age-up credit) is not goodwill and does
+ * not count. The `queueType, status, createdAt` index narrows the read to the
+ * unsent grant operations, a backlog a sent note leaves; the payload's
+ * `mappingKey` (always written by `buildAdminGrantCreditNotePayload`, a
+ * contact repair's rewrite included) is filtered over those.
+ */
+async function readEarliestUnsentGrantNoteDate(zone: Parameters<typeof clubCalendarDateOf>[1]) {
+  const row = await prisma.xeroSyncOperation.findFirst({
+    where: {
+      queueType: XERO_OUTBOX_ADMIN_GRANT_CREDIT_NOTE_TYPE,
+      status: { in: [...XERO_RERUNNABLE_OPERATION_STATUSES] },
+      manuallyResolvedAt: null,
+      requestPayload: { path: ["mappingKey"], equals: "goodwillWriteOffs" },
+    },
+    orderBy: { createdAt: "asc" },
+    select: { createdAt: true },
+  });
+  return row ? clubCalendarDateOf(requireInstant(row.createdAt), zone) : null;
+}
+
+/** The codes of the registered periods in force from the earliest of today and the days `readDates` gives; none for a club never registered. */
+async function readTaxTypesFromEarliest(
+  readDates: (today: CalendarDate, zone: Parameters<typeof clubCalendarDateOf>[1]) => Promise<(CalendarDate | null)[]>,
+): Promise<string[]> {
   const [schedule, zone] = await Promise.all([loadClubTaxSchedule(prisma), readClubTimeZoneOutsideRequest()]);
   const today = clubToday(zone);
   // Nothing to look up for a club never registered from today's period on and with no earlier one.
   if (!schedule.some((period) => period.gstRegistered)) return [];
-  const earliest = await readEarliestRefundableAnchorDate(today, zone);
-  const from = earliest && compareCalendarDates(earliest, today) < 0 ? earliest : today;
+  const from = (await readDates(today, zone)).reduce<CalendarDate>(
+    (earliest, date) => (date && compareCalendarDates(date, earliest) < 0 ? date : earliest),
+    today,
+  );
   return registeredTaxTypesFrom(schedule, from);
+}
+
+/** Every Xero tax code a refund credit note can still carry, for a club registered in any such period. */
+export async function readRefundableTaxTypes(): Promise<string[]> {
+  return readTaxTypesFromEarliest(async (today, zone) => [await readEarliestRefundableAnchorDate(today, zone)]);
+}
+
+/**
+ * Every Xero tax code a goodwill credit note can still carry (#5917): a
+ * legacy grant's share of a booking's remainder note takes that booking's
+ * anchor, as a refund note does, and a grant's own note takes its queued
+ * operation's (`readEarliestUnsentGrantNoteDate`), so both reaches count.
+ */
+export async function readGoodwillNoteTaxTypes(): Promise<string[]> {
+  return readTaxTypesFromEarliest((today, zone) =>
+    Promise.all([readEarliestRefundableAnchorDate(today, zone), readEarliestUnsentGrantNoteDate(zone)]),
+  );
 }
 
 /**
@@ -99,7 +148,7 @@ export function rateRefusedOnExpenses(
 /**
  * Why the rate cannot go with an expense account, in the words the save and
  * the health check share. `documents` names what carries the rate: "refund
- * credit notes", or the goodwill credit notes the health check also judges (#5563).
+ * credit notes".
  */
 export function expenseRateReason(rate: XeroTaxRateOption, documents: string): string {
   return `Xero's tax rate ${rate.taxType} (${rate.name}), which ${documents} carry, cannot be used on expenses, so Xero would reject them.`;

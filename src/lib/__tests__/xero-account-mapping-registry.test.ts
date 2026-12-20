@@ -119,7 +119,8 @@ describe("INV-INT-021: every account mapping key carries an account filter", () 
   });
 
   it("describes each filter in a word the setup screen can put in a sentence", () => {
-    expect(describeMappingAccountFilter("goodwillWriteOffs")).toBe("expense");
+    expect(describeMappingAccountFilter("stripeFees")).toBe("expense");
+    expect(describeMappingAccountFilter("goodwillWriteOffs")).toBe("revenue or expense");
     expect(describeMappingAccountFilter("stripeBankAccount")).toBe("bank");
     expect(describeMappingAccountFilter("hutFeesIncome")).toBe("revenue");
     expect(describeMappingAccountFilter("hutFeeRefunds")).toBe("revenue or expense");
@@ -162,11 +163,14 @@ describe("INV-INT-021: every account mapping key carries an account filter", () 
   });
 });
 
-describe("goodwillWriteOffs — the owner's 10 Aug 2026 decision, pinned", () => {
-  it("is filtered to EXPENSE accounts, because goodwill is a cost not a discount", () => {
-    // Revenue stays at what was billed and goodwill shows as its own cost line.
-    // A REVENUE filter here would put it back to contra-revenue silently.
-    expect(MAPPING_ACCOUNT_FILTERS.goodwillWriteOffs).toEqual([{ accountClass: "EXPENSE" }]);
+describe("goodwillWriteOffs — the owner's decisions of 10 Aug 2026 and 20 Dec 2026 (#5917), pinned", () => {
+  it("takes an income or an expense account, as Hut Fee Refunds does (#5917)", () => {
+    // Owner, 20 Dec 2026, replacing the 10 Aug 2026 expense-only rule: a club
+    // may show goodwill as a reduction of income or as a cost it chose to bear.
+    expect(MAPPING_ACCOUNT_FILTERS.goodwillWriteOffs).toEqual(MAPPING_ACCOUNT_FILTERS.hutFeeRefunds);
+    expect(MAPPING_ACCOUNT_FILTERS.goodwillWriteOffs.map((filter) => filter.accountClass)).toEqual(["REVENUE", "EXPENSE"]);
+    expect(MAPPING_DESCRIPTIONS.goodwillWriteOffs).toMatch(/revenue account .* or an expense account/);
+    expect(MAPPING_DESCRIPTIONS.goodwillWriteOffs).toMatch(/Sales tax on expenses/);
   });
 
   it("offers the WHOLE expense class, not just accounts typed EXPENSE", () => {
@@ -177,7 +181,7 @@ describe("goodwillWriteOffs — the owner's 10 Aug 2026 decision, pinned", () =>
     // override, and the club stays on the fallback for ever — which arrives at
     // "you may not configure this", the neighbour of the option the owner
     // explicitly rejected.
-    expect(MAPPING_ACCOUNT_FILTERS.goodwillWriteOffs[0].accountTypes).toBeUndefined();
+    expect(MAPPING_ACCOUNT_FILTERS.goodwillWriteOffs.find((filter) => filter.accountClass === "EXPENSE")?.accountTypes).toBeUndefined();
     const nzStandardChart = [
       { code: "200", name: "Sales", type: "REVENUE", class: "REVENUE" },
       { code: "404", name: "Bank Fees", type: "OVERHEADS", class: "EXPENSE" },
@@ -187,7 +191,7 @@ describe("goodwillWriteOffs — the owner's 10 Aug 2026 decision, pinned", () =>
     ];
     expect(
       accountsForMappingKey("goodwillWriteOffs", nzStandardChart).map((a) => a.code),
-    ).toEqual(["404", "429", "310"]);
+    ).toEqual(["200", "404", "429", "310"]);
   });
 
   it("still offers a class-less chart row to a key that declares its types", () => {
@@ -201,7 +205,9 @@ describe("goodwillWriteOffs — the owner's 10 Aug 2026 decision, pinned", () =>
     expect(accountsForMappingKey("hutFeeRefunds", noClass).map((a) => a.code)).toEqual([
       "200",
     ]);
-    expect(accountsForMappingKey("goodwillWriteOffs", noClass)).toEqual([]);
+    expect(accountsForMappingKey("goodwillWriteOffs", noClass).map((a) => a.code)).toEqual(["200"]);
+    // An entry that asks the broad class question cannot judge it, and does not guess.
+    expect(accountsForMappingKey("stripeFees", noClass)).toEqual([]);
     expect(normalizeXeroAccountClass("")).toBeNull();
   });
 
@@ -210,7 +216,7 @@ describe("goodwillWriteOffs — the owner's 10 Aug 2026 decision, pinned", () =>
     expect(ACCOUNT_MAPPING_DEFAULTS.goodwillWriteOffs).toBeNull();
   });
 
-  it("offers the picker EXPENSE accounts only, and never a revenue or bank one", () => {
+  it("offers the picker income and expense accounts, and never a bank one (#5917)", () => {
     const chartOfAccounts = [
       { code: "200", name: "Hut Fees", type: "REVENUE", class: "REVENUE" },
       { code: "404", name: "Goodwill", type: "EXPENSE", class: "EXPENSE" },
@@ -219,7 +225,7 @@ describe("goodwillWriteOffs — the owner's 10 Aug 2026 decision, pinned", () =>
     ];
     expect(
       accountsForMappingKey("goodwillWriteOffs", chartOfAccounts).map((a) => a.code),
-    ).toEqual(["404", "477"]);
+    ).toEqual(["200", "404", "477"]);
     // The income mapping still offers revenue accounts only.
     expect(
       accountsForMappingKey("hutFeesIncome", chartOfAccounts).map((a) => a.code),
@@ -339,8 +345,17 @@ describe("hutFeeRefunds: revenue or expense, the club's choice (#5235)", () => {
   });
 
   it("gives a single-class key one block with no heading", () => {
-    expect(groupAccountsForMappingKey("goodwillWriteOffs", MIXED_CHART)).toEqual([
-      { accountClass: "EXPENSE", heading: null, accounts: accountsForMappingKey("goodwillWriteOffs", MIXED_CHART) },
+    expect(groupAccountsForMappingKey("stripeFees", MIXED_CHART)).toEqual([
+      { accountClass: "EXPENSE", heading: null, accounts: accountsForMappingKey("stripeFees", MIXED_CHART) },
+    ]);
+  });
+
+  it("heads goodwill's two classes as it heads the refund mapping's (#5917)", () => {
+    expect(
+      groupAccountsForMappingKey("goodwillWriteOffs", MIXED_CHART).map((group) => [group.heading, group.accounts.map((a) => a.code)]),
+    ).toEqual([
+      ["Revenue accounts", ["200", "260"]],
+      ["Expense accounts", ["404", "429"]],
     ]);
   });
 
@@ -362,11 +377,7 @@ describe("hutFeeRefunds: revenue or expense, the club's choice (#5235)", () => {
     }
   });
 
-  it("leaves the keys that fall back to it on their own single class", () => {
-    expect(accountsForMappingKey("goodwillWriteOffs", MIXED_CHART).map((a) => a.code)).toEqual([
-      "404",
-      "429",
-    ]);
+  it("leaves Opening Credits, which falls back to it, on its own single class", () => {
     expect(accountsForMappingKey("openingCredits", MIXED_CHART).map((a) => a.code)).toEqual(["800"]);
   });
 });
@@ -712,12 +723,14 @@ describe("mappingWriteViolation (#2717)", () => {
   });
 
   it("does NOT judge whether a code names the right kind of account", () => {
-    // A revenue code on the goodwill key passes THIS check, because answering
+    // A bank code on the goodwill key passes THIS check, because answering
     // needs the connected org's chart. The check that has the chart refuses it.
-    expect(mappingWriteViolation("goodwillWriteOffs", { code: "200" })).toBeNull();
-    expect(mappingCodeClassViolation("goodwillWriteOffs", "200", MIXED_CHART)).toContain(
-      "Goodwill & Write-Offs needs an expense account",
+    expect(mappingWriteViolation("goodwillWriteOffs", { code: "606" })).toBeNull();
+    expect(mappingCodeClassViolation("goodwillWriteOffs", "606", MIXED_CHART)).toContain(
+      "Goodwill & Write-Offs needs a revenue or expense account",
     );
+    // #5917: an income account is one it takes.
+    expect(mappingCodeClassViolation("goodwillWriteOffs", "200", MIXED_CHART)).toBeNull();
   });
 });
 

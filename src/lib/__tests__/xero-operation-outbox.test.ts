@@ -2973,6 +2973,35 @@ describe("processQueuedXeroOutboxOperations", () => {
     });
   });
 
+  describe("#5917: a grant credit note whose goodwill line Xero cannot carry yet is held, not failed", () => {
+    const grantRow = {
+      id: "op_grant_expenses",
+      localId: "credit_1",
+      localModel: "MemberCredit",
+      createdByMemberId: "admin_1",
+      requestPayload: { queueType: "ADMIN_GRANT_CREDIT_NOTE", amountCents: 2500, mappingKey: "goodwillWriteOffs", memberCreditId: "credit_1" },
+    };
+
+    it("MUTATION: hands the row its handler left RUNNING back to PENDING under the tax category wait code", async () => {
+      const { XeroTaxCategoryUnavailableError } = await import("@/lib/xero-tax-categories");
+      const { XERO_TAX_CATEGORY_AWAITING_MAPPING_CODE } = await import("@/lib/xero-operation-error-codes");
+      mocks.findManyOperations.mockResolvedValue([grantRow]);
+      mocks.createAdminGrantCreditNote.mockRejectedValue(new XeroTaxCategoryUnavailableError("SALES_TAX_ON_EXPENSES", "unmapped"));
+
+      const result = await processQueuedXeroOutboxOperations({ limit: 5 });
+
+      expect(mocks.updateManyOperation).toHaveBeenCalledWith({
+        where: givenBackWhere("op_grant_expenses", { status: "RUNNING", startedAt: TEST_XERO_CLAIMED_AT, ...NOT_A_XERO_REPAIR_CLAIM }),
+        data: expect.objectContaining({
+          status: "PENDING",
+          lastErrorCode: XERO_TAX_CATEGORY_AWAITING_MAPPING_CODE,
+          lastErrorMessage: "The Sales tax on expenses tax category is not mapped to a Xero tax rate; map it on the Xero setup screen.",
+        }),
+      });
+      expect(result).toMatchObject({ skipped: 1, succeeded: 0, failed: 0 });
+    });
+  });
+
   describe("#4692 review (finding 1): a refund note held by an unrecorded one never stalls the outbox", () => {
     it("MUTATION: hands the row back to PENDING under its wait code", async () => {
       mocks.findManyOperations.mockResolvedValue([

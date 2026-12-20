@@ -309,8 +309,20 @@ export async function getCachedChartOfAccounts(): Promise<XeroAdminCacheRecord<X
  */
 export async function readStoredChartOfAccounts(
   db: Pick<Prisma.TransactionClient, "xeroAdminCache" | "xeroConnection">,
-  { evenIfExpired = false }: { evenIfExpired?: boolean } = {},
+  options: { evenIfExpired?: boolean } = {},
 ): Promise<XeroAccount[] | null> {
+  return (await readStoredChartOfAccountsWithTenant(db, options))?.accounts ?? null;
+}
+
+/**
+ * `readStoredChartOfAccounts`, with the organisation the chart was stored for
+ * (#5917): a sender that sets a line's tax by the chart checks, when it sends,
+ * that it is sending to that same organisation.
+ */
+export async function readStoredChartOfAccountsWithTenant(
+  db: Pick<Prisma.TransactionClient, "xeroAdminCache" | "xeroConnection">,
+  { evenIfExpired = false }: { evenIfExpired?: boolean } = {},
+): Promise<{ tenantId: string; accounts: XeroAccount[] } | null> {
   const tenantId = (await readXeroConnection(db))?.tenantId ?? null;
   if (!tenantId) return null;
   const record = await db.xeroAdminCache.findUnique({
@@ -319,7 +331,7 @@ export async function readStoredChartOfAccounts(
   });
   if (!record) return null;
   if (!evenIfExpired && record.expiresAt.getTime() <= Date.now()) return null;
-  return isXeroAccountArray(record.payload) ? record.payload : null;
+  return isXeroAccountArray(record.payload) ? { tenantId, accounts: record.payload } : null;
 }
 
 /**

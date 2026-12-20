@@ -141,15 +141,30 @@ describe("the Hut Fee Refunds picker (#5235)", () => {
 
 describe("a key that accepts one class", () => {
   it("keeps one plain list with no heading", () => {
-    mountRow("goodwillWriteOffs", null);
+    mountRow("stripeFees", null);
     expect(screen.queryAllByTestId("group")).toHaveLength(0);
     expect(screen.queryAllByTestId("heading")).toHaveLength(0);
     expect(optionValues()).toEqual(["__none__", "404", "429"]);
   });
 
   it("names the one kind of account it wants when the stored code is another kind", () => {
-    mountRow("goodwillWriteOffs", "200");
+    mountRow("stripeFees", "200");
     expect(screen.getByText("200 - Sales (not an expense account)")).toBeTruthy();
+  });
+});
+
+describe("Goodwill & Write-Offs takes a revenue or an expense account (#5917)", () => {
+  it("lists both kinds under their headings, as Hut Fee Refunds does", () => {
+    mountRow("goodwillWriteOffs", null);
+    expect(groupedOptions()).toEqual([
+      ["Revenue accounts", ["200", "260"]],
+      ["Expense accounts", ["404", "429"]],
+    ]);
+  });
+
+  it("no longer calls a revenue account the wrong kind", () => {
+    mountRow("goodwillWriteOffs", "200");
+    expect(screen.queryByText(/not an expense account/)).toBeNull();
   });
 });
 
