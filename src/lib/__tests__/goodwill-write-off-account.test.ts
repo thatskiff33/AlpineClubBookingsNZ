@@ -254,7 +254,7 @@ beforeEach(() => {
   h.state.storedChartFresh = true;
   h.state.storedChartReads = 0;
   h.fetchChart.mockReset();
-  h.fetchChart.mockResolvedValue({ accounts: CHART, cache: null });
+  h.fetchChart.mockResolvedValue({ accounts: CHART, cache: null, tenantId: "tenant-1" });
   resolveXeroTaxRendering.mockResolvedValue(BASELINE_XERO_TAX_RENDERING);
   retryWrite.mockReset();
 });
@@ -629,12 +629,23 @@ describe("the spent opening credit's tax (#4988, INV-PAY-162)", () => {
     expect(providerWrites()).toBe(0);
   });
 
-  it("still falls back as before when another mapping's read fails", async () => {
-    // Only the Opening Credits read is loud: goodwill keeps the resolver's fallback, as on main.
+  it("MUTATION: a failed read of the goodwill mapping fails the operation, never sends the share as income on the refund account (#5917)", async () => {
+    // Read as "unset", the share would go out on Hut Fee Refunds under the
+    // income code, where an expense goodwill account needed Sales tax on expenses.
     h.mappingRows.set("hutFeeRefunds", { code: "202", itemCode: null });
+    h.mappingRows.set("goodwillWriteOffs", { code: "6100", itemCode: null });
     h.state.failingMappingReads.add("goodwillWriteOffs");
-    const lines = await mintedLines([{ id: "c9", amountCents: 1000, type: CreditType.ADMIN_ADJUSTMENT }]);
-    expect(lines.map((line) => [line.accountCode, line.taxType])).toEqual([["202", "OUTPUT2"]]);
+    await expect(mintedNote([{ id: "c9", amountCents: 1000, type: CreditType.ADMIN_ADJUSTMENT }])).rejects.toThrow(
+      "database read of goodwillWriteOffs failed",
+    );
+    expect(providerWrites()).toBe(0);
+  });
+
+  it("still falls back as before when the refund mapping's read fails", async () => {
+    // A member's own money carries no category, so its read keeps the resolver's default, as on main.
+    h.state.failingMappingReads.add("hutFeeRefunds");
+    const lines = await mintedLines([{ id: "c9", amountCents: 1000, type: CreditType.CANCELLATION_REFUND }]);
+    expect(lines.map((line) => [line.accountCode, line.taxType])).toEqual([["200", "OUTPUT2"]]);
   });
 
   it("MUTATION: sends nothing when Xero is reconnected to another organisation between the Exempt check and the send (#5368)", async () => {
@@ -845,6 +856,19 @@ describe("a goodwill line on an expense account (#5917)", () => {
     expect(providerWrites()).toBe(0);
   });
 
+  it("MUTATION: sends nothing when the chart that classed a goodwill account belongs to another organisation (#5917)", async () => {
+    // An income goodwill line carries no category, so only the chart's organisation catches the reconnect.
+    h.mappingRows.set("goodwillWriteOffs", { code: "404", itemCode: null });
+    vi.mocked(getAuthenticatedXeroClient).mockResolvedValueOnce({
+      xero: { accountingApi: { createCreditNotes: vi.fn() } },
+      tenantId: "tenant-2",
+    } as unknown as Awaited<ReturnType<typeof getAuthenticatedXeroClient>>);
+    await expect(mintedNote([goodwill()])).rejects.toThrow(
+      /reconnected to a different organisation after the goodwill line's account was classed/,
+    );
+    expect(providerWrites()).toBe(0);
+  });
+
   it("carries the Exempt and the expenses lines side by side, each with its own rate", async () => {
     h.mappingRows.set("openingCredits", { code: "2100", itemCode: null });
     h.mappingRows.set("goodwillWriteOffs", { code: "6100", itemCode: null });
@@ -957,7 +981,7 @@ describe("INV-INT-021 / INV-PAY-023: ordinary refunds stay on hutFeeRefunds", ()
     expect(
       source.includes("goodwillWriteOffs"),
       `${file} is an ordinary refund writer and must not post to the goodwill ` +
-        "expense mapping (INV-INT-021): a refund reduces what the club billed, " +
+        "mapping (INV-INT-021): a refund reduces what the club billed, " +
         "it is not a cost the club chose to bear",
     ).toBe(false);
   });

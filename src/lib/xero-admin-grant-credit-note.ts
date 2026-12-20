@@ -9,12 +9,13 @@ import { buildAdminGrantCreditNotePayload, type AdminGrantCreditNotePayload } fr
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { prisma } from "@/lib/prisma";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
-import { mintLineItems } from "@/lib/xero-applied-credit-mint-accounts";
+import { MINT_LINE_CATEGORY_KEYS, mintLineItems } from "@/lib/xero-applied-credit-mint-accounts";
 import { findOrCreateXeroContact, retryXeroWriteWithContactRepair } from "@/lib/xero-contacts";
 import { getResolvedAccountMappingWithFallback } from "@/lib/xero-mappings";
 import { assertMintLinesSentToJudgedOrganisation, resolveMintLines } from "@/lib/xero-mint-line-resolution";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 import { xeroDocumentDateForClubToday } from "@/lib/xero-provider-dates";
+import { xeroOutboxWaitOf } from "@/lib/xero-tax-category-hold";
 import { completeXeroSyncOperation, failXeroSyncOperation, upsertXeroObjectLink } from "@/lib/xero-sync";
 
 /**
@@ -131,7 +132,11 @@ export async function createAdminGrantCreditNote(input: {
       return;
     }
 
-    const mapping = await getResolvedAccountMappingWithFallback(payload.mappingKey);
+    // #5917: a goodwill mapping that could not be read fails, as the remainder
+    // note's does, rather than falling back to the refund account's income code.
+    const mapping = await getResolvedAccountMappingWithFallback(payload.mappingKey, prisma, {
+      throwOnReadError: MINT_LINE_CATEGORY_KEYS.has(payload.mappingKey),
+    });
     const description = `Account credit granted: ${credit.description}`;
     // #4632: a grant has no charge behind it, so its anchor is its operation's creation.
     // #5917: before the contact lookup, which can create a Xero contact, so a
@@ -206,6 +211,12 @@ export async function createAdminGrantCreditNote(input: {
       created.creditNoteNumber ?? null,
     );
   } catch (error) {
+    // #5917: a wait the outbox recognises, such as a tax category Xero cannot
+    // carry yet, leaves the row RUNNING under its claim, so the outbox gives it
+    // back to PENDING and asks again on its recheck (`xeroOutboxWaitOf`), as it
+    // does an applied-credit allocation's. Nothing was sent: the refusals come
+    // before the first provider write.
+    if (xeroOutboxWaitOf(error)) throw error;
     await failXeroSyncOperation(syncOperation, error);
     throw error;
   }

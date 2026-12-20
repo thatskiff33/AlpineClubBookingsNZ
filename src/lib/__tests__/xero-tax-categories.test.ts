@@ -61,7 +61,7 @@ describe("the category registry (#5209)", () => {
     const withoutSender = XERO_TAX_CATEGORIES.filter((category) => "noSenderYet" in category).map((category) => category.key);
     expect(withoutSender).toEqual(["ZERO_RATED"]);
     const expenses = XERO_TAX_CATEGORIES.find((category) => category.key === "SALES_TAX_ON_EXPENSES");
-    expect(expenses?.description).toMatch(/goodwill credit notes coded to an expense account/);
+    expect(expenses?.description).toMatch(/goodwill credit note's line on an expense account/);
   });
 });
 

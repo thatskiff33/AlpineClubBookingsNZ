@@ -45,7 +45,7 @@ export const XERO_TAX_CATEGORIES = [
     key: "SALES_TAX_ON_EXPENSES",
     label: "Sales tax on expenses",
     description:
-      "Tax the club pays on what it buys, such as a Stripe fee whose GST is recorded as input GST, and goodwill credit notes coded to an expense account (Goodwill & Write-Offs, or Hut Fee Refunds while Goodwill & Write-Offs is unset).",
+      "Tax the club pays on what it buys, such as a Stripe fee whose GST is recorded as input GST, and a goodwill credit note's line on an expense account.",
   },
   {
     key: "EXEMPT",

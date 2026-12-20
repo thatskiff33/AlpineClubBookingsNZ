@@ -17,6 +17,8 @@ import {
   normalizeXeroAccountClass,
   type XeroAccountClass,
 } from "@/lib/xero-account-class";
+import { chartAccountNamed, normalizeMappingCode } from "@/lib/xero-mapping-code";
+import { xeroTaxCategoryLabel } from "@/lib/xero-tax-categories";
 
 /** One kind of account a key accepts (`INV-INT-021`): a class, or types inside it. */
 export type MappingAccountFilter = {
@@ -125,7 +127,7 @@ export const XERO_ACCOUNT_MAPPING_DEFINITIONS = [
     key: "goodwillWriteOffs",
     label: "Goodwill & Write-Offs",
     description:
-      "Account for discretionary goodwill — account credit an admin granted, spent on a booking. Choose a revenue account to show goodwill as a reduction of income, or an expense account to show it as a cost the club chose to bear. Keeping it separate from refunds lets the accounts show what the club billed and what it chose not to collect, instead of netting the two together. On an expense account the goodwill line is sent with the tax rate mapped to the Sales tax on expenses tax category, so a GST-registered club maps that category first. Credit a member had already paid for is not goodwill and still posts to the refund account.",
+      `Account for discretionary goodwill — account credit an admin granted, spent on a booking. Choose a revenue account to show goodwill as a reduction of income, or an expense account to show it as a cost the club chose to bear. Keeping it separate from refunds lets the accounts show what the club billed and what it chose not to collect, instead of netting the two together. On an expense account the goodwill line is sent with the tax rate mapped to the ${xeroTaxCategoryLabel("SALES_TAX_ON_EXPENSES")} tax category, so a GST-registered club maps that category first. Credit a member had already paid for is not goodwill and still posts to the refund account.`,
     // #5917 (owner, 20 Dec 2026, replacing the 10 Aug 2026 expense-only rule):
     // income or expense, as `hutFeeRefunds` takes (#5235). The revenue entry
     // takes every income type, as the other revenue mappings do. The expense
@@ -466,7 +468,7 @@ function mappingAccountClassFor(
  * accepted entries matches.
  *
  * The filter lives here rather than inline in the picker so "goodwill offers
- * expense accounts only" is a fact one unit test can hold, and so a picker
+ * revenue and expense accounts" is a fact one unit test can hold, and so a picker
  * cannot come to filter on anything other than the key's declared filter. A row
  * no entry can judge (no class, and the entry asks the class question) is
  * dropped rather than guessed at.
@@ -540,9 +542,8 @@ export function mappingCodeClassViolation(
   code: string | null | undefined,
   chart: readonly (FilterableAccount & { code: string })[] | null | undefined,
 ): string | null {
-  const wanted = normalizeMappingCode(code);
-  if (wanted == null || chart == null) return null;
-  const account = chart.find((row) => normalizeMappingCode(row.code) === wanted);
+  if (chart == null) return null;
+  const account = chartAccountNamed(chart, code);
   if (!account) return null;
   const verdicts = MAPPING_ACCOUNT_FILTERS[key].map((filter) =>
     filterVerdict(filter, account),
@@ -575,9 +576,8 @@ export function mappingCodeMissingFromChart(
   code: string | null | undefined,
   chart: readonly { code: string }[] | null | undefined,
 ): boolean {
-  const wanted = normalizeMappingCode(code);
-  if (wanted == null || chart == null) return false;
-  return !chart.some((row) => normalizeMappingCode(row.code) === wanted);
+  if (normalizeMappingCode(code) == null || chart == null) return false;
+  return chartAccountNamed(chart, code) === undefined;
 }
 
 /**
@@ -590,21 +590,9 @@ export function mappingCodeUnlistedRefusal(key: AccountMappingKey): string {
   return `The code chosen for ${MAPPING_LABELS[key]} is not an active account in the connected Xero organisation; refresh the chart of accounts and choose again.`;
 }
 
-/**
- * A stored mapping code, or `null` when there is not one (#2717).
- *
- * BLANK IS NOT A CHOICE. A row whose code is an empty string used to read as
- * explicitly configured, which disengaged the fallback and sent an empty
- * `accountCode` to Xero — which rejects it, so the outbox retried for ever.
- * That was true of every key; normalising here fixes all of them at once, and
- * repairs rows already stored that way rather than only new writes.
- */
-export function normalizeMappingCode(
-  code: string | null | undefined,
-): string | null {
-  const trimmed = code?.trim();
-  return trimmed ? trimmed : null;
-}
+// `normalizeMappingCode` lives in the leaf `xero-mapping-code.ts` (#5917), beside
+// the chart lookup that compares codes by it; every caller still imports it here.
+export { normalizeMappingCode };
 
 /** A key's code in force: stored unless blank, else its default (#2717; one rule for resolver and report, #4520). */
 export const resolveMappingCode = (key: string, stored: string | null | undefined): string | null =>

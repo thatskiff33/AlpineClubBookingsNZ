@@ -51,6 +51,12 @@ export async function readCategoryPrerequisiteProblem(
   return { problem: categoryPrerequisiteProblem(category, { schedule, today, taxType, rates }), ratesUnreadable };
 }
 
+/** Whether a registered period is in force today or scheduled (`registeredNowOrLater`), read now. */
+export async function readRegisteredNowOrLater(): Promise<boolean> {
+  const [schedule, zone] = await Promise.all([loadClubTaxSchedule(prisma), readClubTimeZoneOutsideRequest()]);
+  return registeredNowOrLater(schedule, clubToday(zone));
+}
+
 // #5368: a reconnect between the mapping read and the rates read; a retry after a reload can pass.
 function categoryCheckReconnected(category: PrerequisiteXeroTaxCategory): string {
   return `Xero was reconnected to a different organisation while this was being saved, so the ${xeroTaxCategoryLabel(category)} tax category cannot be checked. Reload the page and try again.`;

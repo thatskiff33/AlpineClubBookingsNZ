@@ -41,11 +41,7 @@ import {
 } from "@/lib/xero-sync";
 import { callXeroApi, getAuthenticatedXeroClient } from "./xero-api-client";
 import { getResolvedAccountMappingWithFallback } from "./xero-mappings";
-import {
-  mintLineItems,
-  planMintGroups,
-  type PlannedMintGroup,
-} from "./xero-applied-credit-mint-accounts";
+import { MINT_LINE_CATEGORY_KEYS, mintLineItems, planMintGroups, type PlannedMintGroup } from "./xero-applied-credit-mint-accounts";
 import { assertMintLinesSentToJudgedOrganisation, resolveMintLines as resolveMintLineShares } from "./xero-mint-line-resolution";
 import {
   findOrCreateXeroContact,
@@ -53,7 +49,6 @@ import {
 } from "./xero-contacts";
 import { bookingOwner } from "@/lib/booking-owner";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
-import { OPENING_CREDITS_MAPPING_KEY } from "@/lib/xero-account-mapping-keys";
 import { xeroDocumentDateForClubToday } from "@/lib/xero-provider-dates";
 import logger from "@/lib/logger";
 import { getClubFormat } from "@/lib/club-format-settings";
@@ -131,20 +126,17 @@ async function resolveMintLines(bookingId: string, mintGroups: readonly PlannedM
   // identical, which is what makes an unset `goodwillWriteOffs` a no-op.
   const shares = [];
   for (const group of mintGroups) {
-    // A failed read of the Opening Credits mapping must not look like "unset":
-    // the share would go out on the refund account under the income code. It
-    // fails the operation instead, before any provider write.
+    // A failed read of a mapping whose line can carry a category must not look
+    // like "unset": the share would go out on the refund account under the
+    // income code. It fails the operation instead, before any provider write.
     const mapping = await getResolvedAccountMappingWithFallback(group.mappingKey, prisma, {
-      throwOnReadError: group.mappingKey === OPENING_CREDITS_MAPPING_KEY,
+      throwOnReadError: MINT_LINE_CATEGORY_KEYS.has(group.mappingKey),
     });
     shares.push({ mappingKey: group.mappingKey, mapping, amountCents: group.amountCents });
   }
   // #4632: the note settles the booking's invoice, so it carries the booking's treatment.
   return resolveMintLineShares({ kind: "booking", bookingId }, shares);
 }
-
-/** The shares whose line can be refused at the mint (#4988, #5917), so they are asked before the first provider write. */
-const MINT_KEYS_ASKED_FIRST: ReadonlySet<PlannedMintGroup["mappingKey"]> = new Set([OPENING_CREDITS_MAPPING_KEY, "goodwillWriteOffs"]);
 
 /**
  * What must hold before the operation's FIRST provider write for a plan that
@@ -170,7 +162,7 @@ async function assertMintMayProceed(
 ): Promise<void> {
   await assertMintSlicesWaitForAdminGrantNotes(mintSlices);
   const mintGroups = planMintGroups(mintSlices);
-  if (!mintGroups.some((group) => MINT_KEYS_ASKED_FIRST.has(group.mappingKey))) return;
+  if (!mintGroups.some((group) => MINT_LINE_CATEGORY_KEYS.has(group.mappingKey))) return;
   if (await existingRemainderNoteId(paymentId)) return;
   await resolveMintLines(bookingId, mintGroups);
 }

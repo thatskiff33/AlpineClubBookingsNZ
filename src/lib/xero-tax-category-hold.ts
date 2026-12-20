@@ -18,11 +18,15 @@ import { XeroTaxCategoryUnavailableError } from "@/lib/xero-tax-categories";
  * floating notes may already be allocated. The retry is safe either way: each
  * allocation is skipped by its completion link, and the note is minted once.
  *
- * First sender: the applied-credit allocation, whose spent opening credit
- * coded to the mapped Opening Credits account is an Exempt line.
+ * Senders: the applied-credit allocation, whose spent opening credit coded to
+ * the mapped Opening Credits account is an Exempt line, and whose legacy
+ * goodwill share on an expense account carries Sales tax on expenses (#5917);
+ * and a grant's own credit note, whose goodwill line can carry the same.
  *
  * The outbox returns a row only under the claim it took, still RUNNING. The
- * allocation's own operation is left RUNNING by its handler, so it is held.
+ * allocation's own operation is left RUNNING by its handler, and the grant
+ * note's handler rethrows a wait without failing its row (#5917), so both are
+ * held.
  * The same error raised inside a card booking's invoice operation, which fails
  * its own row first, ends FAILED with this sentence and is retried by an
  * officer, as every other wait raised there does.

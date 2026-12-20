@@ -46,7 +46,11 @@ const mocks = vi.hoisted(() => ({
   })),
   // #5917: the chart a goodwill line's account is classed by, the category mappings and Xero's rates.
   storedChart: vi.fn(async () => null as Array<{ code: string; name: string; type: string; class: string }> | null),
-  fetchChart: vi.fn(async () => ({ accounts: [] as Array<{ code: string; name: string; type: string; class: string }>, cache: null })),
+  fetchChart: vi.fn(async () => ({
+    accounts: [] as Array<{ code: string; name: string; type: string; class: string }>,
+    cache: null,
+    tenantId: "tenant-1" as string | null,
+  })),
   taxCategoryRows: [] as Array<{ category: string; taxType: string; xeroTenantId: string }>,
   readXeroTaxRates: vi.fn(async () => [] as unknown[]),
   sendingTenantId: "tenant-1",
@@ -95,7 +99,12 @@ vi.mock("@/lib/prisma", () => ({
     xeroTaxCategoryMapping: { findMany: async () => mocks.taxCategoryRows },
   },
 }));
-vi.mock("@/lib/xero-admin-cache", () => ({ readStoredChartOfAccounts: mocks.storedChart }));
+vi.mock("@/lib/xero-admin-cache", () => ({
+  readStoredChartOfAccountsWithTenant: async () => {
+    const accounts = await mocks.storedChart();
+    return accounts ? { tenantId: "tenant-1", accounts } : null;
+  },
+}));
 vi.mock("@/lib/xero-chart-of-accounts-fetch", () => ({ fetchChartOfAccountsFromXero: mocks.fetchChart }));
 vi.mock("@/lib/xero-connection", () => ({ readXeroConnection: async () => ({ tenantId: "tenant-1" }) }));
 vi.mock("@/lib/xero-tax-rates", async (importOriginal) => ({
@@ -195,7 +204,7 @@ describe("createAdminGrantCreditNote (#4431)", () => {
     expect(mocks.findOrCreateXeroContact).toHaveBeenCalledWith("member-current", {
       createdByMemberId: "admin-approver",
     });
-    expect(mocks.getResolvedAccountMappingWithFallback).toHaveBeenCalledWith("hutFeeRefunds");
+    expect(mocks.getResolvedAccountMappingWithFallback).toHaveBeenCalledWith("hutFeeRefunds", expect.anything(), { throwOnReadError: false });
     expect(mocks.createCreditNotes).toHaveBeenCalledTimes(1);
     const [tenantId, body, summarizeErrors, unitdp, idempotencyKey] = mocks.createCreditNotes.mock.calls[0];
     expect(tenantId).toBe("tenant-1");
@@ -256,7 +265,7 @@ describe("createAdminGrantCreditNote (#4431)", () => {
       syncOperation: xeroClaim("op-grant"),
       payload: { ...payload, mappingKey: "goodwillWriteOffs" },
     });
-    expect(mocks.getResolvedAccountMappingWithFallback).toHaveBeenCalledWith("goodwillWriteOffs");
+    expect(mocks.getResolvedAccountMappingWithFallback).toHaveBeenCalledWith("goodwillWriteOffs", expect.anything(), { throwOnReadError: true });
     const note = mocks.createCreditNotes.mock.calls[0]?.[1]?.creditNotes[0];
     const line = note?.lineItems?.[0];
     expect(line).toEqual(expect.objectContaining({ itemCode: "HUT", taxType: "OUTPUT2" }));
@@ -329,7 +338,7 @@ describe("createAdminGrantCreditNote: a goodwill line on an expense account (#59
     mocks.taxCategoryRows = [];
     mocks.readXeroTaxRates.mockResolvedValue([]);
     mocks.storedChart.mockResolvedValue(CHART);
-    mocks.fetchChart.mockResolvedValue({ accounts: CHART, cache: null });
+    mocks.fetchChart.mockResolvedValue({ accounts: CHART, cache: null, tenantId: "tenant-1" });
   });
 
   it("MUTATION: carries the Sales tax on expenses rate on an expense goodwill account", async () => {
@@ -380,8 +389,53 @@ describe("createAdminGrantCreditNote: a goodwill line on an expense account (#59
     ).rejects.toBeInstanceOf(XeroTaxCategoryUnavailableError);
     expect(mocks.findOrCreateXeroContact).not.toHaveBeenCalled();
     expect(mocks.createCreditNotes).not.toHaveBeenCalled();
-    expect(mocks.failXeroSyncOperation).toHaveBeenCalled();
     expect(state.credits.get(CREDIT_ID)?.xeroCreditNoteId).toBeNull();
+  });
+
+  it("MUTATION: leaves its row RUNNING on a wait the outbox holds, so the row goes back to PENDING, not FAILED", async () => {
+    // The outbox gives a RUNNING row back under its claim (`xeroOutboxWaitOf`);
+    // a row this handler had failed would stay FAILED until an officer retried it.
+    mocks.getResolvedAccountMappingWithFallback.mockResolvedValueOnce(mapped("6100"));
+    const { xeroOutboxWaitOf } = await import("@/lib/xero-tax-category-hold");
+    const error = await createAdminGrantCreditNote({ syncOperation: xeroClaim("op-grant"), payload: goodwillPayload }).catch(
+      (caught: unknown) => caught,
+    );
+    expect(xeroOutboxWaitOf(error)).not.toBeNull();
+    expect(mocks.failXeroSyncOperation).not.toHaveBeenCalled();
+  });
+
+  it("still fails its own row on an error that is not a wait", async () => {
+    mocks.getResolvedAccountMappingWithFallback.mockResolvedValueOnce(mapped("7777"));
+    await expect(
+      createAdminGrantCreditNote({ syncOperation: xeroClaim("op-grant"), payload: goodwillPayload }),
+    ).rejects.toThrow(/does not list account 7777 with a class/);
+    expect(mocks.failXeroSyncOperation).toHaveBeenCalledTimes(1);
+  });
+
+  it("MUTATION: reads a goodwill mapping loudly, and only a goodwill one, so a failed read is never coded as income", async () => {
+    mocks.getResolvedAccountMappingWithFallback.mockResolvedValueOnce(mapped("404"));
+    await createAdminGrantCreditNote({ syncOperation: xeroClaim("op-grant"), payload: goodwillPayload });
+    expect(mocks.getResolvedAccountMappingWithFallback).toHaveBeenLastCalledWith("goodwillWriteOffs", expect.anything(), {
+      throwOnReadError: true,
+    });
+    vi.clearAllMocks();
+    state.links.length = 0;
+    seedCredit();
+    await createAdminGrantCreditNote({ syncOperation: xeroClaim("op-grant"), payload });
+    expect(mocks.getResolvedAccountMappingWithFallback).toHaveBeenLastCalledWith("hutFeeRefunds", expect.anything(), {
+      throwOnReadError: false,
+    });
+  });
+
+  it("MUTATION: sends nothing when the chart that classed the account belongs to another organisation", async () => {
+    // An income line reads no category, so only the chart's organisation can catch the reconnect.
+    mocks.getResolvedAccountMappingWithFallback.mockResolvedValueOnce(mapped("404"));
+    mocks.sendingTenantId = "tenant-2";
+    await expect(
+      createAdminGrantCreditNote({ syncOperation: xeroClaim("op-grant"), payload: goodwillPayload }),
+    ).rejects.toThrow(/reconnected to a different organisation after the goodwill line's account was classed/);
+    expect(mocks.findOrCreateXeroContact).not.toHaveBeenCalled();
+    expect(mocks.createCreditNotes).not.toHaveBeenCalled();
   });
 
   it("refuses, writing nothing, an account the chart cannot class, after asking Xero once", async () => {

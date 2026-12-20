@@ -20,6 +20,7 @@ import {
   registeredNowOrLater,
 } from "@/lib/xero-tax-category-prerequisites";
 import { readCategoryPrerequisiteProblem } from "@/lib/xero-tax-category-prerequisite-read";
+import { mappingRowsAfterSave } from "@/lib/xero-goodwill-expense-guards";
 import type { XeroTaxRateOption } from "@/lib/xero-tax-rate-options";
 
 /**
@@ -109,19 +110,7 @@ export function openingCreditsSharedAccountSaveProblem(
   stored: readonly MappingCodeRow[],
   updates: Readonly<Record<string, { code?: string | null } | undefined>>,
 ): string | null {
-  return openingCreditsSharedAccountProblem(codesAfterSave(stored, updates));
-}
-
-/** The stored codes as they would read once `updates` is saved over them. */
-function codesAfterSave(
-  stored: readonly MappingCodeRow[],
-  updates: Readonly<Record<string, { code?: string | null } | undefined>>,
-): MappingCodeRow[] {
-  const codes = new Map(stored.map((row) => [row.key, row.code]));
-  for (const [key, update] of Object.entries(updates)) {
-    if (update?.code !== undefined) codes.set(key, update.code);
-  }
-  return [...codes].map(([key, code]) => ({ key, code }));
+  return openingCreditsSharedAccountProblem(mappingRowsAfterSave(stored, updates));
 }
 
 /** Whether the codes as they would read set the Opening Credits account, or change it. */
@@ -158,7 +147,7 @@ export async function openingCreditsMappingSaveRefusal({
   stored: readonly MappingCodeRow[];
   updates: Readonly<Record<string, { code?: string | null } | undefined>>;
 }): Promise<OpeningCreditsSaveRefusal | null> {
-  const after = codesAfterSave(stored, updates);
+  const after = mappingRowsAfterSave(stored, updates);
   const shared = openingCreditsSharedAccountProblem(after);
   if (shared) return { message: shared, retryable: false };
 

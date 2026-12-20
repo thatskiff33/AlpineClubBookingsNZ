@@ -12,7 +12,6 @@
  */
 import type { XeroAccountClass } from "@/lib/xero-account-class";
 import type { AccountMappingKey } from "@/lib/xero-account-mapping-keys";
-import { readStoredChartOfAccounts } from "@/lib/xero-admin-cache";
 import {
   codeMintLine,
   mintLineAccountToClassify,
@@ -22,9 +21,8 @@ import {
   type MintLineTaxCategory,
 } from "@/lib/xero-applied-credit-mint-accounts";
 import { chartAccountClass } from "@/lib/xero-chart-account-class";
-import { fetchChartOfAccountsFromXero } from "@/lib/xero-chart-of-accounts-fetch";
+import { readFreshChartOfAccounts } from "@/lib/xero-chart-of-accounts-fresh";
 import type { ResolvedAccountMappingWithFallback } from "@/lib/xero-mappings";
-import { prisma } from "@/lib/prisma";
 import { resolveXeroTaxRendering, type XeroTaxAnchor } from "@/lib/xero-tax-anchors";
 import {
   assertXeroLineTaxSentToJudgedOrganisation,
@@ -49,35 +47,39 @@ export interface ResolvedMintLines {
   categoryTaxes: MintLineCategoryTaxes;
   /** Each category tax as resolved, for `assertMintLinesSentToJudgedOrganisation`. */
   resolvedCategories: ResolvedXeroCategoryLineTax[];
+  /**
+   * The organisation whose chart classed a goodwill line's account, when one
+   * was read (#5917); absent when no chart was asked. Null when the chart's
+   * organisation is not known, which the send refuses as it refuses another.
+   */
+  chartTenantId?: string | null;
 }
 
 /**
  * THE CHART A SENDER CLASSES A LINE'S ACCOUNT BY (#5917). Asked only for the
  * codes `mintLineAccountToClassify` names, and only for a note that carries tax.
  *
- * Why this source: the chart stored by the last read while it is still fresh
- * (an hour, `readStoredChartOfAccounts`), and otherwise, or when that chart
- * cannot class one of the codes, the chart asked of Xero once, now, which is
- * stored for the next reader (`fetchChartOfAccountsFromXero`). Not the chart
- * last stored however old (`readLastStoredChartOfAccounts`), which the health
- * check may use because it only warns: this answer sets the tax on a document,
- * and an account whose class changed in Xero would otherwise be refused by
- * Xero on every retry until someone opened an account screen. With the fresh
- * rule a refused send is classed again within the hour. The account mapping
- * save reads its chart the same way (`readChartForMappingSave`).
+ * Why this source: `readFreshChartOfAccounts`, the chart the account mapping
+ * save refuses by, asking Xero when the stored chart cannot class one of the
+ * codes. Not the chart last stored however old, which the health check may use
+ * because it only warns: this answer sets the tax on a document, and an
+ * account whose class changed in Xero would otherwise be refused by Xero on
+ * every retry until someone opened an account screen. With the fresh rule a
+ * refused send is classed again within the hour.
  *
- * A failed Xero read throws as it was thrown, so the send fails and is retried,
- * and a cooldown refusal keeps the marker the outbox reads. A code neither
- * chart can class reads as null, which `codeMintLine` refuses. Never inside a
+ * A failed Xero read throws as it was thrown, so the send fails, and a
+ * cooldown refusal keeps the marker the outbox reads. A code neither chart can
+ * class reads as null, which `codeMintLine` refuses. The organisation the
+ * chart was read for is returned for the send's check. Never inside a
  * transaction (`INV-LOCK-004`).
  */
-async function readMintLineAccountClasses(codes: readonly string[]): Promise<MintLineAccountClassOf> {
-  const stored = await readStoredChartOfAccounts(prisma);
-  if (stored && codes.every((code) => chartAccountClass(stored, code) !== null)) {
-    return (code) => chartAccountClass(stored, code);
-  }
-  const { accounts } = await fetchChartOfAccountsFromXero();
-  return (code): XeroAccountClass | null => chartAccountClass(accounts, code);
+async function readMintLineAccountClasses(
+  codes: readonly string[],
+): Promise<{ accountClassOf: MintLineAccountClassOf; tenantId: string | null }> {
+  const { accounts, tenantId } = await readFreshChartOfAccounts((chart) =>
+    codes.every((code) => chartAccountClass(chart, code) !== null),
+  );
+  return { accountClassOf: (code): XeroAccountClass | null => chartAccountClass(accounts, code), tenantId };
 }
 
 /**
@@ -109,10 +111,10 @@ export async function resolveMintLines(
         .filter((code): code is string => code !== null),
     ),
   ];
-  const accountClassOf =
+  const chart =
     codes.length === 0 || taxRendering.taxType === undefined ? null : await readMintLineAccountClasses(codes);
   const codings = shares.map((share) =>
-    codeMintLine(share.mappingKey, share.mapping, share.amountCents, accountClassOf),
+    codeMintLine(share.mappingKey, share.mapping, share.amountCents, chart?.accountClassOf ?? null),
   );
   const categories = [
     ...new Set(
@@ -128,20 +130,29 @@ export async function resolveMintLines(
     categoryTaxes[category] = resolved.lineTax;
     resolvedCategories.push(resolved);
   }
-  return { codings, taxRendering, categoryTaxes, resolvedCategories };
+  return { codings, taxRendering, categoryTaxes, resolvedCategories, ...(chart ? { chartTenantId: chart.tenantId } : {}) };
 }
 
 /**
  * The send half of the same-organisation check (#5368) for every category tax
- * `resolveMintLines` resolved: after a reconnect between the resolve and the
- * send, the note would carry one organisation's code to another, so nothing is
- * sent. Called after authenticating, before the first provider write.
+ * `resolveMintLines` resolved, and for the chart a goodwill line's account was
+ * classed by (#5917): after a reconnect between the resolve and the send, the
+ * note would carry one organisation's code, or a tax chosen by its chart, to
+ * another, so nothing is sent. Called after authenticating, before the first
+ * provider write.
  */
 export function assertMintLinesSentToJudgedOrganisation(
-  resolved: Pick<ResolvedMintLines, "resolvedCategories">,
+  resolved: Pick<ResolvedMintLines, "resolvedCategories" | "chartTenantId">,
   sendingTenantId: string,
 ): void {
   for (const category of resolved.resolvedCategories) {
     assertXeroLineTaxSentToJudgedOrganisation(category, sendingTenantId);
   }
+  if (resolved.chartTenantId !== undefined && resolved.chartTenantId !== sendingTenantId) {
+    throw new Error(MINT_CHART_OTHER_ORGANISATION);
+  }
 }
+
+/** The send's refusal when the chart that classed a goodwill line belongs to another organisation than the one sent to. */
+const MINT_CHART_OTHER_ORGANISATION =
+  "Xero was reconnected to a different organisation after the goodwill line's account was classed from the chart of accounts, so nothing was sent. The operation can be retried from the Xero Operations list.";

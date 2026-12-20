@@ -58,6 +58,8 @@ const h = vi.hoisted(() => {
     (where.xeroCreditNoteId === null ? r.xeroCreditNoteId === null : true);
 
   const prismaStub = {
+    // #5917: a goodwill mapping is read loudly, so the stub answers it: unset, falling back to the refund default.
+    xeroAccountMapping: { findUnique: async () => null },
     xeroSyncOperation: {
       findFirst: async () => null,
       findMany: async (args?: { where?: { queueType?: string; localId?: { in?: string[] } } }) => {
@@ -261,7 +263,10 @@ vi.mock("@/lib/xero-credit-notes", () => ({ allocateCreditNoteToInvoice: vi.fn()
 // #5917: a goodwill share's account is classed by the stored chart before the
 // mint authenticates. The default refund account, 200, is an income account here.
 vi.mock("@/lib/xero-admin-cache", () => ({
-  readStoredChartOfAccounts: vi.fn(async () => [{ code: "200", name: "Hut Fees", type: "REVENUE", class: "REVENUE" }]),
+  readStoredChartOfAccountsWithTenant: vi.fn(async () => ({
+    tenantId: "tenant-1",
+    accounts: [{ code: "200", name: "Hut Fees", type: "REVENUE", class: "REVENUE" }],
+  })),
 }));
 // #4219: the converge routine is proved against real PostgreSQL; here only whether the worker calls it.
 vi.mock("@/lib/xero-applied-credit-spent-outside-app", () => ({ convergedForNamedFailure: vi.fn(async () => false) }));
@@ -484,7 +489,7 @@ describe("assertPlanKeepsCommittedSlices (#4013, INV-PAY-127): a retry keeps wha
 });
 
 describe("mintSliceMappingKey (#2717): goodwill is the admin adjustment", () => {
-  it("sends an admin adjustment to the goodwill expense mapping", () => {
+  it("sends an admin adjustment to the goodwill mapping", () => {
     expect(mintSliceMappingKey({ creditType: CreditType.ADMIN_ADJUSTMENT, openingCredit: false })).toBe(
       "goodwillWriteOffs",
     );

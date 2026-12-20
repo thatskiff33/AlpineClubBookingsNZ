@@ -1,16 +1,17 @@
 import { acquireConfigImportLock } from "@/lib/config-transfer-lock";
 import { isTransactionContention } from "@/lib/prisma-errors";
 import { prisma } from "@/lib/prisma";
-import { MAPPING_LABELS, normalizeMappingCode, type AccountMappingKey } from "@/lib/xero-account-mapping-keys";
+import { normalizeMappingCode, type AccountMappingKey } from "@/lib/xero-account-mapping-keys";
 import {
   XERO_CHART_UNAVAILABLE_FOR_SAVE,
   changedCodeRefusals,
   changedMappingCodes,
   type MappingWriteChart,
 } from "@/lib/xero-account-mapping-write-checks";
-import { readStoredChartOfAccounts, type XeroAccount } from "@/lib/xero-admin-cache";
+import type { XeroAccount } from "@/lib/xero-admin-cache";
 import { expenseChartAccountNamed } from "@/lib/xero-chart-account-class";
-import { fetchChartOfAccountsFromXero } from "@/lib/xero-chart-of-accounts-fetch";
+import { readFreshChartOfAccounts } from "@/lib/xero-chart-of-accounts-fresh";
+import { goodwillLineAccountDrifted, goodwillMappingSaveRefusal } from "@/lib/xero-goodwill-expense-guards";
 import { isConnectedTenant, readXeroConnection } from "@/lib/xero-connection";
 import logger from "@/lib/logger";
 import {
@@ -18,7 +19,6 @@ import {
   rateRefusedOnExpenses,
   readRefundableTaxTypes,
 } from "@/lib/xero-refund-expense-tax";
-import { readCategoryPrerequisiteProblem } from "@/lib/xero-tax-category-prerequisite-read";
 import { readXeroTaxRates } from "@/lib/xero-tax-rates";
 import {
   openingCreditsMappingSaveRefusal,
@@ -41,10 +41,11 @@ import {
  * - Hut Fee Refunds set or changed to an expense account while Xero says a tax
  *   code a refund note can still carry cannot be used on expenses
  *   (`readRefundableTaxTypes`; 503 when the rates cannot be read);
- * - Goodwill & Write-Offs set or changed to an expense account while the club
- *   is, or is scheduled to be, GST-registered and the Sales tax on expenses
- *   tax category has no usable rate (#5917, `goodwillExpenseTaxRefusal`; 503
- *   when the rates cannot be read);
+ * - the account a goodwill line would name after the save, goodwill's own or
+ *   the Hut Fee Refunds one it falls back to, changed to an expense account
+ *   while the club is, or is scheduled to be, GST-registered and the Sales tax
+ *   on expenses tax category has no usable rate, or to one the chart cannot
+ *   class (#5917, `goodwillMappingSaveRefusal`; 503 when Xero cannot be read);
  * - Opening Credits sharing its account with another mapped role, or being
  *   mapped without the Exempt tax category (`openingCreditsMappingSaveRefusal`).
  *
@@ -60,14 +61,17 @@ import {
  *
  * WHAT RUNS WHERE (`INV-LOCK-004`). The first pass runs before the transaction
  * opens, because it may ask Xero for the chart of accounts and for tax rates
- * (the refund account's, and the Exempt and Sales tax on expenses prerequisites'). Inside the lock only pure rules
+ * (the refund account's, and the Exempt and Sales tax on expenses
+ * prerequisites'). Inside the lock only pure rules
  * run, over the re-read rows:
  *
  * - the shared-account rule again, on the rows as they are now;
  * - a drift check: if the stored code of a key this save writes changed while
- *   the save waited, the first pass judged a state that no longer exists (which
- *   codes the save sets or changes decides both the class check and whether the
- *   Exempt prerequisite was asked), so the save is refused and may be retried.
+ *   the save waited, or the account the goodwill line would name did (Hut Fee
+ *   Refunds moved while goodwill is unset), the first pass judged a state that
+ *   no longer exists (which codes the save sets or changes decides both the
+ *   class check and whether a prerequisite was asked), so the save is refused
+ *   and may be retried.
  *
  * A refused save writes nothing.
  */
@@ -77,6 +81,9 @@ type MappingValue = { code?: string | null; itemCode?: string | null };
 export type XeroAccountMappingUpdates = Readonly<Record<string, MappingValue | undefined>>;
 
 type StoredMappingRow = { key: string; code: string | null; itemCode: string | null };
+
+/** What both passes read of every row: the code, and the item code the goodwill line's account depends on. */
+const MAPPING_ROW_SELECT = { key: true, code: true, itemCode: true } as const;
 
 export type XeroAccountMappingSaveResult =
   | { ok: true; rows: StoredMappingRow[] }
@@ -113,15 +120,14 @@ function writtenCodesDrifted(
 /**
  * The account mapping save's chart (owner decision, 28 Nov 2026): the stored
  * chart while it is fresh, else the chart asked of Xero now, which is stored
- * for the next reader. Outside any transaction, because it may call Xero
- * (`INV-LOCK-004`). A failed call is logged and reads as `unavailable`.
+ * for the next reader (`readFreshChartOfAccounts`). Outside any transaction,
+ * because it may call Xero (`INV-LOCK-004`). A failed read is logged and reads
+ * as `unavailable`.
  */
 export async function readChartForMappingSave(): Promise<MappingWriteChart> {
   if (!isConnectedTenant((await readXeroConnection(prisma)) ?? null)) return { kind: "not-connected" };
-  const stored = await readStoredChartOfAccounts(prisma);
-  if (stored) return { kind: "chart", accounts: stored };
   try {
-    return { kind: "chart", accounts: (await fetchChartOfAccountsFromXero()).accounts };
+    return { kind: "chart", accounts: (await readFreshChartOfAccounts()).accounts };
   } catch (error) {
     logger.warn({ err: error }, "Could not read the Xero chart of accounts to check an account mapping save");
     return { kind: "unavailable" };
@@ -153,40 +159,10 @@ async function hutFeeRefundsTaxRefusal(
   return rate ? { ok: false, status: 409, key: "hutFeeRefunds", error: hutFeeRefundsExpenseSaveRefusal(rate) } : null;
 }
 
-const GOODWILL_EXPENSE_NEEDS_CATEGORY = `${MAPPING_LABELS.goodwillWriteOffs} on an expense account needs the Sales tax on expenses tax category.`;
-
-/**
- * Goodwill & Write-Offs set to an expense account its line's tax cannot yet be
- * sent on (#5917; owner, 20 Dec 2026): the refusal, or null. A goodwill line on
- * an expense account carries the Sales tax on expenses category
- * (`codeMintLine`), so while a registered period is in force or scheduled that
- * category must be mapped to a rate Xero allows on expenses, as the Opening
- * Credits account needs Exempt (`readCategoryPrerequisiteProblem`). 503 when
- * Xero's rates could not be read or Xero was reconnected meanwhile, 409
- * otherwise. Asked only when the save sets or changes that code and the chart
- * shows an expense account: the screen sends every key on every save, and a
- * club that mapped goodwill earlier must still be able to save its others.
- */
-async function goodwillExpenseTaxRefusal(
-  changed: readonly { key: AccountMappingKey; code: string }[],
-  accounts: readonly XeroAccount[] | null,
-): Promise<XeroAccountMappingSaveResult | null> {
-  const code = changed.find((entry) => entry.key === "goodwillWriteOffs")?.code;
-  if (!code || !accounts || !expenseChartAccountNamed(accounts, code)) return null;
-  const { problem, ratesUnreadable } = await readCategoryPrerequisiteProblem("SALES_TAX_ON_EXPENSES");
-  if (problem === null) return null;
-  return {
-    ok: false,
-    status: ratesUnreadable ? 503 : 409,
-    key: "goodwillWriteOffs",
-    error: `${GOODWILL_EXPENSE_NEEDS_CATEGORY} ${problem} ${NOTHING_SAVED}`,
-  };
-}
-
 export async function saveXeroAccountMappings(
   updates: XeroAccountMappingUpdates,
 ): Promise<XeroAccountMappingSaveResult> {
-  const stored = await prisma.xeroAccountMapping.findMany({ select: { key: true, code: true } });
+  const stored = await prisma.xeroAccountMapping.findMany({ select: MAPPING_ROW_SELECT });
 
   // Only the codes this save sets or changes are judged (`changedMappingCodes`).
   const changed = changedMappingCodes(
@@ -194,8 +170,11 @@ export async function saveXeroAccountMappings(
     Object.entries(updates).map(([key, value]) => [key, value?.code] as const),
   );
   let accounts: XeroAccount[] | null = null;
+  // Read once, and only by a check that needs it.
+  let chartRead: Promise<MappingWriteChart> | null = null;
+  const readChart = () => (chartRead ??= readChartForMappingSave());
   if (changed.length > 0) {
-    const chart = await readChartForMappingSave();
+    const chart = await readChart();
     if (chart.kind === "unavailable") return { ok: false, status: 503, error: XERO_CHART_UNAVAILABLE_FOR_SAVE };
     if (chart.kind === "chart") {
       accounts = chart.accounts;
@@ -210,8 +189,11 @@ export async function saveXeroAccountMappings(
       }
     }
   }
-  const taxRefusal = (await hutFeeRefundsTaxRefusal(changed, accounts)) ?? (await goodwillExpenseTaxRefusal(changed, accounts));
+  const taxRefusal = await hutFeeRefundsTaxRefusal(changed, accounts);
   if (taxRefusal) return taxRefusal;
+  const goodwill = await goodwillMappingSaveRefusal({ stored, updates, readChart });
+  if (goodwill === "chart-unavailable") return { ok: false, status: 503, error: XERO_CHART_UNAVAILABLE_FOR_SAVE };
+  if (goodwill) return { ok: false, ...goodwill };
 
   // #4988: Opening Credits never shares its account with another mapped role
   // (owner decision, 21 Nov 2026), and a GST-registered club maps the Exempt
@@ -232,16 +214,16 @@ export async function saveXeroAccountMappings(
 
 /** The in-lock half: re-read, re-check the pure rules, write (see WHAT RUNS WHERE above). */
 function writeUnderImportLock(
-  stored: readonly { key: string; code: string | null }[],
+  stored: readonly StoredMappingRow[],
   updates: XeroAccountMappingUpdates,
 ): Promise<XeroAccountMappingSaveResult> {
   return prisma.$transaction(async (tx): Promise<XeroAccountMappingSaveResult> => {
     await acquireConfigImportLock(tx);
-    const locked = await tx.xeroAccountMapping.findMany({ select: { key: true, code: true } });
+    const locked = await tx.xeroAccountMapping.findMany({ select: MAPPING_ROW_SELECT });
 
     const shared = openingCreditsSharedAccountSaveProblem(locked, updates);
     if (shared) return { ok: false, status: 409, error: shared };
-    if (writtenCodesDrifted(stored, locked, updates)) {
+    if (writtenCodesDrifted(stored, locked, updates) || goodwillLineAccountDrifted(stored, locked, updates)) {
       return { ok: false, status: 409, error: MAPPINGS_CHANGED_WHILE_SAVING };
     }
 

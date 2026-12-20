@@ -61,7 +61,7 @@ function refusalResponse(refusal: XeroTaxCategoryWriteRefusal) {
     case "not-found":
       return NextResponse.json({ error: "That category is not mapped." }, { status: 404 });
     case "in-use":
-      // #4988: Exempt while the Opening Credits account is mapped.
+      // #4988: Exempt while the Opening Credits account is mapped; #5917: Sales tax on expenses while a goodwill line needs it.
       return NextResponse.json({ error: refusal.message }, { status: 409 });
   }
 }

@@ -78,7 +78,14 @@ vi.mock("@/lib/session-guards", async () => ({
   requireActiveSessionUser: async () => null,
 }));
 vi.mock("@/lib/audit", () => ({ logAudit: h.logAudit }));
-vi.mock("@/lib/xero-admin-cache", () => ({ readStoredChartOfAccounts: h.chart }));
+vi.mock("@/lib/xero-admin-cache", () => ({
+  readStoredChartOfAccounts: h.chart,
+  // #5917: the save's chart comes through the shared fresh-chart reader.
+  readStoredChartOfAccountsWithTenant: async (...args: unknown[]) => {
+    const accounts = await (h.chart as (...a: unknown[]) => Promise<unknown[] | null>)(...args);
+    return accounts ? { tenantId: "tenant-1", accounts } : null;
+  },
+}));
 // #5235 review (owner decision, 28 Nov 2026): with no fresh stored chart the save asks Xero.
 vi.mock("@/lib/xero-chart-of-accounts-fetch", () => ({ fetchChartOfAccountsFromXero: h.fetchChart }));
 vi.mock("@/lib/xero-tax-anchors", () => import("@/lib/__tests__/support/xero-tax-anchors-baseline"));
@@ -374,6 +381,8 @@ describe("Hut Fee Refunds on an expense account Xero's tax code cannot sit on (#
 
   it("accepts it when Xero lets the code sit on expenses", async () => {
     h.rates.mockResolvedValue([{ ...OUTPUT2, expenses: true }]);
+    // Goodwill has a revenue account of its own, so the refund account is not its line's (#5917).
+    store({ hutFeesIncome: "200", hutFeeRefunds: "200", goodwillWriteOffs: "200" });
     expect((await save({ hutFeeRefunds: { code: "429" } })).status).toBe(200);
   });
 
@@ -401,7 +410,7 @@ describe("Goodwill & Write-Offs takes a revenue or an expense account; an expens
   const INPUT2 = { taxType: "INPUT2", name: "15% GST on Expenses", rateBasisPoints: 1500, active: true, revenue: false, expenses: true };
   const REGISTERED: ClubTaxSchedule = [CLUB_TAX_SETTINGS_DEFAULTS];
   const NEEDS_EXPENSES =
-    "Goodwill & Write-Offs on an expense account needs the Sales tax on expenses tax category. The club is, or is scheduled to be, GST-registered: map the Sales tax on expenses tax category on the Xero setup screen first. No account mapping was saved.";
+    "The account chosen for Goodwill & Write-Offs is an expense account, so a goodwill line on it needs the Sales tax on expenses tax category. The club is, or is scheduled to be, GST-registered: map the Sales tax on expenses tax category on the Xero setup screen first. No account mapping was saved.";
   const mapExpenses = (taxType: string) =>
     h.prisma.xeroTaxCategoryMapping.findMany.mockResolvedValue([
       { category: "SALES_TAX_ON_EXPENSES", taxType, xeroTenantId: "tenant-1" },
@@ -433,7 +442,7 @@ describe("Goodwill & Write-Offs takes a revenue or an expense account; an expens
     const { status, error } = await save({ goodwillWriteOffs: { code: "429" } });
     expect(status).toBe(409);
     expect(error).toBe(
-      "Goodwill & Write-Offs on an expense account needs the Sales tax on expenses tax category. Sales tax on expenses: Xero's tax rate OUTPUT2 (15% GST on Income) cannot be used on expenses. No account mapping was saved.",
+      "The account chosen for Goodwill & Write-Offs is an expense account, so a goodwill line on it needs the Sales tax on expenses tax category. Sales tax on expenses: Xero's tax rate OUTPUT2 (15% GST on Income) cannot be used on expenses. No account mapping was saved.",
     );
   });
 
@@ -465,6 +474,70 @@ describe("Goodwill & Write-Offs takes a revenue or an expense account; an expens
     expect(status).toBe(200);
     expect(storedCode("goodwillWriteOffs")).toBe("200");
     expect(h.prisma.xeroTaxCategoryMapping.findMany).not.toHaveBeenCalled();
+  });
+
+  describe("judged on the account the goodwill line names after the save, its own or the Hut Fee Refunds fallback", () => {
+    // OUTPUT2 usable on expenses here, so the refund account's own check passes and only goodwill's is asked.
+    const OUTPUT2_ON_EXPENSES = { ...OUTPUT2, expenses: true };
+    const FALLBACK_NEEDS_EXPENSES =
+      "The Hut Fee Refunds account, which goodwill credit notes use while Goodwill & Write-Offs has no account chosen, is an expense account, so a goodwill line on it needs the Sales tax on expenses tax category.";
+
+    beforeEach(() => h.rates.mockResolvedValue([OUTPUT2_ON_EXPENSES, INPUT2]));
+
+    it("MUTATION: refuses Hut Fee Refunds moved to an expense account while goodwill is unset, on the Hut Fee Refunds row", async () => {
+      const { status, error, key } = await save({ hutFeeRefunds: { code: "429" } });
+      expect(status).toBe(409);
+      expect(key).toBe("hutFeeRefunds");
+      expect(error).toContain(FALLBACK_NEEDS_EXPENSES);
+      expect(h.upsert).not.toHaveBeenCalled();
+    });
+
+    it("accepts that move while goodwill has a revenue account of its own, or once the category is mapped", async () => {
+      store({ hutFeesIncome: "200", hutFeeRefunds: "200", goodwillWriteOffs: "200" });
+      expect((await save({ hutFeeRefunds: { code: "429" } })).status).toBe(200);
+      store({ hutFeesIncome: "200", hutFeeRefunds: "200" });
+      mapExpenses("INPUT2");
+      expect((await save({ hutFeeRefunds: { code: "429" } })).status).toBe(200);
+    });
+
+    it("MUTATION: refuses clearing goodwill onto an expense Hut Fee Refunds account, a save that sets no code", async () => {
+      store({ hutFeesIncome: "200", hutFeeRefunds: "429", goodwillWriteOffs: "200" });
+      const { status, error, key } = await save({ goodwillWriteOffs: { code: null } });
+      expect(status).toBe(409);
+      expect(key).toBe("hutFeeRefunds");
+      expect(error).toContain(FALLBACK_NEEDS_EXPENSES);
+      expect(storedCode("goodwillWriteOffs")).toBe("200");
+    });
+
+    it("MUTATION: refuses an account the chart cannot class while registered, and accepts it for a club never registered", async () => {
+      // A stored refund code the chart no longer lists: clearing goodwill would put the line on it.
+      store({ hutFeesIncome: "200", hutFeeRefunds: "777", goodwillWriteOffs: "200" });
+      const refused = await save({ goodwillWriteOffs: { code: null } });
+      expect(refused.status).toBe(409);
+      expect(refused.error).toContain("is not listed with a class in the connected Xero organisation's chart of accounts");
+      h.schedule.mockResolvedValue(NOT_REGISTERED);
+      expect((await save({ goodwillWriteOffs: { code: null } })).status).toBe(200);
+    });
+
+    it("answers 503 when the chart cannot be had for a save that sets no code", async () => {
+      store({ hutFeesIncome: "200", hutFeeRefunds: "429", goodwillWriteOffs: "200" });
+      cacheChart(null);
+      const { status, error } = await save({ goodwillWriteOffs: { code: null } });
+      expect(status).toBe(503);
+      expect(error).toBe(XERO_CHART_UNAVAILABLE_FOR_SAVE);
+    });
+
+    it("MUTATION: refuses, writing nothing, when Hut Fee Refunds moves while a save clears goodwill onto it", async () => {
+      store({ hutFeesIncome: "200", hutFeeRefunds: "200", goodwillWriteOffs: "429" });
+      mapExpenses("INPUT2");
+      h.state.whileWaitingForLock = () => {
+        h.state.rows.find((row) => row.key === "hutFeeRefunds")!.code = "429";
+      };
+      const { status, error } = await save({ goodwillWriteOffs: { code: null } });
+      expect(status).toBe(409);
+      expect(error).toBe(MAPPINGS_CHANGED_WHILE_SAVING);
+      expect(h.upsert).not.toHaveBeenCalled();
+    });
   });
 
   it("still refuses an account of another class, and saves nothing", async () => {

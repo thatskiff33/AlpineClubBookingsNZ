@@ -132,6 +132,20 @@ export function planMintGroups(
 export type MintLineTaxCategory = Extract<XeroTaxCategoryKey, "EXEMPT" | "SALES_TAX_ON_EXPENSES">;
 
 /**
+ * The mapping keys whose minted line can carry a {@link MintLineTaxCategory}
+ * (#4988, #5917): Opening Credits (Exempt) and Goodwill & Write-Offs (Sales tax
+ * on expenses, on an expense account). The one list a sender asks for both
+ * consequences: such a mapping's read must fail loudly rather than fall back,
+ * because "could not be read" would otherwise code the share as income on the
+ * refund account; and such a share's tax is asked before the first provider
+ * write, because it can refuse the mint.
+ */
+export const MINT_LINE_CATEGORY_KEYS: ReadonlySet<AccountMappingKey> = new Set<AccountMappingKey>([
+  OPENING_CREDITS_MAPPING_KEY,
+  "goodwillWriteOffs",
+]);
+
+/**
  * Each category's resolved line tax, from `resolveXeroCategoryLineTax` for the
  * note's anchor. A category no line carries is absent.
  */

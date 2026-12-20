@@ -22,12 +22,15 @@ const storedChart = vi.hoisted(() => vi.fn());
 const accountMappingRows = vi.hoisted(() => vi.fn());
 // #5235 review: the earliest refundable booking, whose anchor decides which periods a refund note can carry.
 const refundableBooking = vi.hoisted(() => vi.fn(async () => null as unknown));
+// #5917: the oldest grant credit note still to be sent, whose operation's anchor a goodwill line can carry.
+const unsentGrantNote = vi.hoisted(() => vi.fn(async () => null as unknown));
 // #4988: the health check asks whether the Opening Credits account is mapped,
 // and reads every stored account mapping to see whether another shares its account.
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     xeroAccountMapping: { findUnique: openingCreditsRow, findMany: accountMappingRows },
     booking: { findFirst: refundableBooking },
+    xeroSyncOperation: { findFirst: unsentGrantNote },
   },
 }));
 vi.mock("@/lib/xero-admin-cache", () => ({ readLastStoredChartOfAccounts: storedChart }));
@@ -341,7 +344,10 @@ describe("readXeroTaxHealth", () => {
     const goodwillFallbackProblem = (code: string, reason = EXPENSES_UNMAPPED) =>
       `Goodwill & Write-Offs has no account chosen, so goodwill credit notes use the Hut Fee Refunds account, ${code}, which is an expense account.${goodwillTail(reason)}`;
     const goodwillMappedProblem = (reason = EXPENSES_UNMAPPED) =>
-      `Goodwill & Write-Offs is mapped to expense account 429.${goodwillTail(reason)}`;
+      `Goodwill & Write-Offs is mapped to account 429, which is an expense account.${goodwillTail(reason)}`;
+    // #5917 review: an account the stored chart cannot class stops every goodwill note at the send.
+    const goodwillUnclassedProblem = (lead: string) =>
+      `${lead} which the stored Xero chart of accounts does not list with a class, so whether a goodwill line on it is income or an expense, and so its tax, cannot be decided, and goodwill credit notes are not sent to Xero. Refresh the chart of accounts on the Xero setup screen, and choose an account it lists if this one has gone.`;
     type StoredMapping = { code: string | null; itemCode?: string | null };
     /** The stored mapping rows by key; a key not named is unset. */
     const storeMappings = (rows: Record<string, StoredMapping | null>) =>
@@ -390,7 +396,10 @@ describe("readXeroTaxHealth", () => {
       expect((await readXeroTaxHealth()).problems).toEqual([]);
       storedChart.mockResolvedValue(CHART);
       storeRefundMapping({ code: "777" });
-      expect((await readXeroTaxHealth()).problems).toEqual([]);
+      // The refund line is not placed; the goodwill line falling back to it cannot be coded, which is said.
+      expect((await readXeroTaxHealth()).problems).toEqual([
+        goodwillUnclassedProblem("Goodwill & Write-Offs has no account chosen, so goodwill credit notes use the Hut Fee Refunds account, 777,"),
+      ]);
       storeRefundMapping({ code: "429" });
       mocks.rates.mockResolvedValue(null);
       expect((await readXeroTaxHealth()).problems).toEqual([]);
@@ -438,6 +447,7 @@ describe("readXeroTaxHealth", () => {
     describe("a goodwill line on an expense account, which carries Sales tax on expenses (#5563, #5917)", () => {
       beforeEach(() => {
         refundableBooking.mockResolvedValue(null);
+        unsentGrantNote.mockResolvedValue(null);
         // Refunds stay on the default revenue account; goodwill has an expense account of its own.
         storeMappings({ goodwillWriteOffs: { code: "429" } });
         mapExpenses(null);
@@ -477,9 +487,12 @@ describe("readXeroTaxHealth", () => {
       });
 
       it("is judged on the goodwill account, not on the refunds account it no longer falls back to", async () => {
-        // Refunds on an expense account, goodwill on a code the chart does not list: only refunds can be placed.
+        // Refunds on an expense account, goodwill on a code the chart does not list: the goodwill line cannot be coded.
         storeMappings({ hutFeeRefunds: { code: "429" }, goodwillWriteOffs: { code: "777" } });
-        expect((await readXeroTaxHealth()).problems).toEqual([REFUND_ACCOUNT_PROBLEM]);
+        expect((await readXeroTaxHealth()).problems).toEqual([
+          REFUND_ACCOUNT_PROBLEM,
+          goodwillUnclassedProblem("Goodwill & Write-Offs is mapped to account 777,"),
+        ]);
         // Both on expense accounts: each is reported under its own mapping.
         storeMappings({ hutFeeRefunds: { code: "429" }, goodwillWriteOffs: { code: "429" } });
         expect((await readXeroTaxHealth()).problems).toEqual([REFUND_ACCOUNT_PROBLEM, goodwillMappedProblem()]);
@@ -503,6 +516,46 @@ describe("readXeroTaxHealth", () => {
         mocks.mappings.mockResolvedValue({ tenantId: null, rows: [] });
         expect((await readXeroTaxHealth()).problems).toEqual([]);
         expect(storedChart).not.toHaveBeenCalled();
+      });
+
+      it("MUTATION: warns of a goodwill account the stored chart cannot class, whatever Sales tax on expenses is", async () => {
+        storeMappings({ goodwillWriteOffs: { code: "777" } });
+        mapExpenses("INPUT2");
+        expect((await readXeroTaxHealth()).problems).toEqual([goodwillUnclassedProblem("Goodwill & Write-Offs is mapped to account 777,")]);
+        // An unregistered club's goodwill notes carry no tax, so the class decides nothing.
+        mocks.schedule.mockResolvedValue([unregistered]);
+        mocks.organisation.mockResolvedValue({ paysTax: false });
+        expect((await readXeroTaxHealth()).problems).toEqual([]);
+      });
+
+      it("MUTATION: judges a grant note still queued or failed under an earlier registration (#5917 review)", async () => {
+        // Registered on OUTPUT2 until 1 June 2026, unregistered from then, and no refundable booking.
+        const unregisteredFromJune = period({ gstRegistered: false, xeroTaxType: null, effectiveFrom: requireCalendarDate("2026-06-01") });
+        mocks.schedule.mockResolvedValue([period(), unregisteredFromJune]);
+        mocks.organisation.mockResolvedValue({ paysTax: false });
+        expect((await readXeroTaxHealth()).problems).toEqual([]);
+        // A grant approved in May whose note has not reached Xero is still sent under May's OUTPUT2.
+        unsentGrantNote.mockResolvedValue({ createdAt: new Date("2026-05-10T00:00:00.000Z") });
+        expect((await readXeroTaxHealth()).problems).toEqual([goodwillMappedProblem()]);
+        const query = (unsentGrantNote.mock.calls.at(-1) as unknown as [Record<string, unknown>])[0];
+        expect(query).toEqual({
+          where: {
+            queueType: "ADMIN_GRANT_CREDIT_NOTE",
+            status: { in: ["PENDING", "RUNNING", "WAITING_PAYMENT", "FAILED", "PARTIAL"] },
+            manuallyResolvedAt: null,
+          },
+          orderBy: { createdAt: "asc" },
+          select: { createdAt: true },
+        });
+      });
+
+      it("does not let a queued grant note widen the refund line's reach", async () => {
+        const unregisteredFromJune = period({ gstRegistered: false, xeroTaxType: null, effectiveFrom: requireCalendarDate("2026-06-01") });
+        mocks.schedule.mockResolvedValue([period(), unregisteredFromJune]);
+        mocks.organisation.mockResolvedValue({ paysTax: false });
+        storeMappings({ hutFeeRefunds: { code: "429" }, goodwillWriteOffs: { code: "200" } });
+        unsentGrantNote.mockResolvedValue({ createdAt: new Date("2026-05-10T00:00:00.000Z") });
+        expect((await readXeroTaxHealth()).problems).toEqual([]);
       });
 
       it("judges the codes a goodwill note can still carry: an earlier booking's, and a registration scheduled after today", async () => {
