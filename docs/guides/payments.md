@@ -53,8 +53,9 @@ integer cents and shown in the club's currency.
    chip, the Settlement filter and the Settlement sort count what was given
    back and do not count applied credit that was not returned, so a cancelled
    payment whose only settlement is that credit shows "None", is listed under
-   the "None" filter and sorts at 0. AI apps (`list_payments`) and the
-   diagnostics finance state do not carry the not-returned figure.
+   the "None" filter and sorts at 0. AI apps read the not-returned figure
+   as `keptAppliedCreditCents` in `list_payments`; the diagnostics finance
+   state does not carry it.
 
 ### Find a payment
 
