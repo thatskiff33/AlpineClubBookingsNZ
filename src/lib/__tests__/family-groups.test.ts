@@ -2043,6 +2043,56 @@ describe("Admin Family Group Join Requests", () => {
       expect(mockedPrisma.$transaction).not.toHaveBeenCalled();
     });
 
+    it("tiers child requests at a June club's July season start, listing and approving (#5604)", async () => {
+      // 10 on 30 June 2026: a youth at a 1 July season start, a child at 1 April's
+      // (which the process cache, still March, would have used).
+      juneYearEnd.on = true;
+      try {
+        mockedAuth.mockResolvedValue(adminSession);
+        const childRequest = {
+          id: "req-june",
+          familyGroupId: "fg1",
+          requesterId: "parent-1",
+          status: "PENDING",
+          type: "CHILD_REQUEST",
+          createdAt: new Date("2026-06-10T00:00:00.000Z"),
+          childFirstName: "Sam",
+          childLastName: "Smith",
+          childDateOfBirth: new Date("2016-06-30T00:00:00.000Z"),
+          requester: {
+            id: "parent-1",
+            firstName: "Alice",
+            lastName: "Smith",
+            email: "alice@test.com",
+            active: true,
+            ageTier: "ADULT",
+            archivedAt: null,
+            inheritEmailFromId: null,
+          },
+          familyGroup: { id: "fg1", name: "Smith Family", memberships: [] },
+        };
+        mockedPrisma.familyGroupJoinRequest.findMany.mockResolvedValue([childRequest] as any);
+        mockedPrisma.member.findMany.mockResolvedValue([] as any);
+        const { GET, PUT } = await import("@/app/api/admin/family-groups/requests/route");
+        const listed = await (await GET(makeReq("/api/admin/family-groups/requests", "GET"))).json();
+        expect(listed.requests[0].requestedAgeTier).toBe("YOUTH");
+
+        mockedPrisma.familyGroupJoinRequest.findUnique.mockResolvedValue(childRequest as any);
+        const res = await PUT(
+          makeReq("/api/admin/family-groups/requests", "PUT", {
+            requestId: "req-june",
+            action: "approve",
+            createNewMember: true,
+          })
+        );
+        expect(res.status).toBe(422);
+        expect((await res.json()).error).toMatch(/not configured/i);
+        expect(mockedPrisma.$transaction).not.toHaveBeenCalled();
+      } finally {
+        juneYearEnd.on = false;
+      }
+    });
+
     it("rejects create-new approval for legacy child requests without DOB", async () => {
       mockedAuth.mockResolvedValue(adminSession);
       mockedPrisma.familyGroupJoinRequest.findUnique.mockResolvedValue({
