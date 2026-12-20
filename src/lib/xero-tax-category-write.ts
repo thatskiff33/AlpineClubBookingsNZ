@@ -3,6 +3,7 @@ import "server-only";
 import { buildStructuredAuditLogCreateArgs, getAuditRequestContext } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
 import { readXeroConnection } from "@/lib/xero-connection";
+import { salesTaxOnExpensesClearRefusal } from "@/lib/xero-goodwill-expense-guards";
 import { exemptClearRefusalWhileOpeningCreditsMapped } from "@/lib/xero-opening-credits-exempt-guards";
 import { xeroTaxCategoryRateProblem, type MappedXeroTaxCategory } from "@/lib/xero-tax-categories";
 import { readXeroTaxRatesForMappings, XeroTaxRatesOrganisationMismatchError } from "@/lib/xero-tax-rates";
@@ -37,6 +38,12 @@ import { readXeroTaxRatesForMappings, XeroTaxRatesOrganisationMismatchError } fr
  * like the rate list. The account-mapping save is not Serializable, so a clear and
  * a mapping that race can both land; the sender's refusal, held by the outbox,
  * covers that.
+ *
+ * SALES TAX ON EXPENSES IS NOT CLEARED WHILE A GOODWILL LINE NEEDS IT (#5917):
+ * while the account a goodwill line names is an expense account and the club
+ * is, or is scheduled to be, registered (`salesTaxOnExpensesClearRefusal`),
+ * the same way and for the same reason. Remapping either category to a rate
+ * that cannot carry it is refused by the rate check above.
  */
 
 export type XeroTaxCategoryWriteRefusal =
@@ -126,7 +133,12 @@ export async function clearXeroTaxCategory({
   actingMemberId: string;
   request: Request;
 }): Promise<XeroTaxCategoryWriteOutcome> {
-  const inUse = category === "EXEMPT" ? await exemptClearRefusalWhileOpeningCreditsMapped() : null;
+  const inUse =
+    category === "EXEMPT"
+      ? await exemptClearRefusalWhileOpeningCreditsMapped()
+      : category === "SALES_TAX_ON_EXPENSES"
+        ? await salesTaxOnExpensesClearRefusal()
+        : null;
   return prisma.$transaction(
     async (tx) => {
       const existing = await tx.xeroTaxCategoryMapping.findUnique({ where: { category }, select: { taxType: true } });

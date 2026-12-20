@@ -382,8 +382,8 @@ legitimately depend on being offered an out-of-service lodge.
   asked of the code being shown, never a server flag that stales mid-edit.
 - **The prompt is in TWO places**, the mapping row and the `xero-mappings` setup
   step: the mappings section starts collapsed.
-- **`goodwillWriteOffs` is the first instance**: whole EXPENSE class, falling
-  back to `hutFeeRefunds`, reclassifying nothing. Only a noteless legacy
+- **`goodwillWriteOffs` is the first instance**: income or EXPENSE
+  (`INV-CONFIG-010`), falling back to `hutFeeRefunds`. Only a noteless legacy
   `ADMIN_ADJUSTMENT` mint, or a Goodwill grant while unset, routes to it.
   Own money is a receipt now (`INV-PAY-174`). Pinned by
   `xero-account-mapping-registry.test.ts`,
