@@ -27,16 +27,27 @@ const NARRATIVE_BANNER_STATES = new Set<BookingNarrativeState>([
   "payment_unconfirmed",
 ]);
 
-/** The states that describe the owner's money, so a viewer kept from it reads them neutrally. */
-const OWNER_MONEY_NARRATIVE_STATES = new Set<BookingNarrativeState>([
-  "payable",
-  "expired_payable",
-  "nothing_to_pay",
-  "paid",
-  "balance_owing",
-  "organiser_pays",
-  "payment_unconfirmed",
-]);
+/**
+ * Whether each state describes the owner's money, so a viewer kept from it
+ * reads it neutrally. Every state is listed, so a new one cannot reach a
+ * linked guest unclassified. The cancelled states keep their own wording:
+ * the narrative already names no credit to them (`ownerCreditHidden`).
+ */
+const OWNER_MONEY_NARRATIVE_STATES: Record<BookingNarrativeState, boolean> = {
+  payable: true,
+  expired_payable: true,
+  nothing_to_pay: true,
+  paid: true,
+  balance_owing: true,
+  organiser_pays: true,
+  payment_unconfirmed: true,
+  bumped: false,
+  cancelled_pre_payment: false,
+  cancelled_post_payment: false,
+  declined: false,
+  under_review: false,
+  unknown: false,
+};
 
 const infoClasses = "border-info-6 bg-info-3 text-info-11";
 const narrativeBannerClasses: Record<string, string> = {
@@ -95,7 +106,7 @@ export function BookingStatusBanners({
   // (`narrativeStayConfirmed`, never of an organiser-paid stay), and otherwise
   // the banner is left out.
   const neutralFinancialNarrative =
-    !viewer.canSeeOwnerCredit && OWNER_MONEY_NARRATIVE_STATES.has(bookingNarrative.state);
+    !viewer.canSeeOwnerCredit && OWNER_MONEY_NARRATIVE_STATES[bookingNarrative.state];
   const showNarrative = neutralFinancialNarrative
     ? narrativeStayConfirmed(history.narrativeStatus) && bookingNarrative.state !== "organiser_pays"
     : NARRATIVE_BANNER_STATES.has(bookingNarrative.state);

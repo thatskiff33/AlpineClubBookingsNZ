@@ -130,8 +130,10 @@ export async function loadBookingDetailHistory({
   const bookingEvents = facts.events;
   const { amountOwed } = facts;
   // ALP-941: asked once here, on the snapshot's booking, and handed to the
-  // headline and the timeline, so neither can disagree with the Cancellation
-  // Outcome's "Original payment" line about this booking.
+  // headline and the timeline, so they cannot disagree with each other. The
+  // Cancellation Outcome's "Original payment" line reads the page's earlier
+  // load: a payment or cancellation landing between the two reads can leave
+  // them apart until the page is reloaded (display only).
   const paymentTaken = bookingPaymentTaken(facts.booking);
   const narrativeEvents = bookingEvents.map(
     (event): NarrativeEvent => ({

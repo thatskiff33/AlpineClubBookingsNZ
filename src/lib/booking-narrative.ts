@@ -54,7 +54,7 @@ import { noPaymentCancellationWording } from "@/lib/payment-status-display";
 import { buildCancelledPostPaymentNarrative, capacityRacePaidEvent, REBOOK_NEXT_STEP, type FailedLaterCardRefund, type PaidAnotherWayClose } from "@/lib/booking-narrative-cancelled-post-payment";
 import type { CardRefundState, CardShortfallTaskStatuses } from "@/lib/manual-refund-task-settlement-rules";
 import type { BookingCashCover } from "@/lib/booking-cash-evidence";
-import { DUPLICATE_STAY_BOOKING_STATUSES, isPaidLikeBookingStatus } from "@/lib/booking-status";
+import { isPaidLikeBookingStatus, isRealStayBookingStatus } from "@/lib/booking-status";
 import { balanceOwingNarrative, narrativeStayConfirmed, organiserPaysNarrative, paymentUnconfirmedNarrative } from "@/lib/booking-narrative-cash-cover";
 
 export type BookingNarrativeState =
@@ -507,7 +507,7 @@ export function resolveBookingNarrative({
   // cover says whether the money is in. The status picks among the answer's
   // wordings (`INV-PAY-177`); `narrativeStayConfirmed` says whether the stay is
   // confirmed.
-  if ((DUPLICATE_STAY_BOOKING_STATUSES as readonly string[]).includes(status)) {
+  if (isRealStayBookingStatus(status)) {
     const stayConfirmed = narrativeStayConfirmed(status);
     const range = dateRange(booking, format);
     const onPayLink = link != null;

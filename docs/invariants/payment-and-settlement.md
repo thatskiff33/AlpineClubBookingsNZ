@@ -5090,6 +5090,10 @@ One live answer per Stripe dashboard refund. Never by time and amount.
   money was ever taken, gross, for a sentence to quote; a cancelled booking's
   cover is `unknown`. Both build on `netCollectedPaymentTookMoney`. In a live
   booking's narrative it picks wording only.
+- **A linked guest is told no money state.** On the booking page they see
+  "Booking confirmed" for any money state of a `CONFIRMED`, `PAID` or
+  `COMPLETED` stay (`narrativeStayConfirmed`), and no banner otherwise or for
+  `organiser_pays`.
 - Pinned by `booking-narrative-cash-cover.test.ts`, its `.realdb` twin,
   `booking-status-banners-cash-cover.test.tsx`,
   `booking-detail-history-amount-owed.test.ts`, `payment-link.test.ts` and
