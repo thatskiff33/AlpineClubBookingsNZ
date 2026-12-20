@@ -2,7 +2,7 @@ import { adminMenuPath } from "@/lib/admin-menu-path";
 import fs from "node:fs";
 import path from "node:path";
 import { bookableAgeTierEnum } from "@/lib/age-tier-schema";
-import { appOriginOf } from "@/config/app-origin";
+import { siteAddressIssues } from "@/lib/setup-readiness-site-address";
 import { adminHref, adminTabHref } from "@/lib/admin-hubs";
 import {
   CLUB_TIME_ZONE_FALLBACK,
@@ -1150,39 +1150,6 @@ function buildEnvironmentRoleCheck(
   );
 }
 
-/**
- * The base path next-auth gives its routes when the URL it reads has no path
- * of its own (`next-auth/lib/env.js` `setEnvDefaults`), which is where this
- * app mounts them (`src/app/api/auth/[...nextauth]`).
- */
-const AUTH_ROUTES_BASE_PATH = "/api/auth";
-
-/**
- * #5660: `AUTH_URL` is optional. next-auth reads `AUTH_URL ?? NEXTAUTH_URL`,
- * so when both are set sign-in follows `AUTH_URL` while every link the app
- * builds follows `NEXTAUTH_URL`. A value with another origin sends sign-in to
- * another site, and a path next-auth takes as the base path of its routes, so
- * either breaks sign-in. Unset, or the same origin with no path (or the auth
- * routes' own path, which changes nothing), is fine.
- */
-function authUrlMismatch(env: Env): string | null {
-  const authUrl = readEnv(env, "AUTH_URL");
-  if (!authUrl) return null;
-  const problem = "sign-in follows AUTH_URL, so a mismatch breaks sign-in";
-  const origin = appOriginOf(authUrl);
-  if (origin === null) {
-    return `AUTH_URL must be a valid http(s) URL, or be left unset (${problem})`;
-  }
-  const pathname = new URL(authUrl).pathname.replace(/\/+$/, "");
-  if (pathname !== "" && pathname !== AUTH_ROUTES_BASE_PATH) {
-    return `AUTH_URL must have no path, or be left unset (${problem})`;
-  }
-  if (origin !== appOriginOf(readEnv(env, "NEXTAUTH_URL"))) {
-    return `AUTH_URL must have the same origin as NEXTAUTH_URL, or be left unset (${problem})`;
-  }
-  return null;
-}
-
 function buildRuntimeEnvCheck(
   env: Env,
   progress: SetupProgressState,
@@ -1193,12 +1160,10 @@ function buildRuntimeEnvCheck(
   if (!hasEnv(env, "AUTH_SECRET") && !hasEnv(env, "NEXTAUTH_SECRET")) {
     missing.push("AUTH_SECRET or NEXTAUTH_SECRET");
   }
-  const issues = [...missing];
-  if (hasEnv(env, "NEXTAUTH_URL") && appOriginOf(readEnv(env, "NEXTAUTH_URL")) === null) {
-    issues.push("NEXTAUTH_URL must be a valid http(s) URL");
-  }
-  const authUrlIssue = authUrlMismatch(env);
-  if (authUrlIssue) issues.push(authUrlIssue);
+  const issues = [
+    ...missing,
+    ...siteAddressIssues(readEnv(env, "NEXTAUTH_URL"), readEnv(env, "AUTH_URL")),
+  ];
   const authTrustHost = readEnv(env, "AUTH_TRUST_HOST");
   if (authTrustHost && authTrustHost !== "true" && authTrustHost !== "false") {
     issues.push("AUTH_TRUST_HOST must be true or false");
