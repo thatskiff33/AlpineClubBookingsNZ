@@ -40,7 +40,7 @@ import {
   buildRefundRequestRefundRecoveryIdempotencyKey,
 } from "@/lib/payment-recovery-keys";
 import logger from "@/lib/logger";
-import { settlePrePersistedCardRefundRow } from "@/lib/pre-persisted-refund-settle";
+import { inlineCardRefundFailure, settlePrePersistedCardRefundRow } from "@/lib/pre-persisted-refund-settle";
 import { settleRefundRequestCardRefundRow } from "@/lib/refund-request-card-refund";
 import {
   isSettledPrePersistedDoorKey,
@@ -68,7 +68,7 @@ beforeEach(() => {
 
 describe("settlePrePersistedCardRefundRow", () => {
   it("every slice made: the row is closed on the plan sent, each slice marked, and nothing else is written", async () => {
-    expect(await settle({ refunds: [made(a), made(b)] }, { context: { paymentId: "pay_1" } })).toEqual({ outcome: "made", closed: true });
+    expect(await settle({ refunds: [made(a), made(b)] }, { context: { paymentId: "pay_1" } })).toEqual({ outcome: "made", closed: true, refundId: "re_txn_a" });
 
     expect(helpers.closeDoorRow).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ door: "cancellation", idempotencyKey: key, bookingId: "booking_1", amountCents: 5000, refundId: "re_txn_a", paymentIntentId: "pi_1", context: { paymentId: "pay_1" } }),
@@ -87,7 +87,7 @@ describe("settlePrePersistedCardRefundRow", () => {
     const closeRow = vi.fn(async () => ({ count: 0 }));
     const close = vi.fn(async (write: (store: never) => Promise<boolean>) => write(tx as never));
 
-    expect(await settle({ refunds: [made(a), made(b)] }, { closeRow, close, amountCents: 4900 })).toEqual({ outcome: "made", closed: false });
+    expect(await settle({ refunds: [made(a), made(b)] }, { closeRow, close, amountCents: 4900 })).toEqual({ outcome: "made", closed: false, refundId: "re_txn_a" });
 
     expect(close).toHaveBeenCalledOnce();
     expect(closeRow).toHaveBeenCalledExactlyOnceWith({ idempotencyKey: key, sentPlan: plan, madeBy: [made(a), made(b)], store: tx });
@@ -202,6 +202,20 @@ describe("settlePrePersistedCardRefundRow", () => {
     recordInlineError.mockClear();
     await settle({ error }, { recordInlineError, refusalBeforeThrowInMessage: true });
     expect(recordInlineError).toHaveBeenCalledExactlyOnceWith("timed out");
+  });
+
+  it("MUTATION: the lost-close alert names the door's own capture when the door names it (the capacity race's plan may lead with another)", async () => {
+    await settle({ refunds: [made(a), made(b)] }, { paymentIntentId: "pi_arriving" });
+    expect(helpers.closeDoorRow).toHaveBeenCalledWith(expect.objectContaining({ paymentIntentId: "pi_arriving", refundId: "re_txn_a" }), expect.any(Function));
+  });
+
+  it("the door's failure: what the attempt threw, else the refusal kept owed, else nothing (made, or no answer)", async () => {
+    const error = new Error("stripe down");
+    const refused = new RefusedCardRefundError("refused", true);
+    expect(inlineCardRefundFailure({ error }, { outcome: "threw", error, refused, message: "stripe down" })).toBe(error);
+    expect(inlineCardRefundFailure({ refunds: [made(a)] }, { outcome: "refused", refused })).toBe(refused);
+    expect(inlineCardRefundFailure({ refunds: [made(a)] }, { outcome: "made", closed: true, refundId: "re_txn_a" })).toBeNull();
+    expect(inlineCardRefundFailure({ refunds: [] }, { outcome: "unsettled" })).toBeNull();
   });
 
   it("never throws: a write that fails leaves the row open for the runner's replay", async () => {

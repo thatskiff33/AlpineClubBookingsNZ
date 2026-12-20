@@ -65,7 +65,8 @@ type CloseRow = typeof closePrePersistedRefundRow;
 /**
  * What the settle came to:
  * - `made`: Stripe made every slice; `closed` is what `closeDoorRow` said
- *   (true moved, false lost and reported, null failed and left to the runner);
+ *   (true moved, false lost and reported, null failed and left to the runner),
+ *   and `refundId` the first slice's refund, the one the door names;
  * - `refused`: Stripe refused a slice, the row is kept owed;
  * - `threw`: the attempt threw, the row is left to the runner's replay; with
  *   what it threw, a refusal Stripe answered before it (or null), and the
@@ -74,10 +75,18 @@ type CloseRow = typeof closePrePersistedRefundRow;
  *   (logged); the row is left open for the runner.
  */
 export type PrePersistedRefundSettle =
-  | { outcome: "made"; closed: boolean | null }
+  | { outcome: "made"; closed: boolean | null; refundId: string | null }
   | { outcome: "refused"; refused: RefusedCardRefundError }
   | { outcome: "threw"; error: unknown; refused: RefusedCardRefundError | null; message: string }
   | { outcome: "unsettled" };
+
+/**
+ * ALP-1012 (`INV-SSOT`): what a door reports as its inline refund's failure - what the attempt threw, else the
+ * refusal the settle kept owed; null when the refund was made or Stripe answered nothing (the settle's to log).
+ */
+export function inlineCardRefundFailure(attempt: RefundAttempt, settled: PrePersistedRefundSettle): unknown {
+  return "error" in attempt ? attempt.error : settled.outcome === "refused" ? settled.refused : null;
+}
 
 export async function settlePrePersistedCardRefundRow({
   door,
@@ -87,6 +96,7 @@ export async function settlePrePersistedCardRefundRow({
   attempt,
   format,
   amountCents = refundSliceCents(plan),
+  paymentIntentId,
   context,
   closeRow = closePrePersistedRefundRow,
   close = (write) => write(prisma),
@@ -110,6 +120,8 @@ export async function settlePrePersistedCardRefundRow({
   format: ClubFormat;
   /** The refund's amount as the lost-close alert names it; the plan's total unless the door says otherwise. */
   amountCents?: number;
+  /** The intent the lost-close alert names; the first slice's unless the door names its own capture. */
+  paymentIntentId?: string;
   /** Extra fields for the log lines. */
   context?: Record<string, unknown>;
   closeRow?: CloseRow;
@@ -153,11 +165,11 @@ export async function settlePrePersistedCardRefundRow({
     }
     const [first] = attempt.refunds;
     const closed = await closeDoorRow(
-      { door, idempotencyKey, bookingId, paymentIntentId: first?.paymentIntentId ?? "", amountCents, refundId: first?.refundId ?? null, format, context },
+      { door, idempotencyKey, bookingId, paymentIntentId: paymentIntentId ?? first?.paymentIntentId ?? "", amountCents, refundId: first?.refundId ?? null, format, context },
       // Each slice marked with the refund that made it, in the close's own compare-and-set.
       (key) => close(async (store) => (await closeRow({ idempotencyKey: key, sentPlan: plan, madeBy: attempt.refunds, store, ...(untouchedOnly ? { untouchedOnly } : {}) })).count === 1),
     );
-    return { outcome: "made", closed };
+    return { outcome: "made", closed, refundId: first?.refundId ?? null };
   } catch (err) {
     logger.error({ err, ...log }, `Failed to settle ${PRE_PERSISTED_REFUND_DOORS[door].name}'s card refund row after its inline attempt; the recovery runner replays it`);
     return { outcome: "unsettled" };

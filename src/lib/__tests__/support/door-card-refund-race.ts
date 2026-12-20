@@ -13,7 +13,7 @@ import { vi } from "vitest";
 
 import { netCollectedPaymentSelect } from "@/lib/additional-ledger-gap";
 import { getNetCollectedCashParts, refundsOwedOfCashParts } from "@/lib/payment-net-collected";
-import type { HistoryNames } from "./booking-ledger-history";
+import { createHistoryBooking, historyNames, settleHistoryByCard } from "./booking-ledger-history";
 import { raceSession } from "./race-session-double";
 import { stripeRaceHooks } from "./stripe-race-double";
 
@@ -21,8 +21,32 @@ type RefundArgs = Parameters<NonNullable<typeof stripeRaceHooks.refund>>[0];
 
 export type Hold = { reached: Promise<void>; release: () => void };
 
-/** The harness for one test file: `prisma` is read when called (the file opens its client in `beforeAll`). */
-export function doorCardRefundRace(prisma: () => PrismaClient, names: HistoryNames, appealReason: string) {
+/** What `cardBooking` settles by card: the history booking's four $100.00 nights. */
+export const CARD_BOOKING_PAID_CENTS = 40_000;
+
+/**
+ * The harness for one test file, on its own `<prefix>` history fixtures: `prisma` is read when called (the file opens
+ * its client in `beforeAll`).
+ */
+export function doorCardRefundRace(prisma: () => PrismaClient, prefix: string, appealReason: string) {
+  const names = historyNames(prefix);
+  let sequence = 0;
+
+  /** A card booking settled for $400.00, nothing refunded. */
+  async function cardBooking(): Promise<string> {
+    const id = `${prefix}${++sequence}`;
+    const night = { priceCents: 10_000, priceSource: "SOLD" as const };
+    await createHistoryBooking(prisma(), names, id, {
+      payment: { amountCents: CARD_BOOKING_PAID_CENTS, source: "STRIPE", intent: `pi_${id}` }, guests: [[night, night], [night, night]],
+    });
+    await settleHistoryByCard(id, CARD_BOOKING_PAID_CENTS);
+    return id;
+  }
+
+  /** A door's own refund row on the booking, by its key's prefix. */
+  const doorRow = (bookingId: string, idempotencyKey: { startsWith: string }) =>
+    prisma().paymentRecoveryOperation.findFirstOrThrow({ where: { bookingId, idempotencyKey }, select: { status: true, amountCents: true, allocationPlan: true } });
+
   /** When Stripe made each key's refund, in whole seconds: a replay of the key is answered with the original. */
   const madeAtByKey = new Map<string, number>();
 
@@ -109,5 +133,5 @@ export function doorCardRefundRace(prisma: () => PrismaClient, names: HistoryNam
     return refundsOwedOfCashParts(getNetCollectedCashParts(await prisma().payment.findUniqueOrThrow({ where: { bookingId }, select: netCollectedPaymentSelect })));
   }
 
-  return { refundGates, fileAppeal, putApproval, payment, ceiling, refundsOwed };
+  return { cardBooking, doorRow, refundGates, fileAppeal, putApproval, payment, ceiling, refundsOwed };
 }

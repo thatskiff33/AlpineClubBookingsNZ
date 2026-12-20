@@ -35,7 +35,7 @@ import {
   buildDuplicateCaptureRefundStripeKeyPrefix,
 } from "@/lib/payment-recovery-keys";
 import { RefusedCardRefundError, type RefundAttempt } from "@/lib/refused-card-refund-retry";
-import { settlePrePersistedCardRefundRow } from "@/lib/pre-persisted-refund-settle";
+import { inlineCardRefundFailure, settlePrePersistedCardRefundRow } from "@/lib/pre-persisted-refund-settle";
 import { alertCaptureKeptWithoutRecordedSettler, judgeCaptureOnPaidBooking, recordNewCaptureAlertOwed } from "@/lib/duplicate-capture-guard";
 import { CLEAR_SETTLING_TRANSACTION, findSettlingInternetBankingTransactionId, recordSettlingTransaction } from "@/lib/payment-settler";
 import { acquireLodgeCapacityLock, checkCapacityForGuestRanges } from "@/lib/capacity";
@@ -1671,7 +1671,7 @@ export async function markBookingPaymentSucceeded({
     // recorded on the row; the failure branch below alerts once.
     const settled = await settlePrePersistedCardRefundRow({
       door: "duplicate-capture", bookingId, rowKeyOf: paymentIntentId, plan: refundPlan, attempt, format,
-      amountCents: plannedRefundCents, closeRow: markDuplicateCaptureRefundRecoverySucceeded,
+      amountCents: plannedRefundCents, paymentIntentId, closeRow: markDuplicateCaptureRefundRecoverySucceeded,
       alertOfficers: false, recordRefusal: true,
       recordInlineError: (message) =>
         recordDuplicateCaptureRefundRecoveryInlineError({ bookingId, paymentIntentId, message }).catch((recordErr) =>
@@ -1681,7 +1681,7 @@ export async function markBookingPaymentSucceeded({
           )
         ),
     });
-    const refundError = "error" in attempt ? attempt.error : settled.outcome === "refused" ? settled.refused : null;
+    const refundError = inlineCardRefundFailure(attempt, settled);
     if (refundError === null) {
       // #2008 — record the admin-only history event EXACTLY ONCE, gated on this
       // call being the one that flipped the operation to SUCCEEDED. If the
@@ -1838,7 +1838,7 @@ export async function markBookingPaymentSucceeded({
     // repeated, and only the remainder moves money.
     const settled = await settlePrePersistedCardRefundRow({
       door: "capacity-race", bookingId, rowKeyOf: paymentIntentId, plan: refundPlan, attempt, format,
-      amountCents: plannedRefundCents, closeRow: markCapacityClaimFailedRefundRecoverySucceeded,
+      amountCents: plannedRefundCents, paymentIntentId, closeRow: markCapacityClaimFailedRefundRecoverySucceeded,
       close: (write) => closeCapacityRaceRefundRecordingEvent({ bookingId, amountCents: plannedRefundCents, actorMemberId: bookingOwner(reconciliation.booking).memberId }, write),
       alertOfficers: false, recordRefusal: true, refusalBeforeThrowInMessage: true,
       recordInlineError: (message) =>
@@ -1849,7 +1849,7 @@ export async function markBookingPaymentSucceeded({
           )
         ),
     });
-    const refundError = "error" in attempt ? attempt.error : settled.outcome === "refused" ? settled.refused : null;
+    const refundError = inlineCardRefundFailure(attempt, settled);
     if (refundError === null) {
       return {
         outcome: "cancelled_refunded",

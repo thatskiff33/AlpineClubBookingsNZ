@@ -19,7 +19,9 @@
  * Every door is also raced against the recovery runner, both orders: the door's close lands while the runner holds
  * the row (the runner's mark and close lose, at debug), and the runner marks and closes first (the door's close is
  * read back). In both, the door's epilogue - the duplicate capture's event, the capacity race's REFUNDED event, the
- * late capture's record and Xero step, the edit review's REFUNDED event - is written exactly once.
+ * late capture's record and Xero step - is written exactly once, by whichever close moved the row. The edit review's
+ * REFUNDED event is not a close's: its door writes it for a refund its own call was answered with, as on main, so it
+ * too is written once here (a door whose call throws writes none, and the runner none either: Sekreton ALP-1022).
  *
  * The edit review and the late capture are driven from their after-commit step (`executeEditReviewCardRefund`,
  * `executeLateCaptureApprovalRefund`) on a row their own enqueue wrote with the plan their completion would freeze:
@@ -33,10 +35,10 @@
 import { type PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { cleanHistories, createHistoryBooking, historyNames, seedHistoryFixtures, settleHistoryByCard } from "@/lib/__tests__/support/booking-ledger-history";
+import { cleanHistories, createHistoryBooking, historyNames, seedHistoryFixtures } from "@/lib/__tests__/support/booking-ledger-history";
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
-import { doorCardRefundRace } from "./support/door-card-refund-race";
+import { CARD_BOOKING_PAID_CENTS, doorCardRefundRace } from "./support/door-card-refund-race";
 import { resetStripeRaceHooks } from "./support/stripe-race-double";
 
 vi.hoisted(() => {
@@ -55,22 +57,14 @@ const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
 const PREFIX = "race-alp1012-";
 const NAMES = historyNames(PREFIX);
-/** The history booking's four $100.00 nights, settled by card. */
-const PAID_CENTS = 40_000;
+/** The history booking's four $100.00 nights, settled by card (`cardBooking`). */
+const PAID_CENTS = CARD_BOOKING_PAID_CENTS;
 /** Each door's refund, and the equal appeal raised while it is held. */
 const DOOR_CENTS = 15_000;
 let sequence = 0;
 let prisma: PrismaClient;
-const { refundGates, fileAppeal, putApproval, payment, ceiling, refundsOwed } = doorCardRefundRace(() => prisma, NAMES, "ALP-1012 appeal");
+const { cardBooking, doorRow, refundGates, fileAppeal, putApproval, payment, ceiling, refundsOwed } = doorCardRefundRace(() => prisma, PREFIX, "ALP-1012 appeal");
 
-/** A card booking settled for $400.00, nothing refunded. */
-async function cardBooking(): Promise<string> {
-  const id = `${PREFIX}${++sequence}`;
-  const night = { priceCents: 10_000, priceSource: "SOLD" as const };
-  await createHistoryBooking(prisma, NAMES, id, { payment: { amountCents: PAID_CENTS, source: "STRIPE", intent: `pi_${id}` }, guests: [[night, night], [night, night]] });
-  await settleHistoryByCard(id, PAID_CENTS);
-  return id;
-}
 
 /** The booking's one card charge: the transaction every plan here refunds. */
 const cardCharge = (bookingId: string) =>
@@ -89,9 +83,6 @@ type Door = {
   /** How many times the door's once-only epilogue was written. */
   epilogues: () => Promise<number>;
 };
-
-const doorRow = (bookingId: string, idempotencyKey: { startsWith: string }) =>
-  prisma.paymentRecoveryOperation.findFirstOrThrow({ where: { bookingId, idempotencyKey }, select: { status: true, amountCents: true, allocationPlan: true } });
 
 const everySliceMarked = (plan: unknown) => (plan as Array<{ madeRefundId?: string }>).every((slice) => Boolean(slice.madeRefundId));
 
@@ -171,6 +162,7 @@ async function doorWhileRunnerHolds(bookingId: string, door: Door & { cents: num
 
   const { default: logger } = await import("@/lib/logger");
   const warn = vi.spyOn(logger, "warn");
+  const debug = vi.spyOn(logger, "debug");
   try {
     inline.release();
     await doorRun;
@@ -181,6 +173,8 @@ async function doorWhileRunnerHolds(bookingId: string, door: Door & { cents: num
       replayed.release();
       await runner;
       expect(await doorRow(bookingId, door.rowKey)).toEqual(closed);
+      // The runner did try to mark the row (it is a settled door's), and lost that mark to the door's close: at debug.
+      expect(debug.mock.calls.filter(([, message]) => typeof message === "string" && message.includes("was not marked"))).toHaveLength(1);
     } else {
       expect(await doorRow(bookingId, door.rowKey)).toMatchObject({ status: "PROCESSING" });
       replayed.release();
@@ -192,6 +186,7 @@ async function doorWhileRunnerHolds(bookingId: string, door: Door & { cents: num
     expect(warn.mock.calls.filter(lostMarkOrClose)).toEqual([]);
   } finally {
     warn.mockRestore();
+    debug.mockRestore();
   }
   expect(await prisma.paymentRefund.count({ where: { payment: { bookingId } } })).toBe(1);
   expect(await payment(bookingId)).toMatchObject({ refundedAmountCents: door.cents });
@@ -293,11 +288,15 @@ async function lateCaptureDoor(bookingId: string, cents = DOOR_CENTS): Promise<D
       });
     },
     // The record and the Xero step are one finisher (`finishApprovedLateCaptureRefund`, inline or replayed): its record
-    // is the audit entry, written fire-and-forget, so it is waited for.
+    // is the audit entry, written fire-and-forget. So the count is read once it is non-zero and again after a pause,
+    // and must not have moved: a second finisher's entry still in flight would show by then.
     epilogues: async () => {
       const count = () => prisma.auditLog.count({ where: { action: "booking.payment.refunded_after_cancellation", entityId: bookingId } });
       await vi.waitFor(async () => expect(await count()).toBeGreaterThan(0), { timeout: 10_000 });
-      return count();
+      const first = await count();
+      await prisma.$executeRaw`SELECT pg_sleep(1)`;
+      expect(await count()).toBe(first);
+      return first;
     },
   };
 }
@@ -307,7 +306,7 @@ async function lateCaptureDoor(bookingId: string, cents = DOOR_CENTS): Promise<D
  * with no capacity setting, so the final capacity claim fails and the whole charge is refunded.
  */
 async function capacityRaceDoor(): Promise<{ bookingId: string; door: Door & { cents: number } }> {
-  const bookingId = `${PREFIX}${++sequence}`;
+  const bookingId = `${PREFIX}c${++sequence}`;
   const night = { priceCents: 10_000, priceSource: "SOLD" as const };
   await createHistoryBooking(prisma, NAMES, bookingId, { payment: { amountCents: PAID_CENTS, source: "STRIPE", intent: `pi_${bookingId}` }, guests: [[night, night], [night, night]] });
   await prisma.booking.update({ where: { id: bookingId }, data: { capacityOverriddenAt: null, capacityOverriddenByMemberId: null } });

@@ -24,7 +24,7 @@ import {
 } from "@/lib/payment-transactions";
 import { captureRefundState } from "@/lib/payment-transaction-status";
 import { lateCaptureOwnChargeSlice } from "@/lib/late-capture-own-charge-refund";
-import { settlePrePersistedCardRefundRow } from "@/lib/pre-persisted-refund-settle";
+import { inlineCardRefundFailure, settlePrePersistedCardRefundRow } from "@/lib/pre-persisted-refund-settle";
 import { type RefundAttempt, sliceAfterRecordedRefusals } from "@/lib/refused-card-refund-retry";
 
 /**
@@ -308,9 +308,9 @@ export async function executeLateCaptureApprovalRefund({
   // on a row still untouched is an anomaly (`reportLostPrePersistedClose`).
   const settled = await settlePrePersistedCardRefundRow({
     door: "late-capture-approval", bookingId, rowKeyOf: route.paymentIntentId, plan: route.allocation, attempt, format,
-    amountCents, context: { taskId }, untouchedOnly: true,
+    amountCents, paymentIntentId: route.paymentIntentId, context: { taskId }, untouchedOnly: true,
   });
-  const err = "error" in attempt ? attempt.error : settled.outcome === "refused" ? settled.refused : null;
+  const err = inlineCardRefundFailure(attempt, settled);
   if (err) {
     logger.error(
       { err, bookingId, taskId, paymentIntentId: route.paymentIntentId },
@@ -319,7 +319,7 @@ export async function executeLateCaptureApprovalRefund({
     return null;
   }
   if (settled.outcome !== "made") return null;
-  const refundId = "refunds" in attempt ? (attempt.refunds[0]?.refundId ?? null) : null;
+  const { refundId } = settled;
   // The record is written by whichever of this and the cron replay moves the
   // debt to SUCCEEDED - exactly once (delta D6). A lost close here leaves it
   // PENDING, and the replay, answered by Stripe with this refund, writes it.

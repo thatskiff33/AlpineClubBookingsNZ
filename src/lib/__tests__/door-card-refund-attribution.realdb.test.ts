@@ -18,10 +18,10 @@ import { Role, type PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { bookingCancelRefundStripeKeyPrefix } from "@/lib/card-refund-stripe-key-prefix";
-import { cleanHistories, createHistoryBooking, historyNames, seedHistoryFixtures, settleHistoryByCard } from "@/lib/__tests__/support/booking-ledger-history";
+import { cleanHistories, historyNames, seedHistoryFixtures } from "@/lib/__tests__/support/booking-ledger-history";
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
-import { doorCardRefundRace } from "./support/door-card-refund-race";
+import { CARD_BOOKING_PAID_CENTS, doorCardRefundRace } from "./support/door-card-refund-race";
 import { resetStripeRaceHooks } from "./support/stripe-race-double";
 
 vi.hoisted(() => {
@@ -40,24 +40,12 @@ const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
 const PREFIX = "race-alp1006-";
 const NAMES = historyNames(PREFIX);
-/** The history booking's four $100.00 nights, settled by card. */
-const PAID_CENTS = 40_000;
-let sequence = 0;
+/** The history booking's four $100.00 nights, settled by card (`cardBooking`). */
+const PAID_CENTS = CARD_BOOKING_PAID_CENTS;
 let prisma: PrismaClient;
-const { refundGates, fileAppeal, putApproval, payment, ceiling, refundsOwed } = doorCardRefundRace(() => prisma, NAMES, "ALP-1006 appeal");
+const { cardBooking, doorRow, refundGates, fileAppeal, putApproval, payment, ceiling, refundsOwed } = doorCardRefundRace(() => prisma, PREFIX, "ALP-1006 appeal");
 
-/** A card booking settled for $400.00, nothing refunded. */
-async function cardBooking(): Promise<string> {
-  const id = `${PREFIX}${++sequence}`;
-  const night = { priceCents: 10_000, priceSource: "SOLD" as const };
-  await createHistoryBooking(prisma, NAMES, id, { payment: { amountCents: PAID_CENTS, source: "STRIPE", intent: `pi_${id}` }, guests: [[night, night], [night, night]] });
-  await settleHistoryByCard(id, PAID_CENTS);
-  return id;
-}
 
-/** The door's own refund row: the one on the booking that is not an appeal's. */
-const doorRow = (bookingId: string, idempotencyKey: { startsWith: string }) =>
-  prisma.paymentRecoveryOperation.findFirstOrThrow({ where: { bookingId, idempotencyKey }, select: { status: true, amountCents: true, allocationPlan: true } });
 
 /**
  * The shared shape: the door's refund is held at Stripe, an equal appeal is approved (its own refund held too), the

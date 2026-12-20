@@ -11,7 +11,7 @@ import {
 } from "@/lib/payment-recovery";
 import { buildEditFinancialReviewRefundStripeKeyPrefix } from "@/lib/payment-recovery-keys";
 import { refundPaymentTransactions, type RefundAllocationSlice } from "@/lib/payment-transactions";
-import { settlePrePersistedCardRefundRow } from "@/lib/pre-persisted-refund-settle";
+import { inlineCardRefundFailure, settlePrePersistedCardRefundRow } from "@/lib/pre-persisted-refund-settle";
 import type { RefundAttempt } from "@/lib/refused-card-refund-retry";
 
 /**
@@ -90,14 +90,14 @@ export async function executeEditReviewCardRefund({
     door: "edit-review", bookingId, rowKeyOf: taskId, plan: route.allocation, attempt, format,
     amountCents: refundAmountCents, context: { taskId }, closeRow: markEditFinancialReviewRefundRecoverySucceeded,
   });
-  const err = "error" in attempt ? attempt.error : settled.outcome === "refused" ? settled.refused : null;
+  const err = inlineCardRefundFailure(attempt, settled);
   if (err) {
     logger.error(
       { err, bookingId, taskId, amountCents: refundAmountCents },
       "Stripe refund failed after an edit financial review was completed - the persisted recovery operation will replay it",
     );
   }
-  const stripeRefundId = settled.outcome === "made" && "refunds" in attempt ? (attempt.refunds[0]?.refundId ?? null) : null;
+  const stripeRefundId = settled.outcome === "made" ? settled.refundId : null;
   if (stripeRefundId) {
     // Only on a refund that actually issued. A failure records NO event: a
     // REFUNDED row is member-facing through `booking-narrative.ts`, so writing
