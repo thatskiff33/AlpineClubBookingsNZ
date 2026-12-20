@@ -2241,9 +2241,11 @@ describe("#3032 - routing a confirmed review amount through canonical settlement
       })
     );
     expect(result.stripeRefundId).toBe("re_test");
-    expect(mocks.markEditFinancialReviewRefundRecoverySucceeded).toHaveBeenCalledWith(
-      { idempotencyKey: "edit_financial_review_refund_recovery_task-1", sentPlan: [{ paymentTransactionId: "txn-1", amountCents: 7300 }] }
-    );
+    // ALP-1012: each slice marked with the refund that made it, in the close's own compare-and-set.
+    expect(mocks.markEditFinancialReviewRefundRecoverySucceeded).toHaveBeenCalledWith({
+      idempotencyKey: "edit_financial_review_refund_recovery_task-1", sentPlan: [{ paymentTransactionId: "txn-1", amountCents: 7300 }],
+      madeBy: [expect.objectContaining({ refundId: "re_test" })], store: expect.anything(),
+    });
     expect(mocks.recordBookingEvent).toHaveBeenCalledWith(
       expect.objectContaining({
         type: BookingEventType.REFUNDED,
@@ -5373,10 +5375,11 @@ describe("#3639 - approving a held late-capture refund", () => {
     mocks.enqueueLateCaptureApprovalRefundRecovery.mockResolvedValue({ id: "rec-late" });
     mocks.markLateCaptureApprovalRefundRecoverySucceeded.mockResolvedValue({ count: 1 });
     mocks.queueLateCaptureRefundCreditNote.mockResolvedValue(undefined);
-    mocks.refundPaymentTransactions.mockResolvedValue({
-      refunds: [{ paymentIntentId: "pi_late", refundId: "re_late", amountCents: 2500 }],
+    // Stripe's answer as `refundPaymentTransactions` gives it: each slice sent, with its status (ALP-1012 marks it).
+    mocks.refundPaymentTransactions.mockImplementation(async ({ allocation }: { allocation: Array<{ paymentTransactionId: string; amountCents: number }> }) => ({
+      refunds: allocation.map((slice) => ({ paymentIntentId: "pi_late", refundId: "re_late", amountCents: slice.amountCents, status: "succeeded", slice })),
       totalRefundedAmountCents: 2500,
-    });
+    }));
   }
 
   function approve() {
@@ -5433,6 +5436,14 @@ describe("#3639 - approving a held late-capture refund", () => {
       expect.objectContaining({
         where: expect.objectContaining({
           idempotencyKey: "late_capture_approval_refund_recovery_pi_late",
+          // #4126: only a row no worker has touched.
+          status: "PENDING",
+          attempts: 0,
+        }),
+        // ALP-1012: the slice marked with the refund that made it, as the row closes.
+        data: expect.objectContaining({
+          status: "SUCCEEDED",
+          allocationPlan: [{ paymentTransactionId: "txn-late", amountCents: 2500, madeRefundId: "re_late" }],
         }),
       }),
     );
@@ -5514,7 +5525,10 @@ describe("#3639 - approving a held late-capture refund", () => {
 
     expect(result.stripeRefundId).toBeNull();
     expect(mocks.enqueueLateCaptureApprovalRefundRecovery).toHaveBeenCalled();
-    expect(mocks.markLateCaptureApprovalRefundRecoverySucceeded).not.toHaveBeenCalled();
+    // ALP-1012: never closed - the one write is the inline error, on the row while it is still PENDING.
+    expect(mocks.markLateCaptureApprovalRefundRecoverySucceeded.mock.calls).toEqual([
+      [{ where: { idempotencyKey: "late_capture_approval_refund_recovery_pi_late", status: "PENDING" }, data: { lastError: "stripe down" } }],
+    ]);
     expect(mocks.queueLateCaptureRefundCreditNote).not.toHaveBeenCalled();
   });
 

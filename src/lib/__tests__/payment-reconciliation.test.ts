@@ -342,7 +342,11 @@ describe("markBookingPaymentSucceeded", () => {
     mocks.getMemberCreditBalance.mockResolvedValue(0);
     mocks.sendAdminPaymentFailureAlert.mockResolvedValue(undefined);
     mocks.createAuditLog.mockResolvedValue(undefined);
-    mocks.refundPaymentTransactions.mockResolvedValue({ refunds: [] });
+    // ALP-1012: Stripe makes every slice it is sent - an empty answer to a plan is "no answer", which leaves the
+    // pre-persisted row open for the runner (`settlePrePersistedCardRefundRow`) and is not a refund made.
+    mocks.refundPaymentTransactions.mockImplementation(async ({ allocation }: { allocation: Array<{ paymentTransactionId: string; amountCents: number }> }) => ({
+      refunds: allocation.map((slice) => ({ status: "succeeded", slice, refundId: `re_${slice.paymentTransactionId}`, paymentIntentId: "pi_race", amountCents: slice.amountCents })),
+    }));
     mocks.planStripeRefundAllocation.mockResolvedValue({
       slices: [{ paymentTransactionId: "txn-1", amountCents: 10000 }],
       plannedAmountCents: 10000,
@@ -1377,7 +1381,11 @@ describe("markBookingPaymentSucceeded", () => {
         CLUB_FORMAT_TEST,
       );
       // The close runs in the event's transaction, so the two commit together.
-      expect(mocks.markCapacityClaimFailedRefundRecoverySucceeded).toHaveBeenCalledWith({ idempotencyKey: "capacity_claim_failed_refund_recovery_booking-1_pi_race", sentPlan: [{ paymentTransactionId: "txn-1", amountCents: 9000 }], store: tx });
+      // ALP-1012: each slice marked with the refund that made it, in the same compare-and-set.
+      expect(mocks.markCapacityClaimFailedRefundRecoverySucceeded).toHaveBeenCalledWith({
+        idempotencyKey: "capacity_claim_failed_refund_recovery_booking-1_pi_race", sentPlan: [{ paymentTransactionId: "txn-1", amountCents: 9000 }], store: tx,
+        madeBy: [expect.objectContaining({ status: "succeeded", refundId: "re_txn-1", slice: { paymentTransactionId: "txn-1", amountCents: 9000 } })],
+      });
       const refunded = bookingEvents.create.mock.calls
         .map(([args]) => (args as { data: { type: string; amountCents: number | null; reason: string | null } }).data)
         .filter((event) => event.type === "REFUNDED");

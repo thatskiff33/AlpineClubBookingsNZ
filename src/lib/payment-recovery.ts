@@ -52,7 +52,7 @@ import { parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import { checkCardRefundResend, holdSupersededRowSizedOnAnotherRefund, preflightCardRefundResend, UnattributedCardRefundBeforeResendError } from "@/lib/card-refund-resend-preflight";
 import { cardRefundStillOwedCents } from "@/lib/card-refund-still-owed";
 import { onPlanWhere, refundPlanOrRetryRefusals, settledDoorCloseWon } from "@/lib/refused-card-refund-retry";
-import { closePrePersistedRefundRow, type DoorCloseArgs, recordPrePersistedRefundInlineError } from "@/lib/pre-persisted-refund-close";
+import { closePrePersistedRefundRow, recordPrePersistedRefundInlineError } from "@/lib/pre-persisted-refund-close";
 import { alertPaymentRecoveryOfficers } from "@/lib/payment-recovery-alert";
 import {
   findWaitingSupplementaryInvoiceOperationForPaymentIntent,
@@ -708,7 +708,7 @@ export async function enqueueEditFinancialReviewRefundRecovery({
  * sent (`closePrePersistedRefundRow`), on the key its `closeDoorRow` builds
  * once. Each door keeps a named close, as the seam its suites observe.
  */
-export const markEditFinancialReviewRefundRecoverySucceeded = (args: DoorCloseArgs) => closePrePersistedRefundRow(args);
+export const markEditFinancialReviewRefundRecoverySucceeded: typeof closePrePersistedRefundRow = (args) => closePrePersistedRefundRow(args);
 
 /** #3639: a treasurer-approved late-capture refund's debt, as the edit-review one above; replayed under the webhook's own prefix. */
 export async function enqueueLateCaptureApprovalRefundRecovery({
@@ -858,7 +858,7 @@ export async function enqueueCapacityClaimFailedRefundRecovery({
  * ledger dedupes on refund id, so no second money movement is possible.
  * #4144: only on the plan the door sent.
  */
-export const markCapacityClaimFailedRefundRecoverySucceeded = (args: DoorCloseArgs) => closePrePersistedRefundRow(args);
+export const markCapacityClaimFailedRefundRecoverySucceeded: typeof closePrePersistedRefundRow = (args) => closePrePersistedRefundRow(args);
 
 /**
  * Record why the inline capacity-race refund failed on the already-persisted
@@ -943,7 +943,7 @@ export async function enqueueDuplicateCaptureRefundRecovery({
  * original refund and the ledger dedupes on refund id. #4144: only on the plan
  * the door sent.
  */
-export const markDuplicateCaptureRefundRecoverySucceeded = (args: DoorCloseArgs) => closePrePersistedRefundRow(args);
+export const markDuplicateCaptureRefundRecoverySucceeded: typeof closePrePersistedRefundRow = (args) => closePrePersistedRefundRow(args);
 
 /**
  * Record why the inline duplicate-capture refund failed on the
@@ -1135,8 +1135,8 @@ function succeededPaymentRecoveryData() {
  * twice. A row it did not close stays with whoever holds it, or waits for the
  * next claim, which re-reads and re-decides. #4125: `store` closes it inside a
  * caller's transaction, which must then honour `false` (write nothing more);
- * `lossExpected` logs a lost close at debug, for a replay whose inline door can close the same row first - the duplicate
- * capture, the treasurer-approved late capture, the capacity race and a settled door whose own mark lost to its close.
+ * `lossExpected` logs a lost close at debug, for a replay whose inline door can close the same row first: always for the
+ * duplicate capture, late capture and capacity race; for any other door (ALP-1012) only if its mark lost to that close.
  */
 async function completePaymentRecoveryOperation(
   claim: PaymentRecoveryClaim,

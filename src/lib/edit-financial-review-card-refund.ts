@@ -9,13 +9,10 @@ import {
   buildBookingModificationRefundMetadata,
   markEditFinancialReviewRefundRecoverySucceeded,
 } from "@/lib/payment-recovery";
-import {
-  buildEditFinancialReviewRefundRecoveryIdempotencyKey,
-  buildEditFinancialReviewRefundStripeKeyPrefix,
-} from "@/lib/payment-recovery-keys";
+import { buildEditFinancialReviewRefundStripeKeyPrefix } from "@/lib/payment-recovery-keys";
 import { refundPaymentTransactions, type RefundAllocationSlice } from "@/lib/payment-transactions";
-import { closeDoorRow } from "@/lib/pre-persisted-refund-close";
-import { keepRefusedPrePersistedRefundOwed, type RefundAttempt } from "@/lib/refused-card-refund-retry";
+import { inlineCardRefundFailure, settlePrePersistedCardRefundRow } from "@/lib/pre-persisted-refund-settle";
+import type { RefundAttempt } from "@/lib/refused-card-refund-retry";
 
 /**
  * #3032: a completed edit financial review's card refund, AFTER its transaction
@@ -27,11 +24,14 @@ import { keepRefusedPrePersistedRefundOwed, type RefundAttempt } from "@/lib/ref
  * was persisted inside the completion's transaction, so a crash here loses
  * nothing: the recovery cron replays exactly what this sends.
  *
- * #4103 (`INV-PAY-130`): a slice Stripe answers `failed` or `canceled` is a
- * refusal, not a refund. The row stays open, re-planned on fresh keys
- * (`keepRefusedPrePersistedRefundOwed`), and no refund id is returned, so no
- * REFUNDED event and no receipt. A slice refused before a later one threw is
- * re-planned the same way.
+ * ALP-1012 (`INV-PAY-130`): the row is settled by the one shared settle
+ * (`settlePrePersistedCardRefundRow`): closed on the plan sent with each slice
+ * marked with the refund that made it, so an equal appeal raised on the same
+ * charge while this refund is in flight never reads it as its own. #4103: a
+ * slice Stripe answers `failed` or `canceled` is a refusal, not a refund. The
+ * row stays open, re-planned on fresh keys, and no refund id is returned, so no
+ * REFUNDED event and no receipt. A throw marks the slices made before it and
+ * records its error on the row.
  *
  * Returns the Stripe refund id when the refund was made, and null otherwise,
  * which the caller turns into an honest message rather than a receipt.
@@ -50,17 +50,9 @@ export async function executeEditReviewCardRefund({
   format: ClubFormat;
 }): Promise<string | null> {
   const refundAmountCents = route.refundCents;
-  const keepRefusalOwed = (attempt: RefundAttempt) =>
-    keepRefusedPrePersistedRefundOwed({
-      bookingId,
-      idempotencyKey: buildEditFinancialReviewRefundRecoveryIdempotencyKey(taskId),
-      plan: route.allocation,
-      attempt,
-      format,
-    });
-  let stripeRefundId: string | null = null;
+  let attempt: RefundAttempt;
   try {
-    const refundResult = await refundPaymentTransactions({
+    attempt = await refundPaymentTransactions({
       format,
       paymentId: route.paymentId,
       amountCents: refundAmountCents,
@@ -86,36 +78,26 @@ export async function executeEditReviewCardRefund({
       allocation: route.allocation,
       obligation: { scope: "review", id: taskId }, // #4516: the R05 the completion posted
     });
-    // #4103: a refusal is still owed - re-planned, never closed or reported.
-    const refused = await keepRefusalOwed(refundResult);
-    if (refused) throw refused;
-    stripeRefundId = refundResult.refunds[0]?.refundId ?? null;
-    // Best-effort close, exactly as #1349's is: a lost close leaves the
-    // operation open and the cron replays the identical frozen slices, which
-    // Stripe answers with the original refunds. #4144: only on the plan sent.
-    await closeDoorRow(
-      {
-        door: "edit-review",
-        idempotencyKey: buildEditFinancialReviewRefundRecoveryIdempotencyKey(taskId),
-        bookingId,
-        paymentIntentId: refundResult.refunds[0]?.paymentIntentId ?? "",
-        amountCents: refundAmountCents,
-        refundId: stripeRefundId,
-        format,
-        context: { taskId },
-      },
-      async (idempotencyKey) => (await markEditFinancialReviewRefundRecoverySucceeded({ idempotencyKey, sentPlan: route.allocation })).count === 1,
-    );
   } catch (err) {
     // The debt is already durable, so there is nothing to enqueue here and
     // nothing is lost: the operation stays PENDING and the cron replays it.
-    // #4103: a slice refused before a later one threw is re-planned now.
-    await keepRefusalOwed({ error: err });
+    attempt = { error: err };
+  }
+  // Best-effort close, exactly as #1349's is: a lost close leaves the
+  // operation open and the cron replays the identical frozen slices, which
+  // Stripe answers with the original refunds. #4144: only on the plan sent.
+  const settled = await settlePrePersistedCardRefundRow({
+    door: "edit-review", bookingId, rowKeyOf: taskId, plan: route.allocation, attempt, format,
+    amountCents: refundAmountCents, context: { taskId }, closeRow: markEditFinancialReviewRefundRecoverySucceeded,
+  });
+  const err = inlineCardRefundFailure(attempt, settled);
+  if (err) {
     logger.error(
       { err, bookingId, taskId, amountCents: refundAmountCents },
       "Stripe refund failed after an edit financial review was completed - the persisted recovery operation will replay it",
     );
   }
+  const stripeRefundId = settled.outcome === "made" ? settled.refundId : null;
   if (stripeRefundId) {
     // Only on a refund that actually issued. A failure records NO event: a
     // REFUNDED row is member-facing through `booking-narrative.ts`, so writing
