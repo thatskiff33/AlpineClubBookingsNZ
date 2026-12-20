@@ -8,7 +8,7 @@ import { afterAll, describe, expect, it } from "vitest";
 /*
   ALP-1029: Sekreton's `related-tests` job (`sekreton-related-tests.sh`) runs
   `test:related` over the files a change touches against origin/main, only on
-  runners with 6 GiB or more. Each case runs the script in a throwaway
+  runners with 7 GiB or more. Each case runs the script in a throwaway
   repository with a fake MemTotal and cgroup limit, and a stub `pnpm` that
   prints its arguments and environment instead of running vitest.
 */
@@ -16,7 +16,7 @@ import { afterAll, describe, expect, it } from "vitest";
 const SCRIPT = path.resolve(__dirname, "sekreton-related-tests.sh");
 const WORK = mkdtempSync(path.join(os.tmpdir(), "sekreton-related-tests-"));
 const GIB = 1024 * 1024 * 1024;
-const SKIP_MESSAGE = /^Skipped the related tests: this runner has \d+ MiB, under the 6 GiB two test workers need\. PR CI runs the full suite\.$/m;
+const SKIP_MESSAGE = /^Skipped the related tests: this runner has \d+ MiB, under the 7 GiB two test workers need\. PR CI runs the full suite\.$/m;
 
 afterAll(() => rmSync(WORK, { recursive: true, force: true }));
 
@@ -76,28 +76,28 @@ function runOn(cgroupBytes: number, repo: string) {
 const EDIT_AND_DELETE = "echo 'export const kept = 2;' > kept.ts && rm gone.ts && echo 'export const added = 1;' > 'new file.ts'";
 
 describe("sekreton-related-tests.sh", () => {
-  it("skips with its message, exit 0, one MiB under 6 GiB", () => {
-    const run = runOn(6 * GIB - 1024 * 1024, repoWith(EDIT_AND_DELETE));
+  it("skips with its message, exit 0, one MiB under 7 GiB", () => {
+    const run = runOn(7 * GIB - 1024 * 1024, repoWith(EDIT_AND_DELETE));
     expect(run.status).toBe(0);
     expect(run.stdout).toMatch(SKIP_MESSAGE);
     expect(run.stdout).not.toContain("pnpm run");
   });
 
-  it("runs the changed files at 6 GiB, two workers, each with half of the memory less 1.5 GiB, in the inert environment", () => {
-    const run = runOn(6 * GIB, repoWith(EDIT_AND_DELETE));
+  it("runs the changed files at 7 GiB, two workers, a heap ceiling of the memory less 3 GiB, in the inert environment", () => {
+    const run = runOn(7 * GIB, repoWith(EDIT_AND_DELETE));
     expect(run.status).toBe(0);
     expect(run.stdout).not.toMatch(SKIP_MESSAGE);
     expect(run.stdout).toContain(
-      "pnpm run test:related -- kept.ts new file.ts --passWithNoTests --maxWorkers=2",
+      "pnpm run test:related kept.ts new file.ts --passWithNoTests --maxWorkers=2",
     );
-    expect(run.stdout).toContain("NODE_OPTIONS=--max-old-space-size=2304");
+    expect(run.stdout).toContain("NODE_OPTIONS=--max-old-space-size=4096");
     expect(run.stdout).toContain("DATABASE_URL=postgresql://postgres:postgres@localhost:5432/tacbookings");
     expect(run.stdout).toMatch(/^Related tests took \d+ s\.$/m);
   });
 
   it("leaves a file the change deleted out of the list", () => {
     const run = runOn(8 * GIB, repoWith("rm gone.ts && echo 'export const kept = 2;' > kept.ts"));
-    expect(run.stdout).toContain("pnpm run test:related -- kept.ts --passWithNoTests");
+    expect(run.stdout).toContain("pnpm run test:related kept.ts --passWithNoTests");
     expect(run.stdout).not.toContain("gone.ts");
   });
 

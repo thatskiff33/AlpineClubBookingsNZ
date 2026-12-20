@@ -8,11 +8,16 @@
 # `sekreton-prepare-base.sh` first. A change with no changed file runs
 # nothing: `vitest related` with no file would run the whole suite.
 #
-# The rule: it skips below 6 GiB. Measured 20 Dec 2026 on an 8 GiB sandbox:
-# two vitest workers peaked at 4.8 GiB of process memory. Each process gets
-# a heap of the runner's memory less 1.5 GiB of headroom, halved for the two
-# workers, unless the caller already chose a heap size; a chosen heap size
-# does not lift the floor. Usable memory comes from
+# The rule: it skips below 7 GiB, and gives each Node process a heap ceiling of
+# the runner's memory less 3 GiB, unless the caller already chose a heap size
+# (a chosen size does not lift the floor). Measured 20 Dec 2026 on an 8 GiB
+# sandbox: `src/lib/__tests__/typecheck-project-coverage.test.ts` builds the
+# whole app's TypeScript program in one worker, ran out of heap under 3328 MiB
+# (half of the memory less 1.5 GiB, the first sizing tried) and passed under
+# 4096 MiB, about 3.7 GiB of process memory. No other suite builds a program.
+# The 3 GiB left over is the typecheck job's 1.5 GiB for everything else plus
+# 1.5 GiB for the second worker and vitest's own process. The ceiling is not a
+# reservation: the other suites stay far below it. Usable memory comes from
 # `sekreton-runner-memory.sh`, shared with the typecheck job.
 #
 # The inert environment the suites need merely to import their modules is
@@ -20,7 +25,7 @@
 # variable already set wins. Run from the checkout root.
 set -euo pipefail
 
-MIN_GIB=6
+MIN_GIB=7
 MIN_KB=$((MIN_GIB * 1024 * 1024))
 WORKERS=2
 # shellcheck source=scripts/ci/sekreton-runner-memory.sh
@@ -37,7 +42,7 @@ if [ "${#changed[@]}" -eq 0 ]; then
   exit 0
 fi
 
-heap_mb=$(( (mem_kb / 1024 - 1536) / WORKERS ))
+heap_mb=$(( mem_kb / 1024 - 3072 ))
 case " ${NODE_OPTIONS:-} " in
   *" --max-old-space-size="* | *" --max_old_space_size="*) ;;
   *) export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=$heap_mb" ;;
@@ -59,6 +64,6 @@ done <<< "$inert_env"
 echo "Running the tests related to ${#changed[@]} changed file(s) with $WORKERS workers."
 started=$SECONDS
 status=0
-pnpm run test:related -- "${changed[@]}" --passWithNoTests --maxWorkers=$WORKERS || status=$?
+pnpm run test:related "${changed[@]}" --passWithNoTests --maxWorkers=$WORKERS || status=$?
 echo "Related tests took $((SECONDS - started)) s."
 exit "$status"
