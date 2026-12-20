@@ -83,7 +83,7 @@ export const ADMIN_SYSTEM_TEMPLATE_NAMES = new Set<EmailAuditTemplateName>([
   // sender rather than sendToAdmins, because it reports an automatic MONEY
   // MOVEMENT. It is delivery-locked below, and its send path reads no per-member
   // notification preference at all. It REPLACES the generic payment-failure mail
-  // this path used to send; it is not a second notification (`INV-ADDPAY-037`).
+  // this path used to send; it is not a second notification (`INV-ADDPAY-062`).
   "admin-late-capture-auto-refund",
   // #2774: the sibling notice for the same event class when the capture collides
   // with a hand-back an operator had already made - either the automatic refund

@@ -22,6 +22,7 @@ import { isMainModule } from "./lib/is-main-module.mjs";
 import {
   STALE_HOURS, activeClaim, claimBranch, collectReservations, holderOf, lastLaneSyncAt, readGithub, staleReservations,
 } from "./lib/lane-reservations.mjs";
+import { REPOSITORY_SLUG } from "./lib/repository.mjs";
 import { collectScheduledWorkflows, RUN_PAGE_SIZE, scheduleHealth } from "./lib/scheduled-workflow-health.mjs";
 
 /** GitHub rejects an issue body past 65,536 characters; stay well inside it. */
@@ -344,7 +345,7 @@ export function renderBoard(board, now) {
 
 function parseArgs(argv) {
   const usage = "Usage: pnpm run status [owner/repo] [--now <ISO-8601 time>] [--base <default branch>]";
-  let repo = "thatskiff33/AlpineClubBookingsNZ";
+  let repo = REPOSITORY_SLUG;
   let now = Date.now();
   let base = "main";
   const rest = [...argv];

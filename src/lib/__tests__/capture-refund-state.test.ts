@@ -4,7 +4,7 @@ import { captureRefundState } from "@/lib/payment-transaction-status";
 
 /**
  * `captureRefundState` decides how much of one capture the club may still hand
- * back (`INV-ADDPAY-036`). Both inputs carry weight: a REFUNDED status holds
+ * back (`INV-ADDPAY-057`). Both inputs carry weight: a REFUNDED status holds
  * nothing back even when no refunded total was written, and the refunded total
  * decides it when the status was overwritten back to SUCCEEDED.
  */

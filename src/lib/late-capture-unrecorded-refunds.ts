@@ -117,7 +117,7 @@ export function lateCaptureRefundedOutsideAppAlertKey(paymentIntentId: string): 
 
 /**
  * Its alert: its own unmuteable template (`admin-late-capture-refunded-outside-app`,
- * `INV-ADDPAY-038`), once ever per capture. A send that throws gives the claim
+ * `INV-ADDPAY-065`), once ever per capture. A send that throws gives the claim
  * back, and the nightly self-heal raises it again (`findPaymentsWithUnrecordedLateCaptures`).
  * The amount is what was refunded OUTSIDE the app - the sum of the capture's
  * `late_capture_refunded_outside_app` entries, read when it is sent (with the

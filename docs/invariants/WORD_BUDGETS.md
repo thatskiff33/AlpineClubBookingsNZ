@@ -90,21 +90,25 @@ while exceptions are proposed on their deciding issues (#2576, #3040, #3039,
 gate reads. Wave 3 compacted the eleven `INV-ADDPAY` rows: four reached 300 and
 left, and `INV-ADDPAY-017`, `-023`, `-034`, `-036`, `-037`, `-038` and `-039`
 keep their rows at their new counts, as #4990's wave rule allows for an entry a
-wave cannot finish. Whether any of the seven becomes an approved exception is a
-later owner decision; wave 3 proposes none. The table then held 71 rows and
-42,541 words; it holds 42,540 since `INV-ADDPAY-036` lost one (#4990).
+wave cannot finish. Wave 3 proposed no exception for any of the seven. The
+table then held 71 rows and 42,541 words, and 42,540 once `INV-ADDPAY-036` lost
+one (#4990).
+
+The owner decided on 20 Dec 2026 (a decision pop-up, no GitHub issue) that none
+of the seven becomes an exception. Each was split, by moves with only linking
+and pointer wording changed, into new ids, `INV-ADDPAY-054` to `INV-ADDPAY-068`, every one within 300, and all
+seven rows left. The table now holds 64 rows and 38,020 words (42,540 less
+4,520).
 
 | ID | Words |
 | --- | ---: |
 | `INV-MOD-025` | 1716 |
-| `INV-ADDPAY-037` | 1272 |
 | `INV-SSOT-004` | 471 |
 | `INV-HOST-050` | 532 |
 | `INV-PRIV-012` | 857 |
 | `INV-CONFIG-005` | 676 |
 | `INV-HOST-046` | 409 |
 | `INV-HOST-045` | 467 |
-| `INV-ADDPAY-039` | 834 |
 | `INV-SSOT-001` | 427 |
 | `INV-PRIV-016` | 1512 |
 | `INV-OPS-013` | 1354 |
@@ -112,12 +116,9 @@ later owner decision; wave 3 proposes none. The table then held 71 rows and
 | `INV-OPS-012` | 1198 |
 | `INV-PAY-047` | 1160 |
 | `INV-MOD-055` | 1002 |
-| `INV-ADDPAY-036` | 621 |
 | `INV-SSOT-003` | 920 |
-| `INV-ADDPAY-038` | 568 |
 | `INV-CONFIG-002` | 874 |
 | `INV-MONEY-003` | 867 |
-| `INV-ADDPAY-034` | 370 |
 | `INV-MOD-026` | 828 |
 | `INV-PRIV-011` | 809 |
 | `INV-DATE-013` | 780 |
@@ -127,10 +128,8 @@ later owner decision; wave 3 proposes none. The table then held 71 rows and
 | `INV-MOD-021` | 672 |
 | `INV-MONEY-029` | 808 |
 | `INV-LIFE-062` | 639 |
-| `INV-ADDPAY-017` | 474 |
 | `INV-PRIV-013` | 623 |
 | `INV-MOD-006` | 623 |
-| `INV-ADDPAY-023` | 381 |
 | `INV-LOCK-002` | 589 |
 | `INV-CONFIG-003` | 578 |
 | `INV-LIFE-042` | 562 |
