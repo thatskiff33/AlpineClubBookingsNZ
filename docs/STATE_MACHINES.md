@@ -6386,7 +6386,9 @@ before Stripe, so the cash cap counts the refund while Stripe has not answered
 (`INV-PAY-118`). Every pre-persisted door - the request, the cancellation, the
 edit and (ALP-1012) the edit review, the duplicate capture, the capacity race
 and the approved late capture - settles its row after the inline attempt in one
-shared step (`settlePrePersistedCardRefundRow`, ALP-1006): every slice made closes it on the plan it sent, each slice marked
+shared step (`settlePrePersistedCardRefundRow`, ALP-1006): every slice made closes it on the plan it sent (the approved late capture
+only while its row is untouched, leaving a row the runner holds to the runner,
+`INV-PAY-130`), each slice marked
 with the refund that made it (as the runner's success on their rows marks it,
 #5877), so that refund never fills a newer appeal's same-sized slice; a refusal
 re-plans it (refused slices on their next key, unanswered ones keep their key,
