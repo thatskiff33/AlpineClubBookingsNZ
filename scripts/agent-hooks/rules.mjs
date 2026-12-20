@@ -162,7 +162,7 @@ const GH_PR_MERGE_VALUED = new Set(["-b", "--body", "-t", "--subject", "-F", "--
 const GH_PR_MERGE_VALUED_SHORT = "btFAR";
 
 const SEGMENT = "[A-Za-z0-9_.-]+";
-/** `owner/repo`, `host/owner/repo` or `http(s)://host/owner/repo`, with an optional `.git` and trailing `/`. */
+/** `owner/repo`, `host/owner/repo` or `http(s)://host/owner/repo`, with optional `.git` suffixes and a trailing `/`. */
 const REPOSITORY_NAME = new RegExp(`^(?:https?://${SEGMENT}/|${SEGMENT}/)?(${SEGMENT})/(${SEGMENT})/?$`, "i");
 /** A pull request's URL: `http(s)://host/owner/repo/pull/<n>`, with anything after a `/`, `?` or `#`. */
 const PULL_REQUEST_URL = new RegExp(`^https?://${SEGMENT}/(${SEGMENT})/(${SEGMENT})/pull/\\d+(?:[/?#].*)?$`, "i");
@@ -172,14 +172,15 @@ const THIS_REPOSITORY = REPOSITORY_SLUG.toLowerCase();
 
 /**
  * The lowercased `owner/repo` a word names, or `null` when it names none this
- * hook can read: a shell variable, an SSH remote, a path with `.` or `..`.
+ * hook can read: a shell variable, an SSH remote, a segment ending in `.`
+ * (so `.` and `..` too) once every trailing `.git` is stripped.
  */
 function repositorySlug(word) {
   const match = word.match(REPOSITORY_NAME) ?? word.match(PULL_REQUEST_URL);
   if (!match) return null;
   const owner = match[1];
-  const repo = match[2].replace(/\.git$/i, "");
-  if ([owner, repo].some((segment) => segment === "" || segment === "." || segment === "..")) return null;
+  const repo = match[2].replace(/(\.git)+$/i, "");
+  if ([owner, repo].some((segment) => segment === "" || segment.endsWith("."))) return null;
   return `${owner}/${repo}`.toLowerCase();
 }
 
@@ -343,7 +344,7 @@ export const BASH_RULES = [
       "A PR in this repository merges with a merge commit: `gh pr merge <n> --merge`, or `--auto --merge`. " +
       "A squash or rebase is allowed only for another repository named in the command: " +
       "`-R <owner>/<repo>`, a PR URL, or `repos/<owner>/<repo>/pulls/<n>/merge`, " +
-      "in a Bash call that is that `gh` command alone, with no `$`, backslash, redirect, operator or other shell syntax.",
+      "in a Bash call that is that `gh` command alone, with only letters, digits, spaces, quotes and `_ . / : = , -`.",
     source: "AGENTS.md -> Safety",
   },
   {
