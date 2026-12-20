@@ -511,9 +511,10 @@ inventory. No production data or live provider was used.
 
 ### 6.4 Stage 2 review
 
-Three lenses read the stage 2 build: money and attribution; concurrency and
-snapshot; wording, docs and `INV-SSOT`. Their findings and what was done are
-in the stage 2 pull request (#4069). Mutation probes, each seen red and then
+Three lenses reviewed the stage 2 build for issue #4069 at `9c22c681b0`:
+money and attribution; concurrency and snapshot; wording, docs and `INV-SSOT`.
+The [review fixes](https://github.com/thatskiff33/AlpineClubBookingsNZ/commit/1dae269cdd)
+include the snapshot and wording changes. Mutation probes, each seen red and then
 restored: a pending face amount counted as cash, the status-only paid
 dispatch, an omitted refund, omitted credit, the organiser's money counted
 twice, `tx` dropped from the snapshot, and `cashCover` made optional.
