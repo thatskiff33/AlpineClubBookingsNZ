@@ -1060,7 +1060,7 @@ describe("loadUnpaidSubscriptionMemberIds — the hosting bridge (#2543 <-> #236
       mocks.peekSubscriptionLockoutMode.mockResolvedValue(mode);
       const unpaid = await loadUnpaidSubscriptionMemberIds(
         makeDb([UNPAID_ADULT]),
-        { memberIds: ["adult-unpaid"], seasonYear: SEASON },
+        { memberIds: ["adult-unpaid"], seasonYear: SEASON, yearEndMonth: 3 },
       );
       expect(unpaid.size).toBe(0);
     },

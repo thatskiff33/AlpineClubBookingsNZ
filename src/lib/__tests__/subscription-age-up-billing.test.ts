@@ -768,7 +768,7 @@ describe("confirmAgeUpAdjustments", () => {
 
   const confirm = (client: Prisma.TransactionClient, items: SubscriptionBillingAgeUpAdjustment[]) =>
     confirmAgeUpAdjustments(client, {
-      preview: { ageUpAdjustments: items, dueDays: 30 },
+      preview: { ageUpAdjustments: items, dueDays: 30, yearEndMonth: 3 },
       source: "ANNUAL_BATCH",
       confirmedByMemberId: "officer-1",
     });
