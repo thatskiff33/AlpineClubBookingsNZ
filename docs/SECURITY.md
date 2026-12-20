@@ -1415,7 +1415,7 @@ changes something. That exception is real:
 | Page | Says `noindex` | Crawler may fetch | Why |
 | --- | --- | --- | --- |
 | `/reset-password?token=…` | Yes | Yes | The form spends the token only when it is submitted. |
-| `/register` | Yes | Yes | It carries no token and answers with a redirect to `/join/apply`. A crawler follows the redirect rather than reading the page, so the redirect does the work and the `noindex` is a backstop. |
+| `/register` | In metadata only | Yes | It carries no token and answers with a redirect to `/join/apply`, which may be a bare 307 that never sends the page's metadata, so the `noindex` is a backstop, not a promise. Allowing the fetch is what lets a crawler follow the redirect rather than list the old address. |
 | `/verify-email?token=…`, `/confirm-email-change?token=…` | Yes | **No** | The page's script goes straight to a GET under `/api/auth/` that spends the token, with no click. A crawler that runs scripts would have only `Disallow: /api/` between it and the token. |
 | `/booking-requests/respond/<token>`, `/school-bookings/confirm/<token>`, `/lodge-maintenance/<token>`, `/join/verify/<token>` | Yes | Yes | Loading the page only reads; a button does the rest. |
 | `/booking-requests/verify/<token>` | Yes | Yes | Open since ALP-1031, although its script calls a GET under `/api/` that marks the request verified. `Disallow: /api/` is the only guard. |
@@ -1431,8 +1431,11 @@ with an address under `/api/` written out, must be on the list. It does not see
 `fetch`, a sign-in call, an address built elsewhere, or a component the page
 imports, which is how `/booking-requests/verify/<token>` gets past it, so
 passing it is not proof that a page spends nothing.
-`src/app/__tests__/auth-link-pages-noindex.test.ts` fails if one of the four
-auth pages stops saying `noindex`.
+`src/app/__tests__/auth-link-pages-noindex.test.ts` fails if one of the token
+pages above, or `/register`, stops saying `noindex`. It also fails when an entry
+in `TOKEN_LINK_PATHS` (`src/lib/email-token-links.ts`) is neither in that table
+nor on its explicit list of paths pending ALP-1042, so a new emailed token route
+fails until someone decides.
 
 Two limits, each with its own follow-up:
 
@@ -1444,8 +1447,8 @@ Two limits, each with its own follow-up:
   is fetchable and relies on `Disallow: /api/`. All three are settled when a
   button spends the token instead (Sekreton ALP-1041).
 - `TOKEN_LINK_ROUTES` in `src/lib/email-token-links.ts` is the list of emailed
-  token pages. Those not in the table above do not say `noindex` yet, and no
-  test holds the whole list to it (Sekreton ALP-1042). When this was written
+  token pages. Those not in the table above do not say `noindex` yet; the
+  noindex test names each on its pending list (Sekreton ALP-1042). When this was written
   they were `/pay/<token>`, `/family-invite/<token>`, `/chores/<token>`,
   `/membership-cancellation/<token>`, `/nominations/<token>` and
   `/login/magic`. `/login/magic` signs the member in on load, so it joins the

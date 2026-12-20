@@ -46,10 +46,11 @@ export default function robots(): MetadataRoute.Robots {
         "/login",
         "/forgot-password",
         "/change-password",
-        // `/reset-password` and `/register` are deliberately absent: both
-        // answer with `noindex`, and neither changes anything when fetched
-        // (the reset form spends its token only on submit; `/register` only
-        // redirects).
+        // `/reset-password` and `/register` are deliberately absent, and
+        // neither changes anything when fetched. The reset form answers with
+        // `noindex` and spends its token only on submit. `/register` only
+        // redirects, so a crawler follows it; its `noindex` is a backstop that
+        // a bare redirect may never send.
         //
         // These two say `noindex` as well but stay disallowed, so a crawler
         // never loads them: each page's script goes straight to a GET under
