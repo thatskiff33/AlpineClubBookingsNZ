@@ -377,7 +377,7 @@ export function automaticCancelledBookingRefundNote(
 
 /**
  * Which `ManualRefundTask` rows the finance queue shows as "refunded
- * automatically" (#2750, `INV-ADDPAY-037`).
+ * automatically" (#2750, `INV-ADDPAY-064`).
  *
  * TWO CONDITIONS, AND NEITHER IS REDUNDANT.
  *

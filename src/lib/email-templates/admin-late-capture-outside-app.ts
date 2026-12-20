@@ -1,5 +1,5 @@
 /**
- * #4170 (`INV-ADDPAY-038`): the admin alert for a card payment that arrived
+ * #4170 (`INV-ADDPAY-038`, `INV-ADDPAY-065`): the admin alert for a card payment that arrived
  * after its booking was cancelled and was then refunded OUTSIDE the app (the
  * Stripe dashboard). Its own template and an honest subject, never the generic
  * payment-failure mail: nothing failed - money went back that the app did not

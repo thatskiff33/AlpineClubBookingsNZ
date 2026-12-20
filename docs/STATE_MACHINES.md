@@ -3163,7 +3163,7 @@ somebody acts, and it would put a new condition on a Critical webhook money
 path. The club is already emailed the moment it happens —
 `handleCancelledBookingAdditionalPaymentSucceeded` has always mailed an admin alert
 on this path, naming the amount and the auto-refund, and since #2761 that mail has
-its own accurate subject and cannot be muted (`INV-ADDPAY-038`); since #2773 the
+its own accurate subject (`INV-ADDPAY-038`) and cannot be muted (`INV-ADDPAY-065`); since #2773 the
 primary handler sends the same mail instead of the generic muteable "Payment Failed"
 one — so what was missing was somewhere to look afterwards, not a notification.
 Exactly one notification per event still holds across all three outcomes: the
@@ -3187,17 +3187,18 @@ There are FOUR creators, and only the first, second and fourth ever make an OPEN
   `INV-ADDPAY-036`): the capture is recorded rather than refused, and an OPEN
   task asks a person to decide. Raised under `pg_advisory_xact_lock(1)`,
   idempotent on the payment intent, and fenced against a refund that already
-  happened, so it is never raised for money Stripe has already returned.
+  happened (`INV-ADDPAY-057`), so it is never raised for money Stripe has
+  already returned.
 - Created **already DISMISSED** by the Stripe webhook when it auto-refunds a late
   capture on a cancelled booking and its OPEN-fenced close claims nothing (#2760,
-  `INV-ADDPAY-037`), from EITHER late-capture handler since #2773. Never OPEN —
+  `INV-ADDPAY-037`), from EITHER late-capture handler since #2773. Never OPEN (`INV-ADDPAY-059`) —
   there is no work, and completing such a row throws out of
   `applyLocalRefundAllocation` — and never `COMPLETED`, which would write a second
   refund allocation for one refund. Both populations and both capture kinds, each
   storing its own `reason` sentence; every lookup matches all four sentences, so a
   deletion landing between two Stripe deliveries cannot produce two rows and a
   future writer cannot key on its own sentence alone. Under the same
-  `pg_advisory_xact_lock(1)` as the raise above, because close-or-create is a
+  `pg_advisory_xact_lock(1)` as the raise above (`INV-ADDPAY-060`), because close-or-create is a
   find-then-write rather than an atomic fenced update. On the PRIMARY path there is
   never an `OPEN` row to close — nothing raises one for a primary intent — so the
   create arm is the only one reachable there.

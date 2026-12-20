@@ -30,7 +30,7 @@ import { listRefundsForPaymentIntent } from "@/lib/stripe";
 import { isStripeResourceAbsentHere } from "@/lib/stripe-errors";
 
 /**
- * #4149 (`INV-PAY-106`, `INV-ADDPAY-037`): THE RECORD OF AN AUTOMATIC
+ * #4149 (`INV-PAY-106`, `INV-ADDPAY-060`, `INV-ADDPAY-061`): THE RECORD OF AN AUTOMATIC
  * LATE-CAPTURE REFUND IS WRITTEN ONCE, EVEN WHEN THE DELIVERY THAT REFUNDED DIES.
  *
  * Both late-capture handlers refund at Stripe and then finish with

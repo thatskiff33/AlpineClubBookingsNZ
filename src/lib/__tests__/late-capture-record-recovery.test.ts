@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * #4149 (`INV-PAY-106`, `INV-ADDPAY-037`): a late capture's automatic refund is
+ * #4149 (`INV-PAY-106`, `INV-ADDPAY-060`, `INV-ADDPAY-061`): a late capture's automatic refund is
  * recorded exactly once, even when the delivery that refunded it dies before
  * its record.
  *

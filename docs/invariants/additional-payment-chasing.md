@@ -932,7 +932,8 @@ booking is always `CANCELLED`. The two orderings must not pay the member twice:
   `completedByMemberId` stays null.
 - **Interleaved** — the webhook completes entirely inside the confirm route's
   own Stripe round trip, so neither guard above fires; the raise's own refund
-  fence covers it, which is why that fence sits inside the lock.
+  fence (`INV-ADDPAY-057`) covers it, which is why that fence sits inside the
+  lock.
 
 Closing a task whose subject is already resolved, or writing an
 already-`DISMISSED` row, moves no money, so neither contradicts the
@@ -1204,9 +1205,9 @@ written and the club is told the money did **not** go out, so a person reconcile
 > every #2773 / #2774 citation in the tree points at.**
 >
 > Every direction attributed to **#2773** or **#2774** anywhere in this repository —
-> this rule, `INV-ADDPAY-037`'s lifted scoping clause and its `DISMISSED` carve-out
-> (#2774 D1), and `INV-ADDPAY-038`'s extension to both handlers — was chosen by the
-> **orchestrator**, taking each issue's own **Recommended** option under the owner's
+> this rule, `INV-ADDPAY-037`'s lifted scoping clause, `INV-ADDPAY-061`'s
+> `DISMISSED` carve-out (#2774 D1), and `INV-ADDPAY-038`'s extension to both
+> handlers — was chosen by the **orchestrator**, taking each issue's own **Recommended** option under the owner's
 > standing instruction to work the backlog down. **The owner has not ruled on #2773
 > or #2774.** Cite it as an orchestrator decision: attributing #2773 or #2774 to the
 > owner is false, as the first version of this branch did in eighteen places
@@ -1294,7 +1295,7 @@ saying the member may have been paid twice.
   and template with two subjects — "Automatic refund withheld — already paid back
   by hand" and "Payment may have been refunded TWICE — reconcile" — and NOT a flag
   on `admin-late-capture-auto-refund`. It is delivery-locked and unmuteable, as
-  in `INV-ADDPAY-038`.
+  in `INV-ADDPAY-065`.
 - **The direction survives an admin's subject override**: it rides as the
   `{{handBackConflictLabel}}` token, and saved copy is refused if it **drops**
   that token (`REQUIRED_SUBJECT_TEMPLATE_TOKENS`) **or states a direction beside

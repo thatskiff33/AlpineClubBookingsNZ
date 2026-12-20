@@ -47,7 +47,7 @@ export async function sendAdminLateCaptureHeldAlert(data: {
 }
 
 /**
- * #4170 (`INV-ADDPAY-038`): a late capture refunded OUTSIDE the app (the Stripe
+ * #4170 (`INV-ADDPAY-065`): a late capture refunded OUTSIDE the app (the Stripe
  * dashboard), named by `readUnrecordedLateCaptureRefund`. Its own template and
  * an honest subject, through the UNMUTEABLE sender: money left the club with no
  * record and no Xero note the app could raise, so muting it would leave nobody to
