@@ -160,6 +160,9 @@ describe("an imported account code is the kind of account its mapping accepts (#
         findUnique: vi.fn().mockResolvedValue(tenantId ? { tenantId, expiresAt: new Date() } : null),
       },
       xeroAdminCache: { findUnique: chartRead },
+      // A goodwill line moved onto an expense account reads the tax settings for its warning (#5917).
+      clubTaxSettings: { findMany: vi.fn().mockResolvedValue([]) },
+      xeroTaxCategoryMapping: { findMany: vi.fn().mockResolvedValue([]) },
     } as unknown as ReadDb;
     return { db, chartRead };
   }
