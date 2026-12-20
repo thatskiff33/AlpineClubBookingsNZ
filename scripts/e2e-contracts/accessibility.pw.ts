@@ -65,6 +65,32 @@ test("a clean page passes and locator chaining still works", async ({ page }) =>
   await expect(page).toHaveURL("https://fixture.test/next");
 });
 
+// Stripe.js injects an untitled frame of its own (ALP-1045). Its content is
+// Stripe's too, so the stand-in also carries an image with no alt text.
+const frameHost = (src: string) => good.replace("</main>", `<iframe src="${src}"></iframe></main>`);
+const providerFrame = bad.replace("<title>Fixture</title>", "");
+
+test("an untitled Stripe frame and its content are left out of the audit", async ({ page }) => {
+  await page.route("https://m.stripe.network/**", (route) => route.fulfill({ contentType: "text/html", body: providerFrame }));
+  await page.route("https://fixture.test/**", (route) => route.fulfill({
+    contentType: "text/html", body: frameHost("https://m.stripe.network/inner.html#url=fixture"),
+  }));
+  await page.goto("https://fixture.test/stripe-frame");
+  await expect(page.frameLocator("iframe").getByRole("heading")).toHaveText("Ready");
+  await page.getByRole("link").click();
+});
+
+test("axe still reports an untitled frame the app renders", {
+  annotation: { type: "expected-axe-rule", description: "frame-title" },
+}, async ({ page }) => {
+  test.fail(true, "Only a provider's frames are left out of the audit");
+  await page.route("https://fixture.test/**", (route) => route.fulfill({
+    contentType: "text/html", body: route.request().url().endsWith("/frame") ? good : frameHost("/frame"),
+  }));
+  await page.goto("https://fixture.test/app-frame");
+  await expect(page.frameLocator("iframe").getByRole("heading")).toHaveText("Ready");
+});
+
 for (const manualContext of [false, true]) {
   test(`axe catches a violation before leaving a page (manual context: ${manualContext})`, async ({ browser, page }) => {
     test.fail(true, "The fixture must fail at teardown and attach image-alt evidence");
