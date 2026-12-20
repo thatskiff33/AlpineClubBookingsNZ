@@ -1312,10 +1312,13 @@ What this does not cover:
   whole constraint is one object type: a generic data bag
   (`<T extends { resetUrl: TokenLink<"magic-login"> }>`) is refused by the type
   itself. The census parses TypeScript, so it catches `links.TokenLink` and
-  conditional constraints. It does not resolve a local type alias,
-  `ReturnType<typeof buildTokenLink<"magic-login">>`, or a second parameter
-  constrained by a bag's property (`L extends T["link"]`). A renamed
-  import (`TokenLink as Link`) is refused.
+  conditional constraints. It does not resolve names: a constraint that
+  reaches `TokenLink` only through another name passes it and the type check.
+  That covers a local type alias, an interface or bag property
+  (`L extends Holder["link"]`, `L extends T["link"]`), `typeof` a value
+  (`L extends typeof sampleLink`) and `ReturnType<...>`. An import or
+  re-export that gives `TokenLink` another name (`TokenLink as Link`, or
+  `import Link = links.TokenLink`) is refused.
 - A property typed `any` is refused; a whole `templateData` bag or `build`
   result typed `any`, or cast, is not checked.
 - A `TokenLink` widened to `string`, or stored in a wider type first, is

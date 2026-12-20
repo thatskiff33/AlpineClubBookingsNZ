@@ -24,7 +24,8 @@
  *   scanned: they mock and probe the senders;
  * - no production file declares a type parameter whose constraint names
  *   `TokenLink` (`<L extends TokenLink<"magic-login"> | undefined>`), or
- *   renames `TokenLink` on import or re-export. Object-type data bags are
+ *   renames `TokenLink` on import (`as`, or `import Link = ns.TokenLink`)
+ *   or re-export. Object-type data bags are
  *   checked by the type system instead. The route check cannot
  *   resolve a link held in such a parameter, under any template or key, so
  *   this rule is what polices that gap.
@@ -190,7 +191,11 @@ function tokenLinkViolations(code: string, file = "sample.ts"): string[] {
       (ts.isTypeParameterDeclaration(node) && node.constraint &&
         !ts.isTypeLiteralNode(node.constraint) && namesTokenLink(node.constraint)) ||
       ((ts.isImportSpecifier(node) || ts.isExportSpecifier(node)) &&
-        node.propertyName?.text === "TokenLink" && node.name.text !== "TokenLink")
+        node.propertyName?.text === "TokenLink" && node.name.text !== "TokenLink") ||
+      (ts.isImportEqualsDeclaration(node) && node.name.text !== "TokenLink" &&
+        (ts.isQualifiedName(node.moduleReference)
+          ? node.moduleReference.right.text === "TokenLink"
+          : ts.isIdentifier(node.moduleReference) && node.moduleReference.text === "TokenLink"))
     ) {
       const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
       found.push(`${line + 1}: ${node.getText(source)}`);
@@ -372,6 +377,9 @@ describe("single-use email links are built in one place", () => {
       'import { buildTokenLink, type TokenLink as Link } from "@/lib/email-token-links";',
       'import type {\n  TokenLinkRoute,\n  TokenLink as Link,\n} from "@/lib/email-token-links";',
       'export type { TokenLink as Link } from "@/lib/email-token-links";',
+      'import * as links from "@/lib/email-token-links";\nimport Link = links.TokenLink;',
+      "import Link = email.links.TokenLink;",
+      "export import Link = links.TokenLink;",
     ]) {
       expect(tokenLinkViolations(sample), sample).toHaveLength(1);
     }
@@ -379,6 +387,8 @@ describe("single-use email links are built in one place", () => {
       'import type { TokenLink } from "@/lib/email-token-links";',
       'import type { TokenLinkRoute as Route } from "@/lib/email-token-links";',
       'export type { TokenLink } from "@/lib/email-token-links";',
+      'import * as links from "@/lib/email-token-links";\nimport TokenLink = links.TokenLink;',
+      "import Route = links.TokenLinkRoute;",
     ]) {
       expect(tokenLinkViolations(sample), sample).toEqual([]);
     }
