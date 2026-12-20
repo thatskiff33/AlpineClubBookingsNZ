@@ -35,5 +35,5 @@ None
   on main and merged into this branch; it changed only the doc comment on `inlineCardRefundFailure` in
   `pre-persisted-refund-settle.ts`, not the door's transaction or the approval's plan: no conflict. Evidence: `door-card-refund-attribution-more.realdb.test.ts`, `appeal-card-refund-in-flight-cap.realdb.test.ts`,
   `member-money-refund-appeal-merge.realdb.test.ts` and `booking-cash-evidence.realdb.test.ts` green on real PostgreSQL;
-  `admin-refund-request-review-route.test.ts` pins all six cap/plan reads after the Payment row and the plan reader's `lock(1)` check before its charge read.
+  `admin-refund-request-review-route.test.ts` pins all six cap/plan reads after the Payment row and the plan reader's `lock(1)` check before every read it makes (the superseded hold-back, the open rows and the charges; concurrency re-review R2).
 - Provider calls inside a transaction (write `None`, or justify the bounded exception from `docs/CONCURRENCY_AND_LOCKING.md`): None.
