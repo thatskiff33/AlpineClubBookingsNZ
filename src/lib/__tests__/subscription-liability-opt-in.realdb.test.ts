@@ -267,6 +267,7 @@ let priorLockoutSettings: MembershipLockoutSettings | null = null;
         data: { ...choice, updatedByMemberId: OFFICER_ID },
         liabilityAfterSave: choice,
         seasonYear: SEASON_YEAR,
+        yearEndMonth: YEAR_END_MONTH,
         today: clubTime.calendarDateOfDateOnlyInstant(DECISION_DATE),
       });
     }
@@ -464,6 +465,7 @@ let priorLockoutSettings: MembershipLockoutSettings | null = null;
 
       const { staleRecords } = await impact.buildSubscriptionLiabilityImpact(prisma, {
         seasonYear: SEASON_YEAR,
+        yearEndMonth: YEAR_END_MONTH,
         proposed: CHOSEN_ALWAYS,
         today: clubTime.calendarDateOfDateOnlyInstant(DECISION_DATE),
       });
@@ -614,6 +616,7 @@ let priorLockoutSettings: MembershipLockoutSettings | null = null;
             defaults.reconcileSeasonSubscriptionForAssignment(tx, {
               memberId,
               seasonYear: SEASON_YEAR,
+              yearEndMonth: YEAR_END_MONTH,
               subscriptionBehavior: "BASED_ON_AGE_TIER",
               today: clubTime.calendarDateOfDateOnlyInstant(DECISION_DATE),
             }),
@@ -690,6 +693,7 @@ let priorLockoutSettings: MembershipLockoutSettings | null = null;
           defaults.reconcileSeasonSubscriptionForAssignment(tx, {
             memberId,
             seasonYear: SEASON_YEAR,
+            yearEndMonth: YEAR_END_MONTH,
             subscriptionBehavior: "BASED_ON_AGE_TIER",
             today: clubTime.calendarDateOfDateOnlyInstant(DECISION_DATE),
           }),
@@ -750,6 +754,7 @@ let priorLockoutSettings: MembershipLockoutSettings | null = null;
               await defaults.reconcileSeasonSubscriptionForAssignment(tx, {
                 memberId,
                 seasonYear: SEASON_YEAR,
+                yearEndMonth: YEAR_END_MONTH,
                 subscriptionBehavior: "BASED_ON_AGE_TIER",
                 today: clubTime.calendarDateOfDateOnlyInstant(DECISION_DATE),
               }),
@@ -857,10 +862,14 @@ let priorLockoutSettings: MembershipLockoutSettings | null = null;
 
       async function proveSeason(input: { yearEndMonth: number; seasonYear: number; label: string }) {
         financialYear.__setFinancialYearEndMonthForTesting(input.yearEndMonth);
-        const { getSeasonStartCalendarDate } = await import("@/lib/policies/age-tier");
+        const { seasonStartCalendarDateUnder } = await import("@/lib/policies/age-tier");
         const { getSeasonEndCalendarDate } = await import("@/lib/policies/subscription");
         const today = clubTime.calendarDateOfDateOnlyInstant(DECISION_DATE);
-        const references = [getSeasonStartCalendarDate(input.seasonYear), getSeasonEndCalendarDate(input.seasonYear), today];
+        const references = [
+          seasonStartCalendarDateUnder(input.seasonYear, input.yearEndMonth),
+          getSeasonEndCalendarDate(input.seasonYear, input.yearEndMonth),
+          today,
+        ];
         const births = [...new Set(references.flatMap(boundaryBirths))].sort();
 
         const members: Array<{ id: string; behavior: Behavior; ageTier: AgeTier; dateOfBirth: Date | null }> = [];
@@ -886,6 +895,7 @@ let priorLockoutSettings: MembershipLockoutSettings | null = null;
             const liabilitySettings = { requiredTypeAgeRule, liabilityAgeSource };
             const conditions = where.subscriptionNotRequiredMemberConditions({
               seasonYear: input.seasonYear,
+              yearEndMonth: input.yearEndMonth,
               ageTierSettings: [...AGE_TIER_SETTINGS],
               today,
               liabilitySettings,
@@ -905,6 +915,7 @@ let priorLockoutSettings: MembershipLockoutSettings | null = null;
                 member,
                 seasonRowStatus: null,
                 seasonYear: input.seasonYear,
+                yearEndMonth: input.yearEndMonth,
                 ageTierSettings: [...AGE_TIER_SETTINGS],
                 today,
                 liabilitySettings,

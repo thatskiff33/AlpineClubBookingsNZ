@@ -148,6 +148,8 @@ export async function saveLockoutSettings(
     data: Omit<Prisma.MembershipLockoutSettingsUncheckedCreateInput, "id">;
     liabilityAfterSave: SubscriptionLiabilitySettings;
     seasonYear: number;
+    /** The club's resolved year-end month, which dates `seasonYear` (#5604). */
+    yearEndMonth: number;
     /** The club's today, resolved before the transaction (`INV-LOCK-004`). */
     today: CalendarDate;
   },
@@ -163,7 +165,7 @@ export async function saveLockoutSettings(
       clearedStaleRows: null as StaleNotRequiredClearUp | null,
     };
   }
-  const { seasonYear, today } = input;
+  const { seasonYear, yearEndMonth, today } = input;
   return db.$transaction(async (tx) => {
     await lockSubscriptionBillingSeason(tx, seasonYear);
     // No liability-rule key here (#5190 review): the upsert may wait on the
@@ -173,7 +175,7 @@ export async function saveLockoutSettings(
     // reads the rule this upsert wrote.
     const record = await tx.membershipLockoutSettings.upsert(upsert);
     const clearedStaleRows: StaleNotRequiredClearUp | null =
-      await clearStaleNotRequiredRows(tx, seasonYear, today);
+      await clearStaleNotRequiredRows(tx, seasonYear, yearEndMonth, today);
     return { record, clearedStaleRows };
   }, {
     // The season key may be held by a billing confirm for its whole budget.

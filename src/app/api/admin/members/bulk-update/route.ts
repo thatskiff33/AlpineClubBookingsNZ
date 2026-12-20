@@ -31,7 +31,7 @@ import {
 import { computeAgeTier, getSeasonStartDate } from "@/lib/age-tier";
 import { dateOnlyInstantOf } from "@/lib/club-time";
 import { clubTime } from "@/lib/club-time/server";
-import { clubCurrentSeasonYear as resolveClubCurrentSeasonYear } from "@/lib/financial-year-server";
+import { clubCurrentSeason } from "@/lib/financial-year-server";
 import {
   AdminAccountGuardError,
   LAST_FULL_ADMIN_BULK_GUARD_MESSAGE,
@@ -316,8 +316,8 @@ export async function POST(req: NextRequest) {
       // a bulk run must never be able to judge two members in two seasons. The
       // club's resolved year-end, not the process cache (#5259), and before the
       // transaction below: with no override it may read Xero.
-      const clubCurrentSeasonYear = await resolveClubCurrentSeasonYear((await clubTime()).zone);
-      const clubCurrentSeasonStart = getSeasonStartDate(clubCurrentSeasonYear);
+      const { seasonYear: clubCurrentSeasonYear, yearEndMonth } = await clubCurrentSeason((await clubTime()).zone);
+      const clubCurrentSeasonStart = getSeasonStartDate(clubCurrentSeasonYear, yearEndMonth);
       for (const { member, nextAccessRoles } of setRoleTargets) {
         const wasOrg = isOrganisationMember({
           accessRoleTokens: resolveAccessRoleTokens(member),

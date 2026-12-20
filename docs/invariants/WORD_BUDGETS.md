@@ -97,8 +97,9 @@ one (#4990).
 The owner decided on 20 Dec 2026 (a decision pop-up, no GitHub issue) that none
 of the seven becomes an exception. Each was split, by moves with only linking
 and pointer wording changed, into new ids, `INV-ADDPAY-054` to `INV-ADDPAY-068`, every one within 300, and all
-seven rows left. The table now holds 64 rows and 38,020 words (42,540 less
-4,520).
+seven rows left. The table then held 64 rows and 38,020 words (42,540 less
+4,520), and 38,012 once `INV-SSOT-003` and `INV-LOCK-004` lost eight between
+them (#5604).
 
 | ID | Words |
 | --- | ---: |
@@ -116,7 +117,7 @@ seven rows left. The table now holds 64 rows and 38,020 words (42,540 less
 | `INV-OPS-012` | 1198 |
 | `INV-PAY-047` | 1160 |
 | `INV-MOD-055` | 1002 |
-| `INV-SSOT-003` | 920 |
+| `INV-SSOT-003` | 918 |
 | `INV-CONFIG-002` | 874 |
 | `INV-MONEY-003` | 867 |
 | `INV-MOD-026` | 828 |
@@ -135,7 +136,7 @@ seven rows left. The table now holds 64 rows and 38,020 words (42,540 less
 | `INV-LIFE-042` | 562 |
 | `INV-OPS-014` | 561 |
 | `INV-LIFE-064` | 516 |
-| `INV-LOCK-004` | 512 |
+| `INV-LOCK-004` | 506 |
 | `INV-EXCEPT-009` | 505 |
 | `INV-INT-017` | 489 |
 | `INV-PRIV-015` | 458 |

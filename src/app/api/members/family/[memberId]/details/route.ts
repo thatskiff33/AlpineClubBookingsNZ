@@ -36,7 +36,7 @@ import { delegatedFamilyDetailsSchema, familyMemberIdParamsSchema } from "@/lib/
 import { applyRateLimit, rateLimiters } from "@/lib/rate-limit";
 import { connectionJson } from "@/lib/mcp-connection-request";
 import { FAMILY_MEMBER_DETAILS_CONNECTION_SHAPE } from "@/lib/connection-shapes";
-import { clubCurrentSeasonYear as resolveClubCurrentSeasonYear } from "@/lib/financial-year-server";
+import { clubCurrentSeason } from "@/lib/financial-year-server";
 
 const DELEGATED_MEMBER_SELECT = {
   id: true,
@@ -243,10 +243,10 @@ export async function PUT(
   // (CT-4, #2870): the tier the date of birth implies and the exemption that may
   // override it must be judged in the same season, and that tier decides a price
   // band.
-  const clubCurrentSeasonYear = await resolveClubCurrentSeasonYear(await clubTimeZone());
+  const { seasonYear: clubCurrentSeasonYear, yearEndMonth } = await clubCurrentSeason(await clubTimeZone());
   const dobDerivedTier = await computeAgeTier(
     dob,
-    getSeasonStartDate(clubCurrentSeasonYear),
+    getSeasonStartDate(clubCurrentSeasonYear, yearEndMonth),
   );
   const typeExemption = await loadMemberCurrentSeasonTypeExemption(
     prisma,

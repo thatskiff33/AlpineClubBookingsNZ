@@ -9,8 +9,8 @@ import {
 import {
   AGE_TIER_DEFAULTS,
   computeAgeTierWithSettings,
-  getSeasonStartCalendarDate,
   getSeasonStartDate,
+  seasonStartCalendarDateUnder,
 } from "@/lib/policies/age-tier";
 import { dateOfBirthPrefilterBoundForMinAge } from "@/lib/date-of-birth-prefilter";
 import { withTimeZone } from "@/lib/__tests__/helpers/timezone";
@@ -159,7 +159,7 @@ describe("the age-tier date-of-birth prefilter bound", () => {
     });
   });
 
-  it("composes with getSeasonStartCalendarDate, which is the pair it belongs to", () => {
+  it("composes with seasonStartCalendarDateUnder, which is the pair it belongs to", () => {
     // #3082: this used to be the round-trip test — "the host-local getters
     // inside the derivation are only safe because the value they read was
     // CONSTRUCTED with the matching local setters". There is no round trip left
@@ -167,7 +167,7 @@ describe("the age-tier date-of-birth prefilter bound", () => {
     // bound is derived from the same season-start day the age-tier authority
     // judges the candidate against, with nothing in between a host could move.
     onEveryHostZone((hostZone) => {
-      const seasonStart = getSeasonStartCalendarDate(2026);
+      const seasonStart = seasonStartCalendarDateUnder(2026, 3);
       const bound = dateOfBirthPrefilterBoundForMinAge(seasonStart, 18);
 
       expect(seasonStart, hostZone).toBe("2026-04-01");
@@ -207,8 +207,8 @@ describe("the age-tier date-of-birth prefilter bound", () => {
     // "answers ADULT" is exactly "age >= minAge".
     const minAge = 18;
     onEveryHostZone((hostZone) => {
-      const seasonStartDay = getSeasonStartCalendarDate(2026);
-      const seasonStart = getSeasonStartDate(2026);
+      const seasonStartDay = seasonStartCalendarDateUnder(2026, 3);
+      const seasonStart = getSeasonStartDate(2026, 3);
       const bound = dateOfBirthPrefilterBoundForMinAge(seasonStartDay, minAge);
 
       let admitted = 0;
@@ -241,7 +241,7 @@ describe("the age-tier date-of-birth prefilter bound", () => {
   });
 
   it("clamps a 29 February season start rather than rolling into March", () => {
-    // Unreachable from `getSeasonStartCalendarDate`, which always names day 1 —
+    // Unreachable from `seasonStartCalendarDateUnder`, which always names day 1 —
     // but the year step must be total, and the two wrong answers are opposite:
     // the retired `Date.setFullYear` spelling rolled 29 February FORWARD to
     // 1 March, and `calendarDateFromParts(year - 1, 2, 29)` would have thrown.

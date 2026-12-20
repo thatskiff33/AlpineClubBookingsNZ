@@ -20,7 +20,7 @@ import {
   type SeasonRateData,
 } from "@/lib/policies";
 
-const ref2026 = getSeasonStartDate(2026);
+const ref2026 = getSeasonStartDate(2026, 3);
 
 const MEMBER_TYPE = "type-member";
 const NONMEMBER_TYPE = "type-nonmember";

@@ -27,6 +27,7 @@ vi.mock("@/lib/xero-sync", () => ({
 }));
 
 import { AGE_TIER_DEFAULTS, type AgeTierSettingData } from "@/lib/policies/age-tier";
+import { __setFinancialYearEndMonthForTesting, getFinancialYearEndMonth } from "@/lib/financial-year";
 import { liabilityRuleFor, seasonChargeLiabilityRule, type SubscriptionLiabilitySettings } from "@/lib/policies/subscription";
 import { ageUpAdjustmentTotals } from "@/lib/membership-charge-calculation";
 import type {
@@ -138,6 +139,7 @@ function entryFor(memberId: string, annualAmountCents: number, overrides: Record
 }
 
 function planner(options: {
+  yearEndMonth?: number;
   settings?: SubscriptionLiabilitySettings;
   decisionDate?: string;
   scoped?: boolean;
@@ -160,7 +162,7 @@ function planner(options: {
     db: db as unknown as Prisma.TransactionClient,
     seasonYear: SEASON,
     decisionDate: day(options.decisionDate ?? "2026-07-01"),
-    yearEndMonth: 3,
+    yearEndMonth: options.yearEndMonth ?? 3,
     rule: liabilityRuleFor("billing", options.settings ?? AGE_TODAY),
     scoped: options.scoped ?? false,
     xeroInvoicingOff: options.xeroInvoicingOff ?? false,
@@ -379,6 +381,11 @@ describe("a member who ages into owing: the part-season charge (INV-MONEY-051)",
 });
 
 describe("a member who moves to a dearer tier: the top-up (INV-MONEY-052)", () => {
+  it("does not top up a June birthday that preceded a July season", async () => {
+    const { plan } = planner({ yearEndMonth: 6 });
+    expect(await plan([turnsEighteen()], [entryFor("ella", 6_000)])).toEqual([]);
+  });
+
   const expectedTopUp: SubscriptionBillingAgeUpAdjustment = {
     key: "2026:age-up:ella:2026-06-15",
     kind: "TOP_UP",
@@ -760,12 +767,33 @@ describe("confirmAgeUpAdjustments", () => {
     return { tx, client: tx as unknown as Prisma.TransactionClient };
   }
 
-  const confirm = (client: Prisma.TransactionClient, items: SubscriptionBillingAgeUpAdjustment[]) =>
+  const confirm = (
+    client: Prisma.TransactionClient,
+    items: SubscriptionBillingAgeUpAdjustment[],
+    yearEndMonth = 3,
+  ) =>
     confirmAgeUpAdjustments(client, {
-      preview: { ageUpAdjustments: items, dueDays: 30 },
+      preview: { ageUpAdjustments: items, dueDays: 30, yearEndMonth },
       source: "ANNUAL_BATCH",
       confirmedByMemberId: "officer-1",
     });
+
+  it("ends a June club's top-up coverage on 30 June, whatever the process cache says (#5604)", async () => {
+    // The persisted coverage end is the preview's resolved year-end, not the
+    // cache's March, which a cold worker would still hold.
+    const previous = getFinancialYearEndMonth();
+    __setFinancialYearEndMonthForTesting(3);
+    try {
+      const { tx, client } = transaction();
+      await confirm(client, [item()], 6);
+      const charge = tx.membershipSubscriptionCharge.upsert.mock.calls[0]![0 as never] as unknown as {
+        create: Record<string, unknown>;
+      };
+      expect(charge.create.coverageEnd).toEqual(day("2027-06-30"));
+    } finally {
+      __setFinancialYearEndMonthForTesting(previous);
+    }
+  });
 
   it("writes a top-up as a charge with one line and no coverage, links it, and queues its invoice", async () => {
     const { tx, client } = transaction();

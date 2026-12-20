@@ -7,7 +7,7 @@ import { requireAdmin } from "@/lib/session-guards";
 import { prisma } from "@/lib/prisma";
 import { computeAgeTier, getSeasonStartDate } from "@/lib/age-tier";
 import { clubTimeZone } from "@/lib/club-time/server";
-import { clubCurrentSeasonYear } from "@/lib/financial-year-server";
+import { clubCurrentSeason } from "@/lib/financial-year-server";
 import { sendMemberSetupInviteEmail } from "@/lib/email";
 import { applyRateLimit } from "@/lib/rate-limit";
 import { createAuditLog } from "@/lib/audit";
@@ -307,8 +307,8 @@ export async function POST(req: NextRequest) {
   // review). It was derived inside the per-row loop below, and an import that
   // straddles club midnight on a season boundary would then classify its early
   // and late rows against different seasons — an age tier decides a price band.
-  const clubSeason = await clubCurrentSeasonYear(await clubTimeZone());
-  const clubCurrentSeasonStart = getSeasonStartDate(clubSeason);
+  const { seasonYear: clubSeason, yearEndMonth } = await clubCurrentSeason(await clubTimeZone());
+  const clubCurrentSeasonStart = getSeasonStartDate(clubSeason, yearEndMonth);
 
   // `rows.entries()` rather than a counting loop: the index is only ever used
   // to number the row for the admin's error report, and iterating the array
@@ -673,7 +673,7 @@ export async function POST(req: NextRequest) {
     // #4988: the Membership Type column assigns the current season, after commit.
     const assignment = await assignImportedMembershipTypes({
       members: createdMembers,
-      seasonYear: clubSeason,
+      seasonYear: clubSeason, yearEndMonth,
       clubTodayDateOnly: dateOnlyInstantOf(club.today()),
       adminMemberId: session.user.id,
       request: req,

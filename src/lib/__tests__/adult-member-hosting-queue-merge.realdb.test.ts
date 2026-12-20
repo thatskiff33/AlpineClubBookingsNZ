@@ -535,6 +535,7 @@ let deletionApprovalWasReleased: (typeof import("@/lib/deletion-request-decision
       await reconcileAdultMemberHostingReviewWithSiblings(
         IDS.deletionHoldBooking,
         tx,
+        { yearEndMonth: 3 },
       );
     }
 

@@ -13,6 +13,8 @@ export async function saveImportMembershipTypeAssignment(input: {
   memberId: string;
   membershipTypeId: string;
   seasonYear: number;
+  /** The club's resolved year-end month, read once per import run (#5604). */
+  yearEndMonth: number;
   clubTodayDateOnly: Date;
   adminMemberId: string;
   reason: string;
@@ -29,6 +31,7 @@ export async function saveImportMembershipTypeAssignment(input: {
     membershipTypeId: input.membershipTypeId,
     now: input.clubTodayDateOnly,
     clubCurrentSeasonYear: input.seasonYear,
+    yearEndMonth: input.yearEndMonth,
   });
   if (previewResult.init?.status && previewResult.init.status >= 400) {
     return {

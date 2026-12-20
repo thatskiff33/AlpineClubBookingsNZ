@@ -35,13 +35,13 @@ describe("getSeasonStartDate", () => {
   // that it is UTC midnight they would answer 31 March on any host behind
   // Greenwich, so they would pass here and on CI and fail for an adopter.
   it("returns April 1 of the given season year", () => {
-    expect(getSeasonStartDate(2026).toISOString()).toBe(
+    expect(getSeasonStartDate(2026, 3).toISOString()).toBe(
       "2026-04-01T00:00:00.000Z",
     );
   });
 
   it("works for other season years", () => {
-    expect(getSeasonStartDate(2025).toISOString()).toBe(
+    expect(getSeasonStartDate(2025, 3).toISOString()).toBe(
       "2025-04-01T00:00:00.000Z",
     );
   });
@@ -93,7 +93,7 @@ describe("computeAgeTierWithSettings (new TAC boundaries: CHILD<10, YOUTH 10-17,
 
   it("Malia example: DOB 2014-08-28, season 2026 -> YOUTH (age 11 on April 1 2026)", () => {
     const malia = new Date("2014-08-28");
-    const seasonStart = getSeasonStartDate(2026); // April 1, 2026
+    const seasonStart = getSeasonStartDate(2026, 3); // April 1, 2026
     expect(computeAgeTierWithSettings(malia, seasonStart, AGE_TIER_DEFAULTS)).toBe("YOUTH");
     // Verify age calculation: she turns 12 in August, so on April 1 she is 11
     expect(computeAge(malia, seasonStart)).toBe(11);
@@ -124,9 +124,9 @@ describe("computeAgeTierWithSettings (new TAC boundaries: CHILD<10, YOUTH 10-17,
     //   - On Sept 1 2026 she turns 12 - still YOUTH
     //   - On April 1 2024 she would be 9 -> CHILD
     const malia = new Date("2014-08-28");
-    expect(computeAgeTierWithSettings(malia, getSeasonStartDate(2024), AGE_TIER_DEFAULTS)).toBe("CHILD");
-    expect(computeAgeTierWithSettings(malia, getSeasonStartDate(2025), AGE_TIER_DEFAULTS)).toBe("YOUTH"); // age 10
-    expect(computeAgeTierWithSettings(malia, getSeasonStartDate(2026), AGE_TIER_DEFAULTS)).toBe("YOUTH"); // age 11
+    expect(computeAgeTierWithSettings(malia, getSeasonStartDate(2024, 3), AGE_TIER_DEFAULTS)).toBe("CHILD");
+    expect(computeAgeTierWithSettings(malia, getSeasonStartDate(2025, 3), AGE_TIER_DEFAULTS)).toBe("YOUTH"); // age 10
+    expect(computeAgeTierWithSettings(malia, getSeasonStartDate(2026, 3), AGE_TIER_DEFAULTS)).toBe("YOUTH"); // age 11
   });
 });
 

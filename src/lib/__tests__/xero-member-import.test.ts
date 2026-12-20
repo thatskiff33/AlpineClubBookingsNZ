@@ -43,6 +43,17 @@ const mocks = vi.hoisted(() => ({
   upsertXeroObjectLink: vi.fn(),
 }));
 
+// #5604: a June club whose year-end resolves WITHOUT reseeding the process
+// cache, which stays at March, as on a worker that has resolved nothing.
+const juneYearEnd = vi.hoisted(() => ({ on: false }));
+vi.mock("@/lib/financial-year-server", async (importOriginal) => {
+  const actual = (await importOriginal()) as typeof import("@/lib/financial-year-server");
+  return {
+    ...actual,
+    clubCurrentSeason: async (...args: Parameters<typeof actual.clubCurrentSeason>) =>
+      juneYearEnd.on ? { seasonYear: 2026, yearEndMonth: 6 } : actual.clubCurrentSeason(...args),
+  };
+});
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("@/lib/logger", () => ({ default: mocks.logger }));
 vi.mock("@/lib/email", () => ({ sendPasswordResetEmail: mocks.sendPasswordResetEmail }));
@@ -216,6 +227,25 @@ describe("Xero member import — membership types (#2108)", () => {
       assignedByMemberId: ADMIN_ID,
     });
     expect(createManyArg.skipDuplicates).toBe(true);
+  });
+
+  it("tiers imported members at a June club's July season start, not the cached March (#5604)", async () => {
+    juneYearEnd.on = true;
+    try {
+      const dob = new Date("2008-06-30T00:00:00.000Z");
+      mocks.parseXeroContactDateOfBirth.mockReturnValue(dob);
+      mocks.prisma.membershipType.findMany.mockResolvedValue([
+        { id: "type_full", isActive: true, allowedAgeTiers: [{ ageTier: "ADULT" }, { ageTier: "YOUTH" }] },
+      ]);
+      await importMembersFromXeroGroups(
+        [{ groupId: "group_1", groupName: "Full", membershipTypeId: "type_full" }],
+        false,
+        { adminMemberId: ADMIN_ID },
+      );
+      expect(mocks.computeAgeTier).toHaveBeenCalledWith(dob, new Date("2026-07-01T00:00:00.000Z"));
+    } finally {
+      juneYearEnd.on = false;
+    }
   });
 
   it("type-only, FORCED type: new member gets N/A", async () => {

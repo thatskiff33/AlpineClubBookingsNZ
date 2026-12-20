@@ -227,6 +227,7 @@ export async function checkImportBooking(
     checkIn: booking.checkIn,
     checkOut: booking.checkOut,
     seasonYear: seasonYearOfStoredDate(booking.checkIn, context.yearEndMonth),
+    yearEndMonth: context.yearEndMonth,
     guests: booking.guests.map((guest) => ({
       firstName: guest.firstName,
       lastName: guest.lastName,
@@ -471,6 +472,7 @@ async function appRateCents(
       guests: toGuestPricingInputs(booking.guests),
       seasons: toSeasonRateData(seasons),
       seasonYear: seasonYearOfStoredDate(booking.checkIn, yearEndMonth),
+      yearEndMonth,
       skipAuthorization: true,
     });
     return quote.totalPriceCents;

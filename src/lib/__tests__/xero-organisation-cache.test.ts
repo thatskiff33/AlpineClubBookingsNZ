@@ -34,10 +34,14 @@ import {
   getXeroConnectedOrganisation,
   getXeroFinancialYearEndMonth,
   getXeroLockDates,
+  peekXeroFinancialYearEndMonth,
   resetXeroOrganisationCachesForTests,
 } from "@/lib/xero-organisation";
 import { invalidateXeroOrganisationCaches } from "@/lib/xero-organisation-cache-bus";
-import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
+import {
+  clubFinancialYearEndMonth,
+  financialYearEndMonthWithoutProvider,
+} from "@/lib/financial-year-server";
 
 // CORRECTNESS-F1: the connected-org summary is cached in-process for hours. A
 // disconnect → reconnect to a DIFFERENT org must not keep serving the OLD org's
@@ -1243,6 +1247,65 @@ describe("financial year-end month: single flight + retry caps (#2283)", () => {
     });
     expect(await getXeroFinancialYearEndMonth()).toBe(3);
     expect(live.getOrganisations).toHaveBeenCalledTimes(2);
+  });
+
+  // #5604 / `INV-PAY-039`. Manual settlement's hosting drain may not reach Xero,
+  // and may not date a season from a guess either. It asks for the month the
+  // full resolution would return WITHOUT a provider call, and defers when only a
+  // live read could answer.
+  describe("the year-end known without a provider call (#5604)", () => {
+    function storedDb(stored: { override?: number | null; tenantId?: string | null }) {
+      return {
+        membershipLockoutSettings: {
+          findUnique: vi.fn(async () => ({ financialYearEndMonthOverride: stored.override ?? null })),
+        },
+        xeroConnection: {
+          findUnique: vi.fn(async () =>
+            stored.tenantId ? { tenantId: stored.tenantId, expiresAt: new Date("2026-07-01T00:30:00.000Z") } : null,
+          ),
+        },
+      } as never;
+    }
+    const followingXero = () => storedDb({ tenantId: "tenant-1" });
+
+    it("is unknown on a cold process for a club following Xero, and makes no call to find out", async () => {
+      stubLiveClient();
+      expect(peekXeroFinancialYearEndMonth()).toBeUndefined();
+      expect(await financialYearEndMonthWithoutProvider(followingXero())).toBeNull();
+      expect(live.getAuthenticatedXeroClient).not.toHaveBeenCalled();
+      expect(live.getOrganisations).not.toHaveBeenCalled();
+    });
+
+    it("is the June this process last read from Xero, while that read is fresh", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-07-01T00:00:00.000Z"));
+      stubLiveClient();
+      live.getOrganisations.mockResolvedValue({
+        body: { organisations: [{ financialYearEndMonth: 6 }] },
+      });
+      expect(await clubFinancialYearEndMonth()).toBe(6);
+
+      expect(await financialYearEndMonthWithoutProvider(followingXero())).toBe(6);
+      expect(live.getOrganisations).toHaveBeenCalledTimes(1);
+
+      // Past the cache's lifetime the full resolution would go live, so this is unknown again.
+      vi.setSystemTime(new Date("2026-07-01T12:00:00.001Z"));
+      expect(await financialYearEndMonthWithoutProvider(followingXero())).toBeNull();
+      expect(live.getOrganisations).toHaveBeenCalledTimes(1);
+    });
+
+    it("is March when the fresh read found no year-end on the organisation, as the full resolution answers", async () => {
+      stubLiveClient();
+      live.getOrganisations.mockResolvedValue({ body: { organisations: [{}] } });
+      expect(await clubFinancialYearEndMonth()).toBe(3);
+      expect(await financialYearEndMonthWithoutProvider(followingXero())).toBe(3);
+    });
+
+    it("answers from stored state alone for an override, and for a club with no connected tenant", async () => {
+      expect(await financialYearEndMonthWithoutProvider(storedDb({ override: 6, tenantId: "tenant-1" }))).toBe(6);
+      expect(await financialYearEndMonthWithoutProvider(storedDb({}))).toBe(3);
+      expect(live.getAuthenticatedXeroClient).not.toHaveBeenCalled();
+    });
   });
 });
 

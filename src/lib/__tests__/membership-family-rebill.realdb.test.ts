@@ -426,6 +426,7 @@ let priorXeroModule: { xeroIntegration: boolean } | null = null;
       const changePreview = await assignments.getSeasonalMembershipChangePreview({
         memberId: CHILD_ID,
         seasonYear: SEASON_YEAR,
+        yearEndMonth: YEAR_END_MONTH,
         membershipTypeId: TYPE_ID,
         applyFrom: RESAVE_APPLY_FROM,
         now: dateOnlyInstantOf(clubToday(zone)),

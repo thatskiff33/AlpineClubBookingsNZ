@@ -531,13 +531,14 @@ async function clearStaleRowsAfterImport(
   try {
     const zone = await readClubTimeZoneOutsideRequest();
     // The year-end as the import left it (#5259).
-    const seasonYear = clubSeasonYear(zone, undefined, await refreshFinancialYearConfig());
+    const yearEndMonth = await refreshFinancialYearConfig();
+    const seasonYear = clubSeasonYear(zone, undefined, yearEndMonth);
     attemptedSeasonYear = seasonYear;
     const today = clubToday(zone);
     // The clear-up waits on the billing season key, which a confirm may hold
     // for its whole budget.
     const clearUp = await prisma.$transaction(
-      (tx) => clearStaleNotRequiredRows(tx, seasonYear, today),
+      (tx) => clearStaleNotRequiredRows(tx, seasonYear, yearEndMonth, today),
       { timeout: SUBSCRIPTION_BILLING_SEASON_WAITER_TIMEOUT_MS },
     );
     ran = { seasonYear, clearUp };
