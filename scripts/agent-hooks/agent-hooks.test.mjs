@@ -287,6 +287,156 @@ describe("squash and rebase merges are refused only for this repository", () => 
   });
 });
 
+describe("a merge whose method the hook cannot read is refused", () => {
+  const SLUG = REPOSITORY_SLUG;
+  const MERGE = `repos/${SLUG}/pulls/1/merge`;
+  const refused = [
+    // The body comes from a file or stdin, so the method is not in the command.
+    `gh api -X PUT ${MERGE} --input body.json`,
+    `gh api -X PUT ${MERGE} --input=body.json`,
+    `gh api ${MERGE} --input - -X PUT <<'EOF'\n{"merge_method":"squash"}\nEOF`,
+    `echo '{"merge_method":"squash"}' | gh api -X PUT ${MERGE} --input -`,
+    "gh api -X PUT repos/{owner}/{repo}/pulls/1/merge --input body.json",
+    `gh api -X PUT ${MERGE} -F merge_method=@method.txt`,
+    `gh api -X PUT ${MERGE} -f merge_method=merge -f merge_method=squash`,
+    // The method is in the endpoint's query string.
+    `gh api -X PUT '${MERGE}?merge_method=squash'`,
+    `gh api -X PUT '${MERGE}?merge_method=rebase'`,
+    `gh api -X PUT '${MERGE}?sha=abc&merge_method=squash'`,
+    `gh api -X PUT '${MERGE}?merge_method=merge&merge_method=squash'`,
+    `gh api -X PUT '${MERGE}?merge%5Fmethod=squash'`,
+    `gh api -X PUT '${MERGE}?merge_method=s%71uash'`,
+    `gh api -X PUT '${MERGE}/?merge_method=squash#top'`,
+    "gh api -X PUT 'repos/{owner}/{repo}/pulls/1/merge?merge_method=squash'",
+    // Another repository passes only in the exact form the reason names.
+    "gh api -X PUT 'repos/other/repo/pulls/1/merge?merge_method=squash'",
+    "gh api -X PUT repos/other/repo/pulls/1/merge/ -f merge_method=squash",
+    // Other spellings of the endpoint the server may accept.
+    `gh api -X PUT ${MERGE}/ -f merge_method=squash`,
+    `gh api -X PUT ${MERGE}// -f merge_method=rebase`,
+    `gh api -X PUT '${MERGE}#' -f merge_method=squash`,
+    `gh api -X PUT '${MERGE}?' -f merge_method=squash`,
+    `gh api -X PUT repos/${SLUG}/Pulls/1/Merge -f merge_method=squash`,
+    `gh api -X PUT repos/${SLUG}/pulls/1/merg%65 -f merge_method=squash`,
+    `gh api -X PUT repos/${SLUG}/pulls/1/./merge -f merge_method=squash`,
+    `gh api -X PUT repos/${SLUG}/pulls/1/files/../merge -f merge_method=squash`,
+    `gh api -X PUT repos/${SLUG}//pulls/1/merge -f merge_method=squash`,
+    // gh's short options cluster, and take `=` before a value.
+    `gh api -iX PUT ${MERGE} -f merge_method=squash`,
+    `gh api -iX PUT ${MERGE} --input body.json`,
+    `gh api -XPUT ${MERGE} -if merge_method=squash`,
+    `gh api -X PUT ${MERGE} -f=merge_method=squash`,
+    `gh api -X PUT ${MERGE} -iFmerge_method=rebase`,
+    `gh api -X PUT -f merge_method=squash -- ${MERGE}`,
+  ];
+  it.each(refused)("refuses %j", (command) => {
+    expect(ruleFor(command)).toBe("squash-or-rebase-merge");
+  });
+
+  const allowed = [
+    // GitHub's default is a merge commit.
+    `gh api -X PUT ${MERGE}`,
+    `gh api -X PUT ${MERGE} -f commit_title=Release -f sha=abc`,
+    `gh api -X PUT ${MERGE}/ -f merge_method=merge`,
+    `gh api -iX PUT ${MERGE} -f merge_method=merge`,
+    `gh api -X PUT '${MERGE}?merge_method=merge'`,
+    `gh api ${MERGE}`,
+    // Another repository, named in a plain call.
+    "gh api -X PUT repos/other/repo/pulls/1/merge --input body.json",
+    "gh api -X PUT repos/other/repo/pulls/1/merge --input=body.json",
+    // Not the merge endpoint.
+    `gh api repos/${SLUG}/pulls --input body.json`,
+    `gh api -X PUT repos/${SLUG}/pulls/1/update-branch --input body.json`,
+    `gh api 'repos/${SLUG}/pulls?state=open&per_page=5'`,
+    `gh api 'repos/${SLUG}/issues?labels=merge_method=squash'`,
+    `gh api repos/${SLUG}/issues/1/comments -f body='PUT ${MERGE}?merge_method=squash --input x'`,
+  ];
+  it.each(allowed)("allows %j", (command) => {
+    expect(ruleFor(command)).toBeNull();
+  });
+});
+
+describe("a GraphQL merge is refused unless it reads as a merge commit", () => {
+  const mutation = (name, input) => `mutation { ${name}(input: {${input}}) { clientMutationId } }`;
+  const query = (text, rest = "") => `gh api graphql -f query='${text}'${rest}`;
+  const refused = [
+    query(mutation("mergePullRequest", 'pullRequestId: "PR_x", mergeMethod: SQUASH')),
+    query(mutation("mergePullRequest", 'pullRequestId: "PR_x", mergeMethod: REBASE')),
+    query(mutation("enablePullRequestAutoMerge", 'pullRequestId: "PR_x", mergeMethod: SQUASH')),
+    query(mutation("enablePullRequestAutoMerge", 'pullRequestId: "PR_x", mergeMethod: REBASE')),
+    // Any case or spacing; GraphQL also skips commas and comments.
+    query(mutation("mergePullRequest", 'pullRequestId:"PR_x",mergeMethod:squash')),
+    query(mutation("mergePullRequest", 'pullRequestId: "PR_x"\n  mergeMethod\t:\n    REBASE\n')),
+    query(mutation("mergePullRequest", 'pullRequestId: "PR_x", mergeMethod:,,SQUASH')),
+    query(mutation("mergePullRequest", 'pullRequestId: "PR_x", mergeMethod: # MERGE\n SQUASH')),
+    query(mutation("mergePullRequest", 'pullRequestId: "PR_x", mergeMethod # x\n : SQUASH')),
+    query(mutation("mergePullRequest", 'commitHeadline: "mergeMethod: MERGE", pullRequestId: "PR_x", mergeMethod: SQUASH')),
+    query(mutation("mergePullRequest", 'pullRequestId: "PR_x", mergeMethod: MERGED')),
+    // The method is a GraphQL variable, or the whole input is.
+    query("mutation($id: ID!, $m: PullRequestMergeMethod!) { mergePullRequest(input: {pullRequestId: $id, mergeMethod: $m}) { clientMutationId } }", " -f id=PR_x -f m=SQUASH"),
+    query("mutation($input: MergePullRequestInput!) { mergePullRequest(input: $input) { clientMutationId } }", " -F 'input[pullRequestId]=PR_x' -F 'input[mergeMethod]=SQUASH'"),
+    query("mutation($i: EnablePullRequestAutoMergeInput!) { enablePullRequestAutoMerge(input:\n$i) { clientMutationId } }", " -F 'i[mergeMethod]=REBASE'"),
+    // The query is not written out in the command.
+    "gh api graphql -F query=@merge.graphql",
+    "gh api graphql --field query=@-",
+    "gh api graphql --field=query=@merge.graphql -f id=PR_x",
+    "gh api graphql --input body.json",
+    "gh api graphql --input=-",
+    'gh api graphql -f query="$QUERY"',
+    "gh api graphql -f query=$QUERY -f id=PR_x",
+    'gh api graphql -f query="$(cat merge.graphql)"',
+    "gh api graphql -f query=\"$(cat <<'EOF'\nquery { viewer { login } }\nEOF\n)\"",
+    "gh api graphql -f query=",
+    // Other ways to give the fields, the flags and the endpoint.
+    `gh api graphql -f query="mutation { mergePullRequest(input: {pullRequestId: \\"$ID\\", mergeMethod: SQUASH}) { clientMutationId } }"`,
+    `gh api graphql -fquery='${mutation("mergePullRequest", "mergeMethod: SQUASH")}'`,
+    `gh api graphql --raw-field=query='${mutation("mergePullRequest", "mergeMethod: SQUASH")}'`,
+    `gh api -H 'X-Note: graphql' graphql -f query='${mutation("mergePullRequest", "mergeMethod: SQUASH")}'`,
+    `gh api -i graphql -f query='query { viewer { login } }' -f query='${mutation("mergePullRequest", "mergeMethod: SQUASH")}'`,
+    `gh api /graphql -f query='${mutation("mergePullRequest", "mergeMethod: SQUASH")}'`,
+    `gh api graphql/ -f query='${mutation("mergePullRequest", "mergeMethod: SQUASH")}'`,
+    `gh api https://api.github.com/graphql -f query='${mutation("mergePullRequest", "mergeMethod: SQUASH")}'`,
+    `gh api GraphQL --input body.json`,
+    `cd ../other && gh api graphql -f query='${mutation("mergePullRequest", "mergeMethod: SQUASH")}'`,
+  ];
+  it.each(refused)("refuses %j", (command) => {
+    expect(ruleFor(command)).toBe("squash-or-rebase-merge");
+  });
+
+  const allowed = [
+    // GitHub's default for both mutations is a merge commit.
+    query(mutation("mergePullRequest", 'pullRequestId: "PR_x"')),
+    query(mutation("mergePullRequest", 'pullRequestId: "PR_x", mergeMethod: MERGE')),
+    query(mutation("enablePullRequestAutoMerge", 'pullRequestId: "PR_x",\n  mergeMethod : MERGE\n')),
+    query(mutation("mergePullRequest", 'pullRequestId: "PR_x", mergeMethod: # the default\n MERGE, commitHeadline: "x"')),
+    query("mutation($id: ID!) { mergePullRequest(input: {pullRequestId: $id}) { clientMutationId } }", " -f id=PR_x"),
+    // Queries and mutations that merge nothing.
+    query("query { viewer { login } }"),
+    query("{ viewer { login } }"),
+    query("# who am I\nquery {\n  viewer { login }\n}"),
+    query('query($n: Int!) { repository(owner: "o", name: "r") { pullRequest(number: $n) { id mergeable } } }', " -F n=5 --jq .data"),
+    query('mutation { resolveReviewThread(input: {threadId: "T_x"}) { thread { id } } }'),
+    query("mutation($input: AddCommentInput!) { addComment(input: $input) { clientMutationId } }", " -F 'input[subjectId]=I_x' -F 'input[body]=hello'"),
+    query("mutation($id: ID!, $b: String!) { addComment(input: {subjectId: $id, body: $b}) { clientMutationId } }", " -f id=I_x -f b='never mergePullRequest with mergeMethod: SQUASH'"),
+    query("fragment F on User { login } query { viewer { ...F } }"),
+    'gh api graphql --paginate -f query="query { repository(owner: \\"$OWNER\\", name: \\"r\\") { id } }"',
+    // A file as the value of a variable, not as the query.
+    query("mutation($id: ID!, $b: String!) { addComment(input: {subjectId: $id, body: $b}) { clientMutationId } }", " -f id=I_x -F b=@comment.md"),
+    // Not a GraphQL call.
+    "gh api repos/o/r/contents/graphql.md",
+    "gh api repos/o/graphql/issues -f query=@notes.txt",
+    `git commit -m 'never gh api graphql -f query="mutation { mergePullRequest(input: {mergeMethod: SQUASH}) }"'`,
+  ];
+  it.each(allowed)("allows %j", (command) => {
+    expect(ruleFor(command)).toBeNull();
+  });
+
+  it("tells a blocked agent how to send a merge the hook can read", () => {
+    const { reason } = BASH_RULES.find((rule) => rule.id === "squash-or-rebase-merge");
+    for (const named of ["--input", "merge_method", "gh api graphql", "mergeMethod"]) expect(reason).toContain(named);
+  });
+});
+
 describe("the implementor-only rules", () => {
   it("blocks git push and every gh command for the implementor role", () => {
     for (const extra of [{ agent_type: IMPLEMENTOR_ROLE }, { agent_type: `plugin:${IMPLEMENTOR_ROLE}` }]) {
