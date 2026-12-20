@@ -2,7 +2,7 @@ import { adminMenuPath } from "@/lib/admin-menu-path";
 import fs from "node:fs";
 import path from "node:path";
 import { bookableAgeTierEnum } from "@/lib/age-tier-schema";
-import { authUrlWarning, nextAuthUrlIssue } from "@/lib/setup-readiness-site-address";
+import { nextAuthUrlIssue, siteAddressWarning } from "@/lib/setup-readiness-site-address";
 import { adminHref, adminTabHref } from "@/lib/admin-hubs";
 import {
   CLUB_TIME_ZONE_FALLBACK,
@@ -1162,7 +1162,7 @@ function buildRuntimeEnvCheck(
   }
   const nextAuthUrl = readEnv(env, "NEXTAUTH_URL");
   const issues = [...missing, nextAuthUrlIssue(nextAuthUrl)].filter((issue) => issue !== null);
-  const warning = authUrlWarning(env.AUTH_URL, nextAuthUrl);
+  const warning = siteAddressWarning(env.AUTH_URL, nextAuthUrl);
   const authTrustHost = readEnv(env, "AUTH_TRUST_HOST");
   if (authTrustHost && authTrustHost !== "true" && authTrustHost !== "false") {
     issues.push("AUTH_TRUST_HOST must be true or false");
@@ -1180,13 +1180,13 @@ function buildRuntimeEnvCheck(
         issues.length > 0
           ? "Required runtime variables are missing or invalid."
           : warning
-            ? "Required runtime variables are present and well formed; check AUTH_URL."
+            ? `Required runtime variables are present and well formed; ${warning.hint}.`
             : "Required runtime variables are present and well formed.",
       details: (issues.length === 0
         ? REQUIRED_RUNTIME_ENV.map((name) => `${name}: set`)
           .concat([hasEnv(env, "AUTH_SECRET") ? "AUTH_SECRET: set" : "NEXTAUTH_SECRET: set"])
         : issues.map((issue) => `Fix ${issue}`)
-      ).concat(warning ? [`Check ${warning}`] : []),
+      ).concat(warning ? [`Check ${warning.text}`] : []),
     },
     progress,
   );

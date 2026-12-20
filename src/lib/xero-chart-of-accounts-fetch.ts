@@ -1,6 +1,7 @@
 import { Account } from "xero-node";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
 import { type XeroAccount, type XeroAdminCacheMetadata, setCachedChartOfAccounts } from "@/lib/xero-admin-cache";
+import { readXeroConnection } from "@/lib/xero-connection";
 import { fetchMockChartOfAccounts, getXeroMockApiOrigin, isXeroMockActive } from "@/lib/xero-mock-endpoint";
 
 /**
@@ -17,10 +18,13 @@ import { fetchMockChartOfAccounts, getXeroMockApiOrigin, isXeroMockActive } from
 export async function fetchChartOfAccountsFromXero(): Promise<{
   accounts: XeroAccount[];
   cache: XeroAdminCacheMetadata | null;
+  /** The organisation the chart was asked of (#5917); under the mock harness, the connected one. */
+  tenantId: string | null;
 }> {
   if (isXeroMockActive()) {
     const origin = getXeroMockApiOrigin();
-    return { accounts: origin ? await fetchMockChartOfAccounts(origin) : [], cache: null };
+    const tenantId = (await readXeroConnection())?.tenantId ?? null;
+    return { accounts: origin ? await fetchMockChartOfAccounts(origin) : [], cache: null, tenantId };
   }
   const { xero, tenantId } = await getAuthenticatedXeroClient();
   const response = await callXeroApi(() => xero.accountingApi.getAccounts(tenantId), {
@@ -39,5 +43,5 @@ export async function fetchChartOfAccountsFromXero(): Promise<{
     }))
     .sort((a, b) => a.code.localeCompare(b.code));
   const cache = await setCachedChartOfAccounts(tenantId, accounts);
-  return { accounts, cache };
+  return { accounts, cache, tenantId };
 }
