@@ -414,6 +414,7 @@ describe("reconcileSeasonSubscriptionForAssignment", () => {
     const result = await reconcileSeasonSubscriptionForAssignment(db as never, {
       memberId: "m1",
       seasonYear: 2026,
+      yearEndMonth: 3,
       subscriptionBehavior: "REQUIRED",
       today: TODAY,
     });
@@ -469,6 +470,7 @@ describe("reconcileSeasonSubscriptionForAssignment", () => {
     const result = await reconcileSeasonSubscriptionForAssignment(db as never, {
       memberId: "m1",
       seasonYear: 2026,
+      yearEndMonth: 3,
       subscriptionBehavior: "BASED_ON_AGE_TIER",
       today: TODAY,
     });
@@ -485,6 +487,7 @@ describe("reconcileSeasonSubscriptionForAssignment", () => {
     const result = await reconcileSeasonSubscriptionForAssignment(db as never, {
       memberId: "m1",
       seasonYear: 2026,
+      yearEndMonth: 3,
       subscriptionBehavior: "REQUIRED",
       today: TODAY,
     });
@@ -500,6 +503,7 @@ describe("reconcileSeasonSubscriptionForAssignment", () => {
     const result = await reconcileSeasonSubscriptionForAssignment(db as never, {
       memberId: "m1",
       seasonYear: 2026,
+      yearEndMonth: 3,
       subscriptionBehavior: "REQUIRED",
       today: TODAY,
     });
@@ -516,6 +520,7 @@ describe("reconcileSeasonSubscriptionForAssignment", () => {
     const result = await reconcileSeasonSubscriptionForAssignment(db as never, {
       memberId: "m1",
       seasonYear: 2026,
+      yearEndMonth: 3,
       subscriptionBehavior: "BASED_ON_AGE_TIER",
       today: TODAY,
     });
@@ -530,6 +535,7 @@ describe("reconcileSeasonSubscriptionForAssignment", () => {
     const result = await reconcileSeasonSubscriptionForAssignment(db as never, {
       memberId: "m1",
       seasonYear: 2026,
+      yearEndMonth: 3,
       subscriptionBehavior: "NOT_REQUIRED",
       today: TODAY,
     });
@@ -546,6 +552,7 @@ describe("reconcileSeasonSubscriptionForAssignment", () => {
     const result = await reconcileSeasonSubscriptionForAssignment(db as never, {
       memberId: "m1",
       seasonYear: 2026,
+      yearEndMonth: 3,
       subscriptionBehavior: "REQUIRED",
       today: TODAY,
     });
@@ -566,6 +573,7 @@ describe("reconcileSeasonSubscriptionForAssignment", () => {
       await reconcileSeasonSubscriptionForAssignment(noActiveClaims as never, {
         memberId: "m1",
         seasonYear: 2026,
+        yearEndMonth: 3,
         subscriptionBehavior: "REQUIRED",
         today: TODAY,
       }),
@@ -582,6 +590,7 @@ describe("reconcileSeasonSubscriptionForAssignment", () => {
       await reconcileSeasonSubscriptionForAssignment(activeClaim as never, {
         memberId: "m1",
         seasonYear: 2026,
+        yearEndMonth: 3,
         subscriptionBehavior: "REQUIRED",
         today: TODAY,
       }),
@@ -598,6 +607,7 @@ describe("reconcileSeasonSubscriptionForAssignment", () => {
     const result = await reconcileSeasonSubscriptionForAssignment(db as never, {
       memberId: "m1",
       seasonYear: 2026,
+      yearEndMonth: 3,
       subscriptionBehavior: "REQUIRED",
       today: TODAY,
     });
@@ -616,6 +626,7 @@ describe("reconcileSeasonSubscriptionForAssignment", () => {
       const result = await reconcileSeasonSubscriptionForAssignment(db as never, {
         memberId: "m1",
         seasonYear: 2026,
+        yearEndMonth: 3,
         subscriptionBehavior: "REQUIRED",
         today: TODAY,
       });
@@ -630,6 +641,7 @@ describe("reconcileSeasonSubscriptionForAssignment", () => {
       await reconcileSeasonSubscriptionForAssignment(noRow as never, {
         memberId: "m1",
         seasonYear: 2026,
+        yearEndMonth: 3,
         subscriptionBehavior: "REQUIRED",
         today: TODAY,
       }),
@@ -646,6 +658,7 @@ describe("reconcileSeasonSubscriptionForAssignment", () => {
       await reconcileSeasonSubscriptionForAssignment(alreadyReconciled as never, {
         memberId: "m1",
         seasonYear: 2026,
+        yearEndMonth: 3,
         subscriptionBehavior: "REQUIRED",
         today: TODAY,
       }),

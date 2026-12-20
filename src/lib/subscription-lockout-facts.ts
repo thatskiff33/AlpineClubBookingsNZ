@@ -16,7 +16,7 @@ import {
   loadMembershipLockoutSettingsStrict,
   normalizeMembershipLockoutSettings,
 } from "@/lib/membership-lockout-settings";
-import { getSeasonStartCalendarDate } from "@/lib/policies/age-tier";
+import { seasonStartCalendarDateUnder } from "@/lib/policies/age-tier";
 import {
   NOT_CHOSEN_LIABILITY_SETTINGS,
   liabilityRuleFor,
@@ -196,11 +196,13 @@ export async function resolveSettlementToday(
   db: Pick<SubscriptionSettlementDb, "clubTimeSettings">,
   liabilitySettings: SubscriptionLiabilitySettings,
   seasonYear: number,
-  today?: CalendarDate,
+  today: CalendarDate | undefined,
+  /** The club's resolved year-end month, which dates `seasonYear` (#5604). */
+  yearEndMonth: number,
 ): Promise<CalendarDate> {
   if (today) return today;
   if (liabilityRuleFor("access", liabilitySettings).ageSource !== "CURRENT_AGE") {
-    return getSeasonStartCalendarDate(seasonYear);
+    return seasonStartCalendarDateUnder(seasonYear, yearEndMonth);
   }
   return clubToday(await readClubTimeZoneThrough(db));
 }
@@ -368,6 +370,8 @@ export function resolveMemberSubscriptionSettlement(input: {
    */
   member: { dateOfBirth: Date | null; ageTier: AgeTier } | null | undefined;
   seasonYear: number;
+  /** The club's resolved year-end month, which dates `seasonYear` (#5604). */
+  yearEndMonth: number;
   /** The club's today: the day "Age today" reads the age on. */
   today: CalendarDate;
   ageTierSettings: AgeTierSettingData[];
@@ -378,6 +382,7 @@ export function resolveMemberSubscriptionSettlement(input: {
     member: input.member,
     seasonRowStatus: input.subscriptionStatus,
     seasonYear: input.seasonYear,
+    yearEndMonth: input.yearEndMonth,
     asOf: input.today,
     rule: liabilityRuleFor("access", input.liabilitySettings),
     ageTierSettings: input.ageTierSettings,
@@ -423,6 +428,8 @@ export async function loadMemberSubscriptionSettlements(
   params: {
     memberIds: ReadonlyArray<string | null | undefined>;
     seasonYear: number;
+    /** The club's resolved year-end month, which dates `seasonYear` (#5604). */
+    yearEndMonth: number;
     subscriptionBehaviorByMember: ReadonlyMap<
       string,
       MembershipTypeSubscriptionBehavior
@@ -476,7 +483,13 @@ export async function loadMemberSubscriptionSettlements(
       select: { id: true, ageTier: true, dateOfBirth: true },
     }),
   ]);
-  const today = await resolveSettlementToday(db, liabilitySettings, params.seasonYear, params.today);
+  const today = await resolveSettlementToday(
+    db,
+    liabilitySettings,
+    params.seasonYear,
+    params.today,
+    params.yearEndMonth,
+  );
 
   const subscriptionByMember = new Map(
     subscriptions.map((subscription) => [subscription.memberId, subscription]),
@@ -498,6 +511,7 @@ export async function loadMemberSubscriptionSettlements(
         ),
         member: memberById.get(memberId) ?? null,
         seasonYear: params.seasonYear,
+        yearEndMonth: params.yearEndMonth,
         today,
         ageTierSettings,
         liabilitySettings,

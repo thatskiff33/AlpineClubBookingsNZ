@@ -374,6 +374,15 @@ const LOCK_BOUND_INDIRECT_RESOLVERS = [
   // handed one), the club format and the tax setting through the module client.
   "resolveBookingMoneyPostingContext(",
   "resolveBookingDoorClock(",
+  // #5604: the club's financial year-end. Each resolves the override and, with
+  // none set, may read the Xero organisation, so the month is resolved before
+  // the transaction and handed in as a value, the same as the zone.
+  "clubFinancialYearEndMonth(",
+  "refreshFinancialYearConfig(",
+  "clubCurrentSeason(",
+  "clubCurrentSeasonYear(",
+  "clubSeasonOfStoredDate(",
+  "financialYearEndMonthWithoutProvider(",
 ] as const;
 
 /**
@@ -1015,6 +1024,8 @@ describe("the club's day is resolved outside the locks and threaded in (#3123)",
       "loadMemberGuestAddPolicy(",
       "resolveSubscriptionLockoutMode(",
       "resolveXeroLockDateFacts(",
+      // #5604: the year-end month joins the preamble's settings reads.
+      "clubFinancialYearEndMonth(",
     ]) {
       expect(body, resolver).toContain(resolver);
     }

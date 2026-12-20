@@ -215,6 +215,7 @@ export async function resolveAcceptedSchoolPendingAdults(input: {
     // The accepted cents stay fixed; these adults have no member identity.
     const ratedTeachers = await resolveGuestRateMembershipTypes(tx, {
       seasonYear: seasonYearOfStoredDate(hold.checkIn, yearEndMonth),
+      yearEndMonth,
       guests: proposed.map((teacher) => ({ ...teacher, isMember: false })),
     });
     const dietaryWrites = await resolveBookingGuestDietary(

@@ -18,7 +18,7 @@ import {
 import {
   computeAgeOnCalendarDays,
   computeAgeTierWithSettings,
-  getSeasonStartCalendarDate,
+  seasonStartCalendarDateUnder,
   type AgeTierSettingData,
 } from "./age-tier";
 
@@ -224,15 +224,16 @@ export function liabilityRuleFor(
  * The last day of a season year, as a calendar day: the day before the next
  * season starts. For the default 31 March year-end, season 2026 ends on
  * 2027-03-31. The one definition the TS rule and the SQL filter
- * (`subscription-liability-where.ts`) both read (`INV-SSOT`).
+ * (`subscription-liability-where.ts`) both read (`INV-SSOT`). `yearEndMonth`
+ * is the club's resolved year-end, never the process cache (#5604).
  */
-export function getSeasonEndCalendarDate(seasonYear: number): CalendarDate {
-  return addCalendarDays(getSeasonStartCalendarDate(seasonYear + 1), -1);
+export function getSeasonEndCalendarDate(seasonYear: number, yearEndMonth: number): CalendarDate {
+  return addCalendarDays(seasonStartCalendarDateUnder(seasonYear + 1, yearEndMonth), -1);
 }
 
 /** {@link getSeasonEndCalendarDate} as a stored date-only instant. */
-export function getSeasonEndDate(seasonYear: number): Date {
-  return dateOnlyInstantOf(getSeasonEndCalendarDate(seasonYear));
+export function getSeasonEndDate(seasonYear: number, yearEndMonth: number): Date {
+  return dateOnlyInstantOf(getSeasonEndCalendarDate(seasonYear, yearEndMonth));
 }
 
 /**
@@ -247,15 +248,16 @@ export function liabilityReferenceDate(
   source: ChoosableLiabilityAgeSource,
   seasonYear: number,
   asOf: CalendarDate,
+  yearEndMonth: number,
 ): CalendarDate {
   switch (source) {
     case "SEASON_START":
-      return getSeasonStartCalendarDate(seasonYear);
+      return seasonStartCalendarDateUnder(seasonYear, yearEndMonth);
     case "SEASON_END":
-      return getSeasonEndCalendarDate(seasonYear);
+      return getSeasonEndCalendarDate(seasonYear, yearEndMonth);
     case "CURRENT_AGE": {
-      const start = getSeasonStartCalendarDate(seasonYear);
-      const end = getSeasonEndCalendarDate(seasonYear);
+      const start = seasonStartCalendarDateUnder(seasonYear, yearEndMonth);
+      const end = getSeasonEndCalendarDate(seasonYear, yearEndMonth);
       if (compareCalendarDates(asOf, start) < 0) return start;
       return compareCalendarDates(asOf, end) > 0 ? end : asOf;
     }
@@ -300,6 +302,8 @@ export function resolveLiabilityAgeTier(input: {
   dateOfBirth: Date | null | undefined;
   storedAgeTier: AgeTier | null | undefined;
   seasonYear: number;
+  /** The club's resolved year-end month, which dates `seasonYear` (#5604). */
+  yearEndMonth: number;
   asOf: CalendarDate;
   ageTierSettings: AgeTierSettingData[];
 }): AgeTier | null {
@@ -309,7 +313,9 @@ export function resolveLiabilityAgeTier(input: {
   }
   return computeAgeTierWithSettings(
     input.dateOfBirth,
-    dateOnlyInstantOf(liabilityReferenceDate(input.source, input.seasonYear, input.asOf)),
+    dateOnlyInstantOf(
+      liabilityReferenceDate(input.source, input.seasonYear, input.asOf, input.yearEndMonth),
+    ),
     input.ageTierSettings,
   );
 }
@@ -353,6 +359,8 @@ export function resolveMemberSubscriptionLiability(input: {
   member: { dateOfBirth: Date | null; ageTier: AgeTier } | null | undefined;
   seasonRowStatus: SubscriptionStatus | null | undefined;
   seasonYear: number;
+  /** The club's resolved year-end month, which dates `seasonYear` (#5604). */
+  yearEndMonth: number;
   /** The club's today; the day `CURRENT_AGE` reads the age on. */
   asOf: CalendarDate;
   rule: SubscriptionLiabilityRule;
@@ -364,6 +372,7 @@ export function resolveMemberSubscriptionLiability(input: {
         dateOfBirth: input.member.dateOfBirth,
         storedAgeTier: input.member.ageTier,
         seasonYear: input.seasonYear,
+        yearEndMonth: input.yearEndMonth,
         asOf: input.asOf,
         ageTierSettings: input.ageTierSettings,
       })
@@ -420,8 +429,12 @@ export function resolveMemberSeasonLiability(
  * a 15 January age-up in a 1 April to 31 March season covers January, February
  * and March, 3 months (owner decision, 20 Nov 2026).
  */
-export function remainingSeasonMonthsInclusive(seasonYear: number, from: CalendarDate): number {
-  const end = calendarDateParts(getSeasonEndCalendarDate(seasonYear));
+export function remainingSeasonMonthsInclusive(
+  seasonYear: number,
+  from: CalendarDate,
+  yearEndMonth: number,
+): number {
+  const end = calendarDateParts(getSeasonEndCalendarDate(seasonYear, yearEndMonth));
   const start = calendarDateParts(from);
   return (end.year - start.year) * 12 + end.month - start.month + 1;
 }
@@ -475,6 +488,8 @@ export interface AgeUpInput {
   /** `Member.joinedDate`: a member who joined after the birthday ages up on joining. */
   joinedDate: Date | null | undefined;
   seasonYear: number;
+  /** The club's resolved year-end month, which dates `seasonYear` (#5604). */
+  yearEndMonth: number;
   /** The club's today, or the billing run's decision date: an age-up after it has not happened yet. */
   asOf: CalendarDate;
   rule: SubscriptionLiabilityRule;
@@ -489,10 +504,14 @@ export interface AgeUpInput {
  * birthday lands on 1 March in a season with no 29 February (that function's
  * own convention, `INV-DATE`).
  */
-function birthdayCrossing(dateOfBirth: CalendarDate, seasonYear: number): CalendarDate | null {
-  const start = getSeasonStartCalendarDate(seasonYear);
+function birthdayCrossing(
+  dateOfBirth: CalendarDate,
+  seasonYear: number,
+  yearEndMonth: number,
+): CalendarDate | null {
+  const start = seasonStartCalendarDateUnder(seasonYear, yearEndMonth);
   const startAge = computeAgeOnCalendarDays(dateOfBirth, start);
-  const seasonDays = countClubNights(start, getSeasonEndCalendarDate(seasonYear));
+  const seasonDays = countClubNights(start, getSeasonEndCalendarDate(seasonYear, yearEndMonth));
   if (computeAgeOnCalendarDays(dateOfBirth, addCalendarDays(start, seasonDays)) === startAge) {
     return null;
   }
@@ -518,11 +537,11 @@ function birthdayCrossing(dateOfBirth: CalendarDate, seasonYear: number): Calend
 export function resolveAgeUpEvent(input: AgeUpInput): AgeUpEvent | null {
   if (input.rule.ageSource !== "CURRENT_AGE" || !input.dateOfBirth) return null;
   const dateOfBirth = calendarDateOfDateOnlyInstant(input.dateOfBirth);
-  const crossing = birthdayCrossing(dateOfBirth, input.seasonYear);
+  const crossing = birthdayCrossing(dateOfBirth, input.seasonYear, input.yearEndMonth);
   if (!crossing) return null;
   const tierOn = (day: CalendarDate) =>
     computeAgeTierWithSettings(input.dateOfBirth!, dateOnlyInstantOf(day), input.ageTierSettings);
-  const fromTier = tierOn(getSeasonStartCalendarDate(input.seasonYear));
+  const fromTier = tierOn(seasonStartCalendarDateUnder(input.seasonYear, input.yearEndMonth));
   const toTier = tierOn(crossing);
   if (fromTier === toTier) return null;
   // A member who joined in the season after their birthday was never billed
@@ -531,7 +550,7 @@ export function resolveAgeUpEvent(input: AgeUpInput): AgeUpEvent | null {
   const ageUpDate =
     joined &&
     compareCalendarDates(joined, crossing) > 0 &&
-    compareCalendarDates(joined, getSeasonEndCalendarDate(input.seasonYear)) <= 0
+    compareCalendarDates(joined, getSeasonEndCalendarDate(input.seasonYear, input.yearEndMonth)) <= 0
       ? joined
       : crossing;
   if (compareCalendarDates(ageUpDate, input.asOf) > 0) return null;
@@ -562,7 +581,7 @@ export function resolveAgeUpPart(
 ): AgeUpPart | null {
   const event = resolveAgeUpEvent(input);
   if (!event) return null;
-  return priceAgeUpEvent(event, input.seasonYear, input.annualCentsFor);
+  return priceAgeUpEvent(event, input.seasonYear, input.yearEndMonth, input.annualCentsFor);
 }
 
 /**
@@ -575,13 +594,14 @@ export function resolveAgeUpPart(
 export function priceAgeUpEvent(
   event: AgeUpEvent,
   seasonYear: number,
+  yearEndMonth: number,
   annualCentsFor: (ageTier: AgeTier) => number,
   billedMonths?: number,
 ): AgeUpPart | null {
   const fromAnnualCents = event.fromOwes ? annualCentsFor(event.fromTier) : 0;
   const toAnnualCents = event.toOwes ? annualCentsFor(event.toTier) : 0;
   const coveredMonths = Math.min(
-    remainingSeasonMonthsInclusive(seasonYear, event.ageUpDate),
+    remainingSeasonMonthsInclusive(seasonYear, event.ageUpDate, yearEndMonth),
     billedMonths ?? Number.POSITIVE_INFINITY,
   );
   const annualDifference = toAnnualCents - fromAnnualCents;

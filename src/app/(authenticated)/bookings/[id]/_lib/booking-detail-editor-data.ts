@@ -20,8 +20,7 @@ import { isEffectiveModuleEnabled } from "@/lib/admin-modules";
 import { loadMemberGuestSettings } from "@/lib/member-guest-settings";
 import { resolveMemberGuestNameSearchAccess } from "@/lib/member-guest-find";
 import { resolveOtherLodgeRateEligibleGuestIds } from "@/lib/membership-type-policy";
-import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
-import { seasonYearOfStoredDate } from "@/lib/financial-year";
+import { clubSeasonOfStoredDate } from "@/lib/financial-year-server";
 import { getPublicOtherLodges } from "@/lib/booking-request";
 import type { BookingDetailRecord } from "./load-booking-detail";
 import type { BookingDetailViewer } from "./booking-detail-viewer";
@@ -278,10 +277,7 @@ export async function buildBookingDetailEditorData({
           // organisation's year end through its own cache.
           otherLodgeRateEligibleGuestIds: [
             ...(await resolveOtherLodgeRateEligibleGuestIds(prisma, {
-              seasonYear: seasonYearOfStoredDate(
-                booking.checkIn,
-                await clubFinancialYearEndMonth(),
-              ),
+              ...(await clubSeasonOfStoredDate(booking.checkIn)),
               guests: booking.guests,
             })),
           ],

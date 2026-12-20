@@ -570,6 +570,8 @@ export function isSubscriptionNotRequiredForMembershipType(params: {
   member: { ageTier: AgeTier; dateOfBirth: Date | null };
   seasonRowStatus: SubscriptionStatus | null | undefined;
   seasonYear: number;
+  /** The club's resolved year-end month, which dates `seasonYear` (#5604). */
+  yearEndMonth: number;
   /** The club's today: the day "Age today" reads the member's age on. */
   today: CalendarDate;
   ageTierSettings: AgeTierSettingData[];
@@ -580,6 +582,7 @@ export function isSubscriptionNotRequiredForMembershipType(params: {
     member: params.member,
     seasonRowStatus: params.seasonRowStatus,
     seasonYear: params.seasonYear,
+    yearEndMonth: params.yearEndMonth,
     asOf: params.today,
     rule: liabilityRuleFor(ADMIN_LIST_LIABILITY_SIDE, params.liabilitySettings),
     ageTierSettings: params.ageTierSettings,

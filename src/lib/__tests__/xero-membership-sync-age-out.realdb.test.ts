@@ -231,6 +231,7 @@ let adultFrom = 0;
       const settlements = await lockoutFacts.loadMemberSubscriptionSettlements(prisma, {
         memberIds: [MEMBER_ID],
         seasonYear: SEASON_YEAR,
+        yearEndMonth: YEAR_END_MONTH,
         subscriptionBehaviorByMember: new Map([[MEMBER_ID, "BASED_ON_AGE_TIER" as const]]),
         today: clubTime.calendarDateOfDateOnlyInstant(TODAY),
       });

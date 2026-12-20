@@ -50,6 +50,7 @@ import { clubFormatValues } from "@/lib/club-format-server";
 import { clubToday, compareCalendarDates } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import logger from "@/lib/logger";
+import { refreshFinancialYearConfig } from "@/lib/financial-year-server";
 import { lockMemberCreditLedger } from "@/lib/member-credit";
 import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { postAgeUpCreditLot } from "@/lib/member-credit-age-up";
@@ -288,7 +289,13 @@ export async function createAgeUpCredit(input: {
         seasonCharge: adjustment.seasonCharge,
         subscription,
         seasonEnded:
-          compareCalendarDates(clubToday(await readClubTimeZoneOutsideRequest()), getSeasonEndCalendarDate(adjustment.seasonYear)) > 0,
+          compareCalendarDates(
+            clubToday(await readClubTimeZoneOutsideRequest()),
+            // Resolved, not the process cache (#5604): this worker may be the
+            // first thing its process runs. Only reached with no credit invoice
+            // yet, and outside any transaction.
+            getSeasonEndCalendarDate(adjustment.seasonYear, await refreshFinancialYearConfig()),
+          ) > 0,
       });
   if (season.kind === "refuse") {
     // Ends the retries: FAILED, so Stuck States shows it to Finance.

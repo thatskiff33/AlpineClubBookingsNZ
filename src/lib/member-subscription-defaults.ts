@@ -112,6 +112,8 @@ async function owesOnBillingSide(
   params: {
     memberId: string;
     seasonYear: number;
+    /** The club's resolved year-end month, which dates `seasonYear` (#5604). */
+    yearEndMonth: number;
     subscriptionBehavior: MembershipTypeSubscriptionBehavior;
     settings: Parameters<typeof liabilityRuleFor>[1];
     /** The club's today, resolved before the transaction (`INV-LOCK-004`). */
@@ -134,6 +136,7 @@ async function owesOnBillingSide(
     // rule ignores it, chosen or not.
     seasonRowStatus: "NOT_REQUIRED",
     seasonYear: params.seasonYear,
+    yearEndMonth: params.yearEndMonth,
     asOf: params.today,
     rule: liabilityRuleFor("billing", params.settings),
     ageTierSettings,
@@ -203,6 +206,8 @@ export async function reconcileSeasonSubscriptionForAssignment(
   params: {
     memberId: string;
     seasonYear: number;
+    /** The club's resolved year-end month, which dates `seasonYear` (#5604). */
+    yearEndMonth: number;
     subscriptionBehavior: MembershipTypeSubscriptionBehavior;
     /**
      * The club's today, resolved by the caller before its transaction
@@ -333,6 +338,8 @@ export async function findStaleNotRequiredRows(
   >,
   input: {
     seasonYear: number;
+    /** The club's resolved year-end month, which dates `seasonYear` (#5604). */
+    yearEndMonth: number;
     settings: SubscriptionLiabilitySettings;
     /**
      * The club's stored settings, which the members list reads today; only
@@ -344,7 +351,7 @@ export async function findStaleNotRequiredRows(
     today: CalendarDate;
   },
 ): Promise<StaleNotRequiredRow[]> {
-  const { seasonYear, settings, listSettings, today } = input;
+  const { seasonYear, yearEndMonth, settings, listSettings, today } = input;
   if (!hasChosenLiabilityRule(settings)) {
     return [];
   }
@@ -391,6 +398,7 @@ export async function findStaleNotRequiredRows(
         member,
         seasonRowStatus: "NOT_REQUIRED",
         seasonYear,
+        yearEndMonth,
         asOf: today,
         rule,
         ageTierSettings,
@@ -418,6 +426,7 @@ export async function findStaleNotRequiredRows(
         ),
         member,
         seasonYear,
+        yearEndMonth,
         today,
         ageTierSettings,
         liabilitySettings: listSettings,
@@ -468,6 +477,8 @@ export async function findStaleNotRequiredRows(
 export async function clearStaleNotRequiredRows(
   tx: Prisma.TransactionClient,
   seasonYear: number,
+  /** The club's resolved year-end month, which dates `seasonYear` (#5604). */
+  yearEndMonth: number,
   /** The club's today, resolved before the transaction (`INV-LOCK-004`). */
   today: CalendarDate,
 ): Promise<StaleNotRequiredClearUp> {
@@ -478,7 +489,13 @@ export async function clearStaleNotRequiredRows(
   await lockSubscriptionLiabilityRuleExclusive(tx);
   const settings = await loadMembershipLockoutSettingsStrict(tx);
   const owingMemberIds = (
-    await findStaleNotRequiredRows(tx, { seasonYear, settings, listSettings: settings, today })
+    await findStaleNotRequiredRows(tx, {
+      seasonYear,
+      yearEndMonth,
+      settings,
+      listSettings: settings,
+      today,
+    })
   ).map((row) => row.memberId);
   if (owingMemberIds.length === 0) {
     return nothingCleared;

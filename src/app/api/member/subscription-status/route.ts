@@ -64,6 +64,7 @@ export async function GET() {
   const subscriptionRequired = await requiresPaidSubscriptionForMemberForBooking(prisma, {
     memberId: session.user.id,
     seasonYear,
+    yearEndMonth,
   });
   const subscriptionLockoutMode = await resolveSubscriptionLockoutMode();
   const rawStatus = sub?.status ?? "NOT_INVOICED";

@@ -197,6 +197,7 @@ async function evaluate(rows: FakeBooking[], policies?: unknown[]) {
   const { violation } = await evaluateBookingAdultMemberHosting(
     rows[0] as never,
     db,
+    3,
   );
   return { violation, db, bookingWheres };
 }
@@ -279,7 +280,7 @@ describe("SAME_GROUP_TRIP supplies cover from a sibling booking (#3038)", () => 
     const result = await evaluatePersistedBookingAdultMemberHostingReadOnly(
       "b-main",
       db,
-      { seasonYear: 2026, subscriptionLockoutMode: "HARD_BLOCK" },
+      { season: { seasonYear: 2026, yearEndMonth: 3 }, subscriptionLockoutMode: "HARD_BLOCK" },
     );
     expect(
       result?.violation,
@@ -710,6 +711,7 @@ describe("cross-booking hosts are host-only and counted once (INV-HOST-044)", ()
     await evaluateBookingAdultMemberHosting(
       joinerNeedingCover() as never,
       db,
+      3,
     );
     const groupRead = db.booking.findMany.mock.calls.find(
       ([args]: [any]) => args?.select?.guests?.where,
@@ -861,7 +863,7 @@ describe("the scope is OFF unless a club turns it on (#3038)", () => {
       [joinerNeedingCover(), withAdult(organiserOf(TRIP), ["2026-08-03"])],
       [policyRow()],
     );
-    await evaluateBookingAdultMemberHosting(joinerNeedingCover() as never, db);
+    await evaluateBookingAdultMemberHosting(joinerNeedingCover() as never, db, 3);
     const namesTheTrip = bookingWheres.some((where) =>
       JSON.stringify(where).includes("groupBooking"),
     );
@@ -900,7 +902,7 @@ describe("the Group Trip source read is bounded (INV-HOST-044)", () => {
     const { db } = makeStore([joinerNeedingCover(), ...siblings], GROUP_TRIP_ON);
     await expect(
       evaluatePersistedBookingAdultMemberHostingReadOnly("b-main", db, {
-        seasonYear: 2026,
+        season: { seasonYear: 2026, yearEndMonth: 3 },
         subscriptionLockoutMode: "HARD_BLOCK",
         groupTripSourceCeiling: 3,
       }),
@@ -916,7 +918,7 @@ describe("the Group Trip source read is bounded (INV-HOST-044)", () => {
       "b-main",
       db,
       {
-        seasonYear: 2026,
+        season: { seasonYear: 2026, yearEndMonth: 3 },
         subscriptionLockoutMode: "HARD_BLOCK",
         groupTripSourceCeiling: 3,
       },
@@ -932,7 +934,7 @@ describe("the Group Trip source read is bounded (INV-HOST-044)", () => {
       [joinerNeedingCover(), withAdult(organiserOf(TRIP), ["2026-08-03"])],
       GROUP_TRIP_ON,
     );
-    await evaluateBookingAdultMemberHosting(joinerNeedingCover() as never, db);
+    await evaluateBookingAdultMemberHosting(joinerNeedingCover() as never, db, 3);
     const groupRead = db.booking.findMany.mock.calls.find(([args]: [any]) =>
       JSON.stringify(args?.where ?? {}).includes("groupBooking"),
     );
@@ -969,6 +971,7 @@ describe("pre-persist Group Trip cover for a join (#3038)", () => {
       checkOut: new Date("2026-08-05T00:00:00.000Z"),
       guests: proposedGuests,
       seasonYear: seasonYearOfStoredDate(new Date("2026-08-03T00:00:00.000Z"), 3),
+      yearEndMonth: 3,
     });
     expect(violation).toBeNull();
   });
@@ -988,6 +991,7 @@ describe("pre-persist Group Trip cover for a join (#3038)", () => {
       checkOut: new Date("2026-08-05T00:00:00.000Z"),
       guests: proposedGuests,
       seasonYear: seasonYearOfStoredDate(new Date("2026-08-03T00:00:00.000Z"), 3),
+      yearEndMonth: 3,
     });
     expect(violation?.affectedNights).toEqual(["2026-08-03", "2026-08-04"]);
   });
@@ -1005,6 +1009,7 @@ describe("pre-persist Group Trip cover for a join (#3038)", () => {
       checkOut: new Date("2026-08-05T00:00:00.000Z"),
       guests: proposedGuests,
       seasonYear: seasonYearOfStoredDate(new Date("2026-08-03T00:00:00.000Z"), 3),
+      yearEndMonth: 3,
     });
     expect(violation?.affectedNights).toEqual(["2026-08-03", "2026-08-04"]);
   });

@@ -40,6 +40,7 @@ vi.mock("@/lib/logger", () => ({
 }));
 
 
+import { __setFinancialYearEndMonthForTesting, getFinancialYearEndMonth } from "@/lib/financial-year";
 import {
   buildApprovalMappingPreview,
   buildApprovalMappingPreviewToken,
@@ -152,6 +153,7 @@ describe("computeApprovalMappingOutcomes — applicant MAP", () => {
       targetsById: new Map([["member-x", target]]),
       loginHolderId: "someone-else",
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: FULL_ADMIN,
       ageTierSettings: DEFAULT_SETTINGS,
     });
@@ -174,6 +176,7 @@ describe("computeApprovalMappingOutcomes — applicant MAP", () => {
       targetsById: new Map([["member-x", target]]),
       loginHolderId: "member-x",
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: FULL_ADMIN,
       ageTierSettings: DEFAULT_SETTINGS,
     });
@@ -190,6 +193,7 @@ describe("computeApprovalMappingOutcomes — applicant MAP", () => {
       targetsById: new Map([["nom-1", nominatorTarget]]),
       loginHolderId: null,
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: FULL_ADMIN,
       ageTierSettings: DEFAULT_SETTINGS,
     });
@@ -202,6 +206,7 @@ describe("computeApprovalMappingOutcomes — applicant MAP", () => {
       targetsById: new Map([["m-inactive", inactive]]),
       loginHolderId: null,
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: FULL_ADMIN,
       ageTierSettings: DEFAULT_SETTINGS,
     });
@@ -220,6 +225,7 @@ describe("computeApprovalMappingOutcomes — applicant MAP", () => {
       targetsById: new Map([["m-erased", adopterErased]]),
       loginHolderId: null,
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: FULL_ADMIN,
       ageTierSettings: DEFAULT_SETTINGS,
     });
@@ -241,6 +247,7 @@ describe("computeApprovalMappingOutcomes — applicant MAP", () => {
       targetsById: new Map([["m-grouped", grouped]]),
       loginHolderId: null,
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: FULL_ADMIN,
       ageTierSettings: DEFAULT_SETTINGS,
     });
@@ -255,6 +262,7 @@ describe("computeApprovalMappingOutcomes — applicant MAP", () => {
       targetsById: new Map([["member-x", target]]),
       loginHolderId: null,
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: FULL_ADMIN,
       ageTierSettings: DEFAULT_SETTINGS,
     });
@@ -281,6 +289,7 @@ describe("computeApprovalMappingOutcomes — family MAP", () => {
       targetsById: new Map([["m-admin", admin]]),
       loginHolderId: null,
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: FULL_ADMIN,
       ageTierSettings: DEFAULT_SETTINGS,
     });
@@ -295,6 +304,7 @@ describe("computeApprovalMappingOutcomes — family MAP", () => {
       targetsById: new Map([["m-fresh", fresh]]),
       loginHolderId: null,
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: FULL_ADMIN,
       ageTierSettings: DEFAULT_SETTINGS,
     });
@@ -307,11 +317,39 @@ describe("computeApprovalMappingOutcomes — family MAP", () => {
       targetsById: new Map([["m-login", loginable]]),
       loginHolderId: null,
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: FULL_ADMIN,
       ageTierSettings: DEFAULT_SETTINGS,
     });
     expect(loginableOutcome.persons[1].setParentLink).toBe(false);
     expect(loginableOutcome.persons[1].notes.join(" ")).toContain("left untouched",);
+  });
+
+  it("tiers a mapped dependant at a June club's July season start, not the cached March (#5604)", async () => {
+    // 18 on 30 June 2026: an adult at a 1 July season start, a youth at 1 April's.
+    const previous = getFinancialYearEndMonth();
+    __setFinancialYearEndMonthForTesting(3);
+    try {
+      const target = makeTarget({ id: "m-youth", canLogin: false, ageTier: "YOUTH" });
+      const { persons } = await computeApprovalMappingOutcomes({
+        application: makeApplication({
+          familyMembers: [{ firstName: "Sam", lastName: "Doe", dateOfBirth: "2008-06-30" }],
+        }),
+        decisions: familyDecisions("m-youth"),
+        targetsById: new Map([["m-youth", target]]),
+        loginHolderId: null,
+        seasonYear: 2026,
+        yearEndMonth: 6,
+        actor: FULL_ADMIN,
+        ageTierSettings: DEFAULT_SETTINGS,
+      });
+      expect(persons[1].fieldDiffs.find((diff) => diff.field === "ageTier")).toMatchObject({
+        current: "YOUTH",
+        incoming: "ADULT",
+      });
+    } finally {
+      __setFinancialYearEndMonthForTesting(previous);
+    }
   });
 
   it("blocks the same member mapped to two people (duplicate target)", async () => {
@@ -325,6 +363,7 @@ describe("computeApprovalMappingOutcomes — family MAP", () => {
       targetsById: new Map([["dup", target]]),
       loginHolderId: null,
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: FULL_ADMIN,
       ageTierSettings: DEFAULT_SETTINGS,
     });
@@ -375,6 +414,7 @@ describe("computeApprovalMappingOutcomes — family MAP", () => {
         ]),
         loginHolderId: applicant.id,
         seasonYear: 2026,
+        yearEndMonth: 3,
         actor: FULL_ADMIN,
         ageTierSettings: DEFAULT_SETTINGS,
       });
@@ -399,6 +439,7 @@ describe("preview token drift", () => {
       targetsById: new Map([["member-x", target]]),
       loginHolderId: null,
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: FULL_ADMIN,
       ageTierSettings: DEFAULT_SETTINGS,
     });
@@ -425,6 +466,7 @@ describe("preview token drift", () => {
       targetsById: new Map([["member-x", editedTarget]]),
       loginHolderId: null,
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: FULL_ADMIN,
       ageTierSettings: DEFAULT_SETTINGS,
     });
@@ -447,6 +489,7 @@ describe("preview token drift", () => {
       targetsById: new Map([["member-x", target]]),
       loginHolderId: null,
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: FULL_ADMIN,
       ageTierSettings: editedBoundaries,
     });
@@ -471,6 +514,7 @@ describe("preview token drift", () => {
       targetsById: new Map([["member-x", privilegedTarget]]),
       loginHolderId: null,
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: FULL_ADMIN,
       ageTierSettings: DEFAULT_SETTINGS,
     });
@@ -485,6 +529,7 @@ describe("preview token drift", () => {
       targetsById: new Map([["member-x", privilegedTarget]]),
       loginHolderId: null,
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: SCOPED_ADMIN,
       ageTierSettings: DEFAULT_SETTINGS,
     });
@@ -521,6 +566,7 @@ describe("privileged-email mapping gate (#1026 parity)", () => {
       targetsById: new Map([["member-x", privileged()]]),
       loginHolderId: null,
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: SCOPED_ADMIN,
       ageTierSettings: DEFAULT_SETTINGS,
     });
@@ -534,6 +580,7 @@ describe("privileged-email mapping gate (#1026 parity)", () => {
       targetsById: new Map([["member-x", privileged()]]),
       loginHolderId: null,
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: FULL_ADMIN,
       ageTierSettings: DEFAULT_SETTINGS,
     });
@@ -550,6 +597,7 @@ describe("privileged-email mapping gate (#1026 parity)", () => {
       targetsById: new Map([["member-x", privileged({ email: "jane@test.com" })],]),
       loginHolderId: "member-x",
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: SCOPED_ADMIN,
       ageTierSettings: DEFAULT_SETTINGS,
     });
@@ -564,6 +612,7 @@ describe("privileged-email mapping gate (#1026 parity)", () => {
       ]),
       loginHolderId: null,
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: SCOPED_ADMIN,
       ageTierSettings: DEFAULT_SETTINGS,
     });
@@ -579,6 +628,7 @@ describe("privileged-email mapping gate (#1026 parity)", () => {
       targetsById: new Map([["member-x", privileged({ canLogin: false })]]),
       loginHolderId: null,
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: SCOPED_ADMIN,
       ageTierSettings: DEFAULT_SETTINGS,
     });
@@ -597,6 +647,7 @@ describe("privileged-email mapping gate (#1026 parity)", () => {
       targetsById: new Map([["member-x", privileged()]]),
       loginHolderId: null,
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: { id: "member-x", isFullAdmin: false },
       ageTierSettings: DEFAULT_SETTINGS,
     });
@@ -626,6 +677,7 @@ describe("privileged promotion mapping gate (#1604 parity, canLogin-blind)", () 
       targetsById: new Map([["member-x", target]]),
       loginHolderId: null,
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor,
       ageTierSettings: DEFAULT_SETTINGS,
     });
@@ -698,6 +750,7 @@ describe("privileged promotion mapping gate (#1604 parity, canLogin-blind)", () 
       targetsById: new Map([["member-x", target]]),
       loginHolderId: null,
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: FULL_ADMIN,
       ageTierSettings: DEFAULT_SETTINGS,
     });
@@ -714,6 +767,7 @@ describe("privileged promotion mapping gate (#1604 parity, canLogin-blind)", () 
       targetsById: new Map([["member-x", target]]),
       loginHolderId: null,
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: SCOPED_ADMIN,
       ageTierSettings: DEFAULT_SETTINGS,
     });
@@ -746,6 +800,7 @@ describe("applicant MAP — dependent-record note", () => {
       targetsById: new Map([["member-x", dependentTarget]]),
       loginHolderId: null,
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: FULL_ADMIN,
       ageTierSettings: DEFAULT_SETTINGS,
     });
@@ -788,6 +843,7 @@ describe("buildApprovalMappingPreview", () => {
       applicationId: "app-1",
       personDecisions: null,
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: FULL_ADMIN,
     });
     const body = result.body as {
@@ -820,6 +876,7 @@ describe("buildApprovalMappingPreview", () => {
       applicationId: "app-1",
       personDecisions: null,
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: FULL_ADMIN,
     });
     const body = result.body as {
@@ -837,6 +894,7 @@ describe("buildApprovalMappingPreview", () => {
       applicationId: "app-1",
       personDecisions: null,
       seasonYear: 2026,
+      yearEndMonth: 3,
       actor: FULL_ADMIN,
     });
 

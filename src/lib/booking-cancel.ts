@@ -103,6 +103,7 @@ import { MANUAL_REFUND_TASK_REASON_MAX } from "@/lib/manual-subscription-payment
 import { bookingStayHasStarted } from "@/lib/booking-edit-policy";
 import { clubToday, dateOnlyInstantOf } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
+import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
 import { CAPTURED_TRANSACTION_STATUS_LIST, ownCardRefundMade } from "@/lib/payment-transaction-status";
 import type { RefundAttempt } from "@/lib/refused-card-refund-retry";
 import { inlineCardRefundFailure, settlePrePersistedCardRefundRow } from "@/lib/pre-persisted-refund-settle";
@@ -273,8 +274,9 @@ export async function cancelBooking(
     sessionUserRole !== "ADMIN" && !(options.hasBookingsEditAccess ?? false)
       ? true
       : options.notifyMember !== false;
+  const yearEndMonth = await clubFinancialYearEndMonth(); // #5604: once, before any transaction, for every step
   const result = await performBookingCancellation(
-    bookingId,
+    yearEndMonth, bookingId,
     sessionUserId,
     sessionUserRole,
     ipAddress,
@@ -309,7 +311,7 @@ export async function cancelBooking(
       bookingId,
       sessionUserId,
       ipAddress,
-      format,
+      format, yearEndMonth,
     ).catch((err) =>
       logger.error(
         { err, bookingId },
@@ -323,7 +325,7 @@ export async function cancelBooking(
     // it. This is the "immediate re-evaluation" half: re-read the now-committed
     // facts, open or resolve the incident, and notify the owner once. Best-effort —
     // the cancellation is done, and the cron sweep is the authority on completion.
-    await settleHostingCoverageAfterCommit({ bookingId });
+    await settleHostingCoverageAfterCommit({ bookingId, yearEndMonth });
   }
 
   return result;
@@ -483,7 +485,7 @@ async function cancelLinkedProvisionalChildBookings(
 }
 
 async function performBookingCancellation(
-  bookingId: string,
+  yearEndMonth: number, bookingId: string, // #5604: the month cancelBooking resolved first
   sessionUserId: string,
   sessionUserRole: string,
   ipAddress: string,
@@ -523,10 +525,8 @@ async function performBookingCancellation(
   // client, and that claim holds `pg_advisory_xact_lock(1)` — so this cannot be
   // read where it is used.
   //
-  // The runtime reader rather than the `server-only` binding: this module is
-  // reachable from `instrumentation.node.ts` through `general-cron-runner` ->
-  // `booking-request.ts`, and `club-time/server` is a bare throw outside the
-  // `react-server` condition.
+  // The runtime reader, not `club-time/server` (a bare throw outside `react-server`):
+  // `instrumentation.node.ts` reaches this module via `general-cron-runner`.
   const clubZone = await readClubTimeZoneOutsideRequest();
   const todayAtClub = clubToday(clubZone);
   // #4627: the journal's posting context, resolved here for the same reason
@@ -760,7 +760,7 @@ async function performBookingCancellation(
       // other booking, while an officer's cancellation is allowed and escalated to
       // an urgent compliance incident instead (§7, §8). Also clears this booking's
       // own hosting review, since a cancelled stay has no hazard.
-      await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, {
+      await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth,
         ...hostingCoverageActorOptions({
           // #3232: a cancellation removes a stay rather than moving it, so the
           // dependent fan-out has no second window to look at.
@@ -950,7 +950,7 @@ async function performBookingCancellation(
       // other booking, while an officer's cancellation is allowed and escalated to
       // an urgent compliance incident instead (§7, §8). Also clears this booking's
       // own hosting review, since a cancelled stay has no hazard.
-      await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, {
+      await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth,
         ...hostingCoverageActorOptions({
           // #3232: a cancellation removes a stay rather than moving it, so the
           // dependent fan-out has no second window to look at.
@@ -1269,7 +1269,7 @@ async function performBookingCancellation(
       // other booking, while an officer's cancellation is allowed and escalated to
       // an urgent compliance incident instead (§7, §8). Also clears this booking's
       // own hosting review, since a cancelled stay has no hazard.
-      await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, {
+      await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth,
         ...hostingCoverageActorOptions({
           // #3232: a cancellation removes a stay rather than moving it, so the
           // dependent fan-out has no second window to look at.
@@ -1970,7 +1970,7 @@ async function performBookingCancellation(
     // other booking, while an officer's cancellation is allowed and escalated to
     // an urgent compliance incident instead (§7, §8). Also clears this booking's
     // own hosting review, since a cancelled stay has no hazard.
-    await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, {
+    await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth,
       ...hostingCoverageActorOptions({
         // #3232: a cancellation removes a stay rather than moving it, so the
         // dependent fan-out has no second window to look at.

@@ -600,7 +600,7 @@ export async function removeBookingGuestInTransaction({
     const nonMemberPricing = await evaluateNonMemberPricingRequirements(tx, {
       mode: subscriptionLockoutMode,
       lodgeId: bookingLodgeId,
-      seasonYear,
+      seasonYear, yearEndMonth,
       checkIn: booking.checkIn,
       checkOut: booking.checkOut,
       // Owner decision, 3 Aug 2026. It matters most on this path: an unfinancial
@@ -659,7 +659,7 @@ export async function removeBookingGuestInTransaction({
       // with the switch off must not have its add priced one way and its
       // removal another.
       groupDiscount: toEditTimeGroupDiscountConfig(groupDiscountSetting),
-      seasonYear,
+      seasonYear, yearEndMonth,
       skipAuthorization: actorRole === "ADMIN",
     }),
     guestsForPricing,
@@ -1023,7 +1023,7 @@ export async function removeBookingGuestInTransaction({
   // names first, and it can strand ANOTHER booking on this account. The
   // disposition travels with the actor — a member is refused and rolled back, an
   // officer is allowed and escalated.
-  await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, {
+  await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth,
     ...hostingCoverageActorOptions({
       // #3232: removing a guest moves no dates, so there is no vacated window.
       vacatedRange: null,

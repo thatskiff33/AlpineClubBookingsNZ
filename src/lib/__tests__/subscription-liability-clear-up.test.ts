@@ -157,14 +157,14 @@ describe("clearStaleNotRequiredRows (#5190)", () => {
       members: [member("youth", "BASED_ON_AGE_TIER", "YOUTH")],
     });
 
-    await expect(clearStaleNotRequiredRows(tx as never, SEASON, TODAY)).resolves.toEqual(NOTHING_CLEARED);
+    await expect(clearStaleNotRequiredRows(tx as never, SEASON, 3, TODAY)).resolves.toEqual(NOTHING_CLEARED);
     expect(rows[0]!.status).toBe("NOT_REQUIRED");
     expect(tx.memberSubscription.updateManyAndReturn).not.toHaveBeenCalled();
   });
 
   it("takes the billing season key, then the liability-rule key exclusive, before it reads anything", async () => {
     const { tx, calls } = makeTx({ settings: CHOSEN, rows: [], members: [] });
-    await clearStaleNotRequiredRows(tx as never, SEASON, TODAY);
+    await clearStaleNotRequiredRows(tx as never, SEASON, 3, TODAY);
     // Season key first: the rule key is never held while waiting on a confirm.
     expect(calls[0]).toBe("lock:membership-subscription-billing:2026");
     expect(calls[1]).toBe("lock:membership-subscription-liability-rule");
@@ -197,7 +197,7 @@ describe("clearStaleNotRequiredRows (#5190)", () => {
     ];
     const { tx } = makeTx({ settings: CHOSEN, rows, members });
 
-    await expect(clearStaleNotRequiredRows(tx as never, SEASON, TODAY)).resolves.toEqual({
+    await expect(clearStaleNotRequiredRows(tx as never, SEASON, 3, TODAY)).resolves.toEqual({
       clearedCount: 2,
       clearedMemberIds: ["re-billable", "youth"],
     });
@@ -215,7 +215,7 @@ describe("clearStaleNotRequiredRows (#5190)", () => {
       "other-season": "NOT_REQUIRED",
     });
 
-    await expect(clearStaleNotRequiredRows(tx as never, SEASON, TODAY)).resolves.toEqual(NOTHING_CLEARED);
+    await expect(clearStaleNotRequiredRows(tx as never, SEASON, 3, TODAY)).resolves.toEqual(NOTHING_CLEARED);
   });
 
   it("re-asserts the guards at write time, so a claim landing after the read keeps the row", async () => {
@@ -231,7 +231,7 @@ describe("clearStaleNotRequiredRows (#5190)", () => {
       return [member("youth", "BASED_ON_AGE_TIER", "YOUTH")];
     });
 
-    await expect(clearStaleNotRequiredRows(tx as never, SEASON, TODAY)).resolves.toEqual(NOTHING_CLEARED);
+    await expect(clearStaleNotRequiredRows(tx as never, SEASON, 3, TODAY)).resolves.toEqual(NOTHING_CLEARED);
     expect(rows[0]!.status).toBe("NOT_REQUIRED");
   });
 
@@ -283,6 +283,7 @@ describe("findStaleNotRequiredRows: the one selection the preview lists and the 
     await expect(
       findStaleNotRequiredRows(tx as never, {
         seasonYear: SEASON,
+        yearEndMonth: 3,
         settings: { requiredTypeAgeRule: "NOT_CHOSEN", liabilityAgeSource: "NOT_CHOSEN" },
         listSettings: NOT_CHOSEN,
         today: TODAY,
@@ -295,6 +296,7 @@ describe("findStaleNotRequiredRows: the one selection the preview lists and the 
     const { tx } = makeTx({ settings: CHOSEN, ...fixtures() });
     const stale = await findStaleNotRequiredRows(tx as never, {
       seasonYear: SEASON,
+      yearEndMonth: 3,
       settings: CHOSEN as never,
       listSettings: NOT_CHOSEN,
       today: TODAY,
@@ -314,6 +316,7 @@ describe("findStaleNotRequiredRows: the one selection the preview lists and the 
     const { tx } = makeTx({ settings: NOT_CHOSEN, ...fixtures() });
     const stale = await findStaleNotRequiredRows(tx as never, {
       seasonYear: SEASON,
+      yearEndMonth: 3,
       settings: CHOSEN as never,
       listSettings: NOT_CHOSEN,
       today: TODAY,
@@ -360,6 +363,7 @@ describe("findStaleNotRequiredRows: the one selection the preview lists and the 
 
     const stale = await findStaleNotRequiredRows(tx as never, {
       seasonYear: SEASON,
+      yearEndMonth: 3,
       settings: CHOSEN as never,
       listSettings: NOT_CHOSEN,
       today: TODAY,
@@ -376,11 +380,12 @@ describe("findStaleNotRequiredRows: the one selection the preview lists and the 
     const { tx } = makeTx({ settings: CHOSEN, ...fixtures() });
     const previewed = await findStaleNotRequiredRows(tx as never, {
       seasonYear: SEASON,
+      yearEndMonth: 3,
       settings: CHOSEN as never,
       listSettings: CHOSEN as never,
       today: TODAY,
     });
-    const cleared = await clearStaleNotRequiredRows(tx as never, SEASON, TODAY);
+    const cleared = await clearStaleNotRequiredRows(tx as never, SEASON, 3, TODAY);
     expect(cleared.clearedMemberIds).toEqual(previewed.map((stale) => stale.memberId).sort());
     expect(cleared.clearedCount).toBe(previewed.length);
   });

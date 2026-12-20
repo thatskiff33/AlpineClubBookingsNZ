@@ -55,6 +55,7 @@ function owes(input: {
     member: input.member,
     seasonRowStatus: input.row ?? null,
     seasonYear: SEASON,
+    yearEndMonth: 3,
     asOf: TODAY,
     rule: liabilityRuleFor(input.side, input.settings),
     ageTierSettings: tiers,
@@ -110,9 +111,9 @@ describe("liabilityRuleFor (#5190)", () => {
 
 describe("resolveLiabilityAgeTier (#5190)", () => {
   it("ends the season the day before the next one starts", () => {
-    expect(getSeasonEndDate(SEASON).toISOString()).toBe("2027-03-31T00:00:00.000Z");
+    expect(getSeasonEndDate(SEASON, 3).toISOString()).toBe("2027-03-31T00:00:00.000Z");
     // The calendar-day form the SQL filter reads is the same day (INV-SSOT).
-    expect(getSeasonEndCalendarDate(SEASON)).toBe("2027-03-31");
+    expect(getSeasonEndCalendarDate(SEASON, 3)).toBe("2027-03-31");
   });
 
   it.each([
@@ -128,6 +129,7 @@ describe("resolveLiabilityAgeTier (#5190)", () => {
       dateOfBirth: agesUpMidSeason.dateOfBirth,
       storedAgeTier: agesUpMidSeason.ageTier,
       seasonYear: SEASON,
+      yearEndMonth: 3,
       asOf: asOf as CalendarDate,
       ageTierSettings: tiers,
     })).toBe(expected);
@@ -144,6 +146,7 @@ describe("resolveLiabilityAgeTier (#5190)", () => {
       dateOfBirth: agesUpMidSeason.dateOfBirth,
       storedAgeTier: agesUpMidSeason.ageTier,
       seasonYear,
+      yearEndMonth: 3,
       asOf: asOf as CalendarDate,
       ageTierSettings: tiers,
     })).toBe(expected);
@@ -157,6 +160,7 @@ describe("resolveLiabilityAgeTier (#5190)", () => {
         dateOfBirth: null,
         storedAgeTier: "YOUTH",
         seasonYear: SEASON,
+        yearEndMonth: 3,
         asOf: TODAY,
         ageTierSettings: tiers,
       })).toBe("YOUTH");
@@ -261,6 +265,7 @@ describe("resolveMemberSeasonLiability (#5190 PR 3)", () => {
       member: input.member,
       seasonRowStatus: null,
       seasonYear: SEASON,
+      yearEndMonth: 3,
       asOf: TODAY,
       rule: liabilityRuleFor(input.side ?? "access", input.chosen),
       ageTierSettings: input.ageTierSettings ?? tiers,
@@ -304,6 +309,7 @@ describe("resolveMemberSeasonLiability (#5190 PR 3)", () => {
           member,
           seasonRowStatus: null,
           seasonYear: SEASON,
+          yearEndMonth: 3,
           asOf: TODAY,
           rule: liabilityRuleFor(side, chosen),
           ageTierSettings: freeAdultTiers,

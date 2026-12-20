@@ -188,8 +188,9 @@ export async function getAgeTierSettings(): Promise<AgeTierSettingData[]> {
  * one request judge an age tier — and therefore a price band — in a different
  * season from the assignment it wrote.
  *
- * So the reference point arrives as a value. `getSeasonStartDate(seasonYear)` is
- * what to pass, from a season the caller resolved once.
+ * So the reference point arrives as a value. `getSeasonStartDate(seasonYear,
+ * yearEndMonth)` is what to pass, from a season and year-end the caller
+ * resolved once.
  *
  * Reads tier boundaries from the database with a 5-minute cache; falls back to
  * the hard-coded defaults if the database is unavailable.

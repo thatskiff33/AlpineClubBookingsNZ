@@ -81,11 +81,12 @@ export function normalizeYearEndMonth(value: number | null | undefined): number 
  * NO SEASON DERIVATION BELOW DEFAULTS TO THIS (#5259, `INV-SSOT-003`). It is the
  * last value this process resolved, which is March on a process that has
  * resolved nothing, so a derivation that fell back to it answered for the
- * shipped default and looked exactly like an answer for the club. What still
- * reads it says so by name: the season-EDGE accessor below, the admin layout's
- * bounded wait in `financial-year-server.ts`, the adult-member hosting
- * reconciler's writer path, and the finance dashboard's `??` fallbacks in
- * `finance-dashboard-ranges.ts` (whose one caller passes the month).
+ * shipped default and looked exactly like an answer for the club.
+ *
+ * Lint bans calling it in production code (#5604, `eslint.config.mjs`). One
+ * named exception remains, pinned by the source census: the admin
+ * layout's bounded wait in `financial-year-server.ts`, on its timeout and
+ * rejection branches, for admin labels and initial season selections.
  */
 export function getFinancialYearEndMonth(): number {
   return cachedYearEndMonth;
@@ -110,15 +111,6 @@ export function setFinancialYearEndMonth(month: number): void {
  */
 export function seasonStartMonthOf(yearEndMonth: number): number {
   return (normalizeYearEndMonth(yearEndMonth) % 12) + 1;
-}
-
-/**
- * The 1-based calendar month in which the membership season starts, for the
- * club's CONFIGURED year-end. A cache accessor, so it takes no override; every
- * DERIVATION in this module takes one.
- */
-export function getSeasonStartMonth(): number {
-  return seasonStartMonthOf(getFinancialYearEndMonth());
 }
 
 /**
@@ -186,6 +178,18 @@ export function seasonYearOfStoredDate(
 }
 
 /**
+ * A season year with the year-end month it was derived under, as ONE value
+ * (#5604), so a caller that dates the season's start or end cannot take the
+ * month from anywhere else, least of all the process cache.
+ */
+export type ClubSeason = { seasonYear: number; yearEndMonth: number };
+
+/** The {@link ClubSeason} a stored `@db.Date` day falls in, under a resolved year-end. */
+export function clubSeasonOfStoredDateUnder(value: Date, yearEndMonth: number): ClubSeason {
+  return { seasonYear: seasonYearOfStoredDate(value, yearEndMonth), yearEndMonth };
+}
+
+/**
  * THE CLUB'S CURRENT SEASON YEAR. Needs the club's PERSISTED zone
  * (`INV-CONFIG-002`), because "what season is it now" is a club business decision
  * and the container's month is not the club's.
@@ -210,6 +214,15 @@ export function clubSeasonYear(
   yearEndMonth: number,
 ): number {
   return seasonYearOfCalendarDate(clubToday(zone, clock), yearEndMonth);
+}
+
+/** {@link clubSeasonYear} as a {@link ClubSeason}, under a resolved year-end. */
+export function clubCurrentSeasonUnder(
+  zone: ClubTimeZone,
+  clock: ClubClock | undefined,
+  yearEndMonth: number,
+): ClubSeason {
+  return { seasonYear: clubSeasonYear(zone, clock, yearEndMonth), yearEndMonth };
 }
 
 // test seam

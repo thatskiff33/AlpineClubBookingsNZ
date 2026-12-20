@@ -570,7 +570,7 @@ export async function modifyBookingDates({
         // resolves to no config, so the added nights price exactly as they
         // would at a club with no group discount at all.
         groupDiscount: toEditTimeGroupDiscountConfig(groupDiscountSetting),
-        seasonYear,
+        seasonYear, yearEndMonth,
         skipAuthorization: actor.role === "ADMIN",
       });
     } catch (error) {
@@ -1227,7 +1227,7 @@ export async function modifyBookingDates({
     // #2576 §6: arrival and departure changes are a named change class, and moving
     // the nights can take exact-night cover away from another booking on this
     // account. The disposition travels with the actor.
-    await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, {
+    await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth,
       ...hostingCoverageActorOptions({
         // #3232: THE window this booking has just vacated. This seam runs AFTER
         // the write, so without it the dependent fan-out compares against the NEW
@@ -1334,7 +1334,7 @@ export async function modifyBookingDates({
   // #2576 §7/§8: drain the bounded re-evaluation this edit committed, if any, now
   // that the dates really are what the queue row says they are. Best-effort; the
   // cron sweep is the authority on completion.
-  await settleHostingCoverageAfterCommit({ bookingId });
+  await settleHostingCoverageAfterCommit({ bookingId, yearEndMonth });
 
   await dispatchDatePostTransactionSideEffects({
     bookingId,
@@ -1610,8 +1610,8 @@ export async function adminShiftBookingDates({
   const clubTodayDateOnly = await clubTodayDateOnlyInstant();
   // The club's format (#3565), before the transaction for the same reason.
   const format = await clubFormatValues();
-  // #4627: the journal's posting context, before the transaction for the same reason.
-  const journal = await resolveBookingMoneyPostingContext();
+  // #4627/#5604: the journal's posting context and the year-end, before the transaction likewise.
+  const [journal, yearEndMonth] = await Promise.all([resolveBookingMoneyPostingContext(), clubFinancialYearEndMonth()]);
 
   const result = await prisma.$transaction(async (tx) => {
     // Two-tier lock protocol (#1881): this admin date move claims capacity for
@@ -1972,7 +1972,7 @@ export async function adminShiftBookingDates({
     // every other coverage-breaking edit. The real officer id and the exact-state
     // token both travel into the under-lock comparison; dropping either makes the
     // 409 retry impossible or turns an attributable override into a system change.
-    await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, {
+    await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth,
       ...hostingCoverageActorOptions({
         // #3232: THE window this booking has just vacated. This seam runs AFTER
         // the write, so without it the dependent fan-out compares against the NEW
@@ -2092,7 +2092,7 @@ export async function adminShiftBookingDates({
   // #2576 §7/§8. An officer's date shift is never refused, so this is the path on
   // which the escalation actually happens: the shift committed a bounded
   // re-evaluation row, and this opens the urgent incident and notifies the owner.
-  await settleHostingCoverageAfterCommit({ bookingId });
+  await settleHostingCoverageAfterCommit({ bookingId, yearEndMonth });
 
   return {
     booking: result.booking,

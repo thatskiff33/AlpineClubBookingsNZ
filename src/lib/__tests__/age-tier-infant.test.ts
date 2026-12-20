@@ -53,7 +53,7 @@ describe("AGE_TIER_DEFAULTS includes INFANT", () => {
 // ---------------------------------------------------------------------------
 
 describe("computeAgeTierWithSettings — with INFANT tier", () => {
-  const ref2026 = getSeasonStartDate(2026); // April 1, 2026
+  const ref2026 = getSeasonStartDate(2026, 3); // April 1, 2026
 
   it("INFANT: age 0-4", () => {
     // Age 0 (born late 2025)

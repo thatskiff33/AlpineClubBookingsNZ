@@ -1694,8 +1694,8 @@ describe("adult-member hosting on an organiser cancel (#3209)", () => {
     await settleGroupBookingOnOrganiserCancel(ORG_BOOKING, ORGANISER, "1.2.3.4", CLUB_FORMAT_TEST);
 
     expect(mocks.settleHostingCoverageAfterCommit.mock.calls).toEqual([
-      [{ bookingId: "child-1" }],
-      [{ bookingId: "child-2" }],
+      [{ bookingId: "child-1", yearEndMonth: 3 }],
+      [{ bookingId: "child-2", yearEndMonth: 3 }],
     ]);
   });
 
@@ -1761,7 +1761,7 @@ describe("adult-member hosting on an organiser cancel (#3209)", () => {
       2,
     );
     expect(mocks.settleHostingCoverageAfterCommit.mock.calls).toEqual([
-      [{ bookingId: "child-2" }],
+      [{ bookingId: "child-2", yearEndMonth: 3 }],
     ]);
   });
 });

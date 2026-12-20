@@ -78,7 +78,8 @@ import {
   bookingRequestQuoteInputSchema,
   type SchoolChildCounts,
 } from "@/lib/admin-bookings-schemas/requests";
-import { clubSeasonYearOfStoredDate } from "@/lib/financial-year-server";
+import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
+import { seasonYearOfStoredDate } from "@/lib/financial-year";
 import { getCapacityFullNights } from "@/lib/capacity-full-nights";
 import { clubFormatValues } from "@/lib/club-format-server";
 import { isPendingSchoolAdultsWriteEnabled } from "@/lib/pending-school-adults-gate";
@@ -1650,10 +1651,8 @@ export async function holdBookingRequestSlots(input: {
   // The runtime reader rather than `club-time/server`: `src/instrumentation.node.ts`
   // reaches this module through the booking-request cron chain, and `server-only`
   // is a bare throw at import outside the `react-server` condition.
-  const clubTodayDateOnly = dateOnlyInstantOf(
-    clubToday(await readClubTimeZoneOutsideRequest()),
-  );
-  const format = await clubFormatValues(); // the guard's refusal copy (#3566), before the locks
+  const clubTodayDateOnly = dateOnlyInstantOf(clubToday(await readClubTimeZoneOutsideRequest()));
+  const [format, yearEndMonth] = await Promise.all([clubFormatValues(), clubFinancialYearEndMonth()]); // #3566, #5604
 
   const request = await prisma.bookingRequest.findUnique({
     where: { id: input.requestId },
@@ -1815,7 +1814,7 @@ export async function holdBookingRequestSlots(input: {
   // annotation nothing would check that it supplies a night set at all.
   const guestCreates: HeldBookingGuestInput[] = (
     await resolveGuestRateMembershipTypes(prisma, {
-      seasonYear: await clubSeasonYearOfStoredDate(request.checkIn),
+      seasonYear: seasonYearOfStoredDate(request.checkIn, yearEndMonth), yearEndMonth,
       guests: guests.map((guest, index) => {
         const memberId = linkedMembers.get(index);
         return {
@@ -2099,7 +2098,7 @@ export async function holdBookingRequestSlots(input: {
       // records, rolling the hold back — a hold is a capacity-holding booking, so
       // it is the thing the club said it would not take. The hold route answers
       // the officer with the rule that stopped it.
-      await reconcileAdultMemberHostingReviewWithSiblings(held.id, tx);
+      await reconcileAdultMemberHostingReviewWithSiblings(held.id, tx, { yearEndMonth });
 
       await tx.bookingRequest.update({
         where: { id: request.id },
@@ -2126,7 +2125,7 @@ export async function holdBookingRequestSlots(input: {
     // booking that has just RESTORED cover would leave a critical incident standing,
     // or one that removed it would leave the owner un-notified. Best-effort and
     // scoped to this booking's owner; the cron sweep is the authority on completion.
-    await settleHostingCoverageAfterCommit({ bookingId: booking.id });
+    await settleHostingCoverageAfterCommit({ bookingId: booking.id, yearEndMonth });
 
     // MG4-D-b (#2309), AFTER the commit and outside the capacity lock: no
     // provider call may sit inside a booking transaction. The dispatcher is
