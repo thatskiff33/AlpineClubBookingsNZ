@@ -350,6 +350,7 @@ export async function POST(request: NextRequest) {
       seasons: seasonData,
       groupDiscount,
       seasonYear,
+      yearEndMonth,
     });
     const deferredGuestPortionCents = deferredPortion?.totalPriceCents ?? null;
     const availableCreditCents = await getMemberCreditBalance(effectiveMemberId);

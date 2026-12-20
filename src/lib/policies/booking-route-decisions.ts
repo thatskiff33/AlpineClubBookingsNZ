@@ -307,6 +307,8 @@ export async function priceDeferredNonMemberPortion(
     groupDiscount?: GroupDiscountConfig;
     /** The stay's membership season, as the caller resolved it (#5259). */
     seasonYear: number;
+    /** The year-end month the caller resolved `seasonYear` under (#5604). */
+    yearEndMonth: number;
   }
 ): Promise<PriceBreakdown | null> {
   const nonMemberGuests = input.guests.filter((guest) => !guest.isMember);

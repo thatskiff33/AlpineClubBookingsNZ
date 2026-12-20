@@ -1327,6 +1327,7 @@ export async function createConfirmedBooking(input: ConfirmedBookingInput): Prom
           seasons: seasonData,
           groupDiscount,
           seasonYear: seasonYearOfStoredDate(checkIn, input.yearEndMonth),
+          yearEndMonth: input.yearEndMonth,
         });
         if (!childPrice) {
           throw new Error(

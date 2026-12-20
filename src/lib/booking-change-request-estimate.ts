@@ -116,10 +116,8 @@ export async function estimateChangeRequestAddedGuests(
   const nonMembers = addGuests
     .map((guest, index) => ({ guest, index }))
     .filter(({ guest }) => !guest.isMember);
-  const seasonYear = seasonYearOfStoredDate(
-    checkIn,
-    await clubFinancialYearEndMonth(),
-  );
+  const yearEndMonth = await clubFinancialYearEndMonth();
+  const seasonYear = seasonYearOfStoredDate(checkIn, yearEndMonth);
   const lodgeId = booking.lodgeId ?? (await getDefaultLodgeId(prisma));
   const [seasons, groupDiscountSetting, subscriptionLockoutMode] = await Promise.all([
     loadActiveSeasonRates(prisma, lodgeId),
