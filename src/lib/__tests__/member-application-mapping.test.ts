@@ -40,6 +40,7 @@ vi.mock("@/lib/logger", () => ({
 }));
 
 
+import { __setFinancialYearEndMonthForTesting, getFinancialYearEndMonth } from "@/lib/financial-year";
 import {
   buildApprovalMappingPreview,
   buildApprovalMappingPreviewToken,
@@ -322,6 +323,33 @@ describe("computeApprovalMappingOutcomes — family MAP", () => {
     });
     expect(loginableOutcome.persons[1].setParentLink).toBe(false);
     expect(loginableOutcome.persons[1].notes.join(" ")).toContain("left untouched",);
+  });
+
+  it("tiers a mapped dependant at a June club's July season start, not the cached March (#5604)", async () => {
+    // 18 on 30 June 2026: an adult at a 1 July season start, a youth at 1 April's.
+    const previous = getFinancialYearEndMonth();
+    __setFinancialYearEndMonthForTesting(3);
+    try {
+      const target = makeTarget({ id: "m-youth", canLogin: false, ageTier: "YOUTH" });
+      const { persons } = await computeApprovalMappingOutcomes({
+        application: makeApplication({
+          familyMembers: [{ firstName: "Sam", lastName: "Doe", dateOfBirth: "2008-06-30" }],
+        }),
+        decisions: familyDecisions("m-youth"),
+        targetsById: new Map([["m-youth", target]]),
+        loginHolderId: null,
+        seasonYear: 2026,
+        yearEndMonth: 6,
+        actor: FULL_ADMIN,
+        ageTierSettings: DEFAULT_SETTINGS,
+      });
+      expect(persons[1].fieldDiffs.find((diff) => diff.field === "ageTier")).toMatchObject({
+        current: "YOUTH",
+        incoming: "ADULT",
+      });
+    } finally {
+      __setFinancialYearEndMonthForTesting(previous);
+    }
   });
 
   it("blocks the same member mapped to two people (duplicate target)", async () => {
