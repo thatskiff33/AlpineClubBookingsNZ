@@ -43,7 +43,7 @@ home for that explanation and is not repeated here.
   such values from the deployment at runtime, never through `NEXT_PUBLIC_*`
   build arguments. Browser Sentry uses a public no-store endpoint; missing or
   unavailable configuration means no browser reports or replay (#4982).
-- Decided on #2717 (a distinct configurable Xero EXPENSE mapping with a safe
+- Decided on #2717 (a distinct configurable Xero goodwill mapping with a safe
   fallback), generalised in #2720. Those issues hold the narrative, the options
   and the rejected alternatives; this entry holds only the rule.
 
@@ -460,17 +460,16 @@ home for that explanation and is not repeated here.
 - **A Xero line's tax comes from one of four club tax categories, mapped to the
   club's own Xero tax rates, never a code in the source** (#5209, owner,
   17 Nov 2026): Sales tax on income, Sales tax on expenses, Exempt and
-  Zero rated (`xero-tax-categories.ts`). `xeroCategoryLineTax` in
-  `xero-tax-rendering.ts` renders all four; `resolveXeroCategoryLineTax`
-  resolves one for a document's anchor.
+  Zero rated (`xero-tax-categories.ts`). `xeroCategoryLineTax` renders all
+  four; `resolveXeroCategoryLineTax` resolves one per document anchor.
 - **Sales tax on income is `INV-CONFIG-007`'s dated schedule**, never stored
   again: the mapping enum has no income value. The other three are undated
   `XeroTaxCategoryMapping` rows, each stamped with the organisation it was
   chosen in; another's row reads as unmapped.
 - **An unregistered period renders no tax type in any category.** In a
   registered one, a line whose category is unmapped, mapped in another
-  organisation or to a rate failing `xeroTaxCategoryRateFault` (the writer's
-  test), or whose rates cannot be read, throws
+  organisation or to a rate failing `xeroTaxCategoryRateFault`, or whose
+  rates cannot be read, throws
   `XeroTaxCategoryUnavailableError` before any provider write, with no
   fallback code.
 - **Sends read cached rates up to 15 minutes old** (owner, #5375), so one
@@ -488,7 +487,44 @@ home for that explanation and is not repeated here.
   with another role (owner, 21 Nov 2026); settings refuse it before Exempt,
   and Exempt cleared under it (`xero-opening-credits-exempt-guards.ts`).
   Registration is allowed (owner, 22 Nov 2026); the health check warns, by
-  today's date, and reports a stored shared account (#5391).
+  today's date, and reports a stored shared account (#5391). Goodwill on an
+  expense account: `INV-CONFIG-010`.
+
+## INV-CONFIG-010
+
+**Related:** **`INV-CONFIG-008`** (the categories), **`INV-INT-021`** (the
+mapping), **`INV-LOCK-004`**.
+
+- **Goodwill & Write-Offs takes an income or an expense account** (#5917;
+  owner, 20 Dec 2026, replacing the 10 Aug 2026 expense-only rule). A goodwill
+  line on an account the club's Xero chart classes `EXPENSE` carries Sales tax
+  on expenses; an income account keeps sales tax on income. `codeMintLine`
+  decides for a grant's own note and a legacy grant's share of a remainder
+  note, whichever mapping supplied the account, goodwill's or its
+  `hutFeeRefunds` fallback. A line whose account comes from an item is
+  unchanged; refund lines are out of scope.
+- **The class comes from the chart, never a guess** (`readFreshChartOfAccounts`),
+  outside any transaction and before the first provider write. A code the
+  chart cannot class fails the operation, which an officer retries from Xero
+  Operations. The send refuses a chart or category code judged in another
+  organisation. An untaxed note reads no chart. A failed read of the goodwill
+  mapping, or of its fallback, fails the send.
+- **The tax resolves like the Exempt line's** (`resolveXeroCategoryLineTax`):
+  an unresolved line is refused, categories never merge, and an unconfigured
+  club's note is byte-identical. A category Xero cannot carry holds the
+  operation in the queue; on a card booking the invoice operation fails
+  instead.
+- **Set up unbroken, as Exempt is.** While registered now or later, the mapping
+  save refuses to leave the line, judged after the save with its fallback, on
+  an expense account without a usable Sales tax on expenses rate, or on an
+  account the chart cannot class. Clearing that category is refused while the
+  line needs it, over health's reach; the import warns. Health warns when the
+  line cannot be coded.
+- Proven by `goodwill-write-off-account.test.ts`,
+  `xero-admin-grant-credit-note.test.ts`, `xero-tax-health.test.ts`,
+  `xero-tax-category-write.test.ts`,
+  `config-transfer-xero-goodwill-expense.test.ts` and the account-mappings
+  `route.test.ts`.
 
 ## INV-CONFIG-009
 

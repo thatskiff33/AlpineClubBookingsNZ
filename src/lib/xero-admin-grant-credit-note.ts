@@ -7,14 +7,15 @@ import { CreditNote } from "xero-node";
 import { ADMIN_GRANT_CREDIT_NOTE_ROLE } from "@/lib/admin-grant-credit-note";
 import { buildAdminGrantCreditNotePayload, type AdminGrantCreditNotePayload } from "@/lib/admin-grant-credit-note-payload";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
-import { resolveXeroTaxRendering } from "@/lib/xero-tax-anchors";
 import { prisma } from "@/lib/prisma";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
-import { codeMintLine, mintLineItems } from "@/lib/xero-applied-credit-mint-accounts";
+import { MINT_LINE_CATEGORY_KEYS, mintLineItems } from "@/lib/xero-applied-credit-mint-accounts";
 import { findOrCreateXeroContact, retryXeroWriteWithContactRepair } from "@/lib/xero-contacts";
 import { getResolvedAccountMappingWithFallback } from "@/lib/xero-mappings";
+import { assertMintLinesSentToJudgedOrganisation, resolveMintLines } from "@/lib/xero-mint-line-resolution";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 import { xeroDocumentDateForClubToday } from "@/lib/xero-provider-dates";
+import { xeroOutboxWaitOf } from "@/lib/xero-tax-category-hold";
 import { completeXeroSyncOperation, failXeroSyncOperation, upsertXeroObjectLink } from "@/lib/xero-sync";
 
 /**
@@ -115,11 +116,6 @@ export async function createAdminGrantCreditNote(input: {
       throw new Error("Admin grant credit note has no idempotency key.");
     }
 
-    // The member the credit belongs to now, not an id frozen when it was approved.
-    const contactId = await findOrCreateXeroContact(credit.memberId, {
-      createdByMemberId: operation.createdByMemberId ?? undefined,
-    });
-
     const existing = await prisma.xeroObjectLink.findFirst({
       where: {
         localModel: "MemberCredit",
@@ -136,11 +132,28 @@ export async function createAdminGrantCreditNote(input: {
       return;
     }
 
-    const mapping = await getResolvedAccountMappingWithFallback(payload.mappingKey);
+    // #5917: a goodwill mapping that could not be read fails, as the remainder
+    // note's does, rather than falling back to the refund account's income code.
+    const mapping = await getResolvedAccountMappingWithFallback(payload.mappingKey, prisma, {
+      throwOnReadError: MINT_LINE_CATEGORY_KEYS.has(payload.mappingKey),
+    });
     const description = `Account credit granted: ${credit.description}`;
     // #4632: a grant has no charge behind it, so its anchor is its operation's creation.
-    const taxRendering = await resolveXeroTaxRendering({ kind: "xero-operation", operationId: syncOperation.id });
-    const lineItems = mintLineItems([codeMintLine(mapping, payload.amountCents)], description, taxRendering);
+    // #5917: before the contact lookup, which can create a Xero contact, so a
+    // goodwill line on an expense account whose tax Xero cannot carry, or whose
+    // account the chart cannot class, is refused with nothing written.
+    const lines = await resolveMintLines({ kind: "xero-operation", operationId: syncOperation.id }, [
+      { mappingKey: payload.mappingKey, mapping, amountCents: payload.amountCents },
+    ]);
+    const { taxRendering } = lines;
+    const lineItems = mintLineItems(lines.codings, description, taxRendering, lines.categoryTaxes);
+    const { xero, tenantId } = await getAuthenticatedXeroClient();
+    // #5368: a reconnect since a category's code was judged sends nothing.
+    assertMintLinesSentToJudgedOrganisation(lines, tenantId);
+    // The member the credit belongs to now, not an id frozen when it was approved.
+    const contactId = await findOrCreateXeroContact(credit.memberId, {
+      createdByMemberId: operation.createdByMemberId ?? undefined,
+    });
     const noteDate = xeroDocumentDateForClubToday(await readClubTimeZoneOutsideRequest());
     const reference = `Admin credit ${credit.id.slice(0, 8)}`;
     const buildCreditNote = (resolvedContactId: string): CreditNote => ({
@@ -153,7 +166,6 @@ export async function createAdminGrantCreditNote(input: {
       status: CreditNote.StatusEnum.AUTHORISED,
     });
 
-    const { xero, tenantId } = await getAuthenticatedXeroClient();
     const response = await retryXeroWriteWithContactRepair({
       memberId: credit.memberId,
       currentContactId: contactId,
@@ -199,6 +211,12 @@ export async function createAdminGrantCreditNote(input: {
       created.creditNoteNumber ?? null,
     );
   } catch (error) {
+    // #5917: a wait the outbox recognises, such as a tax category Xero cannot
+    // carry yet, leaves the row RUNNING under its claim, so the outbox gives it
+    // back to PENDING and asks again on its recheck (`xeroOutboxWaitOf`), as it
+    // does an applied-credit allocation's. Nothing was sent: the refusals come
+    // before the first provider write.
+    if (xeroOutboxWaitOf(error)) throw error;
     await failXeroSyncOperation(syncOperation, error);
     throw error;
   }

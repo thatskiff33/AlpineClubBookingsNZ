@@ -10,6 +10,7 @@ import {
 } from "@/lib/xero-account-mapping-keys";
 import { readStoredChartOfAccounts, type XeroAccount } from "@/lib/xero-admin-cache";
 import { isConnectedTenant, readXeroConnection } from "@/lib/xero-connection";
+import { goodwillImportWarning } from "@/lib/xero-goodwill-expense-guards";
 import { openingCreditsImportFindings } from "@/lib/xero-opening-credits-exempt-guards";
 
 /**
@@ -102,8 +103,10 @@ export function changedCodeRefusals(
 /**
  * The Account Mapping screen's rules applied to a configuration import, which
  * writes the same rows: each set or changed code against the connected
- * organisation's chart (`changedCodeRefusals`), and the Opening Credits rules
- * (#4988, `openingCreditsImportFindings`). An error blocks the apply.
+ * organisation's chart (`changedCodeRefusals`), the Opening Credits rules
+ * (#4988, `openingCreditsImportFindings`), and the goodwill line's Sales tax
+ * on expenses warning (#5917, `goodwillImportWarning`). An error blocks the
+ * apply; a warning does not.
  *
  * The chart is the stored one of the organisation connected HERE, read through
  * the plan's own client so the in-lock re-plan stays on its transaction
@@ -111,8 +114,10 @@ export function changedCodeRefusals(
  */
 export async function accountMappingImportFindings(
   db: Parameters<typeof openingCreditsImportFindings>[0] & Parameters<typeof readStoredChartOfAccounts>[0],
-  storedRows: Iterable<MappingCodeRow>,
+  storedRows: Iterable<MappingCodeRow & { itemCode?: string | null }>,
   after: ReadonlyMap<string, string | null>,
+  /** The item codes as the apply leaves them, where it writes one; the goodwill line reads them (#5917). */
+  itemCodesAfter: ReadonlyMap<string, string | null> = new Map(),
 ): Promise<{ errors: string[]; warnings: string[] }> {
   const stored = [...storedRows];
   const errors: string[] = [];
@@ -124,5 +129,6 @@ export async function accountMappingImportFindings(
   }
   const openingCredits = await openingCreditsImportFindings(db, stored, after);
   if (openingCredits.error) errors.push(openingCredits.error);
-  return { errors, warnings: openingCredits.warning ? [openingCredits.warning] : [] };
+  const goodwill = await goodwillImportWarning(db, stored, after, itemCodesAfter);
+  return { errors, warnings: [openingCredits.warning, goodwill].filter((warning): warning is string => warning !== null) };
 }
