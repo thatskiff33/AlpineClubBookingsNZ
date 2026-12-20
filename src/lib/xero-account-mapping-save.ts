@@ -1,8 +1,7 @@
 import { acquireConfigImportLock } from "@/lib/config-transfer-lock";
 import { isTransactionContention } from "@/lib/prisma-errors";
 import { prisma } from "@/lib/prisma";
-import { normalizeXeroAccountClass } from "@/lib/xero-account-class";
-import { normalizeMappingCode, type AccountMappingKey } from "@/lib/xero-account-mapping-keys";
+import { MAPPING_LABELS, normalizeMappingCode, type AccountMappingKey } from "@/lib/xero-account-mapping-keys";
 import {
   XERO_CHART_UNAVAILABLE_FOR_SAVE,
   changedCodeRefusals,
@@ -10,6 +9,7 @@ import {
   type MappingWriteChart,
 } from "@/lib/xero-account-mapping-write-checks";
 import { readStoredChartOfAccounts, type XeroAccount } from "@/lib/xero-admin-cache";
+import { expenseChartAccountNamed } from "@/lib/xero-chart-account-class";
 import { fetchChartOfAccountsFromXero } from "@/lib/xero-chart-of-accounts-fetch";
 import { isConnectedTenant, readXeroConnection } from "@/lib/xero-connection";
 import logger from "@/lib/logger";
@@ -18,6 +18,7 @@ import {
   rateRefusedOnExpenses,
   readRefundableTaxTypes,
 } from "@/lib/xero-refund-expense-tax";
+import { readCategoryPrerequisiteProblem } from "@/lib/xero-tax-category-prerequisite-read";
 import { readXeroTaxRates } from "@/lib/xero-tax-rates";
 import {
   openingCreditsMappingSaveRefusal,
@@ -40,6 +41,10 @@ import {
  * - Hut Fee Refunds set or changed to an expense account while Xero says a tax
  *   code a refund note can still carry cannot be used on expenses
  *   (`readRefundableTaxTypes`; 503 when the rates cannot be read);
+ * - Goodwill & Write-Offs set or changed to an expense account while the club
+ *   is, or is scheduled to be, GST-registered and the Sales tax on expenses
+ *   tax category has no usable rate (#5917, `goodwillExpenseTaxRefusal`; 503
+ *   when the rates cannot be read);
  * - Opening Credits sharing its account with another mapped role, or being
  *   mapped without the Exempt tax category (`openingCreditsMappingSaveRefusal`).
  *
@@ -55,7 +60,7 @@ import {
  *
  * WHAT RUNS WHERE (`INV-LOCK-004`). The first pass runs before the transaction
  * opens, because it may ask Xero for the chart of accounts and for tax rates
- * (the refund account's and the Exempt prerequisite's). Inside the lock only pure rules
+ * (the refund account's, and the Exempt and Sales tax on expenses prerequisites'). Inside the lock only pure rules
  * run, over the re-read rows:
  *
  * - the shared-account rule again, on the rows as they are now;
@@ -135,8 +140,7 @@ async function hutFeeRefundsTaxRefusal(
   accounts: readonly XeroAccount[] | null,
 ): Promise<XeroAccountMappingSaveResult | null> {
   const code = changed.find((entry) => entry.key === "hutFeeRefunds")?.code;
-  const account = code ? accounts?.find((row) => normalizeMappingCode(row.code) === code) : undefined;
-  if (!account || normalizeXeroAccountClass(account.class) !== "EXPENSE") return null;
+  if (!code || !accounts || !expenseChartAccountNamed(accounts, code)) return null;
   const taxTypes = await readRefundableTaxTypes();
   if (taxTypes.length === 0) return null;
   let rates;
@@ -147,6 +151,36 @@ async function hutFeeRefundsTaxRefusal(
   }
   const rate = rateRefusedOnExpenses(taxTypes, rates);
   return rate ? { ok: false, status: 409, key: "hutFeeRefunds", error: hutFeeRefundsExpenseSaveRefusal(rate) } : null;
+}
+
+const GOODWILL_EXPENSE_NEEDS_CATEGORY = `${MAPPING_LABELS.goodwillWriteOffs} on an expense account needs the Sales tax on expenses tax category.`;
+
+/**
+ * Goodwill & Write-Offs set to an expense account its line's tax cannot yet be
+ * sent on (#5917; owner, 20 Dec 2026): the refusal, or null. A goodwill line on
+ * an expense account carries the Sales tax on expenses category
+ * (`codeMintLine`), so while a registered period is in force or scheduled that
+ * category must be mapped to a rate Xero allows on expenses, as the Opening
+ * Credits account needs Exempt (`readCategoryPrerequisiteProblem`). 503 when
+ * Xero's rates could not be read or Xero was reconnected meanwhile, 409
+ * otherwise. Asked only when the save sets or changes that code and the chart
+ * shows an expense account: the screen sends every key on every save, and a
+ * club that mapped goodwill earlier must still be able to save its others.
+ */
+async function goodwillExpenseTaxRefusal(
+  changed: readonly { key: AccountMappingKey; code: string }[],
+  accounts: readonly XeroAccount[] | null,
+): Promise<XeroAccountMappingSaveResult | null> {
+  const code = changed.find((entry) => entry.key === "goodwillWriteOffs")?.code;
+  if (!code || !accounts || !expenseChartAccountNamed(accounts, code)) return null;
+  const { problem, ratesUnreadable } = await readCategoryPrerequisiteProblem("SALES_TAX_ON_EXPENSES");
+  if (problem === null) return null;
+  return {
+    ok: false,
+    status: ratesUnreadable ? 503 : 409,
+    key: "goodwillWriteOffs",
+    error: `${GOODWILL_EXPENSE_NEEDS_CATEGORY} ${problem} ${NOTHING_SAVED}`,
+  };
 }
 
 export async function saveXeroAccountMappings(
@@ -176,7 +210,7 @@ export async function saveXeroAccountMappings(
       }
     }
   }
-  const taxRefusal = await hutFeeRefundsTaxRefusal(changed, accounts);
+  const taxRefusal = (await hutFeeRefundsTaxRefusal(changed, accounts)) ?? (await goodwillExpenseTaxRefusal(changed, accounts));
   if (taxRefusal) return taxRefusal;
 
   // #4988: Opening Credits never shares its account with another mapped role

@@ -23,8 +23,7 @@ export type MappingAccountFilter = {
   /**
    * The Xero account CLASS. Class, not type — type has four separate
    * expense-class values and the single field meaning "this is an expense
-   * account" is the class. Goodwill is `EXPENSE` because goodwill is a cost the
-   * club chose to bear, not a reduction of what it billed (owner, 10 Aug 2026).
+   * account" is the class.
    */
   readonly accountClass: XeroAccountClass;
   /**
@@ -126,12 +125,19 @@ export const XERO_ACCOUNT_MAPPING_DEFINITIONS = [
     key: "goodwillWriteOffs",
     label: "Goodwill & Write-Offs",
     description:
-      "Expense account for discretionary goodwill — account credit an admin granted, spent on a booking. Keeping it separate from refunds lets the accounts show what the club billed and what it chose not to collect, instead of netting the two together. Credit a member had already paid for is not goodwill and still posts to the refund account.",
-    // The WHOLE expense class, with no type narrowing. On the standard New
+      "Account for discretionary goodwill — account credit an admin granted, spent on a booking. Choose a revenue account to show goodwill as a reduction of income, or an expense account to show it as a cost the club chose to bear. Keeping it separate from refunds lets the accounts show what the club billed and what it chose not to collect, instead of netting the two together. On an expense account the goodwill line is sent with the tax rate mapped to the Sales tax on expenses tax category, so a GST-registered club maps that category first. Credit a member had already paid for is not goodwill and still posts to the refund account.",
+    // #5917 (owner, 20 Dec 2026, replacing the 10 Aug 2026 expense-only rule):
+    // income or expense, as `hutFeeRefunds` takes (#5235). The revenue entry
+    // takes every income type, as the other revenue mappings do. The expense
+    // entry is the WHOLE class, with no type narrowing: on the standard New
     // Zealand chart the range a treasurer puts write-offs in is typed
-    // OVERHEADS, so narrowing to type EXPENSE would render an empty picker and
-    // leave the club on the fallback for ever.
-    accepts: [{ accountClass: "EXPENSE" }],
+    // OVERHEADS, so narrowing to type EXPENSE would render an empty picker.
+    // A goodwill line on an expense account carries the Sales tax on expenses
+    // category (`codeMintLine`, `INV-CONFIG-008`).
+    accepts: [
+      { accountClass: "REVENUE", accountTypes: INCOME_ACCOUNT_TYPES },
+      { accountClass: "EXPENSE" },
+    ],
     defaultCode: null,
     fallbackKey: "hutFeeRefunds",
     unsetEntriesLabel: "goodwill entries",
@@ -197,7 +203,7 @@ export const XERO_ACCOUNT_MAPPING_DEFINITIONS = [
     label: "Stripe Fees",
     description: "Expense account for Stripe transaction fees (optional)",
     // The WHOLE expense class (owner decision, 29 Nov 2026, #5567), as
-    // `goodwillWriteOffs` has it and for the same reason: charts type the
+    // `goodwillWriteOffs`'s expense entry has it and for the same reason: charts type the
     // account a club books card fees to, such as Bank Fees, as OVERHEADS.
     accepts: [{ accountClass: "EXPENSE" }],
     defaultCode: null,

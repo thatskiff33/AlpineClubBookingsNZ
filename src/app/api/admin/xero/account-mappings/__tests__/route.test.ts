@@ -210,10 +210,10 @@ describe("Hut Fee Refunds takes a revenue or an expense account (#5235)", () => 
   });
 
   it("names every refused mapping when one save carries several", async () => {
-    const { status, error } = await save({ hutFeeRefunds: { code: "606" }, goodwillWriteOffs: { code: "200" } });
+    const { status, error } = await save({ hutFeeRefunds: { code: "606" }, goodwillWriteOffs: { code: "820" } });
     expect(status).toBe(400);
     expect(error).toContain("Hut Fee Refunds needs a revenue or expense account");
-    expect(error).toContain("Goodwill & Write-Offs needs an expense account");
+    expect(error).toContain("Goodwill & Write-Offs needs a revenue or expense account");
   });
 
   it("judges against the fresh stored chart without asking Xero", async () => {
@@ -393,5 +393,85 @@ describe("Hut Fee Refunds on an expense account Xero's tax code cannot sit on (#
     store({ hutFeesIncome: "200", hutFeeRefunds: "200" });
     expect((await save({ hutFeeRefunds: { code: "429" } })).status).toBe(200);
     expect(h.rates).not.toHaveBeenCalled();
+  });
+});
+
+describe("Goodwill & Write-Offs takes a revenue or an expense account; an expense one needs Sales tax on expenses (#5917)", () => {
+  const OUTPUT2 = { taxType: "OUTPUT2", name: "15% GST on Income", rateBasisPoints: 1500, active: true, revenue: true, expenses: false };
+  const INPUT2 = { taxType: "INPUT2", name: "15% GST on Expenses", rateBasisPoints: 1500, active: true, revenue: false, expenses: true };
+  const REGISTERED: ClubTaxSchedule = [CLUB_TAX_SETTINGS_DEFAULTS];
+  const NEEDS_EXPENSES =
+    "Goodwill & Write-Offs on an expense account needs the Sales tax on expenses tax category. The club is, or is scheduled to be, GST-registered: map the Sales tax on expenses tax category on the Xero setup screen first. No account mapping was saved.";
+  const mapExpenses = (taxType: string) =>
+    h.prisma.xeroTaxCategoryMapping.findMany.mockResolvedValue([
+      { category: "SALES_TAX_ON_EXPENSES", taxType, xeroTenantId: "tenant-1" },
+    ] as never);
+
+  beforeEach(() => {
+    h.schedule.mockResolvedValue(REGISTERED);
+    h.rates.mockResolvedValue([OUTPUT2, INPUT2]);
+    h.prisma.xeroTaxCategoryMapping.findMany.mockResolvedValue([]);
+  });
+
+  it("MUTATION: refuses an expense goodwill account with a 409 on that row while Sales tax on expenses is unmapped, before any write", async () => {
+    const { status, error, key } = await save({ goodwillWriteOffs: { code: "429" } });
+    expect(status).toBe(409);
+    expect(key).toBe("goodwillWriteOffs");
+    expect(error).toBe(NEEDS_EXPENSES);
+    expect(h.upsert).not.toHaveBeenCalled();
+  });
+
+  it("accepts it once Sales tax on expenses is mapped to a rate Xero allows on expenses, checked against fresh rates", async () => {
+    mapExpenses("INPUT2");
+    expect((await save({ goodwillWriteOffs: { code: "429" } })).status).toBe(200);
+    expect(storedCode("goodwillWriteOffs")).toBe("429");
+    expect(h.rates).toHaveBeenCalledWith({ tenantId: "tenant-1" }, { fresh: true });
+  });
+
+  it("refuses a mapped rate Xero will not use on expenses", async () => {
+    mapExpenses("OUTPUT2");
+    const { status, error } = await save({ goodwillWriteOffs: { code: "429" } });
+    expect(status).toBe(409);
+    expect(error).toBe(
+      "Goodwill & Write-Offs on an expense account needs the Sales tax on expenses tax category. Sales tax on expenses: Xero's tax rate OUTPUT2 (15% GST on Income) cannot be used on expenses. No account mapping was saved.",
+    );
+  });
+
+  it("answers 503 when Xero's rates cannot be read, and writes nothing", async () => {
+    mapExpenses("INPUT2");
+    h.rates.mockRejectedValue(new Error("Xero down"));
+    const { status, error } = await save({ goodwillWriteOffs: { code: "429" } });
+    expect(status).toBe(503);
+    expect(error).toMatch(/could not be read, so the Sales tax on expenses tax category cannot be checked/);
+    expect(h.upsert).not.toHaveBeenCalled();
+  });
+
+  it("refuses it while a registration is only scheduled", async () => {
+    h.schedule.mockResolvedValue([...NOT_REGISTERED, { ...CLUB_TAX_SETTINGS_DEFAULTS, effectiveFrom: requireCalendarDate("2026-10-01") }]);
+    expect((await save({ goodwillWriteOffs: { code: "429" } })).status).toBe(409);
+  });
+
+  it("asks nothing of the category for a club never registered, an unchanged code, or an income account", async () => {
+    h.schedule.mockResolvedValue(NOT_REGISTERED);
+    expect((await save({ goodwillWriteOffs: { code: "429" } })).status).toBe(200);
+    h.schedule.mockResolvedValue(REGISTERED);
+    // Saved before the club registered: the screen sends every key, and the others must still save.
+    expect((await save({ goodwillWriteOffs: { code: "429" }, stripeFees: { code: "404" } })).status).toBe(200);
+    expect(h.rates).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: accepts a revenue account, which goodwill could not take before #5917, asking nothing of the category", async () => {
+    const { status } = await save({ goodwillWriteOffs: { code: "200" } });
+    expect(status).toBe(200);
+    expect(storedCode("goodwillWriteOffs")).toBe("200");
+    expect(h.prisma.xeroTaxCategoryMapping.findMany).not.toHaveBeenCalled();
+  });
+
+  it("still refuses an account of another class, and saves nothing", async () => {
+    const { status, error, key } = await save({ goodwillWriteOffs: { code: "606" } });
+    expect(status).toBe(400);
+    expect(key).toBe("goodwillWriteOffs");
+    expect(error).toContain("Goodwill & Write-Offs needs a revenue or expense account");
+    expect(h.upsert).not.toHaveBeenCalled();
   });
 });
