@@ -21,6 +21,7 @@ import { decodeRawRows } from "@/lib/raw-sql-rows";
 import { z } from "zod";
 import { formatCents } from "@/lib/utils";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 /**
  * #4042 (`INV-PAY-124`): THE HAND-BACK AN ORGANISER'S INTERNET BANKING GROUP
@@ -208,7 +209,7 @@ async function joinersOwed(
       cents: input.plan.get(input.claimedChildId) ?? 0,
     });
   }
-  return new Map([...owed].sort(([a], [b]) => a.localeCompare(b)));
+  return new Map([...owed].sort(([a], [b]) => compareOrdinal(a, b)));
 }
 
 type AlertRecord = Pick<GroupOrganiserHandBackShares, "alertSentAt" | "alertClaimedAt" | "alertUndeliveredCount">;

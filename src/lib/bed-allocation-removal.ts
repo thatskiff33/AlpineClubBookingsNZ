@@ -16,6 +16,7 @@ import {
   BED_ALLOCATION_REMOVAL_CATEGORIES,
   MAX_BED_ALLOCATION_REMOVAL_WINDOW_NIGHTS,
 } from "@/lib/admin-bookings-schemas/beds";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 export const BED_ALLOCATION_REMOVAL_DIGEST_VERSION = "v1" as const;
 const MAX_AUDIT_IDENTITIES = 50;
@@ -294,7 +295,7 @@ function digestPreviewState(input: {
   approvedRows: RemovalRow[];
   causalSiblings: RemovalRow[];
 }): string {
-  const byId = (a: RemovalRow, b: RemovalRow) => a.id.localeCompare(b.id);
+  const byId = (a: RemovalRow, b: RemovalRow) => compareOrdinal(a.id, b.id);
   const canonical = {
     scope: canonicalScope(input.request.scope),
     categories: [...input.request.categories].sort(),
@@ -437,7 +438,7 @@ async function loadPreviewState(
         ]),
     ).entries(),
   ]
-    .sort(([left], [right]) => left.localeCompare(right))
+    .sort(([left], [right]) => compareOrdinal(left, right))
     .map(([, key]) => key);
   const siblingCandidates = [];
   for (const primaryKeyChunk of chunkValues(primaryKeys)) {
@@ -454,7 +455,7 @@ async function loadPreviewState(
   }
   const causalSiblings = siblingCandidates
     .filter((row) => !selectedIds.has(row.id))
-    .sort((left, right) => left.id.localeCompare(right.id));
+    .sort((left, right) => compareOrdinal(left.id, right.id));
 
   const approvedIdsByBooking = new Map<string, Set<string>>();
   for (const row of approvedRows) {
@@ -746,7 +747,7 @@ export async function applyBedAllocationRemoval(input: {
       const searchableBookingIds = promotedBookingIds.slice(0, 30);
       const promotionIdentitySummary = authoritative.causalSiblings
         .slice()
-        .sort((a, b) => a.id.localeCompare(b.id))
+        .sort((a, b) => compareOrdinal(a.id, b.id))
         .slice(0, MAX_AUDIT_IDENTITIES)
         .map((sibling) => ({
           allocationId: sibling.id,

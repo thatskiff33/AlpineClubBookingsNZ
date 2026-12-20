@@ -33,6 +33,7 @@ import {
   formatClubWeekdayDate,
   type ClubDateFormat,
 } from "@/lib/club-time";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 export interface MyBookingItem {
   id: string;
@@ -190,7 +191,7 @@ export function MyBookingsList({ bookings }: { bookings: MyBookingItem[] }) {
           calendarDateOfSerialisedDbDate(a.checkIn),
           calendarDateOfSerialisedDbDate(b.checkIn),
         ) * direction;
-      return byDate !== 0 ? byDate : a.id.localeCompare(b.id);
+      return byDate !== 0 ? byDate : compareOrdinal(a.id, b.id);
     });
   }, [bookings, statusFilter, sortDir]);
 

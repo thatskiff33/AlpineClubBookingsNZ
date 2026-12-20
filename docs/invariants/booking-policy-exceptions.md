@@ -540,7 +540,8 @@ invariants hold in addition to every #2365/#2524/#2525 invariant above:
   The party comparator is total, so a tie can never fall back to input order.
 
   **Pin:** `identity-ordering-census.test.ts` refuses a bare `localeCompare` or a
-  hand-rolled comparator in any identity module, and
+  hand-rolled comparator in any identity module, or a `localeCompare` on an
+  id or key anywhere in `src` outside its short reader-facing list (#5691); and
   `booking-exception-requests.test.ts` pins the digest of a party that orders
   differently under the two comparators.
 

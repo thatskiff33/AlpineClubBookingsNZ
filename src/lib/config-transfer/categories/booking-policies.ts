@@ -27,6 +27,7 @@ import {
 } from "./lodge-config";
 import { asStr, RowValidator, type Valid } from "../values";
 import { formatDateOnly } from "@/lib/date-only";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 // Unlike the other upsert-only config-transfer entities, minimum-stay policy is
 // a complete replace-set. A header-only file intentionally clears the set, and
@@ -337,7 +338,7 @@ function parsePolicies(
       },
     });
   });
-  return parsed.sort((a, b) => a.key.localeCompare(b.key));
+  return parsed.sort((a, b) => compareOrdinal(a.key, b.key));
 }
 
 export const bookingPoliciesExporter: CategoryExporter = {
@@ -417,7 +418,7 @@ async function planBookingPolicies(ctx: PlanContext): Promise<CategoryPlanResult
   }
   const parsedKeys = new Set(parsed.map((policy) => policy.key));
 
-  for (const policy of [...current.byKey.values()].sort((a, b) => a.id.localeCompare(b.id))) {
+  for (const policy of [...current.byKey.values()].sort((a, b) => compareOrdinal(a.id, b.id))) {
     fingerprintParts.push(
       `minimum-stay-policy:${policy.id}:${policy.version}:${hashRow([...DATA_FIELDS, "name", "lodgeId"], policy)}`,
     );
@@ -449,8 +450,14 @@ async function planBookingPolicies(ctx: PlanContext): Promise<CategoryPlanResult
   // Grouped by entity first: the two entities share a scope vocabulary, so a
   // plain key sort would interleave "club-wide" (a hosting row) with
   // "club-wide / Winter Saturday" (a minimum-stay row) and read as one list.
+  // Keys are club-chosen names an admin reads in the preview, so they sort
+  // locale-aware; the ordinal tie-break only settles keys the locale calls equal.
+  // The fingerprint does not depend on this order (it uses fingerprintParts).
   items.sort(
-    (a, b) => a.entity.localeCompare(b.entity) || a.key.localeCompare(b.key),
+    (a, b) =>
+      a.entity.localeCompare(b.entity) ||
+      a.key.localeCompare(b.key) ||
+      compareOrdinal(a.key, b.key),
   );
   return { items, warnings, errors, fingerprintParts };
 }

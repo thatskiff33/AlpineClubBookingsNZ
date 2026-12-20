@@ -11,6 +11,7 @@ import {
 } from "@/lib/member-merge-booking-lock";
 import { ApiError } from "@/lib/api-error";
 import type { HostingCoverageReevaluationInput } from "@/lib/adult-member-hosting-coverage-queue";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 type ParticipantDb = Pick<PrismaClient, "booking" | "member" | "$executeRaw">;
 type LifecycleTargetDb = Pick<PrismaClient, "$executeRaw">;
@@ -221,7 +222,7 @@ function sortedSources(
     );
   }
   return [...unique.values()].sort((a, b) =>
-    a.bookingId.localeCompare(b.bookingId),
+    compareOrdinal(a.bookingId, b.bookingId),
   );
 }
 
