@@ -29,6 +29,9 @@ const NARRATIVE_BANNER_STATES = new Set<BookingNarrativeState>([
 
 /** The states that describe the owner's money, so a viewer kept from it reads them neutrally. */
 const OWNER_MONEY_NARRATIVE_STATES = new Set<BookingNarrativeState>([
+  "payable",
+  "expired_payable",
+  "nothing_to_pay",
   "paid",
   "balance_owing",
   "organiser_pays",
@@ -93,7 +96,9 @@ export function BookingStatusBanners({
   // the banner is left out.
   const neutralFinancialNarrative =
     !viewer.canSeeOwnerCredit && OWNER_MONEY_NARRATIVE_STATES.has(bookingNarrative.state);
-  const stayConfirmed = narrativeStayConfirmed(booking.status) && bookingNarrative.state !== "organiser_pays";
+  const showNarrative = neutralFinancialNarrative
+    ? narrativeStayConfirmed(history.narrativeStatus) && bookingNarrative.state !== "organiser_pays"
+    : NARRATIVE_BANNER_STATES.has(bookingNarrative.state);
   const { paymentRequiredDescription } = messages;
   return (
     <>
@@ -132,7 +137,7 @@ export function BookingStatusBanners({
         </div>
       ) : null}
 
-      {NARRATIVE_BANNER_STATES.has(bookingNarrative.state) && (!neutralFinancialNarrative || stayConfirmed) ? (
+      {showNarrative ? (
         <div
           className={`space-y-1 rounded-md border px-4 py-3 text-sm ${
             neutralFinancialNarrative ? infoClasses : narrativeBannerClasses[bookingNarrative.state] ?? "border-border bg-muted text-foreground"

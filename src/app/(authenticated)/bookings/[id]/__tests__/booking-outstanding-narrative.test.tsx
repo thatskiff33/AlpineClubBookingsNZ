@@ -30,7 +30,7 @@ describe("additional evidence and the status narrative", () => {
       booking={{ status: "COMPLETED", creditElectionCents: null } as never} club={club} money={bindClubFormat(CLUB_FORMAT_TEST)}
       viewer={{ isBookingOwner: false, nonOwnerAdminViewer: canSeeOwnerCredit, isLinkedGuestViewer: true, canSeeOwnerCredit } as never}
       access={{ isDeleted: false } as never} party={{} as never} payment={{ showCompletePaymentCard: false } as never}
-      history={{ bookingNarrative: received, moneyReconciliation: { visibility: "WITHHELD" } } as never} messages={{} as never} />);
+      history={{ bookingNarrative: received, narrativeStatus: "COMPLETED", moneyReconciliation: { visibility: "WITHHELD" } } as never} messages={{} as never} />);
     expect(render(false)).toContain("This stay is confirmed");
     expect(render(false)).not.toContain("$50.00");
     expect(render(true)).toContain("$50.00");

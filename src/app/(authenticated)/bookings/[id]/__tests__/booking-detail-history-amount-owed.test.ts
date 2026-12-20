@@ -387,7 +387,15 @@ describe("booking page history narrative reads its money facts in one snapshot (
   status, review outcome and restore rows together - never a CANCELLED status
   beside the stale record's "no restore".
 */
-describe("booking page history narrative tells a cancellation from its snapshot alone (#4069 stage 2)", () => {
+describe("booking page history narrative tells a status change from its snapshot alone (#4069 stage 2)", () => {
+  it("passes the snapshot status to the guest banner when payment completes after the page read", async () => {
+    const record = bookingWith(null);
+    mocks.bookingRow.mockResolvedValue({ ...(record as object), status: "PAID" });
+    mocks.cashCover.mockResolvedValueOnce({ kind: "covered" });
+    const history = await loadBookingDetailHistory({ booking: record, club: CLUB, viewer: LINKED_GUEST as never, format: CLUB_FORMAT_TEST });
+    expect(history.narrativeStatus).toBe("PAID");
+  });
+
   it("a credit-paid booking cancelled after the page's read says its credit came back", async () => {
     ledgerCredit(20000);
     const record = bookingWith(null);

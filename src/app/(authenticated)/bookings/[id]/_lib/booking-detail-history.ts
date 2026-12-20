@@ -245,6 +245,7 @@ export async function loadBookingDetailHistory({
 
   return {
     amountOwed,
+    narrativeStatus: facts.booking.status,
     bookingNarrative,
     bookingHistory,
     // This is the booking's current derived state, not a durable past event.

@@ -17,10 +17,10 @@ import { BookingStatusBanners } from "../_components/booking-status-banners";
  */
 const club = bindClubTime(requireClubTimeZone("Pacific/Auckland"), CLUB_FORMAT_TEST);
 
-function render(status: string, cashCover: BookingCashCover | null, canSeeOwnerCredit = true) {
+function render(status: string, cashCover: BookingCashCover | null, canSeeOwnerCredit = true, pageStatus = status, paymentTaken: { amountCents: number } | null = { amountCents: 3000 }) {
   const bookingNarrative = resolveBookingNarrative(
     {
-      paymentTaken: { amountCents: 3000 },
+      paymentTaken,
       cashCover,
       cancellationDetailsShown: true,
       cancellationRestoredCreditCents: 0,
@@ -42,14 +42,14 @@ function render(status: string, cashCover: BookingCashCover | null, canSeeOwnerC
   );
   const html = renderToStaticMarkup(
     <BookingStatusBanners
-      booking={{ status, creditElectionCents: null } as never}
+      booking={{ status: pageStatus, creditElectionCents: null } as never}
       club={club}
       money={bindClubFormat(CLUB_FORMAT_TEST)}
       viewer={{ isBookingOwner: canSeeOwnerCredit, nonOwnerAdminViewer: false, isLinkedGuestViewer: !canSeeOwnerCredit, canSeeOwnerCredit } as never}
       access={{ isDeleted: false } as never}
       party={{} as never}
       payment={{ showCompletePaymentCard: false } as never}
-      history={{ bookingNarrative, moneyReconciliation: { visibility: "WITHHELD" } } as never}
+      history={{ bookingNarrative, narrativeStatus: status, moneyReconciliation: { visibility: "WITHHELD" } } as never}
       messages={{} as never}
     />,
   );
@@ -75,12 +75,17 @@ describe("the booking page banner for each cash-cover state (#4069 stage 2)", ()
 
   it("a linked guest reads a confirmed stay's money state as only 'confirmed'", () => {
     const confirmed = render("CONFIRMED", { kind: "covered" }, false).html;
-    for (const cover of [{ kind: "owes", cents: 1200 }, { kind: "unknown", reason: "legacy-history" }] as const) {
+    expect(render("CONFIRMED", { kind: "covered" }, false, "CONFIRMED", null).html).toBe(confirmed);
+    for (const cover of [{ kind: "owes", cents: 3000 }, { kind: "owes", cents: 1200 }, { kind: "unknown", reason: "legacy-history" }] as const) {
       const { html } = render("CONFIRMED", cover, false);
       expect(html, cover.kind).toBe(confirmed);
       expect(html, cover.kind).toContain("This stay is confirmed.");
       expect(html, cover.kind).not.toMatch(/\$|organiser|still to pay/);
     }
+  });
+
+  it("uses the confirmation from the narrative snapshot, not an earlier pending page read", () => {
+    expect(render("PAID", { kind: "covered" }, false, "PAYMENT_PENDING").html).toContain("This stay is confirmed.");
   });
 
   it("an organiser-paid stay is never called confirmed, to the owner or a linked guest", () => {
