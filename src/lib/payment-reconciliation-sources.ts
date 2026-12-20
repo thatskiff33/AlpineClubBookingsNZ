@@ -96,6 +96,7 @@ export type MarkBookingPaymentSucceededInput = {
  */
 export type StripeSettlementSource = {
   kind: "stripe";
+  yearEndMonth: number;
   capturedAt?: Date;
   paymentIntentId: string;
   amountCents: number;

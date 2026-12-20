@@ -305,7 +305,6 @@ describe("confirmBookingImport: one paid booking", () => {
       "booking-1",
       { actingAdminMemberId: OFFICER, note: `Imported paid booking: batch ${BATCH}, Booking Ref B1`, expectedAmountCents: 10_000 },
       JOURNAL,
-      6,
     );
     expect(createZeroPriceConfirmationPayment).not.toHaveBeenCalled();
     expect(tx.bookingEvent.createMany.mock.calls[0]![0].data).toEqual([

@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   warn: vi.fn(),
   error: vi.fn(),
   yearEndMonth: vi.fn(),
+  storedYearEnd: vi.fn(),
 }));
 
 vi.mock("@/lib/adult-member-hosting-coverage-queue", () => ({
@@ -94,6 +95,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 // item's transaction. A June club, so a reconcile handed the cache's March fails.
 vi.mock("@/lib/financial-year-server", () => ({
   clubFinancialYearEndMonth: mocks.yearEndMonth,
+  getStoredFinancialYearResolution: mocks.storedYearEnd,
 }));
 
 import {
@@ -591,6 +593,27 @@ describe("hosting coverage drain claim fences (#2596)", () => {
       }),
       expect.anything(),
     );
+  });
+
+  it("leaves manual settlement work unclaimed for cron when only Xero knows the year-end", async () => {
+    mocks.storedYearEnd.mockResolvedValueOnce({ ok: false, reason: "connected_xero_month_not_stored" });
+    const result = await settleHostingCoverageAfterCommit({ yearEndMonth: "stored-only" }, makeDb());
+    expect(result.claimed).toBe(0);
+    expect(mocks.storedYearEnd).toHaveBeenCalledOnce();
+    expect(mocks.claim).not.toHaveBeenCalled();
+    expect(mocks.yearEndMonth).not.toHaveBeenCalled();
+  });
+
+  it("uses a stored June override immediately without reaching Xero", async () => {
+    mocks.storedYearEnd.mockResolvedValueOnce({ ok: true, source: "override", effectiveMonth: 6 });
+    mocks.loadPolicy.mockResolvedValue({ hostScopes: { sameBookingOwner: false } });
+    mocks.reconcile.mockResolvedValue({ action: "none" });
+    mocks.claim.mockReset().mockResolvedValueOnce([{ ...CLAIMED_ITEM, sourceBookingId: "source-1" }]).mockResolvedValue([]);
+    mocks.loadClaimed.mockResolvedValue({ ...CLAIMED_ITEM, sourceBookingId: "source-1" });
+    const result = await settleHostingCoverageAfterCommit({ yearEndMonth: "stored-only" }, makeDb());
+    expect(result.processed).toBe(1);
+    expect(mocks.yearEndMonth).not.toHaveBeenCalled();
+    expect(mocks.reconcile.mock.calls[0]?.[0]).toMatchObject({ yearEndMonth: 6 });
   });
 
   it("resolves the year-end once per drain, outside the items, and not for an empty queue (#5604)", async () => {

@@ -192,7 +192,7 @@ export type StoredFinancialYearResolution =
   | { ok: false; reason: "connected_xero_month_not_stored" };
 
 /**
- * Provider-free resolution for read-only diagnostics.
+ * Provider-free resolution for diagnostics and manual settlement's hosting drain.
  *
  * A stored override is authoritative. With no override, March is authoritative
  * only when persisted state proves there is no connected Xero tenant. The

@@ -300,7 +300,7 @@ async function importOneBooking(input: ImportOneInput): Promise<void> {
   const { bookingId, resolved } = created;
   // `INV-HOST-039`: the confirming path drains the coverage work it may have
   // queued. The row was refused if it would leave anyone uncovered (O3).
-  await settleHostingCoverageAfterCommit({ bookingId });
+  await settleHostingCoverageAfterCommit({ bookingId, yearEndMonth: input.yearEndMonth });
   logAudit({
     action: "booking_import.booking_imported",
     memberId: input.officerMemberId,
@@ -398,7 +398,6 @@ async function writeOneBooking(
         expectedAmountCents: resolved.totalCents,
       },
       input.journal,
-      input.yearEndMonth,
     );
   } else {
     // A free stay: the manual settle refuses nothing owing, so it takes the

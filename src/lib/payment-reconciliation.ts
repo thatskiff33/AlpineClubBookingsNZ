@@ -515,7 +515,7 @@ async function settleBookingPaymentInTransaction(
   bookingId: string,
   settlement: BookingSettlementSource,
   /** #4627: the journal's posting context, resolved before the caller's transaction (`INV-LOCK-004`). */
-  journal: BookingJournalContext, yearEndMonth: number,
+  journal: BookingJournalContext,
 ) {
     // Two-tier lock protocol (#1881). A Stripe capture does BOTH tiers of work:
     // it flips the booking's status + moves money (the booking-status/money
@@ -1057,7 +1057,7 @@ async function settleBookingPaymentInTransaction(
       // actor to refuse, and last in the transaction because the coverage-owner key
       // comes after the lodge and credit-ledger keys (`INV-LOCK-002`). Drained by
       // `markBookingPaymentSucceeded`, which settles coverage on every outcome.
-      await reconcileHostingReviewForSystemCancellation(booking.id, tx, yearEndMonth);
+      await reconcileHostingReviewForSystemCancellation(booking.id, tx, settlement.yearEndMonth);
 
       return {
         outcome: "capacity_failed" as const,
@@ -1482,8 +1482,8 @@ async function settleBookingPaymentInTransaction(
  * outcome's: only a settle that paid the booking collects, and only the instrument it settled (the Stripe intent,
  * or the rows this officer settle wrote), never other receipts on the payment.
  */
-async function settleAndPostBookingReceipts(tx: Prisma.TransactionClient, bookingId: string, settlement: BookingSettlementSource, journal: BookingJournalContext, yearEndMonth: number) {
-  const result = await settleBookingPaymentInTransaction(tx, bookingId, settlement, journal, yearEndMonth);
+async function settleAndPostBookingReceipts(tx: Prisma.TransactionClient, bookingId: string, settlement: BookingSettlementSource, journal: BookingJournalContext) {
+  const result = await settleBookingPaymentInTransaction(tx, bookingId, settlement, journal);
   const paymentId = "paymentId" in result ? result.paymentId : null;
   if (paymentId) await postBookingReceipts(tx, journal, { paymentId, decision: {
     collect: result.outcome === "paid" || result.outcome === "manual_paid",
@@ -1522,8 +1522,8 @@ export async function markBookingPaymentSucceeded({
       amountCents,
       paymentMethodId,
       format,
-      capturedAt, owesPaidConfirmation,
-    }, journal, yearEndMonth), LOCK1_HOLDER_TRANSACTION_BUDGET
+      capturedAt, owesPaidConfirmation, yearEndMonth,
+    }, journal), LOCK1_HOLDER_TRANSACTION_BUDGET
   );
 
 
@@ -1531,7 +1531,7 @@ export async function markBookingPaymentSucceeded({
   // claim. Drain it now the confirmation has committed, so an uncovered booking
   // reaches the officer queue and the owner's inbox immediately rather than on the
   // next cron pass. Best-effort; the cron sweep is the authority on completion.
-  await settleHostingCoverageAfterCommit({ bookingId });
+  await settleHostingCoverageAfterCommit({ bookingId, yearEndMonth });
 
   if (reconciliation.outcome === "manual_paid") {
     // Unreachable: the Stripe settlement source never produces it. Narrowing
@@ -1988,14 +1988,14 @@ export async function settleImportedBookingInTransaction(
   tx: Prisma.TransactionClient,
   bookingId: string,
   settlement: { actingAdminMemberId: string; note: string; expectedAmountCents: number },
-  journal: BookingJournalContext, yearEndMonth: number,
+  journal: BookingJournalContext,
 ) {
   const result = await settleAndPostBookingReceipts(tx, bookingId, {
     kind: "manual",
     ...settlement,
     notifyMember: false,
     additionalCoverage: null,
-  }, journal, yearEndMonth);
+  }, journal);
   if (result.outcome !== "manual_paid") {
     // Unreachable, as on the officer's door: the manual source pays or throws.
     throw new Error(`Unexpected settlement outcome on the import path: ${result.outcome}`);
@@ -2040,18 +2040,18 @@ export async function settleBookingByDeposit({
   const dueOn = parseCalendarDate(balanceDueOn);
   if (!dueOn) throw new ManualBookingPaymentError("The balance's due date is not a calendar date.", 400);
   // Read before the transaction: no settings read under the locks (`INV-LOCK-004`).
-  const [journal, yearEndMonth] = await Promise.all([resolveBookingMoneyPostingContext(), clubFinancialYearEndMonth()]);
+  const journal = await resolveBookingMoneyPostingContext();
   const today = clubToday(await readClubTimeZoneOutsideRequest());
   const result = await prisma.$transaction((tx) =>
     settleAndPostBookingReceipts(tx, bookingId, {
       kind: "deposit", actingAdminMemberId, note, depositCents, balanceDueOn: dueOn, today, expectedWorthCents,
-    }, journal, yearEndMonth), LOCK1_HOLDER_TRANSACTION_BUDGET
+    }, journal), LOCK1_HOLDER_TRANSACTION_BUDGET
   );
   if (result.outcome !== "manual_paid") {
     // Unreachable: the deposit source pays or throws, as the manual one does.
     throw new Error(`Unexpected settlement outcome on the deposit path: ${result.outcome}`);
   }
-  await settleHostingCoverageAfterCommit({ bookingId });
+  await settleHostingCoverageAfterCommit({ bookingId, yearEndMonth: "stored-only" });
   await recordDepositPaidEvent({ bookingId, isGuestBooking: result.booking.parentBookingId !== null, actingAdminMemberId, note, depositCents: result.effectiveAmountCents, balanceCents: result.uncollectedAdditionalCents, balanceDueOn: dueOn });
   for (const paymentIntentId of result.outstandingIntentIds) {
     await cancelPaymentIntentIfCancellable(paymentIntentId).catch((err) =>
@@ -2100,7 +2100,7 @@ export async function markBookingPaymentManuallySettled({
   /** The club's format (#3565), resolved before any transaction by the caller. */
   format: ClubFormat;
 }): Promise<ManualBookingSettlementResult> {
-  const [journal, yearEndMonth] = await Promise.all([resolveBookingMoneyPostingContext(), clubFinancialYearEndMonth()]);
+  const journal = await resolveBookingMoneyPostingContext();
   const reconciliation = await prisma.$transaction((tx) =>
     settleAndPostBookingReceipts(tx, bookingId, {
       kind: "manual",
@@ -2109,7 +2109,7 @@ export async function markBookingPaymentManuallySettled({
       expectedAmountCents,
       notifyMember,
       additionalCoverage,
-    }, journal, yearEndMonth), LOCK1_HOLDER_TRANSACTION_BUDGET
+    }, journal), LOCK1_HOLDER_TRANSACTION_BUDGET
   );
 
 
@@ -2117,7 +2117,7 @@ export async function markBookingPaymentManuallySettled({
   // claim. Drain it now the confirmation has committed, so an uncovered booking
   // reaches the officer queue and the owner's inbox immediately rather than on the
   // next cron pass. Best-effort; the cron sweep is the authority on completion.
-  await settleHostingCoverageAfterCommit({ bookingId });
+  await settleHostingCoverageAfterCommit({ bookingId, yearEndMonth: "stored-only" });
 
   if (reconciliation.outcome !== "manual_paid") {
     // Unreachable: the manual settlement source produces exactly this outcome

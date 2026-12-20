@@ -36,7 +36,7 @@ import {
 } from "@/lib/adult-member-hosting-review";
 import { sendHostingCoverageLostEmail } from "@/lib/email/booking";
 import logger from "@/lib/logger";
-import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
+import { clubFinancialYearEndMonth, getStoredFinancialYearResolution } from "@/lib/financial-year-server";
 import { prisma } from "@/lib/prisma";
 
 /**
@@ -87,40 +87,27 @@ const EMPTY_RESULT: HostingCoverageDrainResult = {
  * let a problem in the drain surface as a failure of the change that committed
  * (#2576 §7's "immediate re-evaluation", §8's "re-read current facts after commit").
  *
- * BEST-EFFORT ON PURPOSE, AND THE CRON IS THE AUTHORITY. The authoritative change
- * is already committed and must not be undone by a follow-up problem — an officer's
- * cancellation does not un-cancel because an email bounced — so every failure here
- * is logged and swallowed. The queue row is still unprocessed, so the general cron
- * sweep re-runs it; the cost of the inline attempt failing is a delay, never a lost
- * obligation.
+ * Best-effort: log failures and leave unfinished work to the cron sweep.
+ * Manual settlement must not reach Xero (`INV-PAY-039`), so `stored-only`
+ * leaves work unclaimed for cron when only Xero knows the year-end.
  *
  * MUST BE CALLED AFTER THE COMMIT, never inside the transaction. Inside, it would
  * read the uncommitted rows it exists to re-read, and it would send email from a
  * transaction that can still roll back. Callers place it after their
  * `prisma.$transaction(...)` returns.
  *
- * A no-op when the queue is empty — one indexed read that returns nothing — so a
- * club that is not on this scope pays a single cheap query per mutation, and only
- * on the paths that can escalate.
- *
- * SCOPED TO THE BOOKING THAT WAS JUST WRITTEN, AND THAT IS NOT AN OPTIMISATION.
- * Callers pass `bookingId`; this resolves its owner and lodge and claims only their
- * items, with a small limit. An unfiltered inline claim meant that after an
- * officer's bulk cancellation or a membership sweep left a backlog, the next
- * unrelated member's guest edit would run up to 25 OTHER owners' reconciliations —
- * each fanning out to as many as 25 dependents, each able to send a synchronous
- * loss-of-cover email — inside their request, before it answered. The cron drains
- * everything; a member's request drains only what their own transaction created.
+ * Scope the claim to the written booking's owner, lodge and trip dependents.
+ * An unfiltered claim could make an unrelated guest edit wait for 25 other
+ * owners' reconciliations, each sending up to 25 loss-of-cover emails.
  *
  * A caller that cannot name a booking (it was hard-deleted, or the work is a
- * member-level fan-out across lodges) may pass nothing and gets the unfiltered
- * claim, still capped: the obligation is real and the cron is only three hours away
- * at worst, but immediate is better.
+ * member-level fan-out across lodges) may pass nothing for a capped unfiltered claim.
  */
 export async function settleHostingCoverageAfterCommit(
   options: {
     /** The booking whose transaction just committed; scopes the claim. */
     bookingId?: string | null;
+    yearEndMonth?: number | "stored-only";
     memberId?: string | null;
     lodgeId?: string | null;
     limit?: number;
@@ -128,6 +115,12 @@ export async function settleHostingCoverageAfterCommit(
   db: typeof prisma = prisma,
 ): Promise<HostingCoverageDrainResult> {
   try {
+    let yearEndMonth = options.yearEndMonth;
+    if (yearEndMonth === "stored-only") {
+      const stored = await getStoredFinancialYearResolution(db);
+      if (!stored.ok) return { ...EMPTY_RESULT };
+      yearEndMonth = stored.effectiveMonth;
+    }
     let { memberId, lodgeId } = options;
     // #3039: a Group Trip fan-out writes items for OTHER accounts, so resolving the
     // written booking to ONE owner and narrowing to it skips every sibling's item.
@@ -158,6 +151,7 @@ export async function settleHostingCoverageAfterCommit(
       groupDependentBookingIds.length > 0 ? groupDependentBookingIds : null;
     return await drainHostingCoverageReevaluations(
       {
+        yearEndMonth,
         // A trip's own commit legitimately records one item per sibling — the shape
         // `INLINE_DRAIN_LIMIT`'s docblock anticipated at a number that predates the
         // fan-out. A group commit gets the larger bound; everything else is unchanged.
@@ -231,6 +225,7 @@ type HostingCoverageReconciliationTransactionResult =
 
 export async function drainHostingCoverageReevaluations(
   options: {
+    yearEndMonth?: number;
     limit?: number;
     maxAttempts?: number;
     memberId?: string | null;
@@ -250,7 +245,7 @@ export async function drainHostingCoverageReevaluations(
   // its attempts in one invocation.
   const seenIds = new Set<string>();
   const result: HostingCoverageDrainResult = { ...EMPTY_RESULT };
-  let yearEndMonth: number | null = null; // #5604: once per drain, lazily, never in a transaction
+  let yearEndMonth = options.yearEndMonth;
   while (result.claimed < limit) {
     const [item] = await claimHostingCoverageReevaluations(
       { ...options, limit: 1, excludeIds: [...seenIds] },

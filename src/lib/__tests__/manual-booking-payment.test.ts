@@ -175,6 +175,8 @@ vi.mock("@/lib/adult-member-hosting-coverage-drain", () => ({
 }));
 
 
+vi.mock("@/lib/financial-year-server", () => ({}));
+import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import {
   markBookingPaymentManuallySettled,
@@ -460,6 +462,7 @@ describe("#2262 guard 1 — the manual settlement runs the ONE settlement body",
       args.where?.source === "INTERNET_BANKING" ? [{ id: "txn-manual" }] : [],
     );
     await settle();
+    expect(settleHostingCoverageAfterCommit).toHaveBeenCalledWith({ bookingId: "booking-1", yearEndMonth: "stored-only" });
     expect(mocks.paymentUpdate).toHaveBeenCalledWith({
       where: { id: "payment-1" },
       data: { settledByTransactionId: "txn-manual" },
@@ -3147,6 +3150,7 @@ describe("#5008 — settleBookingByDeposit", () => {
     }));
 
     const result = await settleDeposit();
+    expect(settleHostingCoverageAfterCommit).toHaveBeenCalledWith({ bookingId: "booking-1", yearEndMonth: "stored-only" });
 
     expect(result).toMatchObject({
       bookingId: "booking-1",

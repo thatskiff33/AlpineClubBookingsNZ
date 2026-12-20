@@ -1163,6 +1163,7 @@ describe("markBookingPaymentSucceeded", () => {
     // reconcile recorded reaches the officer queue and the owner immediately.
     expect(mocks.settleHostingCoverage).toHaveBeenCalledWith({
       bookingId: "booking-1",
+      yearEndMonth: 6,
     });
   });
 
