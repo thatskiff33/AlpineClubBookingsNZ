@@ -141,17 +141,10 @@ export async function clubCurrentSeason(
 }
 
 /**
- * The membership season a stored `@db.Date` day falls in, under the club's
- * resolved year-end (#5259). It resolves the month, which may reach Xero, so a
- * caller holding a transaction resolves the month first and derives instead.
- */
-export async function clubSeasonYearOfStoredDate(value: Date): Promise<number> {
-  return (await clubSeasonOfStoredDate(value)).seasonYear;
-}
-
-/**
- * {@link clubSeasonYearOfStoredDate} with the year-end month it was derived
- * under, from one resolution, for a caller that also dates the season (#5604).
+ * The membership season a stored `@db.Date` day falls in, with the club's
+ * resolved year-end it was derived under (#5259, #5604). It resolves the month,
+ * which may reach Xero, so a caller holding a transaction resolves the month
+ * first and derives instead.
  */
 export async function clubSeasonOfStoredDate(
   value: Date,
