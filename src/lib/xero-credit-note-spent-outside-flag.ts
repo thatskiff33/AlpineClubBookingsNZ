@@ -78,6 +78,7 @@ import { judgeOutsideSpendEvidence, outsideSpendCents } from "@/lib/xero-credit-
 import { newestSpendReadings } from "@/lib/xero-credit-note-spend-evidence";
 import { XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { isClosedByCreditSpentOutsideApp } from "@/lib/xero-operation-resolution";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 /** A booking left out of a flag because an officer resolved its allocation in Xero. */
 export interface ResolvedAppliedCreditAllocation {
@@ -352,7 +353,7 @@ export async function findCreditNotesSpentOutsideApp(
       leftForAllocationCents: plan.leftForAllocationCents,
       bookingIds: [...waiting].sort(),
       resolvedAllocations: [...resolvedAllocations]
-        .sort(([a], [b]) => a.localeCompare(b))
+        .sort(([a], [b]) => compareOrdinal(a, b))
         .map(([bookingId, operation]) => ({ bookingId, operation })),
       observedAt: reading.observedAt,
     });

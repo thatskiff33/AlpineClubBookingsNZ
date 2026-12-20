@@ -29,6 +29,7 @@ import {
 import { enqueueActiveHostingIncidentPolicyReconciliation } from "@/lib/adult-member-hosting-policy-reconciliation";
 import { folderLodgeSlug, lodgeFolderSegments } from "./lodge-config";
 import { asStr, RowValidator } from "../values";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 /**
  * Adult-member hosting policy transfer (#2364).
@@ -421,7 +422,7 @@ export async function planAdultMemberHosting(
   const parsedScopes = new Set<string>(parsed.map((row) => row.scope));
 
   for (const policy of [...current.byScope.values()].sort((a, b) =>
-    a.id.localeCompare(b.id),
+    compareOrdinal(a.id, b.id),
   )) {
     fingerprintParts.push(
       `adult-member-hosting-policy:${policy.id}:${policy.version}:${hashRow(
@@ -455,7 +456,9 @@ export async function planAdultMemberHosting(
       action: "delete",
     });
   }
-  items.sort((a, b) => a.key.localeCompare(b.key));
+  // Scopes are names an admin reads in the preview, so they sort locale-aware;
+  // the ordinal tie-break only settles scopes the locale calls equal.
+  items.sort((a, b) => a.key.localeCompare(b.key) || compareOrdinal(a.key, b.key));
   return { items, warnings: [], errors, fingerprintParts };
 }
 

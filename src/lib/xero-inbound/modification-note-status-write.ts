@@ -46,6 +46,7 @@ import { type XeroObjectLinkInput, upsertXeroObjectLink } from "@/lib/xero-sync"
 import { bankTransferPaymentsOfNoteAllocations } from "./bank-transfer-payment-of-invoice";
 import type { BankTransferFloorAlert } from "./credit-note-bank-transfer-floor";
 import { type DecidedPayment, decideBankTransferRefundedTotal, type UnprovenPaymentIds } from "./retire-unlisted-credit-note-allocations";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 /** How often the write runs again when a newly committed allocation names a payment it did not hold. */
 const STATUS_WRITE_ATTEMPTS = 3;
@@ -89,7 +90,7 @@ async function changesWhetherNoteCounts(creditNoteId: string, noteLinks: readonl
 }
 
 const linkOrder = (a: XeroObjectLinkInput, b: XeroObjectLinkInput) =>
-  a.localModel.localeCompare(b.localModel) || a.localId.localeCompare(b.localId);
+  compareOrdinal(a.localModel, b.localModel) || compareOrdinal(a.localId, b.localId);
 
 /**
  * Write a credit note's links as the inbound sync read them. A modification

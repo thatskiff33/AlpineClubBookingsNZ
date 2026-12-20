@@ -19,6 +19,7 @@ import {
   neverCanonicalRefundNoteIds,
   REFUND_CREDIT_NOTE_LINK_WHERE,
 } from "@/lib/xero-refund-note-status";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 /**
  * #4279: a completion's request that its note become the payment's one
@@ -77,7 +78,7 @@ export async function newestLiveCanonicalRefundNoteId(
   });
   const neverCanonical = await neverCanonicalRefundNoteIds(paymentId, db);
   const newest = [...links]
-    .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime() || right.id.localeCompare(left.id))
+    .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime() || compareOrdinal(right.id, left.id))
     .find((link) => !neverCanonical.has(link.xeroObjectId));
   return newest?.xeroObjectId ?? null;
 }

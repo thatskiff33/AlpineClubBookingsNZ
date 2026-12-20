@@ -47,8 +47,12 @@ import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
  * construct, and several live in the tree on display paths; they are out of
  * scope here rather than silently covered. So this guard proves there is no
  * second copy of the comparator and no `localeCompare` inside a listed identity
- * module. It does not prove a NEW identity module gets added to the list — that
- * is on the author, and the list below is deliberately short enough to read.
+ * module. The tree-wide receiver check catches id and key names independently
+ * of that list. Aliases and destructured map entries with unrelated names
+ * still need review. The receiver check does not see `a["id"]`, a wrapped
+ * call (`String(a.id)`), a non-null assertion (`a.id!`), a parenthesised
+ * receiver (`(a.id)`), a helper's return value, plural names (`ids`), or other
+ * identity names such as `code` or `ref`.
  */
 
 const REPO_ROOT = path.resolve(__dirname, "../../..");
@@ -65,6 +69,10 @@ const CANONICAL_SPECIFIER = "@/lib/ordinal-order";
  * path-keyed guard goes quietly green (`docs/TESTING.md`).
  */
 const IDENTITY_MODULES = [
+  // The removal digest a confirm re-derives and compares (409 on a mismatch).
+  "src/lib/bed-allocation-removal.ts",
+  // The reviewed member-id order a seeding run works through, chunk by chunk.
+  "src/lib/xero-missing-contact-seeding-run.ts",
   // Opening-credit file identity and member ledger lock order.
   "src/lib/opening-credit-batch.ts",
   // Give-back release order, and the member-id order the unjournaled-application
@@ -110,6 +118,36 @@ const IDENTITY_MODULES = [
 
 /** The three-way ordinal comparator, in any spacing, on any operands. */
 const HAND_ROLLED_ORDINAL = /\?\s*-\s*1\s*:[\s\S]{0,120}?\?\s*1\s*:\s*0/;
+
+const IDENTITY_RECEIVER =
+  /(?<![\w$])(id|key|[\w$]*(?:Id|Key|ID))\s*\??\.\s*localeCompare\s*(?:\?\.\s*)?\(/g;
+
+const READER_FACING_KEY_SORTS: readonly {
+  file: string;
+  receiver: string;
+  reason: string;
+}[] = [
+  {
+    file: "src/components/admin/display-token-textarea.tsx",
+    receiver: "key",
+    reason: "Editors browse token names in the picker.",
+  },
+  {
+    file: "src/lib/config-transfer/categories/adult-member-hosting.ts",
+    receiver: "key",
+    reason: "Import-preview rows an admin reads, keyed by club-chosen scope names; not part of the fingerprint.",
+  },
+  {
+    file: "src/lib/config-transfer/categories/booking-policies.ts",
+    receiver: "key",
+    reason: "Import-preview rows an admin reads, keyed by club-chosen policy names; not part of the fingerprint.",
+  },
+  {
+    file: "src/lib/roster-eligibility.ts",
+    receiver: "id",
+    reason: "Guests are listed by first and last name; the id only follows the names inside one locale-ordered string.",
+  },
+];
 
 function trackedSources(): string[] {
   return execFileSync("git", ["ls-files", "src"], {
@@ -167,6 +205,16 @@ describe("identity ordering census (#3252)", { timeout: CENSUS_TIMEOUT_MS }, () 
     ).toEqual([]);
     // And the home really contains it, so the assertion above is not vacuous.
     expect(HAND_ROLLED_ORDINAL.test(code(CANONICAL_MODULE))).toBe(true);
+  });
+
+  it("allows only reviewed reader-facing id or key sorts across src", () => {
+    const allowed = READER_FACING_KEY_SORTS.map(({ file, receiver }) => `${file}:${receiver}`);
+    expect(READER_FACING_KEY_SORTS.filter(({ reason }) => reason.trim() === "")).toEqual([]);
+    expect(new Set(allowed).size).toBe(allowed.length);
+    const actual = sources.flatMap((file) =>
+      Array.from(code(file).matchAll(IDENTITY_RECEIVER), (match) => `${file}:${match[1]}`),
+    );
+    expect(actual.sort(), "Use compareOrdinal for identities; remove stale exceptions").toEqual(allowed.sort());
   });
 
   it("has no bare localeCompare in any identity module", () => {

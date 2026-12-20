@@ -7,6 +7,7 @@ import {
   parseBedAllocationPriorityOrder,
   type BedAllocationPriority,
 } from "@/lib/bed-allocation-settings";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 type BedAllocationSource = "AUTO" | "MANUAL";
 // Matches the DB enum so freshly-read guest rows type-check. Guests are
@@ -251,7 +252,7 @@ function compareSortThenName<T extends { sortOrder?: number | null; name: string
   const sortDiff = (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
   if (sortDiff !== 0) return sortDiff;
   const nameDiff = a.name.localeCompare(b.name);
-  return nameDiff !== 0 ? nameDiff : a.id.localeCompare(b.id);
+  return nameDiff !== 0 ? nameDiff : compareOrdinal(a.id, b.id);
 }
 
 function normalizeStayDate(value: string | Date): string {
@@ -2624,7 +2625,7 @@ function chooseFreeSpaceStrategy(
       const legacyPreference = a.compatibilityRank - b.compatibilityRank;
       return legacyPreference !== 0
         ? legacyPreference
-        : a.canonicalKey.localeCompare(b.canonicalKey);
+        : compareOrdinal(a.canonicalKey, b.canonicalKey);
     })[0] ?? null
   );
 }
@@ -2650,7 +2651,7 @@ function evictBooking(
   const rows = rowsMap ? [...rowsMap.values()] : [];
   rows.sort(
     (a, b) =>
-      a.stayDate.localeCompare(b.stayDate) || a.bedId.localeCompare(b.bedId),
+      a.stayDate.localeCompare(b.stayDate) || compareOrdinal(a.bedId, b.bedId),
   );
   for (const row of rows) {
     const key = occupiedKey(row.bedId, row.stayDate);
@@ -2846,7 +2847,7 @@ function relocateOrUnallocateBooking(
       const preference = compareNumberVectors(a.score, b.score);
       return preference !== 0
         ? preference
-        : a.canonicalKey.localeCompare(b.canonicalKey);
+        : compareOrdinal(a.canonicalKey, b.canonicalKey);
     });
   const destination = destinations[0]?.room;
 
@@ -3037,7 +3038,7 @@ function planEvictionsForRoom(
       const first = rows?.values().next().value as OccupantInfo | undefined;
       return { id, createdAtMs: first?.bookingCreatedAtMs ?? 0 };
     })
-    .sort((a, b) => b.createdAtMs - a.createdAtMs || b.id.localeCompare(a.id));
+    .sort((a, b) => b.createdAtMs - a.createdAtMs || compareOrdinal(b.id, a.id));
   const mandatoryCount = mandatoryOrdered.length;
   for (const { id } of mandatoryOrdered) {
     chosen.push(id);
@@ -3071,9 +3072,7 @@ function planEvictionsForRoom(
         const first = rows?.values().next().value as OccupantInfo | undefined;
         return { id, createdAtMs: first?.bookingCreatedAtMs ?? 0 };
       })
-      .sort(
-        (a, b) => b.createdAtMs - a.createdAtMs || b.id.localeCompare(a.id),
-      );
+      .sort((a, b) => b.createdAtMs - a.createdAtMs || compareOrdinal(b.id, a.id));
 
     for (const candidate of evictable) {
       if (!anyShortfall(remaining)) break;
@@ -3519,7 +3518,7 @@ export function buildFirstFitBedAllocationPlan({
       if (holdDiff !== 0) return holdDiff;
     }
     const createdDiff = a.createdAt.getTime() - b.createdAt.getTime();
-    return createdDiff !== 0 ? createdDiff : a.id.localeCompare(b.id);
+    return createdDiff !== 0 ? createdDiff : compareOrdinal(a.id, b.id);
   });
 
   const fallbackBookingIds: string[] = [];
@@ -3553,9 +3552,9 @@ export function buildFirstFitBedAllocationPlan({
         .sort(([, a], [, b]) => {
           const date = a.stayDate.localeCompare(b.stayDate);
           if (date !== 0) return date;
-          const room = a.fromRoomId.localeCompare(b.fromRoomId);
+          const room = compareOrdinal(a.fromRoomId, b.fromRoomId);
           if (room !== 0) return room;
-          return a.fromBedId.localeCompare(b.fromBedId);
+          return compareOrdinal(a.fromBedId, b.fromBedId);
         });
       state.displacementByGuestNight = new Map([
         ...priorDisplacements,

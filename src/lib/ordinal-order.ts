@@ -63,8 +63,9 @@
  * `email-message-token-contract.ts` and `adult-member-hosting-same-owner.ts`
  * each wrote their own, each with a docblock explaining the same fact.
  *
- * `identity-ordering-census.test.ts` enforces both halves: no second
- * hand-rolled copy, and no bare `localeCompare` in an identity module.
+ * `identity-ordering-census.test.ts` enforces this: no second hand-rolled
+ * copy, no bare `localeCompare` in an identity module, and no `localeCompare`
+ * on an id or key anywhere in `src` beyond its reviewed reader-facing list.
  */
 export function compareOrdinal(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
