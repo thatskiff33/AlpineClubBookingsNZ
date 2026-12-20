@@ -20,7 +20,7 @@
  * Dependency-free apart from `markdown-blocks.mjs`, so the doc-index check can
  * import it without a cycle.
  */
-import { scannableLines } from "./markdown-blocks.mjs";
+import { scannableLines, sectionHeading } from "./markdown-blocks.mjs";
 
 /**
  * The fewest whitespace-separated words a sentence needs to count as evidence
@@ -42,7 +42,7 @@ const QUOTE_MARKER = /^(?:>\s?)+/;
 // check, and an acknowledgement of anything that is not a moved id's citation
 // fails there as matching nothing.
 const ACKNOWLEDGEMENT_LINE = /^(?:[-*+]\s+)?`([^`\s]+)`\s+`(INV-[^`\s]+)`\s+(?:—|--?)\s+(\S.*)$/;
-const SECTION_HEADING = /^ {0,3}##\s+(.+?)\s*#*\s*$/;
+const PLACEHOLDER = /^(?:tbd|todo|x|n\/a)$/i;
 
 /**
  * The sentences of an entry's body, whitespace-normalised, each of at least
@@ -59,7 +59,7 @@ export function entrySentences(body) {
   };
   for (const raw of body.split(/\r?\n/)) {
     const line = raw.trim().replace(QUOTE_MARKER, "").trim();
-    if (line === "" || line.startsWith("#")) {
+    if (line === "" || /^#{1,6}(?:[ \t]|$)/.test(line)) {
       flush();
       continue;
     }
@@ -121,21 +121,22 @@ export function parseMovedCitationAcknowledgements(rel, text) {
   const problems = [];
   let inSection = false;
   for (const { number, text: line } of scannableLines(text)) {
-    const heading = line.match(SECTION_HEADING);
-    if (heading) {
-      inSection = heading[1] === MOVED_CITATIONS_HEADING;
+    const heading = sectionHeading(line);
+    if (heading !== null) {
+      inSection = heading === MOVED_CITATIONS_HEADING;
       continue;
     }
     // HTML comments, one line or many, never reach here: scannableLines drops
     // raw HTML blocks the way GitHub's CommonMark renderer hides them.
     if (!inSection || line.trim() === "") continue;
     const match = line.trim().match(ACKNOWLEDGEMENT_LINE);
-    if (match) {
+    const words = match?.[3].split(/\s+/) ?? [];
+    if (words.length >= 3 && !words.some((word) => PLACEHOLDER.test(word))) {
       acknowledgements.push({ file: match[1], id: match[2], at: `${rel}:${number}` });
     } else {
       problems.push(
         `${rel}:${number} is in "## ${MOVED_CITATIONS_HEADING}" but is not an acknowledgement. ` +
-          "Write each as `` `<file>` `<old id>` — <reason> `` (pr-notes/README.md).",
+          "Write each as `` `<file>` `<old id>` — <reason> `` with at least three words and no placeholders (pr-notes/README.md).",
       );
     }
   }

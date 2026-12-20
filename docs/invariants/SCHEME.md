@@ -814,10 +814,10 @@ shape guard flags every Xero invoice fixture in the test suite (§1.2.1).
     and word-budget rows, a mention inside A's entry or B's (the move's own
     record), and the change records (`pr-notes/`, `changelog.d/`,
     `CHANGELOG.md`), unless a line under `## Citations Left On Moved
-    Invariants` in a notes file this change writes reads
-    `` `<file>` `<ID>` — <reason> `` for that file and ID. An acknowledgement
-    that matches no such citation fails too, unless a release has since retired
-    its notes file. The base is
+    Invariants` in the branch's own changed notes at HEAD reads
+    `` `<file>` `<ID>` — <reason> `` for that file and ID. Use at least three
+    words, not placeholders. Unmatched acknowledgements fail except on pushes,
+    where a later merge may have retargeted the citation. The base is
     the one item 14 uses, so a move already merged is never judged again. A move
     in which every sentence was also reworded is not seen.
 

@@ -22,15 +22,16 @@ A third section lives only here: `## Citations Left On Moved Invariants`
 (ALP-1029). When a pull request moves invariant text from one id to another,
 `docs:indexcheck` fails every citation of the old id it did not retarget. Each
 citation that rightly stays on the old id is listed under that heading, one
-line per file and id, with the reason:
+line per file and id. Give at least three words of explanation, without
+`tbd`, `todo`, `x` or `n/a`:
 
-```text
 `src/lib/example.ts` `INV-<PREFIX>-<NNN>` — names the rule as it stood when the code was written
-```
 
-The check reads the section only from the notes files the pull request adds or
-edits, and fails a line that matches no remaining citation, so the list cannot
-outlive the citations it excuses. [`docs/invariants/SCHEME.md`](../docs/invariants/SCHEME.md)
+Run `pnpm run docs:indexcheck` after committing; `pr:check` and `verify` do
+not read acknowledgements. Only the current branch's own changed notes at HEAD
+count (the head branch on a pull request). Lines inside code fences and HTML
+comments are ignored. A pull request fails if a line matches no remaining
+citation. [`docs/invariants/SCHEME.md`](../docs/invariants/SCHEME.md)
 §8, item 16, is the rule.
 
 Everything else stays in the description. In particular a `changelog: none`

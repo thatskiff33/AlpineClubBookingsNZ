@@ -16,7 +16,7 @@ import { afterAll, describe, expect, it } from "vitest";
 const SCRIPT = path.resolve(__dirname, "sekreton-related-tests.sh");
 const WORK = mkdtempSync(path.join(os.tmpdir(), "sekreton-related-tests-"));
 const GIB = 1024 * 1024 * 1024;
-const SKIP_MESSAGE = /^Skipped the related tests: this runner has \d+ MiB, under the 7 GiB two test workers need\. PR CI runs the full suite\.$/m;
+const SKIP_MESSAGE = /^SKIPPED related-tests: this runner has \d+ MiB, under the 7 GiB two test workers need\. PR CI runs the full suite\.$/m;
 
 afterAll(() => rmSync(WORK, { recursive: true, force: true }));
 
@@ -24,7 +24,7 @@ const BIN = path.join(WORK, "bin");
 mkdirSync(BIN);
 writeFileSync(
   path.join(BIN, "pnpm"),
-  '#!/bin/sh\necho "pnpm $*"\necho "NODE_OPTIONS=$NODE_OPTIONS"\necho "DATABASE_URL=$DATABASE_URL"\n',
+  '#!/bin/sh\necho "pnpm $*"\necho "NODE_OPTIONS=$NODE_OPTIONS"\necho "DATABASE_URL=$DATABASE_URL"\nif [ "$2" = test:related ]; then echo "No affected test files found" >&2; fi\n',
 );
 chmodSync(path.join(BIN, "pnpm"), 0o755);
 
@@ -87,6 +87,8 @@ describe("sekreton-related-tests.sh", () => {
     const run = runOn(7 * GIB, repoWith(EDIT_AND_DELETE));
     expect(run.status).toBe(0);
     expect(run.stdout).not.toMatch(SKIP_MESSAGE);
+    expect(run.stdout).toMatch(/pnpm run db:generate[\s\S]*pnpm run test:related/);
+    expect(run.stdout).toContain("SKIPPED related-tests: no related tests were found");
     expect(run.stdout).toContain(
       "pnpm run test:related kept.ts new file.ts --passWithNoTests --maxWorkers=2",
     );
@@ -113,7 +115,7 @@ describe("sekreton-related-tests.sh", () => {
   it("runs nothing when the change has no file it did not delete, since no file would run the whole suite", () => {
     const run = runOn(8 * GIB, repoWith("rm gone.ts"));
     expect(run.status).toBe(0);
-    expect(run.stdout).toMatch(/^No related tests to run/m);
+    expect(run.stdout).toMatch(/^SKIPPED related-tests: no changed files/m);
     expect(run.stdout).not.toContain("pnpm run");
   });
 });

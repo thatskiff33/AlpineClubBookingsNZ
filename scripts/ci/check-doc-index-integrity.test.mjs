@@ -679,6 +679,23 @@ describe("auditDefinitionHeadingShapes", () => {
 });
 
 describe("auditDocs — the whole check", () => {
+  it("requires and forwards the PR's acknowledgement of a moved sentence", () => {
+    const files = repo({ "src/refund.ts": "// INV-MONEY-001\n" });
+    const rules = "docs/invariants/money.md";
+    const index = "docs/DOMAIN_INVARIANTS.md";
+    const sentence = "A refund always uses the original payment as its reference.";
+    files.set(index, `${files.get(index)}| \`INV-MONEY-002\` | Refund references |\n`);
+    const baselineFiles = new Map(files);
+    baselineFiles.set(rules, `${files.get(rules)}- ${sentence}\n\n## INV-MONEY-002\n\nOther rules.\n`);
+    files.set(rules, `${files.get(rules)}\n## INV-MONEY-002\n\nOther rules.\n- ${sentence}\n`);
+    expect(auditDocs(files, { baselineFiles })).toEqual([expect.stringContaining("INV-MONEY-001 at src/refund.ts")]);
+    const changedNotes = [{
+      rel: "pr-notes/refund.md",
+      text: "## Citations Left On Moved Invariants\n\n`src/refund.ts` `INV-MONEY-001` — still enforces cents",
+    }];
+    expect(auditDocs(files, { baselineFiles, changedNotes })).toEqual([]);
+  });
+
   it("passes a repository that satisfies every rule", () => {
     expect(auditDocs(repo())).toEqual([]);
   });

@@ -6,7 +6,8 @@ import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { auditMovedInvariantCitations, loadChangedNotes } from "../ci/check-doc-index-integrity.mjs";
-import { changedPrNotesFiles } from "./pr-notes.mjs";
+import { realElapsedMs, linearReadBudgetMs } from "../../src/lib/__tests__/helpers/clock";
+import { sectionHeading } from "./markdown-blocks.mjs";
 import {
   MOVED_CITATIONS_HEADING,
   detectInvariantMoves,
@@ -68,6 +69,12 @@ function notes(lines) {
 const entriesOf = (pairs) => new Map(pairs);
 
 describe("entrySentences", () => {
+  it("keeps wrapped issue numbers but flushes on a heading", () => {
+    expect([...entrySentences("The rule in\r\n#5930 applies to every refund made here.\r\n### Next\r\n" + STAYS)])
+      .toEqual(["The rule in #5930 applies to every refund made here.", STAYS]);
+    expect(entrySentences("The first four words\n## Title\nthen four more words.").size).toBe(0);
+  });
+
   it("joins wrapped lines, normalises whitespace and drops list markers", () => {
     const body = `- A refund that crosses a settlement\n  boundary   is recorded against the original payment.`;
     expect([...entrySentences(body)]).toEqual([MOVED]);
@@ -136,6 +143,35 @@ describe("detectInvariantMoves", () => {
 });
 
 describe("parseMovedCitationAcknowledgements", () => {
+  const line = `\`src/lib/refunds.ts\` \`${A}\` — still cites history`;
+  const parse = (text) => parseMovedCitationAcknowledgements("pr-notes/x.md", text);
+
+  it("reads long whitespace in linear time and trims closing hashes", () => {
+    const title = `a${" ".repeat(8000)}x`;
+    const start = process.hrtime.bigint();
+    const heading = sectionHeading(`## ${title} ###  `);
+    expect(realElapsedMs(start)).toBeLessThan(linearReadBudgetMs(title.length));
+    expect(heading).toBe(title);
+  });
+
+  it("requires exact heading case and level and ignores fenced sections", () => {
+    for (const header of [`## ${MOVED_CITATIONS_HEADING.toLowerCase()}`, `### ${MOVED_CITATIONS_HEADING}`]) {
+      expect(parse(`${header}\n${line}`).acknowledgements).toEqual([]);
+    }
+    expect(parse(`~~~\n${notes([line])}~~~`)).toEqual({ acknowledgements: [], problems: [] });
+  });
+
+  it("reads both duplicate sections with CRLF and either ASCII dash form", () => {
+    const text = ["--", "-"].map((dash) => notes([line.replace("—", dash)])).join("\n");
+    const result = parse(text.replaceAll("\n", "\r\n"));
+    expect(result.problems).toEqual([]);
+    expect(result.acknowledgements).toHaveLength(2);
+  });
+
+  it.each(["too short", "TBD", "todo", "x", "n/a", "TODO more later", "x x x", "N/A for now", "tbd for now"])("rejects reason %s", (reason) => {
+    expect(parse(notes([line.replace("still cites history", reason)])).problems).toHaveLength(1);
+  });
+
   it("reads each line of the section and nothing outside it", () => {
     const text = `${notes([`- \`src/lib/refunds.ts\` \`${A}\` — names the rule's history`])}\n## Other\n\n\`src/x.ts\` \`${B}\` — not read\n`;
     const { acknowledgements, problems } = parseMovedCitationAcknowledgements("pr-notes/x.md", text);
@@ -169,22 +205,7 @@ describe("parseMovedCitationAcknowledgements", () => {
   });
 });
 
-describe("changedPrNotesFiles", () => {
-  it("reads the notes files a change adds or edits, never one it deletes or the README", () => {
-    expect(
-      changedPrNotesFiles([
-        { status: "A", path: "pr-notes/new.md" },
-        { status: "M", path: "pr-notes/edited.md" },
-        { status: "D", path: "pr-notes/gone.md" },
-        { status: "M", path: "pr-notes/README.md" },
-        { status: "M", path: "docs/README.md" },
-      ]),
-    ).toEqual(["pr-notes/new.md", "pr-notes/edited.md"]);
-  });
-});
-
-/** The notes files of `tree` named in `paths`, as the change's own and still in the tree. */
-const notesOf = (tree, paths) => paths.map((rel) => ({ rel, text: tree.get(rel), current: true }));
+const notesOf = (tree, paths) => paths.map((rel) => ({ rel, text: tree.get(rel) }));
 const audit = (tree, paths = [], baseline = BASELINE) =>
   auditMovedInvariantCitations(tree, baseline, { notes: notesOf(tree, paths) });
 
@@ -256,21 +277,11 @@ describe("auditMovedInvariantCitations", () => {
     const tree = new Map([
       [INVARIANT_FILE, BASELINE.get(INVARIANT_FILE)],
       ["src/lib/refunds.ts", `// Enforces ${A}.\n`],
-      ["pr-notes/x.md", notes([`\`src/lib/refunds.ts\` \`${A}\` — stale`])],
+      ["pr-notes/x.md", notes([`\`src/lib/refunds.ts\` \`${A}\` — still enforces history`])],
     ]);
     expect(audit(tree, ["pr-notes/x.md"])).toHaveLength(1);
   });
 
-  it("reads, but does not judge, the notes of a change a release has since retired", () => {
-    const retired = notes([
-      `\`src/lib/refunds.ts\` \`${A}\` — kept on purpose`,
-      `\`src/lib/gone.ts\` \`${A}\` — nobody can edit this file now`,
-    ]);
-    const problems = auditMovedInvariantCitations(movedTree(), BASELINE, {
-      notes: [{ rel: "pr-notes/x.md", text: retired, current: false }],
-    });
-    expect(problems).toEqual([]);
-  });
 
   it("does not judge a move the baseline already holds", () => {
     const after = movedTree().get(INVARIANT_FILE);
@@ -287,28 +298,59 @@ describe("loadChangedNotes", () => {
       encoding: "utf8",
     }).trim();
 
-  it("reads every notes file the range wrote, a retired one from its last commit", () => {
-    git("init", "-q", "-b", "main");
+  it("reads only the changed branch file at HEAD, never a sibling, working edit or retired file", () => {
+    git("init", "-q", "-b", "fix/refunds");
     mkdirSync(path.join(repo, "pr-notes"));
-    writeFileSync(path.join(repo, "pr-notes", "README.md"), "readme\n");
-    writeFileSync(path.join(repo, "pr-notes", "earlier.md"), "earlier\n");
-    git("add", "-A");
-    git("commit", "-q", "-m", "base");
+    const own = "pr-notes/fix--refunds.md";
+    const text = notes([`\`src/lib/refunds.ts\` \`${A}\` — still enforces history`]);
+    const commit = (message) => {
+      git("add", "-A");
+      git("commit", "-q", "-m", message);
+    };
+    writeFileSync(path.join(repo, "pr-notes/earlier.md"), text);
+    commit("base");
     const base = git("rev-parse", "HEAD");
-    writeFileSync(path.join(repo, "pr-notes", "kept.md"), "kept\n");
-    writeFileSync(path.join(repo, "pr-notes", "retired.md"), "first\n");
-    writeFileSync(path.join(repo, "pr-notes", "README.md"), "readme, edited\n");
-    git("add", "-A");
-    git("commit", "-q", "-m", "a change");
-    writeFileSync(path.join(repo, "pr-notes", "retired.md"), "second\n");
-    git("commit", "-q", "-am", "the change again");
-    git("rm", "-q", "pr-notes/retired.md");
-    git("commit", "-q", "-m", "a release retires it");
+    const pr = { GITHUB_EVENT_NAME: "pull_request", GITHUB_HEAD_REF: "fix/refunds" };
+    const auditHead = () => auditMovedInvariantCitations(movedTree(), BASELINE, { notes: loadChangedNotes(repo, base, pr) });
+    writeFileSync(path.join(repo, "pr-notes/other.md"), text);
+    commit("another branch's notes");
+    expect(auditHead()).toEqual([expect.stringContaining("src/lib/refunds.ts:1")]);
+    writeFileSync(path.join(repo, own), text);
+    commit("own notes");
+    expect(loadChangedNotes(repo, base, {})).toEqual([{ rel: own, text }]);
+    git("checkout", "-q", "--detach");
+    writeFileSync(path.join(repo, own), "uncommitted");
+    expect(auditHead()).toEqual([]);
+    writeFileSync(path.join(repo, own), `${text}malformed\n`);
+    commit("malformed line before retirement");
+    git("rm", "-q", own);
+    commit("retire notes");
+    expect(auditHead()).toEqual([expect.stringContaining("src/lib/refunds.ts:1")]);
+  });
 
-    const files = new Map([["pr-notes/kept.md", "kept, in the working tree\n"]]);
-    expect(loadChangedNotes(repo, base, files).sort((a, b) => a.rel.localeCompare(b.rel))).toEqual([
-      { rel: "pr-notes/kept.md", text: "kept, in the working tree\n", current: true },
-      { rel: "pr-notes/retired.md", text: "second\n", current: false },
-    ]);
+  it("does not reject an earlier PR's acknowledgement after a later PR retargets the citation on push", () => {
+    const root = mkdtempSync(path.join(repo, "push-"));
+    const pushGit = (...args) => git("-C", root, ...args);
+    pushGit("init", "-q", "-b", "main");
+    pushGit("commit", "-q", "--allow-empty", "-m", "base");
+    const base = pushGit("rev-parse", "HEAD");
+    const tree = movedTree({ "src/lib/refunds.ts": `// ${B}` });
+    const notesFile = { rel: "pr-notes/fix.md", text: notes([`\`src/lib/refunds.ts\` \`${A}\` — still enforces history`]) };
+    mkdirSync(path.join(root, "pr-notes"));
+    for (const [branch, number] of [["fix", 1], ["retarget", 2]]) {
+      pushGit("checkout", "-q", "-b", branch);
+      if (branch === "fix") writeFileSync(path.join(root, notesFile.rel), notesFile.text);
+      writeFileSync(path.join(root, "refunds.ts"), branch === "fix" ? A : B);
+      pushGit("add", "-A");
+      pushGit("commit", "-q", "-m", branch);
+      pushGit("checkout", "-q", "main");
+      pushGit("merge", "--no-ff", branch, "-m", `Merge pull request #${number} from owner/${branch}`);
+    }
+    const loaded = loadChangedNotes(root, base, { GITHUB_EVENT_NAME: "push" });
+    expect(loaded).toEqual([notesFile]);
+    const options = { notes: loaded, isPush: true };
+    expect(auditMovedInvariantCitations(tree, BASELINE, options)).toEqual([]);
+    expect(auditMovedInvariantCitations(movedTree(), BASELINE, options)).toEqual([]);
+    expect(auditMovedInvariantCitations(movedTree(), BASELINE, { isPush: true })).toHaveLength(1);
   });
 });

@@ -1,6 +1,15 @@
 /** Shared Markdown block scanner for documentation contracts and capture selection. */
 /** The underline that turns the active paragraph into a Setext heading. */
 export const SETEXT_HEADING_UNDERLINE_PATTERN = /^ {0,3}(?:=+|-+)[ \t]*$/;
+
+export function sectionHeading(line) {
+  const match = /^ {0,3}##[ \t]+(.*)$/.exec(line);
+  if (!match) return null;
+  const title = match[1].trimEnd();
+  let end = title.length;
+  while (end > 0 && title[end - 1] === "#") end--;
+  return title.slice(0, end).trimEnd();
+}
 const THEMATIC_BREAK_PATTERN =
   /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 

@@ -24,7 +24,7 @@
 # `INERT_TEST_ENV` in `run-fast-censuses.mjs`, read from there (INV-SSOT); a
 # variable already set wins. Run from the checkout root.
 set -euo pipefail
-
+pnpm run db:generate
 MIN_GIB=7
 MIN_KB=$((MIN_GIB * 1024 * 1024))
 WORKERS=2
@@ -32,7 +32,7 @@ WORKERS=2
 source "$(dirname "${BASH_SOURCE[0]}")/sekreton-runner-memory.sh"
 
 if [ "$mem_kb" -lt "$MIN_KB" ]; then
-  echo "Skipped the related tests: this runner has $((mem_kb / 1024)) MiB, under the $MIN_GIB GiB two test workers need. PR CI runs the full suite."
+  echo "SKIPPED related-tests: this runner has $((mem_kb / 1024)) MiB, under the $MIN_GIB GiB two test workers need. PR CI runs the full suite."
   exit 0
 fi
 
@@ -44,7 +44,7 @@ changed_list=$(git -c core.quotePath=false diff --name-only --diff-filter=d orig
 changed=()
 if [ -n "$changed_list" ]; then mapfile -t changed <<< "$changed_list"; fi
 if [ "${#changed[@]}" -eq 0 ]; then
-  echo "No related tests to run: this change has no file against origin/main that it did not delete."
+  echo "SKIPPED related-tests: no changed files remain after excluding deletions against origin/main."
   exit 0
 fi
 
@@ -69,7 +69,9 @@ done <<< "$inert_env"
 
 echo "Running the tests related to ${#changed[@]} changed file(s) with $WORKERS workers."
 started=$SECONDS
+
 status=0
-pnpm run test:related "${changed[@]}" --passWithNoTests --maxWorkers=$WORKERS || status=$?
+pnpm run test:related "${changed[@]}" --passWithNoTests --maxWorkers=$WORKERS 2>&1 |
+  awk '{ print; fflush() } /No (affected )?test files found/ { print "SKIPPED related-tests: no related tests were found." }' || status=$?
 echo "Related tests took $((SECONDS - started)) s."
 exit "$status"

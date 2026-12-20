@@ -1,6 +1,6 @@
 schema = 1
 
-# System packages (postgresql, gh) are installed by a setup step, not an
+# System packages (postgresql, gh, jq) are installed by a setup step, not an
 # `[environment] packages` list: that list cannot install on a sandbox image
 # whose packages are already inconsistent, and its failure skips the rest of
 # setup. The step runs after the git identity and the commit hooks, so a failed
@@ -113,8 +113,8 @@ run = "pnpm install --frozen-lockfile --prefer-offline && bash scripts/ci/sekret
 run = "pnpm install --frozen-lockfile --prefer-offline && pnpm run docs:linkcheck"
 
 # The unit tests that import a file this change touches against origin/main
-# (ALP-1029), on runners with the memory the script's header names; it skips
-# with a message on smaller compute. PR CI runs the full suite either way. Last,
+# (ALP-1029). Prints SKIPPED below 7 GiB, with no non-deleted changes or
+# when Vitest finds no related tests. PR CI runs the full suite either way. Last,
 # because on a large change it can take over ten minutes.
 [jobs.related-tests]
 run = "pnpm install --frozen-lockfile --prefer-offline && bash scripts/ci/sekreton-prepare-base.sh && bash scripts/ci/sekreton-related-tests.sh"
