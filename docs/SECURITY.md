@@ -1281,8 +1281,8 @@ their `build` result and their recipients.
 joins a token-link path to an origin, when a sender of one of these emails does
 not build its link with `buildTokenLink`, or when any template may use
 `{{token}}`, or when production code under `src/` reaches one of those four
-senders other than by a direct call or declares a type parameter constrained
-by `TokenLink`. The census still cannot see a path held in a variable and
+senders other than by a direct call, declares a type parameter whose
+constraint names `TokenLink`, or renames `TokenLink` on import or re-export. The census still cannot see a path held in a variable and
 joined later, a path joined without a leading slash, or a `templateName`
 passed through a helper other than `sendEmail`.
 
@@ -1305,10 +1305,16 @@ What this does not cover:
   assignable to `A`; passed to `sendEmail` directly, it is refused.
 - A link held in a generic type parameter (`<L extends TokenLink<"magic-login">>`)
   is not checked by the type: the route check cannot resolve `L` inside the
-  function, under any template or key. The census refuses a type parameter
-  constrained by `TokenLink` in production code under `src/`. A generic data
-  bag (`<T extends { resetUrl: TokenLink<"magic-login"> }>`) is refused by the
-  type itself.
+  function, under any template or key. The census refuses, in production code
+  under `src/`, a type parameter whose constraint names `TokenLink` anywhere
+  (`TokenLink & {}`, a union, parentheses, a nested type argument), unless the
+  whole constraint is one object type: a generic data bag
+  (`<T extends { resetUrl: TokenLink<"magic-login"> }>`) is refused by the type
+  itself. It reads the name lexically, so it does not see a constraint written
+  through a local type alias of `TokenLink`, through
+  `ReturnType<typeof buildTokenLink<"magic-login">>`, or through a namespaced
+  reference (`links.TokenLink` after `import * as links`). A renamed import
+  (`TokenLink as Link`) is refused.
 - A property typed `any` is refused; a whole `templateData` bag or `build`
   result typed `any`, or cast, is not checked.
 - A `TokenLink` widened to `string`, or stored in a wider type first, is

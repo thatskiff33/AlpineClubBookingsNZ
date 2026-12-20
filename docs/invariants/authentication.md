@@ -378,8 +378,8 @@ This file holds only the rules.
   `sendEmail`'s `templateData` accepts a `TokenLink` only for a
   `TOKEN_LINK_TEMPLATES` email, under that row's `link` key, and only when
   the link was built for that row's `route`. A link widened to `string`,
-  placed in `html`, or held in a generic type parameter (the census refuses
-  one) is not checked, and a value merged from two links passes either
+  placed in `html`, or held in a generic type parameter is not checked (the
+  census refuses a type parameter whose constraint names `TokenLink`), and a value merged from two links passes either
   route's parameter type.
 - **Those emails are sent without the Public URL rewrite.** The settings pass
   runs with `rewriteOrigin: false`, so `{{BASE_URL}}` and every address stay on
