@@ -1023,9 +1023,7 @@ function digestMoveState(
       originBookingRequestId: hold.originBookingRequest?.id ?? null,
       updatedAt: timestamp(hold.updatedAt),
     })),
-    targetSecond: [...evaluation.targetSecondByAllocationId.entries()].sort(
-      ([left], [right]) => compareOrdinal(left, right),
-    ),
+    targetSecond: [...evaluation.targetSecondByAllocationId.entries()].sort(([left], [right]) => compareOrdinal(left, right)),
     promotions: evaluation.promotionRows.map(canonicalAllocation),
     conflicts: evaluation.conflicts,
   };

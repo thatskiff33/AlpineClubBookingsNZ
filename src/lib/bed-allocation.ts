@@ -3072,9 +3072,7 @@ function planEvictionsForRoom(
         const first = rows?.values().next().value as OccupantInfo | undefined;
         return { id, createdAtMs: first?.bookingCreatedAtMs ?? 0 };
       })
-      .sort(
-        (a, b) => b.createdAtMs - a.createdAtMs || compareOrdinal(b.id, a.id),
-      );
+      .sort((a, b) => b.createdAtMs - a.createdAtMs || compareOrdinal(b.id, a.id));
 
     for (const candidate of evictable) {
       if (!anyShortfall(remaining)) break;

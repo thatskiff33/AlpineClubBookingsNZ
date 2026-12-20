@@ -2,9 +2,7 @@ import "server-only";
 
 import type { AgeTier, NoticeAudienceKind, Prisma } from "@prisma/client";
 import { resolveSubscriptionLockoutPolicy } from "@/lib/member-subscription-eligibility";
-import {
-  defaultMembershipTypeKeyForRole,
-} from "@/lib/membership-types";
+import { defaultMembershipTypeKeyForRole } from "@/lib/membership-types";
 import {
   requiresPaidSubscriptionForMemberForBooking,
   resolveMembershipTypePoliciesForMembers,

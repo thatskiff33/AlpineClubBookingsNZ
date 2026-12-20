@@ -1,9 +1,6 @@
 import { prisma } from "./prisma";
 import { APPLIED_CREDIT_ALLOCATION_ROLE } from "./xero-applied-credit-link-roles";
-import {
-  deriveBookingAppliedCreditCents,
-  lockMemberCreditLedger,
-} from "./member-credit";
+import { deriveBookingAppliedCreditCents, lockMemberCreditLedger } from "./member-credit";
 import { callXeroApi, getAuthenticatedXeroClient } from "./xero-api-client";
 import { bookingOwner } from "@/lib/booking-owner";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";

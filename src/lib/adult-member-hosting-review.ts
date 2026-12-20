@@ -53,9 +53,7 @@ import {
   strandedCoverageReference,
   type StrandedCoverageBooking,
 } from "@/lib/adult-member-hosting-same-owner";
-import {
-  linkedMoveWouldRestoreCover,
-} from "@/lib/adult-member-hosting-linked-move";
+import { linkedMoveWouldRestoreCover } from "@/lib/adult-member-hosting-linked-move";
 import { AdultMemberHostingRequiredError } from "@/lib/adult-member-hosting-refusal";
 import {
   COVERAGE_READ_ORDER,
