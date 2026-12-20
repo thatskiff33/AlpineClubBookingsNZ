@@ -23,6 +23,7 @@ import {
 } from "@/lib/payment-recovery-keys";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import { refundHeadroomIncrementCents } from "@/lib/refund-headroom";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 /**
  * #3372, #4368: ONE DEAD CARD REFUND ROW, AS EVERY STUCK-STATES ACTION ON IT READS
@@ -202,7 +203,7 @@ export function laterStripeRefundsCovering(payment: DeadCardRefundPayment, opera
       amountCents: refund.amountCents,
       madeAt: (refund.stripeCreatedAt ?? refund.createdAt).toISOString(),
     }))
-    .sort((left, right) => left.madeAt.localeCompare(right.madeAt) || left.stripeRefundId.localeCompare(right.stripeRefundId));
+    .sort((left, right) => left.madeAt.localeCompare(right.madeAt) || compareOrdinal(left.stripeRefundId, right.stripeRefundId));
 }
 
 /** A failed-later row or a still-owed rest: raised dead for a person (`tryCardAgainRefusal`). */

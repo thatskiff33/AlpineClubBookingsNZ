@@ -44,6 +44,7 @@ import {
 import { XERO_OUTBOX_REFUND_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { formatCents } from "@/lib/utils";
 import type { ClubFormat } from "@/lib/club-format";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 const DEFAULT_STALE_PENDING_MINUTES = 30;
 
@@ -307,7 +308,7 @@ function groupRepeatedFailures(
       return right.failureCount - left.failureCount;
     }
 
-    return left.correlationKey.localeCompare(right.correlationKey);
+    return compareOrdinal(left.correlationKey, right.correlationKey);
   });
 }
 

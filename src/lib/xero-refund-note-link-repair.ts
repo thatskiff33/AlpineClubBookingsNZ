@@ -139,6 +139,7 @@ import { paymentCreditNoteOperationWhere } from "@/lib/xero-refund-note-in-fligh
 import { formatCents, formatCentsPlain } from "@/lib/utils";
 import type { ClubFormat } from "@/lib/club-format";
 import type { SharedNoteRecountProblem } from "@/lib/xero-inbound/shared-note-recount";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 export type StripeRefundNoteLinkPlannedAction =
   | "keep-active"
@@ -302,7 +303,7 @@ function buildPlan(
   const ordered = [...assessedLinks].sort(
     (left, right) =>
       left.createdAt.getTime() - right.createdAt.getTime() ||
-      left.id.localeCompare(right.id)
+      compareOrdinal(left.id, right.id)
   );
 
   // Exactly what the enqueue's `sumRefundCreditNoteCoverageCents` returns

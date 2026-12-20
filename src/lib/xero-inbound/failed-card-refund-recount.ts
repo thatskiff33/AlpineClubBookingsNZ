@@ -46,6 +46,7 @@ import { cardRefundFailedLaterRefundId } from "@/lib/payment-recovery-keys";
 import { readRefundNoteCoverageAboveCashCents } from "@/lib/refund-note-coverage-above-cash";
 import { withReadOnlySnapshot } from "@/lib/read-only-snapshot";
 import { readCardRefundReversalCentsByPayment } from "@/lib/xero-resolved-in-xero-fences";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 export async function readFailedCardRefundRecountCentsByPayment<NotesCounted>(
   payments: ReadonlyArray<{ id: string; bookingId: string; refundedAmountCents: number }>,
@@ -91,7 +92,7 @@ function sameReading(
   a: { notesCounted: unknown; centsByPayment: Map<string, number> },
   b: { notesCounted: unknown; centsByPayment: Map<string, number> },
 ): boolean {
-  const cents = (map: Map<string, number>) => JSON.stringify([...map].sort(([x], [y]) => x.localeCompare(y)));
+  const cents = (map: Map<string, number>) => JSON.stringify([...map].sort(([x], [y]) => compareOrdinal(x, y)));
   return JSON.stringify(a.notesCounted) === JSON.stringify(b.notesCounted) && cents(a.centsByPayment) === cents(b.centsByPayment);
 }
 

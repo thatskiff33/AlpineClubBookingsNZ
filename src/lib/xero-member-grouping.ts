@@ -44,6 +44,7 @@ import {
   type CategoryGroupingResolution,
   type XeroCategoryGroupMapping,
 } from "@/lib/xero-category-grouping";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 // ---------------------------------------------------------------------------
 // Pure types
@@ -141,7 +142,7 @@ function compareRuleSpecificity(left: XeroGroupingRule, right: XeroGroupingRule)
   const rightCount = right.ageTiers.length === 0 ? Infinity : right.ageTiers.length;
   if (leftCount !== rightCount) return leftCount - rightCount; // fewer tiers first
   if (left.sortOrder !== right.sortOrder) return left.sortOrder - right.sortOrder;
-  return left.groupId.localeCompare(right.groupId);
+  return compareOrdinal(left.groupId, right.groupId);
 }
 
 /**

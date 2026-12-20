@@ -33,6 +33,7 @@ import {
 } from "@/lib/connection-shapes/finance-subscriptions";
 import { connectionJson } from "@/lib/mcp-connection-request";
 import type { z } from "zod";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 type SubscriptionSortBy = z.infer<typeof adminSubscriptionSortBySchema>;
 type SubscriptionCandidate = {
@@ -119,7 +120,7 @@ function sortSubscriptions(
       `${left.member.lastName} ${left.member.firstName}`.toLowerCase(),
       `${right.member.lastName} ${right.member.firstName}`.toLowerCase()
     );
-    return memberFallback !== 0 ? memberFallback : left.id.localeCompare(right.id);
+    return memberFallback !== 0 ? memberFallback : compareOrdinal(left.id, right.id);
   });
 }
 

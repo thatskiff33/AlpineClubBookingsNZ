@@ -39,6 +39,7 @@ import {
   startOfDateOnlyForTimeZone,
 } from "@/lib/date-only";
 import { adminPaymentsFilterFields } from "@/lib/admin-payments-query";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 /**
  * An amount filter typed into the payments search box, in integer cents.
@@ -608,7 +609,7 @@ export async function listAdminPayments(query: AdminPaymentsQuery): Promise<Json
         if (primary !== 0) {
           return primary;
         }
-        return left.id.localeCompare(right.id);
+        return compareOrdinal(left.id, right.id);
       });
 
     const total = filteredCandidates.length;
