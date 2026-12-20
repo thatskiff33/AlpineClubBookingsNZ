@@ -4545,7 +4545,7 @@ The `lock(1)` writers take a booking's two rows in both orders:
 | Order | Writers |
 | --- | --- |
 | Payment → booking | a card settle (W1: its PAID claim and R01's owner read), the back-post. A manual settle takes the booking row first since #4840 |
-| booking → Payment | the edit doors (after their lodge key), an edit review, an approved appeal (its `release_claim`, #5191, retired by ALP-921), a dispute-loss hand-back's Dismiss, Reduce and reopen (#5197), any other journal hand-back's reopen (#5480) |
+| booking → Payment | the edit doors (after their lodge key), an edit review (by hand too, before its cap, ALP-1004), an approved appeal (its `release_claim`, #5191, retired by ALP-921), a dispute-loss hand-back's Dismiss, Reduce and reopen (#5197), any other journal hand-back's reopen (#5480) |
 
 Two `lock(1)` holders never interleave, so neither order is a defect between
 them. Merge is not a `lock(1)` holder, so neither fixed place for the Payment
@@ -6169,7 +6169,12 @@ any one's restored R05 reads its debtor under it; an appeal's then takes its
 Payment row for the ceiling, the completion's order. **ALP-907:** a
 cancellation's own hand-back on a payment that took money reads the appeal's
 ceiling and a superseded capture's hold-back under the Payment row its
-dispute-loss branch already took, before the claim: no new acquisition. Past
+dispute-loss branch already took, before the claim: no new acquisition.
+**ALP-1004:** an edit's hand-back is capped by `editHandBackCashCeiling`,
+which nets the card refunds the payment still owes, so it takes its Payment row
+(`lockPaymentForRefundedTotal`) after `lock(1)` and reads the payment afresh
+under it: a re-take where its journal branch took the row already, and the
+only one on an edit hand-back the journal rule leaves out. Past
 that ceiling it goes back for the ceiling (owner decision, 18 Dec 2026;
 refused only at 0, and always at the late-win door): the reduced amount is
 written by the same status-guarded claim, and its debt is restored, or lowered
@@ -9200,7 +9205,25 @@ takes (`INV-LOCK-002`; the paid cancel, "Paid another way", the organiser
 child refund recorder), and no holder of the Payment row takes `lock(1)` after
 it, so it closes no cycle. Under both, nothing that writes those figures can
 commit between the reads: this writer and every other refunded-total writer
-hold the Payment row. A cancellation hand-back's completion holds `lock(1)`,
+hold the Payment row.
+
+**Edit hand-back caps read under the Payment row too (ALP-1004).** The reopen
+of a dismissed edit hand-back and an edit review refunded by hand cap at
+`editHandBackCashCeiling` (`INV-PAY-117`): the refundable cash less the open
+non-cancellation hand-backs and the same owed card part the appeal reads
+(`openCardRefundOwedCents`, one fresh read shared with
+`refundAppealHandedBackParts`), without the appeal's late-cash credit or
+hold-back. Both take the Payment row after `lock(1)` and before that read: the
+reopen inside `reopenCashCeiling` (`reopenInTransaction#1`), the review
+(`resolveManualRefundTask#1`) after its booking row and the owner's credit key
+and before its pre-claim check, as its card plan already does, then the
+status-guarded claim; the allocation re-takes the row it holds. Its
+counterparts: the approval and the recovery runner write a card refund's row,
+and the failed-later card refund debt keeps one owed under the Payment row
+alone, without `lock(1)`. So a debt committed while the review waits is read
+after it, and the review is refused with the task still OPEN
+(`appeal-card-refund-in-flight-cap.realdb.test.ts`). The still-owed preview
+reads it lock-free, as advice. No new key, transaction or provider call. A cancellation hand-back's completion holds `lock(1)`,
 then the booking row, then the Payment row (#4516 M4d), so its cash posts
 against the owner. A card shortfall part to check's dismissal, and a disputed
 card payment's hand-back's, take the same three before the claim, then withdraw

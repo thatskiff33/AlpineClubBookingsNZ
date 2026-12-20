@@ -2826,7 +2826,8 @@ DISMISSED -> OPEN   (#3498, owner decision D2: an officer with finance:edit puts
                      place they survive. Everything the OPEN status governs
                      re-arms with it. See `INV-PAY-099`. An edit's and an
                      appeal's hand-back reopen only within the cash still
-                     free. A cancellation's own (ALP-907; owner decision,
+                     free; an edit's counts the card refunds the payment
+                     still owes as spent (ALP-1004). A cancellation's own (ALP-907; owner decision,
                      18 Dec 2026) is measured as an appeal's approval measures
                      it (`INV-PAY-118`) and, past that, goes back to OPEN for
                      the cash still free: the claim lowers `amountCents` and
@@ -2871,7 +2872,9 @@ edit's own credit note already corrects the invoice, and its `REFUNDED` event
 is marked so the narrative never reads it as a cancellation's settlement. While
 it is OPEN its amount is cash already promised back: later edits, acceptances
 and cancellations refund only what is left, and a DISMISSED one cannot be
-reopened past that. See
+reopened past that, nor past a card refund the payment still owes (in flight,
+or refused by Stripe; ALP-1004). A by-hand edit review is capped the same way.
+See
 [`INV-PAY-117`](invariants/payment-and-settlement.md#inv-pay-117).
 
 **#3827 (owner decision D-3813-7): so does an approved refund appeal's.**
@@ -3055,7 +3058,10 @@ edit's hand-back dismissed on a cancelled booking (only a lost dispute allows
 it; the dismissal's audit row records the booking's status) with no
 cancellation since is spared the after-cancel reopen refusal; one dismissed
 before the cancellation is refused, and the alert says the cancellation
-counted it.
+counted it. Passing that timing check is not enough: if the card refunds the
+payment still owes (an appeal approved since, its refund in flight or refused
+by Stripe) leave less free than the task's amount, it stays DISMISSED and the
+reopen is refused (ALP-1004).
 
 **#3498: and one of the two terminal states is no longer terminal.** A DISMISSED
 row can be put back OPEN by an officer, which is the arm above; a COMPLETED row

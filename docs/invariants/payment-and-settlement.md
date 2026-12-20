@@ -2738,8 +2738,8 @@ _Legacy: settles tasks raised before #4317._
   change, guest removal or acceptance re-price lowers a booking paid outside
   Stripe (internet banking, cash, `INV-PAY-160`'s card) and the reduction goes
   back as money, not credit, the
-  edit raises a `ManualRefundTask` for that refund inside its own transaction,
-  under its locks, with no provider call. `raiseEditRefundHandBackIfOwed`
+  edit raises a `ManualRefundTask` in its own transaction, under its locks,
+  with no provider call. `raiseEditRefundHandBackIfOwed`
   (`src/lib/edit-refund-hand-back.ts`) is the one writer and
   `editRefundGoesBackByHand` the one test. A guest add raises none.
   - **One task per edit**: occurrence key
@@ -2757,11 +2757,12 @@ _Legacy: settles tasks raised before #4317._
     marked `edit_refund_hand_back_completed`, which the narrative never reads
     as a cancellation's. It queues NO Xero document: the edit's credit note stands.
   - **Promised cash is not refundable twice.** Until it closes, later edits,
-    acceptances, paid cancels and by-hand reviews size refunds off captured
-    cash less open tasks, `INV-PAY-118`'s too
-    (`refundableCashNetOfOpenHandBacks`); a reopen is refused past that cash. Completing one, or approving an appeal,
-    takes `lock(1)`. Once the booking is cancelled it is only paid (`INV-PAY-175`): the
-    cancel counted it, unless dismissed after it (#5197).
+    acceptances and paid cancels size refunds off captured cash less open
+    tasks, `INV-PAY-118`'s too (`refundableCashNetOfOpenHandBacks`). A by-hand
+    review or a reopen also nets owed card refunds (`editHandBackCashCeiling`,
+    ALP-1004), under `lock(1)` and the Payment row, and is refused past it.
+    Once cancelled it is only paid
+    (`INV-PAY-175`): the cancel counted it, unless dismissed after it (#5197).
   - **The member is told the club WILL refund by bank transfer**, never that a
     refund "has been processed" (`bookingModifiedRefundSentence`).
   - **Owed, not kept** (#3372): Net Collected subtracts an open one
@@ -2773,11 +2774,11 @@ _Legacy: settles tasks raised before #4317._
   (#3827; owner decision D-3813-7, #3492). Approving a refund request plans
   the Stripe refund inside the approval's own transaction, under `lock(1)`;
   on an internet-banking payment whatever that plan cannot carry raises a
-  `ManualRefundTask` in that transaction (`raiseRefundRequestHandBack`),
+  `ManualRefundTask` (`raiseRefundRequestHandBack`),
   netted before the lock releases. A card payment planned short is logged
   drift, never a task. An unraisable task refuses the approval.
   - **One task per request**: occurrence key
-    `refund-request-hand-back:<RefundRequest id>`, unique, inserted
+    `refund-request-hand-back:<RefundRequest id>`, unique,
     `ON CONFLICT DO NOTHING`.
   - **The same kind and marker as an edit's.** `isNonCancellationHandBackTask`
     and `NOT_NON_CANCELLATION_HAND_BACK_WHERE` cover both. Completion records
@@ -2796,15 +2797,16 @@ _Legacy: settles tasks raised before #4317._
     OPEN hand-back, any kind, late-cash member credit, and card refunds still
     owed (`openCardRefundOwedCents`, #4124; an appeal's from its claim's
     commit, ALP-921; each door's refund marked to its own row,
-    ALP-1012), read under `lock(1)` and the Payment row. None moves `refundedAmountCents`. Edits and cancels exclude
-    the cancellation's own task, whose reopen it caps (less `#4872`'s
-    hold-back).
+    ALP-1012), read under `lock(1)` and the Payment row. None moves
+    `refundedAmountCents`. `INV-PAY-117`'s edit cap shares the card part only
+    (ALP-1004). Edits and cancels exclude the cancellation's own task, whose
+    reopen it caps (less `#4872`'s hold-back).
   - **Dismissal asks why** (`INV-PAY-175`), never "the club keeps it" (a
     lane decision, #5740; Q3 covers an edit's).
   - **A cash-settled payment is still refused**: a dismissed cancellation
     hand-back reads refundable again, so an appeal could re-promise it.
   - **The member is told the club WILL refund by bank transfer**
-    (`refundRequestApprovedRefundSentence`); card wording is unchanged.
+    (`refundRequestApprovedRefundSentence`).
 
 ## INV-PAY-137
 
