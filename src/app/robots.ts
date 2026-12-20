@@ -42,12 +42,21 @@ export default function robots(): MetadataRoute.Robots {
         "/chores",
         "/membership-cancellation",
         "/api/",
-        // Auth flows and token-based links
+        // Auth flows
         "/login",
-        "/register",
         "/forgot-password",
-        "/reset-password",
         "/change-password",
+        // `/reset-password` and `/register` are deliberately absent: both
+        // answer with `noindex`, and neither changes anything when fetched
+        // (the reset form spends its token only on submit; `/register` only
+        // redirects).
+        //
+        // These two say `noindex` as well but stay disallowed, so a crawler
+        // never loads them: each page's script goes straight to a GET under
+        // `/api/auth/` that spends the emailed token, with no click. Fetching
+        // one would therefore leave only `/api/` above between a crawler that
+        // runs scripts and a member's token. Allow either once its token is
+        // spent by a button instead (Sekreton ALP-1041).
         "/verify-email",
         "/confirm-email-change",
       ],

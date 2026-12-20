@@ -1397,6 +1397,54 @@ exported outside of the application process, confirm that the source
 also redacts these token-bearing path segments. The application-level
 redaction does not protect logs that the application does not emit.
 
+### Search engines and token links
+
+A token link that somebody posts in public can be found by a search engine.
+Two things keep it out of the results, and they pull against each other:
+
+- **`noindex` on the page** (`robots: { index: false, follow: false }` in its
+  metadata) tells a crawler not to list it. A crawler only sees that if it
+  fetches the page.
+- **`Disallow` in `robots.txt`** (`src/app/robots.ts`) stops a crawler fetching
+  the page. It does not stop the bare address being listed from a link found
+  elsewhere, and it hides the page's `noindex`.
+
+So a token page says `noindex` **and** is left fetchable, unless loading it
+changes something. That exception is real:
+
+| Page | Says `noindex` | Crawler may fetch | Why |
+| --- | --- | --- | --- |
+| `/reset-password?token=…` | Yes | Yes | The form spends the token only when it is submitted. |
+| `/register` | Yes | Yes | It carries no token and only redirects to `/join/apply`. |
+| `/verify-email?token=…`, `/confirm-email-change?token=…` | Yes | **No** | The page's script goes straight to a GET under `/api/auth/` that spends the token, with no click. A crawler that runs scripts would have only `Disallow: /api/` between it and the token. |
+| `/booking-requests/respond/<token>`, `/school-bookings/confirm/<token>`, `/lodge-maintenance/<token>`, `/join/verify/<token>` | Yes | Yes | Loading the page only reads; a button does the rest. |
+| `/booking-requests/verify/<token>` | Yes | Yes | Open since ALP-1031, although its script calls a GET under `/api/` that marks the request verified. `Disallow: /api/` is the only guard. |
+
+`src/app/__tests__/robots.test.ts` reads every page and layout under `src/app`
+and fails when a page that says `noindex` is disallowed, unless it is on the
+test's short list of pages that spend a token on load. It checks that list
+against the source in both directions, but only for a page file that sends the
+browser to `/api/` itself: it does not follow imports, which is how
+`/booking-requests/verify/<token>` gets past it.
+`src/app/__tests__/auth-link-pages-noindex.test.ts` fails if one of the four
+auth pages stops saying `noindex`.
+
+Two limits, each with its own follow-up:
+
+- Three pages spend a token on load. `/verify-email` and
+  `/confirm-email-change` change a member's sign-in details, so they stay
+  disallowed and stay listable as bare addresses; their tokens are single-use
+  and short-lived (48 hours and 2 hours). `/booking-requests/verify/<token>`
+  is fetchable and relies on `Disallow: /api/`. All three are settled when a
+  button spends the token instead (Sekreton ALP-1041).
+- The other emailed token pages (`/pay/<token>`, `/family-invite/<token>`,
+  `/chores/<token>`, `/membership-cancellation/<token>`, `/login/magic`) do not
+  say `noindex` yet (Sekreton ALP-1042).
+
+`Referrer-Policy: strict-origin-when-cross-origin` is set on every page
+(`src/lib/csp.ts`), so a link from one of these pages to another site sends
+the origin only, never the token.
+
 ## Secret scanning in CI (#5673)
 
 What the required `Secret scan (gitleaks)` gate and the weekly sweep scan, on

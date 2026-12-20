@@ -4,8 +4,14 @@ import type { Metadata } from "next";
 // layout gives the route its own tab title (#4951); the root template appends
 // the club name. Fixed text only: a tab title lands in history and screenshots,
 // so it never carries a name, an amount or a token.
+//
+// `noindex` because the emailed link carries a single-use token in its query.
+// `src/app/robots.ts` lets a crawler fetch this page so that it sees the
+// instruction, which is safe because loading the form spends nothing: only
+// submitting it does.
 export const metadata: Metadata = {
   title: "Reset your password",
+  robots: { index: false, follow: false },
 };
 
 export default function ResetPasswordLayout({
