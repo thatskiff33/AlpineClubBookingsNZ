@@ -377,7 +377,8 @@ This file holds only the rules.
   required tokens, the AI app refusal and the send rules below read it.
   `sendEmail`'s `templateData` accepts a `TokenLink` only for a
   `TOKEN_LINK_TEMPLATES` email, under that row's `link` key, and only when
-  the link was built for that row's `route`.
+  the link was built for that row's `route`. A link widened to `string`, or
+  placed in `html`, is not checked.
 - **Those emails are sent without the Public URL rewrite.** The settings pass
   runs with `rewriteOrigin: false`, so `{{BASE_URL}}` and every address stay on
   `NEXTAUTH_URL`.

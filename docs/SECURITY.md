@@ -1301,7 +1301,9 @@ What this does not cover:
 - A property typed `any` is refused; a whole `templateData` bag or `build`
   result typed `any`, or cast, is not checked.
 - A `TokenLink` widened to `string`, or stored in a wider type first, is
-  invisible to the brand. Two senders do this today, each with the link for its own route:
+  invisible to the brand. That includes `const wide: EmailTemplateData = { resetUrl }`,
+  `{ link: flag ? resetUrl : fallbackString }`, and a template literal holding
+  the link. Two senders widen a link today, each for its own route:
   `bookingIcsDownloadUrl` returns a `string`, composed into `{{ical}}`, and
   the chores sender composes `choreLinkNote` from its link. Neither value is
   checked by route.
