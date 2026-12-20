@@ -24,7 +24,7 @@
 # `INERT_TEST_ENV` in `run-fast-censuses.mjs`, read from there (INV-SSOT); a
 # variable already set wins. Run from the checkout root.
 set -euo pipefail
-pnpm run db:generate
+
 MIN_GIB=7
 MIN_KB=$((MIN_GIB * 1024 * 1024))
 WORKERS=2
@@ -69,7 +69,7 @@ done <<< "$inert_env"
 
 echo "Running the tests related to ${#changed[@]} changed file(s) with $WORKERS workers."
 started=$SECONDS
-
+pnpm run db:generate
 status=0
 pnpm run test:related "${changed[@]}" --passWithNoTests --maxWorkers=$WORKERS 2>&1 |
   awk '{ print; fflush() } /No (affected )?test files found/ { print "SKIPPED related-tests: no related tests were found." }' || status=$?
