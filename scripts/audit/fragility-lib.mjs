@@ -10,8 +10,9 @@
  */
 
 import { requestedWaitMs, untilResetMs } from "../lib/github-rate-limit.mjs";
+import { REPOSITORY_SLUG } from "../lib/repository.mjs";
 
-export const REPO = "thatskiff33/AlpineClubBookingsNZ";
+export const REPO = REPOSITORY_SLUG;
 
 /** The 8 Aug 2026 audit (epics #2680, #2725): repeats after it are counted separately. */
 export const AUDIT_CUTOFF = "2026-08-08";
