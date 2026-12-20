@@ -647,7 +647,7 @@ describe("the Cancellation Outcome card names the original payment method only f
     );
     appliedCredit(2000);
     // An officer's timeline shows the booking's money verdict, so the officer's booking carries one.
-    const reconciled = { state: "RECONCILED", reasons: [] };
+    const reconciled = { state: "RECONCILED", reasons: [] } as const;
     for (const [viewer, booking] of [[OWNER, mixed(4000, 1000)], [officer, { ...mixed(4000, 1000), moneyReconciliation: reconciled } as BookingDetailRecord]] as const) {
       const { outcome } = await page(booking, viewer);
       expect(rows(outcome)).toContain(`${label}: $20.00`);
