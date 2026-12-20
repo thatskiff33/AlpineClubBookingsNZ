@@ -362,9 +362,11 @@ account when it is an expense account and **Sales tax on expenses** has no
 rate Xero allows on expenses, or when your chart of accounts does not list it
 with a class, so the app cannot tell which kind it is. A save that leaves that
 account as it is, such as one changing only another mapping, is not refused.
-While **Goodwill & Write-Offs** relies on an expense account, **Sales tax on
-expenses** cannot be cleared on the Tax categories card, and a configuration
-import that puts goodwill on an expense account without it warns. A goodwill
+While goodwill credit notes rely on an expense account and can still carry
+GST (a registration in force or scheduled, or a refundable booking or an unsent
+goodwill grant made under an earlier one), **Sales tax on expenses** cannot be
+cleared on the Tax categories card, and a configuration import that puts
+goodwill on an expense account without it warns. A goodwill
 line whose account comes from a Xero item is unchanged.
 
 **Hut Fee Refunds**, the account refund credit notes are coded to, takes
@@ -1138,7 +1140,7 @@ keeps the pause on until it is checked too. How it works:
 | The Xero check on System Health says goodwill credit notes use an expense account and **Sales tax on expenses** has no usable Xero tax rate | A goodwill line on an expense account carries the Sales tax on expenses rate, which is unmapped or mapped to a rate Xero does not allow on expenses, so those notes cannot be sent (#5563, #5917) | Follow [the Goodwill & Write-Offs warning](#change-the-clubs-gst-treatment): map **Sales tax on expenses** to a rate usable on expenses on the Tax categories card, or choose a revenue account for **Goodwill & Write-Offs** |
 | Saving the account mappings says a goodwill line **needs the Sales tax on expenses tax category** | The club is, or is scheduled to be, GST-registered, the account goodwill credit notes would use (the **Goodwill & Write-Offs** one, or **Hut Fee Refunds** while goodwill has none) is an expense account, and Sales tax on expenses has no usable rate (#5917) | Map **Sales tax on expenses** on the Tax categories card, then save again; or choose a revenue account for **Goodwill & Write-Offs** |
 | Saving the account mappings says the goodwill account **is not listed with a class** in the chart of accounts | The account goodwill credit notes would use is not in the connected organisation's chart with a class, so its tax cannot be decided (#5917) | Use **Refresh Xero reference data**, then choose an account the chart lists |
-| Clearing **Sales tax on expenses** says it **is in use** | Goodwill credit notes use an expense account and the club is, or is scheduled to be, GST-registered, so each one carries that rate (#5917) | Choose a revenue account for **Goodwill & Write-Offs** first, or map Sales tax on expenses to another rate Xero allows on expenses |
+| Clearing **Sales tax on expenses** says it **is in use** | Goodwill credit notes use an expense account and can still carry GST: the club is, or is scheduled to be, GST-registered, or a refundable booking or an unsent goodwill grant was made while it was, so each one carries that rate (#5917) | Choose a revenue account for **Goodwill & Write-Offs** first, or map Sales tax on expenses to another rate Xero allows on expenses |
 | An outbound operation is stuck **Failed** | A push failed and needs a replay (or was fixed directly in Xero) | **Retry in background**, or **Resolve (fixed in Xero)** with a reason |
 | The start date on **Stripe fees and payouts** is disabled and the card says posting cannot be switched on in this release | The Xero documents the app would send have not yet been checked against a recorded Xero sandbox | Nothing to fix. Choose the contact and run the preview now; a later release unlocks the date ([steps](#post-stripe-fees-and-payouts-to-xero)) |
 | Saving a start date on **Stripe fees and payouts** says what would post has changed since the preview was read | A fee or payout arrived, or Xero's lock date moved, between the preview and the save | Nothing was saved. Read the new preview, tick the confirmation and save again |

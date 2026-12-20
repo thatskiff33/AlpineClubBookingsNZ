@@ -37,7 +37,7 @@ const CHART = [
   { code: "6100", name: "Goodwill Written Off", type: "OVERHEADS", class: "EXPENSE" },
 ];
 
-function db(options: { accounts: AccountRow[]; laterTaxPeriods?: unknown[]; expensesMappedIn?: string | null }): ReadDb {
+function db(options: { accounts: AccountRow[]; laterTaxPeriods?: unknown[]; expensesMappedIn?: string | null; chart?: typeof CHART }): ReadDb {
   return {
     xeroAccountMapping: {
       findMany: vi.fn().mockResolvedValue(options.accounts.map((row, index) => ({ id: `xam-${index}`, ...row }))),
@@ -45,7 +45,7 @@ function db(options: { accounts: AccountRow[]; laterTaxPeriods?: unknown[]; expe
     xeroItemCodeMapping: { findMany: vi.fn().mockResolvedValue([]) },
     membershipType: { findMany: vi.fn().mockResolvedValue([]) },
     xeroConnection: { findUnique: vi.fn().mockResolvedValue({ tenantId: TENANT, expiresAt: new Date() }) },
-    xeroAdminCache: { findUnique: vi.fn().mockResolvedValue({ payload: CHART, expiresAt: new Date("2026-07-01T00:30:00.000Z") }) },
+    xeroAdminCache: { findUnique: vi.fn().mockResolvedValue({ payload: options.chart ?? CHART, expiresAt: new Date("2026-07-01T00:30:00.000Z") }) },
     // No stored baseline row: the club is registered since 2010 unless a later period says otherwise.
     clubTaxSettings: { findMany: vi.fn().mockResolvedValue(options.laterTaxPeriods ?? []) },
     xeroTaxCategoryMapping: {
@@ -59,6 +59,10 @@ function db(options: { accounts: AccountRow[]; laterTaxPeriods?: unknown[]; expe
 }
 
 async function plan(bundle: AccountRow[], target: ReadDb) {
+  return planWith(bundle, target, "merge");
+}
+
+async function planWith(bundle: AccountRow[], target: ReadDb, mode: "merge" | "overwrite") {
   const { zip } = await buildConfigExport({
     db: db({ accounts: bundle }),
     categories: ["xero-config"],
@@ -67,7 +71,7 @@ async function plan(bundle: AccountRow[], target: ReadDb) {
     prismaMigration: null,
     generatedAt: "2026-07-01T00:00:00.000Z",
   });
-  const result = await buildImportPlan(target, zip, { format: CLUB_FORMAT_TEST, mode: "merge" });
+  const result = await buildImportPlan(target, zip, { format: CLUB_FORMAT_TEST, mode });
   const xero = result.categories.find((category) => category.category === "xero-config")!;
   return { errors: result.errors, warnings: xero.warnings };
 }
@@ -112,5 +116,21 @@ describe("an imported goodwill line on an expense account with no Sales tax on e
       db({ accounts: [...stored.slice(0, 1), account("hutFeeRefunds", "200"), account("goodwillWriteOffs", "6100")] }),
     );
     expect(warnings.join(" ")).not.toMatch(/goodwill line/);
+  });
+
+  it("MUTATION: judges the bundle's item codes as the apply writes them (#5917 review)", async () => {
+    // An item code carries the account while the mapping has no code of its own,
+    // so the line names no account. Here the application default (200) is an
+    // expense account in the club's chart, and Hut Fee Refunds, which goodwill
+    // falls back to, is item-coded.
+    const chart = CHART.map((row) => (row.code === "200" ? { ...row, type: "OVERHEADS", class: "EXPENSE" } : row));
+    const itemCoded = [account("hutFeesIncome", "201"), { key: "hutFeeRefunds", code: null, itemCode: "REFUND-ITEM" }];
+    const bundle = [{ key: "hutFeeRefunds", code: null, itemCode: null }];
+    // Overwrite writes the bundle's blank item code, so the line lands on the default expense account.
+    const overwrite = await planWith(bundle, db({ accounts: itemCoded, chart }), "overwrite");
+    expect(overwrite.warnings).toContain(FALLBACK_WARNING);
+    // Merge leaves a blank cell alone: the item still carries the account.
+    const merge = await planWith(bundle, db({ accounts: itemCoded, chart }), "merge");
+    expect(merge.warnings.join(" ")).not.toMatch(/goodwill line/);
   });
 });

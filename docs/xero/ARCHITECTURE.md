@@ -647,8 +647,9 @@ note can be read.
 anchored on its operation (`xero-admin-grant-credit-note.ts`), and a legacy
 grant's share of a booking's remainder note, anchored on the booking
 (`xero-applied-credit-allocation.ts`). Both read the goodwill mapping loudly
-(`MINT_LINE_CATEGORY_KEYS`: a failed read fails the send rather than falling
-back to the refund account's income code), then call one helper,
+(`MINT_LINE_CATEGORY_KEYS`: a failed read of it, or of the Hut Fee Refunds
+mapping it falls back to, fails the send rather than guessing an account under
+the income code), then call one helper,
 `resolveMintLines` (`xero-mint-line-resolution.ts`), before their first
 provider write and outside any transaction. When the note carries tax and the
 goodwill line names an account, that account is classed by the decision chart
@@ -673,13 +674,18 @@ counterpart, all judged on the account the line names once a write lands
 (`goodwillLineAccount`, through the pure `resolveAccountMappingFromRows`):
 while a registered period is in force or scheduled, the mapping save refuses
 an expense account without a usable Sales tax on expenses rate, or one the
-chart cannot class (`goodwillMappingSaveRefusal`, re-checked under the save's
-lock by `goodwillLineAccountDrifted`); clearing that category is refused while
-the line needs it (`salesTaxOnExpensesClearRefusal`); the configuration import
-warns (`goodwillImportWarning`). `readXeroTaxHealth` warns when the line
-cannot be coded (`goodwillLineHealthProblems`), judging the account against
-the chart last stored, while a goodwill note can still carry tax
-(`readGoodwillNoteTaxTypes`, which counts unsent grant notes' operations).
+chart cannot class (`goodwillMappingSaveRefusal`, which reads no chart for a
+club never to be registered; re-checked under the save's lock by
+`goodwillLineAccountDrifted`). A failed database read of the stored chart
+throws; only a failed ask of Xero reads as unavailable. Clearing that category
+is refused while the line needs it (`salesTaxOnExpensesClearRefusal`); the
+configuration import warns, judging the rows as the apply writes them, item
+codes included (`goodwillImportWarning`). `readXeroTaxHealth` warns when the
+line cannot be coded (`goodwillLineHealthProblems`), judging the account
+against the chart last stored. The clear and the warning share one reach, the
+periods a goodwill note can still carry tax from (`readGoodwillNoteTaxTypes`:
+today and later, refundable bookings, and unsent `goodwillWriteOffs` grant
+operations, filtered by the payload's `mappingKey`).
 `goodwill-write-off-account.test.ts`, `xero-admin-grant-credit-note.test.ts`,
 `xero-tax-health.test.ts`, `xero-tax-category-write.test.ts`,
 `config-transfer-xero-goodwill-expense.test.ts` and the account-mappings

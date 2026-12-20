@@ -116,6 +116,8 @@ export async function accountMappingImportFindings(
   db: Parameters<typeof openingCreditsImportFindings>[0] & Parameters<typeof readStoredChartOfAccounts>[0],
   storedRows: Iterable<MappingCodeRow & { itemCode?: string | null }>,
   after: ReadonlyMap<string, string | null>,
+  /** The item codes as the apply leaves them, where it writes one; the goodwill line reads them (#5917). */
+  itemCodesAfter: ReadonlyMap<string, string | null> = new Map(),
 ): Promise<{ errors: string[]; warnings: string[] }> {
   const stored = [...storedRows];
   const errors: string[] = [];
@@ -127,6 +129,6 @@ export async function accountMappingImportFindings(
   }
   const openingCredits = await openingCreditsImportFindings(db, stored, after);
   if (openingCredits.error) errors.push(openingCredits.error);
-  const goodwill = await goodwillImportWarning(db, stored, after);
+  const goodwill = await goodwillImportWarning(db, stored, after, itemCodesAfter);
   return { errors, warnings: [openingCredits.warning, goodwill].filter((warning): warning is string => warning !== null) };
 }

@@ -543,10 +543,26 @@ describe("readXeroTaxHealth", () => {
             queueType: "ADMIN_GRANT_CREDIT_NOTE",
             status: { in: ["PENDING", "RUNNING", "WAITING_PAYMENT", "FAILED", "PARTIAL"] },
             manuallyResolvedAt: null,
+            requestPayload: { path: ["mappingKey"], equals: "goodwillWriteOffs" },
           },
           orderBy: { createdAt: "asc" },
           select: { createdAt: true },
         });
+      });
+
+      it("MUTATION: does not let an unsent grant on another account, such as an old age-up credit, widen the goodwill reach (#5917 review)", async () => {
+        const unregisteredFromJune = period({ gstRegistered: false, xeroTaxType: null, effectiveFrom: requireCalendarDate("2026-06-01") });
+        mocks.schedule.mockResolvedValue([period(), unregisteredFromJune]);
+        mocks.organisation.mockResolvedValue({ paysTax: false });
+        // The queue holds one unsent grant from May, on the age-up account: the read answers it only if it asks for every account.
+        const queued = [{ createdAt: new Date("2026-05-10T00:00:00.000Z"), mappingKey: "ageUpCredit" }];
+        unsentGrantNote.mockImplementation((async (query: { where: { requestPayload?: { equals: string } } }) => {
+          const wanted = query.where.requestPayload?.equals;
+          return queued.find((row) => wanted === undefined || row.mappingKey === wanted) ?? null;
+        }) as never);
+        expect((await readXeroTaxHealth()).problems).toEqual([]);
+        queued.push({ createdAt: new Date("2026-05-20T00:00:00.000Z"), mappingKey: "goodwillWriteOffs" });
+        expect((await readXeroTaxHealth()).problems).toEqual([goodwillMappedProblem()]);
       });
 
       it("does not let a queued grant note widen the refund line's reach", async () => {

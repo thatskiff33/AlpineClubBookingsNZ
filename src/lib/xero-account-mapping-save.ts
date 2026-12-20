@@ -121,17 +121,19 @@ function writtenCodesDrifted(
  * The account mapping save's chart (owner decision, 28 Nov 2026): the stored
  * chart while it is fresh, else the chart asked of Xero now, which is stored
  * for the next reader (`readFreshChartOfAccounts`). Outside any transaction,
- * because it may call Xero (`INV-LOCK-004`). A failed read is logged and reads
- * as `unavailable`.
+ * because it may call Xero (`INV-LOCK-004`). A failed ask of Xero is logged and
+ * reads as `unavailable`; a failed read of the stored chart is a database
+ * failure and throws, never reported as Xero's.
  */
 export async function readChartForMappingSave(): Promise<MappingWriteChart> {
   if (!isConnectedTenant((await readXeroConnection(prisma)) ?? null)) return { kind: "not-connected" };
-  try {
-    return { kind: "chart", accounts: (await readFreshChartOfAccounts()).accounts };
-  } catch (error) {
-    logger.warn({ err: error }, "Could not read the Xero chart of accounts to check an account mapping save");
-    return { kind: "unavailable" };
-  }
+  const chart = await readFreshChartOfAccounts(undefined, {
+    xeroFailed: (error) => {
+      logger.warn({ err: error }, "Could not read the Xero chart of accounts to check an account mapping save");
+      return null;
+    },
+  });
+  return chart === null ? { kind: "unavailable" } : { kind: "chart", accounts: chart.accounts };
 }
 
 /**

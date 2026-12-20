@@ -507,8 +507,8 @@ mapping), **`INV-LOCK-004`**.
   outside any transaction and before the first provider write. A code the
   chart cannot class fails the operation, which an officer retries from Xero
   Operations. The send refuses a chart or category code judged in another
-  organisation. An untaxed note reads no chart. A failed goodwill mapping read
-  fails the send, never falls back.
+  organisation. An untaxed note reads no chart. A failed read of the goodwill
+  mapping, or of its fallback, fails the send.
 - **The tax resolves like the Exempt line's** (`resolveXeroCategoryLineTax`):
   an unresolved line is refused, categories never merge, and an unconfigured
   club's note is byte-identical. A category Xero cannot carry holds the
@@ -518,8 +518,8 @@ mapping), **`INV-LOCK-004`**.
   save refuses to leave the line, judged after the save with its fallback, on
   an expense account without a usable Sales tax on expenses rate, or on an
   account the chart cannot class. Clearing that category is refused while the
-  line needs it; the config import warns. Health warns when the line cannot be
-  coded, counting unsent grant notes' periods.
+  line needs it, over health's reach; the import warns. Health warns when the
+  line cannot be coded.
 - Proven by `goodwill-write-off-account.test.ts`,
   `xero-admin-grant-credit-note.test.ts`, `xero-tax-health.test.ts`,
   `xero-tax-category-write.test.ts`,

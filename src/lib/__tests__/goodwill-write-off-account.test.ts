@@ -641,6 +641,24 @@ describe("the spent opening credit's tax (#4988, INV-PAY-162)", () => {
     expect(providerWrites()).toBe(0);
   });
 
+  it("MUTATION: a failed read of the refund mapping goodwill falls back to fails the operation, never sends the share on the default income account (#5917)", async () => {
+    // Goodwill is unset, so its line names Hut Fee Refunds. Read as "unset",
+    // that would be the application default under the income code, whatever
+    // account the club had chosen.
+    h.state.failingMappingReads.add("hutFeeRefunds");
+    await expect(mintedNote([{ id: "c9", amountCents: 1000, type: CreditType.ADMIN_ADJUSTMENT }])).rejects.toThrow(
+      "database read of hutFeeRefunds failed",
+    );
+    expect(providerWrites()).toBe(0);
+  });
+
+  it("MUTATION: a failed read of the refund mapping Opening Credits falls back to fails the operation", async () => {
+    mapExempt("EXEMPTCODE");
+    h.state.failingMappingReads.add("hutFeeRefunds");
+    await expect(mintedNote([openingLot])).rejects.toThrow("database read of hutFeeRefunds failed");
+    expect(providerWrites()).toBe(0);
+  });
+
   it("still falls back as before when the refund mapping's read fails", async () => {
     // A member's own money carries no category, so its read keeps the resolver's default, as on main.
     h.state.failingMappingReads.add("hutFeeRefunds");

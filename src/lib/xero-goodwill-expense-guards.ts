@@ -10,10 +10,11 @@ import { readStoredChartOfAccounts, type XeroAccount } from "@/lib/xero-admin-ca
 import { mintLineAccountToClassify } from "@/lib/xero-applied-credit-mint-accounts";
 import { chartAccountClass } from "@/lib/xero-chart-account-class";
 import { readFreshChartOfAccounts } from "@/lib/xero-chart-of-accounts-fresh";
+import { readGoodwillNoteTaxTypes } from "@/lib/xero-refund-expense-tax";
 import { resolveAccountMappingFromRows, type ResolvedAccountMappingWithFallback } from "@/lib/xero-mappings";
 import { xeroTaxCategoryLabel } from "@/lib/xero-tax-categories";
 import { loadXeroTaxCategoryMappings, mappedTaxTypeFor } from "@/lib/xero-tax-category-mappings";
-import { categoryPrerequisiteProblem, registeredNowOrLater } from "@/lib/xero-tax-category-prerequisites";
+import { categoryPrerequisiteProblem } from "@/lib/xero-tax-category-prerequisites";
 import { readCategoryPrerequisiteProblem, readRegisteredNowOrLater } from "@/lib/xero-tax-category-prerequisite-read";
 
 /**
@@ -101,12 +102,13 @@ const NOTHING_SAVED = "No account mapping was saved.";
  * changes it: setting or clearing goodwill, or changing Hut Fee Refunds while
  * goodwill is unset. `readChart` is the save's own chart reader
  * (`readChartForMappingSave`): not connected, nothing is judged; unavailable,
- * `"chart-unavailable"`, which the save answers with its 503. With the chart:
+ * `"chart-unavailable"`, which the save answers with its 503. Nothing is
+ * judged, and the chart is not read, for a club neither registered nor
+ * scheduled to be: its line carries no tax, so the account's class decides
+ * nothing. With the chart:
  *
- * - an account it cannot class, while a registered period is in force or
- *   scheduled: refused, because the sender could not decide the line's tax
- *   (`codeMintLine`). An unregistered club's line carries no tax, so its class
- *   decides nothing;
+ * - an account it cannot class: refused, because the sender could not decide
+ *   the line's tax (`codeMintLine`);
  * - an expense account: the Sales tax on expenses prerequisite
  *   (`readCategoryPrerequisiteProblem`), 503 when Xero's rates could not be read.
  */
@@ -122,13 +124,13 @@ export async function goodwillMappingSaveRefusal({
   const account = changedGoodwillLineAccount(stored, mappingRowsAfterSave(stored, updates));
   if (account === null) return null;
   const key = account.mapping.sourceKey;
+  if (!(await readRegisteredNowOrLater())) return null;
   const chart = await readChart();
   if (chart.kind === "not-connected") return null;
   if (chart.kind === "unavailable") return "chart-unavailable";
   const subject = goodwillAccountSubject(account.mapping);
   const accountClass = chartAccountClass(chart.accounts, account.code);
   if (accountClass === null) {
-    if (!(await readRegisteredNowOrLater())) return null;
     return {
       status: 409,
       key,
@@ -163,9 +165,12 @@ export function goodwillLineAccountDrifted(
 /**
  * Why the Sales tax on expenses mapping may not be cleared, or null when it
  * may (`clearXeroTaxCategory`): the reverse of the save's refusal. While the
- * goodwill line names an expense account and the club is, or is scheduled to
- * be, registered, every goodwill note needs the category; without it each one
- * would wait in the Xero queue, or fail its card booking's invoice operation.
+ * goodwill line names an expense account and a goodwill note can still carry
+ * tax, every such note needs the category; without it each one would wait in
+ * the Xero queue, or fail its card booking's invoice operation. "Can still
+ * carry tax" is the health check's reach (`readGoodwillNoteTaxTypes`): a
+ * registration in force or scheduled, or one a refundable booking or an unsent
+ * goodwill grant was made under, so the clear and the warning agree.
  *
  * Judged by the decision chart (`readFreshChartOfAccounts`); one that cannot be
  * read refuses, since whether the account is an expense one cannot be told. A
@@ -177,14 +182,12 @@ export function goodwillLineAccountDrifted(
  * club that reconnects without it.
  */
 export async function salesTaxOnExpensesClearRefusal(): Promise<string | null> {
-  const [rows, schedule, zone, mappings] = await Promise.all([
+  const [rows, mappings] = await Promise.all([
     prisma.xeroAccountMapping.findMany({ select: { key: true, code: true, itemCode: true } }),
-    loadClubTaxSchedule(prisma),
-    readClubTimeZoneOutsideRequest(),
     loadXeroTaxCategoryMappings(),
   ]);
   const account = goodwillLineAccount(rows);
-  if (account === null || !registeredNowOrLater(schedule, clubToday(zone))) return null;
+  if (account === null || (await readGoodwillNoteTaxTypes()).length === 0) return null;
   if (mappings.tenantId === null || mappedTaxTypeFor(mappings, "SALES_TAX_ON_EXPENSES") === null) return null;
   let accounts: readonly XeroAccount[];
   try {
@@ -193,7 +196,7 @@ export async function salesTaxOnExpensesClearRefusal(): Promise<string | null> {
     return `Xero's chart of accounts could not be read, so the app cannot tell whether the account goodwill credit notes use is an expense account, which needs the ${EXPENSES} tax category. Nothing was cleared; check the Xero connection and try again.`;
   }
   if (chartAccountClass(accounts, account.code) !== "EXPENSE") return null;
-  return `The ${EXPENSES} tax category is in use: ${goodwillAccountSubject(account.mapping).replace(/^The /, "the ")} is an expense account, and the club is, or is scheduled to be, GST-registered, so each goodwill credit note is sent to Xero with this rate. Map ${MAPPING_LABELS.goodwillWriteOffs} to a revenue account under Account Mappings first, or map ${EXPENSES} to another rate Xero allows on expenses.`;
+  return `The ${EXPENSES} tax category is in use: ${goodwillAccountSubject(account.mapping).replace(/^The /, "the ")} is an expense account, and goodwill credit notes can still carry GST, so each one is sent to Xero with this rate. Map ${MAPPING_LABELS.goodwillWriteOffs} to a revenue account under Account Mappings first, or map ${EXPENSES} to another rate Xero allows on expenses.`;
 }
 
 /**
@@ -207,15 +210,18 @@ export async function salesTaxOnExpensesClearRefusal(): Promise<string | null> {
  * As for Exempt, the plan runs again inside the apply's transaction, so every
  * read but the club's time zone goes through the plan's client and Xero is
  * never asked (`INV-LOCK-004`); a mapped rate Xero has since changed is the
- * health check's to report. A bundle carries codes; the item codes judged are
- * the stored ones.
+ * health check's to report. The rows are judged as the apply writes them,
+ * codes and item codes alike (`xero-config.ts`).
  */
 export async function goodwillImportWarning(
   db: Pick<Prisma.TransactionClient, "clubTaxSettings" | "xeroConnection" | "xeroTaxCategoryMapping" | "xeroAdminCache">,
   storedRows: readonly MappingRow[],
   after: ReadonlyMap<string, string | null>,
+  itemCodesAfter: ReadonlyMap<string, string | null>,
 ): Promise<string | null> {
-  const updates = Object.fromEntries([...after].map(([key, code]) => [key, { code }]));
+  const updates: Record<string, { code?: string | null; itemCode?: string | null }> = {};
+  for (const [key, code] of after) updates[key] = { ...updates[key], code };
+  for (const [key, itemCode] of itemCodesAfter) updates[key] = { ...updates[key], itemCode };
   const account = changedGoodwillLineAccount(storedRows, mappingRowsAfterSave(storedRows, updates));
   if (account === null) return null;
   // The chart first: an account that is not an expense one reads nothing more.

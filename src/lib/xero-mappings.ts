@@ -133,7 +133,11 @@ export type ResolvedAccountMappingWithFallback = ResolvedAccountMapping & {
 export async function getResolvedAccountMappingWithFallback(
   key: AccountMappingKey,
   store: Prisma.TransactionClient | typeof prisma = prisma,
-  /** Applies to the REQUESTED key's read only; its fallback's read is unchanged. */
+  /**
+   * Applies to the requested key's read AND its fallback's (#5917): a caller
+   * that cannot afford a guessed account (a category-carrying line) must not
+   * get the fallback's application default when the fallback's own read fails.
+   */
   options: { throwOnReadError?: boolean } = {},
 ): Promise<ResolvedAccountMappingWithFallback> {
   const requested = await getResolvedAccountMapping(key, store, options);
@@ -142,7 +146,7 @@ export async function getResolvedAccountMappingWithFallback(
     requested.codeExplicitlyConfigured,
   );
   if (!usingFallback) return { ...requested, sourceKey, usingFallback: false };
-  const fallback = await getResolvedAccountMapping(sourceKey, store);
+  const fallback = await getResolvedAccountMapping(sourceKey, store, options);
   return { ...fallback, sourceKey, usingFallback: true };
 }
 

@@ -73,12 +73,16 @@ async function readEarliestRefundableAnchorDate(today: CalendarDate, zone: Param
 }
 
 /**
- * The club day of the oldest grant credit note still to be sent (#5917): an
- * `ADMIN_GRANT_CREDIT_NOTE` operation queued, running, or failed and still
- * re-runnable. Its note is anchored to the operation's creation
- * (`xero-tax-anchors.ts`), so a grant queued under an earlier registration
- * still carries that period's tax. One indexed read (`queueType, status,
- * createdAt`).
+ * The club day of the oldest goodwill grant credit note still to be sent
+ * (#5917): an `ADMIN_GRANT_CREDIT_NOTE` operation for `goodwillWriteOffs`
+ * queued, running, or failed and still re-runnable. Its note is anchored to
+ * the operation's creation (`xero-tax-anchors.ts`), so a grant queued under an
+ * earlier registration still carries that period's tax. A grant on another
+ * account (a member's own money, an age-up credit) is not goodwill and does
+ * not count. The `queueType, status, createdAt` index narrows the read to the
+ * unsent grant operations, a backlog a sent note leaves; the payload's
+ * `mappingKey` (always written by `buildAdminGrantCreditNotePayload`, a
+ * contact repair's rewrite included) is filtered over those.
  */
 async function readEarliestUnsentGrantNoteDate(zone: Parameters<typeof clubCalendarDateOf>[1]) {
   const row = await prisma.xeroSyncOperation.findFirst({
@@ -86,6 +90,7 @@ async function readEarliestUnsentGrantNoteDate(zone: Parameters<typeof clubCalen
       queueType: XERO_OUTBOX_ADMIN_GRANT_CREDIT_NOTE_TYPE,
       status: { in: [...XERO_RERUNNABLE_OPERATION_STATUSES] },
       manuallyResolvedAt: null,
+      requestPayload: { path: ["mappingKey"], equals: "goodwillWriteOffs" },
     },
     orderBy: { createdAt: "asc" },
     select: { createdAt: true },

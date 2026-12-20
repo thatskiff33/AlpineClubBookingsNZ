@@ -646,6 +646,7 @@ async function planXeroConfig(ctx: PlanContext): Promise<CategoryPlanResult> {
   const batch = await loadXeroBatch(ctx.db);
   // #4988: every account code as it would read once this bundle is applied.
   const codesAfterImport = new Map([...batch.accounts.values()].map(({ key, code }) => [key, code]));
+  const itemCodesAfterImport = new Map<string, string | null>();
   const seenKeys = new Set<string>();
 
   readCsvRows(ctx.files, ACCOUNT_FILE).forEach((raw, i) => {
@@ -667,11 +668,13 @@ async function planXeroConfig(ctx: PlanContext): Promise<CategoryPlanResult> {
     // As `applyRow` writes it: a new row takes the bundle's code, an existing one only if this mode writes the field.
     if (!current) codesAfterImport.set(key, nz(raw.code));
     else if ("code" in write) codesAfterImport.set(key, write.code ?? null);
+    if (!current) itemCodesAfterImport.set(key, nz(raw.itemCode));
+    else if ("itemCode" in write) itemCodesAfterImport.set(key, write.itemCode ?? null);
   });
 
   // #4988, #5235: the account mapping screen's rules for the kind of account and for
   // Opening Credits, applied to the import, which writes the same rows. An error blocks the apply.
-  const accountFindings = await accountMappingImportFindings(ctx.db, batch.accounts.values(), codesAfterImport);
+  const accountFindings = await accountMappingImportFindings(ctx.db, batch.accounts.values(), codesAfterImport, itemCodesAfterImport);
   errors.push(...accountFindings.errors.map((error) => `${ACCOUNT_FILE}: ${error}`));
   warnings.push(...accountFindings.warnings);
 

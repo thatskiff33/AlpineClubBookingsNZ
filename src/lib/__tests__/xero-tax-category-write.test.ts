@@ -23,6 +23,9 @@ const h = vi.hoisted(() => {
       // #4988: whether the Opening Credits account is mapped, and where Exempt was mapped, read before a clear of Exempt.
       xeroAccountMapping: { findUnique: vi.fn(), findMany: vi.fn() },
       xeroTaxCategoryMapping: { findMany: vi.fn() },
+      // #5917 review: the reach a goodwill note's tax can still have (`readGoodwillNoteTaxTypes`).
+      booking: { findFirst: vi.fn(async () => null) },
+      xeroSyncOperation: { findFirst: vi.fn(async () => null as unknown) },
       $transaction: vi.fn(async (callback: (client: unknown) => unknown, _options?: unknown) => callback(tx)),
     },
     readXeroTaxRates: vi.fn(),
@@ -87,6 +90,7 @@ beforeEach(() => {
   h.tx.xeroTaxCategoryMapping.findUnique.mockResolvedValue(null);
   h.prisma.xeroAccountMapping.findUnique.mockResolvedValue(null);
   h.prisma.xeroAccountMapping.findMany.mockResolvedValue([]);
+  h.prisma.xeroSyncOperation.findFirst.mockResolvedValue(null);
   h.freshChart.mockResolvedValue({ tenantId: TENANT, accounts: GOODWILL_CHART });
   h.prisma.xeroTaxCategoryMapping.findMany.mockResolvedValue([]);
   h.schedule.mockResolvedValue(REGISTERED);
@@ -315,6 +319,16 @@ describe("clearXeroTaxCategory", () => {
         { category: "SALES_TAX_ON_EXPENSES", taxType: "INPUT2", xeroTenantId: "tenant-before" },
       ]);
       await expect(clearExpenses()).resolves.toEqual({ changed: true });
+    });
+
+    it("MUTATION: refuses it for a club registered no longer while a goodwill grant queued under its registration is still unsent (#5917 review)", async () => {
+      // Registered until 1 January 2026, as the health check would judge it: a grant queued in 2025 carries that period's tax.
+      h.schedule.mockResolvedValue(NOT_REGISTERED);
+      await expect(clearExpenses()).resolves.toEqual({ changed: true });
+      h.prisma.xeroSyncOperation.findFirst.mockResolvedValue({ createdAt: new Date("2025-11-10T00:00:00.000Z") });
+      const outcome = await clearExpenses();
+      expect(outcome).toMatchObject({ refused: "in-use" });
+      expect((outcome as { message: string }).message).toContain("goodwill credit notes can still carry GST");
     });
 
     it("refuses when the chart cannot be read, since whether the account is an expense one cannot be told", async () => {

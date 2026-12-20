@@ -252,6 +252,15 @@ describe("Hut Fee Refunds takes a revenue or an expense account (#5235)", () => 
     expect(storedCode("hutFeeRefunds")).toBe("200");
   });
 
+  it("MUTATION: a failed database read of the stored chart is a database failure, never reported as Xero's 503 (#5917 review)", async () => {
+    h.chart.mockRejectedValue(new Error("connection to the database was lost"));
+    // The route's own failure answer, as any database error gets.
+    expect((await save({ hutFeeRefunds: { code: "404" } })).status).toBe(500);
+    // Xero was never asked to stand in for the database.
+    expect(h.fetchChart).not.toHaveBeenCalled();
+    expect(h.upsert).not.toHaveBeenCalled();
+  });
+
   it("accepts any code unchecked only while Xero is not connected, and asks Xero nothing", async () => {
     h.connection.mockResolvedValue(null);
     cacheChart(null);
@@ -535,6 +544,16 @@ describe("Goodwill & Write-Offs takes a revenue or an expense account; an expens
       const { status, error } = await save({ goodwillWriteOffs: { code: null } });
       expect(status).toBe(503);
       expect(error).toBe(XERO_CHART_UNAVAILABLE_FOR_SAVE);
+    });
+
+    it("MUTATION: reads no chart for a club neither registered nor scheduled to be, so an unavailable chart decides nothing (#5917 review)", async () => {
+      h.schedule.mockResolvedValue(NOT_REGISTERED);
+      store({ hutFeesIncome: "200", hutFeeRefunds: "429", goodwillWriteOffs: "200" });
+      cacheChart(null);
+      expect((await save({ goodwillWriteOffs: { code: null } })).status).toBe(200);
+      expect(storedCode("goodwillWriteOffs")).toBeNull();
+      expect(h.chart).not.toHaveBeenCalled();
+      expect(h.fetchChart).not.toHaveBeenCalled();
     });
 
     it("MUTATION: refuses, writing nothing, when Hut Fee Refunds moves while a save clears goodwill onto it", async () => {
