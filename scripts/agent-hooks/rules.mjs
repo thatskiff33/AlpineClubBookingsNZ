@@ -140,10 +140,6 @@ function ghApiCall(words) {
   };
   for (let i = 1; i < args.length; i += 1) {
     const word = args[i];
-    if (word === "--") {
-      endpoint ??= args[i + 1] ?? null;
-      break;
-    }
     if (!word.startsWith("-") || word === "-") {
       endpoint ??= word;
     } else if (word.startsWith("--")) {
