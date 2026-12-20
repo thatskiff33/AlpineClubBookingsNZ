@@ -4,7 +4,7 @@
 
 ## Plan Deviation
 
-None. One thing beyond the plan is named in the Summary: a sentence in `docs/E2E_PLAYWRIGHT.md` (flake invariant 2) saying a CSS or `#id` locator is as exposed as `getByText`.
+None. Two small things beyond the plan are named in the Summary: a sentence in `docs/E2E_PLAYWRIGHT.md` (flake invariant 2) saying a CSS or `#id` locator is as exposed as `getByText`, and one assertion that the section still carries its anchor id, which the old id locator proved in passing.
 
 ## Concurrency And Lock Impact
 
