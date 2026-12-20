@@ -1731,9 +1731,9 @@ const NO_AMBIENT_AUTHORITY_RESOLVER_DEFAULT = [
 // `financial-year-server.ts`), on its timeout and rejection branches only, each
 // with an `eslint-disable-next-line` and its reason. A stale month there labels
 // one admin render and decides no date, tier or amount.
-// `ssot-authority-default-guard.test.ts` is the second instrument: it resolves
-// aliases, namespace imports and re-exports this selector cannot see, and pins
-// that exception by file and function.
+// `cached-year-end-read-guard.test.ts` is the second instrument: it resolves
+// aliases, references and re-exports this selector cannot see, and pins that
+// exception by file, function and count.
 const CACHED_YEAR_END_READERS = ["getFinancialYearEndMonth", "getSeasonStartMonth"];
 const CACHED_YEAR_END_READER_NAMES = `^(${CACHED_YEAR_END_READERS.join("|")})$`;
 const CACHED_YEAR_END_READ_MESSAGE =

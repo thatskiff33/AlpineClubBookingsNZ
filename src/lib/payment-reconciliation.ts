@@ -1512,9 +1512,9 @@ export async function markBookingPaymentSucceeded({
   paymentMethodId,
   format,
   capturedAt,
-  owesPaidConfirmation = false,
+  owesPaidConfirmation = false, yearEndMonth: runYearEndMonth,
 }: MarkBookingPaymentSucceededInput): Promise<MarkBookingPaymentSucceededResult> {
-  const [journal, yearEndMonth] = await Promise.all([resolveBookingMoneyPostingContext(), clubFinancialYearEndMonth()]);
+  const [journal, yearEndMonth] = await Promise.all([resolveBookingMoneyPostingContext(), runYearEndMonth ?? clubFinancialYearEndMonth()]);
   const reconciliation = await prisma.$transaction((tx) =>
     settleAndPostBookingReceipts(tx, bookingId, {
       kind: "stripe",

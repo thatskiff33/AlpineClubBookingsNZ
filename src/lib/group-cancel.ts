@@ -209,7 +209,7 @@ export async function settleGroupBookingOnOrganiserCancel(
   organiserBookingId: string,
   sessionUserId: string,
   ipAddress: string,
-  format: ClubFormat,
+  format: ClubFormat, runYearEndMonth?: number, // #5604: a cron passes the one it resolved per run
 ): Promise<void> {
   const group = await prisma.groupBooking.findUnique({
     where: { organiserBookingId },
@@ -239,7 +239,7 @@ export async function settleGroupBookingOnOrganiserCancel(
   // (#5604) is read here likewise. The runtime reader, not `club-time/server`:
   // `src/instrumentation.node.ts` reaches this module through `payment-recovery.ts`.
   const todayAtClub = clubToday(await readClubTimeZoneOutsideRequest());
-  const yearEndMonth = await clubFinancialYearEndMonth();
+  const yearEndMonth = runYearEndMonth ?? (await clubFinancialYearEndMonth());
 
   // Durable cancellation fence: settle/reaper/cancel all serialize on lock(1).
   // Once CANCELLED commits, a later settlement apply must refuse to promote

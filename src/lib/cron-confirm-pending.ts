@@ -77,6 +77,7 @@ import { getNonMemberHoldDays } from "./cancellation";
 import { nonMemberHoldEnd } from "@/lib/non-member-hold-end";
 import { processWaitlistForDates } from "./waitlist";
 import { clubFormatValues } from "@/lib/club-format-server";
+import { refreshFinancialYearConfig } from "@/lib/financial-year-server";
 import { localChargeRefusal } from "@/lib/stripe-charge-currency";
 import type { ClubFormat } from "@/lib/club-format";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
@@ -1142,16 +1143,15 @@ async function cancelSupersededLinkIntentsBestEffort(
  * portion) are not: the next due reminder goes out anyway.
  */
 export async function confirmPendingBookings(): Promise<CronConfirmResult> {
-  // The club's format (#3565), resolved once, before any transaction or
-  // lock below — never per amount and never inside a transaction.
+  // The club's format (#3565), once per run: never per amount, never inside a transaction.
   const format = await clubFormatValues();
   const now = new Date();
 
   // ONE settings read per run, outside every transaction, so no lock waits on
   // it and two bookings in one tick share a club day (`payment-link-expiry.ts`).
   const clubZone = await readClubTimeZoneOutsideRequest();
-  // #4627: and the journal's posting context, likewise once per run.
-  const journal = await resolveBookingMoneyPostingContext({ zone: clubZone });
+  // #4627: and the journal's posting context, likewise once per run, and (#5604) the year-end.
+  const [journal, yearEndMonth] = await Promise.all([resolveBookingMoneyPostingContext({ zone: clubZone }), refreshFinancialYearConfig()]);
 
   // #4993: first hand stale saved-card claims back to PENDING, with their hold
   // at the claim time, so the pass below selects and replays them this run.
@@ -1517,7 +1517,7 @@ export async function confirmPendingBookings(): Promise<CronConfirmResult> {
           format,
           bookingId: resolution.booking.id,
           paymentIntentId: paymentIntent.id,
-          amountCents: paymentIntent.amount,
+          amountCents: paymentIntent.amount, yearEndMonth,
           paymentMethodId, owesPaidConfirmation: true, // #5433: delivered below, or by the sweep
         });
 

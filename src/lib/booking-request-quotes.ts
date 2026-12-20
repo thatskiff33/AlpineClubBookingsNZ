@@ -78,7 +78,8 @@ import {
   bookingRequestQuoteInputSchema,
   type SchoolChildCounts,
 } from "@/lib/admin-bookings-schemas/requests";
-import { clubFinancialYearEndMonth, clubSeasonOfStoredDate } from "@/lib/financial-year-server";
+import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
+import { seasonYearOfStoredDate } from "@/lib/financial-year";
 import { getCapacityFullNights } from "@/lib/capacity-full-nights";
 import { clubFormatValues } from "@/lib/club-format-server";
 import { isPendingSchoolAdultsWriteEnabled } from "@/lib/pending-school-adults-gate";
@@ -1650,9 +1651,7 @@ export async function holdBookingRequestSlots(input: {
   // The runtime reader rather than `club-time/server`: `src/instrumentation.node.ts`
   // reaches this module through the booking-request cron chain, and `server-only`
   // is a bare throw at import outside the `react-server` condition.
-  const clubTodayDateOnly = dateOnlyInstantOf(
-    clubToday(await readClubTimeZoneOutsideRequest()),
-  );
+  const clubTodayDateOnly = dateOnlyInstantOf(clubToday(await readClubTimeZoneOutsideRequest()));
   const [format, yearEndMonth] = await Promise.all([clubFormatValues(), clubFinancialYearEndMonth()]); // #3566, #5604
 
   const request = await prisma.bookingRequest.findUnique({
@@ -1815,7 +1814,7 @@ export async function holdBookingRequestSlots(input: {
   // annotation nothing would check that it supplies a night set at all.
   const guestCreates: HeldBookingGuestInput[] = (
     await resolveGuestRateMembershipTypes(prisma, {
-      ...(await clubSeasonOfStoredDate(request.checkIn)),
+      seasonYear: seasonYearOfStoredDate(request.checkIn, yearEndMonth), yearEndMonth,
       guests: guests.map((guest, index) => {
         const memberId = linkedMembers.get(index);
         return {

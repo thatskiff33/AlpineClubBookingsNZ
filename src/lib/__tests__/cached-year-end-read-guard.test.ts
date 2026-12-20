@@ -173,12 +173,15 @@ function enclosingFunction(node: ts.Node): string | null {
 }
 
 /**
- * Every call to, and every named re-export of, a cached reader in `code`.
+ * Every use of a cached reader in `code`: a call, a reference taken to call
+ * later, or an export that hands it on.
  *
- * A named import alias maps back to the reader it renames; that is the hop the
- * lint arm cannot follow. A dotted or literal computed call is matched on its
- * property, the same scope as the arm's selectors. A re-export is reported
- * because it hands the reader to other modules under a name lint cannot see.
+ * BROADER THAN THE ARM, the safe direction for a second instrument
+ * (`INV-SSOT-004`). A named import alias maps back to the reader it renames, the
+ * hop the lint arm cannot follow; a dotted or literal computed access is matched
+ * on its property, as the arm's selectors are; and a re-export, from a module or
+ * of a local binding, hands the reader on under a name lint cannot see. Only the
+ * import itself and the reader's own declaration are not uses.
  */
 function cachedReads(code: string, file: string): CachedRead[] {
   const names: readonly string[] = CACHED_YEAR_END_READERS;
@@ -208,28 +211,33 @@ function cachedReads(code: string, file: string): CachedRead[] {
         const imported = (element.propertyName ?? element.name).text;
         if (names.includes(imported)) local.set(element.name.text, imported);
       }
-    } else if (
-      ts.isExportDeclaration(statement) &&
-      statement.moduleSpecifier &&
-      statement.exportClause &&
-      ts.isNamedExports(statement.exportClause)
-    ) {
-      for (const element of statement.exportClause.elements) {
-        if (names.includes((element.propertyName ?? element.name).text)) record(element);
-      }
     }
   }
   const visit = (node: ts.Node): void => {
-    if (ts.isCallExpression(node)) {
-      const callee = node.expression;
-      const hit = ts.isIdentifier(callee)
-        ? local.has(callee.text)
-        : ts.isPropertyAccessExpression(callee)
-          ? names.includes(callee.name.text)
-          : ts.isElementAccessExpression(callee) &&
-            ts.isStringLiteralLike(callee.argumentExpression) &&
-            names.includes(callee.argumentExpression.text);
-      if (hit) record(node);
+    if (ts.isImportDeclaration(node)) return;
+    if (ts.isExportSpecifier(node)) {
+      const exported = (node.propertyName ?? node.name).text;
+      if (names.includes(exported) || local.has(exported)) record(node);
+      return;
+    }
+    if (ts.isPropertyAccessExpression(node) && names.includes(node.name.text)) {
+      record(node);
+      return;
+    }
+    if (
+      ts.isElementAccessExpression(node) &&
+      ts.isStringLiteralLike(node.argumentExpression) &&
+      names.includes(node.argumentExpression.text)
+    ) {
+      record(node);
+      return;
+    }
+    if (ts.isIdentifier(node) && local.has(node.text)) {
+      const declaresIt =
+        (ts.isFunctionDeclaration(node.parent) || ts.isVariableDeclaration(node.parent)) &&
+        node.parent.name === node;
+      const callee = ts.isCallExpression(node.parent) && node.parent.expression === node;
+      if (!declaresIt) record(callee ? node.parent : node);
     }
     node.forEachChild(visit);
   };
@@ -240,20 +248,23 @@ function cachedReads(code: string, file: string): CachedRead[] {
 describe("the census follows what the arm cannot", () => {
   const scan = (code: string) => cachedReads(code, "src/lib/x.ts");
 
-  it("counts aliases, namespaces, computed calls and re-exports", () => {
+  it("counts aliases, namespaces, computed calls, references and re-exports", () => {
     for (const code of [
       'import { getFinancialYearEndMonth as ym } from "@/lib/financial-year";\nexport const m = ym();',
       'import * as fy from "@/lib/financial-year";\nexport const m = fy.getSeasonStartMonth();',
       'import * as fy from "@/lib/financial-year";\nexport const m = fy["getFinancialYearEndMonth"]();',
+      'import { getFinancialYearEndMonth } from "@/lib/financial-year";\nexport const f = getFinancialYearEndMonth;',
       'export { getFinancialYearEndMonth as yearEnd } from "@/lib/financial-year";',
+      'import { getFinancialYearEndMonth } from "@/lib/financial-year";\nexport { getFinancialYearEndMonth as ym };',
     ]) {
       expect(scan(code), code).toHaveLength(1);
     }
   });
 
-  it("does not count a reference, a near name or prose", () => {
+  it("does not count the import, the declaration, a near name or prose", () => {
     for (const code of [
-      'import { getFinancialYearEndMonth } from "@/lib/financial-year";\nexport const f = getFinancialYearEndMonth;',
+      'import { getFinancialYearEndMonth } from "@/lib/financial-year";\nexport const m = 6;',
+      "export function getFinancialYearEndMonth(): number { return 3; }",
       "export const m = getFinancialYearEndMonthFor(6);",
       "/** It used to call `getFinancialYearEndMonth()`. */\nexport const m = 6;",
     ]) {

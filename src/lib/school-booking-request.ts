@@ -141,7 +141,8 @@ import {
   resolveGroupDiscountRateType,
   resolveGuestRateMembershipTypes,
 } from "@/lib/membership-type-policy";
-import { clubFinancialYearEndMonth, clubSeasonOfStoredDate } from "@/lib/financial-year-server";
+import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
+import { seasonYearOfStoredDate } from "@/lib/financial-year";
 import { getDefaultLodgeId, lodgeNullTolerantScope } from "@/lib/lodges";
 import { prisma } from "@/lib/prisma";
 import { planAcceptedSchoolHeldPrices, readAcceptedSchoolTerms } from "@/lib/school-pending-adult-price-plan";
@@ -405,13 +406,12 @@ export async function resolveSchoolGuestOverride(input: {
 // ---------------------------------------------------------------------------
 
 /**
- * Price the school guest list at non-member rates, applying the group discount
- * per GroupDiscountSetting where eligible. Returns null when no active season
- * covers the dates (so the officer must price manually before approving).
+ * Price the school guest list at non-member rates, with the GroupDiscountSetting
+ * discount where eligible; null when no active season covers the dates.
  */
 async function priceSchoolGuests(input: {
   checkIn: Date;
-  checkOut: Date;
+  checkOut: Date; yearEndMonth: number; // resolved once by the caller (#5604)
   guests: Array<{ ageTier: AgeTier }>;
   /** Requested lodge; null/omitted prices against the club's default lodge. */
   lodgeId?: string | null;
@@ -435,10 +435,9 @@ async function priceSchoolGuests(input: {
     where: { id: "default" },
   });
 
-  // School requests are non-member (NON_MEMBER_DEFAULT); resolve the rate
-  // membership type so pricing keys on the NON_MEMBER type (#1930, E4).
+  // Non-member (NON_MEMBER_DEFAULT) school pricing keys on the NON_MEMBER rate type (#1930, E4).
   const ratedGuests = await resolveGuestRateMembershipTypes(prisma, {
-    ...(await clubSeasonOfStoredDate(input.checkIn)),
+    seasonYear: seasonYearOfStoredDate(input.checkIn, input.yearEndMonth), yearEndMonth: input.yearEndMonth,
     guests: input.guests.map((guest) => ({
       ageTier: guest.ageTier,
       isMember: false,
@@ -465,7 +464,7 @@ async function calculateSchoolIndicativePriceCents(input: {
   guests: Array<{ ageTier: AgeTier }>;
   lodgeId?: string | null;
 }): Promise<number | null> {
-  const price = await priceSchoolGuests(input);
+  const price = await priceSchoolGuests({ ...input, yearEndMonth: await clubFinancialYearEndMonth() });
   return price ? price.totalPriceCents : null;
 }
 
@@ -845,7 +844,7 @@ export async function approveSchoolBookingRequest(input: {
     checkIn: request.checkIn,
     checkOut: request.checkOut,
     guests,
-    lodgeId: approvalLodgeId,
+    lodgeId: approvalLodgeId, yearEndMonth,
   });
 
   let totalPriceCents: number;
@@ -2329,7 +2328,7 @@ export async function approveMemberWholeLodgeRequest(input: {
     checkIn: request.checkIn,
     checkOut: request.checkOut,
     guests,
-    lodgeId: approvalLodgeId,
+    lodgeId: approvalLodgeId, yearEndMonth,
   });
 
   const priceOverrideCents = input.override?.priceOverrideCents;
