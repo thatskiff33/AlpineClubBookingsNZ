@@ -2563,7 +2563,7 @@ describe("Stripe webhook Xero alerting", () => {
         `critical` severity, `outcome: "failure"`, carrying the booking and the
         payment intent. #4149: the refund entry (marked `recordLost`) and the one
         alert still go out from this delivery - the money DID go back and the
-        event must never get neither (`INV-ADDPAY-037`) - and only then does the
+        event must never get neither (`INV-ADDPAY-062`) - and only then does the
         webhook answer 500, so Stripe redelivers and the redelivery writes the
         missing row, with no second alert.
 
@@ -3559,7 +3559,7 @@ describe("Stripe webhook Xero alerting", () => {
         Recommended option, not the owner's. A DISMISSED row means an operator
         settled the matter another way and wrote NO refund allocation, so nothing
         was paid twice; the only consequence is that the automatic refund reaches no
-        finance card, which `INV-ADDPAY-037` and the card copy both name. Escalating
+        finance card, which `INV-ADDPAY-063` and the card copy both name. Escalating
         it would cry double-payment over a capture nobody was paid twice for, and
         the pinned expectation is inverted here on purpose so a future author cannot
         widen the escalation to "any hand resolution" without this failing.
@@ -4127,7 +4127,7 @@ describe("Stripe webhook Xero alerting", () => {
           entityId: "booking-7",
         }),
       );
-      // Reported to a person now, once: never neither (`INV-ADDPAY-037`).
+      // Reported to a person now, once: never neither (`INV-ADDPAY-062`).
       expect(refundAuditOf()).toMatchObject({ paymentIntentId: "pi_primary_late", kind: "primary", recordLost: true });
       expect(mockSendAdminLateCaptureAutoRefundAlert).toHaveBeenCalledTimes(1);
     });

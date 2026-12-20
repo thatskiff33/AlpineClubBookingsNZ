@@ -904,8 +904,9 @@ Two more obligations of `INV-ADDPAY-036`'s rule:
   so no Stripe round trip happens while the global lock is held. It never
   throws, and it marks the local transaction FAILED **only** when Stripe
   confirms the cancel (on `canceled: false` the intent may have succeeded). This
-  makes the race **rare**, not impossible; the residue is what the task above
-  exists for. A cancellation that FAILS is **audited**, not only logged
+  makes capture after deletion **rare**, not impossible; `INV-ADDPAY-036`'s
+  OPEN `ManualRefundTask` covers that race. A cancellation that FAILS is
+  **audited**, not only logged
   (`booking.delete.payment_intent_cancel.failed`, `outcome: "failure"`,
   category `payment`).
 
@@ -913,8 +914,8 @@ Two more obligations of `INV-ADDPAY-036`'s rule:
 
 Split from INV-ADDPAY-036 (20 Dec 2026).
 
-**No automatic refund from this path. But a refund can still happen, from a
-DIFFERENT and older path.** Since #1350 the Stripe webhook routes an additional
+**No automatic refund from `confirm-modification-payment`. A DIFFERENT and older
+path can still refund: the Stripe webhook.** Since #1350 it routes an additional
 payment captured on a `CANCELLED` booking through
 `handleCancelledBookingAdditionalPaymentSucceeded`, which refunds it in full
 automatically, and by the first clause of `INV-ADDPAY-030` a soft-deleted
@@ -1061,8 +1062,9 @@ Split from INV-ADDPAY-037 and INV-ADDPAY-038 (20 Dec 2026).
 **One notification per event; do not build a second.** The epilogue sends one of
 three: the auto-refund alert, naming the member, the stay, the amount, the
 payment intent, that the capture was auto-refunded and that the supplementary
-Xero invoice was not released (since #2773 the primary handler sends it in
-place of the generic muteable mail); the withheld-refund alert when
+Xero invoice was not released — since #2773 the primary handler sends it in
+place of the generic muteable mail (an orchestrator decision; see
+`INV-ADDPAY-039`); the withheld-refund alert when
 `INV-ADDPAY-039`'s fence fires, which returns before the ordinary path; or the
 possible-double-payment alert when a hand-completion is found after the refund.
 Two exceptions (#4149): a lost record re-sends the ordinary alert (#2761: a

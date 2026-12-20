@@ -484,7 +484,7 @@ export const AUTOMATIC_REFUND_NOTICE_WINDOW_DAYS = 30;
  * on one capture, which is the property every lookup here exists to prevent, so
  * this writer leaves the operator's row alone and returns
  * `alreadyRecorded: "hand-resolved"` while logging at WARN with the row's status.
- * The card copy, `docs/guides/payments.md` and `INV-ADDPAY-037` all carry that one
+ * The card copy, `docs/guides/payments.md` and `INV-ADDPAY-061` all carry that one
  * carve-out explicitly rather than letting an empty card assert something the code
  * cannot.
  *

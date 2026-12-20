@@ -828,7 +828,7 @@ least one recipient. Since #2773 the body also names WHICH payment was captured 
 the booking's own, or one for a change to it — because the two have different Xero
 consequences and a notice that misdescribes the event is what #2761 was filed about.
 It is still the only notification for the event: no badge and no digest row was
-added (`INV-ADDPAY-038`).
+added (`INV-ADDPAY-062`).
 
 **One case sends a different mail instead, never as well (#2774,
 `INV-ADDPAY-039`).** When an operator has already paid a capture back by hand, the
@@ -849,7 +849,7 @@ neither card **and one line saying it could not load**, rather than a stale list
 a silent blank that reads as "nothing to pay back and nothing refunded"; when the
 route could read the queue but not the record, the queue renders as usual and the
 record is replaced by that same kind of line. See `INV-ADDPAY-036`,
-`INV-ADDPAY-037` and `INV-ADDPAY-038`, and the "Manual refund task lifecycle" entry
+`INV-ADDPAY-037` and `INV-ADDPAY-064`, and the "Manual refund task lifecycle" entry
 in
 [`STATE_MACHINES.md`](STATE_MACHINES.md).
 

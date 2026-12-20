@@ -194,7 +194,7 @@ describe("finishAutomaticLateCaptureRefund — the one epilogue", () => {
       finishAutomaticLateCaptureRefund({ capture: capture(), format: CLUB_FORMAT_TEST, refundId: "re_late_1", auditDetail: { refundedNowCents: 2500 } }),
     ).rejects.toBeInstanceOf(LateCaptureRecordLostError);
 
-    // INV-ADDPAY-037: never neither - the recovery that writes the row sends no second alert.
+    // INV-ADDPAY-062: never neither - the recovery that writes the row sends no second alert.
     expect(refundEntries()).toEqual([
       { paymentIntentId: INTENT, refundId: "re_late_1", amountCents: 2500, kind: "primary", refundedNowCents: 2500, recordLost: true },
     ]);

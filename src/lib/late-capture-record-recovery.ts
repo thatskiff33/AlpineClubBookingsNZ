@@ -125,7 +125,7 @@ export class LateCaptureRecordLostError extends Error {
  * The one epilogue of an automatic late-capture refund, for both webhook
  * handlers: the record (awaited), then the `refunded_after_cancellation` entry
  * and the alert (fire-and-forget - webhooks stay non-blocking) from the delivery
- * that refunded, whatever the record write found (`INV-ADDPAY-037`: never
+ * that refunded, whatever the record write found (`INV-ADDPAY-062`: never
  * neither). A lost record write marks the entry `recordLost: true` and throws
  * `LateCaptureRecordLostError` before the Xero note, which the recovery asks for
  * once it has written the row. `auditDetail` carries what a handler adds to the
@@ -158,7 +158,7 @@ export async function finishAutomaticLateCaptureRefund(params: {
 
 /**
  * The `booking.payment.refunded_after_cancellation` entry and the one alert
- * (#2761 / #2773: the unmuteable notification for the event, `INV-ADDPAY-037`),
+ * (#2761 / #2773: the unmuteable notification for the event, `INV-ADDPAY-062`),
  * written together, by the delivery that refunded or, after a crash took both,
  * by the recovery.
  */

@@ -1370,7 +1370,7 @@ row, a net-non-zero ledger, or any Xero-linked credit note still blocks, as does
 any independently captured/refunded payment.
 
 Soft-delete also reaches out to Stripe, **after** its transaction commits
-(#2700, `INV-ADDPAY-036`). The blockers above count CAPTURED payment history, so
+(#2700, `INV-ADDPAY-057`). The blockers above count CAPTURED payment history, so
 an intent that has not captured yet is exactly the state they permit — and
 exactly the state that can capture a moment later, because deleting a booking
 does not by itself touch Stripe. The delete therefore cancels the booking's
@@ -2710,7 +2710,7 @@ OPEN -> DISMISSED   (#2700: the Stripe webhook, with NO acting member at all —
                      answered. Status-fenced on OPEN, so a replay or an operator
                      who got there first claims nothing. Moves no money —
                      COMPLETED here would write a SECOND refund allocation for
-                     one refund. See `INV-ADDPAY-036`.)
+                     one refund. See `INV-ADDPAY-058`.)
 OPEN -> COMPLETED   (#3030: the same finance:edit close, but the amount arrives
                      WITH it. An `EDIT_FINANCIAL_REVIEW` task can be OPEN with
                      `amountCents` NULL - genuinely unknown, never a magic zero -
