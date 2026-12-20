@@ -89,8 +89,11 @@ export type PrePersistedRefundSettle =
  * `cancelled_refunded`. Neither can get an unanswered return today: each sends a frozen plan of at least one slice
  * to `refundPaymentTransactions` (`payment-transactions.ts`), which records one answer per slice or throws, and a
  * throw is the attempt's error, reported here first. The settle's own catch can still return `unsettled` after an
- * unexpected internal exception; the row then stays open for the runner. A sender allowed to return fewer answers
- * than slices, or none, must revisit this mapping before it ships.
+ * unexpected internal exception, and those two doors then report success for a refund nobody confirmed, a refused
+ * one included; none is known short of a club format that cannot be formatted. The row stays open for the runner.
+ * A sender allowed to answer nothing to a plan it sent must revisit this mapping before it ships; one allowed to
+ * answer only some slices must revisit the settle's no-answer guard too, which lets a part-answered plan close as
+ * made.
  */
 export function inlineCardRefundFailure(attempt: RefundAttempt, settled: PrePersistedRefundSettle): unknown {
   return "error" in attempt ? attempt.error : settled.outcome === "refused" ? settled.refused : null;
