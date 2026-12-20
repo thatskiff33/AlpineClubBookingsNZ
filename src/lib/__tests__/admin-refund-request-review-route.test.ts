@@ -542,7 +542,14 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
       // (`readOpenCardRefundDebt`) and the charges, after its lock(1) check.
       expect(reads).toHaveLength(6);
       for (const readAt of reads) expect(paymentRowAt).toBeLessThan(readAt);
-      expect(mocks.queryRaw.mock.invocationCallOrder[0]).toBeLessThan(mocks.paymentTransactionFindMany.mock.invocationCallOrder[0]!);
+      // MUTATION (concurrency R2, `INV-LOCK-003`): the check comes before every read the reader makes - its superseded
+      // hold-back read (the second; the cap made the first), its open rows read (the last payment read) and the charges.
+      const lockCheckedAt = mocks.queryRaw.mock.invocationCallOrder[0]!;
+      expect(mocks.queryRaw).toHaveBeenCalledTimes(1);
+      expect(mocks.readSupersededCaptureHeldBack).toHaveBeenCalledTimes(2);
+      expect(lockCheckedAt).toBeLessThan(mocks.readSupersededCaptureHeldBack.mock.invocationCallOrder[1]!);
+      expect(lockCheckedAt).toBeLessThan(mocks.paymentFindUnique.mock.invocationCallOrder.at(-1)!);
+      expect(lockCheckedAt).toBeLessThan(mocks.paymentTransactionFindMany.mock.invocationCallOrder[0]!);
       expect(mocks.manualRefundTaskAggregate.mock.invocationCallOrder[0]).toBeLessThan(
         mocks.paymentFindUnique.mock.invocationCallOrder[0]!,
       );
@@ -766,8 +773,6 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
           $executeRaw: mocks.executeRaw,
           $queryRaw: mocks.queryRaw,
           paymentTransaction: { findMany: mocks.paymentTransactionFindMany },
-        $queryRaw: mocks.queryRaw,
-        paymentTransaction: { findMany: mocks.paymentTransactionFindMany },
           manualRefundTask: {
             aggregate: mocks.manualRefundTaskAggregate,
             createMany: mocks.manualRefundTaskCreateMany,

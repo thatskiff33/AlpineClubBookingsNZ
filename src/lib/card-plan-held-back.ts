@@ -33,9 +33,11 @@ export type CardPlanCharge = Parameters<typeof planCardRefundFromLedger>[0][numb
  * - what open card refund rows with a stored plan still owe out of the charge
  *   (`openCardRefundOwedByTransaction`);
  * - (review F2) each open plan-less row, placed where the runner will derive
- *   it: the shared newest-first planner after the superseded hold-back, as
- *   `payment-recovery.ts` sizes a missing plan; each row placed holds back
- *   its cents from the next, as its made refund will.
+ *   it: the shared newest-first planner, as `payment-recovery.ts` sizes a
+ *   missing plan, after the superseded hold-back and (money re-review R1)
+ *   what the stored-plan rows owe - once those send, their charges hold that
+ *   much less, so the derived plan lands past them; each row placed holds
+ *   back its cents from the next, as its made refund will.
  * A slice naming no charge of the payment holds nothing.
  */
 export function cardPlanHeldBackByTransaction(input: {
@@ -45,8 +47,9 @@ export function cardPlanHeldBackByTransaction(input: {
 }): Map<string, number> {
   const { supersededByTransaction, payment, charges } = input;
   const owed = openCardRefundOwedByTransaction(payment);
-  // What the runner holds back as it derives each plan-less row: the superseded hold-back, then each row placed before.
+  // What a plan-less row's derived plan lands past: the superseded hold-back, what stored plans owe, then each row placed before.
   const heldBackByTransaction = new Map(supersededByTransaction);
+  for (const [transactionId, owedCents] of owed) heldBackByTransaction.set(transactionId, (heldBackByTransaction.get(transactionId) ?? 0) + owedCents);
   for (const cents of openPlanlessCardRefundUnsentCents(payment)) {
     for (const slice of planCardRefundFromLedger(charges, cents, heldBackByTransaction).slices) {
       owed.set(slice.paymentTransactionId, (owed.get(slice.paymentTransactionId) ?? 0) + slice.amountCents);

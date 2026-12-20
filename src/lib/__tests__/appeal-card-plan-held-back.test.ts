@@ -120,6 +120,26 @@ describe("cardPlanHeldBackByTransaction (ALP-1024)", () => {
     expect(Object.fromEntries(held)).toEqual({ "txn-a": 30_000, "txn-b": 17_000 });
   });
 
+  it("money re-review R1: a plan-less row is placed after what stored plans owe, not onto a charge they will empty", () => {
+    // Charges C ($100, oldest), B ($200) and A ($300, newest). An in-flight door's stored plan owes all of A, and a
+    // plan-less row owes $150. Once the door sends, the runner derives that row onto B: placed on A instead, B would
+    // be left unheld, a $150 appeal would plan all of it there, and B would be promised $300 against $200.
+    const chargeC = charge("txn-c", 10_000, 0);
+    const chargeB = charge("txn-b", 20_000, 5);
+    const chargeA = charge("txn-a", 30_000, 10);
+    const charges = [chargeC, chargeB, chargeA];
+    const door = row({ id: "op-door", amountCents: 30_000, allocationPlan: [{ paymentTransactionId: "txn-a", amountCents: 30_000 }] });
+    const planless = row({ id: "op-planless", idempotencyKey: "booking_modification_refund_m5", amountCents: 15_000, createdAt: new Date(at.getTime() + 60_000) });
+    const held = heldFor([door, planless], charges);
+    // MUTATION: start the placement from the superseded hold-back alone and B is unheld (`{ "txn-a": 30_000 }`).
+    expect(Object.fromEntries(held)).toEqual({ "txn-a": 30_000, "txn-b": 15_000 });
+    // The $150 appeal takes the $50 of B nobody owes, then C's $100.
+    expect(planCardRefundFromLedger(charges, 15_000, held).slices).toEqual([
+      { paymentTransactionId: "txn-b", amountCents: 5_000 },
+      { paymentTransactionId: "txn-c", amountCents: 10_000 },
+    ]);
+  });
+
   it("a superseded intent's own row is held back once, by the superseded-capture hold-back alone", () => {
     const superseded = charge("txn-s", 6_000, 3);
     const charges = [charge("txn-a", 40_000, 0), superseded];

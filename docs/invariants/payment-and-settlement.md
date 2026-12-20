@@ -2776,7 +2776,7 @@ _Legacy: settles tasks raised before #4317._
   in its own `lock(1)` transaction; on internet banking, its shortfall
   raises a `ManualRefundTask` there
   (`raiseRefundRequestHandBack`), netted under that lock. A short card plan
-  is logged drift. An unraisable task refuses the approval.
+  is logged drift, never a task. An unraisable task refuses the approval.
   - **One task per request**: occurrence key
     `refund-request-hand-back:<RefundRequest id>`, unique,
     `ON CONFLICT DO NOTHING`.
@@ -2804,12 +2804,12 @@ _Legacy: settles tasks raised before #4317._
     `#4872`'s hold-back).
   - **Dismissal asks why** (`INV-PAY-175`), never "the club keeps it" (#5740;
     Q3 covers an edit's).
-  - **A cash-settled payment is still refused**: a dismissed cancellation
+  - **A cash-settled payment is refused**: a dismissed cancellation
     hand-back reads refundable, so an appeal could re-promise it.
-  - **Card plans skip cash open card refunds owe, plan-less ones included**
+  - **Its card plan skips cash open card refunds owe, plan-less too**
     (ALP-1024, `readCardPlanHeldBack`).
   - **The member is told the club WILL refund by bank transfer**
-    (`refundRequestApprovedRefundSentence`); card wording is unchanged.
+    (`refundRequestApprovedRefundSentence`); card wording unchanged.
 
 ## INV-PAY-137
 

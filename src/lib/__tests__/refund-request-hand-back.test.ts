@@ -418,7 +418,11 @@ describe("the refund appeal ceiling (INV-PAY-118)", () => {
       // Every part read here, after the lock(1) check: the superseded part, then the charges of this payment only.
       expect(heldBack.read).toHaveBeenCalledWith(store, payment.id);
       expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { paymentId: payment.id } }));
-      expect(queryRaw.mock.invocationCallOrder[0]).toBeLessThan(findMany.mock.invocationCallOrder[0]!);
+      // MUTATION (concurrency R2, `INV-LOCK-003`): the lock(1) check runs before every read, not just the last.
+      const lockCheckedAt = queryRaw.mock.invocationCallOrder[0]!;
+      expect(lockCheckedAt).toBeLessThan(heldBack.read.mock.invocationCallOrder.at(-1)!);
+      expect(lockCheckedAt).toBeLessThan(store.payment.findUnique.mock.invocationCallOrder[0]!);
+      expect(lockCheckedAt).toBeLessThan(findMany.mock.invocationCallOrder[0]!);
     } finally {
       heldBack.byTransaction = new Map();
     }
@@ -429,7 +433,11 @@ describe("the refund appeal ceiling (INV-PAY-118)", () => {
   it("ALP-1024 concurrency F3: the card plan's hold-back refuses to read without lock(1)", async () => {
     const findMany = vi.fn();
     const store = { ...selectingStore({}), $queryRaw: vi.fn(async () => [{ held: false }]), paymentTransaction: { findMany } };
+    const supersededReadsBefore = heldBack.read.mock.calls.length;
     await expect(readCardPlanHeldBack(store as never, payment.id)).rejects.toBeInstanceOf(GlobalLockNotHeldError);
+    // Concurrency R2: no read at all without the lock - not the superseded hold-back, the open rows or the charges.
+    expect(heldBack.read.mock.calls.length).toBe(supersededReadsBefore);
+    expect(store.payment.findUnique).not.toHaveBeenCalled();
     expect(findMany).not.toHaveBeenCalled();
   });
 
