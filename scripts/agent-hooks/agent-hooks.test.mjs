@@ -492,7 +492,10 @@ describe("a merge call with words the hook cannot read is refused", () => {
     `gh api -X PUT ${MERGE} -f$(cat field.txt)`,
     `gh api -X PUT ${MERGE} -f merge_method=$METHOD`,
     `gh api -X PUT ${MERGE} -f merge_method={squash,merge}`,
-    `gh api -X PUT ${MERGE} -f merge_method=squas?`,
+    "gh pr merge 5 --merge --squas?",
+    "gh pr merge 5 --merge --squa[s]h",
+    "gh pr merge 5 --merge --squa*",
+    "gh pr merge 5 --merge ~/flags",
     `echo "-f merge_method=squash" | xargs gh api -X PUT ${MERGE}`,
     `gh api -X PUT repos/other/repo/pulls/5/merge -f merge_method=merge $ARGS`,
     // An endpoint the hook cannot read.

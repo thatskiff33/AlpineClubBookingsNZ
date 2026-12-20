@@ -20,9 +20,18 @@
  *
  * Everything the hook decides is in this module, so the dispatcher, the
  * settings file and the tests read one list (INV-SSOT).
+ *
+ * Limits: the hook is a speed bump against an agent's mistake, not a sandbox.
+ * It reads the command text an agent sends and nothing that text runs later.
+ * It does not see `curl` or another HTTP client calling the API; launchers it
+ * does not unwrap, such as `flock`, `find -exec`, `watch`, `su -c`,
+ * `echo … | bash` and `sh -c "$(…)"`; or a script, Makefile or package script
+ * whose body holds the command. It does unwrap `env` (with `-S`), `nice`,
+ * `ionice`, `nohup`, `setsid`, `stdbuf`, `timeout`, `sudo`, `xargs`, `bash -c`
+ * and `eval` (`shell-commands.mjs`). The rules in `AGENTS.md` bind either way.
  */
 import { REPOSITORY_SLUG } from "../lib/repository.mjs";
-import { programName, simpleCommands } from "./shell-commands.mjs";
+import { isUnreadable, programName, simpleCommands } from "./shell-commands.mjs";
 
 /** The `.claude/agents/` role whose push and GitHub access the hook removes. */
 export const IMPLEMENTOR_ROLE = "implementor";
@@ -146,9 +155,11 @@ const GH_API_VALUED_SHORT = "XHfFqtp";
 const GH_API_FIELD_OPTIONS = new Set(["-f", "-F", "--field", "--raw-field"]);
 
 /**
- * `{ endpoint, fields, input }` for a `gh api` call: the first positional
- * argument, every `-f`/`-F`/`--field`/`--raw-field` value, and whether
- * `--input` supplies the request body. Options are read as gh reads them (a
+ * `{ endpoint, fields, input, opaque }` for a `gh api` call: the first
+ * positional argument, every `-f`/`-F`/`--field`/`--raw-field` value, whether
+ * `--input` supplies the request body, and whether any word but the endpoint
+ * and the `query` fields holds text the shell fills in ({@link isUnreadable}),
+ * which could carry options of its own. Options are read as gh reads them (a
  * value after `=`, a short cluster through {@link shortOptions}), so another
  * option's value is never taken for the endpoint or a field.
  */
@@ -157,23 +168,33 @@ function ghApiCall(words) {
   if (args[0] !== "api") return null;
   let endpoint = null;
   let input = false;
+  let opaque = false;
   const fields = [];
-  const option = (name, value) => {
-    if (name === "--input") input = true;
-    else if (GH_API_FIELD_OPTIONS.has(name)) fields.push(value);
-  };
   for (let i = 1; i < args.length; i += 1) {
+    const start = i;
+    let query = false;
+    const option = (name, value) => {
+      if (name === "--input") input = true;
+      else if (GH_API_FIELD_OPTIONS.has(name)) {
+        fields.push(value);
+        query ||= fieldPair(value)[0].trim().toLowerCase() === "query";
+      }
+    };
     const word = args[i];
     if (!word.startsWith("-") || word === "-") {
-      endpoint ??= word;
+      if (endpoint === null) {
+        endpoint = word;
+        continue;
+      }
     } else if (word.startsWith("--")) {
       const name = word.split("=", 1)[0];
       if (GH_API_VALUED.has(name)) option(name, name === word ? (args[(i += 1)] ?? "") : word.slice(name.length + 1));
     } else {
       for (const [letter, value] of shortOptions(word, GH_API_VALUED_SHORT, () => args[(i += 1)] ?? "")) option(`-${letter}`, value);
     }
+    if (!query && args.slice(start, i + 1).some(isUnreadable)) opaque = true;
   }
-  return { endpoint: endpoint ?? "", fields, input };
+  return { endpoint: endpoint ?? "", fields, input, opaque };
 }
 
 /** `[key, value]` for a `key=value` field; the value is empty without an `=`. */
@@ -278,7 +299,8 @@ function onlyOtherRepositories(targets, text) {
 }
 
 /**
- * `{ squashOrRebase, targets }` for `gh … pr … merge …`, else `null`. Reads
+ * `{ squashOrRebase, targets }` for `gh … pr … merge …` (or `gh pr` followed
+ * by a word the hook cannot read, which may be `merge`), else `null`. Reads
  * every word after `gh`, so a flag before `pr` or between `pr` and `merge`
  * counts. `targets` holds one entry (a slug, or `null` when unreadable) for
  * each place a repository is named: `-R`, `--repo`, `--repo=`, and a PR URL,
@@ -313,7 +335,7 @@ function ghPrMerge(words) {
       }
     }
   }
-  if (positionals[0] !== "pr" || positionals[1] !== "merge") return null;
+  if (positionals[0] !== "pr" || !(positionals[1] === "merge" || isUnreadable(positionals[1] ?? ""))) return null;
   return { squashOrRebase, targets };
 }
 
@@ -358,17 +380,23 @@ const GRAPHQL_OTHER_MERGE_METHOD = new RegExp(
 
 /**
  * A `gh api graphql` call the hook cannot clear: its query is not written out
- * in the command (`--input`, `-F query=@file`, a shell variable), or merges a
- * pull request with a method that does not read as `MERGE`. `given` holds the
+ * in the command (`--input`, `-F query=@file`, a shell variable), another word
+ * holds text the shell fills in (`$ARGS`, appended by `xargs`), or it merges a
+ * pull request with a method that does not read as `MERGE` or with any text
+ * the shell fills in. A plain read may hold a shell variable in its query. `given` holds the
  * call's `[key, value]` pairs, so a `query` in the endpoint's query string is
  * read like a `query` field. GraphQL names a pull request by node ID, so there
  * is no repository to read and no other-repository allowance.
  */
-function isUnclearedGraphqlCall(input, given) {
-  if (input) return true;
+function isUnclearedGraphqlCall({ input, opaque }, given) {
+  if (input || opaque) return true;
   return given
     .filter(([key]) => key.trim().toLowerCase() === "query")
-    .some(([, text]) => !GRAPHQL_DOCUMENT.test(text) || (GRAPHQL_MERGE_MUTATION.test(text) && GRAPHQL_OTHER_MERGE_METHOD.test(text)));
+    .some(
+      ([, text]) =>
+        !GRAPHQL_DOCUMENT.test(text) ||
+        (GRAPHQL_MERGE_MUTATION.test(text) && (GRAPHQL_OTHER_MERGE_METHOD.test(text) || isUnreadable(text))),
+    );
 }
 
 /**
@@ -381,19 +409,53 @@ function isUnclearedGraphqlCall(input, given) {
 function isSquashOrRebaseMerge(words, text) {
   if (words[0] !== "gh") return false;
   const merge = ghPrMerge(words);
-  if (merge !== null) return merge.squashOrRebase && !onlyOtherRepositories(merge.targets, text);
+  // A word the shell fills in may carry `--squash`, or a later `-R`.
+  if (merge !== null) return words.some(isUnreadable) || (merge.squashOrRebase && !onlyOtherRepositories(merge.targets, text));
   const call = ghApiCall(words);
   if (call === null) return false;
+  // An endpoint the hook cannot read may be this repository's merge endpoint.
+  if (isUnreadable(call.endpoint)) return true;
   const { path, parameters } = endpointParts(call.endpoint);
   // Every `key=value` the command gives: its fields, then its query string.
   const given = [...call.fields.map(fieldPair), ...parameters];
-  if (GRAPHQL_PATH.test(path)) return isUnclearedGraphqlCall(call.input, given);
+  if (GRAPHQL_PATH.test(path)) return isUnclearedGraphqlCall(call, given);
   if (!MERGE_PATH.test(path)) return false;
+  // Any word the shell fills in may carry a field or `--input`.
+  if (words.some(isUnreadable)) return true;
   // With no method named, GitHub's default is a merge commit. A body from
   // `--input` could name any.
   if (!call.input && !given.some(isOtherMergeMethod)) return false;
   const match = call.endpoint.match(MERGE_ENDPOINT);
   return !onlyOtherRepositories([match ? repositorySlug(`${match[1]}/${match[2]}`) : null], text);
+}
+
+/**
+ * gh's own top-level commands and help topics (gh 2.46, plus later commands).
+ * gh runs any other first word as an alias or an extension, whose body the
+ * hook never sees; a built-in name cannot be taken by an alias.
+ */
+const GH_COMMANDS = new Set([
+  ...["accessibility", "a11y", "agent-task", "alias", "api", "attestation", "auth", "browse", "cache", "codespace", "cs", "completion", "config"],
+  ...["extension", "extensions", "ext", "gist", "gpg-key", "help", "issue", "label", "org", "pr", "preview", "project", "release", "repo"],
+  ...["ruleset", "rs", "run", "search", "secret", "ssh-key", "status", "variable", "workflow", "version", "credits"],
+  ...["actions", "environment", "exit-codes", "formatting", "mintty", "reference"],
+]);
+/** `gh alias` and `gh extension` subcommands that make a command the hook cannot read. */
+const GH_DEFINES = { alias: new Set(["set", "import"]), extension: new Set(["install", "exec"]) };
+
+/**
+ * A `gh` call that defines or runs an alias or extension: `gh alias set`,
+ * `gh alias import`, `gh extension install` or `exec` under any of its names,
+ * a first word that is not one of gh's commands, or one the hook cannot read.
+ */
+function isGhAliasOrExtension(words) {
+  if (words[0] !== "gh") return false;
+  const [command, sub = ""] = ghArgs(words);
+  if (command === undefined) return false;
+  // A word the hook cannot read is never one of gh's commands.
+  if (!GH_COMMANDS.has(command)) return true;
+  const family = command === "alias" ? "alias" : ["extension", "extensions", "ext"].includes(command) ? "extension" : null;
+  return family !== null && (isUnreadable(sub) || GH_DEFINES[family].has(sub));
 }
 
 function isGhIssueView(words) {
@@ -465,11 +527,23 @@ export const BASH_RULES = [
       "A PR in this repository merges with a merge commit: `gh pr merge <n> --merge`, or `--auto --merge`. " +
       "The method must be readable in the command. `gh api` on `pulls/<n>/merge` takes no `--input`, " +
       "and no `merge_method` but `merge` as a field or in the query string. " +
+      "A merge call, and any `gh api` endpoint, is written out plainly: no shell variable, `$(…)`, glob, brace or `xargs` " +
+      "in any word of `gh pr merge` (use `--body-file`) or a `pulls/<n>/merge` call, nor outside the query of a `gh api graphql` call. " +
       "`gh api graphql` needs its query written out in the command (no `--input`, `query=@file` or shell variable holding it), " +
       "and a `mergePullRequest` or `enablePullRequestAutoMerge` in it needs a literal `input: {…}` whose `mergeMethod` is left out or `MERGE`. " +
       "A squash or rebase is allowed only for another repository named in the command: " +
       "`-R <owner>/<repo>`, a PR URL, or `repos/<owner>/<repo>/pulls/<n>/merge`, " +
       "in a Bash call that is that `gh` command alone, with only letters, digits, spaces, quotes and `_ . / : = , -`.",
+    source: "AGENTS.md -> Safety",
+  },
+  {
+    id: "gh-alias-or-extension",
+    implementorOnly: false,
+    test: isGhAliasOrExtension,
+    reason:
+      "The hook cannot see what an alias or extension runs, so it could hide a squash merge. " +
+      "No `gh alias set`, `gh alias import`, `gh extension install` or `gh extension exec` (or `gh ext …`), " +
+      "and no `gh <word>` that is not one of gh's own commands: write the full `gh` command out.",
     source: "AGENTS.md -> Safety",
   },
   {

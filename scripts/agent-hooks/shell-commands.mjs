@@ -17,8 +17,13 @@
  * - ANSI-C quoting (`$'…'`) is one quoted word;
  * - redirections and their targets are not arguments;
  * - leading `VAR=value` assignments and wrappers (`env`, `timeout`, `nice`,
- *   `nohup`, `sudo`, `xargs`, `command`, `exec`, …) are stripped, and
- *   `bash -c '<script>'` / `eval` are parsed recursively.
+ *   `nohup`, `setsid`, `ionice`, `sudo`, `xargs`, `command`, `exec`, …) are
+ *   stripped, and `bash -c '<script>'`, `eval` and `env -S '<words>'` are
+ *   parsed recursively;
+ * - text the shell supplies at run time is marked with {@link UNREAD}: a
+ *   `$variable`, `$( … )`, backticks, arithmetic, an unquoted glob (`*`, `?`,
+ *   `[`), brace (`{a,b}`) or leading `~`, and the words `xargs` appends. Inside
+ *   single quotes `$x` is literal text and is not marked.
  *
  * It is not a shell. It never throws on malformed input — an unterminated quote
  * simply ends the line — because the hook that calls it must fail open.
@@ -26,6 +31,21 @@
  */
 
 const MAX_DEPTH = 8;
+
+/**
+ * Stands in a word for text the shell fills in when it runs the line, which
+ * this splitter cannot read. A NUL never reaches a real argument, so a marked
+ * word can never be mistaken for plain text.
+ */
+export const UNREAD = "\u0000";
+
+/** Whether a word holds text the shell fills in at run time ({@link UNREAD}). */
+export function isUnreadable(word) {
+  return word.includes(UNREAD);
+}
+
+/** After `$`, what starts a parameter expansion (`$x`, `${x}`, `$1`, `$@`, …) rather than a literal `$`. */
+const EXPANSION_START = /[A-Za-z_0-9{@*#?$!(-]/;
 
 /** Words that start or join a compound command rather than name a program. */
 const KEYWORDS = new Set(["!", "{", "}", "then", "do", "done", "else", "elif", "fi", "if", "while", "until", "esac"]);
@@ -50,11 +70,16 @@ function readDoubleQuoted(src, start, append, commands, depth) {
     } else if (c === "$" && src[i + 1] === "(" && src[i + 2] !== "(") {
       const inner = parseSequence(src, i + 2, ")", depth + 1);
       commands.push(...inner.commands);
+      append(UNREAD);
       i = inner.end;
     } else if (c === "`") {
       const inner = parseSequence(src, i + 1, "`", depth + 1);
       commands.push(...inner.commands);
+      append(UNREAD);
       i = inner.end;
+    } else if (c === "$" && EXPANSION_START.test(src[i + 1] ?? "")) {
+      append(UNREAD + c);
+      i += 1;
     } else {
       append(c);
       i += 1;
@@ -205,18 +230,25 @@ function parseSequence(src, start, terminator, depth) {
     } else if (c === "`") {
       const inner = parseSequence(src, i + 1, "`", depth + 1);
       commands.push(...inner.commands);
-      append("");
+      append(UNREAD);
       i = inner.end;
     } else if (c === "$" && src.startsWith("$((", i)) {
       const close = src.indexOf("))", i + 3);
       const end = close === -1 ? src.length : close + 2;
-      append(src.slice(i, end));
+      append(UNREAD + src.slice(i, end));
       i = end;
     } else if (c === "$" && src[i + 1] === "(") {
       const inner = parseSequence(src, i + 2, ")", depth + 1);
       commands.push(...inner.commands);
-      append("");
+      append(UNREAD);
       i = inner.end;
+    } else if (c === "$" && EXPANSION_START.test(src[i + 1] ?? "")) {
+      append(UNREAD + c);
+      i += 1;
+    } else if (c === "*" || c === "?" || c === "[" || (c === "~" && word === null) || (c === "{" && (word !== null || !/^[\s;&|<>()]?$/.test(src[i + 1] ?? ""))) ) {
+      // A glob, a tilde, or a brace expansion; a lone `{` opens a group.
+      append(UNREAD + c);
+      i += 1;
     } else if (c === "#" && word === null) {
       while (i < src.length && src[i] !== "\n") i += 1;
     } else if (c === " " || c === "\t" || c === "\r") {
@@ -287,8 +319,40 @@ const WRAPPER_VALUED_OPTIONS = {
   xargs: new Set(["-n", "-I", "-L", "-P", "-d", "-E", "-s", "-a"]),
   timeout: new Set(["-s", "--signal", "-k", "--kill-after"]),
   stdbuf: new Set(["-i", "-o", "-e"]),
+  ionice: new Set(["-c", "--class", "-n", "--classdata", "-p", "--pid", "-P", "--pgid", "-u", "--uid"]),
 };
-const PLAIN_WRAPPERS = new Set(["exec", "nohup", "builtin", "noglob", "time", "command"]);
+/** `env`'s short options that take a value: the rest of the word, or the next word. */
+const ENV_VALUED_SHORT = "uCS";
+
+/**
+ * The words `env -S '<words>'` (or `--split-string`) runs: env splits the
+ * value into words and goes on reading options from them, so the result is
+ * `env` again with the split words in place of the option. `null` without one.
+ */
+function envSplitString(words, depth) {
+  const split = (value, rest) => ["env", ...parseSequence(value, 0, null, depth + 1).commands.flat(), ...rest];
+  let i = 1;
+  while (i < words.length && words[i].startsWith("-") && words[i] !== "-" && words[i] !== "--") {
+    const word = words[i];
+    if (word === "--split-string") return split(words[i + 1] ?? "", words.slice(i + 2));
+    if (word.startsWith("--split-string=")) return split(word.slice("--split-string=".length), words.slice(i + 1));
+    if (word.startsWith("--")) {
+      i += WRAPPER_VALUED_OPTIONS.env.has(word) ? 2 : 1;
+      continue;
+    }
+    let consumed = 1;
+    for (let j = 1; j < word.length; j += 1) {
+      if (!ENV_VALUED_SHORT.includes(word[j])) continue;
+      const attached = j < word.length - 1;
+      if (word[j] === "S") return attached ? split(word.slice(j + 1), words.slice(i + 1)) : split(words[i + 1] ?? "", words.slice(i + 2));
+      if (!attached) consumed = 2;
+      break;
+    }
+    i += consumed;
+  }
+  return null;
+}
+const PLAIN_WRAPPERS = new Set(["exec", "nohup", "builtin", "noglob", "time", "command", "setsid"]);
 const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
 
 /** The program a word names, without its directory. */
@@ -309,12 +373,17 @@ function normalise(rawWords, out, depth) {
     if (words.length === 0) return;
     const program = programName(words[0]);
     if (program === "command" && /^-[vV]/.test(words[1] ?? "")) return;
-    if (PLAIN_WRAPPERS.has(program)) {
+    const split = program === "env" && depth <= MAX_DEPTH ? envSplitString(words, depth) : null;
+    if (split) {
+      words = split;
+      depth += 1;
+    } else if (PLAIN_WRAPPERS.has(program)) {
       words = words.slice(skipOptions(words, 1));
     } else if (program in WRAPPER_VALUED_OPTIONS) {
       let next = skipOptions(words, 1, WRAPPER_VALUED_OPTIONS[program]);
       if (program === "timeout") next += 1;
-      words = words.slice(next);
+      // xargs appends words from its input, which the hook never sees.
+      words = program === "xargs" ? [...words.slice(next), UNREAD] : words.slice(next);
     } else {
       break;
     }
