@@ -81,16 +81,22 @@ export type PrePersistedRefundSettle =
 
 /**
  * ALP-1012 (`INV-SSOT`): what a door reports as its inline refund's failure - what the attempt threw, else the
- * refusal the settle kept owed; null when the refund was made or Stripe answered nothing (the settle's to log).
+ * refusal the settle kept owed; null when the refund was made, Stripe answered nothing (the settle's to log), or
+ * the settle came to `unsettled` for any other reason (see below).
  *
  * ALP-1023: null means "no failure to report", never proof the refund was made, and a door that reads null on
  * `unsettled` reports success. The two `payment-reconciliation.ts` doors read it so: the duplicate capture returns
  * `duplicate_capture_refunded` and sends its alert's refunded-in-full variant, the capacity race returns
  * `cancelled_refunded`. Neither can get an unanswered return today: each sends a frozen plan of at least one slice
  * to `refundPaymentTransactions` (`payment-transactions.ts`), which records one answer per slice or throws, and a
- * throw is the attempt's error, reported here first. The settle's own catch can still return `unsettled` after an
- * unexpected internal exception, and those two doors then report success for a refund nobody confirmed, a refused
- * one included; none is known short of a club format that cannot be formatted. The row stays open for the runner.
+ * throw is the attempt's error, reported here first. The doors, not the sender, keep the plan non-empty: the
+ * one-slice `refund` verdict in `duplicate-capture-guard.ts` and the capacity race's empty-plan throw in
+ * `payment-reconciliation.ts`. Removing either reopens this: the sender returns `refunds: []` for `allocation: []`
+ * without throwing, the settle's no-answer guard skips an empty plan, and the door reports success for nothing
+ * refunded. The settle's own catch can still return `unsettled` after an unexpected internal exception, and those
+ * two doors then report success for a refund nobody confirmed, a refused one included; the one path found is
+ * the refusal message's money formatter (`refusedRefundMessage`) on a club format that cannot be formatted, which
+ * needs a refused slice. The row stays open for the runner.
  * A sender allowed to answer nothing to a plan it sent must revisit this mapping before it ships; one allowed to
  * answer only some slices must revisit the settle's no-answer guard too, which lets a part-answered plan close as
  * made.
