@@ -24,6 +24,8 @@ import { stripComments } from "./support/strip-comments";
 const ROOT = process.cwd();
 const SRC = path.join(ROOT, "src");
 const SWITCHER = path.join(SRC, "lib/admin-menu-role.ts");
+/** The one reader of the cookie. Whatever calls it holds the menu preference. */
+const READER = path.join(SRC, "lib/admin-sidebar-menu.ts");
 const EXTENSIONS = [".ts", ".tsx", ".js", ".jsx", ".mjs"];
 
 /** Guards that decide access. None of them may reach the menu preference. */
@@ -173,16 +175,26 @@ describe("the staff layouts read the menu only through the shared rule", () => {
 /**
  * Every non-test source file that touches the menu preference, with why. A file
  * touches it when its code (comments stripped) names `ADMIN_MENU_ROLE_COOKIE`,
- * spells the cookie name as a string literal, or has a run-time import of the
- * switcher module. A type-only import does not count: it carries no value.
+ * spells the cookie name (in a string, a template or a regular expression), or
+ * has a run-time import of the switcher module or of the sidebar reader that
+ * calls it. A type-only import does not count: it carries no value.
  */
 const MENU_ROLE_TOUCHERS: Readonly<Record<string, string>> = {
   "src/lib/admin-menu-role.ts": "defines the cookie name, its options and the parser",
   "src/lib/admin-sidebar-menu.ts": "the one reader: chooses which hubs the sidebar lists",
   "src/app/api/admin/menu-role/route.ts": "the one writer: saves only a role the caller holds",
+  "src/app/(admin)/layout.tsx": "calls the shared reader; passes the result to the sidebar only",
+  "src/app/(finance)/finance/layout.tsx":
+    "calls the shared reader; passes the result to the sidebar only",
 };
 
-const COOKIE_LITERAL = new RegExp(`(["'\`])${ADMIN_MENU_ROLE_COOKIE}(?:\\1|=)`);
+/**
+ * The cookie name wherever it is spelled: in a quoted string, a template, or a
+ * regular expression such as `/(?:^|;\s*)admin-menu-role=([^;]*)/`. It skips a
+ * name that is part of a path (`@/lib/admin-menu-role`, `./admin-menu-role.ts`)
+ * or a longer name (`admin-menu-role-guard`), which are not the cookie.
+ */
+const COOKIE_NAME = new RegExp(`(?<![\\w/.-])${ADMIN_MENU_ROLE_COOKIE}(?![\\w/-])`);
 
 /** Tracked files only, so an untracked probe needs `git add -N` to be seen. */
 function trackedSourceFiles(): string[] {
@@ -201,19 +213,42 @@ function touchesMenuRole(file: string): boolean {
   if (
     !source.includes(ADMIN_MENU_ROLE_COOKIE) &&
     !source.includes("ADMIN_MENU_ROLE_COOKIE") &&
-    !source.includes(path.basename(SWITCHER, ".ts"))
+    !source.includes(path.basename(SWITCHER, ".ts")) &&
+    !source.includes(path.basename(READER, ".ts"))
   ) return false;
   const code = stripComments(source);
-  if (code.includes("ADMIN_MENU_ROLE_COOKIE") || COOKIE_LITERAL.test(code)) return true;
-  return specifiers(code).some(
-    (specifier) => resolveSpecifier(absolute, specifier) === SWITCHER,
-  );
+  if (code.includes("ADMIN_MENU_ROLE_COOKIE") || COOKIE_NAME.test(code)) return true;
+  return specifiers(code).some((specifier) => {
+    const resolved = resolveSpecifier(absolute, specifier);
+    return resolved === SWITCHER || resolved === READER;
+  });
 }
+
+describe("the cookie-name match", () => {
+  it.each([
+    `cookies().get("admin-menu-role")`,
+    "const name = 'admin-menu-role';",
+    "header.includes(`admin-menu-role=`)",
+    String.raw`const re = /(?:^|;\s*)admin-menu-role=([^;]*)/;`,
+  ])("flags %s", (code) => {
+    expect(COOKIE_NAME.test(code)).toBe(true);
+  });
+
+  it.each([
+    `import { x } from "@/lib/admin-menu-role";`,
+    `import { x } from "./admin-menu-role";`,
+    `import("../lib/admin-menu-role.ts")`,
+    `import "admin-menu-role-guard";`,
+    "const key = ADMIN_MENU_ROLE_COOKIE;",
+  ])("ignores %s", (code) => {
+    expect(COOKIE_NAME.test(code)).toBe(false);
+  });
+});
 
 describe("only the listed files touch the menu-role cookie", () => {
   const touching = () => trackedSourceFiles().filter(touchesMenuRole).sort();
 
-  it("no unlisted file names the cookie or imports the switcher at run time", () => {
+  it("no unlisted file names the cookie or imports the switcher or its reader at run time", () => {
     const unlisted = touching().filter((file) => !(file in MENU_ROLE_TOUCHERS));
     expect(unlisted).toEqual([]);
   }, CENSUS_TIMEOUT_MS);
