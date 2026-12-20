@@ -1524,7 +1524,7 @@ preview).
     only when its write moved the row (`RefusedCardRefundError.replanned`).
     Its happy-path close takes only an open row on the plan it sent
     (`closePrePersistedRefundRow`; the late capture's, an untouched one;
-    #4144). Appeal, cancel and edit settle through
+    #4144). Each settles through
     `settlePrePersistedCardRefundRow`, marking each slice.
   - **A late-capture refusal always waits for approval**: the webhooks hold
     it for a treasurer whatever the setting
@@ -1544,7 +1544,7 @@ preview).
     `refused-card-refund-retry.test.ts`, `pre-persisted-refund-close.test.ts`,
     the duplicate-capture, reconciliation, webhook, hold, recovery,
     group-cancel and repair suites, `pre-persisted-door-close-census`, realdb
-    `refused-card-refund-retry` and `door-card-refund-attribution`.
+    `refused-card-refund-retry` and `door-card-refund-attribution(-more)`.
 
 ## INV-PAY-131
 
@@ -2795,8 +2795,8 @@ _Legacy: settles tasks raised before #4317._
     (`refundAppealHandedBackParts`; screens `refundAppealCeilingParts`): every
     OPEN hand-back, any kind, late-cash member credit, and card refunds still
     owed (`openCardRefundOwedCents`, #4124; an appeal's from its claim's
-    commit, ALP-921; under-read, so the ceiling over-reads, after unmarked
-    closes, ALP-1012), read under `lock(1)` and the Payment row. None moves `refundedAmountCents`. Edits and cancels exclude
+    commit, ALP-921; each door's refund marked to its own row,
+    ALP-1012), read under `lock(1)` and the Payment row. None moves `refundedAmountCents`. Edits and cancels exclude
     the cancellation's own task, whose reopen it caps (less `#4872`'s
     hold-back).
   - **Dismissal asks why** (`INV-PAY-175`), never "the club keeps it" (a
