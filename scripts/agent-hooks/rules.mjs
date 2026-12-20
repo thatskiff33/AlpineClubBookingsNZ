@@ -191,7 +191,8 @@ function percentDecoded(text) {
  * `{ path, parameters }` for a `gh api` endpoint, as a server may read it: the
  * fragment dropped and percent-encoding decoded; the path with its case folded
  * and its empty, `.` and `..` segments resolved, so `Pulls/1/merge/` and
- * `pulls/1/files/../merg%65` both end `pulls/1/merge`; the query string as
+ * `pulls/1/files/../merg%65` both end `pulls/1/merge`; the query string, and
+ * any `;` parameters on a path segment (`merge;merge_method=squash`), as
  * `[key, value]` pairs, split at `&` and `;`. This widens which calls a rule
  * guards; it never allows one (the other-repository allowance needs the exact
  * {@link MERGE_ENDPOINT}).
@@ -199,11 +200,15 @@ function percentDecoded(text) {
 function endpointParts(endpoint) {
   const [, rawPath, rawQuery = ""] = endpoint.match(/^([^?#]*)(?:\?([^#]*))?/s);
   const segments = [];
-  for (const segment of percentDecoded(rawPath).toLowerCase().split("/")) {
-    if (segment === "..") segments.pop();
-    else if (segment !== "" && segment !== ".") segments.push(segment);
+  const parameters = percentDecoded(rawQuery).split(/[&;]/).map(fieldPair);
+  for (const piece of percentDecoded(rawPath).split("/")) {
+    const [segment, ...segmentParameters] = piece.split(";");
+    parameters.push(...segmentParameters.map(fieldPair));
+    const name = segment.toLowerCase();
+    if (name === "..") segments.pop();
+    else if (name !== "" && name !== ".") segments.push(name);
   }
-  return { path: segments.join("/"), parameters: percentDecoded(rawQuery).split(/[&;]/).map(fieldPair) };
+  return { path: segments.join("/"), parameters };
 }
 
 /** A `gh api` call that force-updates a ref: `…/git/refs/… -f force=true`. */
@@ -314,12 +319,14 @@ function ghPrMerge(words) {
 
 /**
  * A `pulls/<n>/merge` endpoint, as {@link endpointParts} gives its path. `<n>`
- * may be anything, a shell variable such as `$N` included, and a format suffix
- * (`merge.json`) counts: this only decides which calls the rule guards.
+ * may be anything, a shell variable such as `$N` included, and so may the rest
+ * of the last segment after a character that cannot continue the name: a
+ * format suffix (`merge.json`), or a space or control character a server might
+ * strip. This only decides which calls the rule guards.
  */
-const MERGE_PATH = /(?:^|\/)pulls\/[^/]+\/merge(?:\.[^/]*)?$/;
+const MERGE_PATH = /(?:^|\/)pulls\/[^/]+\/merge(?![a-z0-9_-])[^/]*$/;
 /** The GraphQL endpoint, likewise: `graphql`, or a host's `api/graphql`, alone or in a full URL. */
-const GRAPHQL_PATH = /^(?:https?:\/[^/]+\/)?(?:api\/)?graphql$/;
+const GRAPHQL_PATH = /^(?:https?:\/[^/]+\/)?(?:api\/)?graphql(?![a-z0-9_-])[^/]*$/;
 
 /**
  * A `merge_method` parameter, in a field or a query string, that is anything
