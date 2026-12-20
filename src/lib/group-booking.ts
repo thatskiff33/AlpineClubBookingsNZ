@@ -1845,7 +1845,7 @@ export async function verifyAndCreateNonMemberJoin(
       // whole verified join back. Every uncovered non-member join at such a lodge
       // is refused — see the catch below for the generic sentence this
       // unauthenticated path answers with.
-      await reconcileAdultMemberHostingReviewWithSiblings(booking.id, tx);
+      await reconcileAdultMemberHostingReviewWithSiblings(booking.id, tx, { yearEndMonth });
 
       await tx.payment.create({
         data: {

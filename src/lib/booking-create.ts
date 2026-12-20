@@ -504,6 +504,7 @@ export async function createDraftBooking(input: DraftBookingInput): Promise<Book
       createdBooking.id,
       tx,
       adultMemberHostingDecision,
+      input.yearEndMonth,
     );
 
     return createdBooking;
@@ -1410,6 +1411,7 @@ export async function createConfirmedBooking(input: ConfirmedBookingInput): Prom
           childBooking.id,
           tx,
           adultMemberHostingDecision,
+          input.yearEndMonth,
         );
         splitChild = {
           id: childBooking.id,
@@ -1423,6 +1425,7 @@ export async function createConfirmedBooking(input: ConfirmedBookingInput): Prom
         newBooking.id,
         tx,
         adultMemberHostingDecision,
+        input.yearEndMonth,
       );
 
       return newBooking;
@@ -2007,6 +2010,7 @@ export async function createWaitlistedBooking(input: WaitlistedBookingInput): Pr
       createdBooking.id,
       tx,
       adultMemberHostingDecision,
+      input.yearEndMonth,
     );
 
     return { newBooking: createdBooking, position };

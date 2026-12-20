@@ -71,10 +71,9 @@ const TIMED_OUT = Symbol("year-end wait timed out");
  *
  * Past the bound, or on a rejection, it returns `getFinancialYearEndMonth()`:
  * the last month any resolution in this process seeded (March before the first).
- * These two branches are a named exception to lint's ban on reading the process
- * cache (#5604): a stale month here only labels one admin page, and decides no
- * date, tier or amount. The only other one is the hosting writer's
- * `hostingWriterSeason` in `adult-member-hosting-review.ts`.
+ * These two branches are the ONE exception to lint's ban on reading the process
+ * cache in production code (#5604): a stale month here only labels one admin
+ * page, and decides no date, tier or amount.
  * The stored resolution adds nothing here: an override never reaches Xero, so it
  * cannot be what is slow, and with none set a connected club's month is not
  * stored. The resolution keeps running and reseeds the process cache when it

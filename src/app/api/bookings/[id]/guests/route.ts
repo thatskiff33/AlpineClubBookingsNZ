@@ -1003,6 +1003,7 @@ export async function POST(
       // range that shifts, an adult member whose row is replaced). The disposition
       // travels with the actor.
       await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, {
+          yearEndMonth,
           ...hostingCoverageActorOptions({
             // #3232: a guest change moves nobody's dates, so no vacated window.
             vacatedRange: null,

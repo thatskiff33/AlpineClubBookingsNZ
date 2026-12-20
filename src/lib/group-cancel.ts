@@ -120,6 +120,7 @@ import { enqueueXeroGroupSettlementInvoiceVoidOperation } from "@/lib/xero-group
 import logger from "@/lib/logger";
 import { clubToday } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
+import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
 import type { ClubFormat } from "@/lib/club-format";
 import { isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 import { keyAfterStripeRefusals, refusedRefundMessage } from "@/lib/refused-card-refund-retry";
@@ -240,6 +241,9 @@ export async function settleGroupBookingOnOrganiserCancel(
   // The runtime reader, not `club-time/server`: this module is reachable from
   // `src/instrumentation.node.ts` through `payment-recovery.ts`.
   const todayAtClub = clubToday(await readClubTimeZoneOutsideRequest());
+  // #5604: the year-end each child's hosting review dates seasons under, once
+  // and here for the same reason.
+  const yearEndMonth = await clubFinancialYearEndMonth();
 
   // Durable cancellation fence: settle/reaper/cancel all serialize on lock(1).
   // Once CANCELLED commits, a later settlement apply must refuse to promote
@@ -720,7 +724,7 @@ export async function settleGroupBookingOnOrganiserCancel(
         // organiser cancel must never be refusable. Fan-out stays one booking's
         // worth per child: `hostingSiblingWhere` is same-member only, so a joiner
         // never drags in the organiser or the other joiners.
-        await reconcileHostingReviewForSystemCancellation(child.id, tx);
+        await reconcileHostingReviewForSystemCancellation(child.id, tx, yearEndMonth);
         // #3611: the child's stay is taken back under the lock(1) this
         // transaction took first. #3854: beside the mirror above, its plan's
         // refund posts; the club keeps the child's share of the settlement less

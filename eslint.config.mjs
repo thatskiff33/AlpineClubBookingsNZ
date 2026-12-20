@@ -1719,13 +1719,14 @@ const NO_AMBIENT_AUTHORITY_RESOLVER_DEFAULT = [
 //
 // The same three callee shapes as the default arm above, for the same reasons.
 // Tests are exempt (`no-restricted-syntax` is off there): they seed and restore
-// the cache on purpose. Two production reads stay, each with an
-// `eslint-disable-next-line` and its reason on the line above it: the admin
-// layout's bounded-wait fallback (`financial-year-server.ts`) and the hosting
-// writer's season (`hostingWriterSeason`, `adult-member-hosting-review.ts`).
+// the cache on purpose. One production reader stays: the admin layout's
+// bounded-wait fallback (`clubFinancialYearEndMonthForLayout` in
+// `financial-year-server.ts`), on its timeout and rejection branches only, each
+// with an `eslint-disable-next-line` and its reason. A stale month there labels
+// one admin render and decides no date, tier or amount.
 // `ssot-authority-default-guard.test.ts` is the second instrument: it resolves
 // aliases, namespace imports and re-exports this selector cannot see, and pins
-// those exceptions by file and function.
+// that exception by file and function.
 const CACHED_YEAR_END_READERS = ["getFinancialYearEndMonth", "getSeasonStartMonth"];
 const CACHED_YEAR_END_READER_NAMES = `^(${CACHED_YEAR_END_READERS.join("|")})$`;
 const CACHED_YEAR_END_READ_MESSAGE =

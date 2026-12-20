@@ -264,6 +264,7 @@ async function runLinkedDateMove(
       args.bookingId,
       tx,
       { checkIn: before.checkIn, checkOut: before.checkOut },
+      preTransaction.yearEndMonth,
     );
 
     const primaryRange = {
@@ -461,6 +462,7 @@ async function runLinkedDateMove(
       // member gets is derived from the final rows rather than an intermediate one.
       if (linked.length > 0) {
         await reconcileAdultMemberHostingReviewWithSiblings(args.bookingId, tx, {
+          yearEndMonth: preTransaction.yearEndMonth,
           ...hostingCoverageActorOptions({
             actorRole: args.actor.role,
             actorMemberId: args.actor.id,

@@ -345,6 +345,7 @@ export async function POST(
     // payment and the bed allocations — leaving the draft exactly as it was so they
     // can fix the party or ask an officer.
     await reconcileAdultMemberHostingReviewWithSiblings(id, tx, {
+      yearEndMonth,
       ...hostingCoverageActorOptions({
         // #3232: confirming a draft does not move its stay, so there is no
         // vacated window for the dependent fan-out to also look at.

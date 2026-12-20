@@ -398,6 +398,7 @@ async function writeOneBooking(
         expectedAmountCents: resolved.totalCents,
       },
       input.journal,
+      input.yearEndMonth,
     );
   } else {
     // A free stay: the manual settle refuses nothing owing, so it takes the
@@ -417,7 +418,12 @@ async function writeOneBooking(
   // `INV-HOST-030`: last inside the transaction, so it sees the booking as
   // created. The planner already refused an uncovered party (O3); a violation
   // here means the club's rule moved under the locks, so the row is refused.
-  const hosting = await recordAdultMemberHostingReviewForNewBooking(created.id, tx, null);
+  const hosting = await recordAdultMemberHostingReviewForNewBooking(
+    created.id,
+    tx,
+    null,
+    input.yearEndMonth,
+  );
   if (hosting.violation) {
     throw new ImportRowRefused([BOOKING_IMPORT_HOSTING_REFUSAL]);
   }

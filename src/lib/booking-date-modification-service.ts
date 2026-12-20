@@ -1229,6 +1229,7 @@ export async function modifyBookingDates({
     // the nights can take exact-night cover away from another booking on this
     // account. The disposition travels with the actor.
     await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, {
+      yearEndMonth,
       ...hostingCoverageActorOptions({
         // #3232: THE window this booking has just vacated. This seam runs AFTER
         // the write, so without it the dependent fan-out compares against the NEW
@@ -1613,6 +1614,8 @@ export async function adminShiftBookingDates({
   const format = await clubFormatValues();
   // #4627: the journal's posting context, before the transaction for the same reason.
   const journal = await resolveBookingMoneyPostingContext();
+  // #5604: the year-end the hosting review dates seasons under, for the same reason.
+  const yearEndMonth = await clubFinancialYearEndMonth();
 
   const result = await prisma.$transaction(async (tx) => {
     // Two-tier lock protocol (#1881): this admin date move claims capacity for
@@ -1974,6 +1977,7 @@ export async function adminShiftBookingDates({
     // token both travel into the under-lock comparison; dropping either makes the
     // 409 retry impossible or turns an attributable override into a system change.
     await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, {
+      yearEndMonth,
       ...hostingCoverageActorOptions({
         // #3232: THE window this booking has just vacated. This seam runs AFTER
         // the write, so without it the dependent fan-out compares against the NEW

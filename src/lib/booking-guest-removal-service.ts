@@ -1026,6 +1026,7 @@ export async function removeBookingGuestInTransaction({
   // disposition travels with the actor — a member is refused and rolled back, an
   // officer is allowed and escalated.
   await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, {
+    yearEndMonth,
     ...hostingCoverageActorOptions({
       // #3232: removing a guest moves no dates, so there is no vacated window.
       vacatedRange: null,

@@ -1917,6 +1917,7 @@ export async function modifyBookingBatch({
     // travels back to the caller as `pendingHostingReconcile`.
     const reconcileHosting = async () => {
       await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, {
+      yearEndMonth: preparation.yearEndMonth,
       ...(approvedExceptionAdultMemberHostingDecision
         ? { decision: approvedExceptionAdultMemberHostingDecision }
         : {}),

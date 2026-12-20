@@ -116,6 +116,7 @@ import { DEPOSIT_SETTLE_RECEIPT_REASON, isDepositSettledPayment, prepareDepositS
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { clubToday, parseCalendarDate } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
+import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
 import { readClearedCreditElectionCents, readSettledAdditionalPayment } from "@/lib/manual-mark-paid-metadata";
 import { owePaidConfirmationAfterFreshClaim } from "@/lib/paid-booking-confirmation-owed";
 import { consumeCaptureAwaitingSettle } from "@/lib/unsettled-capture-marker";
@@ -515,6 +516,8 @@ async function settleBookingPaymentInTransaction(
   settlement: BookingSettlementSource,
   /** #4627: the journal's posting context, resolved before the caller's transaction (`INV-LOCK-004`). */
   journal: BookingJournalContext,
+  /** #5604: the club's year-end month for the hosting review, resolved likewise. */
+  yearEndMonth: number,
 ) {
     // Two-tier lock protocol (#1881). A Stripe capture does BOTH tiers of work:
     // it flips the booking's status + moves money (the booking-status/money
@@ -1057,7 +1060,7 @@ async function settleBookingPaymentInTransaction(
       // actor to refuse, and last in the transaction because the coverage-owner key
       // comes after the lodge and credit-ledger keys (`INV-LOCK-002`). Drained by
       // `markBookingPaymentSucceeded`, which settles coverage on every outcome.
-      await reconcileHostingReviewForSystemCancellation(booking.id, tx);
+      await reconcileHostingReviewForSystemCancellation(booking.id, tx, yearEndMonth);
 
       return {
         outcome: "capacity_failed" as const,
@@ -1482,8 +1485,8 @@ async function settleBookingPaymentInTransaction(
  * outcome's: only a settle that paid the booking collects, and only the instrument it settled (the Stripe intent,
  * or the rows this officer settle wrote), never other receipts on the payment.
  */
-async function settleAndPostBookingReceipts(tx: Prisma.TransactionClient, bookingId: string, settlement: BookingSettlementSource, journal: BookingJournalContext) {
-  const result = await settleBookingPaymentInTransaction(tx, bookingId, settlement, journal);
+async function settleAndPostBookingReceipts(tx: Prisma.TransactionClient, bookingId: string, settlement: BookingSettlementSource, journal: BookingJournalContext, yearEndMonth: number) {
+  const result = await settleBookingPaymentInTransaction(tx, bookingId, settlement, journal, yearEndMonth);
   const paymentId = "paymentId" in result ? result.paymentId : null;
   if (paymentId) await postBookingReceipts(tx, journal, { paymentId, decision: {
     collect: result.outcome === "paid" || result.outcome === "manual_paid",
@@ -1515,6 +1518,7 @@ export async function markBookingPaymentSucceeded({
   owesPaidConfirmation = false,
 }: MarkBookingPaymentSucceededInput): Promise<MarkBookingPaymentSucceededResult> {
   const journal = await resolveBookingMoneyPostingContext();
+  const yearEndMonth = await clubFinancialYearEndMonth(); // #5604, before the transaction likewise
   const reconciliation = await prisma.$transaction((tx) =>
     settleAndPostBookingReceipts(tx, bookingId, {
       kind: "stripe",
@@ -1523,7 +1527,7 @@ export async function markBookingPaymentSucceeded({
       paymentMethodId,
       format,
       capturedAt, owesPaidConfirmation,
-    }, journal), LOCK1_HOLDER_TRANSACTION_BUDGET
+    }, journal, yearEndMonth), LOCK1_HOLDER_TRANSACTION_BUDGET
   );
 
 
@@ -1989,13 +1993,15 @@ export async function settleImportedBookingInTransaction(
   bookingId: string,
   settlement: { actingAdminMemberId: string; note: string; expectedAmountCents: number },
   journal: BookingJournalContext,
+  /** #5604: the club's year-end month, resolved before the transaction like `journal`. */
+  yearEndMonth: number,
 ) {
   const result = await settleAndPostBookingReceipts(tx, bookingId, {
     kind: "manual",
     ...settlement,
     notifyMember: false,
     additionalCoverage: null,
-  }, journal);
+  }, journal, yearEndMonth);
   if (result.outcome !== "manual_paid") {
     // Unreachable, as on the officer's door: the manual source pays or throws.
     throw new Error(`Unexpected settlement outcome on the import path: ${result.outcome}`);
@@ -2041,11 +2047,12 @@ export async function settleBookingByDeposit({
   if (!dueOn) throw new ManualBookingPaymentError("The balance's due date is not a calendar date.", 400);
   // Read before the transaction: no settings read under the locks (`INV-LOCK-004`).
   const journal = await resolveBookingMoneyPostingContext();
+  const yearEndMonth = await clubFinancialYearEndMonth();
   const today = clubToday(await readClubTimeZoneOutsideRequest());
   const result = await prisma.$transaction((tx) =>
     settleAndPostBookingReceipts(tx, bookingId, {
       kind: "deposit", actingAdminMemberId, note, depositCents, balanceDueOn: dueOn, today, expectedWorthCents,
-    }, journal), LOCK1_HOLDER_TRANSACTION_BUDGET
+    }, journal, yearEndMonth), LOCK1_HOLDER_TRANSACTION_BUDGET
   );
   if (result.outcome !== "manual_paid") {
     // Unreachable: the deposit source pays or throws, as the manual one does.
@@ -2101,6 +2108,7 @@ export async function markBookingPaymentManuallySettled({
   format: ClubFormat;
 }): Promise<ManualBookingSettlementResult> {
   const journal = await resolveBookingMoneyPostingContext();
+  const yearEndMonth = await clubFinancialYearEndMonth(); // #5604, before the transaction likewise
   const reconciliation = await prisma.$transaction((tx) =>
     settleAndPostBookingReceipts(tx, bookingId, {
       kind: "manual",
@@ -2109,7 +2117,7 @@ export async function markBookingPaymentManuallySettled({
       expectedAmountCents,
       notifyMember,
       additionalCoverage,
-    }, journal), LOCK1_HOLDER_TRANSACTION_BUDGET
+    }, journal, yearEndMonth), LOCK1_HOLDER_TRANSACTION_BUDGET
   );
 
 

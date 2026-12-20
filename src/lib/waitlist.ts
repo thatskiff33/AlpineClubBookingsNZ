@@ -59,10 +59,7 @@ import {
   toGroupDiscountConfig,
 } from "@/lib/policies/booking-route-decisions";
 import { seasonYearOfStoredDate } from "@/lib/financial-year";
-import {
-  clubSeasonOfStoredDate,
-  refreshFinancialYearConfig,
-} from "@/lib/financial-year-server";
+import { refreshFinancialYearConfig } from "@/lib/financial-year-server";
 import type { SubscriptionLockoutMode } from "@/lib/membership-lockout-settings";
 import { resolveSubscriptionLockoutMode } from "@/lib/member-subscription-eligibility";
 import { clubToday, type CalendarDate } from "@/lib/club-time";
@@ -805,6 +802,9 @@ export async function confirmWaitlistOffer(
   // flag — not the presence of the check in the source — is what the claiming
   // transaction treats as evidence that the policy was evaluated.
   let minimumStayCheckedOffer = false;
+  // #5604: the club's year-end, resolved ONCE and outside the transaction below,
+  // for both the pre-check's season and the claim's hosting review.
+  const yearEndMonth = await refreshFinancialYearConfig();
   // #2543 — set by the pre-transaction check below and returned on success.
   let subscriptionMemberRateNotice: string | null = null;
 
@@ -886,7 +886,8 @@ export async function confirmWaitlistOffer(
     const nonMemberPricing = await evaluateNonMemberPricingRequirements(prisma, {
       mode: await resolveSubscriptionLockoutMode(),
       lodgeId: offerLodgeId,
-      ...(await clubSeasonOfStoredDate(offerKind.checkIn)),
+      seasonYear: seasonYearOfStoredDate(offerKind.checkIn, yearEndMonth),
+      yearEndMonth,
       checkIn: offerKind.checkIn,
       checkOut: offerKind.checkOut,
       // Owner decision, 3 Aug 2026. The guard above has already established that
@@ -1095,7 +1096,7 @@ export async function confirmWaitlistOffer(
       // ENFORCED consequence it throws, which rolls this whole claim back — the
       // status flip, the bed allocations and the price rebase — and the catch
       // below turns it into the member's exception door.
-      await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx);
+      await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth });
 
       return { success: true, newStatus };
     }, LOCK1_HOLDER_TRANSACTION_BUDGET);

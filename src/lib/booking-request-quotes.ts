@@ -81,6 +81,7 @@ import {
 import { clubSeasonOfStoredDate } from "@/lib/financial-year-server";
 import { getCapacityFullNights } from "@/lib/capacity-full-nights";
 import { clubFormatValues } from "@/lib/club-format-server";
+import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
 import { isPendingSchoolAdultsWriteEnabled } from "@/lib/pending-school-adults-gate";
 import { pendingAdultReservationNightsMatch, releasePendingAdultNights, reservePendingAdultNights } from "@/lib/booking-request-pending-adult-reservations";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
@@ -1654,6 +1655,7 @@ export async function holdBookingRequestSlots(input: {
     clubToday(await readClubTimeZoneOutsideRequest()),
   );
   const format = await clubFormatValues(); // the guard's refusal copy (#3566), before the locks
+  const yearEndMonth = await clubFinancialYearEndMonth(); // the hosting review's seasons (#5604), likewise
 
   const request = await prisma.bookingRequest.findUnique({
     where: { id: input.requestId },
@@ -2099,7 +2101,7 @@ export async function holdBookingRequestSlots(input: {
       // records, rolling the hold back — a hold is a capacity-holding booking, so
       // it is the thing the club said it would not take. The hold route answers
       // the officer with the rule that stopped it.
-      await reconcileAdultMemberHostingReviewWithSiblings(held.id, tx);
+      await reconcileAdultMemberHostingReviewWithSiblings(held.id, tx, { yearEndMonth });
 
       await tx.bookingRequest.update({
         where: { id: request.id },

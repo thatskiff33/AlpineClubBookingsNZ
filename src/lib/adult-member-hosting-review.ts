@@ -116,7 +116,7 @@ import {
   type SubscriptionLockoutDb,
 } from "@/lib/subscription-lockout-enforcement";
 import type { AgeTierSettingsReader } from "@/lib/subscription-lockout-facts";
-import { getFinancialYearEndMonth, seasonYearOfStoredDate } from "@/lib/financial-year";
+import { seasonYearOfStoredDate } from "@/lib/financial-year";
 
 /**
  * Booking-side integration for the adult-member hosting policy (#2364).
@@ -1000,15 +1000,16 @@ async function evaluateLoadedBookingAdultMemberHosting(
   options: {
     /**
      * The season the subscription bridge judges settlement in, with the year-end
-     * month it was resolved under (#5604), when the caller has already resolved
-     * both: evidence callers. A writer omits it and gets
-     * {@link hostingWriterYearEndMonth}. See
+     * month it was resolved under (#5604). REQUIRED: an evidence caller supplies
+     * the season it resolved; a writer derives it from the booking's check-in
+     * under the month its caller resolved before opening the transaction
+     * (`evaluateBookingAdultMemberHosting`), never from the process cache. See
      * `evaluatePersistedBookingAdultMemberHostingReadOnly`.
      */
-    season?: { seasonYear: number; yearEndMonth: number };
+    season: HostingSettlementSeason;
     /**
      * The club's lockout mode, when the caller has read it authoritatively. Same
-     * reason as `seasonYear`: the bridge otherwise peeks it through readers that turn
+     * reason as `season`: the bridge otherwise peeks it through readers that turn
      * a database failure into `NO_BLOCK`, so an evidence caller would report a
      * fabricated hosting answer for an enforcing club after one transient failure.
      */
@@ -1035,7 +1036,7 @@ async function evaluateLoadedBookingAdultMemberHosting(
      * qualification against a tier rule nobody observed. See `AgeTierSettingsReader`.
      */
     readAgeTierSettings?: AgeTierSettingsReader;
-  } = {},
+  },
 ): Promise<{
   violation: AdultMemberHostingPolicyExceptionViolation | null;
   resolved: ResolvedAdultMemberHostingPolicy;
@@ -1143,7 +1144,7 @@ async function evaluateLoadedBookingAdultMemberHosting(
         ...groupTrip.participants,
       ],
       db,
-      options.season ?? hostingWriterSeason(booking.checkIn),
+      options.season,
       options.subscriptionLockoutMode,
       options.readAgeTierSettings,
     );
@@ -1162,6 +1163,12 @@ async function evaluateLoadedBookingAdultMemberHosting(
 export async function evaluateBookingAdultMemberHosting(
   booking: LoadedHostingBooking,
   db: AdultMemberHostingReviewDb,
+  /**
+   * The club's financial year-end month, resolved by the writer's caller BEFORE
+   * its transaction (#5604): resolving here could reach Xero under the writer's
+   * locks (`INV-LOCK-004`), and the process cache is March on a cold worker.
+   */
+  yearEndMonth: number,
   failFastCoverageOwner = false,
 ): Promise<{
   violation: AdultMemberHostingPolicyExceptionViolation | null;
@@ -1186,6 +1193,12 @@ export async function evaluateBookingAdultMemberHosting(
     async (groupBookingId) => {
       await acquireGroupKey(groupBookingId);
       groupTripCoverFreshness = await readGroupTripCoverFreshness(db, groupBookingId);
+    },
+    {
+      season: {
+        seasonYear: seasonYearOfStoredDate(booking.checkIn, yearEndMonth),
+        yearEndMonth,
+      },
     },
   );
   return { ...evaluated, groupTripCoverFreshness };
@@ -1258,22 +1271,19 @@ function acquireHostingCoverageGroupKey(
  * diagnostic read may span READ COMMITTED instants and must report that limitation,
  * but it must never join a writer lock cohort or mutate database state.
  *
- * `season` EXISTS BECAUSE THIS FORM HAS NO GATED REQUEST BEHIND IT. The
- * subscription bridge (#2543) judges settlement in a membership season, and a
- * writer's season comes from the year-end the process last resolved (the
- * financial-year cache in `financial-year.ts`). Writers reach this rule through routes that have
- * already called `refreshFinancialYearConfig`; a read-only evidence caller has
- * not, so on a cold process the cache is still the March default and a club with
- * any other year-end month would have its hosts judged against a season row that
- * is not theirs — silently, and in whichever direction the calendar happens to
- * fall. Such a caller resolves the year-end month from STORED state, refuses when
- * it cannot be resolved without a provider call, and passes the season here.
+ * `season` IS REQUIRED. The subscription bridge (#2543) judges settlement in a
+ * membership season, and nothing here reads the process's cached year-end
+ * (#5604): on a cold process it is the March default, and a club with any other
+ * year-end month would have its hosts judged against a season row that is not
+ * theirs. A writer's caller resolves the month before its transaction; an
+ * evidence caller resolves it from STORED state, refuses when it cannot be
+ * resolved without a provider call, and passes the season here.
  */
 export async function evaluatePersistedBookingAdultMemberHostingReadOnly(
   bookingId: string,
   db: AdultMemberHostingReadDb = prisma,
-  options?: {
-    season?: { seasonYear: number; yearEndMonth: number };
+  options: {
+    season: HostingSettlementSeason;
     subscriptionLockoutMode?: SubscriptionLockoutMode;
     /**
      * A deterministic ceiling on the sibling fan-out. An evidence caller passes one
@@ -1379,23 +1389,13 @@ export async function isHostingCoverageSourceBookingTerminal(
 }
 
 /**
- * The season a WRITER's subscription bridge judges a booking in, and THE ONE
- * BUSINESS READ OF THE PROCESS'S CACHED YEAR-END LEFT IN PRODUCTION (#5604).
- *
- * A hosting writer runs inside its caller's transaction, under `lock(1)`, lodge,
- * member and coverage-owner keys, so it cannot resolve the year-end itself: that
- * may reach Xero (`INV-LOCK-004`). Its callers are every booking, payment,
- * cancellation, webhook and cron writer that can change who hosts whom, and most
- * do not hold a resolved month, so threading one through them all is its own
- * change. Until then this reads the month the process last resolved, which every
- * request-path writer has just reseeded; a cold worker would date the season
- * from March. It decides anything only for a club in `NON_MEMBER_PRICING` whose
- * hosting policy already resolved to admin review. Lint allows this one call.
+ * The membership season the #2543 subscription bridge judges settlement in, with
+ * the financial year-end month it was derived under (#5604). One value, so the
+ * season year and the season start it implies cannot come from different months.
  */
-function hostingWriterSeason(checkIn: Date): { seasonYear: number; yearEndMonth: number } {
-  // eslint-disable-next-line no-restricted-syntax -- #5604: the named hosting-writer exception above
-  const yearEndMonth = getFinancialYearEndMonth();
-  return { seasonYear: seasonYearOfStoredDate(checkIn, yearEndMonth), yearEndMonth };
+export interface HostingSettlementSeason {
+  seasonYear: number;
+  yearEndMonth: number;
 }
 
 /**
@@ -1411,8 +1411,7 @@ function hostingWriterSeason(checkIn: Date): { seasonYear: number; yearEndMonth:
 export async function withSubscriptionSettlement(
   participants: HostingParticipant[],
   db: SubscriptionLockoutDb,
-  /** The season to judge settlement in, and the year-end it was resolved under. */
-  season: { seasonYear: number; yearEndMonth: number },
+  season: HostingSettlementSeason,
   mode?: SubscriptionLockoutMode,
   readAgeTierSettings?: AgeTierSettingsReader,
 ): Promise<HostingParticipant[]> {
@@ -1800,6 +1799,14 @@ export function hostingCoverageActorOptions(actor: {
 
 export interface HostingReconcileOptions {
   /**
+   * The club's financial year-end month, which the subscription bridge dates
+   * each booking's season under (#5604). REQUIRED, and resolved by the caller
+   * BEFORE its transaction, once per request or run: resolving it here could
+   * reach Xero under the writer's locks (`INV-LOCK-004`), and the process cache
+   * a writer used to read is March on a worker that has resolved nothing.
+   */
+  yearEndMonth: number;
+  /**
    * Status to use when a hazard is opened for the FIRST time on this booking.
    * Defaults to PENDING. `APPROVED` requires `decision`, so an admin path
    * cannot auto-approve without recording who decided and why (D-R4).
@@ -1870,7 +1877,7 @@ export interface HostingReconcileOptions {
 export async function reconcileAdultMemberHostingReview(
   bookingId: string,
   db: AdultMemberHostingReviewDb,
-  options: HostingReconcileOptions = {},
+  options: HostingReconcileOptions,
   failFastCoverageOwner = false,
   participantContext?: {
     proof: HostingCoverageQueueParticipantProof;
@@ -1900,7 +1907,12 @@ export async function reconcileAdultMemberHostingReview(
   }
 
   const { violation, resolved, groupTripCoverFreshness } =
-    await evaluateBookingAdultMemberHosting(booking, db, failFastCoverageOwner);
+    await evaluateBookingAdultMemberHosting(
+      booking,
+      db,
+      options.yearEndMonth,
+      failFastCoverageOwner,
+    );
   const mode = resolved.mode;
 
   // The ENFORCED consequence (#2569 §1): do not confirm a non-compliant booking.
@@ -2165,7 +2177,7 @@ async function hasHostingSiblingAtActiveLodge(
 export async function reconcileAdultMemberHostingReviewWithSiblings(
   bookingId: string,
   db: AdultMemberHostingReviewDb,
-  options: HostingReconcileOptions = {},
+  options: HostingReconcileOptions,
 ): Promise<HostingReviewOutcome> {
   // #2597: acquire the exact queue owner/actor Member rows BEFORE the first
   // evaluation can take a coverage-owner advisory key. Acquiring only inside
@@ -2329,6 +2341,7 @@ export async function reconcileAdultMemberHostingReviewWithSiblings(
       siblingId,
       db,
       {
+        yearEndMonth: options.yearEndMonth,
         ...(options.enforcement ? { enforcement: options.enforcement } : {}),
       },
       true,
@@ -2381,8 +2394,11 @@ export async function recordAdultMemberHostingReviewForNewBooking(
   bookingId: string,
   tx: AdultMemberHostingReviewDb,
   admin: { reason: string; byMemberId: string } | null,
+  /** See `HostingReconcileOptions.yearEndMonth`. */
+  yearEndMonth: number,
 ): Promise<HostingReviewOutcome> {
   const options: HostingReconcileOptions = {
+    yearEndMonth,
     openedStatus: admin ? AdminReviewStatus.APPROVED : AdminReviewStatus.PENDING,
     decision: admin,
   };
@@ -3043,7 +3059,7 @@ async function settleSameOwnerDependentCoverage(
 
   const disposition = resolveDependentDisposition(booking, options);
   const { stranded, dependentsWithOpenIncidents } =
-    await inspectSameOwnerDependents(booking, verifiedDependents, db);
+    await inspectSameOwnerDependents(booking, verifiedDependents, db, options.yearEndMonth);
 
   /**
    * Whether the LINKED MOVE could actually answer this stranding (#3232,
@@ -4230,6 +4246,8 @@ export async function inspectSameOwnerStrandingForOffer(
   bookingId: string,
   db: AdultMemberHostingReviewDb,
   vacatedRange: { checkIn: Date; checkOut: Date } | null,
+  /** See `HostingReconcileOptions.yearEndMonth`. */
+  yearEndMonth: number,
 ): Promise<StrandedCoverageBooking[]> {
   const row = (await db.booking.findUnique({
     where: { id: bookingId },
@@ -4252,7 +4270,12 @@ export async function inspectSameOwnerStrandingForOffer(
     db,
   );
   if (dependents.length === 0) return [];
-  const { stranded } = await inspectSameOwnerDependents(booking, dependents, db);
+  const { stranded } = await inspectSameOwnerDependents(
+    booking,
+    dependents,
+    db,
+    yearEndMonth,
+  );
   return stranded;
 }
 
@@ -4296,6 +4319,7 @@ async function inspectSameOwnerDependents(
    */
   verified: readonly CoverageOwnerFacts[],
   db: AdultMemberHostingReviewDb,
+  yearEndMonth: number,
 ): Promise<{
   stranded: StrandedCoverageBooking[];
   dependentsWithOpenIncidents: string[];
@@ -4329,7 +4353,7 @@ async function inspectSameOwnerDependents(
   let lodgeName: string | null = null;
   for (const dependent of dependents) {
     if (!Array.isArray(dependent.guests)) continue;
-    const { violation } = await evaluateBookingAdultMemberHosting(dependent, db);
+    const { violation } = await evaluateBookingAdultMemberHosting(dependent, db, yearEndMonth);
     if (violation === null) continue;
 
     const currentKey = adultMemberHostingStateKey(violation);
@@ -4521,6 +4545,8 @@ export async function reconcileSameOwnerCoverageIncident(
     cause: HostingCoverageIncidentCause;
     actorMemberId?: string | null;
     reason?: string | null;
+    /** See `HostingReconcileOptions.yearEndMonth`; the drain resolves it once per run. */
+    yearEndMonth: number;
   },
   db: AdultMemberHostingReviewDb,
 ): Promise<
@@ -4577,6 +4603,7 @@ export async function reconcileSameOwnerCoverageIncident(
   }
 
   const outcome = await reconcileAdultMemberHostingReview(params.bookingId, db, {
+    yearEndMonth: params.yearEndMonth,
     enforcement: "REVIEW_ONLY",
   });
   if (outcome.mode !== "ENFORCED") {

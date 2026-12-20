@@ -36,6 +36,7 @@ import {
 } from "@/lib/adult-member-hosting-review";
 import { sendHostingCoverageLostEmail } from "@/lib/email/booking";
 import logger from "@/lib/logger";
+import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
 import { prisma } from "@/lib/prisma";
 
 /**
@@ -249,6 +250,10 @@ export async function drainHostingCoverageReevaluations(
   // its attempts in one invocation.
   const seenIds = new Set<string>();
   const result: HostingCoverageDrainResult = { ...EMPTY_RESULT };
+  // #5604: the year-end the reconciler dates seasons under, resolved ONCE per
+  // drain and outside every item's transaction (`INV-LOCK-004`). Lazily, so an
+  // empty queue still costs one indexed read and nothing else.
+  let yearEndMonth: number | null = null;
   while (result.claimed < limit) {
     const [item] = await claimHostingCoverageReevaluations(
       { ...options, limit: 1, excludeIds: [...seenIds] },
@@ -267,13 +272,15 @@ export async function drainHostingCoverageReevaluations(
       let outcome: HostingCoverageReconciliationOutcome | null = null;
       let claimLost = false;
       let policyLockContended = false;
+      yearEndMonth ??= await clubFinancialYearEndMonth();
+      const runYearEndMonth = yearEndMonth;
       for (
         let attempt = 0;
         attempt < MAX_MEMBER_ID_STABILIZATION_ATTEMPTS;
         attempt += 1
       ) {
         const reconciliation = await db.$transaction((tx) =>
-          processHostingCoverageReevaluation(reconciliationItem, tx),
+          processHostingCoverageReevaluation(reconciliationItem, tx, runYearEndMonth),
         );
         if (reconciliation.kind === "deferred") {
           policyLockContended = true;
@@ -459,6 +466,7 @@ export async function drainHostingCoverageReevaluations(
 async function processHostingCoverageReevaluation(
   item: HostingCoverageReevaluationItem,
   db: Prisma.TransactionClient,
+  yearEndMonth: number,
 ): Promise<HostingCoverageReconciliationTransactionResult> {
   // MEMBER-MERGE HANDSHAKE FOR AN EXISTING QUEUE ROW. A claim is an in-memory
   // snapshot. Take policy first, then the same sorted lifecycle keys merge takes
@@ -591,6 +599,7 @@ async function processHostingCoverageReevaluation(
         cause: rowIsAboutThisBooking ? refreshedItem.cause : "SYSTEM_CHANGE",
         actorMemberId: refreshedItem.actorMemberId,
         reason: rowIsAboutThisBooking ? refreshedItem.reason : null,
+        yearEndMonth,
       },
       db,
     );

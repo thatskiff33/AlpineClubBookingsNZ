@@ -2575,7 +2575,7 @@ export async function approveBookingRequest(input: {
       // another lodge, or change the lodge's setting. School and organisation
       // requests are exempt (§13) and pass `enforcement: "REVIEW_ONLY"` in
       // `school-booking-request.ts`; this general path is not one of them.
-      await reconcileAdultMemberHostingReviewWithSiblings(booking.id, tx);
+      await reconcileAdultMemberHostingReviewWithSiblings(booking.id, tx, { yearEndMonth });
 
       await tx.payment.create({
         data: {

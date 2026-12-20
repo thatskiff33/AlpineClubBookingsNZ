@@ -103,6 +103,7 @@ import { MANUAL_REFUND_TASK_REASON_MAX } from "@/lib/manual-subscription-payment
 import { bookingStayHasStarted } from "@/lib/booking-edit-policy";
 import { clubToday, dateOnlyInstantOf } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
+import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
 import { CAPTURED_TRANSACTION_STATUS_LIST, ownCardRefundMade } from "@/lib/payment-transaction-status";
 import type { RefundAttempt } from "@/lib/refused-card-refund-retry";
 import { inlineCardRefundFailure, settlePrePersistedCardRefundRow } from "@/lib/pre-persisted-refund-settle";
@@ -532,6 +533,9 @@ async function performBookingCancellation(
   // #4627: the journal's posting context, resolved here for the same reason
   // and on the same zone, so the cancellation has one club day.
   const journal = await resolveBookingMoneyPostingContext({ zone: clubZone });
+  // #5604: the year-end the hosting review dates seasons under, resolved here
+  // for the same reason: every reconcile below runs under `lock(1)`.
+  const yearEndMonth = await clubFinancialYearEndMonth();
   const booking = await prisma.booking.findUnique({
     where: { id: bookingId },
     include: {
@@ -761,6 +765,7 @@ async function performBookingCancellation(
       // an urgent compliance incident instead (§7, §8). Also clears this booking's
       // own hosting review, since a cancelled stay has no hazard.
       await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, {
+        yearEndMonth,
         ...hostingCoverageActorOptions({
           // #3232: a cancellation removes a stay rather than moving it, so the
           // dependent fan-out has no second window to look at.
@@ -951,6 +956,7 @@ async function performBookingCancellation(
       // an urgent compliance incident instead (§7, §8). Also clears this booking's
       // own hosting review, since a cancelled stay has no hazard.
       await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, {
+        yearEndMonth,
         ...hostingCoverageActorOptions({
           // #3232: a cancellation removes a stay rather than moving it, so the
           // dependent fan-out has no second window to look at.
@@ -1270,6 +1276,7 @@ async function performBookingCancellation(
       // an urgent compliance incident instead (§7, §8). Also clears this booking's
       // own hosting review, since a cancelled stay has no hazard.
       await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, {
+        yearEndMonth,
         ...hostingCoverageActorOptions({
           // #3232: a cancellation removes a stay rather than moving it, so the
           // dependent fan-out has no second window to look at.
@@ -1971,6 +1978,7 @@ async function performBookingCancellation(
     // an urgent compliance incident instead (§7, §8). Also clears this booking's
     // own hosting review, since a cancelled stay has no hazard.
     await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, {
+      yearEndMonth,
       ...hostingCoverageActorOptions({
         // #3232: a cancellation removes a stay rather than moving it, so the
         // dependent fan-out has no second window to look at.

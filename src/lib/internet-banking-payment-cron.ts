@@ -7,6 +7,7 @@ import {
 import { bookingOwner } from "@/lib/booking-owner";
 import { postCancellationLedgerLines } from "@/lib/booking-ledger-cancellation-sync";
 import { resolveBookingMoneyPostingContext, type BookingJournalContext } from "@/lib/member-money/doors";
+import { refreshFinancialYearConfig } from "@/lib/financial-year-server";
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
 import { reconcileHostingReviewForSystemCancellation } from "@/lib/adult-member-hosting-system-cancellation";
 import { reconcileBedAllocationsForBookingWithLodgeLockHeld } from "@/lib/bed-allocation-lifecycle";
@@ -87,6 +88,8 @@ function releaseOneHold(
   format: ClubFormat,
   /** #4627: the journal's posting context, resolved once per run before any transaction. */
   journal: BookingJournalContext,
+  /** #5604: the club's year-end month, likewise resolved once per run. */
+  yearEndMonth: number,
 ) {
   return prisma.$transaction(
     async (tx) => {
@@ -343,7 +346,7 @@ function releaseOneHold(
       // seam so it can never refuse one: a hold expiry has no actor to answer, and
       // a rolled-back release is re-attempted by the next run against the same
       // rows, so a refusal here would wedge the hold — and the beds — permanently.
-      await reconcileHostingReviewForSystemCancellation(fresh.bookingId, tx);
+      await reconcileHostingReviewForSystemCancellation(fresh.bookingId, tx, yearEndMonth);
 
       return {
         type: "released" as const,
@@ -407,6 +410,8 @@ export async function releaseExpiredInternetBankingHolds(
   const clubToday = await clubTodayForStartedStay(now);
   // #4627: the journal's posting context, likewise one read outside every transaction.
   const journal = await resolveBookingMoneyPostingContext();
+  // #5604: the year-end the hosting review dates seasons under, likewise.
+  const yearEndMonth = await refreshFinancialYearConfig();
 
   // #3643: only a booking the release could act on is asked about — one no
   // longer CONFIRMED is skipped by the transaction's guard set, and an alert
@@ -463,6 +468,7 @@ export async function releaseExpiredInternetBankingHolds(
         clubToday,
         format,
         journal,
+        yearEndMonth,
       );
     } catch (err) {
       // One poisoned candidate must not starve the rest of the queue: its

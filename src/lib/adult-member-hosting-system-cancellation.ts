@@ -77,8 +77,11 @@ export async function reconcileHostingReviewForSystemCancellation(
   // transaction client is the whole contract here, and the census in
   // `adult-member-hosting-call-sites.test.ts` reads the argument name to prove it.
   tx: AdultMemberHostingReviewDb,
+  /** Resolved by the caller before its transaction (#5604); see `HostingReconcileOptions`. */
+  yearEndMonth: number,
 ): Promise<void> {
   await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, {
+    yearEndMonth,
     enforcement: "REVIEW_ONLY",
   });
 }

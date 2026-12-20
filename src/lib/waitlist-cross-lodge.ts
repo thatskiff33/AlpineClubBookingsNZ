@@ -864,7 +864,7 @@ export async function confirmCrossLodgeWaitlistOffer(
         // its incident, so unwinding without this leaves the incident closed and
         // the cover gone. Through the system-cancellation seam because a price
         // drift has no actor to refuse.
-        await reconcileHostingReviewForSystemCancellation(newBooking.id, tx);
+        await reconcileHostingReviewForSystemCancellation(newBooking.id, tx, yearEndMonth);
         const snapshot = await offerSnapshotAcrossWindowRestart(tx, entry);
         const refreshedOffer = await tx.booking.updateMany({
           where: {
