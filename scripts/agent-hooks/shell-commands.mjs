@@ -27,25 +27,11 @@
 
 const MAX_DEPTH = 8;
 
-/**
- * Commands whose words may differ from what the shell passes: a substitution
- * (read here as empty), ANSI-C quoting (decoded only roughly), or `xargs`
- * (which appends arguments from its input). Most rules read such words as
- * they are; a rule that ALLOWS something because of a word asks
- * {@link hasInexactWords} first.
- */
-const INEXACT = new WeakSet();
-
-/** Whether the shell may pass this command words other than the ones listed. */
-export function hasInexactWords(words) {
-  return INEXACT.has(words);
-}
-
 /** Words that start or join a compound command rather than name a program. */
 const KEYWORDS = new Set(["!", "{", "}", "then", "do", "done", "else", "elif", "fi", "if", "while", "until", "esac"]);
 
 /** Read until the closing double quote, parsing substitutions as commands. */
-function readDoubleQuoted(src, start, append, markInexact, commands, depth) {
+function readDoubleQuoted(src, start, append, commands, depth) {
   append("");
   let i = start;
   while (i < src.length && src[i] !== '"') {
@@ -64,12 +50,10 @@ function readDoubleQuoted(src, start, append, markInexact, commands, depth) {
     } else if (c === "$" && src[i + 1] === "(" && src[i + 2] !== "(") {
       const inner = parseSequence(src, i + 2, ")", depth + 1);
       commands.push(...inner.commands);
-      markInexact();
       i = inner.end;
     } else if (c === "`") {
       const inner = parseSequence(src, i + 1, "`", depth + 1);
       commands.push(...inner.commands);
-      markInexact();
       i = inner.end;
     } else {
       append(c);
@@ -168,7 +152,6 @@ function parseSequence(src, start, terminator, depth) {
   let word = null;
   let redirectTarget = false;
   let heredocs = [];
-  let inexact = false;
   let i = start;
 
   const append = (text) => {
@@ -180,18 +163,11 @@ function parseSequence(src, start, terminator, depth) {
     else words.push(word);
     word = null;
   };
-  const markInexact = () => {
-    inexact = true;
-  };
   const endCommand = () => {
     endWord();
     redirectTarget = false;
-    if (words.length > 0) {
-      if (inexact) INEXACT.add(words);
-      commands.push(words);
-    }
+    if (words.length > 0) commands.push(words);
     words = [];
-    inexact = false;
   };
 
   while (i < src.length) {
@@ -218,7 +194,6 @@ function parseSequence(src, start, terminator, depth) {
         }
       }
       append(text);
-      markInexact();
       i = j + 1;
     } else if (c === "'") {
       const close = src.indexOf("'", i + 1);
@@ -226,12 +201,11 @@ function parseSequence(src, start, terminator, depth) {
       append(src.slice(i + 1, end));
       i = end + 1;
     } else if (c === '"') {
-      i = readDoubleQuoted(src, i + 1, append, markInexact, commands, depth);
+      i = readDoubleQuoted(src, i + 1, append, commands, depth);
     } else if (c === "`") {
       const inner = parseSequence(src, i + 1, "`", depth + 1);
       commands.push(...inner.commands);
       append("");
-      markInexact();
       i = inner.end;
     } else if (c === "$" && src.startsWith("$((", i)) {
       const close = src.indexOf("))", i + 3);
@@ -242,7 +216,6 @@ function parseSequence(src, start, terminator, depth) {
       const inner = parseSequence(src, i + 2, ")", depth + 1);
       commands.push(...inner.commands);
       append("");
-      markInexact();
       i = inner.end;
     } else if (c === "#" && word === null) {
       while (i < src.length && src[i] !== "\n") i += 1;
@@ -261,16 +234,11 @@ function parseSequence(src, start, terminator, depth) {
       i += 1;
       while (src[i] === ";" || src[i] === "|" || src[i] === "&") i += 1;
     } else if (c === "(") {
-      // Mid-command, `(` is a process substitution (`<(…)`, `>(…)`) or an
-      // extglob: one word to bash, so the words after `)` still belong to
-      // this command. Here they start another, so this one is inexact.
-      if (words.length > 0 || word !== null || redirectTarget) markInexact();
       endCommand();
       const inner = parseSequence(src, i + 1, ")", depth + 1);
       commands.push(...inner.commands);
       i = inner.end;
     } else if (c === ")") {
-      if (words.length > 0 || word !== null) markInexact();
       endCommand();
       i += 1;
     } else if (c === "<" || c === ">") {
@@ -330,13 +298,10 @@ export function programName(word) {
 
 /**
  * Strip assignments, keywords and wrappers from one raw word list; expand
- * `bash -c` and `eval`. Pushes zero or more normalised commands to `out`,
- * each inexact if its raw words, an `xargs` wrapper, or an enclosing
- * `bash -c`/`eval` command was.
+ * `bash -c` and `eval`. Pushes zero or more normalised commands to `out`.
  */
-function normalise(rawWords, out, depth, inheritedInexact = false) {
+function normalise(rawWords, out, depth) {
   let words = rawWords;
-  let inexact = inheritedInexact || INEXACT.has(rawWords);
   for (;;) {
     let i = 0;
     while (i < words.length && (ASSIGNMENT.test(words[i]) || KEYWORDS.has(words[i]))) i += 1;
@@ -347,7 +312,6 @@ function normalise(rawWords, out, depth, inheritedInexact = false) {
     if (PLAIN_WRAPPERS.has(program)) {
       words = words.slice(skipOptions(words, 1));
     } else if (program in WRAPPER_VALUED_OPTIONS) {
-      if (program === "xargs") inexact = true;
       let next = skipOptions(words, 1, WRAPPER_VALUED_OPTIONS[program]);
       if (program === "timeout") next += 1;
       words = words.slice(next);
@@ -360,20 +324,18 @@ function normalise(rawWords, out, depth, inheritedInexact = false) {
     const flag = words.findIndex((word, index) => index > 0 && /^-[A-Za-z]*c[A-Za-z]*$/.test(word));
     if (flag !== -1 && words[flag + 1] !== undefined) {
       for (const inner of parseSequence(words[flag + 1], 0, null, depth + 1).commands) {
-        normalise(inner, out, depth + 1, inexact);
+        normalise(inner, out, depth + 1);
       }
       return;
     }
   }
   if (program === "eval") {
     for (const inner of parseSequence(words.slice(1).join(" "), 0, null, depth + 1).commands) {
-      normalise(inner, out, depth + 1, inexact);
+      normalise(inner, out, depth + 1);
     }
     return;
   }
-  const command = [program, ...words.slice(1)];
-  if (inexact) INEXACT.add(command);
-  out.push(command);
+  out.push([program, ...words.slice(1)]);
 }
 
 /**

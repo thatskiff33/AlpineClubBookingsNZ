@@ -237,6 +237,16 @@ describe("squash and rebase merges are refused only for this repository", () => 
     `gh pr merge 1 --squash -R other/repo -b <(true) -R ${SLUG}`,
     `gh pr merge 1 --squash -R other/repo -F >(cat) --repo ${SLUG}`,
     `gh pr merge 1 --squash -R other/repo -b @(a|b) -R ${SLUG}`,
+    // Only bare digits before a redirect name a file descriptor.
+    `gh pr merge 5 --squash -R other/repo -b '1'>/dev/null -R ${SLUG}`,
+    `gh pr merge 5 --squash -R other/repo -b "1">/dev/null -R ${SLUG}`,
+    `gh pr merge 5 --squash -R other/repo -b \\1>/dev/null -R ${SLUG}`,
+    // The allowance is for a plain gh call alone.
+    "cd ../other && gh pr merge 1 --squash -R other/repo",
+    "gh pr merge 1 --squash -R other/repo 2>&1",
+    "env gh pr merge 1 --squash -R other/repo",
+    "gh pr merge 1 --squash -R other/repo # note",
+    "gh pr merge 1 --squash -R other/repo\ngh pr merge 2 --squash -R other/repo",
   ];
   it.each(refused)("refuses %j", (command) => {
     expect(ruleFor(command)).toBe("squash-or-rebase-merge");
@@ -247,6 +257,7 @@ describe("squash and rebase merges are refused only for this repository", () => 
     "gh pr merge 1 -R other/repo --squash",
     "gh pr merge 1 --rebase --repo=other/repo",
     "gh pr merge 1 --squash --repo other/repo --delete-branch",
+    ' gh pr merge 1 --squash -R other/repo --subject "Release 1.2, from other/repo" ',
     "gh pr merge 1 -sR other/repo",
     "gh pr merge 1 -sRother/repo",
     "gh pr merge 1 -dsR other/repo",
@@ -261,7 +272,6 @@ describe("squash and rebase merges are refused only for this repository", () => 
     "gh api -X PUT /repos/other/repo/pulls/1/merge -f merge_method=rebase",
     `gh pr merge 1 --merge -R ${SLUG}`,
     `gh api -X PUT repos/${SLUG}/pulls/1/merge -f merge_method=merge`,
-    "(cd x && gh pr merge 1 --squash -R other/repo)",
   ];
   it.each(allowed)("allows %j", (command) => {
     expect(ruleFor(command)).toBeNull();

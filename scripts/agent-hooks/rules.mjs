@@ -22,7 +22,7 @@
  * settings file and the tests read one list (INV-SSOT).
  */
 import { REPOSITORY_SLUG } from "../lib/repository.mjs";
-import { hasInexactWords, programName, simpleCommands } from "./shell-commands.mjs";
+import { programName, simpleCommands } from "./shell-commands.mjs";
 
 /** The `.claude/agents/` role whose push and GitHub access the hook removes. */
 export const IMPLEMENTOR_ROLE = "implementor";
@@ -183,18 +183,23 @@ function repositorySlug(word) {
   return `${owner}/${repo}`.toLowerCase();
 }
 
-/** A word the shell may expand into other words: a variable, braces, a glob or a tilde. */
-const EXPANDABLE_WORD = /[${}*?[\]~]/;
+/**
+ * A Bash call the shell runs exactly as the hook reads it: one `gh` command,
+ * with no variable, substitution, escape, glob, brace, tilde, redirect,
+ * operator, comment or wrapper (`xargs` appends words the hook never sees).
+ * Quotes are safe here: with no `$`, backtick or backslash, quoting only
+ * groups words.
+ */
+const PLAIN_GH_CALL = /^gh [A-Za-z0-9 _.\/:=,'"-]*$/;
 
 /**
  * Whether a squash or rebase may go ahead because the command names only other
- * repositories. Every word must reach gh as the hook reads it: none the
- * splitter could not read exactly (`-R "owner/Alp$(…)"` reads as `owner/Alp`;
- * `xargs` appends words), and none the shell could expand into another
- * repository or a PR URL (`$U`, `https:{/,/}/…`). `exact` is false for the first.
+ * repositories. Only a plain `gh` call qualifies: the splitter reads shell
+ * text as an approximation, so `-R "owner/Alp$(…)"`, `$U` or `-b <(true) -R …`
+ * could name this repository while reading as another.
  */
-function onlyOtherRepositories(targets, words, exact) {
-  if (!exact || words.some((word) => EXPANDABLE_WORD.test(word))) return false;
+function onlyOtherRepositories(targets, text) {
+  if (!PLAIN_GH_CALL.test(text.trim())) return false;
   return targets.length > 0 && targets.every((slug) => slug !== null && slug !== THIS_REPOSITORY);
 }
 
@@ -258,15 +263,15 @@ function ghPrMerge(words) {
  * hook can read it; a command that names none, or one it cannot read, is
  * taken to target this repository.
  */
-function isSquashOrRebaseMerge(words, { exact }) {
+function isSquashOrRebaseMerge(words, text) {
   if (words[0] !== "gh") return false;
   const merge = ghPrMerge(words);
-  if (merge !== null) return merge.squashOrRebase && !onlyOtherRepositories(merge.targets, words, exact);
+  if (merge !== null) return merge.squashOrRebase && !onlyOtherRepositories(merge.targets, text);
   const call = ghApiCall(words);
   if (call === null || !/(?:^|\/)pulls\/\d+\/merge$/.test(call.endpoint)) return false;
   if (!call.fields.some((field) => /^merge_method=(?:squash|rebase)$/.test(field))) return false;
   const match = call.endpoint.match(MERGE_ENDPOINT);
-  return !onlyOtherRepositories([match ? repositorySlug(`${match[1]}/${match[2]}`) : null], words, exact);
+  return !onlyOtherRepositories([match ? repositorySlug(`${match[1]}/${match[2]}`) : null], text);
 }
 
 function isGhIssueView(words) {
@@ -300,8 +305,7 @@ function isGhIssueMetadataRead(rest) {
 
 /**
  * Bash rules. `implementorOnly` rules apply only to the implementor role.
- * `test` gets one simple command's words and `{ exact }`: whether the shell
- * passes exactly those words ({@link hasInexactWords}).
+ * `test` gets one simple command's words and the whole Bash call's text.
  * `reason` is what the agent reads when it is blocked, so it says what to do
  * instead; `source` is where the rule was decided.
  */
@@ -339,7 +343,7 @@ export const BASH_RULES = [
       "A PR in this repository merges with a merge commit: `gh pr merge <n> --merge`, or `--auto --merge`. " +
       "A squash or rebase is allowed only for another repository named in the command: " +
       "`-R <owner>/<repo>`, a PR URL, or `repos/<owner>/<repo>/pulls/<n>/merge`, " +
-      "with every gh word literal: no `$`, `$(…)`, backticks, `$'…'`, braces, glob or `~`, and no `xargs`.",
+      "in a Bash call that is that `gh` command alone, with no `$`, backslash, redirect, operator or other shell syntax.",
     source: "AGENTS.md -> Safety",
   },
   {
@@ -409,10 +413,10 @@ export function findViolation(input, role = null) {
   if (tool !== "Bash") return null;
   const implementor = isImplementor(input, role);
   const rules = BASH_RULES.filter((rule) => implementor || !rule.implementorOnly);
-  for (const words of simpleCommands(commandText(input?.tool_input))) {
-    const context = { exact: !hasInexactWords(words) };
+  const text = commandText(input?.tool_input);
+  for (const words of simpleCommands(text)) {
     for (const candidate of [words, ...launched(words)]) {
-      const rule = rules.find((entry) => entry.test(candidate, context));
+      const rule = rules.find((entry) => entry.test(candidate, text));
       if (rule) return rule;
     }
   }
