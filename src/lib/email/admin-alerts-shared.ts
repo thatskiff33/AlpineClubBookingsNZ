@@ -197,12 +197,10 @@ export async function sendToAdmins<
   // An empty audience sends nothing, so a builder is not called for it; the
   // delivery half still answers its own empty result.
   const content: AdminAlertContent =
-    "build" in input
+    typeof input.build === "function"
       ? emails.length === 0
         ? { subject: "", html: "" }
-        : // `!` is type-only: `"build" in input` cannot rule out the direct
-          // form's `build?: never`, and the run-time call is main's.
-          await input.build!()
+        : await input.build()
       : input;
   return sendAdminAlertTo({
     emails,
