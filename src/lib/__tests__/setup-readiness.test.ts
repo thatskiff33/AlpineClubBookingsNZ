@@ -338,6 +338,39 @@ describe("setup-readiness", () => {
     }
   });
 
+  // #5660: next-auth reads AUTH_URL ?? NEXTAUTH_URL, so an AUTH_URL that names
+  // another site, or carries a path next-auth would take as its routes' base
+  // path, sends sign-in somewhere the links do not go.
+  it.each([
+    ["unset", undefined, null],
+    ["the same origin", "https://club.example.org", null],
+    ["the same origin with a trailing slash", "https://club.example.org/", null],
+    ["the same origin at the auth routes' own path", "https://club.example.org/api/auth", null],
+    ["another origin", "https://other.example.org", "AUTH_URL must have the same origin as NEXTAUTH_URL"],
+    ["another scheme", "http://club.example.org", "AUTH_URL must have the same origin as NEXTAUTH_URL"],
+    ["not a URL", "club.example.org", "AUTH_URL must be a valid http(s) URL"],
+    ["a path", "https://club.example.org/bookings", "AUTH_URL must have no path"],
+  ])("judges an AUTH_URL that is %s", (_label, authUrl, expected) => {
+    const readiness = buildSetupReadiness({
+      env: { ...baseEnv, ...(authUrl === undefined ? {} : { AUTH_URL: authUrl }) },
+      configDir: makeConfigDir(),
+      database: completeDatabase,
+    });
+    const check = readiness.categories.flatMap((category) => category.checks)
+      .find((candidate) => candidate.id === "runtime-env");
+    const authUrlDetails = (check?.details ?? []).filter((detail) => detail.includes("AUTH_URL must"));
+    if (expected === null) {
+      expect(check?.status).toBe("complete");
+      expect(authUrlDetails).toEqual([]);
+    } else {
+      expect(check?.status).toBe("blocked");
+      expect(authUrlDetails).toEqual([
+        expect.stringContaining(expected),
+      ]);
+      expect(authUrlDetails[0]).toContain("sign-in follows AUTH_URL, so a mismatch breaks sign-in");
+    }
+  });
+
   it("reminds the wizard about a data key without requiring it to boot", () => {
     expect(getSetupRequiredEnvNames()).toContain("DATA_ENCRYPTION_KEYS");
     const env = { ...baseEnv, DATA_ENCRYPTION_KEYS: "" };
