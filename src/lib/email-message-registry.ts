@@ -831,7 +831,7 @@ const TEMPLATE_TRIGGER_METADATA: Partial<
     // deliveries racing one event before either refunded can each send it.
     //
     // That duplicate is shipped rather than deduped, deliberately, on a money
-    // notification: the alert is the event's ONE notification (`INV-ADDPAY-037`),
+    // notification: the alert is the event's ONE notification (`INV-ADDPAY-062`),
     // it is fire-and-forget with a `.catch` that only logs, and gating it on the
     // record writer's `alreadyRecorded` outcome would make the racing delivery
     // silent whenever the first one's send FAILED — trading a rare duplicate for
