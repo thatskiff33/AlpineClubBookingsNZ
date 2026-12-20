@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * #4170 (`INV-ADDPAY-038`): the alert for a late capture refunded OUTSIDE the
+ * #4170 (`INV-ADDPAY-065`): the alert for a late capture refunded OUTSIDE the
  * app, pinned at the real sender - its unmuteable path, its honest subject, its
  * template name, its tokens and its Finance-editor audience. Routing it back
  * through the muteable "Payment Failed" mail (round 3's first shape) fails here.
