@@ -32,7 +32,7 @@ import { assertByHandReviewRefundWithinUnpromisedCash } from "@/lib/edit-refund-
 import { parseEditFinancialReviewContext } from "@/lib/edit-financial-review-context";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { executeEditReviewCardRefund } from "@/lib/edit-financial-review-card-refund";
-import type { RefundAllocationSlice } from "@/lib/payment-transactions";
+import { lockPaymentForRefundedTotal, type RefundAllocationSlice } from "@/lib/payment-transactions";
 import { bookingHasCardToRefund } from "@/lib/refundable-card-intent";
 import { planEditReviewCardRefund } from "@/lib/edit-financial-review-card-plan";
 import { dispatchEditReviewXeroSettlement, type EditReviewHandBackXeroFacts } from "@/lib/edit-financial-review-xero-leg";
@@ -458,9 +458,17 @@ export async function chooseEditReviewSettlementRoute({
     // the caller's transaction - so its refusal rolls the claim back and leaves
     // the task OPEN, which is the guarantee the pre-claim card cap above has to
     // buy by hand.
+    //
+    // ALP-1004 (`INV-LOCK-002`): the Payment row first, after the caller's
+    // lock(1), booking row and owner credit key, as the card plan takes it
+    // (`planEditReviewCardRefund`): the failed-later card refund debt is kept
+    // owed under that row alone, so the cap below must read under it. The
+    // still-owed preview reads lock-free, as advice.
+    if (!readOnlyPreview) await lockPaymentForRefundedTotal(store, settlementPaymentId);
     const handBack = await owed();
     // #3827 (`INV-PAY-117`): and, before the claim, the cash that actually goes
-    // back is net of open hand-backs. (#3835's netting can only shrink it.)
+    // back is net of open hand-backs and (ALP-1004) of the card refunds the
+    // payment still owes. (#3835's netting can only shrink it.)
     await assertByHandReviewRefundWithinUnpromisedCash(store, settlementPaymentId, handBack.captureCents);
     return {
       kind: "local-allocation",
