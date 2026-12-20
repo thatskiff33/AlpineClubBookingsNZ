@@ -29,7 +29,8 @@ const OWN_MONEY_DOCUMENT_NOTICE_SHAPE = connectionShapeFor<OwnMoneyDocumentNotic
  * `GET /api/admin/payments`: one page of payments and the filtered totals.
  * `refundedAmountCents` is the stored mirror and counts cancellation credit
  * too; `refundedReturnedCents` is money returned (0 when none was taken).
- * Each row also carries the screen's split of the returned figure.
+ * Each row also carries the screen's split of the returned figure and the
+ * applied credit a cancellation did not return.
  */
 export const ADMIN_PAYMENTS_CONNECTION_SHAPE = connectionShapeFor<{
   data: Array<{
@@ -62,6 +63,11 @@ export const ADMIN_PAYMENTS_CONNECTION_SHAPE = connectionShapeFor<{
       restoredAppliedCreditCents: number;
       refundToOriginalMethodCents: number;
     };
+    /**
+     * ALP-1018: applied account credit the cancellation did not return
+     * (`keptAppliedCreditCents` in `member-credit-booking-rows.ts`).
+     */
+    keptAppliedCreditCents: number;
     disputes: Array<{ status: string; amountCents: number }>;
     booking: {
       id: string;
@@ -106,6 +112,7 @@ export const ADMIN_PAYMENTS_CONNECTION_SHAPE = connectionShapeFor<{
       restoredAppliedCreditCents: true,
       refundToOriginalMethodCents: true,
     },
+    keptAppliedCreditCents: true,
     // The card dispute's state and cents, not Stripe's dispute id.
     disputes: { status: true, amountCents: true },
     booking: {
