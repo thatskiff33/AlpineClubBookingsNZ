@@ -197,12 +197,13 @@ const MODULE_PATH = /(\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)(["'`])[^"'`
 
 /**
  * The cookie name as written in a string, a template or a regular expression
- * (`/admin-menu-role=([^;]*)/`, `/\badmin-menu-role=/`). A longer name
+ * (`/admin-menu-role=([^;]*)/`, `/\badmin-menu-role=/`, `/;\sadmin-menu-role=/`:
+ * any escaped letter may come just before it). A longer name
  * (`admin-menu-role-guard`) is not the cookie. A name built at run time
  * (`"admin-menu-" + "role"`) is not seen.
  */
 const COOKIE_NAME = new RegExp(
-  `(?:(?<=\\\\b)|(?<![\\w.$-]))${ADMIN_MENU_ROLE_COOKIE}(?![\\w-])`,
+  `(?:(?<=\\\\[A-Za-z])|(?<![\\w.$-]))${ADMIN_MENU_ROLE_COOKIE}(?![\\w-])`,
 );
 
 function namesCookie(code: string): boolean {
@@ -245,6 +246,7 @@ describe("the cookie-name match", () => {
     String.raw`const re = /(?:^|;\s*)admin-menu-role=([^;]*)/;`,
     String.raw`const role = raw.match(/admin-menu-role=([^;]*)/)?.[1];`,
     String.raw`const role = /\badmin-menu-role=([^;]*)/.exec(raw)?.[1];`,
+    String.raw`const role = /;\sadmin-menu-role=([^;]*)/.exec(raw)?.[1];`,
   ])("flags %s", (code) => {
     expect(namesCookie(code)).toBe(true);
   });
