@@ -2770,14 +2770,13 @@ _Legacy: settles tasks raised before #4317._
 ## INV-PAY-118
 
 - **An approved refund appeal's non-card part raises ONE officer refund task**
-  (#3827; owner decision D-3813-7, #3492). Approving a refund request plans
-  the Stripe refund inside the approval's own transaction, under `lock(1)`;
-  on an internet-banking payment whatever that plan cannot carry raises a
-  `ManualRefundTask` in that transaction (`raiseRefundRequestHandBack`),
-  netted before the lock releases. A card payment planned short is logged
-  drift, never a task. An unraisable task refuses the approval.
+  (#3827; owner decision D-3813-7, #3492). The approval plans the Stripe
+  refund in its transaction, under `lock(1)`; on an internet-banking
+  payment what that plan cannot carry raises a `ManualRefundTask` there
+  (`raiseRefundRequestHandBack`), netted under that lock. A short card plan
+  is logged drift, never a task. An unraisable task refuses the approval.
   - **One task per request**: occurrence key
-    `refund-request-hand-back:<RefundRequest id>`, unique, inserted
+    `refund-request-hand-back:<RefundRequest id>`, unique,
     `ON CONFLICT DO NOTHING`.
   - **The same kind and marker as an edit's.** `isNonCancellationHandBackTask`
     and `NOT_NON_CANCELLATION_HAND_BACK_WHERE` cover both. Completion records
@@ -2802,9 +2801,12 @@ _Legacy: settles tasks raised before #4317._
   - **Dismissal asks why** (`INV-PAY-175`), never "the club keeps it" (a
     lane decision, #5740; Q3 covers an edit's).
   - **A cash-settled payment is still refused**: a dismissed cancellation
-    hand-back reads refundable again, so an appeal could re-promise it.
+    hand-back reads refundable again.
+  - **Its card plan skips cash open card refund rows owe**, else refused
+    (`C1_source_cap`; ALP-1024, `appeal-card-plan-held-back.test.ts`,
+    `door-card-refund-attribution-more.realdb.test.ts`).
   - **The member is told the club WILL refund by bank transfer**
-    (`refundRequestApprovedRefundSentence`); card wording is unchanged.
+    (`refundRequestApprovedRefundSentence`).
 
 ## INV-PAY-137
 

@@ -10,6 +10,7 @@ import {
   parseRefundAllocationPlan,
   isOwedCardRefundOperation,
   openCardRefundOwedByOperation,
+  openCardRefundOwedByTransaction,
   openCardRefundOwedCents,
   type CardRefundOperationRow,
   type CardRefundOwedPaymentRow,
@@ -542,5 +543,47 @@ describe("a createdAt tie is attributed the same way whatever order the rows arr
       expect(cardRefundSliceFilledBy(state, "re-tie-x")?.operation.id).toBe("op-new");
       expect(cardRefundSliceFilledBy(state, "re-tie-y")?.operation.id).toBe("op-old");
     }
+  });
+});
+
+// ALP-1024 (`INV-PAY-118`): what open rows still owe out of each charge - the cash an appeal's card plan leaves alone,
+// so it is never planned onto a charge whose refundable cash a door's in-flight refund already holds.
+describe("openCardRefundOwedByTransaction: what open rows still owe out of each charge (ALP-1024)", () => {
+  it("counts an open row's unsent slices on their charges, never a slice its refund made", () => {
+    const row = operation({
+      id: "op-door",
+      status: "PENDING",
+      amountCents: 8_000,
+      allocationPlan: [
+        { paymentTransactionId: "txn-a", amountCents: 5_000, madeRefundId: "re_made" },
+        { paymentTransactionId: "txn-b", amountCents: 3_000 },
+      ],
+    });
+    const owed = openCardRefundOwedByTransaction(payment([row], [refund({ stripeRefundId: "re_made", amountCents: 5_000 })], { refundedAmountCents: 5_000 }));
+    expect(Object.fromEntries(owed)).toEqual({ "txn-b": 3_000 });
+  });
+
+  it("counts a refund Stripe failed later on the charge the row owes it from, once", () => {
+    const doorRow = operation({ id: "op-door", status: "SUCCEEDED", succeededAt: at(16), amountCents: 5_000, allocationPlan: [{ paymentTransactionId: "txn-a", amountCents: 5_000, madeRefundId: "re_a" }] });
+    const handed = operation({
+      id: "op-failed-later",
+      idempotencyKey: "card_refund_failed_later_re_a",
+      status: "FAILED",
+      amountCents: 5_000,
+      createdAt: at(30),
+      allocationPlan: [{ paymentTransactionId: "txn-a", amountCents: 5_000 }],
+    });
+    const failed = refund({ stripeRefundId: "re_a", amountCents: 5_000, status: "failed", createdAt: at(15) });
+    expect(Object.fromEntries(openCardRefundOwedByTransaction(payment([doorRow, handed], [failed])))).toEqual({ "txn-a": 5_000 });
+  });
+
+  it("names nothing for a closed row, a plan-less row or a superseded intent's row", () => {
+    const closed = operation({ id: "op-closed", status: "SUCCEEDED", succeededAt: at(12), amountCents: 4_000, allocationPlan: [{ paymentTransactionId: "txn-a", amountCents: 4_000 }] });
+    const planless = operation({ id: "op-planless", status: "PENDING", amountCents: 2_000 });
+    const superseded = operation({ id: "op-r", type: "REFUND_SUPERSEDED_PAYMENT", idempotencyKey: "refund_superseded_payment_pi_x", status: "PENDING", amountCents: 6_000, paymentTransactionId: "txn-s" });
+    const state = payment([closed, planless, superseded], []);
+    expect(openCardRefundOwedByTransaction(state).size).toBe(0);
+    // Each is still read by the per-operation figure: the plan-less and the superseded row owe.
+    expect(Object.fromEntries(openCardRefundOwedByOperation(state))).toEqual({ "op-planless": 2_000, "op-r": 6_000 });
   });
 });

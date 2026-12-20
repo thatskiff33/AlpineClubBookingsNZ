@@ -345,14 +345,16 @@ describe("the refund appeal ceiling (INV-PAY-118)", () => {
     const store = {
       manualRefundTask: { aggregate: vi.fn(async () => ({ _sum: { amountCents: null } })) },
       memberCredit: { aggregate: vi.fn(async () => ({ _sum: { amountCents: null } })) },
-      payment: { findUnique: vi.fn(async () => ({ ...payment, recoveryOperations: [owingOperation], refunds: [] })) },
+      payment: { findUnique: vi.fn(async () => ({ ...payment, recoveryOperations: [owingOperation], refunds: [], transactions: [] })) },
     };
     await expect(approvalCeilingCents(store as never, payment)).resolves.toBe(7500);
     // Two payment reads: the card-refund debt (its recovery rows), then the
     // payment the ceiling is taken from - the debt first, with the other sums.
+    // ALP-1024: the second reads the rows again, with the charges, for what the card plan leaves alone.
     const [debtRead, paymentRead] = store.payment.findUnique.mock.calls as unknown as Array<[{ select: Record<string, unknown> }]>;
     expect(debtRead?.[0].select).toHaveProperty("recoveryOperations");
-    expect(paymentRead?.[0].select).not.toHaveProperty("recoveryOperations");
+    expect(debtRead?.[0].select).not.toHaveProperty("transactions");
+    expect(paymentRead?.[0].select).toHaveProperty("transactions");
     const [debtAt, paymentAt] = store.payment.findUnique.mock.invocationCallOrder;
     expect(store.manualRefundTask.aggregate.mock.invocationCallOrder[0]).toBeLessThan(paymentAt!);
     expect(store.memberCredit.aggregate.mock.invocationCallOrder[0]).toBeLessThan(paymentAt!);
@@ -378,8 +380,8 @@ describe("the refund appeal ceiling (INV-PAY-118)", () => {
    */
   function selectingStore(payOne: Record<string, unknown>) {
     const rows = [
-      { id: "pay-0", bookingId: "booking-0", status: "SUCCEEDED", amountCents: 50000, refundedAmountCents: 0, recoveryOperations: [], refunds: [] },
-      { id: "pay-1", bookingId: "booking-1", status: "SUCCEEDED", amountCents: 10000, recoveryOperations: [], refunds: [], ...payOne },
+      { id: "pay-0", bookingId: "booking-0", status: "SUCCEEDED", amountCents: 50000, refundedAmountCents: 0, recoveryOperations: [], refunds: [], transactions: [] },
+      { id: "pay-1", bookingId: "booking-1", status: "SUCCEEDED", amountCents: 10000, recoveryOperations: [], refunds: [], transactions: [], ...payOne },
     ];
     return {
       manualRefundTask: { aggregate: vi.fn(async () => ({ _sum: { amountCents: 2000 } })) },
@@ -399,6 +401,22 @@ describe("the refund appeal ceiling (INV-PAY-118)", () => {
     // $100 captured, $60 refunded: a $50 refused card refund can owe only the $40 left.
     const store = selectingStore({ refundedAmountCents: 6000, recoveryOperations: [{ ...owingOperation, amountCents: 5000, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 5000, stripeKeySuffix: "refused1" }] }] });
     await expect(refundAppealHandedBackParts(store as never, payment)).resolves.toEqual({ handBackCents: 2000, lateCashCreditCents: 500, cardRefundOwedCents: 4000 });
+  });
+
+  it("ALP-1024 server: the approval's card plan leaves alone what an open card refund row still owes on its charge; the ceiling nets it once", async () => {
+    // $100 captured over two charges, $10 refunded; the refused $25 slice is still owed out of txn-1.
+    const store = selectingStore({
+      refundedAmountCents: 1000,
+      recoveryOperations: [owingOperation],
+      transactions: [
+        { id: "txn-1", amountCents: 6000, refundedAmountCents: 1000 },
+        { id: "txn-2", amountCents: 4000, refundedAmountCents: 0 },
+      ],
+    });
+    const read = await refundAppealApprovalCeiling(store as never, payment);
+    expect(Object.fromEntries(read.cardPlanHeldBackByTransaction)).toEqual({ "txn-1": 2500 });
+    // $90 refundable less $20 open, $5 late-cash credit and the $25 owed: the hold-back is not netted again.
+    expect(read.ceilingCents).toBe(4000);
   });
 
   it("#4124 screen: the same figure from the loaded rows", () => {

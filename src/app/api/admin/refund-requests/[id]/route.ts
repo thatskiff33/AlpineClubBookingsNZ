@@ -202,7 +202,7 @@ export async function PUT(
       const {
         ceilingCents: maxRefundable,
         handedBack,
-        heldBack,
+        cardPlanHeldBackByTransaction,
         payment: lockedPayment,
       } = await refundAppealApprovalCeiling(tx, { id: payment.id, bookingId: booking.id });
       // #3956 (`INV-PAY-123`): a joiner's booking the group organiser paid for
@@ -277,7 +277,7 @@ export async function PUT(
         paymentId: payment.id,
         amountCents: approvedAmountCents,
         store: tx,
-        heldBackByTransaction: heldBack.byTransaction,
+        heldBackByTransaction: cardPlanHeldBackByTransaction, // ALP-1024: and cash open card refund rows owe
       });
 
       // #3827 (owner decision D-3813-7, `INV-PAY-118`): on a booking paid by

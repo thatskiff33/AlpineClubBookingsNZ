@@ -669,6 +669,11 @@ export function unsentSliceCents(slice: CardRefundSlice): number {
   return Math.max(0, slice.amountCents - slice.filledCents);
 }
 
+/** The open card refund operations' slices (`cardRefundSlicesByOperation`): the one walk each open-owed reading takes. */
+function openCardRefundSlices(payment: CardRefundOwedPaymentRow) {
+  return cardRefundSlicesByOperation(payment).filter(({ operation }) => operation.status !== SUCCEEDED);
+}
+
 /**
  * What each of one payment's open card refunds still owes, in cents, keyed by
  * operation id, before the per-payment cap: its slices' unsent parts
@@ -676,12 +681,36 @@ export function unsentSliceCents(slice: CardRefundSlice): number {
  */
 export function openCardRefundOwedByOperation(payment: CardRefundOwedPaymentRow): Map<string, number> {
   const owed = new Map<string, number>();
-  for (const { operation, slices } of cardRefundSlicesByOperation(payment)) {
-    if (operation.status === SUCCEEDED) continue;
+  for (const { operation, slices } of openCardRefundSlices(payment)) {
     owed.set(
       operation.id,
       slices.reduce((sum, slice) => sum + unsentSliceCents(slice), 0),
     );
+  }
+  return owed;
+}
+
+/**
+ * ALP-1024 (`INV-PAY-118`): what open card refund rows still owe out of each
+ * charge, in cents, keyed by transaction id - the unsent part of each slice
+ * (`unsentSliceCents`) of every open row, by the attribution the owed figure
+ * runs. That cash is out of no charge's `refundedAmountCents` yet, but a row is
+ * set to send it, so a new card plan that takes it is refused by the
+ * member-money journal (`C1_source_cap`) and left owed. Two kinds of slice name
+ * no cash here: a plan-less row's (`""`, no charge chosen yet: the per-payment
+ * cap bounds it) and a superseded intent's (`REFUND_SUPERSEDED_PAYMENT`, which
+ * the superseded-capture hold-back already holds, `INV-PAY-150`). Uncapped: the
+ * caller caps per charge.
+ */
+export function openCardRefundOwedByTransaction(payment: CardRefundOwedPaymentRow): Map<string, number> {
+  const owed = new Map<string, number>();
+  for (const { operation, slices } of openCardRefundSlices(payment)) {
+    if (operation.type === SUPERSEDED) continue;
+    for (const slice of slices) {
+      const cents = unsentSliceCents(slice);
+      if (!slice.paymentTransactionId || cents <= 0) continue;
+      owed.set(slice.paymentTransactionId, (owed.get(slice.paymentTransactionId) ?? 0) + cents);
+    }
   }
   return owed;
 }
