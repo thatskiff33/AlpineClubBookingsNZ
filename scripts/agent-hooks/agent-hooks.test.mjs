@@ -212,6 +212,14 @@ describe("squash and rebase merges are refused only for this repository", () => 
     "gh api -X PUT repositories/123/pulls/1/merge -f merge_method=squash",
     "gh api -X PUT https://api.github.com/repos/other/repo/pulls/1/merge -f merge_method=squash",
     "gh api -X PUT repos/$O/$R/pulls/1/merge -f merge_method=squash",
+    // The splitter reads a substitution as empty; the shell does not.
+    `gh pr merge 1 --squash -R "${OWNER}/Alpine$(echo ClubBookingsNZ)"`,
+    `gh pr merge 1 --squash -R ${OWNER}/A\`echo lpineClubBookingsNZ\``,
+    `gh pr merge 1 --squash --repo=${OWNER}/Alp$(echo ineClubBookingsNZ)`,
+    `gh api repos/${OWNER}/Alpine$(echo ClubBookingsNZ)/pulls/1/merge -f merge_method=squash`,
+    `bash -c $'gh pr merge 1 --squash -R ${OWNER}/A\\x24(echo lpineClubBookingsNZ)'`,
+    "echo '-R " + SLUG + "' | xargs gh pr merge 1 --squash -R other/repo",
+    `pnpm exec gh pr merge 1 --squash -R "${OWNER}/Alpine$(echo ClubBookingsNZ)"`,
   ];
   it.each(refused)("refuses %j", (command) => {
     expect(ruleFor(command)).toBe("squash-or-rebase-merge");

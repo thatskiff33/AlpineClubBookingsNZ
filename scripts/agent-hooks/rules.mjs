@@ -183,8 +183,20 @@ function repositorySlug(word) {
   return `${owner}/${repo}`.toLowerCase();
 }
 
-/** Whether every place the command names a repository names one other than this. */
-function onlyOtherRepositories(targets) {
+/**
+ * Shell text that can change a command's words after the splitter reads them:
+ * a command substitution (which it reads as empty), ANSI-C quoting, and
+ * `xargs`, which appends arguments the hook never sees.
+ */
+const HIDDEN_WORDS = /\$\(|`|\$'|\bxargs\b/;
+
+/**
+ * Whether every place the command names a repository names one other than
+ * this, in a Bash call with no shell text that could change those names:
+ * `-R "owner/Alp$(…)"` reads as `owner/Alp` but runs as something else.
+ */
+function onlyOtherRepositories(targets, text) {
+  if (HIDDEN_WORDS.test(text)) return false;
   return targets.length > 0 && targets.every((slug) => slug !== null && slug !== THIS_REPOSITORY);
 }
 
@@ -246,17 +258,17 @@ function ghPrMerge(words) {
  * A squash or rebase merge of a PR in this repository. Another repository's
  * PR may squash, but only when the command names that repository where the
  * hook can read it; a command that names none, or one it cannot read, is
- * taken to target this repository.
+ * taken to target this repository. `text` is the whole Bash call.
  */
-function isSquashOrRebaseMerge(words) {
+function isSquashOrRebaseMerge(words, text) {
   if (words[0] !== "gh") return false;
   const merge = ghPrMerge(words);
-  if (merge !== null) return merge.squashOrRebase && !onlyOtherRepositories(merge.targets);
+  if (merge !== null) return merge.squashOrRebase && !onlyOtherRepositories(merge.targets, text);
   const call = ghApiCall(words);
   if (call === null || !/(?:^|\/)pulls\/\d+\/merge$/.test(call.endpoint)) return false;
   if (!call.fields.some((field) => /^merge_method=(?:squash|rebase)$/.test(field))) return false;
   const match = call.endpoint.match(MERGE_ENDPOINT);
-  return !onlyOtherRepositories([match ? repositorySlug(`${match[1]}/${match[2]}`) : null]);
+  return !onlyOtherRepositories([match ? repositorySlug(`${match[1]}/${match[2]}`) : null], text);
 }
 
 function isGhIssueView(words) {
@@ -290,6 +302,7 @@ function isGhIssueMetadataRead(rest) {
 
 /**
  * Bash rules. `implementorOnly` rules apply only to the implementor role.
+ * `test` gets one simple command's words and the whole Bash call's text.
  * `reason` is what the agent reads when it is blocked, so it says what to do
  * instead; `source` is where the rule was decided.
  */
@@ -326,7 +339,8 @@ export const BASH_RULES = [
     reason:
       "A PR in this repository merges with a merge commit: `gh pr merge <n> --merge`, or `--auto --merge`. " +
       "A squash or rebase is allowed only for another repository named in the command: " +
-      "`-R <owner>/<repo>`, a PR URL, or `repos/<owner>/<repo>/pulls/<n>/merge`.",
+      "`-R <owner>/<repo>`, a PR URL, or `repos/<owner>/<repo>/pulls/<n>/merge`, " +
+      "in a call with no `$(…)`, backticks, `$'…'` or `xargs`.",
     source: "AGENTS.md -> Safety",
   },
   {
@@ -396,9 +410,10 @@ export function findViolation(input, role = null) {
   if (tool !== "Bash") return null;
   const implementor = isImplementor(input, role);
   const rules = BASH_RULES.filter((rule) => implementor || !rule.implementorOnly);
-  for (const words of simpleCommands(commandText(input?.tool_input))) {
+  const text = commandText(input?.tool_input);
+  for (const words of simpleCommands(text)) {
     for (const candidate of [words, ...launched(words)]) {
-      const rule = rules.find((entry) => entry.test(candidate));
+      const rule = rules.find((entry) => entry.test(candidate, text));
       if (rule) return rule;
     }
   }
