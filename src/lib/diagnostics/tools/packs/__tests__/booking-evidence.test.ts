@@ -3938,7 +3938,8 @@ describe("booking block state: the season comes from STORED state, not the proce
     nonHosting:
       { seasonYear?: number; subscriptionLockoutMode?: string } | undefined;
     hosting:
-      { seasonYear?: number; subscriptionLockoutMode?: string } | undefined;
+      | { season?: { seasonYear: number }; subscriptionLockoutMode?: string }
+      | undefined;
   } {
     const nonHostingArgs = evaluatePersistedNonHostingViolationsMock.mock
       .calls[0] as [
@@ -3951,7 +3952,7 @@ describe("booking block state: the season comes from STORED state, not the proce
     const hostingArgs = evaluatePersistedHostingMock.mock.calls[0] as [
       unknown,
       unknown,
-      { seasonYear?: number; subscriptionLockoutMode?: string }?,
+      { season?: { seasonYear: number }; subscriptionLockoutMode?: string }?,
     ];
     return { nonHosting: nonHostingArgs?.[4], hosting: hostingArgs?.[2] };
   }
@@ -3961,7 +3962,7 @@ describe("booking block state: the season comes from STORED state, not the proce
     const passed = optionsPassed();
     return {
       nonHosting: passed.nonHosting?.seasonYear,
-      hosting: passed.hosting?.seasonYear,
+      hosting: passed.hosting?.season?.seasonYear,
     };
   }
 

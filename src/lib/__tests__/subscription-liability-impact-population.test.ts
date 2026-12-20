@@ -72,6 +72,7 @@ describe("buildSubscriptionLiabilityImpact reads the billing population (#5190)"
     // list shows today (owner decision 22 Nov 2026).
     expect(findStaleNotRequiredRows).toHaveBeenCalledWith(expect.anything(), {
       seasonYear: 2026,
+      yearEndMonth: 3,
       settings: { requiredTypeAgeRule: "ALWAYS_OWES", liabilityAgeSource: "SEASON_START" },
       listSettings: { requiredTypeAgeRule: "NOT_CHOSEN", liabilityAgeSource: "NOT_CHOSEN" },
       today: "2026-07-01",

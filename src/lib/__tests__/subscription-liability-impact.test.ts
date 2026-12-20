@@ -176,6 +176,7 @@ describe("GET /api/admin/membership-lockout-settings/liability-impact (#5190)", 
     expect(response.status).toBe(200);
     expect(mocks.buildImpact).toHaveBeenCalledWith(expect.anything(), {
       seasonYear: 2026,
+      yearEndMonth: 3,
       proposed: { requiredTypeAgeRule: "AGE_TIER_EXEMPTS", liabilityAgeSource: source },
       // The frozen test clock is 2026-07-01T00:00Z: noon on 1 July in Auckland.
       today: "2026-07-01",
