@@ -89,3 +89,9 @@ conclusions:
      (a 500). The re-read now refuses 409 ("changed while you were closing it") when the marker moved. Red first:
      `manual-refund-task.test.ts` "refuses 409 when the late-capture marker lands between the head read and the
      re-read" failed before the check and passes with it (the mutation check).
+  2. The late capture's approval refused with "not now or after that refund goes through" even when only a replaced
+     capture's own refund held the charge, which clears itself; that steered an officer towards dismissing. As the
+     edit review does (#5171, `INV-SSOT`), when the superseded hold-back on this charge alone stands in the way the
+     refusal is now `SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE`; cash owed by open refund rows keeps the treasurer
+     sentence. `late-capture-approval-refusal-cause.test.ts` pins both, and its first case fails with the superseded
+     branch switched off (the mutation check); `late-capture-approval-refund-race.realdb.test.ts` still passes.

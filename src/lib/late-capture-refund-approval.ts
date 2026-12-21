@@ -12,6 +12,7 @@ import { lockKeptCaptureAnchor } from "@/lib/kept-late-capture-change-receipt";
 import { keptCaptureBilledCents } from "@/lib/late-capture-kept-xero";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { readCardPlanHeldBack } from "@/lib/card-plan-held-back";
+import { SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE } from "@/lib/manual-refund-task-settlement-refusal";
 import { enqueueLateCaptureApprovalRefundRecovery } from "@/lib/payment-recovery";
 import {
   buildLateCaptureRefundMetadata,
@@ -90,6 +91,8 @@ export const LATE_CAPTURE_APPROVAL_OWED_TO_ANOTHER_REFUND_MESSAGE =
  * task stays OPEN, nothing is owed for it and nothing is sent. Once that
  * refund is recorded, the refusal above is the one that answers. The free
  * cents are the card planner's own (`planCardRefundFromLedger`, `INV-SSOT`).
+ * Where only a replaced capture's own refund holds the charge (it clears itself), the refusal is the hand-back
+ * door's "try again once that refund has completed" (`SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE`, #5171).
  */
 export async function planLateCaptureApprovalRefund({
   task,
@@ -135,7 +138,15 @@ export async function planLateCaptureApprovalRefund({
       409,
     );
   }
-  if (planCardRefundFromLedger([transaction], amountCents, (await readCardPlanHeldBack(store, transaction.paymentId)).byTransaction).plannedAmountCents < amountCents) {
+  const heldBack = await readCardPlanHeldBack(store, transaction.paymentId);
+  if (planCardRefundFromLedger([transaction], amountCents, heldBack.byTransaction).plannedAmountCents < amountCents) {
+    // ALP-1047 review (#5171's precedent, `INV-SSOT`): when what open refund rows owe here leaves room, the replaced
+    // capture's own refund is what stands in the way, and that one clears itself: say so, not "never from here".
+    const supersededHere = heldBack.superseded.byTransaction.get(transaction.id) ?? 0;
+    const owedHere = new Map([[transaction.id, Math.max(0, (heldBack.byTransaction.get(transaction.id) ?? 0) - supersededHere)]]);
+    if (supersededHere > 0 && planCardRefundFromLedger([transaction], amountCents, owedHere).plannedAmountCents >= amountCents) {
+      throw new ManualBookingPaymentError(SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE, 409);
+    }
     throw new ManualBookingPaymentError(LATE_CAPTURE_APPROVAL_OWED_TO_ANOTHER_REFUND_MESSAGE, 409);
   }
   // #4103 (`INV-PAY-130`): the webhook's refund of this slice that Stripe refused
