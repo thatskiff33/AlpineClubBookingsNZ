@@ -182,10 +182,9 @@ describe("every card planner passes the superseded-capture hold-back (#4872)", {
 
   it("plans the capacity race on the capture it just took, past the card plan's hold-back it read (ALP-1047)", () => {
     const source = stripComments(readFileSync(join(ROOT, "src/lib/payment-reconciliation.ts"), "utf8"));
-    const race = source.match(/const heldBack = await readCardPlanHeldBack\(tx, payment\.id\);[\s\S]*?planStripeRefundAllocation\(\{([\s\S]*?)\}\)/);
-    expect(race, "the capacity race no longer reads readCardPlanHeldBack before its plan").not.toBeNull();
-    expect(race?.[1]).toContain("heldBackByTransaction: heldBack.byTransaction");
-    expect(race?.[1]).toContain("onlyTransactionIds");
+    const race = [...source.matchAll(/planStripeRefundAllocation\(\{([\s\S]*?)\}\);/g)].map((call) => call[1] ?? "").filter((args) => args.includes("onlyTransactionIds"));
+    expect(race, "the capacity race's plan is no longer on its own capture alone").toHaveLength(1);
+    expect(race[0]).toContain("heldBackByTransaction: (await readCardPlanHeldBack(tx, payment.id)).byTransaction");
   });
 
   it("keeps each exemption a real call that does not pass the map yet", () => {

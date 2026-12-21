@@ -1477,8 +1477,7 @@ export async function planStripeRefundAllocation({
   amountCents: number;
   store?: PaymentStore;
   heldBackByTransaction?: ReadonlyMap<string, number>; // #4866: a cancellation's (`readSupersededCaptureHeldBack`)
-  /** ALP-1047: planned on these charges and no other (the capacity race's own capture); every figure returned is theirs. */
-  onlyTransactionIds?: readonly string[];
+  onlyTransactionIds?: readonly string[]; // ALP-1047: on these charges alone (a capacity race's own capture); every figure is theirs
 }): Promise<{
   slices: RefundAllocationSlice[];
   plannedAmountCents: number;
@@ -1489,8 +1488,7 @@ export async function planStripeRefundAllocation({
     throw new Error("Payment not found");
   }
 
-  const charges = onlyTransactionIds ? payment.transactions.filter((transaction) => onlyTransactionIds.includes(transaction.id)) : payment.transactions;
-  return planCardRefundFromLedger(charges, amountCents, heldBackByTransaction);
+  return planCardRefundFromLedger(onlyTransactionIds ? payment.transactions.filter((row) => onlyTransactionIds.includes(row.id)) : payment.transactions, amountCents, heldBackByTransaction);
 }
 
 /**
@@ -1505,15 +1503,8 @@ export function planCardRefundFromLedger(
   amountCents: number,
   heldBackByTransaction?: ReadonlyMap<string, number> // #4866: `buildRefundAllocationSlices`
 ) {
-  const { slices, totalRefundableCents } = buildRefundAllocationSlices(
-    transactions,
-    amountCents,
-    heldBackByTransaction
-  );
-  const plan: RefundAllocationSlice[] = slices.map((slice) => ({
-    paymentTransactionId: slice.transaction.id,
-    amountCents: slice.amountCents,
-  }));
+  const { slices, totalRefundableCents } = buildRefundAllocationSlices(transactions, amountCents, heldBackByTransaction);
+  const plan: RefundAllocationSlice[] = slices.map((slice) => ({ paymentTransactionId: slice.transaction.id, amountCents: slice.amountCents }));
   return {
     slices: plan,
     plannedAmountCents: plan.reduce((sum, slice) => sum + slice.amountCents, 0),
