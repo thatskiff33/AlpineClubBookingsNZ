@@ -189,16 +189,21 @@ function shortOptions(word, valued, next) {
 const GH_API_VALUED = new Set(["--method", "--header", "--field", "--raw-field", "--input", "--jq", "--template", "--hostname", "--cache", "--preview"]);
 /** The short ones; every other `gh api` short option is a switch. */
 const GH_API_VALUED_SHORT = "XHfFqtp";
-const GH_API_FIELD_OPTIONS = new Set(["-f", "-F", "--field", "--raw-field"]);
+/** The field options whose value gh sends as a string, whatever it reads as: `-f force=false` sends `"false"`. */
+const GH_API_RAW_FIELD_OPTIONS = new Set(["-f", "--raw-field"]);
+/** Every field option: the raw ones, and the typed ones (`false` is the JSON boolean, `@file` loads a file). */
+const GH_API_FIELD_OPTIONS = new Set([...GH_API_RAW_FIELD_OPTIONS, "-F", "--field"]);
 
 /**
  * `{ endpoint, input, path, given }` for a `gh api` call, else `null`: the
  * first positional argument, whether `--input` supplies the request body, the
  * endpoint's path as {@link endpointParts} normalises it, and every
  * `[key, value]` the command gives: its `-f`/`-F`/`--field`/`--raw-field`
- * fields, then the endpoint's query string. Options are read as gh reads them
- * (a value after `=`, a short cluster through {@link shortOptions}), so
- * another option's value is never taken for the endpoint or a field.
+ * fields, then the endpoint's query string. A raw field's pair has a third
+ * element, `true` ({@link GH_API_RAW_FIELD_OPTIONS}). Options are read as gh
+ * reads them (a value after `=`, a short cluster through
+ * {@link shortOptions}), so another option's value is never taken for the
+ * endpoint or a field.
  */
 function ghApiCall(words) {
   const args = ghArgs(words);
@@ -209,7 +214,8 @@ function ghApiCall(words) {
   for (let i = 1; i < args.length; i += 1) {
     const option = (name, value) => {
       if (name === "--input") input = true;
-      else if (GH_API_FIELD_OPTIONS.has(name)) fields.push(value);
+      else if (GH_API_RAW_FIELD_OPTIONS.has(name)) fields.push([...fieldPair(value), true]);
+      else if (GH_API_FIELD_OPTIONS.has(name)) fields.push(fieldPair(value));
     };
     const word = args[i];
     if (!word.startsWith("-") || word === "-") {
@@ -225,7 +231,7 @@ function ghApiCall(words) {
     }
   }
   const { path, parameters } = endpointParts(endpoint ?? "");
-  return { endpoint: endpoint ?? "", input, path, given: [...fields.map(fieldPair), ...parameters] };
+  return { endpoint: endpoint ?? "", input, path, given: [...fields, ...parameters] };
 }
 
 /** `[key, value]` for a `key=value` field; the value is empty without an `=`. */
@@ -274,13 +280,20 @@ const REFS_PATH = /(?:^|\/)git\/refs(?![a-z0-9_-])/;
 
 /**
  * A `force` parameter, in a field or a query string, that is anything but a
- * readable `false`: `true`, `1`, `TRUE`, an empty value, the `@file` a `-F`
- * field loads. The name is looked for anywhere in the key, since gh builds the
- * body's keys from brackets: `force[]=true` and `[force]=true` both send a
- * top-level `force`.
+ * readable `false`. Only two forms are one: the typed field `-F force=false`
+ * (`--field`), which gh sends as the JSON boolean, and `force=false` in the
+ * query string. Everything else that names `force` is refused, whatever its
+ * value:
+ * - another value (`true`, `1`, `TRUE`, an empty value, the `@file` a `-F`
+ *   field loads);
+ * - a raw field (`-f force=false`), which sends the string `"false"`;
+ * - any other key holding the name, in any case. gh builds the body's keys
+ *   from brackets, so `force[]=false` and `[force]=false` send a top-level
+ *   `[false]`, and `x[force]=false` a nested `force`.
  */
-function isForceNotFalse([key, value]) {
-  return key.toLowerCase().includes("force") && value !== "false";
+function isForceNotFalse([key, value, raw = false]) {
+  if (!key.toLowerCase().includes("force")) return false;
+  return key !== "force" || raw || value !== "false";
 }
 
 /**
@@ -593,7 +606,8 @@ export const BASH_RULES = [
       "`git push -u origin HEAD`, or write the branch name out; `cd` to a worktree first rather than `git -C \"$DIR\"`), and no shortened `--force…` or `--mirror`. " +
       "`gh api` on a `git/refs` endpoint is written out the same way, takes no `--input` " +
       "(give the body as fields: `-f sha=<sha>`, `-f ref=refs/heads/<name>`), " +
-      "and no `force` field or query-string parameter except `-F force=false`.",
+      "and no field or query-string parameter whose name holds `force`, except exactly `-F force=false` (or `--field force=false`) " +
+      "or `?force=false` in the quoted endpoint: `-f` and `--raw-field` send the string, and a bracketed key such as `force[]` a list, not the boolean.",
     source: "AGENTS.md -> Safety",
   },
   {
