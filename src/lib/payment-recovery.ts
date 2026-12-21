@@ -46,7 +46,7 @@ import {
   planCardRefundFromLedger,
   type RefundAllocationSlice,
 } from "@/lib/payment-transactions";
-import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
+import { readPlanlessRowCardPlanHeldBack } from "@/lib/card-plan-held-back";
 // #3372: the one plan parser, shared with the "Refunds owed" net-out.
 import { parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import { checkCardRefundResend, holdSupersededRowSizedOnAnotherRefund, preflightCardRefundResend, UnattributedCardRefundBeforeResendError } from "@/lib/card-refund-resend-preflight";
@@ -2224,7 +2224,7 @@ async function processBookingModificationRefundOperation(
 
   if (!plan) {
     // Preflight records refunds from other doors. Size a missing plan on a fresh
-    // read under the Payment row, with the superseded-capture hold-back (#4872).
+    // read under the Payment row, with the card plan's hold-back (#4872, ALP-1033).
     // Only a captured Stripe charge can be frozen: this executor refunds those,
     // and skipping a held-back charge must not fall through onto a bank row.
     // A stored plan is never rewritten. Hold-back that would shrink what the
@@ -2255,7 +2255,7 @@ async function processBookingModificationRefundOperation(
         throw new Error("Refundable charges changed during refund preflight; retry before planning");
       }
 
-      const heldBack = await readSupersededCaptureHeldBack(tx, operation.paymentId);
+      const heldBack = await readPlanlessRowCardPlanHeldBack(tx, operation, recordedPayment.transactions);
       // The shared card planner (`planCardRefundFromLedger`, INV-SSOT): the same
       // newest-first slices, and so the same Stripe keys, as every other door.
       const cardPlan = planCardRefundFromLedger(recordedPayment.transactions, operation.amountCents, heldBack.byTransaction);
@@ -2264,7 +2264,7 @@ async function processBookingModificationRefundOperation(
       const wouldSendCents = Math.min(operation.amountCents, derivableWithoutHoldBack);
       const canSendCents = cardPlan.plannedAmountCents;
       if (canSendCents < wouldSendCents) {
-        throw new Error("A live superseded capture still owns part of this refund; retry before planning");
+        throw new Error("A live superseded capture or an open card refund still owns part of this refund; retry before planning");
       }
       const nonCardHeadroom = capturedWithHeadroom.reduce((sum, transaction) =>
         transaction.source === PaymentSource.STRIPE

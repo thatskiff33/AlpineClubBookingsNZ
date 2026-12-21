@@ -586,7 +586,8 @@ by the club", worked out the same way the cancel works them out.
   card refund's own note; nothing needs recording in Xero by hand. A booking
   with no Xero invoice to credit gets no note.
 - **The part to check before paying** is anything beyond that: the payment's
-  records show it already refunded, or nothing holds it. The member is told
+  records show it already refunded, another card refund on the payment still
+  owes it, or nothing holds it. The member is told
   only that the club will be in touch. Check Stripe and the bank, then contact
   the member with what you found. Dismiss it, with a note saying how, only
   once you have confirmed the card refund reached them. If it really is owed, mark it paid back first - after the
@@ -605,6 +606,12 @@ it settles. If the card refund failed and is waiting to retry, wait for the
 retry. If its retries have run out, close it as **Paid another way** on
 [Stuck States](stuck-states.md#close-a-card-refund-stripe-gave-up-on) once the
 member has had that money back, then mark the part.
+
+**Neither part is paid out of money another card refund on the payment still
+owes.** While such a refund has not finished (a duplicate charge being
+refunded, say), the app refuses and says to mark the part again once that
+refund has gone through. If the payment's records then show nothing left to
+refund, the part to check is dismissed as above.
 
 **The same part to check when the dates fill up during a card payment
 (#4154).** If a member's card payment completes after the last beds went, the

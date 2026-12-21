@@ -21,6 +21,9 @@ vi.mock("@/lib/superseded-capture-hold-back", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/superseded-capture-hold-back")),
   readSupersededCaptureHeldBack: h.heldBack,
 }));
+// ALP-1033: no open card refund row owes a charge of these payments; the card plan's hold-back is the superseded one alone.
+vi.mock("@/lib/card-plan-held-back", async (importOriginal) =>
+  (await import("./support/card-plan-held-back-double")).supersededOnlyCardPlanHeldBack(await importOriginal()));
 vi.mock("@/lib/organiser-child-refund", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/organiser-child-refund")),
   reserveOrganiserChildModificationRefund: h.reserveOrganiser,
@@ -38,6 +41,8 @@ vi.mock("@/lib/refused-card-refund-retry", async (importOriginal) => ({
 }));
 
 import { executeBookingModificationRefund, reserveModificationRefundDebts } from "@/lib/booking-modification-settlement";
+import { readCardPlanHeldBack } from "@/lib/card-plan-held-back";
+import { GlobalLockNotHeldError } from "@/lib/global-lock-held";
 import logger from "@/lib/logger";
 import { NoRefundPaymentIntentError } from "@/lib/payment-recovery";
 import {
@@ -115,6 +120,28 @@ describe("reserveModificationRefundDebts", () => {
     h.plan.mockRejectedValue(error);
     await expect(reserveModificationRefundDebts(tx, args())).rejects.toBe(error);
     expect(h.enqueue).not.toHaveBeenCalled();
+  });
+
+  // MUTATION: drop the rethrow and the edit commits with a row saved without a plan (`{ plan: null }`).
+  it("ALP-1033: a hold-back read refused for want of lock(1) rolls the edit back, never a row saved without a plan", async () => {
+    const refused = new GlobalLockNotHeldError("readCardPlanHeldBack");
+    vi.mocked(readCardPlanHeldBack).mockRejectedValueOnce(refused);
+    await expect(reserveModificationRefundDebts(tx, args())).rejects.toBe(refused);
+    expect(h.plan).not.toHaveBeenCalled();
+    expect(h.enqueue).not.toHaveBeenCalled();
+  });
+
+  // MUTATION: log the missing plan at warn and the over-promise (ALP-1035) has no error left to show it.
+  it("ALP-1033: a plan short beside cash other open card refunds owe is logged as a fault, never as an expected wait", async () => {
+    vi.mocked(readCardPlanHeldBack).mockResolvedValueOnce({ superseded: { byTransaction: new Map(), totalCents: 0 }, byTransaction: new Map([["txn-1", 4000]]), owedHeldCents: 4000 });
+    h.plan.mockResolvedValue({ slices: [], plannedAmountCents: 0, totalRefundableCents: 0 });
+    const ownCardRefund = await reserveModificationRefundDebts(tx, args());
+    expect(ownCardRefund).toEqual({ plan: null });
+    expect(h.enqueue.mock.calls[0]![0]).not.toHaveProperty("allocationPlan");
+    expect(vi.mocked(logger.error)).toHaveBeenCalledWith(expect.objectContaining({ err: expect.objectContaining({ message: STRIPE_REFUND_EXCEEDS_CAPTURED_MESSAGE }) }), expect.any(String));
+    expect(await execute(ownCardRefund)).toEqual({ stripeRefundId: undefined, refundDestination: "own_card_pending" });
+    expect(vi.mocked(logger.error)).toHaveBeenCalledWith(expect.anything(), "refund failed");
+    expect(h.refund).not.toHaveBeenCalled();
   });
 
   it.each([

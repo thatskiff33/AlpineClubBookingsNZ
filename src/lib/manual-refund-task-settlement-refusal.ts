@@ -3,7 +3,7 @@ import "server-only";
 import { SchoolHasNoCreditAccountError } from "@/lib/member-credit";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { RefundAllocationRacedError } from "@/lib/payment-transactions";
-import { CARD_SHORTFALL_NOTHING_TO_ALLOCATE_MESSAGE } from "@/lib/cancel-card-refund-shortfall-settle";
+import { CARD_SHORTFALL_NOTHING_TO_ALLOCATE_MESSAGE, CARD_SHORTFALL_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE } from "@/lib/cancel-card-refund-shortfall-settle";
 import {
   needsOperatorXeroRetry,
   XeroAppliedCreditOperationBusyError,
@@ -25,6 +25,8 @@ export function settlementWriteRefusal(
   route?: { kind: string; cardShortfall?: { nothingToAllocateMessage?: string } } | null,
   /** #4872: the live superseded-capture hold-back the allocation left alone; 0 when none. */
   supersededHeldBackCents = 0,
+  /** ALP-1033: what a cancel's card shortfall part left alone for open card refund rows; 0 when none. */
+  owedCardCashHeldCents = 0,
 ): unknown {
   // #3030: the settlement cap is now OPERATOR-REACHABLE. Before this the amount
   // always came from cancellation or capture policy and could not exceed what
@@ -40,6 +42,8 @@ export function settlementWriteRefusal(
   if (error instanceof Error && error.message === "Refund amount exceeds captured payments") {
     // #4097 (`INV-PAY-129`): a card refund shortfall the ledger holds nothing for is dismissed, not repriced.
     // #4154 (`INV-PAY-135`): a capacity race's names its own way out.
+    // ALP-1033: short while another open card refund still owes the cash, it waits on that refund; dismissing comes after.
+    if (route?.cardShortfall && owedCardCashHeldCents > 0) return new ManualBookingPaymentError(CARD_SHORTFALL_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE, 409);
     if (route?.cardShortfall) return new ManualBookingPaymentError(route.cardShortfall.nothingToAllocateMessage ?? CARD_SHORTFALL_NOTHING_TO_ALLOCATE_MESSAGE, 400);
     // #4872 (`INV-PAY-150`): the money was captured, but a replaced card payment's own refund still owns part of it.
     if (supersededHeldBackCents > 0) {

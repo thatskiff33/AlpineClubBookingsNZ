@@ -1,12 +1,13 @@
 /**
- * ALP-1024 (`INV-PAY-118`, `INV-PAY-150`): what an approved appeal's card plan leaves alone on each charge - a live
+ * ALP-1024, ALP-1033 (`INV-PAY-118`, `INV-PAY-150`): what a new card plan leaves alone on each charge - a live
  * superseded capture's hold-back plus what open card refund rows still owe out of the charge (a plan-less row placed
- * where the runner will derive it), capped at what it holds. The realdb proof is
- * `door-card-refund-attribution-more.realdb.test.ts` (the duplicate capture's door).
+ * where the runner will derive it), capped at what it holds. The realdb proofs are in
+ * `door-card-refund-attribution-more.realdb.test.ts`: an appeal beside the duplicate capture's door, then a
+ * cancellation, an edit, an edit review and the runner.
  */
 import { describe, expect, it } from "vitest";
 
-import { cardPlanHeldBackByTransaction } from "@/lib/card-plan-held-back";
+import { cardPlanHeldBack, cardPlanHeldBackByTransaction } from "@/lib/card-plan-held-back";
 import { type CardRefundOperationRow } from "@/lib/open-card-refund-owed";
 import { planCardRefundFromLedger } from "@/lib/payment-transactions";
 import { supersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
@@ -160,5 +161,67 @@ describe("cardPlanHeldBackByTransaction (ALP-1024)", () => {
     expect(heldBack.byTransaction.get("txn-s")).toBe(6_000);
     expect(Object.fromEntries(heldFor([owedAgain], charges))).toEqual({ "txn-s": 6_000 });
     expect(Object.fromEntries(cardPlanHeldBackByTransaction({ supersededByTransaction: heldBack.byTransaction, payment: owedPayment([owedAgain]), charges }))).toEqual({ "txn-s": 6_000 });
+  });
+});
+
+describe("cardPlanHeldBack (ALP-1033)", () => {
+  const chargeB = charge("txn-b", 20_000, 0);
+  const chargeA = charge("txn-a", 30_000, 5);
+  const charges = [chargeB, chargeA];
+  const superseded = { byTransaction: new Map([["txn-a", 5_000]]), totalCents: 5_000 };
+
+  it("hands a door the superseded hold-back, the merged map and what the map holds beyond it", () => {
+    const held = cardPlanHeldBack({ superseded, payment: owedPayment([owing("op-1", "txn-a", 10_000), owing("op-2", "txn-b", 4_000)]), charges });
+    expect(held.superseded).toBe(superseded);
+    expect(Object.fromEntries(held.byTransaction)).toEqual({ "txn-a": 15_000, "txn-b": 4_000 });
+    // MUTATION: sum the map without taking the superseded total off and this reads 19_000, the edit review's caps
+    // then counting the superseded hold-back as refundable.
+    expect(held.owedHeldCents).toBe(14_000);
+  });
+
+  it("counts an overlap the charge's cap swallowed once: the owed part is what the map holds beyond the superseded total", () => {
+    // A is all superseded-owned and an open row owes $100 of it again: the cap holds A once, nothing beyond.
+    const whole = { byTransaction: new Map([["txn-a", 30_000]]), totalCents: 30_000 };
+    const held = cardPlanHeldBack({ superseded: whole, payment: owedPayment([owing("op-1", "txn-a", 10_000)]), charges });
+    expect(Object.fromEntries(held.byTransaction)).toEqual({ "txn-a": 30_000 });
+    expect(held.owedHeldCents).toBe(0);
+  });
+
+  it("a payment that is not there holds the superseded hold-back alone", () => {
+    expect(cardPlanHeldBack({ superseded, payment: null, charges: [] })).toEqual({ superseded, byTransaction: superseded.byTransaction, owedHeldCents: 0 });
+  });
+
+  describe("the runner's first plan for a row saved without one (`planningOperationId`)", () => {
+    const minute = (n: number) => new Date(at.getTime() + n * 60_000);
+    const planless = (id: string, cents: number, createdMinute: number) =>
+      row({ id, idempotencyKey: `booking_modification_refund_${id}`, amountCents: cents, createdAt: minute(createdMinute) });
+    const none = { byTransaction: new Map<string, number>(), totalCents: 0 };
+
+    it("the row never holds its own cash back: its plan lands where a door's plan would have held it", () => {
+      const own = planless("op-own", 15_000, 10);
+      const asDoor = cardPlanHeldBack({ superseded: none, payment: owedPayment([own]), charges });
+      expect(Object.fromEntries(asDoor.byTransaction)).toEqual({ "txn-a": 15_000 });
+      // MUTATION: drop `planningOperationId` and the runner holds A's $150 from the very row it is planning.
+      const asRunner = cardPlanHeldBack({ superseded: none, payment: owedPayment([own]), charges, planningOperationId: "op-own" });
+      expect(Object.fromEntries(asRunner.byTransaction)).toEqual({});
+      expect(asRunner.owedHeldCents).toBe(0);
+      expect(planCardRefundFromLedger(charges, 15_000, asRunner.byTransaction).slices).toEqual([{ paymentTransactionId: "txn-a", amountCents: 15_000 }]);
+    });
+
+    it("leaves alone a stored plan's cash and the plan-less rows raised before it, and nothing for those raised after", () => {
+      // The duplicate door's row owes all of A by its stored plan. Plan-less rows: $120 raised first, then the one
+      // being planned ($100), then a later $50. The first lands on B ($120 of its $200); the later one holds nothing.
+      const door = row({ id: "op-door", amountCents: 30_000, allocationPlan: [{ paymentTransactionId: "txn-a", amountCents: 30_000 }] });
+      const earlier = planless("op-earlier", 12_000, 10);
+      const own = planless("op-own", 10_000, 11);
+      const later = planless("op-later", 5_000, 12);
+      const held = cardPlanHeldBack({ superseded: none, payment: owedPayment([later, own, door, earlier]), charges, planningOperationId: "op-own" });
+      expect(Object.fromEntries(held.byTransaction)).toEqual({ "txn-a": 30_000, "txn-b": 12_000 });
+      // $80 of B is free: the row is $20 short, so the runner waits (`payment-recovery.ts`) rather than freeze a short plan.
+      expect(planCardRefundFromLedger(charges, 10_000, held.byTransaction).plannedAmountCents).toBe(8_000);
+      // The later row's turn: the two before it keep their place, so two rows short of cash never wait on each other.
+      const laterHeld = cardPlanHeldBack({ superseded: none, payment: owedPayment([later, own, door, earlier]), charges, planningOperationId: "op-later" });
+      expect(Object.fromEntries(laterHeld.byTransaction)).toEqual({ "txn-a": 30_000, "txn-b": 20_000 });
+    });
   });
 });

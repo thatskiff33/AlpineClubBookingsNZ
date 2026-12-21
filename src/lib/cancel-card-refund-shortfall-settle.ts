@@ -80,6 +80,14 @@ export const CARD_SHORTFALL_CHECK_NOTHING_TO_ALLOCATE_MESSAGE =
   "The payment's records show nothing left to refund for this - it may already have gone back. Check Stripe and the bank: once you have confirmed the card refund reached the member, dismiss this task with a note saying how. If it really is owed, take it to the treasurer before paying anything: the app cannot record it.";
 
 /**
+ * ALP-1033 (`INV-PAY-129`): a member cancel's part that does not fit while open card refund rows still owe cash on
+ * the payment (`readCardPlanHeldBack`): the cancel's plan left that cash alone, and so does paying the part. What
+ * is left once those rows finish decides it, so the sentence promises neither a payment nor a dismissal.
+ */
+export const CARD_SHORTFALL_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE =
+  "Another card refund on this payment has not finished, and it owes the money this task would pay. Mark this again once that refund has gone through (if it has stopped retrying, close it on the Stuck States page first): the app will then pay what is left for this task, or say that nothing is left and how to close it.";
+
+/**
  * #4154 review (M10): a capacity race's card refund that failed. Never "close
  * it as Paid another way, then mark this": that close is another refund task
  * on the booking, which the race's correction refuses (`other-task`), so the
@@ -152,7 +160,7 @@ export async function cardShortfallSettlement(
    * invoice its note would credit (#4154 review M1, M4); a race without them refuses as Stripe unread.
    */
   completion: { amountCents: number; actingMemberId: string | null; format: ClubFormat; capacityRace?: { stripe: CapacityRaceStripeRefunded | null; invoiced: boolean } },
-): Promise<{ preferTransactionIds: string[]; onlyTransactionIds?: string[]; nothingToAllocateMessage?: string } | null> {
+): Promise<{ preferTransactionIds: string[]; onlyTransactionIds?: string[]; nothingToAllocateMessage?: string; leavesOwedCardCash?: true } | null> {
   const part = cancelCardShortfallPart(task);
   if (part === null || task.paymentId === null) return null;
   await lockPaymentForRefundedTotal(store, task.paymentId);
@@ -219,5 +227,6 @@ export async function cardShortfallSettlement(
     });
     if (bank?.status === ManualRefundTaskStatus.OPEN) throw new ManualBookingPaymentError(CARD_SHORTFALL_BANK_PART_FIRST_MESSAGE, 409);
   }
-  return { preferTransactionIds: (await nonCardCapturedCharges(store, task.paymentId)).map((row) => row.id), ...(part === "check" ? { nothingToAllocateMessage: CARD_SHORTFALL_CHECK_NOTHING_TO_ALLOCATE_MESSAGE } : {}) };
+  // ALP-1033: the cancel's plan fell short past the cash other open card refund rows owe, so its parts leave that cash alone too.
+  return { preferTransactionIds: (await nonCardCapturedCharges(store, task.paymentId)).map((row) => row.id), leavesOwedCardCash: true, ...(part === "check" ? { nothingToAllocateMessage: CARD_SHORTFALL_CHECK_NOTHING_TO_ALLOCATE_MESSAGE } : {}) };
 }

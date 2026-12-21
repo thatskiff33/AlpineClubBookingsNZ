@@ -52,7 +52,8 @@ import {
   refundPaymentTransactions,
   upsertPaymentIntentTransaction,
 } from "@/lib/payment-transactions";
-import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
+import { readCardPlanHeldBack } from "@/lib/card-plan-held-back";
+import { GlobalLockNotHeldError } from "@/lib/global-lock-held";
 import {
   createPaymentIntent,
   findOrCreateCustomer,
@@ -182,18 +183,22 @@ async function reserveBookingModificationCardRefund(
     // nothing (no booking journal or charge yet), this is the edit's first take
     // of it - the documented booking row -> Payment edge, under lock(1).
     await lockPaymentForRefundedTotal(tx, paymentId);
-    const heldBack = await readSupersededCaptureHeldBack(tx, paymentId);
+    // ALP-1033: and the cash open card refund rows still owe, one read (`readCardPlanHeldBack`).
+    const heldBack = await readCardPlanHeldBack(tx, paymentId);
     const planned = await planStripeRefundAllocation({
       paymentId,
       amountCents: pendingRefundAmountCents,
       store: tx,
       heldBackByTransaction: heldBack.byTransaction,
     });
+    // ALP-1033: short beside cash other open card refunds owe is the same fault, never a wait. That cash is not
+    // freed when those refunds send, so the edit promised the card more than is left (its sizing: ALP-1035).
     if (planned.plannedAmountCents < pendingRefundAmountCents) throw new Error(STRIPE_REFUND_EXCEEDS_CAPTURED_MESSAGE);
     plan = planned.slices;
   } catch (err) {
-    // A database error must abort the edit, rather than continue an aborted transaction.
-    if (err instanceof Prisma.PrismaClientKnownRequestError || err instanceof Prisma.PrismaClientUnknownRequestError) throw err;
+    // A database error must abort the edit, rather than continue an aborted transaction. ALP-1033: so must a
+    // hold-back read refused for want of lock(1) (`INV-LOCK-001`): a caller's fault, not a plan to save unplanned.
+    if (err instanceof Prisma.PrismaClientKnownRequestError || err instanceof Prisma.PrismaClientUnknownRequestError || err instanceof GlobalLockNotHeldError) throw err;
     logger.error({ err, bookingId, paymentId }, "Could not plan the edit's card refund; reserving the whole debt (#4992)");
   }
   // #5212 (`INV-PAY-160`): any failure rolls the edit back, a payment with no

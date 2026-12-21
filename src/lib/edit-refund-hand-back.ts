@@ -24,8 +24,7 @@ import {
   REVIEW_REFUND_EXCEEDS_CASH_CARD_REFUND_OWED_MESSAGE,
   REVIEW_REFUND_EXCEEDS_UNPROMISED_CASH_MESSAGE,
 } from "@/lib/edit-financial-review-refund-refusals";
-import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
-import { openCardRefundOwedCents } from "@/lib/open-card-refund-owed";
+import { readOpenCardRefundDebt } from "@/lib/card-plan-held-back";
 import { sumInternetBankingMintedCentsForBookings } from "@/lib/internet-banking-late-cash-credit";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
@@ -467,24 +466,7 @@ export function totalRefundAppealHandedBackCents(parts: RefundAppealHandedBack):
   return parts.handBackCents + parts.lateCashCreditCents + parts.cardRefundOwedCents;
 }
 
-/**
- * #4124 (`INV-PAY-118`): the card refunds the payment still OWES - a recovery
- * row's slices Stripe refused or never answered, or a refund it failed later -
- * the same figure "Refunds owed" counts (`openCardRefundOwedCents`). That money
- * is out of `refundedAmountCents` (it never went back) yet a row is set to send
- * it, so a refund approved or reopened against it would return it twice.
- * ALP-1004: the one read of it, with the payment's cash columns it was read
- * with, for the appeal's parts, the edit hand-back's cap and (ALP-1024) a card
- * plan's per-charge hold-back (`readCardPlanHeldBack`) alike.
- */
-export async function readOpenCardRefundDebt(db: Pick<PrismaClient, "payment">, paymentId: string) {
-  const payment = await db.payment.findUnique({
-    where: { id: paymentId },
-    select: { status: true, amountCents: true, refundedAmountCents: true, ...netCollectedCardRefundSelect },
-  });
-  return { payment, cardRefundOwedCents: payment ? openCardRefundOwedCents(payment) : 0 };
-}
-
+/** #4124 (`INV-PAY-118`): the card refunds the payment still owes, through their one read (`readOpenCardRefundDebt`, `card-plan-held-back.ts`). */
 async function openCardRefundDebtCents(db: Pick<PrismaClient, "payment">, paymentId: string): Promise<number> {
   return (await readOpenCardRefundDebt(db, paymentId)).cardRefundOwedCents;
 }

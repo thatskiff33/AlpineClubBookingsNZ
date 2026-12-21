@@ -10,6 +10,9 @@ vi.mock("@/lib/edit-quoted-figures", async (importOriginal) => ({
 // Fakes below model a correctly locked caller: the caller-held lock checks
 // (#4929) are proven against PostgreSQL in bed-allocation-lock-held.realdb.test.ts.
 vi.mock("@/lib/global-lock-held", () => ({ assertGlobalLockHeld: vi.fn() }));
+// ALP-1033: no open card refund row owes a charge of these payments; the card plan's hold-back is the superseded one alone.
+vi.mock("@/lib/card-plan-held-back", async (importOriginal) =>
+  (await import("./support/card-plan-held-back-double")).supersededOnlyCardPlanHeldBack(await importOriginal()));
 vi.mock("@/lib/lodge-capacity-lock", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/lodge-capacity-lock")),
   assertLodgeCapacityLockHeld: vi.fn(),

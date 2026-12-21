@@ -29,6 +29,10 @@
  * capture's "capture" is the booking's own card charge, the same shape on the transaction it refunds. The duplicate
  * capture and the capacity race run through the real `markBookingPaymentSucceeded`.
  *
+ * ALP-1033 (`INV-PAY-150`): the last block runs each door that freezes a card plan - a cancellation, a booking edit,
+ * an edit financial review and the runner's first plan for a row saved without one - while the duplicate capture's
+ * refund is held, and proves its plan leaves alone the cash that refund still owes (`readCardPlanHeldBack`).
+ *
  * Ordinary Vitest runs skip the whole file. `concurrency-lock-races.realdb.test.ts` imports it and
  * `scripts/ci/kept-change-realdb.sh` names it; it owns and cleans its own `race-alp1012-` fixtures.
  */
@@ -218,11 +222,16 @@ async function runnerFirst(bookingId: string, door: Door & { cents: number }) {
 const refundedEvents = (bookingId: string, reason: string) => prisma.bookingEvent.count({ where: { bookingId, type: "REFUNDED", reason } });
 
 /** The edit financial review's card refund of `cents` on the booking's card charge, from its after-commit step. */
-async function editReviewDoor(bookingId: string, cents = DOOR_CENTS): Promise<Door & { cents: number }> {
+async function editReviewDoor(bookingId: string, cents = DOOR_CENTS, plan: "on the card charge" | "planned by the review" = "on the card charge"): Promise<Door & { cents: number }> {
   const { buildEditFinancialReviewRefundStripeKeyPrefix } = await import("@/lib/payment-recovery-keys");
   const charge = await cardCharge(bookingId);
   const taskId = `${bookingId}-review`;
-  const allocation = [{ paymentTransactionId: charge.id, amountCents: cents }];
+  // ALP-1033: "planned by the review" freezes the plan as the completion does, under lock(1), by its own planner.
+  const allocation = plan === "on the card charge" ? [{ paymentTransactionId: charge.id, amountCents: cents }] : await prisma.$transaction(async (store) => {
+    await store.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+    const { planEditReviewCardRefund } = await import("@/lib/edit-financial-review-card-plan");
+    return planEditReviewCardRefund({ bookingId, paymentId: charge.paymentId, refundCents: cents, ownerMemberId: NAMES.memberId, format: CLUB_FORMAT_TEST, store, readOnlyPreview: false });
+  });
   return {
     cents,
     paidCents: PAID_CENTS,
@@ -345,6 +354,8 @@ async function capacityRaceDoor(): Promise<{ bookingId: string; door: Door & { c
     // Audit rows are keyed by booking or request id, which restart at the same `race-alp1012-<n>` each run.
     await prisma.auditLog.deleteMany({ where: { OR: [{ entityId: { startsWith: PREFIX } }, { targetId: { startsWith: PREFIX } }] } });
     await prisma.refundRequest.deleteMany({ where: { bookingId: { startsWith: PREFIX } } });
+    await prisma.bookingModification.deleteMany({ where: { bookingId: { startsWith: PREFIX } } });
+    await prisma.lodgeSettings.deleteMany({ where: { id: NAMES.lodgeId } });
     await cleanHistories(prisma, PREFIX);
   }
 
@@ -417,6 +428,135 @@ async function capacityRaceDoor(): Promise<{ bookingId: string; door: Door & { c
     it("the late capture", async () => {
       const bookingId = await cardBooking();
       await runnerFirst(bookingId, await lateCaptureDoor(bookingId));
+    }, 300_000);
+  });
+
+  /**
+   * ALP-1033 (`INV-PAY-150`): the duplicate capture's refund is held at Stripe, so its open row still owes every cent
+   * of the duplicate charge, the newest. A door run meanwhile freezes its card plan past that cash, on the first
+   * charge, and its refund is made. Planned newest-first onto the duplicate, the member-money journal refused the
+   * slice (`C1_source_cap`) and the door's row stayed owed, a stored plan never being re-planned (`INV-PAY-145`).
+   *
+   * MUTATION: hand a door's planner the superseded hold-back alone (`readSupersededCaptureHeldBack`) and its case
+   * fails on the charge its plan names.
+   */
+  describe("ALP-1033: a door run while the duplicate capture's refund is in flight plans past the cash that refund owes", () => {
+    /** Runs `door` on a card booking whose duplicate capture's refund is held at Stripe, then lets that refund finish. */
+    async function whileDuplicateRefundHeld(door: (booking: { bookingId: string; paymentId: string; duplicateRowKey: { startsWith: string } }) => Promise<void>) {
+      const bookingId = await cardBooking();
+      const first = await cardCharge(bookingId);
+      const duplicate = await duplicateCaptureDoor(bookingId);
+      const held = refundGates().hold(duplicate.stripeFragment);
+      const duplicateRun = duplicate.run();
+      await held.reached;
+      try {
+        await door({ bookingId, paymentId: first.paymentId, duplicateRowKey: duplicate.rowKey });
+      } finally {
+        held.release();
+        await duplicateRun;
+      }
+      return { bookingId, firstChargeId: first.id };
+    }
+
+    /** The door's refund was planned whole on the first charge and made, and with the duplicate's finished nothing is owed. */
+    async function expectPaidFromFirstCharge({ bookingId, firstChargeId }: { bookingId: string; firstChargeId: string }, rowKey: { startsWith: string }) {
+      expect(await doorRow(bookingId, rowKey)).toMatchObject({ status: "SUCCEEDED", allocationPlan: [{ paymentTransactionId: firstChargeId }] });
+      expect(await refundsOwed(bookingId)).toBe(0);
+    }
+
+    it("a cancellation refunded to the card", async () => {
+      const booking = await whileDuplicateRefundHeld(async ({ bookingId }) => {
+        const { cancelBooking } = await import("@/lib/booking-cancel");
+        expect((await cancelBooking(bookingId, NAMES.officerId, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "card")).status).toBe(200);
+      });
+      await expectPaidFromFirstCharge(booking, { startsWith: "booking_cancel_refund_recovery_" });
+    }, 300_000);
+
+    // The cancel's refund is sized on cash that still counts the duplicate (ALP-1035's kind of gap), so a price rise
+    // never paid leaves its plan short by cash the duplicate's refund owes. That shortfall is a part to check
+    // (`INV-PAY-129`), and paying the part leaves the owed cash alone as the plan did.
+    // MUTATION: drop `leavesOwedCardCash` from the part's settlement and the part is paid out of the duplicate charge.
+    it("a cancellation's shortfall part raised past that cash is not paid out of it", async () => {
+      const { cancelCardShortfallOccurrenceKey } = await import("@/lib/manual-refund-task-settlement-rules");
+      const { CARD_SHORTFALL_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE, CARD_SHORTFALL_CHECK_NOTHING_TO_ALLOCATE_MESSAGE } = await import("@/lib/cancel-card-refund-shortfall-settle");
+      const { resolveManualRefundTask } = await import("@/lib/manual-refund-task-resolution");
+      const SHORT_CENTS = 10_000;
+      const payPart = (taskId: string) =>
+        resolveManualRefundTask({ taskId, resolution: "completed", note: null, actingMemberId: NAMES.officerId, confirmedAmountCents: null, direction: "REFUND_TO_MEMBER", recordedNightPrices: null }, CLUB_FORMAT_TEST);
+      const refundedByCharge = (bookingId: string) =>
+        prisma.paymentTransaction.findMany({ where: { payment: { bookingId } }, select: { id: true, refundedAmountCents: true }, orderBy: { id: "asc" } });
+      let partId = "";
+      await prisma.cancellationPolicy.updateMany({ where: { lodgeId: NAMES.lodgeId }, data: { refundPercentage: 100 } });
+      try {
+        const booking = await whileDuplicateRefundHeld(async ({ bookingId }) => {
+          await prisma.booking.update({ where: { id: bookingId }, data: { finalPriceCents: PAID_CENTS + SHORT_CENTS } });
+          const { cancelBooking } = await import("@/lib/booking-cancel");
+          expect((await cancelBooking(bookingId, NAMES.officerId, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "card")).status).toBe(200);
+          const part = await prisma.manualRefundTask.findUniqueOrThrow({ where: { occurrenceKey: cancelCardShortfallOccurrenceKey(bookingId, "check") }, select: { id: true, amountCents: true } });
+          expect(part.amountCents).toBe(SHORT_CENTS);
+          partId = part.id;
+          const before = await refundedByCharge(bookingId);
+          await expect(payPart(part.id)).rejects.toMatchObject({ message: CARD_SHORTFALL_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE, status: 409 });
+          expect(await refundedByCharge(bookingId)).toEqual(before);
+        });
+        // The cancellation took the first charge whole and the duplicate's refund all of the duplicate: nothing is left to pay.
+        await expectPaidFromFirstCharge(booking, { startsWith: "booking_cancel_refund_recovery_" });
+        await expect(payPart(partId)).rejects.toMatchObject({ message: CARD_SHORTFALL_CHECK_NOTHING_TO_ALLOCATE_MESSAGE });
+        expect(await payment(booking.bookingId)).toMatchObject({ refundedAmountCents: PAID_CENTS + DOOR_CENTS });
+      } finally {
+        await prisma.cancellationPolicy.updateMany({ where: { lodgeId: NAMES.lodgeId }, data: { refundPercentage: 50 } });
+      }
+    }, 300_000);
+
+    it("a booking edit that shortens the stay", async () => {
+      // The edit's capacity check needs a lodge capacity; the capacity race below needs the lodge to have none.
+      await prisma.lodgeSettings.create({ data: { id: NAMES.lodgeId, lodgeId: NAMES.lodgeId, capacity: 20 } });
+      try {
+        const booking = await whileDuplicateRefundHeld(async ({ bookingId }) => {
+          const { modifyBookingDates } = await import("@/lib/booking-date-modification-service");
+          await modifyBookingDates({
+            bookingId, actor: { id: NAMES.officerId, role: "ADMIN" }, ipAddress: "127.0.0.1",
+            input: { checkIn: "2027-08-01", checkOut: "2027-08-02", settlementMethod: "card" },
+          });
+        });
+        await expectPaidFromFirstCharge(booking, { startsWith: "payment_recovery_modification_refund_" });
+      } finally {
+        await prisma.lodgeSettings.deleteMany({ where: { id: NAMES.lodgeId } });
+      }
+    }, 300_000);
+
+    it("an edit financial review's refund, planned by the review's own planner", async () => {
+      let rowKey = { startsWith: "" };
+      const booking = await whileDuplicateRefundHeld(async ({ bookingId }) => {
+        const review = await editReviewDoor(bookingId, DOOR_CENTS, "planned by the review");
+        rowKey = review.rowKey;
+        await review.run();
+      });
+      await expectPaidFromFirstCharge(booking, rowKey);
+    }, 300_000);
+
+    it("the runner's first plan for an edit's refund saved without one", async () => {
+      const booking = await whileDuplicateRefundHeld(async ({ bookingId, paymentId, duplicateRowKey }) => {
+        const { enqueueBookingModificationRefundRecovery, processPaymentRecoveryOperations } = await import("@/lib/payment-recovery");
+        // The duplicate's row is its door's while that call is held: keep the runner off it.
+        await prisma.paymentRecoveryOperation.updateMany({ where: { bookingId, idempotencyKey: duplicateRowKey }, data: { nextRetryAt: new Date("2026-07-02T00:00:00.000Z") } });
+        await enqueueBookingModificationRefundRecovery({ bookingId, paymentId, bookingModificationId: `${bookingId}-edit`, amountCents: PAID_CENTS });
+        await processPaymentRecoveryOperations({ limit: 50 });
+      });
+      await expectPaidFromFirstCharge(booking, { startsWith: "payment_recovery_modification_refund_" });
+    }, 300_000);
+
+    // Why the capacity race's plan is left as it was: it runs only on a booking's FIRST settle. Once any door has a
+    // card refund row open the booking is past it, so a capture's replay is judged as one on a paid booking instead.
+    it("the capacity race cannot run beside it: the settled capture's replay is answered as already paid", async () => {
+      await whileDuplicateRefundHeld(async ({ bookingId }) => {
+        // No override and no lodge capacity: a first settle of this booking would fail its capacity claim.
+        await prisma.booking.update({ where: { id: bookingId }, data: { capacityOverriddenAt: null, capacityOverriddenByMemberId: null } });
+        const { markBookingPaymentSucceeded } = await import("@/lib/payment-reconciliation");
+        const replay = await markBookingPaymentSucceeded({ bookingId, paymentIntentId: `pi_${bookingId}`, amountCents: PAID_CENTS, paymentMethodId: null, format: CLUB_FORMAT_TEST });
+        expect(replay.outcome).toBe("already_paid");
+        expect(await prisma.paymentRecoveryOperation.count({ where: { bookingId, idempotencyKey: { startsWith: "capacity_claim_failed_refund_recovery_" } } })).toBe(0);
+      });
     }, 300_000);
   });
 });
