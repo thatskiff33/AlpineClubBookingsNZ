@@ -1,0 +1,57 @@
+<!-- #5308: this pull request's notes file, named from its head ref
+     `task/tokoroa-alpine-club-incorporated/alp-1047`. `verify` reads it only
+     for a section the description lacks. pr-notes/README.md is the format. -->
+
+## Plan Deviation
+
+None
+
+## Concurrency And Lock Impact
+
+- [ ] N/A — no transaction, lifecycle, capacity, settlement, credit, webhook,
+      cron, or concurrency-sensitive writer changed.
+- Writer class(es), canonical lock key(s), and acquisition order: No new lock key and no reordering; read-only additions under the locks each writer already holds (`INV-LOCK-001` tier, `INV-LOCK-002` order, nothing added to or moved in `INV-LOCK-003`'s register).
+  The late capture's approval (`planLateCaptureApprovalRefund`, run by `resolveManualRefundTask` before its claim)
+  holds global `pg_advisory_xact_lock(1)` and then the Payment row (`lockPaymentForRefundedTotal`) when it now reads
+  `readCardPlanHeldBack`. The capacity race (`settleBookingPaymentInTransaction`) holds `lock(1)` (taken at
+  `payment-reconciliation.ts` before the settle) and then the Payment row when it reads `readCardPlanHeldBack` in
+  place of `readSupersededCaptureHeldBack`. Paying a capacity race's part (`resolveManualRefundTask`) holds `lock(1)`
+  and then the Payment row when `readHandBackAllocationHeldBack` reads the combined hold-back, as a member cancel's
+  part has since ALP-1033. The reader asserts `lock(1)` and is plain SELECTs. The recovery run's first plan of a
+  plan-less row holds the Payment row alone and is unchanged; each door above takes that row before it reads, so each
+  reads the run's committed plan and the run reads theirs. The duplicate capture is unchanged.
+- Immutable pre-lock key source and mutable under-lock re-read: The payment id comes from the booking, task or intent read before the lock; every figure a plan uses (open card refund rows, recorded refunds, each charge's refunded total, the superseded hold-back, the race's own capture row by intent) is read after the Payment row is held.
+- Status-guarded claim and proof that a lost claim runs no side effect: Unchanged claims. The late capture's new 409 throws before the task's OPEN claim, so the task stays OPEN, no debt row is written and Stripe is not asked. The race part's new 409 throws inside the completion's transaction after its guarded correction, and the rollback undoes the correction too (pinned by `capacity-race-refund-shortfall-task.realdb.test.ts`). The race's plan change keeps its status-guarded booking claim, its pre-persisted recovery row and its Stripe key unchanged.
+- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: Last ten merged PRs on the touched writers: #5949 (ALP-1033), #5939 (ALP-1024), #5927 (ALP-968), #5918 (ALP-1012), #5905 (ALP-980), #5858 (ALP-941), #5788 (ALP-886), #5738 (ALP-778), #5650 (ALP-726), #5545 (ALP-639).
+  #5949 and #5939 added `readCardPlanHeldBack` and `leavesOwedCardCash`; this branch reuses both and adds no second
+  reader. None of the ten assumes a race, late-capture or race-part plan ignores open card refund rows. Open pull
+  requests were not read: the sandbox has no GitHub access; the task group's shared log shows ALP-1048 in backlog and
+  no other active lane on these files. Evidence on real PostgreSQL: `late-capture-approval-refund-race.realdb.test.ts`,
+  `third-duplicate-capture.realdb.test.ts`, `door-card-refund-attribution-more.realdb.test.ts` and
+  `capacity-race-refund-shortfall-task.realdb.test.ts`. The census `superseded-capture-planner-census.test.ts` pins
+  each named-charge door's decision per function.
+- Provider calls inside a transaction (write `None`, or justify the bounded exception from `docs/CONCURRENCY_AND_LOCKING.md`): None.
+
+## Outcome Per Item
+
+1. Late capture's approval: reproduced. Red `efb040e827`, fix `cbaf791444`. A refund appeal's committed, unsent plan
+   on the late capture's charge made the approval freeze a slice over the same cents. It now reads
+   `readCardPlanHeldBack` and refuses (409, task OPEN) while the charge's free cents do not cover the task.
+   Test: `late-capture-approval-refund-race.realdb.test.ts` (full and partial overlap, other-charge control).
+2. Duplicate capture: reproduced, pinned, not fixed (`392e6426e7`). Through the saved-card capture written SUCCEEDED
+   before its settle (#5240), an appeal's plan owes cash on the duplicate charge; the duplicate's whole-charge slice
+   is refused by the journal (`C1_source_cap`), and the row is left owed for a person. No cent leaves twice and the
+   recorded settler is untouched. Sizing the slice to the free cents would leave the appeal paid out of duplicate
+   money with nothing owing for it, which changes who is owed: an owner decision (plan's Risks). Test:
+   `third-duplicate-capture.realdb.test.ts`, the ALP-1047 case; the census names it in `NAMED_SLICE_DOORS`.
+3. Capacity race: reproduced. Red `c69fa56731`, fix `8a9bb45096`. A charge's row keeps its insertion place, so a
+   saved-card charge written captured while the race's own intent row was open sorts newer, on tied and distinct
+   times; the newest-first plan refunded it instead of the capture just taken. The race now plans on its own capture
+   alone (`onlyTransactionIds`) past `readCardPlanHeldBack`. No door was found leaving another row open on a payment
+   before its first settle; the owed-cash case is raised by the edit review's enqueue to prove the read. A later
+   settle on the payment is `already_paid`, and the mark-paid reversal refuses a captured card charge, so no second
+   first-settle can plan. Test: `door-card-refund-attribution-more.realdb.test.ts`, the ALP-1047 block.
+4. The race's part: reproduced on the same seeded owed row. Red `d09edba3a2`, fix `7313ad2606`. Its allocation read
+   the superseded hold-back alone and completed over the other row's owed cents, with and without the guarded
+   correction. It now returns `leavesOwedCardCash` with `onlyTransactionIds`. Test:
+   `capacity-race-refund-shortfall-task.realdb.test.ts`, the ALP-1047 block (other-charge control included).
