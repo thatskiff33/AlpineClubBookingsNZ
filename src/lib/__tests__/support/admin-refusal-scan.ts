@@ -383,11 +383,16 @@ function responseOf(body: ts.Expression, local: Bindings) {
  * caller has already turned the failure away. A body parsed where the reply
  * was fetched and never checked may still be a bare 403.
  */
-function checksPayload(node: ts.CallExpression, body: ts.Expression, receiver?: string) {
+function checksPayload(node: ts.CallExpression, body: ts.Expression, local: Bindings, receiver?: string) {
   const helper = ts.findAncestor(node, ts.isFunctionLike);
   if (!receiver || !helper?.parameters.some(parameter => parameter.name.getText() === receiver)) return false;
-  // `.then((response) => …)` runs on the reply as fetched, not after a caller's check.
-  if (ts.isCallExpression(helper.parent) && helper.parent.arguments.some(argument => argument === helper)) return false;
+  // A named helper only ever called directly: a callback (`.then(onReply)`)
+  // runs on the reply as fetched, not after a caller's check.
+  const declared = ts.isFunctionDeclaration(helper) ? helper.name :
+    ts.isVariableDeclaration(helper.parent) && ts.isIdentifier(helper.parent.name) ? helper.parent.name : undefined;
+  if (!declared) return false;
+  const uses = reads(declared, local.checker);
+  if (!uses.length || !uses.every(use => ts.isCallExpression(use.parent) && use.parent.expression === use)) return false;
   const guard = ts.findAncestor(node, ts.isIfStatement);
   if (!guard || !ts.isPrefixUnaryExpression(guard.expression)) return false;
   const { thenStatement } = guard;
@@ -448,7 +453,7 @@ export function scanRefusals(file: string, text: string) {
         const receiver = body ? responseOf(argument, local) : syntax(argument);
         const path = failurePath(node, local, receiver);
         if (path === "excluded" || !displayed(node, local, checker, receiver)) return;
-        if (body && path === "unknown" && checksPayload(node, argument, receiver)) return;
+        if (body && path === "unknown" && checksPayload(node, argument, local, receiver)) return;
         report(node, "generic");
       }
     }
