@@ -550,11 +550,12 @@ mapping), **`INV-LOCK-004`**.
   owing shows `NOT_INVOICED` with a note (`hasNotRequiredRowBillingNote`).
 - **The pair is chosen whole, needs membership and finance edit (owner,
   23 Nov 2026), and never returns to `NOT_CHOSEN`.** The settings `PUT`
-  refuses a change without both, a half pair or a move back;
-  config import (full admin) ignores a half or `NOT_CHOSEN` pair.
-  An omitted or unchanged pair is never written. A save or import
-  leaving the club chosen runs `clearStaleNotRequiredRows` (season, then
-  rule key), resetting and auditing exactly the rows the `liability-impact`
-  preview lists (`findStaleNotRequiredRows`); the screen saves only a previewed pair.
+  refuses simultaneous pair and year-end override changes (400):
+  `liability-impact` previews the stored year-end. The screen saves only
+  previewed pairs. Config import (full admin) ignores half or `NOT_CHOSEN`
+  pairs. Omitted or unchanged pairs are never written. Saves and imports
+  leaving a chosen rule run `clearStaleNotRequiredRows` (season, then rule
+  key), resetting and auditing exactly the rows the preview lists for that
+  season (`findStaleNotRequiredRows`).
 - **A no-invoice fee settles its member for booking** (every club): an active coverage claim on a `NO_INVOICE` charge counts as paid
   whatever the row status.

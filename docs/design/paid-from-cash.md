@@ -359,6 +359,12 @@ reverts alone.
    can't show what is still to pay" or (a capture before the `PAID` flip)
    "Payment received" headline it can still ask for the full amount. A linked
    guest reads "Booking confirmed" only where the owner's wording says so.
+   Both surfaces draw a state in one tone, from one map
+   (`booking-narrative-tone.ts`): only `paid` is green (success); a balance
+   to pay and a cancellation are amber (warning); a declined request is red
+   (danger), the club having refused it, as the booking page's banner already
+   drew it; every other state is informational. The pay link drew a declined request amber until
+   ALP-1040.
    `bookingPaymentTaken` (ALP-941)
    stays: it asks whether money was ever taken, gross, which a cancelled
    booking's sentence needs and the cover, answering `unknown` there, cannot

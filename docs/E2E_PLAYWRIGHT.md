@@ -965,7 +965,10 @@ it in `multi-lodge/member-cross-lodge.spec.ts`.
 
 - **Prefer `getByRole` / a `getByTestId`-scoped locator.** The streamed template
   is `hidden`, i.e. `display: none`, so it is out of the accessibility tree and
-  `getByRole` cannot match it. `getByText` has no such protection.
+  `getByRole` cannot match it. `getByText` has no such protection, and neither
+  has a CSS or `#id` locator: `adult-member-hosting.spec.ts` read
+  `#hosting-coverage-incidents` on `/admin/bookings` and resolved to two
+  elements (Sekreton ALP-1044).
 - **If text is the only handle, add `.filter({ visible: true })`** so the
   assertion converges on the revealed node instead of the template.
 - **Assert "it is gone" on the UNFILTERED locator** (`toHaveCount(0)`), so "gone"

@@ -29,7 +29,6 @@ import {
   NarrativeCard,
   PAY_LINK_PAGE_HEADING,
   paymentRecoveryForRefusal,
-  toneForState,
   type Narrative,
   type PaymentLinkContext,
   type PaymentRecovery,
@@ -236,7 +235,7 @@ export default function PayByLinkPage() {
           // purpose — those are about the club, not about a stay.
           nextStep: `Your booking with ${context.lodgeName ?? club.lodgeName} is confirmed. We look forward to seeing you.`,
         };
-    return <NarrativeCard narrative={narrative} tone="success" />;
+    return <NarrativeCard narrative={narrative} />;
   }
 
   /*
@@ -267,14 +266,13 @@ export default function PayByLinkPage() {
   if (!context.payable) {
     // bumped / cancelled / declined / under_review / unknown — a clear,
     // specific message with a concrete next step.
-    const tone = toneForState(context.state);
     const showRebook =
       context.state === "bumped" ||
       context.state === "cancelled_pre_payment" ||
       context.state === "cancelled_post_payment" ||
       context.state === "declined";
     return (
-      <NarrativeCard narrative={context.narrative} tone={tone}>
+      <NarrativeCard narrative={context.narrative}>
         {showRebook ? (
           <Button asChild variant="outline">
             <Link href="/booking-requests">Book these dates again</Link>
