@@ -585,8 +585,22 @@ function programName(word) {
 /** The pnpm options, before a subcommand or after `exec`, that take the next word as their value. */
 const PNPM_VALUED_OPTIONS = new Set(["-C", "--dir", "-F", "--filter", "--filter-prod", "--reporter", "--loglevel", "--resume-from"]);
 
-/** `[subcommand, rest]` for pnpm, past its global options. */
+/** The pnpm subcommands a rule reads: what `exec` runs, and `dlx`. */
+const PNPM_READ_SUBCOMMANDS = new Set(["exec", "dlx"]);
+
+/**
+ * `[subcommand, rest]` for pnpm, past its global options. An `exec` or `dlx`
+ * is found among the options and any word that may be an option's value
+ * (`pnpm --workspace-concurrency 2 exec …`), as pnpm has more valued options
+ * than a list here would keep up with. Another subcommand is found past the
+ * options {@link PNPM_VALUED_OPTIONS} names.
+ */
 export function pnpmSubcommand(words) {
+  for (let j = 1; j < words.length && words[j] !== "--"; j += 1) {
+    if (PNPM_READ_SUBCOMMANDS.has(words[j])) return [words[j], words.slice(j + 1)];
+    const mayBeValue = words[j - 1].startsWith("-") && !words[j - 1].includes("=");
+    if (!words[j].startsWith("-") && !mayBeValue) break;
+  }
   let i = 1;
   while (i < words.length && words[i].startsWith("-")) i += PNPM_VALUED_OPTIONS.has(words[i]) ? 2 : 1;
   return [words[i], words.slice(i + 1)];

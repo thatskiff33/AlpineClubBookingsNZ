@@ -40,9 +40,10 @@
  *   `su -c`, `trap '…' EXIT`, `echo … | bash`, `bash -s <<< '…'`, a
  *   here-document fed to a shell, and a shell or wrapper pnpm runs by name
  *   without `exec` (`pnpm bash -c '…'`);
- * - `pnpm exec` beside a pnpm option that takes a value and is not one
- *   `PNPM_VALUED_OPTIONS` lists (`pnpm --test-pattern x exec …`), or is one
- *   written inside a cluster (`pnpm -rF web exec …`);
+ * - what `pnpm exec` runs past an option after `exec` that takes a value
+ *   and is not one `PNPM_VALUED_OPTIONS` lists, or is one written inside a
+ *   cluster (`pnpm exec --test-pattern x …`, `pnpm exec -rF web …`); before
+ *   `exec` any option is read past;
  * - a shell `SHELLS` does not name (`rbash -c '…'`);
  * - `gh issue view` with a repository option between `issue` and `view`
  *   (`gh issue -R o/r view 5`);
