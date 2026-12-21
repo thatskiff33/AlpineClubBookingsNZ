@@ -235,6 +235,11 @@ export type CapturedRowOnCancelledBooking = {
    * caller that forgot to load it cannot be told "captured before" by default.
    */
   capturedAfterCancellation: boolean;
+  /**
+   * ALP-1051: the capture's Stripe intent, so a capacity race's decision, which names the one capture it
+   * planned (`capacityRaceDecidedIntentId`), is read for that capture alone. REQUIRED for the same reason.
+   */
+  paymentIntentId: string | null;
 };
 
 /** Whether a row's reason marks the primary late-capture handler's own write. */
@@ -271,9 +276,34 @@ export function classifyCaptureOnCancelledBooking(
   if (!isCapturedTransactionStatus(capture.status)) return "late_capture";
   if (
     !capture.capturedAfterCancellation &&
-    isCancellationRefundDecisionRecorded(evidence)
+    isCancellationRefundDecisionRecorded(decisionEvidenceForCapture(capture.paymentIntentId, evidence))
   ) {
     return "settled_by_cancellation";
   }
   return captureRefundState(capture).anyRefunded ? "already_refunded" : "late_capture";
+}
+
+/**
+ * ALP-1051 (`INV-PAY-106`, `INV-PAY-135`): the intent a capacity race's decision covers, or null. The race plans its
+ * refund on the capture it just took and no other (ALP-1047), and its snapshot keeps nothing (`retainedAmountCents`
+ * 0), so it decides that capture alone: another capture on the booking - a saved-card charge written captured before
+ * its settle - is money the race neither refunded nor kept, and its notice is a late capture. A race snapshot written
+ * before ALP-1051 names no intent and is read as before, for the whole booking.
+ */
+export function capacityRaceDecidedIntentId(snapshot: unknown): string | null {
+  if (snapshot === null || typeof snapshot !== "object") return null;
+  const s = snapshot as Record<string, unknown>;
+  return s.cancelledBecause === "capacity_race" && typeof s.paymentIntentId === "string" ? s.paymentIntentId : null;
+}
+
+/** The evidence that decides ONE capture: a capacity race's decision only for its own intent. */
+function decisionEvidenceForCapture(
+  paymentIntentId: string | null,
+  evidence: CancellationRefundDecisionEvidence
+): CancellationRefundDecisionEvidence {
+  const cancelledEvents = evidence.cancelledEvents.filter((event) => {
+    const raceIntentId = capacityRaceDecidedIntentId(event.snapshot);
+    return raceIntentId === null || raceIntentId === paymentIntentId;
+  });
+  return cancelledEvents.length === evidence.cancelledEvents.length ? evidence : { ...evidence, cancelledEvents };
 }

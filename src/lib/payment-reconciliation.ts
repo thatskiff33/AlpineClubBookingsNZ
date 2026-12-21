@@ -1771,7 +1771,7 @@ export async function markBookingPaymentSucceeded({
       snapshot: {
         policySummary:
           "These dates were no longer available when payment completed, so the full amount is being refunded.",
-        refundMethod: "card", cancelledBecause: "capacity_race",
+        refundMethod: "card", cancelledBecause: "capacity_race", paymentIntentId, // ALP-1051: the one capture it decides.
         refundPercentage: 100,
         paidAmountCents: amountCents,
         settledAmountCents: reconciliation.plannedRefundCents, // #4125: what the plan refunds; any rest is the club's to follow up.

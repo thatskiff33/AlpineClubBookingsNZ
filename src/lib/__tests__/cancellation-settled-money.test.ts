@@ -187,8 +187,8 @@ describe("classifyCaptureOnCancelledBooking (#3639)", () => {
     refundedAmountCents:
       status === "REFUNDED" ? 2500 : status === "PARTIALLY_REFUNDED" ? 1000 : 0,
   });
-  const before = { capturedAfterCancellation: false };
-  const after = { capturedAfterCancellation: true };
+  const before = { capturedAfterCancellation: false, paymentIntentId: "pi_capture" };
+  const after = { capturedAfterCancellation: true, paymentIntentId: "pi_capture" };
 
   it("settles a capture recorded before a cancel that decided it, in every captured status", () => {
     for (const status of ["SUCCEEDED", "PARTIALLY_REFUNDED", "REFUNDED"] as const) {
@@ -236,6 +236,19 @@ describe("classifyCaptureOnCancelledBooking (#3639)", () => {
         noDecision(),
       )
     ).toBe("already_refunded");
+  });
+
+  it("reads a capacity race's decision for its own capture alone; one naming no intent (before ALP-1051) for the whole booking", () => {
+    const race = (paymentIntentId?: string): CancellationRefundDecisionEvidence => ({
+      ...noDecision(),
+      cancelledEvents: [{ type: "CANCELLED", snapshot: { ...PAID_SNAPSHOT, refundPercentage: 100, cancelledBecause: "capacity_race", ...(paymentIntentId ? { paymentIntentId } : {}) } }],
+    });
+    const capture = { status: "SUCCEEDED" as const, ...money("SUCCEEDED"), ...before };
+    expect(classifyCaptureOnCancelledBooking(capture, race("pi_capture"))).toBe("settled_by_cancellation");
+    expect(classifyCaptureOnCancelledBooking(capture, race("pi_race"))).toBe("late_capture");
+    expect(classifyCaptureOnCancelledBooking(capture, race())).toBe("settled_by_cancellation");
+    // Another decision on the booking still settles it.
+    expect(classifyCaptureOnCancelledBooking(capture, { ...race("pi_race"), cancelledEvents: [...race("pi_race").cancelledEvents, { type: "CANCELLED", snapshot: PAID_SNAPSHOT }] })).toBe("settled_by_cancellation");
   });
 
   it("recognises only the primary handler's own reason as its write", () => {
