@@ -151,7 +151,9 @@ export const REVIEW_CANCELLATION_REFUND_UNREPRODUCIBLE_MESSAGE =
 /**
  * #3835: the card route's cap against refunds already promised to the card and
  * not yet made (`assertCardRefundNotOverPromised`). The payment history shows
- * the headroom before those refunds land, so the sentence names them.
+ * the headroom before those refunds land, so the sentence names them. ALP-1033:
+ * also the refusal of a plan left short by the cash any open card refund row
+ * owes (`planEditReviewCardRefund`), so it names every kind of refund in flight.
  */
 export function reviewRefundOverPromisedMessage({
   refundCents,
@@ -164,7 +166,7 @@ export function reviewRefundOverPromisedMessage({
   availableCents: number;
   format: ClubFormat;
 }): string {
-  return `This booking's card already has ${formatCents(promisedCents, format)} of refunds promised and not yet made (the cancellation's, or an earlier review's), so only ${formatCents(availableCents, format)} of the ${formatCents(refundCents, format)} this review owes the card can be refunded to it now. Wait for those refunds to finish (or settle a failed one in the refund recovery queue) and complete this review again.`;
+  return `This booking's card already has ${formatCents(promisedCents, format)} of refunds promised and not yet made (the cancellation's, an earlier review's or another refund still being sent), so only ${formatCents(availableCents, format)} of the ${formatCents(refundCents, format)} this review owes the card can be refunded to it now. Wait for those refunds to finish (or settle a failed one in the refund recovery queue) and complete this review again.`;
 }
 
 /**

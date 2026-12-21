@@ -16,9 +16,9 @@ type CardPlanHeldBackModule = typeof import("@/lib/card-plan-held-back");
  *     (await import("./support/card-plan-held-back-double")).supersededOnlyCardPlanHeldBack(await importOriginal()));
  */
 export function supersededOnlyCardPlanHeldBack(original: CardPlanHeldBackModule): CardPlanHeldBackModule {
-  const read: CardPlanHeldBackModule["readCardPlanHeldBackAsAdvice"] = async (db, paymentId) => {
+  const read = async (db: Parameters<CardPlanHeldBackModule["readCardPlanHeldBackAsAdvice"]>[0], paymentId: string, sizedOn?: CardPlanHeldBackModule["CardPlanHeldBack"]["superseded"]) => {
     const { readSupersededCaptureHeldBack } = await import("@/lib/superseded-capture-hold-back");
-    return original.cardPlanHeldBack({ superseded: await readSupersededCaptureHeldBack(db, paymentId), payment: null, charges: [] });
+    return original.cardPlanHeldBack({ superseded: sizedOn ?? await readSupersededCaptureHeldBack(db, paymentId), payment: null, charges: [] });
   };
   return { ...original, readCardPlanHeldBack: vi.fn(read), readCardPlanHeldBackAsAdvice: vi.fn(read) };
 }

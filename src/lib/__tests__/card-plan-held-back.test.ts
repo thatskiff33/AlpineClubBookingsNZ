@@ -1,9 +1,9 @@
 /**
  * ALP-1024, ALP-1033 (`INV-PAY-118`, `INV-PAY-150`): what a new card plan leaves alone on each charge - a live
  * superseded capture's hold-back plus what open card refund rows still owe out of the charge (a plan-less row placed
- * where the runner will derive it), capped at what it holds. The realdb proofs are
- * `door-card-refund-attribution-more.realdb.test.ts` (an appeal beside the duplicate capture's door) and
- * `door-card-refund-attribution-more.realdb.test.ts` (a cancellation, an edit, an edit review and the runner).
+ * where the runner will derive it), capped at what it holds. The realdb proofs are in
+ * `door-card-refund-attribution-more.realdb.test.ts`: an appeal beside the duplicate capture's door, then a
+ * cancellation, an edit, an edit review and the runner.
  */
 import { describe, expect, it } from "vitest";
 

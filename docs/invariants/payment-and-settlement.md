@@ -1474,8 +1474,7 @@ one, check the other.
 ## INV-PAY-129
 
 **Related: `INV-PAY-101`** (a hand-back's wording and Xero note),
-**`INV-PAY-122`** (a card refund paid another way) and **`INV-PAY-131`** (the
-preview).
+**`INV-PAY-122`** and **`INV-PAY-131`**.
 
 - **What an own-card cancel's card refund plan cannot carry is recorded, split
   by what can hold it** (#4097). The plan covers what the captured Stripe
@@ -1484,7 +1483,8 @@ preview).
     `CANCELLED_BOOKING_HAND_BACK`s**, under its locks, inserted on no conflict
     (a replay must find the same OPEN row and amount, or the claim throws):
     `bank`, up to what the captured non-card charges hold, and `check`, the
-    rest - already refunded on the records, or held by nothing.
+    rest - already refunded on the records, owed to another open card refund
+    (ALP-1033, `INV-PAY-150`) or held by nothing.
   - **While OPEN both are owed** ("Refunds owed", Net Collected, the queue).
     Admins are emailed once, straight after the commit.
   - **The member is promised a bank transfer only for `bank`**; for `check`,

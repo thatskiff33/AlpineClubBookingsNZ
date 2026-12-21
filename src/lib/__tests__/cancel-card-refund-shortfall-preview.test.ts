@@ -36,6 +36,7 @@ import { foldMirrorRefundIntoLedger } from "@/lib/mirror-refund-fold";
 import { compareLedgerRowsOldestFirst, LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { paidCancellationBranch } from "@/lib/paid-cancellation-event";
 import { planStripeRefundAllocation } from "@/lib/payment-transactions";
+import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 type Txn = {
@@ -153,8 +154,9 @@ function store(
 
 /** What the cancel's claim does with the same inputs: plan, then raise what the plan cannot carry. */
 async function cancelSide(db: ReturnType<typeof store>, refundAmountCents: number) {
-  // #4866, ALP-1033: the claim leaves alone the live superseded captures and the cash open card refund rows owe, read as it reads them.
-  const heldBack = await readCardPlanHeldBack(db as never, "payment-1");
+  // #4866, ALP-1033: the claim leaves alone the live superseded captures and the cash open card refund rows owe, read as
+  // it reads them: the superseded reading first, which its money is sized on, then the plan's hold-back beside that reading.
+  const heldBack = await readCardPlanHeldBack(db as never, "payment-1", await readSupersededCaptureHeldBack(db as never, "payment-1"));
   const { plannedAmountCents } = await planStripeRefundAllocation({
     paymentId: "payment-1",
     amountCents: refundAmountCents,
@@ -239,6 +241,17 @@ describe("the cancel preview sizes the card line as the cancel does (#4119)", ()
       expect(await cancelSide(store(ledger, {}, [], open), due)).toEqual(preview);
     },
   );
+
+  it("ALP-1033: the claim's plan keeps the superseded reading its money was sized on, and adds only the owed cash", async () => {
+    // By the time the plan reads, the rows show a live superseded capture on the newest charge the earlier reading did not.
+    const db = store([card(10_000, 0, 1), card(5_000, 0, 5)], {}, [{ paymentTransactionId: "txn-card-5", amountCents: 5_000 }], [{ cents: 2_000, on: "txn-card-1" }]);
+    const sizedOn = { byTransaction: new Map<string, number>(), totalCents: 0 };
+    const held = await readCardPlanHeldBack(db as never, "payment-1", sizedOn);
+    // MUTATION: read the superseded hold-back again here and the newest charge is held too, on a plan whose money counted it as paid.
+    expect(held.superseded).toBe(sizedOn);
+    expect(Object.fromEntries(held.byTransaction)).toEqual({ "txn-card-1": 2_000 });
+    expect(held.owedHeldCents).toBe(2_000);
+  });
 
   it("ALP-1033: both hold-backs at once - a live superseded capture and an open row's cash - and the mirror's fold sized first", async () => {
     // $100.00 (oldest), $65.00 superseded-owned, $50.00 (newest) that an in-flight refund owes; $20.00 refunded on the mirror only.

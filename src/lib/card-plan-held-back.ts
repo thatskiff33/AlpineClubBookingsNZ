@@ -7,12 +7,13 @@
  * (`readSupersededCaptureHeldBack`, `INV-PAY-150`), and what open card refund
  * rows will still send out of it. A plan that takes either is refused by the
  * member-money journal (`C1_source_cap`) and its row is left owed for good, a
- * stored plan never being re-planned (`INV-PAY-145`). Every door that freezes
- * a card plan beside other card refund rows reads it here, so no planner can
- * pass half the input: a refund appeal's approval, a cancellation and its
- * preview, a booking edit, an edit financial review and the runner's first
- * plan for a row saved without one. The capacity race does not (ALP-1033): it
- * returns the charge it just captured, the newest and owed by no row.
+ * stored plan never being re-planned (`INV-PAY-145`). These doors read it
+ * here, so none can pass half the input: a refund appeal's approval, a
+ * cancellation and its preview, a booking edit, an edit financial review and
+ * the runner's first plan for a row saved without one. Three doors name the
+ * charge they return instead and read nothing here: the capacity race
+ * (ALP-1033: the charge it just captured), the duplicate capture and the late
+ * capture's approval.
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
 
@@ -118,31 +119,45 @@ export function cardPlanHeldBack(input: {
 
 type CardPlanHeldBackDb = Pick<Prisma.TransactionClient, "payment" | "paymentTransaction" | "paymentRecoveryOperation">;
 
-/** Every part read here, on the rows as they stand: the superseded hold-back, the card refund rows and recorded refunds, the charges. */
-async function readCardPlanHeldBackParts(db: CardPlanHeldBackDb, paymentId: string): Promise<CardPlanHeldBack> {
-  const superseded = await readSupersededCaptureHeldBack(db, paymentId);
+/**
+ * Every part read here, on the rows as they stand: the superseded hold-back, the card refund rows and recorded
+ * refunds, the charges. `planning` is the runner's plan-less row and the charges it read
+ * (`readPlanlessRowCardPlanHeldBack`); `superseded` the reading a door already sized its money on.
+ */
+async function readCardPlanHeldBackParts(
+  db: CardPlanHeldBackDb,
+  paymentId: string,
+  { planning, superseded: sizedOn }: { planning?: { operationId: string; charges: readonly CardPlanCharge[] }; superseded?: CardPlanHeldBack["superseded"] } = {},
+): Promise<CardPlanHeldBack> {
+  const superseded = sizedOn ?? await readSupersededCaptureHeldBack(db, paymentId);
   const { payment } = await readOpenCardRefundDebt(db, paymentId);
   if (!payment) return cardPlanHeldBack({ superseded, payment, charges: [] });
-  const charges = await db.paymentTransaction.findMany({
+  const charges = planning?.charges ?? await db.paymentTransaction.findMany({
     where: { paymentId },
     select: { id: true, source: true, stripePaymentIntentId: true, status: true, amountCents: true, refundedAmountCents: true, createdAt: true, insertionSeq: true },
     orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
   });
-  return cardPlanHeldBack({ superseded, payment, charges });
+  return cardPlanHeldBack({ superseded, payment, charges, planningOperationId: planning?.operationId });
 }
 
 /**
  * `cardPlanHeldBack` on the payment's rows as they stand, every part read
  * here. The caller holds `lock(1)` (asserted) and then the Payment row
- * (`INV-LOCK-002`), as every card refund row's writer and the refunded
- * total's do, in the transaction its plan is frozen in. No lock of its own.
+ * (`INV-LOCK-002`) in the transaction its plan is frozen in. The Payment row
+ * is what every writer that moves a card refund row's cash to another charge,
+ * and every writer of the refunded total, takes first. No lock of its own.
  */
 export async function readCardPlanHeldBack(
   tx: CardPlanHeldBackDb & Pick<Prisma.TransactionClient, "$queryRaw">,
   paymentId: string,
+  /**
+   * The superseded hold-back a door read earlier in this transaction and sized its money on (the cancellation's,
+   * read before its fold). Its plan keeps that one reading, so the plan and the money it carries cannot disagree.
+   */
+  superseded?: CardPlanHeldBack["superseded"],
 ): Promise<CardPlanHeldBack> {
   await assertGlobalLockHeld(tx, "readCardPlanHeldBack");
-  return readCardPlanHeldBackParts(tx, paymentId);
+  return readCardPlanHeldBackParts(tx, paymentId, { superseded });
 }
 
 /**
@@ -151,18 +166,16 @@ export async function readCardPlanHeldBack(
  * superseded hold-back and what the other open card refund rows owe. The row
  * itself and the plan-less rows raised after it hold nothing
  * (`planningOperationId`). The runner holds the Payment row alone, taken
- * before these reads, with no `lock(1)`: that row is what every writer of a
- * card refund row's plan takes before it reads, a door under `lock(1)` and
- * this runner alike, so each one reads the other's committed plan.
+ * before these reads, with no `lock(1)`: every door that reads this hold-back
+ * takes that row before it reads, under `lock(1)`, as this runner does
+ * without, so each one reads the other's committed plan.
  */
 export async function readPlanlessRowCardPlanHeldBack(
   tx: CardPlanHeldBackDb,
   operation: { id: string; paymentId: string },
   charges: readonly CardPlanCharge[],
 ): Promise<CardPlanHeldBack> {
-  const superseded = await readSupersededCaptureHeldBack(tx, operation.paymentId);
-  const { payment } = await readOpenCardRefundDebt(tx, operation.paymentId);
-  return cardPlanHeldBack({ superseded, payment, charges, planningOperationId: operation.id });
+  return readCardPlanHeldBackParts(tx, operation.paymentId, { planning: { operationId: operation.id, charges } });
 }
 
 /**

@@ -8893,8 +8893,10 @@ Stripe call:
   booking journal or charge yet) this is the edit's first take of it, the
   documented booking row -> Payment edge under `lock(1)`, which every edit
   door holds. No provider call runs inside it. A
-  plan-less card-refund recovery derives its missing plan the same way after
-  provider preflight (`processBookingModificationRefundOperation`). A manual
+  plan-less card-refund recovery derives its missing plan after provider
+  preflight (`processBookingModificationRefundOperation`) under the Payment
+  row alone, with no `lock(1)`; since ALP-1033 it reads the card plan's
+  hold-back there and stops on a plan another run stored meanwhile. A manual
   hand-back reads the hold-back after its claim and after any credit
   give-back, so a member-ledger lock still comes before the Payment row.
   Since #4879 an edit review's card arm (`chooseEditReviewSettlementRoute`,
@@ -9234,10 +9236,13 @@ cancellation's claim, a booking edit's freeze and the edit review's card arm
 through `readCardPlanHeldBack`, under `lock(1)` then the Payment row. The
 runner's first plan for a row saved without one
 (`readPlanlessRowCardPlanHeldBack`) reads it under the Payment row alone, where
-it read the superseded hold-back before: the Payment row is what a door and the
-runner both take before they read the open rows and write a plan, so each reads
-the other's committed plan. The cancel preview and the edit review's read-only
-preview take no lock and are advice. The capacity race is unchanged.
+it read the superseded hold-back before: the Payment row is what these doors,
+the refund appeal and the runner each take before they read the open rows and
+write a plan, so each reads the other's committed plan. The runner re-reads its
+own row there and stops if another run has stored its plan. The cancel preview
+and the edit review's read-only preview take no lock and are advice. The
+capacity race is unchanged: like the duplicate capture and the late capture's
+approval it writes its plan under the Payment row without reading the open rows.
 `lock(1)`, then the Payment row, is the order every holder of both already
 takes (`INV-LOCK-002`; the paid cancel, "Paid another way", the organiser
 child refund recorder), and no holder of the Payment row takes `lock(1)` after

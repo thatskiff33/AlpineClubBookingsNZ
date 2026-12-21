@@ -41,7 +41,7 @@ const CARD_PLANNER_HOMES = ["src/lib/payment-transactions.ts", "src/lib/card-pla
 /** file → why its card plan does not read the cash open card refund rows owe. */
 const PLANS_WITHOUT_OWED_CASH: Record<string, string> = {
   "src/lib/payment-reconciliation.ts":
-    "ALP-1033: the capacity race returns the charge it just captured on a booking's first settle, the newest and owed by no row",
+    "ALP-1033: the capacity race returns the charge it just captured, the newest and whole, so its plan reaches no charge another row owes",
 };
 
 function productionFiles(): string[] {

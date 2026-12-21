@@ -2899,6 +2899,34 @@ describe("payment recovery worker", () => {
     }));
   });
 
+  it("ALP-1033: a plan another run stored during preflight is never planned beside or overwritten; the attempt sends nothing", async () => {
+    const planless = planlessModification("recovery-reaped");
+    queuePlanlessModification(planless);
+    const stored = [{ paymentTransactionId: "txn-newest", amountCents: 4_000 }];
+    // Read under the Payment row: the run that reclaimed this row has stored its plan since this attempt read the row.
+    mockPaymentRecoveryFindUnique.mockImplementation((args?: { select?: Record<string, unknown> }) =>
+      Promise.resolve(args?.select && Object.keys(args.select).join() === "allocationPlan" ? { allocationPlan: stored } : planless));
+    mockPaymentFindUnique.mockResolvedValue({
+      id: "payment-1", stripePaymentIntentId: "pi_primary", status: PaymentStatus.SUCCEEDED, amountCents: 8_000, refundedAmountCents: 0,
+      transactions: [
+        { id: "txn-primary", source: "STRIPE", stripePaymentIntentId: "pi_primary", amountCents: 4_000, refundedAmountCents: 0, status: PaymentStatus.SUCCEEDED, createdAt: new Date("2026-05-01T00:00:00.000Z") },
+        { id: "txn-newest", source: "STRIPE", stripePaymentIntentId: "pi_newest", amountCents: 4_000, refundedAmountCents: 0, status: PaymentStatus.SUCCEEDED, createdAt: new Date("2026-06-01T00:00:00.000Z") },
+      ],
+      recoveryOperations: [cardRefundRow({ ...planless, allocationPlan: stored })],
+    });
+
+    const result = await processPaymentRecoveryOperations({ limit: 1 });
+
+    // MUTATION: drop the re-read and the stored plan's cash is held back from its own row: a second plan, on the
+    // older charge, is written over the first and sent beside it.
+    expect(result.succeeded).toBe(0);
+    expect(result.failed + result.retried).toBe(1);
+    expect(mockRefundPaymentTransactions).not.toHaveBeenCalled();
+    const written = JSON.stringify([...mockPaymentRecoveryUpdate.mock.calls, ...mockPaymentRecoveryUpdateMany.mock.calls]);
+    expect(written).toContain("Another run stored this refund's plan during refund preflight; retry on the stored plan");
+    expect(written).not.toContain("allocationPlan");
+  });
+
   it("ALP-1033: keeps the debt for a retry while another open card refund row owes the only cash a missing plan could send", async () => {
     const planless = planlessModification("recovery-waits");
     queuePlanlessModification(planless);

@@ -67,7 +67,8 @@ import { reserveOrganiserChildModificationRefund } from "@/lib/organiser-child-r
 
 export type BookingModificationPaymentContext = {
   /** #4992: frozen in the edit transaction; null plan means the whole debt awaits planning. */
-  ownCardRefund: { plan: RefundAllocationSlice[] | null } | null;
+  /** `waitsOnOwedCash` (ALP-1033): saved without a plan only because other open card refunds owe the cash; expected, logged as a warning. */
+  ownCardRefund: { plan: RefundAllocationSlice[] | null; waitsOnOwedCash?: true } | null;
   pendingRefundAmountCents: number;
   /**
    * #5061 follow-up (`INV-PAY-154`): a Stripe dispute holds the member's card
@@ -177,6 +178,7 @@ async function reserveBookingModificationCardRefund(
 ): Promise<BookingModificationPaymentContext["ownCardRefund"]> {
   if (pendingRefundAmountCents <= 0 || !paymentId || organiserChildRefund) return null;
   let plan: RefundAllocationSlice[] | null = null;
+  let waitsOnOwedCash = false;
   try {
     // #4872 (`INV-PAY-150`): the freeze reads the superseded-capture hold-back
     // under the Payment row. R05 usually took that row already; where it posted
@@ -191,8 +193,13 @@ async function reserveBookingModificationCardRefund(
       store: tx,
       heldBackByTransaction: heldBack.byTransaction,
     });
-    if (planned.plannedAmountCents < pendingRefundAmountCents) throw new Error(STRIPE_REFUND_EXCEEDS_CAPTURED_MESSAGE);
-    plan = planned.slices;
+    if (planned.plannedAmountCents >= pendingRefundAmountCents) plan = planned.slices;
+    // ALP-1033: short only by cash other open card refunds owe is expected, not a fault: the runner plans the row once they finish.
+    else if (planned.plannedAmountCents + heldBack.owedHeldCents >= pendingRefundAmountCents) {
+      waitsOnOwedCash = true;
+      logger.warn({ bookingId, paymentId, owedHeldCents: heldBack.owedHeldCents }, "The edit's card refund waits on cash other open card refunds owe; reserving the whole debt for the recovery run");
+    }
+    else throw new Error(STRIPE_REFUND_EXCEEDS_CAPTURED_MESSAGE);
   } catch (err) {
     // A database error must abort the edit, rather than continue an aborted transaction. ALP-1033: so must a
     // hold-back read refused for want of lock(1) (`INV-LOCK-001`): a caller's fault, not a plan to save unplanned.
@@ -209,7 +216,7 @@ async function reserveBookingModificationCardRefund(
     ...(plan ? { allocationPlan: plan } : {}),
     store: tx,
   });
-  return { plan };
+  return { plan, ...(waitsOnOwedCash ? { waitsOnOwedCash: true as const } : {}) };
 }
 
 export async function drainSupersededPrimaryIntents({
@@ -300,7 +307,7 @@ export async function executeBookingModificationRefund({
   }
   const plan = result.ownCardRefund.plan;
   if (!plan) {
-    logger.error({ bookingId, amountCents: result.pendingRefundAmountCents }, failureMessage);
+    logger[result.ownCardRefund.waitsOnOwedCash ? "warn" : "error"]({ bookingId, amountCents: result.pendingRefundAmountCents }, failureMessage);
     return { stripeRefundId: undefined, refundDestination: "own_card_pending" };
   }
   const stripeKeyPrefix = buildBookingModificationRefundStripeKeyPrefix(door, bookingId, result.bookingModificationId);

@@ -60,7 +60,7 @@ const tx = {} as Prisma.TransactionClient;
 const heldBackByTransaction = new Map([["txn-held", 1500]]);
 const args = () => ({ door: "dateChange" as const, plan: null, bookingId: "booking-1",
   payment: { id: "pay-1" } as never, bookingModificationId: "mod-1", pendingRefundAmountCents: 4000 });
-const execute = (ownCardRefund: { plan: typeof plan | null } | null = { plan }) => executeBookingModificationRefund({
+const execute = (ownCardRefund: { plan: typeof plan | null; waitsOnOwedCash?: true } | null = { plan }) => executeBookingModificationRefund({
   format: CLUB_FORMAT_TEST, bookingId: "booking-1", door: "dateChange", failureMessage: "refund failed",
   result: { pendingRefundAmountCents: 4000, paymentId: "pay-1", bookingModificationId: "mod-1", organiserChildRefund: null, ownCardRefund } as never,
 });
@@ -129,6 +129,19 @@ describe("reserveModificationRefundDebts", () => {
     await expect(reserveModificationRefundDebts(tx, args())).rejects.toBe(refused);
     expect(h.plan).not.toHaveBeenCalled();
     expect(h.enqueue).not.toHaveBeenCalled();
+  });
+
+  // MUTATION: drop the wait branch and this short plan is logged as a fault (`logger.error`) with no marker.
+  it("ALP-1033: a plan short only by cash other open card refunds owe is an expected wait, warned and never logged as a fault", async () => {
+    vi.mocked(readCardPlanHeldBack).mockResolvedValueOnce({ superseded: { byTransaction: new Map(), totalCents: 0 }, byTransaction: new Map([["txn-1", 4000]]), owedHeldCents: 4000 });
+    h.plan.mockResolvedValue({ slices: [], plannedAmountCents: 0, totalRefundableCents: 0 });
+    const ownCardRefund = await reserveModificationRefundDebts(tx, args());
+    expect(ownCardRefund).toEqual({ plan: null, waitsOnOwedCash: true });
+    expect(h.enqueue.mock.calls[0]![0]).not.toHaveProperty("allocationPlan");
+    expect(await execute(ownCardRefund)).toEqual({ stripeRefundId: undefined, refundDestination: "own_card_pending" });
+    expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(expect.anything(), "refund failed");
+    expect(vi.mocked(logger.error)).not.toHaveBeenCalled();
+    expect(h.refund).not.toHaveBeenCalled();
   });
 
   it.each([

@@ -51,8 +51,7 @@ export async function previewCancelCardRefundSplit(
   const rows = payment.transactions.map((row) => ({ ...row }));
   const captured = () => rows.filter((row) => isCapturedTransactionStatus(row.status));
   // #4866: the live superseded captures, read before the fold as the claim reads them, which neither it nor the plan takes.
-  const ownership = await readSupersededCaptureOwnership(db, params.paymentId);
-  const heldBack = supersededCaptureHeldBack(ownership, rows);
+  const heldBack = supersededCaptureHeldBack(await readSupersededCaptureOwnership(db, params.paymentId), rows);
   await foldMirrorRefundIntoLedger(payment, captured, (row, cents) => {
     const taken = refundHeadroomIncrementCents(row, cents);
     row.refundedAmountCents += taken;
@@ -71,9 +70,9 @@ export async function previewCancelCardRefundSplit(
     })),
   ];
   // ALP-1033: the claim's plan reads its hold-back after the fold and before the backfill (`readCardPlanHeldBack`), so
-  // this sizes it on the folded stored rows: the superseded part again, and what open card refund rows owe each charge.
+  // this sizes what open card refund rows owe each charge on the folded stored rows, beside the same superseded reading.
   const planHeldBack = cardPlanHeldBack({
-    superseded: supersededCaptureHeldBack(ownership, rows),
+    superseded: heldBack,
     payment: (await readOpenCardRefundDebt(db, params.paymentId)).payment,
     charges: rows,
   });
