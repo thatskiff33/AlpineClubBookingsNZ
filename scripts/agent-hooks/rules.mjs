@@ -25,13 +25,19 @@
  * It reads the command text an agent sends and nothing that text runs later.
  * It does not see `curl` or another HTTP client calling the API; launchers it
  * does not unwrap, such as `flock`, `find -exec`, `watch`, `su -c`,
- * `echo … | bash` and `sh -c "$(…)"`; or a script, Makefile or package script
- * whose body holds the command. It does unwrap `env` (with `-S`), `nice`,
+ * `echo … | bash`, `bash -s <<< '…'` and `sh -c "$(…)"`; a script, Makefile or
+ * package script whose body holds the command; an unreadable program word
+ * (`$GH pr merge …`, `gh${IFS}pr…`); or the merge queue's choice of method.
+ * It does unwrap `env` (with `-S`), `nice`,
  * `ionice`, `nohup`, `setsid`, `stdbuf`, `timeout`, `sudo`, `xargs`, `bash -c`
  * and `eval` (`shell-commands.mjs`). The rules in `AGENTS.md` bind either way.
+ *
+ * Tradeoff: even `gh api repos/{owner}/{repo}/issues/$N/comments` is refused.
+ * Quote endpoints with `?` (a glob), and write out the number and SHA instead
+ * of `gh pr merge "$PR"` or `--match-head-commit "$(git rev-parse HEAD)"`.
  */
 import { REPOSITORY_SLUG } from "../lib/repository.mjs";
-import { isUnreadable, programName, simpleCommands } from "./shell-commands.mjs";
+import { isUnreadable, programName, simpleCommands, UNREAD } from "./shell-commands.mjs";
 
 /** The `.claude/agents/` role whose push and GitHub access the hook removes. */
 export const IMPLEMENTOR_ROLE = "implementor";
@@ -155,11 +161,9 @@ const GH_API_VALUED_SHORT = "XHfFqtp";
 const GH_API_FIELD_OPTIONS = new Set(["-f", "-F", "--field", "--raw-field"]);
 
 /**
- * `{ endpoint, fields, input, opaque }` for a `gh api` call: the first
- * positional argument, every `-f`/`-F`/`--field`/`--raw-field` value, whether
- * `--input` supplies the request body, and whether any word but the endpoint
- * and the `query` fields holds text the shell fills in ({@link isUnreadable}),
- * which could carry options of its own. Options are read as gh reads them (a
+ * `{ endpoint, fields, input }` for a `gh api` call: the first positional
+ * argument, every `-f`/`-F`/`--field`/`--raw-field` value, and whether
+ * `--input` supplies the request body. Options are read as gh reads them (a
  * value after `=`, a short cluster through {@link shortOptions}), so another
  * option's value is never taken for the endpoint or a field.
  */
@@ -168,17 +172,11 @@ function ghApiCall(words) {
   if (args[0] !== "api") return null;
   let endpoint = null;
   let input = false;
-  let opaque = false;
   const fields = [];
   for (let i = 1; i < args.length; i += 1) {
-    const start = i;
-    let query = false;
     const option = (name, value) => {
       if (name === "--input") input = true;
-      else if (GH_API_FIELD_OPTIONS.has(name)) {
-        fields.push(value);
-        query ||= fieldPair(value)[0].trim().toLowerCase() === "query";
-      }
+      else if (GH_API_FIELD_OPTIONS.has(name)) fields.push(value);
     };
     const word = args[i];
     if (!word.startsWith("-") || word === "-") {
@@ -192,9 +190,8 @@ function ghApiCall(words) {
     } else {
       for (const [letter, value] of shortOptions(word, GH_API_VALUED_SHORT, () => args[(i += 1)] ?? "")) option(`-${letter}`, value);
     }
-    if (!query && args.slice(start, i + 1).some(isUnreadable)) opaque = true;
   }
-  return { endpoint: endpoint ?? "", fields, input, opaque };
+  return { endpoint: endpoint ?? "", fields, input };
 }
 
 /** `[key, value]` for a `key=value` field; the value is empty without an `=`. */
@@ -380,22 +377,20 @@ const GRAPHQL_OTHER_MERGE_METHOD = new RegExp(
 
 /**
  * A `gh api graphql` call the hook cannot clear: its query is not written out
- * in the command (`--input`, `-F query=@file`, a shell variable), another word
- * holds text the shell fills in (`$ARGS`, appended by `xargs`), or it merges a
- * pull request with a method that does not read as `MERGE` or with any text
- * the shell fills in. A plain read may hold a shell variable in its query. `given` holds the
+ * in the command (`--input`, `-F query=@file`), or it merges a pull request
+ * with a method that does not read as `MERGE`. `given` holds the
  * call's `[key, value]` pairs, so a `query` in the endpoint's query string is
  * read like a `query` field. GraphQL names a pull request by node ID, so there
  * is no repository to read and no other-repository allowance.
  */
-function isUnclearedGraphqlCall({ input, opaque }, given) {
-  if (input || opaque) return true;
+function isUnclearedGraphqlCall({ input }, given) {
+  if (input) return true;
   return given
     .filter(([key]) => key.trim().toLowerCase() === "query")
     .some(
       ([, text]) =>
         !GRAPHQL_DOCUMENT.test(text) ||
-        (GRAPHQL_MERGE_MUTATION.test(text) && (GRAPHQL_OTHER_MERGE_METHOD.test(text) || isUnreadable(text))),
+        (GRAPHQL_MERGE_MUTATION.test(text) && GRAPHQL_OTHER_MERGE_METHOD.test(text)),
     );
 }
 
@@ -418,7 +413,7 @@ function isSquashOrRebaseMerge(words, text) {
   const { path, parameters } = endpointParts(call.endpoint);
   // Every `key=value` the command gives: its fields, then its query string.
   const given = [...call.fields.map(fieldPair), ...parameters];
-  if (GRAPHQL_PATH.test(path)) return isUnclearedGraphqlCall(call, given);
+  if (GRAPHQL_PATH.test(path)) return words.some(isUnreadable) || isUnclearedGraphqlCall(call, given);
   if (!MERGE_PATH.test(path)) return false;
   // Any word the shell fills in may carry a field or `--input`.
   if (words.some(isUnreadable)) return true;
@@ -430,15 +425,15 @@ function isSquashOrRebaseMerge(words, text) {
 }
 
 /**
- * gh's own top-level commands and help topics (gh 2.46, plus later commands).
- * gh runs any other first word as an alias or an extension, whose body the
- * hook never sees; a built-in name cannot be taken by an alias.
+ * gh 2.107.0: refresh from `gh --help` on upgrade, including help topics and
+ * the default `co` alias for `pr checkout`, not user aliases or extensions.
  */
 const GH_COMMANDS = new Set([
   ...["accessibility", "a11y", "agent-task", "alias", "api", "attestation", "auth", "browse", "cache", "codespace", "cs", "completion", "config"],
   ...["extension", "extensions", "ext", "gist", "gpg-key", "help", "issue", "label", "org", "pr", "preview", "project", "release", "repo"],
   ...["ruleset", "rs", "run", "search", "secret", "ssh-key", "status", "variable", "workflow", "version", "credits"],
-  ...["actions", "environment", "exit-codes", "formatting", "mintty", "reference"],
+  ...["co", "copilot", "discussion", "event", "licenses", "skill"],
+  ...["actions", "environment", "exit-codes", "formatting", "mintty", "reference", "telemetry"],
 ]);
 /** `gh alias` and `gh extension` subcommands that make a command the hook cannot read. */
 const GH_DEFINES = { alias: new Set(["set", "import"]), extension: new Set(["install", "exec"]) };
@@ -495,6 +490,13 @@ function isGhIssueMetadataRead(rest) {
  */
 export const BASH_RULES = [
   {
+    id: "unreadable-env-split",
+    implementorOnly: false,
+    test: ([program, value]) => program === "env" && value === UNREAD,
+    reason: "The hook cannot read backslash escapes in `env -S` or `--split-string`. Write the command out directly.",
+    source: "AGENTS.md -> Safety",
+  },
+  {
     id: "prisma-format",
     implementorOnly: false,
     test: isPrismaFormat,
@@ -528,7 +530,7 @@ export const BASH_RULES = [
       "The method must be readable in the command. `gh api` on `pulls/<n>/merge` takes no `--input`, " +
       "and no `merge_method` but `merge` as a field or in the query string. " +
       "A merge call, and any `gh api` endpoint, is written out plainly: no shell variable, `$(…)`, glob, brace or `xargs` " +
-      "in any word of `gh pr merge` (use `--body-file`) or a `pulls/<n>/merge` call, nor outside the query of a `gh api graphql` call. " +
+      "in any word of `gh pr merge` (use `--body-file`), a `pulls/<n>/merge` call or `gh api graphql` (single-quote the query). " +
       "`gh api graphql` needs its query written out in the command (no `--input`, `query=@file` or shell variable holding it), " +
       "and a `mergePullRequest` or `enablePullRequestAutoMerge` in it needs a literal `input: {…}` whose `mergeMethod` is left out or `MERGE`. " +
       "A squash or rebase is allowed only for another repository named in the command: " +

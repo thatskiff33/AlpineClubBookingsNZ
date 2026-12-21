@@ -245,6 +245,9 @@ function parseSequence(src, start, terminator, depth) {
     } else if (c === "$" && EXPANSION_START.test(src[i + 1] ?? "")) {
       append(UNREAD + c);
       i += 1;
+    } else if (c === "{" && /^\{(?:owner|repo|branch)\}/.test(src.slice(i))) {
+      append(c);
+      i += 1;
     } else if (c === "*" || c === "?" || c === "[" || (c === "~" && word === null) || (c === "{" && (word !== null || !/^[\s;&|<>()]?$/.test(src[i + 1] ?? ""))) ) {
       // A glob, a tilde, or a brace expansion; a lone `{` opens a group.
       append(UNREAD + c);
@@ -313,7 +316,7 @@ function skipOptions(words, start, valued = new Set()) {
 }
 
 const WRAPPER_VALUED_OPTIONS = {
-  env: new Set(["-u", "--unset", "-C", "--chdir"]),
+  env: new Set(["-u", "--unset", "-C", "--chdir", "-S", "--split-string"]),
   nice: new Set(["-n", "--adjustment"]),
   sudo: new Set(["-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U", "-T"]),
   xargs: new Set(["-n", "-I", "-L", "-P", "-d", "-E", "-s", "-a"]),
@@ -321,16 +324,18 @@ const WRAPPER_VALUED_OPTIONS = {
   stdbuf: new Set(["-i", "-o", "-e"]),
   ionice: new Set(["-c", "--class", "-n", "--classdata", "-p", "--pid", "-P", "--pgid", "-u", "--uid"]),
 };
-/** `env`'s short options that take a value: the rest of the word, or the next word. */
-const ENV_VALUED_SHORT = "uCS";
 
 /**
  * The words `env -S '<words>'` (or `--split-string`) runs: env splits the
  * value into words and goes on reading options from them, so the result is
- * `env` again with the split words in place of the option. `null` without one.
+ * `env` again with the split words in place of the option. `null` without one,
+ * or `UNREAD` for backslashes, which env interprets differently from Bash.
  */
 function envSplitString(words, depth) {
-  const split = (value, rest) => ["env", ...parseSequence(value, 0, null, depth + 1).commands.flat(), ...rest];
+  const split = (value, rest) => {
+    if (value.includes("\\")) return UNREAD;
+    return ["env", ...parseSequence(value, 0, null, depth + 1).commands.flat(), ...rest];
+  };
   let i = 1;
   while (i < words.length && words[i].startsWith("-") && words[i] !== "-" && words[i] !== "--") {
     const word = words[i];
@@ -342,7 +347,7 @@ function envSplitString(words, depth) {
     }
     let consumed = 1;
     for (let j = 1; j < word.length; j += 1) {
-      if (!ENV_VALUED_SHORT.includes(word[j])) continue;
+      if (!WRAPPER_VALUED_OPTIONS.env.has(`-${word[j]}`)) continue;
       const attached = j < word.length - 1;
       if (word[j] === "S") return attached ? split(word.slice(j + 1), words.slice(i + 1)) : split(words[i + 1] ?? "", words.slice(i + 2));
       if (!attached) consumed = 2;
@@ -374,6 +379,10 @@ function normalise(rawWords, out, depth) {
     const program = programName(words[0]);
     if (program === "command" && /^-[vV]/.test(words[1] ?? "")) return;
     const split = program === "env" && depth <= MAX_DEPTH ? envSplitString(words, depth) : null;
+    if (split === UNREAD) {
+      out.push([program, UNREAD]);
+      return;
+    }
     if (split) {
       words = split;
       depth += 1;
@@ -381,6 +390,7 @@ function normalise(rawWords, out, depth) {
       words = words.slice(skipOptions(words, 1));
     } else if (program in WRAPPER_VALUED_OPTIONS) {
       let next = skipOptions(words, 1, WRAPPER_VALUED_OPTIONS[program]);
+      if (program === "env" && words[next] === "-") next += 1;
       if (program === "timeout") next += 1;
       // xargs appends words from its input, which the hook never sees.
       words = program === "xargs" ? [...words.slice(next), UNREAD] : words.slice(next);
