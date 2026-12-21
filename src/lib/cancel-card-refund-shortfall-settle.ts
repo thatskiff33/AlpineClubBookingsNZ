@@ -215,7 +215,8 @@ export async function cardShortfallSettlement(
       format: completion.format,
     });
     // Round 3 (1): the allocator's backstop refusal says what the correction found about Xero notes, too.
-    return { preferTransactionIds: [chargeId], onlyTransactionIds: [chargeId], nothingToAllocateMessage: capacityRaceNothingToAllocateMessage(xero) };
+    // ALP-1047: the race's plan fell short past the cash other open card refund rows owe on its charge, so its part leaves that cash alone too.
+    return { preferTransactionIds: [chargeId], onlyTransactionIds: [chargeId], leavesOwedCardCash: true, nothingToAllocateMessage: capacityRaceNothingToAllocateMessage(xero) };
   }
   // A part to check settles only on what the bank-transfer part leaves (coordinator, PR #4122).
   // #4872: the completion passes the superseded-capture hold-back into the allocation, so after
