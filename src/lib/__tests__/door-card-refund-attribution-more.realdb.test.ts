@@ -679,14 +679,21 @@ async function capacityRaceDoor(): Promise<{ bookingId: string; door: Door & { c
       expect(later).toEqual({ body: { received: true } });
       expect(await prisma.paymentRecoveryOperation.count({ where: { bookingId, idempotencyKey: { startsWith: "capacity_claim_failed_refund_recovery_" } } })).toBe(1);
       expect((await charges(paymentId))[0]).toEqual({ id: ownId, status: "REFUNDED", refundedAmountCents: PAID_CENTS });
-      // ALP-1047 review (to confirm; pre-existing, not this branch's): PINS TODAY'S STUCK MONEY. The saved-card charge
-      // stays captured on the cancelled booking with no refund, no refund row and no task: its settle refused the
-      // cancelled booking, and the notice was acknowledged as settled by the cancellation. A follow-up owns the fix;
-      // when it lands, these lines change with it.
+      // ALP-1051 (`INV-PAY-106`, `INV-PAY-150`): the race's cancel decided its own capture alone, so the saved-card
+      // charge is no money the cancellation settled. The cancelled-booking notice owns it as a late capture: refunded
+      // from its own charge, or, where another open refund row still owes part of it, held for an officer.
       expect(await prisma.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { status: true } })).toEqual({ status: "CANCELLED" });
-      expect((await charges(paymentId))[1]).toEqual({ id: newerId, status: "SUCCEEDED", refundedAmountCents: 0 });
-      expect(await prisma.paymentRefund.count({ where: { paymentTransactionId: newerId } })).toBe(0);
-      expect(await raceTasks(bookingId)).toEqual([]);
+      if (!owedOnNewer) {
+        expect(asked).toEqual([`${ownIntent}:${PAID_CENTS}`, `${newerIntent}:${PAID_CENTS}`]);
+        expect((await charges(paymentId))[1]).toEqual({ id: newerId, status: "REFUNDED", refundedAmountCents: PAID_CENTS });
+        expect(await prisma.paymentRefund.count({ where: { paymentTransactionId: newerId } })).toBe(1);
+        expect(await raceTasks(bookingId)).toEqual([{ kind: "AUTOMATIC_LATE_CAPTURE_RECORD", status: "DISMISSED", amountCents: PAID_CENTS }]);
+      } else {
+        expect(asked).toEqual([`${ownIntent}:${PAID_CENTS}`]);
+        expect((await charges(paymentId))[1]).toEqual({ id: newerId, status: "SUCCEEDED", refundedAmountCents: 0 });
+        expect(await prisma.paymentRefund.count({ where: { paymentTransactionId: newerId } })).toBe(0);
+        expect(await raceTasks(bookingId)).toEqual([{ kind: "DELETED_BOOKING_LATE_CAPTURE", status: "OPEN", amountCents: PAID_CENTS }]);
+      }
     }, 300_000);
 
     it("a refund another row still owes on the race's own charge is left on it: the race refunds the rest, and the owed cents are its part to check", async () => {
