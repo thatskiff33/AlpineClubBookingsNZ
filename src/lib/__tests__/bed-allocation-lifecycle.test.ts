@@ -2,17 +2,21 @@ import { BookingStatus, Prisma } from "@prisma/client";
 import { describe, expect, it, vi } from "vitest";
 
 import {
-  acquireFuturePartnerSharedAllocationLocks,
-  acquireMemberMergePartnerSharedLodgeLocks,
-  lockPartnerShareLodgesAppearedSincePrefix,
   BED_ALLOCATABLE_BOOKING_STATUSES,
+  reconcileBedAllocationsForBookingWithLodgeLockHeld,
+} from "@/lib/bed-allocation-lifecycle";
+import {
   describePartnerSharedSweepReason,
   partnerShareSweepCounterpartNames,
   partnerShareSweepNights,
-  reconcileBedAllocationsForBookingWithLodgeLockHeld,
   sweepFuturePartnerSharedAllocationsWithLocksHeld,
-  sweepUnbackedFutureSharedDoublesWithLocksHeld,
-} from "@/lib/bed-allocation-lifecycle";
+} from "@/lib/partner-share-sweep";
+import {
+  acquireFuturePartnerSharedAllocationLocks,
+  acquireMemberMergePartnerSharedLodgeLocks,
+  lockPartnerShareLodgesAppearedSincePrefix,
+} from "@/lib/partner-share-sweep-locks";
+import { sweepUnbackedFutureSharedDoublesWithLocksHeld } from "@/lib/partner-share-unbacked-sweep";
 import { acquireMemberLifecycleLocks } from "@/lib/member-lifecycle-lock";
 import { BED_ALLOCATION_PRIORITY_VOCABULARY } from "@/lib/bed-allocation-settings";
 import { eachDateOnlyInRange, parseDateOnly } from "@/lib/date-only";

@@ -16,8 +16,10 @@ vi.mock("@/lib/xero-contact-groups", () => ({
   triggerMemberXeroContactGroupSync: (...args: unknown[]) => mockTriggerGroupSync(...args),
   reconcileMembersXeroContactGroups: (...args: unknown[]) => mockReconcileGroups(...args),
 }));
-vi.mock("@/lib/bed-allocation-lifecycle", () => ({
+vi.mock("@/lib/partner-share-sweep-locks", () => ({
   acquireFuturePartnerSharedAllocationLocks: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("@/lib/partner-share-sweep", () => ({
   sweepFuturePartnerSharedAllocationsWithLocksHeld: vi.fn().mockResolvedValue([]),
   describePartnerSharedSweepReason: vi.fn(() => "age tier changed"),
   partnerShareSweepCounterpartNames: vi.fn(() => "Partner"),

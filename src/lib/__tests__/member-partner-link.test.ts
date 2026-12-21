@@ -46,9 +46,11 @@ vi.mock("@/lib/email", () => ({
 const mockAcquireFuturePartnerSharedAllocationLocks = vi
   .fn()
   .mockResolvedValue(undefined);
-vi.mock("@/lib/bed-allocation-lifecycle", () => ({
+vi.mock("@/lib/partner-share-sweep-locks", () => ({
   acquireFuturePartnerSharedAllocationLocks: (...args: unknown[]) =>
     mockAcquireFuturePartnerSharedAllocationLocks(...args),
+}));
+vi.mock("@/lib/partner-share-sweep", () => ({
   sweepFuturePartnerSharedAllocationsWithLocksHeld: vi.fn().mockResolvedValue([]),
   partnerShareSweepNights: vi.fn(() => [new Date("2026-08-01T00:00:00.000Z")]),
   describePartnerSharedSweepReason: vi.fn(() => "Partner link dissolved"),
@@ -64,7 +66,7 @@ import {
   sendPartnerInviteClaimedEmail,
   sendAdminPartnerShareSweptAlert,
 } from "@/lib/email";
-import { sweepFuturePartnerSharedAllocationsWithLocksHeld } from "@/lib/bed-allocation-lifecycle";
+import { sweepFuturePartnerSharedAllocationsWithLocksHeld } from "@/lib/partner-share-sweep";
 import {
   canonicalPartnerPair,
   listOneStepPartnerCandidates,

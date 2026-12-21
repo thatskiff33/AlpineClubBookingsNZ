@@ -99,7 +99,71 @@ function expectInOrder(text: string, tokens: readonly string[]): void {
   }
 }
 
+/** The claim transaction's callback body of one `booking-cancel.ts` branch function. */
+function cancellationClaim(cancelSource: string, name: string): string {
+  const body = functionBody(cancelSource, `async function ${name}(`);
+  const callback = "prisma.$transaction(async (tx) => ";
+  const start = body.indexOf(callback);
+  expect(start, `${name} opens no claim transaction`).toBeGreaterThanOrEqual(0);
+  return balancedFrom(body, start + callback.length, blankLiterals(body));
+}
+
 describe("bed allocation lock topology", () => {
+  it.each([
+    ["cancelUnpaidBooking", "updateMany"],
+    ["cancelPendingBooking", "updateMany"],
+    ["cancelUncapturedPaidBooking", "updateMany"],
+    ["claimPaidCancellation", "update"],
+  ])("%s locks before re-reading and claiming the booking", (name, write) => {
+    const claim = cancellationClaim(stripComments(source("src/lib/booking-cancel.ts")), name);
+    const read = "tx.booking.findUnique(";
+    expectInOrder(claim, [
+      "pg_advisory_xact_lock(1)",
+      read,
+      "acquireLodgeCapacityLock(",
+      `tx.booking.${write}(`,
+    ]);
+    expect(claim.indexOf(read)).toBeGreaterThan(claim.indexOf("pg_advisory_xact_lock(1)"));
+  });
+
+  // #4927: the restore census below and `cancelled-booking-promo-release-census`
+  // read only the text of a claim's own transaction callback. The split moved
+  // part of the paid claim into same-file functions, so a lock added inside one
+  // (a lodge, member-credit or payment row key) would pass both unseen. So
+  // every same-file function a claim reaches inside its transaction takes no
+  // lock of its own: the claim's callback stays the one place its locks are
+  // taken and ordered.
+  it.each([
+    ["cancelUnpaidBooking", ["cleanupPromoRedemption"]],
+    ["cancelPendingBooking", ["cleanupPromoRedemption"]],
+    ["cancelUncapturedPaidBooking", ["cleanupPromoRedemption"]],
+    [
+      "claimPaidCancellation",
+      ["cleanupPromoRedemption", "finalisePaidCancellationRefund", "freezePaidCancellationMoney", "readPaidCancellationDisposition", "writePaidCancellationRoute"],
+    ],
+  ] as const)("%s reaches no same-file function that takes a lock inside its claim", (name, known) => {
+    const text = stripComments(source("src/lib/booking-cancel.ts"));
+    const declared = new Set(Array.from(text.matchAll(/^(?:export )?(?:async )?function (\w+)\(/gm), (match) => match[1]));
+    // Unmasked on purpose: a name inside a string is read as a call, which can
+    // only widen the set that is checked.
+    const calledIn = (region: string) =>
+      Array.from(region.matchAll(/\b(\w+)\(/g), (match) => match[1]).filter((called) => declared.has(called));
+    const reached = new Set<string>();
+    const queue = calledIn(cancellationClaim(text, name));
+    for (let helper = queue.pop(); helper !== undefined; helper = queue.pop()) {
+      if (reached.has(helper)) continue;
+      reached.add(helper);
+      const helperBody = functionBody(text, `function ${helper}(`);
+      // Any lock: an advisory key, a `lock*` / `acquire*` / `tryAcquire*` helper
+      // (lodge, member-credit, payment row and the rest), or a row lock.
+      const lock = helperBody.match(/pg_(?:try_)?advisory|\b(?:lock|acquire|tryAcquire)[A-Z]\w*\(|FOR (?:UPDATE|SHARE)/);
+      expect(lock?.[0], `${helper} takes ${lock?.[0]} inside ${name}'s claim transaction`).toBeUndefined();
+      queue.push(...calledIn(helperBody));
+    }
+    // Not vacuous: the functions the claim is known to hand its `tx` to are read.
+    expect(Array.from(reached)).toEqual(expect.arrayContaining([...known]));
+  });
+
   it("uses immutable sorted lodge keys and one lodge-narrowed selector for approval row locks and update", () => {
     const text = source("src/lib/bed-allocation-approval.ts");
     const selector = between(
@@ -633,7 +697,7 @@ describe("bed allocation lock topology", () => {
    * thing that says so (#2672).
    *
    * Merge's partner-share lodge derivation
-   * (`partnerShareGuestRowLodgeIds` in `bed-allocation-lifecycle.ts`) reads
+   * (`partnerShareGuestRowLodgeIds` in `partner-share-sweep-locks.ts`) reads
    * `BookingGuest.memberId` and takes the booking's lodge key. Its completeness
    * argument has three legs; two are schema-enforced (`BedAllocation.bookingGuestId`
    * is a NOT NULL FK, `Booking.lodgeId`/`LodgeRoom.lodgeId` are NOT NULL) and the

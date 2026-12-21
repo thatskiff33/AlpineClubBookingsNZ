@@ -90,10 +90,10 @@ The same file carries `function:` entries for the function-length ratchet
 judges files (the figure below is illustrative):
 
 ```markdown
-function: src/lib/booking-cancel.ts#performBookingCancellation
-lines: 2114
-reason: the guard belongs inside the claim it protects until #4516 splits the
-  cancellation into its phases.
+function: src/lib/bed-allocation-lifecycle.ts#autoAllocateMissingBedNights
+lines: 760
+reason: the guard belongs inside the planner pass it protects until the
+  planner is split into its phases.
 ```
 
 - `function:` — `<path>#<name>`, the name as `pnpm run quality:budget` prints it:

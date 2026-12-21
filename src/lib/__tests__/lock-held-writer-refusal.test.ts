@@ -9,9 +9,9 @@ import { deleteBedAllocationBedWithLocksHeld, updateBedAllocationBedWithLocksHel
 import {
   reconcileBedAllocationsForBookingWithGlobalLockHeld,
   reconcileBedAllocationsForBookingWithLodgeLockHeld,
-  sweepFuturePartnerSharedAllocationsWithLocksHeld,
-  sweepUnbackedFutureSharedDoublesWithLocksHeld,
 } from "@/lib/bed-allocation-lifecycle";
+import { sweepFuturePartnerSharedAllocationsWithLocksHeld } from "@/lib/partner-share-sweep";
+import { sweepUnbackedFutureSharedDoublesWithLocksHeld } from "@/lib/partner-share-unbacked-sweep";
 import {
   deleteBedAllocationWithLocksHeld,
   manuallyAllocateBedForNightsWithLocksHeld,

@@ -145,7 +145,7 @@ describe("evaluateFunctionLengthRatchet — moves and renames", () => {
   });
 
   it("follows a long function moved to its own module, so the move is not refused as new", () => {
-    // The partner-sweep move #4927 plans is this shape.
+    // The partner-sweep move in #4927 was this shape.
     const repo = newRepo();
     repo.write("src/lifecycle.ts", fn("reconcile", 3), fn("sweep", 40));
     const base = repo.commit("base");

@@ -51,7 +51,7 @@ const SRC_DIR = path.join(process.cwd(), "src");
  * A site is identified by the SYMBOL that contains it plus an ordinal, never by
  * its file or its line:
  *
- *     performBookingCancellation#3
+ *     respondToBookingRequestQuote#3
  *
  * A structural split moves a function to another module with its name and its
  * body intact, so that identity — and the reason attached to it — moves with the
@@ -421,29 +421,34 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
       "#3528 (INV-ADDPAY-040): retiring an additional-payment request is a settlement-money transition that must exclude the counterparts that settle or supersede the same ask - the capture webhook, the #3340 supersede mint, the manual mark-paid settle and the cancel path's own intent failing - and the fenced updateMany on the exact retired values is the claim. The Stripe cancel runs BEFORE the transaction, so the key is never held across a provider call.",
     invariant: "INV-LOCK-001",
   },
+  // #4927: the four cancellation claims below were `performBookingCancellation#1`
+  // to `#4`. The split gave each claim its own function in the same file, so
+  // each is now that function's first site. Same four transactions in the same
+  // source order, each with the reason it already carried; nothing was merged,
+  // dropped or re-tiered.
   {
-    site: "performBookingCancellation#1",
+    site: "cancelUnpaidBooking#1",
     tier: "GLOBAL",
     reason:
       "Cancel of an accepted-quote booking shares this key with the accept path, so exactly one wins: the loser observes a non-cancellable status at the under-lock re-read or a zero-count claim and runs no side effect.",
     invariant: "INV-LOCK-002",
   },
   {
-    site: "performBookingCancellation#2",
+    site: "cancelPendingBooking#1",
     tier: "GLOBAL",
     reason:
-      "#1547: the never-captured branch claims CANCELLED under the key capture and settlement also take, so a cancel can never interleave a capture of the same booking after the SetupIntent teardown.",
+      "#1547: the PENDING branch claims CANCELLED under the key capture and settlement also take, so a cancel can never interleave a capture of the same booking after the SetupIntent teardown.",
     invariant: "INV-LOCK-002",
   },
   {
-    site: "performBookingCancellation#3",
+    site: "cancelUncapturedPaidBooking#1",
     tier: "GLOBAL",
     reason:
       "This branch restores applied credit inside the claim, and restoreCreditFromBooking has no internal replay guard — the global key plus the atomic status flip is what makes the restore exactly-once against a concurrent capture or inbound Xero reconcile.",
     invariant: "INV-LOCK-002",
   },
   {
-    site: "performBookingCancellation#4",
+    site: "claimPaidCancellation#1",
     tier: "GLOBAL",
     reason:
       "#1164/D7: the paid-tier cancellation claim sits in the same cohort as capture and the inbound Xero reconcile, and its status flip is this branch's exactly-once guarantee for the guardless credit restore.",
@@ -1275,7 +1280,7 @@ const SCOPED_ADVISORY_LOCK_INVENTORY: Record<string, number> = {
   // re-points partner links AND reads them to decide which future shared
   // doubles step 3b deletes. All three added tiers come from helpers that own
   // their own raw sites
-  // (adult-member-hosting-policy-set.ts, bed-allocation-lifecycle.ts +
+  // (adult-member-hosting-policy-set.ts, partner-share-sweep-locks.ts +
   // lodge-capacity-lock.ts, member-partner-lock.ts) — merge mints no new key of
   // its own. Merge therefore has no raw scoped site of its own. This order
   // serialises policy enumeration before relation moves,

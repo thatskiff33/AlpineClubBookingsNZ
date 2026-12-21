@@ -11,6 +11,7 @@ import {
   ManualRefundTaskStatus,
   type Prisma,
 } from "@prisma/client";
+import type { CancelRefundMethod } from "@/lib/cancel-refund-method";
 
 /**
  * Which paid-path branch a cancellation takes — decided ONCE, inside the claim,
@@ -22,7 +23,7 @@ export type PaidCancellationBranch = "manual" | "credit" | "card" | "none";
 
 export function paidCancellationBranch(params: {
   manualDisposition: boolean;
-  refundMethod: "card" | "credit";
+  refundMethod: CancelRefundMethod;
   refundAmountCents: number;
 }): PaidCancellationBranch {
   if (params.refundAmountCents <= 0) return "none";
@@ -98,7 +99,7 @@ export async function writePaidCancellationEvent(
      * refundable base - so a financial review completed after this cancel
      * re-tiers exactly what was tiered, rather than guessing from the branch.
      */
-    tier: { refundMethod: "card" | "credit"; refundableBaseCents: number };
+    tier: { refundMethod: CancelRefundMethod; refundableBaseCents: number };
     /** #4097 (`INV-PAY-129`): the card's part and the two parts its plan could not carry, for the narrative. */
     cardShortfall?: { cardCents: number; bankCents: number; checkCents: number };
   }

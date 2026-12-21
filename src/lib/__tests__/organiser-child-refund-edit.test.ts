@@ -12,7 +12,7 @@ import {
   calculateModificationSettlementOptions,
   organiserChildChargeRefusal,
 } from "@/lib/booking-modify-settlement";
-import { paymentEligibleForPaidCancelPath, queryPaymentCaptureEvidence } from "@/lib/booking-cancel";
+import { paymentEligibleForPaidCancelPath, queryPaymentCaptureEvidence } from "@/lib/paid-cancel-capture-evidence";
 import { ORGANISER_CHILD_CHARGE_REFUSAL } from "@/lib/group-organiser-paid";
 import { GROUP_CANCEL_IN_PROGRESS_PRICE_MESSAGE, organiserBankChildPriceChangeRefusal } from "@/lib/group-cancel-in-progress";
 import { ORGANISER_COMBINED_INVOICE_MISSING_MESSAGE, organiserCombinedInvoiceRefusal } from "@/lib/organiser-billing";

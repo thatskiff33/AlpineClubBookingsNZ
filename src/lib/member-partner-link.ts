@@ -11,12 +11,12 @@ import {
   sendAdminPartnerShareSweptAlert,
 } from "@/lib/email";
 import {
-  acquireFuturePartnerSharedAllocationLocks,
   describePartnerSharedSweepReason,
   partnerShareSweepNights,
   sweepFuturePartnerSharedAllocationsWithLocksHeld,
   type SweptPartnerSharedAllocation,
-} from "@/lib/bed-allocation-lifecycle";
+} from "@/lib/partner-share-sweep";
+import { acquireFuturePartnerSharedAllocationLocks } from "@/lib/partner-share-sweep-locks";
 import { acquireMemberPartnerLinkLocks } from "@/lib/member-partner-lock";
 import { clubTodayDateOnlyInstant } from "@/lib/club-time/server";
 import {

@@ -68,7 +68,7 @@ vi.mock("@/lib/cancellation", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/cancellation")),
   loadCancellationPolicy: async () => mocks.policy,
 }));
-vi.mock("@/lib/booking-cancel", () => ({
+vi.mock("@/lib/paid-cancel-capture-evidence", () => ({
   paymentEligibleForPaidCancelPath: async () => true,
   queryPaymentCaptureEvidence: async () => true,
 }));

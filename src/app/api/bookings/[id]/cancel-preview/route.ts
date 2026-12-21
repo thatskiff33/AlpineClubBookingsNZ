@@ -8,7 +8,7 @@ import { effectiveOrganiserPaidChangeFeeCents, readOrganiserExtraState } from "@
 import { loadCancellationPolicy } from "@/lib/cancellation";
 import { calculateCancellationPreview } from "@/lib/policies/booking-route-decisions";
 import { clubTime } from "@/lib/club-time/server";
-import { paymentEligibleForPaidCancelPath, queryPaymentCaptureEvidence } from "@/lib/booking-cancel";
+import { paymentEligibleForPaidCancelPath, queryPaymentCaptureEvidence } from "@/lib/paid-cancel-capture-evidence";
 import { bookingReducedThroughCreditGiveBack } from "@/lib/booking-credit-give-back-marker";
 import { cancelTieredAppliedCreditCents } from "@/lib/booking-payment-state";
 import { deriveBookingAppliedCreditCents } from "@/lib/member-credit";

@@ -23,6 +23,7 @@ import {
   type CancellationRule,
 } from "@/lib/cancellation";
 import { cancellationKeptCents } from "@/lib/cancellation-kept";
+import type { CancelRefundMethod } from "@/lib/cancel-refund-method";
 
 // The kept formula lives in a Prisma-free module (#3854) so the census can use
 // it; re-exported here for readers already holding this module.
@@ -102,7 +103,7 @@ export function paidCancellationMoney({
   restoresToMemberLedger: boolean;
   days: number;
   policy: CancellationRule[];
-  refundMethod: "card" | "credit";
+  refundMethod: CancelRefundMethod;
   /** `bookingReducedThroughCreditGiveBack`: whether the credit base is capped (`INV-PAY-115`). */
   capAppliedCredit: boolean;
 }): PaidCancellationMoney {

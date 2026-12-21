@@ -356,7 +356,7 @@ export const RELEASE_ADMIN_CAPACITY_HOLD_UPDATE = {
  * through the audited exclusive-hold route.
  *
  * Mirrors the capacity-hold sibling: pure field clearing. Where the transition
- * runs with an audit context (the `booking-cancel.ts` cancellation audit funnel)
+ * runs with an audit context (the `booking-cancel-audit.ts` cancellation audit funnel)
  * a `booking.exclusiveHold.released` entry is recorded when a hold was actually
  * released; the bulk/fragment cron and group-cancel transitions have no
  * per-booking audit context, so — exactly as the capacity-hold release does

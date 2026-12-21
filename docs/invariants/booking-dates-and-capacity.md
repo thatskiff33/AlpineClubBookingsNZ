@@ -1117,7 +1117,8 @@ owner decisions on #3820):
   or account-deletion anonymisation), or correcting an ADULT to a minor/N-A
   tier acquires `acquireFuturePartnerSharedAllocationLocks` and runs
   `sweepFuturePartnerSharedAllocationsWithLocksHeld`
-  (`bed-allocation-lifecycle.ts`) in the SAME transaction as the breaking
+  (`partner-share-sweep.ts`; the lock prefix is `partner-share-sweep-locks.ts`)
+  in the SAME transaction as the breaking
   event: the pair's future (tonight onwards, NZ date-only) second-occupant
   rows are deleted back to the awaiting-allocation queue — never the primary,
   so the sweep cannot orphan anyone and needs no promotion pass — with a
@@ -1137,7 +1138,7 @@ validity-driven form (#2595).** Merge COLLAPSES two identities:
 `applyMoves` re-points `BookingGuest.memberId` onto the master while leaving
 every bed allocation where it was. Neither #1756 scope
 fits, so merge runs `sweepUnbackedFutureSharedDoublesWithLocksHeld`
-(`bed-allocation-lifecycle.ts`): for the `[master, loser]` scope it re-derives
+(`partner-share-unbacked-sweep.ts`): for the `[master, loser]` scope it re-derives
 each candidate future bed-night's actual two occupants and re-asks
 `mayShareDoubleBedWith` whether they may still
 share, sweeping ONLY the bed-nights that fail — only the `isSecondOccupant` row,

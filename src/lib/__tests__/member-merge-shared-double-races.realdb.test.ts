@@ -186,8 +186,8 @@ let runAutoBedAllocation: typeof import("@/lib/bed-allocation-auto-allocate")["r
 let manuallyAllocateBed: typeof import("@/lib/bed-allocation-manual-writes")["manuallyAllocateBed"];
 let adminShiftBookingDates: typeof import("@/lib/booking-date-modification-service")["adminShiftBookingDates"];
 let reconcileBedAllocationsForBooking: typeof import("@/lib/bed-allocation-lifecycle")["reconcileBedAllocationsForBooking"];
-let acquireMemberMergePartnerSharedLodgeLocks: typeof import("@/lib/bed-allocation-lifecycle")["acquireMemberMergePartnerSharedLodgeLocks"];
-let sweepUnbackedFutureSharedDoublesWithLocksHeld: typeof import("@/lib/bed-allocation-lifecycle")["sweepUnbackedFutureSharedDoublesWithLocksHeld"];
+let acquireMemberMergePartnerSharedLodgeLocks: typeof import("@/lib/partner-share-sweep-locks")["acquireMemberMergePartnerSharedLodgeLocks"];
+let sweepUnbackedFutureSharedDoublesWithLocksHeld: typeof import("@/lib/partner-share-unbacked-sweep")["sweepUnbackedFutureSharedDoublesWithLocksHeld"];
 let lockHolderClient: PrismaClient;
 let observerClient: PrismaClient;
 
@@ -1098,11 +1098,15 @@ describe("member-merge shared-double race DB safety guard (#2595)", () => {
       ({ adminShiftBookingDates } = await import(
         "@/lib/booking-date-modification-service"
       ));
-      ({
-        acquireMemberMergePartnerSharedLodgeLocks,
-        reconcileBedAllocationsForBooking,
-        sweepUnbackedFutureSharedDoublesWithLocksHeld,
-      } = await import("@/lib/bed-allocation-lifecycle"));
+      ({ reconcileBedAllocationsForBooking } = await import(
+        "@/lib/bed-allocation-lifecycle"
+      ));
+      ({ acquireMemberMergePartnerSharedLodgeLocks } = await import(
+        "@/lib/partner-share-sweep-locks"
+      ));
+      ({ sweepUnbackedFutureSharedDoublesWithLocksHeld } = await import(
+        "@/lib/partner-share-unbacked-sweep"
+      ));
 
       const [{ PrismaClient: SeparatePrismaClient }, { createPrismaPgAdapter }] =
         await Promise.all([

@@ -12,6 +12,9 @@ import { PaymentSource } from "@prisma/client";
 
 export type ForcedCancelRefundMethod = "credit" | "organiser_card" | "organiser_by_hand" | null;
 
+/** A cancellation's refund method: to the card, or held as account credit. */
+export type CancelRefundMethod = "card" | "credit";
+
 /**
  * #3653: `paidByOrganiserCard` is the joiner's booking the group organiser paid
  * for by card (`group-organiser-paid.ts`). Its refund goes back to the
@@ -56,8 +59,8 @@ export function cancelRefundDisposition(params: {
   /** #4911: an OPEN or LOST dispute holds this payment's captures (`disputedCaptureCents` above zero). */
   disputed: boolean;
   /** The method the member chose, where nothing forces one. */
-  requested: "card" | "credit";
-}): { forced: ForcedCancelRefundMethod; refundMethod: "card" | "credit"; manualDisposition: boolean } {
+  requested: CancelRefundMethod;
+}): { forced: ForcedCancelRefundMethod; refundMethod: CancelRefundMethod; manualDisposition: boolean } {
   const organiserByBank = !params.organiserCard && params.organiserByBank;
   const forced = forcedCancelRefundMethod(params.paymentSource, params.organiserCard, organiserByBank);
   // #4911: a disputed refund is tiered as every hand-back of the member's own money is, on the credit tier.

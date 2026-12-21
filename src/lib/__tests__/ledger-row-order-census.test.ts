@@ -180,9 +180,9 @@ const UNPROVEN_FIRST_READS: Record<string, string> = {
 const EXISTENCE_READS: Record<string, string> = {
   "src/lib/organiser-extra-receipt.ts > syncOrganiserExtraInvoiceCash > primary":
     "#4299: tests !primary to write the combined share's row once, before any extra-invoice cash; no row id is consumed.",
-  "src/lib/booking-cancel.ts > paymentEligibleForPaidCancelPath > capturedTransaction":
+  "src/lib/paid-cancel-capture-evidence.ts > paymentEligibleForPaidCancelPath > capturedTransaction":
     "returns Boolean(capturedTransaction) to choose the paid cancellation path; no row id is consumed.",
-  "src/lib/booking-cancel.ts > queryPaymentCaptureEvidence > capturedTransaction":
+  "src/lib/paid-cancel-capture-evidence.ts > queryPaymentCaptureEvidence > capturedTransaction":
     "passes Boolean(capturedTransaction) to paymentShowsCaptureEvidence; no row id is consumed.",
   "src/lib/manual-booking-payment-state.ts > getBookingManualPaymentState > [stampedTransaction, activeLink, mintOperation]":
     "uses stampedTransaction only in Boolean(stampedTransaction || activeLink || mintOperation) for the Xero block.",
@@ -469,7 +469,9 @@ describe("every capture-ledger read is ordered by the ledger's order, or declare
     ).toEqual(
       expect.arrayContaining([
         "src/lib/payment-transactions.ts > loadPaymentWithTransactions",
-        "src/lib/booking-cancel.ts > performBookingCancellation",
+        // #4927: the cancel's fold read moved, with the paid claim it sits in, from
+        // `performBookingCancellation` into `claimPaidCancellation`. Same read, same order.
+        "src/lib/booking-cancel.ts > claimPaidCancellation",
         "src/lib/additional-ask-reduction.ts > readUnpaidPriceAsk",
       ]),
     );

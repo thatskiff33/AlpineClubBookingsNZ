@@ -14,6 +14,7 @@ import { parseEditFinancialReviewContext } from "@/lib/edit-financial-review-con
 import { deriveBookingAppliedCreditCents } from "@/lib/member-credit";
 import { bookingReducedThroughCreditGiveBack } from "@/lib/booking-credit-give-back-marker";
 import { paidCancellationMoney } from "@/lib/paid-cancellation-money";
+import type { CancelRefundMethod } from "@/lib/cancel-refund-method";
 import { CLAIMABLE_PAYMENT_RECOVERY_STATUSES, NON_TERMINAL_PAYMENT_RECOVERY_STATUSES } from "@/lib/payment-recovery";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
 import { clubCalendarDateOf, type ClubTimeZone } from "@/lib/club-time";
@@ -129,7 +130,7 @@ export function shareSlices({
 export function cancellationTierOf(
   days: number,
   policy: CancellationRule[],
-  refundMethod: "card" | "credit",
+  refundMethod: CancelRefundMethod,
   capAppliedCredit: boolean,
 ): (baseCents: number, appliedCents: number) => { captureCents: number; creditCents: number } {
   return (baseCents, appliedCents) => {
@@ -154,7 +155,7 @@ export function cancellationTierOf(
 export function cancellationReturnOf(
   days: number,
   policy: CancellationRule[],
-  refundMethod: "card" | "credit",
+  refundMethod: CancelRefundMethod,
   capAppliedCredit: boolean,
 ): (cardBaseCents: number, appliedCents: number) => number {
   const tierOf = cancellationTierOf(days, policy, refundMethod, capAppliedCredit);

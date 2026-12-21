@@ -28,7 +28,9 @@ type Entry =
   | { class: "not a debt"; reason: string };
 
 const SITES: Record<string, Entry> = {
-  "src/lib/booking-cancel.ts|performBookingCancellation|create|1": { class: "posts R05", reason: "a cash or bank cancellation's hand-back" },
+  // #4927: this create and its `postHandBackObligation` moved together out of `performBookingCancellation` into
+  // `writePaidCancellationRoute`, which the paid claim calls inside its transaction. Still one site, still posts R05.
+  "src/lib/booking-cancel.ts|writePaidCancellationRoute|create|1": { class: "posts R05", reason: "a cash or bank cancellation's hand-back" },
   "src/lib/cancel-card-refund-shortfall.ts|raiseCardShortfallPart|createMany|1": { class: "posts R05", reason: "a card refund shortfall's bank part or part to check" },
   "src/lib/edit-refund-hand-back.ts|raiseEditRefundHandBackIfOwed|createMany|1": { class: "posts R05", reason: "an edit's refund paid back by hand" },
   "src/lib/edit-refund-hand-back.ts|raiseRefundRequestHandBack|createMany|1": { class: "posts R05", reason: "an approved refund request's bank part, its concession against goodwill" },

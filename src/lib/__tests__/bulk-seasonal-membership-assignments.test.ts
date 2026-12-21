@@ -22,9 +22,11 @@ const mockSweep = vi.fn().mockResolvedValue([]);
 const mockAcquireFuturePartnerSharedAllocationLocks = vi
   .fn()
   .mockResolvedValue(undefined);
-vi.mock("@/lib/bed-allocation-lifecycle", () => ({
+vi.mock("@/lib/partner-share-sweep-locks", () => ({
   acquireFuturePartnerSharedAllocationLocks: (...args: unknown[]) =>
     mockAcquireFuturePartnerSharedAllocationLocks(...args),
+}));
+vi.mock("@/lib/partner-share-sweep", () => ({
   sweepFuturePartnerSharedAllocationsWithLocksHeld: (...args: unknown[]) =>
     mockSweep(...args),
   describePartnerSharedSweepReason: vi.fn(() => "age tier changed"),
