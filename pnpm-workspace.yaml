@@ -58,6 +58,7 @@ overrides:
   typed-rest-client>qs: ^6.16.1
   "minimatch@>=7.0.0 <11.0.8": ^11.0.9
   "cross-spawn@>=7.0.0 <7.1.0": ^7.1.0
+  prisma>mysql2: ^3.25.0
   "@prisma/config>effect": ^3.22.1
 
 # Dependencies allowed to run install scripts, pinned to the exact version that
