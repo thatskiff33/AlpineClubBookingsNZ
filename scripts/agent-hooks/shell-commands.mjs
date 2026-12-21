@@ -661,8 +661,8 @@ function normalise(rawWords, out, depth) {
     } else if (Object.hasOwn(WRAPPER_VALUED_OPTIONS, program)) {
       let next = skipOptions(words, 1, WRAPPER_VALUED_OPTIONS[program], WRAPPER_ATTACHED_VALUE_OPTIONS[program]);
       if (program === "env" && words[next] === "-") next += 1;
-      // env takes any word holding `=` as an assignment, whatever its name: `a-b=1`.
-      if (program === "env") while (words[next]?.includes("=")) next += 1;
+      // env and sudo take any word holding `=` as an assignment, whatever its name: `a-b=1`.
+      if (program === "env" || program === "sudo") while (words[next]?.includes("=")) next += 1;
       if (program === "timeout") next += 1;
       // xargs appends words from its input, which the hook never sees.
       words = program === "xargs" ? [...words.slice(next), UNREAD] : words.slice(next);
