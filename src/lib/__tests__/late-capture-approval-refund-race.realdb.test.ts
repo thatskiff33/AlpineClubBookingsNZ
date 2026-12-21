@@ -13,6 +13,13 @@
  * approval must read the refund and refuse - the task stays OPEN, no debt, no
  * Stripe call. A control approves the same capture with nothing racing it.
  *
+ * ALP-1047 (`INV-PAY-150`): the same plan leaves alone what another door's open
+ * card refund row still owes on the capture's charge. A refund appeal approved
+ * through the real admin route plans newest charge first, onto the late
+ * capture, and its Stripe call is held: the approval must refuse for now, and
+ * once that refund is recorded refuse as it does for any recorded refund. A
+ * control holds an appeal planned on the booking's other charge instead.
+ *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
  * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions
  * (#1881), which imports this file so CI reaches it; it owns and cleans its own
@@ -25,12 +32,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
+import { doorCardRefundRace } from "./support/door-card-refund-race";
 import { resetStripeRaceHooks, stripeRaceHooks } from "./support/stripe-race-double";
 
 /** The one shared double: the LAST file to register a factory wins, so every realdb file registers this same one. */
 vi.mock("@/lib/stripe", async (importOriginal) =>
   (await import("./support/stripe-race-double")).stripeRaceDouble(await importOriginal()),
 );
+vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -52,6 +61,7 @@ const LATE_CENTS = 8_000;
 const LOCK_POLL_TIMEOUT_MS = 5_000;
 
 let prisma: PrismaClient;
+const { refundGates, fileAppeal, putApproval, refundsOwed } = doorCardRefundRace(() => prisma, "race-4824-", "ALP-1047 appeal");
 let webhookClient: PrismaClient;
 let observerClient: PrismaClient;
 let CLUB_FORMAT_TEST: (typeof import("@/lib/__tests__/support/club-format-fixture"))["CLUB_FORMAT_TEST"];
@@ -65,6 +75,7 @@ let recordStripeRefundsAgainstTransaction: (typeof import("@/lib/payment-transac
     async function deleteBookingRows() {
       await prisma.auditLog.deleteMany({ where: { OR: [{ targetId: BOOKING_ID }, { entityId: TASK_ID }] } });
       await prisma.bookingEvent.deleteMany({ where: { bookingId: BOOKING_ID } });
+      await prisma.refundRequest.deleteMany({ where: { bookingId: BOOKING_ID } });
       await prisma.xeroSyncOperation.deleteMany({ where: { localId: { in: [PAYMENT_ID, BOOKING_ID, TASK_ID, LATE_TX_ID] } } });
       // #4627: the doors post journal batches bridged to these lines; release them first.
       await releaseBookingJournalForTeardown(prisma, [BOOKING_ID]);
@@ -193,6 +204,7 @@ let recordStripeRefundsAgainstTransaction: (typeof import("@/lib/payment-transac
           },
         });
       }
+      await prisma.member.update({ where: { id: OFFICER_ID }, data: { canLogin: true, accessRoles: { create: { role: "ADMIN" } } } });
       await prisma.lodge.create({ data: { id: LODGE_ID, name: "Race 4824 Lodge", slug: "race-4824" } });
     });
 
@@ -285,6 +297,123 @@ let recordStripeRefundsAgainstTransaction: (typeof import("@/lib/payment-transac
         expect.objectContaining({ amountCents: LATE_CENTS, allocationPlan: [expect.objectContaining({ paymentTransactionId: LATE_TX_ID, amountCents: LATE_CENTS })] }),
       ]);
       expect(await prisma.manualRefundTask.findUniqueOrThrow({ where: { id: TASK_ID } })).toMatchObject({ status: "COMPLETED" });
+    });
+
+    describe("behind another door's refund still owed on the capture's charge (ALP-1047)", () => {
+      /** Stripe's refund calls gated per key (`refundGates`), with every key asked for kept in order. */
+      function gatedStripe() {
+        const gates = refundGates();
+        const answer = stripeRaceHooks.refund!;
+        const askedKeys: string[] = [];
+        stripeRaceHooks.refund = async (args) => {
+          askedKeys.push(args.idempotencyKey ?? "");
+          return answer(args);
+        };
+        return { gates, askedKeys };
+      }
+
+      /**
+       * An officer approves a refund appeal of `cents` on the cancelled booking through the real admin route. Its
+       * row and newest-first plan commit, and its Stripe call is held: the refund is owed, not yet sent.
+       */
+      async function appealApprovedAndUnsent(gates: ReturnType<typeof refundGates>, cents: number) {
+        const appeal = await fileAppeal(BOOKING_ID, "a", cents);
+        const held = gates.hold(appeal);
+        const answered = putApproval(appeal, cents);
+        await Promise.race([
+          held.reached,
+          answered.then((answer) => {
+            throw new Error(`the appeal's approval never reached Stripe: ${JSON.stringify(answer)}`);
+          }),
+        ]);
+        const row = await prisma.paymentRecoveryOperation.findFirstOrThrow({
+          where: { bookingId: BOOKING_ID, idempotencyKey: { contains: appeal } },
+          select: { status: true, amountCents: true, allocationPlan: true },
+        });
+        return { held, answered, row };
+      }
+
+      const lateCharge = () => prisma.paymentTransaction.findUniqueOrThrow({ where: { id: LATE_TX_ID }, select: { refundedAmountCents: true } });
+      const task = () => prisma.manualRefundTask.findUniqueOrThrow({ where: { id: TASK_ID }, select: { status: true, completedAt: true } });
+
+      // MUTATION (ALP-1047): drop the shared hold-back read from `planLateCaptureApprovalRefund` and both cases fail -
+      // the approval completes, freezes its own slice over the cents the appeal's row owes on the capture's charge
+      // and asks Stripe for them a second time.
+      it.each([
+        ["all of the capture", LATE_CENTS],
+        ["part of the capture, leaving less than the task asks", 3_000],
+      ])("an appeal's unsent refund of %s is left alone: the approval refuses for now, and after it lands refuses as refunded", async (_label, appealCents) => {
+        const { gates, askedKeys } = gatedStripe();
+        const appeal = await appealApprovedAndUnsent(gates, appealCents);
+        try {
+          // The appeal's plan is the newest charge first: the late capture's own.
+          expect(appeal.row).toMatchObject({ status: "PENDING", amountCents: appealCents, allocationPlan: [expect.objectContaining({ paymentTransactionId: LATE_TX_ID, amountCents: appealCents })] });
+
+          await expect(approve()).rejects.toMatchObject({ status: 409, message: expect.stringContaining("has not finished") });
+          // Refused before the claim: the item is still OPEN, nothing is owed for it and Stripe was asked for nothing.
+          expect(await task()).toEqual({ status: "OPEN", completedAt: null });
+          expect(await approvalDebts()).toEqual([]);
+          expect(askedKeys.filter((key) => key.includes(LATE_INTENT))).toEqual([]);
+
+          appeal.held.release();
+          expect((await appeal.answered).status).toBe(200);
+          // The appeal's cents went back once, from the charge its plan named.
+          expect((await lateCharge()).refundedAmountCents).toBe(appealCents);
+          expect(await prisma.paymentRefund.findMany({ where: { paymentId: PAYMENT_ID }, select: { paymentTransactionId: true, amountCents: true } })).toEqual([
+            { paymentTransactionId: LATE_TX_ID, amountCents: appealCents },
+          ]);
+          expect(await refundsOwed(BOOKING_ID)).toBe(0);
+
+          // The retry reads the refund now recorded on the capture: the standing refusal, for a treasurer to dismiss on.
+          await expect(approve()).rejects.toMatchObject({ status: 409, message: expect.stringContaining("already been refunded") });
+          expect(await task()).toEqual({ status: "OPEN", completedAt: null });
+          expect(await approvalDebts()).toEqual([]);
+          expect(askedKeys.filter((key) => key.includes(LATE_INTENT))).toEqual([]);
+        } finally {
+          // A failed case must not leave its held call for the next one.
+          appeal.held.release();
+          await appeal.answered.catch(() => undefined);
+        }
+      });
+
+      it("control: an appeal's unsent refund planned on another charge does not hold the approval back", async () => {
+        // The appeal is approved before the late capture arrives, so its plan names the booking's first charge.
+        await prisma.manualRefundTask.deleteMany({ where: { id: TASK_ID } });
+        await prisma.paymentTransaction.deleteMany({ where: { id: LATE_TX_ID } });
+        await prisma.payment.update({ where: { id: PAYMENT_ID }, data: { amountCents: PRIMARY_CENTS } });
+        const { gates, askedKeys } = gatedStripe();
+        const appeal = await appealApprovedAndUnsent(gates, 3_000);
+        expect(appeal.row).toMatchObject({ status: "PENDING", allocationPlan: [expect.objectContaining({ paymentTransactionId: PRIMARY_TX_ID, amountCents: 3_000 })] });
+        // Then the capture lands and is held for a treasurer, as `beforeEach` seeds it.
+        await prisma.payment.update({ where: { id: PAYMENT_ID }, data: { amountCents: PRIMARY_CENTS + LATE_CENTS } });
+        await prisma.paymentTransaction.create({
+          data: { id: LATE_TX_ID, paymentId: PAYMENT_ID, kind: "ADDITIONAL", source: "STRIPE", stripePaymentIntentId: LATE_INTENT, amountCents: LATE_CENTS, status: "SUCCEEDED" },
+        });
+        await prisma.manualRefundTask.create({
+          data: {
+            id: TASK_ID, bookingId: BOOKING_ID, paymentId: PAYMENT_ID, kind: "DELETED_BOOKING_LATE_CAPTURE", status: "OPEN",
+            lateCaptureApprovalIntentId: LATE_INTENT, amountCents: LATE_CENTS, raisedAmountCents: LATE_CENTS,
+            reason: `The booking's change payment ${LATE_INTENT} was captured after the booking was cancelled (race proof).`,
+          },
+        });
+
+        const result = await approve();
+
+        expect(result.settlementRoute).toMatchObject({ kind: "late-capture-refund", paymentIntentId: LATE_INTENT });
+        expect(await task()).toMatchObject({ status: "COMPLETED" });
+        expect(await approvalDebts()).toEqual([
+          expect.objectContaining({ amountCents: LATE_CENTS, allocationPlan: [expect.objectContaining({ paymentTransactionId: LATE_TX_ID, amountCents: LATE_CENTS })] }),
+        ]);
+        expect(askedKeys.filter((key) => key.includes(LATE_INTENT))).toHaveLength(1);
+        expect((await lateCharge()).refundedAmountCents).toBe(LATE_CENTS);
+
+        appeal.held.release();
+        expect((await appeal.answered).status).toBe(200);
+        // Each refund went back once, from the charge its own plan named.
+        expect((await prisma.paymentTransaction.findUniqueOrThrow({ where: { id: PRIMARY_TX_ID } })).refundedAmountCents).toBe(3_000);
+        expect((await lateCharge()).refundedAmountCents).toBe(LATE_CENTS);
+        expect(await refundsOwed(BOOKING_ID)).toBe(0);
+      });
     });
 
     // MUTATION (#4824): read the capture before the Payment row again and both cases fail - the approval plans the
