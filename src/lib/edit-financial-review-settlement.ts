@@ -196,7 +196,7 @@ export type EditReviewSettlementRoute =
       /** #4097 (`INV-PAY-129`): a card refund shortfall settles on its non-card charges first; its refusal names dismissing.
        * #4154 (`INV-PAY-135`): a capacity race's, on the race's own charge only, with its own refusal.
        * ALP-1033: a member cancel's leaves alone the cash open card refund rows owe (`leavesOwedCardCash`). */
-      cardShortfall?: { preferTransactionIds: string[]; onlyTransactionIds?: string[]; nothingToAllocateMessage?: string; leavesOwedCardCash?: true };
+      cardShortfall?: NonNullable<Awaited<ReturnType<typeof cardShortfallSettlement>>>;
     }
   | {
       kind: "account-credit";
