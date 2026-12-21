@@ -1415,7 +1415,7 @@ sign-in actions and pages that require a session off limits:
 | Page | Says `noindex` | Crawler may fetch | Why |
 | --- | --- | --- | --- |
 | `/reset-password?token=…` | Yes | Yes | The form spends the token only when it is submitted. |
-| `/pay/<token>` | Yes | Yes | Starting payment takes a click. The GET under `/api/` marks a link used only if the booking is already paid or completed. |
+| `/pay/<token>` | Yes | Yes | On the plain emailed link, starting payment takes a click. The GET under `/api/` marks a link used only if the booking is already paid or completed. |
 | `/family-invite/<token>` | Yes | Yes | The signed-out view shows the invited email address. Opening the link does not claim the invitation. |
 | `/chores/<token>` | Yes | Yes | The guest roster is read-only. Fetching it lets crawlers see `noindex`. |
 | `/membership-cancellation/<token>`, `/nominations/<token>` | Yes | **No** | Signed-out visitors get a login redirect, not the page with `noindex`. |
@@ -1424,6 +1424,12 @@ sign-in actions and pages that require a session off limits:
 | `/verify-email?token=…`, `/confirm-email-change?token=…` | Yes | **No** | The page's script goes straight to a GET under `/api/auth/` that spends the token, with no click. A crawler that runs scripts would have only `Disallow: /api/` between it and the token. |
 | `/booking-requests/respond/<token>`, `/school-bookings/confirm/<token>`, `/lodge-maintenance/<token>`, `/join/verify/<token>` | Yes | Yes | Loading the page only reads; a button does the rest. |
 | `/booking-requests/verify/<token>` | Yes | Yes | Open since ALP-1031, although its script calls a GET under `/api/` that marks the request verified. `Disallow: /api/` is the only guard. |
+
+The emailed payment link has no Stripe return parameters. A URL with a
+`payment_intent` and a `redirect_status` of `succeeded` or `processing` can
+trigger a payment check on load. If the booking is not already paid, that
+check can POST to the payment-intent API and create an intent without a click.
+`Disallow: /api/` covers that request, not the return page.
 
 `src/app/__tests__/robots.test.ts` reads every page and layout under `src/app`
 and fails when a page that says `noindex` is disallowed, unless it requires
@@ -1441,8 +1447,9 @@ passing it is not proof that a page spends nothing.
 `TOKEN_LINK_PATHS` in `src/lib/email-token-links.ts`. Only the signed calendar
 file under `/api/booking-calendar/` is not a page. For each page and `/register`,
 the test checks the page first, then its layouts from nearest to outermost.
-The first `robots` declaration must say `noindex`: a nearer declaration
-replaces the whole setting rather than adding to it.
+The first `robots` declaration must say `noindex, nofollow` for all crawlers:
+a nearer declaration replaces the whole setting rather than adding to it.
+The test rejects dynamic or indirect metadata it cannot verify.
 
 Disallowed links can still appear as bare addresses. Email verification and
 email change tokens are single-use and expire (`EMAIL_VERIFICATION_TTL_MS`
