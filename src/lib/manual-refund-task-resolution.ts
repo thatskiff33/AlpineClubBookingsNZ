@@ -363,9 +363,7 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
           : {}),
       },
     });
-    if (claimed.count === 0) {
-      throw new ManualBookingPaymentError(TASK_CHANGED_WHILE_CLOSING_MESSAGE, 409);
-    }
+    if (claimed.count === 0) throw new ManualBookingPaymentError(TASK_CHANGED_WHILE_CLOSING_MESSAGE, 409);
     await recordHandBackDismissal(tx, journal, { task, dismissal: journalDismissal, actingMemberId }); // #4516 (owner, 15 Nov 2026), #5355: with the claim, so a lost claim leaves the debt
     let handBackFunding: readonly string[] = [];
     if (settlement && settlementRoute) {
