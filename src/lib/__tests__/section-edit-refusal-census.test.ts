@@ -108,10 +108,14 @@ describe("section-edit refusal census (#5347)", () => {
   it("retains the global ban and hook rules even outside admin", () => {
     expect(scan(refusal, outside)).toEqual([]);
     expect(scan("throw new ForbiddenSaveError()", outside)[0].strict).toBe(true);
-    const sites = scan(`import {useSectionEditState as edit} from 'hook'; edit(); ${refusal}
-      apiRefusalFromResponse(res); setError(ADMIN_FORBIDDEN_SAVE_REASON)`, outside);
+    const hookCard = `import {useSectionEditState as edit} from 'hook'; edit(); ${refusal}
+      apiRefusalFromResponse(res); setError(ADMIN_FORBIDDEN_SAVE_REASON)`;
+    const sites = scan(hookCard, outside);
     expect(sites.map(site => site.rule)).toEqual(["status", "generic", "reason"]);
     expect(differences(sites, { [outside]: sites.map(site => site.key) })).toHaveLength(6);
+    // Under an admin root the admin rules read the card too: each site is still reported once, strictly.
+    expect(scan(hookCard).map(site => [site.rule, site.strict]))
+      .toEqual([["status", true], ["generic", true], ["reason", true]]);
   });
 
   it.each([
@@ -170,6 +174,7 @@ describe("section-edit refusal census (#5347)", () => {
     ["raw", "const { error: text } = await res.json(); if (!res.ok) throw new Error(text)"],
     ["raw", "const data = await res.json(); if (!res.ok) { if (err.code === CODE) setError(data.error) }"],
     ["raw", "const data = await res.json(); if (!res.ok) { if (data.ok) setError(data.error) }"],
+    ["raw", "const data = await res.json(); if (!res.ok) throw new Error(data.keptPending ? copy : data.error)"],
   ])("rejects %s wording: %s", (rule, text) => {
     expect(scan(text)).toMatchObject([{ rule }]);
   });
