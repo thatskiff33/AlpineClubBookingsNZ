@@ -99,6 +99,6 @@ describe("a cancellation's card shortfall waits on a still-owed rest of its card
   it("the rest of another door's row (an appeal's) is not the cancel's card part: the settle goes ahead", async () => {
     const appeal = op("op-appeal", "refund_request_refund_req-1", { status: "SUCCEEDED", attempts: 1 });
     const rest = op("op-rest", "card_refund_still_owed_rec-1", dead);
-    await expect(settle(store([appeal, rest], [closed("rec-1", "op-appeal")]))).resolves.toEqual({ preferTransactionIds: [], leavesOwedCardCash: true }); // ALP-1033: and its allocation leaves that rest's cash alone
+    await expect(settle(store([appeal, rest], [closed("rec-1", "op-appeal")]))).resolves.toEqual({ preferTransactionIds: [] }); // ALP-1033: and its allocation leaves that rest's cash alone (any answer but null does)
   });
 });

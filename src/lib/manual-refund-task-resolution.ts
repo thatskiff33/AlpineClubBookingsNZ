@@ -386,7 +386,7 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
         if (settlementRoute.kind === "local-allocation" && settlementRoute.refundCents > 0) {
           // #4872: after the credit give-back (member ledger first); also covers a card-shortfall check part's fall-through.
           await lockPaymentForRefundedTotal(tx, settlementRoute.paymentId);
-          heldBack = await readHandBackAllocationHeldBack(tx, settlementRoute.paymentId, settlementRoute.cardShortfall?.leavesOwedCardCash === true); // ALP-1033 (`INV-PAY-129`): a cancel's shortfall part also leaves owed card cash alone
+          heldBack = await readHandBackAllocationHeldBack(tx, settlementRoute.paymentId, Boolean(settlementRoute.cardShortfall)); // ALP-1033, ALP-1047 (`INV-PAY-129`): every card shortfall part also leaves owed card cash alone
           handBackFunding = (await applyLocalRefundAllocation({ // #4516 (M4d): the receipts it consumed fund the R14
             paymentId: settlementRoute.paymentId,
             amountCents: settlementRoute.refundCents, ...(noCardRefundWillPost && !settlementRoute.cardShortfall ? { preferNonCardCharges: true } : {}), // #5290 (PR #5650 review)

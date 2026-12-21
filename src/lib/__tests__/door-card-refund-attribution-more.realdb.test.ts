@@ -479,7 +479,7 @@ async function capacityRaceDoor(): Promise<{ bookingId: string; door: Door & { c
     // The cancel's refund is sized on cash that still counts the duplicate (ALP-1035's kind of gap), so a price rise
     // never paid leaves its plan short by cash the duplicate's refund owes. That shortfall is a part to check
     // (`INV-PAY-129`), and paying the part leaves the owed cash alone as the plan did.
-    // MUTATION: drop `leavesOwedCardCash` from the part's settlement and the part is paid out of the duplicate charge.
+    // MUTATION: pass `false` as `readHandBackAllocationHeldBack`'s last argument in the completion and the part is paid out of the duplicate charge.
     it("a cancellation's shortfall part raised past that cash is not paid out of it", async () => {
       const { cancelCardShortfallOccurrenceKey } = await import("@/lib/manual-refund-task-settlement-rules");
       const { CARD_SHORTFALL_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE, CARD_SHORTFALL_CHECK_NOTHING_TO_ALLOCATE_MESSAGE } = await import("@/lib/cancel-card-refund-shortfall-settle");

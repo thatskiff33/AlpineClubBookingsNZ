@@ -814,7 +814,8 @@ let CLUB_FORMAT_TEST: (typeof import("@/lib/__tests__/support/club-format-fixtur
      * financial review's own enqueue, as there; after the race refunds, the charge holds nothing another plan could
      * take, and a refund of its own that Stripe fails later is the race's own refusal (`cardShortfallSettlement`).
      *
-     * MUTATION: drop `leavesOwedCardCash` from the race's settlement and the first two cases complete over the owed cents.
+     * MUTATION: have the completion read the hand-back's hold-back without owed card cash for a race's part
+     * (`readHandBackAllocationHeldBack`'s last argument) and the first two cases complete over the owed cents.
      */
     describe("ALP-1047: paying the race's part leaves alone what another open card refund row owes on its charge", () => {
       const OWED_CENTS = 5_000;

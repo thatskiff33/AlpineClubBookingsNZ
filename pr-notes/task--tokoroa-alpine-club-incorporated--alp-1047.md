@@ -23,8 +23,9 @@ None
 - Immutable pre-lock key source and mutable under-lock re-read: The payment id comes from the booking, task or intent read before the lock; every figure a plan uses (open card refund rows, recorded refunds, each charge's refunded total, the superseded hold-back, the race's own capture row by intent) is read after the Payment row is held.
 - Status-guarded claim and proof that a lost claim runs no side effect: Unchanged claims. The late capture's new 409 throws before the task's OPEN claim, so the task stays OPEN, no debt row is written and Stripe is not asked. The race part's new 409 throws inside the completion's transaction after its guarded correction, and the rollback undoes the correction too (pinned by `capacity-race-refund-shortfall-task.realdb.test.ts`). The race's plan change keeps its status-guarded booking claim, its pre-persisted recovery row and its Stripe key unchanged.
 - Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: Last ten merged PRs on the touched writers: #5949 (ALP-1033), #5939 (ALP-1024), #5927 (ALP-968), #5918 (ALP-1012), #5905 (ALP-980), #5858 (ALP-941), #5788 (ALP-886), #5738 (ALP-778), #5650 (ALP-726), #5545 (ALP-639).
-  #5949 and #5939 added `readCardPlanHeldBack` and `leavesOwedCardCash`; this branch reuses both and adds no second
-  reader. None of the ten assumes a race, late-capture or race-part plan ignores open card refund rows. Open pull
+  #5949 and #5939 added `readCardPlanHeldBack` and the shortfall part's `leavesOwedCardCash` flag; this branch reuses
+  the reader, adds no second one, and drops the flag (every shortfall part now leaves owed card cash alone). None of
+  the ten assumes a race, late-capture or race-part plan ignores open card refund rows. Open pull
   requests were not read: the sandbox has no GitHub access; the task group's shared log shows ALP-1048 in backlog and
   no other active lane on these files. Evidence on real PostgreSQL: `late-capture-approval-refund-race.realdb.test.ts`,
   `third-duplicate-capture.realdb.test.ts`, `door-card-refund-attribution-more.realdb.test.ts` and
@@ -57,7 +58,8 @@ None
    first-settle can plan. Test: `door-card-refund-attribution-more.realdb.test.ts`, the ALP-1047 block.
 4. The race's part: reproduced on the same seeded owed row. Red `d09edba3a2`, fix `7313ad2606`. Its allocation read
    the superseded hold-back alone and completed over the other row's owed cents, with and without the guarded
-   correction. It now returns `leavesOwedCardCash` with `onlyTransactionIds`. Test:
+   correction. Every card shortfall part's completion now reads the owed cash (the `leavesOwedCardCash` flag, true
+   for every part once the race's was, is gone, so no part can leave it out). Test:
    `capacity-race-refund-shortfall-task.realdb.test.ts`, the ALP-1047 block (other-charge control included).
 
 ## Review

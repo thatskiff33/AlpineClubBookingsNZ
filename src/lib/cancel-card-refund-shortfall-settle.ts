@@ -150,7 +150,11 @@ function cardRefundRefusal(
   return says.stillRefunding;
 }
 
-/** Null for any other task; for a shortfall, its settlement's preferred charges, or the refusal. */
+/**
+ * Null for any other task; for a shortfall, its settlement's preferred charges, or the refusal.
+ * ALP-1033, ALP-1047: any answer but null also has the completion leave alone the cash other open card refund rows owe
+ * (`readHandBackAllocationHeldBack`), as the plan that raised the part did; no part opts out.
+ */
 export async function cardShortfallSettlement(
   task: { id: string; kind: string | null; occurrenceKey: string | null; bookingId: string; paymentId: string | null; booking: { memberId: string | null } },
   store: Prisma.TransactionClient,
@@ -160,7 +164,7 @@ export async function cardShortfallSettlement(
    * invoice its note would credit (#4154 review M1, M4); a race without them refuses as Stripe unread.
    */
   completion: { amountCents: number; actingMemberId: string | null; format: ClubFormat; capacityRace?: { stripe: CapacityRaceStripeRefunded | null; invoiced: boolean } },
-): Promise<{ preferTransactionIds: string[]; onlyTransactionIds?: string[]; nothingToAllocateMessage?: string; leavesOwedCardCash?: true } | null> {
+): Promise<{ preferTransactionIds: string[]; onlyTransactionIds?: string[]; nothingToAllocateMessage?: string } | null> {
   const part = cancelCardShortfallPart(task);
   if (part === null || task.paymentId === null) return null;
   await lockPaymentForRefundedTotal(store, task.paymentId);
@@ -215,8 +219,7 @@ export async function cardShortfallSettlement(
       format: completion.format,
     });
     // Round 3 (1): the allocator's backstop refusal says what the correction found about Xero notes, too.
-    // ALP-1047: the race's plan fell short past the cash other open card refund rows owe on its charge, so its part leaves that cash alone too.
-    return { preferTransactionIds: [chargeId], onlyTransactionIds: [chargeId], leavesOwedCardCash: true, nothingToAllocateMessage: capacityRaceNothingToAllocateMessage(xero) };
+    return { preferTransactionIds: [chargeId], onlyTransactionIds: [chargeId], nothingToAllocateMessage: capacityRaceNothingToAllocateMessage(xero) };
   }
   // A part to check settles only on what the bank-transfer part leaves (coordinator, PR #4122).
   // #4872: the completion passes the superseded-capture hold-back into the allocation, so after
@@ -228,6 +231,5 @@ export async function cardShortfallSettlement(
     });
     if (bank?.status === ManualRefundTaskStatus.OPEN) throw new ManualBookingPaymentError(CARD_SHORTFALL_BANK_PART_FIRST_MESSAGE, 409);
   }
-  // ALP-1033: the cancel's plan fell short past the cash other open card refund rows owe, so its parts leave that cash alone too.
-  return { preferTransactionIds: (await nonCardCapturedCharges(store, task.paymentId)).map((row) => row.id), leavesOwedCardCash: true, ...(part === "check" ? { nothingToAllocateMessage: CARD_SHORTFALL_CHECK_NOTHING_TO_ALLOCATE_MESSAGE } : {}) };
+  return { preferTransactionIds: (await nonCardCapturedCharges(store, task.paymentId)).map((row) => row.id), ...(part === "check" ? { nothingToAllocateMessage: CARD_SHORTFALL_CHECK_NOTHING_TO_ALLOCATE_MESSAGE } : {}) };
 }
