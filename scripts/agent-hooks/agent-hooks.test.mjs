@@ -620,6 +620,7 @@ describe("a command inside shell text the splitter used to lose (ALP-1046)", () 
   const forms = {
     "an env assignment whose name is not a shell name": ["env a-b=1 CMD", "env -i a.b=1 C=2 CMD"],
     // Bash reports "not a valid identifier" and runs the command.
+    "an assignment sudo passes whose name is not a shell name": ["sudo a-b=1 CMD", "sudo -u x a-b=1 CMD", "sudo -- a-b=1 CMD"],
     "a subscripted assignment before the command": ["A[0]=1 CMD", "a[x]=1 CMD", "a[$i]=1 CMD", "a[0]+=1 B=2 CMD"],
     "a wrapper or shell after pnpm exec": [
       "pnpm exec env CMD",
