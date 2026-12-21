@@ -24,7 +24,7 @@ import { lockBookingOwnerCreditLedger, requireMemberCreditRecipient } from "@/li
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { enqueueEditFinancialReviewRefundRecovery } from "@/lib/payment-recovery";
 import { applyLocalRefundAllocation, lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
-import { readHandBackAllocationHeldBack } from "@/lib/card-plan-held-back";
+import { owedHeldCentsOn, readHandBackAllocationHeldBack } from "@/lib/card-plan-held-back";
 import { readCapacityRaceStripeRefundedForTask } from "@/lib/capacity-race-refunded-total-correction";
 // A settlement write's refusal, as the operator reads it (#3827 split it out).
 import { settlementWriteRefusal } from "@/lib/manual-refund-task-settlement-refusal";
@@ -442,7 +442,7 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
           });
         }
       } catch (error) {
-        throw settlementWriteRefusal(error, settlementRoute, heldBack?.superseded.totalCents ?? 0, heldBack?.owedHeldCents ?? 0);
+        throw settlementWriteRefusal(error, settlementRoute, heldBack?.superseded.totalCents ?? 0, heldBack ? owedHeldCentsOn(heldBack, settlementRoute?.cardShortfall?.onlyTransactionIds) : 0); // ALP-1047 review: owed where the allocation may take it
       }
       // #3599: the money the club handed back by hand, on the booking ledger.
       if (isBankTransferHandBackRoute(settlementRoute) && settlementRoute.refundCents > 0) {

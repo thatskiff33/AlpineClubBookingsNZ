@@ -126,6 +126,20 @@ export function cardPlanHeldBack(input: {
   return { superseded, byTransaction, owedHeldCents: Math.max(0, heldCents - superseded.totalCents) };
 }
 
+/**
+ * ALP-1047 review (money): the cash open card refund rows owe on the charges an allocation may take, for its refusal.
+ * Scoped like the allocation (`onlyTransactionIds`, a capacity race's part) so cash owed on another charge is never
+ * named as what stands in the way; with no scope it is the whole payment's `owedHeldCents`. Pure.
+ */
+export function owedHeldCentsOn(heldBack: CardPlanHeldBack, onlyTransactionIds?: readonly string[]): number {
+  if (!onlyTransactionIds) return heldBack.owedHeldCents;
+  let cents = 0;
+  for (const id of new Set(onlyTransactionIds)) {
+    cents += Math.max(0, (heldBack.byTransaction.get(id) ?? 0) - (heldBack.superseded.byTransaction.get(id) ?? 0));
+  }
+  return cents;
+}
+
 /** Parts a caller already read, used in place of a fresh read (`readCardPlanHeldBackParts`). */
 type CardPlanHeldBackSizedOn = { superseded?: CardPlanHeldBack["superseded"]; charges?: readonly CardPlanCharge[] };
 

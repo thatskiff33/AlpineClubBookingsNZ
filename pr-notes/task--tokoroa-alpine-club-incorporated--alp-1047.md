@@ -95,3 +95,12 @@ conclusions:
      refusal is now `SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE`; cash owed by open refund rows keeps the treasurer
      sentence. `late-capture-approval-refusal-cause.test.ts` pins both, and its first case fails with the superseded
      branch switched off (the mutation check); `late-capture-approval-refund-race.realdb.test.ts` still passes.
+  3. A card shortfall part's refusal read the whole payment's owed cash, but a capacity race's part is allocated on
+     its own charge alone, so the refusal could blame a refund owed on another charge. It now reads only the cash
+     owed on the charges the allocation may take (`owedHeldCentsOn` in `card-plan-held-back.ts`, one source; unscoped
+     it is the whole payment's figure). `card-shortfall-owed-cash-refusal.test.ts` pins it and fails with the scope
+     ignored (the mutation check). No PostgreSQL reproduction: the race's own preflight
+     (`capacity-race-refunded-total-correction.ts`) checks the charge's headroom first, so the allocation is short on
+     the race's charge only when a replaced capture's refund holds that charge, which no fixture here builds. A first
+     attempt with a synced dashboard refund was refused earlier by the "Stripe shows more refunded" check, as it
+     should be. `capacity-race-refund-shortfall-task.realdb.test.ts` still passes.
