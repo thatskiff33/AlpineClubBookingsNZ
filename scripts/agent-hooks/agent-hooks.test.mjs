@@ -627,6 +627,11 @@ describe("a command inside shell text the splitter used to lose (ALP-1046)", () 
       "pnpm exec bash -c 'CMD'",
       "pnpm exec -- CMD",
       "pnpm -C tools exec nohup timeout -s TERM 5 CMD",
+      // Whatever value pnpm's own options take before `exec`.
+      "pnpm --workspace-concurrency 2 exec CMD",
+      "pnpm --use-node-version 20 exec CMD",
+      "pnpm --test-pattern x exec CMD",
+      "pnpm -rF web exec CMD",
     ],
     "a {name} redirection before the command": ["{fd}>/dev/null CMD", "{log}>>out.txt CMD", "{fd}>&- CMD"],
     "a function body": [
@@ -792,6 +797,10 @@ describe("a command inside shell text the splitter used to lose (ALP-1046)", () 
       expect(ruleFor(spelling.replace("CMD", "git status"))).toBeNull();
     },
   );
+
+  it.each(["pnpm --workspace-concurrency 2 dlx x", "pnpm -rF web dlx x"])("finds pnpm's dlx past its options' values: %j", (command) => {
+    expect(ruleFor(command)).toBe("download-runner");
+  });
 
   it("refuses a pnpm shell-mode script the shell fills in", () => {
     expect(ruleFor('pnpm -c exec "$x"')).toBe("unreadable-shell-script");
