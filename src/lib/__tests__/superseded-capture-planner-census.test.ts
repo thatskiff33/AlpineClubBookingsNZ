@@ -86,7 +86,7 @@ const NAMED_SLICE_DOORS: NamedSliceDoor[] = [
       "duplicate capture's (judgeCaptureOnPaidBooking, the exemption above)",
   },
   { file: "src/app/api/admin/refund-requests/[id]/route.ts", fn: "PUT", readsOwedCash: true },
-  { file: "src/lib/booking-cancel.ts", fn: "performBookingCancellation", readsOwedCash: true },
+  { file: "src/lib/booking-cancel.ts", fn: "settleCard", readsOwedCash: false, sendsPlanOf: { file: "src/lib/booking-cancel.ts", fn: "claimPaidCancellation" } },
   { file: "src/lib/booking-modification-settlement.ts", fn: "executeBookingModificationRefund", readsOwedCash: false, sendsPlanOf: { file: "src/lib/booking-modification-settlement.ts", fn: "reserveBookingModificationCardRefund" } },
   { file: "src/lib/edit-financial-review-card-refund.ts", fn: "executeEditReviewCardRefund", readsOwedCash: false, sendsPlanOf: { file: "src/lib/edit-financial-review-card-plan.ts", fn: "planEditReviewCardRefund" } },
   { file: "src/lib/payment-recovery.ts", fn: "processBookingModificationRefundOperation", readsOwedCash: true },
