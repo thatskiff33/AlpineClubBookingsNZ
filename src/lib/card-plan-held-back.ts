@@ -35,9 +35,12 @@ export type CardPlanCharge = Parameters<typeof planCardRefundFromLedger>[0][numb
  * - (review F2) each open plan-less row, placed where the runner will derive
  *   it: the shared newest-first planner, as `payment-recovery.ts` sizes a
  *   missing plan, after the superseded hold-back and (money re-review R1)
- *   what the stored-plan rows owe - once those send, their charges hold that
- *   much less, so the derived plan lands past them; each row placed holds
- *   back its cents from the next, as its made refund will.
+ *   what the stored-plan rows owe - if those send first, their charges hold
+ *   that much less, so the derived plan lands past them. A row the runner
+ *   derives earlier lands on their charges instead, never on cents this plan
+ *   leaves to the appeal (money re-review at 387914671a; the runner's own
+ *   derivation is ALP-1033's). Each row placed holds back its cents from the
+ *   next, as its made refund will.
  * A slice naming no charge of the payment holds nothing.
  */
 export function cardPlanHeldBackByTransaction(input: {
