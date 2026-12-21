@@ -525,167 +525,7 @@ async function performBookingCancellation(
   if (NO_PAYMENT_CANCELLABLE_STATUSES.includes(booking.status)) return cancelUnpaidBooking(ctx);
 
   // Handle PENDING bookings (no payment taken yet)
-  if (booking.status === "PENDING") {
-    if (booking.payment?.stripeSetupIntentId) {
-      try {
-        await cancelSetupIntentIfCancellable(booking.payment.stripeSetupIntentId);
-      } catch (err) {
-        logger.error(
-          { err, bookingId, setupIntentId: booking.payment.stripeSetupIntentId },
-          "Failed to cancel Stripe SetupIntent for cancelled pending booking"
-        );
-      }
-    }
-
-    // ── #1547: status-guarded claim-first under the booking advisory lock ──
-    const claim = await prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-      const fresh = await tx.booking.findUnique({
-        where: { id: bookingId },
-        include: {
-      payment: true, member: true,
-      // #3369: the owner may be an Organisation; bookingOwner() reads both.
-      organisation: { select: { name: true, email: true } },
-    },
-      });
-      // A capture (markBookingPaymentSucceeded pays PENDING bookings) or a
-      // concurrent cancel can transition the row before the lock is taken; the
-      // loser must not clobber it. Closes the "PENDING branch is UNLOCKED, no
-      // status re-guard" caveat documented in the #1406 comment.
-      if (!fresh || fresh.status !== "PENDING") {
-        return { claimed: false as const };
-      }
-      if (fresh.lodgeId) await acquireLodgeCapacityLock(tx, fresh.lodgeId);
-      // #3792 (INV-LOCK-002): the member credit-ledger key before the Payment row
-      // write, the order the inbound credit-note sync takes them in. #3369: no member, no key.
-      const pendingCreditLedgerMemberId = bookingOwner(fresh).memberId;
-      if (pendingCreditLedgerMemberId) await lockMemberCreditLedger(pendingCreditLedgerMemberId, tx);
-      if (fresh.payment) {
-        await tx.payment.update({
-          where: { id: fresh.payment.id },
-          data: { stripeSetupIntentId: null },
-        });
-      }
-      // Status-guarded release (#1881): flip only while still PENDING. Also
-      // release the exclusive whole-lodge hold (#1911) alongside the admin
-      // capacity hold so a cancelled PENDING booking never leaves a stale hold.
-      const released = await tx.booking.updateMany({
-        where: { id: bookingId, status: BookingStatus.PENDING },
-        data: {
-          status: "CANCELLED",
-          ...RELEASE_ADMIN_CAPACITY_HOLD_UPDATE,
-          ...RELEASE_WHOLE_LODGE_HOLD_UPDATE,
-        },
-      });
-      if (released.count === 0) {
-        return { claimed: false as const };
-      }
-      await reconcileCancelledBookingBedAllocations(fresh, tx);
-      await cleanupPromoRedemption(tx, bookingId);
-      await revokePaymentLinksForBooking(bookingId, tx);
-      // No-op today (credit is only applied at PAYMENT_PENDING create) — kept
-      // so "every cancel branch restores applied credit" is an auditable
-      // invariant (#1547). restoreCreditFromBooking has no internal replay
-      // guard; this claim's atomic status flip is its exactly-once guarantee.
-      // #3369: an organisation-owned booking has no member ledger, so there
-      // is nothing to restore. Zero is the fact, not a fallback -- credit can
-      // only have been applied from a member's own account in the first place.
-      const restoreMemberId = bookingOwner(fresh).memberId;
-      const creditRestoredCents = restoreMemberId
-        ? await restoreCreditFromBooking(restoreMemberId, bookingId, tx, undefined, undefined, journal)
-        : 0;
-      // #3611: nothing kept, so only the stay is reversed (if confirmed on the ledger).
-      await postCancellationLedgerLines({ store: tx, journal, bookingId, lodgeId: fresh.lodgeId, keptCents: 0, site: "booking-cancel:pending" });
-      // #2576 §6. Cancellation is the first change class the owner names, and it
-      // is the one that removes attendance outright: cancelling the booking a
-      // qualifying adult member is staying on can leave ANOTHER booking on the same
-      // account without cover for the exact nights its non-member guests are there.
-      // Reconciling inside the claim transaction is what makes the refusal real —
-      // the throw rolls the cancellation back, so a member cannot strand their own
-      // other booking, while an officer's cancellation is allowed and escalated to
-      // an urgent compliance incident instead (§7, §8). Also clears this booking's
-      // own hosting review, since a cancelled stay has no hazard.
-      await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth,
-        ...hostingCoverageActorOptions({
-          // #3232: a cancellation removes a stay rather than moving it, so the
-          // dependent fan-out has no second window to look at.
-          vacatedRange: null,
-          actorRole: sessionUserRole,
-          hasBookingsEditAccess,
-          actorMemberId: sessionUserId,
-          ...(hostingCoverageOverride ? { override: hostingCoverageOverride } : {}),
-        }),
-      });
-
-      return { claimed: true as const, fresh, creditRestoredCents };
-    }, LOCK1_HOLDER_TRANSACTION_BUDGET);
-
-    if (!claim.claimed) {
-      return {
-        status: 409,
-        error:
-          "This booking was concurrently paid or cancelled and can no longer be cancelled",
-      };
-    }
-
-    const { fresh, creditRestoredCents } = claim;
-
-    logBookingCancellationAudit({
-      booking: fresh,
-      bookingId,
-      sessionUserId,
-      details: "Pending booking cancelled, no payment taken",
-      ipAddress,
-      metadata: {
-        paymentTaken: false,
-        setupIntentCancelled: Boolean(fresh.payment?.stripeSetupIntentId),
-        creditRestoredCents,
-        ...notifyAuditFields,
-      },
-    });
-
-    await recordBookingEvent({
-      bookingId,
-      type: BookingEventType.CANCELLED,
-      actorMemberId: sessionUserId,
-      reason: appendReturnedCreditSentence(
-        "Cancelled before payment. No payment was taken.",
-        creditRestoredCents,
-        format,
-      ),
-    });
-
-    if (notifyMember) {
-      sendBookingCancelledEmail(
-        { bookingId: fresh.id, recipientMemberId: bookingOwner(fresh).memberId },
-        bookingOwner(fresh).member.email,
-        bookingOwner(fresh).member.firstName,
-        fresh.checkIn,
-        fresh.checkOut,
-        0,
-        format,
-        "card",
-        creditRestoredCents,
-        fresh.lodgeId
-      ).catch((err) => logger.error({ err, bookingId }, "Failed to send cancellation email"));
-    }
-
-    // Trigger waitlist processing for freed dates
-    processWaitlistForDates({ checkIn: fresh.checkIn, checkOut: fresh.checkOut, lodgeId: fresh.lodgeId }, format)
-      .catch((err) => logger.error({ err, bookingId }, "Failed to process waitlist after pending cancellation"));
-
-    return {
-      status: 200,
-      data: {
-        success: true,
-        refundAmountCents: 0,
-        refundPercentage: 0,
-        refundMethod: "card",
-        creditRestoredCents: creditRestoredCents || undefined,
-        message: "Pending booking cancelled. No payment was taken.",
-      },
-    };
-  }
+  if (booking.status === "PENDING") return cancelPendingBooking(ctx);
 
   // #1491 (owner decision, Option 1): a genuinely CAPTURED
   // PARTIALLY_REFUNDED payment takes the paid path below — the member gets
@@ -2635,6 +2475,173 @@ async function cancelUnpaidBooking(ctx: CancellationContext): Promise<CancelBook
       message: wasAwaitingReview
         ? "Booking awaiting review cancelled successfully"
         : "Waitlisted booking cancelled successfully",
+    },
+  };
+}
+
+/** The PENDING branch: no payment taken yet. The SetupIntent is cancelled before the claim. */
+async function cancelPendingBooking(ctx: CancellationContext): Promise<CancelBookingResponse> {
+  const {
+    yearEndMonth, bookingId, sessionUserId, sessionUserRole, ipAddress, format, hasBookingsEditAccess,
+    notifyMember, hostingCoverageOverride, notifyAuditFields, journal, booking,
+  } = ctx;
+  if (booking.payment?.stripeSetupIntentId) {
+    try {
+      await cancelSetupIntentIfCancellable(booking.payment.stripeSetupIntentId);
+    } catch (err) {
+      logger.error(
+        { err, bookingId, setupIntentId: booking.payment.stripeSetupIntentId },
+        "Failed to cancel Stripe SetupIntent for cancelled pending booking"
+      );
+    }
+  }
+
+  // ── #1547: status-guarded claim-first under the booking advisory lock ──
+  const claim = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+    const fresh = await tx.booking.findUnique({
+      where: { id: bookingId },
+      include: {
+    payment: true, member: true,
+    // #3369: the owner may be an Organisation; bookingOwner() reads both.
+    organisation: { select: { name: true, email: true } },
+  },
+    });
+    // A capture (markBookingPaymentSucceeded pays PENDING bookings) or a
+    // concurrent cancel can transition the row before the lock is taken; the
+    // loser must not clobber it. Closes the "PENDING branch is UNLOCKED, no
+    // status re-guard" caveat documented in the #1406 comment.
+    if (!fresh || fresh.status !== "PENDING") {
+      return { claimed: false as const };
+    }
+    if (fresh.lodgeId) await acquireLodgeCapacityLock(tx, fresh.lodgeId);
+    // #3792 (INV-LOCK-002): the member credit-ledger key before the Payment row
+    // write, the order the inbound credit-note sync takes them in. #3369: no member, no key.
+    const pendingCreditLedgerMemberId = bookingOwner(fresh).memberId;
+    if (pendingCreditLedgerMemberId) await lockMemberCreditLedger(pendingCreditLedgerMemberId, tx);
+    if (fresh.payment) {
+      await tx.payment.update({
+        where: { id: fresh.payment.id },
+        data: { stripeSetupIntentId: null },
+      });
+    }
+    // Status-guarded release (#1881): flip only while still PENDING. Also
+    // release the exclusive whole-lodge hold (#1911) alongside the admin
+    // capacity hold so a cancelled PENDING booking never leaves a stale hold.
+    const released = await tx.booking.updateMany({
+      where: { id: bookingId, status: BookingStatus.PENDING },
+      data: {
+        status: "CANCELLED",
+        ...RELEASE_ADMIN_CAPACITY_HOLD_UPDATE,
+        ...RELEASE_WHOLE_LODGE_HOLD_UPDATE,
+      },
+    });
+    if (released.count === 0) {
+      return { claimed: false as const };
+    }
+    await reconcileCancelledBookingBedAllocations(fresh, tx);
+    await cleanupPromoRedemption(tx, bookingId);
+    await revokePaymentLinksForBooking(bookingId, tx);
+    // No-op today (credit is only applied at PAYMENT_PENDING create) — kept
+    // so "every cancel branch restores applied credit" is an auditable
+    // invariant (#1547). restoreCreditFromBooking has no internal replay
+    // guard; this claim's atomic status flip is its exactly-once guarantee.
+    // #3369: an organisation-owned booking has no member ledger, so there
+    // is nothing to restore. Zero is the fact, not a fallback -- credit can
+    // only have been applied from a member's own account in the first place.
+    const restoreMemberId = bookingOwner(fresh).memberId;
+    const creditRestoredCents = restoreMemberId
+      ? await restoreCreditFromBooking(restoreMemberId, bookingId, tx, undefined, undefined, journal)
+      : 0;
+    // #3611: nothing kept, so only the stay is reversed (if confirmed on the ledger).
+    await postCancellationLedgerLines({ store: tx, journal, bookingId, lodgeId: fresh.lodgeId, keptCents: 0, site: "booking-cancel:pending" });
+    // #2576 §6. Cancellation is the first change class the owner names, and it
+    // is the one that removes attendance outright: cancelling the booking a
+    // qualifying adult member is staying on can leave ANOTHER booking on the same
+    // account without cover for the exact nights its non-member guests are there.
+    // Reconciling inside the claim transaction is what makes the refusal real —
+    // the throw rolls the cancellation back, so a member cannot strand their own
+    // other booking, while an officer's cancellation is allowed and escalated to
+    // an urgent compliance incident instead (§7, §8). Also clears this booking's
+    // own hosting review, since a cancelled stay has no hazard.
+    await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth,
+      ...hostingCoverageActorOptions({
+        // #3232: a cancellation removes a stay rather than moving it, so the
+        // dependent fan-out has no second window to look at.
+        vacatedRange: null,
+        actorRole: sessionUserRole,
+        hasBookingsEditAccess,
+        actorMemberId: sessionUserId,
+        ...(hostingCoverageOverride ? { override: hostingCoverageOverride } : {}),
+      }),
+    });
+
+    return { claimed: true as const, fresh, creditRestoredCents };
+  }, LOCK1_HOLDER_TRANSACTION_BUDGET);
+
+  if (!claim.claimed) {
+    return {
+      status: 409,
+      error:
+        "This booking was concurrently paid or cancelled and can no longer be cancelled",
+    };
+  }
+
+  const { fresh, creditRestoredCents } = claim;
+
+  logBookingCancellationAudit({
+    booking: fresh,
+    bookingId,
+    sessionUserId,
+    details: "Pending booking cancelled, no payment taken",
+    ipAddress,
+    metadata: {
+      paymentTaken: false,
+      setupIntentCancelled: Boolean(fresh.payment?.stripeSetupIntentId),
+      creditRestoredCents,
+      ...notifyAuditFields,
+    },
+  });
+
+  await recordBookingEvent({
+    bookingId,
+    type: BookingEventType.CANCELLED,
+    actorMemberId: sessionUserId,
+    reason: appendReturnedCreditSentence(
+      "Cancelled before payment. No payment was taken.",
+      creditRestoredCents,
+      format,
+    ),
+  });
+
+  if (notifyMember) {
+    sendBookingCancelledEmail(
+      { bookingId: fresh.id, recipientMemberId: bookingOwner(fresh).memberId },
+      bookingOwner(fresh).member.email,
+      bookingOwner(fresh).member.firstName,
+      fresh.checkIn,
+      fresh.checkOut,
+      0,
+      format,
+      "card",
+      creditRestoredCents,
+      fresh.lodgeId
+    ).catch((err) => logger.error({ err, bookingId }, "Failed to send cancellation email"));
+  }
+
+  // Trigger waitlist processing for freed dates
+  processWaitlistForDates({ checkIn: fresh.checkIn, checkOut: fresh.checkOut, lodgeId: fresh.lodgeId }, format)
+    .catch((err) => logger.error({ err, bookingId }, "Failed to process waitlist after pending cancellation"));
+
+  return {
+    status: 200,
+    data: {
+      success: true,
+      refundAmountCents: 0,
+      refundPercentage: 0,
+      refundMethod: "card",
+      creditRestoredCents: creditRestoredCents || undefined,
+      message: "Pending booking cancelled. No payment was taken.",
     },
   };
 }
