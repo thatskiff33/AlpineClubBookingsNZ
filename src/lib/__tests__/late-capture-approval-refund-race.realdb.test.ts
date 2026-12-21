@@ -362,7 +362,9 @@ let recordStripeRefundsAgainstTransaction: (typeof import("@/lib/payment-transac
           expect(await prisma.paymentRefund.findMany({ where: { paymentId: PAYMENT_ID }, select: { paymentTransactionId: true, amountCents: true } })).toEqual([
             { paymentTransactionId: LATE_TX_ID, amountCents: appealCents },
           ]);
-          expect(await refundsOwed(BOOKING_ID)).toBe(0);
+          expect(await prisma.paymentRecoveryOperation.findMany({ where: { bookingId: BOOKING_ID }, select: { status: true, amountCents: true } })).toEqual([
+            { status: "SUCCEEDED", amountCents: appealCents },
+          ]);
 
           // The retry reads the refund now recorded on the capture: the standing refusal, for a treasurer to dismiss on.
           await expect(approve()).rejects.toMatchObject({ status: 409, message: expect.stringContaining("already been refunded") });

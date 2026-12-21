@@ -11,6 +11,7 @@ import { closeKeptCaptureReturn, postKeptCapture, postRefundObligation, type Boo
 import { lockKeptCaptureAnchor } from "@/lib/kept-late-capture-change-receipt";
 import { keptCaptureBilledCents } from "@/lib/late-capture-kept-xero";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
+import { readCardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { enqueueLateCaptureApprovalRefundRecovery } from "@/lib/payment-recovery";
 import {
   buildLateCaptureRefundMetadata,
@@ -57,6 +58,9 @@ export const LATE_CAPTURE_APPROVAL_UNREADABLE_MESSAGE =
   "This item no longer matches a captured card payment on the booking, so it cannot be refunded from here. Check the payment in Stripe, then dismiss the item with a note saying what you found.";
 export const LATE_CAPTURE_APPROVAL_ALREADY_REFUNDED_MESSAGE =
   "Part or all of this payment has already been refunded outside this item, so refunding it again from here is refused. Check the payment in Stripe, then dismiss the item with a note saying what you found.";
+/** ALP-1047: not a recorded refund but one still on its way, so the answer is to wait, not to dismiss. */
+export const LATE_CAPTURE_APPROVAL_OWED_TO_ANOTHER_REFUND_MESSAGE =
+  "Another refund on this booking is set to come out of this card payment and has not finished, so refunding it from here is refused for now. Try again once that refund has gone through or been closed.";
 
 /**
  * Decide, BEFORE the completion's claim, exactly what an approval refunds — so a
@@ -71,6 +75,16 @@ export const LATE_CAPTURE_APPROVAL_ALREADY_REFUNDED_MESSAGE =
  * under it cannot move before the claim; read before it, a refund committing in
  * between was planned again. The completion's `prepareLateCaptureDecision`
  * re-takes the row it already holds.
+ *
+ * ALP-1047 (`INV-PAY-150`): and it must fit in what the capture has FREE. An
+ * open card refund row of another door (a refund appeal's newest-first plan
+ * lands on this charge) still owes cents the row counts as held; a slice
+ * frozen over them is the same money asked for twice, and Stripe refuses
+ * whichever arrives second. So the plan reads the one shared hold-back
+ * (`readCardPlanHeldBack`, `INV-SSOT`) under the completion's `lock(1)` and
+ * this Payment row, and refuses before the claim with its own sentence: the
+ * task stays OPEN, nothing is owed for it and nothing is sent. Once that
+ * refund is recorded, the refusal above is the one that answers.
  */
 export async function planLateCaptureApprovalRefund({
   task,
@@ -112,6 +126,10 @@ export async function planLateCaptureApprovalRefund({
       LATE_CAPTURE_APPROVAL_ALREADY_REFUNDED_MESSAGE,
       409,
     );
+  }
+  const heldBack = await readCardPlanHeldBack(store, transaction.paymentId);
+  if (captureRefundState(transaction).heldCents - (heldBack.byTransaction.get(transaction.id) ?? 0) < amountCents) {
+    throw new ManualBookingPaymentError(LATE_CAPTURE_APPROVAL_OWED_TO_ANOTHER_REFUND_MESSAGE, 409);
   }
   // #4103 (`INV-PAY-130`): the webhook's refund of this slice that Stripe refused
   // is cached under its key for 24 hours, so the approval asks on the key
