@@ -18,6 +18,7 @@ import { cancelCardRefundEventReason } from "@/lib/cancel-card-refund-event-reas
 import { bookingCancelRefundStripeKeyPrefix } from "@/lib/card-refund-stripe-key-prefix";
 import {
   type CancellationLedgerSnapshot,
+  type PaidCancellationBranch,
   paidCancellationBranch,
   writePaidCancellationEvent,
 } from "./paid-cancellation-event";
@@ -26,6 +27,7 @@ import {
   BookingEventType,
   BookingStatus,
   ManualRefundTaskKind,
+  type Payment,
   type Prisma,
 } from "@prisma/client";
 import {
@@ -71,7 +73,7 @@ import {
 } from "@/lib/payment-recovery";
 import { paidByOrganiserCard, paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 import { cancellationHandBackReason, disputedCancellationHandBackReason } from "@/lib/manual-refund-task-copy";
-import { paymentDisputedCaptureCents } from "@/lib/stripe-dispute-hold";
+import { paymentDisputedCaptureCents, type HoldingDispute } from "@/lib/stripe-dispute-hold";
 import { runOrganiserChildRefundDebtNow } from "@/lib/organiser-child-refund-executor";
 import {
   findGroupCancellationChildDebt,
@@ -520,9 +522,6 @@ async function performBookingCancellation(
   });
   if ("error" in ctx) return ctx;
   const { booking } = ctx;
-  const {
-    notifyAuditFields, todayAtClub, journal,
-  } = ctx;
   // Bookings awaiting admin review have no payment yet; same no-payment
   // shape as waitlisted/offered. Reuse that path.
   if (NO_PAYMENT_CANCELLABLE_STATUSES.includes(booking.status)) return cancelUnpaidBooking(ctx);
@@ -532,556 +531,13 @@ async function performBookingCancellation(
 
   const plan = await planPaidCancellation(ctx);
   if ("error" in plan) return plan;
-  const { partPayment, paidRefundPathEligible } = plan;
 
   // Handle PAYMENT_PENDING/CONFIRMED/PAID bookings without a payment the
   // paid refund path can claim: never-captured payments (including the
   // folded-mirror shape) and fully-REFUNDED ones (#1473).
-  if (!paidRefundPathEligible) return cancelUncapturedPaidBooking({ ctx, plan });
+  if (!plan.paidRefundPathEligible) return cancelUncapturedPaidBooking({ ctx, plan });
 
-  // #1491 (review): a captured Internet Banking payment has no Stripe intent
-  // to refund — "card" would plan zero Stripe slices yet still record a
-  // REFUNDED event, email "refund processed", and book a Xero cash-refund
-  // credit note for money that never moved. Bank-transfer money always
-  // refunds as account credit, so the method is coerced BEFORE the tier is
-  // computed (credit and card tiers can differ) and everything downstream —
-  // policy math, branches, events, emails, audit — sees one consistent
-  // method. The cancel-preview surface returns both methods' figures, so
-  // preview parity holds. Decided in `cancel-refund-method.ts`; applied in the
-  // claim, off the payment re-read under its row lock (#3793).
-
-  // ── PAID PATH: single-flight claim-first (#1160) ──────────────────
-  //
-  // Phase 1 (tx1) is a DB-only critical section under the global booking
-  // advisory lock. It re-reads the booking under the lock, freezes the refund
-  // plan from that locked read, flips status to CANCELLED, and — atomically
-  // with that flip — writes the refund-allocation + credit ledger entries
-  // (credit path) or the refund-recovery operation with its frozen allocation
-  // plan (card path, F2 #1349). NO Stripe/Xero calls happen inside tx1.
-  //
-  // The atomic status flip is the single-flight CLAIM and the only
-  // idempotency guarantee this path needs. The credit writers
-  // (restoreCreditFromBooking / applyLocalRefundAllocation /
-  // createCancellationCredit) run exactly once per successful claim; a retry
-  // or a concurrent cancel re-reads a non-cancellable/non-paid booking here
-  // (or trips the pre-existing status-400 guard above) and returns 409 without
-  // moving any money. That is why we deliberately do NOT add
-  // description-string idempotency guards to the credit writers: restore and
-  // cancellation-credit both legitimately write
-  // CANCELLATION_REFUND/sourceBookingId for one booking, so no
-  // (sourceBookingId,type) unique key is possible, and a description match
-  // would be fragile in money code.
-  //
-  // #1547: restoreCreditFromBooking is NOT paid-path-only anymore. Every cancel
-  // branch now restores applied credit inside its own lock(1) claim — this paid
-  // path at the cancellation tier (#1164/D7), and the never-captured / PENDING /
-  // no-payment branches above at 100% (nothing was captured). Each claim's
-  // atomic status flip is that branch's exactly-once guarantee for the
-  // (guardless) restore writer.
-  const claim = await prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-
-    const fresh = await tx.booking.findUnique({
-      where: { id: bookingId },
-      // #3793: only the payment's id before its row lock; nothing that decides money.
-      include: { payment: { select: { id: true } }, member: true,
-      // #3369: the owner may be an Organisation; bookingOwner() reads both.
-      organisation: { select: { name: true, email: true } },
-    },
-    });
-
-    // Single-flight gate: the race loser / a retry lands here.
-    if (
-      !fresh ||
-      !isCancellableBookingStatus(fresh.status) ||
-      !fresh.payment
-    ) {
-      return { claimed: false as const };
-    }
-    if (fresh.lodgeId) await acquireLodgeCapacityLock(tx, fresh.lodgeId);
-    // #3792 (INV-LOCK-002): the member credit-ledger key third, before the Payment
-    // row, the order the inbound credit-note sync takes them in. #3369: no member, no key.
-    const paidCreditLedgerMemberId = bookingOwner(fresh).memberId;
-    if (paidCreditLedgerMemberId) await lockMemberCreditLedger(paidCreditLedgerMemberId, tx);
-    // #3793: #3640's Payment row lock, then the re-read the money comes from: a refund
-    // writer takes no advisory lock, so only the id is taken from the read above.
-    await lockPaymentForRefundedTotal(tx, fresh.payment.id);
-    let lockedPayment = await tx.payment.findUnique({ where: { id: fresh.payment.id } });
-    if (!lockedPayment) return { claimed: false as const };
-    // #3643: record the part payment Xero showed as captured money and queue
-    // the unpaid rest's clearing note, exactly once, before eligibility is
-    // re-derived. Anything that moved since the read throws, rolling back.
-    let clearingOperationId: string | null = null;
-    if (partPayment) {
-      const recognised = await recordPartPaymentInClaim(
-        tx,
-        bookingId,
-        lockedPayment.id,
-        partPayment,
-        sessionUserId,
-        journal,
-      );
-      lockedPayment = recognised.payment;
-      clearingOperationId = recognised.clearingOperationId;
-    }
-    // #1491: the same paid-path eligibility as the outer gate, re-derived
-    // under the lock (the outer read is stale by definition here). A
-    // genuinely captured PARTIALLY_REFUNDED payment claims; the folded-mirror
-    // never-captured shape never reaches this transaction (outer gate), and
-    // if racing writes degrade the payment between the reads, refusing the
-    // claim (409) is the safe outcome.
-    const freshPaidPathEligible = await paymentEligibleForPaidCancelPath(
-      { ...fresh, payment: lockedPayment },
-      tx
-    );
-    if (!freshPaidPathEligible) {
-      // #3643 (D7): never commit a recorded receipt on a refused claim.
-      if (partPayment) throw new PartPaymentChangedError();
-      return { claimed: false as const };
-    }
-    const payment = lockedPayment;
-    // #3653 (`INV-PAY-114`): a joiner cancelling a booking the group organiser
-    // paid for by card. Its refund goes back to the ORGANISER's card, out of
-    // the combined payment, with no account-credit option; the policy tiers
-    // what remains after refunds already made AND owed.
-    const organiserCard = paidByOrganiserCard({ ...fresh, payment })
-      ? await organiserChildCancelBasis(tx, fresh, payment)
-      : null;
-    // #3949 (owner decision, 22 Oct 2026): one the organiser paid for by Internet Banking is refunded to the organiser
-    // by bank transfer - a hand-back task (the manual branch), tiered as every refund to the organiser is. The method
-    // and disposition come from their one home, shared with the preview (`cancelRefundDisposition`).
-    // #4911 (`INV-PAY-154`): an OPEN or LOST dispute on any of its captures, read under the claim's locks - a capture
-    // the bank has taken back is handed to the treasurer, never refunded to the card or held as credit.
-    const disputeHold = await paymentDisputedCaptureCents(tx, payment);
-    const disputed = disputeHold.cents > 0;
-    const disposition = cancelRefundDisposition({ paymentSource: payment.source, organiserCard: organiserCard !== null,
-      organiserByBank: paidByOrganiserInternetBanking({ ...fresh, payment }), manuallyMarkedPaid: Boolean(payment.manuallyMarkedPaidAt), disputed, requested: refundMethod });
-    const organiserByHand = disposition.forced === "organiser_by_hand";
-    refundMethod = disposition.refundMethod;
-
-    // #1491 (review): materialize any folded (mirror-only) refund into the
-    // capture ledger BEFORE executing new refunds. The inbound reconcile
-    // folds invoice-applied modification credit notes into the payment
-    // mirror's refundedAmountCents without touching transaction rows; the
-    // refund writers below end by recomputing the mirror from the ledger sum
-    // (reconcilePaymentAggregates), which would silently erase that folded
-    // history — and the allocation planners would treat the folded money as
-    // still refundable. Attributing the fold to the captured rows (oldest
-    // first, capped at each row's headroom) keeps mirror and ledger telling
-    // the same story and tightens the planners' caps.
-    // The rows' increments are capped at each row's headroom through the shared
-    // compare-and-set (#3640): the charge.refunded webhook takes no lock, so a
-    // card refund it commits between this read and the write survives. #4119:
-    // the walk is shared with the cancel preview, which folds in memory.
-    // #4866 (`INV-PAY-150`): live superseded captures, read before the fold; no fold, tier, card slice or credit takes them.
-    const supersededHeldBack = await readSupersededCaptureHeldBack(tx, payment.id);
-    await foldMirrorRefundIntoLedger(
-      payment,
-      () => tx.paymentTransaction.findMany({
-        where: { paymentId: payment.id, status: { in: [...CAPTURED_TRANSACTION_STATUS_LIST] } },
-        orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
-        select: { id: true, amountCents: true, refundedAmountCents: true },
-      }),
-      (row, amountCents) => foldIntoTransactionRefundedAmount({ paymentTransactionId: row.id, amountCents, store: tx }), supersededHeldBack.byTransaction,
-    );
-
-    // Freeze the refund plan from the LOCKED read. Change fees (from prior
-    // booking modifications) are non-refundable (INV-PAY-018). The refundable
-    // base is capped at the booking's current value (#1031): a stale Payment
-    // mirror (credit-settled reductions, IB invoices paid at a reduced amount,
-    // penalty-window retentions) would otherwise pay out more than the booking
-    // is worth. Paid-path twin of the #1015/#1029 unpaid-invoice clearing rule.
-    // Computed BEFORE the credit restore so the applied-credit slice can be
-    // tiered off the same base/tier as the card slice (#1164 / D7).
-    // #3123 — THE REFUND TIER. The club's day, resolved before this
-    // transaction opened (`INV-LOCK-004`); it used to be the container's,
-    // projected out of `APP_TIME_ZONE`, which tiered every club behind
-    // Greenwich one day short of its own published cancellation policy.
-    const days = daysUntilDate(fresh.checkIn, todayAtClub);
-    const policy = await loadCancellationPolicy(fresh.checkIn, fresh.lodgeId, tx);
-    // #3611: refund, restore and what the club keeps, from one call
-    // (`paid-cancellation-money.ts`); the figures are the ones this path always
-    // computed. The applied rows are read here, under lock(1), for the kept figure.
-    const restoreMemberId = bookingOwner(fresh).memberId;
-    const appliedCreditCents = await deriveBookingAppliedCreditCents(bookingId, tx);
-    // #3836: a mirror the inbound repair clamped to the card amount reads the ledger.
-    const organiserExtraState = organiserByHand ? await readOrganiserExtraState(tx, bookingId) : null;
-    const tieredPayment = { ...payment, ...(organiserExtraState ? { changeFeeCents: effectiveOrganiserPaidChangeFeeCents(payment.changeFeeCents, organiserExtraState) } : {}), creditAppliedCents: cancelTieredAppliedCreditCents(payment, appliedCreditCents) };
-    const money = paidCancellationMoney({
-      payment: organiserCard
-        ? { ...tieredPayment, refundedAmountCents: organiserCard.committedRefundCents }
-        : tieredPayment,
-      // #3827 (`INV-PAY-117`): read under lock(1), which every edit that raises
-      // such a task also holds, so none can appear before this cancel commits.
-      openNonCancellationHandBackCents: (await openNonCancellationHandBackCents(tx, payment.id)) + supersededHeldBack.totalCents, // #4866
-      finalPriceCents: fresh.finalPriceCents,
-      appliedCreditCents,
-      restoresToMemberLedger: restoreMemberId !== null,
-      days,
-      policy,
-      refundMethod,
-      capAppliedCredit: await bookingReducedThroughCreditGiveBack(bookingId, tx),
-    });
-    const { paidAmountCents, refundableBaseCents } = money;
-    if (refuseRefund && (money.refundAmountCents > 0 || money.creditToRestoreCents > 0)) throw new CancelRefundRefusedError();
-    let refundAmountCents = money.refundAmountCents;
-    let refundPercentage = money.refundPercentage;
-
-    // Idempotent-by-claim credit restore: only reached once per claim. The
-    // applied-credit slice is now tiered by the SAME card tier as the card
-    // slice (#1164 / D7) rather than restored at 100%. Tier off the mirror
-    // payment.creditAppliedCents (NOT the ledger sum) so the actual restore
-    // matches the preview input; restoreCreditFromBooking caps the override at
-    // the ledger sum in the SAFE (never over-restore) direction.
-    //
-    // #2397 (F8), DECIDED, not accidental. When a cash settlement recorded LESS
-    // than the booking's price because the money did not cover an outstanding
-    // addition, `payment.amountCents` is the smaller figure, so
-    // `refundableBaseCents` above is smaller too. Inside
-    // calculateAppliedCreditRestore that shrinks `cardGross`, which raises
-    // `feeRemainder` (the tier's fixed fee is charged ONCE per cancellation,
-    // card-first), which can reduce the restored credit by up to that fixed
-    // fee. That is the intended behaviour on all three counts:
-    //
-    //  * the card slice must be tiered off what the member ACTUALLY paid — the
-    //    club cannot refund a percentage of money it never received;
-    //  * the fixed cancellation fee is a fee for cancelling, not a share of
-    //    what was handed over, so it must not shrink or vanish because the
-    //    member paid less. Letting it fall through to the credit slice is
-    //    exactly the "fee once, card-first" rule already in force; and
-    //  * the member is not out of pocket overall — they still hold the
-    //    uncollected addition, which is strictly larger than the extra fee
-    //    absorption (capped at the tier's fixed fee), and the club stops
-    //    chasing it on cancellation.
-    //
-    // The alternative — tiering the credit slice off the booking's PRICE rather
-    // than the amount paid — would charge a member who paid in full more
-    // cancellation fee than one who underpaid, which is worse.
-    let creditRestoredCents = 0;
-    if (tieredPayment.creditAppliedCents > 0) {
-      // #3369: see above -- no member, no ledger, nothing to restore.
-      creditRestoredCents = restoreMemberId
-        ? await restoreCreditFromBooking(
-            restoreMemberId,
-            bookingId,
-            tx,
-            money.creditToRestoreCents, undefined, journal,
-          )
-        : 0;
-    }
-    // The restore caps itself at the applied rows, which the helper predicted;
-    // were they ever to differ, the ledger records what was actually restored.
-    let ledgerKeptCents = money.ledgerKeptCents;
-    if (creditRestoredCents !== money.creditRestoredCents) {
-      logger.warn(
-        { bookingId, predicted: money.creditRestoredCents, restored: creditRestoredCents },
-        "Booking ledger: a cancellation restored a different amount of credit than predicted; the kept figure follows the restore (#3611)",
-      );
-      ledgerKeptCents = cancellationKeptCents({
-        retainedAmountCents: money.retainedAmountCents,
-        appliedCreditCents,
-        creditRestoredCents,
-      });
-    }
-    // Review D1: money the policy never tiered (paid above price, applied rows the
-    // mirror does not count) lands in the ledger's figure too. Said out loud, and
-    // frozen below, so it is never mistaken for a cancellation fee.
-    if (ledgerKeptCents !== money.policyKeptCents) {
-      logger.warn(
-        {
-          bookingId,
-          ledgerKeptCents,
-          policyKeptCents: money.policyKeptCents,
-          paidAboveRefundableCents: money.paidAboveRefundableCents,
-          appliedCreditBeyondMirrorCents: money.appliedCreditBeyondMirrorCents,
-          appliedCreditAboveRefundableCents: money.appliedCreditAboveRefundableCents,
-        },
-        "Booking ledger: a cancellation keeps money beyond what its policy keeps; the retained line says so (#3611)",
-      );
-    }
-    const shouldFailAdditionalPayment =
-      hasOutstandingAdditionalPaymentIntent(payment);
-
-    // CLAIM: the atomic single-flight commit.
-    await tx.booking.update({
-      where: { id: bookingId },
-      data: {
-        status: "CANCELLED",
-        ...RELEASE_ADMIN_CAPACITY_HOLD_UPDATE,
-        ...RELEASE_WHOLE_LODGE_HOLD_UPDATE,
-      },
-    });
-
-    // Fail the additional-payment DB state in-tx; the Stripe cancellation of
-    // the additional intent is external and runs best-effort in Phase 2.
-    // F1 (#1350): a durable CANCEL_PAYMENT_INTENT recovery operation is
-    // persisted ATOMICALLY with the claim. The Phase-2 Stripe cancel of this
-    // intent is best-effort only, so without this row a member confirming the
-    // additional payment in a stale tab as/after the cancel commits was charged
-    // for a CANCELLED booking with no refund and no alert. With the row, the
-    // recovery cron cancels the intent (or, if Stripe already captured, hands
-    // it off to a full refund), and the payment_intent.succeeded webhook's
-    // superseded-intent hook routes a racing capture straight to refund
-    // recovery. #4316: the one routine, shared with the edit doors' minter,
-    // which retires an intent it wrote after this claim read the mirror.
-    if (shouldFailAdditionalPayment) {
-      await failOutstandingAdditionalAskInClaim(tx, { bookingId, payment });
-    }
-
-    await reconcileCancelledBookingBedAllocations(fresh, tx);
-    await cleanupPromoRedemption(tx, bookingId);
-
-    // Credit-path ledger writes, ATOMIC with the claim (fixes hazard #3):
-    // consumed refundable value and the credit entry commit together with the
-    // status flip, so a crash can never leave one without the other.
-    // B5 (#2262): a CASH / off-Xero settlement is handed back by a person, not
-    // by Stripe and not as account credit. Disposition is keyed on the
-    // payment's manual PROVENANCE, never on its source — a genuine
-    // Xero-reconciled internet-banking payment still credits as before.
-    //
-    // Deliberately NOT applyLocalRefundAllocation here: the ledger must not
-    // claim money was returned before it was. The allocation is written when
-    // the task is COMPLETED. Deliberately NOT createCancellationCredit either:
-    // minting credit alongside a cash payout is a double refund. The policy
-    // MATH is unchanged — refundMethod is already coerced to "credit" for an
-    // internet-banking payment above, which is the owner-decided tier (28 Jul).
-    // #3653: the organiser child's debt, written with the claim, clamped to
-    // what the combined payment and the child still hold. Nothing is returned
-    // when that payment no longer holds money, and the cancel says so.
-    //
-    // The debt shares its key with the organiser's own cancellation of the
-    // group. A debt already under that key was written by the group's
-    // cancellation, which tiered and owes this child's refund; the joiner's
-    // cancel landing behind it refunds nothing more of its own (the base above
-    // already nets that debt out) and reports the group's refund as the
-    // group's.
-    let organiserChildDebtId: string | null = null;
-    let groupCancellationDebt: { amountCents: number; status: string } | null = null;
-    let retainedAmountCents = money.retainedAmountCents;
-    if (organiserCard) {
-      const key = organiserCard.settlement
-        ? buildOrganiserChildCancellationRefundKey(organiserCard.settlement.id, bookingId)
-        : null;
-      const groupDebt = organiserCard.settlement
-        ? await findGroupCancellationChildDebt(tx, organiserCard.settlement.id, bookingId)
-        : null;
-      if (groupDebt) {
-        groupCancellationDebt = groupDebt;
-        refundAmountCents = 0;
-      } else if (key && organiserCard.settlement && refundAmountCents > 0) {
-        const debt = await reserveOrganiserChildRefund(tx, {
-          key,
-          settlement: organiserCard.settlement,
-          childBookingId: bookingId,
-          childPayment: payment,
-          amountCents: refundAmountCents,
-          overCap: "clamp",
-        });
-        refundAmountCents = debt?.amountCents ?? 0;
-        organiserChildDebtId = debt?.id ?? null;
-      } else {
-        refundAmountCents = 0;
-      }
-      // F4 (review of #3870): a clamp, a payment that holds nothing, or the
-      // group's debt changes what this cancel returns, so every figure frozen
-      // from it - the event's retained and percentage, the ledger's kept - is
-      // re-derived from the FINAL amount, never the policy's first answer.
-      if (refundAmountCents !== money.refundAmountCents) {
-        retainedAmountCents = Math.max(paidAmountCents - refundAmountCents, 0);
-        refundPercentage =
-          refundableBaseCents > 0
-            ? Math.min(100, Math.round((refundAmountCents * 100) / refundableBaseCents))
-            : 0;
-        ledgerKeptCents = cancellationKeptCents({
-          retainedAmountCents,
-          appliedCreditCents,
-          creditRestoredCents,
-        });
-      }
-    }
-    const branch = paidCancellationBranch({
-      manualDisposition: disposition.manualDisposition,
-      refundMethod,
-      refundAmountCents,
-    });
-    let manualRefundTaskId: string | null = null;
-    let cancellationCreditId: string | undefined;
-    // #3949 review round 4: the organiser it is repaid to, named in the task's reason and the admins' alert.
-    const organiserName = branch === "manual" && organiserByHand && fresh.parentBookingId
-      ? bookingOwnerName(await tx.booking.findUniqueOrThrow({ where: { id: fresh.parentBookingId }, select: BOOKING_OWNER_NAME_SELECT })) : null;
-    if (organiserExtraState && organiserExtraState.invoices.length > 0) {
-      // N1: the tier's fee for this refund method, frozen with the plan for cash that races its waivers.
-      const tier = getRefundTier(days, policy);
-      await reserveOrganiserExtraCancellation(tx, { bookingId, scopeId: `cancel:${bookingId}`, refundAmountCents, refundBasisCents: refundableBaseCents, refundPercentage,
-        fixedFeeCents: refundMethod === "credit" ? tier.creditFixedFeeCents : tier.fixedFeeCents, createdByMemberId: sessionUserId });
-    }
-    if (branch === "manual") {
-      const task = await tx.manualRefundTask.create({
-        data: {
-          bookingId,
-          paymentId: payment.id,
-          amountCents: refundAmountCents,
-          // #2797: the typed reason replaces reason-string sniffing; the cash/off-Xero cancellation hand-back (B5, #2262).
-          // `raisedAmountCents` mirrors the amount it was raised with. Only the reopen-for-less claim (ALP-907, `reopenInTransaction`) writes it later, lowering it and `amountCents` by the same cents (schema comment).
-          // #5290: and whether the booking had no card to refund, fixed here for the close's bank refund line.
-          kind: ManualRefundTaskKind.CANCELLED_BOOKING_HAND_BACK,
-          raisedAmountCents: refundAmountCents, reviewContext: await bookingNoCardRefundAtRaiseContext(tx, bookingId),
-          reason: (disputed && !organiserByHand
-            ? disputedCancellationHandBackReason({ bookingId, refundPercentage, disputes: disputeHold.disputes })
-            : cancellationHandBackReason({ bookingId, refundPercentage, payee: organiserByHand ? "organiser" : "member", organiserName })).slice(0, MANUAL_REFUND_TASK_REASON_MAX),
-        },
-        select: { id: true },
-      });
-      manualRefundTaskId = task.id;
-      if (organiserExtraState && organiserExtraState.invoices.length > 0) await bindOrganiserExtraRefundToHandBack(tx, { bookingId, handBackTaskId: task.id, scopeId: `cancel:${bookingId}` });
-      // #4516 (M4d): the hand-back's refund debt, beside the task, under this claim's lock(1).
-      await postHandBackObligation(tx, journal, { bookingId, taskId: task.id, amountCents: refundAmountCents, origin: "APP", actorMemberId: sessionUserId, debtorRead: "booking-row" });
-    } else if (branch === "credit") {
-      await applyLocalRefundAllocation({ paymentId: payment.id, amountCents: refundAmountCents, store: tx, heldBackByTransaction: supersededHeldBack.byTransaction }); // #4866
-      // #3369: a refund AS CREDIT credits a member's account, and an
-      // organisation has none. The officer refunds a school by the money path
-      // instead; this branch is unreachable for one, and saying so beats
-      // minting a credit note against nobody.
-      const creditRecipientMemberId = bookingOwner(fresh).memberId;
-      if (!creditRecipientMemberId) {
-        throw new Error(
-          "A booking owned by an organisation cannot be refunded as member credit (#3369).",
-        );
-      }
-      // #4685: the credit's id rides the account-credit note's row, whose stamp writes it by id.
-      cancellationCreditId = await createCancellationCredit(tx, creditRecipientMemberId, refundAmountCents, bookingId, undefined, journal);
-    }
-
-    // Card-path refund debt, ATOMIC with the claim (F2, #1349): persist the
-    // recovery operation — with the refund allocation frozen from this locked
-    // read — BEFORE any external call, mirroring group-cancel's
-    // persist-the-plan-first pattern. A process death anywhere between this
-    // commit and the Stripe refund (a window that includes the Phase-2
-    // best-effort Stripe cancel of any additional intent, i.e. a network
-    // call) now leaves a PENDING operation the recovery cron replays instead
-    // of a silently lost refund; a re-invoked cancel 409s by design and could
-    // never re-drive it. The frozen plan makes inline-vs-cron replay
-    // exactly-once by construction: both execute the identical slices, so
-    // they mint identical `booking_cancel_refund_<bookingId>_<txn>_<amount>`
-    // Stripe keys, Stripe answers repeats with the original refunds, and the
-    // ledger dedupes on refund id.
-    let cardRefundPlan: RefundAllocationSlice[] | null = null;
-    let plannedCardRefundCents = 0;
-    let cardShortfall: CancelCardShortfall | null = null;
-    if (refundMethod === "card" && refundAmountCents > 0 && !organiserCard) {
-      // ALP-1033 (`INV-PAY-150`): the plan leaves alone a live superseded capture (#4866, the reading the money above
-      // was sized on) and the cash open card refund rows still owe, charge by charge, read after the fold moved the charges' refunded totals.
-      const heldBackByTransaction = (await readCardPlanHeldBack(tx, payment.id, supersededHeldBack)).byTransaction;
-      const { slices, plannedAmountCents } = await planStripeRefundAllocation({ paymentId: payment.id, amountCents: refundAmountCents, store: tx, heldBackByTransaction });
-      cardRefundPlan = slices;
-      plannedCardRefundCents = plannedAmountCents;
-      if (plannedCardRefundCents > 0) {
-        await enqueueBookingCancellationRefundRecovery({
-          bookingId,
-          paymentId: payment.id,
-          amountCents: plannedCardRefundCents,
-          allocationPlan: slices,
-          store: tx,
-        });
-      }
-      // #4097 (`INV-PAY-129`): what the plan cannot carry is recorded with the claim, card branch only.
-      if (cancelRaisesCardShortfall({ branch, organiserCard: organiserCard !== null })) {
-        cardShortfall = await raiseCancelCardShortfallHandBack(tx, { bookingId, paymentId: payment.id, refundAmountCents, plannedCardRefundCents, format, journal, actorMemberId: sessionUserId });
-      }
-    }
-
-    // #3611: the stay is taken back and what the policy keeps posts as one
-    // CANCELLATION_FEE, from the figures frozen above — under the lock(1) this
-    // claim took first, in this transaction (design §5.1).
-    await postCancellationLedgerLines({
-      store: tx,
-      journal,
-      bookingId,
-      lodgeId: fresh.lodgeId,
-      keptCents: ledgerKeptCents,
-      policyKeptCents: money.policyKeptCents,
-      site: "booking-cancel:paid",
-    });
-    // #4516 (M4c): R05, the card refund the frozen plan above owes, moved to its own obligation beside R04, under
-    // the Payment row this claim holds; its sender reserves each slice against it before Stripe is asked.
-    if (cardRefundPlan && plannedCardRefundCents > 0) {
-      await postRefundObligation(tx, journal, { bookingId, scope: "cancellation", id: bookingId, amountCents: plannedCardRefundCents,
-        origin: "APP", actorMemberId: sessionUserId, debtorRead: "booking-row" });
-    }
-
-    // #2576 §6. Cancellation is the first change class the owner names, and it
-    // is the one that removes attendance outright: cancelling the booking a
-    // qualifying adult member is staying on can leave ANOTHER booking on the same
-    // account without cover for the exact nights its non-member guests are there.
-    // Reconciling inside the claim transaction is what makes the refusal real —
-    // the throw rolls the cancellation back, so a member cannot strand their own
-    // other booking, while an officer's cancellation is allowed and escalated to
-    // an urgent compliance incident instead (§7, §8). Also clears this booking's
-    // own hosting review, since a cancelled stay has no hazard.
-    await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth,
-      ...hostingCoverageActorOptions({
-        // #3232: a cancellation removes a stay rather than moving it, so the
-        // dependent fan-out has no second window to look at.
-        vacatedRange: null,
-        actorRole: sessionUserRole,
-        hasBookingsEditAccess,
-        actorMemberId: sessionUserId,
-        ...(hostingCoverageOverride ? { override: hostingCoverageOverride } : {}),
-      }),
-    });
-
-    // #3639: the CANCELLED event and its policy snapshot commit WITH the claim.
-    // The snapshot is the decision record the Stripe webhook reads before it
-    // refunds a late notice (`INV-PAY-106`); written after commit, a notice
-    // landing in the gap — or after a failed write — found no decision and
-    // refunded money a 0%-tier cancel had kept. See `writePaidCancellationEvent`.
-    await writePaidCancellationEvent(tx, {
-      bookingId,
-      actorMemberId: sessionUserId,
-      branch,
-      days,
-      refundPercentage,
-      refundAmountCents, paidAmountCents,
-      tier: { refundMethod, refundableBaseCents }, // #3835: what the tier ran on
-      ...(cardShortfall ? { cardShortfall: { cardCents: cardShortfall.cardCents, bankCents: cardShortfall.bank?.cents ?? 0, checkCents: cardShortfall.check?.cents ?? 0 } } : {}),
-      changeFeeCents: payment.changeFeeCents,
-      retainedAmountCents,
-      ledger: {
-        keptCents: ledgerKeptCents,
-        policyKeptCents: money.policyKeptCents,
-        keptBeyondPolicyCents: ledgerKeptCents - money.policyKeptCents,
-        appliedCreditCents,
-        creditRestoredCents,
-        appliedCreditBaseCents: money.appliedCreditBaseCents,
-      },
-    });
-
-    return {
-      claimed: true as const,
-      fresh: { ...fresh, payment }, // #3793: the audit records the locked re-read
-      payment,
-      creditRestoredCents,
-      refundAmountCents,
-      refundPercentage,
-      refundableBaseCents,
-      days,
-      shouldFailAdditionalPayment,
-      cardRefundPlan,
-      plannedCardRefundCents,
-      cardShortfall,
-      manualRefundTaskId, cancellationCreditId,
-      organiserName,
-      clearingOperationId,
-      branch,
-      disputes: disputed ? disputeHold.disputes : [],
-      organiserChildDebtId,
-      groupCancellationDebt,
-    };
-  }, LOCK1_HOLDER_TRANSACTION_BUDGET).catch((err: unknown) => {
-    if (err instanceof PartPaymentChangedError) return { claimed: false as const };
-    if (err instanceof CancelRefundRefusedError) return { claimed: false as const, refundRefused: true as const };
-    throw err;
-  });
+  const claim = await claimPaidCancellation({ ctx, plan });
 
   // Loser contract: a concurrent cancel / retry that failed to claim gets a
   // real 409. This MUST be non-200 so the outer cancelBooking does not re-run
@@ -1091,545 +547,19 @@ async function performBookingCancellation(
     return { status: 409, error };
   }
 
-  const {
-    fresh,
-    payment,
-    creditRestoredCents,
-    refundAmountCents,
-    refundPercentage,
-    refundableBaseCents,
-    days,
-    shouldFailAdditionalPayment,
-    cardRefundPlan,
-    plannedCardRefundCents,
-    cardShortfall,
-    manualRefundTaskId, cancellationCreditId,
-    organiserName,
-    clearingOperationId,
-    branch,
-    disputes,
-    organiserChildDebtId,
-    groupCancellationDebt,
-  } = claim;
-  const paymentId = payment.id;
+  await runPaidCancellationAfterCommit({ ctx, claim });
 
-  if (creditRestoredCents > 0) {
-    logger.info(
-      { bookingId, creditRestoredCents },
-      "Restored previously applied credit on cancellation"
-    );
+  if (claim.branch === "manual") return settleManual({ ctx, claim });
+
+  if (claim.branch === "credit") return settleCredit({ ctx, claim });
+
+  if (claim.branch === "card" && claim.organiserChildDebtId) {
+    return settleOrganiserChildCard({ ctx, claim, organiserChildDebtId: claim.organiserChildDebtId });
   }
 
-  // #4097: the officers first, straight after the commit, whatever follows fails.
-  if (cardShortfall) {
-    const { firstName, lastName } = bookingOwner(fresh).member;
-    alertCancelCardShortfall({ memberName: `${firstName} ${lastName}`, booking: fresh, shortfall: cardShortfall, days, refundPercentage, refundAmountCents, memberEmailed: notifyMember }, format);
-  }
+  if (claim.branch === "card") return settleCard({ ctx, claim });
 
-  // #3643: the unpaid rest's clearing note was queued in the claim; kick it.
-  await kickClearingNoteForUnpaidRest(bookingId, clearingOperationId);
-
-  // ── Phase 2 — external work, AFTER tx1 committed ──────────────────
-  // The claim already stands; no failure below may abort it.
-
-  // Additional-payment-intent Stripe cancel (best-effort). The DB state was
-  // already flipped to FAILED in tx1; a Stripe cancel failure here is logged,
-  // not rethrown (behaviour change vs pre-#1160, which re-threw and aborted
-  // the whole cancel). Durability no longer rests on this call: tx1 persisted
-  // a CANCEL_PAYMENT_INTENT recovery operation (F1, #1350), so a failure here
-  // is retried by the recovery cron, and a capture that wins the race is
-  // handed off to a full refund by the cron or the webhook's
-  // superseded-intent hook.
-  if (shouldFailAdditionalPayment) {
-    try {
-      await cancelOutstandingPaymentIntents({
-        primaryPaymentIntentId: null,
-        additionalPaymentIntentId: payment.additionalPaymentIntentId,
-        cancelPrimary: false,
-        cancelAdditional: true,
-      });
-    } catch (err) {
-      logger.error(
-        {
-          err,
-          bookingId,
-          additionalPaymentIntentId: payment.additionalPaymentIntentId,
-        },
-        "Failed to cancel additional payment intent after cancellation claim committed"
-      );
-    }
-  }
-
-  // ── B5 (#2262) manual branch: a cash / off-Xero settlement handed back ──
-  // The durable ManualRefundTask committed in tx1. Nothing here touches Xero
-  // (this feature never does), nothing mints member credit, and no Stripe
-  // refund is planned — a cash settlement has no card slice to plan against.
-  if (branch === "manual") {
-    // #3949 (owner decision, 22 Oct 2026): a joiner's place the organiser paid for by Internet Banking - the hand-back is the organiser's.
-    const toOrganiser = paidByOrganiserInternetBanking({ ...fresh, payment });
-    // #4911 (`INV-PAY-154`): handed to the treasurer because the cardholder disputes the card payment.
-    const disputed = disputes.length > 0 && !toOrganiser;
-    const disputeIds = disputes.map((dispute) => dispute.stripeDisputeId);
-
-    logBookingCancellationAudit({
-      booking: fresh,
-      bookingId,
-      sessionUserId,
-      details: disputed
-        ? `Card payment disputed (${disputeIds.join(", ")}): no card refund or account credit; manual refund task for ${refundPercentage}% = ${formatCents(refundAmountCents, format)} handed to the treasurer`
-        : payment.changeFeeCents > 0
-          ? `Manual refund task for ${refundPercentage}% of ${formatCents(refundableBaseCents, format)} (excluding ${formatCents(payment.changeFeeCents, format)} change fee) = ${formatCents(refundAmountCents, format)}`
-          : `Manual refund task for ${refundPercentage}% = ${formatCents(refundAmountCents, format)}`,
-      ipAddress,
-      metadata: {
-        refundMethod: "manual",
-        ...(toOrganiser ? { refundTo: "organiser" } : {}),
-        ...(disputed ? { stripeDisputeIds: disputeIds } : {}),
-        refundAmountCents,
-        refundPercentage,
-        refundableBaseCents,
-        changeFeeCents: payment.changeFeeCents,
-        creditRestoredCents,
-        manualRefundTaskId,
-        ...notifyAuditFields,
-      },
-    });
-
-    // Deliberately NO BookingEventType.REFUNDED here: nothing has been refunded
-    // yet. That event is written when the hand-back task is COMPLETED, which is
-    // also when the ledger allocation is applied.
-
-    if (notifyMember) {
-      sendBookingCancelledEmail(
-        { bookingId: fresh.id, recipientMemberId: bookingOwner(fresh).memberId },
-        bookingOwner(fresh).member.email,
-        bookingOwner(fresh).member.firstName,
-        fresh.checkIn,
-        fresh.checkOut,
-        refundAmountCents,
-        format,
-        toOrganiser ? "organiser_by_hand" : disputed ? "disputed" : "manual",
-        creditRestoredCents,
-        fresh.lodgeId
-      ).catch((err) => logger.error({ err, bookingId }, "Failed to send cancellation email"));
-    }
-
-    // Admin audience, so exempt from the per-booking "No emails" switch (#2258
-    // rule 2): the switch silences the MEMBER, and somebody still has to be
-    // told there is cash to hand back. #3949: a joiner's own cancel of a place
-    // the organiser paid for by Internet Banking names the organiser it repays
-    // in the Organiser row, as #4042's alert does, and the joiner in the reason.
-    const joinerName = `${bookingOwner(fresh).member.firstName} ${bookingOwner(fresh).member.lastName}`;
-    sendAdminManualRefundTaskAlert({
-      memberName: toOrganiser ? organiserName ?? "the group organiser" : joinerName,
-      checkIn: fresh.checkIn,
-      checkOut: fresh.checkOut,
-      refundAmountCents,
-      bookingId,
-      reason: toOrganiser
-        ? `${joinerName} cancelled their own place in the group ${days} day(s) before check-in; ${refundPercentage}% on the card refund tiers goes back to the group organiser by bank transfer.`
-        : disputed
-          ? `Booking cancelled ${days} day(s) before check-in while its card payment is disputed by the cardholder (Stripe dispute ${disputeIds.join(", ")}). No card refund or account credit was issued: check the dispute in Stripe before refunding any of the ${refundPercentage}% due.`
-          : `Cash/manual settlement cancelled ${days} day(s) before check-in (${refundPercentage}% under the policy in effect at the time).`,
-      ...(toOrganiser ? { situation: "joiner-cancel-organiser" as const } : disputed ? { situation: "disputed-card-cancellation" as const } : {}),
-    }, format).catch((err) =>
-      logger.error(
-        { err, bookingId, manualRefundTaskId },
-        "Failed to alert admins about a manual refund task"
-      )
-    );
-
-    processWaitlistForDates({ checkIn: fresh.checkIn, checkOut: fresh.checkOut, lodgeId: fresh.lodgeId }, format)
-      .catch((err) => logger.error({ err, bookingId }, "Failed to process waitlist after manual-refund cancellation"));
-
-    return {
-      status: 200,
-      data: {
-        success: true,
-        refundAmountCents,
-        refundPercentage,
-        refundMethod: "manual",
-        ...(toOrganiser ? { organiserRefund: { method: "organiser_by_hand" as const, amountCents: refundAmountCents } } : {}),
-        creditRestoredCents: creditRestoredCents || undefined,
-        manualRefundTaskId: manualRefundTaskId ?? undefined,
-        ...(disputed ? { refundDisputed: true as const } : {}),
-        message: toOrganiser
-          ? `Booking cancelled. The group organiser paid for this booking, so the club will refund ${formatCents(refundAmountCents, format)} to the organiser by bank transfer.`
-          : disputed
-          ? `Booking cancelled. ${disputedRefundSentence(formatCents(refundAmountCents, format))}`
-          : `Booking cancelled. This booking was settled in cash, so a manual refund task for ${formatCents(refundAmountCents, format)} has been raised for an admin to pay back by hand.`,
-      },
-    };
-  }
-
-  // ── Credit branch: ledger writes already happened in tx1 ──────────
-  if (branch === "credit") {
-    try {
-      const queuedCreditNote = await enqueueXeroAccountCreditNoteOperation(
-        paymentId,
-        refundAmountCents,
-        { createdByMemberId: sessionUserId, memberCreditId: cancellationCreditId },
-      );
-
-      if (queuedCreditNote.queueOperationId && (await isXeroConnected())) {
-        void kickQueuedXeroOutboxOperationsIfConnected({ limit: 1 }).catch((xeroErr) => {
-          logger.error(
-            { err: xeroErr, bookingId, paymentId },
-            "Failed to kick Xero account-credit note outbox worker"
-          );
-        });
-      }
-    } catch (xeroErr) {
-      logger.error(
-        { err: xeroErr, bookingId, paymentId },
-        "Failed to queue unapplied Xero credit note"
-      );
-    }
-
-    logBookingCancellationAudit({
-      booking: fresh,
-      bookingId,
-      sessionUserId,
-      details: payment.changeFeeCents > 0
-        ? `Credit ${refundPercentage}% of ${formatCents(refundableBaseCents, format)} (excluding ${formatCents(payment.changeFeeCents, format)} change fee) = ${formatCents(refundAmountCents, format)} as account credit`
-        : `Credit ${refundPercentage}% = ${formatCents(refundAmountCents, format)} as account credit`,
-      ipAddress,
-      metadata: {
-        refundMethod: "credit",
-        refundAmountCents,
-        refundPercentage,
-        refundableBaseCents,
-        changeFeeCents: payment.changeFeeCents,
-        creditRestoredCents,
-        ...notifyAuditFields,
-      },
-    });
-
-    if (notifyMember) {
-      sendBookingCancelledEmail(
-        { bookingId: fresh.id, recipientMemberId: bookingOwner(fresh).memberId },
-        bookingOwner(fresh).member.email,
-        bookingOwner(fresh).member.firstName,
-        fresh.checkIn,
-        fresh.checkOut,
-        refundAmountCents,
-        format,
-        "credit",
-        creditRestoredCents,
-        fresh.lodgeId
-      ).catch((err) => logger.error({ err, bookingId }, "Failed to send cancellation email"));
-    }
-
-    // Trigger waitlist processing for freed dates
-    processWaitlistForDates({ checkIn: fresh.checkIn, checkOut: fresh.checkOut, lodgeId: fresh.lodgeId }, format)
-      .catch((err) => logger.error({ err, bookingId }, "Failed to process waitlist after credit cancellation"));
-
-    return {
-      status: 200,
-      data: {
-        success: true,
-        refundAmountCents,
-        refundPercentage,
-        refundMethod: "credit",
-        creditAmountCents: refundAmountCents,
-        creditRestoredCents: creditRestoredCents || undefined,
-        message: `Booking cancelled. ${refundPercentage}% credit of ${formatCents(refundAmountCents, format)} added to your account.`,
-      },
-    };
-  }
-
-  // ── #3653: a joiner's booking the organiser paid for by card ───────
-  // The debt committed with the claim; its executor makes the refund out of the
-  // combined payment and records it - refund row, mirror, Xero note, REFUNDED
-  // event - only once Stripe has answered. A failure leaves it owed for the
-  // recovery runner, which alerts on exhaustion.
-  if (branch === "card" && organiserChildDebtId) {
-    // #3973: made only once its debt says so; a failed or unclaimed run leaves it on its way.
-    const made = await runOrganiserChildRefundDebtNow(organiserChildDebtId, format);
-    const organiserRefund = { method: made ? "organiser_card" : "organiser_card_pending", amountCents: refundAmountCents } as const;
-    logBookingCancellationAudit({
-      booking: fresh,
-      bookingId,
-      sessionUserId,
-      details: `Refund ${refundPercentage}% = ${formatCents(refundAmountCents, format)} to the group organiser's card, who paid for this booking`,
-      ipAddress,
-      metadata: {
-        refundMethod: "card",
-        refundTo: "organiser",
-        refundAmountCents,
-        refundPercentage,
-        refundableBaseCents,
-        changeFeeCents: payment.changeFeeCents,
-        creditRestoredCents,
-        ...notifyAuditFields,
-      },
-    });
-    if (notifyMember) {
-      sendBookingCancelledEmail(
-        { bookingId: fresh.id, recipientMemberId: bookingOwner(fresh).memberId },
-        bookingOwner(fresh).member.email,
-        bookingOwner(fresh).member.firstName,
-        fresh.checkIn,
-        fresh.checkOut,
-        refundAmountCents,
-        format,
-        organiserRefund.method, // #3973: the email's wording only; the audit and result still say "card"
-        creditRestoredCents,
-        fresh.lodgeId
-      ).catch((err) => logger.error({ err, bookingId }, "Failed to send cancellation email"));
-    }
-    processWaitlistForDates({ checkIn: fresh.checkIn, checkOut: fresh.checkOut, lodgeId: fresh.lodgeId }, format)
-      .catch((err) => logger.error({ err, bookingId }, "Failed to process waitlist after organiser-card cancellation"));
-    return {
-      status: 200,
-      data: {
-        success: true,
-        refundAmountCents,
-        refundPercentage,
-        refundMethod: "card",
-        organiserRefund,
-        creditRestoredCents: creditRestoredCents || undefined,
-        message: `Booking cancelled. The group organiser paid for this booking, so ${formatCents(refundAmountCents, format)} (${refundPercentage}%) is being refunded to the organiser's card.`,
-      },
-    };
-  }
-
-  // ── Card branch: Stripe refund ────────────────────────────────────
-  if (branch === "card") {
-    let stripeRefundId: string | undefined;
-    // #4084: made only when Stripe's answer says so (`ownCardRefundMade`); a throw, `failed` or `canceled` is on its way.
-    // A zero plan (nothing left to refund, e.g. refunded outside the app) calls neither Stripe nor recovery: made, as before.
-    let refundMade = !cardRefundPlan || plannedCardRefundCents <= 0;
-
-    // The refund debt was persisted INSIDE the claim transaction (F2, #1349):
-    // a recovery operation carrying the frozen per-transaction plan committed
-    // atomically with the CANCELLED flip, so nothing below can silently lose
-    // the member's refund. Where the plan covers less than the policy-due
-    // amount the card refunds what the ledger shows refundable, and the claim
-    // raised hand-back tasks for the rest (#4097, `cardShortfall`).
-    const shortfallParts = { bankCents: cardShortfall?.bank?.cents ?? 0, checkCents: cardShortfall?.check?.cents ?? 0 };
-
-    if (cardRefundPlan && plannedCardRefundCents > 0) {
-      let attempt: RefundAttempt;
-      try {
-        const refundResult = await refundPaymentTransactions({
-          format,
-          paymentId,
-          amountCents: plannedCardRefundCents,
-          allocation: cardRefundPlan,
-          // #1494: shared with the recovery cron's replay so the two send a
-          // byte-identical request body under the same
-          // `booking_cancel_refund_<bookingId>` idempotency key. The metadata
-          // deliberately no longer carries refundPercentage — a per-cancellation
-          // value the cron cannot reconstruct from the persisted operation,
-          // which is what made a lost-recording replay diverge and hit Stripe's
-          // idempotency_error. refundPercentage still drives the audit/event/
-          // email narrative below; it just no longer rides in the Stripe body.
-          metadata: buildBookingCancellationRefundMetadata(bookingId),
-          idempotencyKeyPrefix: bookingCancelRefundStripeKeyPrefix(bookingId),
-          obligation: { scope: "cancellation", id: bookingId }, // #4516: the R05 the claim posted
-        });
-        stripeRefundId = refundResult.refunds[0]?.refundId;
-        refundMade = ownCardRefundMade(refundResult.refunds);
-        attempt = refundResult;
-      } catch (err) {
-        // The claim already committed and the recovery operation already
-        // exists with the frozen plan, so there is nothing to enqueue here
-        // (pre-#1349 this catch was the ONLY place the debt was recorded —
-        // and its own failure was swallowed). A partial success has recorded
-        // its completed slices; the cron replays the SAME plan and keys, so
-        // completed slices are replayed by Stripe, not repeated, and only the
-        // remainder moves money. Do NOT rethrow.
-        attempt = { error: err };
-      }
-      // ALP-1006 (`INV-SSOT`): the one settle every pre-persisted door shares.
-      // Every slice made closes the row on the plan sent (#4144), each slice
-      // marked with its refund, and its REFUNDED event commits with the close
-      // that moved the row - this one or the runner's (#4145). Best-effort: if
-      // the close is lost the cron replays the frozen plan, Stripe answers the
-      // repeated keys with the original refunds, and the operation completes
-      // with no second money movement. #4083/#4096 (`INV-PAY-128`): a slice
-      // Stripe refused is still owed, re-planned on a fresh key; #4103/#4104:
-      // a throw marks the slices made before it.
-      const settled = await settlePrePersistedCardRefundRow({
-        door: "cancellation", bookingId, rowKeyOf: bookingId,
-        plan: cardRefundPlan, attempt, format, amountCents: plannedCardRefundCents, context: { paymentId },
-        closeRow: markBookingCancellationRefundRecoverySucceeded,
-        close: (write) => closeRefundRowRecordingEvent({
-          bookingId, amountCents: plannedCardRefundCents, actorMemberId: sessionUserId,
-          reason: cancelCardRefundEventReason({ cardRefundCents: plannedCardRefundCents, policy: { refundPercentage, refundAmountCents }, shortfall: Boolean(cardShortfall), format }),
-        }, write),
-        recordInlineError: (message) => recordBookingCancellationRefundRecoveryInlineError({ bookingId, message }),
-        recordRefusal: true,
-      });
-      const err = inlineCardRefundFailure(attempt, settled);
-      if (err) {
-        const completedRefundCents = err instanceof PartialRefundError ? err.completedRefundCents : 0;
-        logger.error(
-          { err, bookingId, paymentId, refundAmountCents, completedRefundCents },
-          "Booking cancellation card refund failed; booking stays CANCELLED and the pre-persisted recovery operation replays the remainder"
-        );
-      }
-    }
-
-    try {
-      // #4097: the card refund's note, for what the card refund carries; the rest is the hand-back's.
-      const queuedCreditNote = await enqueueXeroRefundCreditNoteOperation(
-        paymentId,
-        plannedCardRefundCents,
-        {
-          createdByMemberId: sessionUserId,
-          refundMethod: "card",
-        }
-      );
-
-      if (queuedCreditNote.queueOperationId && (await isXeroConnected())) {
-        void kickQueuedXeroOutboxOperationsIfConnected({ limit: 1 }).catch((xeroErr) => {
-          logger.error(
-            { err: xeroErr, bookingId, paymentId },
-            "Failed to kick Xero refund credit note outbox worker"
-          );
-        });
-      }
-    } catch (xeroErr) {
-      logger.error(
-        { err: xeroErr, bookingId, paymentId },
-        "Failed to queue Xero credit note"
-      );
-    }
-
-    // #4097: the card's own amount, and the part owed by hand beside it.
-    const ownCardRefund = {
-      method: refundMade ? "card" : "card_pending", amountCents: plannedCardRefundCents,
-      ...(shortfallParts.bankCents > 0 ? { byHandCents: shortfallParts.bankCents } : {}), ...(shortfallParts.checkCents > 0 ? { toCheckCents: shortfallParts.checkCents } : {}),
-    } as const;
-
-    logBookingCancellationAudit({
-      booking: fresh,
-      bookingId,
-      sessionUserId,
-      details: payment.changeFeeCents > 0
-        ? `Refund ${refundPercentage}% of ${formatCents(refundableBaseCents, format)} (excluding ${formatCents(payment.changeFeeCents, format)} change fee) = ${formatCents(refundAmountCents, format)}`
-        : `Refund ${refundPercentage}% = ${formatCents(refundAmountCents, format)}`,
-      ipAddress,
-      metadata: {
-        refundMethod: "card",
-        refundAmountCents,
-        refundPercentage,
-        refundableBaseCents,
-        changeFeeCents: payment.changeFeeCents,
-        creditRestoredCents,
-        stripeRefundId: stripeRefundId ?? null,
-        ...(cardShortfall ? { cardRefundCents: plannedCardRefundCents, ...shortfallParts, shortfallTaskIds: [cardShortfall.bank?.taskId, cardShortfall.check?.taskId].filter(Boolean) } : {}),
-        ...notifyAuditFields,
-      },
-    });
-
-    if (notifyMember) {
-      sendBookingCancelledEmail(
-        { bookingId: fresh.id, recipientMemberId: bookingOwner(fresh).memberId },
-        bookingOwner(fresh).member.email,
-        bookingOwner(fresh).member.firstName,
-        fresh.checkIn,
-        fresh.checkOut,
-        refundAmountCents,
-        format,
-        ownCardRefund.method, // #4084: the email's wording only; the audit and result still say "card"
-        creditRestoredCents,
-        fresh.lodgeId,
-        "cancellation-policy",
-        refundAmountCents,
-        shortfallParts, // #4097
-      ).catch((err) => logger.error({ err, bookingId }, "Failed to send cancellation email"));
-    }
-    // Trigger waitlist processing for freed dates
-    processWaitlistForDates({ checkIn: fresh.checkIn, checkOut: fresh.checkOut, lodgeId: fresh.lodgeId }, format)
-      .catch((err) => logger.error({ err, bookingId }, "Failed to process waitlist after card refund cancellation"));
-
-    return {
-      status: 200,
-      data: {
-        success: true,
-        refundAmountCents,
-        refundPercentage,
-        refundMethod: "card",
-        ownCardRefund,
-        creditRestoredCents: creditRestoredCents || undefined,
-        stripeRefundId,
-        // #4097: whose card, as the confirmation screen says it.
-        message: cardShortfall
-          ? `Booking cancelled. ${refundPercentage}% refund of ${formatCents(refundAmountCents, format)}: ${ownCardRefundWithShortfallSentence(plannedCardRefundCents, { ...shortfallParts, formatAmount: (cents) => formatCents(cents, format) }, !refundMade, sessionUserId === bookingOwner(fresh).memberId ? "your" : "the member's")}`
-          : `Booking cancelled. ${refundPercentage}% refund of ${formatCents(refundAmountCents, format)} ${refundMade ? "processed" : "on its way"}.`,
-      },
-    };
-  }
-
-  // ── Zero-refund branch (0% policy) ────────────────────────────────
-  // The status flip and additionalPaymentStatus:"FAILED" already committed in
-  // tx1, so there is no money movement left here — only the narrative work.
-
-  // #3653 (F4): the group's cancellation already owes this child's refund to
-  // the organiser's card; this cancel adds none of its own, and says whose it is.
-  const groupRefundNote = groupCancellationDebt ? groupCancellationRefundNote(groupCancellationDebt, format) : null;
-  const organiserRefund = groupCancellationDebt
-    ? ({ method: organiserChildRefundMade(groupCancellationDebt) ? "group_cancel_refunded" : "group_cancel_refunding", amountCents: groupCancellationDebt.amountCents } as const)
-    : undefined;
-  logBookingCancellationAudit({
-    booking: fresh,
-    bookingId,
-    sessionUserId,
-    details: groupRefundNote
-      ? `No refund of its own: ${groupRefundNote}`
-      : "No refund per cancellation policy",
-    ipAddress,
-    metadata: {
-      refundAmountCents: 0,
-      refundPercentage,
-      refundMethod: "card",
-      ...(groupRefundNote
-        ? { refundTo: "organiser", groupCancellationRefundCents: groupCancellationDebt?.amountCents }
-        : {}),
-      creditRestoredCents,
-      failedOutstandingAdditionalPayment: shouldFailAdditionalPayment,
-      ...notifyAuditFields,
-    },
-  });
-
-  if (notifyMember) {
-    sendBookingCancelledEmail(
-      { bookingId: fresh.id, recipientMemberId: bookingOwner(fresh).memberId },
-      bookingOwner(fresh).member.email,
-      bookingOwner(fresh).member.firstName,
-      fresh.checkIn,
-      fresh.checkOut,
-      0,
-      format,
-      organiserRefund?.method ?? "card",
-      creditRestoredCents,
-      fresh.lodgeId,
-      "cancellation-policy",
-      organiserRefund?.amountCents ?? 0, // #3973: the group's refund names its own amount; `{{refundAmount}}` stays 0
-    ).catch((err) => logger.error({ err, bookingId }, "Failed to send cancellation email"));
-  }
-
-  // Trigger waitlist processing for freed dates
-  processWaitlistForDates({ checkIn: fresh.checkIn, checkOut: fresh.checkOut, lodgeId: fresh.lodgeId }, format)
-    .catch((err) => logger.error({ err, bookingId }, "Failed to process waitlist after no-refund cancellation"));
-
-  return {
-    status: 200,
-    data: {
-      success: true,
-      refundAmountCents: 0,
-      refundPercentage: 0,
-      refundMethod: "card",
-      organiserRefund,
-      creditRestoredCents: creditRestoredCents || undefined,
-      message: groupRefundNote
-        ? `Booking cancelled. ${groupRefundNote}`
-        : "Booking cancelled. No refund applicable per cancellation policy.",
-    },
-  };
+  return settleNoRefund({ ctx, claim });
 }
 
 type CancellationInput = {
@@ -2697,6 +1627,1129 @@ async function finishUncapturedPaidCancellation(
         : xeroClearingAmountCents > 0
           ? "Booking cancelled. Any outstanding Xero invoice balance is being cleared."
           : "Booking cancelled. No refund applicable.",
+    },
+  };
+}
+
+/** The under-lock booking row the paid claim works from; its payment is re-read under the row lock. */
+type PaidCancellationBooking = Omit<CancellationContext["booking"], "payment">;
+
+/** What a won paid claim froze under its locks. Everything after commit reads only this and the context. */
+type PaidCancellationClaim = {
+  claimed: true;
+  fresh: PaidCancellationBooking & { payment: Payment };
+  payment: Payment;
+  creditRestoredCents: number;
+  refundAmountCents: number;
+  refundPercentage: number;
+  refundableBaseCents: number;
+  days: number;
+  shouldFailAdditionalPayment: boolean;
+  cardRefundPlan: RefundAllocationSlice[] | null;
+  plannedCardRefundCents: number;
+  cardShortfall: CancelCardShortfall | null;
+  manualRefundTaskId: string | null;
+  cancellationCreditId: string | undefined;
+  organiserName: string | null;
+  clearingOperationId: string | null;
+  branch: PaidCancellationBranch;
+  disputes: HoldingDispute[];
+  organiserChildDebtId: string | null;
+  groupCancellationDebt: { amountCents: number; status: string } | null;
+};
+
+/** A paid claim that moved nothing: lost the race, or refused because it would refund (#5005). */
+type PaidCancellationLostClaim = { claimed: false; refundRefused?: true };
+
+// #1491 (review): a captured Internet Banking payment has no Stripe intent
+// to refund — "card" would plan zero Stripe slices yet still record a
+// REFUNDED event, email "refund processed", and book a Xero cash-refund
+// credit note for money that never moved. Bank-transfer money always
+// refunds as account credit, so the method is coerced BEFORE the tier is
+// computed (credit and card tiers can differ) and everything downstream —
+// policy math, branches, events, emails, audit — sees one consistent
+// method. The cancel-preview surface returns both methods' figures, so
+// preview parity holds. Decided in `cancel-refund-method.ts`; applied in the
+// claim, off the payment re-read under its row lock (#3793).
+
+// ── PAID PATH: single-flight claim-first (#1160) ──────────────────
+//
+// Phase 1 (tx1) is a DB-only critical section under the global booking
+// advisory lock. It re-reads the booking under the lock, freezes the refund
+// plan from that locked read, flips status to CANCELLED, and — atomically
+// with that flip — writes the refund-allocation + credit ledger entries
+// (credit path) or the refund-recovery operation with its frozen allocation
+// plan (card path, F2 #1349). NO Stripe/Xero calls happen inside tx1.
+//
+// The atomic status flip is the single-flight CLAIM and the only
+// idempotency guarantee this path needs. The credit writers
+// (restoreCreditFromBooking / applyLocalRefundAllocation /
+// createCancellationCredit) run exactly once per successful claim; a retry
+// or a concurrent cancel re-reads a non-cancellable/non-paid booking here
+// (or trips the pre-existing status-400 guard above) and returns 409 without
+// moving any money. That is why we deliberately do NOT add
+// description-string idempotency guards to the credit writers: restore and
+// cancellation-credit both legitimately write
+// CANCELLATION_REFUND/sourceBookingId for one booking, so no
+// (sourceBookingId,type) unique key is possible, and a description match
+// would be fragile in money code.
+//
+// #1547: restoreCreditFromBooking is NOT paid-path-only anymore. Every cancel
+// branch now restores applied credit inside its own lock(1) claim — this paid
+// path at the cancellation tier (#1164/D7), and the never-captured / PENDING /
+// no-payment branches above at 100% (nothing was captured). Each claim's
+// atomic status flip is that branch's exactly-once guarantee for the
+// (guardless) restore writer.
+async function claimPaidCancellation(
+  { ctx, plan }: { ctx: CancellationContext; plan: PaidCancellationPlan },
+): Promise<PaidCancellationClaim | PaidCancellationLostClaim> {
+  const {
+    yearEndMonth, bookingId, sessionUserId, sessionUserRole, format, hasBookingsEditAccess,
+    hostingCoverageOverride, refuseRefund, todayAtClub, journal,
+  } = ctx;
+  let { refundMethod } = ctx;
+  const { partPayment } = plan;
+  const claim = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+
+    const fresh = await tx.booking.findUnique({
+      where: { id: bookingId },
+      // #3793: only the payment's id before its row lock; nothing that decides money.
+      include: { payment: { select: { id: true } }, member: true,
+      // #3369: the owner may be an Organisation; bookingOwner() reads both.
+      organisation: { select: { name: true, email: true } },
+    },
+    });
+
+    // Single-flight gate: the race loser / a retry lands here.
+    if (
+      !fresh ||
+      !isCancellableBookingStatus(fresh.status) ||
+      !fresh.payment
+    ) {
+      return { claimed: false as const };
+    }
+    if (fresh.lodgeId) await acquireLodgeCapacityLock(tx, fresh.lodgeId);
+    // #3792 (INV-LOCK-002): the member credit-ledger key third, before the Payment
+    // row, the order the inbound credit-note sync takes them in. #3369: no member, no key.
+    const paidCreditLedgerMemberId = bookingOwner(fresh).memberId;
+    if (paidCreditLedgerMemberId) await lockMemberCreditLedger(paidCreditLedgerMemberId, tx);
+    // #3793: #3640's Payment row lock, then the re-read the money comes from: a refund
+    // writer takes no advisory lock, so only the id is taken from the read above.
+    await lockPaymentForRefundedTotal(tx, fresh.payment.id);
+    let lockedPayment = await tx.payment.findUnique({ where: { id: fresh.payment.id } });
+    if (!lockedPayment) return { claimed: false as const };
+    // #3643: record the part payment Xero showed as captured money and queue
+    // the unpaid rest's clearing note, exactly once, before eligibility is
+    // re-derived. Anything that moved since the read throws, rolling back.
+    let clearingOperationId: string | null = null;
+    if (partPayment) {
+      const recognised = await recordPartPaymentInClaim(
+        tx,
+        bookingId,
+        lockedPayment.id,
+        partPayment,
+        sessionUserId,
+        journal,
+      );
+      lockedPayment = recognised.payment;
+      clearingOperationId = recognised.clearingOperationId;
+    }
+    // #1491: the same paid-path eligibility as the outer gate, re-derived
+    // under the lock (the outer read is stale by definition here). A
+    // genuinely captured PARTIALLY_REFUNDED payment claims; the folded-mirror
+    // never-captured shape never reaches this transaction (outer gate), and
+    // if racing writes degrade the payment between the reads, refusing the
+    // claim (409) is the safe outcome.
+    const freshPaidPathEligible = await paymentEligibleForPaidCancelPath(
+      { ...fresh, payment: lockedPayment },
+      tx
+    );
+    if (!freshPaidPathEligible) {
+      // #3643 (D7): never commit a recorded receipt on a refused claim.
+      if (partPayment) throw new PartPaymentChangedError();
+      return { claimed: false as const };
+    }
+    const payment = lockedPayment;
+    // #3653 (`INV-PAY-114`): a joiner cancelling a booking the group organiser
+    // paid for by card. Its refund goes back to the ORGANISER's card, out of
+    // the combined payment, with no account-credit option; the policy tiers
+    // what remains after refunds already made AND owed.
+    const organiserCard = paidByOrganiserCard({ ...fresh, payment })
+      ? await organiserChildCancelBasis(tx, fresh, payment)
+      : null;
+    // #3949 (owner decision, 22 Oct 2026): one the organiser paid for by Internet Banking is refunded to the organiser
+    // by bank transfer - a hand-back task (the manual branch), tiered as every refund to the organiser is. The method
+    // and disposition come from their one home, shared with the preview (`cancelRefundDisposition`).
+    // #4911 (`INV-PAY-154`): an OPEN or LOST dispute on any of its captures, read under the claim's locks - a capture
+    // the bank has taken back is handed to the treasurer, never refunded to the card or held as credit.
+    const disputeHold = await paymentDisputedCaptureCents(tx, payment);
+    const disputed = disputeHold.cents > 0;
+    const disposition = cancelRefundDisposition({ paymentSource: payment.source, organiserCard: organiserCard !== null,
+      organiserByBank: paidByOrganiserInternetBanking({ ...fresh, payment }), manuallyMarkedPaid: Boolean(payment.manuallyMarkedPaidAt), disputed, requested: refundMethod });
+    const organiserByHand = disposition.forced === "organiser_by_hand";
+    refundMethod = disposition.refundMethod;
+
+    // #1491 (review): materialize any folded (mirror-only) refund into the
+    // capture ledger BEFORE executing new refunds. The inbound reconcile
+    // folds invoice-applied modification credit notes into the payment
+    // mirror's refundedAmountCents without touching transaction rows; the
+    // refund writers below end by recomputing the mirror from the ledger sum
+    // (reconcilePaymentAggregates), which would silently erase that folded
+    // history — and the allocation planners would treat the folded money as
+    // still refundable. Attributing the fold to the captured rows (oldest
+    // first, capped at each row's headroom) keeps mirror and ledger telling
+    // the same story and tightens the planners' caps.
+    // The rows' increments are capped at each row's headroom through the shared
+    // compare-and-set (#3640): the charge.refunded webhook takes no lock, so a
+    // card refund it commits between this read and the write survives. #4119:
+    // the walk is shared with the cancel preview, which folds in memory.
+    // #4866 (`INV-PAY-150`): live superseded captures, read before the fold; no fold, tier, card slice or credit takes them.
+    const supersededHeldBack = await readSupersededCaptureHeldBack(tx, payment.id);
+    await foldMirrorRefundIntoLedger(
+      payment,
+      () => tx.paymentTransaction.findMany({
+        where: { paymentId: payment.id, status: { in: [...CAPTURED_TRANSACTION_STATUS_LIST] } },
+        orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
+        select: { id: true, amountCents: true, refundedAmountCents: true },
+      }),
+      (row, amountCents) => foldIntoTransactionRefundedAmount({ paymentTransactionId: row.id, amountCents, store: tx }), supersededHeldBack.byTransaction,
+    );
+
+    // Freeze the refund plan from the LOCKED read. Change fees (from prior
+    // booking modifications) are non-refundable (INV-PAY-018). The refundable
+    // base is capped at the booking's current value (#1031): a stale Payment
+    // mirror (credit-settled reductions, IB invoices paid at a reduced amount,
+    // penalty-window retentions) would otherwise pay out more than the booking
+    // is worth. Paid-path twin of the #1015/#1029 unpaid-invoice clearing rule.
+    // Computed BEFORE the credit restore so the applied-credit slice can be
+    // tiered off the same base/tier as the card slice (#1164 / D7).
+    // #3123 — THE REFUND TIER. The club's day, resolved before this
+    // transaction opened (`INV-LOCK-004`); it used to be the container's,
+    // projected out of `APP_TIME_ZONE`, which tiered every club behind
+    // Greenwich one day short of its own published cancellation policy.
+    const days = daysUntilDate(fresh.checkIn, todayAtClub);
+    const policy = await loadCancellationPolicy(fresh.checkIn, fresh.lodgeId, tx);
+    // #3611: refund, restore and what the club keeps, from one call
+    // (`paid-cancellation-money.ts`); the figures are the ones this path always
+    // computed. The applied rows are read here, under lock(1), for the kept figure.
+    const restoreMemberId = bookingOwner(fresh).memberId;
+    const appliedCreditCents = await deriveBookingAppliedCreditCents(bookingId, tx);
+    // #3836: a mirror the inbound repair clamped to the card amount reads the ledger.
+    const organiserExtraState = organiserByHand ? await readOrganiserExtraState(tx, bookingId) : null;
+    const tieredPayment = { ...payment, ...(organiserExtraState ? { changeFeeCents: effectiveOrganiserPaidChangeFeeCents(payment.changeFeeCents, organiserExtraState) } : {}), creditAppliedCents: cancelTieredAppliedCreditCents(payment, appliedCreditCents) };
+    const money = paidCancellationMoney({
+      payment: organiserCard
+        ? { ...tieredPayment, refundedAmountCents: organiserCard.committedRefundCents }
+        : tieredPayment,
+      // #3827 (`INV-PAY-117`): read under lock(1), which every edit that raises
+      // such a task also holds, so none can appear before this cancel commits.
+      openNonCancellationHandBackCents: (await openNonCancellationHandBackCents(tx, payment.id)) + supersededHeldBack.totalCents, // #4866
+      finalPriceCents: fresh.finalPriceCents,
+      appliedCreditCents,
+      restoresToMemberLedger: restoreMemberId !== null,
+      days,
+      policy,
+      refundMethod,
+      capAppliedCredit: await bookingReducedThroughCreditGiveBack(bookingId, tx),
+    });
+    const { paidAmountCents, refundableBaseCents } = money;
+    if (refuseRefund && (money.refundAmountCents > 0 || money.creditToRestoreCents > 0)) throw new CancelRefundRefusedError();
+    let refundAmountCents = money.refundAmountCents;
+    let refundPercentage = money.refundPercentage;
+
+    // Idempotent-by-claim credit restore: only reached once per claim. The
+    // applied-credit slice is now tiered by the SAME card tier as the card
+    // slice (#1164 / D7) rather than restored at 100%. Tier off the mirror
+    // payment.creditAppliedCents (NOT the ledger sum) so the actual restore
+    // matches the preview input; restoreCreditFromBooking caps the override at
+    // the ledger sum in the SAFE (never over-restore) direction.
+    //
+    // #2397 (F8), DECIDED, not accidental. When a cash settlement recorded LESS
+    // than the booking's price because the money did not cover an outstanding
+    // addition, `payment.amountCents` is the smaller figure, so
+    // `refundableBaseCents` above is smaller too. Inside
+    // calculateAppliedCreditRestore that shrinks `cardGross`, which raises
+    // `feeRemainder` (the tier's fixed fee is charged ONCE per cancellation,
+    // card-first), which can reduce the restored credit by up to that fixed
+    // fee. That is the intended behaviour on all three counts:
+    //
+    //  * the card slice must be tiered off what the member ACTUALLY paid — the
+    //    club cannot refund a percentage of money it never received;
+    //  * the fixed cancellation fee is a fee for cancelling, not a share of
+    //    what was handed over, so it must not shrink or vanish because the
+    //    member paid less. Letting it fall through to the credit slice is
+    //    exactly the "fee once, card-first" rule already in force; and
+    //  * the member is not out of pocket overall — they still hold the
+    //    uncollected addition, which is strictly larger than the extra fee
+    //    absorption (capped at the tier's fixed fee), and the club stops
+    //    chasing it on cancellation.
+    //
+    // The alternative — tiering the credit slice off the booking's PRICE rather
+    // than the amount paid — would charge a member who paid in full more
+    // cancellation fee than one who underpaid, which is worse.
+    let creditRestoredCents = 0;
+    if (tieredPayment.creditAppliedCents > 0) {
+      // #3369: see above -- no member, no ledger, nothing to restore.
+      creditRestoredCents = restoreMemberId
+        ? await restoreCreditFromBooking(
+            restoreMemberId,
+            bookingId,
+            tx,
+            money.creditToRestoreCents, undefined, journal,
+          )
+        : 0;
+    }
+    // The restore caps itself at the applied rows, which the helper predicted;
+    // were they ever to differ, the ledger records what was actually restored.
+    let ledgerKeptCents = money.ledgerKeptCents;
+    if (creditRestoredCents !== money.creditRestoredCents) {
+      logger.warn(
+        { bookingId, predicted: money.creditRestoredCents, restored: creditRestoredCents },
+        "Booking ledger: a cancellation restored a different amount of credit than predicted; the kept figure follows the restore (#3611)",
+      );
+      ledgerKeptCents = cancellationKeptCents({
+        retainedAmountCents: money.retainedAmountCents,
+        appliedCreditCents,
+        creditRestoredCents,
+      });
+    }
+    // Review D1: money the policy never tiered (paid above price, applied rows the
+    // mirror does not count) lands in the ledger's figure too. Said out loud, and
+    // frozen below, so it is never mistaken for a cancellation fee.
+    if (ledgerKeptCents !== money.policyKeptCents) {
+      logger.warn(
+        {
+          bookingId,
+          ledgerKeptCents,
+          policyKeptCents: money.policyKeptCents,
+          paidAboveRefundableCents: money.paidAboveRefundableCents,
+          appliedCreditBeyondMirrorCents: money.appliedCreditBeyondMirrorCents,
+          appliedCreditAboveRefundableCents: money.appliedCreditAboveRefundableCents,
+        },
+        "Booking ledger: a cancellation keeps money beyond what its policy keeps; the retained line says so (#3611)",
+      );
+    }
+    const shouldFailAdditionalPayment =
+      hasOutstandingAdditionalPaymentIntent(payment);
+
+    // CLAIM: the atomic single-flight commit.
+    await tx.booking.update({
+      where: { id: bookingId },
+      data: {
+        status: "CANCELLED",
+        ...RELEASE_ADMIN_CAPACITY_HOLD_UPDATE,
+        ...RELEASE_WHOLE_LODGE_HOLD_UPDATE,
+      },
+    });
+
+    // Fail the additional-payment DB state in-tx; the Stripe cancellation of
+    // the additional intent is external and runs best-effort in Phase 2.
+    // F1 (#1350): a durable CANCEL_PAYMENT_INTENT recovery operation is
+    // persisted ATOMICALLY with the claim. The Phase-2 Stripe cancel of this
+    // intent is best-effort only, so without this row a member confirming the
+    // additional payment in a stale tab as/after the cancel commits was charged
+    // for a CANCELLED booking with no refund and no alert. With the row, the
+    // recovery cron cancels the intent (or, if Stripe already captured, hands
+    // it off to a full refund), and the payment_intent.succeeded webhook's
+    // superseded-intent hook routes a racing capture straight to refund
+    // recovery. #4316: the one routine, shared with the edit doors' minter,
+    // which retires an intent it wrote after this claim read the mirror.
+    if (shouldFailAdditionalPayment) {
+      await failOutstandingAdditionalAskInClaim(tx, { bookingId, payment });
+    }
+
+    await reconcileCancelledBookingBedAllocations(fresh, tx);
+    await cleanupPromoRedemption(tx, bookingId);
+
+    // Credit-path ledger writes, ATOMIC with the claim (fixes hazard #3):
+    // consumed refundable value and the credit entry commit together with the
+    // status flip, so a crash can never leave one without the other.
+    // B5 (#2262): a CASH / off-Xero settlement is handed back by a person, not
+    // by Stripe and not as account credit. Disposition is keyed on the
+    // payment's manual PROVENANCE, never on its source — a genuine
+    // Xero-reconciled internet-banking payment still credits as before.
+    //
+    // Deliberately NOT applyLocalRefundAllocation here: the ledger must not
+    // claim money was returned before it was. The allocation is written when
+    // the task is COMPLETED. Deliberately NOT createCancellationCredit either:
+    // minting credit alongside a cash payout is a double refund. The policy
+    // MATH is unchanged — refundMethod is already coerced to "credit" for an
+    // internet-banking payment above, which is the owner-decided tier (28 Jul).
+    // #3653: the organiser child's debt, written with the claim, clamped to
+    // what the combined payment and the child still hold. Nothing is returned
+    // when that payment no longer holds money, and the cancel says so.
+    //
+    // The debt shares its key with the organiser's own cancellation of the
+    // group. A debt already under that key was written by the group's
+    // cancellation, which tiered and owes this child's refund; the joiner's
+    // cancel landing behind it refunds nothing more of its own (the base above
+    // already nets that debt out) and reports the group's refund as the
+    // group's.
+    let organiserChildDebtId: string | null = null;
+    let groupCancellationDebt: { amountCents: number; status: string } | null = null;
+    let retainedAmountCents = money.retainedAmountCents;
+    if (organiserCard) {
+      const key = organiserCard.settlement
+        ? buildOrganiserChildCancellationRefundKey(organiserCard.settlement.id, bookingId)
+        : null;
+      const groupDebt = organiserCard.settlement
+        ? await findGroupCancellationChildDebt(tx, organiserCard.settlement.id, bookingId)
+        : null;
+      if (groupDebt) {
+        groupCancellationDebt = groupDebt;
+        refundAmountCents = 0;
+      } else if (key && organiserCard.settlement && refundAmountCents > 0) {
+        const debt = await reserveOrganiserChildRefund(tx, {
+          key,
+          settlement: organiserCard.settlement,
+          childBookingId: bookingId,
+          childPayment: payment,
+          amountCents: refundAmountCents,
+          overCap: "clamp",
+        });
+        refundAmountCents = debt?.amountCents ?? 0;
+        organiserChildDebtId = debt?.id ?? null;
+      } else {
+        refundAmountCents = 0;
+      }
+      // F4 (review of #3870): a clamp, a payment that holds nothing, or the
+      // group's debt changes what this cancel returns, so every figure frozen
+      // from it - the event's retained and percentage, the ledger's kept - is
+      // re-derived from the FINAL amount, never the policy's first answer.
+      if (refundAmountCents !== money.refundAmountCents) {
+        retainedAmountCents = Math.max(paidAmountCents - refundAmountCents, 0);
+        refundPercentage =
+          refundableBaseCents > 0
+            ? Math.min(100, Math.round((refundAmountCents * 100) / refundableBaseCents))
+            : 0;
+        ledgerKeptCents = cancellationKeptCents({
+          retainedAmountCents,
+          appliedCreditCents,
+          creditRestoredCents,
+        });
+      }
+    }
+    const branch = paidCancellationBranch({
+      manualDisposition: disposition.manualDisposition,
+      refundMethod,
+      refundAmountCents,
+    });
+    let manualRefundTaskId: string | null = null;
+    let cancellationCreditId: string | undefined;
+    // #3949 review round 4: the organiser it is repaid to, named in the task's reason and the admins' alert.
+    const organiserName = branch === "manual" && organiserByHand && fresh.parentBookingId
+      ? bookingOwnerName(await tx.booking.findUniqueOrThrow({ where: { id: fresh.parentBookingId }, select: BOOKING_OWNER_NAME_SELECT })) : null;
+    if (organiserExtraState && organiserExtraState.invoices.length > 0) {
+      // N1: the tier's fee for this refund method, frozen with the plan for cash that races its waivers.
+      const tier = getRefundTier(days, policy);
+      await reserveOrganiserExtraCancellation(tx, { bookingId, scopeId: `cancel:${bookingId}`, refundAmountCents, refundBasisCents: refundableBaseCents, refundPercentage,
+        fixedFeeCents: refundMethod === "credit" ? tier.creditFixedFeeCents : tier.fixedFeeCents, createdByMemberId: sessionUserId });
+    }
+    if (branch === "manual") {
+      const task = await tx.manualRefundTask.create({
+        data: {
+          bookingId,
+          paymentId: payment.id,
+          amountCents: refundAmountCents,
+          // #2797: the typed reason replaces reason-string sniffing; the cash/off-Xero cancellation hand-back (B5, #2262).
+          // `raisedAmountCents` mirrors the amount it was raised with. Only the reopen-for-less claim (ALP-907, `reopenInTransaction`) writes it later, lowering it and `amountCents` by the same cents (schema comment).
+          // #5290: and whether the booking had no card to refund, fixed here for the close's bank refund line.
+          kind: ManualRefundTaskKind.CANCELLED_BOOKING_HAND_BACK,
+          raisedAmountCents: refundAmountCents, reviewContext: await bookingNoCardRefundAtRaiseContext(tx, bookingId),
+          reason: (disputed && !organiserByHand
+            ? disputedCancellationHandBackReason({ bookingId, refundPercentage, disputes: disputeHold.disputes })
+            : cancellationHandBackReason({ bookingId, refundPercentage, payee: organiserByHand ? "organiser" : "member", organiserName })).slice(0, MANUAL_REFUND_TASK_REASON_MAX),
+        },
+        select: { id: true },
+      });
+      manualRefundTaskId = task.id;
+      if (organiserExtraState && organiserExtraState.invoices.length > 0) await bindOrganiserExtraRefundToHandBack(tx, { bookingId, handBackTaskId: task.id, scopeId: `cancel:${bookingId}` });
+      // #4516 (M4d): the hand-back's refund debt, beside the task, under this claim's lock(1).
+      await postHandBackObligation(tx, journal, { bookingId, taskId: task.id, amountCents: refundAmountCents, origin: "APP", actorMemberId: sessionUserId, debtorRead: "booking-row" });
+    } else if (branch === "credit") {
+      await applyLocalRefundAllocation({ paymentId: payment.id, amountCents: refundAmountCents, store: tx, heldBackByTransaction: supersededHeldBack.byTransaction }); // #4866
+      // #3369: a refund AS CREDIT credits a member's account, and an
+      // organisation has none. The officer refunds a school by the money path
+      // instead; this branch is unreachable for one, and saying so beats
+      // minting a credit note against nobody.
+      const creditRecipientMemberId = bookingOwner(fresh).memberId;
+      if (!creditRecipientMemberId) {
+        throw new Error(
+          "A booking owned by an organisation cannot be refunded as member credit (#3369).",
+        );
+      }
+      // #4685: the credit's id rides the account-credit note's row, whose stamp writes it by id.
+      cancellationCreditId = await createCancellationCredit(tx, creditRecipientMemberId, refundAmountCents, bookingId, undefined, journal);
+    }
+
+    // Card-path refund debt, ATOMIC with the claim (F2, #1349): persist the
+    // recovery operation — with the refund allocation frozen from this locked
+    // read — BEFORE any external call, mirroring group-cancel's
+    // persist-the-plan-first pattern. A process death anywhere between this
+    // commit and the Stripe refund (a window that includes the Phase-2
+    // best-effort Stripe cancel of any additional intent, i.e. a network
+    // call) now leaves a PENDING operation the recovery cron replays instead
+    // of a silently lost refund; a re-invoked cancel 409s by design and could
+    // never re-drive it. The frozen plan makes inline-vs-cron replay
+    // exactly-once by construction: both execute the identical slices, so
+    // they mint identical `booking_cancel_refund_<bookingId>_<txn>_<amount>`
+    // Stripe keys, Stripe answers repeats with the original refunds, and the
+    // ledger dedupes on refund id.
+    let cardRefundPlan: RefundAllocationSlice[] | null = null;
+    let plannedCardRefundCents = 0;
+    let cardShortfall: CancelCardShortfall | null = null;
+    if (refundMethod === "card" && refundAmountCents > 0 && !organiserCard) {
+      // ALP-1033 (`INV-PAY-150`): the plan leaves alone a live superseded capture (#4866, the reading the money above
+      // was sized on) and the cash open card refund rows still owe, charge by charge, read after the fold moved the charges' refunded totals.
+      const heldBackByTransaction = (await readCardPlanHeldBack(tx, payment.id, supersededHeldBack)).byTransaction;
+      const { slices, plannedAmountCents } = await planStripeRefundAllocation({ paymentId: payment.id, amountCents: refundAmountCents, store: tx, heldBackByTransaction });
+      cardRefundPlan = slices;
+      plannedCardRefundCents = plannedAmountCents;
+      if (plannedCardRefundCents > 0) {
+        await enqueueBookingCancellationRefundRecovery({
+          bookingId,
+          paymentId: payment.id,
+          amountCents: plannedCardRefundCents,
+          allocationPlan: slices,
+          store: tx,
+        });
+      }
+      // #4097 (`INV-PAY-129`): what the plan cannot carry is recorded with the claim, card branch only.
+      if (cancelRaisesCardShortfall({ branch, organiserCard: organiserCard !== null })) {
+        cardShortfall = await raiseCancelCardShortfallHandBack(tx, { bookingId, paymentId: payment.id, refundAmountCents, plannedCardRefundCents, format, journal, actorMemberId: sessionUserId });
+      }
+    }
+
+    // #3611: the stay is taken back and what the policy keeps posts as one
+    // CANCELLATION_FEE, from the figures frozen above — under the lock(1) this
+    // claim took first, in this transaction (design §5.1).
+    await postCancellationLedgerLines({
+      store: tx,
+      journal,
+      bookingId,
+      lodgeId: fresh.lodgeId,
+      keptCents: ledgerKeptCents,
+      policyKeptCents: money.policyKeptCents,
+      site: "booking-cancel:paid",
+    });
+    // #4516 (M4c): R05, the card refund the frozen plan above owes, moved to its own obligation beside R04, under
+    // the Payment row this claim holds; its sender reserves each slice against it before Stripe is asked.
+    if (cardRefundPlan && plannedCardRefundCents > 0) {
+      await postRefundObligation(tx, journal, { bookingId, scope: "cancellation", id: bookingId, amountCents: plannedCardRefundCents,
+        origin: "APP", actorMemberId: sessionUserId, debtorRead: "booking-row" });
+    }
+
+    // #2576 §6. Cancellation is the first change class the owner names, and it
+    // is the one that removes attendance outright: cancelling the booking a
+    // qualifying adult member is staying on can leave ANOTHER booking on the same
+    // account without cover for the exact nights its non-member guests are there.
+    // Reconciling inside the claim transaction is what makes the refusal real —
+    // the throw rolls the cancellation back, so a member cannot strand their own
+    // other booking, while an officer's cancellation is allowed and escalated to
+    // an urgent compliance incident instead (§7, §8). Also clears this booking's
+    // own hosting review, since a cancelled stay has no hazard.
+    await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth,
+      ...hostingCoverageActorOptions({
+        // #3232: a cancellation removes a stay rather than moving it, so the
+        // dependent fan-out has no second window to look at.
+        vacatedRange: null,
+        actorRole: sessionUserRole,
+        hasBookingsEditAccess,
+        actorMemberId: sessionUserId,
+        ...(hostingCoverageOverride ? { override: hostingCoverageOverride } : {}),
+      }),
+    });
+
+    // #3639: the CANCELLED event and its policy snapshot commit WITH the claim.
+    // The snapshot is the decision record the Stripe webhook reads before it
+    // refunds a late notice (`INV-PAY-106`); written after commit, a notice
+    // landing in the gap — or after a failed write — found no decision and
+    // refunded money a 0%-tier cancel had kept. See `writePaidCancellationEvent`.
+    await writePaidCancellationEvent(tx, {
+      bookingId,
+      actorMemberId: sessionUserId,
+      branch,
+      days,
+      refundPercentage,
+      refundAmountCents, paidAmountCents,
+      tier: { refundMethod, refundableBaseCents }, // #3835: what the tier ran on
+      ...(cardShortfall ? { cardShortfall: { cardCents: cardShortfall.cardCents, bankCents: cardShortfall.bank?.cents ?? 0, checkCents: cardShortfall.check?.cents ?? 0 } } : {}),
+      changeFeeCents: payment.changeFeeCents,
+      retainedAmountCents,
+      ledger: {
+        keptCents: ledgerKeptCents,
+        policyKeptCents: money.policyKeptCents,
+        keptBeyondPolicyCents: ledgerKeptCents - money.policyKeptCents,
+        appliedCreditCents,
+        creditRestoredCents,
+        appliedCreditBaseCents: money.appliedCreditBaseCents,
+      },
+    });
+
+    return {
+      claimed: true as const,
+      fresh: { ...fresh, payment }, // #3793: the audit records the locked re-read
+      payment,
+      creditRestoredCents,
+      refundAmountCents,
+      refundPercentage,
+      refundableBaseCents,
+      days,
+      shouldFailAdditionalPayment,
+      cardRefundPlan,
+      plannedCardRefundCents,
+      cardShortfall,
+      manualRefundTaskId, cancellationCreditId,
+      organiserName,
+      clearingOperationId,
+      branch,
+      disputes: disputed ? disputeHold.disputes : [],
+      organiserChildDebtId,
+      groupCancellationDebt,
+    };
+  }, LOCK1_HOLDER_TRANSACTION_BUDGET).catch((err: unknown) => {
+    if (err instanceof PartPaymentChangedError) return { claimed: false as const };
+    if (err instanceof CancelRefundRefusedError) return { claimed: false as const, refundRefused: true as const };
+    throw err;
+  });
+  return claim;
+}
+
+/** After the paid claim committed, whatever the route: the shortfall alert, the clearing-note kick and the additional intent's cancel. Winners only. */
+async function runPaidCancellationAfterCommit({ ctx, claim }: { ctx: CancellationContext; claim: PaidCancellationClaim }): Promise<void> {
+  const { bookingId, format, notifyMember } = ctx;
+  const { fresh, payment, creditRestoredCents, refundAmountCents, refundPercentage, days, shouldFailAdditionalPayment, cardShortfall, clearingOperationId } = claim;
+  if (creditRestoredCents > 0) {
+    logger.info(
+      { bookingId, creditRestoredCents },
+      "Restored previously applied credit on cancellation"
+    );
+  }
+
+  // #4097: the officers first, straight after the commit, whatever follows fails.
+  if (cardShortfall) {
+    const { firstName, lastName } = bookingOwner(fresh).member;
+    alertCancelCardShortfall({ memberName: `${firstName} ${lastName}`, booking: fresh, shortfall: cardShortfall, days, refundPercentage, refundAmountCents, memberEmailed: notifyMember }, format);
+  }
+
+  // #3643: the unpaid rest's clearing note was queued in the claim; kick it.
+  await kickClearingNoteForUnpaidRest(bookingId, clearingOperationId);
+
+  // ── Phase 2 — external work, AFTER tx1 committed ──────────────────
+  // The claim already stands; no failure below may abort it.
+
+  // Additional-payment-intent Stripe cancel (best-effort). The DB state was
+  // already flipped to FAILED in tx1; a Stripe cancel failure here is logged,
+  // not rethrown (behaviour change vs pre-#1160, which re-threw and aborted
+  // the whole cancel). Durability no longer rests on this call: tx1 persisted
+  // a CANCEL_PAYMENT_INTENT recovery operation (F1, #1350), so a failure here
+  // is retried by the recovery cron, and a capture that wins the race is
+  // handed off to a full refund by the cron or the webhook's
+  // superseded-intent hook.
+  if (shouldFailAdditionalPayment) {
+    try {
+      await cancelOutstandingPaymentIntents({
+        primaryPaymentIntentId: null,
+        additionalPaymentIntentId: payment.additionalPaymentIntentId,
+        cancelPrimary: false,
+        cancelAdditional: true,
+      });
+    } catch (err) {
+      logger.error(
+        {
+          err,
+          bookingId,
+          additionalPaymentIntentId: payment.additionalPaymentIntentId,
+        },
+        "Failed to cancel additional payment intent after cancellation claim committed"
+      );
+    }
+  }
+}
+
+// ── B5 (#2262) manual branch: a cash / off-Xero settlement handed back ──
+// The durable ManualRefundTask committed in tx1. Nothing here touches Xero
+// (this feature never does), nothing mints member credit, and no Stripe
+// refund is planned — a cash settlement has no card slice to plan against.
+function settleManual({ ctx, claim }: { ctx: CancellationContext; claim: PaidCancellationClaim }): CancelBookingResponse {
+  const { bookingId, sessionUserId, ipAddress, format, notifyMember, notifyAuditFields } = ctx;
+  const { fresh, payment, creditRestoredCents, refundAmountCents, refundPercentage, refundableBaseCents, days, manualRefundTaskId, organiserName, disputes } = claim;
+  // #3949 (owner decision, 22 Oct 2026): a joiner's place the organiser paid for by Internet Banking - the hand-back is the organiser's.
+  const toOrganiser = paidByOrganiserInternetBanking({ ...fresh, payment });
+  // #4911 (`INV-PAY-154`): handed to the treasurer because the cardholder disputes the card payment.
+  const disputed = disputes.length > 0 && !toOrganiser;
+  const disputeIds = disputes.map((dispute) => dispute.stripeDisputeId);
+
+  logBookingCancellationAudit({
+    booking: fresh,
+    bookingId,
+    sessionUserId,
+    details: disputed
+      ? `Card payment disputed (${disputeIds.join(", ")}): no card refund or account credit; manual refund task for ${refundPercentage}% = ${formatCents(refundAmountCents, format)} handed to the treasurer`
+      : payment.changeFeeCents > 0
+        ? `Manual refund task for ${refundPercentage}% of ${formatCents(refundableBaseCents, format)} (excluding ${formatCents(payment.changeFeeCents, format)} change fee) = ${formatCents(refundAmountCents, format)}`
+        : `Manual refund task for ${refundPercentage}% = ${formatCents(refundAmountCents, format)}`,
+    ipAddress,
+    metadata: {
+      refundMethod: "manual",
+      ...(toOrganiser ? { refundTo: "organiser" } : {}),
+      ...(disputed ? { stripeDisputeIds: disputeIds } : {}),
+      refundAmountCents,
+      refundPercentage,
+      refundableBaseCents,
+      changeFeeCents: payment.changeFeeCents,
+      creditRestoredCents,
+      manualRefundTaskId,
+      ...notifyAuditFields,
+    },
+  });
+
+  // Deliberately NO BookingEventType.REFUNDED here: nothing has been refunded
+  // yet. That event is written when the hand-back task is COMPLETED, which is
+  // also when the ledger allocation is applied.
+
+  if (notifyMember) {
+    sendBookingCancelledEmail(
+      { bookingId: fresh.id, recipientMemberId: bookingOwner(fresh).memberId },
+      bookingOwner(fresh).member.email,
+      bookingOwner(fresh).member.firstName,
+      fresh.checkIn,
+      fresh.checkOut,
+      refundAmountCents,
+      format,
+      toOrganiser ? "organiser_by_hand" : disputed ? "disputed" : "manual",
+      creditRestoredCents,
+      fresh.lodgeId
+    ).catch((err) => logger.error({ err, bookingId }, "Failed to send cancellation email"));
+  }
+
+  // Admin audience, so exempt from the per-booking "No emails" switch (#2258
+  // rule 2): the switch silences the MEMBER, and somebody still has to be
+  // told there is cash to hand back. #3949: a joiner's own cancel of a place
+  // the organiser paid for by Internet Banking names the organiser it repays
+  // in the Organiser row, as #4042's alert does, and the joiner in the reason.
+  const joinerName = `${bookingOwner(fresh).member.firstName} ${bookingOwner(fresh).member.lastName}`;
+  sendAdminManualRefundTaskAlert({
+    memberName: toOrganiser ? organiserName ?? "the group organiser" : joinerName,
+    checkIn: fresh.checkIn,
+    checkOut: fresh.checkOut,
+    refundAmountCents,
+    bookingId,
+    reason: toOrganiser
+      ? `${joinerName} cancelled their own place in the group ${days} day(s) before check-in; ${refundPercentage}% on the card refund tiers goes back to the group organiser by bank transfer.`
+      : disputed
+        ? `Booking cancelled ${days} day(s) before check-in while its card payment is disputed by the cardholder (Stripe dispute ${disputeIds.join(", ")}). No card refund or account credit was issued: check the dispute in Stripe before refunding any of the ${refundPercentage}% due.`
+        : `Cash/manual settlement cancelled ${days} day(s) before check-in (${refundPercentage}% under the policy in effect at the time).`,
+    ...(toOrganiser ? { situation: "joiner-cancel-organiser" as const } : disputed ? { situation: "disputed-card-cancellation" as const } : {}),
+  }, format).catch((err) =>
+    logger.error(
+      { err, bookingId, manualRefundTaskId },
+      "Failed to alert admins about a manual refund task"
+    )
+  );
+
+  processWaitlistForDates({ checkIn: fresh.checkIn, checkOut: fresh.checkOut, lodgeId: fresh.lodgeId }, format)
+    .catch((err) => logger.error({ err, bookingId }, "Failed to process waitlist after manual-refund cancellation"));
+
+  return {
+    status: 200,
+    data: {
+      success: true,
+      refundAmountCents,
+      refundPercentage,
+      refundMethod: "manual",
+      ...(toOrganiser ? { organiserRefund: { method: "organiser_by_hand" as const, amountCents: refundAmountCents } } : {}),
+      creditRestoredCents: creditRestoredCents || undefined,
+      manualRefundTaskId: manualRefundTaskId ?? undefined,
+      ...(disputed ? { refundDisputed: true as const } : {}),
+      message: toOrganiser
+        ? `Booking cancelled. The group organiser paid for this booking, so the club will refund ${formatCents(refundAmountCents, format)} to the organiser by bank transfer.`
+        : disputed
+        ? `Booking cancelled. ${disputedRefundSentence(formatCents(refundAmountCents, format))}`
+        : `Booking cancelled. This booking was settled in cash, so a manual refund task for ${formatCents(refundAmountCents, format)} has been raised for an admin to pay back by hand.`,
+    },
+  };
+}
+
+// ── Credit branch: ledger writes already happened in tx1 ──────────
+async function settleCredit({ ctx, claim }: { ctx: CancellationContext; claim: PaidCancellationClaim }): Promise<CancelBookingResponse> {
+  const { bookingId, sessionUserId, ipAddress, format, notifyMember, notifyAuditFields } = ctx;
+  const { fresh, payment, creditRestoredCents, refundAmountCents, refundPercentage, refundableBaseCents, cancellationCreditId } = claim;
+  const paymentId = payment.id;
+  try {
+    const queuedCreditNote = await enqueueXeroAccountCreditNoteOperation(
+      paymentId,
+      refundAmountCents,
+      { createdByMemberId: sessionUserId, memberCreditId: cancellationCreditId },
+    );
+
+    if (queuedCreditNote.queueOperationId && (await isXeroConnected())) {
+      void kickQueuedXeroOutboxOperationsIfConnected({ limit: 1 }).catch((xeroErr) => {
+        logger.error(
+          { err: xeroErr, bookingId, paymentId },
+          "Failed to kick Xero account-credit note outbox worker"
+        );
+      });
+    }
+  } catch (xeroErr) {
+    logger.error(
+      { err: xeroErr, bookingId, paymentId },
+      "Failed to queue unapplied Xero credit note"
+    );
+  }
+
+  logBookingCancellationAudit({
+    booking: fresh,
+    bookingId,
+    sessionUserId,
+    details: payment.changeFeeCents > 0
+      ? `Credit ${refundPercentage}% of ${formatCents(refundableBaseCents, format)} (excluding ${formatCents(payment.changeFeeCents, format)} change fee) = ${formatCents(refundAmountCents, format)} as account credit`
+      : `Credit ${refundPercentage}% = ${formatCents(refundAmountCents, format)} as account credit`,
+    ipAddress,
+    metadata: {
+      refundMethod: "credit",
+      refundAmountCents,
+      refundPercentage,
+      refundableBaseCents,
+      changeFeeCents: payment.changeFeeCents,
+      creditRestoredCents,
+      ...notifyAuditFields,
+    },
+  });
+
+  if (notifyMember) {
+    sendBookingCancelledEmail(
+      { bookingId: fresh.id, recipientMemberId: bookingOwner(fresh).memberId },
+      bookingOwner(fresh).member.email,
+      bookingOwner(fresh).member.firstName,
+      fresh.checkIn,
+      fresh.checkOut,
+      refundAmountCents,
+      format,
+      "credit",
+      creditRestoredCents,
+      fresh.lodgeId
+    ).catch((err) => logger.error({ err, bookingId }, "Failed to send cancellation email"));
+  }
+
+  // Trigger waitlist processing for freed dates
+  processWaitlistForDates({ checkIn: fresh.checkIn, checkOut: fresh.checkOut, lodgeId: fresh.lodgeId }, format)
+    .catch((err) => logger.error({ err, bookingId }, "Failed to process waitlist after credit cancellation"));
+
+  return {
+    status: 200,
+    data: {
+      success: true,
+      refundAmountCents,
+      refundPercentage,
+      refundMethod: "credit",
+      creditAmountCents: refundAmountCents,
+      creditRestoredCents: creditRestoredCents || undefined,
+      message: `Booking cancelled. ${refundPercentage}% credit of ${formatCents(refundAmountCents, format)} added to your account.`,
+    },
+  };
+}
+
+// ── #3653: a joiner's booking the organiser paid for by card ───────
+// The debt committed with the claim; its executor makes the refund out of the
+// combined payment and records it - refund row, mirror, Xero note, REFUNDED
+// event - only once Stripe has answered. A failure leaves it owed for the
+// recovery runner, which alerts on exhaustion.
+async function settleOrganiserChildCard(
+  { ctx, claim, organiserChildDebtId }: { ctx: CancellationContext; claim: PaidCancellationClaim; organiserChildDebtId: string },
+): Promise<CancelBookingResponse> {
+  const { bookingId, sessionUserId, ipAddress, format, notifyMember, notifyAuditFields } = ctx;
+  const { fresh, payment, creditRestoredCents, refundAmountCents, refundPercentage, refundableBaseCents } = claim;
+  // #3973: made only once its debt says so; a failed or unclaimed run leaves it on its way.
+  const made = await runOrganiserChildRefundDebtNow(organiserChildDebtId, format);
+  const organiserRefund = { method: made ? "organiser_card" : "organiser_card_pending", amountCents: refundAmountCents } as const;
+  logBookingCancellationAudit({
+    booking: fresh,
+    bookingId,
+    sessionUserId,
+    details: `Refund ${refundPercentage}% = ${formatCents(refundAmountCents, format)} to the group organiser's card, who paid for this booking`,
+    ipAddress,
+    metadata: {
+      refundMethod: "card",
+      refundTo: "organiser",
+      refundAmountCents,
+      refundPercentage,
+      refundableBaseCents,
+      changeFeeCents: payment.changeFeeCents,
+      creditRestoredCents,
+      ...notifyAuditFields,
+    },
+  });
+  if (notifyMember) {
+    sendBookingCancelledEmail(
+      { bookingId: fresh.id, recipientMemberId: bookingOwner(fresh).memberId },
+      bookingOwner(fresh).member.email,
+      bookingOwner(fresh).member.firstName,
+      fresh.checkIn,
+      fresh.checkOut,
+      refundAmountCents,
+      format,
+      organiserRefund.method, // #3973: the email's wording only; the audit and result still say "card"
+      creditRestoredCents,
+      fresh.lodgeId
+    ).catch((err) => logger.error({ err, bookingId }, "Failed to send cancellation email"));
+  }
+  processWaitlistForDates({ checkIn: fresh.checkIn, checkOut: fresh.checkOut, lodgeId: fresh.lodgeId }, format)
+    .catch((err) => logger.error({ err, bookingId }, "Failed to process waitlist after organiser-card cancellation"));
+  return {
+    status: 200,
+    data: {
+      success: true,
+      refundAmountCents,
+      refundPercentage,
+      refundMethod: "card",
+      organiserRefund,
+      creditRestoredCents: creditRestoredCents || undefined,
+      message: `Booking cancelled. The group organiser paid for this booking, so ${formatCents(refundAmountCents, format)} (${refundPercentage}%) is being refunded to the organiser's card.`,
+    },
+  };
+}
+
+// ── Card branch: Stripe refund ────────────────────────────────────
+async function settleCard({ ctx, claim }: { ctx: CancellationContext; claim: PaidCancellationClaim }): Promise<CancelBookingResponse> {
+  const { bookingId, sessionUserId, ipAddress, format, notifyMember, notifyAuditFields } = ctx;
+  const { fresh, payment, creditRestoredCents, refundAmountCents, refundPercentage, refundableBaseCents, cardRefundPlan, plannedCardRefundCents, cardShortfall } = claim;
+  const paymentId = payment.id;
+  let stripeRefundId: string | undefined;
+  // #4084: made only when Stripe's answer says so (`ownCardRefundMade`); a throw, `failed` or `canceled` is on its way.
+  // A zero plan (nothing left to refund, e.g. refunded outside the app) calls neither Stripe nor recovery: made, as before.
+  let refundMade = !cardRefundPlan || plannedCardRefundCents <= 0;
+
+  // The refund debt was persisted INSIDE the claim transaction (F2, #1349):
+  // a recovery operation carrying the frozen per-transaction plan committed
+  // atomically with the CANCELLED flip, so nothing below can silently lose
+  // the member's refund. Where the plan covers less than the policy-due
+  // amount the card refunds what the ledger shows refundable, and the claim
+  // raised hand-back tasks for the rest (#4097, `cardShortfall`).
+  const shortfallParts = { bankCents: cardShortfall?.bank?.cents ?? 0, checkCents: cardShortfall?.check?.cents ?? 0 };
+
+  if (cardRefundPlan && plannedCardRefundCents > 0) {
+    let attempt: RefundAttempt;
+    try {
+      const refundResult = await refundPaymentTransactions({
+        format,
+        paymentId,
+        amountCents: plannedCardRefundCents,
+        allocation: cardRefundPlan,
+        // #1494: shared with the recovery cron's replay so the two send a
+        // byte-identical request body under the same
+        // `booking_cancel_refund_<bookingId>` idempotency key. The metadata
+        // deliberately no longer carries refundPercentage — a per-cancellation
+        // value the cron cannot reconstruct from the persisted operation,
+        // which is what made a lost-recording replay diverge and hit Stripe's
+        // idempotency_error. refundPercentage still drives the audit/event/
+        // email narrative below; it just no longer rides in the Stripe body.
+        metadata: buildBookingCancellationRefundMetadata(bookingId),
+        idempotencyKeyPrefix: bookingCancelRefundStripeKeyPrefix(bookingId),
+        obligation: { scope: "cancellation", id: bookingId }, // #4516: the R05 the claim posted
+      });
+      stripeRefundId = refundResult.refunds[0]?.refundId;
+      refundMade = ownCardRefundMade(refundResult.refunds);
+      attempt = refundResult;
+    } catch (err) {
+      // The claim already committed and the recovery operation already
+      // exists with the frozen plan, so there is nothing to enqueue here
+      // (pre-#1349 this catch was the ONLY place the debt was recorded —
+      // and its own failure was swallowed). A partial success has recorded
+      // its completed slices; the cron replays the SAME plan and keys, so
+      // completed slices are replayed by Stripe, not repeated, and only the
+      // remainder moves money. Do NOT rethrow.
+      attempt = { error: err };
+    }
+    // ALP-1006 (`INV-SSOT`): the one settle every pre-persisted door shares.
+    // Every slice made closes the row on the plan sent (#4144), each slice
+    // marked with its refund, and its REFUNDED event commits with the close
+    // that moved the row - this one or the runner's (#4145). Best-effort: if
+    // the close is lost the cron replays the frozen plan, Stripe answers the
+    // repeated keys with the original refunds, and the operation completes
+    // with no second money movement. #4083/#4096 (`INV-PAY-128`): a slice
+    // Stripe refused is still owed, re-planned on a fresh key; #4103/#4104:
+    // a throw marks the slices made before it.
+    const settled = await settlePrePersistedCardRefundRow({
+      door: "cancellation", bookingId, rowKeyOf: bookingId,
+      plan: cardRefundPlan, attempt, format, amountCents: plannedCardRefundCents, context: { paymentId },
+      closeRow: markBookingCancellationRefundRecoverySucceeded,
+      close: (write) => closeRefundRowRecordingEvent({
+        bookingId, amountCents: plannedCardRefundCents, actorMemberId: sessionUserId,
+        reason: cancelCardRefundEventReason({ cardRefundCents: plannedCardRefundCents, policy: { refundPercentage, refundAmountCents }, shortfall: Boolean(cardShortfall), format }),
+      }, write),
+      recordInlineError: (message) => recordBookingCancellationRefundRecoveryInlineError({ bookingId, message }),
+      recordRefusal: true,
+    });
+    const err = inlineCardRefundFailure(attempt, settled);
+    if (err) {
+      const completedRefundCents = err instanceof PartialRefundError ? err.completedRefundCents : 0;
+      logger.error(
+        { err, bookingId, paymentId, refundAmountCents, completedRefundCents },
+        "Booking cancellation card refund failed; booking stays CANCELLED and the pre-persisted recovery operation replays the remainder"
+      );
+    }
+  }
+
+  try {
+    // #4097: the card refund's note, for what the card refund carries; the rest is the hand-back's.
+    const queuedCreditNote = await enqueueXeroRefundCreditNoteOperation(
+      paymentId,
+      plannedCardRefundCents,
+      {
+        createdByMemberId: sessionUserId,
+        refundMethod: "card",
+      }
+    );
+
+    if (queuedCreditNote.queueOperationId && (await isXeroConnected())) {
+      void kickQueuedXeroOutboxOperationsIfConnected({ limit: 1 }).catch((xeroErr) => {
+        logger.error(
+          { err: xeroErr, bookingId, paymentId },
+          "Failed to kick Xero refund credit note outbox worker"
+        );
+      });
+    }
+  } catch (xeroErr) {
+    logger.error(
+      { err: xeroErr, bookingId, paymentId },
+      "Failed to queue Xero credit note"
+    );
+  }
+
+  // #4097: the card's own amount, and the part owed by hand beside it.
+  const ownCardRefund = {
+    method: refundMade ? "card" : "card_pending", amountCents: plannedCardRefundCents,
+    ...(shortfallParts.bankCents > 0 ? { byHandCents: shortfallParts.bankCents } : {}), ...(shortfallParts.checkCents > 0 ? { toCheckCents: shortfallParts.checkCents } : {}),
+  } as const;
+
+  logBookingCancellationAudit({
+    booking: fresh,
+    bookingId,
+    sessionUserId,
+    details: payment.changeFeeCents > 0
+      ? `Refund ${refundPercentage}% of ${formatCents(refundableBaseCents, format)} (excluding ${formatCents(payment.changeFeeCents, format)} change fee) = ${formatCents(refundAmountCents, format)}`
+      : `Refund ${refundPercentage}% = ${formatCents(refundAmountCents, format)}`,
+    ipAddress,
+    metadata: {
+      refundMethod: "card",
+      refundAmountCents,
+      refundPercentage,
+      refundableBaseCents,
+      changeFeeCents: payment.changeFeeCents,
+      creditRestoredCents,
+      stripeRefundId: stripeRefundId ?? null,
+      ...(cardShortfall ? { cardRefundCents: plannedCardRefundCents, ...shortfallParts, shortfallTaskIds: [cardShortfall.bank?.taskId, cardShortfall.check?.taskId].filter(Boolean) } : {}),
+      ...notifyAuditFields,
+    },
+  });
+
+  if (notifyMember) {
+    sendBookingCancelledEmail(
+      { bookingId: fresh.id, recipientMemberId: bookingOwner(fresh).memberId },
+      bookingOwner(fresh).member.email,
+      bookingOwner(fresh).member.firstName,
+      fresh.checkIn,
+      fresh.checkOut,
+      refundAmountCents,
+      format,
+      ownCardRefund.method, // #4084: the email's wording only; the audit and result still say "card"
+      creditRestoredCents,
+      fresh.lodgeId,
+      "cancellation-policy",
+      refundAmountCents,
+      shortfallParts, // #4097
+    ).catch((err) => logger.error({ err, bookingId }, "Failed to send cancellation email"));
+  }
+  // Trigger waitlist processing for freed dates
+  processWaitlistForDates({ checkIn: fresh.checkIn, checkOut: fresh.checkOut, lodgeId: fresh.lodgeId }, format)
+    .catch((err) => logger.error({ err, bookingId }, "Failed to process waitlist after card refund cancellation"));
+
+  return {
+    status: 200,
+    data: {
+      success: true,
+      refundAmountCents,
+      refundPercentage,
+      refundMethod: "card",
+      ownCardRefund,
+      creditRestoredCents: creditRestoredCents || undefined,
+      stripeRefundId,
+      // #4097: whose card, as the confirmation screen says it.
+      message: cardShortfall
+        ? `Booking cancelled. ${refundPercentage}% refund of ${formatCents(refundAmountCents, format)}: ${ownCardRefundWithShortfallSentence(plannedCardRefundCents, { ...shortfallParts, formatAmount: (cents) => formatCents(cents, format) }, !refundMade, sessionUserId === bookingOwner(fresh).memberId ? "your" : "the member's")}`
+        : `Booking cancelled. ${refundPercentage}% refund of ${formatCents(refundAmountCents, format)} ${refundMade ? "processed" : "on its way"}.`,
+    },
+  };
+}
+
+// ── Zero-refund branch (0% policy) ────────────────────────────────
+// The status flip and additionalPaymentStatus:"FAILED" already committed in
+// tx1, so there is no money movement left here — only the narrative work.
+function settleNoRefund({ ctx, claim }: { ctx: CancellationContext; claim: PaidCancellationClaim }): CancelBookingResponse {
+  const { bookingId, sessionUserId, ipAddress, format, notifyMember, notifyAuditFields } = ctx;
+  const { fresh, creditRestoredCents, refundPercentage, shouldFailAdditionalPayment, groupCancellationDebt } = claim;
+  // #3653 (F4): the group's cancellation already owes this child's refund to
+  // the organiser's card; this cancel adds none of its own, and says whose it is.
+  const groupRefundNote = groupCancellationDebt ? groupCancellationRefundNote(groupCancellationDebt, format) : null;
+  const organiserRefund = groupCancellationDebt
+    ? ({ method: organiserChildRefundMade(groupCancellationDebt) ? "group_cancel_refunded" : "group_cancel_refunding", amountCents: groupCancellationDebt.amountCents } as const)
+    : undefined;
+  logBookingCancellationAudit({
+    booking: fresh,
+    bookingId,
+    sessionUserId,
+    details: groupRefundNote
+      ? `No refund of its own: ${groupRefundNote}`
+      : "No refund per cancellation policy",
+    ipAddress,
+    metadata: {
+      refundAmountCents: 0,
+      refundPercentage,
+      refundMethod: "card",
+      ...(groupRefundNote
+        ? { refundTo: "organiser", groupCancellationRefundCents: groupCancellationDebt?.amountCents }
+        : {}),
+      creditRestoredCents,
+      failedOutstandingAdditionalPayment: shouldFailAdditionalPayment,
+      ...notifyAuditFields,
+    },
+  });
+
+  if (notifyMember) {
+    sendBookingCancelledEmail(
+      { bookingId: fresh.id, recipientMemberId: bookingOwner(fresh).memberId },
+      bookingOwner(fresh).member.email,
+      bookingOwner(fresh).member.firstName,
+      fresh.checkIn,
+      fresh.checkOut,
+      0,
+      format,
+      organiserRefund?.method ?? "card",
+      creditRestoredCents,
+      fresh.lodgeId,
+      "cancellation-policy",
+      organiserRefund?.amountCents ?? 0, // #3973: the group's refund names its own amount; `{{refundAmount}}` stays 0
+    ).catch((err) => logger.error({ err, bookingId }, "Failed to send cancellation email"));
+  }
+
+  // Trigger waitlist processing for freed dates
+  processWaitlistForDates({ checkIn: fresh.checkIn, checkOut: fresh.checkOut, lodgeId: fresh.lodgeId }, format)
+    .catch((err) => logger.error({ err, bookingId }, "Failed to process waitlist after no-refund cancellation"));
+
+  return {
+    status: 200,
+    data: {
+      success: true,
+      refundAmountCents: 0,
+      refundPercentage: 0,
+      refundMethod: "card",
+      organiserRefund,
+      creditRestoredCents: creditRestoredCents || undefined,
+      message: groupRefundNote
+        ? `Booking cancelled. ${groupRefundNote}`
+        : "Booking cancelled. No refund applicable per cancellation policy.",
     },
   };
 }
