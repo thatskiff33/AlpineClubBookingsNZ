@@ -18,12 +18,15 @@
  * - redirections and their targets are not arguments;
  * - leading `VAR=value` assignments and wrappers (`env`, `timeout`, `nice`,
  *   `nohup`, `setsid`, `ionice`, `sudo`, `xargs`, `command`, `exec`, …) are
- *   stripped, and `bash -c '<script>'`, `eval` and `env -S '<words>'` are
- *   parsed recursively;
+ *   stripped, their options read as getopt reads them ({@link readOption}), and
+ *   `bash -c '<script>'`, `eval` and `env -S '<words>'` are parsed recursively;
  * - text the shell supplies at run time is marked with {@link UNREAD}: a
  *   `$variable`, `$( … )`, backticks, arithmetic, an unquoted glob (`*`, `?`,
  *   `[`), brace (`{a,b}`) or leading `~`, and the words `xargs` appends. Inside
- *   single quotes `$x` is literal text and is not marked.
+ *   single quotes `$x` is literal text and is not marked;
+ * - text Bash rewrites before the program sees it is marked the same way: a
+ *   backslash escape in `$'…'` (`$'\x2d'` is `-`), which is not decoded here,
+ *   and `$"…"`, whose `$` Bash drops.
  *
  * It is not a shell. It never throws on malformed input — an unterminated quote
  * simply ends the line — because the hook that calls it must fail open.
@@ -206,12 +209,13 @@ function parseSequence(src, start, terminator, depth) {
       i += 2;
     } else if (c === "$" && src[i + 1] === "'") {
       // ANSI-C quoting: one word, in which a backslash escapes the next
-      // character, so `\'` does not close it.
+      // character, so `\'` does not close it. Bash rewrites each escape
+      // (`\x2d` is `-`); this does not, so the escape is marked unreadable.
       let j = i + 2;
       let text = "";
       while (j < src.length && src[j] !== "'") {
         if (src[j] === "\\" && j + 1 < src.length) {
-          text += src[j + 1];
+          text += UNREAD + src[j + 1];
           j += 2;
         } else {
           text += src[j];
@@ -220,6 +224,11 @@ function parseSequence(src, start, terminator, depth) {
       }
       append(text);
       i = j + 1;
+    } else if (c === "$" && src[i + 1] === '"') {
+      // A string Bash may translate: it drops the `$`, so `--squ$"ash"` is
+      // `--squash`. The quoted text is read next, as part of this word.
+      append(UNREAD);
+      i += 1;
     } else if (c === "'") {
       const close = src.indexOf("'", i + 1);
       const end = close === -1 ? src.length : close;
@@ -305,59 +314,127 @@ function parseSequence(src, start, terminator, depth) {
 
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=/;
 
-/** Skip a wrapper's own options; `valued` options take the next word. */
-function skipOptions(words, start, valued = new Set()) {
+/**
+ * Each wrapper's options that take a value, short and long: the one list
+ * {@link readOption} reads them from. An option whose value is optional
+ * (`xargs --max-lines[=n]`, `env --ignore-signal[=SIG]`, `sudo -E`) is not
+ * here: its value is only ever attached, so the next word is never part of it
+ * ({@link WRAPPER_ATTACHED_VALUE_OPTIONS} has the short ones).
+ * Checked against coreutils 9.7, findutils 4.10.0, util-linux 2.41.5,
+ * sudo 1.9.16, GNU time 1.9 and Bash 5.2 (`exec -a`). Only those: a BSD
+ * option of another name that takes a value (`env -P`, `xargs -J`) is read
+ * as a switch, a limit `rules.mjs` states.
+ */
+const WRAPPER_VALUED_OPTIONS = {
+  env: new Set(["-u", "--unset", "-C", "--chdir", "-S", "--split-string", "-a", "--argv0"]),
+  exec: new Set(["-a"]),
+  nice: new Set(["-n", "--adjustment"]),
+  sudo: new Set([
+    ...["-u", "--user", "-g", "--group", "-h", "--host", "-p", "--prompt", "-C", "--close-from", "-D", "--chdir"],
+    ...["-R", "--chroot", "-r", "--role", "-t", "--type", "-U", "--other-user", "-T", "--command-timeout"],
+  ]),
+  xargs: new Set([
+    ...["-n", "--max-args", "-I", "-L", "-P", "--max-procs", "-d", "--delimiter", "-E", "-s", "--max-chars", "-a", "--arg-file"],
+    "--process-slot-var",
+  ]),
+  // The program, as `command time` or `/usr/bin/time` runs it; Bash's keyword takes only `-p`.
+  time: new Set(["-f", "--format", "-o", "--output"]),
+  timeout: new Set(["-s", "--signal", "-k", "--kill-after"]),
+  stdbuf: new Set(["-i", "--input", "-o", "--output", "-e", "--error"]),
+  ionice: new Set(["-c", "--class", "-n", "--classdata", "-p", "--pid", "-P", "--pgid", "-u", "--uid"]),
+};
+
+/**
+ * Each wrapper's short options whose value is optional, so only ever attached:
+ * the rest of the word is that value, not more options. `xargs -in gh` is
+ * `--replace=n` running `gh`, though `-n` alone takes the next word. xargs's
+ * `-l` is the same but needs no entry: its value is a number, and no option
+ * here is a digit.
+ */
+const WRAPPER_ATTACHED_VALUE_OPTIONS = { xargs: new Set(["-i", "-e"]) };
+
+/**
+ * The options in `options` that a `--word` names: in full, or as a prefix,
+ * which `getopt_long` and git accept when it is unique (`--sig` for
+ * `--signal`). A prefix of several is an error in the program itself, so
+ * returning them all reads no command that runs differently. A `=value` on the
+ * word is not part of the name.
+ */
+export function longOptionsNamed(word, options) {
+  const name = word.split("=", 1)[0];
+  if (!name.startsWith("--") || name === "--") return [];
+  return [...options].filter((option) => option.startsWith(name));
+}
+
+/**
+ * Read the option word at `words[i]` as getopt does: `{ options, value, next }`
+ * with the `valued` options it names (none for a switch), their value, and the
+ * index of the word after it. A long option may be abbreviated
+ * ({@link longOptionsNamed}); a short cluster (`-iu`) is read letter by letter
+ * up to its first valued letter, or its first `attachedOnly` letter, whose
+ * value the rest of the word is. The value is the text attached (`-n5`,
+ * `--signal=KILL`), else the next word.
+ */
+function readOption(words, i, valued, attachedOnly = new Set()) {
+  const word = words[i];
+  let options = [];
+  let attached = null;
+  if (word.startsWith("--")) {
+    options = longOptionsNamed(word, valued);
+    if (word.includes("=")) attached = word.slice(word.indexOf("=") + 1);
+  } else {
+    for (let j = 1; j < word.length && options.length === 0; j += 1) {
+      if (attachedOnly.has(`-${word[j]}`)) break;
+      if (!valued.has(`-${word[j]}`)) continue;
+      options = [`-${word[j]}`];
+      if (j < word.length - 1) attached = word.slice(j + 1);
+    }
+  }
+  if (options.length === 0) return { options, value: null, next: i + 1 };
+  return attached === null ? { options, value: words[i + 1] ?? "", next: i + 2 } : { options, value: attached, next: i + 1 };
+}
+
+/** Skip a wrapper's own options, each with the value it takes. */
+function skipOptions(words, start, valued = new Set(), attachedOnly = new Set()) {
   let i = start;
   while (i < words.length && words[i].startsWith("-") && words[i] !== "-") {
     if (words[i] === "--") return i + 1;
-    i += valued.has(words[i]) ? 2 : 1;
+    i = readOption(words, i, valued, attachedOnly).next;
   }
   return i;
 }
 
-const WRAPPER_VALUED_OPTIONS = {
-  env: new Set(["-u", "--unset", "-C", "--chdir", "-S", "--split-string"]),
-  nice: new Set(["-n", "--adjustment"]),
-  sudo: new Set(["-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U", "-T"]),
-  xargs: new Set(["-n", "-I", "-L", "-P", "-d", "-E", "-s", "-a"]),
-  timeout: new Set(["-s", "--signal", "-k", "--kill-after"]),
-  stdbuf: new Set(["-i", "-o", "-e"]),
-  ionice: new Set(["-c", "--class", "-n", "--classdata", "-p", "--pid", "-P", "--pgid", "-u", "--uid"]),
-};
+/**
+ * What `env -S` reads differently from Bash, whose reader splits the value
+ * here: env's own backslash escapes; an operator, redirection, parenthesis or
+ * backtick, which env passes on as an argument; a `#` comment, which runs to
+ * the end of the value, not of the line; and the white space only env splits on.
+ */
+const ENV_SPLITS_DIFFERENTLY = /[\\;&|<>()`#\v\f\r]/;
 
 /**
  * The words `env -S '<words>'` (or `--split-string`) runs: env splits the
  * value into words and goes on reading options from them, so the result is
  * `env` again with the split words in place of the option. `null` without one,
- * or `UNREAD` for backslashes, which env interprets differently from Bash.
+ * or `UNREAD` for a value that cannot be split here: one with text the shell
+ * fills in, which may hold the spaces that end a word, or with anything
+ * {@link ENV_SPLITS_DIFFERENTLY} names.
  */
 function envSplitString(words, depth) {
-  const split = (value, rest) => {
-    if (value.includes("\\")) return UNREAD;
-    return ["env", ...parseSequence(value, 0, null, depth + 1).commands.flat(), ...rest];
-  };
   let i = 1;
   while (i < words.length && words[i].startsWith("-") && words[i] !== "-" && words[i] !== "--") {
-    const word = words[i];
-    if (word === "--split-string") return split(words[i + 1] ?? "", words.slice(i + 2));
-    if (word.startsWith("--split-string=")) return split(word.slice("--split-string=".length), words.slice(i + 1));
-    if (word.startsWith("--")) {
-      i += WRAPPER_VALUED_OPTIONS.env.has(word) ? 2 : 1;
-      continue;
+    const { options, value, next } = readOption(words, i, WRAPPER_VALUED_OPTIONS.env);
+    if (options.includes("-S") || options.includes("--split-string")) {
+      if (ENV_SPLITS_DIFFERENTLY.test(value) || isUnreadable(value)) return UNREAD;
+      return ["env", ...parseSequence(value, 0, null, depth + 1).commands.flat(), ...words.slice(next)];
     }
-    let consumed = 1;
-    for (let j = 1; j < word.length; j += 1) {
-      if (!WRAPPER_VALUED_OPTIONS.env.has(`-${word[j]}`)) continue;
-      const attached = j < word.length - 1;
-      if (word[j] === "S") return attached ? split(word.slice(j + 1), words.slice(i + 1)) : split(words[i + 1] ?? "", words.slice(i + 2));
-      if (!attached) consumed = 2;
-      break;
-    }
-    i += consumed;
+    i = next;
   }
   return null;
 }
-const PLAIN_WRAPPERS = new Set(["exec", "nohup", "builtin", "noglob", "time", "command", "setsid"]);
+
+/** Wrappers none of whose options takes a value. */
+const PLAIN_WRAPPERS = new Set(["nohup", "builtin", "noglob", "command", "setsid"]);
 const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
 
 /** The program a word names, without its directory. */
@@ -388,8 +465,8 @@ function normalise(rawWords, out, depth) {
       depth += 1;
     } else if (PLAIN_WRAPPERS.has(program)) {
       words = words.slice(skipOptions(words, 1));
-    } else if (program in WRAPPER_VALUED_OPTIONS) {
-      let next = skipOptions(words, 1, WRAPPER_VALUED_OPTIONS[program]);
+    } else if (Object.hasOwn(WRAPPER_VALUED_OPTIONS, program)) {
+      let next = skipOptions(words, 1, WRAPPER_VALUED_OPTIONS[program], WRAPPER_ATTACHED_VALUE_OPTIONS[program]);
       if (program === "env" && words[next] === "-") next += 1;
       if (program === "timeout") next += 1;
       // xargs appends words from its input, which the hook never sees.

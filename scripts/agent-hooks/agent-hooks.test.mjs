@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { PRE_PUSH_REMINDER, changedSourceFiles, defaultStateDir, roleFromArgv, runHook } from "./dispatch.mjs";
 import { REPOSITORY_SLUG } from "../lib/repository.mjs";
 import { BASH_RULES, FORBIDDEN_EFFORT, IMPLEMENTOR_ROLE, PERMISSION_DENY_RULES, findViolation } from "./rules.mjs";
-import { simpleCommands } from "./shell-commands.mjs";
+import { isUnreadable, simpleCommands } from "./shell-commands.mjs";
 
 const ROOT = process.cwd();
 const DISPATCH = path.join(ROOT, "scripts/agent-hooks/dispatch.mjs");
@@ -615,6 +615,349 @@ describe("launchers that hide a command", () => {
   });
 });
 
+describe("a forced ref update through gh api is refused in every spelling", () => {
+  const REF = "repos/o/r/git/refs/heads/x";
+  const refused = [
+    // The body comes from a file or stdin, which may carry `"force": true`.
+    `gh api -X PATCH ${REF} --input body.json`,
+    `gh api -X PATCH ${REF} --input=body.json`,
+    `echo '{"sha":"abc","force":true}' | gh api -X PATCH ${REF} --input -`,
+    `gh api --method PATCH ${REF} --input - <<'EOF'\n{"sha":"abc","force":true}\nEOF`,
+    // Whatever the method reads as: gh sends POST without one, and a header can override it.
+    `gh api ${REF} --input body.json`,
+    `gh api -X POST -H 'X-HTTP-Method-Override: PATCH' ${REF} --input body.json`,
+    "gh api -X POST repos/o/r/git/refs --input body.json",
+    // The flag is in the endpoint's query string.
+    `gh api -X PATCH '${REF}?force=true' -f sha=abc`,
+    `gh api -X PATCH '${REF}?sha=abc&force=1'`,
+    `gh api -X PATCH '${REF}?forc%65=true' -f sha=abc`,
+    `gh api -X PATCH '${REF}?force=false&force=true' -f sha=abc`,
+    `gh api -X PATCH '${REF}?sha=abc;force=true'`,
+    `gh api -X PATCH '${REF};force=true' -f sha=abc`,
+    `gh api -X PATCH '${REF}?force' -f sha=abc`,
+    // A `force` that is anything but a readable `false`.
+    `gh api -X PATCH ${REF} -f sha=abc -F force=@force.txt`,
+    `gh api -X PATCH ${REF} -f sha=abc -f force=TRUE`,
+    `gh api -X PATCH ${REF} -f sha=abc -F force=1`,
+    `gh api -X PATCH ${REF} -f sha=abc -F force=`,
+    `gh api -X PATCH ${REF} -f sha=abc -F force`,
+    `gh api -X PATCH ${REF} -f sha=abc -F force=False`,
+    `gh api -X PATCH ${REF} -f sha=abc -F force=$FORCE`,
+    `gh api -X PATCH ${REF} -f sha=abc -F force=false -F force=true`,
+    `gh api -X PATCH ${REF} -f sha=abc -F force=true -F force=false`,
+    `gh api -X PATCH ${REF} -f sha=abc -F 'force[]=true'`,
+    // gh sends a top-level `force` for a key that only opens with a bracket: `{"force":[true]}`.
+    `gh api -X PATCH ${REF} -f sha=abc -F '[force]=true'`,
+    `gh api -X PATCH ${REF} -f sha=abc -F '[][force]=true'`,
+    `gh api -X PATCH '${REF}?[force]=true' -f sha=abc`,
+    `gh api -X PATCH ${REF} -f sha=abc -F Force=true`,
+    `gh api -X PATCH ${REF} -f sha=abc -F ' force=true'`,
+    `gh api -X PATCH ${REF} -f sha=abc --field=force=true`,
+    `gh api -X PATCH ${REF} -f sha=abc --raw-field force=true`,
+    `gh api -iX PATCH ${REF} -fsha=abc -iFforce=true`,
+    // A raw field sends the string "false", not a JSON boolean, so it is not a readable `false`.
+    "gh api repos/o/r/git/refs/heads/x -X PATCH -f sha=abc -f force=false",
+    "gh api repos/o/r/git/refs/heads/x -X PATCH -f sha=abc --raw-field force=false",
+    `gh api -X PATCH ${REF} -f sha=abc --raw-field=force=false`,
+    `gh api -X PATCH ${REF} -fsha=abc -fforce=false`,
+    `gh api -X PATCH ${REF} -f sha=abc -F force=false -f force=false`,
+    // Only the key `force` itself reads as the boolean: gh sends `[false]` or a nested object for these.
+    `gh api -X PATCH ${REF} -f sha=abc -F "force[]=false"`,
+    `gh api -X PATCH ${REF} -f sha=abc -F "x[force]=false"`,
+    `gh api -X PATCH ${REF} -f sha=abc -F '[force]=false'`,
+    `gh api -X PATCH ${REF} -f sha=abc -F Force=false`,
+    `gh api -X PATCH ${REF} -f sha=abc -F ' force=false'`,
+    `gh api -X PATCH '${REF}?force[]=false' -f sha=abc`,
+    // Other spellings of the path a server may accept.
+    "gh api -X PATCH repos/o/r/git//refs/heads/x -f sha=abc -F force=true",
+    "gh api -X PATCH repos/o/r/Git/Refs/heads/x -f sha=abc -F force=true",
+    "gh api -X PATCH repos/o/r/git/refs%2Fheads/x -f sha=abc -F force=true",
+    "gh api -X PATCH repos/o/r/git/refs%2fheads%2Fx -f sha=abc -F force=true",
+    "gh api -X PATCH repos/o/r/%67it/re%66s/heads/x -f sha=abc -F force=true",
+    "gh api -X PATCH repos/o/r/git/./refs/heads/x -f sha=abc -F force=true",
+    "gh api -X PATCH repos/o/r/git/trees/../refs/heads/x -f sha=abc -F force=true",
+    `gh api -X PATCH /${REF}/ -f sha=abc -F force=true`,
+    `gh api -X PATCH https://api.github.com/${REF} -f sha=abc -F force=true`,
+    "gh api -X PATCH repositories/123/git/refs/heads/x -f sha=abc -F force=true",
+    "gh api -X PATCH repos/{owner}/{repo}/git/refs/heads/{branch} -f sha=abc -F force=true",
+    "gh api -X PATCH repos/o/r/git/refs.json/heads/x --input body.json",
+    "gh api -X PATCH 'repos/o/r/git/refs /heads/x' --input body.json",
+    // A word the shell fills in may carry `--input` or `force=true`.
+    `gh api -X PATCH ${REF} -f sha=abc $ARGS`,
+    `gh api -X PATCH ${REF} -f sha="$(git rev-parse HEAD)"`,
+    `gh api -X PATCH ${REF} -f sha=abc "\${ARGS[@]}"`,
+    `gh api -X PATCH ${REF} -f sha=abc -F{force,x}=true`,
+    `echo "-F force=true" | xargs gh api -X PATCH ${REF} -f sha=abc`,
+    "gh api -X PATCH repos/o/r/git/refs/heads/$BRANCH -f sha=abc",
+    // An option's value before the endpoint is not the endpoint, and wrappers are unwrapped.
+    `gh api --hostname github.com -X PATCH ${REF} --input body.json`,
+    `gh api --jq .ref -X PATCH ${REF} -f sha=abc -F force=true`,
+    `gh -R o/r api -X PATCH ${REF} --input body.json`,
+    `pnpm exec gh api -X PATCH ${REF} --input body.json`,
+    `cd ../other && env GH_DEBUG=1 gh api -X PATCH ${REF} --input body.json`,
+  ];
+  it.each(refused)("refuses %j", (command) => {
+    expect(ruleFor(command)).toBe("force-push");
+  });
+
+  const allowed = [
+    // Reading, creating, fast-forwarding and deleting a ref force nothing.
+    `gh api ${REF}`,
+    `gh api ${REF} --jq .object.sha`,
+    "gh api repos/o/r/git/refs/heads",
+    "gh api repos/{owner}/{repo}/git/refs/heads/{branch}",
+    "gh api repos/o/r/git/refs -f ref=refs/heads/x -f sha=abc",
+    `gh api -X PATCH ${REF} -f sha=abc`,
+    // A readable `false`: the key `force` itself, in a typed field or the query string.
+    `gh api -X PATCH ${REF} -f sha=abc -F force=false`,
+    `gh api -X PATCH ${REF} -f sha=abc --field force=false`,
+    `gh api -X PATCH ${REF} -f sha=abc --field=force=false`,
+    `gh api -X PATCH ${REF} -fsha=abc -Fforce=false`,
+    `gh api -X PATCH '${REF}?force=false' -f sha=abc`,
+    `gh api -X PATCH '${REF}?force=f%61lse' -f sha=abc -F force=false`,
+    `gh api -X DELETE ${REF}`,
+    // `force` only inside another field's value, or as another option's value.
+    `gh api -X PATCH ${REF} -f sha=abc -f message=force=true`,
+    `gh api -X PATCH ${REF} -f sha=abc -HFforce=true`,
+    // Not a git-refs endpoint.
+    "gh api repos/o/r/git/matching-refs/heads/x",
+    "gh api repos/o/r/git/ref/heads/x",
+    "gh api repos/o/r/git/commits --input body.json",
+    "gh api repos/o/r/contents/git/refs-notes.md",
+    "gh api repos/o/r/issues --input body.json",
+    "gh api -X PATCH repos/o/r/issues/1 -F force=true",
+    `gh api repos/o/r/issues/1/comments -f body='gh api -X PATCH ${REF} --input body.json -F force=true'`,
+    `git commit -m 'never gh api -X PATCH ${REF} -F force=true'`,
+  ];
+  it.each(allowed)("allows %j", (command) => {
+    expect(ruleFor(command)).toBeNull();
+  });
+});
+
+describe("a git push the hook cannot read in full is refused", () => {
+  const refused = [
+    // A word the shell fills in may be a force flag or a `+refspec`.
+    "git push $FLAGS origin x",
+    "echo --force | xargs git push origin x",
+    'git push origin "$BRANCH"',
+    "git push -u origin $(git branch --show-current)",
+    "git push origin `git branch --show-current`",
+    'git push origin "${REFSPECS[@]}"',
+    "git push origin {+,}x",
+    "git push origin ?x",
+    'git -C "$WORKTREE" push origin x',
+    "git -c $CONFIG push origin x",
+    "git --attr-source HEAD push -f origin x",
+    "git --attr-source HEAD -C wt push --force origin x",
+    // Each of git's global options that takes the next word: that word is never the subcommand.
+    "git -c user.name=x push -f origin x",
+    "git --git-dir .git push --force origin x",
+    "git --work-tree . push -f origin x",
+    "git --namespace n push -f origin x",
+    "git --config-env a=B push -f origin x",
+    "git --super-prefix p/ push -f origin x",
+    "git --shallow-file /dev/null push -f origin x",
+    "git --shallow-file /dev/null -C wt push origin +x",
+    'bash -c "git push $FLAGS origin x"',
+    "eval git push origin '$REFSPEC'",
+    // The subcommand itself may be `push`.
+    "git $SUB origin +x",
+    "git $(echo push) --force",
+    'git -C wt "$@"',
+    // git takes any unique prefix of a long option.
+    "git push --force-w origin x",
+    "git push --force-with-l=x:abc origin x",
+    "git push --mirr",
+    "git push --m origin",
+    "git push --forc origin x",
+    // A digit is a switch too (`-4`, `-6`), so it can share a cluster with `-f`.
+    "git push -4f origin x",
+    "git push -f6 origin x",
+    // Bash rewrites `$'…'` escapes and drops the `$` of `$"…"`.
+    String.raw`git push $'\x2d\x2dforce' origin x`,
+    String.raw`git push --forc$'\145' origin x`,
+    String.raw`git push origin $'\x2bx'`,
+    String.raw`git push origin $'\053'HEAD:refs/heads/x`,
+    'git push $"--force" origin x',
+    'git push --for$"ce" origin x',
+    String.raw`bash -c $'git push \x2d\x2dforce origin x'`,
+  ];
+  it.each(refused)("refuses %j", (command) => {
+    expect(ruleFor(command)).toBe("force-push");
+  });
+
+  const allowed = [
+    "git push -u origin HEAD",
+    "git push -4 origin x",
+    "git push --no-verify --follow-tags origin x",
+    "git push --dry-run origin x",
+    "git push origin $'x'",
+    // A variable outside a push is not this rule's business.
+    'git -C "$WORKTREE" status',
+    "git log $RANGE",
+    'git commit -m "$MESSAGE"',
+    'git fetch origin "$BRANCH"',
+    "git status && echo $'pushed\\n'",
+  ];
+  it.each(allowed)("allows %j", (command) => {
+    expect(ruleFor(command)).toBeNull();
+  });
+});
+
+describe("a wrapper's options that take a value", () => {
+  const blocked = [
+    // A short cluster ending in a valued letter takes the next word.
+    ["env -iu a gh pr merge 5 --squash", "squash-or-rebase-merge"],
+    ["env -iC /tmp gh pr merge 5 --squash", "squash-or-rebase-merge"],
+    ["sudo -Eu root gh pr merge 5 --squash", "squash-or-rebase-merge"],
+    ["sudo -Eu root git push -f", "force-push"],
+    ["timeout -vs KILL 5 git push -f", "force-push"],
+    ["timeout -vk 1 5 npx x", "download-runner"],
+    ["xargs -0n 1 git push -f", "force-push"],
+    ["xargs -rI @ git push -f @", "force-push"],
+    ["ionice -tc 3 npx x", "download-runner"],
+    // With the value attached, the cluster takes nothing more.
+    ["env -iuNAME git push -f", "force-push"],
+    ["timeout -vsKILL 5 git push -f", "force-push"],
+    ["nice -n5 npx y", "download-runner"],
+    // getopt_long takes any unique prefix of a long option.
+    ["env --split 'gh pr merge 5 --squash'", "squash-or-rebase-merge"],
+    ["env --split-str='gh pr merge 5 --squash'", "squash-or-rebase-merge"],
+    ["env --spl='gh pr merge 5 --squash'", "squash-or-rebase-merge"],
+    ["env --s 'git push -f'", "force-push"],
+    ["env -i --split 'git push' -f", "force-push"],
+    ["env --chd /tmp gh pr merge 5 --squash", "squash-or-rebase-merge"],
+    ["env --unse X gh pr merge 5 --squash", "squash-or-rebase-merge"],
+    ["env --unset=X --c /tmp npx y", "download-runner"],
+    [String.raw`env --split 'gh\_pr\_merge\_5\_--squash'`, "unreadable-env-split"],
+    [String.raw`env --spl='echo a\_b'`, "unreadable-env-split"],
+    ["timeout --sig KILL 5 git push -f", "force-push"],
+    ["timeout --kill 1 5 npx x", "download-runner"],
+    ["timeout --signal=KILL 5 npx x", "download-runner"],
+    ["nice --adj 5 npx y", "download-runner"],
+    ["ionice --classd 7 npx y", "download-runner"],
+    // Valued options the list did not name.
+    ["env -a name git push -f", "force-push"],
+    ["env --argv0 name git push -f", "force-push"],
+    ["sudo --user root git push -f", "force-push"],
+    ["sudo --us root gh pr merge 5 --squash", "squash-or-rebase-merge"],
+    ["sudo -R /srv git push -f", "force-push"],
+    ["xargs --max-args 1 git push -f", "force-push"],
+    ["xargs --max-a 1 npx x", "download-runner"],
+    ["xargs --arg-file names.txt npx x", "download-runner"],
+    ["stdbuf --output L npx y", "download-runner"],
+    ["stdbuf --ou=L npx y", "download-runner"],
+    ["stdbuf --input 0 --error 0 npx y", "download-runner"],
+    ...["--group", "--host", "--prompt", "--close-from", "--chdir", "--chroot", "--role", "--type", "--other-user", "--command-timeout"].map(
+      (option) => [`sudo ${option} value git push -f`, "force-push"],
+    ),
+    ...["--max-procs", "--delimiter", "--max-chars", "--process-slot-var"].map((option) => [`xargs ${option} value npx y`, "download-runner"]),
+    ["exec -a name git push -f", "force-push"],
+    ["exec -cla name npx y", "download-runner"],
+    // xargs -i and -e take a value only when it is attached: the rest of the word, never the next one.
+    ["echo x | xargs -in gh pr merge 5 --squash", "squash-or-rebase-merge"],
+    ["echo x | xargs -ea git push -f origin x", "force-push"],
+    ["echo x | xargs -rin npx y", "download-runner"],
+    ["echo x | xargs -eE npx y", "download-runner"],
+    ["echo x | xargs -i npx y", "download-runner"],
+    ["command time -o /dev/null git push -f", "force-push"],
+    [`/usr/bin/time -vo out gh pr merge 5 --squash`, "squash-or-rebase-merge"],
+    ["env time --format %e npx y", "download-runner"],
+    ["command time --out=log npx y", "download-runner"],
+    ["command time --output log npx y", "download-runner"],
+    // An optional value is only ever attached, so the next word is the program.
+    ["xargs --max-lines npx y", "download-runner"],
+    ["xargs --replace npx y", "download-runner"],
+    ["env --ignore-signal npx y", "download-runner"],
+  ];
+  it.each(blocked)("blocks %s", (command, id) => {
+    expect(ruleFor(command)).toBe(id);
+  });
+
+  // The word after a valued option is its value, never the program.
+  const allowed = [
+    "env -iu npx git status",
+    "env --uns npx git status",
+    "env --chdir=/tmp --unset npx git status",
+    "sudo -Eu npx git status",
+    "sudo --user npx git status",
+    "timeout --sig npx 5 git status",
+    "nice --adj 5 git status",
+    "xargs --max-args 1 git status",
+    "stdbuf --output L git status",
+    "exec -a npx git status",
+    "command time -f npx git status",
+    "time -p git status",
+  ];
+  it.each(allowed)("allows %j", (command) => {
+    expect(ruleFor(command)).toBeNull();
+  });
+});
+
+describe("dollar-quoted words", () => {
+  const SLUG = REPOSITORY_SLUG;
+  const blocked = [
+    // Bash rewrites the escapes in `$'…'`; the hook does not, so the word is unreadable.
+    [String.raw`gh pr merge 5 $'\x2d\x2dsquash'`, "squash-or-rebase-merge"],
+    [String.raw`gh pr merge 5 --squ$'\141'sh`, "squash-or-rebase-merge"],
+    [String.raw`gh pr merge 5 --merge $'\055s'`, "squash-or-rebase-merge"],
+    [String.raw`gh api -X PUT repos/${SLUG}/pulls/5/merge -f $'merge\x5fmethod=squash'`, "squash-or-rebase-merge"],
+    [String.raw`gh api -X PATCH repos/o/r/git/refs/heads/x -f sha=abc -F $'f\x6frce=true'`, "force-push"],
+    [String.raw`bash -c $'gh pr merge 5 \x2d\x2dsquash'`, "squash-or-rebase-merge"],
+    // env splits the value itself, and an escape may be the space that ends a word.
+    [String.raw`env -S $'gh pr merge 5 \x2d\x2dsquash'`, "unreadable-env-split"],
+    [String.raw`env -S $'A=1\x20gh pr merge 5 --squash'`, "unreadable-env-split"],
+    [String.raw`env --split $'git\tpush\t-f'`, "unreadable-env-split"],
+    ['env -S "$COMMAND"', "unreadable-env-split"],
+    ['env -S "git push $FLAGS origin x"', "unreadable-env-split"],
+    // env splits on white space alone: an operator is an argument there, and a vertical tab ends a word.
+    ["env -S 'gh pr merge 5 -b > --squash'", "unreadable-env-split"],
+    ["env -S 'gh pr merge 5 -b ; --squash'", "unreadable-env-split"],
+    ["env -S 'git push -o > -f origin x'", "unreadable-env-split"],
+    ["env -S 'git push -o | -f origin x'", "unreadable-env-split"],
+    ["env -S 'git push -o ( -f origin x'", "unreadable-env-split"],
+    ["env -S 'git push -o ) -f origin x'", "unreadable-env-split"],
+    ["env -S 'git push -o < -f origin x'", "unreadable-env-split"],
+    ["env --split-string='git push -o & -f origin x'", "unreadable-env-split"],
+    ["env -S 'gh\vpr\vmerge 5 --squash'", "unreadable-env-split"],
+    ["env -S 'git\fpush\f-f'", "unreadable-env-split"],
+    ["env -S 'git\rpush\r-f'", "unreadable-env-split"],
+    // env's comment runs to the end of the value, Bash's to the end of the line.
+    ["env -S 'git #\n-C' push -f origin x", "unreadable-env-split"],
+    // A backtick is an argument to env; read as a substitution it would hide `--comments` from the outer command.
+    ["env -S 'gh issue view 5 --json state --template ` --comments --jq `'", "unreadable-env-split"],
+    // Bash drops the `$` of `$"…"`, so `--squ$"ash"` is `--squash`.
+    ['gh pr merge 5 --squ$"ash"', "squash-or-rebase-merge"],
+    ['gh pr merge 5 $"--squash"', "squash-or-rebase-merge"],
+    // The closing quote is still found past an escaped one.
+    [String.raw`echo $'a\'b' && npx x`, "download-runner"],
+  ];
+  it.each(blocked)("blocks %j", (command, id) => {
+    expect(ruleFor(command)).toBe(id);
+  });
+
+  it.each([
+    "gh pr merge 5 --merge --subject $'Release 5'",
+    String.raw`echo $'it\'s && npx x'`,
+    String.raw`printf $'a\tb\n' && gh pr view 5`,
+  ])("allows %j", (command) => {
+    expect(ruleFor(command)).toBeNull();
+  });
+
+  it("marks a word unreadable only when bash would rewrite it", () => {
+    const [[, escaped, plain, translated, dollar]] = simpleCommands(String.raw`echo x$'\x41'y $'a b' $"c" "cost $"`);
+    expect(isUnreadable(escaped)).toBe(true);
+    expect(plain).toBe("a b");
+    expect(isUnreadable(translated)).toBe(true);
+    expect(dollar).toBe("cost $");
+  });
+});
+
+it("tells an agent blocked for a force push the form the hook can read", () => {
+  const { reason } = BASH_RULES.find((rule) => rule.id === "force-push");
+  for (const named of ["--input", "`-F force=false`", "`?force=false`", "`--raw-field`", "git/refs", "shell variable", "git push -u origin HEAD"]) expect(reason).toContain(named);
+});
+
 describe("the implementor-only rules", () => {
   it("blocks git push and every gh command for the implementor role", () => {
     for (const extra of [{ agent_type: IMPLEMENTOR_ROLE }, { agent_type: `plugin:${IMPLEMENTOR_ROLE}` }]) {
@@ -679,6 +1022,12 @@ describe("the shell splitter", () => {
     ]);
     expect(simpleCommands("unterminated 'quote")).toEqual([["unterminated", "quote"]]);
     expect(simpleCommands(undefined)).toEqual([]);
+  });
+
+  it("reads a program named like an object property as a program, not a wrapper", () => {
+    // Looking the name up as a wrapper threw, and the hook fails open on a throw.
+    expect(simpleCommands("toString -x y")).toEqual([["toString", "-x", "y"]]);
+    expect(ruleFor("constructor --x; git push -f")).toBe("force-push");
   });
 });
 
