@@ -1559,7 +1559,9 @@ short).
     (one walk, `foldMirrorRefundIntoLedger`, over rows read in one order,
     `LEDGER_ROWS_OLDEST_FIRST`, `INV-PAY-133`), a pre-ledger payment's
     charges as its backfill would write them (`legacyBackfillRows`), the
-    claim's planner (`planCardRefundFromLedger`), and the split
+    claim's planner (`planCardRefundFromLedger`) under the claim's hold-back
+    (`cardPlanHeldBack`, `INV-PAY-150`: a live superseded capture and, from
+    ALP-1033, the cash open card refund rows owe), and the split
     (`sizeCancelCardShortfall`). Asked only behind the cancel's own gate
     (`cancelRaisesCardShortfall`): the card branch, not forced to account
     credit or to the organiser's card.
@@ -2807,7 +2809,7 @@ _Legacy: settles tasks raised before #4317._
   - **A cash-settled payment is refused**: a dismissed cancellation
     hand-back reads refundable, so an appeal could re-promise it.
   - **Its card plan skips cash open card refunds owe, plan-less too**
-    (ALP-1024, `readCardPlanHeldBack`).
+    (ALP-1024; `INV-PAY-150`).
   - **The member is told the club WILL refund by bank transfer**
     (`refundRequestApprovedRefundSentence`); card wording unchanged.
 
@@ -4158,14 +4160,12 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
 
 ## INV-PAY-150
 
-**Related: `INV-PAY-145`** (plan-less sizing), **`INV-PAY-117`**
-(open hand-backs), **`INV-PAY-131`** (cancel preview).
+**Related: `INV-PAY-145`**, **`INV-PAY-117`**, **`INV-PAY-131`**.
 
 - **Refund doors leave a live superseded capture to its own refund**
-  (#4866, #4872, #4879). A plan-less superseded refund sizes itself on its charge's
-  ledger (#4699), so another door's slice there left it short, unalerted.
-- **Owned per charge** (`supersededCaptureHeldBack`), by
-  `readSupersededCaptureOwnership`: what a `REFUND_SUPERSEDED_PAYMENT` not yet
+  (#4866, #4872, #4879).
+- **Owned per charge** (`supersededCaptureHeldBack`,
+  `readSupersededCaptureOwnership`): what a `REFUND_SUPERSEDED_PAYMENT` not yet
   `SUCCEEDED` would send (`reArmWouldSendCents`), held or dead included; while a
   `CANCEL_PAYMENT_INTENT` is in flight, all its captured charge; and what open
   rows owe again after Stripe later failed one. Capped at the charge.
@@ -4174,6 +4174,9 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
   takes it. An empty reading changes no slice, amount or Stripe key. A stored plan
   is never rewritten. A missing plan the hold-back or a bank charge would shrink,
   against recorded refunds alone, keeps the debt.
+- **Card plans also skip cash open card refunds owe** (ALP-1033,
+  `readCardPlanHeldBack`; capacity races excepted). Caps keep the superseded
+  figure; a short edit-review plan refuses.
 - **Doors:** cancellation and its preview; an edit's own-card plan and an edit
   review's; a refund request, its cap and advisory ceilings; a
   capacity race's card plan (owed back stays the capture; a short plan raises its
@@ -4189,8 +4192,9 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
   `cancel-card-refund-shortfall-preview.test.ts`,
   `clipped-mirror-open-hand-back.test.ts`,
   `superseded-refund-cancel-hold-back.realdb.test.ts`,
-  `superseded-refund-4872-hold-back.realdb.test.ts` and
-  `superseded-refund-other-doors-hold-back.realdb.test.ts`.
+  `superseded-refund-4872-hold-back.realdb.test.ts`,
+  `superseded-refund-other-doors-hold-back.realdb.test.ts` and
+  `door-card-refund-attribution-more.realdb.test.ts`.
 
 ## INV-PAY-151
 
