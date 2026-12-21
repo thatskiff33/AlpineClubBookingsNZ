@@ -499,7 +499,7 @@ vi.mock("@/lib/superseded-capture-hold-back", async (importOriginal) => ({
   readSupersededCaptureHeldBack: (...args: unknown[]) => mockReadSupersededCaptureHeldBack(...args),
 }));
 // ALP-1033: a door's card plan (the edit's reserve) reads the superseded hold-back alone here; the runner's own
-// composition (`cardPlanHeldBack` over `readOpenCardRefundDebt`) stays real.
+// read (`readPlanlessRowCardPlanHeldBack`, over `readOpenCardRefundDebt`) stays real.
 vi.mock("@/lib/card-plan-held-back", async (importOriginal) =>
   (await import("./support/card-plan-held-back-double")).supersededOnlyCardPlanHeldBack(await importOriginal()));
 // #4316: what the shared retirement routine writes when a replay's booking ended mid-mint.
@@ -2821,6 +2821,94 @@ describe("payment recovery worker", () => {
       ],
     });
     mockReadSupersededCaptureHeldBack.mockResolvedValue({ byTransaction: new Map([["txn-superseded", 6_500]]), totalCents: 6_500 });
+
+    const result = await processPaymentRecoveryOperations({ limit: 1 });
+
+    expect(result.succeeded).toBe(0);
+    expect(result.failed + result.retried).toBe(1);
+    expect(mockRefundPaymentTransactions).not.toHaveBeenCalled();
+    const written = JSON.stringify([...mockPaymentRecoveryUpdate.mock.calls, ...mockPaymentRecoveryUpdateMany.mock.calls]);
+    expect(written).toContain("A live superseded capture or an open card refund still owns part of this refund; retry before planning");
+    expect(written).not.toContain("allocationPlan");
+  });
+
+  /** ALP-1033: the payment's card refund rows as the runner's hold-back reads them (`readOpenCardRefundDebt`). */
+  function cardRefundRow(operation: ReturnType<typeof makeOperation>, overrides: Record<string, unknown> = {}) {
+    return {
+      id: operation.id, type: operation.type, status: "PROCESSING", idempotencyKey: operation.idempotencyKey, amountCents: operation.amountCents,
+      allocationPlan: operation.allocationPlan, paymentTransactionId: null, createdAt: new Date("2026-06-10T00:00:00.000Z"), succeededAt: null, ...overrides,
+    };
+  }
+
+  function planlessModification(id: string) {
+    return makeOperation({
+      id,
+      type: PaymentRecoveryOperationType.REFUND_BOOKING_MODIFICATION,
+      amountCents: 4_000,
+      allocationPlan: null,
+      idempotencyKey: `booking_modification_refund_${id}`,
+      stripeKeyPrefix: `mod_dates_refund_booking-1_${id}`,
+      paymentTransactionId: null,
+    });
+  }
+
+  /** Another door's open row, sending all of the newer charge back by its stored plan (a duplicate capture's refund in flight). */
+  const inFlightDoorRow = () => ({
+    id: "recovery-door", type: PaymentRecoveryOperationType.REFUND_BOOKING_MODIFICATION, status: "PROCESSING", idempotencyKey: "duplicate_capture_booking-1_pi_superseded",
+    amountCents: 6_500, allocationPlan: [{ paymentTransactionId: "txn-superseded", amountCents: 6_500 }], paymentTransactionId: null,
+    createdAt: new Date("2026-06-09T00:00:00.000Z"), succeededAt: null,
+  });
+
+  it("ALP-1033: a missing plan leaves alone the charge another open card refund row owes", async () => {
+    const planless = planlessModification("recovery-owed-charge");
+    queuePlanlessModification(planless);
+    mockPaymentFindUnique.mockResolvedValue({
+      ...bookingAndSupersededCharges(), status: PaymentStatus.SUCCEEDED, amountCents: 19_500, refundedAmountCents: 0,
+      recoveryOperations: [inFlightDoorRow(), cardRefundRow(planless)],
+    });
+
+    const result = await processPaymentRecoveryOperations({ limit: 1 });
+
+    // MUTATION: plan with the superseded hold-back alone and the plan takes the newer charge the door's row is sending back.
+    expect(result.succeeded).toBe(1);
+    expect(mockPaymentRecoveryUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: "recovery-owed-charge" },
+      data: { allocationPlan: [{ paymentTransactionId: "txn-primary", amountCents: 4_000 }] },
+    }));
+  });
+
+  it("ALP-1033: a missing plan never waits on its own row's cash, nor on a plan-less row raised after it", async () => {
+    const planless = planlessModification("recovery-own-cash");
+    queuePlanlessModification(planless);
+    const later = cardRefundRow(planlessModification("recovery-later"), { status: "PENDING", createdAt: new Date("2026-06-11T00:00:00.000Z") });
+    mockPaymentFindUnique.mockResolvedValue({
+      id: "payment-1", stripePaymentIntentId: "pi_primary", status: PaymentStatus.SUCCEEDED, amountCents: 4_000, refundedAmountCents: 0,
+      transactions: [
+        { id: "txn-primary", source: "STRIPE", stripePaymentIntentId: "pi_primary", amountCents: 4_000, refundedAmountCents: 0, status: PaymentStatus.SUCCEEDED, createdAt: new Date("2026-05-01T00:00:00.000Z") },
+      ],
+      recoveryOperations: [later, cardRefundRow(planless)],
+    });
+
+    const result = await processPaymentRecoveryOperations({ limit: 1 });
+
+    // MUTATION: drop `planningOperationId` and the row holds back the very $40.00 it is here to plan, and retries for good.
+    expect(result.succeeded).toBe(1);
+    expect(mockPaymentRecoveryUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: "recovery-own-cash" },
+      data: { allocationPlan: [{ paymentTransactionId: "txn-primary", amountCents: 4_000 }] },
+    }));
+  });
+
+  it("ALP-1033: keeps the debt for a retry while another open card refund row owes the only cash a missing plan could send", async () => {
+    const planless = planlessModification("recovery-waits");
+    queuePlanlessModification(planless);
+    mockPaymentFindUnique.mockResolvedValue({
+      id: "payment-1", stripePaymentIntentId: "pi_superseded", status: PaymentStatus.SUCCEEDED, amountCents: 6_500, refundedAmountCents: 0,
+      transactions: [
+        { id: "txn-superseded", source: "STRIPE", stripePaymentIntentId: "pi_superseded", amountCents: 6_500, refundedAmountCents: 0, status: PaymentStatus.SUCCEEDED, createdAt: new Date("2026-06-01T00:00:00.000Z") },
+      ],
+      recoveryOperations: [inFlightDoorRow(), cardRefundRow(planless)],
+    });
 
     const result = await processPaymentRecoveryOperations({ limit: 1 });
 

@@ -1922,12 +1922,8 @@ async function performBookingCancellation(
     if (refundMethod === "card" && refundAmountCents > 0 && !organiserCard) {
       // ALP-1033 (`INV-PAY-150`): read after the fold above, which moves the charges' refunded totals; the plan leaves
       // alone a live superseded capture (#4866) and the cash open card refund rows still owe, charge by charge.
-      const { slices, plannedAmountCents } = await planStripeRefundAllocation({
-        paymentId: payment.id,
-        amountCents: refundAmountCents,
-        store: tx,
-        heldBackByTransaction: (await readCardPlanHeldBack(tx, payment.id)).byTransaction,
-      });
+      const heldBackByTransaction = (await readCardPlanHeldBack(tx, payment.id)).byTransaction;
+      const { slices, plannedAmountCents } = await planStripeRefundAllocation({ paymentId: payment.id, amountCents: refundAmountCents, store: tx, heldBackByTransaction });
       cardRefundPlan = slices;
       plannedCardRefundCents = plannedAmountCents;
       if (plannedCardRefundCents > 0) {

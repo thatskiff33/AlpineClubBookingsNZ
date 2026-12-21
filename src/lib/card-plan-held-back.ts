@@ -146,6 +146,26 @@ export async function readCardPlanHeldBack(
 }
 
 /**
+ * ALP-1033: the hold-back for the recovery runner's FIRST plan of a row saved
+ * without one (`payment-recovery.ts`), on the charges the runner read: the
+ * superseded hold-back and what the other open card refund rows owe. The row
+ * itself and the plan-less rows raised after it hold nothing
+ * (`planningOperationId`). The runner holds the Payment row alone, taken
+ * before these reads, with no `lock(1)`: that row is what every writer of a
+ * card refund row's plan takes before it reads, a door under `lock(1)` and
+ * this runner alike, so each one reads the other's committed plan.
+ */
+export async function readPlanlessRowCardPlanHeldBack(
+  tx: CardPlanHeldBackDb,
+  operation: { id: string; paymentId: string },
+  charges: readonly CardPlanCharge[],
+): Promise<CardPlanHeldBack> {
+  const superseded = await readSupersededCaptureHeldBack(tx, operation.paymentId);
+  const { payment } = await readOpenCardRefundDebt(tx, operation.paymentId);
+  return cardPlanHeldBack({ superseded, payment, charges, planningOperationId: operation.id });
+}
+
+/**
  * ALP-1033: the same read with no lock asserted, for a read-only preview that
  * holds none by design and freezes nothing (an edit review's still-owed
  * preview). Advice: the door re-reads it under its locks (`readCardPlanHeldBack`).

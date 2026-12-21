@@ -18,7 +18,9 @@
  * legacy rows and "a pre-ledger payment" fails; drop the branch gate and
  * "only where the cancel raises the parts" fails; load the ledger in another
  * order and "in the claim's order" fails; drop the snapshot's isolation level
- * and "one read-only snapshot" fails.
+ * and "one read-only snapshot" fails; ALP-1033: plan the preview with the
+ * superseded hold-back alone (`heldBack.byTransaction`) and every "open card
+ * refund row" case fails, the claim leaving that cash alone.
  */
 import { describe, expect, it, vi } from "vitest";
 
@@ -29,11 +31,11 @@ vi.mock("@/lib/logger", () => ({ default: { error: vi.fn(), warn: vi.fn(), info:
 
 import { cancelRaisesCardShortfall, raiseCancelCardShortfallHandBack } from "@/lib/cancel-card-refund-shortfall";
 import { cancelPreviewCardShortfall, previewCancelCardRefundSplit } from "@/lib/cancel-card-refund-shortfall-preview";
+import { readCardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { foldMirrorRefundIntoLedger } from "@/lib/mirror-refund-fold";
 import { compareLedgerRowsOldestFirst, LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { paidCancellationBranch } from "@/lib/paid-cancellation-event";
 import { planStripeRefundAllocation } from "@/lib/payment-transactions";
-import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 type Txn = {
@@ -61,6 +63,9 @@ type PaymentRow = {
   additionalAmountCents: number;
 };
 
+/** ALP-1033: an open card refund row another door raised: `on` is the charge its stored plan names, or null for a row saved without a plan. */
+type OpenCardRefund = { cents: number; on: string | null };
+
 function card(cents: number, refunded = 0, day = 1): Txn {
   return { id: `txn-card-${day}`, paymentId: "payment-1", source: "STRIPE", stripePaymentIntentId: `pi_${day}`, status: "SUCCEEDED", amountCents: cents, refundedAmountCents: refunded, createdAt: new Date(Date.UTC(2026, 4, day)) };
 }
@@ -76,7 +81,12 @@ function bank(cents: number, refunded = 0, day = 20): Txn {
  * The transactions come back oldest first, ties in insertion order
  * (`LEDGER_ROWS_OLDEST_FIRST`, #4132): each row is numbered in the order given.
  */
-function store(transactions: Txn[], payment: Partial<PaymentRow> = {}, supersededRefunds: Array<{ paymentTransactionId: string; amountCents: number }> = []) {
+function store(
+  transactions: Txn[],
+  payment: Partial<PaymentRow> = {},
+  supersededRefunds: Array<{ paymentTransactionId: string; amountCents: number }> = [],
+  openCardRefunds: OpenCardRefund[] = [],
+) {
   const rows = transactions.map((row, index) => ({ ...row, insertionSeq: index + 1 }));
   const row: PaymentRow = {
     id: "payment-1",
@@ -95,18 +105,24 @@ function store(transactions: Txn[], payment: Partial<PaymentRow> = {}, supersede
   const db = {
     rows,
     $executeRaw: vi.fn(async () => 0),
+    // The claim holds lock(1) when it reads its plan's hold-back (`readCardPlanHeldBack`); the preview never asks.
+    $queryRaw: vi.fn(async () => [{ held: true }]),
     $transaction: vi.fn<(run: (tx: unknown) => unknown, options?: unknown) => Promise<unknown>>(async (run): Promise<unknown> => run(db)),
     payment: {
       findUnique: vi.fn(async () => ({
         ...row,
         transactions: ordered().map((txn) => ({ ...txn })),
         // #4866: the owed figure's inputs the shared ownership reading reads (`readSupersededCaptureOwnership`).
-        recoveryOperations: [],
+        // ALP-1033: and the open card refund rows a card plan leaves alone (`readOpenCardRefundDebt`).
+        recoveryOperations: openCardRefunds.map(({ cents, on }, index) => ({
+          id: `op-open-${index}`, type: "REFUND_BOOKING_MODIFICATION", status: "PENDING", idempotencyKey: `duplicate_capture_booking-1_pi_${index}`, amountCents: cents,
+          allocationPlan: on ? [{ paymentTransactionId: on, amountCents: cents }] : null, paymentTransactionId: null, createdAt: new Date(Date.UTC(2026, 5, 1, 0, index)), succeededAt: null,
+        })),
         refunds: [],
       })),
     },
     paymentTransaction: {
-      findMany: vi.fn(async ({ where }: { where: { status?: { in: string[] } } }) => rows.filter((txn) => !where.status || where.status.in.includes(txn.status)).map((txn) => ({ ...txn }))),
+      findMany: vi.fn(async ({ where }: { where: { status?: { in: string[] } } }) => ordered().filter((txn) => !where.status || where.status.in.includes(txn.status)).map((txn) => ({ ...txn }))),
       create: vi.fn(async ({ data }: { data: Omit<Txn, "id" | "createdAt"> }) => {
         const created = { ...data, id: `txn-backfilled-${rows.length}`, createdAt: new Date(Date.UTC(2026, 6, 1)), insertionSeq: rows.length + 1 } as Txn & { insertionSeq: number };
         rows.push(created);
@@ -137,8 +153,8 @@ function store(transactions: Txn[], payment: Partial<PaymentRow> = {}, supersede
 
 /** What the cancel's claim does with the same inputs: plan, then raise what the plan cannot carry. */
 async function cancelSide(db: ReturnType<typeof store>, refundAmountCents: number) {
-  // #4866: the claim leaves the live superseded captures alone, read as it reads them.
-  const heldBack = await readSupersededCaptureHeldBack(db as never, "payment-1");
+  // #4866, ALP-1033: the claim leaves alone the live superseded captures and the cash open card refund rows owe, read as it reads them.
+  const heldBack = await readCardPlanHeldBack(db as never, "payment-1");
   const { plannedAmountCents } = await planStripeRefundAllocation({
     paymentId: "payment-1",
     amountCents: refundAmountCents,
@@ -181,6 +197,56 @@ describe("the cancel preview sizes the card line as the cancel does (#4119)", ()
     expect(await cancelSide(store(ledger, {}, superseded), 13_000)).toEqual(preview);
     // Without it, the newest charge carries the refund whole.
     expect(await previewCancelCardRefundSplit(store(ledger) as never, { paymentId: "payment-1", refundAmountCents: 13_000 })).toBeNull();
+  });
+
+  it.each([
+    {
+      shape: "a stored plan owing the newest charge",
+      ledger: [card(10_000, 0, 1), card(5_000, 0, 5)],
+      open: [{ cents: 5_000, on: "txn-card-5" }],
+      due: 12_000,
+      expected: { cardCents: 10_000, bankCents: 0, checkCents: 2_000 },
+    },
+    {
+      shape: "a row saved without a plan, held where the runner will place it",
+      ledger: [card(10_000, 0, 1), card(5_000, 0, 5)],
+      open: [{ cents: 5_000, on: null }],
+      due: 12_000,
+      expected: { cardCents: 10_000, bankCents: 0, checkCents: 2_000 },
+    },
+    {
+      shape: "part of a charge owed, a bank part beside it",
+      ledger: [card(10_000, 0, 1), card(5_000, 0, 5), bank(3_000)],
+      open: [{ cents: 2_000, on: "txn-card-5" }, { cents: 1_000, on: "txn-card-1" }],
+      due: 18_000,
+      expected: { cardCents: 12_000, bankCents: 3_000, checkCents: 3_000 },
+    },
+    {
+      shape: "the cash nobody owes still carries the refund whole",
+      ledger: [card(10_000, 0, 1), card(5_000, 0, 5)],
+      open: [{ cents: 5_000, on: "txn-card-5" }],
+      due: 10_000,
+      expected: null,
+    },
+  ] satisfies Array<{ shape: string; ledger: Txn[]; open: OpenCardRefund[]; due: number; expected: unknown }>)(
+    "ALP-1033: an open card refund row's cash is in neither card plan: $shape",
+    async ({ ledger, open, due, expected }) => {
+      const previewDb = store(ledger, {}, [], open);
+      const preview = await previewCancelCardRefundSplit(previewDb as never, { paymentId: "payment-1", refundAmountCents: due });
+      expect(preview).toEqual(expected);
+      // The preview takes no lock, so it never asks whether one is held.
+      expect(previewDb.$queryRaw).not.toHaveBeenCalled();
+      expect(await cancelSide(store(ledger, {}, [], open), due)).toEqual(preview);
+    },
+  );
+
+  it("ALP-1033: both hold-backs at once - a live superseded capture and an open row's cash - and the mirror's fold sized first", async () => {
+    // $100.00 (oldest), $65.00 superseded-owned, $50.00 (newest) that an in-flight refund owes; $20.00 refunded on the mirror only.
+    const db = store([card(10_000, 0, 1), card(6_500, 0, 3), card(5_000, 0, 5)], { status: "PARTIALLY_REFUNDED", refundedAmountCents: 2_000 }, [
+      { paymentTransactionId: "txn-card-3", amountCents: 6_500 },
+    ], [{ cents: 5_000, on: "txn-card-5" }]);
+    // The fold lands on the oldest charge, leaving it $80.00: all the card can carry of a $150.00 refund.
+    expect(await previewCancelCardRefundSplit(db as never, { paymentId: "payment-1", refundAmountCents: 15_000 })).toEqual({ cardCents: 8_000, bankCents: 0, checkCents: 7_000 });
   });
 
   it("#4866: the mirror fold leaves an older superseded capture alone too, so the booking's charge carries the note", async () => {

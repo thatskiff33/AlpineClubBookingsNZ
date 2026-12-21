@@ -10,7 +10,7 @@ type CardPlanHeldBackModule = typeof import("@/lib/card-plan-held-back");
  * lock(1) check or the reads of the card refund rows and charges a tx double
  * does not serve. The real read is proven in `card-plan-held-back.test.ts`,
  * `refund-request-hand-back.test.ts` and, against PostgreSQL, in
- * `door-card-refund-owed-cash-plan.realdb.test.ts`.
+ * `door-card-refund-attribution-more.realdb.test.ts`.
  *
  *   vi.mock("@/lib/card-plan-held-back", async (importOriginal) =>
  *     (await import("./support/card-plan-held-back-double")).supersededOnlyCardPlanHeldBack(await importOriginal()));

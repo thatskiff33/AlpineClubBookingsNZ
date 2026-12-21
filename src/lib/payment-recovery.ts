@@ -46,8 +46,7 @@ import {
   planCardRefundFromLedger,
   type RefundAllocationSlice,
 } from "@/lib/payment-transactions";
-import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
-import { cardPlanHeldBack, readOpenCardRefundDebt } from "@/lib/card-plan-held-back";
+import { readPlanlessRowCardPlanHeldBack } from "@/lib/card-plan-held-back";
 // #3372: the one plan parser, shared with the "Refunds owed" net-out.
 import { parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import { checkCardRefundResend, holdSupersededRowSizedOnAnotherRefund, preflightCardRefundResend, UnattributedCardRefundBeforeResendError } from "@/lib/card-refund-resend-preflight";
@@ -2225,8 +2224,7 @@ async function processBookingModificationRefundOperation(
 
   if (!plan) {
     // Preflight records refunds from other doors. Size a missing plan on a fresh
-    // read under the Payment row, with the superseded-capture hold-back (#4872)
-    // and what the other open card refund rows owe (ALP-1033).
+    // read under the Payment row, with the card plan's hold-back (#4872, ALP-1033).
     // Only a captured Stripe charge can be frozen: this executor refunds those,
     // and skipping a held-back charge must not fall through onto a bank row.
     // A stored plan is never rewritten. Hold-back that would shrink what the
@@ -2257,14 +2255,7 @@ async function processBookingModificationRefundOperation(
         throw new Error("Refundable charges changed during refund preflight; retry before planning");
       }
 
-      // ALP-1033: and the cash the other open card refund rows owe, charge by charge (`cardPlanHeldBack`, the doors'
-      // own hold-back), on the charges read above. This row and plan-less rows raised after it hold nothing.
-      const heldBack = cardPlanHeldBack({
-        superseded: await readSupersededCaptureHeldBack(tx, operation.paymentId),
-        payment: (await readOpenCardRefundDebt(tx, operation.paymentId)).payment,
-        charges: recordedPayment.transactions,
-        planningOperationId: operation.id,
-      });
+      const heldBack = await readPlanlessRowCardPlanHeldBack(tx, operation, recordedPayment.transactions);
       // The shared card planner (`planCardRefundFromLedger`, INV-SSOT): the same
       // newest-first slices, and so the same Stripe keys, as every other door.
       const cardPlan = planCardRefundFromLedger(recordedPayment.transactions, operation.amountCents, heldBack.byTransaction);
