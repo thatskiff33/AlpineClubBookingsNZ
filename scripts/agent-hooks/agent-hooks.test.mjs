@@ -886,6 +886,8 @@ describe("dollar-quoted words", () => {
     ["env -S 'git\rpush\r-f'", "unreadable-env-split"],
     // env's comment runs to the end of the value, Bash's to the end of the line.
     ["env -S 'git #\n-C' push -f origin x", "unreadable-env-split"],
+    // A backtick is an argument to env; read as a substitution it would hide `--comments` from the outer command.
+    ["env -S 'gh issue view 5 --json state --template ` --comments --jq `'", "unreadable-env-split"],
     // Bash drops the `$` of `$"…"`, so `--squ$"ash"` is `--squash`.
     ['gh pr merge 5 --squ$"ash"', "squash-or-rebase-merge"],
     ['gh pr merge 5 $"--squash"', "squash-or-rebase-merge"],
