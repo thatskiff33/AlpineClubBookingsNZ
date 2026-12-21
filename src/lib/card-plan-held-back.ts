@@ -10,7 +10,9 @@
  * stored plan never being re-planned (`INV-PAY-145`). These doors read it
  * here, so none can pass half the input: a refund appeal's approval, a
  * cancellation and its preview, a booking edit, an edit financial review and
- * the runner's first plan for a row saved without one. Three doors name the
+ * the runner's first plan for a row saved without one; and the payment of a
+ * cancellation's shortfall part (`INV-PAY-129`), so it takes none of the cash
+ * the plan that raised it left alone. Three doors name the
  * charge they return instead and read nothing here: the capacity race
  * (ALP-1033: the charge it just captured), the duplicate capture and the late
  * capture's approval.

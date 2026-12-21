@@ -25,6 +25,7 @@ import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { enqueueEditFinancialReviewRefundRecovery } from "@/lib/payment-recovery";
 import { applyLocalRefundAllocation, lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
+import { readCardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { readCapacityRaceStripeRefundedForTask } from "@/lib/capacity-race-refunded-total-correction";
 // A settlement write's refusal, as the operator reads it (#3827 split it out).
 import { settlementWriteRefusal } from "@/lib/manual-refund-task-settlement-refusal";
@@ -381,17 +382,21 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
       // before the club handed anything back, which is the whole reason the task
       // exists.
       let heldBack: Awaited<ReturnType<typeof readSupersededCaptureHeldBack>> | null = null; // #4872: also names a refusal
+      let owedCardCashHeldCents = 0; // ALP-1033: likewise, for a cancel's card shortfall part
       const noCardRefundWillPost = isBankTransferHandBackRoute(settlementRoute) && await handBackHasNoCardRefund(tx, task, settlementRoute.paymentId); // #4097, #5290: before any backfill, as the route read it
       try {
         if (settlementRoute.kind === "local-allocation" && settlementRoute.refundCents > 0) {
           // #4872: after the credit give-back (member ledger first); also covers a card-shortfall check part's fall-through.
           await lockPaymentForRefundedTotal(tx, settlementRoute.paymentId);
           heldBack = await readSupersededCaptureHeldBack(tx, settlementRoute.paymentId);
+          // ALP-1033 (`INV-PAY-129`): a cancel's card shortfall part also leaves alone the cash open card refund rows owe, as the plan that raised it did.
+          const cardPlanHeld = settlementRoute.cardShortfall?.leavesOwedCardCash ? await readCardPlanHeldBack(tx, settlementRoute.paymentId, heldBack) : null;
+          owedCardCashHeldCents = cardPlanHeld?.owedHeldCents ?? 0;
           handBackFunding = (await applyLocalRefundAllocation({ // #4516 (M4d): the receipts it consumed fund the R14
             paymentId: settlementRoute.paymentId,
             amountCents: settlementRoute.refundCents, ...(noCardRefundWillPost && !settlementRoute.cardShortfall ? { preferNonCardCharges: true } : {}), // #5290 (PR #5650 review)
             store: tx, preferTransactionIds: settlementRoute.cardShortfall?.preferTransactionIds, onlyTransactionIds: settlementRoute.cardShortfall?.onlyTransactionIds, // #4097, #4154
-            heldBackByTransaction: heldBack.byTransaction, journal, // #5290: an intentless row's receipt posts before R14
+            heldBackByTransaction: (cardPlanHeld ?? heldBack).byTransaction, journal, // #5290: an intentless row's receipt posts before R14
           })).map((placed) => placed.transactionId);
         }
         // `account-credit` is written by the closure's re-price below, once the
@@ -438,7 +443,7 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
           });
         }
       } catch (error) {
-        throw settlementWriteRefusal(error, settlementRoute, heldBack?.totalCents ?? 0);
+        throw settlementWriteRefusal(error, settlementRoute, heldBack?.totalCents ?? 0, owedCardCashHeldCents);
       }
       // #3599: the money the club handed back by hand, on the booking ledger.
       if (isBankTransferHandBackRoute(settlementRoute) && settlementRoute.refundCents > 0) {

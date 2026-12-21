@@ -9239,7 +9239,11 @@ runner's first plan for a row saved without one
 it read the superseded hold-back before: the Payment row is what these doors,
 the refund appeal and the runner each take before they read the open rows and
 write a plan, so each reads the other's committed plan. The runner re-reads its
-own row there and stops if another run has stored its plan. The cancel preview
+own row there and stops if another run has stored its plan. A cancellation's
+shortfall part, marked paid back, reads the same hold-back before its
+allocation (`resolveManualRefundTask`, `INV-PAY-129`), under the `lock(1)` and
+Payment row a cancellation hand-back's completion already takes, so it never
+takes the cash an open row owes. The cancel preview
 and the edit review's read-only preview take no lock and are advice. The
 capacity race is unchanged: like the duplicate capture and the late capture's
 approval it writes its plan under the Payment row without reading the open rows.

@@ -1481,22 +1481,23 @@ one, check the other.
   charges can still refund; the policy's refund comes from the payment record.
   - **On the card branch only, the claim raises up to two
     `CANCELLED_BOOKING_HAND_BACK`s**, under its locks, inserted on no conflict
-    (a replay must find the same OPEN row and amount, or the claim throws):
+    (a replay finds the same OPEN row and amount, or the claim throws):
     `bank`, up to what the captured non-card charges hold, and `check`, the
     rest - already refunded on the records, owed to another open card refund
-    (ALP-1033, `INV-PAY-150`) or held by nothing.
+    or held by nothing.
   - **While OPEN both are owed** ("Refunds owed", Net Collected, the queue).
-    Admins are emailed once, straight after the commit.
+    Admins are emailed once, after commit.
   - **The member is promised a bank transfer only for `bank`**; for `check`,
     that the club will be in touch. The cancel confirmation says the same,
     from the one wording home's card and bank clauses.
   - **The card's records are what the card refund carries**: its REFUNDED
-    event says so, and its Xero note.
+    event and Xero note say so.
   - **Marked paid back**, a part settles on the non-card charges first, never
     while the card refund recovery is unsettled (409 under the `Payment` row
-    lock, naming the next step by its state), and `check` only after `bank`.
+    lock, naming the next step by its state), never on cash another open card
+    refund owes (409, ALP-1033), and `check` only after `bank`.
     Its `BANK_REFUND` posts on the card payment (`INV-MONEY-035`) and it takes
-    ONE Xero note of its own, keyed on the task. With nothing to allocate,
+    ONE Xero note, keyed on the task. With nothing to allocate,
     `check` is told to dismiss, `bank` to stay open (#4516).
   - **The booking and payment-link pages name each part and where it stands**,
     from the CANCELLED snapshot and live status.
