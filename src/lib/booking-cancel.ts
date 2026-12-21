@@ -510,134 +510,16 @@ async function performBookingCancellation(
   enforceMemberCancelDoor = false,
   refuseRefund = false // #5005: see booking-cancel-refund-refusal.ts
 ): Promise<CancelBookingResponse> {
-  // Issue #1705 (#1698 pattern): a suppressed admin cancel records the choice in
-  // the audit metadata — notifyMember is false only when an authorized admin
-  // opted out, so every suppressed cancellation email stays auditable.
-  const notifyAuditFields = notifyMember ? {} : { notifyMember: false };
-  // #3123 — the CLUB's day, from its persisted `ClubTimeSettings.timeZone`
-  // (`INV-CONFIG-002`), resolved ONCE here for the whole cancellation and read
-  // BEFORE any transaction below opens.
-  //
-  // Two decisions on this path need it and they must not be able to disagree:
-  // the started-stay gate below, which refuses a member's own cancellation, and
-  // the REFUND TIER inside the paid-path claim, which is `daysUntilDate`
-  // against the cancellation policy's day thresholds. `INV-LOCK-004` names the
-  // club timezone as one of only two reads that cannot take a transaction
-  // client, and that claim holds `pg_advisory_xact_lock(1)` — so this cannot be
-  // read where it is used.
-  //
-  // The runtime reader, not `club-time/server` (a bare throw outside `react-server`):
-  // `instrumentation.node.ts` reaches this module via `general-cron-runner`.
-  const clubZone = await readClubTimeZoneOutsideRequest();
-  const todayAtClub = clubToday(clubZone);
-  // #4627: the journal's posting context, resolved here for the same reason
-  // and on the same zone, so the cancellation has one club day.
-  const journal = await resolveBookingMoneyPostingContext({ zone: clubZone });
-  const booking = await prisma.booking.findUnique({
-    where: { id: bookingId },
-    include: {
-      payment: true, member: true,
-      // #3369: the owner may be an Organisation; bookingOwner() reads both.
-      organisation: { select: { name: true, email: true } },
-    },
+  const ctx = await loadAndCheckCancellation({
+    yearEndMonth, bookingId, sessionUserId, sessionUserRole, ipAddress, format, refundMethod,
+    suppressCustomerNotification, hasBookingsEditAccess, requireRequestHold, notifyMember,
+    enforceStartedStayBlock, hostingCoverageOverride, enforceMemberCancelDoor, refuseRefund,
   });
-
-  if (!booking) return { status: 404, error: "Booking not found" };
-
-  // Authorization (issue #1313, option A2): the booking owner, a Full Admin
-  // (sessionUserRole === "ADMIN"), OR a Booking Officer (bookings:edit, passed
-  // as hasBookingsEditAccess by the member-facing cancel route) may cancel.
-  // Adding the officer is an authorization widening ONLY — `sessionUserRole` and
-  // `hasBookingsEditAccess` are read nowhere below this gate, so the refund
-  // amount, refund method/destination, Stripe path, cancellation email, and
-  // audit are all identical regardless of which authorized actor triggered it.
-  if (
-    bookingOwner(booking).memberId !== sessionUserId &&
-    sessionUserRole !== "ADMIN" &&
-    !hasBookingsEditAccess
-  ) {
-    return { status: 403, error: "Forbidden" };
-  }
-
-  // ── #2029: self-service started-stay cancellation block ──────────────────
-  //
-  // Before #2029 the completion cron flipped a PAID booking to COMPLETED on its
-  // first stay day (checkIn <= today), and COMPLETED is NOT in
-  // CANCELLABLE_BOOKING_STATUSES — so a started stay was implicitly
-  // non-self-cancellable. #2029 correctly widened the PAID window to run through
-  // the whole check-out day, which silently removed that implicit guard: a
-  // member (or Booking Officer) could otherwise irreversibly cancel an
-  // in-progress, checkout-day, or finished-but-not-yet-swept stay — releasing
-  // beds while guests are present, sending a cancellation email, and dropping
-  // the stay from roster / stay-night / nomination counts. Restore the invariant
-  // for self-service actors only: a Full Admin (sessionUserRole === "ADMIN")
-  // keeps full cancellation capability, and a member who needs to leave early
-  // shrinks their remaining future nights via the (policy-retained) edit path.
-  // Gated behind enforceStartedStayBlock so ONLY the member-facing cancel route
-  // opts in; every internal/admin caller (decline, release-hold, review-reject,
-  // account-deletion) is byte-for-byte unaffected.
-  if (
-    enforceStartedStayBlock &&
-    sessionUserRole !== "ADMIN" &&
-    bookingStayHasStarted(
-      booking.checkIn,
-      // #3123 — the CLUB's day, resolved once at the top of this function. This
-      // gate refuses a member's own cancellation, so a day early is a member
-      // told they cannot cancel a stay they are still entitled to cancel.
-      dateOnlyInstantOf(todayAtClub),
-    )
-  ) {
-    return {
-      status: 400,
-      error:
-        "This stay has already started, so it can no longer be cancelled online. To leave early, edit the booking to shorten your remaining nights, or contact the club for help.",
-    };
-  }
-
-  // ── #3497: member-door status guard ──────────────────────────────────────
-  //
-  // The member-facing cancel route opts in, and only it. It runs AFTER the
-  // authorization gate above, so a caller who may not cancel this booking learns
-  // nothing about its status from the refusal, and BEFORE the service-wide set
-  // below, so a booking under review is refused with the sentence that tells
-  // the member what to do instead. Why AWAITING_REVIEW is excluded is recorded
-  // on MEMBER_CANCELLABLE_BOOKING_STATUSES, its one home.
-  if (enforceMemberCancelDoor) {
-    const refusal = memberCancelRefusal(booking.status);
-    if (refusal) return { status: 400, error: refusal };
-  }
-
-  if (!isCancellableBookingStatus(booking.status)) {
-    // The sentence is derived from the set it names (#3497), so it cannot drift.
-    return { status: 400, error: cancellableStatusRefusal() };
-  }
-
-  // ── #1406: opt-in caller guard for the two "release a held request" paths ──
-  //
-  // The admin "Release hold" route and `declineBookingRequest` release a held
-  // booking-request slot they expect to still be AWAITING_REVIEW. This OUTER
-  // read is UN-locked, so officer approval (`approveBookingRequest`; requester
-  // acceptance keeps the hold, #3415) can convert it to PENDING before it runs.
-  // Without this guard the PENDING snapshot would be dispatched straight into
-  // the generic PENDING branch below and clobber the just-converted booking to
-  // CANCELLED and revoke its brand-new payment links.
-  // The PENDING branch is now itself status-guarded claim-first under lock(1)
-  // (#1547), but that only rejects a booking that has LEFT PENDING; a
-  // just-converted booking genuinely IS PENDING, so it passes the branch's own
-  // under-lock guard. This pre-dispatch check therefore remains the ONLY
-  // protection for the approve-then-release race. Refuse with a 409 loser (NO
-  // side effect) BEFORE branch dispatch so a now-PENDING booking is never
-  // cancelled by a hold-release. An approval that commits AFTER this read but
-  // BEFORE the AWAITING_REVIEW branch takes pg_advisory_xact_lock(1) is caught
-  // by that branch's under-lock re-read (the NO_PAYMENT_CANCELLABLE_STATUSES
-  // guard) — the two together fully close the race. Opt-in only: callers
-  // cancelling genuine member-created PENDING bookings (member self-cancel,
-  // deletion cleanup) never pass this option and reach the generic PENDING
-  // branch exactly as before.
-  if (requireRequestHold && booking.status !== "AWAITING_REVIEW") {
-    return { status: 409, error: "This hold can no longer be released (it was just approved or cancelled)." };
-  }
-
+  if ("error" in ctx) return ctx;
+  const { booking } = ctx;
+  const {
+    notifyAuditFields, todayAtClub, journal,
+  } = ctx;
   // Bookings awaiting admin review have no payment yet; same no-payment
   // shape as waitlisted/offered. Reuse that path.
   if (NO_PAYMENT_CANCELLABLE_STATUSES.includes(booking.status)) {
@@ -2581,6 +2463,173 @@ async function performBookingCancellation(
         : "Booking cancelled. No refund applicable per cancellation policy.",
     },
   };
+}
+
+type CancellationInput = {
+  yearEndMonth: number;
+  bookingId: string;
+  sessionUserId: string;
+  sessionUserRole: string;
+  ipAddress: string;
+  format: ClubFormat;
+  refundMethod: "card" | "credit";
+  suppressCustomerNotification: boolean;
+  hasBookingsEditAccess: boolean;
+  requireRequestHold: boolean;
+  notifyMember: boolean;
+  enforceStartedStayBlock: boolean;
+  hostingCoverageOverride: HostingCoverageOverrideInput | null;
+  enforceMemberCancelDoor: boolean;
+  refuseRefund: boolean;
+};
+
+type CancellationContext = CancellationInput & {
+  notifyAuditFields: { notifyMember?: boolean };
+  todayAtClub: ReturnType<typeof clubToday>;
+  journal: Awaited<ReturnType<typeof resolveBookingMoneyPostingContext>>;
+  booking: NonNullable<Awaited<ReturnType<typeof readBookingForCancellation>>>;
+};
+
+type CancellationRefusal = Exclude<CancelBookingResponse, { status: 200 }>;
+
+/** The pre-lock read every branch starts from; `CancellationContext.booking` is its row. */
+function readBookingForCancellation({ bookingId }: { bookingId: string }) {
+  return prisma.booking.findUnique({
+    where: { id: bookingId },
+    include: {
+      payment: true, member: true,
+      // #3369: the owner may be an Organisation; bookingOwner() reads both.
+      organisation: { select: { name: true, email: true } },
+    },
+  });
+}
+
+async function loadAndCheckCancellation(input: CancellationInput): Promise<CancellationContext | CancellationRefusal> {
+  const {
+    bookingId, sessionUserId, sessionUserRole, hasBookingsEditAccess, requireRequestHold, notifyMember,
+    enforceStartedStayBlock, enforceMemberCancelDoor,
+  } = input;
+  // Issue #1705 (#1698 pattern): a suppressed admin cancel records the choice in
+  // the audit metadata — notifyMember is false only when an authorized admin
+  // opted out, so every suppressed cancellation email stays auditable.
+  const notifyAuditFields = notifyMember ? {} : { notifyMember: false };
+  // #3123 — the CLUB's day, from its persisted `ClubTimeSettings.timeZone`
+  // (`INV-CONFIG-002`), resolved ONCE here for the whole cancellation and read
+  // BEFORE any transaction below opens.
+  //
+  // Two decisions on this path need it and they must not be able to disagree:
+  // the started-stay gate below, which refuses a member's own cancellation, and
+  // the REFUND TIER inside the paid-path claim, which is `daysUntilDate`
+  // against the cancellation policy's day thresholds. `INV-LOCK-004` names the
+  // club timezone as one of only two reads that cannot take a transaction
+  // client, and that claim holds `pg_advisory_xact_lock(1)` — so this cannot be
+  // read where it is used.
+  //
+  // The runtime reader, not `club-time/server` (a bare throw outside `react-server`):
+  // `instrumentation.node.ts` reaches this module via `general-cron-runner`.
+  const clubZone = await readClubTimeZoneOutsideRequest();
+  const todayAtClub = clubToday(clubZone);
+  // #4627: the journal's posting context, resolved here for the same reason
+  // and on the same zone, so the cancellation has one club day.
+  const journal = await resolveBookingMoneyPostingContext({ zone: clubZone });
+  const booking = await readBookingForCancellation({ bookingId });
+
+  if (!booking) return { status: 404, error: "Booking not found" };
+
+  // Authorization (issue #1313, option A2): the booking owner, a Full Admin
+  // (sessionUserRole === "ADMIN"), OR a Booking Officer (bookings:edit, passed
+  // as hasBookingsEditAccess by the member-facing cancel route) may cancel.
+  // Adding the officer is an authorization widening ONLY — `sessionUserRole` and
+  // `hasBookingsEditAccess` are read nowhere below this gate, so the refund
+  // amount, refund method/destination, Stripe path, cancellation email, and
+  // audit are all identical regardless of which authorized actor triggered it.
+  if (
+    bookingOwner(booking).memberId !== sessionUserId &&
+    sessionUserRole !== "ADMIN" &&
+    !hasBookingsEditAccess
+  ) {
+    return { status: 403, error: "Forbidden" };
+  }
+
+  // ── #2029: self-service started-stay cancellation block ──────────────────
+  //
+  // Before #2029 the completion cron flipped a PAID booking to COMPLETED on its
+  // first stay day (checkIn <= today), and COMPLETED is NOT in
+  // CANCELLABLE_BOOKING_STATUSES — so a started stay was implicitly
+  // non-self-cancellable. #2029 correctly widened the PAID window to run through
+  // the whole check-out day, which silently removed that implicit guard: a
+  // member (or Booking Officer) could otherwise irreversibly cancel an
+  // in-progress, checkout-day, or finished-but-not-yet-swept stay — releasing
+  // beds while guests are present, sending a cancellation email, and dropping
+  // the stay from roster / stay-night / nomination counts. Restore the invariant
+  // for self-service actors only: a Full Admin (sessionUserRole === "ADMIN")
+  // keeps full cancellation capability, and a member who needs to leave early
+  // shrinks their remaining future nights via the (policy-retained) edit path.
+  // Gated behind enforceStartedStayBlock so ONLY the member-facing cancel route
+  // opts in; every internal/admin caller (decline, release-hold, review-reject,
+  // account-deletion) is byte-for-byte unaffected.
+  if (
+    enforceStartedStayBlock &&
+    sessionUserRole !== "ADMIN" &&
+    bookingStayHasStarted(
+      booking.checkIn,
+      // #3123 — the CLUB's day, resolved once at the top of this function. This
+      // gate refuses a member's own cancellation, so a day early is a member
+      // told they cannot cancel a stay they are still entitled to cancel.
+      dateOnlyInstantOf(todayAtClub),
+    )
+  ) {
+    return {
+      status: 400,
+      error:
+        "This stay has already started, so it can no longer be cancelled online. To leave early, edit the booking to shorten your remaining nights, or contact the club for help.",
+    };
+  }
+
+  // ── #3497: member-door status guard ──────────────────────────────────────
+  //
+  // The member-facing cancel route opts in, and only it. It runs AFTER the
+  // authorization gate above, so a caller who may not cancel this booking learns
+  // nothing about its status from the refusal, and BEFORE the service-wide set
+  // below, so a booking under review is refused with the sentence that tells
+  // the member what to do instead. Why AWAITING_REVIEW is excluded is recorded
+  // on MEMBER_CANCELLABLE_BOOKING_STATUSES, its one home.
+  if (enforceMemberCancelDoor) {
+    const refusal = memberCancelRefusal(booking.status);
+    if (refusal) return { status: 400, error: refusal };
+  }
+
+  if (!isCancellableBookingStatus(booking.status)) {
+    // The sentence is derived from the set it names (#3497), so it cannot drift.
+    return { status: 400, error: cancellableStatusRefusal() };
+  }
+
+  // ── #1406: opt-in caller guard for the two "release a held request" paths ──
+  //
+  // The admin "Release hold" route and `declineBookingRequest` release a held
+  // booking-request slot they expect to still be AWAITING_REVIEW. This OUTER
+  // read is UN-locked, so officer approval (`approveBookingRequest`; requester
+  // acceptance keeps the hold, #3415) can convert it to PENDING before it runs.
+  // Without this guard the PENDING snapshot would be dispatched straight into
+  // the generic PENDING branch below and clobber the just-converted booking to
+  // CANCELLED and revoke its brand-new payment links.
+  // The PENDING branch is now itself status-guarded claim-first under lock(1)
+  // (#1547), but that only rejects a booking that has LEFT PENDING; a
+  // just-converted booking genuinely IS PENDING, so it passes the branch's own
+  // under-lock guard. This pre-dispatch check therefore remains the ONLY
+  // protection for the approve-then-release race. Refuse with a 409 loser (NO
+  // side effect) BEFORE branch dispatch so a now-PENDING booking is never
+  // cancelled by a hold-release. An approval that commits AFTER this read but
+  // BEFORE the AWAITING_REVIEW branch takes pg_advisory_xact_lock(1) is caught
+  // by that branch's under-lock re-read (the NO_PAYMENT_CANCELLABLE_STATUSES
+  // guard) — the two together fully close the race. Opt-in only: callers
+  // cancelling genuine member-created PENDING bookings (member self-cancel,
+  // deletion cleanup) never pass this option and reach the generic PENDING
+  // branch exactly as before.
+  if (requireRequestHold && booking.status !== "AWAITING_REVIEW") {
+    return { status: 409, error: "This hold can no longer be released (it was just approved or cancelled)." };
+  }
+  return { ...input, booking, notifyAuditFields, todayAtClub, journal };
 }
 
 type CancellationAuditBooking = {
