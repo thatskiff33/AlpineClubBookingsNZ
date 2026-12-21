@@ -4,6 +4,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { TOKEN_LINK_PATHS } from "@/lib/email-token-links";
 import { APP_DIR, appRouteFiles } from "@/lib/__tests__/support/app-route-files";
+import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
 const NOT_A_PAGE = new Map([
   ["/api/booking-calendar/", "A signed .ics file under Disallow: /api/"],
@@ -97,7 +98,7 @@ function fixtureRobots(robots: string) {
   return declared;
 }
 
-describe("emailed token pages stay out of search results", () => {
+describe("emailed token pages stay out of search results", { timeout: CENSUS_TIMEOUT_MS }, () => {
   it("resolves every registered path except the signed calendar file", () => {
     expect(TOKEN_LINK_PATHS.filter((path) => !resolvePages(path).length)).toEqual([...NOT_A_PAGE.keys()]);
   });
