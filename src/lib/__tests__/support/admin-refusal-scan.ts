@@ -1,7 +1,19 @@
+/**
+ * Finds where admin code words a refused reply itself instead of through the
+ * shared readers in `src/hooks/use-section-edit-state.ts` (#5347,
+ * `INV-SSOT-001`). `section-edit-refusal-census.test.ts` describes the rules
+ * and holds a fixture for every shape recognised here.
+ *
+ * Each file is read alone (`singleFileProgram`), so a name is followed to a
+ * `const` or an import alias in the same file and no further: a 403 held in a
+ * constant another module exports, or a helper in another file that maps the
+ * status, is not seen.
+ */
 import ts from "typescript";
 import { unwrap } from "../../../../scripts/lib/ts-unwrap";
 import { singleFileProgram } from "./single-file-program";
 
+/** Every tracked source file under these is read, hook adopter or not. */
 export const adminRoots = ["src/app/(admin)/", "src/components/admin/"];
 const remedies = {
   constructor: "ForbiddenSaveError belongs only in the hook",
@@ -12,11 +24,20 @@ const remedies = {
 };
 export interface Site {
   file: string;
+  /** For the failure message only: a pending entry never names a line. */
   line: number;
   rule: keyof typeof remedies;
+  /** The rule and the site's syntax, comments and spacing removed. */
   key: string;
+  /** A site no pending entry may excuse. */
   strict: boolean;
 }
+
+/**
+ * What separates the sites found from the reviewed list, as failure lines.
+ * Entries are spent one per site, so a second copy of a listed site fails, and
+ * so does an entry left over once its site has gone.
+ */
 
 export function differences(sites: Site[], pending: Record<string, readonly string[]>) {
   const remaining = Object.entries(pending).flatMap(([file, keys]) => keys.map(key => `${file}: ${key}`));
@@ -34,6 +55,7 @@ function syntax(node: ts.Node) {
   return printer.printNode(ts.EmitHint.Unspecified, node, node.getSourceFile()).replace(/\s+/g, " ");
 }
 
+/** Follows a name to what it stands for within the file. */
 function bindings(checker: ts.TypeChecker) {
   function resolve(expression: ts.Expression): ts.Expression {
     let value = unwrap(expression);
@@ -66,6 +88,7 @@ function status(expression: ts.Expression) {
     ts.isPropertyAccessExpression(value) && value.name.text === "status";
 }
 
+/** `status === 404`, either way round, with the code a literal or a local constant. */
 function comparison(node: ts.Expression, { resolve }: Bindings) {
   if (!ts.isBinaryExpression(node)) return;
   const operator = node.operatorToken.getText();
@@ -77,6 +100,7 @@ function comparison(node: ts.Expression, { resolve }: Bindings) {
   }
 }
 
+/** A test that is true or false for a 403: a comparison, `[...].includes(status)` or `new Set([...]).has(status)`. */
 function statusTest(node: ts.Expression, local: Bindings) {
   const test = comparison(node, local);
   if (test?.code === 403) return test;
@@ -94,6 +118,7 @@ function statusTest(node: ts.Expression, local: Bindings) {
   })) return { subject, matches: true };
 }
 
+/** The statement or expression that runs when the status is 403, where the test alone decides it. */
 function branch(test: ts.Expression, matches: boolean) {
   let current = test;
   while (true) {
@@ -112,6 +137,7 @@ function branch(test: ts.Expression, matches: boolean) {
   }
 }
 
+/** Whether the 403 branch starts by handing this same reply to a shared reader. */
 function delegates(node: ts.Node | undefined, subject: ts.Expression, local: Bindings): boolean {
   if (!node) return false;
   if (ts.isBlock(node)) return delegates(node.statements[0], subject, local);
@@ -137,6 +163,19 @@ function exits(statement: ts.Statement): boolean {
   return ts.isReturnStatement(statement) || ts.isThrowStatement(statement);
 }
 
+/** A reply's own code, read off the body or through `apiErrorCodeFromBody`. */
+function replyCode(expression: ts.Expression, { resolve, name }: Bindings) {
+  const value = resolve(expression);
+  return (ts.isPropertyAccessExpression(value) && value.name.text === "code") ||
+    (ts.isCallExpression(value) && name(value.expression) === "apiErrorCodeFromBody");
+}
+
+/**
+ * What a condition says about the code that runs when it is `truth`:
+ * `excluded` when a 403 cannot be there (the reply was ok, the status is
+ * another code, or the route's own code was matched), `failure` when a failed
+ * reply that may be a 403 is, `unknown` otherwise.
+ */
 function conditionPath(expression: ts.Expression, truth: boolean, local: Bindings, receiver?: string): string {
   const value = unwrap(expression);
   if (ts.isPrefixUnaryExpression(value) && value.operator === ts.SyntaxKind.ExclamationToken) {
@@ -149,6 +188,9 @@ function conditionPath(expression: ts.Expression, truth: boolean, local: Binding
     if ((test.matches === truth) !== (test.code === 403)) return "excluded";
     if (test.code === 403) return "failure";
   }
+  if (ts.isBinaryExpression(value) && /^[!=]==?$/.test(value.operatorToken.getText()) &&
+      (replyCode(value.left, local) || replyCode(value.right, local)) &&
+      value.operatorToken.getText().startsWith("=") === truth) return "excluded";
   if (ts.isBinaryExpression(value) && ["&&", "||"].includes(value.operatorToken.getText())) {
     const parts = [value.left, value.right].map(part => conditionPath(part, truth, local, receiver));
     const both = value.operatorToken.getText() === (truth ? "&&" : "||");
@@ -158,9 +200,23 @@ function conditionPath(expression: ts.Expression, truth: boolean, local: Binding
   return "unknown";
 }
 
+/**
+ * A callback written inline in a call (`setErrors((current) => ({ ... }))`)
+ * runs where it is written, so the conditions around the call still decide
+ * its path. A callback that itself names the reply (`.then((res) => ...)`)
+ * starts a new one.
+ */
+function inlineCallback(node: ts.Node, receiver?: string) {
+  return (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) &&
+    ts.isCallExpression(node.parent) && node.parent.arguments.includes(node) &&
+    !node.parameters.some(parameter => parameter.name.getText() === receiver);
+}
+
+/** `conditionPath` over every condition around `node` and every earlier `if` that left. */
 function failurePath(node: ts.Node, local: Bindings, receiver?: string) {
   let failure = false;
-  for (let child = node; child.parent && !ts.isFunctionLike(child.parent); child = child.parent) {
+  for (let child = node; child.parent; child = child.parent) {
+    if (ts.isFunctionLike(child.parent) && !inlineCallback(child.parent, receiver)) break;
     const parent = child.parent;
     if (ts.isBlock(parent) || ts.isSourceFile(parent)) {
       for (const prior of parent.statements) {
@@ -183,13 +239,16 @@ function failurePath(node: ts.Node, local: Bindings, receiver?: string) {
   return failure ? "failure" : "unknown";
 }
 
+/** Whether a reader's result is shown: a result kept in a variable counts where the variable is read. */
 function displayed(node: ts.Expression, local: Bindings, checker: ts.TypeChecker, receiver?: string) {
   const declaration = ts.isAwaitExpression(node.parent) ? node.parent.parent : node.parent;
   if (!ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)) return true;
   const { name } = declaration;
   const symbol = checker.getSymbolAtLocation(name);
   function used(current: ts.Node): boolean {
-    if (ts.isIdentifier(current) && current !== name && checker.getSymbolAtLocation(current) === symbol) {
+    const read = ts.isIdentifier(current) && ts.isShorthandPropertyAssignment(current.parent)
+      ? checker.getShorthandAssignmentValueSymbol(current.parent) : checker.getSymbolAtLocation(current);
+    if (ts.isIdentifier(current) && current !== name && read === symbol) {
       if (ts.isBinaryExpression(current.parent) && current.parent.right === current &&
           current.parent.operatorToken.getText() === "&&" &&
           conditionPath(current.parent.left, true, local, receiver) === "excluded") return false;
@@ -201,6 +260,30 @@ function displayed(node: ts.Expression, local: Bindings, checker: ts.TypeChecker
   return used(declaration.parent.parent.parent);
 }
 
+/**
+ * The expression that puts a failed reply's `.error` in front of the officer:
+ * a fallback (`body.error ?? copy`), either arm of a choice (`typeof
+ * body.error === "string" ? body.error : copy`), an argument or an object
+ * property. A read that is only tested (`typeof body.error`,
+ * `body.error === CODE`, `body.error.details`) is none of these.
+ */
+function shown(error: ts.Expression): ts.Node | undefined {
+  let value = error;
+  for (;;) {
+    const outer = value.parent;
+    const guarded = ts.isBinaryExpression(outer) && outer.right === value &&
+      outer.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken;
+    if (!guarded && unwrap(outer as ts.Expression) === outer) break;
+    value = outer as ts.Expression;
+  }
+  const parent = value.parent;
+  if (ts.isBinaryExpression(parent)) return ["??", "||"].includes(parent.operatorToken.getText()) ? parent : undefined;
+  if (ts.isConditionalExpression(parent)) return parent.condition === value ? undefined : parent;
+  if (ts.isCallExpression(parent) || ts.isNewExpression(parent)) return parent.arguments?.includes(value) ? parent : undefined;
+  if (ts.isPropertyAssignment(parent)) return parent;
+}
+
+/** The reply a parsed body came from (`res.json()`, `readApiObjectOrNull(res)`), as source text. */
 function responseOf(body: ts.Expression, local: Bindings) {
   let value = local.resolve(body);
   if (ts.isAwaitExpression(value)) value = unwrap(value.expression);
@@ -212,6 +295,7 @@ function responseOf(body: ts.Expression, local: Bindings) {
   if (value.arguments[0] && /^read/.test(value.expression.getText())) return syntax(value.arguments[0]);
 }
 
+/** `if (!body.settings) throw …(apiErrorMessageFromBody(body, …))`: a 2xx body of the wrong shape, not a refusal. */
 function checksPayload(node: ts.CallExpression, body: ts.Expression) {
   const guard = ts.findAncestor(node, ts.isIfStatement);
   if (!guard || !ts.isPrefixUnaryExpression(guard.expression)) return false;
@@ -269,14 +353,10 @@ export function scanRefusals(file: string, text: string) {
       }
     }
     if (ts.isPropertyAccessExpression(node) && node.name.text === "error") {
-      const parent = node.parent;
-      const fallback = ts.isBinaryExpression(parent) && ["??", "||"].includes(parent.operatorToken.getText());
-      const direct = (ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.arguments?.includes(node);
+      const wording = shown(node);
       const receiver = responseOf(node.expression, local);
       if (!receiver && ts.isCallExpression(local.resolve(node.expression))) return;
-      if ((fallback || direct) && failurePath(node, local, receiver) === "failure") {
-        report(parent, "raw");
-      }
+      if (wording && failurePath(node, local, receiver) === "failure") report(wording, "raw");
     }
   }
   visit(source);

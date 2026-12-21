@@ -1,3 +1,15 @@
+/**
+ * The admin sites that still word a refused reply themselves (#5347), as
+ * `section-edit-refusal-census.test.ts` found them when it was widened to
+ * every admin file. Each entry is one site: its rule and its syntax, repeated
+ * when the file holds the same site more than once.
+ *
+ * This list only shrinks. The pull request that migrates an area removes that
+ * area's entries with the code they name; the last one deletes this file and
+ * the census then requires no site. Never add an entry to make a new site
+ * pass, and never regenerate the list from a scan: move the site to the
+ * shared readers in `src/hooks/use-section-edit-state.ts` instead.
+ */
 export const pending: Record<string, readonly string[]> = {
   // Lodge operations
   "src/app/(admin)/admin/lodge-ops/chores/page.tsx": [
@@ -125,6 +137,7 @@ export const pending: Record<string, readonly string[]> = {
     "reason: failAction(ADMIN_FORBIDDEN_SAVE_REASON)",
   ],
   "src/app/(admin)/admin/lodge-ops/roster/page.tsx": [
+    "raw: typeof body === \"object\" && body !== null && \"error\" in body && typeof body.error === \"string\" ? body.error : \"Roster could not be loaded. Try again.\"",
     "status: response.status === 403",
     "reason: new Error(ADMIN_FORBIDDEN_SAVE_REASON)",
   ],
@@ -156,6 +169,13 @@ export const pending: Record<string, readonly string[]> = {
     "status: res.status === 403",
     "raw: body?.error ?? `Failed to remove the ${title} override`",
   ],
+  "src/components/admin/maintenance/maintenance-qr-section.tsx": [
+    "raw: typeof data.error === \"string\" ? data.error : \"Failed to create the sign\"",
+    "raw: typeof data.error === \"string\" ? data.error : \"That change was refused.\"",
+  ],
+  "src/components/admin/maintenance/maintenance-queue-section.tsx": [
+    "raw: typeof data.error === \"string\" ? data.error : \"That change was refused.\"",
+  ],
   "src/components/admin/rooms-beds-manager.tsx": [
     "status: response.status === 403",
     "generic: apiErrorMessageFromResponse(response, \"Request failed\")",
@@ -173,7 +193,6 @@ export const pending: Record<string, readonly string[]> = {
     "reason: setError(ADMIN_FORBIDDEN_SAVE_REASON)",
   ],
   "src/app/(admin)/admin/membership/deletion-requests/deletion-requests-client.tsx": [
-    "raw: String(body.error)",
     "raw: body.error || \"Failed\"",
     "raw: body.error || \"Failed\"",
   ],
@@ -306,7 +325,13 @@ export const pending: Record<string, readonly string[]> = {
   "src/components/admin/family-group-editor.tsx": [
     "raw: groupData.error || \"Failed to load family group\"",
     "raw: data.error || \"Failed to save family group\"",
+    "raw: data.error || \"Password setup email could not be sent.\"",
+    "raw: data.error || \"Failed to save login holder.\"",
     "raw: data.error || \"Failed to delete family group\"",
+  ],
+  "src/components/admin/family-groups/request-review-section.tsx": [
+    "raw: data.error || \"Failed to search member records.\"",
+    "raw: data.error || `Failed to ${action} request.`",
   ],
   "src/components/admin/induction-register-table.tsx": [
     "raw: body.error ?? \"Failed to reassign signers\"",
@@ -323,6 +348,9 @@ export const pending: Record<string, readonly string[]> = {
     "raw: body.error ?? \"Failed to create template\"",
     "raw: body.error ?? \"Failed to open template\"",
     "raw: body.error ?? \"Failed to save template\"",
+  ],
+  "src/components/admin/joining-fee-preview.tsx": [
+    "raw: (data && data.error) || \"Failed to load default\"",
   ],
   "src/components/admin/subscription-liability-rule-section.tsx": [
     "generic: apiErrorMessageFromResponse(res, PREVIEW_FALLBACK)",
@@ -387,6 +415,7 @@ export const pending: Record<string, readonly string[]> = {
   ],
   "src/app/(admin)/admin/finance/subscriptions/_components/subscription-billing-panel.tsx": [
     "generic: apiErrorMessageFromResponse(response, fallback)",
+    "generic: apiErrorMessageFromResponse(response, fallback)",
   ],
   "src/app/(admin)/admin/finance/subscriptions/page.tsx": [
     "generic: apiErrorMessageFromResponse(res, \"Sync failed\")",
@@ -425,6 +454,18 @@ export const pending: Record<string, readonly string[]> = {
     "generic: apiErrorMessageFromBody(body, \"Could not load unallocated payments.\")",
     "generic: apiErrorMessageFromBody(body, unverifiedCashCreditRefresh)",
     "generic: apiErrorMessageFromBody(body, \"Could not send the conversion for approval.\")",
+  ],
+  "src/components/admin/bank-refund-voids-to-answer-panel.tsx": [
+    "raw: typeof data.error === \"string\" ? data.error : \"Could not record that.\"",
+  ],
+  "src/components/admin/card-refunds-paid-twice-list.tsx": [
+    "raw: typeof data.error === \"string\" ? data.error : \"Could not mark it resolved.\"",
+  ],
+  "src/components/admin/dead-card-refund-row-actions.tsx": [
+    "raw: typeof data.error === \"string\" ? data.error : failure",
+  ],
+  "src/components/admin/dead-card-refunds-panel.tsx": [
+    "raw: typeof data.error === \"string\" ? data.error : \"Could not close the card refund.\"",
   ],
   "src/components/admin/finance-report-mappings-panel.tsx": [
     "status: response.status === 403",
@@ -531,6 +572,9 @@ export const pending: Record<string, readonly string[]> = {
     "raw: body?.error ?? \"Failed to save page content\"",
     "status: response.status === 403",
     "raw: body?.error ?? \"Failed to create page\"",
+  ],
+  "src/components/admin/public-content-settings-panel.tsx": [
+    "raw: typeof body?.error === \"string\" ? body.error : \"Could not update public content visibility.\"",
   ],
   "src/components/admin/site-banners-panel.tsx": [
     "status: res.status === 403",
@@ -640,6 +684,9 @@ export const pending: Record<string, readonly string[]> = {
   "src/components/admin/environment-safety-panel.tsx": [
     "raw: payload?.error ?? \"Could not save the change.\"",
   ],
+  "src/components/admin/use-admin-preview-control.ts": [
+    "raw: typeof body?.error === \"string\" ? body.error : FAILED",
+  ],
   // Booking desk and requests
   "src/app/(admin)/admin/booking-desk/bed-allocation/page.tsx": [
     "generic: apiErrorMessageFromResponse(response, \"Failed to load bed allocation\")",
@@ -662,6 +709,9 @@ export const pending: Record<string, readonly string[]> = {
   ],
   "src/components/admin/admin-exclusive-hold-controls.tsx": [
     "raw: data.error || (hold ? \"Failed to set the exclusive hold\" : \"Failed to clear the exclusive hold\")",
+  ],
+  "src/components/admin/admin-return-to-waitlist-controls.tsx": [
+    "raw: typeof data.error === \"string\" && data.error ? data.error : \"Failed to return the booking to the waitlist\"",
   ],
   "src/components/admin/bed-allocation-move-dialog.tsx": [
     "raw: body.error ?? \"Failed to preview allocation move\"",
@@ -688,6 +738,9 @@ export const pending: Record<string, readonly string[]> = {
   "src/components/admin/booking-import/booking-import-dialog.tsx": [
     "generic: apiErrorMessageFromResponse(response, \"The file could not be previewed\")",
     "generic: apiErrorMessageFromResponse(response, \"The import stopped. Confirm again to carry on.\")",
+  ],
+  "src/components/admin/booking-no-emails-controls.tsx": [
+    "raw: typeof data.error === \"string\" ? data.error : \"Failed to update the No emails setting\"",
   ],
   "src/components/admin/booking-manual-payment-controls.tsx": [
     "raw: data?.error ?? \"Could not record this payment.\"",

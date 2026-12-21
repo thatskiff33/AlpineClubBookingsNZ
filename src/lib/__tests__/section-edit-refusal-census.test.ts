@@ -1,3 +1,49 @@
+// Every admin page, panel and helper reads a refused reply through the shared
+// helpers (#5347, `INV-SSOT-001`).
+//
+// `src/hooks/use-section-edit-state.ts` owns the one reading of a refused
+// reply: `saveRefusalFromResponse` / `saveRefusalFromBody` for a save,
+// `loadRefusalFromResponse` / `loadRefusalFromBody` for a load. A worded 403
+// ("Confirm it's you before continuing.") keeps its own sentence, a bare or
+// unreadable 403 becomes the shared reason (or the card's view-forbidden
+// sentence on a load), and every other status follows one rule. A file that
+// maps a 403 itself overwrites the worded refusal, and nothing else notices:
+// the screen still shows a sentence. This census does.
+//
+// It reads every tracked file under the two admin roots, whether or not it
+// calls `useSectionEditState`, and reports five kinds of site
+// (`support/admin-refusal-scan.ts`):
+//
+//  - `constructor`: `ForbiddenSaveError` named outside the hook, anywhere in
+//    `src`;
+//  - `status`: a 403 test (equality either way round, a named constant, a
+//    `case`, a status list's `.includes` or a `Set`'s `.has`) whose 403 branch
+//    does not start by handing the reply to a shared helper, or to
+//    `wordedForbiddenRefusal` with the file's own copy as the fallback;
+//  - `reason`: `ADMIN_FORBIDDEN_SAVE_REASON` used as the answer to a failure;
+//    a write outside the hook words its failure with `saveErrorMessage`;
+//  - `generic`: `apiRefusalFromResponse`, `apiErrorMessageFromResponse` or
+//    `apiErrorMessageFromBody` on a path a 403 can reach, which shows a bare
+//    403 as the word "Forbidden";
+//  - `raw`: a failed reply's `.error` shown as it arrived.
+//
+// A reading under another status (`res.status === 409`), after the 403 has
+// already left, or under the reply's own code (`data.code === SOME_CODE`) is
+// not a site: the route wrote that sentence for that answer.
+//
+// The sites that existed when the census was widened are listed, one by one,
+// in `support/admin-refusal-pending.ts`. The comparison is exact: a new site,
+// a second copy of a listed one, and an entry whose site has gone all fail.
+// Each area's migration removes its own entries; the list is never refreshed
+// from a scan, and the last migration deletes it and requires no site. No
+// entry excuses `ForbiddenSaveError`, or a `status`, `reason` or
+// `apiRefusalFromResponse` site in a file that calls `useSectionEditState`:
+// those were already refused before the list existed.
+//
+// It reads the tree from disk, so `pnpm run test:related` cannot reach it — run
+// it by name (`pnpm run test:named`) when an admin file's error handling
+// changes.
+
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -86,10 +132,16 @@ describe("section-edit refusal census (#5347)", () => {
     ["generic", "if (!res.ok || !body?.ready) throw new Error(apiErrorMessageFromBody(body, copy))"],
     ["generic", "if (other.status === 422) setError(await apiErrorMessageFromResponse(res, copy))"],
     ["generic", "if (!first.ok) return; if (!second.ok) setError(apiErrorMessageFromBody(secondBody, copy))"],
+    ["generic", "const text = await apiErrorMessageFromResponse(res, copy); setMessage({ kind: 'error', text })"],
+    ["generic", "if (res.ok) next().then(async (res) => setError(await apiErrorMessageFromResponse(res, copy)))"],
     ["reason", "setError(ADMIN_FORBIDDEN_SAVE_REASON)"],
     ["raw", "if (!res.ok) throw new Error(data?.error ?? copy)"],
     ["raw", "if (!res.ok) setError(body.error || copy)"],
     ["raw", "const data = await res.json(); if (!res.ok) setError(data.error)"],
+    ["raw", "if (!res.ok) setError(typeof data.error === 'string' ? data.error : copy)"],
+    ["raw", "if (!res.ok) setError((data && data.error) || copy)"],
+    ["raw", "if (!res.ok) setErrors((current) => ({ ...current, [id]: data.error || copy }))"],
+    ["raw", "if (!res.ok) setMessage({ kind: 'error', text: data.error })"],
   ])("rejects %s wording: %s", (rule, text) => {
     expect(scan(text)).toMatchObject([{ rule }]);
   });
@@ -109,6 +161,10 @@ describe("section-edit refusal census (#5347)", () => {
     "if (!res.ok) { const msg = apiErrorMessageFromBody(payload, ''); if (res.status === 503 && msg) throw new Error(msg); throw saveRefusalFromBody(res.status, payload) }",
     "if (!res.ok) { const details = body.error.details; setFields(details) }",
     "const parsed = parseInput(value); if (!parsed.ok) setError(parsed.error)",
+    "if (!res.ok) { if (data.code === CODE) setError(typeof data.error === 'string' ? data.error : copy) }",
+    "if (!res.ok && apiErrorCodeFromBody(data) === CODE) setError(data.error || copy)",
+    "if (!res.ok) { if (typeof data.error === 'string') log(); setFields(data.error.details) }",
+    "if (res.status === 409) setErrors((current) => ({ ...current, [id]: data.error || copy }))",
     "if (res?.status === 403) throw await saveRefusalFromResponse(res); if (!res.ok) setError(await apiErrorMessageFromResponse(res))",
     "export const ADMIN_FORBIDDEN_SAVE_REASON = 'copy'; function View({children = ADMIN_FORBIDDEN_SAVE_REASON}) {}",
     "import {apiErrorMessageFromResponse} from 'api'; function f(apiErrorMessageFromResponse) { return apiErrorMessageFromResponse(res) }",
