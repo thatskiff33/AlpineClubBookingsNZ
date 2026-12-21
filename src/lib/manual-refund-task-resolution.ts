@@ -442,7 +442,7 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
           });
         }
       } catch (error) {
-        throw settlementWriteRefusal(error, settlementRoute, heldBack?.superseded.totalCents ?? 0, heldBack ? owedHeldCentsOn(heldBack, settlementRoute?.cardShortfall?.onlyTransactionIds) : 0); // ALP-1047 review: owed where the allocation may take it
+        throw settlementWriteRefusal(error, settlementRoute, heldBack?.superseded.totalCents ?? 0, heldBack ? owedHeldCentsOn(heldBack, settlementRoute?.kind === "local-allocation" ? settlementRoute.cardShortfall?.onlyTransactionIds : undefined) : 0); // ALP-1047 review: owed where the allocation may take it
       }
       // #3599: the money the club handed back by hand, on the booking ledger.
       if (isBankTransferHandBackRoute(settlementRoute) && settlementRoute.refundCents > 0) {
