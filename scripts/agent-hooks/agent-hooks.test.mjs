@@ -669,8 +669,6 @@ describe("a command inside shell text the splitter used to lose (ALP-1046)", () 
       "echo $[ 1 + $(CMD) ]",
       "echo \"$[ ' $(CMD) ' ]\"",
       "cat <<EOF\n$[ ' $(CMD) ' ]\nEOF",
-      // Ten deep: the innermost is matched without being read, and the line is read on.
-      `echo ${"$(( 1 + ".repeat(10)}1${" ))".repeat(10)}; CMD`,
     ],
     // Bash reads `$((` as arithmetic only when it closes with `))`.
     "a subshell in a substitution that opens like arithmetic": [
@@ -716,6 +714,27 @@ describe("a command inside shell text the splitter used to lose (ALP-1046)", () 
       }
     });
   }
+
+  // Past MAX_DEPTH the splitter stops reading, so the line is refused rather than read in part.
+  it.each([
+    "( ( ( ( ( ( ( ( ( true ) ) ) ) ) ) ) ) ); CMD",
+    `echo ${"$(echo ".repeat(10)}1${")".repeat(10)}; CMD`,
+    `echo ${"$(( 1 + ".repeat(10)}1${" ))".repeat(10)}; CMD`,
+    `echo ${"$[ 1 + ".repeat(10)}1${" ]".repeat(10)}; CMD`,
+    `bash -c '${"eval ".repeat(10)}true'; CMD`,
+  ])("refuses a line nested deeper than the splitter reads: %j", (spelling) => {
+    for (const command of ["git push -f x", "npx x", "git status"]) {
+      expect(ruleFor(spelling.replace("CMD", command))).toBe("unreadable-shell-script");
+    }
+  });
+
+  it("reads a line nested as deep as the splitter reads", () => {
+    expect(ruleFor("( ( ( ( ( ( ( ( true ) ) ) ) ) ) ) ); git status")).toBeNull();
+    expect(ruleFor("( ( ( ( ( ( ( ( true ) ) ) ) ) ) ) ); git push -f x")).toBe("force-push");
+    // Bash reads `(((` … `)))` balanced around `((` as arithmetic, which runs nothing.
+    expect(ruleFor("(((((((((true))))))))); git push -f x")).toBe("force-push");
+    expect(ruleFor("(((((((((true))))))))); git status")).toBeNull();
+  });
 
   it("reads a double quote escaped inside double-quoted backticks as Bash does", () => {
     expect(ruleFor('echo "`git push \\"-f\\" x`"')).toBe("force-push");
