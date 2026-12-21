@@ -85,6 +85,7 @@ describe("section-edit refusal census (#5347)", () => {
     ["generic", "if (!res.ok) setError(apiErrorMessageFromBody(body, copy))"],
     ["generic", "if (!res.ok || !body?.ready) throw new Error(apiErrorMessageFromBody(body, copy))"],
     ["generic", "if (other.status === 422) setError(await apiErrorMessageFromResponse(res, copy))"],
+    ["generic", "if (!first.ok) return; if (!second.ok) setError(apiErrorMessageFromBody(secondBody, copy))"],
     ["reason", "setError(ADMIN_FORBIDDEN_SAVE_REASON)"],
     ["raw", "if (!res.ok) throw new Error(data?.error ?? copy)"],
     ["raw", "if (!res.ok) setError(body.error || copy)"],

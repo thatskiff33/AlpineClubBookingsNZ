@@ -162,10 +162,11 @@ function failurePath(node: ts.Node, local: Bindings, receiver?: string) {
   let failure = false;
   for (let child = node; child.parent && !ts.isFunctionLike(child.parent); child = child.parent) {
     const parent = child.parent;
-    if (ts.isBlock(parent)) {
+    if (ts.isBlock(parent) || ts.isSourceFile(parent)) {
       for (const prior of parent.statements) {
         if (prior === child) break;
         if (!ts.isIfStatement(prior) || !exits(prior.thenStatement)) continue;
+        if (!receiver && !comparison(prior.expression, local)) continue;
         const path = conditionPath(prior.expression, false, local, receiver);
         if (path === "excluded") return path;
         if (path === "failure") failure = true;
@@ -189,6 +190,9 @@ function displayed(node: ts.Expression, local: Bindings, checker: ts.TypeChecker
   const symbol = checker.getSymbolAtLocation(name);
   function used(current: ts.Node): boolean {
     if (ts.isIdentifier(current) && current !== name && checker.getSymbolAtLocation(current) === symbol) {
+      if (ts.isBinaryExpression(current.parent) && current.parent.right === current &&
+          current.parent.operatorToken.getText() === "&&" &&
+          conditionPath(current.parent.left, true, local, receiver) === "excluded") return false;
       return failurePath(current, local, receiver) !== "excluded" &&
         !(ts.isBinaryExpression(current.parent) && ["===", "!==", "==", "!="].includes(current.parent.operatorToken.getText()));
     }

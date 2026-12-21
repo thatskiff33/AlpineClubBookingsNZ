@@ -164,6 +164,7 @@ export const pending: Record<string, readonly string[]> = {
   // Membership
   "src/app/(admin)/admin/membership/committee/page.tsx": [
     "generic: apiErrorMessageFromBody(rolesBody, \"Failed to load committee roles\")",
+    "generic: apiErrorMessageFromBody(assignmentsBody, \"Failed to load committee assignments\")",
     "status: response.status === 403",
     "reason: setError(ADMIN_FORBIDDEN_SAVE_REASON)",
     "status: response.status === 403",
