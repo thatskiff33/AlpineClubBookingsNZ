@@ -19,7 +19,7 @@ import {
   refundPaymentTransactions,
   upsertPaymentIntentTransaction,
 } from "@/lib/payment-transactions";
-import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
+import { readCardPlanHeldBack } from "@/lib/card-plan-held-back";
 import {
   enqueueCapacityClaimFailedRefundRecovery,
   enqueueDuplicateCaptureRefundRecovery,
@@ -1026,14 +1026,21 @@ async function settleBookingPaymentInTransaction(
       // both mint identical `capacity_claim_failed_<bookingId>_<pi>_<txn>_
       // <amount>` Stripe keys, Stripe answers repeats with the original
       // refunds, and the ledger dedupes on refund id.
-      // #4872: leave a live superseded capture to its own refund. `amountCents` stays
-      // the capture just taken; what the plan cannot carry is still the shortfall task.
-      const heldBack = await readSupersededCaptureHeldBack(tx, payment.id);
+      // #4872, ALP-1047 (`INV-PAY-135`, `INV-PAY-150`): planned on the capture just taken
+      // and no other charge. A charge's row keeps the place it was written at, so
+      // that capture is not always the newest, and a newest-first plan refunded a
+      // newer charge in its place. Past a live superseded capture's refund and what
+      // any other open card refund row owes there, read under this settle's lock(1)
+      // and Payment row. `amountCents` stays the capture just taken; what the plan
+      // cannot carry is still the shortfall task.
+      const heldBack = await readCardPlanHeldBack(tx, payment.id);
+      const capturedCharge = await findPaymentTransactionByIntentId({ paymentIntentId, store: tx });
       const { slices: refundPlan, plannedAmountCents: plannedRefundCents } = await planStripeRefundAllocation({
         paymentId: payment.id,
         amountCents,
         store: tx,
         heldBackByTransaction: heldBack.byTransaction,
+        onlyTransactionIds: capturedCharge ? [capturedCharge.id] : [],
       });
       // #4154 (`INV-PAY-135`): what the plan does not carry is a hand-back task to check, raised with the cancel.
       const shortfallTaskRaised = await raiseCapacityRaceRefundShortfallTask(tx, { bookingId: booking.id, paymentId: payment.id, paymentIntentId, chargedCents: amountCents, plannedRefundCents, format: settlement.format, journal });

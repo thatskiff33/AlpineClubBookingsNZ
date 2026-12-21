@@ -1471,11 +1471,14 @@ export async function planStripeRefundAllocation({
   amountCents,
   store = prisma,
   heldBackByTransaction,
+  onlyTransactionIds,
 }: {
   paymentId: string;
   amountCents: number;
   store?: PaymentStore;
   heldBackByTransaction?: ReadonlyMap<string, number>; // #4866: a cancellation's (`readSupersededCaptureHeldBack`)
+  /** ALP-1047: planned on these charges and no other (the capacity race's own capture); every figure returned is theirs. */
+  onlyTransactionIds?: readonly string[];
 }): Promise<{
   slices: RefundAllocationSlice[];
   plannedAmountCents: number;
@@ -1486,7 +1489,8 @@ export async function planStripeRefundAllocation({
     throw new Error("Payment not found");
   }
 
-  return planCardRefundFromLedger(payment.transactions, amountCents, heldBackByTransaction);
+  const charges = onlyTransactionIds ? payment.transactions.filter((transaction) => onlyTransactionIds.includes(transaction.id)) : payment.transactions;
+  return planCardRefundFromLedger(charges, amountCents, heldBackByTransaction);
 }
 
 /**

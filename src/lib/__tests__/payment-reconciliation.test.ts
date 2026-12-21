@@ -117,6 +117,10 @@ vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
 vi.mock("@/lib/superseded-capture-hold-back", () => ({
   readSupersededCaptureHeldBack: (...args: unknown[]) => mocks.readSupersededCaptureHeldBack(...args),
 }));
+// ALP-1047: the capacity race's plan reads the card plan's hold-back; no open card refund row owes a charge here.
+// Its real read is pinned on PostgreSQL by door-card-refund-attribution-more.
+vi.mock("@/lib/card-plan-held-back", async (importOriginal) =>
+  (await import("./support/card-plan-held-back-double")).supersededOnlyCardPlanHeldBack(await importOriginal()));
 vi.mock("@/lib/superseded-capture-ownership", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/superseded-capture-ownership")),
   supersededMachineryOwnsCapture: async () => false,
@@ -1215,6 +1219,8 @@ describe("markBookingPaymentSucceeded", () => {
 
     it("enqueues a durable refund-recovery op with the claim-frozen plan inside the cancel transaction, so a transient inline refund failure is replayed by the cron instead of stranding the charge", async () => {
       primeCapacityRaceLoss();
+      // ALP-1047: no row for the intent before the settle writes it, then the capture just taken.
+      mocks.findPaymentTransactionByIntentId.mockResolvedValueOnce(null).mockResolvedValue({ id: "txn-1", status: "SUCCEEDED" });
       mocks.refundPaymentTransactions.mockRejectedValue(
         new Error("Stripe is unavailable (503)")
       );
@@ -1256,6 +1262,8 @@ describe("markBookingPaymentSucceeded", () => {
         amountCents: 10000,
         store: tx,
         heldBackByTransaction: expect.any(Map),
+        // ALP-1047: on the capture just taken and no other charge.
+        onlyTransactionIds: ["txn-1"],
       });
 
       // Failure path: the operation stays PENDING for the cron (never marked
