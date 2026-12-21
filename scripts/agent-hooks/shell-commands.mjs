@@ -75,6 +75,13 @@ const UNREADABLE_SCRIPT = ["eval", UNREAD];
  */
 const TOO_DEEP = Object.freeze([...UNREADABLE_SCRIPT]);
 
+/**
+ * The text this splitter marks {@link UNREAD}, as a rule's reason names it:
+ * one list, so each reason that tells an agent what to write out plainly
+ * names the same kinds.
+ */
+export const UNREADABLE_TEXT = "shell variable, `$(…)`, backtick, glob, brace, leading `~`, `$'…'` escape or `$\"…\"`";
+
 /** Whether `words` is the {@link UNREADABLE_SCRIPT} report. */
 export function isUnreadableScript(words) {
   return words.length === UNREADABLE_SCRIPT.length && words.every((word, i) => word === UNREADABLE_SCRIPT[i]);
@@ -606,9 +613,13 @@ export function pnpmSubcommand(words) {
   return [words[i], words.slice(i + 1)];
 }
 
-/** Whether a pnpm option word turns on shell mode: `-c`, in a cluster or not, or `--shell-mode` or a prefix of it. */
+/** The pnpm options read to tell whether one turns on shell mode: a valued one ends a cluster before its `c`. */
+const PNPM_SHELL_MODE_READ = new Set([...PNPM_VALUED_OPTIONS, "-c", "--shell-mode"]);
+
+/** Whether a pnpm option word turns on shell mode: `-c`, in a cluster or not (`-rc`, not `-Fc`), or `--shell-mode` or a prefix of it. */
 function isPnpmShellMode(option) {
-  return longOptionsNamed(option, ["--shell-mode"]).length > 0 || /^-[A-Za-z]*c/.test(option);
+  const { options } = readOption([option], 0, PNPM_SHELL_MODE_READ);
+  return options.includes("-c") || options.includes("--shell-mode");
 }
 
 /**

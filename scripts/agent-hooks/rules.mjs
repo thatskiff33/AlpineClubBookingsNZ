@@ -80,7 +80,7 @@
  * `git push origin "$BRANCH"`.
  */
 import { REPOSITORY_SLUG } from "../lib/repository.mjs";
-import { isUnreadable, isUnreadableScript, longOptionsNamed, MAX_DEPTH, pnpmSubcommand, simpleCommands, UNREAD } from "./shell-commands.mjs";
+import { isUnreadable, isUnreadableScript, longOptionsNamed, MAX_DEPTH, pnpmSubcommand, simpleCommands, UNREAD, UNREADABLE_TEXT } from "./shell-commands.mjs";
 
 /** The `.claude/agents/` role whose push and GitHub access the hook removes. */
 export const IMPLEMENTOR_ROLE = "implementor";
@@ -620,8 +620,8 @@ export const BASH_RULES = [
     implementorOnly: false,
     test: isUnreadableScript,
     reason:
-      "The hook cannot read a script the shell fills in: a shell variable, a `$(…)` or backtick beside other text, a `$'…'` escape, " +
-      "`$\"…\"`, a glob, a brace or a leading `~` in what `eval`, a shell's `-c` (`bash -c`, `sh -c`) or `pnpm -c exec` is given, " +
+      `The hook cannot read a script the shell fills in: any ${UNREADABLE_TEXT} in what \`eval\`, a shell's \`-c\` ` +
+      "(`bash -c`, `sh -c`) or `pnpm -c exec` is given, other than one `$(…)` or backtick that is the whole script, " +
       `nor a line whose substitutions, subshells and scripts sit more than ${MAX_DEPTH} deep inside one another. ` +
       "Write the command out directly, or single-quote the script and pass each value as an argument: " +
       "`bash -c 'ls \"$1\"' _ \"$DIR\"`.",
@@ -661,8 +661,8 @@ export const BASH_RULES = [
     reason:
       "A pushed branch is never rewritten: no `--force`, `-f`, `--force-with-lease`, `--mirror`, " +
       "`+refspec` or forced ref update. Push a new commit, or merge rather than rebase. " +
-      "The hook must be able to read that in the command. A `git push` is written out plainly: no shell variable, " +
-      "`$(…)`, backtick, glob, brace, leading `~`, `$'…'` escape, `$\"…\"` or `xargs` in any word (push the checked-out branch with " +
+      `The hook must be able to read that in the command. A \`git push\` is written out plainly: no ${UNREADABLE_TEXT}, ` +
+      "nor `xargs`, in any word (push the checked-out branch with " +
       "`git push -u origin HEAD`, or write the branch name out; `cd` to a worktree first rather than `git -C \"$DIR\"`), and no shortened `--force…` or `--mirror`. " +
       "`gh api` on a `git/refs` endpoint is written out the same way, takes no `--input` " +
       "(give the body as fields: `-f sha=<sha>`, `-f ref=refs/heads/<name>`), " +
@@ -680,7 +680,7 @@ export const BASH_RULES = [
       "A PR in this repository merges with a merge commit: `gh pr merge <n> --merge`, or `--auto --merge`. " +
       "The method must be readable in the command. `gh api` on `pulls/<n>/merge` takes no `--input`, " +
       "and no `merge_method` but `merge` as a field or in the query string. " +
-      "A merge call, and any `gh api` endpoint, is written out plainly: no shell variable, `$(…)`, glob, brace, `$'…'` escape or `xargs` " +
+      `A merge call, and any \`gh api\` endpoint, is written out plainly: no ${UNREADABLE_TEXT}, nor \`xargs\`, ` +
       "in any word of `gh pr merge` (use `--body-file`), a `pulls/<n>/merge` call or `gh api graphql` (single-quote the query). " +
       "`gh api graphql` needs its query written out in the command (no `--input`, `query=@file` or shell variable holding it), " +
       "and a `mergePullRequest` or `enablePullRequestAutoMerge` in it needs a literal `input: {…}` whose `mergeMethod` is left out or `MERGE`. " +
