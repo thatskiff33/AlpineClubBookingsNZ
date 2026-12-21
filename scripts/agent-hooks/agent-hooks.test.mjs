@@ -646,6 +646,10 @@ describe("a forced ref update through gh api is refused in every spelling", () =
     `gh api -X PATCH ${REF} -f sha=abc -F force=false -F force=true`,
     `gh api -X PATCH ${REF} -f sha=abc -F force=true -F force=false`,
     `gh api -X PATCH ${REF} -f sha=abc -F 'force[]=true'`,
+    // gh sends a top-level `force` for a key that only opens with a bracket: `{"force":[true]}`.
+    `gh api -X PATCH ${REF} -f sha=abc -F '[force]=true'`,
+    `gh api -X PATCH ${REF} -f sha=abc -F '[][force]=true'`,
+    `gh api -X PATCH '${REF}?[force]=true' -f sha=abc`,
     `gh api -X PATCH ${REF} -f sha=abc -F Force=true`,
     `gh api -X PATCH ${REF} -f sha=abc -F ' force=true'`,
     `gh api -X PATCH ${REF} -f sha=abc --field=force=true`,
@@ -735,6 +739,8 @@ describe("a git push the hook cannot read in full is refused", () => {
     "git --namespace n push -f origin x",
     "git --config-env a=B push -f origin x",
     "git --super-prefix p/ push -f origin x",
+    "git --shallow-file /dev/null push -f origin x",
+    "git --shallow-file /dev/null -C wt push origin +x",
     'bash -c "git push $FLAGS origin x"',
     "eval git push origin '$REFSPEC'",
     // The subcommand itself may be `push`.

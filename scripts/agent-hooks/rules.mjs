@@ -82,9 +82,13 @@ export const PERMISSION_DENY_RULES = [
 /**
  * git's global options that take the next word as their value. git reads these
  * names in full only. Checked against git 2.47, which no longer has
- * `--super-prefix`: it stays for an older git.
+ * `--super-prefix`: it stays for an older git. `--shallow-file` is in no
+ * manual page, but git reads it and its value all the same.
  */
-const GIT_GLOBAL_VALUED = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix", "--attr-source"]);
+const GIT_GLOBAL_VALUED = new Set([
+  ...["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix", "--attr-source"],
+  "--shallow-file",
+]);
 
 /** `[subcommand, args]` for a git command, past git's own global options. */
 function gitSubcommand(words) {
@@ -266,10 +270,12 @@ const REFS_PATH = /(?:^|\/)git\/refs(?![a-z0-9_-])/;
 /**
  * A `force` parameter, in a field or a query string, that is anything but a
  * readable `false`: `true`, `1`, `TRUE`, an empty value, the `@file` a `-F`
- * field loads.
+ * field loads. The name is looked for anywhere in the key, since gh builds the
+ * body's keys from brackets: `force[]=true` and `[force]=true` both send a
+ * top-level `force`.
  */
 function isForceNotFalse([key, value]) {
-  return key.trim().toLowerCase().startsWith("force") && value !== "false";
+  return key.toLowerCase().includes("force") && value !== "false";
 }
 
 /**
@@ -291,7 +297,7 @@ const GIT_PUSH_FORCE_OPTIONS = ["--force", "--force-with-lease", "--mirror"];
 function isForcePush(words) {
   if (isForcedRefUpdate(words)) return true;
   if (words[0] !== "git") return false;
-  const [subcommand = "", args = []] = gitSubcommand(words);
+  const [subcommand = "", args] = gitSubcommand(words);
   // A subcommand the shell fills in may be `push --force`.
   if (isUnreadable(subcommand)) return true;
   if (subcommand !== "push") return false;
