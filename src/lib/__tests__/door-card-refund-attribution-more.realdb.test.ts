@@ -33,6 +33,9 @@
  * an edit financial review and the runner's first plan for a row saved without one - while the duplicate capture's
  * refund is held, and proves its plan leaves alone the cash that refund still owes (`readCardPlanHeldBack`).
  *
+ * ALP-1047 (`INV-PAY-135`, `INV-PAY-150`): the block after it proves the capacity race plans its refund on the charge
+ * it just captured and no other, past what any other open card refund row owes there.
+ *
  * Ordinary Vitest runs skip the whole file. `concurrency-lock-races.realdb.test.ts` imports it and
  * `scripts/ci/kept-change-realdb.sh` names it; it owns and cleans its own `race-alp1012-` fixtures.
  */
@@ -43,7 +46,8 @@ import { cleanHistories, createHistoryBooking, historyNames, seedHistoryFixtures
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { CARD_BOOKING_PAID_CENTS, doorCardRefundRace } from "./support/door-card-refund-race";
-import { resetStripeRaceHooks } from "./support/stripe-race-double";
+import { memberMoneyTestContext } from "./support/member-money-fixtures";
+import { resetStripeRaceHooks, stripeRaceHooks } from "./support/stripe-race-double";
 
 vi.hoisted(() => {
   if (process.env.RUN_CONCURRENCY_RACE_TESTS === "1" && process.env.CONCURRENCY_RACE_DATABASE_URL) {
@@ -475,7 +479,7 @@ async function capacityRaceDoor(): Promise<{ bookingId: string; door: Door & { c
     // The cancel's refund is sized on cash that still counts the duplicate (ALP-1035's kind of gap), so a price rise
     // never paid leaves its plan short by cash the duplicate's refund owes. That shortfall is a part to check
     // (`INV-PAY-129`), and paying the part leaves the owed cash alone as the plan did.
-    // MUTATION: drop `leavesOwedCardCash` from the part's settlement and the part is paid out of the duplicate charge.
+    // MUTATION: pass `false` as `readHandBackAllocationHeldBack`'s last argument in the completion and the part is paid out of the duplicate charge.
     it("a cancellation's shortfall part raised past that cash is not paid out of it", async () => {
       const { cancelCardShortfallOccurrenceKey } = await import("@/lib/manual-refund-task-settlement-rules");
       const { CARD_SHORTFALL_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE, CARD_SHORTFALL_CHECK_NOTHING_TO_ALLOCATE_MESSAGE } = await import("@/lib/cancel-card-refund-shortfall-settle");
@@ -556,7 +560,150 @@ async function capacityRaceDoor(): Promise<{ bookingId: string; door: Door & { c
         const replay = await markBookingPaymentSucceeded({ bookingId, paymentIntentId: `pi_${bookingId}`, amountCents: PAID_CENTS, paymentMethodId: null, format: CLUB_FORMAT_TEST });
         expect(replay.outcome).toBe("already_paid");
         expect(await prisma.paymentRecoveryOperation.count({ where: { bookingId, idempotencyKey: { startsWith: "capacity_claim_failed_refund_recovery_" } } })).toBe(0);
+        // ALP-1047: nor can the booking be put back to a first settle. The one writer that returns a paid booking to
+        // payable is the mark-paid reversal, and it refuses a payment holding a captured card charge - here even with
+        // the mark-paid stamp it requires, and whatever refund rows are open on the payment (it does not read them).
+        await prisma.payment.update({ where: { bookingId }, data: { manuallyMarkedPaidAt: new Date("2026-07-01T00:00:00.000Z") } });
+        const { reverseManualBookingPayment } = await import("@/lib/payment-reconciliation");
+        await expect(reverseManualBookingPayment({ bookingId, actingAdminMemberId: NAMES.officerId, note: null }))
+          .rejects.toMatchObject({ status: 409, message: expect.stringContaining("A card payment has since settled this booking") });
+        expect(await prisma.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { status: true } })).toEqual({ status: "PAID" });
+        await prisma.payment.update({ where: { bookingId }, data: { manuallyMarkedPaidAt: null } });
       });
+    }, 300_000);
+  });
+
+  /**
+   * ALP-1047 (`INV-PAY-135`, `INV-PAY-150`): the capacity race returns the charge it just captured, whatever else the
+   * payment holds.
+   *
+   * A charge's ledger row keeps the place it was written at (`LEDGER_ROWS_OLDEST_FIRST`), not the time it was captured.
+   * An intent's row is written when its checkout attaches the intent (`card-intent-attach.ts`), so a saved-card charge
+   * written captured ahead of its own settle (#5240) while that intent was open is NEWER than the capture that settles
+   * first. Planned newest-first over every charge, the race refunded the saved-card charge instead: the capture it had
+   * just taken stayed on a cancelled booking with no refund row and no task, and the saved-card charge's own arrival
+   * was then refused as a refunded intent (#1765).
+   *
+   * No door was found that leaves a card refund row open on a payment before its booking's first settle (an appeal
+   * needs a cancelled booking, a duplicate a paid one; an edit moves the price, so the stale capture is refused on its
+   * amount; the mark-paid reversal refuses a captured card charge, above). The owed-cash cases therefore raise the
+   * other row through the edit financial review's own enqueue, to prove what the race's plan reads all the same.
+   *
+   * MUTATION: plan the race over every charge again (drop `onlyTransactionIds`) and each case fails on the charge its
+   * slice names; hand it the superseded hold-back alone (`readSupersededCaptureHeldBack`) and the last case fails on
+   * the planned amount.
+   */
+  describe("ALP-1047: the capacity race returns the charge it just captured, not a newer one", () => {
+    const OWED_CENTS = 15_000;
+
+    /**
+     * A booking awaiting its card payment whose own intent's row was written first, uncaptured, and a saved-card
+     * charge then written captured ahead of its settle: the newer row in the ledger's order, on a tie or not.
+     */
+    async function ownIntentThenNewerCapture(createdAt: "tied" | "distinct") {
+      const { bookingId, door } = await capacityRaceDoor();
+      const paymentId = `${bookingId}-payment`;
+      const own = await prisma.paymentTransaction.create({
+        data: {
+          paymentId, kind: "PRIMARY", source: "STRIPE", amountCents: PAID_CENTS, status: "PROCESSING", stripePaymentIntentId: `pi_${bookingId}`,
+          ...(createdAt === "distinct" ? { createdAt: new Date("2026-06-20T00:00:00.000Z") } : {}),
+        },
+        select: { id: true },
+      });
+      const attempt = await prisma.paymentTransaction.create({
+        data: { paymentId, kind: "PRIMARY", source: "STRIPE", amountCents: PAID_CENTS, status: "PENDING", reason: "alp_1047_saved_card_attempt" },
+        select: { id: true },
+      });
+      const newerIntent = `pi_${bookingId}_saved`;
+      const { settleSavedCardChargeAttempt } = await import("@/lib/saved-card-charge-settle");
+      expect(await settleSavedCardChargeAttempt({
+        journal: memberMoneyTestContext(), attemptRowId: attempt.id, paymentId,
+        paymentIntent: { id: newerIntent, status: "succeeded", amount: PAID_CENTS, payment_method: null },
+      })).toMatchObject({ ledgerStatus: "SUCCEEDED", moved: true });
+      const ledger = await prisma.paymentTransaction.findMany({ where: { paymentId }, orderBy: [{ createdAt: "asc" }, { insertionSeq: "asc" }], select: { id: true, status: true } });
+      expect(ledger).toEqual([{ id: own.id, status: "PROCESSING" }, { id: attempt.id, status: "SUCCEEDED" }]);
+      return { bookingId, door, paymentId, ownId: own.id, ownIntent: `pi_${bookingId}`, newerId: attempt.id, newerIntent };
+    }
+
+    /** Stripe's refund calls answered at once, each recorded as `<intent>:<cents>`. */
+    function refundsAsked() {
+      refundGates();
+      const answer = stripeRaceHooks.refund!;
+      const asked: string[] = [];
+      stripeRaceHooks.refund = async (args) => {
+        asked.push(`${args.paymentIntentId}:${args.amountCents}`);
+        return answer(args);
+      };
+      return asked;
+    }
+
+    /** Another door's card refund row of `OWED_CENTS`, open and unsent, planned on `transactionId`. */
+    async function otherRefundOwedOn(bookingId: string, paymentId: string, transactionId: string) {
+      const { enqueueEditFinancialReviewRefundRecovery } = await import("@/lib/payment-recovery");
+      await enqueueEditFinancialReviewRefundRecovery({ bookingId, paymentId, taskId: `${bookingId}-review`, amountCents: OWED_CENTS, allocationPlan: [{ paymentTransactionId: transactionId, amountCents: OWED_CENTS }] });
+      // The row is another door's while its call is out: keep the runner off it.
+      await prisma.paymentRecoveryOperation.updateMany({ where: { bookingId, idempotencyKey: { startsWith: "edit_financial_review_refund_recovery_" } }, data: { nextRetryAt: new Date("2026-07-02T00:00:00.000Z") } });
+    }
+
+    const charges = (paymentId: string) =>
+      prisma.paymentTransaction.findMany({ where: { paymentId }, orderBy: [{ createdAt: "asc" }, { insertionSeq: "asc" }], select: { id: true, status: true, refundedAmountCents: true } });
+    const raceTasks = (bookingId: string) => prisma.manualRefundTask.findMany({ where: { bookingId }, select: { kind: true, status: true, amountCents: true } });
+
+    it.each([
+      { createdAt: "tied" as const, owedOnNewer: false },
+      { createdAt: "distinct" as const, owedOnNewer: false },
+      { createdAt: "distinct" as const, owedOnNewer: true },
+    ])("a newer saved-card capture ($createdAt creation times, another refund owed on it: $owedOnNewer) is left alone, and its own arrival moves nothing of the race's", async ({ createdAt, owedOnNewer }) => {
+      const { bookingId, door, paymentId, ownId, ownIntent, newerId, newerIntent } = await ownIntentThenNewerCapture(createdAt);
+      if (owedOnNewer) await otherRefundOwedOn(bookingId, paymentId, newerId);
+      const asked = refundsAsked();
+
+      await door.run();
+
+      expect(await doorRow(bookingId, door.rowKey)).toMatchObject({ status: "SUCCEEDED", amountCents: PAID_CENTS, allocationPlan: [{ paymentTransactionId: ownId, amountCents: PAID_CENTS }] });
+      expect(asked).toEqual([`${ownIntent}:${PAID_CENTS}`]);
+      expect(await charges(paymentId)).toEqual([
+        { id: ownId, status: "REFUNDED", refundedAmountCents: PAID_CENTS },
+        { id: newerId, status: "SUCCEEDED", refundedAmountCents: 0 },
+      ]);
+      expect(await raceTasks(bookingId)).toEqual([]);
+
+      // A later attempt on the same payment: the saved-card charge's own success notice, through the real webhook door,
+      // on the booking now cancelled. The race plans nothing more and its charge is not touched again. What becomes of
+      // the saved-card charge itself is the cancelled-booking notice's rule (`INV-PAY-106`), not this plan's.
+      const { processStripeWebhookEvent } = await import("@/lib/stripe-webhook-service");
+      const later = await processStripeWebhookEvent({
+        id: `evt_${bookingId}_saved`, object: "event", type: "payment_intent.succeeded", request: null,
+        data: { object: { id: newerIntent, object: "payment_intent", amount: PAID_CENTS, amount_received: PAID_CENTS, currency: "nzd", status: "succeeded", payment_method: null, latest_charge: `ch_${newerIntent}`, metadata: { bookingId } } },
+      } as never);
+      expect(later).toEqual({ body: { received: true } });
+      expect(await prisma.paymentRecoveryOperation.count({ where: { bookingId, idempotencyKey: { startsWith: "capacity_claim_failed_refund_recovery_" } } })).toBe(1);
+      expect((await charges(paymentId))[0]).toEqual({ id: ownId, status: "REFUNDED", refundedAmountCents: PAID_CENTS });
+      // ALP-1047 review (to confirm; pre-existing, not this branch's): PINS TODAY'S STUCK MONEY. The saved-card charge
+      // stays captured on the cancelled booking with no refund, no refund row and no task: its settle refused the
+      // cancelled booking, and the notice was acknowledged as settled by the cancellation. A follow-up owns the fix;
+      // when it lands, these lines change with it.
+      expect(await prisma.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { status: true } })).toEqual({ status: "CANCELLED" });
+      expect((await charges(paymentId))[1]).toEqual({ id: newerId, status: "SUCCEEDED", refundedAmountCents: 0 });
+      expect(await prisma.paymentRefund.count({ where: { paymentTransactionId: newerId } })).toBe(0);
+      expect(await raceTasks(bookingId)).toEqual([]);
+    }, 300_000);
+
+    it("a refund another row still owes on the race's own charge is left on it: the race refunds the rest, and the owed cents are its part to check", async () => {
+      const { bookingId, door, paymentId, ownId, ownIntent, newerId } = await ownIntentThenNewerCapture("distinct");
+      await otherRefundOwedOn(bookingId, paymentId, ownId);
+      const asked = refundsAsked();
+
+      await door.run();
+
+      expect(await doorRow(bookingId, door.rowKey)).toMatchObject({ status: "SUCCEEDED", amountCents: PAID_CENTS - OWED_CENTS, allocationPlan: [{ paymentTransactionId: ownId, amountCents: PAID_CENTS - OWED_CENTS }] });
+      expect(asked).toEqual([`${ownIntent}:${PAID_CENTS - OWED_CENTS}`]);
+      expect(await charges(paymentId)).toEqual([
+        { id: ownId, status: "PARTIALLY_REFUNDED", refundedAmountCents: PAID_CENTS - OWED_CENTS },
+        { id: newerId, status: "SUCCEEDED", refundedAmountCents: 0 },
+      ]);
+      expect(await raceTasks(bookingId)).toEqual([{ kind: "CANCELLED_BOOKING_HAND_BACK", status: "OPEN", amountCents: OWED_CENTS }]);
+      expect(await doorRow(bookingId, { startsWith: "edit_financial_review_refund_recovery_" })).toMatchObject({ status: "PENDING", amountCents: OWED_CENTS, allocationPlan: [{ paymentTransactionId: ownId, amountCents: OWED_CENTS }] });
     }, 300_000);
   });
 });

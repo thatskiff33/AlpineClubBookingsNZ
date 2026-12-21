@@ -1690,9 +1690,10 @@ refunded total it corrects).
   check** (#4154): ONE `CANCELLED_BOOKING_HAND_BACK`, `INV-PAY-129`'s `check`
   part, raised in the void's claim, keyed on the booking and race intent.
   - **Marked paid back** (marked first, paid after), it lands only on the race
-    intent's captured charge, refused while the race's card refund is
-    unsettled, or while Stripe, read before the transaction, shows more of
-    that charge refunded than its refund rows, or cannot be read.
+    intent's captured charge, never on cash another card refund owes
+    (ALP-1047), refused while the race's card refund is unsettled, or while
+    Stripe, read first, shows more of that charge refunded than its refund
+    rows, or cannot be read.
   - **Where that charge holds too little, it is first corrected** (owner,
     15 Oct 2026, "Guarded recalculation"): under the `Payment` row lock, its
     refunded total is LOWERED to its recorded refund rows, never raised, and
@@ -4175,17 +4176,18 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
   takes it. An empty reading changes no slice, amount or Stripe key. A stored plan
   is never rewritten. A missing plan the hold-back or a bank charge would shrink,
   against recorded refunds alone, keeps the debt.
-- **Card plans also skip cash open card refunds owe** (ALP-1033,
-  `readCardPlanHeldBack`; capacity races excepted). Caps keep the superseded
-  figure; a short edit-review plan refuses.
+- **Card plans also skip cash open card refunds owe** (ALP-1033, ALP-1047,
+  `readCardPlanHeldBack`), bar a duplicate capture's (owner decision
+  pending). Caps keep the superseded figure; short edit-review and late-capture
+  plans refuse.
 - **Doors:** cancellation and its preview; an edit's own-card plan and an edit
   review's; a refund request, its cap and advisory ceilings; a
-  capacity race's card plan (owed back stays the capture; a short plan raises its
-  task); a booking-change credit; a plan-less recovery row's first plan; a manual
+  capacity race's plan, on its own capture (shortfall: a task); a
+  booking-change credit; a plan-less recovery row's first plan; a manual
   hand-back and its card-shortfall check; "Paid another way" on another dead card
   refund (closing the superseded refund itself uses its charge).
-- **Group cancellation cannot reach one:** it writes bank receipts on an
-  organiser-settled child's mirror; the webhook refunds its late capture.
+- **Group cancellation cannot reach one:** it writes an organiser-settled
+  child mirror's bank receipts; the webhook refunds its late capture.
 - **The race.** The hand-off flips the charge captured under the Payment row,
   then writes the refund row before closing its cancel row, so a queued claim
   sees one live. No new lock (`INV-LOCK-001` to `INV-LOCK-003`).

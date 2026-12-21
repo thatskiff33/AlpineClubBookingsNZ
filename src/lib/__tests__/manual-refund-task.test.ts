@@ -199,6 +199,8 @@ vi.mock("@/lib/card-plan-held-back", async (importOriginal) =>
 vi.mock("@/lib/payment-transactions", async (importOriginal) => ({
   // #4097: the card plan's own predicate, real, so the non-card charges are its complement.
   isStripeTransaction: ((await importOriginal()) as typeof import("@/lib/payment-transactions")).isStripeTransaction,
+  // ALP-1047: the late capture's approval sizes the capture's free cents with the real planner.
+  planCardRefundFromLedger: ((await importOriginal()) as typeof import("@/lib/payment-transactions")).planCardRefundFromLedger,
   applyLocalRefundAllocation: (...a: unknown[]) =>
     mocks.applyLocalRefundAllocation(...a),
   lockPaymentForRefundedTotal: (...a: unknown[]) => mocks.lockPaymentForRefundedTotal(...a),
@@ -328,9 +330,11 @@ vi.mock("@/lib/member-credit", () => {
   };
 });
 
-import { resolveManualRefundTask } from "@/lib/manual-refund-task-resolution";
+import { resolveManualRefundTask, TASK_CHANGED_WHILE_CLOSING_MESSAGE } from "@/lib/manual-refund-task-resolution";
 import { chooseEditReviewSettlementRoute } from "@/lib/edit-financial-review-settlement";
 import { SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE } from "@/lib/manual-refund-task-settlement-refusal";
+import { readHandBackAllocationHeldBack } from "@/lib/card-plan-held-back";
+import { CARD_SHORTFALL_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE } from "@/lib/cancel-card-refund-shortfall-settle";
 import { closeKeptCaptureReturn, postHandBackCloseOut, postHandBackPayment, postRefundObligation, withdrawRefundObligation } from "@/lib/member-money/doors";
 import { HAND_BACK_CLUB_KEEPS_DEBT_DIFFERS, HAND_BACK_CLUB_KEEPS_NOT_OFFERED, HAND_BACK_DISMISS_REASON_NOT_THIS_TASK, HAND_BACK_DISMISS_REASON_REQUIRED } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { EDIT_REFUND_HAND_BACK_DISMISS_AFTER_CANCEL_MESSAGE } from "@/lib/manual-refund-task-settlement-rules";
@@ -3173,6 +3177,23 @@ describe("#3032 - routing a confirmed review amount through canonical settlement
     });
   });
 
+  // ALP-1047 review (both lenses): the late-capture hold can stamp its marker on an OPEN #2700 question between the
+  // unlocked kind read and the re-read, so the completion holds no lock(1) where the approval reads the hold-back.
+  it("refuses 409 when the late-capture marker lands between the head read and the re-read, before any claim (ALP-1047)", async () => {
+    const question = {
+      id: "task-1", bookingId: "booking-1", paymentId: "payment-1", amountCents: 5000, raisedAmountCents: 5000, kind: null, occurrenceKey: null,
+      reason: deletedBookingModificationRefundReason("pi_late"), lateCaptureApprovalIntentId: null, partPaymentReviewPaymentId: null, status: ManualRefundTaskStatus.OPEN,
+      booking: { memberId: "member-1", lodgeId: "lodge-1", status: "CANCELLED", payment: { id: "payment-1", status: "PAID", xeroInvoiceId: null } },
+    };
+    mocks.manualRefundTaskFindUnique.mockResolvedValueOnce(question).mockResolvedValueOnce({ ...question, kind: ManualRefundTaskKind.DELETED_BOOKING_LATE_CAPTURE, lateCaptureApprovalIntentId: "pi_late" });
+
+    await expect(
+      resolveManualRefundTask({ taskId: "task-1", resolution: "completed", note: null, actingMemberId: "admin-1", confirmedAmountCents: null, direction: null, recordedNightPrices: null }, CLUB_FORMAT_TEST),
+    ).rejects.toMatchObject({ status: 409, message: TASK_CHANGED_WHILE_CLOSING_MESSAGE });
+    expect(mocks.executeRaw).not.toHaveBeenCalled();
+    expect(mocks.manualRefundTaskUpdateMany).not.toHaveBeenCalled();
+  });
+
   // #3827 (owner decision D-3813-7, `INV-PAY-118`): an approved refund
   // appeal's bank-transfer task. Always on a CANCELLED booking (appeals exist
   // only after the cancel), with the paid invoice the cancellation hand-back
@@ -3365,6 +3386,24 @@ describe("#3032 - routing a confirmed review amount through canonical settlement
 
       await expect(complete()).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/^The payment's records show too little of this card charge left to refund.*Then raise its refund credit note in Xero by hand/) });
       expect(mocks.applyLocalRefundAllocation).toHaveBeenCalledWith(expect.objectContaining({ onlyTransactionIds: ["txn-race"] }));
+    });
+
+    // ALP-1047 review (money): the race's part is allocated on its own charge alone, so its refusal reads the cash open
+    // card refund rows owe THERE (`owedHeldCentsOn`), never a refund owed on another charge of the payment.
+    it("MUTATION: the allocator's refusal on the race's charge never blames a card refund owed on another charge of the payment", async () => {
+      shortfallTask("race");
+      raceChargeRows();
+      const none = { byTransaction: new Map<string, number>(), totalCents: 0 };
+      vi.mocked(readHandBackAllocationHeldBack).mockResolvedValueOnce({ superseded: none, byTransaction: new Map([["txn-late", 5_000]]), owedHeldCents: 5_000 });
+      mocks.applyLocalRefundAllocation.mockRejectedValueOnce(new Error("Refund amount exceeds captured payments"));
+
+      await expect(complete()).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/^The payment's records show too little of this card charge left to refund/) });
+      expect(mocks.applyLocalRefundAllocation).toHaveBeenLastCalledWith(expect.objectContaining({ onlyTransactionIds: ["txn-race"] }));
+
+      // CONTROL: owed on the race's own charge, the same refusal waits on that refund.
+      vi.mocked(readHandBackAllocationHeldBack).mockResolvedValueOnce({ superseded: none, byTransaction: new Map([["txn-race", 500], ["txn-late", 5_000]]), owedHeldCents: 5_500 });
+      mocks.applyLocalRefundAllocation.mockRejectedValueOnce(new Error("Refund amount exceeds captured payments"));
+      await expect(complete()).rejects.toMatchObject({ status: 409, message: CARD_SHORTFALL_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE });
     });
 
     // #4154 review (M4): a race's payment usually has no Xero invoice, so no note is queued - and none is asked for by hand.
@@ -5450,6 +5489,10 @@ describe("#3639 - approving a held late-capture refund", () => {
       status: "SUCCEEDED",
       amountCents: 2500,
       refundedAmountCents: 0,
+      // ALP-1047: what the approval's select now reads, for the card planner's free cents.
+      stripePaymentIntentId: "pi_late",
+      createdAt: new Date("2026-06-30T00:00:00.000Z"),
+      insertionSeq: 2,
       ...transaction,
     });
     mocks.paymentFindUnique.mockResolvedValue({ xeroInvoiceId: "inv-1" });

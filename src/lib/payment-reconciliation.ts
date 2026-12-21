@@ -19,7 +19,7 @@ import {
   refundPaymentTransactions,
   upsertPaymentIntentTransaction,
 } from "@/lib/payment-transactions";
-import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
+import { readCardPlanHeldBack } from "@/lib/card-plan-held-back";
 import {
   enqueueCapacityClaimFailedRefundRecovery,
   enqueueDuplicateCaptureRefundRecovery,
@@ -1026,14 +1026,13 @@ async function settleBookingPaymentInTransaction(
       // both mint identical `capacity_claim_failed_<bookingId>_<pi>_<txn>_
       // <amount>` Stripe keys, Stripe answers repeats with the original
       // refunds, and the ledger dedupes on refund id.
-      // #4872: leave a live superseded capture to its own refund. `amountCents` stays
-      // the capture just taken; what the plan cannot carry is still the shortfall task.
-      const heldBack = await readSupersededCaptureHeldBack(tx, payment.id);
+      // #4872, ALP-1047 (`INV-PAY-135`, `INV-PAY-150`): on the capture just taken alone (its row is not always the newest),
+      // past what a live superseded capture's refund and other open card refund rows hold there, read under this
+      // settle's lock(1) and Payment row. `amountCents` stays that capture; what the plan cannot carry is the shortfall task.
+      const capturedCharge = await findPaymentTransactionByIntentId({ paymentIntentId, store: tx });
       const { slices: refundPlan, plannedAmountCents: plannedRefundCents } = await planStripeRefundAllocation({
-        paymentId: payment.id,
-        amountCents,
-        store: tx,
-        heldBackByTransaction: heldBack.byTransaction,
+        paymentId: payment.id, amountCents, store: tx, onlyTransactionIds: capturedCharge ? [capturedCharge.id] : [],
+        heldBackByTransaction: (await readCardPlanHeldBack(tx, payment.id)).byTransaction,
       });
       // #4154 (`INV-PAY-135`): what the plan does not carry is a hand-back task to check, raised with the cancel.
       const shortfallTaskRaised = await raiseCapacityRaceRefundShortfallTask(tx, { bookingId: booking.id, paymentId: payment.id, paymentIntentId, chargedCents: amountCents, plannedRefundCents, format: settlement.format, journal });

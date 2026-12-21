@@ -10,6 +10,8 @@
  * ALP-1033: a file that plans a card refund also reads the card plan's
  * hold-back (`card-plan-held-back.ts`), which adds the cash open card refund
  * rows still owe, or is named in `PLANS_WITHOUT_OWED_CASH` with its reason.
+ * ALP-1047: a door that names its charge instead is pinned per function in
+ * `NAMED_SLICE_DOORS`.
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
@@ -40,11 +42,87 @@ const CARD_PLAN_HELD_BACK_MODULE = "@/lib/card-plan-held-back";
 const CARD_PLAN_HELD_BACK_READERS = /\b(?:readCardPlanHeldBack|readCardPlanHeldBackAsAdvice|readPlanlessRowCardPlanHeldBack)\b/;
 /** The planner's own home, and the hold-back module that places plan-less rows with it. */
 const CARD_PLANNER_HOMES = ["src/lib/payment-transactions.ts", "src/lib/card-plan-held-back.ts"];
-/** file → why its card plan does not read the cash open card refund rows owe. */
-const PLANS_WITHOUT_OWED_CASH: Record<string, string> = {
-  "src/lib/payment-reconciliation.ts":
-    "ALP-1033: the capacity race returns the charge it just captured, the newest and whole, so its plan reaches no charge another row owes",
-};
+/**
+ * file → why its card plan does not read the cash open card refund rows owe. ALP-1047 took the capacity race off:
+ * the charge it just captured is not always the newest, and another row can owe cash on it (`INV-PAY-135`).
+ */
+const PLANS_WITHOUT_OWED_CASH: Record<string, string> = {};
+
+/**
+ * ALP-1047: the doors that name the charge their slice is on rather than calling a planner, so the scan above never
+ * sees them, each with whether the function that freezes or sends the slice reads the card plan's hold-back and, where
+ * it does not, why. Pinned per function, not per file: the capacity race's read in `payment-reconciliation.ts` does
+ * not cover the duplicate capture's slice, which `duplicate-capture-guard.ts` names. ALP-1047 review: the list is
+ * checked against a scan (`namedSliceFunctions`) of every `lateCaptureOwnChargeSlice(` caller and every
+ * `refundPaymentTransactions(` call with an explicit `allocation`, so a new one cannot go unlisted. A sender of a plan
+ * another function froze names that function (`sendsPlanOf`), which must read the hold-back.
+ */
+type NamedSliceDoor = { file: string; fn: string } & (
+  | { readsOwedCash: true }
+  | { readsOwedCash: false; sendsPlanOf: { file: string; fn: string } }
+  | { readsOwedCash: false; reason: string }
+);
+/** Outside ALP-1047's brief (its three doors); whether another door's open row can owe cash on a late capture first is a follow-up. */
+const WEBHOOK_LATE_CAPTURE_NOT_CHECKED =
+  "ALP-1047 review: a late capture's refund outside the brief's three doors, not checked here; whether another door's open card refund row " +
+  "can owe cash on the late capture's charge before this refund is the follow-up the PR notes name";
+const NAMED_SLICE_DOORS: NamedSliceDoor[] = [
+  { file: "src/lib/late-capture-refund-approval.ts", fn: "planLateCaptureApprovalRefund", readsOwedCash: true },
+  { file: "src/lib/late-capture-refund-approval.ts", fn: "executeLateCaptureApprovalRefund", readsOwedCash: false, sendsPlanOf: { file: "src/lib/late-capture-refund-approval.ts", fn: "planLateCaptureApprovalRefund" } },
+  {
+    file: "src/lib/duplicate-capture-guard.ts",
+    fn: "judgeCaptureOnPaidBooking",
+    readsOwedCash: false,
+    reason:
+      "ALP-1047 item 2: sized past another row's owed cents, the duplicate's return would leave that row paid out of duplicate money with nothing owing for it; " +
+      "an owner decision (#5955). Today the journal refuses the whole-charge slice and the row is left owed for a person (third-duplicate-capture.realdb.test.ts)",
+  },
+  {
+    file: "src/lib/payment-reconciliation.ts",
+    fn: "markBookingPaymentSucceeded",
+    readsOwedCash: false,
+    reason:
+      "sends two plans frozen elsewhere: the capacity race's (settleBookingPaymentInTransaction, which reads the hold-back; pinned below) and the " +
+      "duplicate capture's (judgeCaptureOnPaidBooking, the exemption above)",
+  },
+  { file: "src/app/api/admin/refund-requests/[id]/route.ts", fn: "PUT", readsOwedCash: true },
+  { file: "src/lib/booking-cancel.ts", fn: "performBookingCancellation", readsOwedCash: true },
+  { file: "src/lib/booking-modification-settlement.ts", fn: "executeBookingModificationRefund", readsOwedCash: false, sendsPlanOf: { file: "src/lib/booking-modification-settlement.ts", fn: "reserveBookingModificationCardRefund" } },
+  { file: "src/lib/edit-financial-review-card-refund.ts", fn: "executeEditReviewCardRefund", readsOwedCash: false, sendsPlanOf: { file: "src/lib/edit-financial-review-card-plan.ts", fn: "planEditReviewCardRefund" } },
+  { file: "src/lib/payment-recovery.ts", fn: "processBookingModificationRefundOperation", readsOwedCash: true },
+  {
+    file: "src/lib/payment-recovery.ts",
+    fn: "processRefundSupersededPaymentOperation",
+    readsOwedCash: false,
+    reason: "a superseded capture's own refund: the cash the superseded hold-back sets aside is the cash this row sends (INV-PAY-150)",
+  },
+  { file: "src/lib/stripe-webhook-service.ts", fn: "handleCancelledBookingAdditionalPaymentSucceeded", readsOwedCash: false, reason: WEBHOOK_LATE_CAPTURE_NOT_CHECKED },
+  { file: "src/lib/late-capture-own-charge-refund.ts", fn: "refundLateCaptureFromOwnCharge", readsOwedCash: false, reason: WEBHOOK_LATE_CAPTURE_NOT_CHECKED },
+  {
+    file: "src/lib/xero-booking-repair-passes.ts",
+    fn: "applyLateCaptureRefundRepair",
+    readsOwedCash: false,
+    reason: `the Xero repair's late-capture refund, pinned by its classifier to captures no treasurer task owns. ${WEBHOOK_LATE_CAPTURE_NOT_CHECKED}`,
+  },
+];
+
+/** The innermost top-level function, in comment-stripped source, that a match at `index` sits in. */
+function enclosingFunction(source: string, index: number): string {
+  let name = "";
+  for (const match of source.matchAll(/^(?:export )?(?:async )?function\s+(\w+)/gm)) {
+    if ((match.index ?? 0) > index) break;
+    name = match[1] ?? "";
+  }
+  return name;
+}
+
+/** A top-level function's text in comment-stripped source: from its declaration to the next top-level declaration. */
+function functionText(source: string, fn: string): string {
+  const start = source.search(new RegExp(`^(?:export )?(?:async )?function ${fn}\\b`, "m"));
+  if (start < 0) return "";
+  const next = source.slice(start + 1).search(/^(?:export |async |function |const |type )/m);
+  return next < 0 ? source.slice(start) : source.slice(start, start + 1 + next);
+}
 
 function productionFiles(): string[] {
   const found: string[] = [];
@@ -142,6 +220,43 @@ describe("every card planner passes the superseded-capture hold-back (#4872)", {
       expect(planning, `${file} no longer plans a card refund; take it off the list`).toContain(file);
       expect(readsHoldBack(file), `${file} now reads the card plan's hold-back; take it off the list`).toBe(false);
     }
+  });
+
+  it("pins each door that names its charge to the hold-back decision recorded for it (ALP-1047)", () => {
+    const readsHoldBack = (file: string, fn: string) => {
+      const text = functionText(stripComments(readFileSync(join(ROOT, file), "utf8")), fn);
+      expect(text, `${file}:${fn} is gone; update the list`).not.toBe("");
+      return CARD_PLAN_HELD_BACK_READERS.test(text);
+    };
+    for (const door of NAMED_SLICE_DOORS) {
+      expect(readsHoldBack(door.file, door.fn), `${door.file}:${door.fn} reads the hold-back: ${door.readsOwedCash ? "kept" : "take it off as an exemption"}`).toBe(door.readsOwedCash);
+      if ("sendsPlanOf" in door) expect(readsHoldBack(door.sendsPlanOf.file, door.sendsPlanOf.fn), `${door.fn} sends ${door.sendsPlanOf.fn}'s plan, which no longer reads the hold-back`).toBe(true);
+    }
+  });
+
+  it("lists every function that names a refund's charge: each lateCaptureOwnChargeSlice caller and explicit refund allocation (ALP-1047 review)", () => {
+    const found = new Set<string>();
+    for (const file of productionFiles()) {
+      const source = stripComments(readFileSync(join(ROOT, file), "utf8"));
+      for (const match of source.matchAll(/\b(lateCaptureOwnChargeSlice|refundPaymentTransactions)\s*\(/g)) {
+        const index = match.index ?? 0;
+        if (/function\s*$/.test(source.slice(Math.max(0, index - 40), index))) continue;
+        if (match[1] === "refundPaymentTransactions" && !/\ballocation\s*[:,}]/.test(argumentText(source, index + match[0].length - 1))) continue;
+        found.add(`${file}:${enclosingFunction(source, index)}`);
+      }
+    }
+    // The scan itself is live: the webhook's late-capture refund and the approval's plan are both in it.
+    expect(found).toContain("src/lib/stripe-webhook-service.ts:handleCancelledBookingAdditionalPaymentSucceeded");
+    expect(found).toContain("src/lib/late-capture-refund-approval.ts:planLateCaptureApprovalRefund");
+    const listed = new Set(NAMED_SLICE_DOORS.map((door) => `${door.file}:${door.fn}`));
+    expect([...found].filter((key) => !listed.has(key)), "name each new door's hold-back decision in NAMED_SLICE_DOORS").toEqual([]);
+  });
+
+  it("plans the capacity race on the capture it just took, past the card plan's hold-back it read (ALP-1047)", () => {
+    const source = stripComments(readFileSync(join(ROOT, "src/lib/payment-reconciliation.ts"), "utf8"));
+    const race = [...source.matchAll(/planStripeRefundAllocation\(\{([\s\S]*?)\}\);/g)].map((call) => call[1] ?? "").filter((args) => args.includes("onlyTransactionIds"));
+    expect(race, "the capacity race's plan is no longer on its own capture alone").toHaveLength(1);
+    expect(race[0]).toContain("heldBackByTransaction: (await readCardPlanHeldBack(tx, payment.id)).byTransaction");
   });
 
   it("keeps each exemption a real call that does not pass the map yet", () => {

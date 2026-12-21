@@ -16,6 +16,7 @@ import {
 } from "@/lib/cancel-card-refund-shortfall-settle";
 import { settlementWriteRefusal } from "@/lib/manual-refund-task-settlement-refusal";
 import { RefundAllocationExceedsCapturedError } from "@/lib/payment-transactions";
+import { owedHeldCentsOn } from "@/lib/card-plan-held-back";
 
 const short = () => new RefundAllocationExceedsCapturedError();
 const checkPart = { kind: "local-allocation", cardShortfall: { nothingToAllocateMessage: CARD_SHORTFALL_CHECK_NOTHING_TO_ALLOCATE_MESSAGE } };
@@ -34,5 +35,28 @@ describe("a card shortfall part short of cash another open card refund owes", ()
 
   it("never words another hand-back's refusal: only a card shortfall part reads the owed cash", () => {
     expect(settlementWriteRefusal(short(), { kind: "local-allocation" }, 0, 10_000)).toMatchObject({ status: 400, message: expect.stringContaining("more than was ever captured") });
+  });
+});
+
+// ALP-1047 review (money): a capacity race's part is allocated on its own charge alone (`onlyTransactionIds`), so its
+// refusal reads only the cash owed there (`owedHeldCentsOn`), never a refund owed on another charge of the payment.
+describe("owedHeldCentsOn: the owed cash an allocation's refusal reads", () => {
+  const heldBack = {
+    superseded: { byTransaction: new Map([["txn-race", 300]]), totalCents: 300 },
+    byTransaction: new Map([["txn-race", 300], ["txn-other", 5_000]]),
+    owedHeldCents: 5_000,
+  };
+
+  it("MUTATION: scoped to the race's charge, cash owed only on another charge counts nothing", () => {
+    expect(owedHeldCentsOn(heldBack, ["txn-race"])).toBe(0);
+    expect(settlementWriteRefusal(short(), checkPart, 300, owedHeldCentsOn(heldBack, ["txn-race"]))).toMatchObject({ message: CARD_SHORTFALL_CHECK_NOTHING_TO_ALLOCATE_MESSAGE, status: 400 });
+  });
+
+  it("scoped to a charge with owed cash, counts it net of that charge's superseded hold-back", () => {
+    expect(owedHeldCentsOn({ ...heldBack, byTransaction: new Map([["txn-race", 1_300]]) }, ["txn-race"])).toBe(1_000);
+  });
+
+  it("unscoped, the whole payment's figure", () => {
+    expect(owedHeldCentsOn(heldBack)).toBe(5_000);
   });
 });

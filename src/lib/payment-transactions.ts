@@ -1471,11 +1471,13 @@ export async function planStripeRefundAllocation({
   amountCents,
   store = prisma,
   heldBackByTransaction,
+  onlyTransactionIds,
 }: {
   paymentId: string;
   amountCents: number;
   store?: PaymentStore;
   heldBackByTransaction?: ReadonlyMap<string, number>; // #4866: a cancellation's (`readSupersededCaptureHeldBack`)
+  onlyTransactionIds?: readonly string[]; // ALP-1047: on these charges alone (a capacity race's own capture); every figure is theirs
 }): Promise<{
   slices: RefundAllocationSlice[];
   plannedAmountCents: number;
@@ -1486,7 +1488,7 @@ export async function planStripeRefundAllocation({
     throw new Error("Payment not found");
   }
 
-  return planCardRefundFromLedger(payment.transactions, amountCents, heldBackByTransaction);
+  return planCardRefundFromLedger(onlyTransactionIds ? payment.transactions.filter((row) => onlyTransactionIds.includes(row.id)) : payment.transactions, amountCents, heldBackByTransaction);
 }
 
 /**
@@ -1501,15 +1503,8 @@ export function planCardRefundFromLedger(
   amountCents: number,
   heldBackByTransaction?: ReadonlyMap<string, number> // #4866: `buildRefundAllocationSlices`
 ) {
-  const { slices, totalRefundableCents } = buildRefundAllocationSlices(
-    transactions,
-    amountCents,
-    heldBackByTransaction
-  );
-  const plan: RefundAllocationSlice[] = slices.map((slice) => ({
-    paymentTransactionId: slice.transaction.id,
-    amountCents: slice.amountCents,
-  }));
+  const { slices, totalRefundableCents } = buildRefundAllocationSlices(transactions, amountCents, heldBackByTransaction);
+  const plan: RefundAllocationSlice[] = slices.map((slice) => ({ paymentTransactionId: slice.transaction.id, amountCents: slice.amountCents }));
   return {
     slices: plan,
     plannedAmountCents: plan.reduce((sum, slice) => sum + slice.amountCents, 0),

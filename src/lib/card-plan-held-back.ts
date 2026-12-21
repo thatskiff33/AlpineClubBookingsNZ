@@ -12,10 +12,17 @@
  * cancellation and its preview, a booking edit, an edit financial review and
  * the runner's first plan for a row saved without one; and the payment of a
  * cancellation's shortfall part (`INV-PAY-129`), so it takes none of the cash
- * the plan that raised it left alone. Three doors name the
- * charge they return instead and read nothing here: the capacity race
- * (ALP-1033: the charge it just captured), the duplicate capture and the late
- * capture's approval.
+ * the plan that raised it left alone.
+ *
+ * ALP-1047: three settle and approval doors name the charge they return (the
+ * webhook's own refund of a late capture is outside this). The capacity race plans
+ * on the capture it just took and no other, past this hold-back (that
+ * capture's ledger row is not always the newest), and paying its part leaves
+ * the same cash alone. A late capture's approval reads it and refuses while
+ * its charge has too little free. The duplicate capture alone reads nothing
+ * here: sized past another row's owed cents, its return would leave that row
+ * paid out of duplicate money with nothing owing for it, an owner decision (#5955).
+ * Today the journal refuses its slice and the row is left owed for a person.
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
 
@@ -119,6 +126,30 @@ export function cardPlanHeldBack(input: {
   return { superseded, byTransaction, owedHeldCents: Math.max(0, heldCents - superseded.totalCents) };
 }
 
+/**
+ * ALP-1047 review: the hold-back with the superseded part released, so only the cash open card refund rows owe is held.
+ * A door asks it whether that cash alone stands in its way, to name the cause of a refusal (the late capture's
+ * approval), never to plan money it sends. Pure.
+ */
+export function releaseSupersededHeldBack(heldBack: CardPlanHeldBack): CardPlanHeldBack {
+  const byTransaction = new Map<string, number>();
+  for (const [id, cents] of heldBack.byTransaction) byTransaction.set(id, Math.max(0, cents - (heldBack.superseded.byTransaction.get(id) ?? 0)));
+  return { superseded: { byTransaction: new Map(), totalCents: 0 }, byTransaction, owedHeldCents: heldBack.owedHeldCents };
+}
+
+/**
+ * ALP-1047 review (money): the cash open card refund rows owe on the charges an allocation may take, for its refusal.
+ * Scoped like the allocation (`onlyTransactionIds`, a capacity race's part) so cash owed on another charge is never
+ * named as what stands in the way; with no scope it is the whole payment's `owedHeldCents`. Pure.
+ */
+export function owedHeldCentsOn(heldBack: CardPlanHeldBack, onlyTransactionIds?: readonly string[]): number {
+  if (!onlyTransactionIds) return heldBack.owedHeldCents;
+  const owed = releaseSupersededHeldBack(heldBack).byTransaction;
+  let cents = 0;
+  for (const id of new Set(onlyTransactionIds)) cents += owed.get(id) ?? 0;
+  return cents;
+}
+
 /** Parts a caller already read, used in place of a fresh read (`readCardPlanHeldBackParts`). */
 type CardPlanHeldBackSizedOn = { superseded?: CardPlanHeldBack["superseded"]; charges?: readonly CardPlanCharge[] };
 
@@ -168,18 +199,19 @@ export async function readCardPlanHeldBack(
 
 /**
  * ALP-1033 (`INV-PAY-129`): what a hand-back's allocation leaves alone
- * (`resolveManualRefundTask`): the superseded hold-back, and for a
- * cancellation's card shortfall part (`leavesOwedCardCash`) the cash open
- * card refund rows owe as well, as the plan that raised the part did. Same
+ * (`resolveManualRefundTask`): the superseded hold-back, and for a card
+ * shortfall part (a cancellation's, or since ALP-1047 a capacity race's; the
+ * caller passes `isCardShortfallPart` true) the cash open card refund rows owe
+ * as well, as the plan that raised the part did. Same
  * locks as `readCardPlanHeldBack`; `owedHeldCents` is 0 for any other route.
  */
 export async function readHandBackAllocationHeldBack(
   tx: CardPlanHeldBackDb & Pick<Prisma.TransactionClient, "$queryRaw">,
   paymentId: string,
-  leavesOwedCardCash: boolean,
+  isCardShortfallPart: boolean,
 ): Promise<CardPlanHeldBack> {
   const superseded = await readSupersededCaptureHeldBack(tx, paymentId);
-  if (!leavesOwedCardCash) return cardPlanHeldBack({ superseded, payment: null, charges: [] });
+  if (!isCardShortfallPart) return cardPlanHeldBack({ superseded, payment: null, charges: [] });
   return readCardPlanHeldBack(tx, paymentId, superseded);
 }
 

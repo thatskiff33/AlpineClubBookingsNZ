@@ -42,6 +42,8 @@ vi.mock("@/lib/stripe", async (importOriginal) =>
   (await import("./support/stripe-race-double")).stripeRaceDouble(await importOriginal()),
 );
 
+vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
+import { doorCardRefundRace } from "./support/door-card-refund-race";
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
 
@@ -69,6 +71,7 @@ const permutations = (items: readonly string[]): string[][] =>
       );
 
 let prisma: (typeof import("@/lib/prisma"))["prisma"];
+const harness = doorCardRefundRace(() => prisma as never, "race-4211-", "ALP-1047 appeal");
 
 (RUN ? describe : describe.skip)(
   "a third card capture on one booking is refunded too: exactly one stays, in any arrival order - real PostgreSQL (#4211)",
@@ -81,6 +84,7 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
       // #5240: a saved-card capture's "not yet settled" flag is keyed by its intent alone.
       await prisma.alertCooldown.deleteMany({ where: { key: { startsWith: "saved-card-capture-unsettled:pi_race_4211_" } } });
       await prisma.auditLog.deleteMany({ where: { targetId: { in: [BOOKING_ID, PAYMENT_ID] } } });
+      await prisma.refundRequest.deleteMany({ where: { bookingId: BOOKING_ID } });
       await prisma.bookingEvent.deleteMany({ where: { bookingId: BOOKING_ID } });
       await prisma.xeroSyncOperation.deleteMany({ where: { localId: { in: [PAYMENT_ID, BOOKING_ID] } } });
       // #4627: the doors post journal batches bridged to these lines; release them first.
@@ -947,6 +951,83 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
       expect((await arrive(settling)).outcome).toBe("duplicate_capture_kept");
       expect(await prisma.alertCooldown.count({ where: { key: { contains: BOOKING_ID } } })).toBe(1);
     });
+
+    // ALP-1047 (item 2): the duplicate capture's refund names the whole of its own charge and reads no hold-back.
+    // A saved-card capture is on the ledger SUCCEEDED before its settle (#5240), so a generic newest-first plan
+    // (here a refund appeal's) can already owe cash on it when it arrives. This PINS what happens today: the
+    // duplicate's row is planned over that cash, the member-money journal refuses it, and it stays owed for the
+    // whole charge with the admins alerted, while the settler is never touched and no cent leaves twice. Sizing
+    // the row to what the charge has left would return the charge exactly once, yet the appeal would then have
+    // been paid out of duplicate money with nothing left owing for it: an owner decision, so no fix here.
+    it.each([
+      { overlap: "part", appealCents: 5_000 },
+      { overlap: "all", appealCents: PRICE_CENTS },
+    ])("ALP-1047: a duplicate arriving behind an appeal's unsent refund for $overlap of its charge is planned whole, refused by the journal and left owed", async ({ appealCents }) => {
+      const [settling] = TABS;
+      const gates = harness.refundGates();
+      const answer = stripeRaceHooks.refund!;
+      const askedKeys: Array<string | undefined> = [];
+      stripeRaceHooks.refund = async (args) => {
+        askedKeys.push(args.idempotencyKey);
+        return answer(args);
+      };
+      expect((await arrive(settling)).outcome).toBe("paid");
+      const duplicate = "pi_race_4211_saved_card";
+      const attempt = await prisma.paymentTransaction.create({
+        data: { paymentId: PAYMENT_ID, kind: "PRIMARY", source: "STRIPE", amountCents: PRICE_CENTS, status: "PENDING", reason: "race_4211_saved_card_attempt" },
+        select: { id: true },
+      });
+      const { settleSavedCardChargeAttempt } = await import("@/lib/saved-card-charge-settle");
+      await settleSavedCardChargeAttempt({
+        journal: memberMoneyTestContext(), attemptRowId: attempt.id, paymentId: PAYMENT_ID,
+        paymentIntent: { id: duplicate, status: "succeeded", amount: PRICE_CENTS, payment_method: null },
+      });
+      const duplicateKey = `duplicate_capture_${BOOKING_ID}_${duplicate}`;
+      const row = (idempotencyKey: string) =>
+        prisma.paymentRecoveryOperation.findUnique({ where: { idempotencyKey }, select: { id: true, status: true, amountCents: true, allocationPlan: true, lastError: true } });
+      const charge = (id: string) => prisma.paymentTransaction.findUniqueOrThrow({ where: { id }, select: { status: true, refundedAmountCents: true } });
+
+      // The approving officer is an admin for this case only: the suite's alert counts read the club's admins.
+      await prisma.member.update({ where: { id: OFFICER_ID }, data: { canLogin: true, accessRoles: { create: { role: "ADMIN" } } } });
+      const appeal = await harness.fileAppeal(BOOKING_ID, "a", appealCents);
+      const held = gates.hold(appeal);
+      const approval = harness.putApproval(appeal, appealCents);
+      try {
+        await Promise.race([held.reached, approval.then((early) => { throw new Error(`the appeal answered before reaching Stripe: ${JSON.stringify(early)}`); })]);
+        // The competing writer is real: the appeal's committed, unsent plan is on the unsettled capture's charge.
+        expect(await row(`refund_request_refund_${appeal}`)).toMatchObject({ status: "PENDING", allocationPlan: [{ paymentTransactionId: attempt.id, amountCents: appealCents }] });
+
+        for (const delivery of ["first", "redelivered"]) {
+          expect((await arrive(duplicate)).outcome, delivery).toBe("duplicate_capture_refund_failed");
+          const owed = await row(duplicateKey);
+          expect(owed, delivery).toMatchObject({ status: "PENDING", amountCents: PRICE_CENTS, allocationPlan: [{ paymentTransactionId: attempt.id, amountCents: PRICE_CENTS }] });
+          expect(owed?.lastError, delivery).toContain("C1_source_cap");
+        }
+        expect(askedKeys.filter((key) => key?.includes(duplicate))).toEqual([]);
+        expect(await recordedSettlerIntent()).toBe(settling);
+      } finally {
+        held.release();
+        await approval.catch(() => undefined);
+        await prisma.member.update({ where: { id: OFFICER_ID }, data: { canLogin: false, accessRoles: { deleteMany: {} } } });
+      }
+      expect((await approval).status).toBe(200);
+      expect(await charge(attempt.id)).toEqual({ status: appealCents === PRICE_CENTS ? "REFUNDED" : "PARTIALLY_REFUNDED", refundedAmountCents: appealCents });
+
+      // Nothing re-plans it (`INV-PAY-145`): the run stops on the same refusal and hands the row to a person.
+      const { runPaymentRecoveryOperationNow } = await import("@/lib/payment-recovery");
+      const { CLUB_FORMAT_TEST } = await import("@/lib/__tests__/support/club-format-fixture");
+      expect(await runPaymentRecoveryOperationNow((await row(duplicateKey))!.id, CLUB_FORMAT_TEST)).toBe("failed");
+      expect((await row(duplicateKey))?.lastError).toContain("close this refund as paid another way");
+      expect((await arrive(duplicate)).outcome).toBe("already_paid");
+      expect(await row(duplicateKey)).toMatchObject({ amountCents: PRICE_CENTS, allocationPlan: [{ paymentTransactionId: attempt.id, amountCents: PRICE_CENTS }] });
+      expect((await row(duplicateKey))?.status).toBe("FAILED");
+      expect(askedKeys.filter((key) => key?.includes(duplicate))).toEqual([]);
+      // Exactly one return per cent, and the settler whole.
+      expect(await prisma.paymentRefund.findMany({ where: { paymentId: PAYMENT_ID }, select: { paymentTransactionId: true, amountCents: true } })).toEqual([{ paymentTransactionId: attempt.id, amountCents: appealCents }]);
+      const settler = await prisma.paymentTransaction.findUniqueOrThrow({ where: { stripePaymentIntentId: settling }, select: { status: true, refundedAmountCents: true } });
+      expect(settler).toEqual({ status: "SUCCEEDED", refundedAmountCents: 0 });
+      expect(await recordedSettlerIntent()).toBe(settling);
+    }, 120_000);
 
     it("(a) the kept third capture's own replay is refunded against the recorded settler", async () => {
       const asked = stripeMakesRefunds();
