@@ -1927,10 +1927,11 @@ cannot throw it itself. `section-edit-refusal-census.test.ts` refuses, in any
 file using the hook, a 403 status test that skips these helpers,
 `apiRefusalFromResponse` and the shared reason named directly. It also checks
 pages, panels and helpers under `src/app/(admin)/` and `src/components/admin/`
-for local 403 handling, generic error wording and raw failed-reply text.
-It follows local bindings, not calls across files. Remove each matching site
-from `admin-refusal-pending.ts` as its area migrates (#5347), then delete the
-list and require zero findings. No entry excuses a hook rule. Any other
+for local 403 handling, the shared reason named directly, generic error
+wording and raw failed-reply text. It follows local bindings, not calls across
+files. Remove each matching site from `admin-refusal-pending.ts` as its area
+migrates (#5347), then delete the list and require zero findings. No entry
+excuses a hook rule or the `ForbiddenSaveError` ban. Any other
 sentence the officer should read is thrown as an `ApiRefusalError`
 (`src/lib/api-error-message.ts`). Everything else (a request that never got an answer, an
 unreadable body, a bug) shows the section's required `saveErrorFallback`, and

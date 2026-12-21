@@ -149,6 +149,9 @@ function branch(test: ts.Expression, matches: boolean) {
 /** A body handed to a shared reader is this reply's unless it is traced to another one. */
 function ownBody(body: ts.Expression, target: ts.Expression, local: Bindings) {
   const value = unwrap(body);
+  // `wordedForbiddenRefusal(null)` reads no body at all.
+  if (value.kind === ts.SyntaxKind.NullKeyword || ts.isObjectLiteralExpression(value) ||
+      (ts.isIdentifier(value) && value.text === "undefined")) return false;
   const from = ts.isPropertyAccessExpression(value) && value.name.text === "body"
     ? syntax(value.expression) : responseOf(value, local);
   return !from || !ts.isPropertyAccessExpression(target) || from === syntax(target.expression);
@@ -375,9 +378,14 @@ function responseOf(body: ts.Expression, local: Bindings) {
 /**
  * `if (!body.settings) throw …(apiErrorMessageFromBody(body, …))`: a 2xx body
  * of the wrong shape, not a refusal. `!body.ok` and the like test the failure
- * itself, and the `else` of such a check is not the wrong-shape path.
+ * itself, and the `else` of such a check is not the wrong-shape path. Only a
+ * helper handed the reply (`policyFrom(response, …)`) is read this way: its
+ * caller has already turned the failure away. A body parsed where the reply
+ * was fetched and never checked may still be a bare 403.
  */
-function checksPayload(node: ts.CallExpression, body: ts.Expression) {
+function checksPayload(node: ts.CallExpression, body: ts.Expression, receiver?: string) {
+  const helper = ts.findAncestor(node, ts.isFunctionLike);
+  if (!receiver || !helper?.parameters.some(parameter => parameter.name.getText() === receiver)) return false;
   const guard = ts.findAncestor(node, ts.isIfStatement);
   if (!guard || !ts.isPrefixUnaryExpression(guard.expression)) return false;
   const { thenStatement } = guard;
@@ -438,7 +446,7 @@ export function scanRefusals(file: string, text: string) {
         const receiver = body ? responseOf(argument, local) : syntax(argument);
         const path = failurePath(node, local, receiver);
         if (path === "excluded" || !displayed(node, local, checker, receiver)) return;
-        if (body && path === "unknown" && checksPayload(node, argument)) return;
+        if (body && path === "unknown" && checksPayload(node, argument, receiver)) return;
         report(node, "generic");
       }
     }
