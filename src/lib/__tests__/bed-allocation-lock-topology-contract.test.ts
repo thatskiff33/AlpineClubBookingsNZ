@@ -654,7 +654,7 @@ describe("bed allocation lock topology", () => {
    * thing that says so (#2672).
    *
    * Merge's partner-share lodge derivation
-   * (`partnerShareGuestRowLodgeIds` in `bed-allocation-lifecycle.ts`) reads
+   * (`partnerShareGuestRowLodgeIds` in `partner-share-sweep-locks.ts`) reads
    * `BookingGuest.memberId` and takes the booking's lodge key. Its completeness
    * argument has three legs; two are schema-enforced (`BedAllocation.bookingGuestId`
    * is a NOT NULL FK, `Booking.lodgeId`/`LodgeRoom.lodgeId` are NOT NULL) and the

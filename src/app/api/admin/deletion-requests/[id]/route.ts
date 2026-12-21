@@ -43,13 +43,13 @@ import {
   sendAdminPartnerShareSweptAlert,
 } from "@/lib/email";
 import {
-  acquireFuturePartnerSharedAllocationLocks,
   describePartnerSharedSweepReason,
   partnerShareSweepCounterpartNames,
   partnerShareSweepNights,
   sweepFuturePartnerSharedAllocationsWithLocksHeld,
   type SweptPartnerSharedAllocation,
-} from "@/lib/bed-allocation-lifecycle";
+} from "@/lib/partner-share-sweep";
+import { acquireFuturePartnerSharedAllocationLocks } from "@/lib/partner-share-sweep-locks";
 import logger from "@/lib/logger";
 import {
   reconcileEmailInheritanceForMemberChange,

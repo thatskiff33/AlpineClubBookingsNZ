@@ -1692,7 +1692,7 @@ export const AUDIT_WRITER_WRAPPERS: Readonly<
     sink: "createAuditLog",
     category: "lodge",
   },
-  "src/lib/bed-allocation-lifecycle.ts::recordPartnerShareSweepAudits#0": {
+  "src/lib/partner-share-sweep.ts::recordPartnerShareSweepAudits#0": {
     sink: "createAuditLog",
     category: "lodge",
   },

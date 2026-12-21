@@ -49,13 +49,13 @@ import {
   getAdminPermissionMatrix,
 } from "@/lib/admin-permissions";
 import {
-  acquireFuturePartnerSharedAllocationLocks,
   describePartnerSharedSweepReason,
   partnerShareSweepCounterpartNames,
   partnerShareSweepNights,
   sweepFuturePartnerSharedAllocationsWithLocksHeld,
   type SweptPartnerSharedAllocation,
-} from "@/lib/bed-allocation-lifecycle";
+} from "@/lib/partner-share-sweep";
+import { acquireFuturePartnerSharedAllocationLocks } from "@/lib/partner-share-sweep-locks";
 import { sendAdminPartnerShareSweptAlert } from "@/lib/email";
 import { acquireMemberLifecycleLocks } from "@/lib/member-lifecycle-lock";
 import {

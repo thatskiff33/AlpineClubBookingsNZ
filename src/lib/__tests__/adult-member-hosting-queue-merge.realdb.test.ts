@@ -274,7 +274,7 @@ let HOSTING_COVERAGE_RETRY_MESSAGE: (typeof import("@/lib/adult-member-hosting-q
 let enqueueOwnHostingCoverageReevaluation: (typeof import("@/lib/adult-member-hosting-review"))["enqueueOwnHostingCoverageReevaluation"];
 let enqueueHostingCoverageReevaluationForMember: (typeof import("@/lib/adult-member-hosting-review"))["enqueueHostingCoverageReevaluationForMember"];
 let reconcileAdultMemberHostingReviewWithSiblings: (typeof import("@/lib/adult-member-hosting-review"))["reconcileAdultMemberHostingReviewWithSiblings"];
-let acquireFuturePartnerSharedAllocationLocks: (typeof import("@/lib/bed-allocation-lifecycle"))["acquireFuturePartnerSharedAllocationLocks"];
+let acquireFuturePartnerSharedAllocationLocks: (typeof import("@/lib/partner-share-sweep-locks"))["acquireFuturePartnerSharedAllocationLocks"];
 let acquireMemberLifecycleLocks: (typeof import("@/lib/member-lifecycle-lock"))["acquireMemberLifecycleLocks"];
 let acquireLodgeCapacityLock: (typeof import("@/lib/capacity"))["acquireLodgeCapacityLock"];
 let buildMemberMergePreview: (typeof import("@/lib/member-merge"))["buildMemberMergePreview"];
@@ -674,7 +674,7 @@ let deletionApprovalWasReleased: (typeof import("@/lib/deletion-request-decision
         minimumLock,
         hostingLock,
         policyReconciliation,
-        bedAllocationLifecycle,
+        partnerShareSweepLocks,
         memberLifecycle,
         capacity,
         xeroContacts,
@@ -690,7 +690,7 @@ let deletionApprovalWasReleased: (typeof import("@/lib/deletion-request-decision
         import("@/lib/minimum-stay-policy-set"),
         import("@/lib/adult-member-hosting-policy-set"),
         import("@/lib/adult-member-hosting-policy-reconciliation"),
-        import("@/lib/bed-allocation-lifecycle"),
+        import("@/lib/partner-share-sweep-locks"),
         import("@/lib/member-lifecycle-lock"),
         import("@/lib/capacity"),
         import("@/lib/xero-contacts"),
@@ -727,7 +727,7 @@ let deletionApprovalWasReleased: (typeof import("@/lib/deletion-request-decision
       HOSTING_POLICY_RECONCILIATION_SELECT =
         policyReconciliation.HOSTING_POLICY_RECONCILIATION_SELECT;
       acquireFuturePartnerSharedAllocationLocks =
-        bedAllocationLifecycle.acquireFuturePartnerSharedAllocationLocks;
+        partnerShareSweepLocks.acquireFuturePartnerSharedAllocationLocks;
       acquireMemberLifecycleLocks = memberLifecycle.acquireMemberLifecycleLocks;
       acquireLodgeCapacityLock = capacity.acquireLodgeCapacityLock;
       reserveMemberContactCreateOperation =

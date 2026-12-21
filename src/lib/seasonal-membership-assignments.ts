@@ -36,13 +36,13 @@ import { reconcileEmailInheritanceForMemberChange } from "@/lib/member-email-inh
 import { reconcileSeasonSubscriptionForAssignment } from "@/lib/member-subscription-defaults";
 import { resolveEnforcedAgeTier } from "@/lib/age-tier-enforcement";
 import {
-  acquireFuturePartnerSharedAllocationLocks,
   describePartnerSharedSweepReason,
   partnerShareSweepCounterpartNames,
   partnerShareSweepNights,
   sweepFuturePartnerSharedAllocationsWithLocksHeld,
   type SweptPartnerSharedAllocation,
-} from "@/lib/bed-allocation-lifecycle";
+} from "@/lib/partner-share-sweep";
+import { acquireFuturePartnerSharedAllocationLocks } from "@/lib/partner-share-sweep-locks";
 import { sendAdminPartnerShareSweptAlert } from "@/lib/email";
 import logger from "@/lib/logger";
 import {

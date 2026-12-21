@@ -40,8 +40,8 @@ vi.mock("@/lib/member-credit-ledger-lock", async (importOriginal) => ({
 }));
 // #4517 (L4): a case can make the per-attempt lodge try-lock report a lodge that appeared since the prefix.
 const widenedLodges = vi.hoisted(() => ({ extra: [] as string[] }));
-vi.mock("@/lib/bed-allocation-lifecycle", async (importOriginal) => {
-  const real = (await importOriginal()) as typeof import("@/lib/bed-allocation-lifecycle");
+vi.mock("@/lib/partner-share-sweep-locks", async (importOriginal) => {
+  const real = (await importOriginal()) as typeof import("@/lib/partner-share-sweep-locks");
   return {
     ...real,
     lockPartnerShareLodgesAppearedSincePrefix: async (...args: Parameters<typeof real.lockPartnerShareLodgesAppearedSincePrefix>) =>

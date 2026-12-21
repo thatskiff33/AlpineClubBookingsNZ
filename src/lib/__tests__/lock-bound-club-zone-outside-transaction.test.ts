@@ -212,6 +212,11 @@ const PURE_CALLEES = [
   // M4b: the superseded-success callee takes a context; only the named root entry points resolve it.
   "src/lib/payment-recovery.ts",
   "src/lib/bed-allocation-lifecycle.ts",
+  // #4927 moved the partner-share sweep out of `bed-allocation-lifecycle.ts`
+  // unchanged; its three new homes stay pure so the move disarms nothing.
+  "src/lib/partner-share-sweep.ts",
+  "src/lib/partner-share-sweep-locks.ts",
+  "src/lib/partner-share-unbacked-sweep.ts",
   "src/lib/adult-member-hosting-review.ts",
   "src/lib/booking-guest-removal-service.ts",
   "src/lib/lodge-deactivation-guard.ts",

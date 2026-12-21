@@ -1280,7 +1280,7 @@ const SCOPED_ADVISORY_LOCK_INVENTORY: Record<string, number> = {
   // re-points partner links AND reads them to decide which future shared
   // doubles step 3b deletes. All three added tiers come from helpers that own
   // their own raw sites
-  // (adult-member-hosting-policy-set.ts, bed-allocation-lifecycle.ts +
+  // (adult-member-hosting-policy-set.ts, partner-share-sweep-locks.ts +
   // lodge-capacity-lock.ts, member-partner-lock.ts) — merge mints no new key of
   // its own. Merge therefore has no raw scoped site of its own. This order
   // serialises policy enumeration before relation moves,

@@ -2,7 +2,7 @@
 // bulk update, account-deletion anonymisation) and an ADULT→minor tier
 // correction must sweep the member's FUTURE shared double-bed second-occupant
 // allocations back to the awaiting-allocation queue and alert admins. The
-// REAL sweep helper (bed-allocation-lifecycle.ts) runs here against a mocked
+// REAL sweep helper (partner-share-sweep.ts) runs here against a mocked
 // Prisma so the query/delete wiring is exercised end-to-end; the helper's own
 // edge cases live in bed-allocation-lifecycle.test.ts and the dissolve paths
 // in member-partner-link.test.ts. Mock harness mirrors

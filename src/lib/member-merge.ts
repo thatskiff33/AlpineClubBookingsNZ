@@ -37,15 +37,17 @@ import {
 } from "@/lib/adult-member-hosting-queue-participants";
 import { lockCapturedLoserOwnedBookings, MemberMergeBookingOwnershipDriftError } from "@/lib/member-merge-booking-lock";
 import {
-  acquireMemberMergePartnerSharedLodgeLocks,
-  lockPartnerShareLodgesAppearedSincePrefix,
   describePartnerSharedSweepReason,
   partnerShareSweepCounterpartNames,
   partnerShareSweepNights,
-  sweepUnbackedFutureSharedDoublesWithLocksHeld,
-  UnlockedPartnerShareLodgeError,
   type SweptPartnerSharedAllocation,
-} from "@/lib/bed-allocation-lifecycle";
+} from "@/lib/partner-share-sweep";
+import {
+  acquireMemberMergePartnerSharedLodgeLocks,
+  lockPartnerShareLodgesAppearedSincePrefix,
+  UnlockedPartnerShareLodgeError,
+} from "@/lib/partner-share-sweep-locks";
+import { sweepUnbackedFutureSharedDoublesWithLocksHeld } from "@/lib/partner-share-unbacked-sweep";
 import { sendAdminPartnerShareSweptAlert } from "@/lib/email";
 import logger from "@/lib/logger";
 import { acquireMemberPartnerLinkLocks } from "@/lib/member-partner-lock";

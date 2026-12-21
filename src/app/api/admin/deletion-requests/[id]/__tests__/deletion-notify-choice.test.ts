@@ -148,14 +148,16 @@ vi.mock("@/lib/email", () => ({
   sendAccountDeletionRejectedEmail: h.sendAccountDeletionRejectedEmail,
   sendAdminPartnerShareSweptAlert: h.sendAdminPartnerShareSweptAlert,
 }));
-vi.mock("@/lib/bed-allocation-lifecycle", () => ({
+vi.mock("@/lib/partner-share-sweep", () => ({
   describePartnerSharedSweepReason: vi.fn().mockReturnValue("reason"),
   partnerShareSweepCounterpartNames: vi.fn().mockReturnValue(""),
   partnerShareSweepNights: vi.fn().mockReturnValue(0),
-  acquireFuturePartnerSharedAllocationLocks:
-    h.acquireFuturePartnerSharedAllocationLocks,
   sweepFuturePartnerSharedAllocationsWithLocksHeld:
     h.sweepFuturePartnerSharedAllocationsWithLocksHeld,
+}));
+vi.mock("@/lib/partner-share-sweep-locks", () => ({
+  acquireFuturePartnerSharedAllocationLocks:
+    h.acquireFuturePartnerSharedAllocationLocks,
 }));
 vi.mock("@/lib/logger", () => ({
   default: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
