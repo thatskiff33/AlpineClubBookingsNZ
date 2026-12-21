@@ -44,7 +44,7 @@ export const CARD_REFUND_RECOVERY_OPERATION_TYPES = [
 ] as const satisfies readonly PaymentRecoveryOperationType[];
 
 const SUCCEEDED = "SUCCEEDED" satisfies PaymentRecoveryOperationStatus;
-const SUPERSEDED = "REFUND_SUPERSEDED_PAYMENT" satisfies PaymentRecoveryOperationType;
+export const SUPERSEDED_REFUND_OPERATION_TYPE = "REFUND_SUPERSEDED_PAYMENT" satisfies PaymentRecoveryOperationType;
 
 /**
  * Every card refund operation, open or closed, as a `PaymentRecoveryOperation`
@@ -366,7 +366,7 @@ function operationSlices(operation: CardRefundOperationRow): CardRefundSlice[] {
   if (plan) {
     return plan.map((slice) => ({ ...slice, exact: true, filledCents: 0 }));
   }
-  if (operation.type === SUPERSEDED && operation.paymentTransactionId) {
+  if (operation.type === SUPERSEDED_REFUND_OPERATION_TYPE && operation.paymentTransactionId) {
     return [
       {
         paymentTransactionId: operation.paymentTransactionId,

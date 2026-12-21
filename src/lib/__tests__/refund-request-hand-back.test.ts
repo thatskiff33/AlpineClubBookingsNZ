@@ -29,15 +29,17 @@ import {
   refundAppealCeilingParts,
   refundRequestHandBackOccurrenceKey,
 } from "@/lib/manual-refund-task-settlement-rules";
+import { readCardPlanHeldBack } from "@/lib/card-plan-held-back";
+import { GlobalLockNotHeldError } from "@/lib/global-lock-held";
 import { isRefundOutsideBookingSettlement } from "@/lib/refund-event-outside-settlement";
 import { refundRequestApprovedRefundSentence } from "@/lib/booking-modified-email-copy";
 
 /** #4872: a live superseded capture's hold-back on the payment (none unless a test says). */
-const heldBack = vi.hoisted(() => ({ cents: 0, read: vi.fn() }));
+const heldBack = vi.hoisted(() => ({ cents: 0, byTransaction: new Map<string, number>(), read: vi.fn() }));
 vi.mock("@/lib/superseded-capture-hold-back", () => ({
   readSupersededCaptureHeldBack: async (...args: unknown[]) => {
     heldBack.read(...args);
-    return { byTransaction: new Map(), totalCents: heldBack.cents };
+    return { byTransaction: new Map(heldBack.byTransaction), totalCents: heldBack.cents };
   },
 }));
 
@@ -293,15 +295,14 @@ describe("the refund appeal ceiling (INV-PAY-118)", () => {
     ).resolves.toBe(0);
   });
 
-  // #4872 (`INV-PAY-150`): a live superseded capture's hold-back comes off the ceiling, read before the payment,
-  // and goes back to the approval for its card plan.
+  // #4872 (`INV-PAY-150`): a live superseded capture's hold-back comes off the ceiling, read before the payment.
+  // The approval's card plan reads it again, per charge, itself (`readCardPlanHeldBack`, ALP-1024).
   it("server: less a live superseded capture's hold-back, read before the payment", async () => {
     heldBack.cents = 2500;
     try {
       const store = capStore(4000, 3000);
       const ceiling = await refundAppealApprovalCeiling(store as never, payment);
       expect(ceiling.ceilingCents).toBe(500);
-      expect(ceiling.heldBack.totalCents).toBe(2500);
       expect(ceiling.handedBack).toEqual({ handBackCents: 4000, lateCashCreditCents: 3000, cardRefundOwedCents: 0 });
       expect(heldBack.read).toHaveBeenCalledWith(store, "pay-1");
       expect(heldBack.read.mock.invocationCallOrder.at(-1)).toBeLessThan(store.payment.findUnique.mock.invocationCallOrder.at(-1)!);
@@ -399,6 +400,45 @@ describe("the refund appeal ceiling (INV-PAY-118)", () => {
     // $100 captured, $60 refunded: a $50 refused card refund can owe only the $40 left.
     const store = selectingStore({ refundedAmountCents: 6000, recoveryOperations: [{ ...owingOperation, amountCents: 5000, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 5000, stripeKeySuffix: "refused1" }] }] });
     await expect(refundAppealHandedBackParts(store as never, payment)).resolves.toEqual({ handBackCents: 2000, lateCashCreditCents: 500, cardRefundOwedCents: 4000 });
+  });
+
+  it("ALP-1024 server: the approval's card plan leaves alone what an open card refund row still owes on its charge", async () => {
+    // $100 captured over two charges; the refused $25 slice is still owed out of txn-1, beside a superseded hold-back on txn-2.
+    const charge = (id: string, amountCents: number, refundedAmountCents: number, minute: number) => ({
+      id, source: "STRIPE", stripePaymentIntentId: `pi_${id}`, status: "SUCCEEDED", amountCents, refundedAmountCents,
+      createdAt: new Date(Date.UTC(2026, 5, 20, 0, minute)), insertionSeq: minute,
+    });
+    const findMany = vi.fn(async () => [charge("txn-1", 6000, 1000, 0), charge("txn-2", 4000, 0, 5)]);
+    const queryRaw = vi.fn(async () => [{ held: true }]);
+    const store = { ...selectingStore({ refundedAmountCents: 1000, recoveryOperations: [owingOperation] }), $queryRaw: queryRaw, paymentTransaction: { findMany } };
+    heldBack.byTransaction = new Map([["txn-2", 1500]]);
+    try {
+      const held = await readCardPlanHeldBack(store as never, payment.id);
+      expect(Object.fromEntries(held)).toEqual({ "txn-1": 2500, "txn-2": 1500 });
+      // Every part read here, after the lock(1) check: the superseded part, then the charges of this payment only.
+      expect(heldBack.read).toHaveBeenCalledWith(store, payment.id);
+      expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { paymentId: payment.id } }));
+      // MUTATION (concurrency R2, `INV-LOCK-003`): the lock(1) check runs before every read, not just the last.
+      const lockCheckedAt = queryRaw.mock.invocationCallOrder[0]!;
+      expect(lockCheckedAt).toBeLessThan(heldBack.read.mock.invocationCallOrder.at(-1)!);
+      expect(lockCheckedAt).toBeLessThan(store.payment.findUnique.mock.invocationCallOrder[0]!);
+      expect(lockCheckedAt).toBeLessThan(findMany.mock.invocationCallOrder[0]!);
+    } finally {
+      heldBack.byTransaction = new Map();
+    }
+    // The ceiling's figure is unchanged: it already nets the owed card refund once.
+    await expect(approvalCeilingCents(store as never, payment)).resolves.toBe(4000);
+  });
+
+  it("ALP-1024 concurrency F3: the card plan's hold-back refuses to read without lock(1)", async () => {
+    const findMany = vi.fn();
+    const store = { ...selectingStore({}), $queryRaw: vi.fn(async () => [{ held: false }]), paymentTransaction: { findMany } };
+    const supersededReadsBefore = heldBack.read.mock.calls.length;
+    await expect(readCardPlanHeldBack(store as never, payment.id)).rejects.toBeInstanceOf(GlobalLockNotHeldError);
+    // Concurrency R2: no read at all without the lock - not the superseded hold-back, the open rows or the charges.
+    expect(heldBack.read.mock.calls.length).toBe(supersededReadsBefore);
+    expect(store.payment.findUnique).not.toHaveBeenCalled();
+    expect(findMany).not.toHaveBeenCalled();
   });
 
   it("#4124 screen: the same figure from the loaded rows", () => {

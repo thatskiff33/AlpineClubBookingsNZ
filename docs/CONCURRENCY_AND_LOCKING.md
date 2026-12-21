@@ -9222,6 +9222,12 @@ of a dismissed appeal task or (ALP-907) a cancellation's own hand-back
 counts an approved appeal's refund from the approval's commit, before Stripe
 answers, because the approval writes the refund's recovery row in its claim
 (ALP-921; proven by `appeal-card-refund-in-flight-cap.realdb.test.ts`).
+The approval's card plan leaves alone, per charge, what open card refund rows
+still owe, a plan-less row where the runner will derive it (ALP-1024,
+`readCardPlanHeldBack`, which refuses without `lock(1)`), read after the cap under
+the same locks: a writer that skips the Payment row (a door's or the runner's mark and
+close, after its refund is recorded under that row; a refusal's re-key) moves
+no owed cents from one charge to another.
 `lock(1)`, then the Payment row, is the order every holder of both already
 takes (`INV-LOCK-002`; the paid cancel, "Paid another way", the organiser
 child refund recorder), and no holder of the Payment row takes `lock(1)` after
