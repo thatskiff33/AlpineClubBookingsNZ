@@ -504,6 +504,6 @@ Recorded as the children landed, to keep the design of record accurate:
   status-scoped so a stale flag never blocked capacity, but a cancelled-then-
   reinstated booking would otherwise silently re-arm its old hold with a stale
   actor/audit trail. Where the transition runs with audit context (the
-  `booking-cancel.ts` funnel) a `booking.exclusiveHold.released` audit is
+  `booking-cancel-audit.ts` funnel) a `booking.exclusiveHold.released` audit is
   recorded; the cron/group-cancel bulk transitions clear the field best-effort
   without a per-booking audit, exactly as the capacity-hold sibling does.
