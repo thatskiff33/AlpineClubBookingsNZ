@@ -41,7 +41,9 @@
  *   here-document fed to a shell, and a shell or wrapper pnpm runs by name
  *   without `exec` (`pnpm bash -c '…'`);
  * - `pnpm exec` beside a pnpm option that takes a value and is not one
- *   `PNPM_VALUED_OPTIONS` lists (`pnpm --test-pattern x exec …`);
+ *   `PNPM_VALUED_OPTIONS` lists (`pnpm --test-pattern x exec …`), or is one
+ *   written inside a cluster (`pnpm -rF web exec …`);
+ * - a shell `SHELLS` does not name (`rbash -c '…'`);
  * - `gh issue view` with a repository option between `issue` and `view`
  *   (`gh issue -R o/r view 5`);
  * - an unreadable program word (`$GH pr merge …`, `gh${IFS}pr…`,
@@ -49,20 +51,24 @@
  *   (`bash $OPTIONS '…'`);
  * - shell text the splitter reads differently from Bash or env: a process
  *   substitution, which ends the command where it stands
- *   (`git push -o <(true) --force`); a substitution nested more than eight
+ *   (`git push -o <(true) --force`); a `$( … )` nested more than eight
  *   deep, where reading stops for the rest of the line (inside `$(( … ))`
- *   only the deep part is lost), and a script nested that deep; a `${ … }`
- *   or `$'…'` holding a parenthesis or quote inside `$(( … ))`; and another
- *   shell's options where they differ from Bash's
- *   (`zsh --emulate sh -c '…'`). A wrapper's options are the GNU and Linux
- *   ones: a BSD option that takes a value (`env -P`, `xargs -J`) is read as
- *   a switch;
+ *   or backticks only the deep part is lost), and a script nested that deep;
+ *   a `${ … }` or `$'…'` holding a parenthesis or quote inside `$(( … ))`;
+ *   a substitution in single quotes in the arithmetic of `(( … ))`,
+ *   `for (( … ))`, `$[ … ]` or an array subscript (`(( '$(…)' ))`), which
+ *   Bash runs, or in a variable arithmetic evaluates; a `{name}` redirection
+ *   whose name is an array element (`{a[1]}>file`); and another shell's
+ *   options where they differ from Bash's (`zsh --emulate sh -c '…'`). A
+ *   wrapper's options are the GNU and Linux ones: a BSD option that takes a
+ *   value (`env -P`, `xargs -J`) is read as a switch;
+ * - a command line so long that reading it outlasts the hook's timeout
+ *   (hundreds of kilobytes of wrappers, one inside the next): a hook that
+ *   times out refuses nothing;
  * - of the ways to rewrite a pushed branch: a git alias or configuration that
  *   forces (`-c remote.origin.push=+…`, `GIT_CONFIG_*`), git's plumbing
- *   (`git send-pack`, `git-push` run by its path), `gh repo sync --force`,
- *   the REST call behind `gh pr update-branch`
- *   (`gh api -X PUT …/pulls/5/update-branch -f update_method=rebase`), or a
- *   ref deleted and created again.
+ *   (`git send-pack`, `git-push` run by its path), `gh repo sync --force`, or
+ *   a ref deleted and created again.
  *
  * It does unwrap `bash -c`, `eval`, `pnpm exec` (with its shell mode,
  * `pnpm -c exec`), `function` and `coproc` bodies, and the wrappers
@@ -657,15 +663,15 @@ export const BASH_RULES = [
     reason:
       "A pushed branch is never rewritten: no `--force`, `-f`, `--force-with-lease`, `--mirror`, " +
       "`+refspec` or forced ref update. Push a new commit, or merge rather than rebase. " +
-      "`gh pr update-branch <n>` merges the base branch in: it takes no `--rebase`, and the number or branch is written out. " +
-      `\`gh api graphql\` names none of the mutations ${GRAPHQL_BRANCH_UPDATE_MUTATIONS.map((name) => `\`${name}\``).join(", ")}: use \`git push\` or \`gh pr update-branch <n>\`. ` +
       "The hook must be able to read that in the command. A `git push` is written out plainly: no shell variable, " +
       "`$(…)`, backtick, glob, brace, leading `~`, `$'…'` escape, `$\"…\"` or `xargs` in any word (push the checked-out branch with " +
       "`git push -u origin HEAD`, or write the branch name out; `cd` to a worktree first rather than `git -C \"$DIR\"`), and no shortened `--force…` or `--mirror`. " +
       "`gh api` on a `git/refs` endpoint is written out the same way, takes no `--input` " +
       "(give the body as fields: `-f sha=<sha>`, `-f ref=refs/heads/<name>`), " +
       "and no field or query-string parameter whose name holds `force`, except exactly `-F force=false` (or `--field force=false`) " +
-      "or `?force=false` in the quoted endpoint: `-f` and `--raw-field` send the string, and a bracketed key such as `force[]` a list, not the boolean.",
+      "or `?force=false` in the quoted endpoint: `-f` and `--raw-field` send the string, and a bracketed key such as `force[]` a list, not the boolean. " +
+      "`gh pr update-branch <n>` merges the base branch in: it takes no `--rebase`, and the number or branch is written out. " +
+      `\`gh api graphql\` names none of the mutations ${GRAPHQL_BRANCH_UPDATE_MUTATIONS.map((name) => `\`${name}\``).join(", ")}: use \`git push\` or \`gh pr update-branch <n>\`.`,
     source: "AGENTS.md -> Safety",
   },
   {
