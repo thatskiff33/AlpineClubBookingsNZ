@@ -23,33 +23,55 @@
  *
  * Limits: the hook is a speed bump against an agent's mistake, not a sandbox.
  * It reads the command text an agent sends and nothing that text runs later.
- * It does not see `curl` or another HTTP client calling the API; launchers it
- * does not unwrap, such as `flock`, `find -exec`, `watch`, `su -c`,
- * `echo … | bash`, `bash -s <<< '…'` and `sh -c "$(…)"`; a `bash -c` or `eval`
- * script in which a `$'…'` escape or a variable holds the newline or `;` that
- * starts another command, or the whole command (`eval "$x"`); a script,
- * Makefile or package script whose body holds the command; an unreadable
- * program word (`$GH pr merge …`, `gh${IFS}pr…`, `env $OPTIONS gh …`); or the
- * merge queue's choice of method. Shell text the splitter reads differently
- * from Bash or env hides a command too: an `env` assignment whose name is not
- * a shell name (`env a-b=1 git …`), `{fd}>file` before a command, a function
- * body (`function f { …; }`), `coproc`, a `$(…)` inside `$(( … ))`,
- * backticks nested in backticks, a process substitution, which ends the
- * command where it stands (`git push -o <(true) --force`), and an option
- * between a shell's `-c` and its script (`bash -c -- 'git push -f'`). A
- * wrapper's options are the GNU and Linux ones: a BSD option that takes a
- * value (`env -P`, `xargs -J`) is read as a switch. Of the ways to rewrite a
- * pushed branch it reads only `git push` and `gh api` on a `git/refs`
- * endpoint: not a git alias or configuration that forces
- * (`-c remote.origin.push=+…`, `GIT_CONFIG_*`), git's plumbing
- * (`git send-pack`, `git-push` run by its path), `gh repo sync --force`,
- * `gh pr update-branch --rebase`, a GraphQL `updateRef`, or a ref deleted
- * and created again. `pnpm exec` is read only
- * when its own options take no value, and a wrapper or shell after it
- * (`pnpm exec env git push -f`) is not unwrapped.
- * It does unwrap `bash -c`, `eval` and the wrappers `shell-commands.mjs`
- * names (`PLAIN_WRAPPERS` and `WRAPPER_VALUED_OPTIONS`, with `env -S`). The
- * rules in `AGENTS.md` bind either way.
+ * It does not see:
+ * - `curl` or another HTTP client calling the API, or the merge queue's
+ *   choice of method;
+ * - what a `gh` alias or extension runs: the `gh-alias-or-extension` rule
+ *   refuses the ones it can tell from gh's own commands, by name only;
+ * - a script file, Makefile or package script whose body holds the command,
+ *   `source` and `.` included;
+ * - what a command prints or a file holds, when that is run as a script:
+ *   `eval "$(…)"`, `sh -c "$(…)"` and `eval "$(< file)"` with nothing
+ *   beside the substitution, which the `unreadable-shell-script` rule lets
+ *   through because agent setup uses it (`eval "$(fnm env)"`), and a script
+ *   `xargs` supplies (`… | xargs sh -c`). The command inside the `$(…)` is
+ *   read;
+ * - launchers it does not unwrap, such as `flock`, `find -exec`, `watch`,
+ *   `su -c`, `trap '…' EXIT`, `echo … | bash`, `bash -s <<< '…'`, a
+ *   here-document fed to a shell, and a shell or wrapper pnpm runs by name
+ *   without `exec` (`pnpm bash -c '…'`);
+ * - what `pnpm exec` runs past an option after `exec` that takes a value
+ *   and is not one `PNPM_VALUED_OPTIONS` lists (`pnpm exec --test-pattern
+ *   x …`); before `exec` any option is read past;
+ * - a shell `SHELLS` does not name (`rbash -c '…'`);
+ * - `gh issue view` with a repository option between `issue` and `view`
+ *   (`gh issue -R o/r view 5`);
+ * - an unreadable program word (`$GH pr merge …`, `gh${IFS}pr…`,
+ *   `env $OPTIONS gh …`), or an unreadable word that is a shell's `-c`
+ *   (`bash $OPTIONS '…'`);
+ * - shell text the splitter reads differently from Bash or env: a process
+ *   substitution, which ends the command where it stands
+ *   (`git push -o <(true) --force`); a `${ … }` or `$'…'` holding a parenthesis or quote inside `$(( … ))`;
+ *   a substitution in single quotes in an array subscript
+ *   (`a['$(…)']=1`), which Bash runs, or in a variable arithmetic
+ *   evaluates; a `{name}` redirection
+ *   whose name is an array element (`{a[1]}>file`); and another shell's
+ *   options where they differ from Bash's (`zsh --emulate sh -c '…'`). A
+ *   wrapper's options are the GNU and Linux ones: a BSD option that takes a
+ *   value (`env -P`, `xargs -J`) is read as a switch;
+ * - a command line so long that reading it outlasts the hook's timeout
+ *   (hundreds of kilobytes of wrappers, one inside the next): a hook that
+ *   times out refuses nothing;
+ * - of the ways to rewrite a pushed branch: a git alias or configuration that
+ *   forces (`-c remote.origin.push=+…`, `GIT_CONFIG_*`), git's plumbing
+ *   (`git send-pack`, `git-push` run by its path), `gh repo sync --force`, or
+ *   a ref deleted and created again.
+ *
+ * It does unwrap `bash -c`, `eval`, `pnpm exec` (with its shell mode,
+ * `pnpm -c exec`), `function` and `coproc` bodies, and the wrappers
+ * `shell-commands.mjs` names (`PLAIN_WRAPPERS` and `WRAPPER_VALUED_OPTIONS`,
+ * with `env -S`). The rules in `AGENTS.md` bind
+ * either way.
  *
  * Tradeoff: even `gh api repos/{owner}/{repo}/issues/$N/comments` is refused.
  * Quote endpoints with `?` (a glob), and write out the number and SHA instead
@@ -58,7 +80,7 @@
  * `git push origin "$BRANCH"`.
  */
 import { REPOSITORY_SLUG } from "../lib/repository.mjs";
-import { isUnreadable, longOptionsNamed, programName, simpleCommands, UNREAD } from "./shell-commands.mjs";
+import { isUnreadable, isUnreadableScript, longOptionsNamed, MAX_DEPTH, pnpmSubcommand, simpleCommands, UNREAD, UNREADABLE_TEXT } from "./shell-commands.mjs";
 
 /** The `.claude/agents/` role whose push and GitHub access the hook removes. */
 export const IMPLEMENTOR_ROLE = "implementor";
@@ -109,21 +131,13 @@ function ghArgs(words) {
   return words.slice(i);
 }
 
-/** `[subcommand, rest]` for pnpm, past its global options. */
-function pnpmSubcommand(words) {
-  const valued = new Set(["-C", "--dir", "-F", "--filter", "--filter-prod", "--reporter", "--loglevel"]);
-  let i = 1;
-  while (i < words.length && words[i].startsWith("-")) i += valued.has(words[i]) ? 2 : 1;
-  return [words[i], words.slice(i + 1)];
-}
-
 /** A short-option cluster such as `-uf` or `-4f` (git's `-4` and `-6` are switches too) that holds `letter`. */
 function shortCluster(word, letter) {
   return /^-[A-Za-z0-9]+$/.test(word) && word.includes(letter);
 }
 
 /**
- * The command pnpm runs on this command's behalf: `pnpm exec x`, or `pnpm x`,
+ * The command pnpm runs on this command's behalf: `pnpm x`,
  * since pnpm runs an installed binary by name. `pnpm run <script>` yields
  * `run <script>`, which no rule matches: a script name says nothing about its
  * body.
@@ -132,11 +146,6 @@ function launched(words) {
   if (words[0] !== "pnpm") return [];
   const [sub, rest] = pnpmSubcommand(words);
   if (sub === undefined || sub === "dlx") return [];
-  if (sub === "exec") {
-    let i = 0;
-    while (i < rest.length && rest[i].startsWith("-")) i += 1;
-    return rest[i] === undefined ? [] : [[programName(rest[i]), ...rest.slice(i + 1)]];
-  }
   return [[sub, ...rest]];
 }
 
@@ -301,19 +310,40 @@ function isForceNotFalse([key, value, raw = false]) {
  * command itself must show that it does not. The method is not read, since
  * every ref call can be written with fields alone: a header can override the
  * method, and a server may take `POST` for `PATCH`.
+ *
+ * So is a `gh api graphql` call whose query names a mutation that moves a
+ * branch ({@link GRAPHQL_BRANCH_UPDATE_MUTATION}), whatever its arguments: a
+ * variable or an alias can carry `force: true` or `updateMethod: REBASE`,
+ * and `git push` and `gh pr update-branch <n>` do the same work where the
+ * hook can read it. A query that is not written out in the command is refused
+ * already, by {@link isUnclearedGraphqlCall}.
  */
 function isForcedRefUpdate(words) {
   const call = words[0] === "gh" ? ghApiCall(words) : null;
-  if (call === null || !REFS_PATH.test(call.path)) return false;
+  if (call === null) return false;
+  if (GRAPHQL_PATH.test(call.path)) return graphqlQueries(call).some((text) => GRAPHQL_BRANCH_UPDATE_MUTATION.test(text));
+  if (!REFS_PATH.test(call.path)) return false;
   // A body from `--input`, or any word the shell fills in, may carry `"force": true`.
   return call.input || words.some(isUnreadable) || call.given.some(isForceNotFalse);
+}
+
+/**
+ * A `gh pr update-branch` that rebases, or may: `--rebase` rewrites the pull
+ * request's pushed branch. Without it gh merges the base branch in, which is
+ * allowed.
+ */
+function isRebasingBranchUpdate(words) {
+  if (words[0] !== "gh") return false;
+  const pr = ghPrCommand(words);
+  // A word the shell fills in may be `--rebase`.
+  return pr?.sub === "update-branch" && (pr.rebase || words.some(isUnreadable));
 }
 
 /** The `git push` long options that force. git takes any unique prefix of one: `--force-w`, `--mirr`. */
 const GIT_PUSH_FORCE_OPTIONS = ["--force", "--force-with-lease", "--mirror"];
 
 function isForcePush(words) {
-  if (isForcedRefUpdate(words)) return true;
+  if (isForcedRefUpdate(words) || isRebasingBranchUpdate(words)) return true;
   if (words[0] !== "git") return false;
   const [subcommand = "", args] = gitSubcommand(words);
   // A subcommand the shell fills in may be `push --force`.
@@ -377,17 +407,22 @@ function onlyOtherRepositories(targets, text) {
 }
 
 /**
- * `{ squashOrRebase, targets }` for `gh … pr … merge …` (or `gh pr` followed
- * by a word the hook cannot read, which may be `merge`), else `null`. Reads
- * every word after `gh`, so a flag before `pr` or between `pr` and `merge`
- * counts. `targets` holds one entry (a slug, or `null` when unreadable) for
- * each place a repository is named: `-R`, `--repo`, `--repo=`, and a PR URL,
- * which gh prefers to `-R`.
+ * `{ sub, squash, rebase, targets }` for `gh … pr <sub> …`, else `null`: the
+ * word after `pr` (empty when there is none; it may be one the hook cannot
+ * read), and whether `--squash`/`-s` and `--rebase`/`-r` are given as
+ * anything but `false`. `gh pr merge` and `gh pr update-branch` are both read
+ * here. Reads every word after `gh`, so a flag before `pr` or between `pr`
+ * and its subcommand counts. `targets` holds one entry (a slug, or `null`
+ * when unreadable) for each place a repository is named: `-R`, `--repo`,
+ * `--repo=`, and a PR URL, which gh prefers to `-R`. The options that take a
+ * value are `gh pr merge`'s; of those `update-branch` has only `-R`, and gh
+ * refuses the rest there.
  */
-function ghPrMerge(words) {
+function ghPrCommand(words) {
   const positionals = [];
   const targets = [];
-  let squashOrRebase = false;
+  let squash = false;
+  let rebase = false;
   let flagsEnded = false;
   for (let i = 1; i < words.length; i += 1) {
     const word = words[i];
@@ -402,19 +437,21 @@ function ghPrMerge(words) {
       targets.push(repositorySlug(word.slice("--repo=".length)));
     } else if (GH_PR_MERGE_VALUED.has(word)) {
       i += 1;
-    } else if (word === "--squash" || word === "--rebase") {
-      squashOrRebase = true;
-    } else if (/^--(?:squash|rebase)=/.test(word)) {
-      if (word.slice(word.indexOf("=") + 1).toLowerCase() !== "false") squashOrRebase = true;
-    } else if (!word.startsWith("--")) {
+    } else if (word.startsWith("--")) {
+      // gh takes no shortened option, so a prefix (`--reb`) only refuses a command gh would reject.
+      const named = word.toLowerCase().endsWith("=false") ? [] : longOptionsNamed(word, ["--squash", "--rebase"]);
+      if (named.includes("--squash")) squash = true;
+      if (named.includes("--rebase")) rebase = true;
+    } else {
       for (const [letter, value] of shortOptions(word, GH_PR_MERGE_VALUED_SHORT, () => words[(i += 1)] ?? "")) {
         if (letter === "R") targets.push(repositorySlug(value));
-        else if ((letter === "s" || letter === "r") && value?.toLowerCase() !== "false") squashOrRebase = true;
+        else if (letter === "s" && value?.toLowerCase() !== "false") squash = true;
+        else if (letter === "r" && value?.toLowerCase() !== "false") rebase = true;
       }
     }
   }
-  if (positionals[0] !== "pr" || !(positionals[1] === "merge" || isUnreadable(positionals[1] ?? ""))) return null;
-  return { squashOrRebase, targets };
+  if (positionals[0] !== "pr") return null;
+  return { sub: positionals[1] ?? "", squash, rebase, targets };
 }
 
 /**
@@ -457,6 +494,19 @@ const GRAPHQL_OTHER_MERGE_METHOD = new RegExp(
 );
 
 /**
+ * The mutations that move a branch: `updateRef` and `updateRefs` can force
+ * it, `updatePullRequestBranch` can rebase it. The `force-push` reason names
+ * them from this list.
+ */
+const GRAPHQL_BRANCH_UPDATE_MUTATIONS = ["updateRef", "updateRefs", "updatePullRequestBranch"];
+const GRAPHQL_BRANCH_UPDATE_MUTATION = new RegExp(GRAPHQL_BRANCH_UPDATE_MUTATIONS.join("|"), "i");
+
+/** Each `query` a `gh api graphql` call gives, as a field or in the endpoint's query string ({@link ghApiCall}'s `given`). */
+function graphqlQueries({ given }) {
+  return given.filter(([key]) => key.trim().toLowerCase() === "query").map(([, text]) => text);
+}
+
+/**
  * A `gh api graphql` call the hook cannot clear: its query is not written out
  * in the command (`--input`, `-F query=@file`), or it merges a pull request
  * with a method that does not read as `MERGE`. A `query` in the endpoint's
@@ -464,15 +514,11 @@ const GRAPHQL_OTHER_MERGE_METHOD = new RegExp(
  * GraphQL names a pull request by node ID, so there is no repository to read
  * and no other-repository allowance.
  */
-function isUnclearedGraphqlCall({ input, given }) {
-  if (input) return true;
-  return given
-    .filter(([key]) => key.trim().toLowerCase() === "query")
-    .some(
-      ([, text]) =>
-        !GRAPHQL_DOCUMENT.test(text) ||
-        (GRAPHQL_MERGE_MUTATION.test(text) && GRAPHQL_OTHER_MERGE_METHOD.test(text)),
-    );
+function isUnclearedGraphqlCall(call) {
+  if (call.input) return true;
+  return graphqlQueries(call).some(
+    (text) => !GRAPHQL_DOCUMENT.test(text) || (GRAPHQL_MERGE_MUTATION.test(text) && GRAPHQL_OTHER_MERGE_METHOD.test(text)),
+  );
 }
 
 /**
@@ -484,9 +530,11 @@ function isUnclearedGraphqlCall({ input, given }) {
  */
 function isSquashOrRebaseMerge(words, text) {
   if (words[0] !== "gh") return false;
-  const merge = ghPrMerge(words);
+  const merge = ghPrCommand(words);
   // A word the shell fills in may carry `--squash`, or a later `-R`.
-  if (merge !== null) return words.some(isUnreadable) || (merge.squashOrRebase && !onlyOtherRepositories(merge.targets, text));
+  if (merge && (merge.sub === "merge" || isUnreadable(merge.sub))) {
+    return words.some(isUnreadable) || ((merge.squash || merge.rebase) && !onlyOtherRepositories(merge.targets, text));
+  }
   const call = ghApiCall(words);
   if (call === null) return false;
   // An endpoint the hook cannot read may be this repository's merge endpoint.
@@ -568,13 +616,25 @@ function isGhIssueMetadataRead(rest) {
  */
 export const BASH_RULES = [
   {
+    id: "unreadable-shell-script",
+    implementorOnly: false,
+    test: isUnreadableScript,
+    reason:
+      `The hook cannot read a script the shell fills in: any ${UNREADABLE_TEXT} in what \`eval\`, a shell's \`-c\` ` +
+      "(`bash -c`, `sh -c`) or `pnpm -c exec` is given, other than one `$(…)` or backtick that is the whole script, " +
+      `nor a line whose substitutions, subshells and scripts sit more than ${MAX_DEPTH} deep inside one another. ` +
+      "Write the command out directly, or single-quote the script and pass each value as an argument: " +
+      "`bash -c 'ls \"$1\"' _ \"$DIR\"`.",
+    source: "AGENTS.md -> Safety",
+  },
+  {
     id: "unreadable-env-split",
     implementorOnly: false,
     test: ([program, value]) => program === "env" && value === UNREAD,
     reason:
       "The hook cannot read a backslash, backtick, `;`, `&`, `|`, `<`, `>`, `#`, a parenthesis, a shell variable, `$(…)`, a `$'…'` escape " +
       "or white space other than a space, tab or newline " +
-      "in the value of `env -S` or `--split-string`. " +
+      `in the value of \`env -S\` or \`--split-string\`, nor one more than ${MAX_DEPTH} deep inside substitutions, subshells and scripts. ` +
       "Write the command out directly.",
     source: "AGENTS.md -> Safety",
   },
@@ -601,13 +661,15 @@ export const BASH_RULES = [
     reason:
       "A pushed branch is never rewritten: no `--force`, `-f`, `--force-with-lease`, `--mirror`, " +
       "`+refspec` or forced ref update. Push a new commit, or merge rather than rebase. " +
-      "The hook must be able to read that in the command. A `git push` is written out plainly: no shell variable, " +
-      "`$(…)`, backtick, glob, brace, leading `~`, `$'…'` escape, `$\"…\"` or `xargs` in any word (push the checked-out branch with " +
+      `The hook must be able to read that in the command. A \`git push\` is written out plainly: no ${UNREADABLE_TEXT}, ` +
+      "nor `xargs`, in any word (push the checked-out branch with " +
       "`git push -u origin HEAD`, or write the branch name out; `cd` to a worktree first rather than `git -C \"$DIR\"`), and no shortened `--force…` or `--mirror`. " +
       "`gh api` on a `git/refs` endpoint is written out the same way, takes no `--input` " +
       "(give the body as fields: `-f sha=<sha>`, `-f ref=refs/heads/<name>`), " +
       "and no field or query-string parameter whose name holds `force`, except exactly `-F force=false` (or `--field force=false`) " +
-      "or `?force=false` in the quoted endpoint: `-f` and `--raw-field` send the string, and a bracketed key such as `force[]` a list, not the boolean.",
+      "or `?force=false` in the quoted endpoint: `-f` and `--raw-field` send the string, and a bracketed key such as `force[]` a list, not the boolean. " +
+      "`gh pr update-branch <n>` merges the base branch in: it takes no `--rebase`, and the number or branch is written out. " +
+      `\`gh api graphql\` names none of the mutations ${GRAPHQL_BRANCH_UPDATE_MUTATIONS.map((name) => `\`${name}\``).join(", ")}: use \`git push\` or \`gh pr update-branch <n>\`.`,
     source: "AGENTS.md -> Safety",
   },
   {
@@ -618,7 +680,7 @@ export const BASH_RULES = [
       "A PR in this repository merges with a merge commit: `gh pr merge <n> --merge`, or `--auto --merge`. " +
       "The method must be readable in the command. `gh api` on `pulls/<n>/merge` takes no `--input`, " +
       "and no `merge_method` but `merge` as a field or in the query string. " +
-      "A merge call, and any `gh api` endpoint, is written out plainly: no shell variable, `$(…)`, glob, brace, `$'…'` escape or `xargs` " +
+      `A merge call, and any \`gh api\` endpoint, is written out plainly: no ${UNREADABLE_TEXT}, nor \`xargs\`, ` +
       "in any word of `gh pr merge` (use `--body-file`), a `pulls/<n>/merge` call or `gh api graphql` (single-quote the query). " +
       "`gh api graphql` needs its query written out in the command (no `--input`, `query=@file` or shell variable holding it), " +
       "and a `mergePullRequest` or `enablePullRequestAutoMerge` in it needs a literal `input: {…}` whose `mergeMethod` is left out or `MERGE`. " +
