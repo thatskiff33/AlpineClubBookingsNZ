@@ -238,7 +238,8 @@
 /** The last character of `code` that is not whitespace, or `""`. */
 function lastSignificant(code: string): string {
   for (let index = code.length - 1; index >= 0; index -= 1) {
-    if (!/\s/.test(code[index])) return code[index];
+    const character = code[index];
+    if (character !== undefined && !/\s/.test(character)) return character;
   }
   return "";
 }
@@ -330,7 +331,11 @@ function endOfRegexLiteral(source: string, start: number): number {
     else if (char === "]") inCharacterClass = false;
     else if (char === "/" && !inCharacterClass) {
       index += 1;
-      while (index < source.length && /[a-z]/.test(source[index])) index += 1;
+      while (index < source.length) {
+        const flag = source[index];
+        if (flag === undefined || !/[a-z]/.test(flag)) break;
+        index += 1;
+      }
       return index;
     }
     index += 1;
