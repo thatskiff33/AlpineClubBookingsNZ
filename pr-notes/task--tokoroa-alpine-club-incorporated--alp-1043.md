@@ -4,7 +4,7 @@
 
 ## Plan Deviation
 
-None.
+None — the scope beyond the first brief (the lane's additions and the review hardening) is recorded in this task's plan revision 5 (Sekreton ALP-1043), and named in the Summary.
 
 ## Concurrency And Lock Impact
 
