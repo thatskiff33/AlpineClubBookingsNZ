@@ -1,7 +1,7 @@
 import type { ClubFormat } from "@/lib/club-format";
 import { lateCaptureSliceFitsFreeCash } from "@/lib/late-capture-free-cash";
 import logger from "@/lib/logger";
-import { buildLateCaptureRefundMetadata, buildLateCaptureRefundStripeKeyPrefix } from "@/lib/payment-recovery-keys";
+import { buildLateCaptureRefundMetadata, buildLateCaptureRefundStripeKeyPrefix, refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { captureRefundState, isCapturedTransactionStatus, isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 import { refundPaymentTransactions, type RefundAllocationSlice } from "@/lib/payment-transactions";
 import { isCardRefundReservationRefusal } from "@/lib/member-money";
@@ -77,7 +77,8 @@ export async function refundLateCaptureFromOwnCharge(params: {
     );
   }
   const { slice, shortCents } = lateCaptureOwnChargeSlice(capture, params.amountCents);
-  if (slice.amountCents > 0 && !(await lateCaptureSliceFitsFreeCash(params.paymentId, slice))) {
+  const idempotencyKeyPrefix = buildLateCaptureRefundStripeKeyPrefix(params.bookingId, params.paymentIntentId);
+  if (slice.amountCents > 0 && !(await lateCaptureSliceFitsFreeCash(params.paymentId, slice, refundSliceStripeIdempotencyKey(idempotencyKeyPrefix, slice)))) {
     logger.warn(
       { bookingId: params.bookingId, paymentIntentId: params.paymentIntentId, slice },
       "Late capture's automatic refund not sent: another open card refund still owes part of its charge (ALP-1051, INV-PAY-178)",
@@ -94,7 +95,7 @@ export async function refundLateCaptureFromOwnCharge(params: {
           amountCents: slice.amountCents,
           allocation: [slice],
           metadata: buildLateCaptureRefundMetadata(params.bookingId),
-          idempotencyKeyPrefix: buildLateCaptureRefundStripeKeyPrefix(params.bookingId, params.paymentIntentId),
+          idempotencyKeyPrefix,
           // #4516 (M4c): the capture's return; its R05 posts in the reservation step (the webhook defers it).
           obligation: { scope: "capture-return", id: params.paymentIntentId, ensureFaceCents: slice.amountCents },
         }).then((result) => result.refunds, (error: unknown) => {

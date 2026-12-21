@@ -5719,7 +5719,10 @@ other open card refund rows (`readCardPlanHeldBack`, `INV-PAY-178`): the treasur
 approval plan's order and reading. Read-only, no new key, no provider call inside;
 the send follows outside it. Where the slice does not fit, nothing is sent and the
 capture is held through the hold above (`INV-LOCK-001`, `INV-LOCK-002`,
-`INV-LOCK-003`).
+`INV-LOCK-003`). It sees rows committed before it; a row another door commits
+after it is stopped by the journal's reservation or Stripe's charge cap, so the
+cents are never paid twice. A replay whose slice key already holds an unreleased
+reservation skips the read and re-sends under the same key.
 
 The middle read is a **refund fence**, and it is why the read must be inside
 this lock rather than beside it. The transaction row for this intent is re-read

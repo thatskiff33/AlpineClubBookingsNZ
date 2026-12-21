@@ -696,6 +696,41 @@ async function capacityRaceDoor(): Promise<{ bookingId: string; door: Door & { c
       }
     }, 300_000);
 
+    it("a redelivery of a late-capture refund whose first send went unanswered re-sends under its key, even once another row owes on the charge (ALP-1051 replay)", async () => {
+      const { bookingId, door, paymentId, ownIntent, newerId, newerIntent } = await ownIntentThenNewerCapture("distinct");
+      const asked = refundsAsked();
+      await door.run();
+      expect(asked).toEqual([`${ownIntent}:${PAID_CENTS}`]);
+
+      // The first delivery's Stripe call goes out and its answer is lost (a timeout): the slice's reservation stays.
+      const answer = stripeRaceHooks.refund!;
+      let timedOut = false;
+      stripeRaceHooks.refund = async (args) => {
+        if (args.paymentIntentId === newerIntent && !timedOut) {
+          timedOut = true;
+          asked.push(`${args.paymentIntentId}:${args.amountCents}:lost`);
+          throw new Error("Stripe request timed out");
+        }
+        return answer(args);
+      };
+      const { processStripeWebhookEvent } = await import("@/lib/stripe-webhook-service");
+      const notice = () => processStripeWebhookEvent({
+        id: `evt_${bookingId}_saved`, object: "event", type: "payment_intent.succeeded", request: null,
+        data: { object: { id: newerIntent, object: "payment_intent", amount: PAID_CENTS, amount_received: PAID_CENTS, currency: "nzd", status: "succeeded", payment_method: null, latest_charge: `ch_${newerIntent}`, metadata: { bookingId } } },
+      } as never);
+      await notice().catch(() => undefined);
+      expect(timedOut).toBe(true);
+      expect(await prisma.paymentRefund.count({ where: { paymentTransactionId: newerId } })).toBe(0);
+
+      // Before the redelivery another door commits a row owing on that charge: the replay must not be held for it.
+      await otherRefundOwedOn(bookingId, paymentId, newerId);
+      await notice();
+
+      expect(asked).toEqual([`${ownIntent}:${PAID_CENTS}`, `${newerIntent}:${PAID_CENTS}:lost`, `${newerIntent}:${PAID_CENTS}`]);
+      expect((await charges(paymentId))[1]).toEqual({ id: newerId, status: "REFUNDED", refundedAmountCents: PAID_CENTS });
+      expect(await raceTasks(bookingId)).not.toContainEqual(expect.objectContaining({ kind: "DELETED_BOOKING_LATE_CAPTURE", status: "OPEN" }));
+    }, 300_000);
+
     it("a refund another row still owes on the race's own charge is left on it: the race refunds the rest, and the owed cents are its part to check", async () => {
       const { bookingId, door, paymentId, ownId, ownIntent, newerId } = await ownIntentThenNewerCapture("distinct");
       await otherRefundOwedOn(bookingId, paymentId, ownId);
