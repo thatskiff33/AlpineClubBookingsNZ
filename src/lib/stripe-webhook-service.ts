@@ -32,7 +32,7 @@ import {
   reportWithheldLateCaptureRefund,
 } from "@/lib/cancelled-booking-late-capture";
 import { CANCELLED_BOOKING_LATE_CAPTURE_REASON } from "@/lib/cancellation-settled-money";
-import { holdLateCaptureDisputeRefused, holdLateCaptureForTreasurerIfRequired, holdLateCaptureRefusedByStripe, holdLateCaptureReservationRefused } from "@/lib/late-capture-refund-hold";
+import { holdLateCaptureDisputeRefused, holdLateCaptureForTreasurerIfRequired, holdLateCaptureOwedToAnotherRefund, holdLateCaptureRefusedByStripe, holdLateCaptureReservationRefused } from "@/lib/late-capture-refund-hold";
 import { queueLateCaptureRefundCreditNote } from "@/lib/late-capture-refund-credit-note";
 import {
   describeLateCaptureFromBooking,
@@ -1605,7 +1605,9 @@ async function handleCancelledBookingPaymentSucceeded(
   if (await holdLateCaptureForTreasurerIfRequired(lateCapture)) return;
 
   // #4131 (`INV-PAY-106`): from the capture's OWN charge only, capped at what it holds.
-  const { refunds, audit, reservationRefused, disputeRefused } = await refundLateCaptureFromOwnCharge({ format, bookingId: booking.id, paymentId: booking.payment.id, paymentIntentId: paymentIntent.id, amountCents: paymentIntent.amount });
+  const { refunds, audit, reservationRefused, disputeRefused, heldBackRefused } = await refundLateCaptureFromOwnCharge({ format, bookingId: booking.id, paymentId: booking.payment.id, paymentIntentId: paymentIntent.id, amountCents: paymentIntent.amount });
+  // ALP-1051 (`INV-PAY-150`): another open card refund still owes part of the charge; held, never redelivered.
+  if (heldBackRefused) return holdLateCaptureOwedToAnotherRefund(lateCapture);
   // #4516: refused by the journal before Stripe was asked; held for a treasurer, never redelivered.
   if (reservationRefused) return holdLateCaptureReservationRefused(lateCapture);
   if (disputeRefused) return holdLateCaptureDisputeRefused(lateCapture); // #4911

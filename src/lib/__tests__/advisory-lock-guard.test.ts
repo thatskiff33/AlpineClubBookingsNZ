@@ -717,6 +717,13 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     invariant: "INV-LOCK-001",
   },
   {
+    site: "lateCaptureSliceFitsFreeCash#1",
+    tier: "GLOBAL",
+    reason:
+      "ALP-1051 (`INV-PAY-150`): the webhook's automatic late-capture refund reads what its own charge has free of other open card refund rows (`readCardPlanHeldBack`, which asserts lock(1)) under lock(1) then the booking's Payment row - the order and reading of the treasurer's approval plan (`planLateCaptureApprovalRefund`) - so a row another door enqueues on that charge is seen or waits. Read-only; takes nothing else and makes no provider call inside: the send follows outside, as every late-capture refund's does.",
+    invariant: "INV-LOCK-002",
+  },
+  {
     site: "raiseDeletedBookingModificationRefundTask#1",
     tier: "GLOBAL",
     reason:

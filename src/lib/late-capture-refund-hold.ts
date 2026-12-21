@@ -111,12 +111,14 @@ export async function holdLateCaptureForTreasurerIfRequired(
    * question cannot be completed as a hand-back while a retry is in flight.
    * `madeCents`: what the same attempt did refund beside the refusal, for the audit.
    */
-  { afterStripeRefused = false, madeCents = 0, afterReservationRefused = false, afterDisputeRefused = false }: {
+  { afterStripeRefused = false, madeCents = 0, afterReservationRefused = false, afterDisputeRefused = false, afterHeldBackRefused = false }: {
     afterStripeRefused?: boolean; madeCents?: number;
     /** #4516 (M4c): the journal refused the refund's reservation, so Stripe was never asked; held whatever the setting. */
     afterReservationRefused?: boolean;
     /** #4911 (`INV-PAY-154`): the cardholder disputes the capture, so the refund chokepoint refused it; held whatever the setting. */
     afterDisputeRefused?: boolean;
+    /** ALP-1051 (`INV-PAY-150`): another open card refund still owes part of the capture's charge; held whatever the setting. */
+    afterHeldBackRefused?: boolean;
   } = {},
 ): Promise<boolean> {
   const marker = { lateCaptureApprovalIntentId: capture.paymentIntentId };
@@ -142,7 +144,7 @@ export async function holdLateCaptureForTreasurerIfRequired(
     }
     return true;
   }
-  if (!afterStripeRefused && !afterReservationRefused && !afterDisputeRefused && !(await readLateCaptureRefundNeedsApproval())) return false;
+  if (!afterStripeRefused && !afterReservationRefused && !afterDisputeRefused && !afterHeldBackRefused && !(await readLateCaptureRefundNeedsApproval())) return false;
 
   const raised = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
@@ -207,6 +209,7 @@ export async function holdLateCaptureForTreasurerIfRequired(
       ...(afterStripeRefused ? { stripeRefusedAutomaticRefund: true, refundedBesideRefusalCents: madeCents } : {}),
       ...(afterReservationRefused ? { reservationRefusedAutomaticRefund: true } : {}),
       ...(afterDisputeRefused ? { disputeRefusedAutomaticRefund: true } : {}),
+      ...(afterHeldBackRefused ? { owedToAnotherRefundAutomaticRefund: true } : {}),
     }),
   });
   await announceHeldLateCapture(capture);
@@ -260,6 +263,17 @@ export async function holdLateCaptureDisputeRefused(capture: HeldLateCapture): P
   logger.error({ bookingId: capture.bookingId, paymentIntentId: capture.paymentIntentId },
     "The automatic refund of a late capture on a cancelled booking was refused because the cardholder disputes it; holding it for a treasurer (#4911)");
   await holdLateCaptureForTreasurerIfRequired(capture, { afterDisputeRefused: true });
+}
+
+/**
+ * ALP-1051 (`INV-PAY-150`): the automatic refund of a late capture part of whose charge another open card refund
+ * still owes was not sent (`lateCaptureSliceFitsFreeCash`): planned over those cents it is the same money asked for
+ * twice. Held for a treasurer, whatever the setting, never re-thrown: a redelivery would meet the same rows.
+ */
+export async function holdLateCaptureOwedToAnotherRefund(capture: HeldLateCapture): Promise<void> {
+  logger.error({ bookingId: capture.bookingId, paymentIntentId: capture.paymentIntentId },
+    "The automatic refund of a late capture on a cancelled booking was not sent: another open card refund still owes part of its charge; holding it for a treasurer (ALP-1051)");
+  await holdLateCaptureForTreasurerIfRequired(capture, { afterHeldBackRefused: true });
 }
 
 /**
