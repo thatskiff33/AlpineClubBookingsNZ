@@ -21,7 +21,7 @@
  * the same cash alone. A late capture's approval reads it and refuses while
  * its charge has too little free. The duplicate capture alone reads nothing
  * here: sized past another row's owed cents, its return would leave that row
- * paid out of duplicate money with nothing owing for it, an owner decision.
+ * paid out of duplicate money with nothing owing for it, an owner decision (#5955).
  * Today the journal refuses its slice and the row is left owed for a person.
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
@@ -127,16 +127,26 @@ export function cardPlanHeldBack(input: {
 }
 
 /**
+ * ALP-1047 review: the hold-back with the superseded part released, so only the cash open card refund rows owe is held.
+ * A door asks it whether that cash alone stands in its way, to name the cause of a refusal (the late capture's
+ * approval), never to plan money it sends. Pure.
+ */
+export function releaseSupersededHeldBack(heldBack: CardPlanHeldBack): CardPlanHeldBack {
+  const byTransaction = new Map<string, number>();
+  for (const [id, cents] of heldBack.byTransaction) byTransaction.set(id, Math.max(0, cents - (heldBack.superseded.byTransaction.get(id) ?? 0)));
+  return { superseded: { byTransaction: new Map(), totalCents: 0 }, byTransaction, owedHeldCents: heldBack.owedHeldCents };
+}
+
+/**
  * ALP-1047 review (money): the cash open card refund rows owe on the charges an allocation may take, for its refusal.
  * Scoped like the allocation (`onlyTransactionIds`, a capacity race's part) so cash owed on another charge is never
  * named as what stands in the way; with no scope it is the whole payment's `owedHeldCents`. Pure.
  */
 export function owedHeldCentsOn(heldBack: CardPlanHeldBack, onlyTransactionIds?: readonly string[]): number {
   if (!onlyTransactionIds) return heldBack.owedHeldCents;
+  const owed = releaseSupersededHeldBack(heldBack).byTransaction;
   let cents = 0;
-  for (const id of new Set(onlyTransactionIds)) {
-    cents += Math.max(0, (heldBack.byTransaction.get(id) ?? 0) - (heldBack.superseded.byTransaction.get(id) ?? 0));
-  }
+  for (const id of new Set(onlyTransactionIds)) cents += owed.get(id) ?? 0;
   return cents;
 }
 

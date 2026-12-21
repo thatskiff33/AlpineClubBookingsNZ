@@ -11,7 +11,7 @@ import { closeKeptCaptureReturn, postKeptCapture, postRefundObligation, type Boo
 import { lockKeptCaptureAnchor } from "@/lib/kept-late-capture-change-receipt";
 import { keptCaptureBilledCents } from "@/lib/late-capture-kept-xero";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
-import { readCardPlanHeldBack } from "@/lib/card-plan-held-back";
+import { readCardPlanHeldBack, releaseSupersededHeldBack } from "@/lib/card-plan-held-back";
 import { SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE } from "@/lib/manual-refund-task-settlement-refusal";
 import { enqueueLateCaptureApprovalRefundRecovery } from "@/lib/payment-recovery";
 import {
@@ -143,8 +143,7 @@ export async function planLateCaptureApprovalRefund({
     // ALP-1047 review (#5171's precedent, `INV-SSOT`): when what open refund rows owe here leaves room, the replaced
     // capture's own refund is what stands in the way, and that one clears itself: say so, not "never from here".
     const supersededHere = heldBack.superseded.byTransaction.get(transaction.id) ?? 0;
-    const owedHere = new Map([[transaction.id, Math.max(0, (heldBack.byTransaction.get(transaction.id) ?? 0) - supersededHere)]]);
-    if (supersededHere > 0 && planCardRefundFromLedger([transaction], amountCents, owedHere).plannedAmountCents >= amountCents) {
+    if (supersededHere > 0 && planCardRefundFromLedger([transaction], amountCents, releaseSupersededHeldBack(heldBack).byTransaction).plannedAmountCents >= amountCents) {
       throw new ManualBookingPaymentError(SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE, 409);
     }
     throw new ManualBookingPaymentError(LATE_CAPTURE_APPROVAL_OWED_TO_ANOTHER_REFUND_MESSAGE, 409);

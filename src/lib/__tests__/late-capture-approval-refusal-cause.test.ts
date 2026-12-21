@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
-vi.mock("@/lib/card-plan-held-back", () => ({ readCardPlanHeldBack: mocks.readCardPlanHeldBack }));
+vi.mock("@/lib/card-plan-held-back", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/card-plan-held-back")>()), readCardPlanHeldBack: mocks.readCardPlanHeldBack }));
 vi.mock("@/lib/payment-transactions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/payment-transactions")>()),
   lockPaymentForRefundedTotal: vi.fn(async () => undefined),

@@ -41,14 +41,14 @@ None
    itself (`planCardRefundFromLedger`), do not cover the task. Once the other refund lands, the existing "already
    refunded" refusal answers, so a retry never refunds the whole capture; the new sentence says so and sends the
    item to the treasurer before any dismissal. Whether the approval should then pay the rest from another charge is
-   the same owner question as item 2 (ALP-1050). Test: `late-capture-approval-refund-race.realdb.test.ts` (full and partial
+   the same owner question as item 2 (#5955, first filed as ALP-1050). Test: `late-capture-approval-refund-race.realdb.test.ts` (full and partial
    overlap, other-charge control).
 2. Duplicate capture: reproduced, pinned, not fixed (`392e6426e7`). Through the saved-card capture written SUCCEEDED
    before its settle (#5240), an appeal's plan owes cash on the duplicate charge; the duplicate's whole-charge slice
    is refused by the journal (`C1_source_cap`), and the row is left owed for a person. No cent leaves twice and the
    recorded settler is untouched. Sizing the slice to the free cents would leave the appeal paid out of duplicate
    money with nothing owing for it, which changes who is owed: an owner decision (plan's Risks), filed with its
-   options as Sekreton ALP-1050. Test:
+   options as owner decision issue #5955 (first filed as Sekreton ALP-1050). Test:
    `third-duplicate-capture.realdb.test.ts`, the ALP-1047 case; the census names it in `NAMED_SLICE_DOORS`.
 3. Capacity race: reproduced. Red `c69fa56731`, fix `8a9bb45096`. A charge's row keeps its insertion place, so a
    saved-card charge written captured while the race's own intent row was open sorts newer, on tied and distinct
@@ -81,7 +81,7 @@ conclusions:
   was true on every answer once the race's part set it, so it is removed and every card shortfall part reads the owed
   cash (`INV-SSOT`, unrepresentable over policed); the two PostgreSQL suites that pin it fail with the read switched
   off. Not changed: the race's `onlyTransactionIds` planner option stays (it mirrors the allocator's option of the
-  same name). Item 2's owner question is filed as ALP-1050.
+  same name). Item 2's owner question is owner decision issue #5955.
 - Orchestrator's lenses at head `fa3a98f6bc` (money with `INV-SSOT`, and concurrency and locks; Opus). No Blocker,
   High or Medium. Lows fixed on this branch:
   1. A refund task's completion read its late-capture marker before any lock. If the late-capture hold stamped the
@@ -104,3 +104,15 @@ conclusions:
      the race's charge only when a replaced capture's refund holds that charge, which no fixture here builds. A first
      attempt with a synced dashboard refund was refused earlier by the "Stripe shows more refunded" check, as it
      should be. `capacity-race-refund-shortfall-task.realdb.test.ts` still passes.
+  4. The census's list of doors that name their refund's charge was kept by hand, and missed the webhook's
+     late-capture refunds. `superseded-capture-planner-census.test.ts` now finds every `lateCaptureOwnChargeSlice(`
+     caller and every `refundPaymentTransactions(` call with an explicit `allocation`, and each enclosing function
+     must be in `NAMED_SLICE_DOORS`: it reads the hold-back, sends a plan a named function froze that reads it
+     (checked), or carries a reason. Mutation check: with the webhook's entry removed the new case fails naming
+     `handleCancelledBookingAdditionalPaymentSucceeded`. To keep item 2's cause check a hold-back read the census
+     accepts, the owed-only view is one helper (`releaseSupersededHeldBack`, which `owedHeldCentsOn` uses too).
+  Follow-up for the orchestrator to file: the webhook's own late-capture refunds
+  (`handleCancelledBookingAdditionalPaymentSucceeded`, `refundLateCaptureFromOwnCharge`) and the Xero repair's
+  (`applyLateCaptureRefundRepair`) read no hold-back. Whether another door's open card refund row (an appeal's
+  newest-first plan) can owe cash on a late capture's charge before these refunds run was outside this brief and is
+  not checked here; the census names it as the reason on each entry.
