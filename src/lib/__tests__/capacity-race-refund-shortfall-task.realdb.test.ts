@@ -802,5 +802,85 @@ let CLUB_FORMAT_TEST: (typeof import("@/lib/__tests__/support/club-format-fixtur
       // The task's own note is the task less the card note's cover: $200.00 - $120.00.
       expect(await taskRefundNotes()).toEqual([{ cents: CHARGE_CENTS - PART_CENTS, taskId: task.id }]);
     });
+
+    /**
+     * ALP-1047 (`INV-PAY-129`, `INV-PAY-135`, `INV-PAY-150`): the race's plan leaves alone what another open card
+     * refund row still owes on its charge, and raises those cents as its part to check. Paying that part leaves them
+     * alone too: settled over them, the hand-back takes the cents the other row is set to send, and the member-money
+     * journal then refuses that row's slice (`C1_source_cap`) and leaves it owed for good (`INV-PAY-145`).
+     *
+     * No door was found that leaves another card refund row open on the race's charge before its first settle
+     * (`door-card-refund-attribution-more`'s ALP-1047 block says why), so the other row is raised through the edit
+     * financial review's own enqueue, as there; after the race refunds, the charge holds nothing another plan could
+     * take, and a refund of its own that Stripe fails later is the race's own refusal (`cardShortfallSettlement`).
+     *
+     * MUTATION: drop `leavesOwedCardCash` from the race's settlement and the first two cases complete over the owed cents.
+     */
+    describe("ALP-1047: paying the race's part leaves alone what another open card refund row owes on its charge", () => {
+      const OWED_CENTS = 5_000;
+      const OTHER_ROW_PREFIX = "edit_financial_review_refund_recovery_";
+
+      /** Another door's card refund row of `OWED_CENTS`, open and unsent, planned on `transactionId`, the runner kept off it. */
+      async function otherRefundOwedOn(transactionId: string) {
+        const { enqueueEditFinancialReviewRefundRecovery } = await import("@/lib/payment-recovery");
+        await enqueueEditFinancialReviewRefundRecovery({ bookingId: BOOKING_ID, paymentId: PAYMENT_ID, taskId: "race-4154-review", amountCents: OWED_CENTS, allocationPlan: [{ paymentTransactionId: transactionId, amountCents: OWED_CENTS }] });
+        await prisma.paymentRecoveryOperation.updateMany({ where: { bookingId: BOOKING_ID, idempotencyKey: { startsWith: OTHER_ROW_PREFIX } }, data: { nextRetryAt: new Date("2099-01-01T00:00:00.000Z") } });
+      }
+      const otherRow = () => prisma.paymentRecoveryOperation.findFirstOrThrow({ where: { bookingId: BOOKING_ID, idempotencyKey: { startsWith: OTHER_ROW_PREFIX } }, select: { status: true, amountCents: true, allocationPlan: true } });
+      const owedToAnotherRefund = async () => (await import("@/lib/cancel-card-refund-shortfall-settle")).CARD_SHORTFALL_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE;
+      const cardRefunded = async () => (await prisma.paymentTransaction.findUniqueOrThrow({ where: { id: CARD_TXN }, select: { refundedAmountCents: true } })).refundedAmountCents;
+
+      it("its part, owed by the other row, waits for that row: refused, nothing written, the row's plan untouched", async () => {
+        await seed({ refundedCents: 0 });
+        await otherRefundOwedOn(CARD_TXN);
+        const asked = stripeRefunds("make");
+
+        expect((await capacityRace()).outcome).toBe("cancelled_refunded");
+        expect(asked).toEqual([CHARGE_CENTS - OWED_CENTS]);
+        const task = await checkTask();
+        expect(task).toMatchObject({ status: "OPEN", amountCents: OWED_CENTS });
+
+        stripeShowsRefunded(CHARGE_CENTS - OWED_CENTS);
+        await expect(resolve("completed", task.id)).rejects.toMatchObject({ status: 409, message: await owedToAnotherRefund() });
+        expect(await checkTask()).toMatchObject({ status: "OPEN" });
+        expect(await cardRefunded()).toBe(CHARGE_CENTS - OWED_CENTS);
+        expect(await prisma.bookingLedgerLine.count({ where: { bookingId: BOOKING_ID, kind: "BANK_REFUND" } })).toBe(0);
+        expect(await otherRow()).toMatchObject({ status: "PENDING", amountCents: OWED_CENTS, allocationPlan: [{ paymentTransactionId: CARD_TXN, amountCents: OWED_CENTS }] });
+      });
+
+      it("after the guarded correction, too: refused, and the correction rolled back with it", async () => {
+        await seed({ refundedCents: DRIFT_CENTS });
+        await otherRefundOwedOn(CARD_TXN);
+        const asked = stripeRefunds("make");
+
+        await capacityRace();
+        const raceRefundCents = CHARGE_CENTS - DRIFT_CENTS - OWED_CENTS;
+        expect(asked).toEqual([raceRefundCents]);
+        const task = await checkTask();
+        expect(task).toMatchObject({ status: "OPEN", amountCents: DRIFT_CENTS + OWED_CENTS });
+
+        stripeShowsRefunded(raceRefundCents);
+        await expect(resolve("completed", task.id)).rejects.toMatchObject({ status: 409, message: await owedToAnotherRefund() });
+        expect(await checkTask()).toMatchObject({ status: "OPEN" });
+        expect(await cardRefunded()).toBe(DRIFT_CENTS + raceRefundCents);
+        expect(await corrections()).toEqual([]);
+        expect(await prisma.bookingLedgerLine.count({ where: { bookingId: BOOKING_ID, kind: "BANK_REFUND" } })).toBe(0);
+        expect(await otherRow()).toMatchObject({ status: "PENDING", allocationPlan: [{ paymentTransactionId: CARD_TXN, amountCents: OWED_CENTS }] });
+      });
+
+      it("CONTROL: a refund owed on another charge of the payment holds nothing back on the race's: the part completes", async () => {
+        await seed({ refundedCents: DRIFT_CENTS });
+        stripeRefunds("make");
+        await capacityRace();
+        await lateCharge(50_000);
+        await otherRefundOwedOn(LATE_TXN);
+
+        stripeShowsRefunded(CHARGE_CENTS - DRIFT_CENTS);
+        await resolve("completed", (await checkTask()).id);
+        expect(await checkTask()).toMatchObject({ status: "COMPLETED", amountCents: DRIFT_CENTS });
+        expect(await cardRefunded()).toBe(CHARGE_CENTS);
+        expect(await otherRow()).toMatchObject({ status: "PENDING", allocationPlan: [{ paymentTransactionId: LATE_TXN, amountCents: OWED_CENTS }] });
+      });
+    });
   },
 );
