@@ -46,6 +46,7 @@ import logger from "@/lib/logger";
 import { cancellationKeptCents, paidCancellationMoney } from "@/lib/paid-cancellation-money";
 import { openNonCancellationHandBackCents } from "@/lib/edit-refund-hand-back";
 import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
+import { readCardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { bookingReducedThroughCreditGiveBack } from "@/lib/booking-credit-give-back-marker";
 import { cancelTieredAppliedCreditCents } from "@/lib/booking-payment-state";
 import { refundedPaymentCreditRestore } from "@/lib/cancel-refunded-payment-credit";
@@ -1919,11 +1920,13 @@ async function performBookingCancellation(
     let plannedCardRefundCents = 0;
     let cardShortfall: CancelCardShortfall | null = null;
     if (refundMethod === "card" && refundAmountCents > 0 && !organiserCard) {
+      // ALP-1033 (`INV-PAY-150`): read after the fold above, which moves the charges' refunded totals; the plan leaves
+      // alone a live superseded capture (#4866) and the cash open card refund rows still owe, charge by charge.
       const { slices, plannedAmountCents } = await planStripeRefundAllocation({
         paymentId: payment.id,
         amountCents: refundAmountCents,
         store: tx,
-        heldBackByTransaction: supersededHeldBack.byTransaction, // #4866
+        heldBackByTransaction: (await readCardPlanHeldBack(tx, payment.id)).byTransaction,
       });
       cardRefundPlan = slices;
       plannedCardRefundCents = plannedAmountCents;

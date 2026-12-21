@@ -218,11 +218,15 @@ async function runnerFirst(bookingId: string, door: Door & { cents: number }) {
 const refundedEvents = (bookingId: string, reason: string) => prisma.bookingEvent.count({ where: { bookingId, type: "REFUNDED", reason } });
 
 /** The edit financial review's card refund of `cents` on the booking's card charge, from its after-commit step. */
-async function editReviewDoor(bookingId: string, cents = DOOR_CENTS): Promise<Door & { cents: number }> {
+async function editReviewDoor(bookingId: string, cents = DOOR_CENTS, planReview = false): Promise<Door & { cents: number }> {
   const { buildEditFinancialReviewRefundStripeKeyPrefix } = await import("@/lib/payment-recovery-keys");
   const charge = await cardCharge(bookingId);
   const taskId = `${bookingId}-review`;
-  const allocation = [{ paymentTransactionId: charge.id, amountCents: cents }];
+  const allocation = planReview ? await prisma.$transaction(async (store) => {
+    await store.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+    const { planEditReviewCardRefund } = await import("@/lib/edit-financial-review-card-plan");
+    return planEditReviewCardRefund({ bookingId, paymentId: charge.paymentId, refundCents: cents, ownerMemberId: NAMES.memberId, format: CLUB_FORMAT_TEST, store, readOnlyPreview: false });
+  }) : [{ paymentTransactionId: charge.id, amountCents: cents }];
   return {
     cents,
     paidCents: PAID_CENTS,
@@ -345,8 +349,53 @@ async function capacityRaceDoor(): Promise<{ bookingId: string; door: Door & { c
     // Audit rows are keyed by booking or request id, which restart at the same `race-alp1012-<n>` each run.
     await prisma.auditLog.deleteMany({ where: { OR: [{ entityId: { startsWith: PREFIX } }, { targetId: { startsWith: PREFIX } }] } });
     await prisma.refundRequest.deleteMany({ where: { bookingId: { startsWith: PREFIX } } });
+    await prisma.bookingModification.deleteMany({ where: { bookingId: { startsWith: PREFIX } } });
+    await prisma.lodgeSettings.deleteMany({ where: { id: NAMES.lodgeId } });
     await cleanHistories(prisma, PREFIX);
   }
+
+  it.each(["cancel", "edit", "review", "recovery", "capacity"])("ALP-1033: %s while the duplicate refund is in flight", async (kind) => {
+    const bookingId = await cardBooking();
+    const first = await cardCharge(bookingId);
+    const duplicate = await duplicateCaptureDoor(bookingId);
+    const gate = refundGates().hold(duplicate.stripeFragment);
+    const running = duplicate.run();
+    await gate.reached;
+    let startsWith = "payment_recovery_modification_refund_";
+    try {
+      if (kind === "cancel") {
+        const { cancelBooking } = await import("@/lib/booking-cancel");
+        expect((await cancelBooking(bookingId, NAMES.officerId, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "card")).status).toBe(200);
+        startsWith = "booking_cancel_refund_recovery_";
+      } else if (kind === "edit") {
+        await prisma.lodgeSettings.create({ data: { id: NAMES.lodgeId, lodgeId: NAMES.lodgeId, capacity: 20 } });
+        const { modifyBookingDates } = await import("@/lib/booking-date-modification-service");
+        await modifyBookingDates({ bookingId, actor: { id: NAMES.officerId, role: "ADMIN" },
+          input: { checkIn: "2027-08-01", checkOut: "2027-08-02", settlementMethod: "card" }, ipAddress: "127.0.0.1" });
+      } else if (kind === "review") {
+        const review = await editReviewDoor(bookingId, DOOR_CENTS, true);
+        await review.run();
+        startsWith = review.rowKey.startsWith;
+      } else if (kind === "recovery") {
+        const { enqueueBookingModificationRefundRecovery, processPaymentRecoveryOperations } = await import("@/lib/payment-recovery");
+        await prisma.paymentRecoveryOperation.updateMany({ where: { bookingId, idempotencyKey: duplicate.rowKey }, data: { nextRetryAt: new Date("2026-07-02") } });
+        await enqueueBookingModificationRefundRecovery({ bookingId, paymentId: first.paymentId, bookingModificationId: `${bookingId}-edit`, amountCents: PAID_CENTS });
+        await processPaymentRecoveryOperations({ limit: 50 });
+      } else {
+        const { markBookingPaymentSucceeded } = await import("@/lib/payment-reconciliation");
+        await prisma.booking.update({ where: { id: bookingId }, data: { capacityOverriddenAt: null, capacityOverriddenByMemberId: null } });
+        const replay = await markBookingPaymentSucceeded({ bookingId, paymentIntentId: `pi_${bookingId}`, amountCents: PAID_CENTS, paymentMethodId: null, format: CLUB_FORMAT_TEST });
+        expect(replay.outcome).toBe("already_paid");
+        return;
+      }
+    } finally {
+      gate.release();
+      await running;
+      if (kind === "edit") await prisma.lodgeSettings.deleteMany({ where: { id: NAMES.lodgeId } });
+    }
+    expect.soft(await refundsOwed(bookingId)).toBe(0);
+    expect(await doorRow(bookingId, { startsWith })).toMatchObject({ status: "SUCCEEDED", allocationPlan: [{ paymentTransactionId: first.id }] });
+  }, 300_000);
 
   describe("an equal appeal raised while the door's refund is held: the cap still counts the appeal", () => {
     it("the edit financial review's refund", async () => {

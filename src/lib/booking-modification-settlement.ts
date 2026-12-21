@@ -52,7 +52,7 @@ import {
   refundPaymentTransactions,
   upsertPaymentIntentTransaction,
 } from "@/lib/payment-transactions";
-import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
+import { readCardPlanHeldBack } from "@/lib/card-plan-held-back";
 import {
   createPaymentIntent,
   findOrCreateCustomer,
@@ -182,7 +182,8 @@ async function reserveBookingModificationCardRefund(
     // nothing (no booking journal or charge yet), this is the edit's first take
     // of it - the documented booking row -> Payment edge, under lock(1).
     await lockPaymentForRefundedTotal(tx, paymentId);
-    const heldBack = await readSupersededCaptureHeldBack(tx, paymentId);
+    // ALP-1033: and the cash open card refund rows still owe, one read (`readCardPlanHeldBack`).
+    const heldBack = await readCardPlanHeldBack(tx, paymentId);
     const planned = await planStripeRefundAllocation({
       paymentId,
       amountCents: pendingRefundAmountCents,

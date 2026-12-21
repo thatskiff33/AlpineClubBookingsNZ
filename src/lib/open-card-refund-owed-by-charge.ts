@@ -68,11 +68,14 @@ export function openCardRefundOwedByTransaction(payment: CardRefundOwedPaymentRo
  * such a row's plan when it first runs (`payment-recovery.ts`), newest charge
  * first, so a new card plan that ignored it could take the very cash it will
  * land on; the caller places each one as the runner would. Rows with nothing
- * left to send are left out.
+ * left to send are left out. ALP-1033: `beforeOperationId` stops at that row,
+ * leaving it and every row raised after it out - the rows the runner places
+ * ahead of the one it is deriving a plan for.
  */
-export function openPlanlessCardRefundUnsentCents(payment: CardRefundOwedPaymentRow): number[] {
+export function openPlanlessCardRefundUnsentCents(payment: CardRefundOwedPaymentRow, beforeOperationId?: string): number[] {
   const planless: number[] = [];
   for (const { operation, slices } of cardRefundSlicesByOperation(payment)) {
+    if (operation.id === beforeOperationId) break;
     if (!isOpenCardRefundOperationStatus(operation.status) || !holdsCardPlanCash(operation)) continue;
     const cents = slices.reduce((sum, slice) => sum + (slice.paymentTransactionId === "" ? unsentSliceCents(slice) : 0), 0);
     if (cents > 0) planless.push(cents);
