@@ -12,8 +12,14 @@
   `booking-cancel-result.ts`. The plan kept the whole split in one file. The
   typed phase signatures made the file longer than it is on `main`, and the
   file-size ceiling lets a file past three times its budget only stay or
-  shrink, so a cohesive part had to move out first. Owner decision:
+  shrink, so a cohesive part had to move out first. Required by the
+  file-size ceiling (owner decision recorded on #4926, which settles the
+  ceiling, not this split):
   https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4926#issuecomment-6790950469
+- The partner-share sweep moved into three modules (`partner-share-sweep.ts`,
+  `partner-share-sweep-locks.ts`, `partner-share-unbacked-sweep.ts`), not the
+  one `partner-shared-sweep.ts` that #4927 step 7 names. The code moved
+  unchanged apart from imports and exports.
 
 ## Concurrency And Lock Impact
 

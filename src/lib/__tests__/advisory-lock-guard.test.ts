@@ -437,7 +437,7 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     site: "cancelPendingBooking#1",
     tier: "GLOBAL",
     reason:
-      "#1547: the never-captured branch claims CANCELLED under the key capture and settlement also take, so a cancel can never interleave a capture of the same booking after the SetupIntent teardown.",
+      "#1547: the PENDING branch claims CANCELLED under the key capture and settlement also take, so a cancel can never interleave a capture of the same booking after the SetupIntent teardown.",
     invariant: "INV-LOCK-002",
   },
   {

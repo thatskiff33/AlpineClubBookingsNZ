@@ -45,8 +45,8 @@ vi.mock("@/lib/prisma", () => ({
     memberCredit: { aggregate: mocks.memberCreditAggregate },
   },
 }));
-// The preview route reads ONE helper from the cancel service; mocking the module
-// keeps the service's provider imports (Stripe, Xero, email) out of this file.
+// The preview route reads ONE capture-evidence helper; mocking its leaf module
+// keeps that helper's own database reads out of this file.
 vi.mock("@/lib/paid-cancel-capture-evidence", () => ({
   paymentEligibleForPaidCancelPath: mocks.paymentEligibleForPaidCancelPath,
 }));
