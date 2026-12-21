@@ -22,8 +22,8 @@
  * - leading `VAR=value` assignments and wrappers (`env`, `timeout`, `nice`,
  *   `nohup`, `setsid`, `ionice`, `sudo`, `xargs`, `command`, `exec`,
  *   `pnpm exec`, …) are stripped, their options read as getopt reads them
- *   ({@link readOption}), and `bash -c '<script>'`, `eval` and
- *   `env -S '<words>'` are parsed recursively;
+ *   ({@link readOption}), and `bash -c '<script>'`, `eval`,
+ *   `pnpm -c exec '<script>'` and `env -S '<words>'` are parsed recursively;
  * - a script `eval` or a shell's `-c` is given that the shell fills in
  *   (`eval "$x"`) cannot be parsed, so it is reported as the command
  *   `["eval", UNREAD]` ({@link normalise});
@@ -581,7 +581,9 @@ function normalise(rawWords, out, depth) {
     } else if (program === "pnpm") {
       const [sub, rest] = pnpmSubcommand(words);
       if (sub !== "exec") break;
-      words = rest.slice(skipOptions(rest, 0));
+      // In shell mode (`pnpm -c exec '<script>'`) pnpm gives the words to a shell, as `eval` does.
+      const shellMode = words.slice(1, -rest.length - 1).some((option) => option.startsWith("--shell-mode") || /^-[A-Za-z]*c/.test(option));
+      words = shellMode ? ["eval", ...rest] : rest.slice(skipOptions(rest, 0));
     } else if (split) {
       words = split;
       depth += 1;

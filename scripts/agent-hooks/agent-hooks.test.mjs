@@ -688,6 +688,22 @@ describe("a command inside shell text the splitter used to lose (ALP-1046)", () 
     (command) => expect(ruleFor(command)).toBeNull(),
   );
 
+  // pnpm 11 takes its options before `exec`; `-c` (`--shell-mode`) has a shell run the words.
+  it.each(["pnpm -c exec 'CMD'", "pnpm --shell-mode exec 'true && CMD'", "pnpm -rc exec -- 'CMD'", "pnpm -c --filter web exec true '&&' CMD"])(
+    "reads the script pnpm's shell mode runs: %j",
+    (spelling) => {
+      expect(ruleFor(spelling.replace("CMD", "git push -f x"))).toBe("force-push");
+      expect(ruleFor(spelling.replace("CMD", "npx x"))).toBe("download-runner");
+      expect(ruleFor(spelling.replace("CMD", "git status"))).toBeNull();
+    },
+  );
+
+  it("refuses a pnpm shell-mode script the shell fills in", () => {
+    expect(ruleFor('pnpm -c exec "$x"')).toBe("unreadable-shell-script");
+    // Without shell mode the word is one program name, which no rule reads.
+    expect(ruleFor("pnpm -C tools exec 'vitest run'")).toBeNull();
+  });
+
   it("hands a rule the command pnpm exec runs, not pnpm", () => {
     expect(simpleCommands("pnpm exec vitest run x")).toEqual([["vitest", "run", "x"]]);
     expect(simpleCommands("pnpm --filter web exec -r env A=1 tsc -p .")).toEqual([["tsc", "-p", "."]]);

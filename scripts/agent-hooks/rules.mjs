@@ -38,8 +38,6 @@
  *   `su -c`, `trap '…' EXIT`, `echo … | bash`, `bash -s <<< '…'`, a
  *   here-document fed to a shell, and a shell or wrapper pnpm runs by name
  *   without `exec` (`pnpm bash -c '…'`);
- * - `pnpm exec` when one of its own options takes a value, or in shell mode
- *   (`pnpm exec -c '…'`);
  * - an unreadable program word (`$GH pr merge …`, `gh${IFS}pr…`,
  *   `env $OPTIONS gh …`);
  * - shell text the splitter reads differently from Bash or env: a process
@@ -480,10 +478,10 @@ const GRAPHQL_OTHER_MERGE_METHOD = new RegExp(
 );
 
 /**
- * The mutations that move a branch: `updateRef` and `updateRefs` can force
- * it, `updatePullRequestBranch` can rebase it.
+ * The mutations that move a branch: `updateRef` and `updateRefs` (which the
+ * first name matches too) can force it, `updatePullRequestBranch` can rebase it.
  */
-const GRAPHQL_BRANCH_UPDATE_MUTATION = /updateRefs?|updatePullRequestBranch/i;
+const GRAPHQL_BRANCH_UPDATE_MUTATION = /updateRef|updatePullRequestBranch/i;
 
 /** Each `query` a `gh api graphql` call gives, as a field or in the endpoint's query string ({@link ghApiCall}'s `given`). */
 function graphqlQueries({ given }) {
