@@ -134,12 +134,16 @@ describe("section-edit refusal census (#5347)", () => {
     ["generic", "if (!first.ok) return; if (!second.ok) setError(apiErrorMessageFromBody(secondBody, copy))"],
     ["generic", "const text = await apiErrorMessageFromResponse(res, copy); setMessage({ kind: 'error', text })"],
     ["generic", "if (res.ok) next().then(async (res) => setError(await apiErrorMessageFromResponse(res, copy)))"],
+    ["generic", "if (!first.ok) return; setError(await apiErrorMessageFromResponse(second, copy))"],
+    ["generic", "if (res.status === 409 || !res.ok) setError(await apiErrorMessageFromResponse(res, copy))"],
     ["reason", "setError(ADMIN_FORBIDDEN_SAVE_REASON)"],
+    ["reason", "import {ADMIN_FORBIDDEN_SAVE_REASON as denied} from 'view'; setError(denied)"],
     ["raw", "if (!res.ok) throw new Error(data?.error ?? copy)"],
     ["raw", "if (!res.ok) setError(body.error || copy)"],
     ["raw", "const data = await res.json(); if (!res.ok) setError(data.error)"],
     ["raw", "if (!res.ok) setError(typeof data.error === 'string' ? data.error : copy)"],
     ["raw", "if (!res.ok) setError((data && data.error) || copy)"],
+    ["raw", "if (!res.ok) setError(data.error ? data.error : copy)"],
     ["raw", "if (!res.ok) setErrors((current) => ({ ...current, [id]: data.error || copy }))"],
     ["raw", "if (!res.ok) setMessage({ kind: 'error', text: data.error })"],
   ])("rejects %s wording: %s", (rule, text) => {
@@ -159,7 +163,10 @@ describe("section-edit refusal census (#5347)", () => {
     "if (!body?.policy) throw new ApiRefusalError(apiErrorMessageFromBody(body, fallback))",
     "if (response.status === 422) setError(apiErrorMessageFromBody(payload, fallback))",
     "if (!res.ok) { const msg = apiErrorMessageFromBody(payload, ''); if (res.status === 503 && msg) throw new Error(msg); throw saveRefusalFromBody(res.status, payload) }",
+    "if (!res.ok) { const msg = apiErrorMessageFromBody(payload, ''); if (res.status === 503 && msg === EXPECTED) throw new Error(EXPECTED); throw saveRefusalFromBody(res.status, payload) }",
     "if (!res.ok) { const details = body.error.details; setFields(details) }",
+    "setError(section.error ?? copy); if (!valid) setError(result.error || copy)",
+    "import {ADMIN_FORBIDDEN_SAVE_REASON} from 'view'; const {reason = ADMIN_FORBIDDEN_SAVE_REASON} = props",
     "const parsed = parseInput(value); if (!parsed.ok) setError(parsed.error)",
     "if (!res.ok) { if (data.code === CODE) setError(typeof data.error === 'string' ? data.error : copy) }",
     "if (!res.ok && apiErrorCodeFromBody(data) === CODE) setError(data.error || copy)",
@@ -170,10 +177,18 @@ describe("section-edit refusal census (#5347)", () => {
     "import {apiErrorMessageFromResponse} from 'api'; function f(apiErrorMessageFromResponse) { return apiErrorMessageFromResponse(res) }",
   ])("allows delegation and unrelated syntax: %s", text => expect(scan(text)).toEqual([]));
 
+  it("still reads the wording a 403 branch reaches, or leaves standing", () => {
+    expect(scan("if (res.status === 403) setError(data.error ?? copy)").map(site => site.rule)).toEqual(["status", "raw"]);
+    expect(scan(`${refusal} if (!res.ok) setError(await apiErrorMessageFromResponse(res, copy))`).map(site => site.rule))
+      .toEqual(["status", "generic"]);
+  });
+
   it("compares site multiplicity and syntax, not line numbers or whole files", () => {
     const [site] = scan(refusal);
     const baseline = { [card]: [site.key] };
     expect(differences(scan("\n" + refusal.replace(" === ", "===")), baseline)).toEqual([]);
+    expect(differences(scan(refusal.replace("403", "/* denied */ 403 // code\n")), baseline)).toEqual([]);
+    expect(differences([site], { [outside]: [site.key] })).toHaveLength(2);
     expect(differences([site], {})).toEqual([expect.stringContaining(`${card}:1`)]);
     expect(differences([site, site], baseline)).toHaveLength(1);
     expect(differences([], baseline)).toEqual([expect.stringContaining("stale")]);
