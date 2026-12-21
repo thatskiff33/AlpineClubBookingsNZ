@@ -1561,7 +1561,7 @@ short).
     `LEDGER_ROWS_OLDEST_FIRST`, `INV-PAY-133`), a pre-ledger payment's
     charges as its backfill would write them (`legacyBackfillRows`), the
     claim's planner (`planCardRefundFromLedger`) under the claim's hold-back
-    (`cardPlanHeldBack`, `INV-PAY-150`: a live superseded capture and, from
+    (`readCardPlanHeldBackAsAdvice`, `INV-PAY-150`: a live superseded capture and, from
     ALP-1033, the cash open card refund rows owe), and the split
     (`sizeCancelCardShortfall`). Asked only behind the cancel's own gate
     (`cancelRaisesCardShortfall`): the card branch, not forced to account

@@ -3,7 +3,7 @@ import "server-only";
 import type { PaymentSource, PrismaClient } from "@prisma/client";
 
 import { cancelRaisesCardShortfall, sizeCancelCardShortfall, sumHeadroomCents, type CancelCardRefundSplit } from "@/lib/cancel-card-refund-shortfall";
-import { cardPlanHeldBack, readOpenCardRefundDebt } from "@/lib/card-plan-held-back";
+import { readCardPlanHeldBackAsAdvice } from "@/lib/card-plan-held-back";
 import { nonCardChargeHeadroom } from "@/lib/cancel-card-refund-shortfall-settle";
 import { cancelRefundDisposition } from "@/lib/cancel-refund-method";
 import { foldMirrorRefundIntoLedger } from "@/lib/mirror-refund-fold";
@@ -34,7 +34,7 @@ import {
  *    leaving the live superseded captures alone as the claim does
  *    (`supersededCaptureHeldBack`, #4866, read before step 1, whose fold
  *    leaves them alone too) and, ALP-1033, the cash open card refund rows
- *    still owe on each charge (`cardPlanHeldBack`, the claim's own hold-back,
+ *    still owe on each charge (`readCardPlanHeldBackAsAdvice`, the claim's own hold-back read,
  *    sized as the claim sizes it: on the stored charges once folded);
  * 4. the rest is split by the non-card charges' headroom (`nonCardChargeHeadroom`,
  *    `sizeCancelCardShortfall`).
@@ -71,11 +71,7 @@ export async function previewCancelCardRefundSplit(
   ];
   // ALP-1033: the claim's plan reads its hold-back after the fold and before the backfill (`readCardPlanHeldBack`), so
   // this sizes what open card refund rows owe each charge on the folded stored rows, beside the same superseded reading.
-  const planHeldBack = cardPlanHeldBack({
-    superseded: heldBack,
-    payment: (await readOpenCardRefundDebt(db, params.paymentId)).payment,
-    charges: rows,
-  });
+  const planHeldBack = await readCardPlanHeldBackAsAdvice(db, params.paymentId, { superseded: heldBack, charges: rows });
   const { plannedAmountCents: plannedCardRefundCents } = planCardRefundFromLedger(ledger, params.refundAmountCents, planHeldBack.byTransaction);
   return sizeCancelCardShortfall(
     { refundAmountCents: params.refundAmountCents, plannedCardRefundCents },

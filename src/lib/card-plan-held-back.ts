@@ -119,27 +119,31 @@ export function cardPlanHeldBack(input: {
   return { superseded, byTransaction, owedHeldCents: Math.max(0, heldCents - superseded.totalCents) };
 }
 
+/** Parts a caller already read, used in place of a fresh read (`readCardPlanHeldBackParts`). */
+type CardPlanHeldBackSizedOn = { superseded?: CardPlanHeldBack["superseded"]; charges?: readonly CardPlanCharge[] };
+
 type CardPlanHeldBackDb = Pick<Prisma.TransactionClient, "payment" | "paymentTransaction" | "paymentRecoveryOperation">;
 
 /**
  * Every part read here, on the rows as they stand: the superseded hold-back, the card refund rows and recorded
- * refunds, the charges. `planning` is the runner's plan-less row and the charges it read
- * (`readPlanlessRowCardPlanHeldBack`); `superseded` the reading a door already sized its money on.
+ * refunds, the charges. `superseded` is the reading a door already sized its money on, `charges` the rows a
+ * caller already holds (the runner's, the cancel preview's folded copy), and `planningOperationId` the runner's
+ * plan-less row (`readPlanlessRowCardPlanHeldBack`).
  */
 async function readCardPlanHeldBackParts(
   db: CardPlanHeldBackDb,
   paymentId: string,
-  { planning, superseded: sizedOn }: { planning?: { operationId: string; charges: readonly CardPlanCharge[] }; superseded?: CardPlanHeldBack["superseded"] } = {},
+  sizedOn: CardPlanHeldBackSizedOn & { planningOperationId?: string } = {},
 ): Promise<CardPlanHeldBack> {
-  const superseded = sizedOn ?? await readSupersededCaptureHeldBack(db, paymentId);
+  const superseded = sizedOn.superseded ?? await readSupersededCaptureHeldBack(db, paymentId);
   const { payment } = await readOpenCardRefundDebt(db, paymentId);
   if (!payment) return cardPlanHeldBack({ superseded, payment, charges: [] });
-  const charges = planning?.charges ?? await db.paymentTransaction.findMany({
+  const charges = sizedOn.charges ?? await db.paymentTransaction.findMany({
     where: { paymentId },
     select: { id: true, source: true, stripePaymentIntentId: true, status: true, amountCents: true, refundedAmountCents: true, createdAt: true, insertionSeq: true },
     orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
   });
-  return cardPlanHeldBack({ superseded, payment, charges, planningOperationId: planning?.operationId });
+  return cardPlanHeldBack({ superseded, payment, charges, planningOperationId: sizedOn.planningOperationId });
 }
 
 /**
@@ -202,14 +206,16 @@ export async function readPlanlessRowCardPlanHeldBack(
 ): Promise<CardPlanHeldBack> {
   const rowNow = await tx.paymentRecoveryOperation.findUnique({ where: { id: operation.id }, select: { allocationPlan: true } });
   if (parseRefundAllocationPlan(rowNow?.allocationPlan)) throw new Error("Another run stored this refund's plan during refund preflight; retry on the stored plan");
-  return readCardPlanHeldBackParts(tx, operation.paymentId, { planning: { operationId: operation.id, charges } });
+  return readCardPlanHeldBackParts(tx, operation.paymentId, { charges, planningOperationId: operation.id });
 }
 
 /**
  * ALP-1033: the same read with no lock asserted, for a read-only preview that
  * holds none by design and freezes nothing (an edit review's still-owed
- * preview). Advice: the door re-reads it under its locks (`readCardPlanHeldBack`).
+ * preview; the cancel preview, on its folded in-memory charges and the
+ * superseded reading it folded past). Advice: the door re-reads it under its
+ * locks (`readCardPlanHeldBack`).
  */
-export async function readCardPlanHeldBackAsAdvice(db: CardPlanHeldBackDb, paymentId: string): Promise<CardPlanHeldBack> {
-  return readCardPlanHeldBackParts(db, paymentId);
+export async function readCardPlanHeldBackAsAdvice(db: CardPlanHeldBackDb, paymentId: string, sizedOn: CardPlanHeldBackSizedOn = {}): Promise<CardPlanHeldBack> {
+  return readCardPlanHeldBackParts(db, paymentId, sizedOn);
 }

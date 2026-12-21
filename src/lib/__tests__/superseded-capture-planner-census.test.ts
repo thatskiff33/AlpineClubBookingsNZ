@@ -36,6 +36,8 @@ const EXEMPT: Record<string, string> = {
 /** The two entry points that turn an amount into a card plan. */
 const CARD_PLANNERS = ["planStripeRefundAllocation", "planCardRefundFromLedger"] as const;
 const CARD_PLAN_HELD_BACK_MODULE = "@/lib/card-plan-held-back";
+/** Its readers of the merged hold-back: a planner file uses one outside its imports, not merely imports from the module. */
+const CARD_PLAN_HELD_BACK_READERS = /\b(?:readCardPlanHeldBack|readCardPlanHeldBackAsAdvice|readPlanlessRowCardPlanHeldBack)\b/;
 /** The planner's own home, and the hold-back module that places plan-less rows with it. */
 const CARD_PLANNER_HOMES = ["src/lib/payment-transactions.ts", "src/lib/card-plan-held-back.ts"];
 /** file → why its card plan does not read the cash open card refund rows owe. */
@@ -130,7 +132,10 @@ describe("every card planner passes the superseded-capture hold-back (#4872)", {
   it("reads the card plan's hold-back wherever a card refund is planned, or is a named exemption (ALP-1033)", () => {
     const planning = [...new Set(calls.filter((call) => CARD_PLANNERS.some((name) => call.key.endsWith(`:${name}`))).map((call) => call.key.split(":")[0] ?? ""))]
       .filter((file) => !CARD_PLANNER_HOMES.includes(file));
-    const readsHoldBack = (file: string) => stripComments(readFileSync(join(ROOT, file), "utf8")).includes(`from "${CARD_PLAN_HELD_BACK_MODULE}"`);
+    const readsHoldBack = (file: string) => {
+      const source = stripComments(readFileSync(join(ROOT, file), "utf8"));
+      return source.includes(`from "${CARD_PLAN_HELD_BACK_MODULE}"`) && CARD_PLAN_HELD_BACK_READERS.test(source.replace(/^import[^;]*;/gm, ""));
+    };
     expect(planning.length).toBeGreaterThan(Object.keys(PLANS_WITHOUT_OWED_CASH).length);
     expect(planning.filter((file) => !readsHoldBack(file) && PLANS_WITHOUT_OWED_CASH[file] === undefined)).toEqual([]);
     for (const file of Object.keys(PLANS_WITHOUT_OWED_CASH)) {
