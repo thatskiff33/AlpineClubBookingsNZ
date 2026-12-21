@@ -43,8 +43,8 @@ function staticFields(value: ts.Expression | undefined, file: string) {
   return fields;
 }
 
-function robotsDeclaration(file: string) {
-  const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest);
+function robotsDeclaration(file: string, text = readFileSync(file, "utf8")) {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest);
   for (const statement of source.statements) {
     if (ts.isExportDeclaration(statement)) {
       const clause = statement.exportClause;
@@ -72,6 +72,31 @@ function robotsDeclaration(file: string) {
   }
 }
 
+const ROBOTS_FIELDS = ["index", "follow"];
+
+function expectNoindex(robots: ts.Expression, file: string) {
+  if (ts.isStringLiteralLike(robots)) {
+    expect(robots.text.split(",").map((part) => part.trim()).sort(), file).toEqual(["nofollow", "noindex"]);
+    return;
+  }
+  const fields = staticFields(robots, file);
+  // Any other key can re-allow one crawler: `googleBot: { index: true }` outranks
+  // the general directive for Google. Refuse it rather than read it.
+  const others = [...fields.keys()].filter((field) => !ROBOTS_FIELDS.includes(field));
+  if (others.length) {
+    throw new Error(`Cannot verify robots key ${others.join(", ")} in ${file}: only index and follow are allowed`);
+  }
+  for (const field of ROBOTS_FIELDS) {
+    expect(fields.get(field)?.kind, `${file}: ${field} must be false`).toBe(ts.SyntaxKind.FalseKeyword);
+  }
+}
+
+function fixtureRobots(robots: string) {
+  const declared = robotsDeclaration("fixture.tsx", `export const metadata = { robots: ${robots} };`);
+  if (!declared) throw new Error("The fixture declares no robots metadata");
+  return declared;
+}
+
 describe("emailed token pages stay out of search results", () => {
   it("resolves every registered path except the signed calendar file", () => {
     expect(TOKEN_LINK_PATHS.filter((path) => !resolvePages(path).length)).toEqual([...NOT_A_PAGE.keys()]);
@@ -86,16 +111,23 @@ describe("emailed token pages stay out of search results", () => {
     for (const candidate of metadataFiles(page.file)) {
       const robots = robotsDeclaration(candidate);
       if (robots === undefined) continue;
-      if (ts.isStringLiteralLike(robots)) {
-        expect(robots.text.split(",").map((part) => part.trim()).sort(), candidate).toEqual(["nofollow", "noindex"]);
-      } else {
-        const fields = staticFields(robots, candidate);
-        for (const field of ["index", "follow"]) {
-          expect(fields.get(field)?.kind, `${candidate}: ${field} must be false`).toBe(ts.SyntaxKind.FalseKeyword);
-        }
-      }
+      expectNoindex(robots, candidate);
       return;
     }
     expect.fail(`No robots metadata found for ${path}`);
+  });
+
+  it("accepts the two directives alone, so the refusals below are not a broken fixture", () => {
+    expect(() => expectNoindex(fixtureRobots("{ index: false, follow: false }"), "fixture.tsx")).not.toThrow();
+  });
+
+  it.each([
+    ["googleBot", "{ index: false, follow: false, googleBot: { index: true, follow: true } }"],
+    ["googleBot", "{ index: false, follow: false, googleBot: { index: false, follow: false } }"],
+    ["nocache", "{ index: false, follow: false, nocache: true }"],
+  ])("refuses a %s key beside index and follow: %s", (key, robots) => {
+    expect(() => expectNoindex(fixtureRobots(robots), "fixture.tsx")).toThrow(
+      `Cannot verify robots key ${key} in fixture.tsx`,
+    );
   });
 });
