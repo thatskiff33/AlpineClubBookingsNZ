@@ -619,6 +619,8 @@ describe("a command inside shell text the splitter used to lose (ALP-1046)", () 
   // Each form runs CMD in Bash 5.2. The allowed neighbour shows ordinary work in the same form is not refused.
   const forms = {
     "an env assignment whose name is not a shell name": ["env a-b=1 CMD", "env -i a.b=1 C=2 CMD"],
+    // Bash reports "not a valid identifier" and runs the command.
+    "a subscripted assignment before the command": ["A[0]=1 CMD", "a[x]=1 CMD", "a[$i]=1 CMD", "a[0]+=1 B=2 CMD"],
     "a wrapper or shell after pnpm exec": [
       "pnpm exec env CMD",
       "pnpm exec bash -c 'CMD'",
