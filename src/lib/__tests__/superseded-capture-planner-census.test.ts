@@ -10,6 +10,8 @@
  * ALP-1033: a file that plans a card refund also reads the card plan's
  * hold-back (`card-plan-held-back.ts`), which adds the cash open card refund
  * rows still owe, or is named in `PLANS_WITHOUT_OWED_CASH` with its reason.
+ * ALP-1047: a door that names its charge instead is pinned per function in
+ * `NAMED_SLICE_DOORS`.
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
@@ -40,11 +42,37 @@ const CARD_PLAN_HELD_BACK_MODULE = "@/lib/card-plan-held-back";
 const CARD_PLAN_HELD_BACK_READERS = /\b(?:readCardPlanHeldBack|readCardPlanHeldBackAsAdvice|readPlanlessRowCardPlanHeldBack)\b/;
 /** The planner's own home, and the hold-back module that places plan-less rows with it. */
 const CARD_PLANNER_HOMES = ["src/lib/payment-transactions.ts", "src/lib/card-plan-held-back.ts"];
-/** file → why its card plan does not read the cash open card refund rows owe. */
-const PLANS_WITHOUT_OWED_CASH: Record<string, string> = {
-  "src/lib/payment-reconciliation.ts":
-    "ALP-1033: the capacity race returns the charge it just captured, the newest and whole, so its plan reaches no charge another row owes",
-};
+/**
+ * file → why its card plan does not read the cash open card refund rows owe. ALP-1047 took the capacity race off:
+ * the charge it just captured is not always the newest, and another row can owe cash on it (`INV-PAY-135`).
+ */
+const PLANS_WITHOUT_OWED_CASH: Record<string, string> = {};
+
+/**
+ * ALP-1047: the doors that name the charge their slice is on rather than calling a planner, so the scan above never
+ * sees them, each with whether the function that freezes the slice reads the card plan's hold-back and, where it does
+ * not, why. Pinned per function, not per file: the capacity race's read in `payment-reconciliation.ts` does not
+ * cover the duplicate capture's slice, which `duplicate-capture-guard.ts` names.
+ */
+const NAMED_SLICE_DOORS: Array<{ file: string; fn: string; readsOwedCash: true } | { file: string; fn: string; readsOwedCash: false; reason: string }> = [
+  { file: "src/lib/late-capture-refund-approval.ts", fn: "planLateCaptureApprovalRefund", readsOwedCash: true },
+  {
+    file: "src/lib/duplicate-capture-guard.ts",
+    fn: "judgeCaptureOnPaidBooking",
+    readsOwedCash: false,
+    reason:
+      "ALP-1047 item 2: sized past another row's owed cents, the duplicate's return would leave that row paid out of duplicate money with nothing owing for it; " +
+      "an owner decision. Today the journal refuses the whole-charge slice and the row is left owed for a person (third-duplicate-capture.realdb.test.ts)",
+  },
+];
+
+/** A top-level function's text: from its declaration to the next top-level declaration. */
+function functionText(source: string, fn: string): string {
+  const start = source.search(new RegExp(`^(?:export )?(?:async )?function ${fn}\\b`, "m"));
+  if (start < 0) return "";
+  const next = source.slice(start + 1).search(/^(?:export |async |function |const |type |\/\*\*)/m);
+  return next < 0 ? source.slice(start) : source.slice(start, start + 1 + next);
+}
 
 function productionFiles(): string[] {
   const found: string[] = [];
@@ -142,6 +170,22 @@ describe("every card planner passes the superseded-capture hold-back (#4872)", {
       expect(planning, `${file} no longer plans a card refund; take it off the list`).toContain(file);
       expect(readsHoldBack(file), `${file} now reads the card plan's hold-back; take it off the list`).toBe(false);
     }
+  });
+
+  it("pins each door that names its charge to the hold-back decision recorded for it (ALP-1047)", () => {
+    for (const door of NAMED_SLICE_DOORS) {
+      const text = functionText(stripComments(readFileSync(join(ROOT, door.file), "utf8")), door.fn);
+      expect(text, `${door.file}:${door.fn} is gone; update the list`).not.toBe("");
+      expect(CARD_PLAN_HELD_BACK_READERS.test(text), `${door.file}:${door.fn} reads the hold-back: ${door.readsOwedCash ? "kept" : "take it off as an exemption"}`).toBe(door.readsOwedCash);
+    }
+  });
+
+  it("plans the capacity race on the capture it just took, past the card plan's hold-back it read (ALP-1047)", () => {
+    const source = stripComments(readFileSync(join(ROOT, "src/lib/payment-reconciliation.ts"), "utf8"));
+    const race = source.match(/const heldBack = await readCardPlanHeldBack\(tx, payment\.id\);[\s\S]*?planStripeRefundAllocation\(\{([\s\S]*?)\}\)/);
+    expect(race, "the capacity race no longer reads readCardPlanHeldBack before its plan").not.toBeNull();
+    expect(race?.[1]).toContain("heldBackByTransaction: heldBack.byTransaction");
+    expect(race?.[1]).toContain("onlyTransactionIds");
   });
 
   it("keeps each exemption a real call that does not pass the map yet", () => {

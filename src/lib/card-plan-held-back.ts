@@ -12,10 +12,16 @@
  * cancellation and its preview, a booking edit, an edit financial review and
  * the runner's first plan for a row saved without one; and the payment of a
  * cancellation's shortfall part (`INV-PAY-129`), so it takes none of the cash
- * the plan that raised it left alone. Three doors name the
- * charge they return instead and read nothing here: the capacity race
- * (ALP-1033: the charge it just captured), the duplicate capture and the late
- * capture's approval.
+ * the plan that raised it left alone.
+ *
+ * ALP-1047: three doors name the charge they return. The capacity race plans
+ * on the capture it just took and no other, past this hold-back (that
+ * capture's ledger row is not always the newest), and paying its part leaves
+ * the same cash alone. A late capture's approval reads it and refuses while
+ * its charge has too little free. The duplicate capture alone reads nothing
+ * here: sized past another row's owed cents, its return would leave that row
+ * paid out of duplicate money with nothing owing for it, an owner decision.
+ * Today the journal refuses its slice and the row is left owed for a person.
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
 
