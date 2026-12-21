@@ -176,6 +176,9 @@ describe("approving a refund appeal on a booking the group organiser paid for by
     mocks.transaction.mockImplementation(async (callback: (tx: unknown) => Promise<unknown>) =>
       callback({
         $executeRaw: mocks.executeRaw,
+        // ALP-1024: the ordinary card plan's hold-back checks lock(1) is held, then reads the payment's charges.
+        $queryRaw: vi.fn(async () => [{ held: true }]),
+        paymentTransaction: { findMany: vi.fn(async () => []) },
         manualRefundTask: { aggregate: mocks.manualRefundTaskAggregate },
         memberCredit: { aggregate: mocks.memberCreditAggregate },
         refundRequest: { findUnique: mocks.lockedRefundRequestFindUnique, updateMany: mocks.refundRequestUpdateMany },

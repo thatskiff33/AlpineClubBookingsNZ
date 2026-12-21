@@ -91,12 +91,12 @@ const everySliceMarked = (plan: unknown) => (plan as Array<{ madeRefundId?: stri
  * too), the door's refund is released and its row closes. The cap must still count the appeal: a further appeal for
  * the cash the appeal holds is refused.
  *
- * `appealSent: false` is the duplicate capture's: the appeal plans the newest charge, the duplicate, and the
- * member-money journal refuses its reservation there (`C1_source_cap`: the duplicate's receipt already funds the
- * door's refund), so Stripe is never asked for it and its row stays owed for the runner. The attribution race is the
- * same: unmarked, the door's refund fills that row's same-sized slice.
+ * The duplicate capture's door holds all of the newest charge, the duplicate, while its refund is in flight. The
+ * appeal's card plan leaves that cash alone (ALP-1024, `readCardPlanHeldBack`) and plans the first
+ * charge, so it reaches Stripe like the others; planned onto the duplicate, the member-money journal refused it there
+ * (`C1_source_cap`) and its row was left owed for good.
  */
-async function doorThenEqualAppeal(bookingId: string, door: Door, { appealSent = true }: { appealSent?: boolean } = {}) {
+async function doorThenEqualAppeal(bookingId: string, door: Door) {
   const gates = refundGates();
   const heldDoor = gates.hold(door.stripeFragment);
   const doorRun = door.run();
@@ -107,12 +107,8 @@ async function doorThenEqualAppeal(bookingId: string, door: Door, { appealSent =
   const appeal = await fileAppeal(bookingId, "b", DOOR_CENTS);
   const heldAppeal = gates.hold(appeal);
   const approval = putApproval(appeal, DOOR_CENTS);
-  if (appealSent) {
-    // An approval answered before it asks Stripe was refused: fail on its answer rather than wait for a call never made.
-    await Promise.race([heldAppeal.reached, approval.then((answer) => { throw new Error(`the equal appeal did not reach Stripe: ${JSON.stringify(answer)}`); })]);
-  } else {
-    expect(await approval).toMatchObject({ status: 200, body: { status: "APPROVED", cardRefundOwedCents: DOOR_CENTS, cardRefundUnansweredCents: DOOR_CENTS } });
-  }
+  // An approval answered before it asks Stripe was refused: fail on its answer rather than wait for a call never made.
+  await Promise.race([heldAppeal.reached, approval.then((answer) => { throw new Error(`the equal appeal did not reach Stripe: ${JSON.stringify(answer)}`); })]);
   expect(await ceiling(bookingId)).toBe(door.paidCents - 2 * DOOR_CENTS);
 
   heldDoor.release();
@@ -129,7 +125,6 @@ async function doorThenEqualAppeal(bookingId: string, door: Door, { appealSent =
   // What keeps it the door's: each slice marked with the refund that made it, in the close.
   expect(everySliceMarked((await doorRow(bookingId, door.rowKey)).allocationPlan)).toBe(true);
   expect(await door.epilogues()).toBe(1);
-  if (!appealSent) return;
 
   heldAppeal.release();
   expect((await approval).status).toBe(200);
@@ -359,9 +354,19 @@ async function capacityRaceDoor(): Promise<{ bookingId: string; door: Door & { c
       await doorThenEqualAppeal(bookingId, await editReviewDoor(bookingId));
     }, 300_000);
 
-    it("the duplicate capture's refund, the appeal planned on the duplicate", async () => {
+    // ALP-1024: the appeal is planned on the first charge, not the duplicate the door's row is sending back, and the
+    // runner finds nothing left to do.
+    it("the duplicate capture's refund: the appeal is planned on the first charge and paid", async () => {
       const bookingId = await cardBooking();
-      await doorThenEqualAppeal(bookingId, await duplicateCaptureDoor(bookingId), { appealSent: false });
+      await doorThenEqualAppeal(bookingId, await duplicateCaptureDoor(bookingId));
+      const first = await cardCharge(bookingId);
+      const appealRow = () => doorRow(bookingId, { startsWith: `refund_request_refund_${bookingId}-appeal-b` });
+      expect(await appealRow()).toMatchObject({ status: "SUCCEEDED", allocationPlan: [{ paymentTransactionId: first.id, amountCents: DOOR_CENTS }] });
+      const { processPaymentRecoveryOperations } = await import("@/lib/payment-recovery");
+      await processPaymentRecoveryOperations({ limit: 50 });
+      expect(await appealRow()).toMatchObject({ status: "SUCCEEDED" });
+      expect(await prisma.paymentTransaction.findUniqueOrThrow({ where: { id: first.id }, select: { refundedAmountCents: true } })).toEqual({ refundedAmountCents: DOOR_CENTS });
+      expect(await refundsOwed(bookingId)).toBe(0);
     }, 300_000);
 
     it("the treasurer-approved late capture's refund: the record and the Xero step written once", async () => {

@@ -474,9 +474,10 @@ export function totalRefundAppealHandedBackCents(parts: RefundAppealHandedBack):
  * is out of `refundedAmountCents` (it never went back) yet a row is set to send
  * it, so a refund approved or reopened against it would return it twice.
  * ALP-1004: the one read of it, with the payment's cash columns it was read
- * with, for the appeal's parts and the edit hand-back's cap alike.
+ * with, for the appeal's parts, the edit hand-back's cap and (ALP-1024) a card
+ * plan's per-charge hold-back (`readCardPlanHeldBack`) alike.
  */
-async function readOpenCardRefundDebt(db: Pick<PrismaClient, "payment">, paymentId: string) {
+export async function readOpenCardRefundDebt(db: Pick<PrismaClient, "payment">, paymentId: string) {
   const payment = await db.payment.findUnique({
     where: { id: paymentId },
     select: { status: true, amountCents: true, refundedAmountCents: true, ...netCollectedCardRefundSelect },
@@ -499,6 +500,9 @@ async function openCardRefundDebtCents(db: Pick<PrismaClient, "payment">, paymen
  * row first (`RefundAppealHandedBack` says why both). The member's request
  * reads it unlocked, as advice. The admin list's screen figure is
  * `refundAppealCeilingParts`, its pure mirror over rows already loaded.
+ * The approval plans its card refund around `readCardPlanHeldBack`
+ * (ALP-1024), which this figure does not net again: it already nets the owed
+ * card refunds (`cardRefundOwedCents`).
  */
 export async function refundAppealApprovalCeiling(
   db: RefundAppealCapDb & Pick<Prisma.TransactionClient, "paymentTransaction" | "paymentRecoveryOperation">,
@@ -506,8 +510,6 @@ export async function refundAppealApprovalCeiling(
 ): Promise<{
   ceilingCents: number;
   handedBack: RefundAppealHandedBack;
-  /** The hold-back netted above; the approval plans its card refund around `byTransaction`. */
-  heldBack: Awaited<ReturnType<typeof readSupersededCaptureHeldBack>>;
   payment: Pick<Payment, "id" | "source" | "status" | "amountCents" | "refundedAmountCents"> | null;
 }> {
   const heldBack = await readSupersededCaptureHeldBack(db, payment.id);
@@ -519,7 +521,6 @@ export async function refundAppealApprovalCeiling(
   return {
     ceilingCents: getRemainingRefundableCentsNetOf(fresh, totalRefundAppealHandedBackCents(handedBack) + heldBack.totalCents),
     handedBack,
-    heldBack,
     payment: fresh,
   };
 }
