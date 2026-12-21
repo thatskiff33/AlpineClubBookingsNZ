@@ -65,6 +65,11 @@ function robotsDeclaration(file: string, text = readFileSync(file, "utf8")) {
       continue;
     }
     for (const { name, initializer } of statement.declarationList.declarations) {
+      // `export const { metadata } = shared` binds metadata without naming it
+      // plainly; skipping it would let the walk fall through to a parent layout.
+      if (!ts.isIdentifier(name)) {
+        throw new Error(`Cannot verify destructured export in ${file}`);
+      }
       if (name.getText(source) === "generateMetadata") {
         throw new Error(`Cannot verify dynamic robots metadata in ${file}`);
       }
@@ -120,6 +125,16 @@ describe("emailed token pages stay out of search results", { timeout: CENSUS_TIM
 
   it("accepts the two directives alone, so the refusals below are not a broken fixture", () => {
     expect(() => expectNoindex(fixtureRobots("{ index: false, follow: false }"), "fixture.tsx")).not.toThrow();
+  });
+
+  it.each([
+    ["object", "export const { metadata } = shared;"],
+    ["array", "export const [metadata] = shared;"],
+    ["renamed object", "export let { base: metadata } = shared;"],
+  ])("refuses an exported %s destructuring, which could hide metadata", (_kind, text) => {
+    expect(() => robotsDeclaration("fixture.tsx", text)).toThrow(
+      "Cannot verify destructured export in fixture.tsx",
+    );
   });
 
   it.each([
