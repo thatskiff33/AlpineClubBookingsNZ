@@ -100,8 +100,9 @@ function readBackticks(src, start, commands, depth, inDoubleQuotes = false) {
  * is followed at once by another: `$((git push) )` and `$((a); (b))` are
  * command substitutions holding subshells. Bash matches the parentheses past
  * quoted text, so a quoted `))` closes nothing. Arithmetic runs the
- * substitutions written in it and nothing else; one nested deeper than
- * {@link MAX_DEPTH} is matched but not read.
+ * substitutions written in it and nothing else, those in single quotes
+ * included: it expands `'$(git push)'` as it does text in double quotes. One
+ * nested deeper than {@link MAX_DEPTH} is matched but not read.
  */
 function readSubstitution(src, start, commands, depth) {
   if (src[start + 2] === "(") {
@@ -120,7 +121,9 @@ function readSubstitution(src, start, commands, depth) {
         i = readDoubleQuoted(src, i + 1, () => {}, inArithmetic, depth + 1);
       } else if (c === "'") {
         const close = src.indexOf("'", i + 1);
-        i = close === -1 ? src.length : close + 1;
+        const end = close === -1 ? src.length : close;
+        if (depth < MAX_DEPTH) scanSubstitutions(src.slice(i + 1, end), inArithmetic, depth + 1);
+        i = end + 1;
       } else {
         if (c === "(") open += 1;
         else if (c === ")") open -= 1;
@@ -171,7 +174,7 @@ function readDoubleQuoted(src, start, append, commands, depth) {
   return i + 1;
 }
 
-/** Parse the `$( … )`, `$(( … ))` and backtick substitutions in unquoted here-document text. */
+/** Parse the `$( … )`, `$(( … ))` and backtick substitutions in unquoted here-document text, or in text quoted inside arithmetic. */
 function scanSubstitutions(text, commands, depth) {
   let i = 0;
   while (i < text.length) {
@@ -545,7 +548,8 @@ function isPnpmShellMode(option) {
  * or no script after it. Bash reads every option before the script
  * (`bash -c -e '<script>'`, `bash -c -- '<script>'`), so the script is the
  * first word after them, and a `-c` later than that is the script's own
- * argument (`bash run.sh -c x`). Each `o` and `O` takes a word after the
+ * argument (`bash run.sh -c x`). A cluster opens with `-` or `+`, and Bash
+ * takes `+c` as it takes `-c`. Each `o` and `O` takes a word after the
  * cluster (`-ooc pipefail errexit`), and `-` or `--` ends the options. A
  * word the hook cannot read is passed over before a `-c`, as an option or the
  * script file it may be, and taken for the script after one.
@@ -566,7 +570,7 @@ function shellScript(words) {
     }
     if (isUnreadable(word) && !runsScript) continue;
     if (!/^[-+]/.test(word)) break;
-    if (word.startsWith("-") && word.includes("c")) runsScript = true;
+    if (word.includes("c")) runsScript = true;
     i += word.match(/[oO]/g)?.length ?? 0;
   }
   return runsScript ? words[i] : undefined;

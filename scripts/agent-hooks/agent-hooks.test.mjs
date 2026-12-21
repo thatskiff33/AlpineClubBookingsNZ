@@ -646,6 +646,11 @@ describe("a command inside shell text the splitter used to lose (ALP-1046)", () 
       'echo "$(( 1 + $(CMD) ))"',
       'echo $(( 1 + "$(CMD)" ))',
       "cat <<EOF\n$(( 1 + $(CMD) ))\nEOF",
+      // Arithmetic expands text in single quotes as it does text in double quotes: the substitution runs.
+      "echo $(( 1 + '$(CMD)' ))",
+      "echo $(( 1 + $'$(CMD)' ))",
+      "echo \"$(( 1 + '$(CMD)' ))\"",
+      "cat <<EOF\n$(( 1 + '$(CMD)' ))\nEOF",
       // Ten deep: the innermost is matched without being read, and the line is read on.
       `echo ${"$(( 1 + ".repeat(10)}1${" ))".repeat(10)}; CMD`,
     ],
@@ -671,6 +676,9 @@ describe("a command inside shell text the splitter used to lose (ALP-1046)", () 
       "bash -login -c 'CMD'",
       "bash --rcfile /dev/null -c 'CMD'",
       `bash "$OPTIONS" -c 'CMD'`,
+      // Bash takes `+c` as it takes `-c`.
+      "bash +c 'CMD'",
+      "bash -e +xc 'CMD'",
       "eval -- CMD",
     ],
   };
@@ -696,6 +704,7 @@ describe("a command inside shell text the splitter used to lose (ALP-1046)", () 
   it("never throws, however deep the arithmetic", () => {
     expect(simpleCommands(`echo ${"$((".repeat(50_000)}`)).toEqual(expect.any(Array));
     expect(simpleCommands(`echo ${'$(( "'.repeat(10_000)}`)).toEqual(expect.any(Array));
+    expect(simpleCommands(`echo ${"$(( '$(( \"".repeat(10_000)}`)).toEqual(expect.any(Array));
   });
 
   it("takes {name} for a redirection only where a word starts", () => {
@@ -713,6 +722,11 @@ describe("a command inside shell text the splitter used to lose (ALP-1046)", () 
     "allows %j",
     (command) => expect(ruleFor(command)).toBeNull(),
   );
+
+  it("reads a name inside arithmetic as a variable, not a command", () => {
+    expect(ruleFor("echo $((npx + 1))")).toBeNull();
+    expect(ruleFor("echo $((npx + 1) )")).toBe("download-runner");
+  });
 
   // pnpm 11 takes its options before or after `exec`; `-c` (`--shell-mode`) has a shell run the words.
   it.each([
