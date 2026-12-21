@@ -313,8 +313,8 @@ export function hasOutstandingAdditionalPaymentIntent(
  * transaction (`INV-ADDPAY-044`). The one routine the writers that end an ask
  * with its booking run (#4316):
  *
- *  - both cancel claims (`booking-cancel.ts`: the paid path's tx1 and, review
- *    round 2, the never-captured branch's), on the mirror each reads under the
+ *  - both cancel claims (`booking-cancel.ts`: `claimPaidCancellation` and,
+ *    review round 2, `cancelUncapturedPaidBooking`), on the mirror each reads under the
  *    `Payment` row lock, beside its CANCELLED flip;
  *  - the after-commit minters (`ended-booking-ask-guard.ts`: the edit doors,
  *    the recovery runner's replay and a currency re-issue), when a cancel

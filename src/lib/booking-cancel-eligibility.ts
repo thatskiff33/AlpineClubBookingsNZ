@@ -15,7 +15,8 @@ import type { BookingStatus } from "@prisma/client";
 
 /**
  * Every status the cancel SERVICE (`cancelBooking`) accepts. Shared by its
- * outer validation guard and the tx1 single-flight re-check so the two can
+ * outer validation guard and the paid claim's single-flight re-check
+ * (`claimPaidCancellation`) so the two can
  * never drift (#1160). Internal and officer callers — request decline, hold
  * release, review reject, account deletion — cancel from any of these.
  */

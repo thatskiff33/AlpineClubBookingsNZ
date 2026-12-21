@@ -252,7 +252,8 @@ function releaseOneHold(
       // home, `unpaidInvoiceClearingAmountCents` (INV-PAY-017).
       //
       // The cancel path gates on `xeroInvoiceId && !freshPaymentCaptured`
-      // (booking-cancel.ts:820); mirror BOTH clauses.
+      // (`raisesClearingNote` in booking-cancel.ts's
+      // `cancelUncapturedPaidBooking`); mirror BOTH clauses.
       //
       // (1) Issued invoice (#1597 trace): the create-time hold-slots shape is
       // CONFIRMED, and booking-create only enqueues the invoice for a

@@ -122,7 +122,7 @@ import {
 } from "@/lib/booking-cancel-eligibility";
 import type { ClubFormat } from "@/lib/club-format";
 import { loadBookingClearingCoverage, unpaidInvoiceClearingAmountCents, type InvoiceClearingCoverage } from "@/lib/invoice-clearing-amount";
-import { cancelRefundDisposition } from "@/lib/cancel-refund-method";
+import { cancelRefundDisposition, type CancelRefundMethod } from "@/lib/cancel-refund-method";
 import { disputedRefundSentence, ownCardRefundWithShortfallSentence } from "@/lib/booking-modified-email-copy";
 import { alertCancelCardShortfall, cancelRaisesCardShortfall, raiseCancelCardShortfallHandBack, type CancelCardShortfall } from "@/lib/cancel-card-refund-shortfall";
 import { foldMirrorRefundIntoLedger } from "@/lib/mirror-refund-fold";
@@ -244,7 +244,7 @@ export async function cancelBooking(
   sessionUserRole: string,
   ipAddress: string,
   format: ClubFormat,
-  refundMethod: "card" | "credit" = "card",
+  refundMethod: CancelRefundMethod = "card",
   options: {
     suppressCustomerNotification?: boolean;
     hasBookingsEditAccess?: boolean;
@@ -496,7 +496,7 @@ async function performBookingCancellation(
   sessionUserRole: string,
   ipAddress: string,
   format: ClubFormat,
-  refundMethod: "card" | "credit" = "card",
+  refundMethod: CancelRefundMethod = "card",
   suppressCustomerNotification = false,
   hasBookingsEditAccess = false,
   requireRequestHold = false,
@@ -569,7 +569,7 @@ type CancellationInput = {
   sessionUserRole: string;
   ipAddress: string;
   format: ClubFormat;
-  refundMethod: "card" | "credit";
+  refundMethod: CancelRefundMethod;
   suppressCustomerNotification: boolean;
   hasBookingsEditAccess: boolean;
   requireRequestHold: boolean;
@@ -1635,27 +1635,23 @@ async function finishUncapturedPaidCancellation(
 type PaidCancellationBooking = Omit<CancellationContext["booking"], "payment">;
 
 /** What a won paid claim froze under its locks. Everything after commit reads only this and the context. */
-type PaidCancellationClaim = {
+type PaidCancellationClaim = Pick<
+  PaidCancellationFinalRefund,
+  "refundAmountCents" | "refundPercentage" | "organiserChildDebtId" | "groupCancellationDebt"
+> & PaidCancellationRouteWrites & {
   claimed: true;
   fresh: PaidCancellationBooking & { payment: Payment };
   payment: Payment;
   creditRestoredCents: number;
-  refundAmountCents: number;
-  refundPercentage: number;
   refundableBaseCents: number;
   days: number;
   shouldFailAdditionalPayment: boolean;
   cardRefundPlan: RefundAllocationSlice[] | null;
   plannedCardRefundCents: number;
   cardShortfall: CancelCardShortfall | null;
-  manualRefundTaskId: string | null;
-  cancellationCreditId: string | undefined;
-  organiserName: string | null;
   clearingOperationId: string | null;
   branch: PaidCancellationBranch;
   disputes: HoldingDispute[];
-  organiserChildDebtId: string | null;
-  groupCancellationDebt: { amountCents: number; status: string } | null;
 };
 
 /** A paid claim that moved nothing: lost the race, or refused because it would refund (#5005). */
@@ -1995,7 +1991,7 @@ type PaidCancellationDisposition = {
   disputed: boolean;
   disposition: ReturnType<typeof cancelRefundDisposition>;
   organiserByHand: boolean;
-  refundMethod: "card" | "credit";
+  refundMethod: CancelRefundMethod;
 };
 
 // #1491 (review): a captured Internet Banking payment has no Stripe intent
@@ -2010,7 +2006,7 @@ type PaidCancellationDisposition = {
 // claim, off the payment re-read under its row lock (#3793).
 async function readPaidCancellationDisposition(
   { tx, fresh, payment, requestedRefundMethod }: {
-    tx: Prisma.TransactionClient; fresh: PaidCancellationBooking; payment: Payment; requestedRefundMethod: "card" | "credit";
+    tx: Prisma.TransactionClient; fresh: PaidCancellationBooking; payment: Payment; requestedRefundMethod: CancelRefundMethod;
   },
 ): Promise<PaidCancellationDisposition> {
   // #3653 (`INV-PAY-114`): a joiner cancelling a booking the group organiser
@@ -2048,7 +2044,7 @@ async function freezePaidCancellationMoney(
   { tx, bookingId, todayAtClub, fresh, payment, organiserCard, organiserByHand, refundMethod, supersededHeldBack }: {
     tx: Prisma.TransactionClient; bookingId: string; todayAtClub: CancellationContext["todayAtClub"];
     fresh: PaidCancellationBooking; payment: Payment; organiserCard: PaidCancellationDisposition["organiserCard"];
-    organiserByHand: boolean; refundMethod: "card" | "credit";
+    organiserByHand: boolean; refundMethod: CancelRefundMethod;
     supersededHeldBack: Awaited<ReturnType<typeof readSupersededCaptureHeldBack>>;
   },
 ): Promise<PaidCancellationFrozenMoney> {
@@ -2154,9 +2150,12 @@ function keptAfterCreditRestore(
   return ledgerKeptCents;
 }
 
+/** The group's own cancellation debt for this joiner, when the group's cancel already owes its refund. */
+type GroupCancellationDebt = { amountCents: number; status: string };
+
 type PaidCancellationFinalRefund = {
   organiserChildDebtId: string | null;
-  groupCancellationDebt: { amountCents: number; status: string } | null;
+  groupCancellationDebt: GroupCancellationDebt | null;
   retainedAmountCents: number;
   refundAmountCents: number;
   refundPercentage: number;
@@ -2185,7 +2184,7 @@ async function finalisePaidCancellationRefund(
   // already nets that debt out) and reports the group's refund as the
   // group's.
   let organiserChildDebtId: string | null = null;
-  let groupCancellationDebt: { amountCents: number; status: string } | null = null;
+  let groupCancellationDebt: GroupCancellationDebt | null = null;
   let retainedAmountCents = money.retainedAmountCents;
   if (organiserCard) {
     const key = organiserCard.settlement
@@ -2253,7 +2252,7 @@ async function writePaidCancellationRoute(
     days, policy, organiserByHand, organiserExtraState, disputed, disputeHold, supersededHeldBack,
   }: {
     tx: Prisma.TransactionClient; journal: CancellationContext["journal"]; bookingId: string; sessionUserId: string;
-    fresh: PaidCancellationBooking; payment: Payment; branch: PaidCancellationBranch; refundMethod: "card" | "credit";
+    fresh: PaidCancellationBooking; payment: Payment; branch: PaidCancellationBranch; refundMethod: CancelRefundMethod;
     refundAmountCents: number; refundableBaseCents: number; refundPercentage: number;
     days: number; policy: PaidCancellationFrozenMoney["policy"]; organiserByHand: boolean; organiserExtraState: OrganiserExtraState | null;
     disputed: boolean; disputeHold: CaptureDisputeHold; supersededHeldBack: Awaited<ReturnType<typeof readSupersededCaptureHeldBack>>;

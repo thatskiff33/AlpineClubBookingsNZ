@@ -1,15 +1,13 @@
 import type { Prisma } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
+import type { BedAllocationDb } from "@/lib/bed-allocation-admin-contract";
 import { sweepGuestName } from "@/lib/bed-allocation-sweep-name";
 import { formatDateOnly } from "@/lib/date-only";
 import { assertGlobalLockHeld } from "@/lib/global-lock-held";
 import { assertLodgeCapacityLockHeld } from "@/lib/lodge-capacity-lock";
 import logger from "@/lib/logger";
-import {
-  futurePartnerShareAllocationLodgeIds,
-  type PartnerShareSweepDb,
-} from "@/lib/partner-share-sweep-locks";
+import { futurePartnerShareAllocationLodgeIds } from "@/lib/partner-share-sweep-locks";
 
 // ---------------------------------------------------------------------------
 // Stale partner-share sweep (#1756)
@@ -141,7 +139,7 @@ export function partnerShareSweepCounterpartNames(
 }
 
 export async function recordPartnerShareSweepAudits(
-  db: PartnerShareSweepDb,
+  db: BedAllocationDb,
   swept: SweptPartnerSharedAllocation[],
   reason: PartnerSharedSweepReason,
 ): Promise<void> {
@@ -303,7 +301,7 @@ export async function sweepFuturePartnerSharedAllocationsWithLocksHeld(params: {
   memberId: string;
   partnerMemberId?: string;
   reason: PartnerSharedSweepReason;
-  db: PartnerShareSweepDb;
+  db: BedAllocationDb;
   today: Date;
 }): Promise<SweptPartnerSharedAllocation[]> {
   await assertGlobalLockHeld(params.db, "sweepFuturePartnerSharedAllocationsWithLocksHeld");

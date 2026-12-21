@@ -1,22 +1,22 @@
 import type { Prisma } from "@prisma/client";
 
+import type { BedAllocationDb } from "@/lib/bed-allocation-admin-contract";
 import { acquireLodgeCapacityLock } from "@/lib/capacity";
 import { tryAcquireLodgeCapacityLock } from "@/lib/lodge-capacity-lock";
-import type { prisma } from "@/lib/prisma";
 
 // ---------------------------------------------------------------------------
 // Partner-share sweep locks (#1756, #2595)
 //
 // Which lodges a partner-share sweep may judge or delete in, and the helpers
-// that take their capacity keys. Merge's coverage proof re-runs
-// `partnerShareGuestRowLodgeIds` from `partner-share-unbacked-sweep.ts`.
+// that take their capacity keys. Merge's coverage proof,
+// `assertPartnerShareLodgeCoverageWithLocksHeld` in
+// `partner-share-unbacked-sweep.ts`, re-runs `partnerShareGuestRowLodgeIds`
+// from here.
 // The sweeps themselves are `partner-share-sweep.ts` (#1756, a named pair or
 // one member) and `partner-share-unbacked-sweep.ts` (#2595, member merge).
 // This module imports neither, so the direction stays locks <- sweeps.
 // ---------------------------------------------------------------------------
 
-/** The client a partner-share sweep reads and writes through: a transaction, or the pool in a test. */
-export type PartnerShareSweepDb = Prisma.TransactionClient | typeof prisma;
 
 /**
  * Thrown when the sweep would be operating in a lodge the caller does not hold
@@ -181,7 +181,7 @@ export async function futurePartnerShareAllocationLodgeIds(
  * which no such insert can commit — and refuses the merge if the set grew.
  */
 export async function partnerShareGuestRowLodgeIds(
-  db: PartnerShareSweepDb,
+  db: BedAllocationDb,
   uniqueMemberIds: string[],
 ): Promise<string[]> {
   const guestRows = await db.bookingGuest.findMany({

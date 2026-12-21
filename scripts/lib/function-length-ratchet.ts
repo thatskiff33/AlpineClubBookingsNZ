@@ -62,7 +62,7 @@ import { measureFunctions, type FunctionSpan } from "./function-length";
  * The one ceiling, in physical lines from a function's first token to its last.
  *
  * Why 300: the population over it is small enough to read as a report, and it
- * is the length the cancellation door is to be split down to (#4927). At 200
+ * is the length the cancellation door was split down to (#4927). At 200
  * the report roughly doubles and stops being something a person reads; at 500
  * it waves through functions no reviewer holds in their head. The dated
  * measurement lives once, in docs/MAINTENANCE.md; `quality:budget --report`

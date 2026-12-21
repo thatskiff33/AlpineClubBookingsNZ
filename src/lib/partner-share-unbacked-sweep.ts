@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 
+import type { BedAllocationDb } from "@/lib/bed-allocation-admin-contract";
 import { sweepGuestName } from "@/lib/bed-allocation-sweep-name";
 import { mayShareDoubleBedWith } from "@/lib/double-bed-sharing";
 import { assertLodgeCapacityLockHeld } from "@/lib/lodge-capacity-lock";
@@ -13,7 +14,6 @@ import {
 import {
   partnerShareGuestRowLodgeIds,
   UnlockedPartnerShareLodgeError,
-  type PartnerShareSweepDb,
 } from "@/lib/partner-share-sweep-locks";
 
 // ---------------------------------------------------------------------------
@@ -124,7 +124,7 @@ type MergeSweepAllocationRow = Prisma.BedAllocationGetPayload<{
  * anything to remove: the hazard is a lodge that has no shared double YET.
  */
 async function assertPartnerShareLodgeCoverageWithLocksHeld(
-  db: PartnerShareSweepDb,
+  db: BedAllocationDb,
   uniqueMemberIds: string[],
   lockedLodgeIds: ReadonlySet<string>,
 ): Promise<void> {
@@ -184,7 +184,7 @@ export async function sweepUnbackedFutureSharedDoublesWithLocksHeld(params: {
   memberIds: readonly string[];
   lockedLodgeIds: readonly string[];
   reason: PartnerSharedSweepReason;
-  db: PartnerShareSweepDb;
+  db: BedAllocationDb;
   today: Date;
 }): Promise<SweptPartnerSharedAllocation[]> {
   for (const lodgeId of params.lockedLodgeIds) {
