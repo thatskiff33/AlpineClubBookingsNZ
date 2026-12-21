@@ -38,7 +38,6 @@ export interface Site {
  * Entries are spent one per site, so a second copy of a listed site fails, and
  * so does an entry left over once its site has gone.
  */
-
 export function differences(sites: Site[], pending: Record<string, readonly string[]>) {
   const remaining = Object.entries(pending).flatMap(([file, keys]) => keys.map(key => `${file}: ${key}`));
   const errors: string[] = [];
