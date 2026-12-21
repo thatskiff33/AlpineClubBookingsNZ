@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { PRE_PUSH_REMINDER, changedSourceFiles, defaultStateDir, roleFromArgv, runHook } from "./dispatch.mjs";
 import { REPOSITORY_SLUG } from "../lib/repository.mjs";
 import { BASH_RULES, FORBIDDEN_EFFORT, IMPLEMENTOR_ROLE, PERMISSION_DENY_RULES, findViolation } from "./rules.mjs";
-import { isUnreadable, isUnreadableScript, simpleCommands } from "./shell-commands.mjs";
+import { isUnreadable, isUnreadableScript, MAX_DEPTH, simpleCommands, UNREADABLE_TEXT } from "./shell-commands.mjs";
 
 const ROOT = process.cwd();
 const DISPATCH = path.join(ROOT, "scripts/agent-hooks/dispatch.mjs");
@@ -802,6 +802,12 @@ describe("a command inside shell text the splitter used to lose (ALP-1046)", () 
     expect(ruleFor(command)).toBe("download-runner");
   });
 
+  it("reads a c that is an option's value as that value, not shell mode", () => {
+    // `-Fc` filters on `c`: the quoted words are one program name.
+    expect(simpleCommands("pnpm -Fc exec 'vitest run'")).toEqual([["vitest run"]]);
+    expect(simpleCommands("pnpm -rc exec 'vitest run'")).toEqual([["vitest", "run"]]);
+  });
+
   it("refuses a pnpm shell-mode script the shell fills in", () => {
     expect(ruleFor('pnpm -c exec "$x"')).toBe("unreadable-shell-script");
     // Without shell mode the word is one program name, which no rule reads.
@@ -886,6 +892,16 @@ describe("a script the shell fills in is refused, since the hook cannot read it 
     expect(violation.reason).toContain("Write the command out directly");
     expect(violation.reason).toContain(`bash -c 'ls "$1"' _ "$DIR"`);
     expect(violation.reason).toContain("`pnpm -c exec`");
+  });
+});
+
+describe("the reasons that name what the hook cannot read (ALP-1046)", () => {
+  it.each(["unreadable-shell-script", "force-push", "squash-or-rebase-merge"])("%s names every unreadable kind of text from one list", (id) => {
+    expect(BASH_RULES.find((rule) => rule.id === id).reason).toContain(UNREADABLE_TEXT);
+  });
+
+  it.each(["unreadable-shell-script", "unreadable-env-split"])("%s states the depth the splitter reads", (id) => {
+    expect(BASH_RULES.find((rule) => rule.id === id).reason).toContain(`more than ${MAX_DEPTH} deep`);
   });
 });
 
