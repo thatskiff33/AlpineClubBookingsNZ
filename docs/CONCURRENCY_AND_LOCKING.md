@@ -5715,7 +5715,7 @@ outside any other transaction, so it composes with nothing.
 **ALP-1051 adds a read before the primary handler's automatic refund.**
 `lateCaptureSliceFitsFreeCash` (`src/lib/late-capture-free-cash.ts`) takes `lock(1)`,
 then the booking's Payment row, and reads what the capture's own charge has free of
-other open card refund rows (`readCardPlanHeldBack`, `INV-PAY-150`): the treasurer
+other open card refund rows (`readCardPlanHeldBack`, `INV-PAY-178`): the treasurer
 approval plan's order and reading. Read-only, no new key, no provider call inside;
 the send follows outside it. Where the slice does not fit, nothing is sent and the
 capture is held through the hold above (`INV-LOCK-001`, `INV-LOCK-002`,

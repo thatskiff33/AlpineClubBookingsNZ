@@ -80,7 +80,7 @@ export async function refundLateCaptureFromOwnCharge(params: {
   if (slice.amountCents > 0 && !(await lateCaptureSliceFitsFreeCash(params.paymentId, slice))) {
     logger.warn(
       { bookingId: params.bookingId, paymentIntentId: params.paymentIntentId, slice },
-      "Late capture's automatic refund not sent: another open card refund still owes part of its charge (ALP-1051, INV-PAY-150)",
+      "Late capture's automatic refund not sent: another open card refund still owes part of its charge (ALP-1051, INV-PAY-178)",
     );
     return { refunds: [], reservationRefused: false, disputeRefused: false, heldBackRefused: true, audit: { refundedNowCents: 0 } };
   }

@@ -117,7 +117,7 @@ export async function holdLateCaptureForTreasurerIfRequired(
     afterReservationRefused?: boolean;
     /** #4911 (`INV-PAY-154`): the cardholder disputes the capture, so the refund chokepoint refused it; held whatever the setting. */
     afterDisputeRefused?: boolean;
-    /** ALP-1051 (`INV-PAY-150`): another open card refund still owes part of the capture's charge; held whatever the setting. */
+    /** ALP-1051 (`INV-PAY-178`): another open card refund still owes part of the capture's charge; held whatever the setting. */
     afterHeldBackRefused?: boolean;
   } = {},
 ): Promise<boolean> {
@@ -266,7 +266,7 @@ export async function holdLateCaptureDisputeRefused(capture: HeldLateCapture): P
 }
 
 /**
- * ALP-1051 (`INV-PAY-150`): the automatic refund of a late capture part of whose charge another open card refund
+ * ALP-1051 (`INV-PAY-178`): the automatic refund of a late capture part of whose charge another open card refund
  * still owes was not sent (`lateCaptureSliceFitsFreeCash`): planned over those cents it is the same money asked for
  * twice. Held for a treasurer, whatever the setting, never re-thrown: a redelivery would meet the same rows.
  */

@@ -4,7 +4,7 @@ import { lockPaymentForRefundedTotal, planCardRefundFromLedger, type RefundAlloc
 import { prisma } from "@/lib/prisma";
 
 /**
- * ALP-1051 (`INV-PAY-150`, `INV-SSOT`): whether the slice fits in what the capture's own charge has FREE - past what
+ * ALP-1051 (`INV-PAY-178`, `INV-PAY-150`, `INV-SSOT`): whether the slice fits in what the capture's own charge has FREE - past what
  * another door's open card refund row (an edit review's, an appeal's) or a live superseded refund still owes there
  * (`readCardPlanHeldBack`), planned by the card planner (`planCardRefundFromLedger`). Read under `lock(1)` then the
  * booking's Payment row, the order and reading of the treasurer's approval (`planLateCaptureApprovalRefund`); no new

@@ -75,7 +75,7 @@ export interface CancellationEventSnapshot {
    */
   cancelledBecause?: "capacity_race";
   /**
-   * ALP-1051 (`INV-PAY-106`): a capacity race's own intent, the one capture its decision covers
+   * ALP-1051 (`INV-PAY-178`): a capacity race's own intent, the one capture its decision covers
    * (`capacityRaceDecidedIntentId`). Absent on a member's cancel and on a race cancelled before ALP-1051.
    */
   paymentIntentId?: string;

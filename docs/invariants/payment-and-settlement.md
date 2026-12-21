@@ -5116,3 +5116,28 @@ One live answer per Stripe dashboard refund. Never by time and amount.
   `booking-status-banners-cash-cover.test.tsx`,
   `booking-detail-history-amount-owed.test.ts`, `payment-link.test.ts` and
   `amount-owed-one-home.test.ts`.
+
+## INV-PAY-178
+
+**Related: `INV-PAY-106`**, **`INV-PAY-135`**, **`INV-PAY-150`**.
+
+- **A capacity race's cancel decides its own capture only** (ALP-1051).
+  The race's `CANCELLED` snapshot names the intent it refunded
+  (`paymentIntentId`); `classifyCaptureOnCancelledBooking` reads that
+  decision for that capture alone (`capacityRaceDecidedIntentId`). Another
+  capture on the booking, such as a saved-card charge written captured
+  before its settle, is a late capture, never "settled by cancellation". A
+  race snapshot written before ALP-1051 names no intent and still decides
+  the whole booking.
+- **A late capture's automatic refund leaves cash another refund owes.**
+  Before the primary handler sends it, `lateCaptureSliceFitsFreeCash` plans
+  the slice on the capture's own charge past what other open card refund
+  rows and live superseded refunds still owe there (`readCardPlanHeldBack`,
+  `planCardRefundFromLedger`). If it does not fit, nothing is sent and the
+  capture is held for a treasurer whatever the club's setting
+  (`owedToAnotherRefundAutomaticRefund`), never redelivered.
+- The read takes `lock(1)`, then the Payment row, and writes nothing. No new
+  advisory key; the Stripe call stays outside it.
+- Pinned by `door-card-refund-attribution-more.realdb.test.ts`,
+  `cancellation-settled-money.test.ts` and
+  `late-capture-own-charge-refund-dispute.test.ts`.

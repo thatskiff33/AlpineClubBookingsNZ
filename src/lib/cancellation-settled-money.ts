@@ -284,7 +284,7 @@ export function classifyCaptureOnCancelledBooking(
 }
 
 /**
- * ALP-1051 (`INV-PAY-106`, `INV-PAY-135`): the intent a capacity race's decision covers, or null. The race plans its
+ * ALP-1051 (`INV-PAY-178`): the intent a capacity race's decision covers, or null. The race plans its
  * refund on the capture it just took and no other (ALP-1047), and its snapshot keeps nothing (`retainedAmountCents`
  * 0), so it decides that capture alone: another capture on the booking - a saved-card charge written captured before
  * its settle - is money the race neither refunded nor kept, and its notice is a late capture. A race snapshot written

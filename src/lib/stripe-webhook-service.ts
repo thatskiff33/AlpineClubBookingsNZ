@@ -1606,7 +1606,7 @@ async function handleCancelledBookingPaymentSucceeded(
 
   // #4131 (`INV-PAY-106`): from the capture's OWN charge only, capped at what it holds.
   const { refunds, audit, reservationRefused, disputeRefused, heldBackRefused } = await refundLateCaptureFromOwnCharge({ format, bookingId: booking.id, paymentId: booking.payment.id, paymentIntentId: paymentIntent.id, amountCents: paymentIntent.amount });
-  // ALP-1051 (`INV-PAY-150`): another open card refund still owes part of the charge; held, never redelivered.
+  // ALP-1051 (`INV-PAY-178`): another open card refund still owes part of the charge; held, never redelivered.
   if (heldBackRefused) return holdLateCaptureOwedToAnotherRefund(lateCapture);
   // #4516: refused by the journal before Stripe was asked; held for a treasurer, never redelivered.
   if (reservationRefused) return holdLateCaptureReservationRefused(lateCapture);
