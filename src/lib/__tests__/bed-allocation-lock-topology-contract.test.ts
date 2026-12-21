@@ -99,6 +99,15 @@ function expectInOrder(text: string, tokens: readonly string[]): void {
   }
 }
 
+/** The claim transaction's callback body of one `booking-cancel.ts` branch function. */
+function cancellationClaim(cancelSource: string, name: string): string {
+  const body = functionBody(cancelSource, `async function ${name}(`);
+  const callback = "prisma.$transaction(async (tx) => ";
+  const start = body.indexOf(callback);
+  expect(start, `${name} opens no claim transaction`).toBeGreaterThanOrEqual(0);
+  return balancedFrom(body, start + callback.length, blankLiterals(body));
+}
+
 describe("bed allocation lock topology", () => {
   it.each([
     ["cancelUnpaidBooking", "updateMany"],
@@ -106,11 +115,7 @@ describe("bed allocation lock topology", () => {
     ["cancelUncapturedPaidBooking", "updateMany"],
     ["claimPaidCancellation", "update"],
   ])("%s locks before re-reading and claiming the booking", (name, write) => {
-    const body = functionBody(stripComments(source("src/lib/booking-cancel.ts")), `async function ${name}(`);
-    const callback = "prisma.$transaction(async (tx) => ";
-    const start = body.indexOf(callback);
-    expect(start).toBeGreaterThanOrEqual(0);
-    const claim = balancedFrom(body, start + callback.length, blankLiterals(body));
+    const claim = cancellationClaim(stripComments(source("src/lib/booking-cancel.ts")), name);
     const read = "tx.booking.findUnique(";
     expectInOrder(claim, [
       "pg_advisory_xact_lock(1)",
@@ -119,6 +124,42 @@ describe("bed allocation lock topology", () => {
       `tx.booking.${write}(`,
     ]);
     expect(claim.indexOf(read)).toBeGreaterThan(claim.indexOf("pg_advisory_xact_lock(1)"));
+  });
+
+  // #4927: the restore census below and `cancelled-booking-promo-release-census`
+  // read only the text of a claim's own transaction callback. The split moved
+  // part of the paid claim into same-file functions, so a lodge or member key
+  // added inside one would pass both unseen. So every same-file function a
+  // claim reaches inside its transaction takes no key of its own: the claim's
+  // callback stays the one place its keys are taken and ordered.
+  it.each([
+    ["cancelUnpaidBooking", ["cleanupPromoRedemption"]],
+    ["cancelPendingBooking", ["cleanupPromoRedemption"]],
+    ["cancelUncapturedPaidBooking", ["cleanupPromoRedemption"]],
+    [
+      "claimPaidCancellation",
+      ["cleanupPromoRedemption", "finalisePaidCancellationRefund", "freezePaidCancellationMoney", "readPaidCancellationDisposition", "writePaidCancellationRoute"],
+    ],
+  ] as const)("%s reaches no same-file function that takes a lock inside its claim", (name, known) => {
+    const text = stripComments(source("src/lib/booking-cancel.ts"));
+    const declared = new Set(Array.from(text.matchAll(/^(?:export )?(?:async )?function (\w+)\(/gm), (match) => match[1]));
+    // Unmasked on purpose: a name inside a string is read as a call, which can
+    // only widen the set that is checked.
+    const calledIn = (region: string) =>
+      Array.from(region.matchAll(/\b(\w+)\(/g), (match) => match[1]).filter((called) => declared.has(called));
+    const reached = new Set<string>();
+    const queue = calledIn(cancellationClaim(text, name));
+    for (let helper = queue.pop(); helper !== undefined; helper = queue.pop()) {
+      if (reached.has(helper)) continue;
+      reached.add(helper);
+      const helperBody = functionBody(text, `function ${helper}(`);
+      for (const lock of ["pg_advisory_xact_lock", "acquireLodgeCapacityLock(", "lockMemberCreditLedger"]) {
+        expect(helperBody, `${helper} takes ${lock} inside ${name}'s claim transaction`).not.toContain(lock);
+      }
+      queue.push(...calledIn(helperBody));
+    }
+    // Not vacuous: the functions the claim is known to hand its `tx` to are read.
+    expect(Array.from(reached)).toEqual(expect.arrayContaining([...known]));
   });
 
   it("uses immutable sorted lodge keys and one lodge-narrowed selector for approval row locks and update", () => {
