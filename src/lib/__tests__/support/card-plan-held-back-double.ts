@@ -24,7 +24,11 @@ export function supersededOnlyCardPlanHeldBack(original: CardPlanHeldBackModule)
     return original.cardPlanHeldBack({ superseded: sizedOn ?? await readSupersededCaptureHeldBack(db, paymentId), payment: null, charges: [] });
   };
   return {
-    ...original, readCardPlanHeldBack: vi.fn(read), readCardPlanHeldBackAsAdvice: vi.fn(read),
+    ...original,
+    readCardPlanHeldBack: vi.fn(read),
+    readCardPlanHeldBackAsAdvice: vi.fn<CardPlanHeldBackModule["readCardPlanHeldBackAsAdvice"]>(
+      (db, paymentId, sizedOn) => read(db, paymentId, sizedOn?.superseded),
+    ),
     // A hand-back's allocation (`readHandBackAllocationHeldBack`): the same answer for either kind of route.
     readHandBackAllocationHeldBack: vi.fn((db: Parameters<CardPlanHeldBackModule["readHandBackAllocationHeldBack"]>[0], paymentId: string) => read(db, paymentId)),
   };
