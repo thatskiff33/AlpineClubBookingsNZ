@@ -57,7 +57,7 @@ vi.mock("@/lib/prisma", () => ({
 vi.mock("@/lib/cancellation", () => ({
   loadCancellationPolicy: mocks.loadCancellationPolicy,
 }));
-vi.mock("@/lib/booking-cancel", () => ({
+vi.mock("@/lib/paid-cancel-capture-evidence", () => ({
   paymentEligibleForPaidCancelPath: mocks.paymentEligibleForPaidCancelPath,
 }));
 vi.mock("@/lib/organiser-child-refund", async (importOriginal) => ({

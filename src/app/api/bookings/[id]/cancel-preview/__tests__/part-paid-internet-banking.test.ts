@@ -59,7 +59,7 @@ vi.mock("@/lib/prisma", () => ({
 vi.mock("@/lib/cancellation", () => ({
   loadCancellationPolicy: mocks.loadCancellationPolicy,
 }));
-vi.mock("@/lib/booking-cancel", () => ({
+vi.mock("@/lib/paid-cancel-capture-evidence", () => ({
   paymentEligibleForPaidCancelPath: mocks.paymentEligibleForPaidCancelPath,
   // #3809 (F2): these payments never captured, so their credit comes back whole.
   queryPaymentCaptureEvidence: vi.fn().mockResolvedValue(false),

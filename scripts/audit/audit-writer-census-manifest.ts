@@ -1658,11 +1658,11 @@ export const AUDIT_WRITERS_WITHOUT_ENTITY_IDENTIFIER: Readonly<
 export const AUDIT_WRITER_WRAPPERS: Readonly<
   Record<string, { sink: string; category: string }>
 > = {
-  "src/lib/booking-cancel.ts::logBookingCancellationAudit#0": {
+  "src/lib/booking-cancel-audit.ts::logBookingCancellationAudit#0": {
     sink: "logAudit",
     category: "booking",
   },
-  "src/lib/booking-cancel.ts::logBookingCancellationAudit#1": {
+  "src/lib/booking-cancel-audit.ts::logBookingCancellationAudit#1": {
     sink: "logAudit",
     category: "booking",
   },

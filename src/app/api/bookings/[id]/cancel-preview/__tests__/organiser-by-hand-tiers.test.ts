@@ -51,7 +51,7 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 vi.mock("@/lib/cancellation", () => ({ loadCancellationPolicy: mocks.loadCancellationPolicy }));
-vi.mock("@/lib/booking-cancel", () => ({ paymentEligibleForPaidCancelPath: mocks.paymentEligibleForPaidCancelPath }));
+vi.mock("@/lib/paid-cancel-capture-evidence", () => ({ paymentEligibleForPaidCancelPath: mocks.paymentEligibleForPaidCancelPath }));
 vi.mock("@/lib/club-format-server", async () => {
   const { CLUB_FORMAT_TEST } = await import("@/lib/__tests__/support/club-format-fixture");
   return { clubFormatValues: async () => CLUB_FORMAT_TEST };

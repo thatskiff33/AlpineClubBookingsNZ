@@ -24,3 +24,12 @@ export interface CancelBookingResult {
   ownCardRefund?: { method: OwnCardRefundMethod; amountCents: number; byHandCents?: number; toCheckCents?: number };
   message: string;
 }
+
+/** `cancelBooking`'s answer: the result, or a refusal with its HTTP status (#4927 moved it here with the result). */
+export type CancelBookingResponse =
+  | { status: 401; error: string }
+  | { status: 403; error: string }
+  | { status: 404; error: string }
+  | { status: 400; error: string }
+  | { status: 409; error: string }
+  | { status: 200; data: CancelBookingResult };

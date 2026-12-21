@@ -28,6 +28,9 @@ vi.mock("@/lib/session-guards", () => ({ requireActiveSessionUser: h.requireActi
 vi.mock("@/lib/booking-cancel", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/booking-cancel")),
   cancelBooking: h.cancelBooking,
+}));
+vi.mock("@/lib/paid-cancel-capture-evidence", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/paid-cancel-capture-evidence")),
   paymentEligibleForPaidCancelPath: vi.fn(async () => true),
 }));
 // The paid preview's money readers, stubbed so the test reaches the paid

@@ -55,7 +55,7 @@ vi.mock("@/lib/cancellation", async (importOriginal) => ({
   // All back, whenever: the card tier's refund is the whole $200.00.
   loadCancellationPolicy: async () => [{ daysBeforeStay: 0, refundPercentage: 100, fixedFeeCents: 0, creditRefundPercentage: 100, creditFixedFeeCents: 0 }],
 }));
-vi.mock("@/lib/booking-cancel", () => ({
+vi.mock("@/lib/paid-cancel-capture-evidence", () => ({
   paymentEligibleForPaidCancelPath: async () => true,
   queryPaymentCaptureEvidence: async () => true,
 }));

@@ -23,7 +23,7 @@ export interface CaptureEvidencePayment {
 }
 
 /**
- * The same capture evidence booking-cancel.ts `queryPaymentCaptureEvidence`
+ * The same capture evidence paid-cancel-capture-evidence.ts `queryPaymentCaptureEvidence`
  * (#1473/#1491) asks: ledger truth first — any PaymentTransaction row holding a
  * captured status — else the STRIPE-only refund mirror for pre-ledger rows, so
  * a never-captured IB payment whose mirror the inbound reconcile folded stays

@@ -47,7 +47,7 @@ vi.mock("@/lib/prisma", () => ({
 }));
 // The preview route reads ONE helper from the cancel service; mocking the module
 // keeps the service's provider imports (Stripe, Xero, email) out of this file.
-vi.mock("@/lib/booking-cancel", () => ({
+vi.mock("@/lib/paid-cancel-capture-evidence", () => ({
   paymentEligibleForPaidCancelPath: mocks.paymentEligibleForPaidCancelPath,
 }));
 vi.mock("@/lib/cancellation", () => ({

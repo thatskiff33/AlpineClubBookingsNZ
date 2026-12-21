@@ -1,8 +1,9 @@
 import { readOrganiserExtraState, effectiveOrganiserPaidChangeFeeCents, type OrganiserExtraState } from "@/lib/organiser-extra-state";
 import { reserveOrganiserExtraCancellation, bindOrganiserExtraRefundToHandBack } from "@/lib/organiser-extra-netting";
 import { prisma } from "./prisma";
-import { cancelPaymentIntentIfCancellableWithResult, cancelSetupIntentIfCancellable } from "./stripe";
-import { isPaymentIntentCancelConfirmed } from "@/lib/card-intent-retirement";
+import { cancelSetupIntentIfCancellable } from "./stripe";
+import { cancelOutstandingPaymentIntents } from "@/lib/booking-cancel-payment-intents";
+import { logBookingCancellationAudit } from "@/lib/booking-cancel-audit";
 import {
   cancelSupersededAdditionalIntentsNow,
   failOutstandingAdditionalAskInClaim,
@@ -12,7 +13,6 @@ import {
 import { isXeroConnected } from "./xero-token-store";
 import { daysUntilDate, getRefundTier, loadCancellationPolicy } from "./cancellation";
 import { sendAdminManualRefundTaskAlert, sendBookingCancelledEmail } from "./email";
-import { logAudit } from "./audit";
 import { closeRefundRowRecordingEvent, recordBookingEvent } from "./booking-events";
 import { cancelCardRefundEventReason } from "@/lib/cancel-card-refund-event-reason";
 import { bookingCancelRefundStripeKeyPrefix } from "@/lib/card-refund-stripe-key-prefix";
@@ -59,7 +59,6 @@ import {
   applyLocalRefundAllocation,
   foldIntoTransactionRefundedAmount,
   lockPaymentForRefundedTotal,
-  markPaymentIntentTransactionFailed,
   planStripeRefundAllocation,
   refundPaymentTransactions,
   PartialRefundError,
@@ -111,7 +110,7 @@ import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
 import { CAPTURED_TRANSACTION_STATUS_LIST, ownCardRefundMade } from "@/lib/payment-transaction-status";
 import type { RefundAttempt } from "@/lib/refused-card-refund-retry";
 import { inlineCardRefundFailure, settlePrePersistedCardRefundRow } from "@/lib/pre-persisted-refund-settle";
-import { paymentShowsCaptureEvidence } from "@/lib/booking-payment-state";
+import { paymentEligibleForPaidCancelPath, queryPaymentCaptureEvidence } from "@/lib/paid-cancel-capture-evidence";
 
 // #3497: the cancellable sets live in `booking-cancel-eligibility.ts`, a leaf
 // module the member-facing doors also read — one home, no copy.
@@ -141,7 +140,7 @@ import {
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { CANCEL_REFUND_REFUSED_MESSAGE, CancelRefundRefusedError } from "@/lib/booking-cancel-refund-refusal";
 import { appendReturnedCreditSentence } from "@/lib/booking-cancel-credit-sentence";
-import type { CancelBookingResult } from "@/lib/booking-cancel-result";
+import type { CancelBookingResponse } from "@/lib/booking-cancel-result";
 import { bookingNoCardRefundAtRaiseContext } from "@/lib/hand-back-no-card-refund-at-raise";
 
 // The no-payment / holding statuses the shared cancel path may flip straight to
@@ -169,14 +168,6 @@ async function reconcileCancelledBookingBedAllocations(
     },
   });
 }
-
-type CancelBookingResponse =
-  | { status: 401; error: string }
-  | { status: 403; error: string }
-  | { status: 404; error: string }
-  | { status: 400; error: string }
-  | { status: 409; error: string }
-  | { status: 200; data: CancelBookingResult };
 
 /**
  * #4316 review round 4: the 409 a cancel answers when a payment was recorded on
@@ -281,22 +272,17 @@ export async function cancelBooking(
       ? true
       : options.notifyMember !== false;
   const yearEndMonth = await clubFinancialYearEndMonth(); // #5604: once, before any transaction, for every step
-  const result = await performBookingCancellation(
-    yearEndMonth, bookingId,
-    sessionUserId,
-    sessionUserRole,
-    ipAddress,
-    format,
-    refundMethod,
-    options.suppressCustomerNotification ?? false,
-    options.hasBookingsEditAccess ?? false,
-    options.requireRequestHold ?? false,
+  const result = await performBookingCancellation({
+    yearEndMonth, bookingId, sessionUserId, sessionUserRole, ipAddress, format, refundMethod,
+    suppressCustomerNotification: options.suppressCustomerNotification ?? false,
+    hasBookingsEditAccess: options.hasBookingsEditAccess ?? false,
+    requireRequestHold: options.requireRequestHold ?? false,
     notifyMember,
-    options.enforceStartedStayBlock ?? false,
-    options.hostingCoverageOverride ?? null,
-    options.enforceMemberCancelDoor ?? false,
-    options.refuseRefund ?? false
-  );
+    enforceStartedStayBlock: options.enforceStartedStayBlock ?? false,
+    hostingCoverageOverride: options.hostingCoverageOverride ?? null,
+    enforceMemberCancelDoor: options.enforceMemberCancelDoor ?? false,
+    refuseRefund: options.refuseRefund ?? false,
+  });
 
   if (result.status === 200) {
     await cancelLinkedProvisionalChildBookings(
@@ -490,36 +476,8 @@ async function cancelLinkedProvisionalChildBookings(
   }
 }
 
-async function performBookingCancellation(
-  yearEndMonth: number, bookingId: string, // #5604: the month cancelBooking resolved first
-  sessionUserId: string,
-  sessionUserRole: string,
-  ipAddress: string,
-  format: ClubFormat,
-  refundMethod: CancelRefundMethod = "card",
-  suppressCustomerNotification = false,
-  hasBookingsEditAccess = false,
-  requireRequestHold = false,
-  // Issue #1705: already resolved by cancelBooking (forced true for non-admin
-  // actors), so every branch below can honour it directly.
-  notifyMember = true,
-  // #2029: self-service started-stay block (the guard is in loadAndCheckCancellation). Default false
-  // so every internal/admin caller is unaffected.
-  enforceStartedStayBlock = false,
-  // #2576 §7: the officer's explicit confirmation and reason, or null. Null on
-  // every internal caller, which is correct: they are §8 system changes and are
-  // never asked to confirm anything.
-  hostingCoverageOverride: HostingCoverageOverrideInput | null = null,
-  // #3497: the member-door status guard (in loadAndCheckCancellation). Default false so
-  // every internal/officer caller is unaffected.
-  enforceMemberCancelDoor = false,
-  refuseRefund = false // #5005: see booking-cancel-refund-refusal.ts
-): Promise<CancelBookingResponse> {
-  const ctx = await loadAndCheckCancellation({
-    yearEndMonth, bookingId, sessionUserId, sessionUserRole, ipAddress, format, refundMethod,
-    suppressCustomerNotification, hasBookingsEditAccess, requireRequestHold, notifyMember,
-    enforceStartedStayBlock, hostingCoverageOverride, enforceMemberCancelDoor, refuseRefund,
-  });
+async function performBookingCancellation(input: CancellationInput): Promise<CancelBookingResponse> {
+  const ctx = await loadAndCheckCancellation(input);
   if ("error" in ctx) return ctx;
   const { booking } = ctx;
   // Bookings awaiting admin review have no payment yet; same no-payment
@@ -562,8 +520,9 @@ async function performBookingCancellation(
   return settleNoRefund({ ctx, claim });
 }
 
+/** What `cancelBooking` resolved and hands the cancellation door: every option is explicit here. */
 type CancellationInput = {
-  yearEndMonth: number;
+  yearEndMonth: number; // #5604: the month cancelBooking resolved first
   bookingId: string;
   sessionUserId: string;
   sessionUserRole: string;
@@ -573,11 +532,17 @@ type CancellationInput = {
   suppressCustomerNotification: boolean;
   hasBookingsEditAccess: boolean;
   requireRequestHold: boolean;
+  // Issue #1705: already resolved by cancelBooking (forced true for non-admin
+  // actors), so every branch honours it directly.
   notifyMember: boolean;
+  // #2029: self-service started-stay block (the guard is in loadAndCheckCancellation).
   enforceStartedStayBlock: boolean;
+  // #2576 §7: the officer's explicit confirmation and reason, or null. Null on
+  // every internal caller, which is correct: they are §8 system changes and are
+  // never asked to confirm anything.
   hostingCoverageOverride: HostingCoverageOverrideInput | null;
-  enforceMemberCancelDoor: boolean;
-  refuseRefund: boolean;
+  enforceMemberCancelDoor: boolean; // #3497: the member-door status guard (in loadAndCheckCancellation)
+  refuseRefund: boolean; // #5005: see booking-cancel-refund-refusal.ts
 };
 
 type CancellationContext = CancellationInput & {
@@ -2844,237 +2809,6 @@ function settleNoRefund({ ctx, claim }: { ctx: CancellationContext; claim: PaidC
         : "Booking cancelled. No refund applicable per cancellation policy.",
     },
   };
-}
-
-type CancellationAuditBooking = {
-  // #3369: NULL for an organisation-owned booking, and that flows straight
-  // through to the audit row's `subjectMemberId`. `INV-PRIV-019`: an audit
-  // subject stays a PERSON, so a school booking writes no subject member and
-  // the booking itself carries the identity through entityType/entityId.
-  memberId: string | null;
-  status: string;
-  checkIn: Date;
-  checkOut: Date;
-  // Pre-cancel exclusive whole-lodge hold state (#177). The cancellation audit
-  // funnel reads these from the pre-update snapshot so it can emit a
-  // `booking.exclusiveHold.released` entry when the terminal transition
-  // auto-released a hold. Optional: not every snapshot handed to this helper
-  // carries them (e.g. provisional child bookings never hold), and a bare
-  // `false`/undefined simply means "no hold to release".
-  wholeLodgeHold?: boolean | null;
-  wholeLodgeHoldAt?: Date | null;
-  wholeLodgeHoldByMemberId?: string | null;
-  payment?: {
-    id?: string | null;
-    status?: string | null;
-    amountCents?: number | null;
-    refundedAmountCents?: number | null;
-    changeFeeCents?: number | null;
-    creditAppliedCents?: number | null;
-  } | null;
-};
-
-function logBookingCancellationAudit({
-  booking,
-  bookingId,
-  sessionUserId,
-  details,
-  ipAddress,
-  metadata,
-}: {
-  booking: CancellationAuditBooking;
-  bookingId: string;
-  sessionUserId: string;
-  details: string;
-  ipAddress: string;
-  metadata?: Record<string, unknown>;
-}) {
-  logAudit({
-    action: "booking.cancel",
-    memberId: sessionUserId,
-    targetId: bookingId,
-    subjectMemberId: bookingOwner(booking).memberId,
-    entityType: "Booking",
-    entityId: bookingId,
-    category: "booking",
-    severity: "critical",
-    outcome: "success",
-    summary: "Booking cancelled",
-    details,
-    metadata: {
-      statusBefore: booking.status,
-      checkIn: booking.checkIn.toISOString(),
-      checkOut: booking.checkOut.toISOString(),
-      paymentId: booking.payment?.id ?? null,
-      paymentStatus: booking.payment?.status ?? null,
-      paidAmountCents: booking.payment?.amountCents ?? null,
-      refundedAmountCents: booking.payment?.refundedAmountCents ?? null,
-      creditAppliedCents: booking.payment?.creditAppliedCents ?? null,
-      ...metadata,
-    },
-    ipAddress,
-  });
-
-  // Exclusive whole-lodge hold auto-release (ADR-001, issue #177). Terminal
-  // transitions spread RELEASE_WHOLE_LODGE_HOLD_UPDATE, clearing the hold in the
-  // same update as the status flip. When the pre-cancel snapshot shows a hold
-  // was actually present, record a distinct `booking.exclusiveHold.released`
-  // entry (sibling to `booking.exclusiveHold.set`/`.cleared` on the admin route)
-  // so the trail says the cancel released it — not that an officer cleared it —
-  // and a later reinstatement cannot be mistaken for a still-armed hold. This is
-  // the audited half of the release; the cron/group-cancel bulk transitions
-  // clear the field best-effort without this context (see the fragment's doc).
-  if (booking.wholeLodgeHold) {
-    logAudit({
-      action: "booking.exclusiveHold.released",
-      memberId: sessionUserId,
-      targetId: bookingId,
-      subjectMemberId: bookingOwner(booking).memberId,
-      entityType: "Booking",
-      entityId: bookingId,
-      category: "booking",
-      severity: "important",
-      outcome: "success",
-      summary: "Exclusive whole-lodge hold auto-released on cancellation",
-      details:
-        "A booking carrying an exclusive whole-lodge hold reached a terminal state; the hold was auto-released so the cancelled booking cannot re-arm it if reinstated.",
-      metadata: {
-        statusBefore: booking.status,
-        previouslyHeldAt: booking.wholeLodgeHoldAt?.toISOString() ?? null,
-        previouslyHeldByMemberId: booking.wholeLodgeHoldByMemberId ?? null,
-      },
-      ipAddress,
-    });
-  }
-}
-
-// #1491: paid-cancel-path eligibility, shared with the cancel-preview route
-// so the preview can never contradict the executed money outcome. A
-// PARTIALLY_REFUNDED payment is eligible only on LEDGER evidence (a captured
-// transaction row) — never the mirror fallback below — because the paid
-// path's refund executors allocate against ledger rows: a mirror-only legacy
-// payment would claim and then throw (credit method) or plan zero slices
-// (card method). Mirror-only rows stay in the preserve branch (#1473).
-//
-// #3653 (`INV-PAY-114`): it takes the BOOKING, not the payment, because one
-// population's captured value lives in no transaction row. A joiner's booking
-// the organiser paid for by card has a mirror the settle path wrote from the
-// group's combined payment, and the organiser child refund executor writes its
-// refunds straight onto that mirror. After a reduction it is
-// PARTIALLY_REFUNDED with no ledger row at all, and the remaining money is
-// real: it sits in the organiser's payment. Such a child is captured for this
-// gate; the paid path then refunds through `organiserChildCancelBasis`, which
-// sizes from the organiser's payment and plans nothing when it holds nothing.
-export async function paymentEligibleForPaidCancelPath(
-  booking: {
-    organiserSettled: boolean;
-    parentBookingId: string | null;
-    payment: { id: string; status: string; source: string; refundedAmountCents: number } | null | undefined;
-  },
-  db: Prisma.TransactionClient | typeof prisma = prisma
-) {
-  const payment = booking.payment;
-  if (!payment) {
-    return false;
-  }
-  if (payment.status === "SUCCEEDED") {
-    return true;
-  }
-  if (payment.status !== "PARTIALLY_REFUNDED") {
-    return false;
-  }
-  if (paidByOrganiserCard({ ...booking, payment })) {
-    return true;
-  }
-  const capturedTransaction = await db.paymentTransaction.findFirst({
-    where: {
-      paymentId: payment.id,
-      status: {
-        in: [...CAPTURED_TRANSACTION_STATUS_LIST],
-      },
-    },
-    select: { id: true },
-  });
-  // The one capture-evidence entry point, less the pre-ledger STRIPE mirror this gate never trusts. #3949 H1: it reads an
-  // IB organiser child's mirror (PARTIALLY_REFUNDED by a paid-back hand-back, no ledger row) as captured, never FAILED.
-  return paymentShowsCaptureEvidence(payment, Boolean(capturedTransaction), booking, { preLedgerStripeMirror: false });
-}
-
-// #1473/#1491: capture evidence for cancel-time decisions, QUERIED from the
-// ledger on `db` (`paymentHasCaptureEvidence` in payment-capture-evidence.ts
-// answers synchronously from loaded rows). Ledger truth first, because the
-// aggregate mirror lies both ways (the invoice-side fold on never-captured IB
-// payments; the pre-#1473 cancel flow flattening captured statuses to FAILED),
-// then the pre-ledger STRIPE mirror; the combination is `paymentShowsCaptureEvidence`.
-export async function queryPaymentCaptureEvidence(
-  booking: {
-    organiserSettled: boolean;
-    parentBookingId: string | null;
-    payment: { id: string; source: string; status: string; refundedAmountCents: number };
-  },
-  db: Prisma.TransactionClient | typeof prisma = prisma
-) {
-  const { payment } = booking;
-  const capturedTransaction = await db.paymentTransaction.findFirst({
-    where: {
-      paymentId: payment.id,
-      status: {
-        in: [...CAPTURED_TRANSACTION_STATUS_LIST],
-      },
-    },
-    select: { id: true },
-  });
-  return paymentShowsCaptureEvidence(payment, Boolean(capturedTransaction), booking); // #3949: an IB organiser child's mirror counts
-}
-
-async function cancelOutstandingPaymentIntents({
-  primaryPaymentIntentId,
-  additionalPaymentIntentId,
-  cancelPrimary,
-  cancelAdditional,
-}: {
-  primaryPaymentIntentId?: string | null;
-  additionalPaymentIntentId?: string | null;
-  cancelPrimary: boolean;
-  cancelAdditional: boolean;
-}) {
-  const paymentIntentIds = new Set<string>();
-
-  if (cancelPrimary && primaryPaymentIntentId) {
-    paymentIntentIds.add(primaryPaymentIntentId);
-  }
-
-  if (cancelAdditional && additionalPaymentIntentId) {
-    paymentIntentIds.add(additionalPaymentIntentId);
-  }
-
-  for (const paymentIntentId of paymentIntentIds) {
-    try {
-      // #3638: the local row is marked FAILED only when Stripe confirms the
-      // intent is dead. An intent Stripe will not cancel has usually just
-      // succeeded with the webhook still in flight; writing FAILED over it
-      // was a lie the webhook then had to overwrite (booking-delete refuses
-      // the same write for the same reason). The row is left for the
-      // webhook's cancelled-booking late-capture handler, which records the
-      // capture and refunds it in full.
-      const result =
-        await cancelPaymentIntentIfCancellableWithResult(paymentIntentId);
-      if (isPaymentIntentCancelConfirmed(result)) {
-        await markPaymentIntentTransactionFailed({ paymentIntentId });
-      } else {
-        logger.warn(
-          { paymentIntentId, status: result.paymentIntent.status },
-          "Cancelled booking: Stripe would not cancel the PaymentIntent, so its row is left for the late-capture handler (#3638)"
-        );
-      }
-    } catch (err) {
-      logger.error(
-        { err, paymentIntentId },
-        "Failed to cancel Stripe PaymentIntent for cancelled booking"
-      );
-      throw err;
-    }
-  }
 }
 
 /**
