@@ -20,10 +20,11 @@
 //    `case`, a status list's `.includes` or a `Set`'s `.has`) whose 403 branch
 //    does not start by handing that reply to a shared helper, or its body to
 //    `wordedForbiddenRefusal`, whose `null` (a bare 403) the file then answers
-//    in its own words. The helper's answer may be thrown, returned, kept and
-//    read, or passed on (`setError(saveErrorMessage(await
-//    saveRefusalFromResponse(res, copy), copy))`), not thrown away, left
-//    unread or only logged;
+//    in its own words. The helper's answer may be thrown, returned, kept in a
+//    constant that is read, or passed on (`setError(saveErrorMessage(await
+//    saveRefusalFromResponse(res, copy), copy))`). One called and dropped,
+//    kept and never read, or handed straight to `console` is not delegation.
+//    What a kept answer is then read for is not checked;
 //  - `reason`: `ADMIN_FORBIDDEN_SAVE_REASON` named anywhere but its own
 //    definition, an import or a prop's default; a write outside the hook words
 //    its failure with `saveErrorMessage`;
