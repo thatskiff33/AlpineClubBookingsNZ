@@ -99,7 +99,8 @@ function seed(payment: Record<string, unknown>, transactions: Array<typeof CARD 
     checkIn: new Date("2026-08-01T00:00:00.000Z"),
     payment: { ...row, manualRefundTasks: [] },
   });
-  mocks.paymentFindUnique.mockResolvedValue({ ...row, transactions });
+  // ALP-1033: no open card refund row on these payments (`cancel-card-refund-shortfall-preview.test.ts` has those).
+  mocks.paymentFindUnique.mockResolvedValue({ ...row, transactions, recoveryOperations: [], refunds: [] });
   mocks.paymentTransactionFindMany.mockResolvedValue(transactions);
 }
 
@@ -136,7 +137,8 @@ describe("the cancel preview's card line (#4119)", () => {
     expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "RepeatableRead" });
     expect(mocks.executeRaw).toHaveBeenCalledTimes(1);
     expect(String((mocks.executeRaw.mock.calls[0] as unknown[])[0])).toContain("SET TRANSACTION READ ONLY");
-    expect(mocks.paymentFindUnique).toHaveBeenCalledTimes(1);
+    // Both on the snapshot's client: the ledger, then (ALP-1033) the open card refund rows through their one read.
+    expect(mocks.paymentFindUnique).toHaveBeenCalledTimes(2);
   });
 
   it("says nothing more when the card carries the whole refund", async () => {

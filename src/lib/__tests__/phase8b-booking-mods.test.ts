@@ -47,6 +47,9 @@ vi.mock("@/lib/booking-ledger-modification-sync", () => ({
 }));
 // #5061 follow-up: no capture here is disputed; the edit's hold is proved in
 // `stripe-dispute-edit.realdb.test.ts`.
+// ALP-1033: no open card refund row owes a charge of these payments; the card plan's hold-back is the superseded one alone.
+vi.mock("@/lib/card-plan-held-back", async (importOriginal) =>
+  (await import("./support/card-plan-held-back-double")).supersededOnlyCardPlanHeldBack(await importOriginal()));
 vi.mock("@/lib/stripe-dispute-hold", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/stripe-dispute-hold")),
   paymentDisputedCaptureCents: async () => ({ cents: 0, disputes: [] }),

@@ -498,6 +498,10 @@ vi.mock("@/lib/superseded-capture-hold-back", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/superseded-capture-hold-back")),
   readSupersededCaptureHeldBack: (...args: unknown[]) => mockReadSupersededCaptureHeldBack(...args),
 }));
+// ALP-1033: a door's card plan (the edit's reserve) reads the superseded hold-back alone here; the runner's own
+// composition (`cardPlanHeldBack` over `readOpenCardRefundDebt`) stays real.
+vi.mock("@/lib/card-plan-held-back", async (importOriginal) =>
+  (await import("./support/card-plan-held-back-double")).supersededOnlyCardPlanHeldBack(await importOriginal()));
 // #4316: what the shared retirement routine writes when a replay's booking ended mid-mint.
 const mock4316 = vi.hoisted(() => ({ paymentUpdate: vi.fn(), transactionFindFirst: vi.fn(), markFailed: vi.fn() }));
 // #3567: when the club format last changed, for the stale-queue alert.
@@ -2738,7 +2742,7 @@ describe("payment recovery worker", () => {
     expect(result.failed + result.retried).toBe(1);
     expect(mockRefundPaymentTransactions).not.toHaveBeenCalled();
     const written = JSON.stringify([...mockPaymentRecoveryUpdate.mock.calls, ...mockPaymentRecoveryUpdateMany.mock.calls]);
-    expect(written).toContain("A live superseded capture still owns part of this refund; retry before planning");
+    expect(written).toContain("A live superseded capture or an open card refund still owns part of this refund; retry before planning");
     expect(written).not.toContain("allocationPlan");
   });
 
@@ -2824,7 +2828,7 @@ describe("payment recovery worker", () => {
     expect(result.failed + result.retried).toBe(1);
     expect(mockRefundPaymentTransactions).not.toHaveBeenCalled();
     const written = JSON.stringify([...mockPaymentRecoveryUpdate.mock.calls, ...mockPaymentRecoveryUpdateMany.mock.calls]);
-    expect(written).toContain("A live superseded capture still owns part of this refund; retry before planning");
+    expect(written).toContain("A live superseded capture or an open card refund still owns part of this refund; retry before planning");
     expect(written).not.toContain("allocationPlan");
   });
 

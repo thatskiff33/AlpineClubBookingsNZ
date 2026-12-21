@@ -176,6 +176,9 @@ vi.mock("@/lib/logger", () => ({
 vi.mock("@/lib/superseded-capture-hold-back", () => ({
   readSupersededCaptureHeldBack: vi.fn(async () => ({ byTransaction: new Map(), totalCents: 0 })),
 }));
+// ALP-1033: no open card refund row owes a charge of these payments; the card plan's hold-back is the superseded one alone.
+vi.mock("@/lib/card-plan-held-back", async (importOriginal) =>
+  (await import("./support/card-plan-held-back-double")).supersededOnlyCardPlanHeldBack(await importOriginal()));
 
 vi.mock("@/lib/payment-transactions", () => ({
   PartialRefundError: class PartialRefundError extends Error {

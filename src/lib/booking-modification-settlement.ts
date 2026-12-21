@@ -53,6 +53,7 @@ import {
   upsertPaymentIntentTransaction,
 } from "@/lib/payment-transactions";
 import { readCardPlanHeldBack } from "@/lib/card-plan-held-back";
+import { GlobalLockNotHeldError } from "@/lib/global-lock-held";
 import {
   createPaymentIntent,
   findOrCreateCustomer,
@@ -193,8 +194,9 @@ async function reserveBookingModificationCardRefund(
     if (planned.plannedAmountCents < pendingRefundAmountCents) throw new Error(STRIPE_REFUND_EXCEEDS_CAPTURED_MESSAGE);
     plan = planned.slices;
   } catch (err) {
-    // A database error must abort the edit, rather than continue an aborted transaction.
-    if (err instanceof Prisma.PrismaClientKnownRequestError || err instanceof Prisma.PrismaClientUnknownRequestError) throw err;
+    // A database error must abort the edit, rather than continue an aborted transaction. ALP-1033: so must a
+    // hold-back read refused for want of lock(1) (`INV-LOCK-001`): a caller's fault, not a plan to save unplanned.
+    if (err instanceof Prisma.PrismaClientKnownRequestError || err instanceof Prisma.PrismaClientUnknownRequestError || err instanceof GlobalLockNotHeldError) throw err;
     logger.error({ err, bookingId, paymentId }, "Could not plan the edit's card refund; reserving the whole debt (#4992)");
   }
   // #5212 (`INV-PAY-160`): any failure rolls the edit back, a payment with no

@@ -1,0 +1,24 @@
+import { vi } from "vitest";
+
+type CardPlanHeldBackModule = typeof import("@/lib/card-plan-held-back");
+
+/**
+ * ALP-1033: a card plan's hold-back (`readCardPlanHeldBack`) for a suite whose
+ * payments have no open card refund row. It answers with the superseded-capture
+ * hold-back the suite already serves (`readSupersededCaptureHeldBack`, the
+ * suite's own double or the real read) and nothing owed beside it, without the
+ * lock(1) check or the reads of the card refund rows and charges a tx double
+ * does not serve. The real read is proven in `card-plan-held-back.test.ts`,
+ * `refund-request-hand-back.test.ts` and, against PostgreSQL, in
+ * `door-card-refund-owed-cash-plan.realdb.test.ts`.
+ *
+ *   vi.mock("@/lib/card-plan-held-back", async (importOriginal) =>
+ *     (await import("./support/card-plan-held-back-double")).supersededOnlyCardPlanHeldBack(await importOriginal()));
+ */
+export function supersededOnlyCardPlanHeldBack(original: CardPlanHeldBackModule): CardPlanHeldBackModule {
+  const read: CardPlanHeldBackModule["readCardPlanHeldBackAsAdvice"] = async (db, paymentId) => {
+    const { readSupersededCaptureHeldBack } = await import("@/lib/superseded-capture-hold-back");
+    return original.cardPlanHeldBack({ superseded: await readSupersededCaptureHeldBack(db, paymentId), payment: null, charges: [] });
+  };
+  return { ...original, readCardPlanHeldBack: vi.fn(read), readCardPlanHeldBackAsAdvice: vi.fn(read) };
+}

@@ -412,9 +412,13 @@ describe("the refund appeal ceiling (INV-PAY-118)", () => {
     const queryRaw = vi.fn(async () => [{ held: true }]);
     const store = { ...selectingStore({ refundedAmountCents: 1000, recoveryOperations: [owingOperation] }), $queryRaw: queryRaw, paymentTransaction: { findMany } };
     heldBack.byTransaction = new Map([["txn-2", 1500]]);
+    heldBack.cents = 1500;
     try {
       const held = await readCardPlanHeldBack(store as never, payment.id);
-      expect(Object.fromEntries(held)).toEqual({ "txn-1": 2500, "txn-2": 1500 });
+      expect(Object.fromEntries(held.byTransaction)).toEqual({ "txn-1": 2500, "txn-2": 1500 });
+      // ALP-1033: beside the plan's map, the superseded part alone and what the open rows hold beyond it.
+      expect(held.superseded).toMatchObject({ totalCents: 1500 });
+      expect(held.owedHeldCents).toBe(2500);
       // Every part read here, after the lock(1) check: the superseded part, then the charges of this payment only.
       expect(heldBack.read).toHaveBeenCalledWith(store, payment.id);
       expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { paymentId: payment.id } }));
@@ -425,6 +429,7 @@ describe("the refund appeal ceiling (INV-PAY-118)", () => {
       expect(lockCheckedAt).toBeLessThan(findMany.mock.invocationCallOrder[0]!);
     } finally {
       heldBack.byTransaction = new Map();
+      heldBack.cents = 0;
     }
     // The ceiling's figure is unchanged: it already nets the owed card refund once.
     await expect(approvalCeilingCents(store as never, payment)).resolves.toBe(4000);
