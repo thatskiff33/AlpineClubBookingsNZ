@@ -385,14 +385,20 @@ function responseOf(body: ts.Expression, local: Bindings) {
  */
 function checksPayload(node: ts.CallExpression, body: ts.Expression, local: Bindings, receiver?: string) {
   const helper = ts.findAncestor(node, ts.isFunctionLike);
-  if (!receiver || !helper?.parameters.some(parameter => parameter.name.getText() === receiver)) return false;
-  // A named helper only ever called directly: a callback (`.then(onReply)`)
-  // runs on the reply as fetched, not after a caller's check.
+  const position = helper?.parameters.findIndex(parameter => parameter.name.getText() === receiver) ?? -1;
+  if (!helper || position < 0) return false;
+  // A named helper only ever called directly, each time after the caller has
+  // turned a failed reply away: a callback (`.then(onReply)`) runs on the
+  // reply as fetched.
   const declared = ts.isFunctionDeclaration(helper) ? helper.name :
     ts.isVariableDeclaration(helper.parent) && ts.isIdentifier(helper.parent.name) ? helper.parent.name : undefined;
   if (!declared) return false;
   const uses = reads(declared, local.checker);
-  if (!uses.length || !uses.every(use => ts.isCallExpression(use.parent) && use.parent.expression === use)) return false;
+  if (!uses.length || !uses.every(use => {
+    const call = use.parent;
+    const reply = ts.isCallExpression(call) && call.expression === use ? call.arguments[position] : undefined;
+    return !!reply && failurePath(call, local, syntax(reply)) === "excluded";
+  })) return false;
   const guard = ts.findAncestor(node, ts.isIfStatement);
   if (!guard || !ts.isPrefixUnaryExpression(guard.expression)) return false;
   const { thenStatement } = guard;
