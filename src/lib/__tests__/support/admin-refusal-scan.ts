@@ -386,6 +386,8 @@ function responseOf(body: ts.Expression, local: Bindings) {
 function checksPayload(node: ts.CallExpression, body: ts.Expression, receiver?: string) {
   const helper = ts.findAncestor(node, ts.isFunctionLike);
   if (!receiver || !helper?.parameters.some(parameter => parameter.name.getText() === receiver)) return false;
+  // `.then((response) => …)` runs on the reply as fetched, not after a caller's check.
+  if (ts.isCallExpression(helper.parent) && helper.parent.arguments.some(argument => argument === helper)) return false;
   const guard = ts.findAncestor(node, ts.isIfStatement);
   if (!guard || !ts.isPrefixUnaryExpression(guard.expression)) return false;
   const { thenStatement } = guard;

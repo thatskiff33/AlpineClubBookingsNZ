@@ -162,6 +162,7 @@ describe("section-edit refusal census (#5347)", () => {
     ["generic", "const body = await res.json(); if (!body.ok) setError(apiErrorMessageFromBody(body, copy))"],
     ["generic", "if (!body.items) skip(); else setError(apiErrorMessageFromBody(body, copy))"],
     ["generic", "const body = await res.json(); if (!body.items) throw new ApiRefusalError(apiErrorMessageFromBody(body, copy))"],
+    ["generic", "fetch(url).then(async (response) => { const body = await response.json(); if (!body.items) throw new ApiRefusalError(apiErrorMessageFromBody(body, copy)) })"],
     ["reason", "setError(ADMIN_FORBIDDEN_SAVE_REASON)"],
     ["reason", "import {ADMIN_FORBIDDEN_SAVE_REASON as denied} from 'view'; setError(denied)"],
     ["raw", "if (!res.ok) throw new Error(data?.error ?? copy)"],
