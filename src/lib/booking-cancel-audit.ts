@@ -8,7 +8,7 @@ import { bookingOwner } from "@/lib/booking-owner";
 // the pre-cancel snapshot held one.
 // ---------------------------------------------------------------------------
 
-export type CancellationAuditBooking = {
+type CancellationAuditBooking = {
   // #3369: NULL for an organisation-owned booking, and that flows straight
   // through to the audit row's `subjectMemberId`. `INV-PRIV-019`: an audit
   // subject stays a PERSON, so a school booking writes no subject member and
