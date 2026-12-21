@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { appRouteFiles, codeMatches, SAYS_NOINDEX } from "@/test/app-route-files";
+import { appRouteFiles, codeMatches, SAYS_NOINDEX } from "@/lib/__tests__/support/app-route-files";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 import { crawlerMayFetch } from "@/test/robots-precedence";
 import robots, { dynamic } from "../robots";

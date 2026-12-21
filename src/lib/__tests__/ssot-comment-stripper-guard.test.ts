@@ -575,6 +575,9 @@ describe("INV-SSOT-004: the stripper's importers are named by kind, and no count
       "src/lib/__tests__/helpers/admin-route-explicit-permissions.ts",
       // #4920: lock inventories and isolation census share SQL masking.
       "src/lib/__tests__/support/advisory-lock-source.ts",
+      // ALP-1042: the page and layout walker the robots.txt and token-link
+      // noindex censuses share; it strips comments before matching `noindex`.
+      "src/lib/__tests__/support/app-route-files.ts",
       // #4477: bracket matching reuses the canonical literal masker.
       "src/lib/__tests__/support/balanced-brackets.ts",
       // #3276: the ONE AST scanner for BookingGuestNight writers, shared by the
@@ -597,7 +600,6 @@ describe("INV-SSOT-004: the stripper's importers are named by kind, and no count
       // mount is not a mount, and this repository documents defects at the site
       // it removed them, so prose is where a raw-text scan goes wrong first.
       "src/lib/__tests__/support/provider-mount-census.ts",
-      "src/test/app-route-files.ts",
     ]);
 
     for (const publisher of POPULATION_PUBLISHERS) {

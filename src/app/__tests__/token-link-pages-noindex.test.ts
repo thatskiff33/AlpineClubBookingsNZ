@@ -3,7 +3,7 @@ import { basename, dirname, join } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { TOKEN_LINK_PATHS } from "@/lib/email-token-links";
-import { APP_DIR, appRouteFiles } from "@/test/app-route-files";
+import { APP_DIR, appRouteFiles } from "@/lib/__tests__/support/app-route-files";
 
 const NOT_A_PAGE = new Map([
   ["/api/booking-calendar/", "A signed .ics file under Disallow: /api/"],

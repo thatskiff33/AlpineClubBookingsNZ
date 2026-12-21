@@ -1,6 +1,6 @@
 import { readdirSync } from "node:fs";
 import { join, relative } from "node:path";
-import { stripComments } from "@/lib/__tests__/support/strip-comments";
+import { stripComments } from "./strip-comments";
 
 export const APP_DIR = join(process.cwd(), "src", "app");
 export const SAYS_NOINDEX = /\bindex:\s*false\b|\brobots:\s*[`'"][^`'"]*noindex/;
