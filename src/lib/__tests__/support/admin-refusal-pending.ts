@@ -254,6 +254,10 @@ export const pending: Record<string, readonly string[]> = {
   ],
   "src/app/(admin)/admin/membership/members/[id]/_hooks/use-member-dependent-dialog.ts": [
     "raw: data.error || \"Failed to link dependent\"",
+    "generic: formatValidationErrorResponse(data, { defaultMessage: \"Failed to create dependent\", })",
+  ],
+  "src/app/(admin)/admin/membership/members/[id]/_hooks/use-member-group-edit.ts": [
+    "generic: formatValidationErrorResponse(data)",
   ],
   "src/app/(admin)/admin/membership/members/[id]/_hooks/use-member-lifecycle-actions.ts": [
     "raw: data.error || \"Failed to unarchive member\"",
@@ -281,6 +285,9 @@ export const pending: Record<string, readonly string[]> = {
   "src/app/(admin)/admin/membership/members/_components/member-bulk-subscription-category-dialog.tsx": [
     "raw: data.error || \"Preview failed\"",
     "raw: data.error || \"Bulk category change failed\"",
+  ],
+  "src/app/(admin)/admin/membership/members/_components/member-editor-dialog.tsx": [
+    "generic: formatValidationErrorResponse(data)",
   ],
   "src/app/(admin)/admin/membership/members/_components/member-import-dialog.tsx": [
     "raw: data.error || \"Import failed\"",

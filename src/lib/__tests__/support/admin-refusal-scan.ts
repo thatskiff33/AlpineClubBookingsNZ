@@ -22,6 +22,16 @@ const remedies = {
   generic: "use saveRefusalFromResponse or loadRefusalFromResponse (or FromBody)",
   raw: "read the failed body with saveRefusalFromBody or loadRefusalFromBody",
 };
+/**
+ * The readers that word any failed reply from its `.error`, and what each is
+ * handed. A bare 403 read through one shows the word "Forbidden".
+ */
+const genericReaders = new Map([
+  ["apiRefusalFromResponse", "response"],
+  ["apiErrorMessageFromResponse", "response"],
+  ["apiErrorMessageFromBody", "body"],
+  ["formatValidationErrorResponse", "body"],
+]);
 export interface Site {
   file: string;
   /** For the failure message only: a pending entry never names a line. */
@@ -136,10 +146,28 @@ function branch(test: ts.Expression, matches: boolean) {
   }
 }
 
-/** Whether the 403 branch starts by handing this same reply to a shared reader. */
+/** A body handed to a shared reader is this reply's unless it is traced to another one. */
+function ownBody(body: ts.Expression, target: ts.Expression, local: Bindings) {
+  const value = unwrap(body);
+  const from = ts.isPropertyAccessExpression(value) && value.name.text === "body"
+    ? syntax(value.expression) : responseOf(value, local);
+  return !from || !ts.isPropertyAccessExpression(target) || from === syntax(target.expression);
+}
+
+/**
+ * Whether the 403 branch starts by handing this same reply to a shared reader:
+ * thrown, returned, kept in a `const`, or passed on (`setError(saveErrorMessage(
+ * await saveRefusalFromResponse(res, copy), copy))`). A reader called as a
+ * statement of its own throws its answer away.
+ */
 function delegates(node: ts.Node | undefined, subject: ts.Expression, local: Bindings): boolean {
   if (!node) return false;
   if (ts.isBlock(node)) return delegates(node.statements[0], subject, local);
+  if (ts.isVariableStatement(node)) return delegates(node.declarationList.declarations[0]?.initializer, subject, local);
+  if (ts.isExpressionStatement(node)) {
+    const call = unwrap(ts.isAwaitExpression(node.expression) ? node.expression.expression : node.expression);
+    return ts.isCallExpression(call) && call.arguments.some(argument => delegates(argument, subject, local));
+  }
   if (ts.isThrowStatement(node) || ts.isReturnStatement(node) || ts.isAwaitExpression(node) ||
       ts.isParenthesizedExpression(node) || ts.isPropertyAccessExpression(node)) {
     return delegates(node.expression, subject, local);
@@ -147,14 +175,19 @@ function delegates(node: ts.Node | undefined, subject: ts.Expression, local: Bin
   if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) {
     return delegates(node.left, subject, local);
   }
+  if (ts.isNewExpression(node)) return !!node.arguments?.some(argument => delegates(argument, subject, local));
   if (!ts.isCallExpression(node) || !node.arguments[0]) return false;
   const reader = local.name(node.expression);
   const argument = unwrap(node.arguments[0]);
   const target = unwrap(subject);
-  if (reader === "wordedForbiddenRefusal") return true;
-  if (reader === "saveRefusalFromBody" || reader === "loadRefusalFromBody") return syntax(argument) === syntax(target);
-  return (reader === "saveRefusalFromResponse" || reader === "loadRefusalFromResponse") &&
-    ts.isPropertyAccessExpression(target) && syntax(argument) === syntax(target.expression);
+  if (reader === "wordedForbiddenRefusal") return ownBody(argument, target, local);
+  if (reader === "saveRefusalFromBody" || reader === "loadRefusalFromBody") {
+    return syntax(argument) === syntax(target) && (!node.arguments[1] || ownBody(node.arguments[1], target, local));
+  }
+  if (reader === "saveRefusalFromResponse" || reader === "loadRefusalFromResponse") {
+    return ts.isPropertyAccessExpression(target) && syntax(argument) === syntax(target.expression);
+  }
+  return node.arguments.some(passed => delegates(passed, subject, local));
 }
 
 function exits(statement: ts.Statement): boolean {
@@ -162,18 +195,22 @@ function exits(statement: ts.Statement): boolean {
   return ts.isReturnStatement(statement) || ts.isThrowStatement(statement);
 }
 
-/** A reply's own code, read off the body or through `apiErrorCodeFromBody`. */
-function replyCode(expression: ts.Expression, { resolve, name }: Bindings) {
-  const value = resolve(expression);
-  return (ts.isPropertyAccessExpression(value) && value.name.text === "code") ||
-    (ts.isCallExpression(value) && name(value.expression) === "apiErrorCodeFromBody");
+/** Fields a failed reply's body carries whatever the route meant to say. */
+const failureFields = ["ok", "success", "error"];
+
+/** This reply's own code, read off its body or through `apiErrorCodeFromBody`: another object's `.code` says nothing about it. */
+function replyCode(expression: ts.Expression, local: Bindings, receiver?: string) {
+  const value = local.resolve(expression);
+  const body = ts.isPropertyAccessExpression(value) && value.name.text === "code" ? value.expression :
+    ts.isCallExpression(value) && local.name(value.expression) === "apiErrorCodeFromBody" ? value.arguments[0] : undefined;
+  return !!body && (!receiver || responseOf(body, local) === receiver);
 }
 
 /**
  * What a condition says about the code that runs when it is `truth`:
- * `excluded` when a 403 cannot be there (the reply was ok, the status is
- * another code, or the route's own code was matched), `failure` when a failed
- * reply that may be a 403 is, `unknown` otherwise.
+ * `excluded` when a bare 403 cannot be there (the reply was ok, the status is
+ * another code, or the route's own code or field was matched), `failure` when
+ * a failed reply that may be a 403 is, `unknown` otherwise.
  */
 function conditionPath(expression: ts.Expression, truth: boolean, local: Bindings, receiver?: string): string {
   const value = unwrap(expression);
@@ -188,8 +225,11 @@ function conditionPath(expression: ts.Expression, truth: boolean, local: Binding
     if (test.code === 403) return "failure";
   }
   if (ts.isBinaryExpression(value) && /^[!=]==?$/.test(value.operatorToken.getText()) &&
-      (replyCode(value.left, local) || replyCode(value.right, local)) &&
+      (replyCode(value.left, local, receiver) || replyCode(value.right, local, receiver)) &&
       value.operatorToken.getText().startsWith("=") === truth) return "excluded";
+  // A field only the route's own answer carries (`data.keptPending`): a bare 403 has none.
+  if (truth && receiver && ts.isPropertyAccessExpression(value) && !failureFields.includes(value.name.text) &&
+      responseOf(value.expression, local) === receiver) return "excluded";
   if (ts.isBinaryExpression(value) && ["&&", "||"].includes(value.operatorToken.getText())) {
     const parts = [value.left, value.right].map(part => conditionPath(part, truth, local, receiver));
     const both = value.operatorToken.getText() === (truth ? "&&" : "||");
@@ -238,45 +278,76 @@ function failurePath(node: ts.Node, local: Bindings, receiver?: string) {
   return failure ? "failure" : "unknown";
 }
 
+/** The `const` name an expression is kept in, if it is. */
+function kept(node: ts.Expression) {
+  let value = node;
+  while (ts.isAwaitExpression(value.parent) || unwrap(value.parent as ts.Expression) !== value.parent) {
+    value = value.parent as ts.Expression;
+  }
+  const declaration = value.parent;
+  if (ts.isVariableDeclaration(declaration) && declaration.initializer === value && ts.isIdentifier(declaration.name)) {
+    return declaration.name;
+  }
+}
+
+/** Every later read of a declared name. */
+function reads(name: ts.Identifier, checker: ts.TypeChecker) {
+  const symbol = checker.getSymbolAtLocation(name);
+  const found: ts.Identifier[] = [];
+  function collect(current: ts.Node) {
+    if (ts.isIdentifier(current) && current !== name) {
+      const read = ts.isShorthandPropertyAssignment(current.parent)
+        ? checker.getShorthandAssignmentValueSymbol(current.parent) : checker.getSymbolAtLocation(current);
+      if (read === symbol) found.push(current);
+    }
+    ts.forEachChild(current, collect);
+  }
+  if (symbol) collect(name.getSourceFile());
+  return found;
+}
+
 /** Whether a reader's result is shown: a result kept in a variable counts where the variable is read. */
 function displayed(node: ts.Expression, local: Bindings, checker: ts.TypeChecker, receiver?: string) {
-  const declaration = ts.isAwaitExpression(node.parent) ? node.parent.parent : node.parent;
-  if (!ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)) return true;
-  const { name } = declaration;
-  const symbol = checker.getSymbolAtLocation(name);
-  function used(current: ts.Node): boolean {
-    const read = ts.isIdentifier(current) && ts.isShorthandPropertyAssignment(current.parent)
-      ? checker.getShorthandAssignmentValueSymbol(current.parent) : checker.getSymbolAtLocation(current);
-    if (ts.isIdentifier(current) && current !== name && read === symbol) {
-      if (ts.isBinaryExpression(current.parent) && current.parent.right === current &&
-          current.parent.operatorToken.getText() === "&&" &&
-          conditionPath(current.parent.left, true, local, receiver) === "excluded") return false;
-      return failurePath(current, local, receiver) !== "excluded" &&
-        !(ts.isBinaryExpression(current.parent) && ["===", "!==", "==", "!="].includes(current.parent.operatorToken.getText()));
-    }
-    return !!ts.forEachChild(current, used);
-  }
-  return used(declaration.parent.parent.parent);
+  const name = kept(node);
+  if (!name) return true;
+  return reads(name, checker).some(current => {
+    if (ts.isBinaryExpression(current.parent) && current.parent.right === current &&
+        current.parent.operatorToken.getText() === "&&" &&
+        conditionPath(current.parent.left, true, local, receiver) === "excluded") return false;
+    return failurePath(current, local, receiver) !== "excluded" &&
+      !(ts.isBinaryExpression(current.parent) && ["===", "!==", "==", "!="].includes(current.parent.operatorToken.getText()));
+  });
 }
 
 /**
  * The expression that puts a failed reply's `.error` in front of the officer:
  * a fallback (`body.error ?? copy`), either arm of a choice (`typeof
- * body.error === "string" ? body.error : copy`), an argument or an object
- * property. A read that is only tested (`typeof body.error`,
- * `body.error === CODE`, `body.error.details`) is none of these.
+ * body.error === "string" ? body.error : copy`), an argument, an object
+ * property, or the value returned or thrown, alone or joined into a sentence
+ * by a template or a `+`. A read that is only tested (`typeof
+ * body.error`, `body.error === CODE`, `body.error.details`, `body.error ||
+ * other ? copy : more`) is none of these.
  */
 function shown(error: ts.Expression): ts.Node | undefined {
   let value = error;
   for (;;) {
     const outer = value.parent;
-    const guarded = ts.isBinaryExpression(outer) && outer.right === value &&
-      outer.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken;
-    if (!guarded && unwrap(outer as ts.Expression) === outer) break;
-    value = outer as ts.Expression;
+    if (ts.isTemplateSpan(outer)) value = outer.parent;
+    else if (ts.isBinaryExpression(outer) && (outer.operatorToken.kind === ts.SyntaxKind.PlusToken ||
+        (outer.right === value && outer.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken))) value = outer;
+    else if (unwrap(outer as ts.Expression) !== outer) value = outer as ts.Expression;
+    else break;
   }
   const parent = value.parent;
-  if (ts.isBinaryExpression(parent)) return ["??", "||"].includes(parent.operatorToken.getText()) ? parent : undefined;
+  if (ts.isReturnStatement(parent) || ts.isThrowStatement(parent)) return parent;
+  if (ts.isBinaryExpression(parent)) {
+    if (!["??", "||"].includes(parent.operatorToken.getText())) return;
+    let choice: ts.Node = parent;
+    while (ts.isParenthesizedExpression(choice.parent)) choice = choice.parent;
+    const tested = (ts.isConditionalExpression(choice.parent) && choice.parent.condition === choice) ||
+      (ts.isIfStatement(choice.parent) && choice.parent.expression === choice);
+    return tested ? undefined : parent;
+  }
   if (ts.isConditionalExpression(parent)) return parent.condition === value ? undefined : parent;
   if (ts.isCallExpression(parent) || ts.isNewExpression(parent)) return parent.arguments?.includes(value) ? parent : undefined;
   if (ts.isPropertyAssignment(parent)) return parent;
@@ -294,12 +365,19 @@ function responseOf(body: ts.Expression, local: Bindings) {
   if (value.arguments[0] && /^read/.test(value.expression.getText())) return syntax(value.arguments[0]);
 }
 
-/** `if (!body.settings) throw …(apiErrorMessageFromBody(body, …))`: a 2xx body of the wrong shape, not a refusal. */
+/**
+ * `if (!body.settings) throw …(apiErrorMessageFromBody(body, …))`: a 2xx body
+ * of the wrong shape, not a refusal. `!body.ok` and the like test the failure
+ * itself, and the `else` of such a check is not the wrong-shape path.
+ */
 function checksPayload(node: ts.CallExpression, body: ts.Expression) {
   const guard = ts.findAncestor(node, ts.isIfStatement);
   if (!guard || !ts.isPrefixUnaryExpression(guard.expression)) return false;
+  const { thenStatement } = guard;
+  if (node.pos < thenStatement.pos || node.end > thenStatement.end) return false;
   const field = guard.expression.operand;
-  return ts.isPropertyAccessExpression(field) && syntax(field.expression) === syntax(body);
+  return ts.isPropertyAccessExpression(field) && syntax(field.expression) === syntax(body) &&
+    !failureFields.includes(field.name.text);
 }
 
 export function scanRefusals(file: string, text: string) {
@@ -322,8 +400,11 @@ export function scanRefusals(file: string, text: string) {
       if (ts.isCaseClause(node)) {
         const subject = node.parent.parent.expression;
         const value = local.resolve(node.expression);
+        // `case 403: case 401: throw …` runs the next clause that has a body.
+        const { clauses } = node.parent;
+        const body = clauses.slice(clauses.indexOf(node)).find(clause => clause.statements.length);
         if (status(subject) && ts.isNumericLiteral(value) && Number(value.text) === 403 &&
-            !delegates(node.statements[0], subject, local)) report(node, "status", adopter);
+            !delegates(body?.statements[0], subject, local)) report(node, "status", adopter);
       }
       if (ts.isBinaryExpression(node) || ts.isCallExpression(node)) {
         const test = statusTest(node, local);
@@ -337,13 +418,16 @@ export function scanRefusals(file: string, text: string) {
   }
   function inspectWording(node: ts.Node) {
     if (!adopter && ts.isIdentifier(node) && !ts.isImportSpecifier(node.parent) && !ts.isBindingElement(node.parent) &&
+        !(ts.isVariableDeclaration(node.parent) && node.parent.name === node) &&
         local.name(node) === "ADMIN_FORBIDDEN_SAVE_REASON") report(node.parent, "reason");
     if (ts.isCallExpression(node)) {
       const reader = local.name(node.expression);
-      if ((reader === "apiRefusalFromResponse" && !adopter) || reader === "apiErrorMessageFromResponse" || reader === "apiErrorMessageFromBody") {
+      const handed = reader === undefined ? undefined : genericReaders.get(reader);
+      // A hook card's `apiRefusalFromResponse` is already reported, strictly, by name.
+      if (handed && !(adopter && reader === "apiRefusalFromResponse")) {
         const [argument] = node.arguments;
         if (!argument) return;
-        const body = reader === "apiErrorMessageFromBody";
+        const body = handed === "body";
         const receiver = body ? responseOf(argument, local) : syntax(argument);
         const path = failurePath(node, local, receiver);
         if (path === "excluded" || !displayed(node, local, checker, receiver)) return;
@@ -352,11 +436,26 @@ export function scanRefusals(file: string, text: string) {
       }
     }
     if (ts.isPropertyAccessExpression(node) && node.name.text === "error") {
-      const wording = shown(node);
       const receiver = responseOf(node.expression, local);
       if (!receiver && ts.isCallExpression(local.resolve(node.expression))) return;
-      if (wording && failurePath(node, local, receiver) === "failure") report(wording, "raw");
+      inspectRaw(node, receiver);
     }
+    // `const { error } = await res.json()`: the same read, spelt as a binding.
+    if (ts.isBindingElement(node) && ts.isIdentifier(node.name) && (node.propertyName ?? node.name).getText() === "error" &&
+        ts.isVariableDeclaration(node.parent.parent) && node.parent.parent.initializer) {
+      const receiver = responseOf(node.parent.parent.initializer, local);
+      if (receiver) for (const read of reads(node.name, checker)) inspectRaw(read, receiver);
+    }
+  }
+  /** A read kept in a `const` is judged where the `const` is read. */
+  function inspectRaw(read: ts.Expression, receiver?: string) {
+    const name = kept(read);
+    if (name) {
+      for (const use of reads(name, checker)) inspectRaw(use, receiver);
+      return;
+    }
+    const wording = shown(read);
+    if (wording && failurePath(read, local, receiver) === "failure") report(wording, "raw");
   }
   visit(source);
   return { adopter, sites };
