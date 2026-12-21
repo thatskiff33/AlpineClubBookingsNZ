@@ -321,7 +321,9 @@ const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=/;
  * here: its value is only ever attached, so the next word is never part of it
  * ({@link WRAPPER_ATTACHED_VALUE_OPTIONS} has the short ones).
  * Checked against coreutils 9.7, findutils 4.10.0, util-linux 2.41.5,
- * sudo 1.9.16, GNU time 1.9 and Bash 5.2 (`exec -a`).
+ * sudo 1.9.16, GNU time 1.9 and Bash 5.2 (`exec -a`). Only those: a BSD
+ * option of another name that takes a value (`env -P`, `xargs -J`) is read
+ * as a switch, a limit `rules.mjs` states.
  */
 const WRAPPER_VALUED_OPTIONS = {
   env: new Set(["-u", "--unset", "-C", "--chdir", "-S", "--split-string", "-a", "--argv0"]),

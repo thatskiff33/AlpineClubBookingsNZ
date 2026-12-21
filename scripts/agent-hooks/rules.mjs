@@ -33,13 +33,18 @@
  * merge queue's choice of method. Shell text the splitter reads differently
  * from Bash or env hides a command too: an `env` assignment whose name is not
  * a shell name (`env a-b=1 git …`), `{fd}>file` before a command, a function
- * body (`function f { …; }`), `coproc`, a `$(…)` inside `$(( … ))`, and
- * backticks nested in backticks. Of the ways to rewrite a pushed branch it
- * reads only `git push` and `gh api` on a `git/refs` endpoint: not a git alias
- * or configuration that forces (`-c remote.origin.push=+…`, `GIT_CONFIG_*`),
- * git's plumbing (`git send-pack`, `git-push` run by its path),
- * `gh repo sync --force`, `gh pr update-branch --rebase`, a GraphQL
- * `updateRef`, or a ref deleted and created again. `pnpm exec` is read only
+ * body (`function f { …; }`), `coproc`, a `$(…)` inside `$(( … ))`,
+ * backticks nested in backticks, a process substitution, which ends the
+ * command where it stands (`git push -o <(true) --force`), and an option
+ * between a shell's `-c` and its script (`bash -c -- 'git push -f'`). A
+ * wrapper's options are the GNU and Linux ones: a BSD option that takes a
+ * value (`env -P`, `xargs -J`) is read as a switch. Of the ways to rewrite a
+ * pushed branch it reads only `git push` and `gh api` on a `git/refs`
+ * endpoint: not a git alias or configuration that forces
+ * (`-c remote.origin.push=+…`, `GIT_CONFIG_*`), git's plumbing
+ * (`git send-pack`, `git-push` run by its path), `gh repo sync --force`,
+ * `gh pr update-branch --rebase`, a GraphQL `updateRef`, or a ref deleted
+ * and created again. `pnpm exec` is read only
  * when its own options take no value, and a wrapper or shell after it
  * (`pnpm exec env git push -f`) is not unwrapped.
  * It does unwrap `bash -c`, `eval` and the wrappers `shell-commands.mjs`
