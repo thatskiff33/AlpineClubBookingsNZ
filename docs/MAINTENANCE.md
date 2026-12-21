@@ -1173,8 +1173,9 @@ differently; see [Syncing a fork from upstream](#syncing-a-fork-from-upstream).
 
 The file-size budget measures whole files, so a 2,000-line function inside a
 file that is already allowed to be long passes it. `performBookingCancellation`
-is exactly that: one function of more than two thousand lines in a file whose
-size debt the file-size ratchet accepts (#4927). So `pnpm run quality:budget`
+was exactly that until #4927 split it into named phases: one function of more
+than two thousand lines in a file whose size debt the file-size ratchet
+accepts. So `pnpm run quality:budget`
 runs a second ratchet in the same run, over functions, with the same rule:
 
 > Current length debt may stay. New debt and debt growth may not appear silently.
@@ -1220,10 +1221,10 @@ answer. Where the split is genuinely worse, declare it in this change's
 `<path>#<name>` (the figure below is illustrative):
 
 ```markdown
-function: src/lib/booking-cancel.ts#performBookingCancellation
-lines: 2114
-reason: the guard belongs inside the claim it protects until #4516 splits the
-  cancellation into its phases.
+function: src/lib/bed-allocation-lifecycle.ts#autoAllocateMissingBedNights
+lines: 760
+reason: the guard belongs inside the planner pass it protects until the
+  planner is split into its phases.
 ```
 
 The same rules apply as for a file allowance: the recorded length must be the
