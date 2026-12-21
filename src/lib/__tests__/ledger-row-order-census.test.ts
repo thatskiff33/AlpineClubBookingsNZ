@@ -469,7 +469,9 @@ describe("every capture-ledger read is ordered by the ledger's order, or declare
     ).toEqual(
       expect.arrayContaining([
         "src/lib/payment-transactions.ts > loadPaymentWithTransactions",
-        "src/lib/booking-cancel.ts > performBookingCancellation",
+        // #4927: the cancel's fold read moved, with the paid claim it sits in, from
+        // `performBookingCancellation` into `claimPaidCancellation`. Same read, same order.
+        "src/lib/booking-cancel.ts > claimPaidCancellation",
         "src/lib/additional-ask-reduction.ts > readUnpaidPriceAsk",
       ]),
     );

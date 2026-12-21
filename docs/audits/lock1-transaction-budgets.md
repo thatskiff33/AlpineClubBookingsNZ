@@ -208,10 +208,10 @@ the opener's callback.
 | `lib/bed-allocation-rooms.ts` | \$transaction | `deleteBedAllocationRoom#1` | direct | defaults | budget |
 | `lib/booking-batch-modification-service.ts` | withOptionalTransaction | `modifyBookingBatch#1` | direct | defaults | budget |
 | `lib/booking-cancel.ts` | \$transaction | `cancelLinkedProvisionalChildBookings#1` | direct | defaults | budget |
-| `lib/booking-cancel.ts` | \$transaction | `performBookingCancellation#1` | direct | defaults | budget |
-| `lib/booking-cancel.ts` | \$transaction | `performBookingCancellation#2` | direct | defaults | budget |
-| `lib/booking-cancel.ts` | \$transaction | `performBookingCancellation#3` | direct | defaults | budget |
-| `lib/booking-cancel.ts` | \$transaction | `performBookingCancellation#4` | direct | defaults | budget |
+| `lib/booking-cancel.ts` | \$transaction | `cancelUnpaidBooking#1` | direct | defaults | budget |
+| `lib/booking-cancel.ts` | \$transaction | `cancelPendingBooking#1` | direct | defaults | budget |
+| `lib/booking-cancel.ts` | \$transaction | `cancelUncapturedPaidBooking#1` | direct | defaults | budget |
+| `lib/booking-cancel.ts` | \$transaction | `claimPaidCancellation#1` | direct | defaults | budget |
 | `lib/booking-change-request-execution.ts` | \$transaction | `approveAndExecuteLockedPeriodChangeRequest#1` | direct | defaults | budget |
 | `lib/booking-change-request-execution.ts` | \$transaction | `approveAndExecuteLockedPeriodChangeRequest#1` | `modifyBookingBatch` | defaults | budget |
 | `lib/booking-create.ts` | \$transaction | `createDraftBooking#1` | direct | shared budget | budget |
