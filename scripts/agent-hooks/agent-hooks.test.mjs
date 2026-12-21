@@ -695,6 +695,7 @@ describe("a command inside shell text the splitter used to lose (ALP-1046)", () 
 
   it("never throws, however deep the arithmetic", () => {
     expect(simpleCommands(`echo ${"$((".repeat(50_000)}`)).toEqual(expect.any(Array));
+    expect(simpleCommands(`echo ${'$(( "'.repeat(10_000)}`)).toEqual(expect.any(Array));
   });
 
   it("takes {name} for a redirection only where a word starts", () => {
@@ -713,9 +714,13 @@ describe("a command inside shell text the splitter used to lose (ALP-1046)", () 
     (command) => expect(ruleFor(command)).toBeNull(),
   );
 
-  // pnpm 11 takes its options before `exec`; `-c` (`--shell-mode`) has a shell run the words.
+  // pnpm 11 takes its options before or after `exec`; `-c` (`--shell-mode`) has a shell run the words.
   it.each([
     "pnpm -c exec 'CMD'",
+    "pnpm exec -c 'CMD'",
+    "pnpm exec --shell-mode 'CMD'",
+    "pnpm -r exec -c 'CMD'",
+    "pnpm -c exec -r 'CMD'",
     "pnpm --shell-mode exec 'true && CMD'",
     "pnpm --shell exec 'CMD'",
     "pnpm -rc exec -- 'CMD'",
@@ -738,6 +743,9 @@ describe("a command inside shell text the splitter used to lose (ALP-1046)", () 
   it("hands a rule the command pnpm exec runs, not pnpm", () => {
     expect(simpleCommands("pnpm exec vitest run x")).toEqual([["vitest", "run", "x"]]);
     expect(simpleCommands("pnpm --filter web -r exec env A=1 tsc -p .")).toEqual([["tsc", "-p", "."]]);
+    for (const options of ["--filter web", "-F web", "-Fweb", "--dir web", "-C web", "--resume-from web", "-r --parallel"]) {
+      expect(simpleCommands(`pnpm exec ${options} git push -f x`)).toEqual([["git", "push", "-f", "x"]]);
+    }
     expect(simpleCommands("pnpm run exec git push")).toEqual([["pnpm", "run", "exec", "git", "push"]]);
   });
 });

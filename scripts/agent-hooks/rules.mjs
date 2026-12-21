@@ -40,8 +40,10 @@
  *   `su -c`, `trap '…' EXIT`, `echo … | bash`, `bash -s <<< '…'`, a
  *   here-document fed to a shell, and a shell or wrapper pnpm runs by name
  *   without `exec` (`pnpm bash -c '…'`);
- * - `pnpm exec` after a pnpm option that takes a value and is not one
- *   `pnpmSubcommand` lists (`pnpm --test-pattern x exec …`);
+ * - `pnpm exec` beside a pnpm option that takes a value and is not one
+ *   `PNPM_VALUED_OPTIONS` lists (`pnpm --test-pattern x exec …`);
+ * - `gh issue view` with a repository option between `issue` and `view`
+ *   (`gh issue -R o/r view 5`);
  * - an unreadable program word (`$GH pr merge …`, `gh${IFS}pr…`,
  *   `env $OPTIONS gh …`), or an unreadable word that is a shell's `-c`
  *   (`bash $OPTIONS '…'`);
@@ -58,11 +60,14 @@
  * - of the ways to rewrite a pushed branch: a git alias or configuration that
  *   forces (`-c remote.origin.push=+…`, `GIT_CONFIG_*`), git's plumbing
  *   (`git send-pack`, `git-push` run by its path), `gh repo sync --force`,
- *   or a ref deleted and created again.
+ *   the REST call behind `gh pr update-branch`
+ *   (`gh api -X PUT …/pulls/5/update-branch -f update_method=rebase`), or a
+ *   ref deleted and created again.
  *
  * It does unwrap `bash -c`, `eval`, `pnpm exec` (with its shell mode,
- * `pnpm -c exec`), `function` and `coproc` bodies, and the wrappers `shell-commands.mjs` names (`PLAIN_WRAPPERS` and
- * `WRAPPER_VALUED_OPTIONS`, with `env -S`). The rules in `AGENTS.md` bind
+ * `pnpm -c exec`), `function` and `coproc` bodies, and the wrappers
+ * `shell-commands.mjs` names (`PLAIN_WRAPPERS` and `WRAPPER_VALUED_OPTIONS`,
+ * with `env -S`). The rules in `AGENTS.md` bind
  * either way.
  *
  * Tradeoff: even `gh api repos/{owner}/{repo}/issues/$N/comments` is refused.

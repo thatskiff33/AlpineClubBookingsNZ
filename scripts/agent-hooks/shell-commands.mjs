@@ -116,8 +116,8 @@ function readSubstitution(src, start, commands, depth) {
         i = readSubstitution(src, i, inArithmetic, depth + 1);
       } else if (c === "`") {
         i = readBackticks(src, i + 1, inArithmetic, depth);
-      } else if (c === '"') {
-        i = readDoubleQuoted(src, i + 1, () => {}, inArithmetic, depth);
+      } else if (c === '"' && depth < MAX_DEPTH) {
+        i = readDoubleQuoted(src, i + 1, () => {}, inArithmetic, depth + 1);
       } else if (c === "'") {
         const close = src.indexOf("'", i + 1);
         i = close === -1 ? src.length : close + 1;
@@ -525,12 +525,19 @@ function programName(word) {
   return word.slice(word.lastIndexOf("/") + 1);
 }
 
+/** The pnpm options, before a subcommand or after `exec`, that take the next word as their value. */
+const PNPM_VALUED_OPTIONS = new Set(["-C", "--dir", "-F", "--filter", "--filter-prod", "--reporter", "--loglevel", "--resume-from"]);
+
 /** `[subcommand, rest]` for pnpm, past its global options. */
 export function pnpmSubcommand(words) {
-  const valued = new Set(["-C", "--dir", "-F", "--filter", "--filter-prod", "--reporter", "--loglevel"]);
   let i = 1;
-  while (i < words.length && words[i].startsWith("-")) i += valued.has(words[i]) ? 2 : 1;
+  while (i < words.length && words[i].startsWith("-")) i += PNPM_VALUED_OPTIONS.has(words[i]) ? 2 : 1;
   return [words[i], words.slice(i + 1)];
+}
+
+/** Whether a pnpm option word turns on shell mode: `-c`, in a cluster or not, or `--shell-mode` or a prefix of it. */
+function isPnpmShellMode(option) {
+  return longOptionsNamed(option, ["--shell-mode"]).length > 0 || /^-[A-Za-z]*c/.test(option);
 }
 
 /**
@@ -600,11 +607,12 @@ function normalise(rawWords, out, depth) {
     } else if (program === "pnpm") {
       const [sub, rest] = pnpmSubcommand(words);
       if (sub !== "exec") break;
-      // In shell mode (`pnpm -c exec '<script>'`, `--shell-mode` or a prefix of it) pnpm gives the words
-      // to a shell, as `eval` does. Otherwise pnpm 11 runs the first word after `exec` or after `--`; an
-      // option there is skipped all the same, which only reads on in a command pnpm rejects.
-      const shellMode = words.slice(1, -rest.length - 1).some((option) => longOptionsNamed(option, ["--shell-mode"]).length > 0 || /^-[A-Za-z]*c/.test(option));
-      words = shellMode ? ["eval", ...rest] : rest.slice(skipOptions(rest, 0));
+      // pnpm 11 reads its options before `exec` and after it, up to the first other word or `--`. In
+      // shell mode (`pnpm -c exec '<script>'`, `pnpm exec -c '<script>'`) it gives the words left to a
+      // shell, as `eval` does; otherwise it runs them.
+      const start = skipOptions(rest, 0, PNPM_VALUED_OPTIONS);
+      const options = [...words.slice(1, -rest.length - 1), ...rest.slice(0, start)];
+      words = options.some(isPnpmShellMode) ? ["eval", ...rest.slice(start)] : rest.slice(start);
     } else if (split) {
       words = split;
       depth += 1;
