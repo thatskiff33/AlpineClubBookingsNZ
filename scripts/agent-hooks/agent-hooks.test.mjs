@@ -726,6 +726,8 @@ describe("a git push the hook cannot read in full is refused", () => {
     "git push origin ?x",
     'git -C "$WORKTREE" push origin x',
     "git -c $CONFIG push origin x",
+    "git --attr-source HEAD push -f origin x",
+    "git --attr-source HEAD -C wt push --force origin x",
     'bash -c "git push $FLAGS origin x"',
     "eval git push origin '$REFSPEC'",
     // The subcommand itself may be `push`.
@@ -817,6 +819,12 @@ describe("a wrapper's options that take a value", () => {
     ["stdbuf --ou=L npx y", "download-runner"],
     ["exec -a name git push -f", "force-push"],
     ["exec -cla name npx y", "download-runner"],
+    // xargs -i, -e and -l take a value only when it is attached: the rest of the word, never the next one.
+    ["echo x | xargs -in gh pr merge 5 --squash", "squash-or-rebase-merge"],
+    ["echo x | xargs -ea git push -f origin x", "force-push"],
+    ["echo x | xargs -rin npx y", "download-runner"],
+    ["echo x | xargs -eE npx y", "download-runner"],
+    ["echo x | xargs -i npx y", "download-runner"],
     ["command time -o /dev/null git push -f", "force-push"],
     [`/usr/bin/time -vo out gh pr merge 5 --squash`, "squash-or-rebase-merge"],
     ["env time --format %e npx y", "download-runner"],
@@ -866,13 +874,25 @@ describe("dollar-quoted words", () => {
     [String.raw`env --split $'git\tpush\t-f'`, "unreadable-env-split"],
     ['env -S "$COMMAND"', "unreadable-env-split"],
     ['env -S "git push $FLAGS origin x"', "unreadable-env-split"],
+    // env splits on white space alone: an operator is an argument there, and a vertical tab ends a word.
+    ["env -S 'gh pr merge 5 -b > --squash'", "unreadable-env-split"],
+    ["env -S 'gh pr merge 5 -b ; --squash'", "unreadable-env-split"],
+    ["env -S 'git push -o > -f origin x'", "unreadable-env-split"],
+    ["env -S 'git push -o | -f origin x'", "unreadable-env-split"],
+    ["env -S 'git push -o ( -f origin x'", "unreadable-env-split"],
+    ["env --split-string='git push -o & -f origin x'", "unreadable-env-split"],
+    ["env -S 'gh\vpr\vmerge 5 --squash'", "unreadable-env-split"],
+    ["env -S 'git\fpush\f-f'", "unreadable-env-split"],
+    ["env -S 'git\rpush\r-f'", "unreadable-env-split"],
+    // env's comment runs to the end of the value, Bash's to the end of the line.
+    ["env -S 'git #\n-C' push -f origin x", "unreadable-env-split"],
     // Bash drops the `$` of `$"…"`, so `--squ$"ash"` is `--squash`.
     ['gh pr merge 5 --squ$"ash"', "squash-or-rebase-merge"],
     ['gh pr merge 5 $"--squash"', "squash-or-rebase-merge"],
     // The closing quote is still found past an escaped one.
     [String.raw`echo $'a\'b' && npx x`, "download-runner"],
   ];
-  it.each(blocked)("blocks %s", (command, id) => {
+  it.each(blocked)("blocks %j", (command, id) => {
     expect(ruleFor(command)).toBe(id);
   });
 

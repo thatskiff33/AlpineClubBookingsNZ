@@ -318,7 +318,8 @@ const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=/;
  * Each wrapper's options that take a value, short and long: the one list
  * {@link readOption} reads them from. An option whose value is optional
  * (`xargs --max-lines[=n]`, `env --ignore-signal[=SIG]`, `sudo -E`) is not
- * here: its value is only ever attached, so the next word is never part of it.
+ * here: its value is only ever attached, so the next word is never part of it
+ * ({@link WRAPPER_ATTACHED_VALUE_OPTIONS} has the short ones).
  * Checked against coreutils 9.7, findutils 4.10.0, util-linux 2.41.5,
  * sudo 1.9.16, GNU time 1.9 and Bash 5.2 (`exec -a`).
  */
@@ -342,6 +343,13 @@ const WRAPPER_VALUED_OPTIONS = {
 };
 
 /**
+ * Each wrapper's short options whose value is optional, so only ever attached:
+ * the rest of the word is that value, not more options. `xargs -in gh` is
+ * `--replace=n` running `gh`, though `-n` alone takes the next word.
+ */
+const WRAPPER_ATTACHED_VALUE_OPTIONS = { xargs: new Set(["-i", "-e", "-l"]) };
+
+/**
  * The options in `options` that a `--word` names: in full, or as a prefix,
  * which `getopt_long` and git accept when it is unique (`--sig` for
  * `--signal`). A prefix of several is an error in the program itself, so
@@ -359,10 +367,11 @@ export function longOptionsNamed(word, options) {
  * with the `valued` options it names (none for a switch), their value, and the
  * index of the word after it. A long option may be abbreviated
  * ({@link longOptionsNamed}); a short cluster (`-iu`) is read letter by letter
- * up to its first valued letter. The value is the text attached (`-n5`,
+ * up to its first valued letter, or its first `attachedOnly` letter, whose
+ * value the rest of the word is. The value is the text attached (`-n5`,
  * `--signal=KILL`), else the next word.
  */
-function readOption(words, i, valued) {
+function readOption(words, i, valued, attachedOnly = new Set()) {
   const word = words[i];
   let options = [];
   let attached = null;
@@ -371,6 +380,7 @@ function readOption(words, i, valued) {
     if (word.includes("=")) attached = word.slice(word.indexOf("=") + 1);
   } else {
     for (let j = 1; j < word.length && options.length === 0; j += 1) {
+      if (attachedOnly.has(`-${word[j]}`)) break;
       if (!valued.has(`-${word[j]}`)) continue;
       options = [`-${word[j]}`];
       if (j < word.length - 1) attached = word.slice(j + 1);
@@ -381,29 +391,37 @@ function readOption(words, i, valued) {
 }
 
 /** Skip a wrapper's own options, each with the value it takes. */
-function skipOptions(words, start, valued = new Set()) {
+function skipOptions(words, start, valued = new Set(), attachedOnly = new Set()) {
   let i = start;
   while (i < words.length && words[i].startsWith("-") && words[i] !== "-") {
     if (words[i] === "--") return i + 1;
-    i = readOption(words, i, valued).next;
+    i = readOption(words, i, valued, attachedOnly).next;
   }
   return i;
 }
 
 /**
+ * What `env -S` reads differently from Bash, whose reader splits the value
+ * here: env's own backslash escapes; an operator, redirection or parenthesis,
+ * which env passes on as an argument; a `#` comment, which runs to the end of
+ * the value, not of the line; and the white space only env splits on.
+ */
+const ENV_SPLITS_DIFFERENTLY = /[\\;&|<>()`#\v\f\r]/;
+
+/**
  * The words `env -S '<words>'` (or `--split-string`) runs: env splits the
  * value into words and goes on reading options from them, so the result is
  * `env` again with the split words in place of the option. `null` without one,
- * or `UNREAD` for a value that cannot be split here: one with backslashes,
- * which env interprets differently from Bash, or with text the shell fills in,
- * which may hold the spaces that end a word.
+ * or `UNREAD` for a value that cannot be split here: one with text the shell
+ * fills in, which may hold the spaces that end a word, or with anything
+ * {@link ENV_SPLITS_DIFFERENTLY} names.
  */
 function envSplitString(words, depth) {
   let i = 1;
   while (i < words.length && words[i].startsWith("-") && words[i] !== "-" && words[i] !== "--") {
     const { options, value, next } = readOption(words, i, WRAPPER_VALUED_OPTIONS.env);
     if (options.includes("-S") || options.includes("--split-string")) {
-      if (value.includes("\\") || isUnreadable(value)) return UNREAD;
+      if (ENV_SPLITS_DIFFERENTLY.test(value) || isUnreadable(value)) return UNREAD;
       return ["env", ...parseSequence(value, 0, null, depth + 1).commands.flat(), ...words.slice(next)];
     }
     i = next;
@@ -444,7 +462,7 @@ function normalise(rawWords, out, depth) {
     } else if (PLAIN_WRAPPERS.has(program)) {
       words = words.slice(skipOptions(words, 1));
     } else if (Object.hasOwn(WRAPPER_VALUED_OPTIONS, program)) {
-      let next = skipOptions(words, 1, WRAPPER_VALUED_OPTIONS[program]);
+      let next = skipOptions(words, 1, WRAPPER_VALUED_OPTIONS[program], WRAPPER_ATTACHED_VALUE_OPTIONS[program]);
       if (program === "env" && words[next] === "-") next += 1;
       if (program === "timeout") next += 1;
       // xargs appends words from its input, which the hook never sees.

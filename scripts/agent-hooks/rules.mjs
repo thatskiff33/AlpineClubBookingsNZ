@@ -32,11 +32,13 @@
  * (`$GH pr merge …`, `gh${IFS}pr…`, `env $OPTIONS gh …`); or the merge queue's
  * choice of method. Of the ways to rewrite a pushed branch it reads only
  * `git push` and `gh api` on a `git/refs` endpoint: not a git alias or
- * configuration that forces (`-c remote.origin.push=+…`, `GIT_CONFIG_*`), a
- * GraphQL `updateRef`, or a ref deleted and created again.
- * It does unwrap `env` (with `-S`), `nice`,
- * `ionice`, `nohup`, `setsid`, `stdbuf`, `timeout`, `sudo`, `xargs`, `bash -c`
- * and `eval` (`shell-commands.mjs`). The rules in `AGENTS.md` bind either way.
+ * configuration that forces (`-c remote.origin.push=+…`, `GIT_CONFIG_*`),
+ * git's plumbing (`git send-pack`, `git-push` run by its path),
+ * `gh repo sync --force`, a GraphQL `updateRef`, or a ref deleted and created
+ * again. `pnpm exec` is read only when its own options take no value.
+ * It does unwrap `bash -c`, `eval` and the wrappers `shell-commands.mjs`
+ * names (`PLAIN_WRAPPERS` and `WRAPPER_VALUED_OPTIONS`, with `env -S`). The
+ * rules in `AGENTS.md` bind either way.
  *
  * Tradeoff: even `gh api repos/{owner}/{repo}/issues/$N/comments` is refused.
  * Quote endpoints with `?` (a glob), and write out the number and SHA instead
@@ -71,11 +73,13 @@ export const PERMISSION_DENY_RULES = [
   "Bash(git push -f *)",
 ];
 
+/** git's global options that take the next word as their value. git reads these names in full only. Checked against git 2.47. */
+const GIT_GLOBAL_VALUED = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix", "--attr-source"]);
+
 /** `[subcommand, args]` for a git command, past git's own global options. */
 function gitSubcommand(words) {
-  const valued = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix"]);
   let i = 1;
-  while (i < words.length && words[i].startsWith("-")) i += valued.has(words[i]) ? 2 : 1;
+  while (i < words.length && words[i].startsWith("-")) i += GIT_GLOBAL_VALUED.has(words[i]) ? 2 : 1;
   return [words[i], words.slice(i + 1)];
 }
 
@@ -534,7 +538,8 @@ export const BASH_RULES = [
     implementorOnly: false,
     test: ([program, value]) => program === "env" && value === UNREAD,
     reason:
-      "The hook cannot read backslash escapes, a shell variable, `$(…)` or a `$'…'` escape in the value of `env -S` or `--split-string`. " +
+      "The hook cannot read a backslash, `;`, `&`, `|`, `<`, `>`, `#`, a parenthesis, a shell variable, `$(…)` or a `$'…'` escape " +
+      "in the value of `env -S` or `--split-string`. " +
       "Write the command out directly.",
     source: "AGENTS.md -> Safety",
   },
@@ -563,7 +568,7 @@ export const BASH_RULES = [
       "`+refspec` or forced ref update. Push a new commit, or merge rather than rebase. " +
       "The hook must be able to read that in the command. A `git push` is written out plainly: no shell variable, " +
       "`$(…)`, glob, brace, `$'…'` escape, `$\"…\"` or `xargs` in any word (push the checked-out branch with " +
-      "`git push -u origin HEAD`, or write the branch name out), and no shortened `--force…` or `--mirror`. " +
+      "`git push -u origin HEAD`, or write the branch name out; `cd` to a worktree first rather than `git -C \"$DIR\"`), and no shortened `--force…` or `--mirror`. " +
       "`gh api` on a `git/refs` endpoint is written out the same way, takes no `--input` " +
       "(give the body as fields: `-f sha=<sha>`, `-f ref=refs/heads/<name>`), " +
       "and no `force` field or query-string parameter except `-F force=false`.",
