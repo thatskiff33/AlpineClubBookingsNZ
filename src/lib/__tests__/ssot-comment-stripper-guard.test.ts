@@ -57,7 +57,7 @@ const POPULATION_PUBLISHERS = [
 ] as const;
 
 /** The published sentence, in the one wording both publishers use. */
-// Both publishers say "<n> test files, seven test helpers and one CI script
+// Both publishers say "test files across the suite, eight test helpers and one CI script
 // import". The middle clause is what #2975's helper forced: the KIND of importer
 // changed, not just the count, and a regex that only reached the number would
 // have gone on matching a sentence that had become false.
@@ -68,9 +68,9 @@ const POPULATION_PUBLISHERS = [
 // made the identical edit, git merged them without a conflict, and `main`
 // published a wrong number three times. The KINDS are still exact.
 const PUBLISHED_POPULATION =
-  /\btest files across the suite,\s+seven\s+test\s+helpers and\s+one CI script import\b/i;
+  /\btest files across the suite,\s+eight\s+test\s+helpers and\s+one CI script import\b/i;
 /** A count of test files, in any wording close to the old sentence. */
-const PUBLISHED_COUNT = /\b\d+\s+test\s+files,\s+seven\s+test\s+helpers\b/;
+const PUBLISHED_COUNT = /\b\d+\s+test\s+files,\s+eight\s+test\s+helpers\b/;
 
 /*
   HOW AN IMPORTER IS COUNTED, because every previous count of this got it wrong
@@ -597,6 +597,7 @@ describe("INV-SSOT-004: the stripper's importers are named by kind, and no count
       // mount is not a mount, and this repository documents defects at the site
       // it removed them, so prose is where a raw-text scan goes wrong first.
       "src/lib/__tests__/support/provider-mount-census.ts",
+      "src/test/app-route-files.ts",
     ]);
 
     for (const publisher of POPULATION_PUBLISHERS) {
@@ -604,7 +605,7 @@ describe("INV-SSOT-004: the stripper's importers are named by kind, and no count
 
       expect(
         PUBLISHED_POPULATION.test(text),
-        `${publisher} no longer contains the sentence "test files across the suite, seven test helpers and one CI script import…". It is one of the two places ${INVARIANT_ID} states which KINDS of file import the stripper; if the kinds changed, change the list above, PUBLISHED_POPULATION and both publishers together.`,
+        `${publisher} no longer contains the sentence "test files across the suite, eight test helpers and one CI script import…". It is one of the two places ${INVARIANT_ID} states which KINDS of file import the stripper; if the kinds changed, change the list above, PUBLISHED_POPULATION and both publishers together.`,
       ).toBe(true);
 
       expect(

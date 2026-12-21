@@ -1,7 +1,7 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { stripComments } from "@/lib/__tests__/support/strip-comments";
+import { appRouteFiles, codeMatches, SAYS_NOINDEX } from "@/test/app-route-files";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 import { crawlerMayFetch } from "@/test/robots-precedence";
 import robots, { dynamic } from "../robots";
@@ -15,9 +15,8 @@ import robots, { dynamic } from "../robots";
 
 /**
  * Every `Disallow:` line, in order. These are the lines of the static
- * `public/robots.txt` this route replaced, less `/register` and
- * `/reset-password`: both pages answer with `noindex`, which a disallowed
- * crawler never sees (ALP-1038).
+ * `public/robots.txt` this route replaced, less `/register`, `/chores` and
+ * `/reset-password`: a disallowed crawler never sees their `noindex`.
  */
 const EXPECTED_DISALLOW = [
   "/admin/",
@@ -28,7 +27,6 @@ const EXPECTED_DISALLOW = [
   "/nominations",
   "/finance",
   "/lodge",
-  "/chores",
   "/membership-cancellation",
   "/api/",
   "/login",
@@ -39,12 +37,16 @@ const EXPECTED_DISALLOW = [
 ];
 
 /** Signed-in pages that say `noindex` too; robots.txt may disallow them. */
-const PRIVATE_NOINDEX_ROUTES = new Set(["/admin/system/testing/route-error"]);
+const PRIVATE_NOINDEX_ROUTES = new Set([
+  "/admin/system/testing/route-error",
+  // Signed-out visitors are redirected to login before seeing the metadata.
+  "/membership-cancellation/a-token",
+  "/nominations/a-token",
+]);
 
 /**
  * The noindex pages robots.txt must keep disallowed, because loading one
- * spends the token in its address: the page's script goes, with no click, to
- * a GET under `/api/auth/` that changes the member's sign-in details. A
+ * spends the token in its address through `/api/auth/` without a click. A
  * crawler that runs scripts and was let in to read the `noindex` would be one
  * rule (`Disallow: /api/`) away from spending a member's token, so these stay
  * out of reach and their `noindex` goes unseen by a crawler that obeys
@@ -61,7 +63,11 @@ const PRIVATE_NOINDEX_ROUTES = new Set(["/admin/system/testing/route-error"]);
  * marks the request verified. It changes no sign-in detail, and ALP-1041
  * covers it too.
  */
-const SPENDS_TOKEN_ON_LOAD = ["/confirm-email-change", "/verify-email"];
+const SPENDS_TOKEN_ON_LOAD = [
+  "/confirm-email-change",
+  "/verify-email",
+  "/login/magic", // signIn("magic-link") is invisible to NAVIGATES_TO_API.
+];
 
 /**
  * A script that sends the browser to an address under `/api/`: by setting
@@ -75,33 +81,18 @@ const SPENDS_TOKEN_ON_LOAD = ["/confirm-email-change", "/verify-email"];
 const NAVIGATES_TO_API =
   /(?:\blocation(?:\.href)?\s*=|\blocation\.(?:assign|replace)\(|\brouter\.(?:push|replace)\()\s*[`'"]\/api\//;
 
-/** Metadata that says `noindex`, in either form Next.js accepts. */
-const SAYS_NOINDEX = /\bindex:\s*false\b|\brobots:\s*[`'"][^`'"]*noindex/;
-
-/** Whether `source` matches outside its comments, so describing a line does not count. */
-function codeMatches(pattern: RegExp, source: string): boolean {
-  // The cheap test first: stripping every page's comments is the slow part.
-  return pattern.test(source) && pattern.test(stripComments(source));
-}
-
 /**
  * Every page or layout under `src/app` whose metadata says `noindex`: its
  * address, with route groups dropped and each dynamic segment filled in, and
  * whether the page file beside it navigates to `/api/`.
  */
 function noindexRoutes(): Array<{ route: string; navigatesToApi: boolean }> {
-  const appDir = join(process.cwd(), "src", "app");
   const routes = new Map<string, boolean>();
-  for (const entry of readdirSync(appDir, { recursive: true, withFileTypes: true })) {
-    if (!entry.isFile() || !/^(page|layout)\.tsx$/.test(entry.name)) continue;
-    if (!codeMatches(SAYS_NOINDEX, readFileSync(join(entry.parentPath, entry.name), "utf8"))) continue;
-    const segments = relative(appDir, entry.parentPath)
-      .split(/[\\/]/)
-      .filter((segment) => segment !== "" && !/^\(.*\)$/.test(segment))
-      .map((segment) => segment.replace(/^\[(?:\.\.\.)?(.+)\]$/, "a-$1"));
-    const page = join(entry.parentPath, "page.tsx");
+  for (const { file, route } of appRouteFiles()) {
+    if (!codeMatches(SAYS_NOINDEX, readFileSync(file, "utf8"))) continue;
+    const page = join(dirname(file), "page.tsx");
     routes.set(
-      `/${segments.join("/")}`,
+      route,
       existsSync(page) && codeMatches(NAVIGATES_TO_API, readFileSync(page, "utf8")),
     );
   }
@@ -168,6 +159,9 @@ describe("robots.txt", { timeout: CENSUS_TIMEOUT_MS }, () => {
     expect(crawlableNoindexRoutes()).toEqual(
       expect.arrayContaining([
         "/booking-requests/respond/a-token",
+        "/chores/a-token",
+        "/family-invite/a-token",
+        "/pay/a-token",
         "/lodge-maintenance/a-token",
         "/register",
         "/reset-password",
@@ -276,6 +270,8 @@ describe("robots.txt", { timeout: CENSUS_TIMEOUT_MS }, () => {
     "/api/auth/confirm-email-change?token=a-token",
     "/login",
     "/login/magic?token=a-token",
+    "/membership-cancellation/a-token",
+    "/nominations/a-token",
     "/forgot-password",
     "/change-password",
   ])("keeps %s disallowed", (path) => {
