@@ -1923,9 +1923,14 @@ its own hands that helper's status and parsed body to `saveRefusalFromBody`:
 the Xero Account Mappings panel reads them from `fetchJson`'s
 `XeroRequestError`, with `fetchJson`'s wording of the reply as the fallback, so
 the account route's worded 503 (#5235) stays on screen (#5752). The error a bare 403 becomes is not exported, so a card
-cannot throw it itself, and `section-edit-refusal-census.test.ts` refuses, in
-any file using the hook, a 403 status test that skips these helpers,
-`apiRefusalFromResponse` and the shared reason named directly. Any other
+cannot throw it itself. `section-edit-refusal-census.test.ts` refuses, in any
+file using the hook, a 403 status test that skips these helpers,
+`apiRefusalFromResponse` and the shared reason named directly. It also checks
+pages, panels and helpers under `src/app/(admin)/` and `src/components/admin/`
+for local 403 handling, generic error wording and raw failed-reply text.
+It follows local bindings, not calls across files. Remove each matching site
+from `admin-refusal-pending.ts` as its area migrates (#5347), then delete the
+list and require zero findings. No entry excuses a hook rule. Any other
 sentence the officer should read is thrown as an `ApiRefusalError`
 (`src/lib/api-error-message.ts`). Everything else (a request that never got an answer, an
 unreadable body, a bug) shows the section's required `saveErrorFallback`, and
