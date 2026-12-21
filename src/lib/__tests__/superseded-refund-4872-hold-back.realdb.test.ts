@@ -205,11 +205,15 @@ let harnessRole: { restore: () => void } | undefined;
      */
     async function editRefund(cents = SLICE_CENTS) {
       const { executeBookingModificationRefund, reserveModificationRefundDebts } = await import("@/lib/booking-modification-settlement");
-      const ownCardRefund = await prisma.$transaction((tx) => reserveModificationRefundDebts(tx, {
-        door: "dateChange", plan: null, bookingId: BOOKING_ID, bookingModificationId: MOD_ID, pendingRefundAmountCents: cents,
-        // Only its id is read for an own-card refund; the organiser-child fields apply to a child's plan.
-        payment: { id: PAYMENT_ID } as never,
-      }));
+      // ALP-1033: under lock(1), as every edit door holds it; the freeze's hold-back read asserts it.
+      const ownCardRefund = await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+        return reserveModificationRefundDebts(tx, {
+          door: "dateChange", plan: null, bookingId: BOOKING_ID, bookingModificationId: MOD_ID, pendingRefundAmountCents: cents,
+          // Only its id is read for an own-card refund; the organiser-child fields apply to a child's plan.
+          payment: { id: PAYMENT_ID } as never,
+        });
+      });
       return executeBookingModificationRefund({
         format: CLUB_FORMAT_TEST, bookingId: BOOKING_ID, door: "dateChange",
         result: { pendingRefundAmountCents: cents, paymentId: PAYMENT_ID, bookingModificationId: MOD_ID, organiserChildRefund: null, ownCardRefund } as never,

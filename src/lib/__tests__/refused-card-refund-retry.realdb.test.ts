@@ -307,10 +307,14 @@ const CANCEL_ADDITIONAL_INTENT = "pi_race_4083_cancel_additional";
       };
       try {
         // #4992: the edit's transaction writes the debt with its frozen plan before the attempt.
-        const ownCardRefund = await prisma.$transaction((tx) => reserveModificationRefundDebts(tx, {
-          door: "dateChange", pendingRefundAmountCents: 8000, plan: null, bookingId: BOOKING_ID,
-          payment: { id: PAYMENT_ID } as never, bookingModificationId: MODIFICATION_ID,
-        }));
+        // ALP-1033: under lock(1), as every edit door holds it; the freeze's hold-back read asserts it.
+        const ownCardRefund = await prisma.$transaction(async (tx) => {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+          return reserveModificationRefundDebts(tx, {
+            door: "dateChange", pendingRefundAmountCents: 8000, plan: null, bookingId: BOOKING_ID,
+            payment: { id: PAYMENT_ID } as never, bookingModificationId: MODIFICATION_ID,
+          });
+        });
         expect((await queuedRow()).allocationPlan).toEqual([{ paymentTransactionId: PRIMARY_TXN, amountCents: 8000 }]);
         const outcome = await executeBookingModificationRefund({ format: CLUB_FORMAT_TEST, bookingId: BOOKING_ID,
           result: { pendingRefundAmountCents: 8000, paymentId: PAYMENT_ID, bookingModificationId: MODIFICATION_ID, organiserChildRefund: null, ownCardRefund } as never,

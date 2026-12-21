@@ -2912,7 +2912,7 @@ describe("payment recovery worker", () => {
         { id: "txn-primary", source: "STRIPE", stripePaymentIntentId: "pi_primary", amountCents: 4_000, refundedAmountCents: 0, status: PaymentStatus.SUCCEEDED, createdAt: new Date("2026-05-01T00:00:00.000Z") },
         { id: "txn-newest", source: "STRIPE", stripePaymentIntentId: "pi_newest", amountCents: 4_000, refundedAmountCents: 0, status: PaymentStatus.SUCCEEDED, createdAt: new Date("2026-06-01T00:00:00.000Z") },
       ],
-      recoveryOperations: [cardRefundRow({ ...planless, allocationPlan: stored })],
+      recoveryOperations: [cardRefundRow(planless, { allocationPlan: stored })],
     });
 
     const result = await processPaymentRecoveryOperations({ limit: 1 });

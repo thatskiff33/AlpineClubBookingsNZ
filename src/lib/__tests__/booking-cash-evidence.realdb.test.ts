@@ -582,11 +582,15 @@ function pauseAtClose(operationId: string, probe: () => Promise<void>): MockInst
       const cut = `${bookingId}-cut`;
       await postHistoryEdit(prisma, names, bookingId, cut, { removeGuestId: `${bookingId}-g2`, changeFeeCents: 0 });
       const { reserveModificationRefundDebts } = await import("@/lib/booking-modification-settlement");
-      const ownCardRefund = await prisma.$transaction((tx) => reserveModificationRefundDebts(tx, {
-        door: "dateChange", plan: null, bookingId, bookingModificationId: cut, pendingRefundAmountCents: HALF,
-        // Only its id is read for an own-card refund.
-        payment: { id: paymentOf(bookingId) } as never,
-      }));
+      // ALP-1033: under lock(1), as every edit door holds it; the freeze's hold-back read asserts it.
+      const ownCardRefund = await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+        return reserveModificationRefundDebts(tx, {
+          door: "dateChange", plan: null, bookingId, bookingModificationId: cut, pendingRefundAmountCents: HALF,
+          // Only its id is read for an own-card refund.
+          payment: { id: paymentOf(bookingId) } as never,
+        });
+      });
       expect(ownCardRefund).not.toBeNull();
       const debt = await prisma.paymentRecoveryOperation.findFirstOrThrow({ where: { bookingId, type: "REFUND_BOOKING_MODIFICATION" }, select: { id: true, status: true, amountCents: true } });
       expect(debt).toMatchObject({ status: "PENDING", amountCents: HALF });
