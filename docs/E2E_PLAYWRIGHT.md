@@ -133,9 +133,11 @@ test's own page is audited as Playwright closes its context, so its report says
 `context close` with no line; `teardown` names a page still open in a context
 kept between tests. This is automated page coverage, not proof of complete WCAG conformance.
 
-The sole exception list is
+The sole list of rule exceptions is
 [`accessibility-allowlist.ts`](../e2e/helpers/accessibility-allowlist.ts), initially
-empty. Review an actual report before adding an exact pathname/rule pair with a
+empty. Frames from Stripe's own origins are not audited at all
+([invariant 14](#14-a-payment-providers-frame-is-not-the-clubs-to-fix-sekreton-alp-1045)).
+Review an actual report before adding an exact pathname/rule pair with a
 reason and follow-up issue URL (or explicit `TODO(issue)` placeholder). Never
 turn off a rule globally. Fix small, clear violations in the same change.
 
@@ -1488,6 +1490,24 @@ details reset before each run, so that every run raised "Details confirmed",
 `booking.spec.ts:59` (chromium, no retries) passed 36 of 36 without the hold
 and 36 of 36 with it. The race is real but rare on a quiet machine, which is
 why the contract suite forces it instead.
+
+### 14. A payment provider's frame is not the club's to fix (Sekreton ALP-1045)
+
+On 21 Dec 2026 `e2e/multi-lodge/member-guest-edit-path.spec.ts` failed its
+audit of `/bookings/<id>` with `frame-title` on
+`<iframe src="https://m.stripe.network/inner.html#…">` and passed on its retry
+(CI job 156305174776 on PR #5927; 1 of the last 16 multi-lodge runs). Stripe.js injects that metrics frame with
+no title; whether it is on the page when axe looks depends on how fast
+Stripe.js loaded.
+
+The club cannot title a frame Stripe adds, so `analyzeSettledPage` excludes
+`PROVIDER_FRAME_SELECTOR`
+([`provider-frames.ts`](../e2e/helpers/provider-frames.ts)): iframes whose
+`src` starts with `https://m.stripe.network/` or `https://js.stripe.com/`. Axe
+then checks neither the frame element nor anything inside it.
+`e2e-provider-frames.test.ts` refuses any origin that is not Stripe's, and the
+fixture's contract suite proves an untitled frame the app renders still fails.
+Never add the app's own frames here: title them.
 
 ### What is deliberately NOT the fix
 
