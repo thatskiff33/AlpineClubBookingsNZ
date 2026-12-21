@@ -249,25 +249,19 @@ contracts, and records the relevant PR numbers in the PR lock-impact section.
 
 ## Sekreton sandbox checks
 
-The isolated Sekreton sandbox uses [`.sekreton/config.toml`](../../.sekreton/config.toml)
-for setup and its pre-ship checks. Setup reads the Node version from
-`.nvmrc` and pnpm spec from `package.json`, installs frozen dependencies, and
-generates Prisma with a placeholder database URL. A failed Node download stops
-setup before extraction. The provider must put `SETUP_TOOL_DIR/bin` on `PATH`;
-the fallback archive targets Linux x86-64.
+[`.sekreton/config.toml`](../../.sekreton/config.toml) pins Node (`.nvmrc`) and
+pnpm (`package.json`), installs frozen dependencies and generates Prisma with
+a placeholder URL. Node download failure stops setup before extraction.
+Providers must add `SETUP_TOOL_DIR/bin` to `PATH`; fallback targets Linux
+x86-64.
 Commit identity: the config's header and
 [`CONTRIBUTING.md`](../../CONTRIBUTING.md#commit-under-your-github-noreply-address).
 
-The orchestrator remains responsible for local validation in `AGENTS.md`;
-PR CI owns the full unit suite, build,
-migration and E2E gates before merge. What a Sekreton lane owns on GitHub, from
-its claim to the merge, is in
-[`COORDINATION.md`](COORDINATION.md#lanes-and-assignments) (#4392).
+The [orchestrator](COORDINATION.md#lanes-and-assignments) owns `AGENTS.md`
+local checks; PR CI owns the full suite, build, migrations and E2E.
 
-The PostgreSQL checks use what setup installs and a fresh,
-loopback-only cluster that `scripts/ci/disposable-postgres.sh` starts and stops
-(its header covers root and tool discovery). A missing binary fails explicitly;
-unit-shard success is not database evidence. `kept-change-realdb` runs
+`scripts/ci/disposable-postgres.sh` starts and stops fresh loopback-only clusters
+using setup's PostgreSQL binaries; missing binaries fail, and unit-shard success is not database evidence. `kept-change-realdb` runs
 `bash scripts/ci/kept-change-realdb.sh`: the kept-change, superseded-invoice
 carry, change-receipt, primary-invoice race and unpaid-edit change-fee (#4661)
 suites, serially, then `unexercisedRealdbFiles` on the Vitest report: every
@@ -277,9 +271,15 @@ always, then, when the change can move CI's migration jobs, drift and the
 data-migration suites with the same no-skip check (its header has the rule).
 `typecheck` runs `scripts/ci/sekreton-typecheck.sh` (production project only,
 skipped under 7 GiB, heap sized to the runner); PR CI keeps the rest.
-`fast-censuses` (`pnpm run ci:fast-censuses`) and `migrations` first run
+`docs-links` runs `pnpm run docs:linkcheck`. `related-tests` regenerates Prisma
+and runs `test:related` with two workers. It prints `SKIPPED` below 7 GiB,
+with no surviving changed files or when no tests match. Skipped realdb tests
+do not count as database evidence.
+`related-tests`, `fast-censuses` (`pnpm run ci:fast-censuses`) and `migrations` first run
 `sekreton-prepare-base.sh`: fetch `origin` (failure fails), or without one use
-local `main`.
+local `main`. Off CI, `docs:indexcheck` reads a change's one notes file;
+several need `DOC_INDEX_HEAD_BRANCH`
+([`pr-notes/README.md`](../../pr-notes/README.md)).
 On GitHub, four `realdb-all` shards run every realdb file with no-skip checks;
 required `verify` fails unless all passed (#4907).
 

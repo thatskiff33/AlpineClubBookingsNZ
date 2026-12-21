@@ -5099,6 +5099,8 @@ One live answer per Stripe dashboard refund. Never by time and amount.
   `balance_owing` or `payment_unconfirmed` on a `CONFIRMED`, `PAID` or
   `COMPLETED` stay (`narrativeStayConfirmed`). `NARRATIVE_BANNER_AUDIENCE`
   holds every state's audience.
+- **One tone per state** on both surfaces: `bookingNarrativeTone`
+  (`booking-narrative-tone-one-home.test.ts`).
 - **No pay card beside `organiser_pays`** (`resolveBookingDetailPayment`):
   every pay door refuses an organiser-settled booking. The card's other gates
   stay on status until stage 3.

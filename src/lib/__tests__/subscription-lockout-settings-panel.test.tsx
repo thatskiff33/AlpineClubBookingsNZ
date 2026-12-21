@@ -319,13 +319,14 @@ describe("SubscriptionLockoutSettingsPanel — item-code matching mode (#2109)",
 // save that moves the effective month must refresh the router, or the season
 // screens keep the old month while the routes resolve the new one.
 describe("SubscriptionLockoutSettingsPanel — year-end change refreshes the layout (#5259)", () => {
-  function stubYearEnd(loaded: number, saved: number) {
+  function stubYearEnd(loaded: number, saved: number, clearedStaleRecords: number | null = null) {
     const fetchMock = vi.fn(async (input: unknown, init?: RequestInit) => {
       const url = String(input);
       let body: unknown = {};
       if (url.includes("membership-lockout-settings")) {
         const isSave = init?.method === "PUT";
         body = {
+          ...(isSave ? { clearedStaleRecords } : {}),
           settings: {
             mode: "NO_BLOCK",
             financialYearEndMonthOverride: isSave && saved !== 3 ? saved : null,
@@ -371,6 +372,14 @@ describe("SubscriptionLockoutSettingsPanel — year-end change refreshes the lay
 
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it("warns about the new season and reports the records actually reset", async () => {
+    stubYearEnd(3, 6, 2);
+    await saveOnce();
+    const { toast } = await import("sonner");
+    expect(toast.success).toHaveBeenCalledWith('2 "Not required" records were reset to Not Invoiced.');
+    expect(screen.getByText(/resets stale .*Not required.*current season under the new month/)).toBeTruthy();
   });
 
   it("refreshes the router when the save moves the effective month", async () => {

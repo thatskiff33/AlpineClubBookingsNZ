@@ -41,7 +41,7 @@ export function prNotesPath(branch) {
 }
 
 /** Changed paths under `PR_NOTES_DIR` that the pull request adds or edits (not deletes). */
-function writtenNotesPaths(changes) {
+export function writtenNotesPaths(changes) {
   return (Array.isArray(changes) ? changes : [])
     .filter(({ status, path }) => status !== "D" && typeof path === "string" && path.startsWith(`${PR_NOTES_DIR}/`))
     .map(({ path }) => path);

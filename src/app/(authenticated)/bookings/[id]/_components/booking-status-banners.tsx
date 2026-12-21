@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { BoundClubFormat } from "@/lib/club-format-bound";
 import type { BookingNarrativeState } from "@/lib/booking-narrative";
 import { narrativeStayConfirmed } from "@/lib/booking-narrative-cash-cover";
+import { bookingNarrativeTone, type BookingNarrativeTone } from "@/lib/booking-narrative-tone";
 import { resolveCreditElectionNoticeAudience } from "@/lib/booking-credit-election";
 import type { BookingDetailRecord } from "../_lib/load-booking-detail";
 import type { BoundClubTime } from "@/lib/club-time";
@@ -51,16 +52,16 @@ const NARRATIVE_BANNER_AUDIENCE: Record<BookingNarrativeState, NarrativeBannerAu
   unknown: { ownerMoneyViewer: false, linkedGuest: "none" },
 };
 
-const infoClasses = "border-info-6 bg-info-3 text-info-11";
-const narrativeBannerClasses: Record<string, string> = {
-  paid: "border-success-6 bg-success-3 text-success-11",
-  bumped: infoClasses,
-  cancelled_pre_payment: "border-warning-6 bg-warning-3 text-warning-11",
-  cancelled_post_payment: "border-warning-6 bg-warning-3 text-warning-11",
-  declined: "border-danger-6 bg-danger-3 text-danger-11",
-  balance_owing: "border-warning-6 bg-warning-3 text-warning-11",
-  organiser_pays: infoClasses,
-  payment_unconfirmed: infoClasses,
+/**
+ * How this banner draws each tone. Which tone a narrative state takes is not
+ * decided here: `bookingNarrativeTone` is the one map, shared with the public
+ * pay link's card (`INV-SSOT-001`).
+ */
+const NARRATIVE_BANNER_TONE_CLASSES: Record<BookingNarrativeTone, string> = {
+  success: "border-success-6 bg-success-3 text-success-11",
+  warning: "border-warning-6 bg-warning-3 text-warning-11",
+  danger: "border-danger-6 bg-danger-3 text-danger-11",
+  info: "border-info-6 bg-info-3 text-info-11",
 };
 
 /**
@@ -114,6 +115,11 @@ export function BookingStatusBanners({
       : neutralFinancialNarrative
         ? narrativeStayConfirmed(history.narrativeStatus)
         : linkedGuestBanner === "own_wording";
+  // A linked guest's "Booking confirmed" is not the state's own wording, so it
+  // does not take the state's tone: it is calm whatever the owner's banner is.
+  const narrativeTone: BookingNarrativeTone = neutralFinancialNarrative
+    ? "info"
+    : bookingNarrativeTone(bookingNarrative.state);
   const { paymentRequiredDescription } = messages;
   return (
     <>
@@ -154,9 +160,8 @@ export function BookingStatusBanners({
 
       {showNarrative ? (
         <div
-          className={`space-y-1 rounded-md border px-4 py-3 text-sm ${
-            neutralFinancialNarrative ? infoClasses : narrativeBannerClasses[bookingNarrative.state] ?? "border-border bg-muted text-foreground"
-          }`}
+          data-tone={narrativeTone}
+          className={`space-y-1 rounded-md border px-4 py-3 text-sm ${NARRATIVE_BANNER_TONE_CLASSES[narrativeTone]}`}
         >
           <p className="font-medium">{neutralFinancialNarrative ? "Booking confirmed" : bookingNarrative.headline}</p>
           <p>{neutralFinancialNarrative ? "This stay is confirmed." : bookingNarrative.message}</p>

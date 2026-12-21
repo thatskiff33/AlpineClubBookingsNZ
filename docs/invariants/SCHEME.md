@@ -201,6 +201,12 @@ The `INV-` namespace is kept anyway, with three load-bearing consequences:
   `INV-CAP-013.1`.
 - A rule that is **merged** into another keeps both IDs: the absorbed one becomes
   a `Superseded by` stub pointing at the survivor.
+- A change that moves text out of an ID, by a split, a merge or a renumbering,
+  **retargets or acknowledges every citation of the old ID** in the same pull
+  request: in docs, source and tests, whether or not the change touched the
+  citing line. A citation that still relies on the old ID is acknowledged, with
+  its reason, in the pull request's notes file (`pr-notes/README.md`). §8, item
+  16, enforces it.
 
 ### 1.5 Prefix ↔ file
 
@@ -800,6 +806,20 @@ shape guard flags every Xero invoice fixture in the test suite (§1.2.1).
 15. Every index-row description is within 12 words, and every entry is within
     its word budget — 300, or the ceiling on its row in `WORD_BUDGETS.md`, whose
     every row must be exact (§8.1).
+16. Every citation of an ID this change moved text out of is retargeted or
+    acknowledged (§1.4, "Moving and splitting"; ALP-1029). A sentence of at
+    least eight words that sat under ID A at the base revision, has left A and
+    now sits under ID B, where it did not sit at the base, records the move
+    A → B. Every citation of A then fails, except A's own heading, its index
+    and word-budget rows, a mention inside A's entry or B's (the move's own
+    record), and the change records (`pr-notes/`, `changelog.d/`,
+    `CHANGELOG.md`), unless a line under `## Citations Left On Moved
+    Invariants` in the branch's own changed notes at HEAD reads
+    `` `<file>` `<ID>` — <reason> `` for that file and ID. Use at least three
+    words, not placeholders. Unmatched acknowledgements fail except on pushes
+    and composed ranges, where a later merge may have retargeted the citation.
+    The base is the one item 14 uses, so a move already merged is never judged
+    again. A move in which every sentence was also reworded is not seen.
 
 The catalogue assertion is what stops the index rotting, which is the thing most
 likely to rot. Density makes §1.3's allocation rule mechanical rather than

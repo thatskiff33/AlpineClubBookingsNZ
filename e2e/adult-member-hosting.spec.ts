@@ -735,7 +735,19 @@ test("same-owner cover can be removed with authority and restored by another act
 
   const incidentPage = await adminContext.newPage();
   await incidentPage.goto("/admin/bookings#hosting-coverage-incidents");
-  const incidentSection = incidentPage.locator("#hosting-coverage-incidents");
+  // By role, not by `#hosting-coverage-incidents`: CI saw the id locator
+  // resolve to two elements here, and strict mode fails that without retrying
+  // (ALP-1044). The bookings route streams, so by flake invariant 2 the section
+  // is in the DOM twice for a beat, once in a hidden template; that copy is out
+  // of the accessibility tree, so a role locator only finds the live one.
+  const incidentSection = incidentPage.getByRole("region", {
+    name: /Adult member cover needs attention/,
+  });
+  // The id is the anchor this URL and the stuck-state dashboard's link land on.
+  await expect(incidentSection).toHaveAttribute(
+    "id",
+    "hosting-coverage-incidents",
+  );
   await expect(incidentSection).toContainText(stranded.reference);
   await expect(incidentSection).toContainText("officer override");
   await incidentPage.close();
@@ -792,6 +804,9 @@ test("same-owner cover can be removed with authority and restored by another act
     .poll(
       async () => {
         await restoredIncidentPage.reload();
+        // "Gone" is read on the unfiltered id locator on purpose (flake
+        // invariant 2): it counts the hidden streamed copy too, so 0 means the
+        // row has left the DOM, not that it is merely out of sight.
         return restoredIncidentPage
           .locator("#hosting-coverage-incidents")
           .getByText(stranded.reference)

@@ -11,12 +11,51 @@ that way failed `verify` on otherwise finished work.
 
 ## Which sections
 
-Only these two, copied from
+Two of the description's sections, copied from
 [`.github/pull_request_template.md`](../.github/pull_request_template.md) with
 the heading and field labels unchanged:
 
 - `## Plan Deviation`
 - `## Concurrency And Lock Impact`
+
+A third section lives only here: `## Citations Left On Moved Invariants`
+(ALP-1029). When a pull request moves invariant text from one id to another,
+`docs:indexcheck` fails every citation of the old id it did not retarget. Each
+citation that rightly stays on the old id is listed under that heading, one
+line per file and id. Give at least three words of explanation, without
+`tbd`, `todo`, `x` or `n/a`:
+
+`src/lib/example.ts` `INV-<PREFIX>-<NNN>` — names the rule as it stood when the code was written
+
+Run `pnpm run docs:indexcheck` after committing; `pr:check` and `verify` do
+not read acknowledgements. Lines inside code fences and HTML comments are
+ignored. A pull request fails if a line matches no remaining citation. The
+three-word minimum and the placeholder list are a speed bump against an empty
+reason, not a guarantee of a good one: a reviewer still reads each reason.
+[`docs/invariants/SCHEME.md`](../docs/invariants/SCHEME.md) §8, item 16, is
+the rule.
+
+Acknowledgements are read from a commit, never the working tree, and only from
+a notes file the change wrote. Which file depends on where the check runs:
+
+- **A pull request** reads only its head branch's file.
+- **A push** reads, for each `Merge pull request #N from owner/branch` commit
+  on the pushed branch, that branch's file as it stood at the pull request's
+  head. A merge made by hand, without that subject, names no branch and reads
+  no notes, so any citation it leaves on a moved id fails.
+- **A composed range** (`ci:fast-censuses --base`, as the epic-branch sync
+  runs it) reads like a push, but follows a hand-made merge, such as the
+  sync's own merge of `main`, to the pull requests behind it.
+- **An epic's merge to `main`** is a pull request from the epic branch, so it
+  reads only the epic branch's file. Copy each child's acknowledgement lines
+  into it.
+- **A plain local or Sekreton sandbox run**, or a composed range with no
+  pull-request merge, takes the branch name from
+  `GITHUB_HEAD_REF`, else `DOC_INDEX_HEAD_BRANCH`, else the current branch.
+  A sandbox branch is not the branch's name on GitHub, so when that branch has
+  no changed notes file and the change writes exactly one, that file is read
+  and the check prints its name. When the change writes several, set
+  `DOC_INDEX_HEAD_BRANCH` to the branch's name on GitHub.
 
 Everything else stays in the description. In particular a `changelog: none`
 line or a `large-pr:` reason in this file counts for nothing: the changelog,
