@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { PRE_PUSH_REMINDER, changedSourceFiles, defaultStateDir, roleFromArgv, runHook } from "./dispatch.mjs";
 import { REPOSITORY_SLUG } from "../lib/repository.mjs";
 import { BASH_RULES, FORBIDDEN_EFFORT, IMPLEMENTOR_ROLE, PERMISSION_DENY_RULES, findViolation } from "./rules.mjs";
-import { isUnreadable, simpleCommands } from "./shell-commands.mjs";
+import { isUnreadable, isUnreadableScript, MAX_DEPTH, simpleCommands, UNREADABLE_TEXT } from "./shell-commands.mjs";
 
 const ROOT = process.cwd();
 const DISPATCH = path.join(ROOT, "scripts/agent-hooks/dispatch.mjs");
@@ -612,6 +612,340 @@ describe("launchers that hide a command", () => {
 
   it.each(["env -S 'git push origin x'", "env -u S git status", "setsid sleep 1"])("allows %j", (command) => {
     expect(ruleFor(command)).toBeNull();
+  });
+});
+
+describe("a command inside shell text the splitter used to lose (ALP-1046)", () => {
+  // Each form runs CMD in Bash 5.2. The allowed neighbour shows ordinary work in the same form is not refused.
+  const forms = {
+    "an env assignment whose name is not a shell name": ["env a-b=1 CMD", "env -i a.b=1 C=2 CMD"],
+    // Bash reports "not a valid identifier" and runs the command.
+    "an assignment sudo passes whose name is not a shell name": ["sudo a-b=1 CMD", "sudo -u x a-b=1 CMD", "sudo -- a-b=1 CMD"],
+    "a subscripted assignment before the command": ["A[0]=1 CMD", "a[x]=1 CMD", "a[$i]=1 CMD", "a[0]+=1 B=2 CMD"],
+    "a wrapper or shell after pnpm exec": [
+      "pnpm exec env CMD",
+      "pnpm exec bash -c 'CMD'",
+      "pnpm exec -- CMD",
+      "pnpm -C tools exec nohup timeout -s TERM 5 CMD",
+      // Whatever value pnpm's own options take before `exec`.
+      "pnpm --workspace-concurrency 2 exec CMD",
+      "pnpm --use-node-version 20 exec CMD",
+      "pnpm --test-pattern x exec CMD",
+      "pnpm -rF web exec CMD",
+    ],
+    "a {name} redirection before the command": ["{fd}>/dev/null CMD", "{log}>>out.txt CMD", "{fd}>&- CMD"],
+    "a function body": [
+      "function f { CMD; }; f",
+      "function f if true; then CMD; fi; f",
+      "function f while CMD; do break; done; f",
+      "function f\n{ CMD; }; f",
+    ],
+    "a coprocess": [
+      "coproc CMD",
+      "coproc NAME { CMD; }",
+      "coproc NAME if true; then CMD; fi",
+      "coproc NAME while CMD; do break; done",
+      "coproc NAME (CMD)",
+    ],
+    "a substitution inside arithmetic": [
+      "echo $(( 1 + $(CMD) ))",
+      "echo $(( ((2)) + $(CMD) ))",
+      "echo $(( 1 + `CMD` ))",
+      'echo "$(( 1 + $(CMD) ))"',
+      'echo $(( 1 + "$(CMD)" ))',
+      "cat <<EOF\n$(( 1 + $(CMD) ))\nEOF",
+      // Arithmetic expands text in single quotes as it does text in double quotes: the substitution runs.
+      "echo $(( 1 + '$(CMD)' ))",
+      "echo $(( 1 + $'$(CMD)' ))",
+      "echo \"$(( 1 + '$(CMD)' ))\"",
+      "cat <<EOF\n$(( 1 + '$(CMD)' ))\nEOF",
+      // A quote is literal text in arithmetic: it bounds a `))` for matching, and what it holds still runs.
+      "echo $(( ' $(CMD) ' ))",
+      "echo \"$(( ' $(CMD) ' ))\"",
+      "cat <<EOF\n$(( ' $(CMD) ' ))\nEOF",
+      "echo $(( ' `CMD` ' ))",
+      "a=$(( ' $(CMD) ' ))",
+      // The arithmetic command and `$[ … ]` read the same way.
+      "(( ' $(CMD) ' ))",
+      "(( 1 + $(CMD) ))",
+      "(( ' `CMD` ' ))",
+      "for (( i = ' $(CMD) '; i < 1; i++ )); do true; done",
+      "echo $[ ' $(CMD) ' ]",
+      "echo $[ 1 + $(CMD) ]",
+      "echo \"$[ ' $(CMD) ' ]\"",
+      "cat <<EOF\n$[ ' $(CMD) ' ]\nEOF",
+    ],
+    // Bash reads `$((` as arithmetic only when it closes with `))`.
+    "a subshell in a substitution that opens like arithmetic": [
+      "echo $((CMD) )",
+      "echo $((CMD); (true))",
+      'echo "$((CMD) )"',
+      "cat <<EOF\n$((CMD) )\nEOF",
+      // A quoted `))` closes nothing.
+      "echo $((CMD; echo '))' ) )",
+      'echo $((CMD; echo "))" ) )',
+      // `((` opens an arithmetic command on the same terms.
+      "((CMD) )",
+      "((CMD); (true))",
+    ],
+    "backticks nested in backticks": ["echo `echo \\`CMD\\``", 'echo "`echo \\`CMD\\``"', "cat <<EOF\n`echo \\`CMD\\``\nEOF"],
+    "a shell's options around -c": [
+      "bash -c -- 'CMD'",
+      "bash -c -e 'CMD'",
+      "bash -c - 'CMD'",
+      // After `--` a word that starts with a dash is the script.
+      "bash -c -- '-x; CMD'",
+      "bash -o pipefail -c 'CMD'",
+      "bash -ooc pipefail errexit 'CMD'",
+      "bash -login -c 'CMD'",
+      "bash --rcfile /dev/null -c 'CMD'",
+      `bash "$OPTIONS" -c 'CMD'`,
+      // Bash takes `+c` as it takes `-c`.
+      "bash +c 'CMD'",
+      "bash -e +xc 'CMD'",
+      "eval -- CMD",
+    ],
+  };
+  for (const [name, spellings] of Object.entries(forms)) {
+    describe(name, () => {
+      for (const spelling of spellings) {
+        it.each([
+          ["git push -f x", "force-push"],
+          ["npx x", "download-runner"],
+          ["git status", null],
+        ])(`${JSON.stringify(spelling)} running %s`, (command, expected) => {
+          expect(ruleFor(spelling.replace("CMD", command))).toBe(expected);
+        });
+      }
+    });
+  }
+
+  // Past MAX_DEPTH the splitter stops reading, so the line is refused rather than read in part.
+  it.each([
+    "( ( ( ( ( ( ( ( ( true ) ) ) ) ) ) ) ) ); CMD",
+    `echo ${"$(echo ".repeat(10)}1${")".repeat(10)}; CMD`,
+    `echo ${"$(( 1 + ".repeat(10)}1${" ))".repeat(10)}; CMD`,
+    `echo ${"$[ 1 + ".repeat(10)}1${" ]".repeat(10)}; CMD`,
+    `bash -c '${"eval ".repeat(10)}true'; CMD`,
+  ])("refuses a line nested deeper than the splitter reads: %j", (spelling) => {
+    for (const command of ["git push -f x", "npx x", "git status"]) {
+      expect(ruleFor(spelling.replace("CMD", command))).toBe("unreadable-shell-script");
+    }
+  });
+
+  it("refuses an env -S value nested deeper than the splitter reads", () => {
+    expect(ruleFor(`${"eval ".repeat(8)}env -S true git status`)).toBe("unreadable-env-split");
+    expect(ruleFor(`${"eval ".repeat(7)}env -S true git status`)).toBeNull();
+  });
+
+  it("reads a line nested as deep as the splitter reads", () => {
+    expect(ruleFor("( ( ( ( ( ( ( ( true ) ) ) ) ) ) ) ); git status")).toBeNull();
+    expect(ruleFor("( ( ( ( ( ( ( ( true ) ) ) ) ) ) ) ); git push -f x")).toBe("force-push");
+    // Bash reads `(((` … `)))` balanced around `((` as arithmetic, which runs nothing.
+    expect(ruleFor("(((((((((true))))))))); git push -f x")).toBe("force-push");
+    expect(ruleFor("(((((((((true))))))))); git status")).toBeNull();
+  });
+
+  it("reads a double quote escaped inside double-quoted backticks as Bash does", () => {
+    expect(ruleFor('echo "`git push \\"-f\\" x`"')).toBe("force-push");
+    expect(ruleFor('echo "`git push \\"origin\\" x`"')).toBeNull();
+  });
+
+  it("never throws, however deep the arithmetic", () => {
+    expect(simpleCommands(`echo ${"$((".repeat(50_000)}`)).toEqual(expect.any(Array));
+    expect(simpleCommands(`echo ${'$(( "'.repeat(10_000)}`)).toEqual(expect.any(Array));
+    expect(simpleCommands(`echo ${"$(( '$(( \"".repeat(10_000)}`)).toEqual(expect.any(Array));
+  });
+
+  it("takes {name} for a redirection only where a word starts", () => {
+    expect(simpleCommands("{fd}>out echo a")).toEqual([["echo", "a"]]);
+    expect(simpleCommands("echo a{fd}>out").flat().some((word) => word.includes("{fd}"))).toBe(true);
+  });
+
+  it("takes a name after coproc only before a compound command", () => {
+    // `coproc git { push -f x; }` names the coprocess `git` and runs `push`.
+    expect(simpleCommands("coproc git { push -f x; }")).toEqual([["push", "-f", "x"]]);
+    expect(simpleCommands("coproc git push")).toEqual([["git", "push"]]);
+  });
+
+  it.each(["env A=1 git status", "pnpm exec vitest run x", "pnpm exec", "echo $(( 1 + 2 ))", "echo $(( (1 + 2) * (3) ))", "function f { git status; }; f"])(
+    "allows %j",
+    (command) => expect(ruleFor(command)).toBeNull(),
+  );
+
+  it("reads a name inside arithmetic as a variable, not a command", () => {
+    expect(ruleFor("echo $((npx + 1))")).toBeNull();
+    expect(ruleFor("echo $((npx + 1) )")).toBe("download-runner");
+  });
+
+  // pnpm 11 takes its options before or after `exec`; `-c` (`--shell-mode`) has a shell run the words.
+  it.each([
+    "pnpm -c exec 'CMD'",
+    "pnpm exec -c 'CMD'",
+    "pnpm exec --shell-mode 'CMD'",
+    "pnpm -r exec -c 'CMD'",
+    "pnpm -c exec -r 'CMD'",
+    "pnpm --shell-mode exec 'true && CMD'",
+    "pnpm --shell exec 'CMD'",
+    "pnpm -rc exec -- 'CMD'",
+    "pnpm -c --filter web exec true '&&' CMD",
+  ])(
+    "reads the script pnpm's shell mode runs: %j",
+    (spelling) => {
+      expect(ruleFor(spelling.replace("CMD", "git push -f x"))).toBe("force-push");
+      expect(ruleFor(spelling.replace("CMD", "npx x"))).toBe("download-runner");
+      expect(ruleFor(spelling.replace("CMD", "git status"))).toBeNull();
+    },
+  );
+
+  it.each(["pnpm --workspace-concurrency 2 dlx x", "pnpm -rF web dlx x"])("finds pnpm's dlx past its options' values: %j", (command) => {
+    expect(ruleFor(command)).toBe("download-runner");
+  });
+
+  it("reads a c that is an option's value as that value, not shell mode", () => {
+    // `-Fc` filters on `c`: the quoted words are one program name.
+    expect(simpleCommands("pnpm -Fc exec 'vitest run'")).toEqual([["vitest run"]]);
+    expect(simpleCommands("pnpm -rc exec 'vitest run'")).toEqual([["vitest", "run"]]);
+  });
+
+  it("refuses a pnpm shell-mode script the shell fills in", () => {
+    expect(ruleFor('pnpm -c exec "$x"')).toBe("unreadable-shell-script");
+    // Without shell mode the word is one program name, which no rule reads.
+    expect(ruleFor("pnpm -C tools exec 'vitest run'")).toBeNull();
+  });
+
+  it("hands a rule the command pnpm exec runs, not pnpm", () => {
+    expect(simpleCommands("pnpm exec vitest run x")).toEqual([["vitest", "run", "x"]]);
+    expect(simpleCommands("pnpm --filter web -r exec env A=1 tsc -p .")).toEqual([["tsc", "-p", "."]]);
+    for (const options of ["--filter web", "-F web", "-Fweb", "--dir web", "-C web", "--resume-from web", "-r --parallel"]) {
+      expect(simpleCommands(`pnpm exec ${options} git push -f x`)).toEqual([["git", "push", "-f", "x"]]);
+    }
+    expect(simpleCommands("pnpm run exec git push")).toEqual([["pnpm", "run", "exec", "git", "push"]]);
+  });
+});
+
+describe("a script the shell fills in is refused, since the hook cannot read it (ALP-1046)", () => {
+  const RUNNERS = ["eval", "bash -c", "sh -c", "bash -lc", "command eval", "pnpm exec bash -c", "timeout 5 sh -ec", "eval --"];
+
+  for (const runner of RUNNERS) {
+    it.each(["git push -f x", "npx x"])(`${runner} "$x" is refused when x holds %s`, (command) => {
+      expect(ruleFor(`x='${command}'; ${runner} "$x"`)).toBe("unreadable-shell-script");
+    });
+    it(`${runner} with the script written out is read`, () => {
+      expect(ruleFor(`${runner} 'git status'`)).toBeNull();
+      expect(ruleFor(`${runner} 'git push -f x'`)).toBe("force-push");
+    });
+  }
+
+  it.each([
+    "eval $x",
+    'eval "$@"',
+    'eval ls "$DIR"',
+    'bash -c "cd $DIR && ls"',
+    'bash -c "$x" "git status"',
+    'eval "export A=$(pwd)"',
+    'eval "$(a)" "$(b)"',
+    "eval `a` b",
+    "bash -c $'echo a\\nls'",
+    "eval ls *",
+    "bash -c 'eval \"$1\"' _ 'git push -f x'",
+  ])("refuses %j", (command) => expect(ruleFor(command)).toBe("unreadable-shell-script"));
+
+  it("gives the more specific rule's reason when the readable part breaks one", () => {
+    expect(ruleFor('bash -c "git push -f $REMOTE"')).toBe("force-push");
+    expect(ruleFor('eval "npx $TOOL"')).toBe("download-runner");
+    expect(ruleFor('eval git "$SUBCOMMAND"')).toBe("force-push");
+  });
+
+  it("lets a script that is one command substitution through, and reads the command inside it", () => {
+    // docs/agents/CODEX_WORKFLOW.md has agents run this to select Node.
+    expect(ruleFor('eval "$(fnm env)" && fnm use --install-if-missing')).toBeNull();
+    expect(ruleFor("eval `ssh-agent -s`")).toBeNull();
+    expect(ruleFor('sh -c "$(cat install.sh)"')).toBeNull();
+    expect(ruleFor('eval "$(npx x)"')).toBe("download-runner");
+    expect(ruleFor('eval "$(fnm env)"; git push -f x')).toBe("force-push");
+    // The words xargs appends are marked as one substitution is: a limit the rules header states.
+    expect(ruleFor("cat list.txt | xargs sh -c")).toBeNull();
+  });
+
+  it.each([
+    // The values are arguments to a script written out in single quotes.
+    `bash -c 'echo "$1"' _ "$x"`,
+    `bash -c 'for f in "$@"; do wc -l "$f"; done' _ "$A" "$B"`,
+    // After the script file, `-c` is that script's own option.
+    'bash scripts/run.sh -c "$CONFIG"',
+    'bash "$SCRIPT" --verbose',
+    'sh ./configure -c "$CACHE"',
+    "bash -c",
+    "eval",
+  ])("allows %j", (command) => expect(ruleFor(command)).toBeNull());
+
+  it("reports the script after whatever can be read of it", () => {
+    expect(isUnreadableScript(simpleCommands('eval "$x"').at(-1))).toBe(true);
+    expect(simpleCommands('bash -c "ls $x"').map(isUnreadableScript)).toEqual([false, true]);
+    expect(simpleCommands("eval 'ls x'").some(isUnreadableScript)).toBe(false);
+    expect(simpleCommands("bash run.sh -c 'git status'")).toEqual([["bash", "run.sh", "-c", "git status"]]);
+  });
+
+  it("tells a blocked agent how to write the script so the hook can read it", () => {
+    const violation = findViolation(bash('eval "$x"'));
+    expect(violation.reason).toContain("Write the command out directly");
+    expect(violation.reason).toContain(`bash -c 'ls "$1"' _ "$DIR"`);
+    expect(violation.reason).toContain("`pnpm -c exec`");
+  });
+});
+
+describe("the reasons that name what the hook cannot read (ALP-1046)", () => {
+  it.each(["unreadable-shell-script", "force-push", "squash-or-rebase-merge"])("%s names every unreadable kind of text from one list", (id) => {
+    expect(BASH_RULES.find((rule) => rule.id === id).reason).toContain(UNREADABLE_TEXT);
+  });
+
+  it.each(["unreadable-shell-script", "unreadable-env-split"])("%s states the depth the splitter reads", (id) => {
+    expect(BASH_RULES.find((rule) => rule.id === id).reason).toContain(`more than ${MAX_DEPTH} deep`);
+  });
+});
+
+describe("a pull request branch update that rebases is refused (ALP-1046)", () => {
+  const MUTATION = (body) => `gh api graphql -f 'query=mutation { ${body} { clientMutationId } }'`;
+
+  it.each([
+    "gh pr update-branch 5 --rebase",
+    "gh pr update-branch --rebase",
+    "gh pr update-branch --rebase=true 5",
+    "gh pr -R other/repo update-branch 5 --rebase",
+    "gh -R other/repo pr update-branch --rebase 5",
+    "gh pr update-branch https://github.com/other/repo/pull/5 --rebase",
+    // A word the shell fills in may be `--rebase`.
+    'gh pr update-branch 5 "$FLAGS"',
+    'gh pr update-branch "$PR"',
+    "cd wt && gh pr update-branch 5 --rebase",
+    MUTATION("updateRef(input: {refId: \"x\", oid: \"y\", force: true})"),
+    MUTATION("updateRef(input: $input)"),
+    MUTATION("updateRefs(input: {repositoryId: \"x\", refUpdates: []})"),
+    MUTATION("updatePullRequestBranch(input: {pullRequestId: \"x\", updateMethod: REBASE})"),
+    MUTATION("move: updatePullRequestBranch(input: $input)"),
+    "gh api 'graphql?query=mutation{updateRef(input:{refId:\"x\",oid:\"y\",force:true}){clientMutationId}}'",
+  ])("refuses %j", (command) => expect(ruleFor(command)).toBe("force-push"));
+
+  it.each([
+    "gh pr update-branch 5",
+    "gh pr update-branch",
+    "gh pr update-branch 5 --rebase=false",
+    "gh pr update-branch -R other/repo 5",
+    "gh pr view 5 --json headRefName",
+    "gh api graphql -f 'query=query { viewer { login } }'",
+    "gh api graphql -f 'query=query { repository(owner: \"o\", name: \"r\") { ref(qualifiedName: \"main\") { name } } }'",
+    "gh api graphql -f 'query=mutation { createRef(input: {repositoryId: \"x\", name: \"refs/heads/y\", oid: \"z\"}) { clientMutationId } }'",
+  ])("allows %j", (command) => expect(ruleFor(command)).toBeNull());
+
+  it("still reads a merge through the same options", () => {
+    expect(ruleFor("gh pr merge 5 --rebase")).toBe("squash-or-rebase-merge");
+    expect(ruleFor("gh pr merge 5 --squash=false --merge")).toBeNull();
+  });
+
+  it("tells a blocked agent the allowed spelling", () => {
+    const { reason } = BASH_RULES.find((rule) => rule.id === "force-push");
+    for (const named of ["`gh pr update-branch <n>`", "`--rebase`", "`updateRef`", "`updateRefs`", "`updatePullRequestBranch`"]) expect(reason).toContain(named);
   });
 });
 
