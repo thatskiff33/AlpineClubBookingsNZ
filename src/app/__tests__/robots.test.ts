@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { appRouteFiles, codeMatches, SAYS_NOINDEX } from "@/lib/__tests__/support/app-route-files";
+import { appRouteFiles } from "@/lib/__tests__/support/app-route-files";
+import { stripComments } from "@/lib/__tests__/support/strip-comments";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 import { crawlerMayFetch } from "@/test/robots-precedence";
 import robots, { dynamic } from "../robots";
@@ -80,6 +81,18 @@ const SPENDS_TOKEN_ON_LOAD = [
  */
 const NAVIGATES_TO_API =
   /(?:\blocation(?:\.href)?\s*=|\blocation\.(?:assign|replace)\(|\brouter\.(?:push|replace)\()\s*[`'"]\/api\//;
+
+/**
+ * Metadata that says `noindex`, in either form Next.js accepts. Loose, for
+ * finding pages: `token-link-pages-noindex.test.ts` holds the strict check.
+ */
+const SAYS_NOINDEX = /\bindex:\s*false\b|\brobots:\s*[`'"][^`'"]*noindex/;
+
+/** Whether `source` matches outside its comments, so describing a line does not count. */
+function codeMatches(pattern: RegExp, source: string): boolean {
+  // The cheap test first: stripping every page's comments is the slow part.
+  return pattern.test(source) && pattern.test(stripComments(source));
+}
 
 /**
  * Every page or layout under `src/app` whose metadata says `noindex`: its

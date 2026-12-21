@@ -191,7 +191,7 @@ History, measurements and rejected alternatives: #3126 (and #3123, #3131,
   code DOES, and classify its matches rather than converging every hit.
 - **`src/lib/__tests__/support/strip-comments.ts` is the canonical
   `stripComments`. Use it; do not write a second.**
-  Test files across the suite, eight test helpers and one CI script import it.
+  Test files across the suite, seven test helpers and one CI script import it.
   No count is published (#5199): `ssot-comment-stripper-guard.test.ts` names
   the non-test importers by IMPORT SPECIFIER, not path text, and fails on a
   published count.
