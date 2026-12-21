@@ -104,6 +104,12 @@ conclusions:
      the race's charge only when a replaced capture's refund holds that charge, which no fixture here builds. A first
      attempt with a synced dashboard refund was refused earlier by the "Stripe shows more refunded" check, as it
      should be. `capacity-race-refund-shortfall-task.realdb.test.ts` still passes.
+     Verify-fix (orchestrator, over `fa3a98f6bc..e085f38140`): the helper was pinned but its caller in
+     `resolveManualRefundTask` was not. `manual-refund-task.test.ts` now completes a race's part whose allocation is
+     refused while cash is owed only on another charge of the payment: the refusal is the race's own (400), and with
+     cash owed on the race's charge it waits on that refund (409). Mutation check, seen red: with the caller put back
+     to `heldBack?.owedHeldCents ?? 0`, "the allocator's refusal on the race's charge never blames a card refund owed
+     on another charge of the payment" fails (409 received, 400 expected); green with the scoped call restored.
   4. The census's list of doors that name their refund's charge was kept by hand, and missed the webhook's
      late-capture refunds. `superseded-capture-planner-census.test.ts` now finds every `lateCaptureOwnChargeSlice(`
      caller and every `refundPaymentTransactions(` call with an explicit `allocation`, and each enclosing function
@@ -111,15 +117,20 @@ conclusions:
      (checked), or carries a reason. Mutation check: with the webhook's entry removed the new case fails naming
      `handleCancelledBookingAdditionalPaymentSucceeded`. To keep item 2's cause check a hold-back read the census
      accepts, the owed-only view is one helper (`releaseSupersededHeldBack`, which `owedHeldCentsOn` uses too).
-  Follow-up for the orchestrator to file: the webhook's own late-capture refunds
-  (`handleCancelledBookingAdditionalPaymentSucceeded`, `refundLateCaptureFromOwnCharge`) and the Xero repair's
-  (`applyLateCaptureRefundRepair`) read no hold-back. Whether another door's open card refund row (an appeal's
-  newest-first plan) can owe cash on a late capture's charge before these refunds run was outside this brief and is
-  not checked here; the census names it as the reason on each entry.
-  Confirmed, not fixed (pre-existing, not a regression), a follow-up for the orchestrator to file before merge: in
-  the capacity race's "newer saved-card capture" scenario, the saved-card charge written captured before its settle
-  stays captured on the cancelled booking with no refund, no refund row and no task. Its settle refuses the cancelled
-  booking and the webhook notice is acknowledged as settled by the cancellation, so the member's money is stuck with
-  nothing raised for an officer. Reproducing test: `door-card-refund-attribution-more.realdb.test.ts`, "a newer
-  saved-card capture (... creation times, another refund owed on it: ...) is left alone, and its own arrival moves
-  nothing of the race's" (all three cases), whose closing assertions now pin today's stuck state.
+
+## Follow-Ups
+
+Both are filed and neither is fixed here.
+
+- ALP-1052: the webhook's own late-capture refunds (`handleCancelledBookingAdditionalPaymentSucceeded`,
+  `refundLateCaptureFromOwnCharge`) and the Xero repair's (`applyLateCaptureRefundRepair`) read no hold-back. Whether
+  another door's open card refund row (an appeal's newest-first plan) can owe cash on a late capture's charge before
+  these refunds run was outside this brief and is not checked here; the census names it as the reason on each entry.
+- ALP-1051: confirmed stuck money, pre-existing and not a regression. In the capacity race's "newer saved-card
+  capture" scenario, the saved-card charge written captured before its settle stays captured on the cancelled booking
+  with no refund, no refund row and no task. Its settle refuses the cancelled booking and the webhook notice is
+  acknowledged as settled by the cancellation, so nothing is raised for an officer. Reproducing test:
+  `door-card-refund-attribution-more.realdb.test.ts`, "a newer saved-card capture (... creation times, another refund
+  owed on it: ...) is left alone, and its own arrival moves nothing of the race's" (all three cases), whose closing
+  assertions pin today's stuck state.
+- Item 2's owner question (the duplicate capture) is owner decision issue #5955.

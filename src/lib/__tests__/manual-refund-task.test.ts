@@ -333,6 +333,8 @@ vi.mock("@/lib/member-credit", () => {
 import { resolveManualRefundTask, TASK_CHANGED_WHILE_CLOSING_MESSAGE } from "@/lib/manual-refund-task-resolution";
 import { chooseEditReviewSettlementRoute } from "@/lib/edit-financial-review-settlement";
 import { SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE } from "@/lib/manual-refund-task-settlement-refusal";
+import { readHandBackAllocationHeldBack } from "@/lib/card-plan-held-back";
+import { CARD_SHORTFALL_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE } from "@/lib/cancel-card-refund-shortfall-settle";
 import { closeKeptCaptureReturn, postHandBackCloseOut, postHandBackPayment, postRefundObligation, withdrawRefundObligation } from "@/lib/member-money/doors";
 import { HAND_BACK_CLUB_KEEPS_DEBT_DIFFERS, HAND_BACK_CLUB_KEEPS_NOT_OFFERED, HAND_BACK_DISMISS_REASON_NOT_THIS_TASK, HAND_BACK_DISMISS_REASON_REQUIRED } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { EDIT_REFUND_HAND_BACK_DISMISS_AFTER_CANCEL_MESSAGE } from "@/lib/manual-refund-task-settlement-rules";
@@ -3384,6 +3386,24 @@ describe("#3032 - routing a confirmed review amount through canonical settlement
 
       await expect(complete()).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/^The payment's records show too little of this card charge left to refund.*Then raise its refund credit note in Xero by hand/) });
       expect(mocks.applyLocalRefundAllocation).toHaveBeenCalledWith(expect.objectContaining({ onlyTransactionIds: ["txn-race"] }));
+    });
+
+    // ALP-1047 review (money): the race's part is allocated on its own charge alone, so its refusal reads the cash open
+    // card refund rows owe THERE (`owedHeldCentsOn`), never a refund owed on another charge of the payment.
+    it("MUTATION: the allocator's refusal on the race's charge never blames a card refund owed on another charge of the payment", async () => {
+      shortfallTask("race");
+      raceChargeRows();
+      const none = { byTransaction: new Map<string, number>(), totalCents: 0 };
+      vi.mocked(readHandBackAllocationHeldBack).mockResolvedValueOnce({ superseded: none, byTransaction: new Map([["txn-late", 5_000]]), owedHeldCents: 5_000 });
+      mocks.applyLocalRefundAllocation.mockRejectedValueOnce(new Error("Refund amount exceeds captured payments"));
+
+      await expect(complete()).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/^The payment's records show too little of this card charge left to refund/) });
+      expect(mocks.applyLocalRefundAllocation).toHaveBeenLastCalledWith(expect.objectContaining({ onlyTransactionIds: ["txn-race"] }));
+
+      // CONTROL: owed on the race's own charge, the same refusal waits on that refund.
+      vi.mocked(readHandBackAllocationHeldBack).mockResolvedValueOnce({ superseded: none, byTransaction: new Map([["txn-race", 500], ["txn-late", 5_000]]), owedHeldCents: 5_500 });
+      mocks.applyLocalRefundAllocation.mockRejectedValueOnce(new Error("Refund amount exceeds captured payments"));
+      await expect(complete()).rejects.toMatchObject({ status: 409, message: CARD_SHORTFALL_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE });
     });
 
     // #4154 review (M4): a race's payment usually has no Xero invoice, so no note is queued - and none is asked for by hand.

@@ -200,18 +200,18 @@ export async function readCardPlanHeldBack(
 /**
  * ALP-1033 (`INV-PAY-129`): what a hand-back's allocation leaves alone
  * (`resolveManualRefundTask`): the superseded hold-back, and for a card
- * shortfall part (a cancellation's, or since ALP-1047 a capacity race's;
- * `leavesOwedCardCash`) the cash open card refund rows owe as well, as the
- * plan that raised the part did. Same
+ * shortfall part (a cancellation's, or since ALP-1047 a capacity race's; the
+ * caller passes `isCardShortfallPart` true) the cash open card refund rows owe
+ * as well, as the plan that raised the part did. Same
  * locks as `readCardPlanHeldBack`; `owedHeldCents` is 0 for any other route.
  */
 export async function readHandBackAllocationHeldBack(
   tx: CardPlanHeldBackDb & Pick<Prisma.TransactionClient, "$queryRaw">,
   paymentId: string,
-  leavesOwedCardCash: boolean,
+  isCardShortfallPart: boolean,
 ): Promise<CardPlanHeldBack> {
   const superseded = await readSupersededCaptureHeldBack(tx, paymentId);
-  if (!leavesOwedCardCash) return cardPlanHeldBack({ superseded, payment: null, charges: [] });
+  if (!isCardShortfallPart) return cardPlanHeldBack({ superseded, payment: null, charges: [] });
   return readCardPlanHeldBack(tx, paymentId, superseded);
 }
 
