@@ -651,6 +651,21 @@ describe("a command inside shell text the splitter used to lose (ALP-1046)", () 
       "echo $(( 1 + $'$(CMD)' ))",
       "echo \"$(( 1 + '$(CMD)' ))\"",
       "cat <<EOF\n$(( 1 + '$(CMD)' ))\nEOF",
+      // A quote is literal text in arithmetic: it bounds a `))` for matching, and what it holds still runs.
+      "echo $(( ' $(CMD) ' ))",
+      "echo \"$(( ' $(CMD) ' ))\"",
+      "cat <<EOF\n$(( ' $(CMD) ' ))\nEOF",
+      "echo $(( ' `CMD` ' ))",
+      "a=$(( ' $(CMD) ' ))",
+      // The arithmetic command and `$[ … ]` read the same way.
+      "(( ' $(CMD) ' ))",
+      "(( 1 + $(CMD) ))",
+      "(( ' `CMD` ' ))",
+      "for (( i = ' $(CMD) '; i < 1; i++ )); do true; done",
+      "echo $[ ' $(CMD) ' ]",
+      "echo $[ 1 + $(CMD) ]",
+      "echo \"$[ ' $(CMD) ' ]\"",
+      "cat <<EOF\n$[ ' $(CMD) ' ]\nEOF",
       // Ten deep: the innermost is matched without being read, and the line is read on.
       `echo ${"$(( 1 + ".repeat(10)}1${" ))".repeat(10)}; CMD`,
     ],
@@ -663,6 +678,9 @@ describe("a command inside shell text the splitter used to lose (ALP-1046)", () 
       // A quoted `))` closes nothing.
       "echo $((CMD; echo '))' ) )",
       'echo $((CMD; echo "))" ) )',
+      // `((` opens an arithmetic command on the same terms.
+      "((CMD) )",
+      "((CMD); (true))",
     ],
     "backticks nested in backticks": ["echo `echo \\`CMD\\``", 'echo "`echo \\`CMD\\``"', "cat <<EOF\n`echo \\`CMD\\``\nEOF"],
     "a shell's options around -c": [
