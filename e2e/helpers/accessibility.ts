@@ -3,6 +3,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { test as base, expect, type Browser, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import { accessibilityAllowlist } from "./accessibility-allowlist";
 import { TOAST_SELECTOR } from "./toast-selector";
+import { PROVIDER_FRAME_SELECTOR } from "./provider-frames";
 import { describeFailure, type AuditOrigin, type AxeFailureReport } from "./axe-failure-summary";
 import { auditSettledUrl, isAuditableUrl } from "./audit-settled-url";
 
@@ -114,6 +115,7 @@ async function analyzeSettledPage(page: Page) {
     await settleAnimations(page);
     return await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag22aa"])
+      .exclude(PROVIDER_FRAME_SELECTOR)
       .analyze();
   } finally {
     await releaseToasts();

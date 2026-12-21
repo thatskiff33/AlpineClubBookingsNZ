@@ -16,14 +16,17 @@ const mocks = vi.hoisted(() => ({
   buildBookingHistoryItems: vi.fn(),
 }));
 
-vi.mock("@/lib/prisma", () => ({
-  prisma: {
+vi.mock("@/lib/prisma", async () => ({
+  prisma: (await import("@/lib/__tests__/support/narrative-snapshot-double")).servesItsOwnSnapshot({
+    // #4069 stage 2: the booking the narrative's snapshot reads.
+    booking: { findUnique: vi.fn(async () => booking) },
     auditLog: { findMany: mocks.auditLogFindMany },
     bookingEvent: { findMany: mocks.bookingEventFindMany },
     // #3991: the narrative's amount owed reads the applied-credit ledger.
     memberCredit: { aggregate: vi.fn().mockResolvedValue({ _sum: { amountCents: null } }) },
-  },
+  }),
 }));
+vi.mock("@/lib/booking-cash-evidence", () => ({ readBookingCashCover: vi.fn().mockResolvedValue({ kind: "covered" }) }));
 vi.mock("@/lib/booking-history", () => ({
   buildBookingHistoryItems: mocks.buildBookingHistoryItems,
 }));

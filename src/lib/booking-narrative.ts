@@ -53,6 +53,9 @@ import type { BookingAmountOwed } from "@/lib/booking-payment-state";
 import { noPaymentCancellationWording } from "@/lib/payment-status-display";
 import { buildCancelledPostPaymentNarrative, capacityRacePaidEvent, REBOOK_NEXT_STEP, type FailedLaterCardRefund, type PaidAnotherWayClose } from "@/lib/booking-narrative-cancelled-post-payment";
 import type { CardRefundState, CardShortfallTaskStatuses } from "@/lib/manual-refund-task-settlement-rules";
+import type { BookingCashCover } from "@/lib/booking-cash-evidence";
+import { isPaidLikeBookingStatus, isRealStayBookingStatus } from "@/lib/booking-status";
+import { balanceOwingNarrative, narrativeStayConfirmed, organiserPaysNarrative, paymentUnconfirmedNarrative } from "@/lib/booking-narrative-cash-cover";
 
 export type BookingNarrativeState =
   | "payable"
@@ -64,6 +67,10 @@ export type BookingNarrativeState =
   | "declined"
   | "under_review"
   | "nothing_to_pay" // #3955: the booking owes nothing (at or below zero)
+  // #4069 stage 2 (`INV-PAY-159`): what the cash cover says and a status cannot.
+  | "balance_owing"
+  | "organiser_pays"
+  | "payment_unconfirmed"
   | "unknown";
 
 export interface BookingNarrative {
@@ -158,6 +165,13 @@ export interface ResolveBookingNarrativeInput {
    * refund" of credit that came back or did not.
    */
   cancellationRestoredCreditCents: number;
+  /**
+   * #4069 stage 2 (`INV-PAY-159`): `readBookingCashCover`'s answer, read by the
+   * caller in the same snapshot as everything else here. It alone decides
+   * whether a live booking's money is in; its status never does. REQUIRED, with
+   * no default: `null` (no answer could be read) words as `unknown` does.
+   */
+  cashCover: BookingCashCover | null;
 }
 
 const PAID_EVENT_TYPES: BookingEventType[] = [
@@ -210,12 +224,6 @@ export function paymentEventTime(events: readonly NarrativeEvent[]): Date | null
     ?? events.find((event) => PAID_EVENT_TYPES.includes(event.type) && event.amountCents === null);
   return paid?.occurredAt ?? null;
 }
-
-const PAYABLE_STATUSES = new Set([
-  "PENDING",
-  "PAYMENT_PENDING",
-  "CONFIRMED",
-]);
 
 function sortedByOccurredAt(events: NarrativeEvent[]): NarrativeEvent[] {
   return [...events].sort(
@@ -412,15 +420,18 @@ function buildPayableNarrative(
   booking: NarrativeBooking,
   link: NarrativeLinkState | null | undefined,
   now: Date, format: ClubFormat, ownerCreditHidden: boolean, additionalCollectionPending = false,
+  /** #4069 stage 2: the cash cover says nothing is owed, whatever the owed reader quotes. */
+  covered = false,
 ): BookingNarrative {
   const range = dateRange(booking, format);
-  if (booking.amountOwed.owedCents <= 0) {
+  if (covered || booking.amountOwed.owedCents <= 0) {
     if (additionalCollectionPending) return {
       state: "nothing_to_pay", headline: "Primary booking amount covered",
       message: `The primary amount for your booking from ${range} has nothing left to pay. See the separate additional-payment information below.`,
       nextStep: "See the additional-payment information below.",
     };
-    return nothingToPayNarrative(range, !ownerCreditHidden && booking.amountOwed.appliedCreditCents > 0);
+    // Credit is named only when it alone covers the booking, not cash beside it.
+    return nothingToPayNarrative(range, !ownerCreditHidden && booking.amountOwed.appliedCreditCents > 0 && booking.amountOwed.owedCents <= 0);
   }
   const amountDue = formatCents(booking.amountOwed.dueCents, format);
 
@@ -469,6 +480,7 @@ export function resolveBookingNarrative({
   paymentTaken,
   cancellationDetailsShown,
   cancellationRestoredCreditCents,
+  cashCover,
 }: ResolveBookingNarrativeInput, format: ClubFormat): BookingNarrative {
   const ordered = sortedByOccurredAt(events);
   const status = booking.status;
@@ -490,12 +502,35 @@ export function resolveBookingNarrative({
     };
   }
 
-  if (status === "PAID" || status === "COMPLETED") {
-    return buildPaidNarrative(booking, ordered, club, format, paymentTaken, additionalCollectionPending);
-  }
-
-  if (PAYABLE_STATUSES.has(status)) {
-    return buildPayableNarrative(booking, link, now, format, ownerCreditHidden, additionalCollectionPending);
+  // #4069 stage 2: a live or finished stay (the statuses the cash cover answers
+  // for; AWAITING_REVIEW is handled above) is worded from that answer: only the
+  // cover says whether the money is in. The status picks among the answer's
+  // wordings (`INV-PAY-177`); `narrativeStayConfirmed` says whether the stay is
+  // confirmed.
+  if (isRealStayBookingStatus(status)) {
+    const stayConfirmed = narrativeStayConfirmed(status);
+    const range = dateRange(booking, format);
+    const onPayLink = link != null;
+    switch (cashCover?.kind) {
+      case "covered":
+        // A CONFIRMED booking a capture has covered before its status catches up
+        // is paid (blueprint section 5); one covered by credit alone is not.
+        return isPaidLikeBookingStatus(status) || (status === "CONFIRMED" && paymentTaken)
+          ? buildPaidNarrative(booking, ordered, club, format, paymentTaken, additionalCollectionPending)
+          : buildPayableNarrative(booking, link, now, format, ownerCreditHidden, additionalCollectionPending, true);
+      case "owes":
+        // The whole amount owed, on an unpaid booking: the pay step's own figure.
+        // Equal exactly when no cash is held: both are `bookingAmountOwedCents`
+        // with the ledger's credit, read in this one snapshot (`INV-PAY-177`).
+        return cashCover.cents === booking.amountOwed.owedCents && !isPaidLikeBookingStatus(status)
+          ? buildPayableNarrative(booking, link, now, format, ownerCreditHidden, additionalCollectionPending)
+          : balanceOwingNarrative({ range, amount: formatCents(cashCover.cents, format), stayConfirmed, additionalCollectionPending, onPayLink });
+      case "organiser_pays":
+        return organiserPaysNarrative({ range });
+      case "unknown":
+      case undefined:
+        return paymentUnconfirmedNarrative({ range, stayConfirmed, onPayLink });
+    }
   }
 
   // DRAFT / WAITLISTED / WAITLIST_OFFERED and any unexpected state: a clear,

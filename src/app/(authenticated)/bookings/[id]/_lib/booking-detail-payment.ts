@@ -18,6 +18,7 @@ import {
   getNetCollectedCashParts,
 } from "@/lib/payment-net-collected";
 import { savedPaymentMethodForBooking } from "@/lib/saved-payment-method";
+import type { BookingNarrativeState } from "@/lib/booking-narrative";
 import type { BookingDetailRecord } from "./load-booking-detail";
 import type { BookingDetailViewer } from "./booking-detail-viewer";
 import type { BookingDetailEditAccess } from "./booking-detail-edit-access";
@@ -41,6 +42,7 @@ export function resolveBookingDetailPayment({
   access,
   party,
   amountOwed,
+  narrativeState,
   supersededHeldBackCents = 0,
 }: {
   booking: BookingDetailRecord;
@@ -50,6 +52,12 @@ export function resolveBookingDetailPayment({
   party: BookingDetailLinkedParty;
   /** #3991: the page's one read of what is owed (`readBookingAmountOwed`, via the history loader). */
   amountOwed: BookingAmountOwed;
+  /**
+   * #4069 stage 2 (`INV-PAY-177`): the narrative's state, from the same
+   * snapshot as `amountOwed` (the history loader). REQUIRED: the pay card is
+   * left out where the narrative says the group organiser pays.
+   */
+  narrativeState: BookingNarrativeState;
   /** #4872: the payment's live superseded-capture hold-back (`loadSupersededHeldBackCents`); none by default. */
   supersededHeldBackCents?: number;
 }) {
@@ -220,11 +228,19 @@ export function resolveBookingDetailPayment({
   // same condition so the banner can never point at a missing card. Member
   // self-service "Complete Payment" (#1303): gated positively on the booking
   // owner so a non-owner admin never sees the member pay/banner controls.
+  // #4069 stage 2: never beside "Your group organiser pays". The card could
+  // not pay there anyway: every pay door refuses an organiser-settled booking
+  // (`create-payment-intent`, the Internet Banking switch, the manual settle),
+  // and a joiner who must pay for themselves is moved off it first
+  // (`releaseUnpaidJoinersToMemberPaysInTx`), after which the cash cover
+  // answers `owes` and the card is back. Every other state keeps the card: a
+  // member who owes must still be able to pay (the status gate is stage 3's).
   const showCompletePaymentCard =
     isBookingOwner &&
     !isDeleted &&
     !internetBankingPayment &&
-    isBookingOwnAmountOwed(booking);
+    isBookingOwnAmountOwed(booking) &&
+    narrativeState !== "organiser_pays";
 
   // Issue #778: surface auto-applied member credit (display only). #3991: the
   // LEDGER credit the intent is minted against, from the page's one read — not
