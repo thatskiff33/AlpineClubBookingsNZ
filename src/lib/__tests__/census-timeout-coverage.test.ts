@@ -39,6 +39,7 @@ const TIMEOUT_MODULE = "src/test/census-timeout";
 /** Repo path (no extension) of a module, and the exports of it that walk the tree. */
 const READER_HELPERS: Readonly<Record<string, readonly string[]>> = {
   "src/lib/__tests__/support/advisory-lock-source": ["lockCensusSources"],
+  "src/lib/__tests__/support/app-route-files": ["appRouteFiles"],
   "src/lib/__tests__/support/booking-guest-night-writer-scan": ["sourceFiles", "discoveredWriterSiteCounts"],
   "src/lib/__tests__/support/booking-money-writer-scan": [
     "discoveredBookingMoneyWriterSites",
@@ -231,7 +232,8 @@ describe("every whole-tree reader states a test budget (#5439)", { timeout: CENS
     for (const [module, names] of Object.entries(READER_HELPERS)) {
       const text = readFileSync(path.join(ROOT, `${module}.ts`), "utf8");
       for (const name of names) {
-        if (!new RegExp(`export (?:async )?(?:function|const) ${name}\\b`).test(text)) gone.push(`${module}: ${name}`);
+        // `function*` too: a generator export (`appRouteFiles`) walks the tree as it is consumed.
+        if (!new RegExp(`export (?:async )?(?:function\\*?|const) ${name}\\b`).test(text)) gone.push(`${module}: ${name}`);
       }
     }
     expect(gone).toEqual([]);

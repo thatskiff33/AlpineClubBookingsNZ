@@ -1409,20 +1409,31 @@ Two things keep it out of the results, and they pull against each other:
   the page. It does not stop the bare address being listed from a link found
   elsewhere, and it hides the page's `noindex`.
 
-So a token page says `noindex` **and** is left fetchable, unless loading it
-changes something. That exception is real:
+Token pages say `noindex`. We normally let crawlers fetch them, but keep
+sign-in actions and pages that require a session off limits:
 
 | Page | Says `noindex` | Crawler may fetch | Why |
 | --- | --- | --- | --- |
 | `/reset-password?token=…` | Yes | Yes | The form spends the token only when it is submitted. |
+| `/pay/<token>` | Yes | Yes | On the plain emailed link, starting payment takes a click. The GET under `/api/` marks a link used only if the booking is already paid or completed. |
+| `/family-invite/<token>` | Yes | Yes | The signed-out view shows the invited email address. Opening the link does not claim the invitation. |
+| `/chores/<token>` | Yes | Yes | The guest roster is read-only. Fetching it lets crawlers see `noindex`. |
+| `/membership-cancellation/<token>`, `/nominations/<token>` | Yes | **No** | Signed-out visitors get a login redirect, not the page with `noindex`. |
+| `/login/magic?token=…` | Yes | **No** | The script calls `signIn` on load, using the link without a click. |
 | `/register` | In metadata only | Yes | It carries no token and answers with a redirect to `/join/apply`, which may be a bare 307 that never sends the page's metadata, so the `noindex` is a backstop, not a promise. Allowing the fetch is what lets a crawler follow the redirect rather than list the old address. |
 | `/verify-email?token=…`, `/confirm-email-change?token=…` | Yes | **No** | The page's script goes straight to a GET under `/api/auth/` that spends the token, with no click. A crawler that runs scripts would have only `Disallow: /api/` between it and the token. |
 | `/booking-requests/respond/<token>`, `/school-bookings/confirm/<token>`, `/lodge-maintenance/<token>`, `/join/verify/<token>` | Yes | Yes | Loading the page only reads; a button does the rest. |
 | `/booking-requests/verify/<token>` | Yes | Yes | Open since ALP-1031, although its script calls a GET under `/api/` that marks the request verified. `Disallow: /api/` is the only guard. |
 
+The emailed payment link has no Stripe return parameters. A URL with a
+`payment_intent` and a `redirect_status` of `succeeded` or `processing` can
+trigger a payment check on load. If the booking is not already paid, that
+check can POST to the payment-intent API and create an intent without a click.
+`Disallow: /api/` covers that request, not the return page.
+
 `src/app/__tests__/robots.test.ts` reads every page and layout under `src/app`
-and fails when a page that says `noindex` is disallowed, unless it is on the
-test's short list of pages that spend a token on load. A person keeps that
+and fails when a page that says `noindex` is disallowed, unless it requires
+sign-in or is on the list of pages that spend a token on load. A person keeps that
 list: a page comes off it only after someone has read what the page and its
 imports do on load. The test adds one tripwire, and it works one way only: a
 `noindex` page whose own page file sets `location` or `location.href`, or
@@ -1431,28 +1442,19 @@ with an address under `/api/` written out, must be on the list. It does not see
 `fetch`, a sign-in call, an address built elsewhere, or a component the page
 imports, which is how `/booking-requests/verify/<token>` gets past it, so
 passing it is not proof that a page spends nothing.
-`src/app/__tests__/auth-link-pages-noindex.test.ts` fails if one of the token
-pages above, or `/register`, stops saying `noindex`. It also fails when an entry
-in `TOKEN_LINK_PATHS` (`src/lib/email-token-links.ts`) is neither in that table
-nor on its explicit list of paths pending ALP-1042, so a new emailed token route
-fails until someone decides.
 
-Two limits, each with its own follow-up:
+`src/app/__tests__/token-link-pages-noindex.test.ts` finds each page from
+`TOKEN_LINK_PATHS` in `src/lib/email-token-links.ts`. Only the signed calendar
+file under `/api/booking-calendar/` is not a page. For each page and `/register`,
+the test checks the page first, then its layouts from nearest to outermost.
+The first `robots` declaration must say `noindex, nofollow` for all crawlers:
+a nearer declaration replaces the whole setting rather than adding to it.
+The test rejects dynamic or indirect metadata it cannot verify.
 
-- Three of the pages that say `noindex` spend a token on load. `/verify-email` and
-  `/confirm-email-change` change a member's sign-in details, so they stay
-  disallowed and stay listable as bare addresses; their tokens are single-use
-  and expire (`EMAIL_VERIFICATION_TTL_MS` and `EMAIL_CHANGE_TTL_MS` in
-  `src/lib/verification-tokens.ts`). `/booking-requests/verify/<token>`
-  is fetchable and relies on `Disallow: /api/`. All three are settled when a
-  button spends the token instead (Sekreton ALP-1041).
-- `TOKEN_LINK_ROUTES` in `src/lib/email-token-links.ts` is the list of emailed
-  token pages. Those not in the table above do not say `noindex` yet; the
-  noindex test names each on its pending list (Sekreton ALP-1042). When this was written
-  they were `/pay/<token>`, `/family-invite/<token>`, `/chores/<token>`,
-  `/membership-cancellation/<token>`, `/nominations/<token>` and
-  `/login/magic`. `/login/magic` signs the member in on load, so it joins the
-  pages that stay disallowed.
+Disallowed links can still appear as bare addresses. Email verification and
+email change tokens are single-use and expire (`EMAIL_VERIFICATION_TTL_MS`
+and `EMAIL_CHANGE_TTL_MS` in `src/lib/verification-tokens.ts`). ALP-1041
+covers moving those two actions and booking request verification behind buttons.
 
 `Referrer-Policy: strict-origin-when-cross-origin` is set on every page
 (`src/lib/csp.ts`), so a link from one of these pages to another site sends

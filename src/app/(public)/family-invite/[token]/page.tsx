@@ -17,6 +17,7 @@ import type { Metadata } from "next";
 
 export const metadata: Metadata = {
   title: "Family group invitation",
+  robots: { index: false, follow: false },
 };
 
 export const dynamic = "force-dynamic";

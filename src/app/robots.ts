@@ -36,14 +36,14 @@ export default function robots(): MetadataRoute.Robots {
         "/bookings",
         "/profile",
         "/book",
-        "/nominations",
+        "/nominations", // Signed-out visitors redirect to login before seeing noindex.
         "/finance",
         "/lodge",
-        "/chores",
-        "/membership-cancellation",
+        // `/chores` is read-only. Allow the fetch so crawlers see noindex.
+        "/membership-cancellation", // Also redirects to login when signed out.
         "/api/",
         // Auth flows
-        "/login",
+        "/login", // `/login/magic` signs in with the token on load.
         "/forgot-password",
         "/change-password",
         // `/reset-password` and `/register` are deliberately absent, and

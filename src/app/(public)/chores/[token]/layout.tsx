@@ -6,6 +6,7 @@ import type { Metadata } from "next";
 // so it never carries the guest's name or the token.
 export const metadata: Metadata = {
   title: "Your chores",
+  robots: { index: false, follow: false },
 };
 
 export default function GuestChoreLayout({

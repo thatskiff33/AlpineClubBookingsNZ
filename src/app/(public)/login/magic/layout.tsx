@@ -6,6 +6,7 @@ import type { Metadata } from "next";
 // so it never carries a name, an amount or a token.
 export const metadata: Metadata = {
   title: "Sign in with your email link",
+  robots: { index: false, follow: false },
 };
 
 export default function MagicSignInLayout({

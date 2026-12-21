@@ -13,6 +13,7 @@ import type { Metadata } from "next";
 
 export const metadata: Metadata = {
   title: "Confirm a nomination",
+  robots: { index: false, follow: false },
 };
 
 // A dependent's date of birth is a calendar day, formatted by the kernel's one

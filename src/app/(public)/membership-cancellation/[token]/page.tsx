@@ -11,6 +11,7 @@ import type { Metadata } from "next";
 
 export const metadata: Metadata = {
   title: "Membership cancellation request",
+  robots: { index: false, follow: false },
 };
 
 const statusLabel = participantStatusLabel;
