@@ -100,6 +100,27 @@ function expectInOrder(text: string, tokens: readonly string[]): void {
 }
 
 describe("bed allocation lock topology", () => {
+  it.each([
+    ["cancelUnpaidBooking", "updateMany"],
+    ["cancelPendingBooking", "updateMany"],
+    ["cancelUncapturedPaidBooking", "updateMany"],
+    ["claimPaidCancellation", "update"],
+  ])("%s locks before re-reading and claiming the booking", (name, write) => {
+    const body = functionBody(stripComments(source("src/lib/booking-cancel.ts")), `async function ${name}(`);
+    const callback = "prisma.$transaction(async (tx) => ";
+    const start = body.indexOf(callback);
+    expect(start).toBeGreaterThanOrEqual(0);
+    const claim = balancedFrom(body, start + callback.length, blankLiterals(body));
+    const read = "tx.booking.findUnique(";
+    expectInOrder(claim, [
+      "pg_advisory_xact_lock(1)",
+      read,
+      "acquireLodgeCapacityLock(",
+      `tx.booking.${write}(`,
+    ]);
+    expect(claim.indexOf(read)).toBeGreaterThan(claim.indexOf("pg_advisory_xact_lock(1)"));
+  });
+
   it("uses immutable sorted lodge keys and one lodge-narrowed selector for approval row locks and update", () => {
     const text = source("src/lib/bed-allocation-approval.ts");
     const selector = between(
