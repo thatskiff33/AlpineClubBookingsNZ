@@ -36,8 +36,12 @@ None
 
 1. Late capture's approval: reproduced. Red `efb040e827`, fix `cbaf791444`. A refund appeal's committed, unsent plan
    on the late capture's charge made the approval freeze a slice over the same cents. It now reads
-   `readCardPlanHeldBack` and refuses (409, task OPEN) while the charge's free cents do not cover the task.
-   Test: `late-capture-approval-refund-race.realdb.test.ts` (full and partial overlap, other-charge control).
+   `readCardPlanHeldBack` and refuses (409, task OPEN) while the charge's free cents, sized by the card planner
+   itself (`planCardRefundFromLedger`), do not cover the task. Once the other refund lands, the existing "already
+   refunded" refusal answers, so a retry never refunds the whole capture; the new sentence says so and sends the
+   item to the treasurer before any dismissal. Whether the approval should then pay the rest from another charge is
+   the same owner question as item 2. Test: `late-capture-approval-refund-race.realdb.test.ts` (full and partial
+   overlap, other-charge control).
 2. Duplicate capture: reproduced, pinned, not fixed (`392e6426e7`). Through the saved-card capture written SUCCEEDED
    before its settle (#5240), an appeal's plan owes cash on the duplicate charge; the duplicate's whole-charge slice
    is refused by the journal (`C1_source_cap`), and the row is left owed for a person. No cent leaves twice and the
@@ -55,3 +59,17 @@ None
    the superseded hold-back alone and completed over the other row's owed cents, with and without the guarded
    correction. It now returns `leavesOwedCardCash` with `onlyTransactionIds`. Test:
    `capacity-race-refund-shortfall-task.realdb.test.ts`, the ALP-1047 block (other-charge control included).
+
+## Review
+
+Two independent reviews of head `0396cd4a77` (Opus, high effort), each briefed with the diff, not this branch's
+conclusions:
+
+- Money, including `INV-SSOT`. Fixed: the late capture's refusal promised a retry that cannot succeed (now honest,
+  treasurer first); the approval's free-cents sum was a third copy of the planner's (now `planCardRefundFromLedger`);
+  the module header's "three doors" now leaves the webhook's own late-capture refund out of its claim. Not changed:
+  the race part's later "nothing to lower" answer (only the seeded state reaches it, item 4) and a brief refusal while
+  a superseded capture's hand-off is mid-flight (clears itself; no money moves). The duplicate capture's owner
+  question stays open (item 2).
+- Concurrency and locks. No lock defect found; fixed the locking guide paragraph that still said the race and the
+  late capture's approval read no open rows.

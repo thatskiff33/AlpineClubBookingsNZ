@@ -20,6 +20,7 @@ import {
 import {
   isCapturedTransactionStatus,
   lockPaymentForRefundedTotal,
+  planCardRefundFromLedger,
   refundPaymentTransactions,
   type RefundAllocationSlice,
 } from "@/lib/payment-transactions";
@@ -58,9 +59,12 @@ export const LATE_CAPTURE_APPROVAL_UNREADABLE_MESSAGE =
   "This item no longer matches a captured card payment on the booking, so it cannot be refunded from here. Check the payment in Stripe, then dismiss the item with a note saying what you found.";
 export const LATE_CAPTURE_APPROVAL_ALREADY_REFUNDED_MESSAGE =
   "Part or all of this payment has already been refunded outside this item, so refunding it again from here is refused. Check the payment in Stripe, then dismiss the item with a note saying what you found.";
-/** ALP-1047: not a recorded refund but one still on its way, so the answer is to wait, not to dismiss. */
+/**
+ * ALP-1047: not a recorded refund but one still on its way. Once it is recorded the refusal above answers, so a retry
+ * never refunds the whole capture: the sentence sends it to the treasurer, never straight to a dismissal.
+ */
 export const LATE_CAPTURE_APPROVAL_OWED_TO_ANOTHER_REFUND_MESSAGE =
-  "Another refund on this booking is set to come out of this card payment and has not finished, so refunding it from here is refused for now. Try again once that refund has gone through or been closed.";
+  "Another refund on this booking is set to come out of this card payment and has not finished, so this item cannot refund the whole payment from here, now or after that refund goes through. Take it to the treasurer before dismissing it: the member may still be owed the rest of this payment, and the app cannot record that from here.";
 
 /**
  * Decide, BEFORE the completion's claim, exactly what an approval refunds — so a
@@ -84,7 +88,8 @@ export const LATE_CAPTURE_APPROVAL_OWED_TO_ANOTHER_REFUND_MESSAGE =
  * (`readCardPlanHeldBack`, `INV-SSOT`) under the completion's `lock(1)` and
  * this Payment row, and refuses before the claim with its own sentence: the
  * task stays OPEN, nothing is owed for it and nothing is sent. Once that
- * refund is recorded, the refusal above is the one that answers.
+ * refund is recorded, the refusal above is the one that answers. The free
+ * cents are the card planner's own (`planCardRefundFromLedger`, `INV-SSOT`).
  */
 export async function planLateCaptureApprovalRefund({
   task,
@@ -109,6 +114,9 @@ export async function planLateCaptureApprovalRefund({
             status: true,
             amountCents: true,
             refundedAmountCents: true,
+            stripePaymentIntentId: true,
+            createdAt: true,
+            insertionSeq: true,
           },
         })
       : null;
@@ -127,8 +135,7 @@ export async function planLateCaptureApprovalRefund({
       409,
     );
   }
-  const heldBack = await readCardPlanHeldBack(store, transaction.paymentId);
-  if (captureRefundState(transaction).heldCents - (heldBack.byTransaction.get(transaction.id) ?? 0) < amountCents) {
+  if (planCardRefundFromLedger([transaction], amountCents, (await readCardPlanHeldBack(store, transaction.paymentId)).byTransaction).plannedAmountCents < amountCents) {
     throw new ManualBookingPaymentError(LATE_CAPTURE_APPROVAL_OWED_TO_ANOTHER_REFUND_MESSAGE, 409);
   }
   // #4103 (`INV-PAY-130`): the webhook's refund of this slice that Stripe refused

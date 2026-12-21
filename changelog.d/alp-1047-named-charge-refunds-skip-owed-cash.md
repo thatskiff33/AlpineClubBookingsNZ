@@ -5,6 +5,7 @@
   the payment just taken, and leaves alone any part another open card refund is still sending from it; that part is
   raised as a task to check. Marking that task paid back, like a cancellation's part, now waits until the other refund
   has gone through. Approving the refund of a late card payment is refused, with the task left open, while another
-  refund on the booking is still set to come out of that payment: try again once it has gone through. A booking's
+  refund on the booking is still set to come out of that payment, instead of asking for the same money twice; the
+  officer is told to take it to the treasurer before dismissing it, as the member may still be owed the rest. A booking's
   duplicate charge refund is unchanged: where another refund is already sending part of that charge back, it is
   refused and shown on "Refunds owed" for a person, as before.

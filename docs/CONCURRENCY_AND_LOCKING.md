@@ -9244,9 +9244,13 @@ shortfall part, marked paid back, reads the same hold-back before its
 allocation (`resolveManualRefundTask`, `INV-PAY-129`), under the `lock(1)` and
 Payment row a cancellation hand-back's completion already takes, so it never
 takes the cash an open row owes. The cancel preview
-and the edit review's read-only preview take no lock and are advice. The
-capacity race is unchanged: like the duplicate capture and the late capture's
-approval it writes its plan under the Payment row without reading the open rows.
+and the edit review's read-only preview take no lock and are advice. ALP-1047
+adds three readers under the same `lock(1)` then Payment row: the capacity
+race's plan (`settleBookingPaymentInTransaction`, on its own capture alone),
+the payment of its part to check (`resolveManualRefundTask`, as a cancellation's
+part) and the late capture's approval (`planLateCaptureApprovalRefund`, before
+the task's claim). The duplicate capture alone still writes its plan under the
+Payment row without reading the open rows (an owner decision, `INV-PAY-150`).
 `lock(1)`, then the Payment row, is the order every holder of both already
 takes (`INV-LOCK-002`; the paid cancel, "Paid another way", the organiser
 child refund recorder), and no holder of the Payment row takes `lock(1)` after

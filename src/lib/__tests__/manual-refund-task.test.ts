@@ -199,6 +199,8 @@ vi.mock("@/lib/card-plan-held-back", async (importOriginal) =>
 vi.mock("@/lib/payment-transactions", async (importOriginal) => ({
   // #4097: the card plan's own predicate, real, so the non-card charges are its complement.
   isStripeTransaction: ((await importOriginal()) as typeof import("@/lib/payment-transactions")).isStripeTransaction,
+  // ALP-1047: the late capture's approval sizes the capture's free cents with the real planner.
+  planCardRefundFromLedger: ((await importOriginal()) as typeof import("@/lib/payment-transactions")).planCardRefundFromLedger,
   applyLocalRefundAllocation: (...a: unknown[]) =>
     mocks.applyLocalRefundAllocation(...a),
   lockPaymentForRefundedTotal: (...a: unknown[]) => mocks.lockPaymentForRefundedTotal(...a),
@@ -5450,6 +5452,10 @@ describe("#3639 - approving a held late-capture refund", () => {
       status: "SUCCEEDED",
       amountCents: 2500,
       refundedAmountCents: 0,
+      // ALP-1047: what the approval's select now reads, for the card planner's free cents.
+      stripePaymentIntentId: "pi_late",
+      createdAt: new Date("2026-06-30T00:00:00.000Z"),
+      insertionSeq: 2,
       ...transaction,
     });
     mocks.paymentFindUnique.mockResolvedValue({ xeroInvoiceId: "inv-1" });
