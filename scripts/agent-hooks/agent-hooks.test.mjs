@@ -459,7 +459,6 @@ describe("a GraphQL merge is refused unless it reads as a merge commit", () => {
     query("mutation($input: AddCommentInput!) { addComment(input: $input) { clientMutationId } }", " -F 'input[subjectId]=I_x' -F 'input[body]=hello'"),
     query("mutation($id: ID!, $b: String!) { addComment(input: {subjectId: $id, body: $b}) { clientMutationId } }", " -f id=I_x -f b='never mergePullRequest with mergeMethod: SQUASH'"),
     query("fragment F on User { login } query { viewer { ...F } }"),
-    'gh api graphql --paginate -f query="query { repository(owner: \\"$OWNER\\", name: \\"r\\") { id } }"',
     "gh api -X POST 'graphql?query=%7Bviewer%7Blogin%7D%7D'",
     // A file as the value of a variable, not as the query.
     query("mutation($id: ID!, $b: String!) { addComment(input: {subjectId: $id, body: $b}) { clientMutationId } }", " -f id=I_x -F b=@comment.md"),
@@ -503,7 +502,13 @@ describe("a merge call with words the hook cannot read is refused", () => {
     'gh api "$EP"',
     "gh api $ARGS",
     "gh api -X PUT repos/$REPO/pulls/5/merge",
-    // GraphQL with an extra word, or a merge mutation with any unreadable text.
+    `gh api repos/${SLUG}/issues/$N/comments`,
+    "gh api repos/{owner}/{repo}/pulls?state=open",
+    'gh pr merge "$PR" --merge',
+    'gh pr merge 5 --merge --match-head-commit "$(git rev-parse HEAD)"',
+    'gh api graphql -f query="query A{viewer{login}} $(cat m.graphql)" -f operationName=B',
+    'gh api graphql -f query="query A{viewer{login}} $M" -f operationName=B',
+    'gh api graphql --paginate -f query="query { repository(owner: \\"$OWNER\\", name: \\"r\\") { id } }"',
     "gh api graphql $ARGS",
     `gh api graphql -f query='${DEFAULT_MERGE}' $ARGS`,
     `gh api graphql -f query='query { viewer { login } }' -F owner=$OWNER`,
@@ -531,8 +536,10 @@ describe("a merge call with words the hook cannot read is refused", () => {
     "gh pr list --json number --jq '.[].number' | xargs -n1 gh pr view",
     // A GraphQL variable in single quotes is GraphQL, not shell.
     `gh api graphql -f query='mutation($id: ID!) { mergePullRequest(input: {pullRequestId: $id}) { clientMutationId } }' -f id=PR_x`,
-    // A plain read whose literal query holds a shell variable.
-    'gh api graphql -f query="query { repository(owner: \\"$OWNER\\", name: \\"r\\") { id } }"',
+    `gh api graphql -f query='query($var: ID!) { node(id: $var) { id } }' -f var=PR_x`,
+    "gh api repos/{owner}/{repo}/pulls/5",
+    "gh api repos/{owner}/{repo}/branches/{branch}",
+    "gh api 'repos/{owner}/{repo}/pulls?state=open'",
     "gh pr merge 5 --merge --subject 'Costs $5'",
   ];
   it.each(allowed)("allows %j", (command) => {
@@ -555,7 +562,6 @@ describe("gh aliases and extensions are refused, since the hook cannot see what 
     "gh ext exec merge 5",
     // A word gh does not know names an alias or an extension.
     "gh sq 5",
-    "gh co 5",
     "gh dash",
     "gh $CMD 5",
     "gh -R o/r $CMD",
@@ -569,6 +575,10 @@ describe("gh aliases and extensions are refused, since the hook cannot see what 
     expect(ruleFor(command)).toBeNull();
   });
 
+  it.each(["copilot", "skill", "licenses", "co", "discussion", "event", "telemetry"])("allows gh 2.107.0 command %s", (command) => {
+    expect(ruleFor(`gh ${command} --help`)).toBeNull();
+  });
+
   it("says why", () => {
     const { reason } = BASH_RULES.find((rule) => rule.id === "gh-alias-or-extension");
     expect(reason).toContain("cannot see what an alias or extension runs");
@@ -577,6 +587,11 @@ describe("gh aliases and extensions are refused, since the hook cannot see what 
 
 describe("launchers that hide a command", () => {
   const blocked = [
+    [String.raw`env -S 'gh\_pr\_merge\_5\_--squash'`, "unreadable-env-split"],
+    [String.raw`env -S 'gh pr merge 5 --squash\c'`, "unreadable-env-split"],
+    [String.raw`env --split-string='echo a\_b'`, "unreadable-env-split"],
+    [String.raw`env -iS'echo a\_b'`, "unreadable-env-split"],
+    ["env - gh pr merge 5 --squash", "squash-or-rebase-merge"],
     ["env -S 'gh pr merge 5 --squash'", "squash-or-rebase-merge"],
     ["env --split-string='gh pr merge 5 --squash'", "squash-or-rebase-merge"],
     ["env --split-string 'git push -f'", "force-push"],
