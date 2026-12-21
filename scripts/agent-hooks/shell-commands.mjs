@@ -25,8 +25,8 @@
  *   ({@link readOption}), and `bash -c '<script>'`, `eval`,
  *   `pnpm -c exec '<script>'` and `env -S '<words>'` are parsed recursively;
  * - a script `eval` or a shell's `-c` is given that the shell fills in
- *   (`eval "$x"`) cannot be parsed, so it is reported as the command
- *   `["eval", UNREAD]` ({@link normalise});
+ *   (`eval "$x"`) cannot be read in full, so after what can be read of it
+ *   the command {@link UNREADABLE_SCRIPT} is reported ({@link normalise});
  * - text the shell supplies at run time is marked with {@link UNREAD}: a
  *   `$variable`, `$( … )`, backticks, arithmetic, an unquoted glob (`*`, `?`,
  *   `[`), brace (`{a,b}`) or leading `~`, and the words `xargs` appends. Inside
@@ -52,6 +52,18 @@ export const UNREAD = "\u0000";
 /** Whether a word holds text the shell fills in at run time ({@link UNREAD}). */
 export function isUnreadable(word) {
   return word.includes(UNREAD);
+}
+
+/**
+ * The command {@link simpleCommands} reports for a script it could not read in
+ * full, whichever of `eval`, a shell's `-c` or pnpm's shell mode ran it.
+ * `eval` itself is always read past, so no command a line holds looks like it.
+ */
+const UNREADABLE_SCRIPT = ["eval", UNREAD];
+
+/** Whether `words` is the {@link UNREADABLE_SCRIPT} report. */
+export function isUnreadableScript(words) {
+  return words.length === UNREADABLE_SCRIPT.length && words.every((word, i) => word === UNREADABLE_SCRIPT[i]);
 }
 
 /** After `$`, what starts a parameter expansion (`$x`, `${x}`, `$1`, `$@`, …) rather than a literal `$`. */
@@ -86,11 +98,12 @@ function readBackticks(src, start, commands, depth, inDoubleQuotes = false) {
  * commands it runs to `commands`; returns the index just past it. As in Bash,
  * `$((` opens arithmetic only when the `)` that closes its second parenthesis
  * is followed at once by another: `$((git push) )` and `$((a); (b))` are
- * command substitutions holding subshells. Arithmetic runs the substitutions
- * written in it and nothing else.
+ * command substitutions holding subshells. Bash matches the parentheses past
+ * quoted text, so a quoted `))` closes nothing. Arithmetic runs the
+ * substitutions written in it and nothing else; one nested deeper than
+ * {@link MAX_DEPTH} is matched but not read.
  */
 function readSubstitution(src, start, commands, depth) {
-  if (depth > MAX_DEPTH) return src.length;
   if (src[start + 2] === "(") {
     const inArithmetic = [];
     let open = 1;
@@ -99,10 +112,15 @@ function readSubstitution(src, start, commands, depth) {
       const c = src[i];
       if (c === "\\") {
         i += 2;
-      } else if (c === "$" && src[i + 1] === "(") {
+      } else if (c === "$" && src[i + 1] === "(" && depth < MAX_DEPTH) {
         i = readSubstitution(src, i, inArithmetic, depth + 1);
       } else if (c === "`") {
         i = readBackticks(src, i + 1, inArithmetic, depth);
+      } else if (c === '"') {
+        i = readDoubleQuoted(src, i + 1, () => {}, inArithmetic, depth);
+      } else if (c === "'") {
+        const close = src.indexOf("'", i + 1);
+        i = close === -1 ? src.length : close + 1;
       } else {
         if (c === "(") open += 1;
         else if (c === ")") open -= 1;
@@ -520,9 +538,10 @@ export function pnpmSubcommand(words) {
  * or no script after it. Bash reads every option before the script
  * (`bash -c -e '<script>'`, `bash -c -- '<script>'`), so the script is the
  * first word after them, and a `-c` later than that is the script's own
- * argument (`bash run.sh -c x`). `-o` and `-O` take the next word. A word
- * the hook cannot read may hold `-c`, so before a `-c` it is passed over; after
- * one it is taken for the script.
+ * argument (`bash run.sh -c x`). Each `o` and `O` takes a word after the
+ * cluster (`-ooc pipefail errexit`), and `-` or `--` ends the options. A
+ * word the hook cannot read is passed over before a `-c`, as an option or the
+ * script file it may be, and taken for the script after one.
  */
 function shellScript(words) {
   let i = 1;
@@ -534,11 +553,14 @@ function shellScript(words) {
   let runsScript = false;
   for (; i < words.length; i += 1) {
     const word = words[i];
+    if (word === "-" || word === "--") {
+      i += 1;
+      break;
+    }
     if (isUnreadable(word) && !runsScript) continue;
     if (!/^[-+]/.test(word)) break;
-    // `-` and `--` end the options and name none.
     if (word.startsWith("-") && word.includes("c")) runsScript = true;
-    if (/[oO]/.test(word)) i += 1;
+    i += word.match(/[oO]/g)?.length ?? 0;
   }
   return runsScript ? words[i] : undefined;
 }
@@ -548,11 +570,12 @@ function shellScript(words) {
  * `bash -c` and `eval`. Pushes zero or more normalised commands to `out`.
  *
  * A script the shell fills in (`eval "$x"`, `bash -c "echo $x"`) could run
- * anything, so after whatever can be read of it the command `["eval", UNREAD]`
- * is pushed, whichever of `eval` or a shell ran it, for a rule to refuse. One
- * script is let through: a single `$( … )` or backtick substitution and
- * nothing else (`eval "$(fnm env)"`), whose own command is read as usual. What
- * that command prints is no more readable than a script file.
+ * anything, so after whatever can be read of it {@link UNREADABLE_SCRIPT} is
+ * pushed for a rule to refuse. One script is let through: a single
+ * substitution and nothing else (`eval "$(fnm env)"`), whose own command is
+ * read as usual. What that command prints is no more readable than a script
+ * file. The words `xargs` appends are marked the same way, so a script that
+ * is only those (`… | xargs sh -c`) is let through with it.
  */
 function normalise(rawWords, out, depth) {
   let words = rawWords;
@@ -577,8 +600,10 @@ function normalise(rawWords, out, depth) {
     } else if (program === "pnpm") {
       const [sub, rest] = pnpmSubcommand(words);
       if (sub !== "exec") break;
-      // In shell mode (`pnpm -c exec '<script>'`) pnpm gives the words to a shell, as `eval` does.
-      const shellMode = words.slice(1, -rest.length - 1).some((option) => option.startsWith("--shell-mode") || /^-[A-Za-z]*c/.test(option));
+      // In shell mode (`pnpm -c exec '<script>'`, `--shell-mode` or a prefix of it) pnpm gives the words
+      // to a shell, as `eval` does. Otherwise pnpm 11 runs the first word after `exec` or after `--`; an
+      // option there is skipped all the same, which only reads on in a command pnpm rejects.
+      const shellMode = words.slice(1, -rest.length - 1).some((option) => longOptionsNamed(option, ["--shell-mode"]).length > 0 || /^-[A-Za-z]*c/.test(option));
       words = shellMode ? ["eval", ...rest] : rest.slice(skipOptions(rest, 0));
     } else if (split) {
       words = split;
@@ -608,7 +633,7 @@ function normalise(rawWords, out, depth) {
   for (const inner of parseSequence(script, 0, null, depth + 1).commands) {
     normalise(inner, out, depth + 1);
   }
-  if (isUnreadable(script) && script !== UNREAD) out.push(["eval", UNREAD]);
+  if (isUnreadable(script) && script !== UNREAD) out.push([...UNREADABLE_SCRIPT]);
 }
 
 /**

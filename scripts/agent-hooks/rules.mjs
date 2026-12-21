@@ -30,30 +30,38 @@
  *   refuses the ones it can tell from gh's own commands, by name only;
  * - a script file, Makefile or package script whose body holds the command,
  *   `source` and `.` included;
- * - what a command prints, when that is run as a script: `eval "$(…)"` and
- *   `sh -c "$(…)"` with nothing beside the substitution, which the
- *   `unreadable-shell-script` rule lets through because agent setup uses it
- *   (`eval "$(fnm env)"`). The command inside the `$(…)` is read;
+ * - what a command prints or a file holds, when that is run as a script:
+ *   `eval "$(…)"`, `sh -c "$(…)"` and `eval "$(< file)"` with nothing
+ *   beside the substitution, which the `unreadable-shell-script` rule lets
+ *   through because agent setup uses it (`eval "$(fnm env)"`), and a script
+ *   `xargs` supplies (`… | xargs sh -c`). The command inside the `$(…)` is
+ *   read;
  * - launchers it does not unwrap, such as `flock`, `find -exec`, `watch`,
  *   `su -c`, `trap '…' EXIT`, `echo … | bash`, `bash -s <<< '…'`, a
  *   here-document fed to a shell, and a shell or wrapper pnpm runs by name
  *   without `exec` (`pnpm bash -c '…'`);
+ * - `pnpm exec` after a pnpm option that takes a value and is not one
+ *   `pnpmSubcommand` lists (`pnpm --test-pattern x exec …`);
  * - an unreadable program word (`$GH pr merge …`, `gh${IFS}pr…`,
- *   `env $OPTIONS gh …`);
+ *   `env $OPTIONS gh …`), or an unreadable word that is a shell's `-c`
+ *   (`bash $OPTIONS '…'`);
  * - shell text the splitter reads differently from Bash or env: a process
  *   substitution, which ends the command where it stands
- *   (`git push -o <(true) --force`); a substitution or script nested more
- *   than eight deep; and another shell's options where they differ from
- *   Bash's (`zsh --emulate sh -c '…'`). A wrapper's options are the GNU and
- *   Linux ones: a BSD option that takes a value (`env -P`, `xargs -J`) is
- *   read as a switch;
+ *   (`git push -o <(true) --force`); a substitution nested more than eight
+ *   deep, where reading stops for the rest of the line (inside `$(( … ))`
+ *   only the deep part is lost), and a script nested that deep; a `${ … }`
+ *   or `$'…'` holding a parenthesis or quote inside `$(( … ))`; and another
+ *   shell's options where they differ from Bash's
+ *   (`zsh --emulate sh -c '…'`). A wrapper's options are the GNU and Linux
+ *   ones: a BSD option that takes a value (`env -P`, `xargs -J`) is read as
+ *   a switch;
  * - of the ways to rewrite a pushed branch: a git alias or configuration that
  *   forces (`-c remote.origin.push=+…`, `GIT_CONFIG_*`), git's plumbing
  *   (`git send-pack`, `git-push` run by its path), `gh repo sync --force`,
  *   or a ref deleted and created again.
  *
- * It does unwrap `bash -c`, `eval`, `pnpm exec`, `function` and `coproc`
- * bodies, and the wrappers `shell-commands.mjs` names (`PLAIN_WRAPPERS` and
+ * It does unwrap `bash -c`, `eval`, `pnpm exec` (with its shell mode,
+ * `pnpm -c exec`), `function` and `coproc` bodies, and the wrappers `shell-commands.mjs` names (`PLAIN_WRAPPERS` and
  * `WRAPPER_VALUED_OPTIONS`, with `env -S`). The rules in `AGENTS.md` bind
  * either way.
  *
@@ -64,7 +72,7 @@
  * `git push origin "$BRANCH"`.
  */
 import { REPOSITORY_SLUG } from "../lib/repository.mjs";
-import { isUnreadable, longOptionsNamed, pnpmSubcommand, simpleCommands, UNREAD } from "./shell-commands.mjs";
+import { isUnreadable, isUnreadableScript, longOptionsNamed, pnpmSubcommand, simpleCommands, UNREAD } from "./shell-commands.mjs";
 
 /** The `.claude/agents/` role whose push and GitHub access the hook removes. */
 export const IMPLEMENTOR_ROLE = "implementor";
@@ -478,10 +486,12 @@ const GRAPHQL_OTHER_MERGE_METHOD = new RegExp(
 );
 
 /**
- * The mutations that move a branch: `updateRef` and `updateRefs` (which the
- * first name matches too) can force it, `updatePullRequestBranch` can rebase it.
+ * The mutations that move a branch: `updateRef` and `updateRefs` can force
+ * it, `updatePullRequestBranch` can rebase it. The `force-push` reason names
+ * them from this list.
  */
-const GRAPHQL_BRANCH_UPDATE_MUTATION = /updateRef|updatePullRequestBranch/i;
+const GRAPHQL_BRANCH_UPDATE_MUTATIONS = ["updateRef", "updateRefs", "updatePullRequestBranch"];
+const GRAPHQL_BRANCH_UPDATE_MUTATION = new RegExp(GRAPHQL_BRANCH_UPDATE_MUTATIONS.join("|"), "i");
 
 /** Each `query` a `gh api graphql` call gives, as a field or in the endpoint's query string ({@link ghApiCall}'s `given`). */
 function graphqlQueries({ given }) {
@@ -600,11 +610,10 @@ export const BASH_RULES = [
   {
     id: "unreadable-shell-script",
     implementorOnly: false,
-    // What `simpleCommands` reports for a script it cannot read, whichever of `eval` or a shell ran it.
-    test: ([program, value]) => program === "eval" && value === UNREAD,
+    test: isUnreadableScript,
     reason:
       "The hook cannot read a script the shell fills in: a shell variable, a `$(…)` or backtick beside other text, a `$'…'` escape, " +
-      "a glob or a brace in what `eval` or a shell's `-c` (`bash -c`, `sh -c`) is given. " +
+      "`$\"…\"`, a glob, a brace or a leading `~` in what `eval`, a shell's `-c` (`bash -c`, `sh -c`) or `pnpm -c exec` is given. " +
       "Write the command out directly, or single-quote the script and pass each value as an argument: " +
       "`bash -c 'ls \"$1\"' _ \"$DIR\"`.",
     source: "AGENTS.md -> Safety",
@@ -644,7 +653,7 @@ export const BASH_RULES = [
       "A pushed branch is never rewritten: no `--force`, `-f`, `--force-with-lease`, `--mirror`, " +
       "`+refspec` or forced ref update. Push a new commit, or merge rather than rebase. " +
       "`gh pr update-branch <n>` merges the base branch in: it takes no `--rebase`, and the number or branch is written out. " +
-      "`gh api graphql` takes no `updateRef`, `updateRefs` or `updatePullRequestBranch` mutation: use `git push` or `gh pr update-branch <n>`. " +
+      `\`gh api graphql\` names none of the mutations ${GRAPHQL_BRANCH_UPDATE_MUTATIONS.map((name) => `\`${name}\``).join(", ")}: use \`git push\` or \`gh pr update-branch <n>\`. ` +
       "The hook must be able to read that in the command. A `git push` is written out plainly: no shell variable, " +
       "`$(…)`, backtick, glob, brace, leading `~`, `$'…'` escape, `$\"…\"` or `xargs` in any word (push the checked-out branch with " +
       "`git push -u origin HEAD`, or write the branch name out; `cd` to a worktree first rather than `git -C \"$DIR\"`), and no shortened `--force…` or `--mirror`. " +

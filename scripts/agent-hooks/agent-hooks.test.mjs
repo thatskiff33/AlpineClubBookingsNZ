@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { PRE_PUSH_REMINDER, changedSourceFiles, defaultStateDir, roleFromArgv, runHook } from "./dispatch.mjs";
 import { REPOSITORY_SLUG } from "../lib/repository.mjs";
 import { BASH_RULES, FORBIDDEN_EFFORT, IMPLEMENTOR_ROLE, PERMISSION_DENY_RULES, findViolation } from "./rules.mjs";
-import { isUnreadable, simpleCommands } from "./shell-commands.mjs";
+import { isUnreadable, isUnreadableScript, simpleCommands } from "./shell-commands.mjs";
 
 const ROOT = process.cwd();
 const DISPATCH = path.join(ROOT, "scripts/agent-hooks/dispatch.mjs");
@@ -632,13 +632,22 @@ describe("a command inside shell text the splitter used to lose (ALP-1046)", () 
       "function f while CMD; do break; done; f",
       "function f\n{ CMD; }; f",
     ],
-    "a coprocess": ["coproc CMD", "coproc NAME { CMD; }", "coproc NAME if true; then CMD; fi", "coproc NAME (CMD)"],
+    "a coprocess": [
+      "coproc CMD",
+      "coproc NAME { CMD; }",
+      "coproc NAME if true; then CMD; fi",
+      "coproc NAME while CMD; do break; done",
+      "coproc NAME (CMD)",
+    ],
     "a substitution inside arithmetic": [
       "echo $(( 1 + $(CMD) ))",
       "echo $(( ((2)) + $(CMD) ))",
       "echo $(( 1 + `CMD` ))",
       'echo "$(( 1 + $(CMD) ))"',
+      'echo $(( 1 + "$(CMD)" ))',
       "cat <<EOF\n$(( 1 + $(CMD) ))\nEOF",
+      // Ten deep: the innermost is matched without being read, and the line is read on.
+      `echo ${"$(( 1 + ".repeat(10)}1${" ))".repeat(10)}; CMD`,
     ],
     // Bash reads `$((` as arithmetic only when it closes with `))`.
     "a subshell in a substitution that opens like arithmetic": [
@@ -646,12 +655,19 @@ describe("a command inside shell text the splitter used to lose (ALP-1046)", () 
       "echo $((CMD); (true))",
       'echo "$((CMD) )"',
       "cat <<EOF\n$((CMD) )\nEOF",
+      // A quoted `))` closes nothing.
+      "echo $((CMD; echo '))' ) )",
+      'echo $((CMD; echo "))" ) )',
     ],
     "backticks nested in backticks": ["echo `echo \\`CMD\\``", 'echo "`echo \\`CMD\\``"', "cat <<EOF\n`echo \\`CMD\\``\nEOF"],
     "a shell's options around -c": [
       "bash -c -- 'CMD'",
       "bash -c -e 'CMD'",
+      "bash -c - 'CMD'",
+      // After `--` a word that starts with a dash is the script.
+      "bash -c -- '-x; CMD'",
       "bash -o pipefail -c 'CMD'",
+      "bash -ooc pipefail errexit 'CMD'",
       "bash -login -c 'CMD'",
       "bash --rcfile /dev/null -c 'CMD'",
       `bash "$OPTIONS" -c 'CMD'`,
@@ -677,6 +693,15 @@ describe("a command inside shell text the splitter used to lose (ALP-1046)", () 
     expect(ruleFor('echo "`git push \\"origin\\" x`"')).toBeNull();
   });
 
+  it("never throws, however deep the arithmetic", () => {
+    expect(simpleCommands(`echo ${"$((".repeat(50_000)}`)).toEqual(expect.any(Array));
+  });
+
+  it("takes {name} for a redirection only where a word starts", () => {
+    expect(simpleCommands("{fd}>out echo a")).toEqual([["echo", "a"]]);
+    expect(simpleCommands("echo a{fd}>out").flat().some((word) => word.includes("{fd}"))).toBe(true);
+  });
+
   it("takes a name after coproc only before a compound command", () => {
     // `coproc git { push -f x; }` names the coprocess `git` and runs `push`.
     expect(simpleCommands("coproc git { push -f x; }")).toEqual([["push", "-f", "x"]]);
@@ -689,7 +714,13 @@ describe("a command inside shell text the splitter used to lose (ALP-1046)", () 
   );
 
   // pnpm 11 takes its options before `exec`; `-c` (`--shell-mode`) has a shell run the words.
-  it.each(["pnpm -c exec 'CMD'", "pnpm --shell-mode exec 'true && CMD'", "pnpm -rc exec -- 'CMD'", "pnpm -c --filter web exec true '&&' CMD"])(
+  it.each([
+    "pnpm -c exec 'CMD'",
+    "pnpm --shell-mode exec 'true && CMD'",
+    "pnpm --shell exec 'CMD'",
+    "pnpm -rc exec -- 'CMD'",
+    "pnpm -c --filter web exec true '&&' CMD",
+  ])(
     "reads the script pnpm's shell mode runs: %j",
     (spelling) => {
       expect(ruleFor(spelling.replace("CMD", "git push -f x"))).toBe("force-push");
@@ -706,7 +737,7 @@ describe("a command inside shell text the splitter used to lose (ALP-1046)", () 
 
   it("hands a rule the command pnpm exec runs, not pnpm", () => {
     expect(simpleCommands("pnpm exec vitest run x")).toEqual([["vitest", "run", "x"]]);
-    expect(simpleCommands("pnpm --filter web exec -r env A=1 tsc -p .")).toEqual([["tsc", "-p", "."]]);
+    expect(simpleCommands("pnpm --filter web -r exec env A=1 tsc -p .")).toEqual([["tsc", "-p", "."]]);
     expect(simpleCommands("pnpm run exec git push")).toEqual([["pnpm", "run", "exec", "git", "push"]]);
   });
 });
@@ -751,6 +782,8 @@ describe("a script the shell fills in is refused, since the hook cannot read it 
     expect(ruleFor('sh -c "$(cat install.sh)"')).toBeNull();
     expect(ruleFor('eval "$(npx x)"')).toBe("download-runner");
     expect(ruleFor('eval "$(fnm env)"; git push -f x')).toBe("force-push");
+    // The words xargs appends are marked as one substitution is: a limit the rules header states.
+    expect(ruleFor("cat list.txt | xargs sh -c")).toBeNull();
   });
 
   it.each([
@@ -766,8 +799,9 @@ describe("a script the shell fills in is refused, since the hook cannot read it 
   ])("allows %j", (command) => expect(ruleFor(command)).toBeNull());
 
   it("reports the script after whatever can be read of it", () => {
-    expect(simpleCommands('eval "$x"').at(-1)).toEqual(["eval", "\u0000"]);
-    expect(simpleCommands('bash -c "ls $x"').at(-1)).toEqual(["eval", "\u0000"]);
+    expect(isUnreadableScript(simpleCommands('eval "$x"').at(-1))).toBe(true);
+    expect(simpleCommands('bash -c "ls $x"').map(isUnreadableScript)).toEqual([false, true]);
+    expect(simpleCommands("eval 'ls x'").some(isUnreadableScript)).toBe(false);
     expect(simpleCommands("bash run.sh -c 'git status'")).toEqual([["bash", "run.sh", "-c", "git status"]]);
   });
 
@@ -775,6 +809,7 @@ describe("a script the shell fills in is refused, since the hook cannot read it 
     const violation = findViolation(bash('eval "$x"'));
     expect(violation.reason).toContain("Write the command out directly");
     expect(violation.reason).toContain(`bash -c 'ls "$1"' _ "$DIR"`);
+    expect(violation.reason).toContain("`pnpm -c exec`");
   });
 });
 
@@ -818,7 +853,7 @@ describe("a pull request branch update that rebases is refused (ALP-1046)", () =
 
   it("tells a blocked agent the allowed spelling", () => {
     const { reason } = BASH_RULES.find((rule) => rule.id === "force-push");
-    for (const named of ["`gh pr update-branch <n>`", "`--rebase`", "`updateRef`", "`updatePullRequestBranch`"]) expect(reason).toContain(named);
+    for (const named of ["`gh pr update-branch <n>`", "`--rebase`", "`updateRef`", "`updateRefs`", "`updatePullRequestBranch`"]) expect(reason).toContain(named);
   });
 });
 
