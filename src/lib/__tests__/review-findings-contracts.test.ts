@@ -1002,9 +1002,12 @@ describe("review finding source/schema contracts", () => {
     const cancelSource = stripComments(
       readRepoFile("src/lib/booking-cancel.ts")
     );
+    // #4927: the never-captured branch is its own function now, so the slice
+    // starts at its declaration instead of the dispatcher's `if`. Same claim,
+    // same end marker (the loser boundary), same three positions checked.
     const neverCapturedCancel = sliceFrom(
       cancelSource,
-      "if (!paidRefundPathEligible)",
+      "async function cancelUncapturedPaidBooking(",
       "if (!claim.claimed)"
     );
     const cancelGlobal = neverCapturedCancel.indexOf(GLOBAL);

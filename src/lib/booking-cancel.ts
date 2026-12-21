@@ -17,6 +17,7 @@ import { closeRefundRowRecordingEvent, recordBookingEvent } from "./booking-even
 import { cancelCardRefundEventReason } from "@/lib/cancel-card-refund-event-reason";
 import { bookingCancelRefundStripeKeyPrefix } from "@/lib/card-refund-stripe-key-prefix";
 import {
+  type CancellationLedgerSnapshot,
   paidCancellationBranch,
   writePaidCancellationEvent,
 } from "./paid-cancellation-event";
@@ -118,7 +119,7 @@ import {
   memberCancelRefusal,
 } from "@/lib/booking-cancel-eligibility";
 import type { ClubFormat } from "@/lib/club-format";
-import { loadBookingClearingCoverage, unpaidInvoiceClearingAmountCents } from "@/lib/invoice-clearing-amount";
+import { loadBookingClearingCoverage, unpaidInvoiceClearingAmountCents, type InvoiceClearingCoverage } from "@/lib/invoice-clearing-amount";
 import { cancelRefundDisposition } from "@/lib/cancel-refund-method";
 import { disputedRefundSentence, ownCardRefundWithShortfallSentence } from "@/lib/booking-modified-email-copy";
 import { alertCancelCardShortfall, cancelRaisesCardShortfall, raiseCancelCardShortfallHandBack, type CancelCardShortfall } from "@/lib/cancel-card-refund-shortfall";
@@ -127,7 +128,9 @@ import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import {
   alertManualPartPaymentCancel,
   kickClearingNoteForUnpaidRest,
+  type ManualPartPaymentAtCancel,
   PART_PAYMENT_MANUAL_MEMBER_REFUSAL,
+  type PartPaymentAtCancel,
   PartPaymentChangedError,
   raisePartPaymentReviewTask,
   readPartPaymentAtCancel,
@@ -527,462 +530,14 @@ async function performBookingCancellation(
   // Handle PENDING bookings (no payment taken yet)
   if (booking.status === "PENDING") return cancelPendingBooking(ctx);
 
-  // #1491 (owner decision, Option 1): a genuinely CAPTURED
-  // PARTIALLY_REFUNDED payment takes the paid path below — the member gets
-  // the cancellation-policy tier of the REMAINING captured value
-  // (paidAmountCents already nets out refundedAmountCents). Eligibility is
-  // ledger-only (see the helper), so the folded-mirror never-captured IB
-  // population and mirror-only legacy rows stay out of the refund path.
-  // #3643 (`INV-PAY-107`): Xero may show part of an internet banking invoice
-  // paid while the payment is still PENDING here (the inbound sync settles only
-  // a fully paid invoice). Read live, before any transaction; recognised cash
-  // routes the cancel into the paid path, where the claim records it. Money
-  // the app cannot credit (DECISION 2) is an officer's cancel on the unpaid
-  // path, with no clearing note, a hand-back task, a repair finding until that
-  // task is closed, and a treasurer alert.
-  const partPaymentRead = await readPartPaymentAtCancel(booking);
-  const manualPartPayment = partPaymentRead?.kind === "manual" ? partPaymentRead : null;
-  if (manualPartPayment && sessionUserRole !== "ADMIN" && !hasBookingsEditAccess) {
-    return { status: 409, error: PART_PAYMENT_MANUAL_MEMBER_REFUSAL };
-  }
-  const partPayment = partPaymentRead?.kind === "recognise" ? partPaymentRead : null;
-  const paidRefundPathEligible =
-    partPayment !== null ||
-    (await paymentEligibleForPaidCancelPath(booking));
+  const plan = await planPaidCancellation(ctx);
+  if ("error" in plan) return plan;
+  const { partPayment, paidRefundPathEligible } = plan;
 
   // Handle PAYMENT_PENDING/CONFIRMED/PAID bookings without a payment the
   // paid refund path can claim: never-captured payments (including the
   // folded-mirror shape) and fully-REFUNDED ones (#1473).
-  if (!paidRefundPathEligible) {
-    // #1473: a payment that CAPTURED money can land in this branch too
-    // (fully REFUNDED, or a flattened legacy mirror), and its aggregate
-    // status is money truth that must survive the cancel — only
-    // never-captured payments flip to FAILED. See queryPaymentCaptureEvidence
-    // for why the ledger decides, never the aggregate mirror alone.
-    const paymentCaptured = booking.payment
-      ? await queryPaymentCaptureEvidence({ ...booking, payment: booking.payment })
-      : false;
-
-    if (booking.payment) {
-      await cancelOutstandingPaymentIntents({
-        primaryPaymentIntentId: booking.payment.stripePaymentIntentId,
-        additionalPaymentIntentId: booking.payment.additionalPaymentIntentId,
-        // A captured primary intent is not cancellable; skip the Stripe call
-        // instead of relying on the downstream captured-status guards.
-        cancelPrimary: !paymentCaptured,
-        cancelAdditional: hasOutstandingAdditionalPaymentIntent(booking.payment),
-      });
-    }
-
-    // ── #1547: claim-first restore under the booking advisory lock ─────
-    //
-    // Mirrors the paid path (tx1) below: take pg_advisory_xact_lock(1),
-    // re-read the booking under the lock, gate out the race losers, then do
-    // ALL DB writes — including the applied-credit restore — inside the tx.
-    // Capture (markBookingPaymentSucceeded) and the inbound Xero reconcile
-    // both take lock(1), so this serializes cancel-vs-capture and
-    // cancel-vs-reconcile. restoreCreditFromBooking has no internal replay
-    // guard, so it MUST only run inside a claim that guarantees exactly-once;
-    // the atomic status flip is that claim.
-    const claim = await prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-
-      const fresh = await tx.booking.findUnique({
-        where: { id: bookingId },
-        include: {
-      payment: true, member: true,
-      // #3369: the owner may be an Organisation; bookingOwner() reads both.
-      organisation: { select: { name: true, email: true } },
-    },
-      });
-      // Loser gates. Statuses: this branch is only dispatched for
-      // PAYMENT_PENDING/CONFIRMED/PAID; anything else under the lock means a
-      // concurrent transition already claimed the booking.
-      if (
-        !fresh ||
-        !["PAYMENT_PENDING", "CONFIRMED", "PAID"].includes(fresh.status)
-      ) {
-        return { claimed: false as const };
-      }
-      // A capture landed between the outer read and this lock: refuse with a
-      // 409 so a retry routes into the paid path and gets the tiered refund
-      // (never flatten a now-captured payment here). #4316 review round 4: its
-      // own sentence - the booking is not being cancelled by anyone else.
-      if (await paymentEligibleForPaidCancelPath(fresh, tx)) {
-        return { claimed: false as const, paymentJustRecorded: true as const };
-      }
-      if (fresh.lodgeId) await acquireLodgeCapacityLock(tx, fresh.lodgeId);
-
-      // #1881 lock topology: this path already holds global lock(1); take the
-      // member-ledger lock second before inspecting deallocation state or
-      // repairing/reading precise allocation slices. Inbound Xero repair and
-      // allocation/deallocation workers use this same member key.
-      const creditLedgerMemberId = bookingOwner(fresh).memberId;
-      // #3369: the credit ledger is a MEMBER ledger and an organisation-owned
-      // booking has none, so there is no key to take. Passing a null key would
-      // either throw inside the helper or degenerate to a shared advisory key,
-      // which is an `INV-LOCK` hazard that shows up only under concurrency.
-      if (creditLedgerMemberId) {
-        await lockMemberCreditLedger(creditLedgerMemberId, tx);
-      }
-      // #4316 (`INV-ADDPAY-044`): the Payment row fourth, as the paid claim
-      // takes it. An edit's after-commit mint writes its ask's row under this
-      // same lock, so either this claim reads that ask below and retires it,
-      // or it committed first and the minter's re-read sees CANCELLED. A fully
-      // REFUNDED payment reads captured to the minter yet lands in this branch.
-      // Review round 3 (C1): the paid-path test above read the payment BEFORE
-      // this lock, and an ask's capture webhook takes only this row, so a
-      // REFUNDED payment can have become SUCCEEDED since. Re-asked under the
-      // lock: a capture that landed refuses with the 409, and the retry takes
-      // the paid path, which refunds it.
-      const lockedPayment = fresh.payment
-        ? (await lockPaymentForRefundedTotal(tx, fresh.payment.id),
-          await tx.payment.findUnique({
-            where: { id: fresh.payment.id },
-            select: { id: true, status: true, source: true, refundedAmountCents: true },
-          }))
-        : null;
-      if (lockedPayment && (await paymentEligibleForPaidCancelPath({ ...fresh, payment: lockedPayment }, tx))) {
-        return { claimed: false as const, paymentJustRecorded: true as const };
-      }
-
-      if (
-        fresh.payment &&
-        (await findUnconvergedAppliedCreditDeallocation(fresh.payment.id, tx))
-      ) {
-        return {
-          claimed: false as const,
-          blockedByAppliedCreditDeallocation: true as const,
-        };
-      }
-
-      const freshPaymentCaptured = lockedPayment
-        ? await queryPaymentCaptureEvidence({ ...fresh, payment: lockedPayment }, tx)
-        : false;
-
-      // Status-guarded release (#1881): claim only while still in the
-      // never-captured cancellable set. The loser gate above plus lock(1)
-      // already single-flight this, but the guard makes it structural. Also
-      // release the exclusive whole-lodge hold (#1911) alongside the admin
-      // capacity hold.
-      const released = await tx.booking.updateMany({
-        where: {
-          id: bookingId,
-          status: {
-            in: [
-              BookingStatus.PAYMENT_PENDING,
-              BookingStatus.CONFIRMED,
-              BookingStatus.PAID,
-            ],
-          },
-        },
-        data: {
-          status: "CANCELLED",
-          ...RELEASE_ADMIN_CAPACITY_HOLD_UPDATE,
-          ...RELEASE_WHOLE_LODGE_HOLD_UPDATE,
-        },
-      });
-      if (released.count === 0) {
-        return { claimed: false as const };
-      }
-      // #4316: only a won claim moves money (review round 3, C2). The ask is
-      // retired by the paid claim's own routine (mirror and row FAILED, a
-      // durable CANCEL_PAYMENT_INTENT), read under the row lock this claim
-      // holds, and first, so the never-captured FAILED flip lands after its
-      // ledger reconcile.
-      const additionalCancellation = fresh.payment
-        ? await failOutstandingAdditionalAskUnderRowLock(tx, { bookingId, paymentId: fresh.payment.id })
-        : null;
-      if (fresh.payment && !freshPaymentCaptured) {
-        await tx.payment.update({
-          where: { id: fresh.payment.id },
-          data: { status: "FAILED" },
-        });
-      }
-      await reconcileCancelledBookingBedAllocations(fresh, tx);
-      await cleanupPromoRedemption(tx, bookingId);
-      // #3643 (owner decision 28 Sep 2026, `INV-PAY-107`): money the app cannot
-      // credit is a hand-back task, committed with the cancel it belongs to.
-      const partPaymentReviewTaskRaised =
-        manualPartPayment && fresh.payment
-          ? await raisePartPaymentReviewTask(tx, bookingId, fresh.payment.id, manualPartPayment)
-          : false;
-
-      // 100% restore — ledger truth, NO override argument (owner decision:
-      // nothing was captured, so no cancellation-policy tiering).
-      // #3369: an organisation-owned booking has no member ledger, so there
-      // is nothing to restore. Zero is the fact, not a fallback -- credit can
-      // only have been applied from a member's own account in the first place.
-      // #3809 (F2): money WAS captured (a reduction refunded the whole card):
-      // the credit is tiered as the paid path tiers it, not restored whole.
-      const restoreMemberId = bookingOwner(fresh).memberId;
-      const tiered = restoreMemberId && freshPaymentCaptured && fresh.payment
-        ? await refundedPaymentCreditRestore(tx, {
-            bookingId,
-            booking: { ...fresh, payment: fresh.payment },
-            openNonCancellationHandBackCents: await openNonCancellationHandBackCents(tx, fresh.payment.id),
-            todayAtClub,
-          })
-        : null;
-      const appliedAtCancelCents = tiered ? await deriveBookingAppliedCreditCents(bookingId, tx) : 0;
-      // The one test for whether this cancel raises the invoice's clearing note below (#5204).
-      const raisesClearingNote = Boolean(fresh.payment?.xeroInvoiceId) && !freshPaymentCaptured && !manualPartPayment;
-      const creditRestoredCents = !restoreMemberId
-        ? 0
-        : await restoreCreditFromBooking(restoreMemberId, bookingId, tx, tiered?.creditToRestoreCents, { callerClearsInvoice: raisesClearingNote }, journal);
-      // #3611: nothing kept, so only the stay is reversed (if confirmed on the ledger) -
-      // unless the tier kept credit (#3809), which the ledger keeps so owed(b) reaches zero.
-      const creditKept = tiered ? { keptCents: appliedAtCancelCents - creditRestoredCents, policyKeptCents: tiered.appliedCreditBaseCents - creditRestoredCents } : { keptCents: 0 };
-      await postCancellationLedgerLines({ store: tx, journal, bookingId, lodgeId: fresh.lodgeId, ...creditKept, site: "booking-cancel:unpaid" });
-
-      // Applied-credit rows the inbound reconcile linked to a real Xero
-      // credit-note allocation against this booking's invoice: the invoice's
-      // outstanding balance in Xero is already reduced by these, so the
-      // clearing note below must not re-credit them (Xero rejects
-      // over-allocation and the outbox op would poison). Read under lock(1) —
-      // the inbound reconcile serializes on the same lock.
-      // Use the precise allocation-slice ledger. The MemberCredit Xero-note
-      // stamp is historical and remains on the original row after a partial
-      // deallocation, so it would understate the invoice clearing amount.
-      if (fresh.payment?.xeroInvoiceId) {
-        await repairLegacyAppliedCreditNoteAllocationsForBooking(
-          bookingId,
-          fresh.payment.xeroInvoiceId,
-          tx,
-          format,
-        );
-      }
-      // #5204: and the overpayment cents still held on it (`INV-PAY-017`'s one loader).
-      const clearingCoverage = await loadBookingClearingCoverage(tx, bookingId);
-
-      // #2576 §6. Cancellation is the first change class the owner names, and it
-      // is the one that removes attendance outright: cancelling the booking a
-      // qualifying adult member is staying on can leave ANOTHER booking on the same
-      // account without cover for the exact nights its non-member guests are there.
-      // Reconciling inside the claim transaction is what makes the refusal real —
-      // the throw rolls the cancellation back, so a member cannot strand their own
-      // other booking, while an officer's cancellation is allowed and escalated to
-      // an urgent compliance incident instead (§7, §8). Also clears this booking's
-      // own hosting review, since a cancelled stay has no hazard.
-      await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth,
-        ...hostingCoverageActorOptions({
-          // #3232: a cancellation removes a stay rather than moving it, so the
-          // dependent fan-out has no second window to look at.
-          vacatedRange: null,
-          actorRole: sessionUserRole,
-          hasBookingsEditAccess,
-          actorMemberId: sessionUserId,
-          ...(hostingCoverageOverride ? { override: hostingCoverageOverride } : {}),
-        }),
-      });
-
-      return {
-        claimed: true as const,
-        fresh,
-        freshPaymentCaptured,
-        additionalCancellation,
-        creditRestoredCents,
-        clearingCoverage,
-        raisesClearingNote,
-        partPaymentReviewTaskRaised,
-        // #3809: the tiered credit's frozen figures, for a later review's netting (`INV-PAY-113`).
-        creditLedger: tiered ? { ...creditKept, policyKeptCents: creditKept.policyKeptCents ?? 0, keptBeyondPolicyCents: creditKept.keptCents - (creditKept.policyKeptCents ?? 0), appliedCreditCents: appliedAtCancelCents, creditRestoredCents, appliedCreditBaseCents: tiered.appliedCreditBaseCents } : null,
-      };
-    }, LOCK1_HOLDER_TRANSACTION_BUDGET);
-
-    // Loser contract (mirrors the paid single-flight path, #1160): a
-    // concurrent capture / cancel that transitioned the row gets a real 409,
-    // never a false 200. A capture win routes the retry into the paid path.
-    if (!claim.claimed) {
-      if ("blockedByAppliedCreditDeallocation" in claim) {
-        return {
-          status: 409,
-          error:
-            "Applied credit is still being reconciled with Xero; retry cancellation after it completes",
-        };
-      }
-      if ("paymentJustRecorded" in claim) {
-        return { status: 409, error: CANCEL_PAYMENT_JUST_RECORDED_MESSAGE };
-      }
-      return {
-        status: 409,
-        error: "This booking is already being cancelled or has been cancelled",
-      };
-    }
-
-    const {
-      fresh,
-      freshPaymentCaptured,
-      additionalCancellation,
-      creditRestoredCents,
-      clearingCoverage,
-      raisesClearingNote,
-      partPaymentReviewTaskRaised,
-      creditLedger,
-    } = claim;
-    // #4316: an ask the outer read missed is cancelled at Stripe now; the
-    // queued row is the guarantee.
-    if (additionalCancellation && fresh.payment) {
-      await cancelSupersededAdditionalIntentsNow({ format, bookingId, paymentId: fresh.payment.id, queued: [additionalCancellation] });
-    }
-
-    if (creditRestoredCents > 0) {
-      logger.info(
-        { bookingId, creditRestoredCents },
-        "Restored previously applied credit on never-captured cancellation"
-      );
-    }
-
-    // Clear the outstanding balance on an unpaid issued invoice. The true
-    // amount owed is the current finalPrice plus any billed change fee: a
-    // prior reduction issues a modification credit note against the primary
-    // invoice but never reissues it, so the invoice's outstanding balance is
-    // originalTotal minus those credit notes = finalPrice. Reading
-    // `amountCents - refundedAmountCents` instead over-credits during the
-    // window before async Xero reconciliation folds the modification credit
-    // note into refundedAmountCents (the mirror stays at the original total),
-    // issuing a clearing credit note larger than the invoice (#1015). The old
-    // `Math.max` only ever picked that stale term in exactly that leak window;
-    // for price increases (billed via a separate supplementary invoice) and
-    // for unchanged bookings finalPrice already equals the true outstanding.
-    // #1473: that reasoning only holds for a NEVER-captured payment. For
-    // captured money, finalPrice+changeFee is not the invoice's open balance:
-    // normally the invoice is settled Xero-side, and in the one window where
-    // it is not (the capture's Xero payment-record op failed and is retrying)
-    // a clearing note would close the invoice underneath that retry and
-    // permanently poison it — recording the payment then fails against a
-    // zeroed invoice. Enqueue nothing; the op retry stack owns the recording,
-    // and the operator repair pass owns anything else.
-    // #1547 (verified): the booking invoice is issued at the FULL
-    // finalPriceCents (guest line items + promo adjustment line — see
-    // createXeroInvoiceForBooking / buildInvoiceLineItems in
-    // src/lib/xero-booking-invoices.ts), NEVER at the credit-reduced
-    // effectivePriceCents, so finalPrice + changeFee matches the invoice's
-    // nominal outstanding. The only reduction needed is any credit-note
-    // allocations already applied to the invoice in Xero, mirrored locally as
-    // BOOKING_APPLIED rows carrying xeroCreditNoteId (see
-    // src/lib/xero-inbound/credit-note-repairs.ts). Subtract exactly those
-    // (floored at 0) so the clearing note never over-allocates the invoice.
-    const xeroClearingAmountCents =
-      raisesClearingNote && fresh.payment
-        ? unpaidInvoiceClearingAmountCents({
-            finalPriceCents: fresh.finalPriceCents,
-            changeFeeCents: fresh.payment.changeFeeCents,
-            ...clearingCoverage,
-          })
-        : 0;
-
-    if (fresh.payment?.id && xeroClearingAmountCents > 0) {
-      try {
-        const queuedCreditNote = await enqueueXeroModificationCreditNoteOperation(
-          {
-            bookingId,
-            refundAmountCents: xeroClearingAmountCents,
-            // #3535 (`INV-PAY-017`): nobody paid this invoice, so the note
-            // says it was cleared, never that a card refund was made.
-            clearsUnpaidInvoice: true,
-          },
-          {
-            createdByMemberId: sessionUserId,
-          }
-        );
-
-        if (queuedCreditNote.queueOperationId && (await isXeroConnected())) {
-          void kickQueuedXeroOutboxOperationsIfConnected({ limit: 1 }).catch((xeroErr) => {
-            logger.error(
-              { err: xeroErr, bookingId, paymentId: fresh.payment?.id },
-              "Failed to kick Xero invoice-clearing credit note outbox worker"
-            );
-          });
-        }
-      } catch (xeroErr) {
-        logger.error(
-          {
-            err: xeroErr,
-            bookingId,
-            paymentId: fresh.payment.id,
-            xeroClearingAmountCents,
-          },
-          "Failed to queue Xero invoice-clearing credit note for cancelled unpaid booking"
-        );
-      }
-    }
-
-    logBookingCancellationAudit({
-      booking: fresh,
-      bookingId,
-      sessionUserId,
-      details: freshPaymentCaptured
-        ? "Confirmed booking cancelled; previously captured payment keeps its refund history (status preserved, no Xero clearing note queued)"
-        : xeroClearingAmountCents > 0
-          ? `Confirmed booking cancelled before payment capture; queued Xero credit note for ${formatCents(xeroClearingAmountCents, format)} to clear the outstanding invoice`
-          : "Confirmed booking cancelled, no payment to refund",
-      ipAddress,
-      metadata: {
-        paymentTaken: freshPaymentCaptured,
-        capturedPaymentStatusPreserved: freshPaymentCaptured,
-        xeroClearingAmountCents,
-        ...clearingCoverage,
-        queuedXeroClearingCreditNote: xeroClearingAmountCents > 0,
-        partPaymentReviewTaskRaised,
-        creditRestoredCents,
-        ...notifyAuditFields,
-      },
-    });
-
-    await recordBookingEvent({
-      bookingId,
-      type: BookingEventType.CANCELLED,
-      actorMemberId: sessionUserId,
-      reason: appendReturnedCreditSentence(
-        freshPaymentCaptured
-          ? "Cancelled. The previously captured payment keeps its refund history; this cancellation issued no additional refund."
-          : manualPartPayment
-            ? "Cancelled as unpaid. A payment recorded against the invoice is left for the treasurer to settle by hand."
-            : "Cancelled before payment was captured. Nothing was charged.",
-        creditRestoredCents,
-        format,
-      ),
-      // A ledger figure only, never a refund decision (`isPaidCancellationDecisionSnapshot`).
-      ...(creditLedger ? { snapshot: { ledger: creditLedger } } : {}),
-    });
-    if (manualPartPayment) await alertManualPartPaymentCancel(fresh, manualPartPayment, format);
-
-    if (notifyMember) {
-      sendBookingCancelledEmail(
-        { bookingId: fresh.id, recipientMemberId: bookingOwner(fresh).memberId },
-        bookingOwner(fresh).member.email,
-        bookingOwner(fresh).member.firstName,
-        fresh.checkIn,
-        fresh.checkOut,
-        0,
-        format,
-        "card",
-        creditRestoredCents,
-        fresh.lodgeId
-      ).catch((err) => logger.error({ err, bookingId }, "Failed to send cancellation email"));
-    }
-
-    // Trigger waitlist processing for freed dates
-    processWaitlistForDates({ checkIn: fresh.checkIn, checkOut: fresh.checkOut, lodgeId: fresh.lodgeId }, format)
-      .catch((err) => logger.error({ err, bookingId }, "Failed to process waitlist after confirmed cancellation"));
-
-    return {
-      status: 200,
-      data: {
-        success: true,
-        refundAmountCents: 0,
-        refundPercentage: 0,
-        refundMethod: "card",
-        creditRestoredCents: creditRestoredCents || undefined,
-        message: freshPaymentCaptured
-          ? "Booking cancelled. The payment's existing refund history is unchanged; no additional refund was issued."
-          : xeroClearingAmountCents > 0
-            ? "Booking cancelled. Any outstanding Xero invoice balance is being cleared."
-            : "Booking cancelled. No refund applicable.",
-      },
-    };
-  }
+  if (!paidRefundPathEligible) return cancelUncapturedPaidBooking({ ctx, plan });
 
   // #1491 (review): a captured Internet Banking payment has no Stripe intent
   // to refund — "card" would plan zero Stripe slices yet still record a
@@ -2642,6 +2197,506 @@ async function cancelPendingBooking(ctx: CancellationContext): Promise<CancelBoo
       refundMethod: "card",
       creditRestoredCents: creditRestoredCents || undefined,
       message: "Pending booking cancelled. No payment was taken.",
+    },
+  };
+}
+
+type PaidCancellationPlan = {
+  /** Money the app cannot credit: an officer's cancel on the unpaid path, settled by hand. */
+  manualPartPayment: ManualPartPaymentAtCancel | null;
+  /** Cash Xero shows on the invoice that the paid claim records as captured money. */
+  partPayment: PartPaymentAtCancel | null;
+  paidRefundPathEligible: boolean;
+};
+
+/** Reads the part payment and decides which route a booking with a payment takes. No lock, no write. */
+async function planPaidCancellation(ctx: CancellationContext): Promise<PaidCancellationPlan | CancellationRefusal> {
+  const { sessionUserRole, hasBookingsEditAccess, booking } = ctx;
+  // #1491 (owner decision, Option 1): a genuinely CAPTURED
+  // PARTIALLY_REFUNDED payment takes the paid path below — the member gets
+  // the cancellation-policy tier of the REMAINING captured value
+  // (paidAmountCents already nets out refundedAmountCents). Eligibility is
+  // ledger-only (see the helper), so the folded-mirror never-captured IB
+  // population and mirror-only legacy rows stay out of the refund path.
+  // #3643 (`INV-PAY-107`): Xero may show part of an internet banking invoice
+  // paid while the payment is still PENDING here (the inbound sync settles only
+  // a fully paid invoice). Read live, before any transaction; recognised cash
+  // routes the cancel into the paid path, where the claim records it. Money
+  // the app cannot credit (DECISION 2) is an officer's cancel on the unpaid
+  // path, with no clearing note, a hand-back task, a repair finding until that
+  // task is closed, and a treasurer alert.
+  const partPaymentRead = await readPartPaymentAtCancel(booking);
+  const manualPartPayment = partPaymentRead?.kind === "manual" ? partPaymentRead : null;
+  if (manualPartPayment && sessionUserRole !== "ADMIN" && !hasBookingsEditAccess) {
+    return { status: 409, error: PART_PAYMENT_MANUAL_MEMBER_REFUSAL };
+  }
+  const partPayment = partPaymentRead?.kind === "recognise" ? partPaymentRead : null;
+  const paidRefundPathEligible =
+    partPayment !== null ||
+    (await paymentEligibleForPaidCancelPath(booking));
+  return { manualPartPayment, partPayment, paidRefundPathEligible };
+}
+
+/**
+ * A booking whose payment the paid refund path cannot claim: never captured, or
+ * already refunded in full. Outstanding intents are cancelled before the claim.
+ */
+async function cancelUncapturedPaidBooking(
+  { ctx, plan }: { ctx: CancellationContext; plan: PaidCancellationPlan },
+): Promise<CancelBookingResponse> {
+  const {
+    yearEndMonth, bookingId, sessionUserId, sessionUserRole, format, hasBookingsEditAccess,
+    hostingCoverageOverride, todayAtClub, journal, booking,
+  } = ctx;
+  const { manualPartPayment } = plan;
+  // #1473: a payment that CAPTURED money can land in this branch too
+  // (fully REFUNDED, or a flattened legacy mirror), and its aggregate
+  // status is money truth that must survive the cancel — only
+  // never-captured payments flip to FAILED. See queryPaymentCaptureEvidence
+  // for why the ledger decides, never the aggregate mirror alone.
+  const paymentCaptured = booking.payment
+    ? await queryPaymentCaptureEvidence({ ...booking, payment: booking.payment })
+    : false;
+
+  if (booking.payment) {
+    await cancelOutstandingPaymentIntents({
+      primaryPaymentIntentId: booking.payment.stripePaymentIntentId,
+      additionalPaymentIntentId: booking.payment.additionalPaymentIntentId,
+      // A captured primary intent is not cancellable; skip the Stripe call
+      // instead of relying on the downstream captured-status guards.
+      cancelPrimary: !paymentCaptured,
+      cancelAdditional: hasOutstandingAdditionalPaymentIntent(booking.payment),
+    });
+  }
+
+  // ── #1547: claim-first restore under the booking advisory lock ─────
+  //
+  // Mirrors the paid path (tx1) below: take pg_advisory_xact_lock(1),
+  // re-read the booking under the lock, gate out the race losers, then do
+  // ALL DB writes — including the applied-credit restore — inside the tx.
+  // Capture (markBookingPaymentSucceeded) and the inbound Xero reconcile
+  // both take lock(1), so this serializes cancel-vs-capture and
+  // cancel-vs-reconcile. restoreCreditFromBooking has no internal replay
+  // guard, so it MUST only run inside a claim that guarantees exactly-once;
+  // the atomic status flip is that claim.
+  const claim = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+
+    const fresh = await tx.booking.findUnique({
+      where: { id: bookingId },
+      include: {
+    payment: true, member: true,
+    // #3369: the owner may be an Organisation; bookingOwner() reads both.
+    organisation: { select: { name: true, email: true } },
+  },
+    });
+    // Loser gates. Statuses: this branch is only dispatched for
+    // PAYMENT_PENDING/CONFIRMED/PAID; anything else under the lock means a
+    // concurrent transition already claimed the booking.
+    if (
+      !fresh ||
+      !["PAYMENT_PENDING", "CONFIRMED", "PAID"].includes(fresh.status)
+    ) {
+      return { claimed: false as const };
+    }
+    // A capture landed between the outer read and this lock: refuse with a
+    // 409 so a retry routes into the paid path and gets the tiered refund
+    // (never flatten a now-captured payment here). #4316 review round 4: its
+    // own sentence - the booking is not being cancelled by anyone else.
+    if (await paymentEligibleForPaidCancelPath(fresh, tx)) {
+      return { claimed: false as const, paymentJustRecorded: true as const };
+    }
+    if (fresh.lodgeId) await acquireLodgeCapacityLock(tx, fresh.lodgeId);
+
+    // #1881 lock topology: this path already holds global lock(1); take the
+    // member-ledger lock second before inspecting deallocation state or
+    // repairing/reading precise allocation slices. Inbound Xero repair and
+    // allocation/deallocation workers use this same member key.
+    const creditLedgerMemberId = bookingOwner(fresh).memberId;
+    // #3369: the credit ledger is a MEMBER ledger and an organisation-owned
+    // booking has none, so there is no key to take. Passing a null key would
+    // either throw inside the helper or degenerate to a shared advisory key,
+    // which is an `INV-LOCK` hazard that shows up only under concurrency.
+    if (creditLedgerMemberId) {
+      await lockMemberCreditLedger(creditLedgerMemberId, tx);
+    }
+    // #4316 (`INV-ADDPAY-044`): the Payment row fourth, as the paid claim
+    // takes it. An edit's after-commit mint writes its ask's row under this
+    // same lock, so either this claim reads that ask below and retires it,
+    // or it committed first and the minter's re-read sees CANCELLED. A fully
+    // REFUNDED payment reads captured to the minter yet lands in this branch.
+    // Review round 3 (C1): the paid-path test above read the payment BEFORE
+    // this lock, and an ask's capture webhook takes only this row, so a
+    // REFUNDED payment can have become SUCCEEDED since. Re-asked under the
+    // lock: a capture that landed refuses with the 409, and the retry takes
+    // the paid path, which refunds it.
+    const lockedPayment = fresh.payment
+      ? (await lockPaymentForRefundedTotal(tx, fresh.payment.id),
+        await tx.payment.findUnique({
+          where: { id: fresh.payment.id },
+          select: { id: true, status: true, source: true, refundedAmountCents: true },
+        }))
+      : null;
+    if (lockedPayment && (await paymentEligibleForPaidCancelPath({ ...fresh, payment: lockedPayment }, tx))) {
+      return { claimed: false as const, paymentJustRecorded: true as const };
+    }
+
+    if (
+      fresh.payment &&
+      (await findUnconvergedAppliedCreditDeallocation(fresh.payment.id, tx))
+    ) {
+      return {
+        claimed: false as const,
+        blockedByAppliedCreditDeallocation: true as const,
+      };
+    }
+
+    const freshPaymentCaptured = lockedPayment
+      ? await queryPaymentCaptureEvidence({ ...fresh, payment: lockedPayment }, tx)
+      : false;
+
+    // Status-guarded release (#1881): claim only while still in the
+    // never-captured cancellable set. The loser gate above plus lock(1)
+    // already single-flight this, but the guard makes it structural. Also
+    // release the exclusive whole-lodge hold (#1911) alongside the admin
+    // capacity hold.
+    const released = await tx.booking.updateMany({
+      where: {
+        id: bookingId,
+        status: {
+          in: [
+            BookingStatus.PAYMENT_PENDING,
+            BookingStatus.CONFIRMED,
+            BookingStatus.PAID,
+          ],
+        },
+      },
+      data: {
+        status: "CANCELLED",
+        ...RELEASE_ADMIN_CAPACITY_HOLD_UPDATE,
+        ...RELEASE_WHOLE_LODGE_HOLD_UPDATE,
+      },
+    });
+    if (released.count === 0) {
+      return { claimed: false as const };
+    }
+    // #4316: only a won claim moves money (review round 3, C2). The ask is
+    // retired by the paid claim's own routine (mirror and row FAILED, a
+    // durable CANCEL_PAYMENT_INTENT), read under the row lock this claim
+    // holds, and first, so the never-captured FAILED flip lands after its
+    // ledger reconcile.
+    const additionalCancellation = fresh.payment
+      ? await failOutstandingAdditionalAskUnderRowLock(tx, { bookingId, paymentId: fresh.payment.id })
+      : null;
+    if (fresh.payment && !freshPaymentCaptured) {
+      await tx.payment.update({
+        where: { id: fresh.payment.id },
+        data: { status: "FAILED" },
+      });
+    }
+    await reconcileCancelledBookingBedAllocations(fresh, tx);
+    await cleanupPromoRedemption(tx, bookingId);
+    // #3643 (owner decision 28 Sep 2026, `INV-PAY-107`): money the app cannot
+    // credit is a hand-back task, committed with the cancel it belongs to.
+    const partPaymentReviewTaskRaised =
+      manualPartPayment && fresh.payment
+        ? await raisePartPaymentReviewTask(tx, bookingId, fresh.payment.id, manualPartPayment)
+        : false;
+
+    // 100% restore — ledger truth, NO override argument (owner decision:
+    // nothing was captured, so no cancellation-policy tiering).
+    // #3369: an organisation-owned booking has no member ledger, so there
+    // is nothing to restore. Zero is the fact, not a fallback -- credit can
+    // only have been applied from a member's own account in the first place.
+    // #3809 (F2): money WAS captured (a reduction refunded the whole card):
+    // the credit is tiered as the paid path tiers it, not restored whole.
+    const restoreMemberId = bookingOwner(fresh).memberId;
+    const tiered = restoreMemberId && freshPaymentCaptured && fresh.payment
+      ? await refundedPaymentCreditRestore(tx, {
+          bookingId,
+          booking: { ...fresh, payment: fresh.payment },
+          openNonCancellationHandBackCents: await openNonCancellationHandBackCents(tx, fresh.payment.id),
+          todayAtClub,
+        })
+      : null;
+    const appliedAtCancelCents = tiered ? await deriveBookingAppliedCreditCents(bookingId, tx) : 0;
+    // The one test for whether this cancel raises the invoice's clearing note below (#5204).
+    const raisesClearingNote = Boolean(fresh.payment?.xeroInvoiceId) && !freshPaymentCaptured && !manualPartPayment;
+    const creditRestoredCents = !restoreMemberId
+      ? 0
+      : await restoreCreditFromBooking(restoreMemberId, bookingId, tx, tiered?.creditToRestoreCents, { callerClearsInvoice: raisesClearingNote }, journal);
+    // #3611: nothing kept, so only the stay is reversed (if confirmed on the ledger) -
+    // unless the tier kept credit (#3809), which the ledger keeps so owed(b) reaches zero.
+    const creditKept = tiered ? { keptCents: appliedAtCancelCents - creditRestoredCents, policyKeptCents: tiered.appliedCreditBaseCents - creditRestoredCents } : { keptCents: 0 };
+    await postCancellationLedgerLines({ store: tx, journal, bookingId, lodgeId: fresh.lodgeId, ...creditKept, site: "booking-cancel:unpaid" });
+
+    // Applied-credit rows the inbound reconcile linked to a real Xero
+    // credit-note allocation against this booking's invoice: the invoice's
+    // outstanding balance in Xero is already reduced by these, so the
+    // clearing note below must not re-credit them (Xero rejects
+    // over-allocation and the outbox op would poison). Read under lock(1) —
+    // the inbound reconcile serializes on the same lock.
+    // Use the precise allocation-slice ledger. The MemberCredit Xero-note
+    // stamp is historical and remains on the original row after a partial
+    // deallocation, so it would understate the invoice clearing amount.
+    if (fresh.payment?.xeroInvoiceId) {
+      await repairLegacyAppliedCreditNoteAllocationsForBooking(
+        bookingId,
+        fresh.payment.xeroInvoiceId,
+        tx,
+        format,
+      );
+    }
+    // #5204: and the overpayment cents still held on it (`INV-PAY-017`'s one loader).
+    const clearingCoverage = await loadBookingClearingCoverage(tx, bookingId);
+
+    // #2576 §6. Cancellation is the first change class the owner names, and it
+    // is the one that removes attendance outright: cancelling the booking a
+    // qualifying adult member is staying on can leave ANOTHER booking on the same
+    // account without cover for the exact nights its non-member guests are there.
+    // Reconciling inside the claim transaction is what makes the refusal real —
+    // the throw rolls the cancellation back, so a member cannot strand their own
+    // other booking, while an officer's cancellation is allowed and escalated to
+    // an urgent compliance incident instead (§7, §8). Also clears this booking's
+    // own hosting review, since a cancelled stay has no hazard.
+    await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth,
+      ...hostingCoverageActorOptions({
+        // #3232: a cancellation removes a stay rather than moving it, so the
+        // dependent fan-out has no second window to look at.
+        vacatedRange: null,
+        actorRole: sessionUserRole,
+        hasBookingsEditAccess,
+        actorMemberId: sessionUserId,
+        ...(hostingCoverageOverride ? { override: hostingCoverageOverride } : {}),
+      }),
+    });
+
+    return {
+      claimed: true as const,
+      fresh,
+      freshPaymentCaptured,
+      additionalCancellation,
+      creditRestoredCents,
+      clearingCoverage,
+      raisesClearingNote,
+      partPaymentReviewTaskRaised,
+      // #3809: the tiered credit's frozen figures, for a later review's netting (`INV-PAY-113`).
+      creditLedger: tiered ? { ...creditKept, policyKeptCents: creditKept.policyKeptCents ?? 0, keptBeyondPolicyCents: creditKept.keptCents - (creditKept.policyKeptCents ?? 0), appliedCreditCents: appliedAtCancelCents, creditRestoredCents, appliedCreditBaseCents: tiered.appliedCreditBaseCents } : null,
+    };
+  }, LOCK1_HOLDER_TRANSACTION_BUDGET);
+
+  // Loser contract (mirrors the paid single-flight path, #1160): a
+  // concurrent capture / cancel that transitioned the row gets a real 409,
+  // never a false 200. A capture win routes the retry into the paid path.
+  if (!claim.claimed) {
+    if ("blockedByAppliedCreditDeallocation" in claim) {
+      return {
+        status: 409,
+        error:
+          "Applied credit is still being reconciled with Xero; retry cancellation after it completes",
+      };
+    }
+    if ("paymentJustRecorded" in claim) {
+      return { status: 409, error: CANCEL_PAYMENT_JUST_RECORDED_MESSAGE };
+    }
+    return {
+      status: 409,
+      error: "This booking is already being cancelled or has been cancelled",
+    };
+  }
+
+  return finishUncapturedPaidCancellation({ ctx, plan, claim });
+}
+
+/** What the never-captured claim froze under its locks for the work after commit. */
+type UncapturedPaidCancellationClaim = {
+  claimed: true;
+  fresh: CancellationContext["booking"];
+  freshPaymentCaptured: boolean;
+  additionalCancellation: Awaited<ReturnType<typeof failOutstandingAdditionalAskUnderRowLock>>;
+  creditRestoredCents: number;
+  clearingCoverage: InvoiceClearingCoverage;
+  raisesClearingNote: boolean;
+  partPaymentReviewTaskRaised: boolean;
+  creditLedger: CancellationLedgerSnapshot | null;
+};
+
+/** After the never-captured claim committed: Stripe, Xero clearing note, audit, event, email and waitlist. Winners only. */
+async function finishUncapturedPaidCancellation(
+  { ctx, plan, claim }: { ctx: CancellationContext; plan: PaidCancellationPlan; claim: UncapturedPaidCancellationClaim },
+): Promise<CancelBookingResponse> {
+  const { bookingId, sessionUserId, ipAddress, format, notifyMember, notifyAuditFields } = ctx;
+  const { manualPartPayment } = plan;
+  const {
+    fresh,
+    freshPaymentCaptured,
+    additionalCancellation,
+    creditRestoredCents,
+    clearingCoverage,
+    raisesClearingNote,
+    partPaymentReviewTaskRaised,
+    creditLedger,
+  } = claim;
+  // #4316: an ask the outer read missed is cancelled at Stripe now; the
+  // queued row is the guarantee.
+  if (additionalCancellation && fresh.payment) {
+    await cancelSupersededAdditionalIntentsNow({ format, bookingId, paymentId: fresh.payment.id, queued: [additionalCancellation] });
+  }
+
+  if (creditRestoredCents > 0) {
+    logger.info(
+      { bookingId, creditRestoredCents },
+      "Restored previously applied credit on never-captured cancellation"
+    );
+  }
+
+  // Clear the outstanding balance on an unpaid issued invoice. The true
+  // amount owed is the current finalPrice plus any billed change fee: a
+  // prior reduction issues a modification credit note against the primary
+  // invoice but never reissues it, so the invoice's outstanding balance is
+  // originalTotal minus those credit notes = finalPrice. Reading
+  // `amountCents - refundedAmountCents` instead over-credits during the
+  // window before async Xero reconciliation folds the modification credit
+  // note into refundedAmountCents (the mirror stays at the original total),
+  // issuing a clearing credit note larger than the invoice (#1015). The old
+  // `Math.max` only ever picked that stale term in exactly that leak window;
+  // for price increases (billed via a separate supplementary invoice) and
+  // for unchanged bookings finalPrice already equals the true outstanding.
+  // #1473: that reasoning only holds for a NEVER-captured payment. For
+  // captured money, finalPrice+changeFee is not the invoice's open balance:
+  // normally the invoice is settled Xero-side, and in the one window where
+  // it is not (the capture's Xero payment-record op failed and is retrying)
+  // a clearing note would close the invoice underneath that retry and
+  // permanently poison it — recording the payment then fails against a
+  // zeroed invoice. Enqueue nothing; the op retry stack owns the recording,
+  // and the operator repair pass owns anything else.
+  // #1547 (verified): the booking invoice is issued at the FULL
+  // finalPriceCents (guest line items + promo adjustment line — see
+  // createXeroInvoiceForBooking / buildInvoiceLineItems in
+  // src/lib/xero-booking-invoices.ts), NEVER at the credit-reduced
+  // effectivePriceCents, so finalPrice + changeFee matches the invoice's
+  // nominal outstanding. The only reduction needed is any credit-note
+  // allocations already applied to the invoice in Xero, mirrored locally as
+  // BOOKING_APPLIED rows carrying xeroCreditNoteId (see
+  // src/lib/xero-inbound/credit-note-repairs.ts). Subtract exactly those
+  // (floored at 0) so the clearing note never over-allocates the invoice.
+  const xeroClearingAmountCents =
+    raisesClearingNote && fresh.payment
+      ? unpaidInvoiceClearingAmountCents({
+          finalPriceCents: fresh.finalPriceCents,
+          changeFeeCents: fresh.payment.changeFeeCents,
+          ...clearingCoverage,
+        })
+      : 0;
+
+  if (fresh.payment?.id && xeroClearingAmountCents > 0) {
+    try {
+      const queuedCreditNote = await enqueueXeroModificationCreditNoteOperation(
+        {
+          bookingId,
+          refundAmountCents: xeroClearingAmountCents,
+          // #3535 (`INV-PAY-017`): nobody paid this invoice, so the note
+          // says it was cleared, never that a card refund was made.
+          clearsUnpaidInvoice: true,
+        },
+        {
+          createdByMemberId: sessionUserId,
+        }
+      );
+
+      if (queuedCreditNote.queueOperationId && (await isXeroConnected())) {
+        void kickQueuedXeroOutboxOperationsIfConnected({ limit: 1 }).catch((xeroErr) => {
+          logger.error(
+            { err: xeroErr, bookingId, paymentId: fresh.payment?.id },
+            "Failed to kick Xero invoice-clearing credit note outbox worker"
+          );
+        });
+      }
+    } catch (xeroErr) {
+      logger.error(
+        {
+          err: xeroErr,
+          bookingId,
+          paymentId: fresh.payment.id,
+          xeroClearingAmountCents,
+        },
+        "Failed to queue Xero invoice-clearing credit note for cancelled unpaid booking"
+      );
+    }
+  }
+
+  logBookingCancellationAudit({
+    booking: fresh,
+    bookingId,
+    sessionUserId,
+    details: freshPaymentCaptured
+      ? "Confirmed booking cancelled; previously captured payment keeps its refund history (status preserved, no Xero clearing note queued)"
+      : xeroClearingAmountCents > 0
+        ? `Confirmed booking cancelled before payment capture; queued Xero credit note for ${formatCents(xeroClearingAmountCents, format)} to clear the outstanding invoice`
+        : "Confirmed booking cancelled, no payment to refund",
+    ipAddress,
+    metadata: {
+      paymentTaken: freshPaymentCaptured,
+      capturedPaymentStatusPreserved: freshPaymentCaptured,
+      xeroClearingAmountCents,
+      ...clearingCoverage,
+      queuedXeroClearingCreditNote: xeroClearingAmountCents > 0,
+      partPaymentReviewTaskRaised,
+      creditRestoredCents,
+      ...notifyAuditFields,
+    },
+  });
+
+  await recordBookingEvent({
+    bookingId,
+    type: BookingEventType.CANCELLED,
+    actorMemberId: sessionUserId,
+    reason: appendReturnedCreditSentence(
+      freshPaymentCaptured
+        ? "Cancelled. The previously captured payment keeps its refund history; this cancellation issued no additional refund."
+        : manualPartPayment
+          ? "Cancelled as unpaid. A payment recorded against the invoice is left for the treasurer to settle by hand."
+          : "Cancelled before payment was captured. Nothing was charged.",
+      creditRestoredCents,
+      format,
+    ),
+    // A ledger figure only, never a refund decision (`isPaidCancellationDecisionSnapshot`).
+    ...(creditLedger ? { snapshot: { ledger: creditLedger } } : {}),
+  });
+  if (manualPartPayment) await alertManualPartPaymentCancel(fresh, manualPartPayment, format);
+
+  if (notifyMember) {
+    sendBookingCancelledEmail(
+      { bookingId: fresh.id, recipientMemberId: bookingOwner(fresh).memberId },
+      bookingOwner(fresh).member.email,
+      bookingOwner(fresh).member.firstName,
+      fresh.checkIn,
+      fresh.checkOut,
+      0,
+      format,
+      "card",
+      creditRestoredCents,
+      fresh.lodgeId
+    ).catch((err) => logger.error({ err, bookingId }, "Failed to send cancellation email"));
+  }
+
+  // Trigger waitlist processing for freed dates
+  processWaitlistForDates({ checkIn: fresh.checkIn, checkOut: fresh.checkOut, lodgeId: fresh.lodgeId }, format)
+    .catch((err) => logger.error({ err, bookingId }, "Failed to process waitlist after confirmed cancellation"));
+
+  return {
+    status: 200,
+    data: {
+      success: true,
+      refundAmountCents: 0,
+      refundPercentage: 0,
+      refundMethod: "card",
+      creditRestoredCents: creditRestoredCents || undefined,
+      message: freshPaymentCaptured
+        ? "Booking cancelled. The payment's existing refund history is unchanged; no additional refund was issued."
+        : xeroClearingAmountCents > 0
+          ? "Booking cancelled. Any outstanding Xero invoice balance is being cleared."
+          : "Booking cancelled. No refund applicable.",
     },
   };
 }
