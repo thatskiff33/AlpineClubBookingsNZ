@@ -522,235 +522,7 @@ async function performBookingCancellation(
   } = ctx;
   // Bookings awaiting admin review have no payment yet; same no-payment
   // shape as waitlisted/offered. Reuse that path.
-  if (NO_PAYMENT_CANCELLABLE_STATUSES.includes(booking.status)) {
-    // ── #1311: status-guarded claim-first under the booking advisory lock ──
-    //
-    // This branch has NO payment and makes NO external-provider (Stripe/Xero)
-    // call, so the only hazard is a state CLOBBER, not a double money-move —
-    // the "claim-first without durable recovery inverts a crash into money
-    // LOSS" caveat does not apply here. The clobber: a held AWAITING_REVIEW
-    // booking can be converted to PENDING by officer approval
-    // (`approveBookingRequest`; acceptance keeps the hold, #3415). Under the
-    // two-tier protocol (#1881) approval takes the GLOBAL `pg_advisory_xact_lock(1)`
-    // FIRST (then the per-lodge lock) and status-guards its AWAITING_REVIEW →
-    // PENDING flip. This branch takes the SAME global lock(1) and both the
-    // under-lock re-read gate below AND a status-guarded `updateMany` on the
-    // CANCELLED flip, so cancel and approval mutually exclude on the shared key
-    // and neither can clobber the other: the race loser observes a
-    // non-cancellable status (re-read gate or count 0) and aborts cleanly with a
-    // 409, running none of the side effects below. This mirrors the paid
-    // single-flight claim (#1160) further down.
-    const claim = await prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-
-      // Re-read the FULL row under the lock (same `include`s as the outer read
-      // above and the paid #1160 claim below) so the winner path sources its
-      // downstream reconcile, audit, cancellation email, and waitlist re-process
-      // from this authoritative under-lock read rather than the pre-lock
-      // `booking` snapshot. Dates/member are immutable while the booking is in
-      // the no-payment set, so this is defensive — it removes any reliance on
-      // that invariant and matches the paid path (#1311 follow-up to #1334).
-      const fresh = await tx.booking.findUnique({
-        where: { id: bookingId },
-        include: {
-      payment: true, member: true,
-      // #3369: the owner may be an Organisation; bookingOwner() reads both.
-      organisation: { select: { name: true, email: true } },
-      heldForBookingRequest: { select: { status: true } },
-    },
-      });
-      // Race loser / retry: under the lock the booking has left the no-payment
-      // set (a concurrent officer approval converted it, or another cancel
-      // already claimed it). Do NOT flip status, detach, reconcile, or run any side
-      // effects.
-      if (!fresh || !NO_PAYMENT_CANCELLABLE_STATUSES.includes(fresh.status)) {
-        return { claimed: false as const };
-      }
-      // An accepted request intentionally keeps its AWAITING_REVIEW hold until
-      // an officer approves or declines it. This is inside the global-lock
-      // re-read so a generic hold-release cannot race the accept transition.
-      if (fresh.heldForBookingRequest?.status === "ACCEPTED") {
-        return { claimed: false as const };
-      }
-      if (fresh.lodgeId) await acquireLodgeCapacityLock(tx, fresh.lodgeId);
-
-      const wasOffered = fresh.status === "WAITLIST_OFFERED";
-      const wasAwaitingReview = fresh.status === "AWAITING_REVIEW";
-
-      // Status-guarded release (#1881): flip only while the booking is still in
-      // the no-payment cancellable set. Redundant with the under-lock re-read
-      // under lock(1), but it makes the "no clobber" guarantee structural rather
-      // than lock-dependent.
-      const released = await tx.booking.updateMany({
-        where: {
-          id: bookingId,
-          status: { in: [...NO_PAYMENT_CANCELLABLE_STATUSES] as BookingStatus[] },
-        },
-        data: {
-          status: "CANCELLED",
-          ...RELEASE_ADMIN_CAPACITY_HOLD_UPDATE,
-          ...RELEASE_WHOLE_LODGE_HOLD_UPDATE,
-          waitlistOfferedAt: null,
-          waitlistOfferExpiresAt: null,
-          waitlistPosition: null,
-          // Clear the cross-lodge offer residue too (ADR-004): a cancelled
-          // WAITLIST_OFFERED entry must not keep a stale offered lodge/price.
-          // Inert for non-offered statuses (already null), but keeps the row
-          // honest.
-          waitlistOfferedLodgeId: null,
-          waitlistOfferedPriceCents: null,
-        },
-      });
-      if (released.count === 0) {
-        return { claimed: false as const };
-      }
-      if (wasAwaitingReview) {
-        await releasePendingAdultNights({ db: tx, bookingId });
-        // Detach any booking-request pointer to this hold so a later re-quote
-        // creates a fresh hold instead of reusing this now-cancelled row
-        // (#1254 stale-pointer fix). holdBookingRequestSlots also re-validates
-        // defensively, but detaching at the source keeps the pointer honest.
-        await tx.bookingRequest.updateMany({
-          where: { heldBookingId: bookingId },
-          data: { heldBookingId: null, version: { increment: 1 } },
-        });
-      }
-      // Bed release is now ATOMIC with the status flip under the lock, sourced
-      // from the under-lock `fresh` read.
-      await reconcileCancelledBookingBedAllocations(fresh, tx);
-
-      // No-op today for these statuses — kept so "every cancel branch restores
-      // applied credit" is an auditable invariant (#1547). Runs inside the
-      // existing claim tx, so the claim's atomic status flip remains the
-      // exactly-once guarantee for the (guardless) restore.
-      // #3369: an organisation-owned booking has no member ledger, so there
-      // is nothing to restore. Zero is the fact, not a fallback -- credit can
-      // only have been applied from a member's own account in the first place.
-      const restoreMemberId = bookingOwner(fresh).memberId;
-      const creditRestoredCents = restoreMemberId
-        ? await restoreCreditFromBooking(restoreMemberId, bookingId, tx, undefined, undefined, journal)
-        : 0;
-      // #3611: nothing kept, so only the stay is reversed (if confirmed on the ledger).
-      await postCancellationLedgerLines({ store: tx, journal, bookingId, lodgeId: fresh.lodgeId, keptCents: 0, site: "booking-cancel:no-payment" });
-      await cleanupPromoRedemption(tx, bookingId);
-
-      // #2576 §6. Cancellation is the first change class the owner names, and it
-      // is the one that removes attendance outright: cancelling the booking a
-      // qualifying adult member is staying on can leave ANOTHER booking on the same
-      // account without cover for the exact nights its non-member guests are there.
-      // Reconciling inside the claim transaction is what makes the refusal real —
-      // the throw rolls the cancellation back, so a member cannot strand their own
-      // other booking, while an officer's cancellation is allowed and escalated to
-      // an urgent compliance incident instead (§7, §8). Also clears this booking's
-      // own hosting review, since a cancelled stay has no hazard.
-      await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth,
-        ...hostingCoverageActorOptions({
-          // #3232: a cancellation removes a stay rather than moving it, so the
-          // dependent fan-out has no second window to look at.
-          vacatedRange: null,
-          actorRole: sessionUserRole,
-          hasBookingsEditAccess,
-          actorMemberId: sessionUserId,
-          ...(hostingCoverageOverride ? { override: hostingCoverageOverride } : {}),
-        }),
-      });
-
-      return {
-        claimed: true as const,
-        fresh,
-        wasOffered,
-        wasAwaitingReview,
-        priorStatus: fresh.status,
-        creditRestoredCents,
-      };
-    }, LOCK1_HOLDER_TRANSACTION_BUDGET);
-
-    // Loser contract (mirrors the paid single-flight path, #1160): a concurrent
-    // officer approval / cancel that transitioned the row out of the no-payment
-    // set gets a real 409. This MUST be non-200 so a caller never treats a
-    // clobbered conversion as a successful cancel. Every cancelBooking caller forwards this
-    // 409 (release-hold, member cancel, admin review-reject) or aborts safely
-    // (deletion-requests, which never passes a no-payment-holding status).
-    if (!claim.claimed) {
-      return {
-        status: 409,
-        error:
-          "This booking was concurrently accepted or cancelled and can no longer be cancelled",
-      };
-    }
-
-    const { fresh, wasOffered, wasAwaitingReview, priorStatus, creditRestoredCents } =
-      claim;
-
-    // Audit/email/waitlist below all source from the under-lock `fresh` row.
-    // `statusBefore` therefore reads `fresh.status` (the pre-cancel status the
-    // locked read observed — the `tx.booking.update` above returns a new row and
-    // never mutates `fresh`), consistent with priorStatus/wasOffered/wasAwaiting.
-    logBookingCancellationAudit({
-      booking: fresh,
-      bookingId,
-      sessionUserId,
-      details: wasAwaitingReview
-        ? "Booking awaiting admin review cancelled"
-        : `Waitlisted booking cancelled (was ${wasOffered ? "WAITLIST_OFFERED" : "WAITLISTED"})`,
-      ipAddress,
-      metadata: {
-        wasOffered,
-        priorStatus,
-        creditRestoredCents,
-        ...notifyAuditFields,
-      },
-    });
-
-    await recordBookingEvent({
-      bookingId,
-      type: BookingEventType.CANCELLED,
-      actorMemberId: sessionUserId,
-      reason: wasAwaitingReview
-        ? "Cancelled while awaiting admin review. No payment was taken."
-        : "Cancelled before payment. No payment was taken.",
-    });
-
-    // #1255: the admin "Release hold" action cancels this held booking to
-    // re-open owner mapping and passes suppressCustomerNotification, so the
-    // requester is not emailed a cancellation for a hold being administratively
-    // released. The detach/reconcile/audit above still run. #1705: the admin's
-    // per-cancel email choice suppresses the same email.
-    if (!suppressCustomerNotification && notifyMember) {
-      sendBookingCancelledEmail(
-        { bookingId: fresh.id, recipientMemberId: bookingOwner(fresh).memberId },
-        bookingOwner(fresh).member.email,
-        bookingOwner(fresh).member.firstName,
-        fresh.checkIn,
-        fresh.checkOut,
-        0,
-        format,
-        "card",
-        creditRestoredCents,
-        fresh.lodgeId
-      ).catch((err) => logger.error({ err, bookingId }, "Failed to send cancellation email for no-payment booking"));
-    }
-
-    // If the booking was WAITLIST_OFFERED, re-process waitlist for these dates
-    if (wasOffered) {
-      processWaitlistForDates({ checkIn: fresh.checkIn, checkOut: fresh.checkOut, lodgeId: fresh.lodgeId }, format)
-        .catch((err) => logger.error({ err, bookingId }, "Failed to process waitlist after offer cancellation"));
-    }
-
-    return {
-      status: 200,
-      data: {
-        success: true,
-        refundAmountCents: 0,
-        refundPercentage: 0,
-        refundMethod: "card" as const,
-        creditRestoredCents: creditRestoredCents || undefined,
-        message: wasAwaitingReview
-          ? "Booking awaiting review cancelled successfully"
-          : "Waitlisted booking cancelled successfully",
-      },
-    };
-  }
+  if (NO_PAYMENT_CANCELLABLE_STATUSES.includes(booking.status)) return cancelUnpaidBooking(ctx);
 
   // Handle PENDING bookings (no payment taken yet)
   if (booking.status === "PENDING") {
@@ -2630,6 +2402,241 @@ async function loadAndCheckCancellation(input: CancellationInput): Promise<Cance
     return { status: 409, error: "This hold can no longer be released (it was just approved or cancelled)." };
   }
   return { ...input, booking, notifyAuditFields, todayAtClub, journal };
+}
+
+/** The no-payment branch: a waitlisted, offered or awaiting-review booking. One claim, no provider call. */
+async function cancelUnpaidBooking(ctx: CancellationContext): Promise<CancelBookingResponse> {
+  const {
+    yearEndMonth, bookingId, sessionUserId, sessionUserRole, ipAddress, format, suppressCustomerNotification,
+    hasBookingsEditAccess, notifyMember, hostingCoverageOverride, notifyAuditFields, journal,
+  } = ctx;
+  // ── #1311: status-guarded claim-first under the booking advisory lock ──
+  //
+  // This branch has NO payment and makes NO external-provider (Stripe/Xero)
+  // call, so the only hazard is a state CLOBBER, not a double money-move —
+  // the "claim-first without durable recovery inverts a crash into money
+  // LOSS" caveat does not apply here. The clobber: a held AWAITING_REVIEW
+  // booking can be converted to PENDING by officer approval
+  // (`approveBookingRequest`; acceptance keeps the hold, #3415). Under the
+  // two-tier protocol (#1881) approval takes the GLOBAL `pg_advisory_xact_lock(1)`
+  // FIRST (then the per-lodge lock) and status-guards its AWAITING_REVIEW →
+  // PENDING flip. This branch takes the SAME global lock(1) and both the
+  // under-lock re-read gate below AND a status-guarded `updateMany` on the
+  // CANCELLED flip, so cancel and approval mutually exclude on the shared key
+  // and neither can clobber the other: the race loser observes a
+  // non-cancellable status (re-read gate or count 0) and aborts cleanly with a
+  // 409, running none of the side effects below. This mirrors the paid
+  // single-flight claim (#1160) further down.
+  const claim = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+
+    // Re-read the FULL row under the lock (same `include`s as the outer read
+    // above and the paid #1160 claim below) so the winner path sources its
+    // downstream reconcile, audit, cancellation email, and waitlist re-process
+    // from this authoritative under-lock read rather than the pre-lock
+    // `booking` snapshot. Dates/member are immutable while the booking is in
+    // the no-payment set, so this is defensive — it removes any reliance on
+    // that invariant and matches the paid path (#1311 follow-up to #1334).
+    const fresh = await tx.booking.findUnique({
+      where: { id: bookingId },
+      include: {
+    payment: true, member: true,
+    // #3369: the owner may be an Organisation; bookingOwner() reads both.
+    organisation: { select: { name: true, email: true } },
+    heldForBookingRequest: { select: { status: true } },
+  },
+    });
+    // Race loser / retry: under the lock the booking has left the no-payment
+    // set (a concurrent officer approval converted it, or another cancel
+    // already claimed it). Do NOT flip status, detach, reconcile, or run any side
+    // effects.
+    if (!fresh || !NO_PAYMENT_CANCELLABLE_STATUSES.includes(fresh.status)) {
+      return { claimed: false as const };
+    }
+    // An accepted request intentionally keeps its AWAITING_REVIEW hold until
+    // an officer approves or declines it. This is inside the global-lock
+    // re-read so a generic hold-release cannot race the accept transition.
+    if (fresh.heldForBookingRequest?.status === "ACCEPTED") {
+      return { claimed: false as const };
+    }
+    if (fresh.lodgeId) await acquireLodgeCapacityLock(tx, fresh.lodgeId);
+
+    const wasOffered = fresh.status === "WAITLIST_OFFERED";
+    const wasAwaitingReview = fresh.status === "AWAITING_REVIEW";
+
+    // Status-guarded release (#1881): flip only while the booking is still in
+    // the no-payment cancellable set. Redundant with the under-lock re-read
+    // under lock(1), but it makes the "no clobber" guarantee structural rather
+    // than lock-dependent.
+    const released = await tx.booking.updateMany({
+      where: {
+        id: bookingId,
+        status: { in: [...NO_PAYMENT_CANCELLABLE_STATUSES] as BookingStatus[] },
+      },
+      data: {
+        status: "CANCELLED",
+        ...RELEASE_ADMIN_CAPACITY_HOLD_UPDATE,
+        ...RELEASE_WHOLE_LODGE_HOLD_UPDATE,
+        waitlistOfferedAt: null,
+        waitlistOfferExpiresAt: null,
+        waitlistPosition: null,
+        // Clear the cross-lodge offer residue too (ADR-004): a cancelled
+        // WAITLIST_OFFERED entry must not keep a stale offered lodge/price.
+        // Inert for non-offered statuses (already null), but keeps the row
+        // honest.
+        waitlistOfferedLodgeId: null,
+        waitlistOfferedPriceCents: null,
+      },
+    });
+    if (released.count === 0) {
+      return { claimed: false as const };
+    }
+    if (wasAwaitingReview) {
+      await releasePendingAdultNights({ db: tx, bookingId });
+      // Detach any booking-request pointer to this hold so a later re-quote
+      // creates a fresh hold instead of reusing this now-cancelled row
+      // (#1254 stale-pointer fix). holdBookingRequestSlots also re-validates
+      // defensively, but detaching at the source keeps the pointer honest.
+      await tx.bookingRequest.updateMany({
+        where: { heldBookingId: bookingId },
+        data: { heldBookingId: null, version: { increment: 1 } },
+      });
+    }
+    // Bed release is now ATOMIC with the status flip under the lock, sourced
+    // from the under-lock `fresh` read.
+    await reconcileCancelledBookingBedAllocations(fresh, tx);
+
+    // No-op today for these statuses — kept so "every cancel branch restores
+    // applied credit" is an auditable invariant (#1547). Runs inside the
+    // existing claim tx, so the claim's atomic status flip remains the
+    // exactly-once guarantee for the (guardless) restore.
+    // #3369: an organisation-owned booking has no member ledger, so there
+    // is nothing to restore. Zero is the fact, not a fallback -- credit can
+    // only have been applied from a member's own account in the first place.
+    const restoreMemberId = bookingOwner(fresh).memberId;
+    const creditRestoredCents = restoreMemberId
+      ? await restoreCreditFromBooking(restoreMemberId, bookingId, tx, undefined, undefined, journal)
+      : 0;
+    // #3611: nothing kept, so only the stay is reversed (if confirmed on the ledger).
+    await postCancellationLedgerLines({ store: tx, journal, bookingId, lodgeId: fresh.lodgeId, keptCents: 0, site: "booking-cancel:no-payment" });
+    await cleanupPromoRedemption(tx, bookingId);
+
+    // #2576 §6. Cancellation is the first change class the owner names, and it
+    // is the one that removes attendance outright: cancelling the booking a
+    // qualifying adult member is staying on can leave ANOTHER booking on the same
+    // account without cover for the exact nights its non-member guests are there.
+    // Reconciling inside the claim transaction is what makes the refusal real —
+    // the throw rolls the cancellation back, so a member cannot strand their own
+    // other booking, while an officer's cancellation is allowed and escalated to
+    // an urgent compliance incident instead (§7, §8). Also clears this booking's
+    // own hosting review, since a cancelled stay has no hazard.
+    await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth,
+      ...hostingCoverageActorOptions({
+        // #3232: a cancellation removes a stay rather than moving it, so the
+        // dependent fan-out has no second window to look at.
+        vacatedRange: null,
+        actorRole: sessionUserRole,
+        hasBookingsEditAccess,
+        actorMemberId: sessionUserId,
+        ...(hostingCoverageOverride ? { override: hostingCoverageOverride } : {}),
+      }),
+    });
+
+    return {
+      claimed: true as const,
+      fresh,
+      wasOffered,
+      wasAwaitingReview,
+      priorStatus: fresh.status,
+      creditRestoredCents,
+    };
+  }, LOCK1_HOLDER_TRANSACTION_BUDGET);
+
+  // Loser contract (mirrors the paid single-flight path, #1160): a concurrent
+  // officer approval / cancel that transitioned the row out of the no-payment
+  // set gets a real 409. This MUST be non-200 so a caller never treats a
+  // clobbered conversion as a successful cancel. Every cancelBooking caller forwards this
+  // 409 (release-hold, member cancel, admin review-reject) or aborts safely
+  // (deletion-requests, which never passes a no-payment-holding status).
+  if (!claim.claimed) {
+    return {
+      status: 409,
+      error:
+        "This booking was concurrently accepted or cancelled and can no longer be cancelled",
+    };
+  }
+
+  const { fresh, wasOffered, wasAwaitingReview, priorStatus, creditRestoredCents } =
+    claim;
+
+  // Audit/email/waitlist below all source from the under-lock `fresh` row.
+  // `statusBefore` therefore reads `fresh.status` (the pre-cancel status the
+  // locked read observed — the `tx.booking.update` above returns a new row and
+  // never mutates `fresh`), consistent with priorStatus/wasOffered/wasAwaiting.
+  logBookingCancellationAudit({
+    booking: fresh,
+    bookingId,
+    sessionUserId,
+    details: wasAwaitingReview
+      ? "Booking awaiting admin review cancelled"
+      : `Waitlisted booking cancelled (was ${wasOffered ? "WAITLIST_OFFERED" : "WAITLISTED"})`,
+    ipAddress,
+    metadata: {
+      wasOffered,
+      priorStatus,
+      creditRestoredCents,
+      ...notifyAuditFields,
+    },
+  });
+
+  await recordBookingEvent({
+    bookingId,
+    type: BookingEventType.CANCELLED,
+    actorMemberId: sessionUserId,
+    reason: wasAwaitingReview
+      ? "Cancelled while awaiting admin review. No payment was taken."
+      : "Cancelled before payment. No payment was taken.",
+  });
+
+  // #1255: the admin "Release hold" action cancels this held booking to
+  // re-open owner mapping and passes suppressCustomerNotification, so the
+  // requester is not emailed a cancellation for a hold being administratively
+  // released. The detach/reconcile/audit above still run. #1705: the admin's
+  // per-cancel email choice suppresses the same email.
+  if (!suppressCustomerNotification && notifyMember) {
+    sendBookingCancelledEmail(
+      { bookingId: fresh.id, recipientMemberId: bookingOwner(fresh).memberId },
+      bookingOwner(fresh).member.email,
+      bookingOwner(fresh).member.firstName,
+      fresh.checkIn,
+      fresh.checkOut,
+      0,
+      format,
+      "card",
+      creditRestoredCents,
+      fresh.lodgeId
+    ).catch((err) => logger.error({ err, bookingId }, "Failed to send cancellation email for no-payment booking"));
+  }
+
+  // If the booking was WAITLIST_OFFERED, re-process waitlist for these dates
+  if (wasOffered) {
+    processWaitlistForDates({ checkIn: fresh.checkIn, checkOut: fresh.checkOut, lodgeId: fresh.lodgeId }, format)
+      .catch((err) => logger.error({ err, bookingId }, "Failed to process waitlist after offer cancellation"));
+  }
+
+  return {
+    status: 200,
+    data: {
+      success: true,
+      refundAmountCents: 0,
+      refundPercentage: 0,
+      refundMethod: "card" as const,
+      creditRestoredCents: creditRestoredCents || undefined,
+      message: wasAwaitingReview
+        ? "Booking awaiting review cancelled successfully"
+        : "Waitlisted booking cancelled successfully",
+    },
+  };
 }
 
 type CancellationAuditBooking = {
