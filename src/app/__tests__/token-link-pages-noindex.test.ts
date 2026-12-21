@@ -3,7 +3,7 @@ import { basename, dirname, join } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { TOKEN_LINK_PATHS } from "@/lib/email-token-links";
-import { APP_DIR, appRouteFiles, codeMatches, SAYS_NOINDEX } from "@/test/app-route-files";
+import { APP_DIR, appRouteFiles } from "@/test/app-route-files";
 
 const NOT_A_PAGE = new Map([
   ["/api/booking-calendar/", "A signed .ics file under Disallow: /api/"],
@@ -27,37 +27,53 @@ function* metadataFiles(page: string) {
   }
 }
 
+function staticFields(value: ts.Expression | undefined, file: string) {
+  if (!value || !ts.isObjectLiteralExpression(value)) throw new Error(`Expected static metadata in ${file}`);
+  const fields = new Map<string, ts.Expression>();
+  for (const property of value.properties) {
+    if (
+      !ts.isPropertyAssignment(property) ||
+      !(ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) ||
+      fields.has(property.name.text)
+    ) {
+      throw new Error(`Cannot verify indirect or duplicate metadata in ${file}`);
+    }
+    fields.set(property.name.text, property.initializer);
+  }
+  return fields;
+}
+
 function robotsDeclaration(file: string) {
   const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest);
   for (const statement of source.statements) {
+    if (ts.isExportDeclaration(statement)) {
+      const clause = statement.exportClause;
+      if (!clause || (ts.isNamedExports(clause) && clause.elements.some(
+        ({ name }) => name.text === "metadata" || name.text === "generateMetadata",
+      ))) {
+        throw new Error(`Cannot verify re-exported metadata in ${file}`);
+      }
+      continue;
+    }
     if (!ts.isVariableStatement(statement) && !ts.isFunctionDeclaration(statement)) continue;
     if (!statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)) continue;
     if (ts.isFunctionDeclaration(statement)) {
-      if (statement.name?.text === "generateMetadata" && codeMatches(/\brobots\b/, statement.getText(source))) {
+      if (statement.name?.text === "generateMetadata") {
         throw new Error(`Cannot verify dynamic robots metadata in ${file}`);
       }
       continue;
     }
     for (const { name, initializer } of statement.declarationList.declarations) {
-      if (name.getText(source) !== "metadata") continue;
-      if (!initializer || !ts.isObjectLiteralExpression(initializer)) {
-        throw new Error(`Expected static metadata in ${file}`);
+      if (name.getText(source) === "generateMetadata") {
+        throw new Error(`Cannot verify dynamic robots metadata in ${file}`);
       }
-      for (const property of initializer.properties) {
-        if (ts.isSpreadAssignment(property) || ts.isComputedPropertyName(property.name)) {
-          throw new Error(`Cannot verify indirect metadata in ${file}`);
-        }
-        if ((ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) && property.name.text === "robots") {
-          return property.getText(source);
-        }
-      }
+      if (name.getText(source) === "metadata") return staticFields(initializer, file).get("robots");
     }
   }
 }
 
 describe("emailed token pages stay out of search results", () => {
-  it("resolves all 13 page paths and only exempts non-pages", () => {
-    expect(TOKEN_LINK_PATHS.filter((path) => resolvePages(path).length > 0)).toHaveLength(13);
+  it("resolves every registered path except the signed calendar file", () => {
     expect(TOKEN_LINK_PATHS.filter((path) => !resolvePages(path).length)).toEqual([...NOT_A_PAGE.keys()]);
   });
 
@@ -70,8 +86,14 @@ describe("emailed token pages stay out of search results", () => {
     for (const candidate of metadataFiles(page.file)) {
       const robots = robotsDeclaration(candidate);
       if (robots === undefined) continue;
-      expect(codeMatches(SAYS_NOINDEX, robots), `${candidate}: ${robots}`).toBe(true);
-      expect(codeMatches(/\bfollow:\s*false\b|\bnofollow\b/, robots), `${candidate}: ${robots}`).toBe(true);
+      if (ts.isStringLiteralLike(robots)) {
+        expect(robots.text.split(",").map((part) => part.trim()).sort(), candidate).toEqual(["nofollow", "noindex"]);
+      } else {
+        const fields = staticFields(robots, candidate);
+        for (const field of ["index", "follow"]) {
+          expect(fields.get(field)?.kind, `${candidate}: ${field} must be false`).toBe(ts.SyntaxKind.FalseKeyword);
+        }
+      }
       return;
     }
     expect.fail(`No robots metadata found for ${path}`);
