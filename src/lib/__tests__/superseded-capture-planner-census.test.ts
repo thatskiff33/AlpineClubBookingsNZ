@@ -66,11 +66,11 @@ const NAMED_SLICE_DOORS: Array<{ file: string; fn: string; readsOwedCash: true }
   },
 ];
 
-/** A top-level function's text: from its declaration to the next top-level declaration. */
+/** A top-level function's text in comment-stripped source: from its declaration to the next top-level declaration. */
 function functionText(source: string, fn: string): string {
   const start = source.search(new RegExp(`^(?:export )?(?:async )?function ${fn}\\b`, "m"));
   if (start < 0) return "";
-  const next = source.slice(start + 1).search(/^(?:export |async |function |const |type |\/\*\*)/m);
+  const next = source.slice(start + 1).search(/^(?:export |async |function |const |type )/m);
   return next < 0 ? source.slice(start) : source.slice(start, start + 1 + next);
 }
 
