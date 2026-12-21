@@ -416,6 +416,15 @@ function parseSequence(src, start, terminator, depth) {
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=/;
 
 /**
+ * Whether a word is a leading assignment. A subscript's `[` is marked as a
+ * glob ({@link UNREAD}), so the mark is set aside first: `A[0]=1 git push`
+ * runs `git push` once Bash has said `A[0]` is not a valid identifier.
+ */
+function isAssignment(word) {
+  return ASSIGNMENT.test(word.replaceAll(UNREAD, ""));
+}
+
+/**
  * Each wrapper's options that take a value, short and long: the one list
  * {@link readOption} reads them from. An option whose value is optional
  * (`xargs --max-lines[=n]`, `env --ignore-signal[=SIG]`, `sudo -E`) is not
@@ -619,7 +628,7 @@ function normalise(rawWords, out, depth) {
   let words = rawWords;
   for (;;) {
     let i = 0;
-    while (i < words.length && (ASSIGNMENT.test(words[i]) || KEYWORDS.has(words[i]))) i += 1;
+    while (i < words.length && (isAssignment(words[i]) || KEYWORDS.has(words[i]))) i += 1;
     words = words.slice(i);
     if (words.length === 0) return;
     const program = programName(words[0]);
