@@ -17,7 +17,6 @@ import { tryAcquireLodgeCapacityLock } from "@/lib/lodge-capacity-lock";
 // This module imports neither, so the direction stays locks <- sweeps.
 // ---------------------------------------------------------------------------
 
-
 /**
  * Thrown when the sweep would be operating in a lodge the caller does not hold
  * the capacity key for (#2595, #2672). Two things raise it, and the `lodgeIds`
