@@ -345,9 +345,11 @@ const WRAPPER_VALUED_OPTIONS = {
 /**
  * Each wrapper's short options whose value is optional, so only ever attached:
  * the rest of the word is that value, not more options. `xargs -in gh` is
- * `--replace=n` running `gh`, though `-n` alone takes the next word.
+ * `--replace=n` running `gh`, though `-n` alone takes the next word. xargs's
+ * `-l` is the same but needs no entry: its value is a number, and no option
+ * here is a digit.
  */
-const WRAPPER_ATTACHED_VALUE_OPTIONS = { xargs: new Set(["-i", "-e", "-l"]) };
+const WRAPPER_ATTACHED_VALUE_OPTIONS = { xargs: new Set(["-i", "-e"]) };
 
 /**
  * The options in `options` that a `--word` names: in full, or as a prefix,
@@ -402,9 +404,9 @@ function skipOptions(words, start, valued = new Set(), attachedOnly = new Set())
 
 /**
  * What `env -S` reads differently from Bash, whose reader splits the value
- * here: env's own backslash escapes; an operator, redirection or parenthesis,
- * which env passes on as an argument; a `#` comment, which runs to the end of
- * the value, not of the line; and the white space only env splits on.
+ * here: env's own backslash escapes; an operator, redirection, parenthesis or
+ * backtick, which env passes on as an argument; a `#` comment, which runs to
+ * the end of the value, not of the line; and the white space only env splits on.
  */
 const ENV_SPLITS_DIFFERENTLY = /[\\;&|<>()`#\v\f\r]/;
 

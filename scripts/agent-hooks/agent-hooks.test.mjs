@@ -728,6 +728,13 @@ describe("a git push the hook cannot read in full is refused", () => {
     "git -c $CONFIG push origin x",
     "git --attr-source HEAD push -f origin x",
     "git --attr-source HEAD -C wt push --force origin x",
+    // Each of git's global options that takes the next word: that word is never the subcommand.
+    "git -c user.name=x push -f origin x",
+    "git --git-dir .git push --force origin x",
+    "git --work-tree . push -f origin x",
+    "git --namespace n push -f origin x",
+    "git --config-env a=B push -f origin x",
+    "git --super-prefix p/ push -f origin x",
     'bash -c "git push $FLAGS origin x"',
     "eval git push origin '$REFSPEC'",
     // The subcommand itself may be `push`.
@@ -817,9 +824,14 @@ describe("a wrapper's options that take a value", () => {
     ["xargs --arg-file names.txt npx x", "download-runner"],
     ["stdbuf --output L npx y", "download-runner"],
     ["stdbuf --ou=L npx y", "download-runner"],
+    ["stdbuf --input 0 --error 0 npx y", "download-runner"],
+    ...["--group", "--host", "--prompt", "--close-from", "--chdir", "--chroot", "--role", "--type", "--other-user", "--command-timeout"].map(
+      (option) => [`sudo ${option} value git push -f`, "force-push"],
+    ),
+    ...["--max-procs", "--delimiter", "--max-chars", "--process-slot-var"].map((option) => [`xargs ${option} value npx y`, "download-runner"]),
     ["exec -a name git push -f", "force-push"],
     ["exec -cla name npx y", "download-runner"],
-    // xargs -i, -e and -l take a value only when it is attached: the rest of the word, never the next one.
+    // xargs -i and -e take a value only when it is attached: the rest of the word, never the next one.
     ["echo x | xargs -in gh pr merge 5 --squash", "squash-or-rebase-merge"],
     ["echo x | xargs -ea git push -f origin x", "force-push"],
     ["echo x | xargs -rin npx y", "download-runner"],
@@ -829,6 +841,7 @@ describe("a wrapper's options that take a value", () => {
     [`/usr/bin/time -vo out gh pr merge 5 --squash`, "squash-or-rebase-merge"],
     ["env time --format %e npx y", "download-runner"],
     ["command time --out=log npx y", "download-runner"],
+    ["command time --output log npx y", "download-runner"],
     // An optional value is only ever attached, so the next word is the program.
     ["xargs --max-lines npx y", "download-runner"],
     ["xargs --replace npx y", "download-runner"],
@@ -880,6 +893,8 @@ describe("dollar-quoted words", () => {
     ["env -S 'git push -o > -f origin x'", "unreadable-env-split"],
     ["env -S 'git push -o | -f origin x'", "unreadable-env-split"],
     ["env -S 'git push -o ( -f origin x'", "unreadable-env-split"],
+    ["env -S 'git push -o ) -f origin x'", "unreadable-env-split"],
+    ["env -S 'git push -o < -f origin x'", "unreadable-env-split"],
     ["env --split-string='git push -o & -f origin x'", "unreadable-env-split"],
     ["env -S 'gh\vpr\vmerge 5 --squash'", "unreadable-env-split"],
     ["env -S 'git\fpush\f-f'", "unreadable-env-split"],

@@ -27,15 +27,21 @@
  * does not unwrap, such as `flock`, `find -exec`, `watch`, `su -c`,
  * `echo … | bash`, `bash -s <<< '…'` and `sh -c "$(…)"`; a `bash -c` or `eval`
  * script in which a `$'…'` escape or a variable holds the newline or `;` that
- * starts another command; a script, Makefile or
- * package script whose body holds the command; an unreadable program word
- * (`$GH pr merge …`, `gh${IFS}pr…`, `env $OPTIONS gh …`); or the merge queue's
- * choice of method. Of the ways to rewrite a pushed branch it reads only
- * `git push` and `gh api` on a `git/refs` endpoint: not a git alias or
- * configuration that forces (`-c remote.origin.push=+…`, `GIT_CONFIG_*`),
+ * starts another command, or the whole command (`eval "$x"`); a script,
+ * Makefile or package script whose body holds the command; an unreadable
+ * program word (`$GH pr merge …`, `gh${IFS}pr…`, `env $OPTIONS gh …`); or the
+ * merge queue's choice of method. Shell text the splitter reads differently
+ * from Bash or env hides a command too: an `env` assignment whose name is not
+ * a shell name (`env a-b=1 git …`), `{fd}>file` before a command, a function
+ * body (`function f { …; }`), `coproc`, a `$(…)` inside `$(( … ))`, and
+ * backticks nested in backticks. Of the ways to rewrite a pushed branch it
+ * reads only `git push` and `gh api` on a `git/refs` endpoint: not a git alias
+ * or configuration that forces (`-c remote.origin.push=+…`, `GIT_CONFIG_*`),
  * git's plumbing (`git send-pack`, `git-push` run by its path),
- * `gh repo sync --force`, a GraphQL `updateRef`, or a ref deleted and created
- * again. `pnpm exec` is read only when its own options take no value.
+ * `gh repo sync --force`, `gh pr update-branch --rebase`, a GraphQL
+ * `updateRef`, or a ref deleted and created again. `pnpm exec` is read only
+ * when its own options take no value, and a wrapper or shell after it
+ * (`pnpm exec env git push -f`) is not unwrapped.
  * It does unwrap `bash -c`, `eval` and the wrappers `shell-commands.mjs`
  * names (`PLAIN_WRAPPERS` and `WRAPPER_VALUED_OPTIONS`, with `env -S`). The
  * rules in `AGENTS.md` bind either way.
@@ -73,7 +79,11 @@ export const PERMISSION_DENY_RULES = [
   "Bash(git push -f *)",
 ];
 
-/** git's global options that take the next word as their value. git reads these names in full only. Checked against git 2.47. */
+/**
+ * git's global options that take the next word as their value. git reads these
+ * names in full only. Checked against git 2.47, which no longer has
+ * `--super-prefix`: it stays for an older git.
+ */
 const GIT_GLOBAL_VALUED = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix", "--attr-source"]);
 
 /** `[subcommand, args]` for a git command, past git's own global options. */
@@ -538,7 +548,8 @@ export const BASH_RULES = [
     implementorOnly: false,
     test: ([program, value]) => program === "env" && value === UNREAD,
     reason:
-      "The hook cannot read a backslash, `;`, `&`, `|`, `<`, `>`, `#`, a parenthesis, a shell variable, `$(…)` or a `$'…'` escape " +
+      "The hook cannot read a backslash, backtick, `;`, `&`, `|`, `<`, `>`, `#`, a parenthesis, a shell variable, `$(…)`, a `$'…'` escape " +
+      "or white space other than a space, tab or newline " +
       "in the value of `env -S` or `--split-string`. " +
       "Write the command out directly.",
     source: "AGENTS.md -> Safety",
@@ -567,7 +578,7 @@ export const BASH_RULES = [
       "A pushed branch is never rewritten: no `--force`, `-f`, `--force-with-lease`, `--mirror`, " +
       "`+refspec` or forced ref update. Push a new commit, or merge rather than rebase. " +
       "The hook must be able to read that in the command. A `git push` is written out plainly: no shell variable, " +
-      "`$(…)`, glob, brace, `$'…'` escape, `$\"…\"` or `xargs` in any word (push the checked-out branch with " +
+      "`$(…)`, backtick, glob, brace, leading `~`, `$'…'` escape, `$\"…\"` or `xargs` in any word (push the checked-out branch with " +
       "`git push -u origin HEAD`, or write the branch name out; `cd` to a worktree first rather than `git -C \"$DIR\"`), and no shortened `--force…` or `--mirror`. " +
       "`gh api` on a `git/refs` endpoint is written out the same way, takes no `--input` " +
       "(give the body as fields: `-f sha=<sha>`, `-f ref=refs/heads/<name>`), " +
