@@ -128,10 +128,11 @@ describe("bed allocation lock topology", () => {
 
   // #4927: the restore census below and `cancelled-booking-promo-release-census`
   // read only the text of a claim's own transaction callback. The split moved
-  // part of the paid claim into same-file functions, so a lodge or member key
-  // added inside one would pass both unseen. So every same-file function a
-  // claim reaches inside its transaction takes no key of its own: the claim's
-  // callback stays the one place its keys are taken and ordered.
+  // part of the paid claim into same-file functions, so a lock added inside one
+  // (a lodge, member-credit or payment row key) would pass both unseen. So
+  // every same-file function a claim reaches inside its transaction takes no
+  // lock of its own: the claim's callback stays the one place its locks are
+  // taken and ordered.
   it.each([
     ["cancelUnpaidBooking", ["cleanupPromoRedemption"]],
     ["cancelPendingBooking", ["cleanupPromoRedemption"]],
@@ -153,9 +154,10 @@ describe("bed allocation lock topology", () => {
       if (reached.has(helper)) continue;
       reached.add(helper);
       const helperBody = functionBody(text, `function ${helper}(`);
-      for (const lock of ["pg_advisory_xact_lock", "acquireLodgeCapacityLock(", "lockMemberCreditLedger"]) {
-        expect(helperBody, `${helper} takes ${lock} inside ${name}'s claim transaction`).not.toContain(lock);
-      }
+      // Any lock: an advisory key, a `lock*` / `acquire*` / `tryAcquire*` helper
+      // (lodge, member-credit, payment row and the rest), or a row lock.
+      const lock = helperBody.match(/pg_(?:try_)?advisory|\b(?:lock|acquire|tryAcquire)[A-Z]\w*\(|FOR (?:UPDATE|SHARE)/);
+      expect(lock?.[0], `${helper} takes ${lock?.[0]} inside ${name}'s claim transaction`).toBeUndefined();
       queue.push(...calledIn(helperBody));
     }
     // Not vacuous: the functions the claim is known to hand its `tx` to are read.

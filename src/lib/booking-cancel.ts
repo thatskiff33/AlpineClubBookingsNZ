@@ -2098,7 +2098,8 @@ function keptAfterCreditRestore(
   }
   // Review D1: money the policy never tiered (paid above price, applied rows the
   // mirror does not count) lands in the ledger's figure too. Said out loud, and
-  // frozen below, so it is never mistaken for a cancellation fee.
+  // frozen in the claim's CANCELLED event, so it is never mistaken for a
+  // cancellation fee.
   if (ledgerKeptCents !== money.policyKeptCents) {
     logger.warn(
       {
