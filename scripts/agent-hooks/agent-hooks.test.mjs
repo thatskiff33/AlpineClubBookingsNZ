@@ -817,6 +817,10 @@ describe("a wrapper's options that take a value", () => {
     ["stdbuf --ou=L npx y", "download-runner"],
     ["exec -a name git push -f", "force-push"],
     ["exec -cla name npx y", "download-runner"],
+    ["command time -o /dev/null git push -f", "force-push"],
+    [`/usr/bin/time -vo out gh pr merge 5 --squash`, "squash-or-rebase-merge"],
+    ["env time --format %e npx y", "download-runner"],
+    ["command time --out=log npx y", "download-runner"],
     // An optional value is only ever attached, so the next word is the program.
     ["xargs --max-lines npx y", "download-runner"],
     ["xargs --replace npx y", "download-runner"],
@@ -838,6 +842,8 @@ describe("a wrapper's options that take a value", () => {
     "xargs --max-args 1 git status",
     "stdbuf --output L git status",
     "exec -a npx git status",
+    "command time -f npx git status",
+    "time -p git status",
   ];
   it.each(allowed)("allows %j", (command) => {
     expect(ruleFor(command)).toBeNull();
@@ -854,7 +860,12 @@ describe("dollar-quoted words", () => {
     [String.raw`gh api -X PUT repos/${SLUG}/pulls/5/merge -f $'merge\x5fmethod=squash'`, "squash-or-rebase-merge"],
     [String.raw`gh api -X PATCH repos/o/r/git/refs/heads/x -f sha=abc -F $'f\x6frce=true'`, "force-push"],
     [String.raw`bash -c $'gh pr merge 5 \x2d\x2dsquash'`, "squash-or-rebase-merge"],
-    [String.raw`env -S $'gh pr merge 5 \x2d\x2dsquash'`, "squash-or-rebase-merge"],
+    // env splits the value itself, and an escape may be the space that ends a word.
+    [String.raw`env -S $'gh pr merge 5 \x2d\x2dsquash'`, "unreadable-env-split"],
+    [String.raw`env -S $'A=1\x20gh pr merge 5 --squash'`, "unreadable-env-split"],
+    [String.raw`env --split $'git\tpush\t-f'`, "unreadable-env-split"],
+    ['env -S "$COMMAND"', "unreadable-env-split"],
+    ['env -S "git push $FLAGS origin x"', "unreadable-env-split"],
     // Bash drops the `$` of `$"…"`, so `--squ$"ash"` is `--squash`.
     ['gh pr merge 5 --squ$"ash"', "squash-or-rebase-merge"],
     ['gh pr merge 5 $"--squash"', "squash-or-rebase-merge"],
@@ -951,6 +962,12 @@ describe("the shell splitter", () => {
     ]);
     expect(simpleCommands("unterminated 'quote")).toEqual([["unterminated", "quote"]]);
     expect(simpleCommands(undefined)).toEqual([]);
+  });
+
+  it("reads a program named like an object property as a program, not a wrapper", () => {
+    // Looking the name up as a wrapper threw, and the hook fails open on a throw.
+    expect(simpleCommands("toString -x y")).toEqual([["toString", "-x", "y"]]);
+    expect(ruleFor("constructor --x; git push -f")).toBe("force-push");
   });
 });
 
