@@ -1,7 +1,8 @@
 // Every admin page, panel and helper reads a refused reply through the shared
 // helpers (#5347, `INV-SSOT-001`).
 //
-// `src/hooks/use-section-edit-state.ts` owns the reading of a refused reply: `saveRefusalFromResponse` / `saveRefusalFromBody` for a save,
+// `src/hooks/use-section-edit-state.ts` owns the reading of a refused reply:
+// `saveRefusalFromResponse` / `saveRefusalFromBody` for a save,
 // `loadRefusalFromResponse` / `loadRefusalFromBody` for a load. A worded 403
 // ("Confirm it's you before continuing.") keeps its own sentence, a bare or
 // unreadable 403 becomes the shared reason (or the card's view-forbidden
@@ -19,9 +20,10 @@
 //    `case`, a status list's `.includes` or a `Set`'s `.has`) whose 403 branch
 //    does not start by handing that reply to a shared helper, or its body to
 //    `wordedForbiddenRefusal`, whose `null` (a bare 403) the file then answers
-//    in its own words. The helper's answer may be thrown, returned, kept or
-//    passed on (`setError(saveErrorMessage(await saveRefusalFromResponse(res,
-//    copy), copy))`), not thrown away;
+//    in its own words. The helper's answer may be thrown, returned, kept and
+//    read, or passed on (`setError(saveErrorMessage(await
+//    saveRefusalFromResponse(res, copy), copy))`), not thrown away, left
+//    unread or only logged;
 //  - `reason`: `ADMIN_FORBIDDEN_SAVE_REASON` named anywhere but its own
 //    definition, an import or a prop's default; a write outside the hook words
 //    its failure with `saveErrorMessage`;
@@ -137,6 +139,8 @@ describe("section-edit refusal census (#5347)", () => {
     "const stale = await other.json(); if (res.status === 403) throw saveRefusalFromBody(res.status, stale, copy)",
     "if (err.status === 403) return wordedForbiddenRefusal(other.body)?.message ?? copy",
     "switch(res.status) { case 403: case 401: fail(); break; default: throw await saveRefusalFromResponse(res) }",
+    "if (res.status === 403) { const refusal = await saveRefusalFromResponse(res, copy); setForbidden(true); return }",
+    "if (res.status === 403) { console.error(await saveRefusalFromResponse(res, copy)); setForbidden(true); return }",
   ])("rejects local status handling: %s", text => {
     expect(scan(text)).toMatchObject([{ rule: "status" }]);
   });
@@ -207,6 +211,7 @@ describe("section-edit refusal census (#5347)", () => {
     "switch(res.status) { case 403: case 401: throw await saveRefusalFromResponse(res) }",
     "if (res.status === 403) { setError(saveErrorMessage(await saveRefusalFromResponse(res, copy), copy)); return }",
     "if (res.status === 403) { const refusal = await saveRefusalFromResponse(res, copy); setError(refusal.message); return }",
+    "if (res.status === 403) { const { message } = await saveRefusalFromResponse(res, copy); setError(message); return }",
     "if (res.status === 403) throw new Failure(saveErrorMessage(await saveRefusalFromResponse(res, copy), copy))",
     "const body = await res.json(); if (res.status === 403) throw saveRefusalFromBody(res.status, body, copy)",
     "if (!res.ok) setError(data.error || data.reason ? copy : other)",

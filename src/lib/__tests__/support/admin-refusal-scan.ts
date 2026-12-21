@@ -87,7 +87,7 @@ function bindings(checker: ts.TypeChecker) {
     if (!decl) return value.text;
     if (ts.isImportSpecifier(decl)) return (decl.propertyName ?? decl.name).text;
   }
-  return { resolve, name };
+  return { resolve, name, checker };
 }
 
 type Bindings = ReturnType<typeof bindings>;
@@ -156,17 +156,24 @@ function ownBody(body: ts.Expression, target: ts.Expression, local: Bindings) {
 
 /**
  * Whether the 403 branch starts by handing this same reply to a shared reader:
- * thrown, returned, kept in a `const`, or passed on (`setError(saveErrorMessage(
- * await saveRefusalFromResponse(res, copy), copy))`). A reader called as a
- * statement of its own throws its answer away.
+ * thrown, returned, kept in a `const` that is read, or passed on
+ * (`setError(saveErrorMessage(await saveRefusalFromResponse(res, copy),
+ * copy))`). A reader called as a statement of its own, kept and never read, or
+ * handed only to `console`, throws its answer away.
  */
 function delegates(node: ts.Node | undefined, subject: ts.Expression, local: Bindings): boolean {
   if (!node) return false;
   if (ts.isBlock(node)) return delegates(node.statements[0], subject, local);
-  if (ts.isVariableStatement(node)) return delegates(node.declarationList.declarations[0]?.initializer, subject, local);
+  if (ts.isVariableStatement(node)) {
+    const [declaration] = node.declarationList.declarations;
+    const names = ts.isIdentifier(declaration.name) ? [declaration.name] :
+      declaration.name.elements.flatMap(element => ts.isBindingElement(element) && ts.isIdentifier(element.name) ? [element.name] : []);
+    return names.some(name => reads(name, local.checker).length) && delegates(declaration.initializer, subject, local);
+  }
   if (ts.isExpressionStatement(node)) {
     const call = unwrap(ts.isAwaitExpression(node.expression) ? node.expression.expression : node.expression);
-    return ts.isCallExpression(call) && call.arguments.some(argument => delegates(argument, subject, local));
+    if (!ts.isCallExpression(call) || /^console\./.test(call.expression.getText())) return false;
+    return call.arguments.some(argument => delegates(argument, subject, local));
   }
   if (ts.isThrowStatement(node) || ts.isReturnStatement(node) || ts.isAwaitExpression(node) ||
       ts.isParenthesizedExpression(node) || ts.isPropertyAccessExpression(node)) {
