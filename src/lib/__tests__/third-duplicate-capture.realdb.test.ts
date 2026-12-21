@@ -966,7 +966,7 @@ const harness = doorCardRefundRace(() => prisma as never, "race-4211-", "ALP-104
       const [settling] = TABS;
       const gates = harness.refundGates();
       const answer = stripeRaceHooks.refund!;
-      const askedKeys: string[] = [];
+      const askedKeys: Array<string | undefined> = [];
       stripeRaceHooks.refund = async (args) => {
         askedKeys.push(args.idempotencyKey);
         return answer(args);
@@ -1003,7 +1003,7 @@ const harness = doorCardRefundRace(() => prisma as never, "race-4211-", "ALP-104
           expect(owed, delivery).toMatchObject({ status: "PENDING", amountCents: PRICE_CENTS, allocationPlan: [{ paymentTransactionId: attempt.id, amountCents: PRICE_CENTS }] });
           expect(owed?.lastError, delivery).toContain("C1_source_cap");
         }
-        expect(askedKeys.filter((key) => key.includes(duplicate))).toEqual([]);
+        expect(askedKeys.filter((key) => key?.includes(duplicate))).toEqual([]);
         expect(await recordedSettlerIntent()).toBe(settling);
       } finally {
         held.release();
@@ -1021,7 +1021,7 @@ const harness = doorCardRefundRace(() => prisma as never, "race-4211-", "ALP-104
       expect((await arrive(duplicate)).outcome).toBe("already_paid");
       expect(await row(duplicateKey)).toMatchObject({ amountCents: PRICE_CENTS, allocationPlan: [{ paymentTransactionId: attempt.id, amountCents: PRICE_CENTS }] });
       expect((await row(duplicateKey))?.status).toBe("FAILED");
-      expect(askedKeys.filter((key) => key.includes(duplicate))).toEqual([]);
+      expect(askedKeys.filter((key) => key?.includes(duplicate))).toEqual([]);
       // Exactly one return per cent, and the settler whole.
       expect(await prisma.paymentRefund.findMany({ where: { paymentId: PAYMENT_ID }, select: { paymentTransactionId: true, amountCents: true } })).toEqual([{ paymentTransactionId: attempt.id, amountCents: appealCents }]);
       const settler = await prisma.paymentTransaction.findUniqueOrThrow({ where: { stripePaymentIntentId: settling }, select: { status: true, refundedAmountCents: true } });
