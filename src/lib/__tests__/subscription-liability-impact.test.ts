@@ -4,10 +4,28 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
   buildImpact: vi.fn(),
+  storedOverride: vi.fn(),
+  xeroYearEndMonth: vi.fn(),
 }));
 vi.mock("@/lib/session-guards", () => ({ requireAdmin: mocks.requireAdmin }));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 vi.mock("@/lib/club-time/server", () => ({ clubTimeZone: async () => "Pacific/Auckland" }));
+// ALP-1037: the preview's season comes from the stored override through the
+// real year-end precedence; only the settings row and the Xero read are stubbed.
+vi.mock("@/lib/membership-lockout-settings", async (importOriginal) => {
+  const actual = (await importOriginal()) as typeof import("@/lib/membership-lockout-settings");
+  return {
+    ...actual,
+    loadMembershipLockoutSettings: async () =>
+      actual.normalizeMembershipLockoutSettings({
+        financialYearEndMonthOverride: mocks.storedOverride(),
+      }),
+  };
+});
+vi.mock("@/lib/xero-organisation", () => ({
+  getXeroFinancialYearEndMonth: mocks.xeroYearEndMonth,
+  peekXeroFinancialYearEndMonth: () => undefined,
+}));
 vi.mock("@/lib/subscription-liability-impact", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/subscription-liability-impact")),
   buildSubscriptionLiabilityImpact: mocks.buildImpact,
@@ -115,6 +133,8 @@ describe("GET /api/admin/membership-lockout-settings/liability-impact (#5190)", 
     vi.clearAllMocks();
     mocks.requireAdmin.mockResolvedValue({ ok: true, session: { user: { id: "admin-1" } } });
     mocks.buildImpact.mockResolvedValue({ newlyOwing: [], noLongerOwing: [] });
+    mocks.storedOverride.mockReturnValue(null);
+    mocks.xeroYearEndMonth.mockResolvedValue(null);
   });
 
   it("requires membership view", async () => {
@@ -181,5 +201,19 @@ describe("GET /api/admin/membership-lockout-settings/liability-impact (#5190)", 
       // The frozen test clock is 2026-07-01T00:00Z: noon on 1 July in Auckland.
       today: "2026-07-01",
     });
+  });
+
+  it("previews the season a rule-only save would clear: the stored override's (ALP-1037)", async () => {
+    // Midday 1 May 2026 in New Zealand: season 2025 under a June year-end,
+    // 2026 under the Xero month (March) the override takes precedence over.
+    vi.setSystemTime(new Date("2026-05-01T00:00:00.000Z"));
+    mocks.storedOverride.mockReturnValue(6);
+    mocks.xeroYearEndMonth.mockResolvedValue(3);
+    const response = await get("?requiredTypeAgeRule=AGE_TIER_EXEMPTS&liabilityAgeSource=SEASON_START");
+    expect(response.status).toBe(200);
+    expect(mocks.buildImpact).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ seasonYear: 2025, yearEndMonth: 6, today: "2026-05-01" }),
+    );
   });
 });
