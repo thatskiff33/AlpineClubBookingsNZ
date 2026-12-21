@@ -13,31 +13,14 @@
 # runner's 5632 MiB heap passed, peaking at 5.6 GiB. (12 Nov 2026 the figure
 # was a 4.6 GB peak and a 6 GiB floor; the tree has grown since.)
 #
-# Usable memory is the smaller of /proc/meminfo's MemTotal and the cgroup
-# limit, because inside a container MemTotal can report the host's memory.
-# SEKRETON_TYPECHECK_MEMINFO and SEKRETON_TYPECHECK_CGROUP_ROOT replace those
-# two sources, for the script's test only.
+# Usable memory comes from `sekreton-runner-memory.sh`, shared with the
+# related-tests job.
 set -euo pipefail
 
 MIN_GIB=7
 MIN_KB=$((MIN_GIB * 1024 * 1024))
-meminfo=${SEKRETON_TYPECHECK_MEMINFO:-/proc/meminfo}
-cgroup_root=${SEKRETON_TYPECHECK_CGROUP_ROOT:-/sys/fs/cgroup}
-
-mem_kb=$(awk '/^MemTotal:/ { print $2 }' "$meminfo")
-limit_bytes=""
-if [ -r "$cgroup_root/memory.max" ]; then
-  limit_bytes=$(cat "$cgroup_root/memory.max")
-elif [ -r "$cgroup_root/memory/memory.limit_in_bytes" ]; then
-  limit_bytes=$(cat "$cgroup_root/memory/memory.limit_in_bytes")
-fi
-# "max" (v2) or a huge number (v1) means no limit.
-if [[ "$limit_bytes" =~ ^[0-9]+$ ]]; then
-  limit_kb=$((limit_bytes / 1024))
-  if [ "$limit_kb" -lt "$mem_kb" ]; then
-    mem_kb=$limit_kb
-  fi
-fi
+# shellcheck source=scripts/ci/sekreton-runner-memory.sh
+source "$(dirname "${BASH_SOURCE[0]}")/sekreton-runner-memory.sh"
 
 if [ "$mem_kb" -lt "$MIN_KB" ]; then
   echo "Skipped the production typecheck: this runner has $((mem_kb / 1024)) MiB, under the $MIN_GIB GiB a cold run needs. PR CI runs the full typecheck."

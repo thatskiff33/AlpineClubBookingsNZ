@@ -78,7 +78,7 @@
  * `pnpm run docs:linkcheck` already validates fragments against real headings, and
  * duplicating it would give two places to disagree.
  */
-import { scanMarkdownBlocks, scannableLines, markdownProseLines, literalAuditLines } from "../lib/markdown-blocks.mjs";
+import { scanMarkdownBlocks, scannableLines, markdownProseLines, literalAuditLines, sectionHeading } from "../lib/markdown-blocks.mjs";
 export { SETEXT_HEADING_UNDERLINE_PATTERN, scanMarkdownFenceLines, scannableLines, fencedLines, literalAuditLines } from "../lib/markdown-blocks.mjs";
 import { inlineLinkTargets, refDefTargets } from "../lib/markdown-links.mjs";
 import { userGuideScreenshotNames } from "../lib/user-guide-screenshots.mjs";
@@ -87,6 +87,13 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { isMainModule } from "../lib/is-main-module.mjs";
+import {
+  MOVED_CITATIONS_HEADING,
+  detectInvariantMoves,
+  parseMovedCitationAcknowledgements,
+} from "../lib/invariant-moves.mjs";
+import { PR_NOTES_DIR, prNotesPath, writtenNotesPaths } from "../lib/pr-notes.mjs";
+import { gitDiffChangedFiles, parseNameStatus, readPrNotes } from "./pr-body.mjs";
 
 /** The index every invariant file and every id must be reachable from. */
 export const INVARIANT_INDEX = "docs/DOMAIN_INVARIANTS.md";
@@ -233,9 +240,6 @@ export const STABLE_INDEX_HEADINGS = [
   "Integrations",
   "Operations",
 ];
-
-/** A top-level section heading in the index, with its exact text. */
-const INDEX_SECTION_HEADING_PATTERN = /^ {0,3}##\s+(.+?)\s*#*\s*$/;
 
 /**
  * Where the routing table lives, and how its section is found.
@@ -1100,6 +1104,22 @@ function readsAsInvariantHeading(heading) {
  * {@link auditInvariantIds}, so the first occurrence is measured here.
  */
 export function measureInvariantEntryWords(files) {
+  const measured = new Map();
+  for (const [id, { at, body }] of invariantEntries(files)) {
+    measured.set(id, { at, words: countWords(body) });
+  }
+  return measured;
+}
+
+/**
+ * Every invariant entry: id -> { at, rel, startLine, endLine, body }, where
+ * `body` is the text from the line after the definition heading up to
+ * `endLine`, the first line after the entry. The span rule is
+ * the one {@link measureInvariantEntryWords} documents; this is its one home,
+ * so the word budget and the moved-citation audit cannot disagree about where
+ * an entry ends (INV-SSOT).
+ */
+export function invariantEntries(files) {
   const entries = new Map();
   const ordered = [...files].sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
   for (const [rel, text] of ordered) {
@@ -1145,11 +1165,10 @@ export function measureInvariantEntryWords(files) {
           break;
         }
       }
-      let words = 0;
-      for (let number = heading.startLine + 1; number < end; number += 1) {
-        words += countWords(lines[number - 1]);
+      const body = lines.slice(heading.startLine, end - 1).join("\n");
+      if (!entries.has(id)) {
+        entries.set(id, { at: `${rel}:${heading.startLine}`, rel, startLine: heading.startLine, endLine: end, body });
       }
-      if (!entries.has(id)) entries.set(id, { at: `${rel}:${heading.startLine}`, words });
     }
   }
   return entries;
@@ -1177,9 +1196,9 @@ export function parseWordBudgetRegister(files) {
 
   let section = null;
   for (const { number, text: line } of scannableLines(text)) {
-    const heading = line.match(INDEX_SECTION_HEADING_PATTERN);
-    if (heading) {
-      section = heading[1];
+    const heading = sectionHeading(line);
+    if (heading !== null) {
+      section = heading;
       continue;
     }
     const cells = splitTableCells(line);
@@ -1387,9 +1406,9 @@ export function parseAgentDocBudgets(files) {
   if (text === undefined) return { ceilings, problems };
   let section = null;
   for (const { number, text: line } of scannableLines(text)) {
-    const heading = line.match(INDEX_SECTION_HEADING_PATTERN);
-    if (heading) {
-      section = heading[1];
+    const heading = sectionHeading(line);
+    if (heading !== null) {
+      section = heading;
       continue;
     }
     if (section !== AGENT_DOC_BUDGET_HEADING) continue;
@@ -1543,8 +1562,8 @@ export function auditStableIndexHeadings(files, stableHeadings) {
 
   const present = new Set();
   for (const { text: line } of scannableLines(indexText)) {
-    const match = line.match(INDEX_SECTION_HEADING_PATTERN);
-    if (match) present.add(match[1]);
+    const heading = sectionHeading(line);
+    if (heading !== null) present.add(heading);
   }
 
   const problems = [];
@@ -2315,6 +2334,212 @@ export function auditPermanentInvariantIds(
   return problems;
 }
 
+/**
+ * Records of earlier changes, which the moved-citation audit leaves alone: a
+ * pull request's notes, a changelog fragment and the released changelog say
+ * what an id meant when they were written, and are never retargeted. Measured
+ * on #5930's split, 54 of its 227 citations were in `pr-notes/`.
+ */
+export const CHANGE_RECORD_PATHS = ["CHANGELOG.md", "changelog.d/", `${PR_NOTES_DIR}/`];
+
+/**
+ * A change that moves invariant text from one id to another retargets every
+ * citation of the old id, or acknowledges it (ALP-1029, after #5930 left
+ * citations on ids whose text had moved). `detectInvariantMoves` in
+ * `scripts/lib/invariant-moves.mjs` finds the moves between `baselineFiles` and
+ * `files`; every citation of a moved-from id is then a problem unless a notes
+ * file this change wrote acknowledges that file and id under
+ * `## Citations Left On Moved Invariants`.
+ *
+ * Not citations here: the old id's heading, its index row and its row in the
+ * word-budget register (ids are permanent, and both rows can only name it);
+ * a mention inside the old entry or an entry that received its text (the
+ * move's own record, "split from …"); anything under
+ * {@link CHANGE_RECORD_PATHS}.
+ *
+ * A PR must remove unmatched acknowledgements. On a push or a composed range
+ * (`isPush`, {@link mergedPullRequests}) a later merge may already have
+ * corrected an earlier PR's acknowledged citation.
+ *
+ * Only the change's own moves are judged: the baseline is its branch point
+ * (`resolveInvariantBaselineRef`), so a move already merged is never re-judged.
+ */
+export function auditMovedInvariantCitations(files, baselineFiles, { notes = [], isPush = false } = {}) {
+  const currentEntries = invariantEntries(files);
+  const toBodies = (entries) => new Map([...entries].map(([id, { body }]) => [id, body]));
+  const moves = detectInvariantMoves(toBodies(invariantEntries(baselineFiles)), toBodies(currentEntries));
+
+  const problems = [];
+  const acknowledgements = [];
+  for (const { rel, text } of notes) {
+    const parsed = parseMovedCitationAcknowledgements(rel, text);
+    problems.push(...parsed.problems);
+    acknowledgements.push(...parsed.acknowledgements);
+  }
+
+  // The places an id is written that are not citations of its rule: its
+  // definition heading, its catalogue row and its word-budget row.
+  const ownPlaces = new Set(
+    [...collectDefinitions(files)].flatMap(([id, places]) => places.map((at) => `${id}@${at}`)),
+  );
+  for (const register of [INVARIANT_INDEX, WORD_BUDGET_REGISTER]) {
+    for (const { number, text: line } of scannableLines(files.get(register) ?? "")) {
+      const row = line.match(INDEX_ROW_PATTERN);
+      if (row) ownPlaces.add(`${row[1]}@${register}:${number}`);
+    }
+  }
+  const insideMoveRecord = (id, at) => {
+    const separator = at.lastIndexOf(":");
+    const rel = at.slice(0, separator);
+    const line = Number(at.slice(separator + 1));
+    return [id, ...moves.get(id).targets].some((entryId) => {
+      const entry = currentEntries.get(entryId);
+      return entry?.rel === rel && line > entry.startLine && line < entry.endLine;
+    });
+  };
+
+  const fileOf = (at) => at.slice(0, at.lastIndexOf(":"));
+  const acknowledged = new Set(acknowledgements.map(({ file, id }) => `${id}@${file}`));
+  const matched = new Set();
+  const stale = new Map();
+  for (const { id, at } of collectCitations(files)) {
+    if (!moves.has(id) || ownPlaces.has(`${id}@${at}`) || insideMoveRecord(id, at)) continue;
+    if (CHANGE_RECORD_PATHS.some((record) => at.startsWith(record.endsWith("/") ? record : `${record}:`))) continue;
+    const key = `${id}@${fileOf(at)}`;
+    if (acknowledged.has(key)) {
+      matched.add(key);
+      continue;
+    }
+    if (!stale.has(id)) stale.set(id, []);
+    stale.get(id).push(at);
+  }
+
+  for (const [id, places] of stale) {
+    const { targets, sentence } = moves.get(id);
+    problems.push(
+      `${id} at ${places.join(", ")}: this change moved text from ${id} to ` +
+        `${[...targets].sort().join(", ")} ("${sentence}"), and these citations still point ` +
+        `at ${id}. Retarget each to the id that now holds the rule it relies on, or, where ` +
+        "the old id is still right, acknowledge the file and id with a reason under " +
+        `\`## ${MOVED_CITATIONS_HEADING}\` in this change's pr-notes file (pr-notes/README.md).`,
+    );
+  }
+  if (isPush) return problems;
+  for (const { file, id, at } of acknowledgements) {
+    if (matched.has(`${id}@${file}`)) continue;
+    problems.push(
+      `${at} acknowledges ${id} in ${file}, but ${moves.has(id) ? "that file no longer cites it" : `this change moves no text out of ${id}`}. ` +
+        "Remove the line, so the notes say only what the tree still holds.",
+    );
+  }
+  return problems;
+}
+
+const PULL_REQUEST_MERGE = /^Merge pull request #\d+ from [^/\s]+\/(\S+)$/;
+
+/**
+ * The pull-request merges a run judges as a range of merged pull requests, or
+ * `null` when it judges one change: `[{ sha, branch }]`, newest first.
+ *
+ * - A push: each first-parent `Merge pull request #N from owner/branch`
+ *   commit in `baselineRef..HEAD`. A merge without that subject, such as one
+ *   made by hand, names no branch and contributes none.
+ * - A composed range (no pull-request or push event, `DOC_INDEX_BASE_REF`
+ *   set; `ci:fast-censuses --base` sets it, as the epic-branch sync does on a
+ *   detached epic-plus-main tree): the same walk, except that a merge without
+ *   that subject, such as the sync's own merge of main, is followed along its
+ *   second parent's first-parent line, so main's pull requests count. A merge
+ *   inside a pull request is never followed. A range with no pull-request
+ *   merge is `null`, and the plain local path decides.
+ */
+export function mergedPullRequests(repoRoot, baselineRef, env = process.env) {
+  const event = env.GITHUB_EVENT_NAME;
+  const composed = event !== "push" && event !== "pull_request" && Boolean(env.DOC_INDEX_BASE_REF?.trim());
+  if (event !== "push" && !composed) return null;
+  const merges = [];
+  const seen = new Set();
+  const walk = (tip) => {
+    const log = execFileSync(
+      "git",
+      ["log", "--first-parent", "--merges", "--format=%H %P%x09%s", tip, `^${baselineRef}`],
+      { cwd: repoRoot, encoding: "utf8" },
+    ).trim();
+    for (const line of log ? log.split("\n") : []) {
+      const tab = line.indexOf("\t");
+      const [sha, , second] = line.slice(0, tab).split(" ");
+      if (seen.has(sha)) continue;
+      seen.add(sha);
+      const pullRequest = PULL_REQUEST_MERGE.exec(line.slice(tab + 1));
+      if (pullRequest) merges.push({ sha, branch: pullRequest[1] });
+      else if (composed) walk(second);
+    }
+  };
+  walk("HEAD");
+  return composed && merges.length === 0 ? null : merges;
+}
+
+/**
+ * The notes that may acknowledge a moved citation, for
+ * {@link auditMovedInvariantCitations}: `[{ rel, text }]`. Every file is read
+ * from the committed tree by `readPrNotes` (the same reader `verify` uses),
+ * and only when the change wrote it, so a sibling notes file, an uncommitted
+ * edit, or a file deleted later in the range acknowledges nothing.
+ *
+ * - A pull request (`GITHUB_EVENT_NAME=pull_request`): only
+ *   `prNotesPath(GITHUB_HEAD_REF)`, at HEAD.
+ * - A push, or a composed range ({@link mergedPullRequests}): each merged
+ *   pull request's branch notes, read at that merge's second parent (the PR's
+ *   head) against its first. One entry per merge, so two pull requests that
+ *   share a branch name both count, and a release in the same range that has
+ *   since retired the file does not take the acknowledgement away.
+ * - A plain local run (a developer, a Sekreton sandbox): the notes of the
+ *   first of `GITHUB_HEAD_REF`, `DOC_INDEX_HEAD_BRANCH` and the current branch
+ *   that is set. A sandbox branch is not the branch's name on GitHub and a
+ *   detached HEAD has no name, so when that reads nothing and the change
+ *   writes exactly one notes file, that file is read and `log` is told which.
+ *   Only this path falls back. CI's pull-request and push runs never reach it,
+ *   and a composed range reaches it only when it holds no pull-request merge.
+ */
+export function loadChangedNotes(repoRoot, baselineRef, env = process.env, { log = console.log } = {}) {
+  const git = (...args) => execFileSync("git", args, { cwd: repoRoot, encoding: "utf8" }).trim();
+  const read = (branch, base, head) => {
+    const note = readPrNotes({ branch, base, head, cwd: repoRoot });
+    return note ? [{ rel: note.path, text: note.text }] : [];
+  };
+  const merges = mergedPullRequests(repoRoot, baselineRef, env);
+  if (merges) return merges.flatMap(({ sha, branch }) => read(branch, `${sha}^1`, `${sha}^2`));
+  if (env.GITHUB_EVENT_NAME === "pull_request") return read(env.GITHUB_HEAD_REF, baselineRef, "HEAD");
+
+  const branch =
+    env.GITHUB_HEAD_REF?.trim() || env.DOC_INDEX_HEAD_BRANCH?.trim() || git("branch", "--show-current");
+  const own = read(branch, baselineRef, "HEAD");
+  if (own.length > 0) return own;
+  // A written path counts only when it is some branch's notes path, which
+  // leaves out the README and anything nested.
+  const stem = (rel) => rel.slice(PR_NOTES_DIR.length + 1, -".md".length);
+  const written = writtenNotesPaths(
+    parseNameStatus(gitDiffChangedFiles(baselineRef, "HEAD", { cwd: repoRoot })),
+  ).filter((rel) => prNotesPath(stem(rel)) === rel);
+  if (written.length === 0) return [];
+  const named = branch ? `branch ${JSON.stringify(branch)}` : "a detached HEAD";
+  if (written.length > 1) {
+    log(
+      `Note: ${named} has no changed notes file and this change writes ${written.length} ` +
+        `(${written.join(", ")}), so no acknowledgement was read. Set DOC_INDEX_HEAD_BRANCH ` +
+        "to the branch's name on GitHub.",
+    );
+    return [];
+  }
+  const only = read(stem(written[0]), baselineRef, "HEAD");
+  if (only.length > 0) {
+    log(
+      `Note: ${named} has no changed notes file, so acknowledgements were read from ` +
+        `${written[0]}, the one notes file this change writes.`,
+    );
+  }
+  return only;
+}
+
 /** Screen coverage and reading budget for the navigable UX map (#4469). */
 export function auditUxFlowMap(files) {
   const mapPath = "docs/UX_FLOW_MAP.md";
@@ -2384,6 +2609,8 @@ export function auditDocs(
     stableIndexHeadings = null,
     hiddenFilesWithEarlyNul = [],
     invalidUtf8Files = [],
+    changedNotes = [],
+    isPush = false,
   } = {},
 ) {
   return [
@@ -2406,6 +2633,9 @@ export function auditDocs(
     ...auditNumberSequences(files),
     ...(baselineFiles
       ? auditPermanentInvariantIds(files, baselineFiles, baselineLabel)
+      : []),
+    ...(baselineFiles
+      ? auditMovedInvariantCitations(files, baselineFiles, { notes: changedNotes, isPush })
       : []),
     ...(stableIndexHeadings
       ? auditStableIndexHeadings(files, stableIndexHeadings)
@@ -2965,6 +3195,11 @@ if (isMainModule(import.meta.url)) {
       stableIndexHeadings: STABLE_INDEX_HEADINGS,
       hiddenFilesWithEarlyNul: textScan.hiddenWithEarlyNul,
       invalidUtf8Files: findInvalidUtf8Bytes(repoRoot),
+      // The same baseline again: acknowledgements count only from the
+      // branch's own notes file, and only when this change wrote it (ALP-1029).
+      changedNotes: loadChangedNotes(repoRoot, baselineRef),
+      // A push or a composed range of merged pull requests (ALP-1029).
+      isPush: mergedPullRequests(repoRoot, baselineRef) !== null,
     });
 
     if (problems.length > 0) {
@@ -2982,6 +3217,7 @@ if (isMainModule(import.meta.url)) {
           `${prefixes.size} prefix(es), each numbering densely from 001 so the next id in ` +
           "a prefix can only be max + 1, every citation resolves, every id is indexed, " +
           `every id present at base ${baselineRef.slice(0, 12)} is still defined, ` +
+          "every citation of an id this change moved text out of is retargeted or acknowledged, " +
           `every index row is within ${INDEX_ROW_WORD_CAP} words and every entry within its ` +
           `word budget (${INVARIANT_ENTRY_WORD_BUDGET} by default, ${wordRegister.exceptions.size} approved ` +
           `exception(s), ${wordRegister.ratchet.size} ratchet record(s)), ` +

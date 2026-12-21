@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Installs the system packages Sekreton's sandbox checks need: PostgreSQL's
-# server tools (scripts/ci/disposable-postgres.sh) and gh.
+# server tools (scripts/ci/disposable-postgres.sh), gh, and jq (the related-tests
+# job reaches `pr-body-file.test.mjs`, which runs ci.yml's jq step).
 #
 # `[setup]` in .sekreton/config.toml runs this, in place of an
 # `[environment] packages` list, because that list is one plain
@@ -25,4 +26,4 @@ apt_get=("${as_root[@]}" env DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::
 "${apt_get[@]}" update
 # A no-op on a consistent image.
 "${apt_get[@]}" install -y --fix-broken
-"${apt_get[@]}" install -y --no-install-recommends postgresql gh
+"${apt_get[@]}" install -y --no-install-recommends postgresql gh jq

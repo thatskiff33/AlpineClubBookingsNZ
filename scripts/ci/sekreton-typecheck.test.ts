@@ -37,8 +37,8 @@ function runOn(cgroupBytes: number, nodeOptions?: string) {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     PATH: `${BIN}:${process.env.PATH ?? ""}`,
-    SEKRETON_TYPECHECK_MEMINFO: path.join(dir, "meminfo"),
-    SEKRETON_TYPECHECK_CGROUP_ROOT: path.join(dir, "cgroup"),
+    SEKRETON_RUNNER_MEMINFO: path.join(dir, "meminfo"),
+    SEKRETON_RUNNER_CGROUP_ROOT: path.join(dir, "cgroup"),
   };
   delete env.NODE_OPTIONS;
   if (nodeOptions !== undefined) env.NODE_OPTIONS = nodeOptions;

@@ -141,6 +141,9 @@ const JAVASCRIPT_VITEST_TESTS = [
   // #5379: the after-deploy fragment format, read by that gate and `release:cut`.
   "scripts/lib/deploy-fragments.test.mjs",
   "scripts/lib/markdown-links.test.mjs",
+  // ALP-1029: the moved-invariant rules `docs:indexcheck` runs under bare
+  // node; the suite also drives that `.mjs` check, like its own suite does.
+  "scripts/lib/invariant-moves.test.mjs",
   "scripts/release/compile-changelog.test.mjs",
   // #4465: `release:cut` drives the `.mjs` compiler under bare node, so its
   // suite stays JavaScript beside the compiler's.
