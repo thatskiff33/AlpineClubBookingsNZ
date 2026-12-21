@@ -116,3 +116,10 @@ conclusions:
   (`applyLateCaptureRefundRepair`) read no hold-back. Whether another door's open card refund row (an appeal's
   newest-first plan) can owe cash on a late capture's charge before these refunds run was outside this brief and is
   not checked here; the census names it as the reason on each entry.
+  Confirmed, not fixed (pre-existing, not a regression), a follow-up for the orchestrator to file before merge: in
+  the capacity race's "newer saved-card capture" scenario, the saved-card charge written captured before its settle
+  stays captured on the cancelled booking with no refund, no refund row and no task. Its settle refuses the cancelled
+  booking and the webhook notice is acknowledged as settled by the cancellation, so the member's money is stuck with
+  nothing raised for an officer. Reproducing test: `door-card-refund-attribution-more.realdb.test.ts`, "a newer
+  saved-card capture (... creation times, another refund owed on it: ...) is left alone, and its own arrival moves
+  nothing of the race's" (all three cases), whose closing assertions now pin today's stuck state.

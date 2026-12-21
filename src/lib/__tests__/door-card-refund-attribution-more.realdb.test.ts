@@ -679,6 +679,14 @@ async function capacityRaceDoor(): Promise<{ bookingId: string; door: Door & { c
       expect(later).toEqual({ body: { received: true } });
       expect(await prisma.paymentRecoveryOperation.count({ where: { bookingId, idempotencyKey: { startsWith: "capacity_claim_failed_refund_recovery_" } } })).toBe(1);
       expect((await charges(paymentId))[0]).toEqual({ id: ownId, status: "REFUNDED", refundedAmountCents: PAID_CENTS });
+      // ALP-1047 review (to confirm; pre-existing, not this branch's): PINS TODAY'S STUCK MONEY. The saved-card charge
+      // stays captured on the cancelled booking with no refund, no refund row and no task: its settle refused the
+      // cancelled booking, and the notice was acknowledged as settled by the cancellation. A follow-up owns the fix;
+      // when it lands, these lines change with it.
+      expect(await prisma.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { status: true } })).toEqual({ status: "CANCELLED" });
+      expect((await charges(paymentId))[1]).toEqual({ id: newerId, status: "SUCCEEDED", refundedAmountCents: 0 });
+      expect(await prisma.paymentRefund.count({ where: { paymentTransactionId: newerId } })).toBe(0);
+      expect(await raceTasks(bookingId)).toEqual([]);
     }, 300_000);
 
     it("a refund another row still owes on the race's own charge is left on it: the race refunds the rest, and the owed cents are its part to check", async () => {
