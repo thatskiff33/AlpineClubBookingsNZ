@@ -41,13 +41,14 @@ None
    itself (`planCardRefundFromLedger`), do not cover the task. Once the other refund lands, the existing "already
    refunded" refusal answers, so a retry never refunds the whole capture; the new sentence says so and sends the
    item to the treasurer before any dismissal. Whether the approval should then pay the rest from another charge is
-   the same owner question as item 2. Test: `late-capture-approval-refund-race.realdb.test.ts` (full and partial
+   the same owner question as item 2 (ALP-1050). Test: `late-capture-approval-refund-race.realdb.test.ts` (full and partial
    overlap, other-charge control).
 2. Duplicate capture: reproduced, pinned, not fixed (`392e6426e7`). Through the saved-card capture written SUCCEEDED
    before its settle (#5240), an appeal's plan owes cash on the duplicate charge; the duplicate's whole-charge slice
    is refused by the journal (`C1_source_cap`), and the row is left owed for a person. No cent leaves twice and the
    recorded settler is untouched. Sizing the slice to the free cents would leave the appeal paid out of duplicate
-   money with nothing owing for it, which changes who is owed: an owner decision (plan's Risks). Test:
+   money with nothing owing for it, which changes who is owed: an owner decision (plan's Risks), filed with its
+   options as Sekreton ALP-1050. Test:
    `third-duplicate-capture.realdb.test.ts`, the ALP-1047 case; the census names it in `NAMED_SLICE_DOORS`.
 3. Capacity race: reproduced. Red `c69fa56731`, fix `8a9bb45096`. A charge's row keeps its insertion place, so a
    saved-card charge written captured while the race's own intent row was open sorts newer, on tied and distinct
@@ -75,3 +76,9 @@ conclusions:
   question stays open (item 2).
 - Concurrency and locks. No lock defect found; fixed the locking guide paragraph that still said the race and the
   late capture's approval read no open rows.
+- Review gate (independent, read at head `fa3a98f6bc`; simplification, correctness, security, the plan's promises
+  and the brief's goals). No defect found in the three fixes. Changed: the shortfall part's `leavesOwedCardCash` flag
+  was true on every answer once the race's part set it, so it is removed and every card shortfall part reads the owed
+  cash (`INV-SSOT`, unrepresentable over policed); the two PostgreSQL suites that pin it fail with the read switched
+  off. Not changed: the race's `onlyTransactionIds` planner option stays (it mirrors the allocator's option of the
+  same name). Item 2's owner question is filed as ALP-1050.
