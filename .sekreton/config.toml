@@ -1,6 +1,6 @@
 schema = 1
 
-# System packages (postgresql, gh, jq) are installed by a setup step, not an
+# System packages are installed by a setup step, not an
 # `[environment] packages` list: that list cannot install on a sandbox image
 # whose packages are already inconsistent, and its failure skips the rest of
 # setup. The step runs after the git identity and the commit hooks, so a failed
