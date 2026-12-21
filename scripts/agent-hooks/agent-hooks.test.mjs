@@ -16,58 +16,6 @@ const DISPATCH = path.join(ROOT, "scripts/agent-hooks/dispatch.mjs");
 const bash = (command, extra = {}) => ({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command }, ...extra });
 const ruleFor = (command, extra = {}, role = null) => findViolation(bash(command, extra), role)?.id ?? null;
 
-describe("commands inside shell syntax and launchers", () => {
-  for (const form of [
-    "env a-b=1 CMD",
-    "pnpm exec env CMD",
-    "pnpm exec bash -c 'CMD'",
-    "pnpm -C tools exec nohup timeout -s TERM 5 CMD",
-    "{fd}>/dev/null CMD",
-    "function f { CMD; }; f",
-    "coproc CMD",
-    "echo $(( 1 + $(CMD) ))",
-    "echo $(( ((2)) + $(CMD) ))",
-    "echo `echo \\`CMD\\``",
-    'echo "`echo \\`CMD\\``"',
-    "cat <<EOF\n`echo \\`CMD\\``\nEOF",
-  ]) {
-    it.each([
-      ["git push -f x", "force-push"],
-      ["npx x", "download-runner"],
-      ["git status", null],
-    ])(`${form} with %s`, (command, expected) => expect(ruleFor(form.replace("CMD", command))).toBe(expected));
-  }
-
-  for (const runner of ["eval", "bash -c", "sh -c"]) {
-    it.each(["git push -f x", "npx x"])(`${runner} refuses a variable holding %s`, (command) => {
-      const violation = findViolation(bash(`x='${command}'; ${runner} "$x"`));
-      expect(violation?.id).toBe("unreadable-shell-script");
-      expect(violation.reason).toContain("Write the command out directly");
-    });
-    it(`allows a literal script for ${runner}`, () => expect(ruleFor(`${runner} 'git status'`)).toBeNull());
-  }
-
-  it.each([
-    "env A=1 git status",
-    "pnpm exec vitest run x",
-    "echo $(( 1 + 2 ))",
-    `bash -c 'echo "$1"' _ "$x"`,
-    "gh pr update-branch 5",
-    "gh pr update-branch 5 --rebase=false",
-    "gh pr update-branch -R other/repo 5",
-    "gh api graphql -f 'query=query { viewer { login } }'",
-  ])("allows %s", (command) => expect(ruleFor(command)).toBeNull());
-
-  it.each([
-    "gh pr update-branch 5 --rebase",
-    "gh pr update-branch 5 -r",
-    'gh pr update-branch 5 "$flags"',
-    "gh pr -R other/repo update-branch --rebase=true 5",
-    "gh api graphql -f 'query=mutation { updateRef(input: {force:true}) { clientMutationId } }'",
-    "gh api graphql -f 'query=mutation { updatePullRequestBranch(input: $input) { clientMutationId } }'",
-  ])("refuses a possible pushed branch rewrite: %s", (command) => expect(ruleFor(command)).toBe("force-push"));
-});
-
 describe("the Bash rules, for the main session and orchestrators", () => {
   const blocked = [
     ["git push --force", "force-push"],
@@ -664,6 +612,197 @@ describe("launchers that hide a command", () => {
 
   it.each(["env -S 'git push origin x'", "env -u S git status", "setsid sleep 1"])("allows %j", (command) => {
     expect(ruleFor(command)).toBeNull();
+  });
+});
+
+describe("a command inside shell text the splitter used to lose (ALP-1046)", () => {
+  // Each form runs CMD in Bash 5.2. The allowed neighbour shows ordinary work in the same form is not refused.
+  const forms = {
+    "an env assignment whose name is not a shell name": ["env a-b=1 CMD", "env -i a.b=1 C=2 CMD"],
+    "a wrapper or shell after pnpm exec": [
+      "pnpm exec env CMD",
+      "pnpm exec bash -c 'CMD'",
+      "pnpm exec -- CMD",
+      "pnpm -C tools exec nohup timeout -s TERM 5 CMD",
+    ],
+    "a {name} redirection before the command": ["{fd}>/dev/null CMD", "{log}>>out.txt CMD", "{fd}>&- CMD"],
+    "a function body": [
+      "function f { CMD; }; f",
+      "function f if true; then CMD; fi; f",
+      "function f while CMD; do break; done; f",
+      "function f\n{ CMD; }; f",
+    ],
+    "a coprocess": ["coproc CMD", "coproc NAME { CMD; }", "coproc NAME if true; then CMD; fi", "coproc NAME (CMD)"],
+    "a substitution inside arithmetic": [
+      "echo $(( 1 + $(CMD) ))",
+      "echo $(( ((2)) + $(CMD) ))",
+      "echo $(( 1 + `CMD` ))",
+      'echo "$(( 1 + $(CMD) ))"',
+      "cat <<EOF\n$(( 1 + $(CMD) ))\nEOF",
+    ],
+    // Bash reads `$((` as arithmetic only when it closes with `))`.
+    "a subshell in a substitution that opens like arithmetic": [
+      "echo $((CMD) )",
+      "echo $((CMD); (true))",
+      'echo "$((CMD) )"',
+      "cat <<EOF\n$((CMD) )\nEOF",
+    ],
+    "backticks nested in backticks": ["echo `echo \\`CMD\\``", 'echo "`echo \\`CMD\\``"', "cat <<EOF\n`echo \\`CMD\\``\nEOF"],
+    "a shell's options around -c": [
+      "bash -c -- 'CMD'",
+      "bash -c -e 'CMD'",
+      "bash -o pipefail -c 'CMD'",
+      "bash -login -c 'CMD'",
+      "bash --rcfile /dev/null -c 'CMD'",
+      `bash "$OPTIONS" -c 'CMD'`,
+      "eval -- CMD",
+    ],
+  };
+  for (const [name, spellings] of Object.entries(forms)) {
+    describe(name, () => {
+      for (const spelling of spellings) {
+        it.each([
+          ["git push -f x", "force-push"],
+          ["npx x", "download-runner"],
+          ["git status", null],
+        ])(`${JSON.stringify(spelling)} running %s`, (command, expected) => {
+          expect(ruleFor(spelling.replace("CMD", command))).toBe(expected);
+        });
+      }
+    });
+  }
+
+  it("reads a double quote escaped inside double-quoted backticks as Bash does", () => {
+    expect(ruleFor('echo "`git push \\"-f\\" x`"')).toBe("force-push");
+    expect(ruleFor('echo "`git push \\"origin\\" x`"')).toBeNull();
+  });
+
+  it("takes a name after coproc only before a compound command", () => {
+    // `coproc git { push -f x; }` names the coprocess `git` and runs `push`.
+    expect(simpleCommands("coproc git { push -f x; }")).toEqual([["push", "-f", "x"]]);
+    expect(simpleCommands("coproc git push")).toEqual([["git", "push"]]);
+  });
+
+  it.each(["env A=1 git status", "pnpm exec vitest run x", "pnpm exec", "echo $(( 1 + 2 ))", "echo $(( (1 + 2) * (3) ))", "function f { git status; }; f"])(
+    "allows %j",
+    (command) => expect(ruleFor(command)).toBeNull(),
+  );
+
+  it("hands a rule the command pnpm exec runs, not pnpm", () => {
+    expect(simpleCommands("pnpm exec vitest run x")).toEqual([["vitest", "run", "x"]]);
+    expect(simpleCommands("pnpm --filter web exec -r env A=1 tsc -p .")).toEqual([["tsc", "-p", "."]]);
+    expect(simpleCommands("pnpm run exec git push")).toEqual([["pnpm", "run", "exec", "git", "push"]]);
+  });
+});
+
+describe("a script the shell fills in is refused, since the hook cannot read it (ALP-1046)", () => {
+  const RUNNERS = ["eval", "bash -c", "sh -c", "bash -lc", "command eval", "pnpm exec bash -c", "timeout 5 sh -ec", "eval --"];
+
+  for (const runner of RUNNERS) {
+    it.each(["git push -f x", "npx x"])(`${runner} "$x" is refused when x holds %s`, (command) => {
+      expect(ruleFor(`x='${command}'; ${runner} "$x"`)).toBe("unreadable-shell-script");
+    });
+    it(`${runner} with the script written out is read`, () => {
+      expect(ruleFor(`${runner} 'git status'`)).toBeNull();
+      expect(ruleFor(`${runner} 'git push -f x'`)).toBe("force-push");
+    });
+  }
+
+  it.each([
+    "eval $x",
+    'eval "$@"',
+    'eval ls "$DIR"',
+    'bash -c "cd $DIR && ls"',
+    'bash -c "$x" "git status"',
+    'eval "export A=$(pwd)"',
+    'eval "$(a)" "$(b)"',
+    "eval `a` b",
+    "bash -c $'echo a\\nls'",
+    "eval ls *",
+    "bash -c 'eval \"$1\"' _ 'git push -f x'",
+  ])("refuses %j", (command) => expect(ruleFor(command)).toBe("unreadable-shell-script"));
+
+  it("gives the more specific rule's reason when the readable part breaks one", () => {
+    expect(ruleFor('bash -c "git push -f $REMOTE"')).toBe("force-push");
+    expect(ruleFor('eval "npx $TOOL"')).toBe("download-runner");
+    expect(ruleFor('eval git "$SUBCOMMAND"')).toBe("force-push");
+  });
+
+  it("lets a script that is one command substitution through, and reads the command inside it", () => {
+    // docs/agents/CODEX_WORKFLOW.md has agents run this to select Node.
+    expect(ruleFor('eval "$(fnm env)" && fnm use --install-if-missing')).toBeNull();
+    expect(ruleFor("eval `ssh-agent -s`")).toBeNull();
+    expect(ruleFor('sh -c "$(cat install.sh)"')).toBeNull();
+    expect(ruleFor('eval "$(npx x)"')).toBe("download-runner");
+    expect(ruleFor('eval "$(fnm env)"; git push -f x')).toBe("force-push");
+  });
+
+  it.each([
+    // The values are arguments to a script written out in single quotes.
+    `bash -c 'echo "$1"' _ "$x"`,
+    `bash -c 'for f in "$@"; do wc -l "$f"; done' _ "$A" "$B"`,
+    // After the script file, `-c` is that script's own option.
+    'bash scripts/run.sh -c "$CONFIG"',
+    'bash "$SCRIPT" --verbose',
+    'sh ./configure -c "$CACHE"',
+    "bash -c",
+    "eval",
+  ])("allows %j", (command) => expect(ruleFor(command)).toBeNull());
+
+  it("reports the script after whatever can be read of it", () => {
+    expect(simpleCommands('eval "$x"').at(-1)).toEqual(["eval", "\u0000"]);
+    expect(simpleCommands('bash -c "ls $x"').at(-1)).toEqual(["eval", "\u0000"]);
+    expect(simpleCommands("bash run.sh -c 'git status'")).toEqual([["bash", "run.sh", "-c", "git status"]]);
+  });
+
+  it("tells a blocked agent how to write the script so the hook can read it", () => {
+    const violation = findViolation(bash('eval "$x"'));
+    expect(violation.reason).toContain("Write the command out directly");
+    expect(violation.reason).toContain(`bash -c 'ls "$1"' _ "$DIR"`);
+  });
+});
+
+describe("a pull request branch update that rebases is refused (ALP-1046)", () => {
+  const MUTATION = (body) => `gh api graphql -f 'query=mutation { ${body} { clientMutationId } }'`;
+
+  it.each([
+    "gh pr update-branch 5 --rebase",
+    "gh pr update-branch --rebase",
+    "gh pr update-branch --rebase=true 5",
+    "gh pr -R other/repo update-branch 5 --rebase",
+    "gh -R other/repo pr update-branch --rebase 5",
+    "gh pr update-branch https://github.com/other/repo/pull/5 --rebase",
+    // A word the shell fills in may be `--rebase`.
+    'gh pr update-branch 5 "$FLAGS"',
+    'gh pr update-branch "$PR"',
+    "cd wt && gh pr update-branch 5 --rebase",
+    MUTATION("updateRef(input: {refId: \"x\", oid: \"y\", force: true})"),
+    MUTATION("updateRef(input: $input)"),
+    MUTATION("updateRefs(input: {repositoryId: \"x\", refUpdates: []})"),
+    MUTATION("updatePullRequestBranch(input: {pullRequestId: \"x\", updateMethod: REBASE})"),
+    MUTATION("move: updatePullRequestBranch(input: $input)"),
+    "gh api 'graphql?query=mutation{updateRef(input:{refId:\"x\",oid:\"y\",force:true}){clientMutationId}}'",
+  ])("refuses %j", (command) => expect(ruleFor(command)).toBe("force-push"));
+
+  it.each([
+    "gh pr update-branch 5",
+    "gh pr update-branch",
+    "gh pr update-branch 5 --rebase=false",
+    "gh pr update-branch -R other/repo 5",
+    "gh pr view 5 --json headRefName",
+    "gh api graphql -f 'query=query { viewer { login } }'",
+    "gh api graphql -f 'query=query { repository(owner: \"o\", name: \"r\") { ref(qualifiedName: \"main\") { name } } }'",
+    "gh api graphql -f 'query=mutation { createRef(input: {repositoryId: \"x\", name: \"refs/heads/y\", oid: \"z\"}) { clientMutationId } }'",
+  ])("allows %j", (command) => expect(ruleFor(command)).toBeNull());
+
+  it("still reads a merge through the same options", () => {
+    expect(ruleFor("gh pr merge 5 --rebase")).toBe("squash-or-rebase-merge");
+    expect(ruleFor("gh pr merge 5 --squash=false --merge")).toBeNull();
+  });
+
+  it("tells a blocked agent the allowed spelling", () => {
+    const { reason } = BASH_RULES.find((rule) => rule.id === "force-push");
+    for (const named of ["`gh pr update-branch <n>`", "`--rebase`", "`updateRef`", "`updatePullRequestBranch`"]) expect(reason).toContain(named);
   });
 });
 

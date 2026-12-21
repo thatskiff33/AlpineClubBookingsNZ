@@ -8,18 +8,25 @@
  * way a shell would, far enough to tell those apart:
  *
  * - `&&`, `||`, `;`, `|`, `&`, newlines, `( … )`, `{ … }` and control-flow
- *   keywords separate commands;
+ *   keywords separate commands; `function NAME` and `coproc [NAME]` are read
+ *   past, to the command they hold;
  * - quotes make data, but `$( … )` and backticks inside double quotes still run,
- *   so they are parsed as commands of their own;
+ *   so they are parsed as commands of their own, as are the ones written
+ *   inside `$(( … ))` arithmetic and inside another pair of backticks;
  * - here-strings and quoted here-documents (`<<'EOF'`) are data; an unquoted
  *   here-document (`<<EOF`) is scanned like double-quoted text, because the
  *   shell runs its `$( … )` and backticks;
  * - ANSI-C quoting (`$'…'`) is one quoted word;
- * - redirections and their targets are not arguments;
+ * - redirections and their targets are not arguments, nor is the `{name}`
+ *   that asks Bash to pick the file descriptor (`{fd}>file`);
  * - leading `VAR=value` assignments and wrappers (`env`, `timeout`, `nice`,
- *   `nohup`, `setsid`, `ionice`, `sudo`, `xargs`, `command`, `exec`, …) are
- *   stripped, their options read as getopt reads them ({@link readOption}), and
- *   `bash -c '<script>'`, `eval` and `env -S '<words>'` are parsed recursively;
+ *   `nohup`, `setsid`, `ionice`, `sudo`, `xargs`, `command`, `exec`,
+ *   `pnpm exec`, …) are stripped, their options read as getopt reads them
+ *   ({@link readOption}), and `bash -c '<script>'`, `eval` and
+ *   `env -S '<words>'` are parsed recursively;
+ * - a script `eval` or a shell's `-c` is given that the shell fills in
+ *   (`eval "$x"`) cannot be parsed, so it is reported as the command
+ *   `["eval", UNREAD]` ({@link normalise});
  * - text the shell supplies at run time is marked with {@link UNREAD}: a
  *   `$variable`, `$( … )`, backticks, arithmetic, an unquoted glob (`*`, `?`,
  *   `[`), brace (`{a,b}`) or leading `~`, and the words `xargs` appends. Inside
@@ -51,17 +58,65 @@ export function isUnreadable(word) {
 const EXPANSION_START = /[A-Za-z_0-9{@*#?$!(-]/;
 
 /** Words that start or join a compound command rather than name a program. */
-const KEYWORDS = new Set(["!", "{", "}", "then", "do", "done", "else", "elif", "fi", "if", "while", "until", "esac", "coproc"]);
+const KEYWORDS = new Set(["!", "{", "}", "then", "do", "done", "else", "elif", "fi", "if", "while", "until", "esac"]);
 
-function readBackticks(src, start, commands, depth) {
+/**
+ * Read a backtick substitution whose body starts at `start`, pushing the
+ * commands it runs to `commands`; returns the index just past the closing
+ * backtick. Bash takes the body up to the next unescaped backtick, drops the
+ * backslash before a backtick, `$` or backslash (and, inside double quotes,
+ * before a `"`), and only then parses it. So an escaped backtick opens a
+ * nested substitution: `echo \`git push\`` runs `git push`.
+ */
+function readBackticks(src, start, commands, depth, inDoubleQuotes = false) {
+  const escapable = inDoubleQuotes ? '`$\\"' : "`$\\";
   let body = "";
-  let index = start;
-  while (index < src.length && src[index] !== "`") {
-    if (src[index] === "\\" && ["`", "$", "\\"].includes(src[index + 1])) index += 1;
-    body += src[index++];
+  let i = start;
+  while (i < src.length && src[i] !== "`") {
+    if (src[i] === "\\" && i + 1 < src.length && escapable.includes(src[i + 1])) i += 1;
+    body += src[i];
+    i += 1;
   }
   commands.push(...parseSequence(body, 0, null, depth + 1).commands);
-  return index + 1;
+  return i + 1;
+}
+
+/**
+ * Read the `$( … )` or `$(( … ))` whose `$` is at `start`, pushing the
+ * commands it runs to `commands`; returns the index just past it. As in Bash,
+ * `$((` opens arithmetic only when the `)` that closes its second parenthesis
+ * is followed at once by another: `$((git push) )` and `$((a); (b))` are
+ * command substitutions holding subshells. Arithmetic runs the substitutions
+ * written in it and nothing else.
+ */
+function readSubstitution(src, start, commands, depth) {
+  if (depth > MAX_DEPTH) return src.length;
+  if (src[start + 2] === "(") {
+    const inArithmetic = [];
+    let open = 1;
+    let i = start + 3;
+    while (i < src.length && open > 0) {
+      const c = src[i];
+      if (c === "\\") {
+        i += 2;
+      } else if (c === "$" && src[i + 1] === "(") {
+        i = readSubstitution(src, i, inArithmetic, depth + 1);
+      } else if (c === "`") {
+        i = readBackticks(src, i + 1, inArithmetic, depth);
+      } else {
+        if (c === "(") open += 1;
+        else if (c === ")") open -= 1;
+        i += 1;
+      }
+    }
+    if (open === 0 && src[i] === ")") {
+      commands.push(...inArithmetic);
+      return i + 1;
+    }
+  }
+  const inner = parseSequence(src, start + 2, ")", depth + 1);
+  commands.push(...inner.commands);
+  return inner.end;
 }
 
 /** Read until the closing double quote, parsing substitutions as commands. */
@@ -81,13 +136,11 @@ function readDoubleQuoted(src, start, append, commands, depth) {
         append(c);
         i += 1;
       }
-    } else if (c === "$" && src[i + 1] === "(" && src[i + 2] !== "(") {
-      const inner = parseSequence(src, i + 2, ")", depth + 1);
-      commands.push(...inner.commands);
+    } else if (c === "$" && src[i + 1] === "(") {
+      i = readSubstitution(src, i, commands, depth);
       append(UNREAD);
-      i = inner.end;
     } else if (c === "`") {
-      i = readBackticks(src, i + 1, commands, depth);
+      i = readBackticks(src, i + 1, commands, depth, true);
       append(UNREAD);
     } else if (c === "$" && EXPANSION_START.test(src[i + 1] ?? "")) {
       append(UNREAD + c);
@@ -100,25 +153,20 @@ function readDoubleQuoted(src, start, append, commands, depth) {
   return i + 1;
 }
 
-/** Parse the `$( … )` and backtick substitutions in unquoted here-document text. */
-function scanSubstitutions(text, commands, depth, start = 0, parentheses = 0) {
-  let i = start;
+/** Parse the `$( … )`, `$(( … ))` and backtick substitutions in unquoted here-document text. */
+function scanSubstitutions(text, commands, depth) {
+  let i = 0;
   while (i < text.length) {
     if (text[i] === "\\") {
       i += 2;
-    } else if (text[i] === "$" && text[i + 1] === "(" && text[i + 2] !== "(") {
-      const inner = parseSequence(text, i + 2, ")", depth + 1);
-      commands.push(...inner.commands);
-      i = inner.end;
+    } else if (text[i] === "$" && text[i + 1] === "(") {
+      i = readSubstitution(text, i, commands, depth);
     } else if (text[i] === "`") {
       i = readBackticks(text, i + 1, commands, depth);
     } else {
-      if (parentheses && text[i] === "(") parentheses += 1;
-      if (parentheses && text[i] === ")" && --parentheses === 0) return i + 1;
       i += 1;
     }
   }
-  return i;
 }
 
 /**
@@ -249,19 +297,15 @@ function parseSequence(src, start, terminator, depth) {
     } else if (c === "`") {
       i = readBackticks(src, i + 1, commands, depth);
       append(UNREAD);
-    } else if (c === "$" && src.startsWith("$((", i)) {
-      const end = scanSubstitutions(src, commands, depth, i + 3, 2);
-      append(UNREAD + src.slice(i, end));
-      i = end;
     } else if (c === "$" && src[i + 1] === "(") {
-      const inner = parseSequence(src, i + 2, ")", depth + 1);
-      commands.push(...inner.commands);
+      i = readSubstitution(src, i, commands, depth);
       append(UNREAD);
-      i = inner.end;
     } else if (c === "$" && EXPANSION_START.test(src[i + 1] ?? "")) {
       append(UNREAD + c);
       i += 1;
-    } else if (c === "{" && word === null && /^\{[a-zA-Z_][a-zA-Z_0-9]*\}[<>]/.test(src.slice(i))) {
+    } else if (c === "{" && word === null && /^\{[A-Za-z_][A-Za-z0-9_]*\}[<>]/.test(src.slice(i))) {
+      // `{fd}>file`: Bash picks the descriptor and names it `fd`. The
+      // redirection that follows is read as any other.
       i = src.indexOf("}", i) + 1;
     } else if (c === "{" && /^\{(?:owner|repo|branch)\}/.test(src.slice(i))) {
       append(c);
@@ -446,11 +490,24 @@ function envSplitString(words, depth) {
 const PLAIN_WRAPPERS = new Set(["nohup", "builtin", "noglob", "command", "setsid"]);
 const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
 
+/**
+ * Bash's multi-character options, which it takes with one dash or two
+ * (`-login`, `--login`) and only before the single-letter ones. Checked
+ * against Bash 5.2. The other shells are read as Bash is.
+ */
+const SHELL_LONG_OPTIONS = new Set([
+  ...["debug", "debugger", "dump-po-strings", "dump-strings", "help", "init-file", "login", "noediting"],
+  ...["noprofile", "norc", "posix", "pretty-print", "rcfile", "restricted", "verbose", "version"],
+]);
+/** The ones that take the next word as their value. */
+const SHELL_VALUED_LONG_OPTIONS = new Set(["init-file", "rcfile"]);
+
 /** The program a word names, without its directory. */
 function programName(word) {
   return word.slice(word.lastIndexOf("/") + 1);
 }
 
+/** `[subcommand, rest]` for pnpm, past its global options. */
 export function pnpmSubcommand(words) {
   const valued = new Set(["-C", "--dir", "-F", "--filter", "--filter-prod", "--reporter", "--loglevel"]);
   let i = 1;
@@ -459,8 +516,47 @@ export function pnpmSubcommand(words) {
 }
 
 /**
+ * The script a shell's `-c` runs, or `undefined` when the shell has no `-c`
+ * or no script after it. Bash reads every option before the script
+ * (`bash -c -e '<script>'`, `bash -c -- '<script>'`), so the script is the
+ * first word after them, and a `-c` later than that is the script's own
+ * argument (`bash run.sh -c x`). `-o` and `-O` take the next word. A word
+ * the hook cannot read may hold `-c`, so before a `-c` it is passed over; after
+ * one it is taken for the script.
+ */
+function shellScript(words) {
+  let i = 1;
+  for (; i < words.length && /^--?[a-z]/.test(words[i]); i += 1) {
+    const name = words[i].replace(/^--?/, "");
+    if (!SHELL_LONG_OPTIONS.has(name)) break;
+    if (SHELL_VALUED_LONG_OPTIONS.has(name)) i += 1;
+  }
+  let runsScript = false;
+  for (; i < words.length; i += 1) {
+    const word = words[i];
+    if (word === "-" || word === "--") {
+      i += 1;
+      break;
+    }
+    if (isUnreadable(word) && !runsScript) continue;
+    if (!/^[-+]/.test(word)) break;
+    if (word.startsWith("--")) continue;
+    if (word.startsWith("-") && word.includes("c")) runsScript = true;
+    if (/[oO]/.test(word)) i += 1;
+  }
+  return runsScript ? words[i] : undefined;
+}
+
+/**
  * Strip assignments, keywords and wrappers from one raw word list; expand
  * `bash -c` and `eval`. Pushes zero or more normalised commands to `out`.
+ *
+ * A script the shell fills in (`eval "$x"`, `bash -c "echo $x"`) could run
+ * anything, so after whatever can be read of it the command `["eval", UNREAD]`
+ * is pushed, whichever of `eval` or a shell ran it, for a rule to refuse. One
+ * script is let through: a single `$( … )` or backtick substitution and
+ * nothing else (`eval "$(fnm env)"`), whose own command is read as usual. What
+ * that command prints is no more readable than a script file.
  */
 function normalise(rawWords, out, depth) {
   let words = rawWords;
@@ -476,8 +572,12 @@ function normalise(rawWords, out, depth) {
       out.push([program, UNREAD]);
       return;
     }
-    if (program === "function" && words[2] === "{") {
-      words = words.slice(3);
+    if (program === "function") {
+      // `function NAME`, then the compound command the keyword loop opens.
+      words = words.slice(2);
+    } else if (program === "coproc") {
+      // Bash takes a name only before a compound command: `coproc NAME { …; }`.
+      words = words.slice(KEYWORDS.has(words[2]) ? 2 : 1);
     } else if (program === "pnpm") {
       const [sub, rest] = pnpmSubcommand(words);
       if (sub !== "exec") break;
@@ -490,6 +590,7 @@ function normalise(rawWords, out, depth) {
     } else if (Object.hasOwn(WRAPPER_VALUED_OPTIONS, program)) {
       let next = skipOptions(words, 1, WRAPPER_VALUED_OPTIONS[program], WRAPPER_ATTACHED_VALUE_OPTIONS[program]);
       if (program === "env" && words[next] === "-") next += 1;
+      // env takes any word holding `=` as an assignment, whatever its name: `a-b=1`.
       if (program === "env") while (words[next]?.includes("=")) next += 1;
       if (program === "timeout") next += 1;
       // xargs appends words from its input, which the hook never sees.
@@ -500,20 +601,16 @@ function normalise(rawWords, out, depth) {
   }
   const program = programName(words[0]);
   let script;
-  if (SHELLS.has(program)) {
-    const flag = words.findIndex((word, index) => index > 0 && /^-[A-Za-z]*c[A-Za-z]*$/.test(word));
-    if (flag !== -1) script = words[flag + 1];
-  } else if (program === "eval") {
-    script = words.slice(1).join(" ");
-  }
-  if (script !== undefined) {
-    for (const inner of parseSequence(script, 0, null, depth + 1).commands) {
-      normalise(inner, out, depth + 1);
-    }
-    if (isUnreadable(script)) out.push(["eval", UNREAD]);
+  if (SHELLS.has(program)) script = shellScript(words);
+  else if (program === "eval") script = words.slice(words[1] === "--" ? 2 : 1).join(" ");
+  if (script === undefined) {
+    out.push([program, ...words.slice(1)]);
     return;
   }
-  out.push([program, ...words.slice(1)]);
+  for (const inner of parseSequence(script, 0, null, depth + 1).commands) {
+    normalise(inner, out, depth + 1);
+  }
+  if (isUnreadable(script) && script !== UNREAD) out.push(["eval", UNREAD]);
 }
 
 /**
