@@ -21,7 +21,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
 import { assertGlobalLockHeld } from "@/lib/global-lock-held";
-import { openCardRefundOwedCents, type CardRefundOwedPaymentRow } from "@/lib/open-card-refund-owed";
+import { openCardRefundOwedCents, parseRefundAllocationPlan, type CardRefundOwedPaymentRow } from "@/lib/open-card-refund-owed";
 import { openCardRefundOwedByTransaction, openPlanlessCardRefundUnsentCents } from "@/lib/open-card-refund-owed-by-charge";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { planCardRefundFromLedger } from "@/lib/payment-transactions";
@@ -163,6 +163,23 @@ export async function readCardPlanHeldBack(
 }
 
 /**
+ * ALP-1033 (`INV-PAY-129`): what a hand-back's allocation leaves alone
+ * (`resolveManualRefundTask`): the superseded hold-back, and for a
+ * cancellation's card shortfall part (`leavesOwedCardCash`) the cash open
+ * card refund rows owe as well, as the plan that raised the part did. Same
+ * locks as `readCardPlanHeldBack`; `owedHeldCents` is 0 for any other route.
+ */
+export async function readHandBackAllocationHeldBack(
+  tx: CardPlanHeldBackDb & Pick<Prisma.TransactionClient, "$queryRaw">,
+  paymentId: string,
+  leavesOwedCardCash: boolean,
+): Promise<CardPlanHeldBack> {
+  const superseded = await readSupersededCaptureHeldBack(tx, paymentId);
+  if (!leavesOwedCardCash) return cardPlanHeldBack({ superseded, payment: null, charges: [] });
+  return readCardPlanHeldBack(tx, paymentId, superseded);
+}
+
+/**
  * ALP-1033: the hold-back for the recovery runner's FIRST plan of a row saved
  * without one (`payment-recovery.ts`), on the charges the runner read: the
  * superseded hold-back and what the other open card refund rows owe. The row
@@ -171,12 +188,20 @@ export async function readCardPlanHeldBack(
  * before these reads, with no `lock(1)`: every door that reads this hold-back
  * takes that row before it reads, under `lock(1)`, as this runner does
  * without, so each one reads the other's committed plan.
+ *
+ * It first re-reads the row itself there. Every first plan is written under
+ * the Payment row, so a plan on the row now is one another run (this one
+ * reaped as stalled) stored after the row was read. Its cash would be held
+ * back from its own row and a second plan sent beside it: the read throws, and
+ * the next attempt replays the stored plan.
  */
 export async function readPlanlessRowCardPlanHeldBack(
   tx: CardPlanHeldBackDb,
   operation: { id: string; paymentId: string },
   charges: readonly CardPlanCharge[],
 ): Promise<CardPlanHeldBack> {
+  const rowNow = await tx.paymentRecoveryOperation.findUnique({ where: { id: operation.id }, select: { allocationPlan: true } });
+  if (parseRefundAllocationPlan(rowNow?.allocationPlan)) throw new Error("Another run stored this refund's plan during refund preflight; retry on the stored plan");
   return readCardPlanHeldBackParts(tx, operation.paymentId, { planning: { operationId: operation.id, charges } });
 }
 

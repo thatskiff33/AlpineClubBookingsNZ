@@ -2232,13 +2232,6 @@ async function processBookingModificationRefundOperation(
     // caused only by refunds already recorded still closes or stores that smaller plan.
     const derived = await prisma.$transaction(async (tx) => {
       await lockPaymentForRefundedTotal(tx, operation.paymentId);
-      // ALP-1033: every first plan is written under the Payment row, so a plan there now is one another run
-      // (this one reaped as stalled) stored after this row was read. Its cash would be held back from its own row
-      // below and a second plan sent beside it: stop, and the next attempt replays the stored one.
-      const rowNow = await tx.paymentRecoveryOperation.findUnique({ where: { id: operation.id }, select: { allocationPlan: true } });
-      if (parseRefundAllocationPlan(rowNow?.allocationPlan)) {
-        throw new Error("Another run stored this refund's plan during refund preflight; retry on the stored plan");
-      }
       const recordedPayment = await tx.payment.findUnique({
         where: { id: operation.paymentId },
         include: { transactions: { orderBy: [...LEDGER_ROWS_OLDEST_FIRST] } },

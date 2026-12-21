@@ -29,7 +29,7 @@ import {
   refundAppealCeilingParts,
   refundRequestHandBackOccurrenceKey,
 } from "@/lib/manual-refund-task-settlement-rules";
-import { readCardPlanHeldBack } from "@/lib/card-plan-held-back";
+import { readCardPlanHeldBack, readHandBackAllocationHeldBack } from "@/lib/card-plan-held-back";
 import { GlobalLockNotHeldError } from "@/lib/global-lock-held";
 import { isRefundOutsideBookingSettlement } from "@/lib/refund-event-outside-settlement";
 import { refundRequestApprovedRefundSentence } from "@/lib/booking-modified-email-copy";
@@ -433,6 +433,21 @@ describe("the refund appeal ceiling (INV-PAY-118)", () => {
     }
     // The ceiling's figure is unchanged: it already nets the owed card refund once.
     await expect(approvalCeilingCents(store as never, payment)).resolves.toBe(4000);
+  });
+
+  it("ALP-1033 server: a hand-back's allocation leaves the owed cash alone only for a route that says so (a cancel's card shortfall part)", async () => {
+    const findMany = vi.fn(async () => [{ id: "txn-1", source: "STRIPE", stripePaymentIntentId: "pi_txn-1", status: "SUCCEEDED", amountCents: 10_000, refundedAmountCents: 1000, createdAt: new Date(Date.UTC(2026, 5, 20)), insertionSeq: 0 }]);
+    const store = { ...selectingStore({ refundedAmountCents: 1000, recoveryOperations: [owingOperation] }), $queryRaw: vi.fn(async () => [{ held: true }]), paymentTransaction: { findMany } };
+    // MUTATION: read the superseded hold-back alone for the shortfall part and it holds nothing of txn-1's owed $25.
+    const shortfallPart = await readHandBackAllocationHeldBack(store as never, payment.id, true);
+    expect(Object.fromEntries(shortfallPart.byTransaction)).toEqual({ "txn-1": 2500 });
+    expect(shortfallPart.owedHeldCents).toBe(2500);
+    // Any other hand-back keeps the superseded hold-back alone, and reads no open row or charge for it.
+    findMany.mockClear();
+    const other = await readHandBackAllocationHeldBack(store as never, payment.id, false);
+    expect(Object.fromEntries(other.byTransaction)).toEqual({});
+    expect(other.owedHeldCents).toBe(0);
+    expect(findMany).not.toHaveBeenCalled();
   });
 
   it("ALP-1024 concurrency F3: the card plan's hold-back refuses to read without lock(1)", async () => {
