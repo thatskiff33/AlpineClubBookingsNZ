@@ -51,7 +51,18 @@ export function isUnreadable(word) {
 const EXPANSION_START = /[A-Za-z_0-9{@*#?$!(-]/;
 
 /** Words that start or join a compound command rather than name a program. */
-const KEYWORDS = new Set(["!", "{", "}", "then", "do", "done", "else", "elif", "fi", "if", "while", "until", "esac"]);
+const KEYWORDS = new Set(["!", "{", "}", "then", "do", "done", "else", "elif", "fi", "if", "while", "until", "esac", "coproc"]);
+
+function readBackticks(src, start, commands, depth) {
+  let body = "";
+  let index = start;
+  while (index < src.length && src[index] !== "`") {
+    if (src[index] === "\\" && ["`", "$", "\\"].includes(src[index + 1])) index += 1;
+    body += src[index++];
+  }
+  commands.push(...parseSequence(body, 0, null, depth + 1).commands);
+  return index + 1;
+}
 
 /** Read until the closing double quote, parsing substitutions as commands. */
 function readDoubleQuoted(src, start, append, commands, depth) {
@@ -76,10 +87,8 @@ function readDoubleQuoted(src, start, append, commands, depth) {
       append(UNREAD);
       i = inner.end;
     } else if (c === "`") {
-      const inner = parseSequence(src, i + 1, "`", depth + 1);
-      commands.push(...inner.commands);
+      i = readBackticks(src, i + 1, commands, depth);
       append(UNREAD);
-      i = inner.end;
     } else if (c === "$" && EXPANSION_START.test(src[i + 1] ?? "")) {
       append(UNREAD + c);
       i += 1;
@@ -92,8 +101,8 @@ function readDoubleQuoted(src, start, append, commands, depth) {
 }
 
 /** Parse the `$( … )` and backtick substitutions in unquoted here-document text. */
-function scanSubstitutions(text, commands, depth) {
-  let i = 0;
+function scanSubstitutions(text, commands, depth, start = 0, parentheses = 0) {
+  let i = start;
   while (i < text.length) {
     if (text[i] === "\\") {
       i += 2;
@@ -102,13 +111,14 @@ function scanSubstitutions(text, commands, depth) {
       commands.push(...inner.commands);
       i = inner.end;
     } else if (text[i] === "`") {
-      const inner = parseSequence(text, i + 1, "`", depth + 1);
-      commands.push(...inner.commands);
-      i = inner.end;
+      i = readBackticks(text, i + 1, commands, depth);
     } else {
+      if (parentheses && text[i] === "(") parentheses += 1;
+      if (parentheses && text[i] === ")" && --parentheses === 0) return i + 1;
       i += 1;
     }
   }
+  return i;
 }
 
 /**
@@ -170,7 +180,7 @@ function readHeredocDelimiter(src, start) {
 }
 
 /**
- * Parse commands from `start` until `terminator` (`)`, a backtick, or the end).
+ * Parse commands from `start` until `terminator` (`)` or the end).
  * Returns the raw word lists and the index just past the terminator.
  */
 function parseSequence(src, start, terminator, depth) {
@@ -237,13 +247,10 @@ function parseSequence(src, start, terminator, depth) {
     } else if (c === '"') {
       i = readDoubleQuoted(src, i + 1, append, commands, depth);
     } else if (c === "`") {
-      const inner = parseSequence(src, i + 1, "`", depth + 1);
-      commands.push(...inner.commands);
+      i = readBackticks(src, i + 1, commands, depth);
       append(UNREAD);
-      i = inner.end;
     } else if (c === "$" && src.startsWith("$((", i)) {
-      const close = src.indexOf("))", i + 3);
-      const end = close === -1 ? src.length : close + 2;
+      const end = scanSubstitutions(src, commands, depth, i + 3, 2);
       append(UNREAD + src.slice(i, end));
       i = end;
     } else if (c === "$" && src[i + 1] === "(") {
@@ -254,6 +261,8 @@ function parseSequence(src, start, terminator, depth) {
     } else if (c === "$" && EXPANSION_START.test(src[i + 1] ?? "")) {
       append(UNREAD + c);
       i += 1;
+    } else if (c === "{" && word === null && /^\{[a-zA-Z_][a-zA-Z_0-9]*\}[<>]/.test(src.slice(i))) {
+      i = src.indexOf("}", i) + 1;
     } else if (c === "{" && /^\{(?:owner|repo|branch)\}/.test(src.slice(i))) {
       append(c);
       i += 1;
@@ -438,8 +447,15 @@ const PLAIN_WRAPPERS = new Set(["nohup", "builtin", "noglob", "command", "setsid
 const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
 
 /** The program a word names, without its directory. */
-export function programName(word) {
+function programName(word) {
   return word.slice(word.lastIndexOf("/") + 1);
+}
+
+export function pnpmSubcommand(words) {
+  const valued = new Set(["-C", "--dir", "-F", "--filter", "--filter-prod", "--reporter", "--loglevel"]);
+  let i = 1;
+  while (i < words.length && words[i].startsWith("-")) i += valued.has(words[i]) ? 2 : 1;
+  return [words[i], words.slice(i + 1)];
 }
 
 /**
@@ -460,7 +476,13 @@ function normalise(rawWords, out, depth) {
       out.push([program, UNREAD]);
       return;
     }
-    if (split) {
+    if (program === "function" && words[2] === "{") {
+      words = words.slice(3);
+    } else if (program === "pnpm") {
+      const [sub, rest] = pnpmSubcommand(words);
+      if (sub !== "exec") break;
+      words = rest.slice(skipOptions(rest, 0));
+    } else if (split) {
       words = split;
       depth += 1;
     } else if (PLAIN_WRAPPERS.has(program)) {
@@ -468,6 +490,7 @@ function normalise(rawWords, out, depth) {
     } else if (Object.hasOwn(WRAPPER_VALUED_OPTIONS, program)) {
       let next = skipOptions(words, 1, WRAPPER_VALUED_OPTIONS[program], WRAPPER_ATTACHED_VALUE_OPTIONS[program]);
       if (program === "env" && words[next] === "-") next += 1;
+      if (program === "env") while (words[next]?.includes("=")) next += 1;
       if (program === "timeout") next += 1;
       // xargs appends words from its input, which the hook never sees.
       words = program === "xargs" ? [...words.slice(next), UNREAD] : words.slice(next);
@@ -476,19 +499,18 @@ function normalise(rawWords, out, depth) {
     }
   }
   const program = programName(words[0]);
+  let script;
   if (SHELLS.has(program)) {
     const flag = words.findIndex((word, index) => index > 0 && /^-[A-Za-z]*c[A-Za-z]*$/.test(word));
-    if (flag !== -1 && words[flag + 1] !== undefined) {
-      for (const inner of parseSequence(words[flag + 1], 0, null, depth + 1).commands) {
-        normalise(inner, out, depth + 1);
-      }
-      return;
-    }
+    if (flag !== -1) script = words[flag + 1];
+  } else if (program === "eval") {
+    script = words.slice(1).join(" ");
   }
-  if (program === "eval") {
-    for (const inner of parseSequence(words.slice(1).join(" "), 0, null, depth + 1).commands) {
+  if (script !== undefined) {
+    for (const inner of parseSequence(script, 0, null, depth + 1).commands) {
       normalise(inner, out, depth + 1);
     }
+    if (isUnreadable(script)) out.push(["eval", UNREAD]);
     return;
   }
   out.push([program, ...words.slice(1)]);

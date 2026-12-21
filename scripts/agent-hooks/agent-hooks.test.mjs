@@ -16,6 +16,58 @@ const DISPATCH = path.join(ROOT, "scripts/agent-hooks/dispatch.mjs");
 const bash = (command, extra = {}) => ({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command }, ...extra });
 const ruleFor = (command, extra = {}, role = null) => findViolation(bash(command, extra), role)?.id ?? null;
 
+describe("commands inside shell syntax and launchers", () => {
+  for (const form of [
+    "env a-b=1 CMD",
+    "pnpm exec env CMD",
+    "pnpm exec bash -c 'CMD'",
+    "pnpm -C tools exec nohup timeout -s TERM 5 CMD",
+    "{fd}>/dev/null CMD",
+    "function f { CMD; }; f",
+    "coproc CMD",
+    "echo $(( 1 + $(CMD) ))",
+    "echo $(( ((2)) + $(CMD) ))",
+    "echo `echo \\`CMD\\``",
+    'echo "`echo \\`CMD\\``"',
+    "cat <<EOF\n`echo \\`CMD\\``\nEOF",
+  ]) {
+    it.each([
+      ["git push -f x", "force-push"],
+      ["npx x", "download-runner"],
+      ["git status", null],
+    ])(`${form} with %s`, (command, expected) => expect(ruleFor(form.replace("CMD", command))).toBe(expected));
+  }
+
+  for (const runner of ["eval", "bash -c", "sh -c"]) {
+    it.each(["git push -f x", "npx x"])(`${runner} refuses a variable holding %s`, (command) => {
+      const violation = findViolation(bash(`x='${command}'; ${runner} "$x"`));
+      expect(violation?.id).toBe("unreadable-shell-script");
+      expect(violation.reason).toContain("Write the command out directly");
+    });
+    it(`allows a literal script for ${runner}`, () => expect(ruleFor(`${runner} 'git status'`)).toBeNull());
+  }
+
+  it.each([
+    "env A=1 git status",
+    "pnpm exec vitest run x",
+    "echo $(( 1 + 2 ))",
+    `bash -c 'echo "$1"' _ "$x"`,
+    "gh pr update-branch 5",
+    "gh pr update-branch 5 --rebase=false",
+    "gh pr update-branch -R other/repo 5",
+    "gh api graphql -f 'query=query { viewer { login } }'",
+  ])("allows %s", (command) => expect(ruleFor(command)).toBeNull());
+
+  it.each([
+    "gh pr update-branch 5 --rebase",
+    "gh pr update-branch 5 -r",
+    'gh pr update-branch 5 "$flags"',
+    "gh pr -R other/repo update-branch --rebase=true 5",
+    "gh api graphql -f 'query=mutation { updateRef(input: {force:true}) { clientMutationId } }'",
+    "gh api graphql -f 'query=mutation { updatePullRequestBranch(input: $input) { clientMutationId } }'",
+  ])("refuses a possible pushed branch rewrite: %s", (command) => expect(ruleFor(command)).toBe("force-push"));
+});
+
 describe("the Bash rules, for the main session and orchestrators", () => {
   const blocked = [
     ["git push --force", "force-push"],
