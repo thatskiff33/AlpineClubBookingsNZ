@@ -655,6 +655,19 @@ describe("a forced ref update through gh api is refused in every spelling", () =
     `gh api -X PATCH ${REF} -f sha=abc --field=force=true`,
     `gh api -X PATCH ${REF} -f sha=abc --raw-field force=true`,
     `gh api -iX PATCH ${REF} -fsha=abc -iFforce=true`,
+    // A raw field sends the string "false", not a JSON boolean, so it is not a readable `false`.
+    "gh api repos/o/r/git/refs/heads/x -X PATCH -f sha=abc -f force=false",
+    "gh api repos/o/r/git/refs/heads/x -X PATCH -f sha=abc --raw-field force=false",
+    `gh api -X PATCH ${REF} -f sha=abc --raw-field=force=false`,
+    `gh api -X PATCH ${REF} -fsha=abc -fforce=false`,
+    `gh api -X PATCH ${REF} -f sha=abc -F force=false -f force=false`,
+    // Only the key `force` itself reads as the boolean: gh sends `[false]` or a nested object for these.
+    `gh api -X PATCH ${REF} -f sha=abc -F "force[]=false"`,
+    `gh api -X PATCH ${REF} -f sha=abc -F "x[force]=false"`,
+    `gh api -X PATCH ${REF} -f sha=abc -F '[force]=false'`,
+    `gh api -X PATCH ${REF} -f sha=abc -F Force=false`,
+    `gh api -X PATCH ${REF} -f sha=abc -F ' force=false'`,
+    `gh api -X PATCH '${REF}?force[]=false' -f sha=abc`,
     // Other spellings of the path a server may accept.
     "gh api -X PATCH repos/o/r/git//refs/heads/x -f sha=abc -F force=true",
     "gh api -X PATCH repos/o/r/Git/Refs/heads/x -f sha=abc -F force=true",
@@ -695,7 +708,11 @@ describe("a forced ref update through gh api is refused in every spelling", () =
     "gh api repos/{owner}/{repo}/git/refs/heads/{branch}",
     "gh api repos/o/r/git/refs -f ref=refs/heads/x -f sha=abc",
     `gh api -X PATCH ${REF} -f sha=abc`,
+    // A readable `false`: the key `force` itself, in a typed field or the query string.
     `gh api -X PATCH ${REF} -f sha=abc -F force=false`,
+    `gh api -X PATCH ${REF} -f sha=abc --field force=false`,
+    `gh api -X PATCH ${REF} -f sha=abc --field=force=false`,
+    `gh api -X PATCH ${REF} -fsha=abc -Fforce=false`,
     `gh api -X PATCH '${REF}?force=false' -f sha=abc`,
     `gh api -X PATCH '${REF}?force=f%61lse' -f sha=abc -F force=false`,
     `gh api -X DELETE ${REF}`,
@@ -938,7 +955,7 @@ describe("dollar-quoted words", () => {
 
 it("tells an agent blocked for a force push the form the hook can read", () => {
   const { reason } = BASH_RULES.find((rule) => rule.id === "force-push");
-  for (const named of ["--input", "force=false", "git/refs", "shell variable", "git push -u origin HEAD"]) expect(reason).toContain(named);
+  for (const named of ["--input", "`-F force=false`", "`?force=false`", "`--raw-field`", "git/refs", "shell variable", "git push -u origin HEAD"]) expect(reason).toContain(named);
 });
 
 describe("the implementor-only rules", () => {
