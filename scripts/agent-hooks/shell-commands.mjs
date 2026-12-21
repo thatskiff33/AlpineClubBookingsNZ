@@ -534,13 +534,9 @@ function shellScript(words) {
   let runsScript = false;
   for (; i < words.length; i += 1) {
     const word = words[i];
-    if (word === "-" || word === "--") {
-      i += 1;
-      break;
-    }
     if (isUnreadable(word) && !runsScript) continue;
     if (!/^[-+]/.test(word)) break;
-    if (word.startsWith("--")) continue;
+    // `-` and `--` end the options and name none.
     if (word.startsWith("-") && word.includes("c")) runsScript = true;
     if (/[oO]/.test(word)) i += 1;
   }
