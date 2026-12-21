@@ -55,9 +55,9 @@
  *   deep, where reading stops for the rest of the line (inside `$(( … ))`
  *   or backticks only the deep part is lost), and a script nested that deep;
  *   a `${ … }` or `$'…'` holding a parenthesis or quote inside `$(( … ))`;
- *   a substitution in single quotes in the arithmetic of `(( … ))`,
- *   `for (( … ))`, `$[ … ]` or an array subscript (`(( '$(…)' ))`), which
- *   Bash runs, or in a variable arithmetic evaluates; a `{name}` redirection
+ *   a substitution in single quotes in an array subscript
+ *   (`a['$(…)']=1`), which Bash runs, or in a variable arithmetic
+ *   evaluates; a `{name}` redirection
  *   whose name is an array element (`{a[1]}>file`); and another shell's
  *   options where they differ from Bash's (`zsh --emulate sh -c '…'`). A
  *   wrapper's options are the GNU and Linux ones: a BSD option that takes a

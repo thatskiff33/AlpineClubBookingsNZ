@@ -12,7 +12,8 @@
  *   past, to the command they hold;
  * - quotes make data, but `$( … )` and backticks inside double quotes still run,
  *   so they are parsed as commands of their own, as are the ones written
- *   inside `$(( … ))` arithmetic and inside another pair of backticks;
+ *   inside arithmetic (`$(( … ))`, `(( … ))`, `$[ … ]`), quoted there or
+ *   not, and inside another pair of backticks;
  * - here-strings and quoted here-documents (`<<'EOF'`) are data; an unquoted
  *   here-document (`<<EOF`) is scanned like double-quoted text, because the
  *   shell runs its `$( … )` and backticks;
@@ -93,49 +94,73 @@ function readBackticks(src, start, commands, depth, inDoubleQuotes = false) {
   return i + 1;
 }
 
+/** Whether a `$( … )`, `$(( … ))` or `$[ … ]` opens at `i`. */
+function opensSubstitution(src, i) {
+  return src[i] === "$" && (src[i + 1] === "(" || src[i + 1] === "[");
+}
+
 /**
- * Read the `$( … )` or `$(( … ))` whose `$` is at `start`, pushing the
- * commands it runs to `commands`; returns the index just past it. As in Bash,
- * `$((` opens arithmetic only when the `)` that closes its second parenthesis
- * is followed at once by another: `$((git push) )` and `$((a); (b))` are
- * command substitutions holding subshells. Bash matches the parentheses past
- * quoted text, so a quoted `))` closes nothing. Arithmetic runs the
- * substitutions written in it and nothing else, those in single quotes
- * included: it expands `'$(git push)'` as it does text in double quotes. One
- * nested deeper than {@link MAX_DEPTH} is matched but not read.
+ * Read arithmetic from `start` to the `close` that balances an `open` already
+ * read: `{ end, commands }`, with the index just past that `close` (-1 when
+ * there is none) and the commands the substitutions in it run. Arithmetic
+ * runs those substitutions and nothing else. Bash matches the brackets past
+ * quoted text, so a quoted `))` closes nothing, but a quote is otherwise
+ * literal: Bash expands a `'$(git push)'` as it does text in double quotes.
+ * One nested deeper than {@link MAX_DEPTH} is matched but not read.
  */
-function readSubstitution(src, start, commands, depth) {
-  if (src[start + 2] === "(") {
-    const inArithmetic = [];
-    let open = 1;
-    let i = start + 3;
-    while (i < src.length && open > 0) {
-      const c = src[i];
-      if (c === "\\") {
-        i += 2;
-      } else if (c === "$" && src[i + 1] === "(" && depth < MAX_DEPTH) {
-        i = readSubstitution(src, i, inArithmetic, depth + 1);
-      } else if (c === "`") {
-        i = readBackticks(src, i + 1, inArithmetic, depth);
-      } else if (c === '"' && depth < MAX_DEPTH) {
-        i = readDoubleQuoted(src, i + 1, () => {}, inArithmetic, depth + 1);
-      } else if (c === "'") {
-        const close = src.indexOf("'", i + 1);
-        const end = close === -1 ? src.length : close;
-        if (depth < MAX_DEPTH) scanSubstitutions(src.slice(i + 1, end), inArithmetic, depth + 1);
-        i = end + 1;
-      } else {
-        if (c === "(") open += 1;
-        else if (c === ")") open -= 1;
-        i += 1;
-      }
-    }
-    if (open === 0 && src[i] === ")") {
-      commands.push(...inArithmetic);
-      return i + 1;
+function readArithmetic(src, start, open, close, depth) {
+  const commands = [];
+  let level = 1;
+  let i = start;
+  while (i < src.length && level > 0) {
+    const c = src[i];
+    if (c === "\\") {
+      i += 2;
+    } else if (opensSubstitution(src, i) && depth < MAX_DEPTH) {
+      i = readSubstitution(src, i, commands, depth + 1);
+    } else if (c === "`") {
+      i = readBackticks(src, i + 1, commands, depth);
+    } else if (c === '"' && depth < MAX_DEPTH) {
+      i = readDoubleQuoted(src, i + 1, () => {}, commands, depth + 1);
+    } else if (c === "'") {
+      const quoteEnd = src.indexOf("'", i + 1);
+      const end = quoteEnd === -1 ? src.length : quoteEnd;
+      if (depth < MAX_DEPTH) scanSubstitutions(src.slice(i + 1, end), commands, depth + 1);
+      i = end + 1;
+    } else {
+      if (c === open) level += 1;
+      else if (c === close) level -= 1;
+      i += 1;
     }
   }
-  const inner = parseSequence(src, start + 2, ")", depth + 1);
+  return { end: level === 0 ? i : -1, commands };
+}
+
+/**
+ * Read the arithmetic `((` at `start` opens, as `{ end, commands }` with the
+ * index just past its `))`, or `null` when it is not arithmetic. As in Bash,
+ * `((` opens arithmetic only when the `)` that closes its second parenthesis
+ * is followed at once by another: `$((git push) )` and `$((a); (b))` are
+ * command substitutions holding subshells.
+ */
+function readDoubleParenthesis(src, start, depth) {
+  if (src[start] !== "(" || src[start + 1] !== "(") return null;
+  const arithmetic = readArithmetic(src, start + 2, "(", ")", depth);
+  if (arithmetic.end === -1 || src[arithmetic.end] !== ")") return null;
+  return { end: arithmetic.end + 1, commands: arithmetic.commands };
+}
+
+/**
+ * Read the `$( … )`, `$(( … ))` or `$[ … ]` whose `$` is at `start`, pushing
+ * the commands it runs to `commands`; returns the index just past it.
+ */
+function readSubstitution(src, start, commands, depth) {
+  if (src[start + 1] === "[") {
+    const arithmetic = readArithmetic(src, start + 2, "[", "]", depth);
+    commands.push(...arithmetic.commands);
+    return arithmetic.end === -1 ? src.length : arithmetic.end;
+  }
+  const inner = readDoubleParenthesis(src, start + 1, depth) ?? parseSequence(src, start + 2, ")", depth + 1);
   commands.push(...inner.commands);
   return inner.end;
 }
@@ -157,7 +182,7 @@ function readDoubleQuoted(src, start, append, commands, depth) {
         append(c);
         i += 1;
       }
-    } else if (c === "$" && src[i + 1] === "(") {
+    } else if (opensSubstitution(src, i)) {
       i = readSubstitution(src, i, commands, depth);
       append(UNREAD);
     } else if (c === "`") {
@@ -174,13 +199,13 @@ function readDoubleQuoted(src, start, append, commands, depth) {
   return i + 1;
 }
 
-/** Parse the `$( … )`, `$(( … ))` and backtick substitutions in unquoted here-document text, or in text quoted inside arithmetic. */
+/** Parse the `$( … )`, `$(( … ))`, `$[ … ]` and backtick substitutions in unquoted here-document text, or in text quoted inside arithmetic. */
 function scanSubstitutions(text, commands, depth) {
   let i = 0;
   while (i < text.length) {
     if (text[i] === "\\") {
       i += 2;
-    } else if (text[i] === "$" && text[i + 1] === "(") {
+    } else if (opensSubstitution(text, i)) {
       i = readSubstitution(text, i, commands, depth);
     } else if (text[i] === "`") {
       i = readBackticks(text, i + 1, commands, depth);
@@ -318,7 +343,7 @@ function parseSequence(src, start, terminator, depth) {
     } else if (c === "`") {
       i = readBackticks(src, i + 1, commands, depth);
       append(UNREAD);
-    } else if (c === "$" && src[i + 1] === "(") {
+    } else if (opensSubstitution(src, i)) {
       i = readSubstitution(src, i, commands, depth);
       append(UNREAD);
     } else if (c === "$" && EXPANSION_START.test(src[i + 1] ?? "")) {
@@ -353,7 +378,9 @@ function parseSequence(src, start, terminator, depth) {
       while (src[i] === ";" || src[i] === "|" || src[i] === "&") i += 1;
     } else if (c === "(") {
       endCommand();
-      const inner = parseSequence(src, i + 1, ")", depth + 1);
+      // `(( … ))` and `for (( … ))` are arithmetic on the terms `$(( … ))` is.
+      const arithmetic = readDoubleParenthesis(src, i, depth);
+      const inner = arithmetic ?? parseSequence(src, i + 1, ")", depth + 1);
       commands.push(...inner.commands);
       i = inner.end;
     } else if (c === ")") {
