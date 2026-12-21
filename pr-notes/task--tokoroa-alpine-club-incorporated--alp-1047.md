@@ -82,3 +82,10 @@ conclusions:
   cash (`INV-SSOT`, unrepresentable over policed); the two PostgreSQL suites that pin it fail with the read switched
   off. Not changed: the race's `onlyTransactionIds` planner option stays (it mirrors the allocator's option of the
   same name). Item 2's owner question is filed as ALP-1050.
+- Orchestrator's lenses at head `fa3a98f6bc` (money with `INV-SSOT`, and concurrency and locks; Opus). No Blocker,
+  High or Medium. Lows fixed on this branch:
+  1. A refund task's completion read its late-capture marker before any lock. If the late-capture hold stamped the
+     marker on an open question in between, the completion took no `lock(1)` and the approval's hold-back read threw
+     (a 500). The re-read now refuses 409 ("changed while you were closing it") when the marker moved. Red first:
+     `manual-refund-task.test.ts` "refuses 409 when the late-capture marker lands between the head read and the
+     re-read" failed before the check and passes with it (the mutation check).

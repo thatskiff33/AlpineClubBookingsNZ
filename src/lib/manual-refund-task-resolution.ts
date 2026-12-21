@@ -81,6 +81,9 @@ import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { assertNoUnfinishedReopen, CLEARED_SET_ASIDE } from "@/lib/manual-refund-task-four-way-state";
 import { finishingUnfinishedReopen } from "@/lib/manual-refund-task-reopen";
 
+/** A lost claim, or (ALP-1047 review) a task whose late-capture marker moved under the completion: one sentence. */
+export const TASK_CHANGED_WHILE_CLOSING_MESSAGE = "This refund task changed while you were closing it — refresh and try again.";
+
 /**
  * B5 (#2262): close a hand-back task raised when a cash-settled booking was
  * cancelled — and, since #3030, price and close the financial-review task an
@@ -166,6 +169,7 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
     const task = await tx.manualRefundTask.findUnique({ where: { id: taskId }, select: MANUAL_REFUND_TASK_RESOLUTION_SELECT });
     if (!task) throw new ManualBookingPaymentError("Refund task not found.", 404);
     if (task.status !== ManualRefundTaskStatus.OPEN) throw new ManualBookingPaymentError("This refund task has already been closed.", 409);
+    if (task.lateCaptureApprovalIntentId !== head?.lateCaptureApprovalIntentId) throw new ManualBookingPaymentError(TASK_CHANGED_WHILE_CLOSING_MESSAGE, 409); // ALP-1047 review: the late-capture hold stamped its marker after the unlocked head read, so this run holds no lock(1) for the approval's hold-back read
     if (task.kind === ManualRefundTaskKind.EDIT_FINANCIAL_REVIEW) await lockBookingOwnerCreditLedger(bookingOwner(task.booking).memberId, tx); // INV-LOCK-002: the owner's credit key under the booking row, before any Payment row; the review's credit writes re-enter it
     assertNoUnfinishedReopen(task); // #5355 review MEDIUM 2: under the locks taken so far, before the claim
     // #3213 (`INV-PAY-051`): the DISMISS-ONLY door. Refused before the claim and
@@ -360,7 +364,7 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
       },
     });
     if (claimed.count === 0) {
-      throw new ManualBookingPaymentError("This refund task changed while you were closing it — refresh and try again.", 409);
+      throw new ManualBookingPaymentError(TASK_CHANGED_WHILE_CLOSING_MESSAGE, 409);
     }
     await recordHandBackDismissal(tx, journal, { task, dismissal: journalDismissal, actingMemberId }); // #4516 (owner, 15 Nov 2026), #5355: with the claim, so a lost claim leaves the debt
     let handBackFunding: readonly string[] = [];

@@ -330,7 +330,7 @@ vi.mock("@/lib/member-credit", () => {
   };
 });
 
-import { resolveManualRefundTask } from "@/lib/manual-refund-task-resolution";
+import { resolveManualRefundTask, TASK_CHANGED_WHILE_CLOSING_MESSAGE } from "@/lib/manual-refund-task-resolution";
 import { chooseEditReviewSettlementRoute } from "@/lib/edit-financial-review-settlement";
 import { SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE } from "@/lib/manual-refund-task-settlement-refusal";
 import { closeKeptCaptureReturn, postHandBackCloseOut, postHandBackPayment, postRefundObligation, withdrawRefundObligation } from "@/lib/member-money/doors";
@@ -3173,6 +3173,23 @@ describe("#3032 - routing a confirmed review amount through canonical settlement
       ).rejects.toMatchObject({ status: 409, message: expect.stringContaining("Refresh the page and try again") });
       expect(mocks.manualRefundTaskUpdateMany).not.toHaveBeenCalled();
     });
+  });
+
+  // ALP-1047 review (both lenses): the late-capture hold can stamp its marker on an OPEN #2700 question between the
+  // unlocked kind read and the re-read, so the completion holds no lock(1) where the approval reads the hold-back.
+  it("refuses 409 when the late-capture marker lands between the head read and the re-read, before any claim (ALP-1047)", async () => {
+    const question = {
+      id: "task-1", bookingId: "booking-1", paymentId: "payment-1", amountCents: 5000, raisedAmountCents: 5000, kind: null, occurrenceKey: null,
+      reason: deletedBookingModificationRefundReason("pi_late"), lateCaptureApprovalIntentId: null, partPaymentReviewPaymentId: null, status: ManualRefundTaskStatus.OPEN,
+      booking: { memberId: "member-1", lodgeId: "lodge-1", status: "CANCELLED", payment: { id: "payment-1", status: "PAID", xeroInvoiceId: null } },
+    };
+    mocks.manualRefundTaskFindUnique.mockResolvedValueOnce(question).mockResolvedValueOnce({ ...question, kind: ManualRefundTaskKind.DELETED_BOOKING_LATE_CAPTURE, lateCaptureApprovalIntentId: "pi_late" });
+
+    await expect(
+      resolveManualRefundTask({ taskId: "task-1", resolution: "completed", note: null, actingMemberId: "admin-1", confirmedAmountCents: null, direction: null, recordedNightPrices: null }, CLUB_FORMAT_TEST),
+    ).rejects.toMatchObject({ status: 409, message: TASK_CHANGED_WHILE_CLOSING_MESSAGE });
+    expect(mocks.executeRaw).not.toHaveBeenCalled();
+    expect(mocks.manualRefundTaskUpdateMany).not.toHaveBeenCalled();
   });
 
   // #3827 (owner decision D-3813-7, `INV-PAY-118`): an approved refund
