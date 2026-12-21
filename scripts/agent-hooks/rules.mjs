@@ -51,10 +51,7 @@
  *   (`bash $OPTIONS '…'`);
  * - shell text the splitter reads differently from Bash or env: a process
  *   substitution, which ends the command where it stands
- *   (`git push -o <(true) --force`); a `$( … )` nested more than eight
- *   deep, where reading stops for the rest of the line (inside `$(( … ))`
- *   or backticks only the deep part is lost), and a script nested that deep;
- *   a `${ … }` or `$'…'` holding a parenthesis or quote inside `$(( … ))`;
+ *   (`git push -o <(true) --force`); a `${ … }` or `$'…'` holding a parenthesis or quote inside `$(( … ))`;
  *   a substitution in single quotes in an array subscript
  *   (`a['$(…)']=1`), which Bash runs, or in a variable arithmetic
  *   evaluates; a `{name}` redirection
@@ -83,7 +80,7 @@
  * `git push origin "$BRANCH"`.
  */
 import { REPOSITORY_SLUG } from "../lib/repository.mjs";
-import { isUnreadable, isUnreadableScript, longOptionsNamed, pnpmSubcommand, simpleCommands, UNREAD } from "./shell-commands.mjs";
+import { isUnreadable, isUnreadableScript, longOptionsNamed, MAX_DEPTH, pnpmSubcommand, simpleCommands, UNREAD } from "./shell-commands.mjs";
 
 /** The `.claude/agents/` role whose push and GitHub access the hook removes. */
 export const IMPLEMENTOR_ROLE = "implementor";
@@ -624,7 +621,8 @@ export const BASH_RULES = [
     test: isUnreadableScript,
     reason:
       "The hook cannot read a script the shell fills in: a shell variable, a `$(…)` or backtick beside other text, a `$'…'` escape, " +
-      "`$\"…\"`, a glob, a brace or a leading `~` in what `eval`, a shell's `-c` (`bash -c`, `sh -c`) or `pnpm -c exec` is given. " +
+      "`$\"…\"`, a glob, a brace or a leading `~` in what `eval`, a shell's `-c` (`bash -c`, `sh -c`) or `pnpm -c exec` is given, " +
+      `nor a line whose substitutions, subshells and scripts sit more than ${MAX_DEPTH} deep inside one another. ` +
       "Write the command out directly, or single-quote the script and pass each value as an argument: " +
       "`bash -c 'ls \"$1\"' _ \"$DIR\"`.",
     source: "AGENTS.md -> Safety",
@@ -636,7 +634,7 @@ export const BASH_RULES = [
     reason:
       "The hook cannot read a backslash, backtick, `;`, `&`, `|`, `<`, `>`, `#`, a parenthesis, a shell variable, `$(…)`, a `$'…'` escape " +
       "or white space other than a space, tab or newline " +
-      "in the value of `env -S` or `--split-string`. " +
+      `in the value of \`env -S\` or \`--split-string\`, nor one more than ${MAX_DEPTH} deep inside substitutions, subshells and scripts. ` +
       "Write the command out directly.",
     source: "AGENTS.md -> Safety",
   },

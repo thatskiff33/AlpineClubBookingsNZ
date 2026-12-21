@@ -27,7 +27,8 @@
  *   `pnpm -c exec '<script>'` and `env -S '<words>'` are parsed recursively;
  * - a script `eval` or a shell's `-c` is given that the shell fills in
  *   (`eval "$x"`) cannot be read in full, so after what can be read of it
- *   the command {@link UNREADABLE_SCRIPT} is reported ({@link normalise});
+ *   the command {@link UNREADABLE_SCRIPT} is reported ({@link normalise}),
+ *   as it is for a line nested deeper than {@link MAX_DEPTH};
  * - text the shell supplies at run time is marked with {@link UNREAD}: a
  *   `$variable`, `$( … )`, backticks, arithmetic, an unquoted glob (`*`, `?`,
  *   `[`), brace (`{a,b}`) or leading `~`, and the words `xargs` appends. Inside
@@ -41,7 +42,11 @@
  * Node built-ins only; it runs before every Bash call an agent makes.
  */
 
-const MAX_DEPTH = 8;
+/**
+ * How deeply substitutions, subshells and scripts are read inside one another.
+ * A line nested deeper is refused whole ({@link TOO_DEEP}).
+ */
+export const MAX_DEPTH = 8;
 
 /**
  * Stands in a word for text the shell fills in when it runs the line, which
@@ -61,6 +66,14 @@ export function isUnreadable(word) {
  * `eval` itself is always read past, so no command a line holds looks like it.
  */
 const UNREADABLE_SCRIPT = ["eval", UNREAD];
+
+/**
+ * The raw command a parser at a depth past {@link MAX_DEPTH} reports in place
+ * of what it would have read, and {@link normalise} turns into
+ * {@link UNREADABLE_SCRIPT}: the line is refused rather than read in part.
+ * Known by identity, so no command a line holds is mistaken for it.
+ */
+const TOO_DEEP = Object.freeze([...UNREADABLE_SCRIPT]);
 
 /** Whether `words` is the {@link UNREADABLE_SCRIPT} report. */
 export function isUnreadableScript(words) {
@@ -106,7 +119,6 @@ function opensSubstitution(src, i) {
  * runs those substitutions and nothing else. Bash matches the brackets past
  * quoted text, so a quoted `))` closes nothing, but a quote is otherwise
  * literal: Bash expands a `'$(git push)'` as it does text in double quotes.
- * One nested deeper than {@link MAX_DEPTH} is matched but not read.
  */
 function readArithmetic(src, start, open, close, depth) {
   const commands = [];
@@ -116,16 +128,16 @@ function readArithmetic(src, start, open, close, depth) {
     const c = src[i];
     if (c === "\\") {
       i += 2;
-    } else if (opensSubstitution(src, i) && depth < MAX_DEPTH) {
+    } else if (opensSubstitution(src, i)) {
       i = readSubstitution(src, i, commands, depth + 1);
     } else if (c === "`") {
       i = readBackticks(src, i + 1, commands, depth);
-    } else if (c === '"' && depth < MAX_DEPTH) {
+    } else if (c === '"') {
       i = readDoubleQuoted(src, i + 1, () => {}, commands, depth + 1);
     } else if (c === "'") {
       const quoteEnd = src.indexOf("'", i + 1);
       const end = quoteEnd === -1 ? src.length : quoteEnd;
-      if (depth < MAX_DEPTH) scanSubstitutions(src.slice(i + 1, end), commands, depth + 1);
+      scanSubstitutions(src.slice(i + 1, end), commands, depth + 1);
       i = end + 1;
     } else {
       if (c === open) level += 1;
@@ -155,6 +167,10 @@ function readDoubleParenthesis(src, start, depth) {
  * the commands it runs to `commands`; returns the index just past it.
  */
 function readSubstitution(src, start, commands, depth) {
+  if (depth > MAX_DEPTH) {
+    commands.push(TOO_DEEP);
+    return src.length;
+  }
   if (src[start + 1] === "[") {
     const arithmetic = readArithmetic(src, start + 2, "[", "]", depth);
     commands.push(...arithmetic.commands);
@@ -279,7 +295,7 @@ function readHeredocDelimiter(src, start) {
  */
 function parseSequence(src, start, terminator, depth) {
   const commands = [];
-  if (depth > MAX_DEPTH) return { commands, end: src.length };
+  if (depth > MAX_DEPTH) return { commands: [TOO_DEEP], end: src.length };
   let words = [];
   let word = null;
   let redirectTarget = false;
@@ -536,7 +552,9 @@ function envSplitString(words, depth) {
     const { options, value, next } = readOption(words, i, WRAPPER_VALUED_OPTIONS.env);
     if (options.includes("-S") || options.includes("--split-string")) {
       if (ENV_SPLITS_DIFFERENTLY.test(value) || isUnreadable(value)) return UNREAD;
-      return ["env", ...parseSequence(value, 0, null, depth + 1).commands.flat(), ...words.slice(next)];
+      const split = parseSequence(value, 0, null, depth + 1).commands;
+      if (split.includes(TOO_DEEP)) return UNREAD;
+      return ["env", ...split.flat(), ...words.slice(next)];
     }
     i = next;
   }
@@ -625,6 +643,10 @@ function shellScript(words) {
  * is only those (`… | xargs sh -c`) is let through with it.
  */
 function normalise(rawWords, out, depth) {
+  if (rawWords === TOO_DEEP) {
+    out.push([...UNREADABLE_SCRIPT]);
+    return;
+  }
   let words = rawWords;
   for (;;) {
     let i = 0;
@@ -633,7 +655,7 @@ function normalise(rawWords, out, depth) {
     if (words.length === 0) return;
     const program = programName(words[0]);
     if (program === "command" && /^-[vV]/.test(words[1] ?? "")) return;
-    const split = program === "env" && depth <= MAX_DEPTH ? envSplitString(words, depth) : null;
+    const split = program === "env" ? envSplitString(words, depth) : null;
     if (split === UNREAD) {
       out.push([program, UNREAD]);
       return;

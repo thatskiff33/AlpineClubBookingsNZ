@@ -728,6 +728,11 @@ describe("a command inside shell text the splitter used to lose (ALP-1046)", () 
     }
   });
 
+  it("refuses an env -S value nested deeper than the splitter reads", () => {
+    expect(ruleFor(`${"eval ".repeat(8)}env -S true git status`)).toBe("unreadable-env-split");
+    expect(ruleFor(`${"eval ".repeat(7)}env -S true git status`)).toBeNull();
+  });
+
   it("reads a line nested as deep as the splitter reads", () => {
     expect(ruleFor("( ( ( ( ( ( ( ( true ) ) ) ) ) ) ) ); git status")).toBeNull();
     expect(ruleFor("( ( ( ( ( ( ( ( true ) ) ) ) ) ) ) ); git push -f x")).toBe("force-push");
