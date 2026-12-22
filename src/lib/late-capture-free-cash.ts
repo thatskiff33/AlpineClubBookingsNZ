@@ -40,9 +40,12 @@ export function lateCaptureAmountFitsFreeCash(
  * booking's Payment row, the order and reading of the treasurer's approval (`planLateCaptureApprovalRefund`); no new
  * key (`INV-LOCK-001`, `INV-LOCK-002`). A slice frozen over those cents is the same money asked for twice: Stripe
  * refuses whichever arrives second. The send stays outside this transaction, as every late-capture refund's does.
- * The read sees rows committed before it. The send in flight has no recovery row, so another door (an appeal, an edit
- * review, the runner's first plan) can plan onto this charge before the refund is recorded: THAT door's row is refused
- * (`C1_source_cap` or Stripe's cap) and left owed (`INV-PAY-145`), never paid twice - follow-up ALP-1054.
+ * The read sees rows committed before it. The send in flight has no recovery row; ALP-1054: once it reserves its slice,
+ * every door's hold-back (`readCardPlanHeldBack`) counts that reservation until the refund is recorded, so an appeal,
+ * an edit review or the runner's first plan plans past it. Limit: a door that plans onto this charge after this read
+ * commits and before the slice is reserved (database work only), or while a send that reserves nothing (a booking
+ * outside the journal's population) is in flight, has THAT door's row refused (`C1_source_cap` or Stripe's cap) and
+ * left owed for a person (`INV-PAY-145`). Nothing is paid twice.
  * A replay (`attemptKey`, the slice's Stripe key, already holds an open reservation: `isRefundReservationOpen`, an
  * earlier attempt claimed this slice and may have been answered by Stripe) is not re-checked, so it re-sends under
  * the same key and finishes the earlier refund. The limit: a booking outside the refund journal's population makes no

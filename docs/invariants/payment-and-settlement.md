@@ -5145,12 +5145,13 @@ One live answer per Stripe dashboard refund. Never by time and amount.
   unread. Limit: an unreserved slice (outside the
   journal's population, journal inactive) redelivered after a lost Stripe
   answer is held for a treasurer once another row owes on the charge.
-- Limit (ALP-1054): the send in flight has no recovery row, so another door
-  (appeal, edit review, the runner's first plan) can plan onto that charge
-  before it is recorded; that door's row is then refused and left owed
+- **Its reservation holds its charge** in every door's hold-back (ALP-1054).
+  Limit: a door planning there between this read and that reservation, or
+  during an unreserved send, has ITS row refused and left owed
   (`INV-PAY-145`), never paid twice.
 - Pinned by `door-card-refund-attribution-more.realdb.test.ts`,
   `late-capture-held-back-doors.realdb.test.ts`,
+  `late-capture-in-flight-hold-back.realdb.test.ts`,
   `cancellation-settled-money.test.ts`, `xero-booking-repair.test.ts`,
   `late-capture-free-cash.test.ts`,
   `late-capture-refund-hold.test.ts` and

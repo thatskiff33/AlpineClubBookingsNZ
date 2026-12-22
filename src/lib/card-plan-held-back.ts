@@ -30,11 +30,13 @@
  * here: sized past another row's owed cents, its return would leave that row
  * paid out of duplicate money with nothing owing for it, an owner decision (#5955).
  * Today the journal refuses its slice and the row is left owed for a person.
- * Limit (ALP-1054): a late-capture refund is seen from its reservation. Between
- * its free-cash check's commit and that reservation (database work only) a
- * door can still plan onto its charge, and whichever slice reserves second is
- * refused; a booking outside the journal's population reserves nothing, so
- * there Stripe's cap on the charge refuses it. Nothing is paid twice.
+ * Limit (ALP-1054): a late-capture refund is seen from its reservation. A door
+ * that plans onto its charge between the refund's free-cash check's commit and
+ * that reservation (database work only) stores a plan the journal then refuses
+ * (`C1_source_cap`), so it is that door's row that is left owed for a person
+ * (`INV-PAY-145`); a booking outside the journal's population reserves nothing,
+ * so there the window is the whole send and Stripe's cap on the charge refuses
+ * the door's slice. Nothing is paid twice.
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
 
