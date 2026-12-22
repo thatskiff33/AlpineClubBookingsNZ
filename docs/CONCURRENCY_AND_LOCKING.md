@@ -6235,7 +6235,11 @@ still owes, and past it is refused, never reopened for less. Every journal edit
 hand-back already holds its Payment row from the dispute-loss branch
 (`isDisputeLossHandBack` covers them all), so `reopenCashCeiling` takes it a
 second time (`lockPaymentForRefundedTotal`, re-entrant) before reading the
-payment afresh: kept as a defence in case that condition is ever narrowed. A
+payment afresh: kept as a defence in case that condition is ever narrowed.
+**ALP-1034:** a dismissed bank refund to re-confirm (`INV-ADDPAY-042`) is capped
+the same way. It is no journal hand-back, so it takes no booking row: the
+Payment row `reopenCashCeiling` takes after `lock(1)` is its only row lock, and
+adds no edge. A
 reopened hand-back's restored R05 reads its debtor under that booking row, so
 the reopen never adds a Payment → booking edge, and it takes the booking row
 before its audit row's
