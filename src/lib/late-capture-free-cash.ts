@@ -3,6 +3,7 @@ import { readCardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { isRefundReservationOpen } from "@/lib/member-money";
 import { lockPaymentForRefundedTotal, planCardRefundFromLedger, type RefundAllocationSlice } from "@/lib/payment-transactions";
+import { refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { prisma } from "@/lib/prisma";
 
 /** ALP-1051 (`INV-SSOT`): the capture's own charge as every late-capture free-cash read loads it for the card planner. */
@@ -52,13 +53,14 @@ export function lateCaptureAmountFitsFreeCash(
  * reservation, so its redelivery after a lost Stripe answer is checked like a first attempt and, once another row owes
  * on the charge, held for a treasurer rather than re-sent; Stripe's cap on the charge means nothing is paid twice.
  */
-export async function lateCaptureSliceFitsFreeCash(paymentId: string, slice: RefundAllocationSlice, attemptKey: string): Promise<boolean> {
+export async function lateCaptureSliceFitsFreeCash(paymentId: string, slice: RefundAllocationSlice, senderKeyPrefix: string): Promise<boolean> {
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     await lockPaymentForRefundedTotal(tx, paymentId);
-    if (await isRefundReservationOpen(tx, attemptKey)) return true;
+    if (await isRefundReservationOpen(tx, refundSliceStripeIdempotencyKey(senderKeyPrefix, slice))) return true;
     const charge = await tx.paymentTransaction.findUniqueOrThrow({ where: { id: slice.paymentTransactionId }, select: LATE_CAPTURE_CHARGE_SELECT });
-    const heldBack = await readCardPlanHeldBack(tx, paymentId);
+    // ALP-1054 review (M-F1, C-F3): this sender's own open reservations are not another door's cash.
+    const heldBack = await readCardPlanHeldBack(tx, paymentId, { ownSenderKeyPrefix: senderKeyPrefix });
     return lateCaptureAmountFitsFreeCash(charge, slice.amountCents, heldBack.byTransaction);
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }

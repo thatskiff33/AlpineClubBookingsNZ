@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { cardPlanHeldBack, cardPlanHeldBackByTransaction, unrowedReservedCentsByTransaction } from "@/lib/card-plan-held-back";
+import { cardPlanHeldBack, cardPlanHeldBackByTransaction, readCardPlanHeldBack, unrowedReservedCentsByTransaction } from "@/lib/card-plan-held-back";
 import { type CardRefundOperationRow } from "@/lib/open-card-refund-owed";
 import { planCardRefundFromLedger } from "@/lib/payment-transactions";
 import { supersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
@@ -269,5 +269,31 @@ describe("a card refund in flight with no row (ALP-1054)", () => {
     });
     // A's $200 in flight, then the plan-less $150 takes A's last $100 and $50 of B.
     expect(Object.fromEntries(held)).toEqual({ "txn-a": 30_000, "txn-b": 5_000 });
+  });
+});
+
+describe("the asking sender's own reservations (ALP-1054 review M-F1, C-F3)", () => {
+  /** A database the hold-back reader reads, holding lock(1), with these open reservations on one late capture's charge. */
+  const db = (attemptKeys: Array<[string, number]>) => ({
+    $queryRaw: async () => [{ held: true }],
+    payment: { findUnique: async () => owedPayment([], 45_000) },
+    paymentTransaction: { findMany: async () => [charge("txn-first", 40_000, 0), charge("txn-late", 5_000, 5)] },
+    memberMoneyRefundReservation: {
+      findMany: async () => attemptKeys.map(([attemptKey, amountCents]) => ({ attemptKey, paymentTransactionId: "txn-late", amountCents })),
+    },
+    paymentRecoveryOperation: { findMany: async () => [] },
+  });
+  const superseded = { byTransaction: new Map<string, number>(), totalCents: 0 };
+  const own = "late_cancel_refund_b1_pi_late";
+
+  it("MUTATION: leaves out the asking sender's own reservations, and still holds another sender's", async () => {
+    // The sender's own slice and a stale key of its own; another capture's sender whose intent id only begins the same.
+    const store = db([[`${own}_txn-late_4000`, 4_000], [`${own}_txn-late_3000`, 3_000], ["late_cancel_refund_b1_pi_late2_txn-late_1000", 1_000]]);
+    // MUTATION: drop the own-sender prefix from `readUnrowedReservedCents` and the charge is held whole (5000, capped).
+    const asked = await readCardPlanHeldBack(store as never, "pay-1", { superseded, ownSenderKeyPrefix: own });
+    expect(Object.fromEntries(asked.byTransaction)).toEqual({ "txn-late": 1_000 });
+    // Any other door counts them all, capped at what the charge still holds.
+    const other = await readCardPlanHeldBack(store as never, "pay-1", { superseded });
+    expect(Object.fromEntries(other.byTransaction)).toEqual({ "txn-late": 5_000 });
   });
 });

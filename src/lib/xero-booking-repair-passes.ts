@@ -14,7 +14,7 @@ import { NOTE_ALLOCATION_ROLE } from "@/lib/xero-note-allocation-link-roles";
 import { type SupplementaryInvoiceChargeKind } from "./xero-booking-repair-payments";
 import { releaseRepairedSupplementaryInvoiceIfAlreadyPaid } from "./xero-booking-repair-supplementary-release";
 import type { BookingXeroRepairAction, BookingXeroRepairBookingSummary, BookingXeroRepairPassReport, XeroBookingRepairActionStatus } from "./xero-booking-repair-types";
-import { LATE_CAPTURE_REPAIR_REFUND_METADATA_REASON, refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
+import { LATE_CAPTURE_REPAIR_REFUND_METADATA_REASON } from "@/lib/payment-recovery-keys";
 import type { RepairDependencies } from "./xero-booking-repair-deps";
 import { describeRefusedRepairedLateCaptureRefund, describeRepairedLateCaptureRefund, LATE_CAPTURE_REPAIR_OWED_TO_ANOTHER_REFUND_MESSAGE, madeRepairRefunds } from "@/lib/late-capture-repair-result-message";
 import { createCountMap } from "./xero-booking-repair-utils";
@@ -304,7 +304,7 @@ async function applyLateCaptureRefundRepair(
   // row owes on its capture's charge asks for that money twice: nothing goes, and a person decides. A legacy plan-less refund: any row owed on the payment.
   let owedToAnother = !slices && (await deps.readOpenCardRefundDebt(deps.prisma, paymentId)).cardRefundOwedCents > 0;
   for (const slice of slices ?? []) {
-    owedToAnother ||= slice.amountCents > 0 && !(await deps.lateCaptureSliceFitsFreeCash(paymentId, slice, refundSliceStripeIdempotencyKey(idempotencyKeyPrefix, slice)));
+    owedToAnother ||= slice.amountCents > 0 && !(await deps.lateCaptureSliceFitsFreeCash(paymentId, slice, idempotencyKeyPrefix));
   }
   if (owedToAnother) {
     action.status = "failed";

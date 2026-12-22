@@ -194,6 +194,14 @@ export function owedHeldCentsOn(heldBack: CardPlanHeldBack, onlyTransactionIds?:
 /** Parts a caller already read, used in place of a fresh read (`readCardPlanHeldBackParts`). */
 type CardPlanHeldBackSizedOn = { superseded?: CardPlanHeldBack["superseded"]; charges?: readonly CardPlanCharge[] };
 
+/**
+ * ALP-1054 review (M-F1, C-F3): the Stripe key prefix of the sender asking (`buildLateCaptureRefundStripeKeyPrefix`
+ * for the webhooks' late-capture refund and the treasurer's approval of it, which share it; the Xero repair's own).
+ * Its own reservations are not cash another door holds: the same refund, which Stripe answers once under that prefix,
+ * or a stale key of its own the reservation step releases (`SUPERSEDED_KEY`). Left out, as an open row's own are.
+ */
+type OwnSenderKeyPrefix = { ownSenderKeyPrefix?: string };
+
 /** ALP-1054: the reservations' reader names its own client, so this file reaches the journal only through it. */
 type CardPlanHeldBackDb = Pick<Prisma.TransactionClient, "payment" | "paymentTransaction" | "paymentRecoveryOperation">
   & Parameters<typeof readOpenRefundReservationsOnCharges>[0];
@@ -202,14 +210,20 @@ type CardPlanHeldBackDb = Pick<Prisma.TransactionClient, "payment" | "paymentTra
  * ALP-1054: what refunds with no open row have reserved on these charges (`unrowedReservedCentsByTransaction`), read
  * with the open card refund rows whose keys it leaves out. Under the Payment row a reservation and its release both take.
  */
-async function readUnrowedReservedCents(db: CardPlanHeldBackDb, paymentId: string, charges: readonly CardPlanCharge[]): Promise<Map<string, number>> {
+async function readUnrowedReservedCents(
+  db: CardPlanHeldBackDb,
+  paymentId: string,
+  charges: readonly CardPlanCharge[],
+  ownSenderKeyPrefix: string | undefined,
+): Promise<Map<string, number>> {
   const reservations = await readOpenRefundReservationsOnCharges(db, charges.map((charge) => charge.id));
   if (reservations.length === 0) return new Map();
   const openRows = await db.paymentRecoveryOperation.findMany({
     where: { paymentId, ...OPEN_CARD_REFUND_OPERATION_WHERE },
     select: { id: true, type: true, idempotencyKey: true, bookingId: true, stripeKeyPrefix: true },
   });
-  return unrowedReservedCentsByTransaction(reservations, openRows.map(cardRefundOperationStripeKeyPrefix));
+  const ownSender = ownSenderKeyPrefix === undefined ? [] : [ownSenderKeyPrefix];
+  return unrowedReservedCentsByTransaction(reservations, [...openRows.map(cardRefundOperationStripeKeyPrefix), ...ownSender]);
 }
 
 /**
@@ -221,7 +235,7 @@ async function readUnrowedReservedCents(db: CardPlanHeldBackDb, paymentId: strin
 async function readCardPlanHeldBackParts(
   db: CardPlanHeldBackDb,
   paymentId: string,
-  sizedOn: CardPlanHeldBackSizedOn & { planningOperationId?: string } = {},
+  sizedOn: CardPlanHeldBackSizedOn & OwnSenderKeyPrefix & { planningOperationId?: string } = {},
 ): Promise<CardPlanHeldBack> {
   const superseded = sizedOn.superseded ?? await readSupersededCaptureHeldBack(db, paymentId);
   const { payment } = await readOpenCardRefundDebt(db, paymentId);
@@ -231,7 +245,7 @@ async function readCardPlanHeldBackParts(
     select: { id: true, source: true, stripePaymentIntentId: true, status: true, amountCents: true, refundedAmountCents: true, createdAt: true, insertionSeq: true },
     orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
   });
-  const inFlightByTransaction = await readUnrowedReservedCents(db, paymentId, charges);
+  const inFlightByTransaction = await readUnrowedReservedCents(db, paymentId, charges, sizedOn.ownSenderKeyPrefix);
   return cardPlanHeldBack({ superseded, payment, charges, planningOperationId: sizedOn.planningOperationId, inFlightByTransaction });
 }
 
@@ -246,13 +260,14 @@ export async function readCardPlanHeldBack(
   tx: CardPlanHeldBackDb & Pick<Prisma.TransactionClient, "$queryRaw">,
   paymentId: string,
   /**
-   * The superseded hold-back a door read earlier in this transaction and sized its money on (the cancellation's,
-   * read before its fold). Its plan keeps that one reading, so the plan and the money it carries cannot disagree.
+   * `superseded`: the superseded hold-back a door read earlier in this transaction and sized its money on (the
+   * cancellation's, read before its fold). Its plan keeps that one reading, so the plan and the money it carries
+   * cannot disagree. `ownSenderKeyPrefix`: the asking late-capture sender's (`OwnSenderKeyPrefix`).
    */
-  superseded?: CardPlanHeldBack["superseded"],
+  sizedOn: Pick<CardPlanHeldBackSizedOn, "superseded"> & OwnSenderKeyPrefix = {},
 ): Promise<CardPlanHeldBack> {
   await assertGlobalLockHeld(tx, "readCardPlanHeldBack");
-  return readCardPlanHeldBackParts(tx, paymentId, { superseded });
+  return readCardPlanHeldBackParts(tx, paymentId, { superseded: sizedOn.superseded, ownSenderKeyPrefix: sizedOn.ownSenderKeyPrefix });
 }
 
 /**
@@ -270,7 +285,7 @@ export async function readHandBackAllocationHeldBack(
 ): Promise<CardPlanHeldBack> {
   const superseded = await readSupersededCaptureHeldBack(tx, paymentId);
   if (!isCardShortfallPart) return cardPlanHeldBack({ superseded, payment: null, charges: [] });
-  return readCardPlanHeldBack(tx, paymentId, superseded);
+  return readCardPlanHeldBack(tx, paymentId, { superseded });
 }
 
 /**

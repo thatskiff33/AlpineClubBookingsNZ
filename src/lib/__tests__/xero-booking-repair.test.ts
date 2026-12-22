@@ -8459,8 +8459,8 @@ describe("runBookingXeroRepair", () => {
     });
 
     expect(deps.lateCaptureSliceFitsFreeCash.mock.calls).toEqual([
-      ["payment_1", { paymentTransactionId: "txn_additional", amountCents: 3000 }, "late_cancel_refund_repair_booking_1_txn_additional_3000"],
-      ["payment_1", { paymentTransactionId: "txn_primary", amountCents: 10000 }, "late_cancel_refund_repair_booking_1_txn_primary_10000"],
+      ["payment_1", { paymentTransactionId: "txn_additional", amountCents: 3000 }, "late_cancel_refund_repair_booking_1"],
+      ["payment_1", { paymentTransactionId: "txn_primary", amountCents: 10000 }, "late_cancel_refund_repair_booking_1"],
     ]);
     expect(deps.refundPaymentTransactions).not.toHaveBeenCalled();
     const action = report.passes[0]!.bookings[0]!.actions.find((each) => each.type === "AUTO_REFUND_LATE_CAPTURED_PAYMENT");
