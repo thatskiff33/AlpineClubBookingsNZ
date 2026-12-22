@@ -17,7 +17,7 @@ Delivered by AID-7 (#2378). ADR-008 governs how an answer is rendered
 
 | surface | owns | why |
 |---|---|---|
-| `/admin/ai-diagnostics` | setup and status — readiness, the monthly budget | it is where you go when it is *not working* |
+| `/admin/system/ai-diagnostics` (**Admin → Help & system → AI Diagnostics**) | setup and status — readiness, the key, the monthly budget | it is where you go when it is *not working* |
 | the **Help** bubble, on any admin screen | the conversation — asking, consent, evidence, provenance | it is where you are when you have a *question* |
 
 That split is owner decision D8, and it is load-bearing rather than cosmetic: the
@@ -26,6 +26,16 @@ reviewed in ONE place instead of two that drift. It is also why the bubble shows
 readiness detail of its own — a second readiness surface is exactly the drift D8 rules
 out, so a deployment that is not ready says so through the server's own refusal copy,
 which points at the page.
+
+## Setting it up, in order
+
+The volunteer-facing walk-through is [Turning on AI Diagnostics](../guides/ai-diagnostics.md):
+the Modules tick (and the "I understand…" tick), then the setup page's status, the
+Anthropic API key card and the Monthly budget, each with what you should see, plus
+troubleshooting keyed to the on-screen wording. The order is fixed by the screens: the
+setup page is Not Found while the module is off, so the module goes first. The
+wording quoted in that guide is the code's own, and
+`src/lib/__tests__/ai-diagnostics-guide-wording.test.ts` fails when the two drift.
 
 ## Switching it on: where your data goes
 
@@ -36,16 +46,17 @@ Anthropic on the club's own account. Ticking the module adds a second tick — "
 understand…" — and Save stays disabled, with a one-line hint, until it is ticked.
 Unticking the module clears it. The tick appears only for a save that switches
 Diagnostics on: switching it off, or saving other modules while it is already on,
-asks for nothing. `/admin/ai-diagnostics` repeats the statement, without the tick,
+asks for nothing. The AI Diagnostics page repeats the statement, without the tick,
 under "Where your data goes". See the
 [deployment guide](deployment.md#provider-disclosure-and-retention).
 
 ## The route in, from a standing start
 
-1. An admin opens any admin screen. If their role and the module both allow it, the
-   Help bubble carries a third tab, **Diagnostics**, beside Ask and Page guide.
-2. On the **bookings**, **booking requests**, **waitlist** and **payments** lists,
-   each row carries a stethoscope. Pressing it makes that row the subject and opens
+1. An admin opens any admin screen, or the finance area (`/finance`). If their role
+   and the module both allow it, the Help bubble carries a third tab,
+   **Diagnostics**, beside Ask and Page guide.
+2. On the **bookings**, **booking requests**, **waitlist**, **payments** and
+   **refunds and credits** lists, each row carries a stethoscope. Pressing it makes that row the subject and opens
    the bubble on
    Diagnostics. On `/admin/members/[id]` the address already names the record, so no
    control is needed.
@@ -231,6 +242,7 @@ says where the state is produced and what the operator is told to do next.
 | 19 | stored provider evidence (#2815) | the answer loop folds `provider_check_required` onto an otherwise-clean read from a tool carrying the stored-provider disclosure (the finance pack, plus the two membership tools whose subscription fields mirror a Xero invoice); the collapsed caveat itself keys on the TOOL, so truncated and empty reads carry it too | `hasProviderCheckRequired` on the collapsed line: "provider state here is what the platform last recorded, not a live answer — confirm against Stripe or Xero's own console before acting on it". The evidence still counts as READ — the state qualifies its liveness, not its retrieval |
 | 20 | the provider rejected the stored API key | the answer loop, on the provider's auth error (reported once, as `diagnostics-answer-auth`) | a **Full Admin** gets `provider_key_rejected` — "Anthropic rejected the API key saved for Diagnostics… it may be wrong, or it may have been revoked" — with a link straight to the key card, where they save a working one. **Everyone else** gets the generic `provider_unavailable`: the route narrows the reason, because the key is a deployment credential and only a Full Admin can replace it, so naming its state to anyone else tells them something they cannot act on. Holding `support:edit` is not enough |
 | 21 | the asker's admin permissions could not be read | route gate 7, `readFreshAdminPermissionMatrix` failing | `permissions_unreadable` — "try again shortly; nothing was sent to the assistant and nothing was spent". Its own reason because it is not the provider's fault: it used to be reported as `provider_unavailable` ("the assistant could not be reached"), which sent operators to check a provider and a key that were never asked |
+| 22 | the page gives no context | the panel, when the matcher finds no registered row for the pathname (the finance dashboard, any page the registry does not list) | a note, "AI Diagnostics cannot see this page", saying it does not know what the page is showing and to ask from a page it covers. It is a note and not a refusal: the box still takes a question. It reads the same matcher the ask route runs, so it cannot disagree with the evidence |
 
 Two properties hold across the whole table:
 
@@ -275,6 +287,9 @@ What an operator needs to know about it:
   question is about the screen in front of them. This is deliberate: the server works
   out what KIND of record you mean from the page you are on, so a booking carried onto
   the payments list could only ever ask about a payment that does not exist.
+- A refund appeal on Refunds & Credits carries one too (ALP-947); it chooses the
+  appeal's **booking**. Subscriptions and Xero Sync are registered but take no record,
+  so they have no stethoscope ([why](page-context.md#the-route-registry)).
 - The approvals queue (a tab of `/admin/booking-requests`) carries the stethoscope
   too — #2812 closed what used to be a documented gap here, retargeting its dead
   registry row (which named a redirect-only address) at the real page.

@@ -948,11 +948,11 @@ Journey: Filter events, open an entry, and follow the affected record.
 
 Screen: `/admin/system/ai-diagnostics`.
 
-Shows: Access, deployment, "Where your data goes" and, to an officer with support access, the write-only "Anthropic API key" card for Diagnostics' dedicated key (Full Admin to save; others see its state only) and a "Record lookups" row: whether lookups work and when the deploy last set up the read-only database role.
+Shows: Status ("Ready to use" or "Not ready yet", with "What is still needed" as plain sentences), "Where your data goes", the write-only "Anthropic API key" card (Full Admin to save), "Monthly budget", and "Record lookups". Not Found until the module is on.
 
-Journey: Inspect diagnostic access, save the dedicated key and set a budget; the deploy sets up the database role.
+Journey: Tick the module, save the key, set a budget above zero, then ask from the Help button.
 
-[Guide](ai-diagnostics/deployment.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+[Guide: Turning on AI Diagnostics](guides/ai-diagnostics.md) · [Deployment reference](ai-diagnostics/deployment.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
 ### AI Help Assistant — ai-assistant
 

@@ -341,7 +341,7 @@ export default async function DiagnosticsPage() {
           member or payment already in front of you.
         </p>
         <p className="mt-2 text-sm text-muted-foreground">
-          On the bookings, booking requests, waitlist and payments lists, the
+          On the bookings, booking requests, waitlist, payments and refund requests lists, the
           stethoscope beside a row starts a question about that booking or
           payment. Every answer shows where its evidence came from and when it
           was read.

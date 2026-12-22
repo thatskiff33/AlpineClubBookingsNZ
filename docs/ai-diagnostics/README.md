@@ -2,11 +2,14 @@
 
 > Part of the [documentation hub](../README.md).
 
-AI Diagnostics is a **separate, admin-only** assistant that helps an operator
-understand why the *deployed* system behaves as it does. It can retrieve bounded,
-typed, permission-scoped **read-only** evidence — deployed source/docs/schema,
-typed structured page context, and the results of SELECT-only database tools — and
-explain it with citations.
+AI Diagnostics is a **separate, admin-only** assistant that lets an officer ask,
+from the Help button, why a booking, member, payment or job is in the state it is
+in. It reads the system and explains; it never changes anything. To turn it on, see
+[Turning on AI Diagnostics](../guides/ai-diagnostics.md).
+
+Underneath, it retrieves bounded, typed, permission-scoped **read-only** evidence
+— deployed source/docs/schema, typed structured page context, and the results of
+SELECT-only database tools — and explains it with citations.
 
 It is **not** an expansion of the member-facing Page help assistant
 (`/api/help/chat`). Page help is powerless by design (no tools, no data, member
@@ -154,7 +157,7 @@ repository-wide documents each one extends are linked in the right-hand column.
 | **Deployment / operator** | [`deployment.md`](deployment.md) — setup order, provisioning and rotating the SELECT-only DB role, the credential, budget/limits, and reading readiness (AID-2 #2371 / AID-5 #2374, **delivered**); the generic private deployment overlay is **delivered** through #2861 / PR #2866, and the provider disclosure through #5243; there is no retention setting — retention is arranged with the provider on the club's account (owner decision on #5243) | [`../../DEPLOYMENT.md`](../../DEPLOYMENT.md), [`adopters/upstream-contributions.md`](../adopters/upstream-contributions.md) |
 | **UX** | [`ux.md`](ux.md) — the two surfaces, the Diagnostics tab, the two consent ticks that hold for the conversation, choosing the record under investigation, the failure states, and keyboard/screen-reader/narrow-viewport behaviour (AID-7 #2378, **delivered**) | [`UX_FLOW_MAP.md`](../UX_FLOW_MAP.md) |
 | **E2E test matrix** | [`e2e-matrix.md`](e2e-matrix.md) — the security verification matrix: admission, per-tool auth, fresh revocation, consent, injection inertness across every channel, SELECT-only reads and the server_owned seam, no-mutation, secret/PII leakage, budget/rate/recovery, and the deployment artifact — each with its test files and proof tier, and the live browser/model gaps stated plainly (AID-8 #2379, **delivered**) | [`END_TO_END_TEST_MATRIX.md`](../END_TO_END_TEST_MATRIX.md) |
-| **Operator help** | Operator guidance for the Diagnostics surface (AID-7 #2378 / AID-8 #2379) | [`guides/ai-help.md`](../guides/ai-help.md) |
+| **Operator help** | [`Turning on AI Diagnostics`](../guides/ai-diagnostics.md) — the four setup screens in order, what you should see, cost per question and troubleshooting keyed to the on-screen wording (ALP-947); operator guidance for the Diagnostics surface (AID-7 #2378 / AID-8 #2379) | [`guides/ai-help.md`](../guides/ai-help.md) |
 
 ## Delivered capability: budget, metering, rate limits, and configuration (AID-2, #2371)
 
@@ -238,7 +241,9 @@ readiness/health surface stay reachable without exposing the credential):
 - The **readiness** endpoint `GET /api/admin/ai-diagnostics/readiness` is
   **exempt** from the module gate (same mechanism as the Lobby Display setup
   wizard), so an admin can see what is still missing — *module off*, *no
-  dedicated key*, *no budget* — and finish setup before enabling. It spends
+  dedicated key*, *no budget* — even while the module is off. That is a read only:
+  the page that holds the key and budget boxes answers Not Found while the module
+  is off, so setup is finished after switching the module on, not before. It spends
   nothing and exposes no secret value.
 - The operational **budget settings** route `/api/admin/ai-diagnostics/settings`
   **hard-gates** on the module flag (exactly like
@@ -246,7 +251,8 @@ readiness/health surface stay reachable without exposing the credential):
   club has opted into the product by enabling the module, and enabling it alone
   authorises no spend (fail-closed readiness gates every paid call).
 
-Route area: both `/admin/ai-diagnostics` and `/api/admin/ai-diagnostics` resolve
+Route area: both the old `/admin/ai-diagnostics` address (the page is served at
+`/admin/system/ai-diagnostics`) and `/api/admin/ai-diagnostics` resolve
 to the **`support`** admin permission area (`admin-permissions.ts`) — `view` =
 readiness/status, `edit` = budget change; the dedicated key write stays Full-Admin
 on the credentials route regardless of area level.
@@ -612,8 +618,8 @@ question-and-answer surface in the Help bubble.
 
 ### Where it lives, and a correction worth recording
 
-`/admin/ai-diagnostics`, inside the admin panel under **Monitoring & Support**,
-inheriting the ordinary admin layout and sidebar. **Asking** happens in the Help
+**Admin → Help & system → AI Diagnostics** (`/admin/system/ai-diagnostics`), inside
+the admin panel, inheriting the ordinary admin layout and sidebar. **Asking** happens in the Help
 bubble, on whichever admin screen the operator is on.
 
 An earlier revision gave Diagnostics its own `(diagnostics)` route group and a
@@ -643,7 +649,7 @@ Any admitted administrator may OPEN the page (owner decision Q6). It is delibera
 NOT a `support:view` permission: gating it would hide the "here is who can fix this"
 message from precisely the admins who need to read it.
 
-`/admin/ai-diagnostics` was previously registered under the `support` area, added in
+The old `/admin/ai-diagnostics` address was previously registered under the `support` area, added in
 anticipation of a UI that did not exist. AID-7 removes the PAGE from that list and
 keeps every `/api/admin/ai-diagnostics` route in it. Nothing is loosened: opening the
 page grants no evidence, and each tool invocation re-derives the acting admin's areas
@@ -689,7 +695,12 @@ module is off. The card has five outcomes and none of them is silence:
 | read failed | the budget could not be read — **never** a zero, because zero is a real setting that hard-offs every paid call |
 
 The server owns the number. The only client state is the text in the box while
-somebody is typing; a save re-reads rather than trusting what was typed.
+somebody is typing; a save re-reads rather than trusting what was typed, and then
+refreshes the page so the status above stops listing the budget as still needed.
+The loaded card shows **Spent this month** as "X of Y", **Questions asked**, and
+**Held for questions in flight** while any are running; its hint says zero
+switches off every paid question without touching the module. How to choose a
+figure is in [Turning on AI Diagnostics](../guides/ai-diagnostics.md#cost-per-question).
 
 ### Asking, and what the operator sees
 
@@ -701,12 +712,12 @@ follows here is the part that is a security argument rather than a screen.
 ### Naming the record (owner decision D11)
 
 The page-context registry declares a `recordKind` on the bookings, booking-requests
-(#2812), waitlist and payments lists, but a list does not say WHICH row the operator
+(#2812), waitlist, payments and refund-requests lists, but a list does not say WHICH row the operator
 means, and there is no `/admin/bookings/[id]` page in this codebase — admin rows link
 out to the member-facing `/bookings/{id}`, which is not an admin route and not in the
 registry. Only `/admin/members/[id]` names its record in the address.
 
-So each row on those four lists carries a stethoscope control that makes that row the
+So each row on those five lists carries a stethoscope control that makes that row the
 subject and opens the bubble on Diagnostics. It was chosen over a picker inside the
 panel because it adds **no new way to reach a record**: the operator picks something
 already on their screen, on a page whose own guard already checked `bookings:view` or
@@ -729,9 +740,24 @@ wired through the `admin.booking-requests` registry row — **#2812**. Its first
 registration named `/admin/booking-approvals`, a path that only `redirect()`s, so the
 row could never match a live page; the owner's 13 Aug 2026 decision retargeted it with
 **every tab** of the page in its allowlist, and the approvals queue carries the same
-per-row stethoscope as the other three list surfaces. A census now fails any registry
+per-row stethoscope as the other list surfaces. A census now fails any registry
 row whose pathname has no rendering page, so the dead-row form of this bug cannot
 ship again.
+
+**The finance lists (ALP-947).** Three more pages are registered, all gated on
+`finance`: Refunds & Credits (`admin.refund-requests`), Subscriptions
+(`admin.subscriptions`) and Xero Sync (`admin.xero`, where the operations list
+lives). Only the refund queue takes a record, and it is a **booking**, chosen with
+the stethoscope on each appeal, because an appeal names one booking. Subscriptions
+and Xero are page-only rows, on purpose: a subscription row is a member, and the
+member is the one kind with no stethoscope on a list; an operations row points at a
+local record of any model, and the server picks the record kind from the route, so
+one row cannot name one kind for a list that mixes them. A registered page-only row
+still tells the assistant which screen the officer is on. The `/finance` portal
+carries the same Help bubble and Diagnostics tab, given to the same people the ask
+route admits (a finance viewer holds an admin area), and its dashboard is not
+registered, so the panel says "AI Diagnostics cannot see this page" there and on any
+other page the registry does not list.
 
 ### The answer loop
 
@@ -791,8 +817,7 @@ to-the-second timestamp in the summary reads as precision the answer does not ha
 
 ### Discovery, and the module switch
 
-The page appears in the admin sidebar under Monitoring & Support, and in the command
-palette under Help & system.
+The page appears under Help & system, in the admin menu and in the command palette.
 It carries no flag of its own: visibility derives from the href against
 `FEATURE_ROUTE_RULES`, where the page prefix is registered under `aiDiagnostics`. So
 switching the module off removes it from both surfaces AND 404s the route, which
