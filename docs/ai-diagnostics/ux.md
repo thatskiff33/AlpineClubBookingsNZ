@@ -196,6 +196,7 @@ the control's own label:
 | a search was refused | tick "Let the assistant search for people and records" |
 | no record was chosen, so per-record tools were not offered | choose one with its button, or tick search — whichever of the two applies on that page and for that operator |
 | the operator's areas reach no diagnostics data tool | ask a Full Admin; it never suggests a tick that could not help |
+| the deployed code could not be consulted (no knowledge bundle, or one that failed verification) | "the deployed code could not be consulted, so nothing in this answer comes from it". The headline stops saying the answer is based on the deployed code, and a bundle that failed verification (as opposed to never having been provisioned) is also reported to operators by reason code |
 | records joined through search | "N records found by search joined this question" |
 
 The no-record sentence and the joined count are information, not a failure: neither
@@ -209,11 +210,11 @@ says where the state is produced and what the operator is told to do next.
 | # | state | where it comes from | what the operator gets |
 |---|---|---|---|
 | 1 | module disabled | route gate 3 + the bubble's own module-off panel | "AI Diagnostics is switched off", link to the Modules page. The route's 404 is byte-identical to the feature gate's |
-| 2 | configuration incomplete | route gate 9 (dedicated credential) | `not_configured` for a caller with `support:view` — a Full Admin adds the key on the AI Diagnostics page's Anthropic API key card. Anyone else gets the coarse `not_ready`, because the stored-credential state is itself support-only detail |
-| 3 | coarse readiness blocked | route gate 8 | `not_ready` — open the page to see what is needed |
+| 2 | configuration incomplete | route gate 9 (dedicated credential) | `not_configured` for a caller with `support:view` — a Full Admin adds the key on the AI Diagnostics page's Anthropic API key card, and the refusal carries a link straight to that card. Anyone else gets the coarse `not_ready`, because the stored-credential state is itself support-only detail |
+| 3 | coarse readiness blocked | route gate 8 | `not_ready` — open the page to see what is needed; asks for a Full Admin to finish the setup (the key is theirs alone to save), with a link to the page |
 | 4 | detailed readiness permission denied | `readinessForAdmin` | the coarse tier plus "who can resolve this" — never a blocker list with fields blanked |
 | 5 | missing / under-provisioned database evidence | evidence state `record_lookups_unavailable` | the one sentence for why record lookups are unavailable, and that the next deploy repairs the read-only database role. The question is still answered from everything else |
-| 6 | budget exhausted / reservation refused | `reserveDiagnosticsBudget` | `budget_exhausted`, and the input disables for the rest of the session |
+| 6 | budget exhausted / reservation refused | `reserveDiagnosticsBudget` | `budget_exhausted`, with a link to the budget section of the AI Diagnostics page, and the input disables for the rest of the session |
 | 7 | rate limit | route gate 2, before the body is read | wait a minute or two. The per-admin limiter's 429 gets the client's own copy of that sentence (a 429 carries no diagnostics body); the global backstop's `rate_limited` is server copy. Never "check your connection" |
 | 8 | tool-loop limit | the loop's round ceiling | `round_limit_reached` — ask about one booking, member or payment at a time |
 | 9 | circuit breaker | route gate 6 (metering) | `metering_unavailable` — it cannot record what it spends, so it will not spend |
@@ -228,6 +229,8 @@ says where the state is produced and what the operator is told to do next.
 | 17 | session expired / access changed mid-conversation | the client, on a 401/403 | "your session no longer allows this — sign in again". Never rendered as a network fault |
 | 18 | transport failure | the client, when no response arrives at all | "check your connection" — the one state where that sentence is true |
 | 19 | stored provider evidence (#2815) | the answer loop folds `provider_check_required` onto an otherwise-clean read from a tool carrying the stored-provider disclosure (the finance pack, plus the two membership tools whose subscription fields mirror a Xero invoice); the collapsed caveat itself keys on the TOOL, so truncated and empty reads carry it too | `hasProviderCheckRequired` on the collapsed line: "provider state here is what the platform last recorded, not a live answer — confirm against Stripe or Xero's own console before acting on it". The evidence still counts as READ — the state qualifies its liveness, not its retrieval |
+| 20 | the provider rejected the stored API key | the answer loop, on the provider's auth error (reported once, as `diagnostics-answer-auth`) | a **Full Admin** gets `provider_key_rejected` — "Anthropic rejected the API key saved for Diagnostics… it may be wrong, or it may have been revoked" — with a link straight to the key card, where they save a working one. **Everyone else** gets the generic `provider_unavailable`: the route narrows the reason, because the key is a deployment credential and only a Full Admin can replace it, so naming its state to anyone else tells them something they cannot act on. Holding `support:edit` is not enough |
+| 21 | the asker's admin permissions could not be read | route gate 7, `readFreshAdminPermissionMatrix` failing | `permissions_unreadable` — "try again shortly; nothing was sent to the assistant and nothing was spent". Its own reason because it is not the provider's fault: it used to be reported as `provider_unavailable` ("the assistant could not be reached"), which sent operators to check a provider and a key that were never asked |
 
 Two properties hold across the whole table:
 
