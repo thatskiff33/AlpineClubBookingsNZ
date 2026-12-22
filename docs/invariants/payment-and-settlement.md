@@ -5125,7 +5125,7 @@ One live answer per Stripe dashboard refund. Never by time and amount.
   Its snapshot names the refunded intent (`paymentIntentId`);
   `isCaptureDecidedByCancellation` reads it for that capture alone, for the
   webhook and the Xero repair's late-capture finding (ALP-1053). Any other
-  capture, such as a saved-card charge, is a late capture. A pre-ALP-1051
+  capture, such as a saved-card charge, is undecided by it. A pre-ALP-1051
   snapshot names no intent and decides the whole booking.
 - **A late capture's automatic refund leaves cash another refund owes.**
   Before either webhook handler sends it (`refundLateCaptureFromOwnCharge`),

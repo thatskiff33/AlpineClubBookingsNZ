@@ -2159,7 +2159,7 @@ export function classifyBookingContext(
         bookingId: booking.id,
         type: "AUTO_REFUND_LATE_CAPTURED_PAYMENT",
         description:
-          "Refund the remaining captured Stripe amount on a cancelled booking with no recorded cancellation-refund decision. Verify first whether this is a genuine late capture (refund it) or a deliberate 0%-tier policy retention (leave it) — never auto-applied (#1491).",
+          "Refund the remaining captured Stripe amount on a cancelled booking with no recorded cancellation-refund decision for that capture. Verify first whether this is a genuine late capture (refund it) or a deliberate 0%-tier policy retention (leave it) — never auto-applied (#1491).",
         safeToAutoApply: false,
         payload: {
           bookingId: booking.id,
@@ -2173,7 +2173,7 @@ export function classifyBookingContext(
         code: "LATE_CAPTURE_AFTER_CANCELLATION",
         severity: "critical",
         summary:
-          "Captured value remains on a cancelled booking with no recorded cancellation-refund decision (late capture or 0%-tier retention).",
+          "Captured value remains on a cancelled booking with no recorded cancellation-refund decision for that capture (late capture or 0%-tier retention).",
         safeToAutoApply: false,
         details: {
           paymentId: payment.id,
