@@ -106,7 +106,7 @@ const REVIEWED: Record<string, Classification> = {
  * Payment row and its ledger credit; a PAID booking with no row and no credit
  * would read as owing its whole worth, and the narrative would ask a member
  * whose booking says paid for the balance. No writer leaves that shape: each
- * PAID-reaching entry in REVIEWED (POSTS, any value but CANCELLED) names here
+ * PAID-reaching entry in REVIEWED (`paidReachingEntries`) names here
  * the call that writes or already holds the booking's Payment row, held per
  * write in the write's own function exactly as the post is. `<model>.<method>`
  * is a Prisma delegate call on the payment (`tx.payment.upsert`); a bare name
@@ -543,10 +543,24 @@ function census(): {
   };
 }
 
-/** REVIEWED entries that can make a booking PAID: every POSTS entry whose value is not CANCELLED alone. */
+/** The status values a site's value names: `PAID`, or the `{…}` set of a computed, payload or spread site. */
+const siteValueStatuses = (value: string): string[] => {
+  const set = /\{([^}]*)\}$/.exec(value);
+  return set ? (set[1] ?? "").split(",") : [value];
+};
+
+/**
+ * REVIEWED entries that can make a booking PAID, whatever their kind: any whose
+ * value names PAID (so a PAID writer classified NOT_A_SALE is still held to its
+ * row), and any POSTS entry that is not a cancellation, a confirmation whose
+ * computed status the scan cannot read (`{?}`).
+ */
 const paidReachingEntries = () =>
   Object.entries(REVIEWED)
-    .filter(([site, classification]) => classification.kind === "POSTS" && site.split("|")[1] !== "CANCELLED")
+    .filter(([site, classification]) => {
+      const value = site.split("|")[1] ?? "";
+      return siteValueStatuses(value).includes("PAID") || (classification.kind === "POSTS" && value !== "CANCELLED");
+    })
     .map(([site]) => site);
 
 describe("every booking PAID/CANCELLED writer is classified (#4628)", () => {
