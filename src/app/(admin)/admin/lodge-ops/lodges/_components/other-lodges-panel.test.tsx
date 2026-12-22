@@ -900,6 +900,22 @@ describe("Other lodges: hiding a lodge the central server does not list (triyder
     await waitFor(() => expect(document.activeElement?.textContent).toBe("Other lodges"));
   });
 
+  it.each([
+    ["a worded 403 keeps its own sentence", 403, { error: "Hiding is switched off for this club." }, /Hiding is switched off/],
+    ["a bare 403 shows the shared reason, never the raw word", 403, { error: "Forbidden" }, /cannot make changes/i],
+    ["an HTML 502 shows the screen's own sentence", 502, null, /Failed to hide the lodge/],
+  ])("hide: %s (#5347)", async (_label, status, body, expected) => {
+    stubFetch(
+      { ...oneOwned(), otherLodges: [lodge(), theirs({ notOnCentralServer: { bookings: 0, bookingRequests: 0 } })] },
+      () => ({ ok: false, status, json: async () => (body === null ? Promise.reject(new SyntaxError("not json")) : body) }),
+    );
+    await renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: "Hide Ruapehu Hut" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: /^hide$/i }));
+    const refusal = await screen.findByText(expected);
+    expect(refusal.textContent).not.toBe("Forbidden");
+  });
+
   it("sends nothing when the administrator cancels", async () => {
     stubFetch({ ...oneOwned(), otherLodges: [lodge(), theirs({ notOnCentralServer: { bookings: 0, bookingRequests: 0 } })] });
     await renderPanel();
