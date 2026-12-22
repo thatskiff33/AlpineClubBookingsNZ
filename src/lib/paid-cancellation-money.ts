@@ -24,15 +24,33 @@ import {
 } from "@/lib/cancellation";
 import { cancellationKeptCents } from "@/lib/cancellation-kept";
 import type { CancelRefundMethod } from "@/lib/cancel-refund-method";
+import { cardPlanHeldBackCents, type CardPlanHeldBack } from "@/lib/card-plan-held-back";
 
 // The kept formula lives in a Prisma-free module (#3854) so the census can use
 // it; re-exported here for readers already holding this module.
 export { cancellationKeptCents };
 
+/**
+ * ALP-1048 (`INV-PAY-117`, `INV-PAY-150`): the payment's cash a paid cancellation counts as not its own, beside the
+ * open edit hand-backs: what its card plan leaves alone (`cardPlanHeldBackCents`), a live superseded capture's (#4866),
+ * the card refunds open recovery rows from another door still owe, and (ALP-1054) refunds with no row have reserved.
+ * None of it has moved `refundedAmountCents`, yet none of it is the cancellation's to refund, by card, credit or
+ * hand-back. The claim and its preview both net it from the one reading (`readCardPlanHeldBack`,
+ * `readCardPlanHeldBackAsAdvice`), each cent once.
+ *
+ * A joiner's booking the organiser paid by card (`organiserCard`) nets the superseded hold-back alone: its base already
+ * counts every child refund owed as handed back (`organiserChildCommittedRefundCents`), so its owed cash would count
+ * twice. Pure.
+ */
+export function cancelCashHeldBackCents(heldBack: CardPlanHeldBack, { organiserCard }: { organiserCard: boolean }): number {
+  return organiserCard ? heldBack.superseded.totalCents : cardPlanHeldBackCents(heldBack);
+}
+
 export type PaidCancellationMoney = {
   /**
-   * Money taken for the booking, net of earlier refunds and of edit refunds
-   * already promised back by hand (`amountCents - refundedAmountCents -
+   * Money taken for the booking, net of earlier refunds, of edit refunds
+   * already promised back by hand and (ALP-1048) of the cash the card plan
+   * leaves alone (`amountCents - refundedAmountCents -
    * openNonCancellationHandBackCents`, `INV-PAY-117`).
    */
   paidAmountCents: number;
@@ -93,7 +111,8 @@ export function paidCancellationMoney({
   /**
    * The payment's open edit refund hand-backs (`openNonCancellationHandBackCents`,
    * #3827 `INV-PAY-117`), read under the cancel's locks: cash promised back on an
-   * earlier edit that this cancellation must not refund or credit a second time.
+   * earlier edit that this cancellation must not refund or credit a second time;
+   * at the claim and its preview also `cancelCashHeldBackCents` (ALP-1048).
    */
   openNonCancellationHandBackCents: number;
   finalPriceCents: number;

@@ -1567,6 +1567,10 @@ short).
     (`sizeCancelCardShortfall`). Asked only behind the cancel's own gate
     (`cancelRaisesCardShortfall`): the card branch, not forced to account
     credit or to the organiser's card.
+  - **The refund quoted is the cancel's** (ALP-1048): sized past the same
+    hold-back reading (`cancelCashHeldBackCents`) the card line is planned on,
+    read once (`readCancelPreviewCardPlan`) with the larger refunded figure,
+    so a card refund in flight from another door is never quoted.
   - **The preview writes nothing.** A GET that backfilled ledger rows could
     collide with the cancel's own backfill on the unique intent id. Its reads
     are one read-only `RepeatableRead` snapshot, with no lock and no provider
@@ -1574,8 +1578,9 @@ short).
   - Advisory, like the rest of the preview: the cancel re-plans under its
     locks, so the two differ only if the payment's records move in between.
   - Proven by `cancel-card-refund-shortfall-preview.test.ts`, the route's
-    `card-refund-shortfall.test.ts`, `cancel-booking-button.test.tsx` and
-    `cancel-card-refund-shortfall.realdb.test.ts`.
+    `card-refund-shortfall.test.ts`, `cancel-booking-button.test.tsx`,
+    `cancel-card-refund-shortfall.realdb.test.ts` and
+    `door-card-refund-attribution-more.realdb.test.ts`.
 
 ## INV-PAY-132
 
@@ -2742,10 +2747,9 @@ _Legacy: settles tasks raised before #4317._
   task** (#3827; owner decision D-3813-6, #3492). When a batch modify, date
   change, guest removal or acceptance re-price lowers a booking paid outside
   Stripe (internet banking, cash, `INV-PAY-160`'s card) and the reduction goes
-  back as money, not credit, the
-  edit raises a `ManualRefundTask` in its transaction and locks, no
-  provider call. `raiseEditRefundHandBackIfOwed`
-  (`edit-refund-hand-back.ts`) is the one writer and
+  back as money, the edit raises a `ManualRefundTask` in its transaction,
+  under its locks, no provider call. `raiseEditRefundHandBackIfOwed` is the
+  one writer and
   `editRefundGoesBackByHand` the one test. A guest add raises none.
   - **One task per edit**: occurrence key
     `edit-refund-hand-back:<BookingModification id>`, unique,
@@ -2754,22 +2758,24 @@ _Legacy: settles tasks raised before #4317._
   - **Kind `CANCELLED_BOOKING_HAND_BACK`, marked by that key**, reused so
     older versions read it as a hand-back.
     `isEditRefundHandBackTask` and `NOT_NON_CANCELLATION_HAND_BACK_WHERE`
-    are the one spelling; readers
-    selecting a cancellation's hand-backs by kind spread the exclusion
-    (`edit-refund-hand-back-readers-census.test.ts`).
+    are the one spelling; kind-based cancellation hand-back readers spread
+    the exclusion (`edit-refund-hand-back-readers-census.test.ts`).
   - **The amount is the edit's refund, fixed at raise.** Completing it writes
     the refund allocation, bank-refund ledger line and a `REFUNDED` event
-    marked `edit_refund_hand_back_completed`, which the narrative never reads
-    as a cancellation's. It queues NO Xero document: the edit's credit note stands.
+    marked `edit_refund_hand_back_completed`, never read as a cancellation's.
+    It queues NO Xero document: the edit's credit note stands.
   - **Promised cash is not refundable twice.** Until it closes, later edits,
     acceptances and paid cancels size refunds off captured cash less open
     tasks, `INV-PAY-118`'s too (`refundableCashNetOfOpenHandBacks`); edits
-    less owed card refunds (`refundableCashForModification`, ALP-1035), as a
-    by-hand review and reopened edit or `bank-refund-void:` hand-back do
-    under the Payment row (`editHandBackCashCeiling`, ALP-1004), refused past
-    it. Completing one, or approving an appeal, takes `lock(1)`. Once
-    cancelled it is only paid (`INV-PAY-175`). It, or a `bank-refund-void:`
-    one, reopens only if dismissed after the cancel (#5197, ALP-1055).
+    (ALP-1035) and paid cancels (ALP-1048) less card refunds owed, or reserved
+    without a row (`cardPlanHeldBackCents`, ALP-1054), an organiser-card joiner's
+    only the superseded hold-back. By-hand reviews, reopened edits and
+    `bank-refund-void:` hand-backs are refused past `editHandBackCashCeiling`
+    under the Payment row (ALP-1004).
+    Completing one, or approving an appeal, takes `lock(1)`. Once cancelled
+    it is only paid (`INV-PAY-175`): the cancel counted it. It, or a
+    `bank-refund-void:` one, reopens only if dismissed after the cancel
+    (#5197, ALP-1055).
   - **The member is told the club WILL refund by bank transfer**, never that a
     refund "has been processed" (`bookingModifiedRefundSentence`).
   - **Owed, not kept** (#3372): Net Collected subtracts an open one;
@@ -4178,16 +4184,16 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
   takes it. An empty reading changes no slice, amount or Stripe key. A stored plan
   is never rewritten. A missing plan the hold-back or a bank charge would shrink,
   against recorded refunds alone, keeps the debt.
-- **Card plans and edit sizing also skip cash open card refunds owe**
-  (ALP-1033, ALP-1047, ALP-1035, `readCardPlanHeldBack`), bar a duplicate
-  capture's (#5955). Caps keep the superseded figure; short
+- **Card plans, edit and cancel sizing skip cash open card refunds owe**
+  (ALP-1033, ALP-1047, ALP-1035, ALP-1048, `readCardPlanHeldBack`), bar a
+  duplicate capture's (#5955). Caps keep the superseded figure; short
   edit-review and late-capture plans refuse.
 - **Doors:** cancellation and its preview; an edit's own-card plan and an edit
   review's; a refund request, its cap and advisory ceilings; a
   capacity race's plan, on its own capture (shortfall: a task);
   booking-change credit; a plan-less recovery row's first plan; a manual
   hand-back, its card-shortfall check; "Paid another way" on another dead card
-  refund (closing the superseded refund itself uses its charge); primary
+  refund (closing the superseded refund uses its charge); primary
   handler's late-capture refund (`INV-PAY-178`).
 - **Group cancellation cannot reach one:** it writes an organiser-settled
   child mirror's bank receipts; the webhook refunds its late capture.

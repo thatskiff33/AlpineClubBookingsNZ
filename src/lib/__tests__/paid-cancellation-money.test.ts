@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 
 import { cancelRefundableBaseCents } from "@/lib/booking-payment-state";
-import { paidCancellationMoney } from "@/lib/paid-cancellation-money";
+import { cancelCashHeldBackCents, paidCancellationMoney } from "@/lib/paid-cancellation-money";
 import {
   calculateAppliedCreditRestore,
   calculateRefundAmount,
@@ -107,5 +107,42 @@ describe("paidCancellationMoney", () => {
   it("predicts the restore's own cap at the applied rows, and no restore without a member ledger", () => {
     expect(money({ amountCents: 15_000, creditAppliedCents: 5_000, appliedCreditCents: 1_000, finalPriceCents: 20_000 }).result.creditRestoredCents).toBe(1_000);
     expect(money({ amountCents: 15_000, creditAppliedCents: 5_000, finalPriceCents: 20_000, restoresToMemberLedger: false }).result.creditRestoredCents).toBe(0);
+  });
+});
+
+// ALP-1048 (`INV-PAY-117`, `INV-PAY-150`): the payment's cash a cancellation counts as not its own, beside the open
+// edit hand-backs: what its card plan leaves alone. The claim and its preview both net it; the realdb proof is
+// `door-card-refund-attribution-more.realdb.test.ts`.
+describe("cancelCashHeldBackCents (ALP-1048)", () => {
+  const heldBack = { superseded: { byTransaction: new Map([["txn-a", 2_000]]), totalCents: 2_000 }, byTransaction: new Map([["txn-a", 2_000], ["txn-b", 5_000]]), owedHeldCents: 5_000 };
+
+  it("nets the superseded hold-back and the card refunds open rows still owe", () => {
+    // MUTATION: net the superseded total alone and this reads 2_000.
+    expect(cancelCashHeldBackCents(heldBack, { organiserCard: false })).toBe(7_000);
+  });
+
+  it("an organiser-paid joiner nets the superseded hold-back alone: its base already counts every child refund owed", () => {
+    // MUTATION: net the owed cash here too and this reads 7_000, the joiner's owed refund counted twice.
+    expect(cancelCashHeldBackCents(heldBack, { organiserCard: true })).toBe(2_000);
+  });
+
+  it("a $200.00 payment with $50.00 owed by another door's card refund tiers $150.00, never the cash in flight", () => {
+    const payment = { amountCents: 20_000, refundedAmountCents: 0, changeFeeCents: 0, creditAppliedCents: 0 };
+    const owed = { superseded: { byTransaction: new Map<string, number>(), totalCents: 0 }, byTransaction: new Map([["txn-a", 5_000]]), owedHeldCents: 5_000 };
+    const result = paidCancellationMoney({
+      payment,
+      openNonCancellationHandBackCents: cancelCashHeldBackCents(owed, { organiserCard: false }),
+      finalPriceCents: 20_000,
+      appliedCreditCents: 0,
+      restoresToMemberLedger: true,
+      capAppliedCredit: false,
+      days: 10,
+      policy: [{ daysBeforeStay: 0, refundPercentage: 100, fixedFeeCents: 0 }],
+      refundMethod: "card",
+    });
+    expect(result.refundableBaseCents).toBe(15_000);
+    expect(result.refundAmountCents).toBe(15_000);
+    // The owed $50.00 is the other door's to send, never retained by the club.
+    expect(result.retainedAmountCents).toBe(0);
   });
 });

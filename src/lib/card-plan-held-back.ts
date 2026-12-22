@@ -188,6 +188,16 @@ export function cardPlanHeldBack(input: {
 }
 
 /**
+ * ALP-1035, ALP-1048 (`INV-PAY-117`, `INV-PAY-150`): the cents of the payment a door's money basis leaves alone, the
+ * superseded hold-back and what open card refund rows owe (and refunds with no row have reserved), each cent once: the
+ * merged per-charge figure, so a superseded capture's own refund row is held as the hold-back, never again as owed
+ * (ALP-1036's answer). The edit's refundable cash and a cancellation's refundable base both net it. Pure.
+ */
+export function cardPlanHeldBackCents(heldBack: CardPlanHeldBack): number {
+  return heldBack.superseded.totalCents + heldBack.owedHeldCents;
+}
+
+/**
  * ALP-1047 review: the hold-back with the superseded part released, so only the cash open card refund rows owe, and
  * (ALP-1054) refunds with no row have reserved, is held.
  * A door asks it whether that cash alone stands in its way, to name the cause of a refusal (the late capture's

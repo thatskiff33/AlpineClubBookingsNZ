@@ -506,7 +506,9 @@ into `refundedAmountCents`.
 The paid-path twin of that rule: cancellation of a booking with a captured
 payment computes its refundable base as
 `min(amountCents − refundedAmountCents, finalPrice + changeFee) − changeFee`,
-never from the raw Payment mirror alone. Prior reductions can leave the mirror
+never from the raw Payment mirror alone. The paid figure is also net of open
+edit hand-backs and of the cash the card plan leaves alone, a live superseded
+capture's and card refunds still owed (`INV-PAY-117`, `INV-PAY-150`). Prior reductions can leave the mirror
 stale (an Internet Banking invoice paid at its reduced amount, or a
 penalty-window retention), and an uncapped base pays out more than the booking
 is worth. The cancel preview applies the same cap so the member is never

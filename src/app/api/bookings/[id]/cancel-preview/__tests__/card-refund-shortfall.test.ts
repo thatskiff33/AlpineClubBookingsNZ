@@ -6,7 +6,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * whose other $60.00 came by bank transfer - and the rest by part, from the
  * preview's own card-tier refund. Where the card carries it all, or the cancel
  * would not refund to the member's card at all, it says nothing more. The
- * payment and its ledger are read in one read-only `RepeatableRead` snapshot.
+ * payment and its ledger are read in one read-only `RepeatableRead` snapshot,
+ * whose refunded figure the route takes where it is the larger (ALP-1048).
  * `cancel-card-refund-shortfall.realdb.test.ts` runs the same sizing beside the
  * real cancel.
  */
@@ -156,7 +157,46 @@ describe("the cancel preview's card line (#4119)", () => {
   ])("does not plan a card refund for $why", async ({ payment }) => {
     seed(payment, [CARD, BANK]);
     expect(await preview()).not.toHaveProperty("cardShortfall");
-    expect(mocks.paymentFindUnique).not.toHaveBeenCalled();
-    expect(mocks.transaction).not.toHaveBeenCalled();
+    // ALP-1048: the one snapshot still reads what the cancel's money is sized past, and nothing more.
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
+  });
+
+  // ALP-1048 (`INV-PAY-117`, `INV-PAY-131`): a $50.00 card refund another door raised is still owed out of the $140.00
+  // card charge. The cancel sizes its refund past it, so the preview quotes $150.00 (all of the $200.00 but that $50.00),
+  // $90.00 by card and the $60.00 bank-paid rest by bank transfer, from the one snapshot.
+  it("ALP-1048: quotes the refund past a card refund still owed by another door, and plans the card line beside it", async () => {
+    seed({}, [CARD, BANK]);
+    const owed = {
+      id: "op-edit", type: "REFUND_BOOKING_MODIFICATION", status: "PENDING", idempotencyKey: "booking_mod_refund_booking-1_1", amountCents: 5_000,
+      allocationPlan: [{ paymentTransactionId: CARD.id, amountCents: 5_000 }], paymentTransactionId: null, createdAt: new Date("2026-06-01T00:00:00.000Z"), succeededAt: null,
+    };
+    mocks.paymentFindUnique.mockImplementation(async () => ({ ...(await mocks.bookingFindUnique()).payment, transactions: [CARD, BANK], recoveryOperations: [owed], refunds: [] }));
+    expect(await preview()).toMatchObject({ refundAmountCents: 15_000, cardShortfall: { cardCents: 9_000, bankCents: 6_000, checkCents: 0 } });
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
+  });
+
+  // ALP-1048 (review): that $50.00 refund is made and recorded after the route read the payment and before its
+  // snapshot. The snapshot sees no row owing it and the charge and payment $50.00 refunded; the route takes the
+  // snapshot's larger refunded figure, so it still quotes $150.00, not the whole $200.00.
+  // MUTATION: size the preview on the route's own earlier refunded read and it quotes $200.00.
+  it("ALP-1048: a refund recorded between the route's read and its snapshot is counted once, not missed", async () => {
+    seed({}, [CARD, BANK]);
+    const refundedCard = { ...CARD, refundedAmountCents: 5_000 };
+    mocks.paymentFindUnique.mockImplementation(async () => ({
+      ...(await mocks.bookingFindUnique()).payment, status: "PARTIALLY_REFUNDED", refundedAmountCents: 5_000, transactions: [refundedCard, BANK], recoveryOperations: [], refunds: [],
+    }));
+    mocks.paymentTransactionFindMany.mockResolvedValue([refundedCard, BANK]);
+    expect(await preview()).toMatchObject({ refundAmountCents: 15_000, cardShortfall: { cardCents: 9_000, bankCents: 6_000, checkCents: 0 } });
+  });
+
+  // ALP-1048 (review): the other way round. The route's read already holds the $50.00 refund and its snapshot reads
+  // a lower refunded figure; the route keeps its own larger one, so it still quotes $150.00, not the whole $200.00.
+  // MUTATION: size the preview on the snapshot's refunded figure alone and it quotes $200.00.
+  it("ALP-1048: keeps the route's own larger refunded figure when its snapshot reads less", async () => {
+    seed({ status: "PARTIALLY_REFUNDED", refundedAmountCents: 5_000 }, [CARD, BANK]);
+    mocks.paymentFindUnique.mockImplementation(async () => ({
+      ...(await mocks.bookingFindUnique()).payment, status: "SUCCEEDED", refundedAmountCents: 0, transactions: [CARD, BANK], recoveryOperations: [], refunds: [],
+    }));
+    expect(await preview()).toMatchObject({ refundAmountCents: 15_000 });
   });
 });

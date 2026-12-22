@@ -67,8 +67,12 @@ type NamedSliceDoor = { file: string; fn: string } & (
 /**
  * ALP-1051: a function that reads the card plan's hold-back on its caller's behalf, so a door calling it reads owed cash.
  * Each is checked below to read the hold-back itself (`CARD_PLAN_HELD_BACK_READERS`), so the claim follows the call.
+ * ALP-1048: the paid cancellation's claim reads it in its money freeze, which hands the reading to the claim's card plan.
  */
-const HELD_BACK_READING_HELPERS = [{ file: "src/lib/late-capture-free-cash.ts", fn: "lateCaptureSliceFitsFreeCash" }] as const;
+const HELD_BACK_READING_HELPERS = [
+  { file: "src/lib/late-capture-free-cash.ts", fn: "lateCaptureSliceFitsFreeCash" },
+  { file: "src/lib/booking-cancel.ts", fn: "freezePaidCancellationMoney" },
+] as const;
 const callsHeldBackReadingHelper = (text: string) => HELD_BACK_READING_HELPERS.some(({ fn }) => new RegExp(`\\b${fn}\\s*\\(`).test(text));
 const NAMED_SLICE_DOORS: NamedSliceDoor[] = [
   { file: "src/lib/late-capture-refund-approval.ts", fn: "planLateCaptureApprovalRefund", readsOwedCash: true },
