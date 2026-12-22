@@ -15,7 +15,7 @@ import { isAuditCategory, type AuditCategory } from "./audit-categories";
 import { getClientIp } from "./rate-limit-http";
 import type { AuditRetentionClass } from "@/lib/audit-retention-classes";
 import { containsHtmlTag } from "@/lib/html-tag-scan";
-import { isInsideUuidShape } from "@/lib/uuid-shape";
+import { isDigitRunInsideUuid } from "@/lib/uuid-shape";
 import { isDietaryKeyName } from "@/lib/member-dietary-field";
 import {
   resolveDeclaredMemberText,
@@ -398,9 +398,7 @@ function isLikelyPaymentCardNumber(value: string): boolean {
     let digit = Number(digits[index]);
     if (shouldDouble) {
       digit *= 2;
-      if (digit > 9) {
-        digit -= 9;
-      }
+      if (digit > 9) digit -= 9;
     }
     sum += digit;
     shouldDouble = !shouldDouble;
@@ -411,19 +409,12 @@ function isLikelyPaymentCardNumber(value: string): boolean {
 
 function redactSensitiveText(value: string): string {
   return value
-    .replace(SENSITIVE_TEXT_KEY_VALUE_PATTERN, (_match, key: string) => {
-      return `${key}=${REDACTED}`;
-    })
-    .replace(
-      PAYMENT_CARD_NUMBER_PATTERN,
-      (candidate: string, offset: number, text: string) => {
-        // A UUID whose last two segments are all digits can pass Luhn: its id
-        // is kept whole, so the audit row still names what it describes (#5969).
-        // The pattern can take one trailing space or hyphen past the digits.
-        const digitsLength = candidate.replace(/[ -]$/, "").length;
-        if (isInsideUuidShape(text, offset, digitsLength)) return candidate;
-        return isLikelyPaymentCardNumber(candidate) ? REDACTED_CARD : candidate;
-      }
+    .replace(SENSITIVE_TEXT_KEY_VALUE_PATTERN, (_match, key: string) => `${key}=${REDACTED}`)
+    .replace(PAYMENT_CARD_NUMBER_PATTERN, (candidate: string, offset: number, text: string) =>
+      // A UUID's all-digit tail can pass Luhn: the id is kept whole (#5969).
+      isLikelyPaymentCardNumber(candidate) && !isDigitRunInsideUuid(text, offset, candidate)
+        ? REDACTED_CARD
+        : candidate
     );
 }
 
