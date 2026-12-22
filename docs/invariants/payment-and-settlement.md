@@ -2743,9 +2743,9 @@ _Legacy: settles tasks raised before #4317._
   change, guest removal or acceptance re-price lowers a booking paid outside
   Stripe (internet banking, cash, `INV-PAY-160`'s card) and the reduction goes
   back as money, not credit, the
-  edit raises a `ManualRefundTask` in its transaction, under its locks, no
+  edit raises a `ManualRefundTask` in its transaction and locks, no
   provider call. `raiseEditRefundHandBackIfOwed`
-  (`src/lib/edit-refund-hand-back.ts`) is the one writer and
+  (`edit-refund-hand-back.ts`) is the one writer and
   `editRefundGoesBackByHand` the one test. A guest add raises none.
   - **One task per edit**: occurrence key
     `edit-refund-hand-back:<BookingModification id>`, unique,
@@ -2754,7 +2754,7 @@ _Legacy: settles tasks raised before #4317._
   - **Kind `CANCELLED_BOOKING_HAND_BACK`, marked by that key**, reused so
     older versions read it as a hand-back.
     `isEditRefundHandBackTask` and `NOT_NON_CANCELLATION_HAND_BACK_WHERE`
-    (`manual-refund-task-settlement-rules.ts`) are the one spelling; readers
+    are the one spelling; readers
     selecting a cancellation's hand-backs by kind spread the exclusion
     (`edit-refund-hand-back-readers-census.test.ts`).
   - **The amount is the edit's refund, fixed at raise.** Completing it writes
@@ -2768,8 +2768,8 @@ _Legacy: settles tasks raised before #4317._
     by-hand review and reopened edit or `bank-refund-void:` hand-back do
     under the Payment row (`editHandBackCashCeiling`, ALP-1004), refused past
     it. Completing one, or approving an appeal, takes `lock(1)`. Once
-    cancelled it is only paid (`INV-PAY-175`): the cancel counted it, unless
-    dismissed after it (#5197).
+    cancelled it is only paid (`INV-PAY-175`). It, or a `bank-refund-void:`
+    one, reopens only if dismissed after the cancel (#5197, ALP-1055).
   - **The member is told the club WILL refund by bank transfer**, never that a
     refund "has been processed" (`bookingModifiedRefundSentence`).
   - **Owed, not kept** (#3372): Net Collected subtracts an open one;

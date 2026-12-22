@@ -1395,7 +1395,8 @@ _Legacy: settles tasks raised before #4317._
   unique key `bank-refund-void:<payment>:<note>`, then unwind the allocation,
   reverse the hand-back's line and recompute the total from the detail. The
   follow-up is a new open `CANCELLED_BOOKING_HAND_BACK`; the completed task is
-  never reopened. A dismissed follow-up reopens within `INV-PAY-117`'s cap. A
+  never reopened. A dismissed follow-up reopens within `INV-PAY-117`'s cap,
+  once cancelled only if dismissed after (ALP-1055). A
   note matches by the task it names, else by a unique amount. For an unmatched
   one a person picks the live bank refunds it recorded on Stuck States, and the
   same undo runs (owner, 18 Oct 2026): one pick per
@@ -1408,8 +1409,8 @@ _Legacy: settles tasks raised before #4317._
   and sized on it, or a hand-made note checked in Xero first and then tracked,
   never one another record tracks or an unfinished or hand-resolved create
   row names (#4321, `INV-INT-028`).
-- **Report-only** until `XERO_ENABLE_BANK_REFUND_VOID_WRITES=true`: nothing,
-  the person's pick included, writes before then.
+- **Report-only** until `XERO_ENABLE_BANK_REFUND_VOID_WRITES=true`, the
+  person's pick included.
   Pinned by `bank-refund-void-follow-up` (unit and realdb),
   `bank-refund-void-answer` and `advisory-lock-guard`.
 
