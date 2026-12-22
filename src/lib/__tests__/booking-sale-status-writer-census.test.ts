@@ -112,7 +112,11 @@ const REVIEWED: Record<string, Classification> = {
  * is a Prisma delegate call on the payment (`tx.payment.upsert`); a bare name
  * is a helper, itself checked below to write the row. A Xero bank receipt
  * reaches its booking through the Payment it settles: its pairing is that
- * row's locked re-read, which throws when the row is gone.
+ * row's locked re-read, which throws when the row is gone. Like the post, the
+ * pairing is per function, not per branch: a row call on one path passes for
+ * a write on another (school-booking-request.ts has one in each arm). A
+ * row-before-write order is not required either: several writers claim PAID
+ * first and write the row only after a won claim (waitlist-confirm, #2623).
  */
 const PAID_PAYMENT_ROW: Record<string, string> = {
   "src/lib/payment-reconciliation.ts|PAID|1": "payment.upsert",

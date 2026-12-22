@@ -306,8 +306,9 @@ export function deriveBookingCashCover(snapshot: BookingCashSnapshot): BookingCa
   // is never a paid booking owing its whole worth (ALP-1039): every write that
   // makes a booking PAID writes or holds its Payment row in the same function,
   // a $0 or credit-covered one as a $0 SUCCEEDED row, and COMPLETED is reached
-  // only from PAID. `booking-sale-status-writer-census.test.ts` pins each
-  // writer to its row, so `owes` with no row is an unpaid status's.
+  // only by a write guarded on PAID. `booking-sale-status-writer-census.test.ts`
+  // pins both, per function rather than per branch, so `owes` with no row is
+  // an unpaid status's.
   const problem = payment ? paymentEvidenceProblem(payment, booking) : null;
   if (problem) return unknown(problem);
   const owedCents = owedNetOfHeldCash(snapshot);
