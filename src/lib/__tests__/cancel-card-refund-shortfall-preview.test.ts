@@ -130,6 +130,8 @@ function store(
         return created;
       }),
     },
+    // ALP-1054: no card refund is reserved and unrecorded on these charges.
+    memberMoneyRefundReservation: { findMany: vi.fn(async () => []) },
     // #4866: the live superseded captures' plan-less refund rows, none unless a case gives them.
     paymentRecoveryOperation: {
       findMany: vi.fn(async () =>

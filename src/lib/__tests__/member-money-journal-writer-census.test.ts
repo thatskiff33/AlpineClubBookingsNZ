@@ -67,6 +67,11 @@ const READERS: Record<string, { reason: string; importOnly: boolean }> = {
     reason: "a late capture's free-cash read skips a replay whose Stripe key holds an open reservation (`isRefundReservationOpen`, read-only)",
     importOnly: true,
   },
+  // ALP-1054: every door's card plan holds back what a refund with no recovery row has reserved and not yet recorded.
+  "src/lib/card-plan-held-back.ts": {
+    reason: "the card plan's hold-back counts open refund reservations no open card refund row covers (`readOpenRefundReservationsOnCharges`, read-only)",
+    importOnly: true,
+  },
   "src/lib/late-capture-own-charge-refund.ts": {
     reason: "a webhook's late-capture refund holds the capture when its reservation was refused (a pure error test)",
     importOnly: true,

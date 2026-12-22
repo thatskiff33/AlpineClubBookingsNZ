@@ -173,6 +173,20 @@ export async function isRefundReservationOpen(db: Pick<Db, "memberMoneyRefundRes
   return (await db.memberMoneyRefundReservation.count({ where: { ...reservationGenerationsWhere(stripeKey), release: { is: null } } })) > 0;
 }
 
+/**
+ * ALP-1054: every open reservation on these charges, by the Stripe key its sender asked under (generation mark
+ * dropped, `stripeKeyOfReservation`): a slice claimed and not yet recorded, its cash on its way back. The card plan's
+ * hold-back counts the ones no open card refund row covers (`readCardPlanHeldBack`). Read under the booking's
+ * Payment row, which every reservation and every release takes first.
+ */
+export async function readOpenRefundReservationsOnCharges(db: Pick<Db, "memberMoneyRefundReservation">, paymentTransactionIds: readonly string[]):
+  Promise<Array<{ stripeKey: string; paymentTransactionId: string; amountCents: number }>> {
+  if (paymentTransactionIds.length === 0) return [];
+  const open = await db.memberMoneyRefundReservation.findMany({ where: { paymentTransactionId: { in: [...paymentTransactionIds] }, release: { is: null } },
+    select: { attemptKey: true, paymentTransactionId: true, amountCents: true }, orderBy: { attemptKey: "asc" } });
+  return open.map((row) => ({ stripeKey: stripeKeyOfReservation(row.attemptKey), paymentTransactionId: row.paymentTransactionId, amountCents: row.amountCents }));
+}
+
 /** A refund family of one booking whose refund-payable does not balance (`REFUND_PAYABLE_UNBALANCED`, #5438). */
 interface UnbalancedRefundFamily {
   rootKey: string;

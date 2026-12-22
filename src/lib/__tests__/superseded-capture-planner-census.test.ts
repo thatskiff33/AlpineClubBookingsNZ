@@ -11,7 +11,9 @@
  * hold-back (`card-plan-held-back.ts`), which adds the cash open card refund
  * rows still owe, or is named in `PLANS_WITHOUT_OWED_CASH` with its reason.
  * ALP-1047: a door that names its charge instead is pinned per function in
- * `NAMED_SLICE_DOORS`.
+ * `NAMED_SLICE_DOORS`. ALP-1054: the one reader every door reads adds what a
+ * card refund with no row has reserved and not yet recorded, so none can read
+ * the hold-back without it.
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
@@ -259,6 +261,21 @@ describe("every card planner passes the superseded-capture hold-back (#4872)", {
     const race = [...source.matchAll(/planStripeRefundAllocation\(\{([\s\S]*?)\}\);/g)].map((call) => call[1] ?? "").filter((args) => args.includes("onlyTransactionIds"));
     expect(race, "the capacity race's plan is no longer on its own capture alone").toHaveLength(1);
     expect(race[0]).toContain("heldBackByTransaction: (await readCardPlanHeldBack(tx, payment.id)).byTransaction");
+  });
+
+  it("reads every part in the one reader each door reaches, the refunds in flight with no row included (ALP-1054)", () => {
+    const source = stripComments(readFileSync(join(ROOT, "src/lib/card-plan-held-back.ts"), "utf8"));
+    const parts = functionText(source, "readCardPlanHeldBackParts");
+    // MUTATION: drop the reservations from the one reader and every door plans over a late-capture refund in flight.
+    expect(parts).toContain("readUnrowedReservedCents(db, paymentId, charges)");
+    expect(parts).toMatch(/cardPlanHeldBack\(\{[^}]*\binFlightByTransaction\b[^}]*\}\)/);
+    // An open row's own slices are what it owes already: the rule that names them is the runner's own (`INV-SSOT`).
+    const unrowed = functionText(source, "readUnrowedReservedCents");
+    expect(unrowed).toContain("OPEN_CARD_REFUND_OPERATION_WHERE");
+    expect(unrowed).toContain("cardRefundOperationStripeKeyPrefix");
+    for (const reader of ["readCardPlanHeldBack", "readCardPlanHeldBackAsAdvice", "readPlanlessRowCardPlanHeldBack"]) {
+      expect(functionText(source, reader), `${reader} reads its parts somewhere else`).toContain("readCardPlanHeldBackParts(");
+    }
   });
 
   it("keeps each exemption a real call that does not pass the map yet", () => {

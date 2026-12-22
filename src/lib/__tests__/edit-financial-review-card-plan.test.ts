@@ -131,6 +131,8 @@ function store(charges: ReturnType<typeof charge>[], operations: Operation[], lo
       })),
     },
     paymentTransaction: { findMany: vi.fn(async () => charges.map((row) => ({ ...row }))) },
+    // ALP-1054: no card refund is reserved and unrecorded on these charges.
+    memberMoneyRefundReservation: { findMany: vi.fn(async () => []) },
     paymentRecoveryOperation: {
       aggregate: vi.fn(async ({ where }: { where: DebtWhere }) => ({
         _sum: { amountCents: operations.filter((operation) => matchesDebt(operation, where)).reduce((sum, operation) => sum + operation.amountCents, 0) || null },
