@@ -18,16 +18,20 @@ function makeBookingBody(): string {
 describe("demo seed PAID bookings carry a Payment row (ALP-1057)", () => {
   it("makeBooking writes a full-worth SUCCEEDED Payment for a PAID booking", () => {
     const body = makeBookingBody();
-    expect(body).toMatch(/if \(status === "PAID"\) \{[\s\S]*createDemoPrimaryPayment\(/);
+    expect(body).toMatch(/if \(booking\.status === "PAID"\) \{[\s\S]*createDemoPrimaryPayment\(/);
     expect(body).toMatch(/amountCents: booking\.finalPriceCents/);
     expect(body).toMatch(/status: "SUCCEEDED"/);
   });
 
   it("every direct PAID booking create is followed by a Payment write", () => {
-    const direct = [...source.matchAll(/booking\.create\(\{[\s\S]{0,600}?status: "PAID"/g)];
-    for (const m of direct) {
-      const after = source.slice(m.index!, m.index! + 4000);
-      expect(after).toMatch(/createDemoPrimaryPayment\(|payment\.create\(/);
+    const creates = [...source.matchAll(/booking\.create\(\{|createDemoBooking\(/g)].map((m) => m.index!);
+    const direct = creates.filter((at) => /^[^]{0,600}?status: "PAID"/.test(source.slice(at, at + 600)));
+    // bPaid, seedNadiaPaidCardBooking and additionalOwedBooking today: a regex
+    // that stops matching must fail here, not pass vacuously.
+    expect(direct.length).toBeGreaterThanOrEqual(3);
+    for (const at of direct) {
+      const next = creates.find((c) => c > at) ?? source.length;
+      expect(source.slice(at, next)).toMatch(/createDemoPrimaryPayment\(|payment\.create\(/);
     }
   });
 });

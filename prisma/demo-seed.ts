@@ -532,7 +532,7 @@ async function main() {
     // ALP-1057: a PAID booking always carries a SUCCEEDED Payment of its full
     // worth, as every production writer leaves it (ALP-1039). Without it the
     // cash-cover reader (INV-PAY-159) answers "owes" on the demo site.
-    if (status === "PAID") {
+    if (booking.status === "PAID") {
       await createDemoPrimaryPayment(prisma, {
         bookingId: booking.id,
         amountCents: booking.finalPriceCents,
