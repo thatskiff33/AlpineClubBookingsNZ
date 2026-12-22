@@ -101,7 +101,6 @@ export function LodgeInstructionsPanel() {
   const canEdit = useAdminAreaEditAccess("lodge");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  // The refusal's sentence after a 403 on a write, shown as a standing notice.
   const [forbidden, setForbidden] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<KeyedRecord<string>>(emptyRecord(""));
   const [updatedAt, setUpdatedAt] = useState<KeyedRecord<string | null>>(
@@ -222,13 +221,9 @@ export function LodgeInstructionsPanel() {
       });
       if (!res.ok) {
         const fallback = `Failed to save ${title}`;
-        if (res.status === 403) {
-          const message = saveErrorMessage(await saveRefusalFromResponse(res, fallback), fallback);
-          setForbidden(message);
-          toast.error(message);
-          return;
-        }
-        toast.error(saveErrorMessage(await saveRefusalFromResponse(res, fallback), fallback));
+        const message = saveErrorMessage(await saveRefusalFromResponse(res, fallback), fallback);
+        if (res.status === 403) setForbidden(message);
+        toast.error(message);
         return;
       }
       const body = (await res.json()) as { document: ApiDocument };
@@ -296,13 +291,9 @@ export function LodgeInstructionsPanel() {
       });
       if (!res.ok) {
         const fallback = `Failed to remove the ${title} override`;
-        if (res.status === 403) {
-          const message = saveErrorMessage(await saveRefusalFromResponse(res, fallback), fallback);
-          setForbidden(message);
-          toast.error(message);
-          return;
-        }
-        toast.error(saveErrorMessage(await saveRefusalFromResponse(res, fallback), fallback));
+        const message = saveErrorMessage(await saveRefusalFromResponse(res, fallback), fallback);
+        if (res.status === 403) setForbidden(message);
+        toast.error(message);
         return;
       }
       if (activeScopeRef.current !== requestedScope) return;

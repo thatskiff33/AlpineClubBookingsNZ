@@ -129,12 +129,8 @@ export function LodgeCapacityCard() {
       // in-card backstop keeps a future cross-area embedding degrading quietly
       // (render nothing) instead of showing the error box for a viewer who
       // simply lacks lodge access. Genuine failures (5xx/network) keep it.
-      // A worded refusal keeps its own sentence (#5347); only a bare 403 (the
-      // permission refusal, which the shared reader words as the view-forbidden
-      // sentence) or a 401 hides the card.
-      const refusal = response.ok
-        ? null
-        : await loadRefusalFromResponse(response, LOAD_FALLBACK, VIEW_FORBIDDEN_REASON);
+      // A worded refusal keeps its own sentence (#5347); a bare 403 or 401 hides the card.
+      const refusal = response.ok ? null : await loadRefusalFromResponse(response, LOAD_FALLBACK, VIEW_FORBIDDEN_REASON);
       if (response.status === 401 || refusal?.message === VIEW_FORBIDDEN_REASON) {
         // Dev breadcrumb: the embedding page hides this card by matrix, so a
         // denial here means matrix↔enforcement drift or mid-session revocation.
@@ -260,8 +256,7 @@ export function LodgeCapacityCard() {
       });
       if (!ownsCurrentScope()) return;
       // A stale tab whose permissions were narrowed after load surfaces a
-      // persistent forbidden-save message rather than the generic failure
-      // (#1940); a worded refusal keeps its own sentence (#5347).
+      // persistent forbidden-save message, a worded refusal its own (#1940, #5347).
       if (!response.ok) throw await saveRefusalFromResponse(response, "Failed to save lodge settings");
       const body = (await response.json()) as LodgeSettingsResponse;
       if (!ownsCurrentScope()) return;

@@ -42,12 +42,12 @@ import {
   saveErrorMessage,
   saveRefusalFromBody,
 } from "@/hooks/use-section-edit-state"
-
-const ROSTER_LOAD_FALLBACK = "Roster could not be loaded. Try again."
-const ROSTER_UNREADABLE_LOAD =
-  "Roster could not be loaded because the service returned an unreadable response. Try again."
-const VIEW_FORBIDDEN_REASON =
-  "Your admin role cannot view the roster. Lodge view access is required. Refresh the page to see the latest permissions."
+import {
+  ROSTER_LOAD_FALLBACK,
+  ROSTER_UNREADABLE_LOAD,
+  VIEW_FORBIDDEN_REASON,
+  readRosterReply,
+} from "./roster-refusals"
 
 // #2264: deliberately not one of the shared house shapes — the printed chore
 // roster heads the page with the full weekday and month, matching the
@@ -237,13 +237,7 @@ export default function RosterPage() {
     setError("")
     try {
       const response = await fetch(rosterUrl(date), { signal })
-      let body: unknown = null
-      let unreadable = false
-      try {
-        body = await response.json()
-      } catch {
-        unreadable = true
-      }
+      const { body, unreadable } = await readRosterReply(response)
       if (requestId !== rosterRequestRef.current) return
       if (!response.ok) {
         throw loadRefusalFromBody(
@@ -336,13 +330,7 @@ export default function RosterPage() {
       } catch {
         throw new ApiRefusalError(actionFailure(failureLabel, failureKind))
       }
-      let decoded: unknown = null
-      let unreadable = false
-      try {
-        decoded = await response.json()
-      } catch {
-        unreadable = true
-      }
+      const { body: decoded, unreadable } = await readRosterReply(response)
       if (!response.ok) {
         throw saveRefusalFromBody(
           response.status,

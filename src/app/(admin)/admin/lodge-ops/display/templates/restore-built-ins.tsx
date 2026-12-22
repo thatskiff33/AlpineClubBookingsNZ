@@ -2,8 +2,12 @@
 
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import { useConfirm } from "@/components/confirm-dialog";
-import { wordedForbiddenRefusal } from "@/lib/api-error-message";
-import { saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
+import { readApiErrorBody, wordedForbiddenRefusal } from "@/lib/api-error-message";
+import {
+  loadRefusalFromBody,
+  saveErrorMessage,
+  saveRefusalFromResponse,
+} from "@/hooks/use-section-edit-state";
 import {
   BUILT_IN_DISPLAY_LAYOUTS,
   BUILT_IN_DISPLAY_TEMPLATES,
@@ -81,6 +85,23 @@ export function templatesLoadStateForStatus(
   if (status >= 200 && status < 300) return "loaded";
   if (status < 100) return "unreachable";
   return "error";
+}
+
+/**
+ * The load state for a templates GET, and the route's own sentence when the
+ * read was refused (a worded 403 or other 4xx). A bare 403 is the "forbidden"
+ * state, a 5xx the unexplained one, so neither carries a sentence (#5347).
+ */
+export async function readTemplatesLoad(
+  response: Response | null
+): Promise<{ state: TemplatesLoadState; refusal: string | null }> {
+  const body = response && !response.ok ? await readApiErrorBody(response) : null;
+  return {
+    state: templatesLoadStateForStatus(response?.status ?? 0, body),
+    refusal: response && !response.ok
+      ? loadRefusalFromBody(response.status, body, "", "").message || null
+      : null,
+  };
 }
 
 /**

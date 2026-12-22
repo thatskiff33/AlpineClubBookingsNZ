@@ -40,15 +40,8 @@ import { AdminViewOnlyNotice } from "@/components/admin/view-only-action";
 import { AllocationPreferencesPanel } from "@/components/admin/allocation-preferences-section";
 import { LodgeScopeStatusNotice } from "@/components/admin/lodge-options-status";
 import { refusalMessageOr } from "@/lib/api-error-message";
-import {
-  loadRefusalFromResponse,
-  saveErrorMessage,
-  saveRefusalFromResponse,
-} from "@/hooks/use-section-edit-state";
-
-const LOAD_FALLBACK = "Failed to load rooms and beds";
-const VIEW_FORBIDDEN_REASON =
-  "Your admin role cannot view rooms and beds. Bookings view access is required. Refresh the page to see the latest permissions.";
+import { saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
+import { ROOMS_LOAD_FALLBACK, readRoomsLoadRefusal } from "@/components/admin/rooms-beds-load-refusal";
 import type { AdminPermissionMatrix } from "@/lib/admin-permissions";
 import type { LodgeCapacityStatus } from "@/lib/lodge-capacity";
 import { deriveSettledLodgeOptionScope } from "@/lib/lodge-option-scope";
@@ -412,18 +405,8 @@ export function RoomsBedsManager({
       // difference on purpose (`moduleGatedNotFoundResponse` in
       // `src/lib/session-guards.ts`). Neither state has rooms to manage, and a
       // toast reading "Not found" would name neither.
-      //
-      // A worded 403 is none of those: it keeps its own sentence (#5347), and
-      // only a bare 403, which the shared reader words as the view-forbidden
-      // sentence, hides the manager.
-      const refusal = response.ok
-        ? null
-        : await loadRefusalFromResponse(response, LOAD_FALLBACK, VIEW_FORBIDDEN_REASON);
-      if (
-        response.status === 401 ||
-        response.status === 404 ||
-        refusal?.message === VIEW_FORBIDDEN_REASON
-      ) {
+      const { refusal, hidesManager } = await readRoomsLoadRefusal(response);
+      if (hidesManager) {
         if (process.env.NODE_ENV !== "production") {
           console.warn(
             "RoomsBedsManager: bed-allocation fetch denied or unavailable; hiding manager (module off, revoked session, or matrix/enforcement drift?)",
@@ -464,7 +447,7 @@ export function RoomsBedsManager({
       if (error instanceof DOMException && error.name === "AbortError") {
         return;
       }
-      toast.error(refusalMessageOr(error, LOAD_FALLBACK));
+      toast.error(refusalMessageOr(error, ROOMS_LOAD_FALLBACK));
     } finally {
       // Only the latest request owns the loading flag; a superseded one must not
       // clear it while the newer fetch is still running.
@@ -761,10 +744,7 @@ export function RoomsBedsManager({
         method: "DELETE",
       });
       if (!response.ok) {
-        const message = saveErrorMessage(
-          await saveRefusalFromResponse(response, "Failed to delete room"),
-          "Failed to delete room",
-        );
+        const message = saveErrorMessage(await saveRefusalFromResponse(response, "Failed to delete room"), "Failed to delete room");
         setDeleteErrors((current) => ({ ...current, [roomId]: message }));
         return;
       }

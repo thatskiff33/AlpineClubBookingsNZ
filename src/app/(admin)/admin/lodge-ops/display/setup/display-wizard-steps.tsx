@@ -34,6 +34,7 @@ import {
 import {
   DISPLAY_WIZARD_SHARED_CURSOR_NOTE,
   boundTemplateId,
+  endedSentence,
   isLodgeUnresolved,
   liveDevicesForLodge,
   pendingDeviceForLodge,
@@ -250,11 +251,6 @@ async function refusalText(
     await saveRefusalFromResponse(response, fallback),
     fallback,
   );
-}
-
-/** A refusal's sentence, ended with a full stop when it has no terminal mark. */
-function endedSentence(sentence: string): string {
-  return /[.!?]["')]?$/.test(sentence) ? sentence : `${sentence}.`;
 }
 
 interface ModuleSettingsPayload {

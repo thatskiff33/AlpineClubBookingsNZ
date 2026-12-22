@@ -21,12 +21,10 @@ import {
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
 import {
-  loadRefusalFromBody,
   saveErrorMessage,
   saveRefusalFromBody,
   saveRefusalFromResponse,
 } from "@/hooks/use-section-edit-state";
-import { readApiErrorBody } from "@/lib/api-error-message";
 import { listDisplayCssTokens } from "@/lib/lodge-display/css-tokens";
 import { listDisplayModules } from "@/lib/lodge-display/module-registry";
 import { isBuiltInDisplayTemplateKey } from "@/lib/lodge-display/built-in-seeds";
@@ -41,7 +39,7 @@ import {
 import {
   DisplayTemplatesEmptyState,
   shouldOfferBuiltInRestore,
-  templatesLoadStateForStatus,
+  readTemplatesLoad,
   useRestoreBuiltInBoards,
   type TemplatesLoadState,
 } from "./restore-built-ins";
@@ -221,16 +219,9 @@ export default function AdminDisplayTemplatesPage() {
         fetch("/api/admin/lodges").catch(() => null),
       ]);
       // No response at all → status 0, which maps to the "unreachable" state.
-      const refusalBody =
-        templatesRes && !templatesRes.ok ? await readApiErrorBody(templatesRes) : null;
-      setLoadState(templatesLoadStateForStatus(templatesRes?.status ?? 0, refusalBody));
-      // The route's own sentence for a refused read (a worded 403 or other
-      // 4xx); a bare 403 is the "forbidden" state, a 5xx the unexplained one.
-      setLoadRefusal(
-        templatesRes && !templatesRes.ok
-          ? loadRefusalFromBody(templatesRes.status, refusalBody, "", "").message || null
-          : null,
-      );
+      const load = await readTemplatesLoad(templatesRes);
+      setLoadState(load.state);
+      setLoadRefusal(load.refusal);
 
       if (templatesRes?.ok) {
         const body = (await templatesRes.json().catch(() => null)) as {
