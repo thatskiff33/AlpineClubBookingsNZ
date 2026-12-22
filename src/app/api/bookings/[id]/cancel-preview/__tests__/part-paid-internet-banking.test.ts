@@ -40,6 +40,9 @@ vi.mock("@/lib/superseded-capture-hold-back", async (importOriginal) => ({
   readSupersededCaptureHeldBack: vi.fn(async () => ({ byTransaction: new Map(), totalCents: 0 })),
 }));
 
+// ALP-1048: the preview's card plan, the superseded hold-back above and nothing owed (`cancel-preview-card-plan-double.ts`).
+vi.mock("@/lib/cancel-card-refund-shortfall-preview", async (importOriginal) =>
+  (await import("@/lib/__tests__/support/cancel-preview-card-plan-double")).supersededOnlyCancelPreviewCardPlan(await importOriginal()));
 vi.mock("@/lib/superseded-intent-ownership", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/superseded-intent-ownership")),
   readSupersededCaptureOwnership: vi.fn(async () => ({ owning: [], owedAgainByIntent: new Map() })),

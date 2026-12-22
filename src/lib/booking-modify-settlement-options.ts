@@ -29,7 +29,7 @@ import {
   refundableCashNetOfOpenHandBacks,
   type OpenNonCancellationHandBackDb,
 } from "@/lib/edit-refund-hand-back";
-import { readCardPlanHeldBack, readCardPlanHeldBackAsAdvice, readRefundedAfterCardPlanHeldBack } from "@/lib/card-plan-held-back";
+import { cardPlanHeldBackCents, readCardPlanHeldBack, readCardPlanHeldBackAsAdvice, readRefundedAfterCardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { paidByOrganiser, paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 import { bookingHasCardToRefund } from "@/lib/refundable-card-intent";
 import { paymentDisputedCaptureCents, type CaptureDisputeHold } from "@/lib/stripe-dispute-hold";
@@ -178,7 +178,7 @@ export async function refundableCashForModification(
   let heldBackCents = 0;
   if (payment && cashCents > 0) {
     const heldBack = await (advice ? readCardPlanHeldBackAsAdvice(db, payment.id) : readCardPlanHeldBack(db, payment.id));
-    heldBackCents = heldBack.superseded.totalCents + heldBack.owedHeldCents;
+    heldBackCents = cardPlanHeldBackCents(heldBack);
     // Refunded re-read AFTER owed, so a refund recorded in between is held twice, never missed.
     const refundedAmountCents = await readRefundedAfterCardPlanHeldBack(db, payment.id);
     if (refundedAmountCents !== null && refundedAmountCents > (payment.refundedAmountCents ?? 0)) {

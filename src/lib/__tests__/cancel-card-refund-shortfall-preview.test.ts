@@ -30,7 +30,7 @@ vi.mock("server-only", () => ({}));
 vi.mock("@/lib/logger", () => ({ default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 
 import { cancelRaisesCardShortfall, raiseCancelCardShortfallHandBack } from "@/lib/cancel-card-refund-shortfall";
-import { cancelPreviewCardShortfall, previewCancelCardRefundSplit } from "@/lib/cancel-card-refund-shortfall-preview";
+import { cancelPreviewCardShortfall, previewCancelCardRefundSplit, readCancelPreviewCardPlan } from "@/lib/cancel-card-refund-shortfall-preview";
 import { readCardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { foldMirrorRefundIntoLedger } from "@/lib/mirror-refund-fold";
 import { compareLedgerRowsOldestFirst, LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
@@ -376,12 +376,13 @@ describe("the mirror fold is one walk (#1491, #4119)", () => {
 
 describe("the preview asks only where the cancel raises the parts (#4119)", () => {
   const short = [card(14_000), bank(6_000)];
-  const ask = (payment: { source: string; manuallyMarkedPaidAt: Date | null }, organiserCard = false, refundAmountCents = 20_000, organiserByBank = false) =>
-    cancelPreviewCardShortfall(store(short) as never, { payment: { id: "payment-1", ...payment }, organiserCard, organiserByBank, disputed: false, refundAmountCents });
+  const ask = async (payment: { source: string; manuallyMarkedPaidAt: Date | null }, organiserCard = false, refundAmountCents = 20_000, organiserByBank = false) =>
+    cancelPreviewCardShortfall({ payment: { id: "payment-1", ...payment }, organiserCard, organiserByBank, disputed: false, refundAmountCents, cardPlan: await readCancelPreviewCardPlan(store(short) as never, "payment-1") });
 
-  it("a card refund on the card branch: the split, read in one read-only RepeatableRead snapshot", async () => {
+  it("a card refund on the card branch: the split, on a plan read in one read-only RepeatableRead snapshot", async () => {
     const db = store(short);
-    expect(await cancelPreviewCardShortfall(db as never, { payment: { id: "payment-1", source: "STRIPE", manuallyMarkedPaidAt: null }, organiserCard: false, organiserByBank: false, disputed: false, refundAmountCents: 20_000 })).toEqual({
+    const cardPlan = await readCancelPreviewCardPlan(db as never, "payment-1");
+    expect(await cancelPreviewCardShortfall({ payment: { id: "payment-1", source: "STRIPE", manuallyMarkedPaidAt: null }, organiserCard: false, organiserByBank: false, disputed: false, refundAmountCents: 20_000, cardPlan })).toEqual({
       cardShortfall: { cardCents: 14_000, bankCents: 6_000, checkCents: 0 },
     });
     expect(db.$transaction).toHaveBeenCalledTimes(1);
@@ -389,6 +390,12 @@ describe("the preview asks only where the cancel raises the parts (#4119)", () =
     expect(String((db.$executeRaw.mock.calls[0] as unknown[])[0])).toContain("SET TRANSACTION READ ONLY");
     // Its first statement, before the payment is read.
     expect(db.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(db.payment.findUnique.mock.invocationCallOrder[0]!);
+  });
+
+  // ALP-1048 (review): the plan carries the payment's refunded figure from the same snapshot as its hold-back, for
+  // the route to size its refund on (`cancel-preview/__tests__/card-refund-shortfall.test.ts`).
+  it("ALP-1048: the plan carries the snapshot's refundedAmountCents", async () => {
+    expect(await readCancelPreviewCardPlan(store(short, { refundedAmountCents: 3_000 }) as never, "payment-1")).toMatchObject({ refundedAmountCents: 3_000 });
   });
 
   it("splits exactly where the cancel's own gate on the cancel's own branch raises the parts", async () => {

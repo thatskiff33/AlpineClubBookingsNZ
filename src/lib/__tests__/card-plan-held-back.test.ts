@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { cardPlanHeldBack, cardPlanHeldBackByTransaction, readCardPlanHeldBack, unrowedReservedCentsByTransaction } from "@/lib/card-plan-held-back";
+import { cardPlanHeldBack, cardPlanHeldBackByTransaction, cardPlanHeldBackCents, readCardPlanHeldBack, unrowedReservedCentsByTransaction } from "@/lib/card-plan-held-back";
 import { type CardRefundOperationRow } from "@/lib/open-card-refund-owed";
 import { planCardRefundFromLedger } from "@/lib/payment-transactions";
 import { supersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
@@ -186,6 +186,16 @@ describe("cardPlanHeldBack (ALP-1033)", () => {
     const held = cardPlanHeldBack({ superseded: whole, payment: owedPayment([owing("op-1", "txn-a", 10_000)]), charges });
     expect(Object.fromEntries(held.byTransaction)).toEqual({ "txn-a": 30_000 });
     expect(held.owedHeldCents).toBe(0);
+  });
+
+  // ALP-1035, ALP-1048: the one figure the edit's refundable cash and a cancellation's refundable base net.
+  it("cardPlanHeldBackCents: the superseded total and the owed cash beside it, each cent once", () => {
+    const held = cardPlanHeldBack({ superseded, payment: owedPayment([owing("op-1", "txn-a", 10_000), owing("op-2", "txn-b", 4_000)]), charges });
+    // MUTATION: drop the owed part and this reads 5_000, a cancellation refunding cash the open rows will send.
+    expect(cardPlanHeldBackCents(held)).toBe(19_000);
+    // A's superseded $300.00 and an open row owing $100.00 of it again: held once, never $400.00.
+    const whole = { byTransaction: new Map([["txn-a", 30_000]]), totalCents: 30_000 };
+    expect(cardPlanHeldBackCents(cardPlanHeldBack({ superseded: whole, payment: owedPayment([owing("op-1", "txn-a", 10_000)]), charges }))).toBe(30_000);
   });
 
   it("a payment that is not there holds the superseded hold-back alone", () => {
