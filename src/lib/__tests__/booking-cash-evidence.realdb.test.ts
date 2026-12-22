@@ -18,6 +18,8 @@
  * - refunds counted once: an open card refund debt, the same refund recorded
  *   before and after its row closes, one Stripe accepted and failed later, an
  *   open bank hand-back and its completion;
+ * - a refund made in the Stripe dashboard, recorded by the real
+ *   `charge.refunded` sync, which the price does not reflect (ALP-1058);
  * - a superseded capture through the real hand-off, paused between its capture
  *   commit and its refund enqueue, then refunded, then failed later: the
  *   booking owes the same 25,000 cents in every state;
@@ -631,8 +633,26 @@ function pauseAtClose(operationId: string, probe: () => Promise<void>): MockInst
       await paidCardBooking(failedId);
       const capture = await primaryCapture(failedId);
       const refund = stripeRefund({ paymentIntentId: intentOf(failedId), amountCents: 5_000, metadata: { bookingId: failedId, reason: "date_change_price_decrease" } }, `re_${failedId}`, "pending");
-      // The door's own write of the refund Stripe answered `pending`.
+      // The door's own write of the refund Stripe answered `pending`, then its
+      // card refund row closed with the slice marked by that refund, as an edit
+      // door's inline send leaves it. Direct write: the row is what a door
+      // writes, and no edit here moves the price, so the refund is a shortfall.
       await ledger.recordStripeRefundsAgainstTransaction({ paymentId: paymentOf(failedId), paymentTransactionId: capture.id, refunds: [refund], fallbackPaymentIntentId: intentOf(failedId) });
+      const { buildBookingModificationRefundRecoveryIdempotencyKey } = await import("@/lib/payment-recovery-keys");
+      await prisma.paymentRecoveryOperation.create({
+        data: {
+          type: "REFUND_BOOKING_MODIFICATION",
+          status: "SUCCEEDED",
+          bookingId: failedId,
+          paymentId: paymentOf(failedId),
+          paymentIntentId: intentOf(failedId),
+          amountCents: 5_000,
+          idempotencyKey: buildBookingModificationRefundRecoveryIdempotencyKey(`${failedId}-cut`),
+          allocationPlan: [{ paymentTransactionId: capture.id, amountCents: 5_000, madeRefundId: refund.id }],
+          succeededAt: new Date(),
+          nextRetryAt: null,
+        },
+      });
       expect(await cover(failedId)).toEqual(OWES(5_000));
 
       // Stripe fails it days later (the refund webhook's recorder).
@@ -683,6 +703,25 @@ function pauseAtClose(operationId: string, probe: () => Promise<void>): MockInst
       );
       expect(await prisma.payment.findUniqueOrThrow({ where: { id: paymentOf(bankId) }, select: { refundedAmountCents: true } })).toEqual({ refundedAmountCents: PRICE / 2 });
       expect(await cover(bankId)).toEqual(OWES(PRICE / 2));
+    });
+  });
+
+  describe("a refund the price does not reflect (ALP-1058)", () => {
+    it("a refund made in the Stripe dashboard, recorded by the real charge.refunded sync, is unknown, never a balance", async () => {
+      const dashboardId = id("dashboard-refund");
+      const worth = await paidCardBooking(dashboardId);
+      expect(await cover(dashboardId)).toEqual(COVERED);
+      // Made in the dashboard: no metadata and no card refund row; nothing touches the price.
+      const refund = stripeRefund({ paymentIntentId: intentOf(dashboardId), amountCents: 5_000 }, `re_${dashboardId}`);
+      await ledger.syncRefundsFromStripeCharge({
+        paymentIntentId: intentOf(dashboardId),
+        stripeChargeId: `ch_${intentOf(dashboardId)}`,
+        refundedAmountCents: 5_000,
+        refunds: [refund],
+      });
+      expect(await prisma.payment.findUniqueOrThrow({ where: { id: paymentOf(dashboardId) }, select: { refundedAmountCents: true } })).toEqual({ refundedAmountCents: 5_000 });
+      expect(await prisma.booking.findUniqueOrThrow({ where: { id: dashboardId }, select: { finalPriceCents: true } })).toEqual({ finalPriceCents: worth });
+      expect(await cover(dashboardId)).toEqual({ kind: "unknown", reason: "refund-not-in-price" });
     });
   });
 
@@ -852,7 +891,9 @@ function pauseAtClose(operationId: string, probe: () => Promise<void>): MockInst
       expect(await coverAcross(bookingId, () =>
         ledger.recordStripeRefundsAgainstTransaction({ paymentId: paymentOf(bookingId), paymentTransactionId: capture.id, refunds: [refund], store: prisma }),
       )).toEqual(COVERED);
-      expect(await cover(bookingId)).toEqual(OWES(5_000));
+      // A fresh snapshot sees the refund. No card refund row stands behind it,
+      // so it reads unknown rather than a balance (ALP-1058).
+      expect(await cover(bookingId)).toEqual({ kind: "unknown", reason: "refund-not-in-price" });
     });
 
     it("a credit application", async () => {

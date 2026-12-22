@@ -501,12 +501,15 @@ export function cardRefundSlicesByOperation(
   return attributeRecordedRefunds(payment).operations;
 }
 
+/** A refund the attribution reads: recorded as made, on a transaction. */
+export const isCountedCardRefund = (refund: RecordedCardRefundRow) => refund.paymentTransactionId !== null && isRecordedRefundStatus(refund.status);
+
 /**
  * The attribution `cardRefundSlicesByOperation` describes, run whether or not
  * any operation is open, with the cents each closed operation took from refunds
  * the app recorded AFTER its close (`lateCentsByOperation`).
  */
-function attributeRecordedRefunds(
+export function attributeRecordedRefunds(
   payment: CardRefundAttributionRow,
   /** #4104: told which slice each recorded refund filled, and with how much (`cardRefundSliceFilledBy`). */
   onFill?: (refund: RecordedCardRefundRow, operation: CardRefundOperationRow, sliceIndex: number, cents: number) => void,
@@ -519,9 +522,7 @@ function attributeRecordedRefunds(
     .map((operation) => ({ operation, slices: operationSlices(operation) }))
     .sort((left, right) => compareCardRefundOperations(left.operation, right.operation));
   const lateCentsByOperation = new Map<string, number>();
-  const recorded = payment.refunds.filter(
-    (refund) => refund.paymentTransactionId !== null && isRecordedRefundStatus(refund.status),
-  );
+  const recorded = payment.refunds.filter(isCountedCardRefund);
   const claimed = new Set<RecordedCardRefundRow>();
   // #4104: a refund Stripe failed later whose debt was handed to a row of its
   // own (`card_refund_failed_later_<refund>`) is that row's to owe, never this one's.

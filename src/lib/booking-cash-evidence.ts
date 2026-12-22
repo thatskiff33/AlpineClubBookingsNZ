@@ -36,6 +36,7 @@
 import {
   type BookingStatus,
   type GroupBookingPaymentMode,
+  type ManualRefundTaskDirection,
   type PaymentSource,
   type PaymentStatus,
   type PaymentTransactionKind,
@@ -66,12 +67,19 @@ import {
   isCapturedTransactionStatus,
   LEGACY_BACKFILL_REASONS,
 } from "@/lib/payment-transaction-status";
-import { CARD_REFUND_RECOVERY_OPERATION_TYPES } from "@/lib/open-card-refund-owed";
+import {
+  attributeRecordedRefunds,
+  CARD_REFUND_RECOVERY_OPERATION_TYPES,
+  isCountedCardRefund,
+  type RecordedCardRefundRow,
+} from "@/lib/open-card-refund-owed";
 import { openCardRefundUnsentByTransaction } from "@/lib/open-card-refund-owed-by-charge";
 import { disputedCaptureCents, paymentDisputedCaptureCents } from "@/lib/stripe-dispute-hold";
 import { supersededCaptureHeldBack, type SupersededCaptureOwnership } from "@/lib/superseded-capture-hold-back";
 import { readSupersededCaptureOwnership } from "@/lib/superseded-intent-ownership";
 import { isStoredFigureBankReceipt } from "@/lib/xero-inbound/ib-receipt-reasons";
+import type { HandBackTaskRow } from "@/lib/manual-refund-task-settlement-rules";
+import { editReviewRefundedMember } from "@/lib/manual-refund-hand-back-route";
 
 /** Why the records cannot prove what a booking holds. */
 export type BookingCashUnknownReason =
@@ -88,7 +96,13 @@ export type BookingCashUnknownReason =
   /** An open or lost dispute holds a capture (`INV-PAY-154`). */
   | "disputed"
   /** An organiser-settled child whose share the frozen settlement cannot prove. */
-  | "organiser-share-unproven";
+  | "organiser-share-unproven"
+  /**
+   * It would owe, and money went back that the price does not reflect: a card
+   * refund no app operation sent (one made in the Stripe dashboard), or an
+   * edit financial review's refund (ALP-1058).
+   */
+  | "refund-not-in-price";
 
 /**
  * The one answer (`INV-PAY-159`). `owes.cents` is above zero. `organiser_pays`
@@ -131,9 +145,13 @@ export type GroupChildCashEvidence = {
   appealRefunds: Parameters<typeof planGroupChildLines>[0]["appealRefunds"];
 };
 
+/** A booking's task, as Net Collected reads it, with the way a completion sent the money. */
+export type CashEvidenceTaskRow = HandBackTaskRow & { settlementDirection: ManualRefundTaskDirection | null };
+
 /** Everything the answer reads, from one snapshot. */
 export type BookingCashSnapshot = {
-  booking: NetCollectedCashRow["booking"] & {
+  booking: Omit<NetCollectedCashRow["booking"], "manualRefundTasks"> & {
+    manualRefundTasks: ReadonlyArray<CashEvidenceTaskRow>;
     id: string;
     status: BookingStatus;
     lodgeId: string;
@@ -293,6 +311,48 @@ function deriveGroupChildCover(snapshot: BookingCashSnapshot): BookingCashCover 
   return paidByOrganiserInternetBanking(child) ? { kind: "organiser_pays" } : unknown("organiser-share-unproven");
 }
 
+/**
+ * The cents of a payment's counted card refunds that the owed attribution
+ * (`attributeRecordedRefunds`, Net Collected's own) gives no card refund row:
+ * money Stripe sent back that no app operation asked for. A refund a row's
+ * slice takes only in part counts its remainder. A refund on no transaction
+ * (an organiser child's, out of the combined charge) is not read, as the
+ * attribution does not read it.
+ */
+function cardRefundCentsNoOperationSent(payment: CashEvidencePayment): number {
+  const takenCents = new Map<RecordedCardRefundRow, number>();
+  attributeRecordedRefunds(payment, (refund, _operation, _sliceIndex, cents) => {
+    takenCents.set(refund, (takenCents.get(refund) ?? 0) + cents);
+  });
+  let cents = 0;
+  for (const refund of payment.refunds.filter(isCountedCardRefund)) {
+    cents += Math.max(0, refund.amountCents - (takenCents.get(refund) ?? 0));
+  }
+  return cents;
+}
+
+/**
+ * Did money go back that the price does not reflect (ALP-1058)? The app's own
+ * refunds are each sent by a card refund row whose slices the price change
+ * that raised it sized (an edit, a cancellation, an approved request, a late
+ * or duplicate capture), so the price, or a capture the refund returns,
+ * already reflects them. Two do not:
+ *
+ * - a counted card refund the owed attribution gives no row
+ *   (`cardRefundCentsNoOperationSent`): one made in the Stripe dashboard that
+ *   pays no open debt, an officer's "pays none" answer included (`INV-PAY-176`);
+ * - a completed edit financial review that refunded the member (`INV-PAY-051`):
+ *   the edit could not be priced, so the officer's figure is not provable from
+ *   the price. Before #3170 a completion stated no direction, and that meant a
+ *   refund.
+ *
+ * Whether the club wants such money back is not the app's to know, so a
+ * shortfall beside one is `unknown`, never a balance to pay.
+ */
+function refundNotInPrice({ booking, payment }: BookingCashSnapshot): boolean {
+  return booking.manualRefundTasks.some(editReviewRefundedMember) || (payment !== null && cardRefundCentsNoOperationSent(payment) > 0);
+}
+
 /** THE answer, from one snapshot (`INV-PAY-159`). Pure. */
 export function deriveBookingCashCover(snapshot: BookingCashSnapshot): BookingCashCover {
   const { booking, payment } = snapshot;
@@ -312,7 +372,9 @@ export function deriveBookingCashCover(snapshot: BookingCashSnapshot): BookingCa
   const problem = payment ? paymentEvidenceProblem(payment, booking) : null;
   if (problem) return unknown(problem);
   const owedCents = owedNetOfHeldCash(snapshot);
-  return owedCents > 0 ? { kind: "owes", cents: owedCents } : { kind: "covered" };
+  if (owedCents <= 0) return { kind: "covered" };
+  // Only a shortfall is in doubt: cash that still covers the price is covered.
+  return refundNotInPrice(snapshot) ? unknown("refund-not-in-price") : { kind: "owes", cents: owedCents };
 }
 
 const cashEvidencePaymentSelect = {

@@ -112,7 +112,7 @@ import {
 } from "@/lib/booking-ledger-back-post-report";
 import { bookingOwner } from "@/lib/booking-owner";
 import { isPaidLikeBookingStatus } from "@/lib/booking-status";
-import { handsBackByHand } from "@/lib/manual-refund-hand-back-route";
+import { handsBackByHand, settlementRefundedMember } from "@/lib/manual-refund-hand-back-route";
 import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
 import { acquireLodgeCapacityLock } from "@/lib/lodge-capacity-lock";
 import { deriveBookingAppliedCreditCents, lockMemberCreditLedger } from "@/lib/member-credit";
@@ -533,7 +533,7 @@ async function backPostBooking(tx: Tx, bookingId: string, journal: BookingJourna
     const byHand =
       task.status === "COMPLETED" &&
       handsBackByHand(task) &&
-      task.settlementDirection !== "CHARGE_TO_MEMBER" &&
+      settlementRefundedMember(task) &&
       (task.amountCents ?? 0) > 0 &&
       task.completedByMemberId !== null;
     if (!byHand || first.lines.some((line) => line.postingKey === handBackKey(task.id))) continue;
