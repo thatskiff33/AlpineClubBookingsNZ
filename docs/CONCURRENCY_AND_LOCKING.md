@@ -5723,7 +5723,8 @@ other open card refund rows (`readCardPlanHeldBack`, `INV-PAY-178`): the treasur
 approval plan's order and reading. Read-only, no new key, no provider call inside;
 the send follows outside it. Where the slice does not fit, nothing is sent and the
 capture is held through the hold above (the repair: the action fails, sending
-nothing; a legacy plan-less repair refund reads `readOpenCardRefundDebt` instead)
+nothing; a legacy plan-less repair refund reads `readOpenCardRefundDebt` instead,
+unlocked: it can only refuse, and a row committed after it is the limit below)
 (`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`). It sees rows committed before
 it. The send in flight has no recovery row, so another door (an appeal, an edit
 review, the runner's first plan for a plan-less row) can plan onto the same

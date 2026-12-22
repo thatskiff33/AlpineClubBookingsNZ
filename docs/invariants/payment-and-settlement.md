@@ -5136,9 +5136,9 @@ One live answer per Stripe dashboard refund. Never by time and amount.
   (`owedToAnotherRefundAutomaticRefund`) (the repair: the action fails,
   sending nothing).
 - **So does the Xero repair's** (ALP-1052), each slice before any is sent;
-  a legacy plan-less one is refused while any card refund row owes on the
-  payment (`readOpenCardRefundDebt`).
-- The read takes `lock(1)`, then the Payment row, and writes nothing; no new
+  a legacy plan-less one is refused, unlocked, while a card refund row owes on
+  the payment (`readOpenCardRefundDebt`).
+- The slice read takes `lock(1)`, then the Payment row, and writes nothing; no new
   key, no Stripe call inside, no caller holding a lock.
 - **A redelivery finishes its first send.** Where the slice's Stripe key holds
   an open reservation (`isRefundReservationOpen`), it re-sends under that key
