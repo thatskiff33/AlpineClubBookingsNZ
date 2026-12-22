@@ -16,7 +16,10 @@ import {
   type CashEvidenceTransactionRow,
   type GroupChildCashEvidence,
 } from "@/lib/booking-cash-evidence";
+import { resolveBookingNarrative } from "@/lib/booking-narrative";
+import { bindClubTime, requireClubTimeZone } from "@/lib/club-time";
 import { getNetCollectedCashParts } from "@/lib/payment-net-collected";
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 const T0 = new Date("2026-07-01T00:00:00.000Z");
 
@@ -538,6 +541,35 @@ describe("deriveBookingCashCover: a refund the price does not reflect (ALP-1058)
         reason: "refund-not-in-price",
       });
     }
+  });
+
+  it("the narrative names no balance for it: the member is not asked for money the club gave back", () => {
+    const paid = payment({ status: "PARTIALLY_REFUNDED", transactions: [refundedBy(10_000)], refunds: [dashboardRefund()] });
+    const cashCover = deriveBookingCashCover(snapshot({ booking: { status: "PAID" }, payment: paid }));
+    const narrative = resolveBookingNarrative(
+      {
+        club: bindClubTime(requireClubTimeZone("Pacific/Auckland"), CLUB_FORMAT_TEST),
+        events: [],
+        paymentTaken: { amountCents: 50_000 },
+        cancellationDetailsShown: true,
+        cancellationRestoredCreditCents: 0,
+        cashCover,
+        booking: {
+          status: "PAID",
+          finalPriceCents: 50_000,
+          amountOwed: { owedCents: 50_000, dueCents: 50_000, appliedCreditCents: 0 },
+          checkIn: new Date("2026-08-01T00:00:00.000Z"),
+          checkOut: new Date("2026-08-03T00:00:00.000Z"),
+          firstName: "Sam",
+          adminReviewStatus: null,
+          adminReviewNotes: null,
+          adminReviewReason: null,
+        },
+      },
+      CLUB_FORMAT_TEST,
+    );
+    expect(narrative.state).toBe("payment_unconfirmed");
+    expect(`${narrative.headline} ${narrative.message} ${narrative.nextStep}`).not.toMatch(/balance to pay|\$100\.00/i);
   });
 
   it("is unknown when an open debt on the charge is for another amount: the refund is not its slice", () => {

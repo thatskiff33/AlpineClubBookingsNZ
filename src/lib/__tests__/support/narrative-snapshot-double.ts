@@ -34,7 +34,7 @@ export async function fixtureCashCover(tx: Prisma.TransactionClient, bookingId: 
   const payment = booking.payment as Record<string, unknown> | null;
   return deriveBookingCashCover({
     booking: { deletedAt: null, manualRefundTasks: [], creditsFromCancellation: [], organiserSettled: false, parentBookingId: null, ...booking } as unknown as BookingCashSnapshot["booking"],
-    payment: payment ? ({ transactions: [], ...payment } as unknown as BookingCashSnapshot["payment"]) : null,
+    payment: payment ? ({ transactions: [], recoveryOperations: [], refunds: [], ...payment } as unknown as BookingCashSnapshot["payment"]) : null,
     appliedCreditCents: await deriveBookingAppliedCreditCents(bookingId, tx),
     disputedCaptureCents: 0,
     supersededOwnership: { owning: [], owedAgainByIntent: new Map() },
