@@ -81,13 +81,13 @@ function makeHelpers(): WizardStepHelpers {
   };
 }
 
-type Route = (url: string, method: string) => Response | undefined;
+type Route = (url: string, method: string) => Response | Promise<Response> | undefined;
 
 function stubFetch(route: Route) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const response = route(String(input), init?.method ?? "GET");
+      const response = await route(String(input), init?.method ?? "GET");
       return response ?? Response.json({ ok: true });
     }),
   );
