@@ -205,7 +205,7 @@ the control's own label:
 | names, emails or typed text were refused | tick "Include the personal details of the records I selected" |
 | a record outside the question was refused | choose it with the small stethoscope icon (its "Ask diagnostics about" button); on a page with no such icon, ask from a list that has one. Either way it adds that a member has no button and is asked about from that member's own page |
 | a search was refused | tick "Let the assistant search for people and records" |
-| no record was chosen, so per-record tools were not offered | choose one with its button, or tick search — whichever of the two applies on that page and for that operator |
+| no record was chosen, so per-record tools were not offered | choose one with the small stethoscope icon, or tick search — whichever of the two applies on that page and for that operator |
 | the operator's areas reach no diagnostics data tool | ask a Full Admin; it never suggests a tick that could not help |
 | the deployed code could not be consulted (no knowledge bundle, or one that failed verification) | "the deployed code could not be consulted, so nothing in this answer comes from it". The headline stops saying the answer is based on the deployed code, and a bundle that failed verification (as opposed to never having been provisioned) is also reported to operators by reason code |
 | records joined through search | "N records found by search joined this question" |
