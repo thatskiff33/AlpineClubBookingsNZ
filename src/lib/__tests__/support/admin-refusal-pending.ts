@@ -94,12 +94,6 @@ export const pending: Record<string, readonly string[]> = {
     "status: response.status === 403",
     "reason: data?.code === OTHER_LODGE_NOT_OWNED_CODE && data.error ? data.error : ADMIN_FORBIDDEN_SAVE_REASON",
   ],
-  "src/app/(admin)/admin/lodge-ops/lodges/page.tsx": [
-    "status: response.status === 403",
-    "reason: failAction(ADMIN_FORBIDDEN_SAVE_REASON)",
-    "status: response.status === 403",
-    "reason: failAction(ADMIN_FORBIDDEN_SAVE_REASON)",
-  ],
   "src/components/admin/lodge-capacity-card.tsx": [
     "status: response.status === 403",
     "status: response.status === 403",

@@ -248,7 +248,7 @@ describe("Lockers action attention", () => {
   it("shows a failed list load in the list without taking focus", async () => {
     handler = (url) =>
       url.startsWith("/api/admin/lockers")
-        ? { status: 500, body: { error: "Lockers are unavailable." } }
+        ? { status: 400, body: { error: "Lockers are unavailable." } }
         : undefined;
     render(<LockersPage />);
 
