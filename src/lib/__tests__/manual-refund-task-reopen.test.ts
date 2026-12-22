@@ -836,7 +836,7 @@ describe("reopening a dismissed bank refund void follow-up (ALP-1034, INV-PAY-11
     amountCents: 10000,
     raisedAmountCents: 10000,
     payment: { id: "pay-1", bookingId: "booking-1", status: "SUCCEEDED", amountCents: 40000, refundedAmountCents: 0 },
-    booking: { memberId: "member-1", status: "CONFIRMED", organisation: null },
+    booking: { memberId: "member-1", status: "CONFIRMED", organiserSettled: false, parentBookingId: null, payment: { source: "INTERNET_BANKING" }, organisation: null },
   };
   /** A card refund the payment still owes (an appeal's, refused by Stripe), on a card capture of the same payment. */
   const owedCard = (amountCents: number) => [{
