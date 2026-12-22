@@ -30,6 +30,11 @@
  * cron confirms, officer force-confirm). A new writer must post or be shown
  * not to be a sale. Seeds under `prisma/` are
  * fixtures, not doors, and are not read.
+ *
+ * ALP-1039 (`INV-PAY-159`): each write that can make a booking PAID is held
+ * the same way, per write and in its own function, to the call that writes or
+ * holds the booking's Payment row (`PAID_PAYMENT_ROW`), so the cash-cover
+ * reader never meets a paid booking with no row.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -37,7 +42,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { RELEASE_ADMIN_CAPACITY_HOLD_UPDATE, RELEASE_WHOLE_LODGE_HOLD_UPDATE } from "@/lib/booking-status";
 import { compareOrdinal } from "@/lib/ordinal-order";
-import { callsInOwnBody, enclosingFunction } from "./support/function-scope";
+import { callsInOwnBody, delegateCallsInOwnBody, enclosingFunction } from "./support/function-scope";
 import { productionSourceFiles } from "./support/prisma-delegate-read-scan";
 import { type SingleFileProgram, singleFileProgram } from "./support/single-file-program";
 import { stripComments } from "./support/strip-comments";
@@ -94,6 +99,57 @@ const REVIEWED: Record<string, Classification> = {
   "src/lib/booking-create.ts|computed:effectiveStatus{?,AWAITING_REVIEW,CONFIRMED,PAYMENT_PENDING,PENDING}|1": { kind: "NO_SALE_STATUS", why: "AWAITING_REVIEW or the requested PENDING, PAYMENT_PENDING or CONFIRMED" },
   "src/lib/payment-reconciliation.ts|computed:restoredStatus{?,PAYMENT_PENDING}|1": { kind: "NO_SALE_STATUS", why: "a mark-paid reversal restores the unpaid status" },
 };
+
+/**
+ * ALP-1039 (`INV-PAY-159`): EVERY WRITE THAT CAN MAKE A BOOKING PAID HAS ITS
+ * PAYMENT ROW. The cash-cover reader decides "covered" from the booking's one
+ * Payment row and its ledger credit; a PAID booking with no row and no credit
+ * would read as owing its whole worth, and the narrative would ask a member
+ * whose booking says paid for the balance. No writer leaves that shape: each
+ * PAID-reaching entry in REVIEWED (`paidReachingEntries`) names here
+ * the call that writes or already holds the booking's Payment row, held per
+ * write in the write's own function exactly as the post is. `<model>.<method>`
+ * is a Prisma delegate call on the payment (`tx.payment.upsert`); a bare name
+ * is a helper, itself checked below to write the row. A Xero bank receipt
+ * reaches its booking through the Payment it settles: its pairing is that
+ * row's locked re-read, which throws when the row is gone. Like the post, the
+ * pairing is per function, not per branch: a row call on one path passes for
+ * a write on another (school-booking-request.ts has one in each arm). A
+ * row-before-write order is not required either: several writers claim PAID
+ * first and write the row only after a won claim (waitlist-confirm, #2623).
+ */
+const PAID_PAYMENT_ROW: Record<string, string> = {
+  "src/lib/payment-reconciliation.ts|PAID|1": "payment.upsert",
+  "src/lib/xero-inbound/invoice-paid-effects.ts|PAID|1": "payment.findUnique",
+  "src/lib/school-booking-request.ts|PAID|1": "payment.create",
+  "src/lib/group-settlement.ts|PAID|1": "payment.upsert",
+  "src/lib/booking-create.ts|PAID|1": "createZeroPriceConfirmationPayment",
+  "src/lib/booking-credit-election.ts|PAID|1": "payment.upsert",
+  "src/app/api/admin/bookings/[id]/confirm-pending-guests/route.ts|PAID|1": "writeZeroWorthConfirmPayment",
+  "src/app/api/bookings/[id]/confirm-draft/route.ts|PAID|1": "payment.create",
+  "src/app/api/bookings/[id]/waitlist-confirm/route.ts|PAID|1": "payment.create",
+  "src/lib/booking-import/write.ts|PAID|1": "createZeroPriceConfirmationPayment",
+  "src/lib/cron-confirm-pending.ts|PAID|1": "writeZeroWorthConfirmPayment",
+  "src/lib/booking-date-modification-service.ts|computed:newStatus{?,PAID,PAYMENT_PENDING}|1": "payment.upsert",
+  "src/lib/booking-batch-modification-service.ts|computed:lifecycle.newStatus{?}|1": "applyLifecycleTransitions",
+  "src/lib/booking-guest-acceptance-reprice.ts|computed:lifecycle.newStatus{?}|1": "applyLifecycleTransitions",
+  "src/lib/booking-guest-removal-service.ts|computed:lifecycle.newStatus{?}|1": "applyLifecycleTransitions",
+  "src/app/api/admin/bookings/[id]/force-confirm/route.ts|computed:nextStatus{AWAITING_REVIEW,PAID,PAYMENT_PENDING}|1": "payment.upsert",
+};
+
+/** Each helper a PAID_PAYMENT_ROW entry names, and the file whose function of that name writes the row. */
+const PAYMENT_ROW_HELPERS: Record<string, { file: string; call: string }> = {
+  createZeroPriceConfirmationPayment: { file: "src/lib/booking-zero-price-payment.ts", call: "payment.create" },
+  writeZeroWorthConfirmPayment: { file: "src/lib/zero-worth-confirm-payment.ts", call: "payment.upsert" },
+  // Its $0 auto-pay, the only branch that returns a new PAID, upserts the $0 row.
+  applyLifecycleTransitions: { file: "src/lib/booking-modify-settlement.ts", call: "payment.upsert" },
+};
+
+/** How often `scope` itself makes `call`: a helper by name, or a `<model>.<method>` delegate call. */
+function paymentRowCallsInOwnBody(scope: ts.Node, call: string): number {
+  const [model, method] = call.split(".");
+  return method === undefined || model === undefined ? callsInOwnBody(scope, call) : delegateCallsInOwnBody(scope, model, method);
+}
 
 /** Spreads of an imported constant, checked here to hold no `status` at all. */
 const STATUS_FREE_CONSTANTS: Record<string, object> = {
@@ -424,7 +480,12 @@ const placeOf = (file: string, write: ts.Node): string =>
  * as REVIEWED does; each write of a short function is returned once, as
  * `file:line value(s): …`.
  */
-function unpairedWrites(file: string, sites: readonly Site[], postFor: (value: string) => string | undefined): { checked: number; unpaired: string[] } {
+function unpairedWrites(
+  file: string,
+  sites: readonly Site[],
+  postFor: (value: string) => string | undefined,
+  countCalls: (scope: ts.Node, call: string) => number = callsInOwnBody,
+): { checked: number; unpaired: string[] } {
   const byScope = new Map<ts.Node, Map<string, Site[]>>();
   for (const site of sites) {
     const call = postFor(site.value);
@@ -442,7 +503,7 @@ function unpairedWrites(file: string, sites: readonly Site[], postFor: (value: s
       // One entry per write call, with every value its sites set under this poster.
       const writes = new Map<ts.CallExpression, string[]>();
       for (const { value, write } of sitesForCall) writes.set(write, [...(writes.get(write) ?? []), value]);
-      const made = callsInOwnBody(scope, call);
+      const made = countCalls(scope, call);
       if (made >= writes.size) continue;
       for (const [write, values] of writes) {
         unpaired.push(`${placeOf(file, write)} ${[...new Set(values)].join(",")}: its enclosing function makes ${made} ${call}(...) call(s) for ${writes.size} write(s)`);
@@ -452,7 +513,13 @@ function unpairedWrites(file: string, sites: readonly Site[], postFor: (value: s
   return { checked, unpaired };
 }
 
-function census(): { found: Record<string, number>; checked: number; unpaired: string[] } {
+function census(): {
+  found: Record<string, number>;
+  checked: number;
+  unpaired: string[];
+  paymentRowChecked: number;
+  withoutPaymentRow: string[];
+} {
   const found: Record<string, number> = {};
   const perFile: [string, Site[]][] = [];
   for (const file of scanned) {
@@ -467,11 +534,87 @@ function census(): { found: Record<string, number>; checked: number; unpaired: s
     const classification = REVIEWED[`${file}|${value}|${found[`${file}|${value}`]}`];
     return classification?.kind === "POSTS" ? classification.call : undefined;
   }));
-  return { found, checked: paired.reduce((sum, { checked }) => sum + checked, 0), unpaired: paired.flatMap(({ unpaired }) => unpaired) };
+  // ALP-1039: the same per-write pairing, against the Payment-row call each PAID-reaching write names.
+  const rowed = perFile.map(([file, sites]) =>
+    unpairedWrites(file, sites, (value) => PAID_PAYMENT_ROW[`${file}|${value}|${found[`${file}|${value}`]}`], paymentRowCallsInOwnBody),
+  );
+  return {
+    found,
+    checked: paired.reduce((sum, { checked }) => sum + checked, 0),
+    unpaired: paired.flatMap(({ unpaired }) => unpaired),
+    paymentRowChecked: rowed.reduce((sum, { checked }) => sum + checked, 0),
+    withoutPaymentRow: rowed.flatMap(({ unpaired }) => unpaired),
+  };
 }
 
+/**
+ * ALP-1039: COMPLETED IS REACHED ONLY FROM PAID, so a finished stay has the
+ * Payment row its PAID write gave it. Every booking write whose payload can set
+ * COMPLETED (a literal, or a computed, shorthand or spread status the census's
+ * own value resolution reads as COMPLETED) must guard its `where` on a literal
+ * PAID status. A status the scan cannot read (`?`) is the census above's
+ * listed, reviewed site.
+ */
+function completedWrites(text: string, file: string): { place: string; guardedOnPaid: boolean }[] {
+  const { source, checker } = bind(text, file);
+  const found: { place: string; guardedOnPaid: boolean }[] = [];
+  const literalWhereStatus = (object: ts.Expression | undefined): string | null => {
+    const value = object ? unwrap(object) : undefined;
+    if (!value || !ts.isObjectLiteralExpression(value)) return null;
+    for (const property of value.properties) {
+      if (ts.isPropertyAssignment(property) && !ts.isComputedPropertyName(property.name)
+        && property.name.getText(source).replace(/^["']|["']$/g, "") === "status") return literalStatus(property.initializer);
+    }
+    return null;
+  };
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && WRITE_METHODS.has(node.expression.name.text)) {
+      const delegate = unwrap(node.expression.expression);
+      const isBooking = (ts.isPropertyAccessExpression(delegate) && delegate.name.text === "booking")
+        || (ts.isElementAccessExpression(delegate) && ts.isStringLiteralLike(delegate.argumentExpression) && delegate.argumentExpression.text === "booking");
+      const [argument] = node.arguments;
+      const args = isBooking && argument ? unwrap(argument) : undefined;
+      if (args && ts.isObjectLiteralExpression(args)) {
+        const property = (name: string) => {
+          const match = args.properties.find((entry) => ts.isPropertyAssignment(entry) && entry.name.getText(source) === name);
+          return match && ts.isPropertyAssignment(match) ? match.initializer : undefined;
+        };
+        const scanned = { source, checker, site: node };
+        const reachesCompleted = [property("data"), property("create"), property("update")]
+          .some((payload) => payload !== undefined && objectStatusValues(payload, scanned, 0).includes("COMPLETED"));
+        if (reachesCompleted) found.push({ place: placeOf(file, node), guardedOnPaid: literalWhereStatus(property("where")) === "PAID" });
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return found;
+}
+
+/** The status values a site's value names: `PAID`, or the `{…}` set of a computed, payload or spread site. */
+const siteValueStatuses = (value: string): string[] => {
+  const set = /\{([^}]*)\}$/.exec(value);
+  return set ? (set[1] ?? "").split(",") : [value];
+};
+
+/**
+ * REVIEWED entries that can make a booking PAID, whatever their kind: any whose
+ * value names PAID (so a PAID writer classified NOT_A_SALE is still held to its
+ * row), and any POSTS entry that is not a cancellation, a confirmation whose
+ * computed status the scan cannot read (`{?}`). An unreadable (`?`) site
+ * classified NO_SALE_STATUS is excluded on review alone: each was read and
+ * never newly reaches PAID, so a new one needs the same reading.
+ */
+const paidReachingEntries = () =>
+  Object.entries(REVIEWED)
+    .filter(([site, classification]) => {
+      const value = site.split("|")[1] ?? "";
+      return siteValueStatuses(value).includes("PAID") || (classification.kind === "POSTS" && value !== "CANCELLED");
+    })
+    .map(([site]) => site);
+
 describe("every booking PAID/CANCELLED writer is classified (#4628)", () => {
-  const { found, checked, unpaired } = census();
+  const { found, checked, unpaired, paymentRowChecked, withoutPaymentRow } = census();
 
   it("finds exactly the reviewed writers, by file, value and count", () => {
     const actual = Object.entries(found).map(([site, count]) => `${site}|${count}`).sort();
@@ -483,6 +626,57 @@ describe("every booking PAID/CANCELLED writer is classified (#4628)", () => {
     // Every write a POSTS entry counts was held to its post: a drifted lookup cannot pass by checking nothing.
     const posting = Object.entries(REVIEWED).filter(([, classification]) => classification.kind === "POSTS");
     expect(checked, "writes paired with a post").toBe(posting.reduce((sum, [site]) => sum + Number(site.split("|").at(-1)), 0));
+  });
+
+  it("gives every write that can make a booking PAID its Payment row, in the write's own function (ALP-1039)", () => {
+    expect(Object.keys(PAID_PAYMENT_ROW).sort(), "each PAID-reaching REVIEWED entry names its Payment-row call").toEqual(paidReachingEntries().sort());
+    expect(withoutPaymentRow, "a PAID write must write (or hold) the booking's Payment row in the same function").toEqual([]);
+    // Every PAID-reaching write was held to a row call: a drifted lookup cannot pass by checking nothing.
+    expect(paymentRowChecked, "PAID writes paired with a Payment row").toBe(
+      paidReachingEntries().reduce((sum, site) => sum + Number(site.split("|").at(-1)), 0),
+    );
+  });
+
+  it("reaches COMPLETED only through a write guarded on PAID (ALP-1039)", () => {
+    const writes = scanned.flatMap((file) => {
+      const text = readFileSync(join(ROOT, file), "utf8");
+      return /\bCOMPLETED\b/.test(text) && /\bbooking\b/.test(text) ? completedWrites(text, file) : [];
+    });
+    expect(writes.map(({ place }) => place.replace(/:\d+$/, "")), "the booking writers that set COMPLETED").toEqual(["src/lib/cron-complete-bookings.ts"]);
+    expect(writes.filter(({ guardedOnPaid }) => !guardedOnPaid), "a COMPLETED write not guarded on a PAID status").toEqual([]);
+    // Fixture proof: an unguarded write is named; a guarded one is not; a chore's COMPLETED is not a booking's.
+    expect(completedWrites("await tx.booking.updateMany({ where: { id }, data: { status: BookingStatus.COMPLETED } });", "f.ts")).toEqual([{ place: "f.ts:1", guardedOnPaid: false }]);
+    expect(completedWrites("await tx.booking.updateMany({ where: { id, status: BookingStatus.PAID }, data: { status: BookingStatus.COMPLETED } });", "f.ts")).toEqual([{ place: "f.ts:1", guardedOnPaid: true }]);
+    expect(completedWrites('await tx.choreAssignment.update({ where: { id }, data: { status: "COMPLETED" } });', "f.ts")).toEqual([]);
+    // A computed, shorthand or spread COMPLETED, and a bracketed delegate, are read too.
+    expect(completedWrites("const next = BookingStatus.COMPLETED;\nawait tx.booking.update({ where: { id }, data: { status: next } });", "f.ts")).toEqual([{ place: "f.ts:2", guardedOnPaid: false }]);
+    expect(completedWrites("const status = BookingStatus.COMPLETED;\nawait tx.booking.update({ where: { id }, data: { status } });", "f.ts")).toEqual([{ place: "f.ts:2", guardedOnPaid: false }]);
+    expect(completedWrites("const done = { status: BookingStatus.COMPLETED };\nawait tx[\"booking\"].update({ where: { id }, data: { ...done } });", "f.ts")).toEqual([{ place: "f.ts:2", guardedOnPaid: false }]);
+  }, CENSUS_TIMEOUT_MS);
+
+  it.each(Object.entries(PAYMENT_ROW_HELPERS))("%s writes the Payment row itself (ALP-1039)", (name, { file, call }) => {
+    const text = readFileSync(join(ROOT, file), "utf8");
+    const { source } = bind(text, file);
+    const declared: ts.Node[] = [];
+    const visit = (node: ts.Node): void => {
+      if (ts.isFunctionDeclaration(node) && node.name?.text === name) declared.push(node);
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+    expect(declared, `${file} declares ${name}`).toHaveLength(1);
+    expect(paymentRowCallsInOwnBody(declared[0]!, call), `${name} calls ${call}`).toBeGreaterThan(0);
+  });
+
+  it("counts a Payment delegate call, and only that, as a row write (fixture proof)", () => {
+    const unpaidRow = (code: string, call: string) =>
+      unpairedWrites("fixture.ts", bookingSaleStatusSites(code, "fixture.ts"), (value) => (value === "PAID" ? call : undefined), paymentRowCallsInOwnBody).unpaired;
+    const PAID = "await tx.booking.updateMany({ where, data: { status: BookingStatus.PAID } });";
+    expect(unpaidRow(`async function f(tx) {\n  ${PAID}\n  await tx.payment.create({ data });\n}`, "payment.create")).toEqual([]);
+    expect(unpaidRow(`async function f(tx) {\n  ${PAID}\n  await tx.paymentLink.create({ data });\n}`, "payment.create"), "another model")
+      .toEqual(["fixture.ts:2 PAID: its enclosing function makes 0 payment.create(...) call(s) for 1 write(s)"]);
+    expect(unpaidRow(`async function f(tx) {\n  ${PAID}\n  await tx.payment.findUnique({ where });\n}`, "payment.create"), "a read is no row write").toHaveLength(1);
+    expect(unpaidRow(`async function f(tx) {\n  ${PAID}\n  const later = () => tx.payment.create({ data });\n}`, "payment.create"), "a nested closure").toHaveLength(1);
+    expect(unpaidRow(`async function f(tx) {\n  ${PAID}\n  await writeRow(tx);\n}`, "writeRow"), "a named helper").toEqual([]);
   });
 
   it("refuses a raw SQL status write to a booking", () => {

@@ -281,6 +281,19 @@ money and needs no rows; it reads `covered` through §2.2.
   legitimate absence of child capture rows exempts it only from ordinary
   row-to-mirror reconciliation, not from the unknown-evidence rules (§2.5).
 - A bank receipt recorded from cash is taken at the cash Xero showed.
+- A booking with no payment row holds no cash, so only applied credit covers
+  it. That shape is never a paid booking (ALP-1039): every write that makes a
+  booking `PAID` writes or holds its payment row in the same function, a $0
+  or fully credit-covered one as a $0 `SUCCEEDED` row, and `COMPLETED` is
+  reached only by a write guarded on `PAID`. The sale-status census
+  (`booking-sale-status-writer-census.test.ts`) pins both, so an `owes` with
+  no row is an unpaid status's. It pairs per function, not per branch: a
+  function holding a row call on one path passes for a write on another, so
+  each writer's branches were read by hand. Seeds and migrations under
+  `prisma/` are not scanned. The two migrations that set `PAID`
+  (`20260408070000_fix_zero_dollar_confirmed_bookings`,
+  `20260511124500_promote_paid_confirmed_bookings`) were checked by hand:
+  each requires a `SUCCEEDED` payment row.
 
 ## 3. Inventory
 
@@ -522,7 +535,7 @@ inventory. No production data or live provider was used.
   lowers the price, so the cover answers `owes` and the narrative says
   "Balance to pay" for money the club gave back (`INV-PAY-176`). An old
   `EDIT_FINANCIAL_REVIEW` task closed with a refund above the price drop does
-  the same. The reader is unchanged here; ALP-1039 decides what such a
+  the same. The reader is unchanged here; ALP-1058 decides what such a
   booking should read.
 - The inventory's pass cannot see a status held under another name (§2 of
   the inventory). Three such sites were found by reading callers; there may

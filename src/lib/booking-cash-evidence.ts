@@ -302,6 +302,13 @@ export function deriveBookingCashCover(snapshot: BookingCashSnapshot): BookingCa
   if (booking.deletedAt !== null || !isRealStayBookingStatus(booking.status)) return unknown("booking-not-live");
   if (snapshot.disputedCaptureCents > 0) return unknown("disputed");
   if (booking.organiserSettled && booking.parentBookingId !== null) return deriveGroupChildCover(snapshot);
+  // No payment row reads as no cash held, so only ledger credit covers it. That
+  // is never a paid booking owing its whole worth (ALP-1039): every write that
+  // makes a booking PAID writes or holds its Payment row in the same function,
+  // a $0 or credit-covered one as a $0 SUCCEEDED row, and COMPLETED is reached
+  // only by a write guarded on PAID. `booking-sale-status-writer-census.test.ts`
+  // pins both, per function rather than per branch, so `owes` with no row is
+  // an unpaid status's.
   const problem = payment ? paymentEvidenceProblem(payment, booking) : null;
   if (problem) return unknown(problem);
   const owedCents = owedNetOfHeldCash(snapshot);
