@@ -85,6 +85,8 @@ const lateTasks = (bookingId: string) => prisma.manualRefundTask.findMany({ wher
 
   async function cleanup() {
     await prisma.auditLog.deleteMany({ where: { OR: [{ entityId: { startsWith: PREFIX } }, { targetId: { startsWith: PREFIX } }] } });
+    // The change payments' webhook events, or a rerun on the same database replays them as already processed (#5973).
+    await prisma.processedWebhookEvent.deleteMany({ where: { eventId: { startsWith: `evt_${PREFIX}` } } });
     await cleanHistories(prisma, PREFIX);
   }
 
