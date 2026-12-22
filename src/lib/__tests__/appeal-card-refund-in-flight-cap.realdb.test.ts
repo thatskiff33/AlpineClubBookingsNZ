@@ -18,6 +18,9 @@
  *   so it reopened for $100.00: $500.00 promised on $400.00. A $300.00 appeal leaves its $100.00 free. And an edit
  *   review refunded by hand waits on the Payment row while a writer holding only that row (the failed-later card
  *   refund debt, #4104) commits a debt, then reads it and is refused.
+ * - ALP-1034: a dismissed bank refund void follow-up on an INTERNET_BANKING payment holding a card capture, reopened
+ *   while a writer holding only the Payment row commits a card refund debt: it waits on the row, then is refused. With
+ *   less owed, its amount is still free and it reopens.
  * - L4 and M2 (#5877 review): the runner's same-key call held while the inline attempt closes the row; and the
  *   card part's Xero note when only the runner makes the refund.
  *
@@ -45,6 +48,7 @@ import { memberMoneyTestContext } from "@/lib/__tests__/support/member-money-fix
 import { postHandBackObligation } from "@/lib/member-money/doors";
 import { memberMoneyEventKeys } from "@/lib/member-money";
 import { editRefundHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
+import { bankRefundVoidFollowUpOccurrenceKey } from "@/lib/bank-refund-void-follow-up-key";
 import { REVIEW_REFUND_EXCEEDS_CASH_CARD_REFUND_OWED_MESSAGE } from "@/lib/edit-financial-review-refund-refusals";
 import { resetStripeRaceHooks, stripeRaceHooks } from "./support/stripe-race-double";
 
@@ -530,6 +534,67 @@ async function promised(bookingId: string): Promise<number> {
     expect(await editTask(editId)).toEqual({ status: "DISMISSED", amountCents: 10_000 });
     expect(await reopenAudits(editId)).toBe(0);
     expect(await liveHandBackDebts(editId)).toBe(0);
+  }, 300_000);
+
+  /**
+   * ALP-1034 (`INV-PAY-117`, `INV-ADDPAY-042`): a $100.00 bank refund to re-confirm (the follow-up a voided bank refund
+   * note raises, after the void took that refund back out of the payment) on an INTERNET_BANKING payment that also
+   * holds a $400.00 card capture, dismissed by the officer through the real door. Its id carries the prefix, so its
+   * audit rows are cleaned with the file's.
+   */
+  async function dismissedVoidFollowUp(): Promise<{ bookingId: string; taskId: string; paymentId: string }> {
+    const bookingId = await cardBooking();
+    const paymentId = `${bookingId}-payment`;
+    await prisma.payment.update({ where: { id: paymentId }, data: { source: "INTERNET_BANKING" } });
+    const taskId = `${bookingId}-void-follow-up`;
+    await prisma.manualRefundTask.create({ data: {
+      id: taskId, bookingId, paymentId, amountCents: 10_000, raisedAmountCents: 10_000, kind: "CANCELLED_BOOKING_HAND_BACK",
+      occurrenceKey: bankRefundVoidFollowUpOccurrenceKey(paymentId, `cn-${bookingId}`), createdAt: new Date("2026-06-21T00:00:00.000Z"),
+      reason: `Booking ${bookingId}: the bank refund's credit note was voided in Xero. Re-confirm whether the money went to the member.`,
+    } });
+    const { resolveManualRefundTask } = await import("@/lib/manual-refund-task-resolution");
+    await resolveManualRefundTask({ taskId, resolution: "dismissed", note: "Not owed after all", actingMemberId: NAMES.officerId, recordedNightPrices: null }, CLUB_FORMAT_TEST);
+    expect(await editTask(taskId)).toEqual({ status: "DISMISSED", amountCents: 10_000 });
+    return { bookingId, taskId, paymentId };
+  }
+
+  it("ALP-1034 race: a dismissed bank refund void follow-up waits on the Payment row for a card refund debt, then is not reopened", async () => {
+    // Before the fix its cap read the task's payment snapshot, took no Payment row and counted no card refund still
+    // owed: the whole $400.00 read free, so it reopened ($450.00 promised on $400.00).
+    const { REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE } = await import("@/lib/manual-refund-task-reopen");
+    const { bookingId, taskId, paymentId } = await dismissedVoidFollowUp();
+    // $350.00 owed by card, so $50.00 is free and the follow-up's $100.00 is not.
+    const writer = await cardDebtWriter(bookingId, paymentId);
+
+    let reopen: Promise<unknown> | undefined;
+    try {
+      const writerPid = await writer.held;
+      reopen = officerReopen(taskId);
+      reopen.catch(() => undefined);
+      // The reopen queues behind the writer's Payment row before reading its cap.
+      await waitUntilReal(async () => (await waitingOn(writerPid)) > 0, "the reopen never waited on the writer's Payment row");
+    } finally {
+      await writer.commit();
+    }
+
+    // Read after the writer commits, the cap counts the debt: refused, nothing written.
+    await expect(reopen).rejects.toMatchObject({ status: 409, message: REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE });
+    expect(await editTask(taskId)).toEqual({ status: "DISMISSED", amountCents: 10_000 });
+    expect(await reopenAudits(taskId)).toBe(0);
+    expect(await promised(bookingId)).toBe(35_000);
+  }, 300_000);
+
+  it("ALP-1034 control: with $300.00 owed by card, a dismissed void follow-up's $100.00 is still free and it reopens", async () => {
+    const { bookingId, taskId, paymentId } = await dismissedVoidFollowUp();
+    await prisma.paymentRecoveryOperation.create({ data: {
+      type: "REFUND_BOOKING_MODIFICATION", status: "PENDING", bookingId, paymentId, paymentIntentId: `pi_${bookingId}`,
+      amountCents: 30_000, idempotencyKey: `${bookingId}-owed-card-refund`, nextRetryAt: new Date(0),
+    } });
+
+    await officerReopen(taskId);
+    expect(await editTask(taskId)).toEqual({ status: "OPEN", amountCents: 10_000 });
+    expect(await reopenAudits(taskId)).toBe(1);
+    expect(await promised(bookingId)).toBe(PAID_CENTS);
   }, 300_000);
 
   it("the recovery runner replaying the row while the inline refund is held: one refund, one note, the row closed once", async () => {
