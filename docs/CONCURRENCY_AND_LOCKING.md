@@ -9373,6 +9373,27 @@ make it quote less. Proven by
 `door-card-refund-attribution-more.realdb.test.ts` and the route's
 `card-refund-shortfall.test.ts`.
 
+**The organiser's cancel of a group plans each child past the same hold-back
+(ALP-1060).** Its per-child card plan (`planOrganiserCancelChildRefunds`) and
+its Internet Banking plan for children with extra invoices (`planChildRefund`
+in `group-cancel.ts`) each already hold `lock(1)`, and read
+`readCardPlanHeldBack` once per child there, netting `cancelCashHeldBackCents`
+from the refundable base. The card plan holds no child Payment row, and the
+bank plan holds one only for a child with extras, so each reads the refunded
+figure after the hold-back: the card plan's committed refunds, and the bank
+plan's `readRefundedAfterCardPlanHeldBack`. A refund recorded in between is
+held twice, never missed. The card plan nets the superseded hold-back alone, as
+a joiner's own cancel does: its base already counts every child refund owed.
+Neither makes a card plan or credit attribution of its own; the debts and plan
+each freezes are sized past the reading. The bank plan for a group with
+no child holding extras is made without `lock(1)` and reads no hold-back:
+`readCardPlanHeldBack` asserts the lock, and none is added here. There is no
+group preview to match. No new key, order, participant or provider call
+(`INV-LOCK-003`: no site to register). Proven by
+`organiser-child-cancel-held-back.test.ts`, `group-cancel.test.ts`,
+`organiser-child-refund.realdb.test.ts` and
+`organiser-extra-group-cancel.realdb.test.ts`.
+
 **An edit's account credit is allocated past the same hold-back (ALP-1056).**
 `createBookingModificationCredit`, handed a payment, reads `readCardPlanHeldBack`
 after it takes the Payment row and hands its per-charge map to
