@@ -4487,24 +4487,24 @@ window), **`INV-LOCK-001`** to **`INV-LOCK-003`**.
 **`INV-MONEY-037`**.
 
 - **Whether a booking is covered is decided from its cash records, by one
-  reader** (#4069). Status is lifecycle, never proof of payment: CONFIRMED can
-  owe a whole bank transfer, and PAID with a part-refunded payment can be
-  covered. `readBookingCashCover` answers `covered`, `owes`, `organiser_pays`
-  or `unknown`.
+  reader** (#4069). Status is lifecycle, never proof of payment (CONFIRMED can
+  owe it all). `readBookingCashCover` answers `covered`, `owes`,
+  `organiser_pays` or `unknown`.
 - **Owed** is `bookingAmountOwedCents`, credit read once. **Held** is Net
   Collected's cash half (`getNetCollectedCashParts`): captured cash less
   recorded refunds, open hand-backs, card refunds not yet paid and late
-  captures, each capped. A refund owed leaves the open operand in the snapshot
-  its paid form lands: it comes off once. A superseded capture being returned
-  is never cover: until its refund row exists its in-flight cancel row
-  owns it (`supersededCaptureHeldBack`).
+  captures, each capped. A refund comes off once, owed or paid. A superseded
+  capture being returned is never cover: until its refund row exists its
+  in-flight cancel row owns it (`supersededCaptureHeldBack`).
 - **Evidence.** The payment counts only where its captured
-  `PaymentTransaction` rows agree with it, never a PENDING or PROCESSING face
-  amount. Back-filled history, a bank receipt holding a stored figure,
-  unproven refunds, an open or lost dispute (the organiser's combined capture
+  `PaymentTransaction` rows agree with it, never a pending face amount.
+  Back-filled history, a bank receipt holding a stored figure, unproven
+  refunds, an open or lost dispute (the organiser's combined capture
   included), a booking not live and an organiser share the frozen settlement
   cannot prove answer `unknown`, which no caller turns into paid, unpaid, zero
   due or a personal demand.
+- **A refund the price does not reflect** (ALP-1058): a dashboard refund
+  no app row sent, or an edit review's, leaves a shortfall `unknown`.
 - **Group children.** An organiser-settled child counts only the share
   `planGroupChildLines` proves, never the parent's cash. A joiner the
   organiser pays for, and a bank-paid child's later rise, are

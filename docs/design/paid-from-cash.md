@@ -529,14 +529,36 @@ inventory. No production data or live provider was used.
   suite.
 - The dead-cancel case reaches its state through the real hand-off, then
   marks the cancel row's attempts spent with a fixture write.
-- **A refund that leaves the price alone reads as a balance.** A refund made
-  in the Stripe dashboard on a live card-paid booking is recorded on its rows
-  and mirror (`charge.refunded`, `syncRefundsFromStripeCharge`), and nothing
-  lowers the price, so the cover answers `owes` and the narrative says
-  "Balance to pay" for money the club gave back (`INV-PAY-176`). An old
-  `EDIT_FINANCIAL_REVIEW` task closed with a refund above the price drop does
-  the same. The reader is unchanged here; ALP-1058 decides what such a
-  booking should read.
+- **A refund that leaves the price alone reads `unknown` (ALP-1058).** A
+  refund made in the Stripe dashboard on a live card-paid booking is recorded
+  on its rows and mirror (`charge.refunded`, `syncRefundsFromStripeCharge`),
+  and nothing lowers the price. The cover used to answer `owes`, so the
+  narrative said "Balance to pay" for money the club gave back. An old
+  `EDIT_FINANCIAL_REVIEW` task closed with a refund above the price drop did
+  the same. Now a shortfall beside either answers `unknown`
+  (`refund-not-in-price`): the member sees no balance line, and an officer
+  sees the refund in the booking's money history. Whether the club wants the
+  money back is not something the app knows, and `INV-PAY-159` already reads
+  an unproven refund as `unknown`. The two triggers, from rows the reader
+  already loads:
+  - a counted card refund that the owed attribution gives no card refund row
+    (`cardRefundCentsNoOperationSent`, beside `attributeRecordedRefunds`).
+    Every app door sends its refund through such a row, sized by the price
+    change that raised it, so that refund is the row's. A dashboard refund
+    that pays no open debt is no row's, and nor is one an officer answered
+    "pays none" (`INV-PAY-176`) unless it exactly fits an unsent slice;
+  - a `COMPLETED` `EDIT_FINANCIAL_REVIEW` task that refunded the member (a
+    direction other than `CHARGE_TO_MEMBER`; before #3170 none was stated).
+    The edit could not be priced, so the price cannot prove the officer's
+    figure.
+
+  Only a shortfall is in doubt: cash that still covers the price stays
+  `covered`. App refunds keep their answers, a balance left by a later price
+  rise included. Stated limit: a refund the app made with no card refund row
+  behind it (inline refunds from before the doors persisted their rows) is
+  indistinguishable from a dashboard one in the data, so such a booking that
+  also owes reads `unknown` too. One reader still decides (`INV-SSOT`); the
+  narrative is unchanged.
 - The inventory's pass cannot see a status held under another name (§2 of
   the inventory). Three such sites were found by reading callers; there may
   be others, and each display stage re-reads its own callers before it moves.
