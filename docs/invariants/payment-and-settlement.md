@@ -4486,19 +4486,20 @@ window), **`INV-LOCK-001`** to **`INV-LOCK-003`**.
 **Related: `INV-PAY-119`**, **`INV-PAY-150`**, **`INV-PAY-154`**,
 **`INV-MONEY-037`**.
 
-- **Whether a booking is covered is decided from its cash records, by one
-  reader** (#4069). Status is lifecycle, never proof of payment (CONFIRMED can
-  owe it all). `readBookingCashCover` answers `covered`, `owes`,
-  `organiser_pays` or `unknown`.
+- **Cover is decided from a booking's cash records, by one reader**
+  (#4069). Status is lifecycle, never proof of payment: CONFIRMED can owe it
+  all, and PAID with a part-refunded payment can be covered.
+  `readBookingCashCover` answers `covered`, `owes`, `organiser_pays` or
+  `unknown`.
 - **Owed** is `bookingAmountOwedCents`, credit read once. **Held** is Net
   Collected's cash half (`getNetCollectedCashParts`): captured cash less
-  recorded refunds, open hand-backs, card refunds not yet paid and late
-  captures, each capped. A refund comes off once, owed or paid. A superseded
-  capture being returned is never cover: until its refund row exists its
-  in-flight cancel row owns it (`supersededCaptureHeldBack`).
+  recorded refunds, open hand-backs, unpaid card refunds and late captures,
+  each capped. A refund comes off once, owed or paid. A superseded capture
+  being returned is never cover: until its refund row exists its in-flight
+  cancel row owns it (`supersededCaptureHeldBack`).
 - **Evidence.** The payment counts only where its captured
-  `PaymentTransaction` rows agree with it, never a pending face amount.
-  Back-filled history, a bank receipt holding a stored figure, unproven
+  `PaymentTransaction` rows agree with it, never a PENDING or PROCESSING face
+  amount. Back-filled history, a stored-figure bank receipt, unproven
   refunds, an open or lost dispute (the organiser's combined capture
   included), a booking not live and an organiser share the frozen settlement
   cannot prove answer `unknown`, which no caller turns into paid, unpaid, zero
@@ -4509,8 +4510,8 @@ window), **`INV-LOCK-001`** to **`INV-LOCK-003`**.
   `planGroupChildLines` proves, never the parent's cash. A joiner the
   organiser pays for, and a bank-paid child's later rise, are
   `organiser_pays`: the member is never asked.
-- It writes nothing, takes no lock, calls no provider and reads through the
-  caller's client, in one `withReadOnlySnapshot` with what it sits beside,
+- It writes nothing, locks nothing, calls no provider and reads through the
+  caller's client, in one `withReadOnlySnapshot` with its neighbours,
   never the ledger balance or `readBookingAmountOwed`. Ledger M11 (#4523)
   extends this reader; nothing adds a second.
 - Callers: `INV-EXCEPT-031`'s email, the narrative (`INV-PAY-177`).
