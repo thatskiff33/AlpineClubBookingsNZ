@@ -89,3 +89,28 @@ describe("display templates: a refused delete", () => {
     await screen.findByText("Could not delete the template");
   });
 });
+
+describe("display templates: a refused list read", () => {
+  async function refuseList(answer: Answer) {
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const verb = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/admin/display/templates" && verb === "GET") return answer();
+      if (url === "/api/admin/display/layouts") return Response.json({ layouts: [LAYOUT] });
+      if (url === "/api/admin/lodges") return Response.json({ lodges: [] });
+      return Response.json({});
+    }));
+    render(<AdminDisplayTemplatesPage />);
+  }
+
+  it("keeps a worded 403's own sentence instead of the permission explanation", async () => {
+    await refuseList(() => Response.json({ error: "Confirm it's you before continuing." }, { status: 403 }));
+    await screen.findByText(/Confirm it's you before continuing\./);
+    expect(screen.queryByText(/can’t see the display templates/i)).toBeNull();
+  });
+
+  it("shows the permission explanation for a bare 403, never the raw word", async () => {
+    await refuseList(() => Response.json({ error: "Forbidden" }, { status: 403 }));
+    await screen.findByText(/can’t see the display templates/i);
+    expect(screen.queryByText("Forbidden")).toBeNull();
+  });
+});

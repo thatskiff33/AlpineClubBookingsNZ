@@ -34,11 +34,6 @@ export const pending: Record<string, readonly string[]> = {
     "status: armed?.status === 403",
     "reason: setMessage(ADMIN_FORBIDDEN_SAVE_REASON)",
   ],
-  "src/app/(admin)/admin/lodge-ops/display/templates/restore-built-ins.tsx": [
-    "status: status === 403",
-    "status: response.status === 403",
-    "reason: onResult(ADMIN_FORBIDDEN_SAVE_REASON, false)",
-  ],
   // Membership
   "src/app/(admin)/admin/membership/committee/page.tsx": [
     "generic: apiErrorMessageFromBody(rolesBody, \"Failed to load committee roles\")",

@@ -21,10 +21,12 @@ import {
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
 import {
+  loadRefusalFromBody,
   saveErrorMessage,
   saveRefusalFromBody,
   saveRefusalFromResponse,
 } from "@/hooks/use-section-edit-state";
+import { readApiErrorBody } from "@/lib/api-error-message";
 import { listDisplayCssTokens } from "@/lib/lodge-display/css-tokens";
 import { listDisplayModules } from "@/lib/lodge-display/module-registry";
 import { isBuiltInDisplayTemplateKey } from "@/lib/lodge-display/built-in-seeds";
@@ -163,6 +165,7 @@ export default function AdminDisplayTemplatesPage() {
   const [loading, setLoading] = useState(true);
   // Why the gallery is empty, when it is (#2247) — see restore-built-ins.tsx.
   const [loadState, setLoadState] = useState<TemplatesLoadState>("loading");
+  const [loadRefusal, setLoadRefusal] = useState<string | null>(null);
   const [draft, setDraft] = useState<TemplateDraft>(emptyDraft);
   const [message, setMessage] = useState<string | null>(null);
   const [errors, setErrors] = useState<ValidationIssue[]>([]);
@@ -218,7 +221,16 @@ export default function AdminDisplayTemplatesPage() {
         fetch("/api/admin/lodges").catch(() => null),
       ]);
       // No response at all → status 0, which maps to the "unreachable" state.
-      setLoadState(templatesLoadStateForStatus(templatesRes?.status ?? 0));
+      const refusalBody =
+        templatesRes && !templatesRes.ok ? await readApiErrorBody(templatesRes) : null;
+      setLoadState(templatesLoadStateForStatus(templatesRes?.status ?? 0, refusalBody));
+      // The route's own sentence for a refused read (a worded 403 or other
+      // 4xx); a bare 403 is the "forbidden" state, a 5xx the unexplained one.
+      setLoadRefusal(
+        templatesRes && !templatesRes.ok
+          ? loadRefusalFromBody(templatesRes.status, refusalBody, "", "").message || null
+          : null,
+      );
 
       if (templatesRes?.ok) {
         const body = (await templatesRes.json().catch(() => null)) as {
@@ -604,7 +616,7 @@ export default function AdminDisplayTemplatesPage() {
         <CardContent>
           {loading && <p className="text-muted-foreground text-sm">Loading…</p>}
           {!loading && templates.length === 0 && (
-            <DisplayTemplatesEmptyState state={loadState} canEdit={canEdit} />
+            <DisplayTemplatesEmptyState state={loadState} canEdit={canEdit} refusal={loadRefusal} />
           )}
           <div className="space-y-3">
             {templates.map((item) => (
