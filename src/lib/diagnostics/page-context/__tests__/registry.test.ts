@@ -298,6 +298,8 @@ describe("a row's record button is declared where a page renders one (ALP-945)",
     "src/app/(admin)/admin/booking-desk/bookings/page.tsx": "admin.bookings",
     "src/app/(admin)/admin/booking-desk/waitlist/page.tsx": "admin.waitlist",
     "src/app/(admin)/admin/finance/payments/page.tsx": "admin.payments",
+    "src/app/(admin)/admin/finance/refund-requests/page.tsx":
+      "admin.refund-requests",
     "src/components/admin/booking-requests/booking-approvals-panel.tsx":
       "admin.booking-requests",
   };
@@ -365,5 +367,55 @@ describe("a row's record button is declared where a page renders one (ALP-945)",
       ),
     ).toBe(true);
     expect(DIAGNOSTICS_MEMBER_NO_BUTTON_HINT).toContain("member");
+  });
+});
+
+describe("the finance lists Diagnostics knows (ALP-947)", () => {
+  /**
+   * The Refunds & Credits queue, the Subscriptions page and the Xero Sync page used
+   * to be unregistered, so the panel could not say which screen a finance officer was
+   * on. Each row is pinned with the reason it has the shape it has: a refund appeal
+   * names one booking and gets the button; the other two stay page-only because their
+   * rows are not one of the three record kinds.
+   */
+  const FINANCE_LISTS = [
+    {
+      key: "admin.refund-requests",
+      pathname: "/admin/refund-requests",
+      recordKind: "booking",
+      recordButton: true,
+    },
+    {
+      key: "admin.subscriptions",
+      pathname: "/admin/subscriptions",
+      recordKind: null,
+      recordButton: false,
+    },
+    {
+      key: "admin.xero",
+      pathname: "/admin/xero",
+      recordKind: null,
+      recordButton: false,
+    },
+  ] as const;
+
+  it.each(FINANCE_LISTS)(
+    "registers $key at $pathname, gated on finance alone",
+    ({ key, pathname, recordKind, recordButton }) => {
+      const row = getDiagnosticsPageContextRoute(key);
+      expect(row?.pathname).toBe(pathname);
+      expect(row?.requiredAreas).toEqual(["finance"]);
+      expect(row?.recordKind).toBe(recordKind);
+      expect(row?.recordButton).toBe(recordButton);
+    },
+  );
+
+  it("gives the refund queue no booking-status vocabulary, because its ?status= is a review filter", () => {
+    // PENDING / APPROVED / REJECTED / ALL are review states. A non-empty status list
+    // on a booking row must equal the whole BookingStatus enum, so advertising these
+    // would be a different (wrong) vocabulary.
+    const row = getDiagnosticsPageContextRoute("admin.refund-requests");
+    expect(row?.statuses).toEqual([]);
+    expect(row?.filterKeys).toEqual([]);
   });
 });

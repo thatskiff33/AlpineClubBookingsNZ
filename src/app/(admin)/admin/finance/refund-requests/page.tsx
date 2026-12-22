@@ -17,6 +17,7 @@ import {
   type OwnMoneyReceiptStatus,
 } from "@/lib/admin-credit-grant-account"
 import { Badge } from "@/components/ui/badge"
+import { DiagnosticsRecordButton } from "@/components/help-widget/diagnostics-record-button"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { FocusedActionError } from "@/components/focused-action-error"
@@ -578,17 +579,28 @@ export default function RefundRequestsPage() {
                         <CardTitle headingLevel={3} className="text-lg">
                           {req.member.firstName} {req.member.lastName}
                         </CardTitle>
-                        <Badge
-                          variant={
-                            req.status === "PENDING"
-                              ? "outline"
-                              : req.status === "APPROVED"
-                                ? "default"
-                                : "destructive"
-                          }
-                        >
-                          {req.status}
-                        </Badge>
+                        <div className="flex items-center gap-2">
+                          {/* ALP-947 — the appeal's booking, beside the status the
+                              officer is asking about ("why can't I refund this?").
+                              A refund appeal names a booking, so the kind is the
+                              booking. Renders nothing unless the widget says
+                              Diagnostics is available to this admin. */}
+                          <DiagnosticsRecordButton
+                            recordId={req.booking.id}
+                            subject={`the booking for ${req.member.firstName} ${req.member.lastName}, ${req.booking.checkIn}`}
+                          />
+                          <Badge
+                            variant={
+                              req.status === "PENDING"
+                                ? "outline"
+                                : req.status === "APPROVED"
+                                  ? "default"
+                                  : "destructive"
+                            }
+                          >
+                            {req.status}
+                          </Badge>
+                        </div>
                       </div>
                     </CardHeader>
                     <CardContent className="space-y-3">

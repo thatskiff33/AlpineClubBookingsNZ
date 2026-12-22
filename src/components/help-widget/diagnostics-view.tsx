@@ -13,6 +13,7 @@ import {
 } from "@/lib/diagnostics/answer/contract";
 import {
   DIAGNOSTICS_CONSENT_COPY,
+  DIAGNOSTICS_NO_PAGE_CONTEXT_COPY,
   DIAGNOSTICS_SUBJECT_COPY,
 } from "@/lib/diagnostics/consent-copy";
 import {
@@ -371,6 +372,7 @@ export function DiagnosticsView({
   const elapsedSeconds = Math.floor(chat.elapsedMs / 1000);
   const moved = movedScreenNotice(chat.messages, pathname);
   const subject = investigationSubject(pathname, recordId, recordSubject);
+  const noPageContext = matchDiagnosticsPageRoute(pathname) === null;
 
   if (!moduleEnabled) {
     // The one state the bubble answers itself, because the operator would otherwise
@@ -434,6 +436,22 @@ export function DiagnosticsView({
           this payment. Diagnostics reads and explains; it never changes anything.
         </p>
       </div>
+
+      {noPageContext ? (
+        // The page is one the registry does not list, so the server will answer
+        // from the question alone. Same matcher the ask route runs, so the note and
+        // the evidence cannot disagree about which pages have context.
+        <div
+          role="note"
+          data-testid="diagnostics-no-page-context"
+          className="rounded-md bg-muted p-2 text-xs text-muted-foreground"
+        >
+          <p className="font-medium text-foreground">
+            {DIAGNOSTICS_NO_PAGE_CONTEXT_COPY.heading}
+          </p>
+          <p>{DIAGNOSTICS_NO_PAGE_CONTEXT_COPY.body}</p>
+        </div>
+      ) : null}
 
       {moved ? (
         // NOT a security control, and it does not pretend to be one. The server

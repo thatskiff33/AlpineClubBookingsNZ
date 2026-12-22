@@ -145,6 +145,9 @@ no filters, no record" and widens one field at a time.
 | `admin.members` | `/admin/members` | `membership` | member | — |
 | `admin.member-detail` | `/admin/members/[id]` | `membership` | member | — (the address names the member) |
 | `admin.payments` | `/admin/payments` | `finance` | payment | yes |
+| `admin.refund-requests` | `/admin/refund-requests` | `finance` | booking | yes, on each appeal |
+| `admin.subscriptions` | `/admin/subscriptions` | `finance` | — | — |
+| `admin.xero` | `/admin/xero` | `finance` | — | — |
 | `admin.stuck-states` | `/admin/stuck-states` | `support` | — | — |
 | `admin.setup` | `/admin/setup` | `support` | — | — |
 | `admin.setup-finance` | `/admin/setup/finance` | `finance` | — | — |

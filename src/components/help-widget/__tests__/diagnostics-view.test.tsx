@@ -37,6 +37,7 @@ import {
 } from "@/lib/diagnostics/answer/contract";
 import {
   DIAGNOSTICS_CONSENT_COPY,
+  DIAGNOSTICS_NO_PAGE_CONTEXT_COPY,
   DIAGNOSTICS_SUBJECT_COPY,
   diagnosticsRecordButtonLabel,
 } from "@/lib/diagnostics/consent-copy";
@@ -149,6 +150,51 @@ describe("the tab exists only where the server granted it (#2378, Q6)", () => {
     openDiagnostics();
     expect(screen.getByText(/AI Diagnostics is switched off/)).toBeTruthy();
     expect(screen.queryByTestId("diagnostics-input")).toBeNull();
+  });
+});
+
+describe("the panel says when the page it is on gives no context (ALP-947)", () => {
+  afterEach(() => {
+    mocks.pathname = "/admin/bookings/abc";
+  });
+
+  it("tells the officer on a page the registry does not list, in the shared copy", () => {
+    // The finance dashboard is not a registered page, and it is the first place a
+    // finance officer opens the tab.
+    mocks.pathname = "/finance";
+    renderWidget();
+    openDiagnostics();
+    const note = screen.getByTestId("diagnostics-no-page-context");
+    expect(note.textContent).toContain(DIAGNOSTICS_NO_PAGE_CONTEXT_COPY.heading);
+    expect(note.textContent).toContain(DIAGNOSTICS_NO_PAGE_CONTEXT_COPY.body);
+    // It is a note, not a refusal: the box still takes a question.
+    expect(screen.getByTestId("diagnostics-input")).toBeTruthy();
+  });
+
+  it("names the stethoscope as the control is named", () => {
+    expect(DIAGNOSTICS_NO_PAGE_CONTEXT_COPY.body).toContain(
+      "“Ask diagnostics about”",
+    );
+  });
+
+  it.each([
+    "/admin/refund-requests",
+    "/admin/subscriptions",
+    "/admin/xero",
+    "/admin/bookings",
+    "/admin/members/clxmember0000000000000001",
+  ])("stays silent on %s, a page the registry lists", (pathname) => {
+    mocks.pathname = pathname;
+    renderWidget();
+    openDiagnostics();
+    expect(screen.queryByTestId("diagnostics-no-page-context")).toBeNull();
+  });
+
+  it("does not show it over the module-off message", () => {
+    mocks.pathname = "/finance";
+    renderWidget({ diagnostics: { moduleEnabled: false } });
+    openDiagnostics();
+    expect(screen.queryByTestId("diagnostics-no-page-context")).toBeNull();
   });
 });
 
