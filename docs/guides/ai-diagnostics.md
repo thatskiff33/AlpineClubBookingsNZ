@@ -63,7 +63,7 @@ member or payment needs a lookup, so while this reads "Not available" the answer
 says it could not look that record up. The status page prints the reason under
 it. The deploy normally creates or repairs the read-only database login for
 you. If it stays "Not available", whoever runs the server needs to act: the
-deploy is blocked when `AI_DIAGNOSTICS_DB_PROVISION=off` or when
+deploy skips that step when `AI_DIAGNOSTICS_DB_PROVISION=off`, and lookups fail when
 `AI_DIAGNOSTICS_DATABASE_URL` in the server's `.env` is wrong. See the
 [deployment reference](../ai-diagnostics/deployment.md).
 
