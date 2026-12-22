@@ -53,7 +53,7 @@ import {
 } from "@/hooks/use-section-edit-state";
 
 const VIEW_FORBIDDEN_REASON =
-  "Your admin role cannot view lockers. Lodge view access is required. Refresh the page to see the latest permissions.";
+  "Your admin role cannot view lockers. Membership view access is required. Refresh the page to see the latest permissions.";
 
 type MemberSummary = {
   id: string;

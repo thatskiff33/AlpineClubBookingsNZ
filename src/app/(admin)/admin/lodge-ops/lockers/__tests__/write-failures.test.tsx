@@ -108,7 +108,7 @@ describe("Lockers: a failed list load says why", () => {
   itKeepsAWordedForbiddenLoad({ submit: submitLoad });
   itWordsABareForbiddenLoad({
     submit: submitLoad,
-    viewForbidden: "Your admin role cannot view lockers. Lodge view access is required. Refresh the page to see the latest permissions.",
+    viewForbidden: "Your admin role cannot view lockers. Membership view access is required. Refresh the page to see the latest permissions.",
   });
 
   it("lists the lockers when the load succeeds", async () => {
