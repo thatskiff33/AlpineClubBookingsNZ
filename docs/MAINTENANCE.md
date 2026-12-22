@@ -1880,11 +1880,14 @@ deliberately retained a policy penalty produce no finding at all — their
 books are correct.
 
 Before it sends anything, the confirmed refund asks of each slice whether
-another open card refund (an appeal's, an edit's) still owes part of that
-capture's charge (ALP-1052, `INV-PAY-178`). If one does, nothing is refunded
-and the action reports `failed`, saying so: the refund would ask Stripe for the
-same money twice. Run it again once that refund has gone out or been closed,
-or settle the capture by hand.
+another open card refund (an appeal's, an edit's) or a live superseded refund
+still owes part of that capture's charge (ALP-1052, `INV-PAY-178`); a legacy
+payment's refund, which has no slices, asks whether any card refund still owes
+on the payment. If one does, that run sends nothing and the action reports
+`failed`, saying so: the refund would ask Stripe for the same money twice. A
+slice an earlier run reserved may still be finishing. Run it again once that
+refund has gone out or been closed, or refund by hand only what that other
+refund does not owe.
 
 A late capture a treasurer-approval task owns is never offered for refund
 (#3639). One the treasurer **kept** (the task was closed without refunding) is

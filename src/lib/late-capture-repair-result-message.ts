@@ -5,11 +5,12 @@ import { refusedRefundMessage } from "@/lib/refused-card-refund-retry";
 
 /**
  * ALP-1052 (`INV-PAY-178`): the failed action's message when a slice of the repair's refund does not fit past what
- * another open card refund still owes on its capture's charge (`lateCaptureSliceFitsFreeCash`): nothing was sent.
+ * another open card refund still owes on its capture's charge (`lateCaptureSliceFitsFreeCash`, or for a legacy plan-less refund
+ * any owed on the payment): this run sent nothing, though a slice an earlier run reserved may still be finishing.
  */
 export const LATE_CAPTURE_REPAIR_OWED_TO_ANOTHER_REFUND_MESSAGE =
-  "Nothing was refunded: another open card refund still owes part of this late capture's charge, so this refund would ask Stripe for " +
-  "the same money twice. Run the repair again once that refund has gone out or been closed, or settle the capture by hand.";
+  "This run sent nothing; a slice reserved by an earlier run may still be finishing. Another open card refund still owes part of this late capture's charge, so this refund " +
+  "would ask Stripe for the same money twice. Run the repair again once that refund has gone out or been closed, or refund by hand only what that refund does not owe.";
 
 /**
  * #4103 (`INV-PAY-130`): the refunds Stripe made. A refused one (`failed` or

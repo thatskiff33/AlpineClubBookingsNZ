@@ -304,12 +304,15 @@ async function applyLateCaptureRefundRepair(
   const idempotencyKeyPrefix = `late_cancel_refund_repair_${bookingId}`;
   // ALP-1052 (`INV-PAY-178`): the webhooks' read, under lock(1) then the Payment row, before anything is sent. A slice over
   // cash another open card refund row owes on its capture's charge asks for that money twice: nothing goes, and a person decides.
+  // A legacy payment's plan-less refund has no slice to ask: any card refund row still owed on it refuses it whole.
+  let owedToAnother = !slices && (await deps.readOpenCardRefundDebt(deps.prisma, paymentId)).cardRefundOwedCents > 0;
   for (const slice of slices ?? []) {
-    if (slice.amountCents > 0 && !(await deps.lateCaptureSliceFitsFreeCash(paymentId, slice, refundSliceStripeIdempotencyKey(idempotencyKeyPrefix, slice)))) {
-      action.status = "failed";
-      action.resultMessage = LATE_CAPTURE_REPAIR_OWED_TO_ANOTHER_REFUND_MESSAGE;
-      return;
-    }
+    owedToAnother ||= slice.amountCents > 0 && !(await deps.lateCaptureSliceFitsFreeCash(paymentId, slice, refundSliceStripeIdempotencyKey(idempotencyKeyPrefix, slice)));
+  }
+  if (owedToAnother) {
+    action.status = "failed";
+    action.resultMessage = LATE_CAPTURE_REPAIR_OWED_TO_ANOTHER_REFUND_MESSAGE;
+    return;
   }
   let refundResult: Awaited<
     ReturnType<typeof deps.refundPaymentTransactions>

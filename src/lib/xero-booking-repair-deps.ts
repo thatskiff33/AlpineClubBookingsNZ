@@ -33,6 +33,7 @@ import {
 } from "@/lib/paid-another-way-receipt-note";
 import { recordAndNoteRepairedLateCaptureRefunds } from "@/lib/late-capture-repair-refund-record";
 import { lateCaptureSliceFitsFreeCash } from "@/lib/late-capture-free-cash";
+import { readOpenCardRefundDebt } from "@/lib/card-plan-held-back";
 import { readLateCaptureCardRefundsByHand } from "@/lib/late-capture-card-refund-by-hand";
 import { readRefundCreditNoteGap } from "@/lib/xero-admin-health";
 import { enqueueXeroRefundRequestCreditNoteOperation } from "@/lib/xero-refund-request-credit-note-outbox";
@@ -94,6 +95,7 @@ export type RepairDependencies = {
   recordAndNoteRepairedLateCaptureRefunds: typeof recordAndNoteRepairedLateCaptureRefunds;
   // ALP-1052 (`INV-PAY-178`): whether a late-capture slice fits past what other open card refunds owe on its charge.
   lateCaptureSliceFitsFreeCash: typeof lateCaptureSliceFitsFreeCash;
+  readOpenCardRefundDebt: typeof readOpenCardRefundDebt; // ...and, for a legacy plan-less refund, what they owe on the payment
   // #3635: the one refund-note gap reader, for the missing-refund-note arm.
   readRefundCreditNoteGap: typeof readRefundCreditNoteGap;
   // #3548: the one read-back-then-settle, for the operator-applied settle.
@@ -136,6 +138,7 @@ const defaultDependencies: RepairDependencies = {
   refundPaymentTransactions,
   recordAndNoteRepairedLateCaptureRefunds,
   lateCaptureSliceFitsFreeCash,
+  readOpenCardRefundDebt,
   readRefundCreditNoteGap,
   finishRefundCreditNoteSettlement,
   readPaidAnotherWayReceiptState,

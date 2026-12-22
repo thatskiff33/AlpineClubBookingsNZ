@@ -1360,6 +1360,7 @@ describe("C2: the repair tool's refund of a late capture Xero never received", (
       enqueueXeroRefundCreditNoteOperation,
       // ALP-1052: no other open card refund owes on the capture's charge.
       lateCaptureSliceFitsFreeCash: async () => true,
+      readOpenCardRefundDebt: async () => ({ payment: null, cardRefundOwedCents: 0 }),
       // #4103: the repair reads the refunds recorded for each slice's key generation.
       prisma: h.db,
     };

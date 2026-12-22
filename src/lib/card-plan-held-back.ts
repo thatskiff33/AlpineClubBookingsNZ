@@ -15,7 +15,7 @@
  * the plan that raised it left alone.
  *
  * ALP-1047: three settle and approval doors name the charge they return, and
- * ALP-1051 a fourth: both webhook handlers' automatic late-capture refund (the change payment's
+ * ALP-1051 a further one: both webhook handlers' automatic late-capture refund (the change payment's
  * through the primary's own since ALP-1052; the Xero repair's too, slice by slice) asks, through
  * the approval's own rule (`lateCaptureSliceFitsFreeCash`), whether its charge has
  * room past this hold-back, and holds the capture for a treasurer (the repair: fails the
