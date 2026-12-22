@@ -135,7 +135,7 @@ let resolution: typeof import("@/lib/manual-refund-task-resolution");
    * (`readCardPlanHeldBack`, `cancelCashHeldBackCents`) as a single cancel does: the same $155 as without it, never
    * 50% of $330 ($165), and the capture is left whole for its own refund.
    *
-   * MUTATION: drop the hold-back from `planChildRefund`'s base (`group-cancel.ts`) and the plan is $165 here.
+   * MUTATION: drop the hold-back from `planGroupCancelChildRefund`'s base (`group-cancel.ts`) and the plan is $165 here.
    */
   it("ALP-1060: sizes the plan past a live superseded capture on the place's payment, leaving that capture to its own refund", async () => {
     const supersededTxn = `${P}-txn-superseded`;

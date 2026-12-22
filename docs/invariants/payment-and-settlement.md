@@ -4196,7 +4196,7 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
   hand-back, its card-shortfall check; "Paid another way" on another dead card
   refund (closing the superseded refund uses its charge); primary
   handler's late-capture refund (`INV-PAY-178`).
-- **Group cancellation's `lock(1)` plans size each child past it**
+- **Group cancellation sizes every child past it under `lock(1)`**
   (ALP-1060); its mirror writes bank receipts; the webhook refunds its late capture.
 - **The race.** The hand-off flips the charge captured under the Payment row,
   then writes the refund row before closing its cancel row, so a queued claim
