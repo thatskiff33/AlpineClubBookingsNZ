@@ -78,7 +78,7 @@ export function DiagnosticsNoPageContextNote() {
  *
  * It never suggests reloading: a reload during contention adds another queued
  * reader and makes the cause worse, which is the failure this state exists to
- * prevent. */
+ * prevent.
  */
 export function DiagnosticsPendingStatus({
   stillWorking,

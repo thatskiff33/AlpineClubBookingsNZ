@@ -378,8 +378,7 @@ question, ungated by either tick**.
   [`docs/ai-diagnostics/page-context.md`](../ai-diagnostics/page-context.md#where-the-view-state-comes-from)
   and [`docs/ai-diagnostics/ux.md`](../ai-diagnostics/ux.md). The chokepoint is
   the ask route (`src/app/api/admin/ai-diagnostics/ask/route.ts`): it narrows the
-  client's raw view to the matched registry row's allowlists
-  (`src/lib/diagnostics/page-context/view-allowlist.ts`) and builds the
+  client's raw view to the matched registry row's allowlists and builds the
   selector's five view fields **without reference to either tick**, the resolver's
   `buildSelection` (`src/lib/diagnostics/page-context/resolve.ts`) echoes that view
   independent of `includeSensitiveRecord`, and the rendered block is pushed into
