@@ -33,7 +33,6 @@ import type { ClubFormat } from "@/lib/club-format";
 import { bankTransferRefundPayee, type BankTransferRefundPayee } from "@/lib/group-organiser-paid";
 import {
   EDIT_REFUND_HAND_BACK_DISMISS_AFTER_CANCEL_MESSAGE,
-  EDIT_REFUND_HAND_BACK_REOPEN_AFTER_CANCEL_MESSAGE,
   manualRefundTaskKindAllowsSettlement,
 } from "@/lib/manual-refund-task-settlement-rules";
 import { namedDisputes, STRIPE_DISPUTE_STATUS_LABEL } from "@/lib/stripe-dispute-note";
@@ -338,10 +337,31 @@ export function editRefundHandBackDismissAfterCancelMessage(booking: PayeeBookin
     : EDIT_REFUND_HAND_BACK_DISMISS_AFTER_CANCEL_MESSAGE;
 }
 
+/**
+ * #3949, ALP-1055 (`INV-PAY-117`, `INV-ADDPAY-042`): the one wording of the refusal to reopen a dismissed `what` (an
+ * edit refund, or a bank refund to re-confirm) that a cancellation since sized its refund without, naming whose money
+ * it is (`bankTransferRefundPayee`).
+ */
+function reopenCountedByCancellationMessage(what: string, payee: BankTransferRefundPayee): string {
+  const [booking, refund] = payee === "organiser"
+    ? ["This group booking", "the cancellation's refund to the group organiser"]
+    : ["This booking", "the cancellation's refund"];
+  return `${booking} has been cancelled since this ${what} was dismissed, and ${refund} was worked out without it. Putting it back on the queue would promise the ${payee} money the cancellation already accounted for. If more is owed, raise it against the cancelled booking, for example as a refund appeal.`;
+}
+
+/** The member wording of an edit refund's (`INV-PAY-117`), before the group organiser variant (#3949). */
+export const EDIT_REFUND_HAND_BACK_REOPEN_AFTER_CANCEL_MESSAGE = reopenCountedByCancellationMessage("edit refund", "member");
+
 export function editRefundHandBackReopenAfterCancelMessage(booking: PayeeBooking): string {
-  return bankTransferRefundPayee(booking) === "organiser"
-    ? "This group booking has been cancelled since this edit refund was dismissed, and the cancellation's refund to the group organiser was worked out without it. Putting it back on the queue would promise the organiser money the cancellation already accounted for. If more is owed, raise it against the cancelled booking, for example as a refund appeal."
-    : EDIT_REFUND_HAND_BACK_REOPEN_AFTER_CANCEL_MESSAGE;
+  return reopenCountedByCancellationMessage("edit refund", bankTransferRefundPayee(booking));
+}
+
+/**
+ * ALP-1055 (`INV-PAY-117`, `INV-ADDPAY-042`): the same reopen refusal for a bank refund to re-confirm after its note's
+ * void, dismissed before its booking's cancellation, which sized its refund without it.
+ */
+export function bankRefundVoidFollowUpReopenAfterCancelMessage(booking: PayeeBooking): string {
+  return reopenCountedByCancellationMessage("bank refund to re-confirm", bankTransferRefundPayee(booking));
 }
 
 /**

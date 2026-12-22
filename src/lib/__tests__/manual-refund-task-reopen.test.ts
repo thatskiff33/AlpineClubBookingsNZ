@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ManualRefundTaskStatus } from "@prisma/client";
-import { EDIT_REFUND_HAND_BACK_REOPEN_AFTER_CANCEL_MESSAGE } from "@/lib/manual-refund-task-settlement-rules";
-import { editRefundHandBackReopenAfterCancelMessage } from "@/lib/manual-refund-task-copy";
+import { bankRefundVoidFollowUpReopenAfterCancelMessage, EDIT_REFUND_HAND_BACK_REOPEN_AFTER_CANCEL_MESSAGE, editRefundHandBackReopenAfterCancelMessage } from "@/lib/manual-refund-task-copy";
 import {
   CAPACITY_RACE_REFUND_EVENT_REASON,
   GROUP_CANCEL_SETTLED_REFUND_EVENT_REASON,
@@ -837,7 +836,7 @@ describe("reopening a dismissed bank refund void follow-up (ALP-1034, INV-PAY-11
     amountCents: 10000,
     raisedAmountCents: 10000,
     payment: { id: "pay-1", bookingId: "booking-1", status: "SUCCEEDED", amountCents: 40000, refundedAmountCents: 0 },
-    booking: { memberId: "member-1", status: "CONFIRMED", organisation: null },
+    booking: { memberId: "member-1", status: "CONFIRMED", organiserSettled: false, parentBookingId: null, payment: { source: "INTERNET_BANKING" }, organisation: null },
   };
   /** A card refund the payment still owes (an appeal's, refused by Stripe), on a card capture of the same payment. */
   const owedCard = (amountCents: number) => [{
@@ -909,6 +908,103 @@ describe("reopening a dismissed bank refund void follow-up (ALP-1034, INV-PAY-11
     expect(mocks.lockPaymentForRefundedTotal).not.toHaveBeenCalled();
     expect(mocks.updateMany).not.toHaveBeenCalled();
   });
+
+  /**
+   * ALP-1055 (`INV-PAY-117`, `INV-ADDPAY-042`): a paid cancel since the dismissal sized its refund without the
+   * follow-up, and a hand-settled one's own hand-back moves no refunded total until it is paid, so the cap above
+   * cannot see it. All the cash still reads free here, yet the reopen is refused as an edit's is.
+   * MUTATION (applied 23 Dec 2026, then undone): narrowing the after-cancel refusal back to edit hand-backs alone
+   * fails the two refusal cases.
+   */
+  describe("once its booking is cancelled (ALP-1055)", () => {
+    const DISMISSED_AT = DISMISSED_BY_OFFICER.completedAt;
+    const ON_CANCELLED = { ...DISMISSED_FOLLOW_UP, booking: { ...DISMISSED_FOLLOW_UP.booking, status: "CANCELLED" } };
+    const cancelledAt = (offsetMs: number) => ({ occurredAt: new Date(DISMISSED_AT.getTime() + offsetMs) });
+    const dismissedOn = (bookingStatusAtClosure?: string) => ({ metadata: bookingStatusAtClosure ? { bookingStatusAtClosure } : {} });
+
+    beforeEach(() => {
+      mocks.findUnique.mockResolvedValue(ON_CANCELLED);
+    });
+
+    it("dismissed on the live booking, then cancelled with every cent still free: refused as counted by the cancellation, nothing written", async () => {
+      for (const [audit, latest] of [[dismissedOn("CONFIRMED"), cancelledAt(60_000)], [dismissedOn("CONFIRMED"), null], [dismissedOn("CANCELLED"), cancelledAt(60_000)]] as const) {
+        mocks.dismissalAudit = audit;
+        mocks.latestCancellation = latest;
+        const refusal = await reopen().catch((err: unknown) => err);
+        expect(refusal).toBeInstanceOf(ReopenCountedByCancellationError);
+        expect(refusal).toMatchObject({ status: 409, message: bankRefundVoidFollowUpReopenAfterCancelMessage(ON_CANCELLED.booking) });
+      }
+      expect(mocks.updateMany).not.toHaveBeenCalled();
+      expect(mocks.restoreHandBackObligation).not.toHaveBeenCalled();
+      expect(mocks.createAuditLog).not.toHaveBeenCalled();
+    });
+
+    it("names the bank refund to re-confirm, not an edit refund", () => {
+      const message = bankRefundVoidFollowUpReopenAfterCancelMessage(ON_CANCELLED.booking);
+      expect(message).toContain("bank refund to re-confirm");
+      expect(message).not.toBe(EDIT_REFUND_HAND_BACK_REOPEN_AFTER_CANCEL_MESSAGE);
+      // ALP-1055 review: one builder for both; the edit's wording is exactly what it was.
+      expect(message).toBe(EDIT_REFUND_HAND_BACK_REOPEN_AFTER_CANCEL_MESSAGE.replace("edit refund", "bank refund to re-confirm"));
+      expect(EDIT_REFUND_HAND_BACK_REOPEN_AFTER_CANCEL_MESSAGE).toBe(
+        "This booking has been cancelled since this edit refund was dismissed, and the cancellation's refund was worked out without it. Putting it back on the queue would promise the member money the cancellation already accounted for. If more is owed, raise it against the cancelled booking, for example as a refund appeal.",
+      );
+    });
+
+    it("an older dismissal with no booking status recorded, and no cancellation since, is refused to check by hand", async () => {
+      for (const audit of [dismissedOn(), { metadata: { bookingStatusAtClosure: null } }, null]) {
+        mocks.dismissalAudit = audit;
+        mocks.latestCancellation = cancelledAt(-60_000);
+        const refusal = await reopen().catch((err: unknown) => err);
+        expect(refusal).not.toBeInstanceOf(ReopenCountedByCancellationError);
+        expect(refusal).toMatchObject({ status: 409, message: REOPEN_DISMISSAL_STATUS_UNRECORDED_MESSAGE });
+      }
+      expect(mocks.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("CONTROL: dismissed after the cancellation, which never counted it, it reopens within the cap", async () => {
+      mocks.dismissalAudit = dismissedOn("CANCELLED");
+      mocks.latestCancellation = cancelledAt(-60_000);
+
+      await expect(reopen()).resolves.toMatchObject({ status: ManualRefundTaskStatus.OPEN });
+
+      mocks.cardRefundOperations = owedCard(30_001);
+      await expect(reopen()).rejects.toMatchObject({ status: 409, message: REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE });
+      expect(mocks.updateMany).toHaveBeenCalledTimes(1);
+    });
+
+    /**
+     * ALP-1055 review: dismissed after the cancel, it competes with the cancel's own open hand-back and any appeal
+     * approved since for the same cash, so its cap is the appeal's figure (`refundAppealApprovalCeiling`), which nets
+     * every open hand-back. $400 taken, the cancel's $300 still open, an appeal's $100 approved since: nothing is free.
+     * MUTATION (applied 23 Dec 2026, then undone): capping it by the edit's figure again (`editHandBackCashCeiling`,
+     * blind to the cancel's own hand-back) reopens it, $500 promised against $400, and fails this case.
+     */
+    it("dismissed after the cancellation, with the cancel's $300 and an appeal's $100 still open: refused, nothing written", async () => {
+      mocks.dismissalAudit = dismissedOn("CANCELLED");
+      mocks.latestCancellation = cancelledAt(-60_000);
+      const openHandBacks = (appealCents: number) => async ({ where }: { where: { OR?: unknown } }) =>
+        ({ _sum: { amountCents: where.OR ? appealCents : 30_000 + appealCents } }); // the edit's sum leaves the cancel's own out
+
+      mocks.aggregate.mockImplementation(openHandBacks(10_000));
+      await expect(reopen()).rejects.toMatchObject({ status: 409, message: REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE });
+      expect(mocks.updateMany).not.toHaveBeenCalled();
+      expect(mocks.restoreHandBackObligation).not.toHaveBeenCalled();
+      expect(mocks.createAuditLog).not.toHaveBeenCalled();
+
+      // CONTROL: no appeal since, only the cancel's own $300 open: the $100 it was sized without is free again.
+      mocks.aggregate.mockImplementation(openHandBacks(0));
+      await expect(reopen()).resolves.toMatchObject({ status: ManualRefundTaskStatus.OPEN });
+      expect(mocks.lockPaymentForRefundedTotal).toHaveBeenLastCalledWith(tx, "pay-1");
+    });
+
+    it("CONTROL: on the live booking it reads no cancellation records", async () => {
+      mocks.findUnique.mockResolvedValue(DISMISSED_FOLLOW_UP);
+      mocks.dismissalAudit = null;
+      mocks.latestCancellation = cancelledAt(60_000);
+
+      await expect(reopen()).resolves.toMatchObject({ status: ManualRefundTaskStatus.OPEN });
+    });
+  });
 });
 
 /**
@@ -936,7 +1032,9 @@ describe("reopening a dismissed hand-back on a joiner the organiser paid for by 
     mocks.latestCancellation = { occurredAt: new Date("2026-06-21T00:00:00.000Z") };
 
     await expect(reopen()).rejects.toMatchObject({ status: 409, message: editRefundHandBackReopenAfterCancelMessage(GROUP_CHILD) });
-    expect(editRefundHandBackReopenAfterCancelMessage(GROUP_CHILD)).toContain("organiser");
+    expect(editRefundHandBackReopenAfterCancelMessage(GROUP_CHILD)).toBe(
+      "This group booking has been cancelled since this edit refund was dismissed, and the cancellation's refund to the group organiser was worked out without it. Putting it back on the queue would promise the organiser money the cancellation already accounted for. If more is owed, raise it against the cancelled booking, for example as a refund appeal.",
+    );
     expect(editRefundHandBackReopenAfterCancelMessage({ ...GROUP_CHILD, organiserSettled: false })).toBe(EDIT_REFUND_HAND_BACK_REOPEN_AFTER_CANCEL_MESSAGE);
     expect(mocks.updateMany).not.toHaveBeenCalled();
   });
