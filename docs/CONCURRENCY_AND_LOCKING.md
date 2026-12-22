@@ -5734,12 +5734,16 @@ recorded (the release commits with that record), across the Stripe call, an
 appeal, an edit review or the runner's first plan for a plan-less row plans past
 it. The reservation step takes the booking's Payment row, which every such door
 holds when it reads, so a door either sees the reservation or commits before it
-is written. No new lock or key. The limit is the window before the reservation:
-a door that plans onto the charge between this read's commit and the
-reservation (database work only), or while a send outside the journal's
-population is in flight (it reserves nothing), has ITS row refused
-(`C1_source_cap`, or Stripe's charge cap) and left owed for a person
-(`INV-PAY-145`). Nothing is paid twice. A replay whose slice key
+is written. The asking sender's own reservations are left out (its Stripe key
+prefix: the webhooks' and the treasurer approval's are one), a stale key of its
+own included. No new lock or key. The limit is the window before the
+reservation: a door may plan onto the charge between this read's commit and the
+reservation (database work only, except that the Xero repair checks every slice
+before it sends any, so a later slice's window also spans the earlier slices'
+Stripe calls), or during an unreserved send. Whichever reserves second is
+refused (`C1_source_cap`, or Stripe's charge cap) and held for a person: the
+door's row, left owed (`INV-PAY-145`), or the late capture, held for a
+treasurer. Nothing is paid twice. A replay whose slice key
 already holds an unreleased reservation skips the read and re-sends under the
 same key.
 

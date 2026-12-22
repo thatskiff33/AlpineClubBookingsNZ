@@ -31,12 +31,16 @@
  * paid out of duplicate money with nothing owing for it, an owner decision (#5955).
  * Today the journal refuses its slice and the row is left owed for a person.
  * Limit (ALP-1054): a late-capture refund is seen from its reservation. A door
- * that plans onto its charge between the refund's free-cash check's commit and
- * that reservation (database work only) stores a plan the journal then refuses
- * (`C1_source_cap`), so it is that door's row that is left owed for a person
- * (`INV-PAY-145`); a booking outside the journal's population reserves nothing,
- * so there the window is the whole send and Stripe's cap on the charge refuses
- * the door's slice. Nothing is paid twice.
+ * may plan onto its charge between the refund's free-cash check's commit and
+ * that reservation: database work only, except that the Xero repair checks
+ * every slice before it sends any, so a later slice's window also spans the
+ * earlier slices' Stripe calls. For an unreserved send the window is the whole
+ * send. Whichever reserves second is refused (`C1_source_cap`; unreserved,
+ * Stripe's cap on the charge) and held for a person: the door's row, left owed
+ * (`INV-PAY-145`), or the late capture, held for a treasurer. Nothing is paid
+ * twice. Limit: a refund recorded without its reservation's release (a legacy
+ * `idempotency_error` resend, an unapplied R12) holds its charge until the
+ * refund census reconciles it; the safe side, a plan that takes less.
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
 
@@ -184,7 +188,8 @@ export function cardPlanHeldBack(input: {
 }
 
 /**
- * ALP-1047 review: the hold-back with the superseded part released, so only the cash open card refund rows owe is held.
+ * ALP-1047 review: the hold-back with the superseded part released, so only the cash open card refund rows owe, and
+ * (ALP-1054) refunds with no row have reserved, is held.
  * A door asks it whether that cash alone stands in its way, to name the cause of a refusal (the late capture's
  * approval), never to plan money it sends. Pure.
  */
@@ -195,7 +200,8 @@ export function releaseSupersededHeldBack(heldBack: CardPlanHeldBack): CardPlanH
 }
 
 /**
- * ALP-1047 review (money): the cash open card refund rows owe on the charges an allocation may take, for its refusal.
+ * ALP-1047 review (money): the cash open card refund rows owe, and (ALP-1054) refunds with no row have reserved, on the
+ * charges an allocation may take, for its refusal.
  * Scoped like the allocation (`onlyTransactionIds`, a capacity race's part) so cash owed on another charge is never
  * named as what stands in the way; with no scope it is the whole payment's `owedHeldCents`. Pure.
  */
@@ -289,7 +295,8 @@ export async function readCardPlanHeldBack(
  * (`resolveManualRefundTask`): the superseded hold-back, and for a card
  * shortfall part (a cancellation's, or since ALP-1047 a capacity race's; the
  * caller passes `isCardShortfallPart` true) the cash open card refund rows owe
- * as well, as the plan that raised the part did. Same
+ * and (ALP-1054) refunds with no row have reserved as well, as the plan that
+ * raised the part did. Same
  * locks as `readCardPlanHeldBack`; `owedHeldCents` is 0 for any other route.
  */
 export async function readHandBackAllocationHeldBack(
