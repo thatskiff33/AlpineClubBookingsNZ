@@ -914,6 +914,46 @@ let CLUB_FORMAT_TEST: (typeof import("@/lib/__tests__/support/club-format-fixtur
       expect(await prisma.manualRefundTask.findUniqueOrThrow({ where: { id: followUpId }, select: { status: true } })).toEqual({ status: "DISMISSED" });
     });
 
+    /**
+     * ALP-1055 (`INV-PAY-117`, `INV-ADDPAY-042`): the fixture's booking is already cancelled, so the dismissal records
+     * `bookingStatusAtClosure: CANCELLED` and no cancellation follows it: the reopen is `after-cancel`, capped by the
+     * appeal's figure (`refundAppealApprovalCeiling`), which nets the cancel's own open hand-back the edit's figure
+     * leaves out. With $50.00 of it still open, the $200.00 follow-up is refused; with none, it reopens whole.
+     * MUTATION (applied 23 Dec 2026, then undone): capping it by the edit's figure again reopens it at once; this fails.
+     */
+    it("ALP-1055: dismissed on the cancelled booking, it reopens within the appeal's figure, which nets the cancel's own open hand-back", async () => {
+      await paidBankTransfer();
+      await handBackNoted(`${P}-v`, PAID_CENTS);
+      const linkId = await voidInXero(`${P}-v`, PAID_CENTS);
+      const followUpId = (await followUp.followUpVoidedBankRefundNote(linkId))!.followUpTaskId!;
+      const { resolveManualRefundTask } = await import("@/lib/manual-refund-task-resolution");
+      const { reopenManualRefundTask } = await import("@/lib/manual-refund-task-reopen");
+      await resolveManualRefundTask(
+        { taskId: followUpId, resolution: "dismissed", note: "Raised in error", actingMemberId: OFFICER_ID, recordedNightPrices: null },
+        CLUB_FORMAT_TEST,
+      );
+      const dismissal = await prisma.auditLog.findFirstOrThrow({
+        where: { entityType: "ManualRefundTask", entityId: followUpId, action: "booking-payment.manual-refund-task.dismiss" },
+        select: { metadata: true },
+      });
+      expect(dismissal.metadata).toMatchObject({ bookingStatusAtClosure: "CANCELLED" });
+
+      // The cancel's own hand-back, still open: $150.00 of the $200.00 is free, short of the follow-up.
+      const cancelsOwn = await prisma.manualRefundTask.create({
+        data: { id: `${P}-cancels-own`, bookingId: BOOKING_ID, paymentId: PAYMENT_ID, kind: "CANCELLED_BOOKING_HAND_BACK", amountCents: 5_000, raisedAmountCents: 5_000, reason: "Cancelled booking: refund by hand" },
+      });
+      await expect(reopenManualRefundTask({ taskId: followUpId, actingMemberId: OFFICER_ID, note: "Dismissed by mistake" }))
+        .rejects.toMatchObject({ status: 409 });
+      expect(await prisma.manualRefundTask.findUniqueOrThrow({ where: { id: followUpId }, select: { status: true } })).toEqual({ status: "DISMISSED" });
+
+      // CONTROL: with the cancel's own gone, the whole $200.00 is free and it goes back as it was dismissed.
+      await prisma.manualRefundTask.delete({ where: { id: cancelsOwn.id } });
+      await expect(reopenManualRefundTask({ taskId: followUpId, actingMemberId: OFFICER_ID, note: "Dismissed by mistake" }))
+        .resolves.toMatchObject({ status: "OPEN" });
+      expect(await prisma.manualRefundTask.findUniqueOrThrow({ where: { id: followUpId }, select: { status: true, amountCents: true } }))
+        .toEqual({ status: "OPEN", amountCents: PAID_CENTS });
+    });
+
     it("the previous app version completing a follow-up as an ordinary hand-back: the books agree and the job leaves it handled", async () => {
       await paidBankTransfer();
       await handBackNoted(`${P}-v`, PAID_CENTS);
