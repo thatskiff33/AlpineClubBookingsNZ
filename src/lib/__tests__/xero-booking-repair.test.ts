@@ -8226,6 +8226,50 @@ describe("runBookingXeroRepair", () => {
     );
   });
 
+  describe("a capacity race's decision covers only the capture it took (ALP-1053, INV-PAY-178)", () => {
+    const capture = (id: string, intent: string, amountCents: number, day: string) => ({
+      id, paymentId: "payment_1", kind: id === "txn_race" ? "PRIMARY" : "ADDITIONAL", source: "STRIPE",
+      stripePaymentIntentId: intent, amountCents, refundedAmountCents: 0, status: "SUCCEEDED",
+      paymentMethodId: "pm_123", reason: null, createdAt: new Date(day), updatedAt: new Date(day),
+    });
+    const raceCancelled = (raceIntent: Record<string, string>) => ({
+      ...makeBooking({
+        status: "CANCELLED",
+        payment: {
+          ...makeBooking().payment, amountCents: 10000, refundedAmountCents: 0, status: "SUCCEEDED",
+          transactions: [capture("txn_race", "pi_race", 10000, "2026-05-01T00:00:00Z"), capture("txn_saved_card", "pi_saved_card", 4000, "2026-05-02T00:00:00Z")],
+        },
+      }),
+      events: [{
+        id: "evt_race", type: "CANCELLED", occurredAt: new Date("2026-05-03T00:00:00Z"),
+        snapshot: { policySummary: "x", refundMethod: "card", cancelledBecause: "capacity_race", refundPercentage: 100, paidAmountCents: 10000, settledAmountCents: 10000, retainedAmountCents: 0, ...raceIntent },
+      }],
+    });
+    const lateCapture = async (booking: ReturnType<typeof raceCancelled>) => {
+      const report = await runBookingXeroRepair(CLUB_FORMAT_TEST, { dependencies: createDependencies({ bookings: [booking] }), scope: { all: true } });
+      const bookingReport = report.passes[0].bookings[0];
+      return {
+        finding: bookingReport.findings.find((finding) => finding.code === "LATE_CAPTURE_AFTER_CANCELLATION"),
+        action: bookingReport.actions.find((action) => action.type === "AUTO_REFUND_LATE_CAPTURED_PAYMENT"),
+      };
+    };
+
+    it("MUTATION: reports the newer saved-card capture the race neither refunded nor kept, and only it", async () => {
+      const { finding, action } = await lateCapture(raceCancelled({ paymentIntentId: "pi_race" }));
+      expect(finding?.details).toMatchObject({ paymentIntentIds: ["pi_saved_card"], refundAmountCents: 4000 });
+      expect(action?.payload).toMatchObject({ refundAmountCents: 4000, allocation: [{ paymentTransactionId: "txn_saved_card", amountCents: 4000 }] });
+      // #1491: still never auto-applied.
+      expect(finding?.safeToAutoApply).toBe(false);
+      expect(action?.safeToAutoApply).toBe(false);
+    });
+
+    it("reads a race snapshot written before ALP-1051, which names no intent, for the whole booking", async () => {
+      const { finding, action } = await lateCapture(raceCancelled({}));
+      expect(finding).toBeUndefined();
+      expect(action).toBeUndefined();
+    });
+  });
+
   it("reports --apply-action keys that matched no planned action (#1491)", async () => {
     const booking = makeBooking();
     const deps = createDependencies({ bookings: [booking] });

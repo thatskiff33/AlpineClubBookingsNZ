@@ -66,7 +66,7 @@ import {
 import { hasCapturedPayment } from "@/lib/booking-payment-state";
 import { reductionLeftAfterUnpaidAskCents } from "@/lib/additional-payment-ask";
 import { readModificationNoteWording } from "@/lib/xero-refund-method";
-import { isCancellationRefundDecisionRecorded } from "@/lib/cancellation-settled-money";
+import { isCaptureDecidedByCancellation } from "@/lib/cancellation-settled-money";
 import { recordedCreditGiveBack } from "@/lib/booking-credit-give-back-marker";
 import {
   ADDITIONAL_ASK_RETIRED_BY_REDUCTION_XERO_ERROR_CODE,
@@ -2090,27 +2090,27 @@ export function classifyBookingContext(
   ) {
     // #1491 (owner decision): a cancel that RECORDED a refund decision
     // deliberately retained the remainder as the cancellation-policy penalty,
-    // so correct books get no finding (the #1427 precedent). Which artefacts
-    // count is `isCancellationRefundDecisionRecorded`, shared with the Stripe
-    // webhook since #3639. Without one, a late capture and a retention look
+    // so correct books get no finding (#1427). Asked per capture through the
+    // webhook's rule, `isCaptureDecidedByCancellation` (#3639; a capacity race
+    // decides its own capture only, INV-PAY-178). Without one, a late capture and a retention look
     // alike, so the finding stays but is NEVER auto-applied. Known residual: a
     // late capture on a booking that ALSO had a paid-path cancel is masked by
     // that cancel's artifact; the #1350 durable intent-cancellation recovery
     // and the webhook superseded-intent hook own that population.
     // #3638's second-instrument conflict marker is excluded with #2262's two
     // by `isManualSettlementMarkerEvent`, inside the shared rule.
-    const cancellationRefundDecisionRecorded = isCancellationRefundDecisionRecorded({
+    const decisionEvidence = {
       bookingId: booking.id,
       cancelledEvents: booking.events ?? [],
       creditsFromCancellation: booking.creditsFromCancellation,
       cancellationRefundRecoveryOperations: context.cancellationRefundRecoveryOperations,
-    });
+    };
     // #3639 review F3: a capture a treasurer-approval task owns (held or kept)
-    // is decided, so it is left out; nothing is offered for refund behind it.
+    // is decided, as is one the cancel's decision covers; each is left out.
     const heldOutstanding = capturedPaymentTransactions.filter(
       (transaction) =>
-        transaction.stripePaymentIntentId !== null &&
-        context.lateCaptureApprovalIntentIds.has(transaction.stripePaymentIntentId)
+        context.lateCaptureApprovalIntentIds.has(transaction.stripePaymentIntentId) ||
+        isCaptureDecidedByCancellation(transaction.stripePaymentIntentId, decisionEvidence)
     );
     // #4104 (#4128 review C5): money a card refund Stripe failed later still
     // owes on a row of its own is that row's to refund, never offered here too.
@@ -2153,13 +2153,13 @@ export function classifyBookingContext(
       : heldOutstanding.length === 0
         ? Math.max(unheldOutstandingCents, 0)
         : 0;
-    if (!cancellationRefundDecisionRecorded && refundAmountCents > 0) {
+    if (refundAmountCents > 0) {
       const action = addAction(actionMap, {
         key: `late-capture-refund:${booking.id}:${payment.id}:${refundAmountCents}`,
         bookingId: booking.id,
         type: "AUTO_REFUND_LATE_CAPTURED_PAYMENT",
         description:
-          "Refund the remaining captured Stripe amount on a cancelled booking with no recorded cancellation-refund decision. Verify first whether this is a genuine late capture (refund it) or a deliberate 0%-tier policy retention (leave it) — never auto-applied (#1491).",
+          "Refund the remaining captured Stripe amount on a cancelled booking with no recorded cancellation-refund decision for that capture. Verify first whether this is a genuine late capture (refund it) or a deliberate 0%-tier policy retention (leave it) — never auto-applied (#1491).",
         safeToAutoApply: false,
         payload: {
           bookingId: booking.id,
@@ -2173,7 +2173,7 @@ export function classifyBookingContext(
         code: "LATE_CAPTURE_AFTER_CANCELLATION",
         severity: "critical",
         summary:
-          "Captured value remains on a cancelled booking with no recorded cancellation-refund decision (late capture or 0%-tier retention).",
+          "Captured value remains on a cancelled booking with no recorded cancellation-refund decision for that capture (late capture or 0%-tier retention).",
         safeToAutoApply: false,
         details: {
           paymentId: payment.id,
