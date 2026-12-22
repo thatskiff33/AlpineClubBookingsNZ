@@ -1,3 +1,4 @@
+import { ManualRefundTaskDirection } from "@prisma/client";
 import { describe, expect, it } from "vitest";
 
 import { SETTLEMENT_REFUNDED_MEMBER_WHERE, editReviewRefundedMember, settlementRefundedMember } from "@/lib/manual-refund-hand-back-route";
@@ -7,8 +8,8 @@ import { SETTLEMENT_REFUNDED_MEMBER_WHERE, editReviewRefundedMember, settlementR
  * completed before #3170 stored no direction and could only owe the member,
  * so null reads as a refund, in code and in a query alike.
  */
-type Direction = "REFUND_TO_MEMBER" | "CHARGE_TO_MEMBER" | null;
-const DIRECTIONS: Direction[] = ["REFUND_TO_MEMBER", "CHARGE_TO_MEMBER", null];
+type Direction = ManualRefundTaskDirection | null;
+const DIRECTIONS: Direction[] = [ManualRefundTaskDirection.REFUND_TO_MEMBER, ManualRefundTaskDirection.CHARGE_TO_MEMBER, null];
 
 /** The fragment as Postgres reads it: `<>` (Prisma's `not`) is never true of a NULL. */
 function sqlMatches(value: Direction, where: Record<string, unknown>): boolean {
@@ -31,10 +32,10 @@ describe("settlementRefundedMember: a no-direction completion refunded the membe
   });
 
   it("editReviewRefundedMember takes only a completed edit review, null direction included", () => {
-    const review = { kind: "EDIT_FINANCIAL_REVIEW", status: "COMPLETED", settlementDirection: null };
+    const review = { kind: "EDIT_FINANCIAL_REVIEW", status: "COMPLETED", settlementDirection: null as Direction };
     expect(editReviewRefundedMember(review)).toBe(true);
     expect(editReviewRefundedMember({ ...review, status: "OPEN" })).toBe(false);
     expect(editReviewRefundedMember({ ...review, kind: "CANCELLED_BOOKING_HAND_BACK" })).toBe(false);
-    expect(editReviewRefundedMember({ ...review, settlementDirection: "CHARGE_TO_MEMBER" })).toBe(false);
+    expect(editReviewRefundedMember({ ...review, settlementDirection: ManualRefundTaskDirection.CHARGE_TO_MEMBER })).toBe(false);
   });
 });

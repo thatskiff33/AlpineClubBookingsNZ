@@ -31,13 +31,14 @@ export function handsBackByHand(task: {
  * `CHARGE_TO_MEMBER`: before #3170 a completion stated no direction, and could
  * then only refund.
  */
-export function settlementRefundedMember(task: { settlementDirection: ManualRefundTaskDirection | string | null }): boolean {
+export function settlementRefundedMember(task: { settlementDirection: ManualRefundTaskDirection | null }): boolean {
   return task.settlementDirection !== ManualRefundTaskDirection.CHARGE_TO_MEMBER;
 }
 
 /**
  * `settlementRefundedMember` as a `where` fragment. SQL's `<>` drops a null,
- * so the legacy no-direction row is named beside it.
+ * so the legacy no-direction row is named beside it. A top-level `OR`: spread
+ * it only into a `where` with no other `OR`, else put it in an `AND: [...]`.
  */
 export const SETTLEMENT_REFUNDED_MEMBER_WHERE = {
   OR: [{ settlementDirection: { not: ManualRefundTaskDirection.CHARGE_TO_MEMBER } }, { settlementDirection: null }],
@@ -47,7 +48,7 @@ export const SETTLEMENT_REFUNDED_MEMBER_WHERE = {
 export function editReviewRefundedMember(task: {
   kind: ManualRefundTaskKind | string | null;
   status: ManualRefundTaskStatus | string;
-  settlementDirection: ManualRefundTaskDirection | string | null;
+  settlementDirection: ManualRefundTaskDirection | null;
 }): boolean {
   return (
     task.kind === ManualRefundTaskKind.EDIT_FINANCIAL_REVIEW &&

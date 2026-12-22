@@ -33,6 +33,8 @@
  * hand-back smaller than the share is borne out only by such a stand-in. Pure:
  * the snapshot row in, the judgement out.
  */
+import { ManualRefundTaskDirection } from "@prisma/client";
+
 import { liveLines } from "@/lib/booking-ledger-modification-posting";
 import { isAgreedGiveBackKey } from "@/lib/booking-ledger-posting-keys";
 import type { BookingLedgerCensusRow, CensusLedgerLine } from "@/lib/booking-ledger-projection-census-row";
@@ -376,8 +378,10 @@ function readReviewAdjustmentEvidence(row: BookingLedgerCensusRow): ReviewAdjust
   }
   for (const line of standIns) {
     const task = tasks.get(line.anchorId);
-    if (!task || task.settlementDirection === null || nettedShares.includes(line)) continue;
-    const expected = editReviewSettlementSign(task.settlementDirection) * (task.amountCents ?? 0);
+    if (!task || nettedShares.includes(line)) continue;
+    // A pre-#3170 review stored no direction and could only refund (ALP-1059).
+    const direction = settlementRefundedMember(task) ? ManualRefundTaskDirection.REFUND_TO_MEMBER : ManualRefundTaskDirection.CHARGE_TO_MEMBER;
+    const expected = editReviewSettlementSign(direction) * (task.amountCents ?? 0);
     if (line.amountCents !== expected) drift.set(line.id, `task share is ${expected}, line ${line.amountCents}`);
   }
   // Only after every check on the stand-ins: a hand-back is borne out only by

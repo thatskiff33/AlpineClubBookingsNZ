@@ -2585,7 +2585,8 @@ _Legacy: settles tasks raised before #4317._
   and the amount stays a POSITIVE magnitude on both directions — the sign of a
   money value is never overloaded to mean a direction. An `EDIT_FINANCIAL_REVIEW`
   completion that states no direction is refused before the claim; silence on a
-  legacy kind means `REFUND_TO_MEMBER` (`settlementRefundedMember`), and
+  legacy kind, or on an edit review completed before #3170, means
+  `REFUND_TO_MEMBER` (`settlementRefundedMember`), and
   `CHARGE_TO_MEMBER` on one is refused outright. A dismissal records no
   direction.
 - **The charging direction is the additional-payment path, not a new mechanism.**

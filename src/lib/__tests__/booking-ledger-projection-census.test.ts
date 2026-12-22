@@ -817,6 +817,8 @@ describe("#3791's review closures: a line is judged by what the member was credi
       row({ lines: new Ledger().post([share(lineCents)], LATER).lines, credits: rows, tasks: [legacyTask], booking: { id: B, status: "CANCELLED", deletedAt: null, organiserSettled: false, finalPriceCents: 19_000 } });
     expect(findings(cancelled(2_500, [giveBack(2_500)]))).toEqual([]);
     expect(findings(cancelled(2_500, []))).toEqual(["SOURCE_DRIFT:line-1"]);
+    // Its stand-in's amount is checked against the share too, as a refund's is.
+    for (const cents of [5_100, 9_999]) expect(findings(cancelled(cents, [])), `${cents}`).toEqual(["SOURCE_DRIFT:line-1"]);
   });
 
   it("#3835 (#3907): on a captured payment the task's own refund - its card debt or its hand-back - makes the stand-in with any give-back, and only that bears out a smaller hand-back", () => {
