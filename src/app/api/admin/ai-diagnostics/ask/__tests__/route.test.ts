@@ -457,8 +457,12 @@ describe("the failure states are first-class and structured (#2378)", () => {
     // look to the operator like "diagnostics found nothing".
     mocks.freshMatrix.mockResolvedValue({ ok: false, failure: "read_failed" });
     const json = await (await POST(request())).json();
-    expect(json.status).toBe("blocked");
+    // Its own reason (ALP-947), not the provider's "could not be reached".
+    expect(json).toMatchObject({ status: "blocked", reason: "permissions_unreadable" });
+    expect(json.message).toMatch(/permissions could not be read/);
+    expect(json.message).not.toMatch(/could not be reached/);
     expect(mocks.runAnswer).not.toHaveBeenCalled();
+    expect(mocks.apiKey).not.toHaveBeenCalled();
   });
 });
 

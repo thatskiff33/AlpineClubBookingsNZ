@@ -337,9 +337,12 @@ export async function POST(request: Request) {
   const freshMatrix = await readFreshAdminPermissionMatrix(actingMemberId);
   if (!freshMatrix.ok) {
     // A read failure is not a permission answer, so it must not be treated as one.
-    // Fail closed and say the product is unavailable rather than answering with an
+    // Fail closed and say so rather than answering with an
     // empty toolset, which would look to the operator like "diagnostics found nothing".
-    return blocked("provider_unavailable");
+    // Its own reason (ALP-947): this is not the provider's fault, and "the assistant
+    // could not be reached" sent the operator to check a key and a provider that were
+    // never asked.
+    return blocked("permissions_unreadable");
   }
   const matrix = freshMatrix.matrix;
   // The stored-credential state is one of exactly three things the readiness

@@ -127,6 +127,8 @@ export type DiagnosticsAskBlockedReason =
   | "not_configured"
   | "budget_exhausted"
   | "metering_unavailable"
+  /** The asker's own admin permissions could not be read (ALP-947). Not a provider fault. */
+  | "permissions_unreadable"
   | "rate_limited"
   | "provider_busy"
   | "provider_unavailable"
@@ -251,6 +253,12 @@ export const DIAGNOSTICS_ASK_BLOCKED_COPY: Record<
     message:
       "Diagnostics cannot record what it spends at the moment, so it will not spend anything.",
     nextStep: "Try again shortly. If it persists, someone with support access should check the diagnostics settings.",
+  },
+  permissions_unreadable: {
+    message:
+      "Your admin permissions could not be read just now, so Diagnostics has not looked anything up.",
+    nextStep:
+      "Try again shortly. Nothing was sent to the assistant and nothing was spent.",
   },
   rate_limited: {
     message: "That is a lot of questions in a short time.",
