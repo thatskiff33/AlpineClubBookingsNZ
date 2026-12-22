@@ -1,12 +1,40 @@
+import type { Prisma } from "@prisma/client";
 import { readCardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { lockPaymentForRefundedTotal, planCardRefundFromLedger, type RefundAllocationSlice } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
 
+/** ALP-1051 (`INV-SSOT`): the capture's own charge as every late-capture free-cash read loads it for the card planner. */
+export const LATE_CAPTURE_CHARGE_SELECT = {
+  id: true,
+  paymentId: true,
+  kind: true,
+  source: true,
+  status: true,
+  amountCents: true,
+  refundedAmountCents: true,
+  stripePaymentIntentId: true,
+  createdAt: true,
+  insertionSeq: true,
+} as const satisfies Prisma.PaymentTransactionSelect;
+
+/**
+ * ALP-1047 / ALP-1051 (`INV-PAY-150`, `INV-PAY-178`, `INV-SSOT`): the one rule for whether `amountCents` fits in what a
+ * late capture's own charge has FREE past `heldBackByTransaction` (`readCardPlanHeldBack`), as the card planner
+ * (`planCardRefundFromLedger`) plans it. The webhook's automatic refund and the treasurer's approval both ask it.
+ */
+export function lateCaptureAmountFitsFreeCash(
+  charge: Parameters<typeof planCardRefundFromLedger>[0][number],
+  amountCents: number,
+  heldBackByTransaction: ReadonlyMap<string, number>,
+): boolean {
+  return planCardRefundFromLedger([charge], amountCents, heldBackByTransaction).plannedAmountCents >= amountCents;
+}
+
 /**
  * ALP-1051 (`INV-PAY-178`, `INV-PAY-150`, `INV-SSOT`): whether the slice fits in what the capture's own charge has FREE - past what
  * another door's open card refund row (an edit review's, an appeal's) or a live superseded refund still owes there
- * (`readCardPlanHeldBack`), planned by the card planner (`planCardRefundFromLedger`). Read under `lock(1)` then the
+ * (`readCardPlanHeldBack`), planned by the card planner (`lateCaptureAmountFitsFreeCash`). Read under `lock(1)` then the
  * booking's Payment row, the order and reading of the treasurer's approval (`planLateCaptureApprovalRefund`); no new
  * key (`INV-LOCK-001`, `INV-LOCK-002`). A slice frozen over those cents is the same money asked for twice: Stripe
  * refuses whichever arrives second. The send stays outside this transaction, as every late-capture refund's does.
@@ -21,11 +49,8 @@ export async function lateCaptureSliceFitsFreeCash(paymentId: string, slice: Ref
     await lockPaymentForRefundedTotal(tx, paymentId);
     const claimed = await tx.memberMoneyRefundReservation.findFirst({ where: { attemptKey, release: null }, select: { id: true } });
     if (claimed) return true;
-    const charge = await tx.paymentTransaction.findUniqueOrThrow({
-      where: { id: slice.paymentTransactionId },
-      select: { id: true, paymentId: true, kind: true, source: true, status: true, amountCents: true, refundedAmountCents: true, stripePaymentIntentId: true, createdAt: true, insertionSeq: true },
-    });
+    const charge = await tx.paymentTransaction.findUniqueOrThrow({ where: { id: slice.paymentTransactionId }, select: LATE_CAPTURE_CHARGE_SELECT });
     const heldBack = await readCardPlanHeldBack(tx, paymentId);
-    return planCardRefundFromLedger([charge], slice.amountCents, heldBack.byTransaction).plannedAmountCents >= slice.amountCents;
+    return lateCaptureAmountFitsFreeCash(charge, slice.amountCents, heldBack.byTransaction);
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
