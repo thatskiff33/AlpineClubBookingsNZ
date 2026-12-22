@@ -16,7 +16,9 @@
 
 import { describe, expect, it } from "vitest";
 
+import { AI_DIAGNOSTICS_BUDGET_EDITOR_PHRASE } from "@/config/ai-spend";
 import { adminMenuPath } from "@/lib/admin-menu-path";
+import { ADMIN_PERMISSION_AREAS } from "@/lib/admin-permissions";
 import { DIAGNOSTICS_PAGE_ANCHORS } from "@/lib/ai-diagnostics-blockers";
 import { DIAGNOSTICS_ASK_BLOCKED_COPY } from "../contract";
 import {
@@ -102,5 +104,19 @@ describe("a refusal links to the section that holds its fix (ALP-947)", () => {
     );
     // Not-ready has no single fix, so it links to the page's status block.
     expect(DIAGNOSTICS_ASK_BLOCKED_COPY.not_ready.linkTo?.anchor).toBeUndefined();
+  });
+});
+
+describe("one wording for who can change the budget (ALP-947)", () => {
+  it("the budget-used-up refusal names the same person the status page and module card do", () => {
+    expect(DIAGNOSTICS_ASK_BLOCKED_COPY.budget_exhausted.nextStep).toContain(
+      AI_DIAGNOSTICS_BUDGET_EDITOR_PHRASE.slice(1),
+    );
+  });
+
+  it("the shared phrase names the admin area by its label on the access-roles screen", () => {
+    const support = ADMIN_PERMISSION_AREAS.find((area) => area.key === "support");
+    expect(support).toBeDefined();
+    expect(AI_DIAGNOSTICS_BUDGET_EDITOR_PHRASE).toContain(support!.label);
   });
 });

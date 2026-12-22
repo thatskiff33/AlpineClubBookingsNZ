@@ -27,9 +27,11 @@
  * nothing and still decides each request on what that request carries.
  */
 
+import { AI_DIAGNOSTICS_BUDGET_EDITOR_PHRASE } from "@/config/ai-spend";
 import { adminMenuPath } from "@/lib/admin-menu-path";
 import { ANTHROPIC_API_KEY_CARD_HEADING } from "@/lib/anthropic-key-slots";
 import {
+  capitalise,
   DIAGNOSTICS_PAGE_ANCHORS,
   type DiagnosticsPageAnchor,
 } from "@/lib/ai-diagnostics-blockers";
@@ -266,7 +268,7 @@ export const DIAGNOSTICS_ASK_BLOCKED_COPY: Record<
     message:
       "Diagnostics has reached this month's spending limit, so it cannot answer any more questions right now.",
     nextStep:
-      `Someone who can manage the diagnostics budget can raise it in ${adminMenuPath("ai-diagnostics")}.`,
+      `${capitalise(AI_DIAGNOSTICS_BUDGET_EDITOR_PHRASE)} can raise it in ${adminMenuPath("ai-diagnostics")}.`,
     linkTo: { page: "ai-diagnostics", anchor: DIAGNOSTICS_PAGE_ANCHORS.budget },
   },
   metering_unavailable: {

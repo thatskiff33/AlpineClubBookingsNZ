@@ -107,7 +107,8 @@ export type DiagnosticsBlockerTarget =
   | { readonly page: "modules" }
   | { readonly anchor: DiagnosticsPageAnchor };
 
-const capitalise = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+/** A phrase such as `AI_DIAGNOSTICS_BUDGET_EDITOR_PHRASE` at the start of a sentence. */
+export const capitalise = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /**
  * WHAT AN OPERATOR IS TOLD FOR EACH CODE: one plain sentence and, where there is

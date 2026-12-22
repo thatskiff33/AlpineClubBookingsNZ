@@ -28,9 +28,11 @@ export const AI_DIAGNOSTICS_DEFAULT_MONTHLY_BUDGET_CENTS = 0;
 
 /**
  * Who can change the Diagnostics budget, in the words every screen uses for it (ALP-947):
- * the module card and the status page's "budget not set" item both read this.
+ * the module card, the status page's "budget not set" item and the Help panel's
+ * "budget used up" refusal all read this. It names the admin area by the label the
+ * access-roles screen shows (`ADMIN_PERMISSION_AREAS`, pinned by a test).
  */
-export const AI_DIAGNOSTICS_BUDGET_EDITOR_PHRASE = "someone who can edit support settings";
+export const AI_DIAGNOSTICS_BUDGET_EDITOR_PHRASE = "someone with edit access to Support & System";
 
 /**
  * The largest monthly cap an officer may set, a guard so a fat-finger cannot
