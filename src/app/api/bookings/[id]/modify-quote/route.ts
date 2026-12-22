@@ -2249,6 +2249,7 @@ export async function POST(
     reduction,
     db: prisma, // advisory, unlocked; payment and open edit refunds read apart (#3827 stated limit: commit re-reads both under lock(1))
     todayAtClub,
+    advice: true, // ALP-1035: the card plan's hold-back read lock-free; the save re-reads it under its lock(1)
   });
   // #4924 (`INV-MOD-062`): the figures the panel sends back on Save, where the
   // save refuses 409 `EDIT_PRICE_CHANGED` if its own differ; (#5516) with the

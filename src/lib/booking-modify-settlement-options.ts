@@ -29,8 +29,7 @@ import {
   refundableCashNetOfOpenHandBacks,
   type OpenNonCancellationHandBackDb,
 } from "@/lib/edit-refund-hand-back";
-import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
-import type { OwnershipReader } from "@/lib/superseded-intent-ownership";
+import { readCardPlanHeldBack, readCardPlanHeldBackAsAdvice } from "@/lib/card-plan-held-back";
 import { paidByOrganiser, paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 import { bookingHasCardToRefund } from "@/lib/refundable-card-intent";
 import { paymentDisputedCaptureCents, type CaptureDisputeHold } from "@/lib/stripe-dispute-hold";
@@ -76,10 +75,18 @@ export type BookingModificationSettlementOptions = {
   refundHeldForDispute: boolean;
 };
 
-/** The quote and the save both read this. A quote is advisory; the save rechecks under the Payment row. */
+/**
+ * The quote and the save both read this. A quote is advisory; the save rechecks under its locks. ALP-1035: it reads
+ * the card plan's hold-back (`readCardPlanHeldBack`), and at a door whether `lock(1)` is held.
+ */
 export type ModificationRefundCashDb = OpenNonCancellationHandBackDb &
-  OwnershipReader &
-  Pick<Prisma.TransactionClient, "paymentTransaction">;
+  Parameters<typeof readCardPlanHeldBack>[0];
+
+/** ALP-1035: how the edit's cash basis reads: at a door under its `lock(1)` (asserted), or lock-free for the quote. */
+export type ModificationRefundCashRead = {
+  /** The modify-quote route's advisory read, which holds no lock; the door that saves re-reads under its own. */
+  advice?: boolean;
+};
 
 /** What `editReductionDisputeHold` reads: the dispute rows and the payment's ledger captures. */
 export type EditDisputeHoldDb = Pick<Prisma.TransactionClient, "stripeDispute" | "paymentTransaction">;
@@ -142,16 +149,33 @@ export async function editReductionRefundsToCard(
   return hasSettledCardPayment(booking) && (await bookingHasCardToRefund(db, booking));
 }
 
-/** One cash cap for the quote and save, after unpaid asks have been netted. */
+/**
+ * One cash cap for the quote and save, after unpaid asks have been netted: the refundable cash less the open
+ * non-cancellation hand-backs (`INV-PAY-117`), the organiser's paid change fee and the card plan's merged hold-back.
+ *
+ * ALP-1035 (`INV-PAY-117`, `INV-PAY-150`): that hold-back is the cash the edit's own card plan leaves alone
+ * (`readCardPlanHeldBack`): a live superseded capture's (#4872), what open card refund rows still owe (a plan-less
+ * row where the runner will plan it) and what a refund with no row has reserved. None of it has moved
+ * `refundedAmountCents`, yet none of it is the edit's to return, by card, credit or hand-back. One reading, so a
+ * superseded capture's own refund row is held once. The figure is the same before and after Stripe makes an owed
+ * refund, and the card plan the save freezes past the same hold-back is never short of what was offered.
+ *
+ * Every door holds `lock(1)` (asserted here) and its lodge key and booking row, as each edit door already orders
+ * them, but not yet the Payment row, which its freeze takes later (`INV-LOCK-002`). No new lock. The quote reads
+ * it lock-free (`advice`).
+ */
 export async function refundableCashForModification(
   db: ModificationRefundCashDb,
   payment: LoadedBookingForModify["payment"],
   reduction: ReductionAgainstUnpaidAsk,
+  { advice = false }: ModificationRefundCashRead = {},
 ): Promise<number> {
   const cashCents = await refundableCashNetOfOpenHandBacks(db, payment);
-  // #4872 (`INV-PAY-150`): a live superseded capture is not cash the edit can return.
   // With no refundable cash there is nothing to hold back, so no read.
-  const heldBackCents = payment && cashCents > 0 ? (await readSupersededCaptureHeldBack(db, payment.id)).totalCents : 0;
+  const heldBack = payment && cashCents > 0
+    ? await (advice ? readCardPlanHeldBackAsAdvice(db, payment.id) : readCardPlanHeldBack(db, payment.id))
+    : null;
+  const heldBackCents = heldBack ? heldBack.superseded.totalCents + heldBack.owedHeldCents : 0;
   const paidFeeCents = reduction.organiserExtras && payment
     ? effectiveOrganiserPaidChangeFeeCents(payment.changeFeeCents, reduction.organiserExtras)
     : 0;
@@ -195,6 +219,7 @@ export async function calculateModificationSettlementOptions({
   reduction,
   db,
   todayAtClub,
+  advice = false,
 }: {
   booking: Pick<
     LoadedBookingForModify,
@@ -210,7 +235,8 @@ export async function calculateModificationSettlementOptions({
   reduction: ReductionAgainstUnpaidAsk;
   /**
    * Also reads the payment's OPEN edit refund hand-backs (#3827,
-   * `INV-PAY-117`), so a reduction is sized off cash not already promised back.
+   * `INV-PAY-117`) and (ALP-1035) the card refunds it still owes, so a
+   * reduction is sized off cash not already promised back.
    */
   db: CancellationPolicyDb & ModificationRefundCashDb & EditDisputeHoldDb;
   /**
@@ -220,12 +246,14 @@ export async function calculateModificationSettlementOptions({
    * the club's published policy.
    */
   todayAtClub: CalendarDate;
+  /** ALP-1035: the modify-quote route's lock-free read (`ModificationRefundCashRead`); every door omits it. */
+  advice?: boolean;
 }): Promise<BookingModificationSettlementOptions | null> {
   assertReductionReadForNet(reduction, netChargeCents, booking.id);
   const basisAmountCents = settlementBasisCents(
     booking,
     reduction.netChargeLeftCents,
-    await refundableCashForModification(db, booking.payment, reduction),
+    await refundableCashForModification(db, booking.payment, reduction, { advice }),
   );
   if (basisAmountCents === null) return null;
 
@@ -283,9 +311,9 @@ export async function calculateModificationSettlementOptions({
  * policy-tiered options above and the untiered ones below.
  *
  * `refundableCashCents` is REQUIRED and is
- * `refundableCashNetOfOpenHandBacks` (#3827, `INV-PAY-117`): the captured
+ * `refundableCashForModification` (#3827, `INV-PAY-117`): the captured
  * cash not yet refunded AND not already promised back by an open edit refund
- * hand-back.
+ * hand-back, nor (ALP-1035) held back by the card plan.
  */
 function settlementBasisCents(
   booking: Pick<LoadedBookingForModify, "status" | "payment">,

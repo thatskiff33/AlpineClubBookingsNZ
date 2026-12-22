@@ -146,9 +146,10 @@ async function shortenStay(bookingId: string, settlementMethod: "card" | "credit
       edited = await shortenStay(id, "credit");
     });
     expect(edited).toMatchObject({ refundAmountCents: 0, accountCreditAmountCents: FREE_CENTS });
-    const minted = await prisma.memberCredit.aggregate({ where: { bookingId, amountCents: { gt: 0 } }, _sum: { amountCents: true } });
+    const minted = await prisma.memberCredit.aggregate({ where: { sourceBookingId: bookingId, amountCents: { gt: 0 } }, _sum: { amountCents: true } });
     expect(minted._sum.amountCents).toBe(FREE_CENTS);
-    expect(await payment(bookingId)).toMatchObject({ refundedAmountCents: APPEAL_CENTS });
+    // The refunded total counts the credit's disposition beside the appeal's card refund: exactly what was taken.
+    expect(await payment(bookingId)).toMatchObject({ refundedAmountCents: PAID_CENTS });
     expect(await refundsOwed(bookingId)).toBe(0);
   }, 300_000);
 

@@ -24,6 +24,9 @@ import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 // Prisma adapter at import time and therefore needs a `DATABASE_URL`. Nothing
 // under test here touches a client — `applyPaymentAdjustments` is handed a stub
 // transaction — so the module is stubbed rather than the environment faked.
+// ALP-1035: an edit's cash basis reads the card plan's hold-back; these payments have no open card refund row.
+vi.mock("@/lib/card-plan-held-back", async (importOriginal) =>
+  (await import("./support/card-plan-held-back-double")).supersededOnlyCardPlanHeldBack(await importOriginal()));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
 /*

@@ -192,7 +192,9 @@ async function reserveBookingModificationCardRefund(
       heldBackByTransaction: heldBack.byTransaction,
     });
     // ALP-1033: short beside cash other open card refunds owe is the same fault, never a wait. That cash is not
-    // freed when those refunds send, so the edit promised the card more than is left (its sizing: ALP-1035).
+    // freed when those refunds send, so the edit promised the card more than is left. ALP-1035: its sizing nets this
+    // same hold-back under lock(1), so only a writer holding the Payment row alone (a refund recorded between the
+    // door's payment read and that sizing) can leave it short here.
     if (planned.plannedAmountCents < pendingRefundAmountCents) throw new Error(STRIPE_REFUND_EXCEEDS_CAPTURED_MESSAGE);
     plan = planned.slices;
   } catch (err) {

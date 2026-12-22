@@ -207,6 +207,17 @@ describe("every card planner passes the superseded-capture hold-back (#4872)", {
     }
   });
 
+  // ALP-1035 (`INV-SSOT`): the edit's one cash basis nets the merged hold-back the edit's card plan leaves alone, through
+  // its readers, never the superseded part alone or a second sum of the owed card refunds; the quote reads it as advice.
+  it("sizes the edit's cash basis past the card plan's merged hold-back, and the quote reads it as advice (ALP-1035)", () => {
+    const options = functionText(stripComments(readFileSync(join(ROOT, "src/lib/booking-modify-settlement-options.ts"), "utf8")), "refundableCashForModification");
+    expect(options).toMatch(/\breadCardPlanHeldBack\(/);
+    expect(options).toMatch(/\breadCardPlanHeldBackAsAdvice\(/);
+    expect(options).not.toMatch(/\b(?:readSupersededCaptureHeldBack|openCardRefundOwedCents|readOpenCardRefundDebt)\(/);
+    const quote = stripComments(readFileSync(join(ROOT, "src/app/api/bookings/[id]/modify-quote/route.ts"), "utf8"));
+    expect(quote).toMatch(/calculateModificationSettlementOptions\(\{[^}]*\badvice: true\b/);
+  });
+
   it("reads the card plan's hold-back wherever a card refund is planned, or is a named exemption (ALP-1033)", () => {
     const planning = [...new Set(calls.filter((call) => CARD_PLANNERS.some((name) => call.key.endsWith(`:${name}`))).map((call) => call.key.split(":")[0] ?? ""))]
       .filter((file) => !CARD_PLANNER_HOMES.includes(file));

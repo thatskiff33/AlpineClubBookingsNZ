@@ -30,6 +30,9 @@ import { reopenedRetryAt } from "@/lib/organiser-child-refund-executor";
 // Prisma adapter at import time; nothing here touches the module client.
 // #5061 follow-up: no capture here is disputed; the edit's hold is proved in
 // `stripe-dispute-edit.realdb.test.ts`.
+// ALP-1035: an edit's cash basis reads the card plan's hold-back; these payments have no open card refund row.
+vi.mock("@/lib/card-plan-held-back", async (importOriginal) =>
+  (await import("./support/card-plan-held-back-double")).supersededOnlyCardPlanHeldBack(await importOriginal()));
 vi.mock("@/lib/stripe-dispute-hold", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/stripe-dispute-hold")),
   paymentDisputedCaptureCents: async () => ({ cents: 0, disputes: [] }),

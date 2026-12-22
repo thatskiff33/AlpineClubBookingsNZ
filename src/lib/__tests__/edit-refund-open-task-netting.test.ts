@@ -7,6 +7,9 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
+// ALP-1035: an edit's cash basis reads the card plan's hold-back; these payments have no open card refund row.
+vi.mock("@/lib/card-plan-held-back", async (importOriginal) =>
+  (await import("./support/card-plan-held-back-double")).supersededOnlyCardPlanHeldBack(await importOriginal()));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 const heldBackRead = vi.hoisted(() => vi.fn<(...args: unknown[]) => Promise<{ byTransaction: Map<string, number>; totalCents: number }>>(async () => ({ byTransaction: new Map(), totalCents: 0 })));
 vi.mock("@/lib/superseded-capture-hold-back", async (importOriginal) => ({
