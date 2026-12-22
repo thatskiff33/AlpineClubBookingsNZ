@@ -1,6 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { screen } from "@testing-library/react";
 import { expect, it } from "vitest";
+import { ADMIN_FORBIDDEN_SAVE_REASON } from "@/components/admin/view-only-action";
 
 /**
  * The refusals every admin write must survive (#4976, ALP-589): a JSON refusal
@@ -77,5 +78,39 @@ export function itWordsABareForbiddenLoad({
 
     expect(await screen.findAllByText(viewForbidden)).not.toHaveLength(0);
     expect(screen.queryByText("Forbidden")).not.toBeInTheDocument();
+  });
+}
+
+const WORDED_FORBIDDEN_SENTENCE = "Confirm it's you before continuing.";
+
+/**
+ * A refused SAVE answered 403 reads the one way on every admin screen (#5347):
+ * a worded 403 keeps the route's own sentence, and a bare 403 shows the shared
+ * reason ({@link ADMIN_FORBIDDEN_SAVE_REASON}), never the raw word "Forbidden".
+ * `submit` renders the screen and presses the control, with `answer` standing
+ * in for the write's response.
+ */
+export function itWordsA403Save({ submit }: Pick<FailedWriteCase, "submit">): void {
+  it("keeps a worded 403's own sentence on a save", async () => {
+    await submit(() => Response.json({ error: WORDED_FORBIDDEN_SENTENCE }, { status: 403 }));
+
+    expect(await screen.findAllByText(WORDED_FORBIDDEN_SENTENCE)).not.toHaveLength(0);
+    expect(screen.queryByText(ADMIN_FORBIDDEN_SAVE_REASON)).not.toBeInTheDocument();
+  });
+
+  it("shows the shared reason for a bare 403 on a save, never the raw word", async () => {
+    await submit(bareForbiddenReply);
+
+    expect(await screen.findAllByText(ADMIN_FORBIDDEN_SAVE_REASON)).not.toHaveLength(0);
+    expect(screen.queryByText("Forbidden")).not.toBeInTheDocument();
+  });
+}
+
+/** A worded 403 on a card's LOAD keeps the route's own sentence (#5347). */
+export function itKeepsAWordedForbiddenLoad({ submit }: Pick<FailedWriteCase, "submit">): void {
+  it("keeps a worded 403's own sentence on the load", async () => {
+    await submit(() => Response.json({ error: WORDED_FORBIDDEN_SENTENCE }, { status: 403 }));
+
+    expect(await screen.findAllByText(WORDED_FORBIDDEN_SENTENCE)).not.toHaveLength(0);
   });
 }

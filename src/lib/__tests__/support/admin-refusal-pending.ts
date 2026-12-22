@@ -12,15 +12,6 @@
  */
 export const pending: Record<string, readonly string[]> = {
   // Lodge operations
-  "src/app/(admin)/admin/lodge-ops/chores/page.tsx": [
-    "generic: apiRefusalFromResponse(res, fallback)",
-    "status: res.status === 403",
-    "reason: failAction(ADMIN_FORBIDDEN_SAVE_REASON, requestedScope)",
-    "status: res.status === 403",
-    "reason: failAction(ADMIN_FORBIDDEN_SAVE_REASON, requestedScope)",
-    "status: res.status === 403",
-    "reason: failAction(ADMIN_FORBIDDEN_SAVE_REASON, requestedScope)",
-  ],
   "src/app/(admin)/admin/lodge-ops/display/builder/display-builder.tsx": [
     "raw: friendlySaveError(layoutJson?.error)",
     "raw: friendlySaveError(templateJson?.error)",
