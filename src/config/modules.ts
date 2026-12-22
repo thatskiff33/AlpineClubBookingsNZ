@@ -525,22 +525,27 @@ export const MODULE_DEFINITIONS: Record<ModuleKey, ModuleDefinition> = {
   aiDiagnostics: {
     key: "aiDiagnostics",
     label: "AI Diagnostics",
+    // PLAIN ENGLISH, NAMING EVERY PREREQUISITE (ALP-947). The card used to say
+    // "retrieve bounded, permission-scoped operational evidence" and list only two
+    // of the four things that have to be true before it answers anything.
     description:
-      "A separate admin-only assistant that can explain the deployed code and retrieve bounded, permission-scoped operational evidence. Distinct from the AI help assistant: it has its own paid credential, spend budget, and security model.",
+      "Lets an administrator ask, from the Help button, why a booking, member or payment is in the state it is in. It reads the system and explains; it never changes anything. It is separate from the AI help assistant: it has its own Anthropic key and its own monthly budget.",
     dependencies: [
       // Stated because turning the switch on does NOT by itself enable anything
-      // that spends money — the two setup steps below, and a passing readiness
-      // check, are what make the product usable.
+      // that spends money: the steps below are what make it answer.
       // The key card is on the AI Diagnostics page, which answers Not Found while
       // the module is off — so the module goes on first (ALP-908).
       (_format, menu) =>
-        `Once the module is on, enter a DEDICATED Anthropic API key in ${menu("ai-diagnostics", { within: [ANTHROPIC_API_KEY_CARD_HEADING] })} (a separate key from the AI help assistant — the keys are never shared). Only a Full Admin can save it.`,
+        `Switch the module on first: its setup page, ${menu("ai-diagnostics")}, does not exist while it is off. Switching on asks you to tick that you understand questions send excerpts of club data to Anthropic.`,
+      (_format, menu) =>
+        `Then save a dedicated Anthropic API key in ${menu("ai-diagnostics", { within: [ANTHROPIC_API_KEY_CARD_HEADING] })}. It must be a different key from the AI help assistant's; the two are never shared. Only a Full Admin can save it.`,
       (format) =>
-        `Set a monthly spend budget on the same page. It ships at ${formatCents(AI_DIAGNOSTICS_DEFAULT_MONTHLY_BUDGET_CENTS, format)}, which hard-stops every paid diagnostics call until you raise it.`,
+        `Then set a monthly budget above zero on the same page. It starts at ${formatCents(AI_DIAGNOSTICS_DEFAULT_MONTHLY_BUDGET_CENTS, format)}, which stops every paid question until you raise it. Changing it needs support access at edit level.`,
       // No setup step (ALP-944): the deploy makes the role. Stated so nobody
       // goes looking for one, and so they know where its state is shown.
       (_format, menu) =>
-        `Looking up records uses a separate read-only database login, which every deploy creates or repairs for you. Whether it is working is shown in ${menu("ai-diagnostics")}; questions are still answered while it is not.`,
+        `Nothing to set up for record lookups: they use a separate read-only database login that every deploy creates or repairs for you. Whether it is working is shown in ${menu("ai-diagnostics")}; questions are still answered while it is not.`,
+      "When all of that is done, the status on that page reads Ready to use, and questions are asked from the Help button on any admin screen. An administrator is only given answers drawn from the areas they already have access to.",
     ],
   },
   alpineCentralServer: {
