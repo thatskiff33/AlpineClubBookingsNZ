@@ -125,6 +125,42 @@ describe("a clean answer says where it came from (#2378, D10)", () => {
   });
 });
 
+describe("an unavailable deployed-code bundle is said, not silently dropped (ALP-947)", () => {
+  const withCode = (codeEvidence?: "available" | "unavailable", sources = [source("ok")]) =>
+    buildDiagnosticsProvenance({
+      sources,
+      summary: summariseDiagnosticCase(
+        caseWith(sources.map((entry) => ({ state: entry.state }))),
+      ),
+      roundsUsed: 1,
+      codeEvidence,
+      now: NOW,
+    });
+
+  it("raises a caveat naming the code, beside the evidence that was read", () => {
+    const provenance = withCode("unavailable");
+    expect(provenance.hasCaveat).toBe(true);
+    expect(provenance.line).toContain(DIAGNOSTICS_PROVENANCE_CAVEATS.codeUnavailable);
+    expect(provenance.line).toContain("Read from Booking blockers");
+  });
+
+  it("no longer claims an answer with no live data is 'based on the deployed code'", () => {
+    const provenance = withCode("unavailable", []);
+    expect(provenance.line).not.toMatch(/based on the deployed code/);
+    expect(provenance.line).toContain("based only on the page you are on");
+    expect(provenance.line).toContain(DIAGNOSTICS_PROVENANCE_CAVEATS.codeUnavailable);
+  });
+
+  it("says nothing extra when the bundle was available, or the caller did not say", () => {
+    for (const state of ["available", undefined] as const) {
+      const provenance = withCode(state, []);
+      expect(provenance.hasCaveat).toBe(false);
+      expect(provenance.line).toContain("based on the deployed code");
+      expect(provenance.line).not.toContain("could not be consulted");
+    }
+  });
+});
+
 describe("the caveat is never dropped from the collapsed line (#2378, D10)", () => {
   it("never claims anything was READ when every source was withheld or failed", () => {
     // The clause separating "we read this" from "we could not read this" is

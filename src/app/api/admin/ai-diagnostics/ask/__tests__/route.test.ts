@@ -82,6 +82,7 @@ vi.mock("@/lib/diagnostics/knowledge/load", () => ({
   loadKnowledgeBundle: mocks.loadBundle,
 }));
 vi.mock("@/lib/observability-bridge", () => ({ reportAiError: vi.fn() }));
+import { reportAiError } from "@/lib/observability-bridge";
 
 import { POST } from "../route";
 import { DIAGNOSTICS_PROVENANCE_CAVEATS } from "@/lib/diagnostics/answer/provenance";
@@ -162,7 +163,9 @@ beforeEach(() => {
     observedAt: "2026-08-13T00:00:00.000Z",
     audit: {},
   });
-  mocks.loadBundle.mockResolvedValue({ ok: false, reason: "missing" });
+  // A LOADED bundle that matches nothing, by default: an unavailable one now adds a
+  // caveat to every line (ALP-947), which the tests about other caveats must not see.
+  mocks.loadBundle.mockResolvedValue({ ok: true, bundle: { meta: {}, entries: [] } });
   mocks.runAnswer.mockResolvedValue({
     ok: true,
     answer: "The deposit is unpaid.",
@@ -605,6 +608,51 @@ describe("deployed-code evidence degrades rather than refusing (#2378)", () => {
     const json = await (await POST(request())).json();
     expect(json.status).toBe("answered");
     expect(mocks.runAnswer.mock.calls[0][0].sourceBlock).toBeUndefined();
+  });
+});
+
+describe("a bundle that cannot be used is said in the answer's line (ALP-947)", () => {
+  it("raises the caveat and reports the fault when the bundle failed verification", async () => {
+    mocks.loadBundle.mockResolvedValue({
+      ok: false,
+      reason: "unverified-commit",
+      detail: "0000000000000000000000000000000000000000",
+    });
+    const json = await (await POST(request())).json();
+    expect(json.status).toBe("answered");
+    expect(json.provenance.hasCaveat).toBe(true);
+    expect(json.provenance.line).toContain(
+      DIAGNOSTICS_PROVENANCE_CAVEATS.codeUnavailable,
+    );
+    expect(mocks.runAnswer.mock.calls[0][0].sourceBlock).toBeUndefined();
+    // The reason only; `detail` can carry a parser message.
+    expect(reportAiError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tag: "diagnostics-knowledge-bundle-unusable",
+        context: { reason: "unverified-commit" },
+      }),
+    );
+  });
+
+  it("raises the caveat, but no fault report, when no bundle was provisioned", async () => {
+    mocks.loadBundle.mockResolvedValue({ ok: false, reason: "missing" });
+    const json = await (await POST(request())).json();
+    expect(json.provenance.line).toContain(
+      DIAGNOSTICS_PROVENANCE_CAVEATS.codeUnavailable,
+    );
+    expect(reportAiError).not.toHaveBeenCalled();
+  });
+
+  it("raises neither when the bundle was loaded", async () => {
+    mocks.loadBundle.mockResolvedValue({
+      ok: true,
+      bundle: { meta: {}, entries: [] },
+    });
+    const json = await (await POST(request())).json();
+    expect(json.provenance.line).not.toContain(
+      DIAGNOSTICS_PROVENANCE_CAVEATS.codeUnavailable,
+    );
+    expect(reportAiError).not.toHaveBeenCalled();
   });
 });
 

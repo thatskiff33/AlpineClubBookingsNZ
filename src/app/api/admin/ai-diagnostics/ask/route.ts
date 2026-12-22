@@ -553,6 +553,18 @@ export async function POST(request: Request) {
   if (bundle.ok) {
     const excerpts = retrieveExcerpts(bundle.bundle, question);
     if (excerpts.length > 0) sourceBlock = renderSourceEvidenceBlock(excerpts);
+  } else if (bundle.reason !== "missing") {
+    // An unverifiable bundle (malformed, tampered, placeholder commit) is a FAULT,
+    // not the expected "not provisioned" case, and it used to disappear without a
+    // trace: code knowledge was dropped while the provenance still said the answer
+    // was based on the deployed code (ALP-947). The answer's own line now says so
+    // (`codeEvidence` below); this makes it visible to whoever runs the deployment.
+    // Only the reason code, never `detail`, which can carry a parser message.
+    reportAiError({
+      tag: "diagnostics-knowledge-bundle-unusable",
+      message: "The AI Diagnostics knowledge bundle failed verification and was not used",
+      context: { reason: bundle.reason },
+    });
   }
 
   // 12. ANSWER.
@@ -582,6 +594,7 @@ export async function POST(request: Request) {
       matched?.route.recordButton === true,
     ),
     searchJoinedCount: consent.searchJoinedCount,
+    codeEvidence: bundle.ok ? "available" : "unavailable",
   });
 
   if (!result.ok) {
