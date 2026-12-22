@@ -11,9 +11,9 @@ its own Anthropic key and its own monthly budget, and it is off until you switch
 it on. Its setup page is **Admin → Help & system → AI Diagnostics**
 (`/admin/system/ai-diagnostics`), and it does not exist until the module is on.
 
-Setup is four screens, in this order. The order matters: the key and budget
-boxes are on the setup page, and the setup page is Not Found while the module is
-off.
+Setup is five steps across four screens (Modules, the setup page, its key card and
+its budget box), in this order. The order matters: the key and budget boxes are on
+the setup page, and the setup page is Not Found while the module is off.
 
 ## When you'd use it
 
@@ -26,8 +26,9 @@ off.
 You need someone with edit access to Support & System for steps 1 and 4, and a
 **Full Admin** for step 3. One person can hold both.
 
-1. **Switch the module on.** Open **Admin → Club settings → Modules**. The
-   AI Diagnostics card begins "Switch the module on first". Tick the card.
+1. **Switch the module on.** Open **Admin → Club settings → Modules**. On the
+   AI Diagnostics card, the first line under **Dependencies** begins "Switch the
+   module on first". Tick the card.
    A second tick appears: "I understand that switching on AI Diagnostics sends
    these excerpts to Anthropic, which may process them outside New Zealand."
    Until you tick it, Save stays greyed and says "Tick the statement about where
@@ -43,23 +44,34 @@ You need someone with edit access to Support & System for steps 1 and 4, and a
    account into **API key** and press **Save API key**. It must not be the AI help
    assistant's key. You should see "Saved. The key is write-only and never shown
    again." and the state change to "Saved".
-4. **Set the monthly budget.** In **Monthly budget**, change the **Monthly budget (NZD)** box
+4. **Set the monthly budget.** In **Monthly budget**, change the **Monthly budget** box (its label
+   carries the club's currency code, for example "Monthly budget (NZD)")
    from zero to an amount and press **Save**. You should see "Saved." and the
    "What is still needed" list disappear. The budget starts at zero, which stops
    every paid question.
 5. **Check it.** The status now reads "Ready to use". Open the **Help** button on
    any admin screen or the finance area, choose **Diagnostics**, and ask. On the
-   bookings, booking requests, waitlist, payments and refund lists, the
-   stethoscope beside a row makes that row the subject.
+   bookings, booking requests, waitlist, payments and refund lists, the small
+   stethoscope icon beside a row (its "Ask diagnostics about" button) makes that
+   row the subject. On a page the panel does not know, it says "AI Diagnostics
+   cannot see this page" and the box still takes a question.
 
-"Record lookups" ("Working" or "Not available") sits beside the verdict and
-never changes it: questions are answered either way, and the deploy repairs the
-read-only database login for you.
+**Record lookups** ("Working" or "Not available") sits beside the verdict and does
+not change it, but it does change what can be answered. Questions about how the
+system works are answered either way. A question about a particular booking,
+member or payment needs a lookup, so while this reads "Not available" the answer
+says it could not look that record up. The status page prints the reason under
+it. The deploy normally creates or repairs the read-only database login for
+you. If it stays "Not available", whoever runs the server needs to act: the
+deploy is blocked when `AI_DIAGNOSTICS_DB_PROVISION=off` or when
+`AI_DIAGNOSTICS_DATABASE_URL` in the server's `.env` is wrong. See the
+[deployment reference](../ai-diagnostics/deployment.md).
 
 ## Cost per question
 
 The budget is a hard monthly cutoff in the club's currency; the figures below are
-New Zealand dollars. Every question is made of up to 8 round trips to the
+New Zealand dollars (a club on another currency sees them converted at the rate
+its administrators set). Every question is made of up to 8 round trips to the
 model, and before each one the budget holds back 72 cents, the most it could
 cost. The most one question can therefore cost is **NZ$5.76**, and a budget
 under NZ$0.72 cannot start a question at all. What a question actually costs
@@ -70,7 +82,14 @@ figure has been measured, so read it from your own budget card: after a week,
 **A suggested first month: NZ$10**, the figure the AI help assistant starts with.
 That is an assumption borrowed from the sibling product, not a measurement of
 Diagnostics. It covers one worst-case question with room to spare. Raise it
-if **Spent this month** approaches it; the most you can set is $5,000.00.
+if **Spent this month** approaches it; the most you can set is 5,000.00 in the
+club's currency.
+
+**Spent this month** is the app's own estimate, worked out from a price table
+that deliberately over-counts, so the cutoff trips early. It is not Anthropic's
+invoice. For the real bill, or a spending limit that Anthropic enforces itself,
+use the billing and spend-limit settings of the Anthropic account the key
+belongs to.
 
 ## Settings reference
 
@@ -94,8 +113,8 @@ if **Spent this month** approaches it; the most you can set is $5,000.00.
 | "Diagnostics is not ready to answer questions in this deployment yet." | Something above is missing | Open the setup page and follow "What is still needed" |
 | "The club's settings could not be read just now" | A temporary read fault | Try again shortly. Do not switch the module on |
 | "Setup could not be checked just now" | A temporary check fault | Try again shortly |
-| "AI Diagnostics cannot see this page" | The page is not one it knows | Ask from a bookings, member or payment screen |
-| Record lookups "Not available" | The read-only database login is not set up yet | Nothing to do; the next deploy fixes it |
+| "AI Diagnostics cannot see this page" | The page is not one it knows | Ask from a list that has a stethoscope icon (bookings, payments, refunds), or from a member's own page |
+| Record lookups "Not available" | Questions about a particular booking, member or payment cannot be answered; general questions still can | Read the reason printed under it. The next deploy normally creates or repairs the read-only database login. If it stays unavailable, whoever runs the server checks that `AI_DIAGNOSTICS_DB_PROVISION` is not `off` and that `AI_DIAGNOSTICS_DATABASE_URL` is right ([deployment reference](../ai-diagnostics/deployment.md)) |
 
 ## Related links
 

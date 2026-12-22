@@ -36,7 +36,10 @@ import {
 } from "@/lib/ai-diagnostics-usage";
 import { ANTHROPIC_KEY_STATE_LABELS } from "@/lib/anthropic-key-slots";
 import { DIAGNOSTICS_ASK_BLOCKED_COPY } from "@/lib/diagnostics/answer/contract";
-import { DIAGNOSTICS_NO_PAGE_CONTEXT_COPY } from "@/lib/diagnostics/consent-copy";
+import {
+  DIAGNOSTICS_NO_PAGE_CONTEXT_COPY,
+  DIAGNOSTICS_RECORD_BUTTON_LABEL,
+} from "@/lib/diagnostics/consent-copy";
 
 const read = (file: string) =>
   fs.readFileSync(path.join(process.cwd(), file), "utf8");
@@ -128,15 +131,40 @@ describe("the guide's cost figures come from the metering constants", () => {
     expect(GUIDE).toContain(
       `suggested first month: NZ$${AI_ASSISTANT_DEFAULT_MONTHLY_BUDGET_CENTS / 100}**`,
     );
-    expect(GUIDE).toContain(
-      `$${(AI_DIAGNOSTICS_MAX_MONTHLY_BUDGET_CENTS / 100).toLocaleString("en-NZ", {
-        minimumFractionDigits: 2,
-      })}`,
-    );
+    // The ceiling is in the club's currency, so the guide gives the number with no
+    // currency symbol and says whose currency it is.
+    const ceiling = (AI_DIAGNOSTICS_MAX_MONTHLY_BUDGET_CENTS / 100).toLocaleString("en-NZ", {
+      minimumFractionDigits: 2,
+    });
+    expect(GUIDE).toContain(`${ceiling} in the club's currency`);
+    expect(GUIDE).not.toContain(`$${ceiling}`);
+  });
+
+  it("says Spent this month is the app's estimate, not the provider's invoice", () => {
+    expect(GUIDE).toMatch(/Spent this month\*\* is the app's own estimate/);
+    expect(GUIDE).toContain("It is not Anthropic's invoice");
   });
 
   it("does not invent a typical cost: it says none has been measured", () => {
     expect(GUIDE).toContain("No typical figure has been measured");
+  });
+});
+
+describe("the guide calls the record control what the screen shows (ALP-947)", () => {
+  it("says the stethoscope is a small icon and gives its accessible name", () => {
+    expect(DIAGNOSTICS_NO_PAGE_CONTEXT_COPY.body).toContain("stethoscope icon");
+    expect(GUIDE).toContain("stethoscope icon");
+    expect(GUIDE).toContain(`"${DIAGNOSTICS_RECORD_BUTTON_LABEL}" button`);
+  });
+
+  it("does not claim record lookups never change what can be answered", () => {
+    expect(GUIDE).not.toContain("Nothing to do; the next deploy fixes it");
+    expect(GUIDE).not.toMatch(/never changes it: questions are answered either way/);
+    expect(GUIDE).toContain("needs a lookup");
+  });
+
+  it("does not hard-code the currency label of the budget box", () => {
+    expect(GUIDE).not.toContain("**Monthly budget (NZD)**");
   });
 });
 
