@@ -63,18 +63,6 @@ export const pending: Record<string, readonly string[]> = {
     "status: response.status === 403",
     "reason: onResult(ADMIN_FORBIDDEN_SAVE_REASON, false)",
   ],
-  "src/app/(admin)/admin/lodge-ops/lodges/[id]/setup/page.tsx": [
-    "status: res.status === 403",
-    "reason: failAction(ADMIN_FORBIDDEN_SAVE_REASON)",
-    "status: res.status === 403",
-    "reason: failAction(ADMIN_FORBIDDEN_SAVE_REASON)",
-    "status: res.status === 403",
-    "reason: failAction(ADMIN_FORBIDDEN_SAVE_REASON)",
-    "status: createRes.status === 403",
-    "reason: failAction(ADMIN_FORBIDDEN_SAVE_REASON)",
-    "status: createRes.status === 403",
-    "reason: failAction(ADMIN_FORBIDDEN_SAVE_REASON)",
-  ],
   "src/app/(admin)/admin/lodge-ops/lodges/_components/other-lodge-hide.tsx": [
     "raw: data?.error ?? \"Failed to hide the lodge\"",
   ],

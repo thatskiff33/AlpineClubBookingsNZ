@@ -23,11 +23,11 @@ import { useActionFailure } from "@/hooks/use-action-failure";
 import { FocusedActionError } from "@/components/focused-action-error";
 import { buildCopiedSeasonPayload } from "@/lib/season-rate-editor";
 import {
-  ADMIN_FORBIDDEN_SAVE_REASON,
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
-import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
+import { ApiRefusalError } from "@/lib/api-error-message";
+import { saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
 import {
   WizardCapacityField,
   wizardRoomsCapacityLine,
@@ -266,16 +266,12 @@ export default function LodgeSetupWizardPage() {
           travelNote: travelNote.trim() || null,
         }),
       });
-      if (res.status === 403) {
-        failAction(ADMIN_FORBIDDEN_SAVE_REASON);
-        return;
-      }
-      if (!res.ok) throw new Error(await apiErrorMessageFromResponse(res, "Failed to save lodge"));
+      if (!res.ok) throw await saveRefusalFromResponse(res, "Failed to save lodge");
       const data = await res.json();
       setLodge(data.lodge);
       goNext();
     } catch (err) {
-      failAction(err instanceof Error ? err.message : "Failed to save lodge");
+      failAction(saveErrorMessage(err, "Failed to save lodge"));
     } finally {
       setSaving(false);
     }
@@ -295,17 +291,13 @@ export default function LodgeSetupWizardPage() {
           lodgeId,
         }),
       });
-      if (res.status === 403) {
-        failAction(ADMIN_FORBIDDEN_SAVE_REASON);
-        return;
-      }
-      if (!res.ok) throw new Error(await apiErrorMessageFromResponse(res, "Failed to create rooms"));
+      if (!res.ok) throw await saveRefusalFromResponse(res, "Failed to create rooms");
       const data = await res.json();
       setRoomsSeeded(
         `Created ${data.createdRoomCount} rooms with ${data.createdBedCount} beds.`,
       );
     } catch (err) {
-      failAction(err instanceof Error ? err.message : "Failed to create rooms");
+      failAction(saveErrorMessage(err, "Failed to create rooms"));
     } finally {
       setSaving(false);
     }
@@ -326,15 +318,11 @@ export default function LodgeSetupWizardPage() {
           lodgeId,
         }),
       });
-      if (res.status === 403) {
-        failAction(ADMIN_FORBIDDEN_SAVE_REASON);
-        return;
-      }
-      if (!res.ok) throw new Error(await apiErrorMessageFromResponse(res, "Failed to create lockers"));
+      if (!res.ok) throw await saveRefusalFromResponse(res, "Failed to create lockers");
       const data = await res.json();
       setLockersSeeded(`Created ${data.createdCount} lockers.`);
     } catch (err) {
-      failAction(err instanceof Error ? err.message : "Failed to create lockers");
+      failAction(saveErrorMessage(err, "Failed to create lockers"));
     } finally {
       setSaving(false);
     }
@@ -349,7 +337,7 @@ export default function LodgeSetupWizardPage() {
       const res = await fetch(
         `/api/admin/seasons?lodgeId=${encodeURIComponent(seasonSourceLodgeId)}`,
       );
-      if (!res.ok) throw new Error("Failed to load the source lodge's seasons");
+      if (!res.ok) throw new ApiRefusalError("Failed to load the source lodge's seasons");
       const sourceSeasons: SeasonRecord[] = await res.json();
       if (sourceSeasons.length === 0) {
         setSeasonCopy({ status: "idle" });
@@ -370,7 +358,8 @@ export default function LodgeSetupWizardPage() {
           body: JSON.stringify(buildCopiedSeasonPayload(season, lodgeId)),
         });
         if (createRes.status === 403) {
-          failAction(ADMIN_FORBIDDEN_SAVE_REASON);
+          const refusal = await saveRefusalFromResponse(createRes, "failed");
+          failAction(saveErrorMessage(refusal, "failed"));
           setSeasonCopy({ status: "idle" });
           return;
         }
@@ -378,14 +367,14 @@ export default function LodgeSetupWizardPage() {
           copied += 1;
         } else {
           failed.push(
-            `${season.name}: ${await apiErrorMessageFromResponse(createRes, "failed")}`,
+            `${season.name}: ${saveErrorMessage(await saveRefusalFromResponse(createRes, "failed"), "failed")}`,
           );
         }
       }
       setSeasonCopy({ status: "done", copied, failed });
     } catch (err) {
       setSeasonCopy({ status: "idle" });
-      failAction(err instanceof Error ? err.message : "Failed to copy seasons");
+      failAction(saveErrorMessage(err, "Failed to copy seasons"));
     } finally {
       setSaving(false);
     }
@@ -400,7 +389,7 @@ export default function LodgeSetupWizardPage() {
       const res = await fetch(
         `/api/admin/chores?lodgeId=${encodeURIComponent(choreSourceLodgeId)}`,
       );
-      if (!res.ok) throw new Error("Failed to load the source lodge's chores");
+      if (!res.ok) throw new ApiRefusalError("Failed to load the source lodge's chores");
       const sourceChores: ChoreRecord[] = await res.json();
       if (sourceChores.length === 0) {
         setChoreCopy({ status: "idle" });
@@ -432,20 +421,23 @@ export default function LodgeSetupWizardPage() {
           }),
         });
         if (createRes.status === 403) {
-          failAction(ADMIN_FORBIDDEN_SAVE_REASON);
+          const refusal = await saveRefusalFromResponse(createRes, "failed");
+          failAction(saveErrorMessage(refusal, "failed"));
           setChoreCopy({ status: "idle" });
           return;
         }
         if (createRes.ok) {
           copied += 1;
         } else {
-          failed.push(`${chore.name}: ${await apiErrorMessageFromResponse(createRes, "failed")}`);
+          failed.push(
+            `${chore.name}: ${saveErrorMessage(await saveRefusalFromResponse(createRes, "failed"), "failed")}`,
+          );
         }
       }
       setChoreCopy({ status: "done", copied, failed });
     } catch (err) {
       setChoreCopy({ status: "idle" });
-      failAction(err instanceof Error ? err.message : "Failed to copy chores");
+      failAction(saveErrorMessage(err, "Failed to copy chores"));
     } finally {
       setSaving(false);
     }
