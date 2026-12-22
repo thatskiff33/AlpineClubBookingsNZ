@@ -75,7 +75,7 @@ export const DIAGNOSTICS_MEMBER_NO_BUTTON_HINT =
  * per refusal reason and per evidence state and so cannot know the page they are read
  * on (`tools/types.ts`, `case/states.ts`). One sentence here, so the two cannot drift.
  */
-export const DIAGNOSTICS_INCLUDE_RECORD_SENTENCE = `To include that record, choose it with its “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button on a list that shows one (${DIAGNOSTICS_MEMBER_NO_BUTTON_HINT}).`;
+export const DIAGNOSTICS_INCLUDE_RECORD_SENTENCE = `To include that record, choose it with the small stethoscope icon (its “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button) on a list that shows one (${DIAGNOSTICS_MEMBER_NO_BUTTON_HINT}).`;
 
 /** The full accessible name of one row's stethoscope button. */
 export function diagnosticsRecordButtonLabel(subject: string): string {
