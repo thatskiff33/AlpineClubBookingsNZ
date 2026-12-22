@@ -1385,8 +1385,8 @@ _Legacy: settles tasks raised before #4317._
 ### INV-ADDPAY-042
 
 - **A voided bank-transfer refund note is undone, then asked once** (#4162,
-  owner decision 17 Oct 2026). The hand-back is the record that the refund was
-  paid; its note mirrors it. Each night, after #4161's heal, the follow-up
+  owner decision 17 Oct 2026). The hand-back records the payout; its note
+  mirrors it. Each night, after #4161's heal, the follow-up
   (`bank-refund-void-follow-up.ts`) handles every voided `REFUND_CREDIT_NOTE`
   on an `INTERNET_BANKING` payment EXACTLY ONCE (`bank-refund-void-scan.ts`):
 - **A spare moves nothing.** When live notes, plus notes resolved by hand
@@ -1397,7 +1397,8 @@ _Legacy: settles tasks raised before #4317._
   unique key `bank-refund-void:<payment>:<note>`, then unwind the allocation,
   reverse the hand-back's line and recompute the total from the detail. The
   follow-up is a new open `CANCELLED_BOOKING_HAND_BACK`; the completed task is
-  never reopened. A dismissed follow-up reopens within `INV-PAY-117`'s cap. A
+  never reopened. A dismissed follow-up reopens within `INV-PAY-117`'s cap;
+  once cancelled, only if dismissed after, within `INV-PAY-118`'s (ALP-1055). A
   note matches by the task it names, else by a unique amount. For an unmatched
   one a person picks the live bank refunds it recorded on Stuck States, and the
   same undo runs (owner, 18 Oct 2026): one pick per
@@ -1410,8 +1411,8 @@ _Legacy: settles tasks raised before #4317._
   and sized on it, or a hand-made note checked in Xero first and then tracked,
   never one another record tracks or an unfinished or hand-resolved create
   row names (#4321, `INV-INT-028`).
-- **Report-only** until `XERO_ENABLE_BANK_REFUND_VOID_WRITES=true`: nothing,
-  the person's pick included, writes before then.
+- **Report-only** until `XERO_ENABLE_BANK_REFUND_VOID_WRITES=true`: nothing
+  writes, the person's pick included.
   Pinned by `bank-refund-void-follow-up` (unit and realdb),
   `bank-refund-void-answer` and `advisory-lock-guard`.
 

@@ -2753,15 +2753,15 @@ _Legacy: settles tasks raised before #4317._
   `editRefundGoesBackByHand` the one test. A guest add raises none.
   - **One task per edit**: occurrence key
     `edit-refund-hand-back:<BookingModification id>`, unique,
-    `ON CONFLICT DO NOTHING`: a replay neither duplicates it nor aborts the
+    `ON CONFLICT DO NOTHING`: replays neither duplicate it nor abort the
     edit.
-  - **Kind `CANCELLED_BOOKING_HAND_BACK`, marked by that key**, reused so
-    older versions read it as a hand-back.
+  - **Kind `CANCELLED_BOOKING_HAND_BACK`, marked by that key**, reused for
+    older versions' hand-back readers.
     `isEditRefundHandBackTask` and `NOT_NON_CANCELLATION_HAND_BACK_WHERE`
-    are the one spelling; kind-based cancellation hand-back readers spread
-    the exclusion (`edit-refund-hand-back-readers-census.test.ts`).
+    (`manual-refund-task-settlement-rules.ts`) are the one spelling; kind-based
+    cancellation hand-back readers spread the exclusion (`edit-refund-hand-back-readers-census.test.ts`).
   - **The amount is the edit's refund, fixed at raise.** Completing it writes
-    the refund allocation, bank-refund ledger line and a `REFUNDED` event
+    the refund allocation, bank-refund ledger line and `REFUNDED` event
     marked `edit_refund_hand_back_completed`, never read as a cancellation's.
     It queues NO Xero document: the edit's credit note stands.
   - **Promised cash is not refundable twice.** Until it closes, later edits,
@@ -2771,10 +2771,10 @@ _Legacy: settles tasks raised before #4317._
     without a row (`cardPlanHeldBackCents`, ALP-1054), an organiser-card joiner's
     only the superseded hold-back. By-hand reviews, reopened edits and
     `bank-refund-void:` hand-backs are refused past `editHandBackCashCeiling`
-    under the Payment row (ALP-1004).
+    under the Payment row (ALP-1004; cancelled: `INV-PAY-118`'s).
     Completing one, or approving an appeal, takes `lock(1)`. Once cancelled
     it is only paid (`INV-PAY-175`): the cancel counted it, unless dismissed
-    after it (#5197).
+    after it (#5197, `INV-ADDPAY-042`).
   - **The member is told the club WILL refund by bank transfer**, never that a
     refund "has been processed" (`bookingModifiedRefundSentence`).
   - **Owed, not kept** (#3372): Net Collected subtracts an open one;
