@@ -188,4 +188,15 @@ describe("the cancel preview's card line (#4119)", () => {
     mocks.paymentTransactionFindMany.mockResolvedValue([refundedCard, BANK]);
     expect(await preview()).toMatchObject({ refundAmountCents: 15_000, cardShortfall: { cardCents: 9_000, bankCents: 6_000, checkCents: 0 } });
   });
+
+  // ALP-1048 (review): the other way round. The route's read already holds the $50.00 refund and its snapshot reads
+  // a lower refunded figure; the route keeps its own larger one, so it still quotes $150.00, not the whole $200.00.
+  // MUTATION: size the preview on the snapshot's refunded figure alone and it quotes $200.00.
+  it("ALP-1048: keeps the route's own larger refunded figure when its snapshot reads less", async () => {
+    seed({ status: "PARTIALLY_REFUNDED", refundedAmountCents: 5_000 }, [CARD, BANK]);
+    mocks.paymentFindUnique.mockImplementation(async () => ({
+      ...(await mocks.bookingFindUnique()).payment, status: "SUCCEEDED", refundedAmountCents: 0, transactions: [CARD, BANK], recoveryOperations: [], refunds: [],
+    }));
+    expect(await preview()).toMatchObject({ refundAmountCents: 15_000 });
+  });
 });
