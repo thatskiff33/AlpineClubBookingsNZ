@@ -4,6 +4,7 @@ import type { Prisma } from "@prisma/client";
 
 import { compareOrdinal } from "@/lib/ordinal-order";
 import logger from "@/lib/logger";
+import { SETTLEMENT_REFUNDED_MEMBER_WHERE } from "@/lib/manual-refund-hand-back-route";
 import { NON_CANCELLATION_HAND_BACK_WHERE, NOT_NON_CANCELLATION_HAND_BACK_WHERE } from "@/lib/manual-refund-task-settlement-rules";
 import { EXCLUDED_LEDGER_REFUND_STATUSES } from "@/lib/payment-transaction-status";
 import { prisma } from "@/lib/prisma";
@@ -96,8 +97,8 @@ async function memberPaidAnotherWay(paymentId: string, bookingId: string): Promi
       status: "COMPLETED",
       OR: [
         { paymentId, OR: [{ kind: "CANCELLED_BOOKING_HAND_BACK", ...NOT_NON_CANCELLATION_HAND_BACK_WHERE }, NON_CANCELLATION_HAND_BACK_WHERE] },
-        // A review completed before #3170 stored no direction, and could then only owe the member.
-        { bookingId, kind: "EDIT_FINANCIAL_REVIEW", OR: [{ settlementDirection: "REFUND_TO_MEMBER" }, { settlementDirection: null }], booking: { payment: { source: { not: "STRIPE" } } } },
+        // Owed to the member, a pre-#3170 review with no direction included (`settlementRefundedMember`).
+        { bookingId, kind: "EDIT_FINANCIAL_REVIEW", ...SETTLEMENT_REFUNDED_MEMBER_WHERE, booking: { payment: { source: { not: "STRIPE" } } } },
       ],
     },
   });

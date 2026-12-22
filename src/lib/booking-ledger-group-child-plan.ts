@@ -190,6 +190,11 @@ export function groupChildHandBacksFromRows(
       (task) =>
         task.status === COMPLETED &&
         ((isGroupSettlementMirrorHandBackKind(task) && !isRefundRequestHandBackTask(task)) ||
+          // Exactly REFUND_TO_MEMBER, not `settlementRefundedMember` (ALP-1059):
+          // this sums what moved the mirror, and only #3949's completion moves
+          // it. A no-direction review completed before #3170 (whose check makes
+          // every later one carry a direction), so before #3949: it refunded
+          // the member but never touched `refundedAmountCents`.
           (task.kind === EDIT_FINANCIAL_REVIEW && task.settlementDirection === REFUND_TO_MEMBER)),
     ),
   };
