@@ -11,21 +11,6 @@
  * shared readers in `src/hooks/use-section-edit-state.ts` instead.
  */
 export const pending: Record<string, readonly string[]> = {
-  // Lodge operations
-  "src/app/(admin)/admin/lodge-ops/display/setup/display-wizard-steps.tsx": [
-    "status: current?.status === 403",
-    "reason: setMessage(ADMIN_FORBIDDEN_SAVE_REASON)",
-    "status: response?.status === 403",
-    "reason: setMessage(ADMIN_FORBIDDEN_SAVE_REASON)",
-    "status: response?.status === 403",
-    "reason: setMessage(ADMIN_FORBIDDEN_SAVE_REASON)",
-    "status: created?.status === 403",
-    "reason: setMessage(ADMIN_FORBIDDEN_SAVE_REASON)",
-    "status: bindResponse?.status === 403",
-    "reason: ADMIN_FORBIDDEN_SAVE_REASON} The screen was not set to show ${",
-    "status: armed?.status === 403",
-    "reason: setMessage(ADMIN_FORBIDDEN_SAVE_REASON)",
-  ],
   // Membership
   "src/app/(admin)/admin/membership/committee/page.tsx": [
     "generic: apiErrorMessageFromBody(rolesBody, \"Failed to load committee roles\")",

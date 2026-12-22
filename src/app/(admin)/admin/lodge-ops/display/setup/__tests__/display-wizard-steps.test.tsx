@@ -577,7 +577,7 @@ describe("step 5 — one screen record, whatever goes wrong (M1/M2)", () => {
       if (init?.method === "PATCH") {
         return {
           ok: false,
-          status: 500,
+          status: 400,
           body: { error: "Template not found" },
         };
       }
