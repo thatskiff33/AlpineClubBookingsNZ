@@ -95,6 +95,18 @@ describe("an edit's refundable cash nets the card refunds still owed (ALP-1035)"
     expect(await refundableCashForModification(made as never, cardPayment({ refundedAmountCents: OWED_CENTS }) as never, reduction(20_000))).toBe(10_000);
   });
 
+  it("MUTATION: a refund recorded after the door loaded the payment, before the hold-back read, is not handed out again", async () => {
+    // The door loaded the payment at $0.00 refunded; the webhook then recorded the owed $300.00 under the Payment row
+    // alone, closing the row. MUTATION: size the cash on the door's stale `refundedAmountCents` and both read $400.00.
+    const recorded = store({
+      rows: [owingRow({ status: "SUCCEEDED", succeededAt: at })],
+      refundedAmountCents: OWED_CENTS,
+      refunds: [{ id: "rf-1", stripeRefundId: "re_1", idempotencyKey: "refund_request_refund_rr-1_txn-card", paymentTransactionId: CHARGE.id, amountCents: OWED_CENTS, status: "SUCCEEDED", createdAt: at }],
+    });
+    expect(await refundableCashForModification(recorded as never, cardPayment() as never, reduction(20_000))).toBe(10_000);
+    expect(await refundableCashForModification(recorded as never, cardPayment() as never, reduction(20_000), { advice: true })).toBe(10_000);
+  });
+
   it("holds a plan-less open row too, where the runner will plan it", async () => {
     const planless = store({ rows: [owingRow({ allocationPlan: null })] });
     expect(await refundableCashForModification(planless as never, cardPayment() as never, reduction(20_000))).toBe(10_000);

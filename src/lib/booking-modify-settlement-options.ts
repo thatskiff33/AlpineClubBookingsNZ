@@ -29,7 +29,7 @@ import {
   refundableCashNetOfOpenHandBacks,
   type OpenNonCancellationHandBackDb,
 } from "@/lib/edit-refund-hand-back";
-import { readCardPlanHeldBack, readCardPlanHeldBackAsAdvice } from "@/lib/card-plan-held-back";
+import { readCardPlanHeldBack, readCardPlanHeldBackAsAdvice, readRefundedAfterCardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { paidByOrganiser, paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 import { bookingHasCardToRefund } from "@/lib/refundable-card-intent";
 import { paymentDisputedCaptureCents, type CaptureDisputeHold } from "@/lib/stripe-dispute-hold";
@@ -160,9 +160,12 @@ export async function editReductionRefundsToCard(
  * superseded capture's own refund row is held once. The figure is the same before and after Stripe makes an owed
  * refund, and the card plan the save freezes past the same hold-back is never short of what was offered.
  *
- * Every door holds `lock(1)` (asserted here) and its lodge key and booking row, as each edit door already orders
- * them, but not yet the Payment row, which its freeze takes later (`INV-LOCK-002`). No new lock. The quote reads
- * it lock-free (`advice`).
+ * Every door holds `lock(1)` (asserted here) and its lodge key, as each edit door already orders them, but not yet
+ * the Payment row, which its freeze takes later (`INV-LOCK-002`). No new lock. A writer holding only the Payment row
+ * (the recovery runner, a refund webhook) can record an owed refund mid-read, moving its cash from owed to
+ * `refundedAmountCents`. So `refundedAmountCents` is re-read after the hold-back (never below the door's figure):
+ * a refund recorded in between is then counted twice, never missed, and the one cash figure every arm (card,
+ * credit, hand-back) is sized on can only err low. The quote reads it lock-free (`advice`).
  */
 export async function refundableCashForModification(
   db: ModificationRefundCashDb,
@@ -170,12 +173,18 @@ export async function refundableCashForModification(
   reduction: ReductionAgainstUnpaidAsk,
   { advice = false }: ModificationRefundCashRead = {},
 ): Promise<number> {
-  const cashCents = await refundableCashNetOfOpenHandBacks(db, payment);
+  let cashCents = await refundableCashNetOfOpenHandBacks(db, payment);
   // With no refundable cash there is nothing to hold back, so no read.
-  const heldBack = payment && cashCents > 0
-    ? await (advice ? readCardPlanHeldBackAsAdvice(db, payment.id) : readCardPlanHeldBack(db, payment.id))
-    : null;
-  const heldBackCents = heldBack ? heldBack.superseded.totalCents + heldBack.owedHeldCents : 0;
+  let heldBackCents = 0;
+  if (payment && cashCents > 0) {
+    const heldBack = await (advice ? readCardPlanHeldBackAsAdvice(db, payment.id) : readCardPlanHeldBack(db, payment.id));
+    heldBackCents = heldBack.superseded.totalCents + heldBack.owedHeldCents;
+    // Refunded re-read AFTER owed, so a refund recorded in between is held twice, never missed.
+    const refundedAmountCents = await readRefundedAfterCardPlanHeldBack(db, payment.id);
+    if (refundedAmountCents !== null && refundedAmountCents > (payment.refundedAmountCents ?? 0)) {
+      cashCents = await refundableCashNetOfOpenHandBacks(db, { ...payment, refundedAmountCents });
+    }
+  }
   const paidFeeCents = reduction.organiserExtras && payment
     ? effectiveOrganiserPaidChangeFeeCents(payment.changeFeeCents, reduction.organiserExtras)
     : 0;

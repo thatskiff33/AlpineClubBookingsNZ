@@ -345,3 +345,14 @@ export async function readPlanlessRowCardPlanHeldBack(
 export async function readCardPlanHeldBackAsAdvice(db: CardPlanHeldBackDb, paymentId: string, sizedOn: CardPlanHeldBackSizedOn = {}): Promise<CardPlanHeldBack> {
   return readCardPlanHeldBackParts(db, paymentId, sizedOn);
 }
+
+/**
+ * ALP-1035: the payment's `refundedAmountCents`, read AFTER its hold-back, for a reader that sizes free cash on both
+ * before it holds the Payment row (an edit's `refundableCashForModification`). A refund recorded under the Payment
+ * row alone moves its cash from owed to refunded; read in this order it is counted twice, never missed. Null when
+ * the payment is gone.
+ */
+export async function readRefundedAfterCardPlanHeldBack(db: Pick<Prisma.TransactionClient, "payment">, paymentId: string): Promise<number | null> {
+  const row = await db.payment.findUnique({ where: { id: paymentId }, select: { refundedAmountCents: true } });
+  return row ? row.refundedAmountCents : null;
+}

@@ -9331,21 +9331,20 @@ rows owe, unreleased reservations), so no arm (card, credit, hand-back) offers
 cash a card refund row already owes. Its readers are the date-change,
 guest-removal and batch doors' options and `applyPaymentAdjustments` (a
 reduction only), the acceptance re-price's full-reduction route and the batch
-door's untiered one. Each holds `lock(1)`, which the read asserts, with its
-lodge key and booking row; none adds a key or changes its order. The Payment
-row comes later, at the freeze (`reserveBookingModificationCardRefund`), so the
-sizing reads are not under it, as the open hand-backs and the superseded
-hold-back were already read. Every writer that creates or raises a card refund
-row under `lock(1)` cannot land in between. A writer holding only the Payment
-row can: a duplicate capture's row, a failed-later debt or a late capture's
-reservation then reads as held (less offered, the safe side); a refund recorded
-by the runner or a sender after its commit, between the door's payment read and
-this read, can let one edit size up to that refund's cents above the free cash.
-The card arm's freeze re-reads the hold-back under `lock(1)` and the Payment
-row, and a plan short of it keeps ALP-1033's logged plan-less fallback; the
-member-money journal's source cap still refuses a slice past a charge. Taking
-the Payment row before the sizing would change the acceptance re-price's order
-(its owner key comes after), so this limit stands. The modify-quote route reads
+door's untiered one. Each holds `lock(1)`, which the read asserts, and its
+lodge key; none adds a key or changes its order. The Payment row comes later,
+at the freeze (`reserveBookingModificationCardRefund`), so the sizing reads
+are not under it, as the open hand-backs and the superseded hold-back were
+already read. Every writer that creates or raises a card refund row under
+`lock(1)` cannot land in between. A writer holding only the Payment row can: a
+duplicate capture's row, a failed-later debt or a late capture's reservation
+then reads as held (less offered, the safe side). A refund the runner or a
+webhook records moves its cents from owed to `refundedAmountCents`, so the
+read re-reads `refundedAmountCents` after the hold-back
+(`readRefundedAfterCardPlanHeldBack`, never below the door's figure): a refund
+recorded in between is held twice, never missed. The window is closed for
+every arm, card, credit and hand-back alike, because all three are sized on
+this one figure and it can only err low; no lock or order changes. The modify-quote route reads
 it lock-free (`advice`); the save re-reads it. Proven by
 `edit-refundable-card-debt.test.ts` and, through the date-change door while an
 appeal's card refund is held at Stripe,
