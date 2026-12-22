@@ -64,6 +64,8 @@ const { cardBooking, refundGates, fileAppeal, putApproval, refundsOwed } = doorC
   }, 120_000);
 
   async function cleanup() {
+    // The change payment's webhook event, or a rerun on the same database replays it as already processed.
+    await prisma.processedWebhookEvent.deleteMany({ where: { eventId: { startsWith: `evt_${PREFIX}` } } });
     await prisma.auditLog.deleteMany({ where: { OR: [{ entityId: { startsWith: PREFIX } }, { targetId: { startsWith: PREFIX } }] } });
     await cleanHistories(prisma, PREFIX);
   }
