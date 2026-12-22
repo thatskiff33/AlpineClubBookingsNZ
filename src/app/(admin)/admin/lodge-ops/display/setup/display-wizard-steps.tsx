@@ -252,6 +252,11 @@ async function refusalText(
   );
 }
 
+/** A refusal's sentence, ended with a full stop when it has no terminal mark. */
+function endedSentence(sentence: string): string {
+  return /[.!?]["')]?$/.test(sentence) ? sentence : `${sentence}.`;
+}
+
 interface ModuleSettingsPayload {
   settings?: Record<string, boolean>;
 }
@@ -1045,7 +1050,7 @@ export function PairStep({
             bindFallback,
           );
           setBindWarning(
-            `${saveErrorMessage(refusal, bindFallback)} The screen was not set to show ${boardName}.`,
+            `${endedSentence(saveErrorMessage(refusal, bindFallback))} The screen was not set to show ${boardName}.`,
           );
         } else if (bindResponse === null) {
           /*

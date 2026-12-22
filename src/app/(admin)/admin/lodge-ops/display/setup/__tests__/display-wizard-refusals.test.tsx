@@ -231,6 +231,15 @@ describe("pairing step refusals", () => {
       });
     });
 
+    it("ends a worded 403 that lacks a full stop before saying the board was not set", async () => {
+      bindWith(() => Response.json({ error: "You may not change boards" }, { status: 403 }));
+      expect(
+        await screen.findByText(
+          "You may not change boards. The screen was not set to show Everyday board.",
+        ),
+      ).toBeTruthy();
+    });
+
     it("gives a bare 403 the shared reason, never the raw word", async () => {
       bindWith(bareForbiddenReply);
       await waitFor(() => {
