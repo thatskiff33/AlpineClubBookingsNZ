@@ -2748,17 +2748,17 @@ _Legacy: settles tasks raised before #4317._
   (`src/lib/edit-refund-hand-back.ts`) is the one writer and
   `editRefundGoesBackByHand` the one test. A guest add raises none.
   - **One task per edit**: occurrence key
-    `edit-refund-hand-back:<BookingModification id>`, unique, inserted
+    `edit-refund-hand-back:<BookingModification id>`, unique,
     `ON CONFLICT DO NOTHING`: a replay neither duplicates it nor aborts the
     edit.
   - **Kind `CANCELLED_BOOKING_HAND_BACK`, marked by that key**, reused so
     older versions read it as a hand-back.
     `isEditRefundHandBackTask` and `NOT_NON_CANCELLATION_HAND_BACK_WHERE`
-    are the one spelling; readers
+    (`manual-refund-task-settlement-rules.ts`) are the one spelling; readers
     selecting a cancellation's hand-backs by kind spread the exclusion
     (`edit-refund-hand-back-readers-census.test.ts`).
   - **The amount is the edit's refund, fixed at raise.** Completing it writes
-    the refund allocation, the bank-refund ledger line and a `REFUNDED` event
+    the refund allocation, bank-refund ledger line and a `REFUNDED` event
     marked `edit_refund_hand_back_completed`, which the narrative never reads
     as a cancellation's. It queues NO Xero document: the edit's credit note stands.
   - **Promised cash is not refundable twice.** Until it closes, later edits,
@@ -4168,7 +4168,8 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
 
 - **Refund doors leave a live superseded capture to its own refund**
   (#4866, #4872, #4879).
-- **Owned per charge** (`readSupersededCaptureOwnership`): what a `REFUND_SUPERSEDED_PAYMENT` not yet
+- **Owned per charge** (`supersededCaptureHeldBack`,
+  `readSupersededCaptureOwnership`): what a `REFUND_SUPERSEDED_PAYMENT` not yet
   `SUCCEEDED` would send (`reArmWouldSendCents`), held or dead included; while a
   `CANCEL_PAYMENT_INTENT` is in flight, all its captured charge; and what open
   rows owe again after Stripe later failed one. Capped at the charge.
@@ -4183,7 +4184,7 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
   edit-review and late-capture plans refuse.
 - **Doors:** cancellation and its preview; an edit's own-card plan and an edit
   review's; a refund request, its cap and advisory ceilings; a
-  capacity race's plan, on its own capture (shortfall: a task); a
+  capacity race's plan, on its own capture (shortfall: a task);
   booking-change credit; a plan-less recovery row's first plan; a manual
   hand-back, its card-shortfall check; "Paid another way" on another dead card
   refund (closing the superseded refund itself uses its charge); primary
