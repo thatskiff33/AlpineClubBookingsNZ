@@ -3,11 +3,12 @@
  * superseded capture's hold-back plus what open card refund rows still owe out of the charge (a plan-less row placed
  * where the runner will derive it), capped at what it holds. The realdb proofs are in
  * `door-card-refund-attribution-more.realdb.test.ts`: an appeal beside the duplicate capture's door, then a
- * cancellation, an edit, an edit review and the runner.
+ * cancellation, an edit, an edit review and the runner. ALP-1054 adds what a refund with no row has reserved and not
+ * recorded (`late-capture-in-flight-hold-back.realdb.test.ts`).
  */
 import { describe, expect, it } from "vitest";
 
-import { cardPlanHeldBack, cardPlanHeldBackByTransaction } from "@/lib/card-plan-held-back";
+import { cardPlanHeldBack, cardPlanHeldBackByTransaction, readCardPlanHeldBack, unrowedReservedCentsByTransaction } from "@/lib/card-plan-held-back";
 import { type CardRefundOperationRow } from "@/lib/open-card-refund-owed";
 import { planCardRefundFromLedger } from "@/lib/payment-transactions";
 import { supersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
@@ -223,5 +224,84 @@ describe("cardPlanHeldBack (ALP-1033)", () => {
       const laterHeld = cardPlanHeldBack({ superseded: none, payment: owedPayment([later, own, door, earlier]), charges, planningOperationId: "op-later" });
       expect(Object.fromEntries(laterHeld.byTransaction)).toEqual({ "txn-a": 30_000, "txn-b": 20_000 });
     });
+  });
+});
+
+describe("a card refund in flight with no row (ALP-1054)", () => {
+  const reserved = (stripeKey: string, paymentTransactionId: string, amountCents: number) => ({ stripeKey, paymentTransactionId, amountCents });
+
+  it("counts a reservation no open row's Stripe key prefix covers, and leaves out one an open row sends under", () => {
+    const held = unrowedReservedCentsByTransaction(
+      [
+        // The webhooks' automatic late-capture refund: no recovery row.
+        reserved("late_cancel_refund_b1_pi_late_txn-late_5000", "txn-late", 5_000),
+        // An open appeal row's own slice: what the row owes counts it already.
+        reserved("refund_request_r1_txn-a_2000", "txn-a", 2_000),
+        // Another appeal whose id the open row's only begins: not that row's key.
+        reserved("refund_request_r10_txn-a_1000", "txn-a", 1_000),
+      ],
+      ["refund_request_r1"],
+    );
+    expect(Object.fromEntries(held)).toEqual({ "txn-late": 5_000, "txn-a": 1_000 });
+    expect(unrowedReservedCentsByTransaction([], ["refund_request_r1"]).size).toBe(0);
+  });
+
+  it("holds its charge for a new plan, capped at what the charge still holds, and counts in what the map holds beyond the superseded part", () => {
+    const first = charge("txn-first", 40_000, 0);
+    const late = charge("txn-late", 5_000, 5);
+    const inFlightByTransaction = new Map([["txn-late", 5_000]]);
+    const heldBack = cardPlanHeldBack({ superseded: { byTransaction: new Map(), totalCents: 0 }, payment: owedPayment([], 45_000), charges: [first, late], inFlightByTransaction });
+    expect(Object.fromEntries(heldBack.byTransaction)).toEqual({ "txn-late": 5_000 });
+    expect(heldBack.owedHeldCents).toBe(5_000);
+    // The appeal of the failure case: newest first would take the late capture's charge; past the reservation it lands on the first.
+    expect(planCardRefundFromLedger([first, late], 2_000, heldBack.byTransaction).slices).toEqual([{ paymentTransactionId: "txn-first", amountCents: 2_000 }]);
+    // A reservation beside an open row's owed cents on one charge: their sum, capped at the charge.
+    const both = cardPlanHeldBackByTransaction({ supersededByTransaction: new Map(), payment: owedPayment([owing("op-1", "txn-late", 2_000)], 45_000), charges: [first, late], inFlightByTransaction });
+    expect(Object.fromEntries(both)).toEqual({ "txn-late": 5_000 });
+  });
+
+  it("a plan-less row's derived plan lands past the reservation, as the runner will size it after that refund is recorded", () => {
+    const chargeB = charge("txn-b", 20_000, 0);
+    const chargeA = charge("txn-a", 30_000, 5);
+    const planless = row({ id: "op-planless", idempotencyKey: "booking_modification_refund_m2", amountCents: 15_000 });
+    const held = cardPlanHeldBackByTransaction({
+      supersededByTransaction: new Map(), payment: owedPayment([planless], 50_000), charges: [chargeB, chargeA], inFlightByTransaction: new Map([["txn-a", 20_000]]),
+    });
+    // A's $200 in flight, then the plan-less $150 takes A's last $100 and $50 of B.
+    expect(Object.fromEntries(held)).toEqual({ "txn-a": 30_000, "txn-b": 5_000 });
+  });
+});
+
+describe("the asking sender's own reservations (ALP-1054 review M-F1, C-F3)", () => {
+  /** A database the hold-back reader reads, holding lock(1), with these open reservations on one late capture's charge. */
+  const db = (attemptKeys: Array<[string, number]>, recoveryOperations: CardRefundOperationRow[] = []) => ({
+    $queryRaw: async () => [{ held: true }],
+    payment: { findUnique: async () => owedPayment(recoveryOperations, 45_000) },
+    paymentTransaction: { findMany: async () => [charge("txn-first", 40_000, 0), charge("txn-late", 5_000, 5)] },
+    memberMoneyRefundReservation: {
+      findMany: async () => attemptKeys.map(([attemptKey, amountCents]) => ({ attemptKey, paymentTransactionId: "txn-late", amountCents })),
+    },
+    paymentRecoveryOperation: { findMany: async () => [] },
+  });
+  const superseded = { byTransaction: new Map<string, number>(), totalCents: 0 };
+  const own = "late_cancel_refund_b1_pi_late";
+
+  it("MUTATION: leaves out the asking sender's own reservations, and still holds another sender's", async () => {
+    // The sender's own slice and a stale key of its own; another capture's sender whose intent id only begins the same.
+    const store = db([[`${own}_txn-late_4000`, 4_000], [`${own}_txn-late_3000`, 3_000], ["late_cancel_refund_b1_pi_late2_txn-late_1000", 1_000]]);
+    // MUTATION: drop the own-sender prefix from `readUnrowedReservedCents` and the charge is held whole (5000, capped).
+    const asked = await readCardPlanHeldBack(store as never, "pay-1", { superseded, ownSenderKeyPrefix: own });
+    expect(Object.fromEntries(asked.byTransaction)).toEqual({ "txn-late": 1_000 });
+    // Any other door counts them all, capped at what the charge still holds.
+    const other = await readCardPlanHeldBack(store as never, "pay-1", { superseded });
+    expect(Object.fromEntries(other.byTransaction)).toEqual({ "txn-late": 5_000 });
+  });
+
+  it("leaves out an open row's own reservation on the rows the payment's one read holds (review C-F5)", async () => {
+    // An open edit review row with nothing planned yet, its slice reserved under its own Stripe key prefix.
+    const open = { ...row({ id: "op-edit", idempotencyKey: "edit_review_t1" }), bookingId: "b1", stripeKeyPrefix: "edit_financial_review_refund_t1" };
+    const store = db([["edit_financial_review_refund_t1_txn-late_2000", 2_000], [`${own}_txn-late_1000`, 1_000]], [open]);
+    const held = await readCardPlanHeldBack(store as never, "pay-1", { superseded });
+    expect(Object.fromEntries(held.byTransaction)).toEqual({ "txn-late": 1_000 });
   });
 });

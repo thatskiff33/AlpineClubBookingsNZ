@@ -100,7 +100,7 @@ export async function planLateCaptureApprovalRefund({
   amountCents,
   store,
 }: {
-  task: { paymentId: string | null; lateCaptureApprovalIntentId: string | null };
+  task: { bookingId: string; paymentId: string | null; lateCaptureApprovalIntentId: string | null };
   amountCents: number;
   store: Prisma.TransactionClient;
 }): Promise<LateCaptureRefundRoute> {
@@ -128,7 +128,11 @@ export async function planLateCaptureApprovalRefund({
       409,
     );
   }
-  const heldBack = await readCardPlanHeldBack(store, transaction.paymentId);
+  // ALP-1054 review (M-F1): the webhooks' automatic refund of this capture is this same refund under this same Stripe key
+  // prefix (Stripe answers a repeat with the original), so its open reservation is not another door's cash.
+  const heldBack = await readCardPlanHeldBack(store, transaction.paymentId, {
+    ownSenderKeyPrefix: buildLateCaptureRefundStripeKeyPrefix(task.bookingId, paymentIntentId),
+  });
   if (!lateCaptureAmountFitsFreeCash(transaction, amountCents, heldBack.byTransaction)) {
     // ALP-1047 review (#5171's precedent, `INV-SSOT`): when what open refund rows owe here leaves room, the replaced
     // capture's own refund is what stands in the way, and that one clears itself: say so, not "never from here".

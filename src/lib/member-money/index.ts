@@ -47,7 +47,7 @@ export { receiptPopulationPaymentIds, readBookingReceiptCensus } from "./interna
 export { groupSettlementPopulationIds, readGroupSettlementCensus, type GroupSettlementCensusClass, type GroupSettlementCensusFinding } from "./internal/group-receipt-census";
 
 // M4c operator command: the refund census, the exact reconciliation of stranded reservations and the OPERATOR release.
-export { isRefundReservationOpen, readBookingRefundCensus, reconcileMadeRefundReservations, releaseReservationByOperator, type RefundCensusFinding } from "./internal/refund-census";
+export { isRefundReservationOpen, readOpenRefundReservationsOnCharges, readBookingRefundCensus, reconcileMadeRefundReservations, releaseReservationByOperator, type RefundCensusFinding } from "./internal/refund-census";
 // #5438: the unbalanced refund families a whole withdrawal after a merge left, and their owner-run repair.
 export { repairBookingRefundFamilies } from "./internal/refund-census";
 export type { RefundFamilyClose } from "./internal/refund-family";

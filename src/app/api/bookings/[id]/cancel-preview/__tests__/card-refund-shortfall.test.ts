@@ -120,6 +120,8 @@ beforeEach(() => {
       $executeRaw: mocks.executeRaw,
       payment: { findUnique: mocks.paymentFindUnique },
       paymentTransaction: { findMany: mocks.paymentTransactionFindMany },
+      // ALP-1054: no card refund is reserved and unrecorded on these charges.
+      memberMoneyRefundReservation: { findMany: async () => [] },
     }),
   );
 });

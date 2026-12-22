@@ -5726,11 +5726,24 @@ capture is held through the hold above (the repair: the action fails, sending
 nothing; a legacy plan-less repair refund reads `readOpenCardRefundDebt` instead,
 unlocked: it can only refuse, and a row committed after it is the limit below)
 (`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`). It sees rows committed before
-it. The send in flight has no recovery row, so another door (an appeal, an edit
-review, the runner's first plan for a plan-less row) can plan onto the same
-charge between this read's commit and the refund's record; that door's row is
-then refused (`C1_source_cap`, or Stripe's charge cap) and left owed
-(`INV-PAY-145`), never paid twice. Follow-up ALP-1054. A replay whose slice key
+it. The send in flight has no recovery row, so since ALP-1054 the one hold-back
+every door reads (`readCardPlanHeldBack`) also counts each unreleased
+member-money refund reservation on the charge whose Stripe key no open card
+refund row's prefix covers: from the send's reservation until its refund is
+recorded (the release commits with that record), across the Stripe call, an
+appeal, an edit review or the runner's first plan for a plan-less row plans past
+it. The reservation step takes the booking's Payment row, which every such door
+holds when it reads, so a door either sees the reservation or commits before it
+is written. The asking sender's own reservations are left out (its Stripe key
+prefix: the webhooks' and the treasurer approval's are one), a stale key of its
+own included. No new lock or key. The limit is the window before the
+reservation: a door may plan onto the charge between this read's commit and the
+reservation (database work only, except that the Xero repair checks every slice
+before it sends any, so a later slice's window also spans the earlier slices'
+Stripe calls), or during an unreserved send. Whichever reserves second is
+refused (`C1_source_cap`, or Stripe's charge cap) and held for a person: the
+door's row, left owed (`INV-PAY-145`), or the late capture, held for a
+treasurer. Nothing is paid twice. A replay whose slice key
 already holds an unreleased reservation skips the read and re-sends under the
 same key.
 

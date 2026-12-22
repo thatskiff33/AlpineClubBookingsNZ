@@ -25,7 +25,10 @@ export function supersededOnlyCardPlanHeldBack(original: CardPlanHeldBackModule)
   };
   return {
     ...original,
-    readCardPlanHeldBack: vi.fn(read),
+    // ALP-1054: the third argument is the options object (`{ superseded, ownSenderKeyPrefix }`), not the bare reading.
+    readCardPlanHeldBack: vi.fn<CardPlanHeldBackModule["readCardPlanHeldBack"]>(
+      (db, paymentId, sizedOn) => read(db, paymentId, sizedOn?.superseded),
+    ),
     readCardPlanHeldBackAsAdvice: vi.fn<CardPlanHeldBackModule["readCardPlanHeldBackAsAdvice"]>(
       (db, paymentId, sizedOn) => read(db, paymentId, sizedOn?.superseded),
     ),

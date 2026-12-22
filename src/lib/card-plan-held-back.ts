@@ -2,10 +2,13 @@
  * ALP-1024, ALP-1033 (`INV-PAY-118`, `INV-PAY-150`): THE CENTS OF EACH CHARGE A
  * NEW CARD REFUND PLAN LEAVES ALONE.
  *
- * Two kinds of cash on a charge are already spoken for while still counted
+ * Three kinds of cash on a charge are already spoken for while still counted
  * refundable on its row: what a live superseded capture's machinery owns
- * (`readSupersededCaptureHeldBack`, `INV-PAY-150`), and what open card refund
- * rows will still send out of it. A plan that takes either is refused by the
+ * (`readSupersededCaptureHeldBack`, `INV-PAY-150`), what open card refund
+ * rows will still send out of it, and (ALP-1054) what a refund with no row
+ * has reserved and not yet recorded (the webhooks' and the Xero repair's
+ * late-capture refunds, from their reservation until their record, the
+ * Stripe call between). A plan that takes any of it is refused by the
  * member-money journal (`C1_source_cap`) and its row is left owed for good, a
  * stored plan never being re-planned (`INV-PAY-145`). These doors read it
  * here, so none can pass half the input: a refund appeal's approval, a
@@ -27,14 +30,28 @@
  * here: sized past another row's owed cents, its return would leave that row
  * paid out of duplicate money with nothing owing for it, an owner decision (#5955).
  * Today the journal refuses its slice and the row is left owed for a person.
+ * Limit (ALP-1054): a late-capture refund is seen from its reservation. A door
+ * may plan onto its charge between the refund's free-cash check's commit and
+ * that reservation: database work only, except that the Xero repair checks
+ * every slice before it sends any, so a later slice's window also spans the
+ * earlier slices' Stripe calls. For an unreserved send the window is the whole
+ * send. Whichever reserves second is refused (`C1_source_cap`; unreserved,
+ * Stripe's cap on the charge) and held for a person: the door's row, left owed
+ * (`INV-PAY-145`), or the late capture, held for a treasurer. Nothing is paid
+ * twice. Limit: a refund recorded without its reservation's release (a legacy
+ * `idempotency_error` resend, an unapplied R12) holds its charge until the
+ * refund census reconciles it; the safe side, a plan that takes less.
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
+import { cardRefundOperationStripeKeyPrefix } from "@/lib/card-refund-stripe-key-prefix";
 import { assertGlobalLockHeld } from "@/lib/global-lock-held";
-import { openCardRefundOwedCents, parseRefundAllocationPlan, type CardRefundOwedPaymentRow } from "@/lib/open-card-refund-owed";
+import { readOpenRefundReservationsOnCharges } from "@/lib/member-money";
+import { isOpenCardRefundOperationStatus, openCardRefundOwedCents, parseRefundAllocationPlan, type CardRefundOwedPaymentRow } from "@/lib/open-card-refund-owed";
 import { openCardRefundOwedByTransaction, openPlanlessCardRefundUnsentCents } from "@/lib/open-card-refund-owed-by-charge";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
+import { isStripeKeyOfSenderPrefix } from "@/lib/payment-recovery-keys";
 import { planCardRefundFromLedger } from "@/lib/payment-transactions";
 import { refundHeadroomIncrementCents } from "@/lib/refund-headroom";
 import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
@@ -46,11 +63,27 @@ export type CardPlanCharge = Parameters<typeof planCardRefundFromLedger>[0][numb
 export type CardPlanHeldBack = {
   /** The superseded-capture hold-back alone (`INV-PAY-150`), as the door's money basis and refusals read it. */
   superseded: Awaited<ReturnType<typeof readSupersededCaptureHeldBack>>;
-  /** Per charge, both kinds of cash: what the plan is handed. */
+  /** Per charge, every kind of cash held back: what the plan is handed. */
   byTransaction: Map<string, number>;
-  /** What `byTransaction` holds beyond the superseded hold-back: the cash open card refund rows owe. */
+  /** What `byTransaction` holds beyond the superseded hold-back: the cash open card refund rows owe, and refunds with no row have reserved (ALP-1054). */
   owedHeldCents: number;
 };
+
+/**
+ * The payment's cash columns and its card refund rows and recorded refunds (`netCollectedCardRefundSelect`), each row
+ * with the columns its Stripe key prefix is named from (`cardRefundOperationStripeKeyPrefix`), so the in-flight read
+ * (ALP-1054 review C-F5) leaves out an open row's own reservations on the rows this one read already holds.
+ */
+const OPEN_CARD_REFUND_DEBT_SELECT = {
+  status: true,
+  amountCents: true,
+  refundedAmountCents: true,
+  ...netCollectedCardRefundSelect,
+  recoveryOperations: {
+    ...netCollectedCardRefundSelect.recoveryOperations,
+    select: { ...netCollectedCardRefundSelect.recoveryOperations.select, bookingId: true, stripeKeyPrefix: true },
+  },
+} as const satisfies Prisma.PaymentSelect;
 
 /**
  * #4124 (`INV-PAY-118`): the card refunds the payment still OWES - a recovery
@@ -64,11 +97,30 @@ export type CardPlanHeldBack = {
  * plan's per-charge hold-back here.
  */
 export async function readOpenCardRefundDebt(db: Pick<PrismaClient, "payment">, paymentId: string) {
-  const payment = await db.payment.findUnique({
-    where: { id: paymentId },
-    select: { status: true, amountCents: true, refundedAmountCents: true, ...netCollectedCardRefundSelect },
-  });
+  const payment = await db.payment.findUnique({ where: { id: paymentId }, select: OPEN_CARD_REFUND_DEBT_SELECT });
   return { payment, cardRefundOwedCents: payment ? openCardRefundOwedCents(payment) : 0 };
+}
+
+/** The payment row `readOpenCardRefundDebt` reads. */
+type OpenCardRefundDebtPayment = NonNullable<Awaited<ReturnType<typeof readOpenCardRefundDebt>>["payment"]>;
+
+/**
+ * ALP-1054 (`INV-PAY-178`): the cents each charge's open member-money reservations hold that no open card refund row
+ * covers, by transaction id: a slice claimed and not yet recorded by a sender with no row (the webhooks' automatic
+ * late-capture refund, the Xero repair's). A reservation under an open row's own Stripe key prefix
+ * (`cardRefundOperationStripeKeyPrefix`, `isStripeKeyOfSenderPrefix`) is that row's slice, which what it still owes
+ * counts already: left out, so the cash is held once. Pure.
+ */
+export function unrowedReservedCentsByTransaction(
+  reservations: readonly { stripeKey: string; paymentTransactionId: string; amountCents: number }[],
+  openRowKeyPrefixes: readonly string[],
+): Map<string, number> {
+  const held = new Map<string, number>();
+  for (const reservation of reservations) {
+    if (openRowKeyPrefixes.some((prefix) => isStripeKeyOfSenderPrefix(reservation.stripeKey, prefix))) continue;
+    held.set(reservation.paymentTransactionId, (held.get(reservation.paymentTransactionId) ?? 0) + reservation.amountCents);
+  }
+  return held;
 }
 
 /**
@@ -77,10 +129,12 @@ export async function readOpenCardRefundDebt(db: Pick<PrismaClient, "payment">, 
  * - the superseded-capture hold-back (`supersededByTransaction`);
  * - what open card refund rows with a stored plan still owe out of the charge
  *   (`openCardRefundOwedByTransaction`);
+ * - (ALP-1054) what a refund with no open row has reserved there and not yet
+ *   recorded (`inFlightByTransaction`, `unrowedReservedCentsByTransaction`);
  * - (ALP-1024 review F2) each open plan-less row, placed where the runner will
  *   derive it: the shared newest-first planner, as `payment-recovery.ts` sizes
  *   a missing plan, after the superseded hold-back and (money re-review R1)
- *   what the stored-plan rows owe - if those send first, their charges hold
+ *   what the stored-plan rows owe and the refunds in flight - if those send first, their charges hold
  *   that much less, so the derived plan lands past them. Each row placed holds
  *   back its cents from the next, as its made refund will.
  * A slice naming no charge of the payment holds nothing.
@@ -95,10 +149,12 @@ export function cardPlanHeldBackByTransaction(input: {
   payment: CardRefundOwedPaymentRow;
   charges: readonly CardPlanCharge[];
   planningOperationId?: string;
+  inFlightByTransaction?: ReadonlyMap<string, number>;
 }): Map<string, number> {
-  const { supersededByTransaction, payment, charges, planningOperationId } = input;
+  const { supersededByTransaction, payment, charges, planningOperationId, inFlightByTransaction } = input;
   const owed = openCardRefundOwedByTransaction(payment);
-  // What a plan-less row's derived plan lands past: the superseded hold-back, what stored plans owe, then each row placed before.
+  for (const [transactionId, cents] of inFlightByTransaction ?? []) owed.set(transactionId, (owed.get(transactionId) ?? 0) + cents);
+  // What a plan-less row's derived plan lands past: the superseded hold-back, what stored plans owe and refunds in flight, then each row placed before.
   const heldBackByTransaction = new Map(supersededByTransaction);
   for (const [transactionId, owedCents] of owed) heldBackByTransaction.set(transactionId, (heldBackByTransaction.get(transactionId) ?? 0) + owedCents);
   for (const cents of openPlanlessCardRefundUnsentCents(payment, planningOperationId)) {
@@ -121,6 +177,7 @@ export function cardPlanHeldBack(input: {
   payment: CardRefundOwedPaymentRow | null;
   charges: readonly CardPlanCharge[];
   planningOperationId?: string;
+  inFlightByTransaction?: ReadonlyMap<string, number>;
 }): CardPlanHeldBack {
   const { superseded, payment, ...rest } = input;
   if (!payment) return { superseded, byTransaction: superseded.byTransaction, owedHeldCents: 0 };
@@ -131,7 +188,8 @@ export function cardPlanHeldBack(input: {
 }
 
 /**
- * ALP-1047 review: the hold-back with the superseded part released, so only the cash open card refund rows owe is held.
+ * ALP-1047 review: the hold-back with the superseded part released, so only the cash open card refund rows owe, and
+ * (ALP-1054) refunds with no row have reserved, is held.
  * A door asks it whether that cash alone stands in its way, to name the cause of a refusal (the late capture's
  * approval), never to plan money it sends. Pure.
  */
@@ -142,7 +200,8 @@ export function releaseSupersededHeldBack(heldBack: CardPlanHeldBack): CardPlanH
 }
 
 /**
- * ALP-1047 review (money): the cash open card refund rows owe on the charges an allocation may take, for its refusal.
+ * ALP-1047 review (money): the cash open card refund rows owe, and (ALP-1054) refunds with no row have reserved, on the
+ * charges an allocation may take, for its refusal.
  * Scoped like the allocation (`onlyTransactionIds`, a capacity race's part) so cash owed on another charge is never
  * named as what stands in the way; with no scope it is the whole payment's `owedHeldCents`. Pure.
  */
@@ -157,18 +216,46 @@ export function owedHeldCentsOn(heldBack: CardPlanHeldBack, onlyTransactionIds?:
 /** Parts a caller already read, used in place of a fresh read (`readCardPlanHeldBackParts`). */
 type CardPlanHeldBackSizedOn = { superseded?: CardPlanHeldBack["superseded"]; charges?: readonly CardPlanCharge[] };
 
-type CardPlanHeldBackDb = Pick<Prisma.TransactionClient, "payment" | "paymentTransaction" | "paymentRecoveryOperation">;
+/**
+ * ALP-1054 review (M-F1, C-F3): the Stripe key prefix of the sender asking (`buildLateCaptureRefundStripeKeyPrefix`
+ * for the webhooks' late-capture refund and the treasurer's approval of it, which share it; the Xero repair's own).
+ * Its own reservations are not cash another door holds: the same refund, which Stripe answers once under that prefix,
+ * or a stale key of its own the reservation step releases (`SUPERSEDED_KEY`). Left out, as an open row's own are.
+ */
+type OwnSenderKeyPrefix = { ownSenderKeyPrefix?: string };
+
+/** ALP-1054: the reservations' reader names its own client, so this file reaches the journal only through it. */
+type CardPlanHeldBackDb = Pick<Prisma.TransactionClient, "payment" | "paymentTransaction" | "paymentRecoveryOperation">
+  & Parameters<typeof readOpenRefundReservationsOnCharges>[0];
+
+/**
+ * ALP-1054: what refunds with no open row have reserved on these charges (`unrowedReservedCentsByTransaction`), leaving
+ * out the open card refund rows' own keys, on the rows the payment's one read already holds (`readOpenCardRefundDebt`).
+ * Under the Payment row a reservation and its release both take.
+ */
+async function readUnrowedReservedCents(
+  db: CardPlanHeldBackDb,
+  payment: OpenCardRefundDebtPayment,
+  charges: readonly CardPlanCharge[],
+  ownSenderKeyPrefix: string | undefined,
+): Promise<Map<string, number>> {
+  const reservations = await readOpenRefundReservationsOnCharges(db, charges.map((charge) => charge.id));
+  if (reservations.length === 0) return new Map();
+  const openRows = payment.recoveryOperations.filter((row) => isOpenCardRefundOperationStatus(row.status));
+  const ownSender = ownSenderKeyPrefix === undefined ? [] : [ownSenderKeyPrefix];
+  return unrowedReservedCentsByTransaction(reservations, [...openRows.map(cardRefundOperationStripeKeyPrefix), ...ownSender]);
+}
 
 /**
  * Every part read here, on the rows as they stand: the superseded hold-back, the card refund rows and recorded
- * refunds, the charges. `superseded` is the reading a door already sized its money on, `charges` the rows a
+ * refunds, the charges, and (ALP-1054) the reservations no open row covers. `superseded` is the reading a door already sized its money on, `charges` the rows a
  * caller already holds (the runner's, the cancel preview's folded copy), and `planningOperationId` the runner's
  * plan-less row (`readPlanlessRowCardPlanHeldBack`).
  */
 async function readCardPlanHeldBackParts(
   db: CardPlanHeldBackDb,
   paymentId: string,
-  sizedOn: CardPlanHeldBackSizedOn & { planningOperationId?: string } = {},
+  sizedOn: CardPlanHeldBackSizedOn & OwnSenderKeyPrefix & { planningOperationId?: string } = {},
 ): Promise<CardPlanHeldBack> {
   const superseded = sizedOn.superseded ?? await readSupersededCaptureHeldBack(db, paymentId);
   const { payment } = await readOpenCardRefundDebt(db, paymentId);
@@ -178,7 +265,8 @@ async function readCardPlanHeldBackParts(
     select: { id: true, source: true, stripePaymentIntentId: true, status: true, amountCents: true, refundedAmountCents: true, createdAt: true, insertionSeq: true },
     orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
   });
-  return cardPlanHeldBack({ superseded, payment, charges, planningOperationId: sizedOn.planningOperationId });
+  const inFlightByTransaction = await readUnrowedReservedCents(db, payment, charges, sizedOn.ownSenderKeyPrefix);
+  return cardPlanHeldBack({ superseded, payment, charges, planningOperationId: sizedOn.planningOperationId, inFlightByTransaction });
 }
 
 /**
@@ -192,13 +280,14 @@ export async function readCardPlanHeldBack(
   tx: CardPlanHeldBackDb & Pick<Prisma.TransactionClient, "$queryRaw">,
   paymentId: string,
   /**
-   * The superseded hold-back a door read earlier in this transaction and sized its money on (the cancellation's,
-   * read before its fold). Its plan keeps that one reading, so the plan and the money it carries cannot disagree.
+   * `superseded`: the superseded hold-back a door read earlier in this transaction and sized its money on (the
+   * cancellation's, read before its fold). Its plan keeps that one reading, so the plan and the money it carries
+   * cannot disagree. `ownSenderKeyPrefix`: the asking late-capture sender's (`OwnSenderKeyPrefix`).
    */
-  superseded?: CardPlanHeldBack["superseded"],
+  sizedOn: Pick<CardPlanHeldBackSizedOn, "superseded"> & OwnSenderKeyPrefix = {},
 ): Promise<CardPlanHeldBack> {
   await assertGlobalLockHeld(tx, "readCardPlanHeldBack");
-  return readCardPlanHeldBackParts(tx, paymentId, { superseded });
+  return readCardPlanHeldBackParts(tx, paymentId, { superseded: sizedOn.superseded, ownSenderKeyPrefix: sizedOn.ownSenderKeyPrefix });
 }
 
 /**
@@ -206,7 +295,8 @@ export async function readCardPlanHeldBack(
  * (`resolveManualRefundTask`): the superseded hold-back, and for a card
  * shortfall part (a cancellation's, or since ALP-1047 a capacity race's; the
  * caller passes `isCardShortfallPart` true) the cash open card refund rows owe
- * as well, as the plan that raised the part did. Same
+ * and (ALP-1054) refunds with no row have reserved as well, as the plan that
+ * raised the part did. Same
  * locks as `readCardPlanHeldBack`; `owedHeldCents` is 0 for any other route.
  */
 export async function readHandBackAllocationHeldBack(
@@ -216,7 +306,7 @@ export async function readHandBackAllocationHeldBack(
 ): Promise<CardPlanHeldBack> {
   const superseded = await readSupersededCaptureHeldBack(tx, paymentId);
   if (!isCardShortfallPart) return cardPlanHeldBack({ superseded, payment: null, charges: [] });
-  return readCardPlanHeldBack(tx, paymentId, superseded);
+  return readCardPlanHeldBack(tx, paymentId, { superseded });
 }
 
 /**

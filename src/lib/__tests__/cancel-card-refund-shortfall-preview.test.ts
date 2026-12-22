@@ -130,6 +130,8 @@ function store(
         return created;
       }),
     },
+    // ALP-1054: no card refund is reserved and unrecorded on these charges.
+    memberMoneyRefundReservation: { findMany: vi.fn(async () => []) },
     // #4866: the live superseded captures' plan-less refund rows, none unless a case gives them.
     paymentRecoveryOperation: {
       findMany: vi.fn(async () =>
@@ -156,7 +158,7 @@ function store(
 async function cancelSide(db: ReturnType<typeof store>, refundAmountCents: number) {
   // #4866, ALP-1033: the claim leaves alone the live superseded captures and the cash open card refund rows owe, read as
   // it reads them: the superseded reading first, which its money is sized on, then the plan's hold-back beside that reading.
-  const heldBack = await readCardPlanHeldBack(db as never, "payment-1", await readSupersededCaptureHeldBack(db as never, "payment-1"));
+  const heldBack = await readCardPlanHeldBack(db as never, "payment-1", { superseded: await readSupersededCaptureHeldBack(db as never, "payment-1") });
   const { plannedAmountCents } = await planStripeRefundAllocation({
     paymentId: "payment-1",
     amountCents: refundAmountCents,
@@ -246,7 +248,7 @@ describe("the cancel preview sizes the card line as the cancel does (#4119)", ()
     // By the time the plan reads, the rows show a live superseded capture on the newest charge the earlier reading did not.
     const db = store([card(10_000, 0, 1), card(5_000, 0, 5)], {}, [{ paymentTransactionId: "txn-card-5", amountCents: 5_000 }], [{ cents: 2_000, on: "txn-card-1" }]);
     const sizedOn = { byTransaction: new Map<string, number>(), totalCents: 0 };
-    const held = await readCardPlanHeldBack(db as never, "payment-1", sizedOn);
+    const held = await readCardPlanHeldBack(db as never, "payment-1", { superseded: sizedOn });
     // MUTATION: read the superseded hold-back again here and the newest charge is held too, on a plan whose money counted it as paid.
     expect(held.superseded).toBe(sizedOn);
     expect(Object.fromEntries(held.byTransaction)).toEqual({ "txn-card-1": 2_000 });

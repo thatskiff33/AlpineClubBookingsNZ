@@ -111,6 +111,8 @@ files=(
   src/lib/__tests__/door-card-refund-attribution-more.realdb.test.ts
   # ALP-1052: the change payment's and the Xero repair's late-capture refunds read what other open card refunds owe.
   src/lib/__tests__/late-capture-held-back-doors.realdb.test.ts
+  # ALP-1054: a late-capture refund in flight holds its charge back from another door's card plan.
+  src/lib/__tests__/late-capture-in-flight-hold-back.realdb.test.ts
   # #5355: the hand-back suites whose dismissal now needs a reason.
   src/lib/__tests__/member-money-hand-backs.realdb.test.ts
   # #5553: two refund notes recording one debt at once; the loser retries and records ALREADY_COVERED.

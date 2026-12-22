@@ -3,6 +3,7 @@ import { readCardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { isRefundReservationOpen } from "@/lib/member-money";
 import { lockPaymentForRefundedTotal, planCardRefundFromLedger, type RefundAllocationSlice } from "@/lib/payment-transactions";
+import { refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { prisma } from "@/lib/prisma";
 
 /** ALP-1051 (`INV-SSOT`): the capture's own charge as every late-capture free-cash read loads it for the card planner. */
@@ -40,22 +41,29 @@ export function lateCaptureAmountFitsFreeCash(
  * booking's Payment row, the order and reading of the treasurer's approval (`planLateCaptureApprovalRefund`); no new
  * key (`INV-LOCK-001`, `INV-LOCK-002`). A slice frozen over those cents is the same money asked for twice: Stripe
  * refuses whichever arrives second. The send stays outside this transaction, as every late-capture refund's does.
- * The read sees rows committed before it. The send in flight has no recovery row, so another door (an appeal, an edit
- * review, the runner's first plan) can plan onto this charge before the refund is recorded: THAT door's row is refused
- * (`C1_source_cap` or Stripe's cap) and left owed (`INV-PAY-145`), never paid twice - follow-up ALP-1054.
+ * The read sees rows committed before it. The send in flight has no recovery row; ALP-1054: once it reserves its slice,
+ * every door's hold-back (`readCardPlanHeldBack`) counts that reservation until the refund is recorded, so an appeal,
+ * an edit review or the runner's first plan plans past it. ALP-1054 review: the hold-back leaves out the asking
+ * sender's own reservations (`senderKeyPrefix`), a stale key of its own included. Limit: a door may plan onto this
+ * charge after this read commits and before the slice is reserved (database work only, except that the Xero repair
+ * checks every slice before it sends any, so a later slice's window also spans the earlier slices' Stripe calls), or
+ * during an unreserved send. Whichever reserves second is refused (`C1_source_cap`, or Stripe's cap) and held for a
+ * person: the door's row, left owed (`INV-PAY-145`), or the late capture, held for a treasurer. Nothing is paid twice.
  * A replay (`attemptKey`, the slice's Stripe key, already holds an open reservation: `isRefundReservationOpen`, an
  * earlier attempt claimed this slice and may have been answered by Stripe) is not re-checked, so it re-sends under
- * the same key and finishes the earlier refund. The limit: a booking outside the refund journal's population makes no
- * reservation, so its redelivery after a lost Stripe answer is checked like a first attempt and, once another row owes
+ * the same key and finishes the earlier refund. The limit: a slice the journal does not reserve (journal inactive, or the
+ * booking outside its population or without a receipt: reserveCardRefundSlice's step 1) is checked on redelivery after a
+ * lost Stripe answer like a first attempt and, once another row owes
  * on the charge, held for a treasurer rather than re-sent; Stripe's cap on the charge means nothing is paid twice.
  */
-export async function lateCaptureSliceFitsFreeCash(paymentId: string, slice: RefundAllocationSlice, attemptKey: string): Promise<boolean> {
+export async function lateCaptureSliceFitsFreeCash(paymentId: string, slice: RefundAllocationSlice, senderKeyPrefix: string): Promise<boolean> {
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     await lockPaymentForRefundedTotal(tx, paymentId);
-    if (await isRefundReservationOpen(tx, attemptKey)) return true;
+    if (await isRefundReservationOpen(tx, refundSliceStripeIdempotencyKey(senderKeyPrefix, slice))) return true;
     const charge = await tx.paymentTransaction.findUniqueOrThrow({ where: { id: slice.paymentTransactionId }, select: LATE_CAPTURE_CHARGE_SELECT });
-    const heldBack = await readCardPlanHeldBack(tx, paymentId);
+    // ALP-1054 review (M-F1, C-F3): this sender's own open reservations are not another door's cash.
+    const heldBack = await readCardPlanHeldBack(tx, paymentId, { ownSenderKeyPrefix: senderKeyPrefix });
     return lateCaptureAmountFitsFreeCash(charge, slice.amountCents, heldBack.byTransaction);
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }

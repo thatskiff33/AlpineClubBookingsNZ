@@ -94,6 +94,8 @@ vi.mock("@/lib/prisma", () => ({
           recoveryOperations: [], refunds: [],
         }),
       },
+      // ALP-1054: no card refund is reserved and unrecorded on the charge.
+      memberMoneyRefundReservation: { findMany: async () => [] },
     }),
   },
 }));

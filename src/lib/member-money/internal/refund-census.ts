@@ -168,9 +168,26 @@ export async function releaseReservationByOperator(tx: Db, context: BookingJourn
   return { bookingId, attemptKey: reservation.attemptKey, amountCents: reservation.amountCents };
 }
 
+/** ALP-1054 review (`INV-SSOT`): an open reservation, one no release answers yet. Both readers below ask it. */
+const OPEN_RESERVATION_WHERE = { release: { is: null } } as const satisfies Prisma.MemberMoneyRefundReservationWhereInput;
+
 /** Whether a Stripe key holds an open reservation, of any generation: a request made and never answered. */
 export async function isRefundReservationOpen(db: Pick<Db, "memberMoneyRefundReservation">, stripeKey: string): Promise<boolean> {
-  return (await db.memberMoneyRefundReservation.count({ where: { ...reservationGenerationsWhere(stripeKey), release: { is: null } } })) > 0;
+  return (await db.memberMoneyRefundReservation.count({ where: { ...reservationGenerationsWhere(stripeKey), ...OPEN_RESERVATION_WHERE } })) > 0;
+}
+
+/**
+ * ALP-1054: every open reservation on these charges, by the Stripe key its sender asked under (generation mark
+ * dropped, `stripeKeyOfReservation`): a slice claimed and not yet recorded, its cash on its way back. The card plan's
+ * hold-back counts the ones no open card refund row covers (`readCardPlanHeldBack`). Read under the booking's
+ * Payment row, which every reservation and every release takes first.
+ */
+export async function readOpenRefundReservationsOnCharges(db: Pick<Db, "memberMoneyRefundReservation">, paymentTransactionIds: readonly string[]):
+  Promise<Array<{ stripeKey: string; paymentTransactionId: string; amountCents: number }>> {
+  if (paymentTransactionIds.length === 0) return [];
+  const open = await db.memberMoneyRefundReservation.findMany({ where: { paymentTransactionId: { in: [...paymentTransactionIds] }, ...OPEN_RESERVATION_WHERE },
+    select: { attemptKey: true, paymentTransactionId: true, amountCents: true }, orderBy: { attemptKey: "asc" } });
+  return open.map((row) => ({ stripeKey: stripeKeyOfReservation(row.attemptKey), paymentTransactionId: row.paymentTransactionId, amountCents: row.amountCents }));
 }
 
 /** A refund family of one booking whose refund-payable does not balance (`REFUND_PAYABLE_UNBALANCED`, #5438). */

@@ -19,6 +19,8 @@ vi.mock("@/lib/payment-transactions", async (importOriginal) => ({
   lockPaymentForRefundedTotal: vi.fn(async () => undefined),
 }));
 
+import { unrowedReservedCentsByTransaction } from "@/lib/card-plan-held-back";
+import { buildLateCaptureRefundStripeKeyPrefix } from "@/lib/payment-recovery-keys";
 import {
   LATE_CAPTURE_APPROVAL_OWED_TO_ANOTHER_REFUND_MESSAGE,
   planLateCaptureApprovalRefund,
@@ -40,7 +42,7 @@ const heldBack = (superseded: number, owed: number) => ({
   owedHeldCents: owed,
 });
 const plan = () => planLateCaptureApprovalRefund({
-  task: { paymentId: "payment-1", lateCaptureApprovalIntentId: "pi_late" },
+  task: { bookingId: "booking-1", paymentId: "payment-1", lateCaptureApprovalIntentId: "pi_late" },
   amountCents: 5_000,
   store: store as never,
 });
@@ -64,6 +66,20 @@ describe("the approval's refusal names what holds the capture's charge (ALP-1047
   it("both, where the owed cash alone already blocks it: the treasurer sentence", async () => {
     mocks.readCardPlanHeldBack.mockResolvedValueOnce(heldBack(2_000, 1_000));
     await expect(plan()).rejects.toMatchObject({ status: 409, message: LATE_CAPTURE_APPROVAL_OWED_TO_ANOTHER_REFUND_MESSAGE });
+  });
+
+  // ALP-1054 review (M-F1): the webhooks' automatic refund of this capture is this same refund under the same Stripe key
+  // prefix. Its open reservation is not another door's cash, so the treasurer can still approve it.
+  it("MUTATION: an open reservation of the webhooks' own refund of this capture does not refuse its approval", async () => {
+    const ownPrefix = buildLateCaptureRefundStripeKeyPrefix("booking-1", "pi_late");
+    const reservations = [{ stripeKey: `${ownPrefix}_txn-late_5000`, paymentTransactionId: "txn-late", amountCents: 5_000 }];
+    // The hold-back's own rule over that reservation, past the prefix the approval passes as its own sender's.
+    mocks.readCardPlanHeldBack.mockImplementationOnce(async (_store: unknown, _paymentId: string, sizedOn?: { ownSenderKeyPrefix?: string }) => {
+      const byTransaction = unrowedReservedCentsByTransaction(reservations, sizedOn?.ownSenderKeyPrefix ? [sizedOn.ownSenderKeyPrefix] : []);
+      return { superseded: { byTransaction: new Map(), totalCents: 0 }, byTransaction, owedHeldCents: byTransaction.get("txn-late") ?? 0 };
+    });
+    // MUTATION: pass no own-sender prefix from `planLateCaptureApprovalRefund` and this refuses with the treasurer sentence.
+    await expect(plan()).resolves.toMatchObject({ kind: "late-capture-refund", allocation: [{ paymentTransactionId: "txn-late", amountCents: 5_000 }] });
   });
 
   it("control: nothing held, the whole capture is planned on its own charge", async () => {

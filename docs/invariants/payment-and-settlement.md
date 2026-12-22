@@ -5133,24 +5133,26 @@ One live answer per Stripe dashboard refund. Never by time and amount.
   other open card refund rows and live superseded refunds owe there
   (`readCardPlanHeldBack`). If it does not fit, nothing is sent and the
   capture is held for a treasurer whatever the club's setting
-  (`owedToAnotherRefundAutomaticRefund`) (the repair: the action fails,
-  sending nothing).
-- **So does the Xero repair's** (ALP-1052), each slice before any is sent;
+  (`owedToAnotherRefundAutomaticRefund`).
+- **So does the Xero repair's** (ALP-1052), each slice before any is sent,
+  failing the action;
   a legacy plan-less one is refused, unlocked, while a card refund row owes on
   the payment (`readOpenCardRefundDebt`).
-- The slice read takes `lock(1)`, then the Payment row, and writes nothing; no new
-  key, no Stripe call inside, no caller holding a lock.
+- The slice read takes `lock(1)`, then the Payment row; read-only, no new key,
+  no Stripe call inside.
 - **A redelivery finishes its first send.** Where the slice's Stripe key holds
   an open reservation (`isRefundReservationOpen`), it re-sends under that key
-  unread. Limit: an unreserved slice (outside the
-  journal's population, journal inactive) redelivered after a lost Stripe
-  answer is held for a treasurer once another row owes on the charge.
-- Limit (ALP-1054): the send in flight has no recovery row, so another door
-  (appeal, edit review, the runner's first plan) can plan onto that charge
-  before it is recorded; that door's row is then refused and left owed
-  (`INV-PAY-145`), never paid twice.
+  unread. Limit: an unreserved slice redelivered after a
+  lost Stripe answer is held for a treasurer once another row owes on the
+  charge.
+- **Its reservation holds its charge** for every door but its own sender
+  (ALP-1054). Limit: versus a door planning there before it reserves (a
+  repair's later slice: across earlier sends) or during an unreserved send,
+  the second to reserve waits for a person (the door's owed row,
+  `INV-PAY-145`, or the capture); never paid twice.
 - Pinned by `door-card-refund-attribution-more.realdb.test.ts`,
   `late-capture-held-back-doors.realdb.test.ts`,
+  `late-capture-in-flight-hold-back.realdb.test.ts`,
   `cancellation-settled-money.test.ts`, `xero-booking-repair.test.ts`,
   `late-capture-free-cash.test.ts`,
   `late-capture-refund-hold.test.ts` and

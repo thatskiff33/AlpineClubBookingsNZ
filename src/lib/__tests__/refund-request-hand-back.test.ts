@@ -385,6 +385,8 @@ describe("the refund appeal ceiling (INV-PAY-118)", () => {
     return {
       manualRefundTask: { aggregate: vi.fn(async () => ({ _sum: { amountCents: 2000 } })) },
       memberCredit: { aggregate: vi.fn(async () => ({ _sum: { amountCents: 500 } })) },
+      // ALP-1054: no card refund is reserved and unrecorded on these charges.
+      memberMoneyRefundReservation: { findMany: vi.fn(async () => []) },
       payment: {
         findUnique: vi.fn(honourSelect(async (args) => rows.find((row) => matchesWhere(row, (args as { where: Record<string, unknown> }).where)) ?? null, "Payment")),
       },

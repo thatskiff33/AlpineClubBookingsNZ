@@ -209,6 +209,8 @@ vi.mock("@/lib/prisma", () => {
     booking: {
       findUnique: (...args: unknown[]) => mockBookingFindUnique(...args),
     },
+    // ALP-1054: the card plan's hold-back reads the reservations in flight; none unless a case gives them.
+    memberMoneyRefundReservation: { findMany: async () => [] },
     bookingModification: {
       findUnique: (...args: unknown[]) =>
         mockBookingModificationFindUnique(...args),

@@ -17,7 +17,7 @@ vi.mock("@/lib/payment-transactions", () => ({ refundPaymentTransactions: mocks.
 vi.mock("@/lib/late-capture-free-cash", () => ({ lateCaptureSliceFitsFreeCash: mocks.fitsFreeCash }));
 
 import { refundLateCaptureFromOwnCharge } from "@/lib/late-capture-own-charge-refund";
-import { buildLateCaptureRefundStripeKeyPrefix, refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
+import { buildLateCaptureRefundStripeKeyPrefix } from "@/lib/payment-recovery-keys";
 import { DisputedCaptureRefundRefusedError } from "@/lib/stripe-dispute-hold";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
@@ -62,10 +62,11 @@ describe("refundLateCaptureFromOwnCharge on a disputed capture (#4911)", () => {
 
     await refundLateCaptureFromOwnCharge(params);
 
-    const [, slice, attemptKey] = mocks.fitsFreeCash.mock.calls[0] ?? [];
+    const [, slice, senderKeyPrefix] = mocks.fitsFreeCash.mock.calls[0] ?? [];
     const sent = mocks.refundPaymentTransactions.mock.calls[0]?.[0];
     expect(sent.allocation).toEqual([slice]);
-    expect(attemptKey).toBe(refundSliceStripeIdempotencyKey(sent.idempotencyKeyPrefix, slice));
+    // The check builds the slice's key from this prefix (`refundSliceStripeIdempotencyKey`), as the send does.
+    expect(senderKeyPrefix).toBe(sent.idempotencyKeyPrefix);
     expect(sent.idempotencyKeyPrefix).toBe(buildLateCaptureRefundStripeKeyPrefix("booking-1", "pi_late"));
   });
 });
