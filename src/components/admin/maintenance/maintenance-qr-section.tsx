@@ -21,6 +21,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import { useQrDataUrl } from "@/hooks/use-qr-data-url";
 import { useClubTime } from "@/components/club-time-provider";
+import { saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
 
 /**
  * QR sign management (#2780, owner decision 5). Lodge Operations.
@@ -163,17 +164,12 @@ export function MaintenanceQrSection() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ lodgeId }),
       });
-      if (!res.ok) {
-        const data = (await res.json().catch(() => ({}))) as { error?: unknown };
-        throw new Error(
-          typeof data.error === "string" ? data.error : "Failed to create the sign",
-        );
-      }
+      if (!res.ok) throw await saveRefusalFromResponse(res, "Failed to create the sign");
       const data = (await res.json()) as Minted;
       setMinted(data);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create the sign");
+      setError(saveErrorMessage(err, "Failed to create the sign"));
     } finally {
       setBusyLodgeId(null);
     }
@@ -188,15 +184,10 @@ export function MaintenanceQrSection() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ lodgeId, active }),
       });
-      if (!res.ok) {
-        const data = (await res.json().catch(() => ({}))) as { error?: unknown };
-        throw new Error(
-          typeof data.error === "string" ? data.error : "That change was refused.",
-        );
-      }
+      if (!res.ok) throw await saveRefusalFromResponse(res, "That change was refused.");
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "That change could not be saved.");
+      setError(saveErrorMessage(err, "That change could not be saved."));
     } finally {
       setBusyLodgeId(null);
     }
