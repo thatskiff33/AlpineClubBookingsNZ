@@ -548,6 +548,7 @@ export default function HutLeadersPage() {
         // A refusal is not always JSON: an HTML error page reads as no body,
         // and falls through to this screen's own sentence (ALP-589).
         const data = (await readApiObjectOrEmpty(res)) as {
+          code?: unknown;
           nightDetails?: NonNullable<typeof overCapacity>["nights"];
           nonHoldingBookings?: unknown;
           nights?: NonNullable<typeof holdAmendment>["nights"];
