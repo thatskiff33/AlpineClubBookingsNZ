@@ -1569,8 +1569,8 @@ short).
     credit or to the organiser's card.
   - **The refund quoted is the cancel's** (ALP-1048): sized past the same
     hold-back reading (`cancelCashHeldBackCents`) the card line is planned on,
-    read once (`readCancelPreviewCardPlan`), so a card refund in flight from
-    another door is never quoted.
+    read once (`readCancelPreviewCardPlan`) with the larger refunded figure,
+    so a card refund in flight from another door is never quoted.
   - **The preview writes nothing.** A GET that backfilled ledger rows could
     collide with the cancel's own backfill on the unique intent id. Its reads
     are one read-only `RepeatableRead` snapshot, with no lock and no provider
@@ -2747,10 +2747,9 @@ _Legacy: settles tasks raised before #4317._
   task** (#3827; owner decision D-3813-6, #3492). When a batch modify, date
   change, guest removal or acceptance re-price lowers a booking paid outside
   Stripe (internet banking, cash, `INV-PAY-160`'s card) and the reduction goes
-  back as money, not credit, the
-  edit raises a `ManualRefundTask` in its transaction, under its locks, no
-  provider call. `raiseEditRefundHandBackIfOwed`
-  (`src/lib/edit-refund-hand-back.ts`) is the one writer and
+  back as money, the edit raises a `ManualRefundTask` in its transaction,
+  under its locks, no provider call. `raiseEditRefundHandBackIfOwed` is the
+  one writer and
   `editRefundGoesBackByHand` the one test. A guest add raises none.
   - **One task per edit**: occurrence key
     `edit-refund-hand-back:<BookingModification id>`, unique,
@@ -2759,20 +2758,23 @@ _Legacy: settles tasks raised before #4317._
   - **Kind `CANCELLED_BOOKING_HAND_BACK`, marked by that key**, reused so
     older versions read it as a hand-back.
     `isEditRefundHandBackTask` and `NOT_NON_CANCELLATION_HAND_BACK_WHERE`
-    (`manual-refund-task-settlement-rules.ts`) are the one spelling; readers
-    selecting a cancellation's hand-backs by kind spread the exclusion
-    (`edit-refund-hand-back-readers-census.test.ts`).
+    are the one spelling; kind-based cancellation hand-back readers spread
+    the exclusion (`edit-refund-hand-back-readers-census.test.ts`).
   - **The amount is the edit's refund, fixed at raise.** Completing it writes
     the refund allocation, bank-refund ledger line and a `REFUNDED` event
-    marked `edit_refund_hand_back_completed`, never read as a cancellation's. It queues NO Xero document: the edit's credit note stands.
+    marked `edit_refund_hand_back_completed`, never read as a cancellation's.
+    It queues NO Xero document: the edit's credit note stands.
   - **Promised cash is not refundable twice.** Until it closes, later edits,
     acceptances and paid cancels size refunds off captured cash less open
     tasks, `INV-PAY-118`'s too (`refundableCashNetOfOpenHandBacks`); edits
-    and paid cancels less owed card refunds (`cardPlanHeldBackCents`, ALP-1035),
-    as a by-hand review and reopened edit or `bank-refund-void:` hand-back do
-    under the Payment row (`editHandBackCashCeiling`, ALP-1004), refused past it. Completing one, or approving an appeal, takes `lock(1)`. Once
-    cancelled it is only paid (`INV-PAY-175`): the cancel counted it, unless
-    dismissed after it (#5197).
+    (ALP-1035) and paid cancels (ALP-1048) less card refunds owed, or reserved
+    without a row (`cardPlanHeldBackCents`, ALP-1054), an organiser-card joiner's
+    only the superseded hold-back. By-hand reviews, reopened edits and
+    `bank-refund-void:` hand-backs are refused past `editHandBackCashCeiling`
+    under the Payment row (ALP-1004).
+    Completing one, or approving an appeal, takes `lock(1)`. Once cancelled
+    it is only paid (`INV-PAY-175`): the cancel counted it, unless dismissed
+    after it (#5197).
   - **The member is told the club WILL refund by bank transfer**, never that a
     refund "has been processed" (`bookingModifiedRefundSentence`).
   - **Owed, not kept** (#3372): Net Collected subtracts an open one;

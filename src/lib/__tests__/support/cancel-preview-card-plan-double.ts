@@ -6,7 +6,8 @@ type CancelPreviewModule = typeof import("@/lib/cancel-card-refund-shortfall-pre
  * ALP-1048: the cancel preview's card plan (`readCancelPreviewCardPlan`) for a route suite whose payments have no open
  * card refund row and no card plan to split. It answers with the superseded-capture hold-back the suite already serves
  * (`readSupersededCaptureHeldBack`, the suite's own double) and nothing owed beside it, on an empty ledger, without the
- * read-only snapshot a prisma double does not serve. The real read is proven in
+ * read-only snapshot a prisma double does not serve. Its refunded figure is zero, so the route's larger-of read
+ * keeps the payment the suite served. The real read is proven in
  * `cancel-card-refund-shortfall-preview.test.ts`, the route's `card-refund-shortfall.test.ts` and, against PostgreSQL,
  * `door-card-refund-attribution-more.realdb.test.ts`.
  *
@@ -20,7 +21,7 @@ export function supersededOnlyCancelPreviewCardPlan(original: CancelPreviewModul
       const { readSupersededCaptureHeldBack } = await import("@/lib/superseded-capture-hold-back");
       const { cardPlanHeldBack } = await import("@/lib/card-plan-held-back");
       const superseded = await readSupersededCaptureHeldBack(client as never, paymentId);
-      return { ledger: [], heldBack: cardPlanHeldBack({ superseded, payment: null, charges: [] }) };
+      return { ledger: [], heldBack: cardPlanHeldBack({ superseded, payment: null, charges: [] }), refundedAmountCents: 0 };
     }),
   };
 }

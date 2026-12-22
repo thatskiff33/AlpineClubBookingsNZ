@@ -6,7 +6,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * whose other $60.00 came by bank transfer - and the rest by part, from the
  * preview's own card-tier refund. Where the card carries it all, or the cancel
  * would not refund to the member's card at all, it says nothing more. The
- * payment and its ledger are read in one read-only `RepeatableRead` snapshot.
+ * payment and its ledger are read in one read-only `RepeatableRead` snapshot,
+ * whose refunded figure the route takes where it is the larger (ALP-1048).
  * `cancel-card-refund-shortfall.realdb.test.ts` runs the same sizing beside the
  * real cancel.
  */
@@ -172,5 +173,19 @@ describe("the cancel preview's card line (#4119)", () => {
     mocks.paymentFindUnique.mockImplementation(async () => ({ ...(await mocks.bookingFindUnique()).payment, transactions: [CARD, BANK], recoveryOperations: [owed], refunds: [] }));
     expect(await preview()).toMatchObject({ refundAmountCents: 15_000, cardShortfall: { cardCents: 9_000, bankCents: 6_000, checkCents: 0 } });
     expect(mocks.transaction).toHaveBeenCalledTimes(1);
+  });
+
+  // ALP-1048 (review): that $50.00 refund is made and recorded after the route read the payment and before its
+  // snapshot. The snapshot sees no row owing it and the charge and payment $50.00 refunded; the route takes the
+  // snapshot's larger refunded figure, so it still quotes $150.00, not the whole $200.00.
+  // MUTATION: size the preview on the route's own earlier refunded read and it quotes $200.00.
+  it("ALP-1048: a refund recorded between the route's read and its snapshot is counted once, not missed", async () => {
+    seed({}, [CARD, BANK]);
+    const refundedCard = { ...CARD, refundedAmountCents: 5_000 };
+    mocks.paymentFindUnique.mockImplementation(async () => ({
+      ...(await mocks.bookingFindUnique()).payment, status: "PARTIALLY_REFUNDED", refundedAmountCents: 5_000, transactions: [refundedCard, BANK], recoveryOperations: [], refunds: [],
+    }));
+    mocks.paymentTransactionFindMany.mockResolvedValue([refundedCard, BANK]);
+    expect(await preview()).toMatchObject({ refundAmountCents: 15_000, cardShortfall: { cardCents: 9_000, bankCents: 6_000, checkCents: 0 } });
   });
 });

@@ -58,6 +58,8 @@ export type CancelPreviewCardPlan = {
   ledger: CardPlanCharge[];
   /** The claim's one hold-back reading: the superseded hold-back before the fold, the owed cash after it. */
   heldBack: CardPlanHeldBack;
+  /** The payment's `refundedAmountCents` as of the same snapshot, so a refund moved from owed to refunded is counted once. */
+  refundedAmountCents: number;
 };
 
 /** Steps 1 to 3's reads, inside the caller's read-only snapshot. */
@@ -88,7 +90,7 @@ async function readCancelPreviewCardPlanIn(db: PaymentStore, paymentId: string):
   // ALP-1033: the claim's plan reads its hold-back after the fold and before the backfill (`readCardPlanHeldBack`), so
   // this sizes what open card refund rows owe each charge on the folded stored rows, beside the same superseded reading.
   const heldBack = await readCardPlanHeldBackAsAdvice(db, paymentId, { superseded: supersededHeldBack, charges: rows });
-  return { ledger, heldBack };
+  return { ledger, heldBack, refundedAmountCents: payment.refundedAmountCents };
 }
 
 /** Step 3's plan and step 4's split on a plan already read; reads nothing more. */
@@ -102,10 +104,13 @@ function splitOnCancelPreviewCardPlan({ ledger, heldBack }: CancelPreviewCardPla
 
 /**
  * ALP-1048 (`INV-PAY-131`, `INV-PAY-117`): the cancel preview's reading of the card plan, in ONE read-only
- * `RepeatableRead` snapshot (`withReadOnlySnapshot`): the claim's fold, ledger and hold-back. The preview's refund is
- * sized past its hold-back as the claim's money is (`cancelCashHeldBackCents`), and its card line is planned on it
- * (`cancelPreviewCardShortfall`), so the figure quoted and the card line come from one moment. Takes no lock, writes
- * nothing, calls no provider: advisory, the cancel re-reads under its locks.
+ * `RepeatableRead` snapshot (`withReadOnlySnapshot`): the claim's fold, ledger and hold-back, and the payment's
+ * `refundedAmountCents` beside them. The preview's refund is sized past the hold-back as the claim's money is
+ * (`cancelCashHeldBackCents`), and its card line is planned on it (`cancelPreviewCardShortfall`). The route read the
+ * payment before this snapshot, so it takes the larger of the two refunded figures: a refund recorded in between
+ * leaves what open rows owe and is counted as refunded instead, never missed. The safe side of the remaining gap
+ * (a hand-back closed, or a capture taken, in between) quotes less, never more. Takes no lock, writes nothing,
+ * calls no provider: advisory, the cancel re-reads under its locks.
  */
 export async function readCancelPreviewCardPlan(client: Pick<PrismaClient, "$transaction">, paymentId: string): Promise<CancelPreviewCardPlan> {
   return withReadOnlySnapshot(client, (tx) => readCancelPreviewCardPlanIn(tx, paymentId));
@@ -119,17 +124,15 @@ export async function readCancelPreviewCardPlan(client: Pick<PrismaClient, "$tra
  *
  * Asked only where the cancel raises those parts (`cancelRaisesCardShortfall`,
  * on the branch `paidCancellationBranch` gives the method the cancel would be
- * forced to, `cancelRefundDisposition`). Read in ONE read-only `RepeatableRead`
- * snapshot, so the payment's record and its ledger rows - two statements - are
- * read as of one moment; it takes no lock, writes nothing and calls no
- * provider. Advisory, like the rest of the preview: the cancel re-plans under
- * its locks.
+ * forced to, `cancelRefundDisposition`). Planned on the card plan the
+ * preview's refund was sized on (`readCancelPreviewCardPlan`, one read-only
+ * snapshot), so it reads nothing more. Advisory, like the rest of the preview:
+ * the cancel re-plans under its locks.
  *
  * Returns `{ cardShortfall }` to spread into the preview's answer when the plan
  * is short, or nothing when the card carries the whole refund.
  */
 export async function cancelPreviewCardShortfall(
-  client: Pick<PrismaClient, "$transaction">,
   params: {
     payment: { id: string; source: PaymentSource | string | null; manuallyMarkedPaidAt: Date | null };
     /** The joiner's booking the group organiser paid by card (`organiserChildCancelBasis` answered). */
@@ -140,8 +143,8 @@ export async function cancelPreviewCardShortfall(
     disputed: boolean;
     /** The preview's card-tier refund. */
     refundAmountCents: number;
-    /** ALP-1048: the plan the preview's refund was sized on (`readCancelPreviewCardPlan`); absent, read here in its own snapshot. */
-    cardPlan?: CancelPreviewCardPlan;
+    /** ALP-1048: the plan the preview's refund was sized on (`readCancelPreviewCardPlan`). */
+    cardPlan: CancelPreviewCardPlan;
   },
 ): Promise<{ cardShortfall?: CancelCardRefundSplit }> {
   const { payment, organiserCard, refundAmountCents } = params;
@@ -157,6 +160,6 @@ export async function cancelPreviewCardShortfall(
   });
   const branch = paidCancellationBranch({ manualDisposition, refundMethod, refundAmountCents });
   if (!cancelRaisesCardShortfall({ branch, organiserCard })) return {};
-  const cardShortfall = await splitOnCancelPreviewCardPlan(params.cardPlan ?? await readCancelPreviewCardPlan(client, payment.id), refundAmountCents);
+  const cardShortfall = await splitOnCancelPreviewCardPlan(params.cardPlan, refundAmountCents);
   return cardShortfall ? { cardShortfall } : {};
 }

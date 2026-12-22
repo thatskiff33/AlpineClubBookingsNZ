@@ -6,5 +6,6 @@
   refund the payment could not carry, and an officer was left a part to check
   that could only be dismissed once the other refund went through. The cancel
   and its dialog now leave that money out of the refund, the same figure in
-  both, and the cancellation's card refund is planned in full. Nothing to do
-  after upgrading.
+  both, and the cancellation's card refund is planned in full. A refund taken
+  as account credit is recorded against the charges that money is not owed
+  from. Nothing to do after upgrading.

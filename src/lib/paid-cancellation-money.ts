@@ -32,10 +32,11 @@ export { cancellationKeptCents };
 
 /**
  * ALP-1048 (`INV-PAY-117`, `INV-PAY-150`): the payment's cash a paid cancellation counts as not its own, beside the
- * open edit hand-backs: what its card plan leaves alone (`cardPlanHeldBackCents`), a live superseded capture's (#4866)
- * and the card refunds open recovery rows from another door still owe. None of it has moved `refundedAmountCents`,
- * yet none of it is the cancellation's to refund, by card, credit or hand-back. The claim and its preview both net it
- * from the one reading (`readCardPlanHeldBack`, `readCardPlanHeldBackAsAdvice`), each cent once.
+ * open edit hand-backs: what its card plan leaves alone (`cardPlanHeldBackCents`), a live superseded capture's (#4866),
+ * the card refunds open recovery rows from another door still owe, and (ALP-1054) refunds with no row have reserved.
+ * None of it has moved `refundedAmountCents`, yet none of it is the cancellation's to refund, by card, credit or
+ * hand-back. The claim and its preview both net it from the one reading (`readCardPlanHeldBack`,
+ * `readCardPlanHeldBackAsAdvice`), each cent once.
  *
  * A joiner's booking the organiser paid by card (`organiserCard`) nets the superseded hold-back alone: its base already
  * counts every child refund owed as handed back (`organiserChildCommittedRefundCents`), so its owed cash would count

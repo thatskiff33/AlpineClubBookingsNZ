@@ -9361,10 +9361,17 @@ sizing it already holds the Payment row, which every writer that records a
 card refund or moves a card refund row's cash takes first, so no refund can
 move from owed to `refundedAmountCents` mid-read and no re-read is needed. A
 writer under `lock(1)` that raises a card refund row cannot interleave either.
-No new key, order, participant or provider call (`INV-LOCK-003`: no site to
-register). The cancel preview reads it lock-free, in one read-only snapshot
-(`readCancelPreviewCardPlan`), as advice. Proven by
-`door-card-refund-attribution-more.realdb.test.ts`.
+A refund taken as account credit is attributed past the same reading
+(`applyLocalRefundAllocation`). No new key, order, participant or provider
+call (`INV-LOCK-003`: no site to register). The cancel preview reads it
+lock-free, as advice, in one read-only snapshot (`readCancelPreviewCardPlan`)
+with the payment's `refundedAmountCents`. It read the payment before that
+snapshot, so it sizes on the larger refunded figure: a refund recorded in
+between leaves what open rows owe and is counted as refunded, never missed.
+What else moves in between (a hand-back closed, a capture taken) can only
+make it quote less. Proven by
+`door-card-refund-attribution-more.realdb.test.ts` and the route's
+`card-refund-shortfall.test.ts`.
 
 A cancellation hand-back's completion holds `lock(1)`,
 then the booking row, then the Payment row (#4516 M4d), so its cash posts

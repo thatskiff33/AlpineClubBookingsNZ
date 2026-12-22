@@ -168,7 +168,7 @@ export async function GET(
     const organiserByBank = paidByOrganiserInternetBanking(booking); // #3949: refunded to the organiser by hand, on the card tiers
     const disputed = (await paymentDisputedCaptureCents(prisma, booking.payment)).cents > 0; // #4911 (`INV-PAY-154`): the cancel's own read
     // ALP-1048 (`INV-PAY-131`): the claim's one reading of what its card plan leaves alone, in one read-only snapshot.
-    // The refund below is sized past it as the cancel's money is, and the card line is planned on it.
+    // The refund below is sized past it as the cancel's money is, on the larger refunded figure, and the card line is planned on it.
     const cardPlan = await readCancelPreviewCardPlan(prisma, booking.payment.id);
     const preview = calculateCancellationPreview({
       // #3643: the cash the cancel will record, not the invoice's face value.
@@ -176,6 +176,7 @@ export async function GET(
         ? { ...booking.payment, amountCents: partPayment.paidCents, refundedAmountCents: 0 }
         : {
             ...booking.payment,
+            refundedAmountCents: Math.max(booking.payment.refundedAmountCents, cardPlan.refundedAmountCents), // ALP-1048: a refund recorded since is not missed
             ...(organiserByBank ? { changeFeeCents: effectiveOrganiserPaidChangeFeeCents(booking.payment.changeFeeCents, await readOrganiserExtraState(prisma, booking.id)) } : {}), // #4299 N4
             ...(organiserCard
               ? { refundedAmountCents: organiserCard.settlement ? organiserCard.committedRefundCents : booking.payment.amountCents }
@@ -215,7 +216,7 @@ export async function GET(
     return connectionJson(request, paidCancelPreviewAnswer({
       preview,
       groupCancellationRefund,
-      cardShortfall: await cancelPreviewCardShortfall(prisma, { payment: booking.payment, organiserCard: organiserCard !== null, organiserByBank, disputed, refundAmountCents: preview.refundAmountCents, cardPlan }), // #4119: the card's part as the cancel plans it
+      cardShortfall: await cancelPreviewCardShortfall({ payment: booking.payment, organiserCard: organiserCard !== null, organiserByBank, disputed, refundAmountCents: preview.refundAmountCents, cardPlan }), // #4119: the card's part as the cancel plans it
       // B5 (#2262): this booking was settled in cash / by an off-Xero bank
       // transfer, so cancelling raises a hand-back task an admin pays by hand —
       // no card refund and no account credit. The FIGURES are unchanged (the

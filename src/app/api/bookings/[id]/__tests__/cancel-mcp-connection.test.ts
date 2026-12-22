@@ -55,7 +55,7 @@ vi.mock("@/lib/member-credit", () => ({ deriveBookingAppliedCreditCents: vi.fn(a
 vi.mock("@/lib/cancel-card-refund-shortfall-preview", () => ({
   cancelPreviewCardShortfall: vi.fn(async () => ({ cardShortfall: { cardCents: 8000, bankCents: 0, checkCents: 0 } })),
   // ALP-1048: nothing held back beside the preview's refund.
-  readCancelPreviewCardPlan: vi.fn(async () => ({ ledger: [], heldBack: { superseded: { byTransaction: new Map(), totalCents: 0 }, byTransaction: new Map(), owedHeldCents: 0 } })),
+  readCancelPreviewCardPlan: vi.fn(async () => ({ ledger: [], heldBack: { superseded: { byTransaction: new Map(), totalCents: 0 }, byTransaction: new Map(), owedHeldCents: 0 }, refundedAmountCents: 0 })),
 }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
