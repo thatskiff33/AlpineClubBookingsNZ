@@ -63,18 +63,6 @@ export const pending: Record<string, readonly string[]> = {
     "status: response.status === 403",
     "reason: onResult(ADMIN_FORBIDDEN_SAVE_REASON, false)",
   ],
-  "src/app/(admin)/admin/lodge-ops/lodges/[id]/_components/lodge-display-settings-card.tsx": [
-    "status: response.status === 403",
-    "reason: response.status === 403 ? ADMIN_FORBIDDEN_SAVE_REASON : body?.error ?? \"Save failed\"",
-  ],
-  "src/app/(admin)/admin/lodge-ops/lodges/[id]/page.tsx": [
-    "status: res.status === 403",
-    "reason: text: ADMIN_FORBIDDEN_SAVE_REASON",
-  ],
-  "src/app/(admin)/admin/lodge-ops/lodges/[id]/setup/_components/wizard-capacity.tsx": [
-    "status: res.status === 403",
-    "reason: failure.fail(ADMIN_FORBIDDEN_SAVE_REASON)",
-  ],
   "src/app/(admin)/admin/lodge-ops/lodges/[id]/setup/page.tsx": [
     "status: res.status === 403",
     "reason: failAction(ADMIN_FORBIDDEN_SAVE_REASON)",

@@ -4,8 +4,7 @@ import { useEffect, useState } from "react";
 import { CardDescription, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ADMIN_FORBIDDEN_SAVE_REASON } from "@/components/admin/view-only-action";
-import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
+import { saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
 import type { ActionFailure } from "@/hooks/use-action-failure";
 import {
   MAX_CONFIGURED_LODGE_CAPACITY,
@@ -120,20 +119,12 @@ export function useWizardCapacity(options: {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ capacity: typed.capacity, lodgeId }),
       });
-      if (res.status === 403) {
-        failure.fail(ADMIN_FORBIDDEN_SAVE_REASON);
-        return;
-      }
-      if (!res.ok) {
-        throw new Error(
-          await apiErrorMessageFromResponse(res, "Failed to save capacity"),
-        );
-      }
+      if (!res.ok) throw await saveRefusalFromResponse(res, "Failed to save capacity");
       setSavedCapacityInput(String(typed.capacity));
       setCapacityInput(String(typed.capacity));
       goNext();
     } catch (err) {
-      failure.fail(err instanceof Error ? err.message : "Failed to save capacity");
+      failure.fail(saveErrorMessage(err, "Failed to save capacity"));
     } finally {
       setSaving(false);
     }

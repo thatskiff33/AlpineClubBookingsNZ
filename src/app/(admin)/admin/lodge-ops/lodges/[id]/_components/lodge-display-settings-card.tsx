@@ -22,10 +22,10 @@ import {
   DISPLAY_NAME_GRANULARITY_VALUES,
 } from "@/lib/display-name-granularity";
 import {
-  ADMIN_FORBIDDEN_SAVE_REASON,
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
+import { saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
 
 // Per-lodge lobby display settings (LTV-035, hoppers99/AlpineClubBookingsNZ#81). Relocated out of the retired
 // /admin/display/settings page into the lodge configuration hub so the controls
@@ -107,15 +107,13 @@ export function LodgeDisplaySettingsCard({ lodgeId }: { lodgeId: string }) {
         showGuestPhonesOnScreens: showGuestPhones,
       }),
     });
-    const body = (await response.json().catch(() => null)) as { error?: string } | null;
     // A stale tab whose permissions were narrowed after load surfaces the
-    // persistent forbidden-save reason rather than the generic failure (#1940).
+    // persistent forbidden-save reason rather than the generic failure (#1940),
+    // and a worded refusal keeps its own sentence (#5347).
     setMessage(
       response.ok
         ? "Display settings saved."
-        : response.status === 403
-          ? ADMIN_FORBIDDEN_SAVE_REASON
-          : body?.error ?? "Save failed",
+        : saveErrorMessage(await saveRefusalFromResponse(response, "Save failed"), "Save failed"),
     );
     if (response.ok) await loadSettings();
   }
