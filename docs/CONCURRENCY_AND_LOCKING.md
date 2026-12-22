@@ -9350,6 +9350,22 @@ it lock-free (`advice`); the save re-reads it. Proven by
 appeal's card refund is held at Stripe,
 `edit-refundable-card-debt.realdb.test.ts`.
 
+**A paid cancellation's refundable base reads the same hold-back, under
+every lock it already holds (ALP-1048).** The claim (`claimPaidCancellation`)
+reads `readCardPlanHeldBack` once, after its mirror fold, under `lock(1)`, the
+lodge key, the member credit-ledger key and the Payment row, in that order
+(`INV-LOCK-001`, `INV-LOCK-002`), and nets it from the paid figure its refund,
+restore and kept figures are sized on (`cancelCashHeldBackCents`, `INV-PAY-117`,
+`INV-PAY-150`); its card plan is handed that same reading. Unlike an edit's
+sizing it already holds the Payment row, which every writer that records a
+card refund or moves a card refund row's cash takes first, so no refund can
+move from owed to `refundedAmountCents` mid-read and no re-read is needed. A
+writer under `lock(1)` that raises a card refund row cannot interleave either.
+No new key, order, participant or provider call (`INV-LOCK-003`: no site to
+register). The cancel preview reads it lock-free, in one read-only snapshot
+(`readCancelPreviewCardPlan`), as advice. Proven by
+`door-card-refund-attribution-more.realdb.test.ts`.
+
 A cancellation hand-back's completion holds `lock(1)`,
 then the booking row, then the Payment row (#4516 M4d), so its cash posts
 against the owner. A card shortfall part to check's dismissal, and a disputed
