@@ -1734,7 +1734,7 @@ async function claimPaidCancellation(
     // first, capped at each row's headroom) keeps mirror and ledger telling
     // the same story and tightens the planners' caps.
     // The rows' increments are capped at each row's headroom through the shared
-    // compare-and-set (#3640): the charge.refunded webhook takes no lock, so a
+    // compare-and-set (#3640): the charge.refunded webhook takes no advisory lock (only the Payment row), so a
     // card refund it commits between this read and the write survives. #4119:
     // the walk is shared with the cancel preview, which folds in memory.
     // #4866 (`INV-PAY-150`): live superseded captures, read before the fold; no fold, tier, card slice or credit takes them.
@@ -1813,7 +1813,7 @@ async function claimPaidCancellation(
     });
     const { manualRefundTaskId, cancellationCreditId, organiserName } = await writePaidCancellationRoute({
       tx, journal, bookingId, sessionUserId, fresh, payment, branch, refundMethod, refundAmountCents, refundableBaseCents, refundPercentage,
-      days, policy, organiserByHand, organiserExtraState, disputed, disputeHold, supersededHeldBack,
+      days, policy, organiserByHand, organiserExtraState, disputed, disputeHold, cardPlanHeldBack,
     });
 
     // Card-path refund debt, ATOMIC with the claim (F2, #1349): persist the
@@ -2215,13 +2215,13 @@ type PaidCancellationRouteWrites = { manualRefundTaskId: string | null; cancella
 async function writePaidCancellationRoute(
   {
     tx, journal, bookingId, sessionUserId, fresh, payment, branch, refundMethod, refundAmountCents, refundableBaseCents, refundPercentage,
-    days, policy, organiserByHand, organiserExtraState, disputed, disputeHold, supersededHeldBack,
+    days, policy, organiserByHand, organiserExtraState, disputed, disputeHold, cardPlanHeldBack,
   }: {
     tx: Prisma.TransactionClient; journal: CancellationContext["journal"]; bookingId: string; sessionUserId: string;
     fresh: PaidCancellationBooking; payment: Payment; branch: PaidCancellationBranch; refundMethod: CancelRefundMethod;
     refundAmountCents: number; refundableBaseCents: number; refundPercentage: number;
     days: number; policy: PaidCancellationFrozenMoney["policy"]; organiserByHand: boolean; organiserExtraState: OrganiserExtraState | null;
-    disputed: boolean; disputeHold: CaptureDisputeHold; supersededHeldBack: Awaited<ReturnType<typeof readSupersededCaptureHeldBack>>;
+    disputed: boolean; disputeHold: CaptureDisputeHold; cardPlanHeldBack: CardPlanHeldBack;
   },
 ): Promise<PaidCancellationRouteWrites> {
   let manualRefundTaskId: string | null = null;
@@ -2257,7 +2257,7 @@ async function writePaidCancellationRoute(
     // #4516 (M4d): the hand-back's refund debt, beside the task, under this claim's lock(1).
     await postHandBackObligation(tx, journal, { bookingId, taskId: task.id, amountCents: refundAmountCents, origin: "APP", actorMemberId: sessionUserId, debtorRead: "booking-row" });
   } else if (branch === "credit") {
-    await applyLocalRefundAllocation({ paymentId: payment.id, amountCents: refundAmountCents, store: tx, heldBackByTransaction: supersededHeldBack.byTransaction }); // #4866
+    await applyLocalRefundAllocation({ paymentId: payment.id, amountCents: refundAmountCents, store: tx, heldBackByTransaction: cardPlanHeldBack.byTransaction }); // #4866, ALP-1048: past cash open card refunds owe
     // #3369: a refund AS CREDIT credits a member's account, and an
     // organisation has none. The officer refunds a school by the money path
     // instead; this branch is unreachable for one, and saying so beats

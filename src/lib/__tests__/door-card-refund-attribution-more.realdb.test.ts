@@ -479,6 +479,30 @@ async function capacityRaceDoor(): Promise<{ bookingId: string; door: Door & { c
       await expectPaidFromFirstCharge(booking, { startsWith: "booking_cancel_refund_recovery_" });
     }, 300_000);
 
+    // ALP-1048 (review): a cancellation refunded as account credit attributes its refund newest charge first
+    // (`applyLocalRefundAllocation`), past the same hold-back its card plan reads. At a 100% tier its $400.00 lands on
+    // the first charge, and the duplicate keeps the headroom its in-flight refund still owes.
+    // MUTATION: hand the credit allocation the superseded hold-back alone (`supersededHeldBack.byTransaction`) and
+    // $150.00 of it lands on the duplicate, the charge the duplicate's refund is about to be recorded against.
+    it("a cancellation refunded as account credit", async () => {
+      await prisma.cancellationPolicy.updateMany({ where: { lodgeId: NAMES.lodgeId }, data: { refundPercentage: 100 } });
+      try {
+        const booking = await whileDuplicateRefundHeld(async ({ bookingId }) => {
+          const { cancelBooking } = await import("@/lib/booking-cancel");
+          expect((await cancelBooking(bookingId, NAMES.officerId, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "credit")).status).toBe(200);
+          const first = await cardCharge(bookingId);
+          const charges = await prisma.paymentTransaction.findMany({ where: { payment: { bookingId } }, select: { id: true, refundedAmountCents: true } });
+          expect(charges.find(({ id }) => id === first.id)?.refundedAmountCents).toBe(PAID_CENTS);
+          expect(charges.filter(({ id }) => id !== first.id).map(({ refundedAmountCents }) => refundedAmountCents)).toEqual([0]);
+        });
+        expect(await prisma.paymentTransaction.findMany({ where: { payment: { bookingId: booking.bookingId } }, select: { id: true, refundedAmountCents: true }, orderBy: { amountCents: "desc" } }))
+          .toMatchObject([{ id: booking.firstChargeId, refundedAmountCents: PAID_CENTS }, { refundedAmountCents: DOOR_CENTS }]);
+        expect(await refundsOwed(booking.bookingId)).toBe(0);
+      } finally {
+        await prisma.cancellationPolicy.updateMany({ where: { lodgeId: NAMES.lodgeId }, data: { refundPercentage: 50 } });
+      }
+    }, 300_000);
+
     // ALP-1048 (`INV-PAY-117`, `INV-PAY-131`): the cancel's refund is sized past the cash the duplicate's refund still
     // owes, as the edit's is (ALP-1035), and its preview quotes the same figure. A price rise never paid ($100.00 above
     // what the first charge holds) at a 100% tier asks for $500.00 of a $550.00 payment, $150.00 of it in flight: the
