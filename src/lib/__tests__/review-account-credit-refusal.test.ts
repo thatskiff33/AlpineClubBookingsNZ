@@ -17,7 +17,6 @@ vi.mock("@/lib/card-plan-held-back", async (importOriginal) => ({
 }));
 
 import type { CardPlanHeldBack } from "@/lib/card-plan-held-back";
-import { CARD_SHORTFALL_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE, OWED_TO_ANOTHER_CARD_REFUND_CAUSE } from "@/lib/cancel-card-refund-shortfall-settle";
 import {
   accountCreditWriteRefusal,
   REVIEW_CREDIT_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE,
@@ -63,10 +62,11 @@ describe("an edit review's account credit refused for want of headroom", () => {
     expect(mockReadCardPlanHeldBack).not.toHaveBeenCalled();
   });
 
-  it("only the account-credit route reads the owed figure; the two waits share one cause (INV-SSOT)", () => {
+  it("only the account-credit route reads the owed figure, and its refusal asks for less credit, not a wait", () => {
     expect(settlementWriteRefusal(new RefundAllocationExceedsCapturedError(), { kind: "local-allocation" }, 0, 10_000)).toMatchObject({ status: 400 });
-    expect(REVIEW_CREDIT_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE.startsWith(OWED_TO_ANOTHER_CARD_REFUND_CAUSE)).toBe(true);
-    expect(CARD_SHORTFALL_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE.startsWith(OWED_TO_ANOTHER_CARD_REFUND_CAUSE)).toBe(true);
+    // Review (money lens): the other refund sending never frees room, so the refusal asks for a lower credit, never a wait.
+    expect(REVIEW_CREDIT_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE).toContain("Lower the credit");
+    expect(REVIEW_CREDIT_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE).not.toMatch(/once that refund has gone through/);
   });
 });
 
