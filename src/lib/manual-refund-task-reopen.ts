@@ -427,12 +427,14 @@ async function reopenInTransaction(
 
   // #3827 (`INV-PAY-117`): a cancellation since the dismissal sized its refund
   // without this task, so reopening it would promise the same money twice.
-  // #5197: except a dismissal made after the cancellation, which only a lost
-  // dispute allows (#4516, owner decision 18 Nov 2026): the cancel counted the
+  // #5197: except a dismissal made after the cancellation, which for an edit's only
+  // a lost dispute allows (#4516, owner decision 18 Nov 2026): the cancel counted the
   // task as going back, so putting it back restores what the cancel assumed.
   // An older dismissal with no recorded status cannot be told either way: refused, for a person to check.
   // ALP-1055: a bank refund to re-confirm (`INV-ADDPAY-042`) too. The cancel sized its refund without it, and a
   // hand-settled cancel's own hand-back moves no refunded total until paid, so the cash cap below cannot see it.
+  // Unlike an edit's, it may be dismissed after the cancel with no lost dispute (the dismiss door refuses only an
+  // edit's): the cancel netted it then, so `after-cancel` reopens it within the appeal's figure (`reopenCashCeiling`).
   const voidFollowUp = isBankRefundVoidFollowUpTask(task);
   if ((voidFollowUp || isEditRefundHandBackTask(task)) && task.booking.status === BookingStatus.CANCELLED) {
     const dismissal = await dismissalAgainstCancellation(tx, task);
@@ -550,16 +552,22 @@ function reopenForLess(task: ReopenTask, ceiling: number | null, reopenBy: Reope
  *   journal edit hand-back already holds its Payment row from above (`isDisputeLossHandBack` covers them all); taking
  *   it again here keeps the cap's read locked on its own. A void follow-up is no journal hand-back, so this is its
  *   first row lock: `lock(1)`, then the Payment row, no booking row.
- * - An approved appeal's (D-3813-7) and a cancellation's own (ALP-907): an appeal's approval ceiling
+ * - An approved appeal's (D-3813-7), a bank refund to re-confirm on a cancelled booking (ALP-1055) and a
+ *   cancellation's own (ALP-907): an appeal's approval ceiling
  *   (`refundAppealApprovalCeiling`): every open hand-back of any kind, the late-cash credit, (#4124) the card refunds
  *   still owed and (#4872) a live superseded capture's hold-back. A cancellation's dismissal freed its amount for an
  *   appeal, so an appeal approved since may have promised that cash; reopening it whole would promise the same money
  *   twice, so it goes back for what is left (`reopenForLess`).
  *   Its Payment row was taken above with every dispute-loss hand-back's. On a payment that shows no capture an
  *   appeal's and an edit's ceilings read 0, so nothing can have promised its cash: left uncapped, as before.
+ *   A void follow-up dismissed after its booking's cancel (ALP-1055) takes its Payment row in its own branch, as an
+ *   appeal's does. The edit's figure leaves out the cancel's own open hand-back: $400 taken, the cancel's $300 open and
+ *   an appeal's $100 approved since would read $300 free. Past this figure it is refused, never made for less.
  */
 async function reopenCashCeiling(tx: Prisma.TransactionClient, task: ReopenTask): Promise<number | null> {
-  if (isRefundRequestHandBackTask(task)) {
+  // ALP-1055: a bank refund to re-confirm on a cancelled booking (reaching here only dismissed after the cancel) competes
+  // with the cancel's own hand-back and any appeal for the same cash, so it takes the appeal's figure, which nets them.
+  if (isRefundRequestHandBackTask(task) || (isBankRefundVoidFollowUpTask(task) && task.booking.status === BookingStatus.CANCELLED)) {
     if (!task.payment) return 0;
     await lockPaymentForRefundedTotal(tx, task.payment.id);
     return (await refundAppealApprovalCeiling(tx, task.payment)).ceilingCents;
@@ -596,10 +604,11 @@ const CANCELLATION_EVENT_WHERE = [
 ] satisfies Prisma.BookingEventWhereInput[];
 
 /**
- * #5197: whether this edit hand-back (ALP-1055: or bank refund to re-confirm) was dismissed AFTER its booking's latest cancellation. The after-cancel
- * dismissal refusal (`INV-PAY-117`) lets only a lost dispute through (#4516, owner decision 18 Nov 2026), and then the
- * cancellation counted the task as going back (`after-cancel`). Two records, both required, each failing towards a
- * refusal:
+ * #5197: whether this edit hand-back (ALP-1055: or bank refund to re-confirm) was dismissed AFTER its booking's latest
+ * cancellation, which then counted the task as going back (`after-cancel`). For an edit's, the after-cancel dismissal
+ * refusal (`INV-PAY-117`) lets only a lost dispute through (#4516, owner decision 18 Nov 2026); a bank refund to
+ * re-confirm meets no such refusal, so any dismissal of one may come after the cancel. Two records, both required,
+ * each failing towards a refusal:
  * - a cancellation event after the dismissal (`CANCELLATION_EVENT_WHERE`): a cancellation since sized its refund
  *   without the task (`counted`). Any other REFUNDED event (another hand-back marked paid, a card refund row's close,
  *   a duplicate capture's refund) is not one, so it falls through to the next record;

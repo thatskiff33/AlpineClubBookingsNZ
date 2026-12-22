@@ -968,6 +968,31 @@ describe("reopening a dismissed bank refund void follow-up (ALP-1034, INV-PAY-11
       expect(mocks.updateMany).toHaveBeenCalledTimes(1);
     });
 
+    /**
+     * ALP-1055 review: dismissed after the cancel, it competes with the cancel's own open hand-back and any appeal
+     * approved since for the same cash, so its cap is the appeal's figure (`refundAppealApprovalCeiling`), which nets
+     * every open hand-back. $400 taken, the cancel's $300 still open, an appeal's $100 approved since: nothing is free.
+     * MUTATION (applied 23 Dec 2026, then undone): capping it by the edit's figure again (`editHandBackCashCeiling`,
+     * blind to the cancel's own hand-back) reopens it, $500 promised against $400, and fails this case.
+     */
+    it("dismissed after the cancellation, with the cancel's $300 and an appeal's $100 still open: refused, nothing written", async () => {
+      mocks.dismissalAudit = dismissedOn("CANCELLED");
+      mocks.latestCancellation = cancelledAt(-60_000);
+      const openHandBacks = (appealCents: number) => async ({ where }: { where: { OR?: unknown } }) =>
+        ({ _sum: { amountCents: where.OR ? appealCents : 30_000 + appealCents } }); // the edit's sum leaves the cancel's own out
+
+      mocks.aggregate.mockImplementation(openHandBacks(10_000));
+      await expect(reopen()).rejects.toMatchObject({ status: 409, message: REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE });
+      expect(mocks.updateMany).not.toHaveBeenCalled();
+      expect(mocks.restoreHandBackObligation).not.toHaveBeenCalled();
+      expect(mocks.createAuditLog).not.toHaveBeenCalled();
+
+      // CONTROL: no appeal since, only the cancel's own $300 open: the $100 it was sized without is free again.
+      mocks.aggregate.mockImplementation(openHandBacks(0));
+      await expect(reopen()).resolves.toMatchObject({ status: ManualRefundTaskStatus.OPEN });
+      expect(mocks.lockPaymentForRefundedTotal).toHaveBeenLastCalledWith(tx, "pay-1");
+    });
+
     it("CONTROL: on the live booking it reads no cancellation records", async () => {
       mocks.findUnique.mockResolvedValue(DISMISSED_FOLLOW_UP);
       mocks.dismissalAudit = null;

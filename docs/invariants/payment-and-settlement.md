@@ -2755,11 +2755,11 @@ _Legacy: settles tasks raised before #4317._
     `edit-refund-hand-back:<BookingModification id>`, unique,
     `ON CONFLICT DO NOTHING`: a replay neither duplicates it nor aborts the
     edit.
-  - **Kind `CANCELLED_BOOKING_HAND_BACK`, marked by that key**, reused so
-    older versions read it as a hand-back.
+  - **Kind `CANCELLED_BOOKING_HAND_BACK`, marked by that key**, reused for
+    older versions' hand-back readers.
     `isEditRefundHandBackTask` and `NOT_NON_CANCELLATION_HAND_BACK_WHERE`
-    are the one spelling; kind-based cancellation hand-back readers spread
-    the exclusion (`edit-refund-hand-back-readers-census.test.ts`).
+    (`manual-refund-task-settlement-rules.ts`) are the one spelling; kind-based
+    cancellation hand-back readers spread the exclusion (`edit-refund-hand-back-readers-census.test.ts`).
   - **The amount is the edit's refund, fixed at raise.** Completing it writes
     the refund allocation, bank-refund ledger line and a `REFUNDED` event
     marked `edit_refund_hand_back_completed`, never read as a cancellation's.
@@ -2773,9 +2773,8 @@ _Legacy: settles tasks raised before #4317._
     `bank-refund-void:` hand-backs are refused past `editHandBackCashCeiling`
     under the Payment row (ALP-1004).
     Completing one, or approving an appeal, takes `lock(1)`. Once cancelled
-    it is only paid (`INV-PAY-175`): the cancel counted it. It, or a
-    `bank-refund-void:` one, reopens only if dismissed after the cancel
-    (#5197, ALP-1055).
+    it is only paid (`INV-PAY-175`): the cancel counted it, unless dismissed
+    after it (#5197, `INV-ADDPAY-042`).
   - **The member is told the club WILL refund by bank transfer**, never that a
     refund "has been processed" (`bookingModifiedRefundSentence`).
   - **Owed, not kept** (#3372): Net Collected subtracts an open one;
