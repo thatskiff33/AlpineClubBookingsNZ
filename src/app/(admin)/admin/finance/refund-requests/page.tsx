@@ -17,7 +17,7 @@ import {
   type OwnMoneyReceiptStatus,
 } from "@/lib/admin-credit-grant-account"
 import { Badge } from "@/components/ui/badge"
-import { DiagnosticsRecordButton } from "@/components/help-widget/diagnostics-record-button"
+import { RefundAppealHeaderActions } from "./_appeal-header-actions"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { FocusedActionError } from "@/components/focused-action-error"
@@ -137,22 +137,6 @@ interface RefundRequestData {
  */
 function appealCeiling(req: RefundRequestData): number {
   return req.booking.organiserCardMaxRefundableCents ?? req.booking.appealCeilingCents
-}
-
-/**
- * What the row's stethoscope tells Diagnostics the question is about (ALP-947).
- * `req.member` is the APPELLANT, not necessarily the booking's owner, so the
- * subject says who appealed rather than whose booking it is, and the check-in is
- * the club-formatted date the card shows beside it, never the raw ISO string.
- */
-function refundAppealSubject(
-  req: RefundRequestData,
-  format: Parameters<typeof formatStayDateOrNull>[1],
-): string {
-  const checkIn = formatStayDateOrNull(req.booking.checkIn, format)
-  return `the booking appealed by ${req.member.firstName} ${req.member.lastName}${
-    checkIn === null ? "" : `, checking in ${checkIn}`
-  }`
 }
 
 interface AdminActor {
@@ -595,28 +579,7 @@ export default function RefundRequestsPage() {
                         <CardTitle headingLevel={3} className="text-lg">
                           {req.member.firstName} {req.member.lastName}
                         </CardTitle>
-                        <div className="flex items-center gap-2">
-                          {/* ALP-947 — the appeal's booking, beside the status the
-                              officer is asking about ("why can't I refund this?").
-                              A refund appeal names a booking, so the kind is the
-                              booking. Renders nothing unless the widget says
-                              Diagnostics is available to this admin. */}
-                          <DiagnosticsRecordButton
-                            recordId={req.booking.id}
-                            subject={refundAppealSubject(req, format)}
-                          />
-                          <Badge
-                            variant={
-                              req.status === "PENDING"
-                                ? "outline"
-                                : req.status === "APPROVED"
-                                  ? "default"
-                                  : "destructive"
-                            }
-                          >
-                            {req.status}
-                          </Badge>
-                        </div>
+                        <RefundAppealHeaderActions req={req} format={format} />
                       </div>
                     </CardHeader>
                     <CardContent className="space-y-3">
