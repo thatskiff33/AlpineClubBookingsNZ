@@ -51,6 +51,9 @@ export interface SupersededHoldBackCharge {
   refundedAmountCents: number;
 }
 
+/** A hold-back as a reader passes it on, read-only (`readSupersededCaptureHeldBack`). */
+export type SupersededCaptureHeldBackReading = { readonly byTransaction: ReadonlyMap<string, number>; readonly totalCents: number };
+
 /** The ownership a hold-back is sized from (`readSupersededCaptureOwnership`). */
 export type SupersededCaptureOwnership = { owning: readonly SupersededOwningRow[]; owedAgainByIntent: ReadonlyMap<string, number> };
 

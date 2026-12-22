@@ -9,7 +9,8 @@ import {
   bookingWorthCents,
   recordedChangeFeeCents,
 } from "@/lib/booking-payment-state";
-import { refundAppealCeilingParts } from "@/lib/manual-refund-task-settlement-rules";
+import { NO_SUPERSEDED_HELD_BACK, refundAppealCeilingParts } from "@/lib/manual-refund-task-settlement-rules";
+import type { SupersededCaptureHeldBackReading } from "@/lib/superseded-capture-hold-back";
 import { keptAppliedCreditCents as keptAppliedCreditCentsOf } from "@/lib/member-credit-booking-rows";
 import { isBookingOwnAmountOwed } from "@/lib/booking-status";
 import { isSwitchableToInternetBanking } from "@/lib/booking-payment-flow";
@@ -43,7 +44,7 @@ export function resolveBookingDetailPayment({
   party,
   amountOwed,
   narrativeState,
-  supersededHeldBackCents = 0,
+  supersededHeldBack = NO_SUPERSEDED_HELD_BACK,
 }: {
   booking: BookingDetailRecord;
   modules: FeatureFlags;
@@ -58,8 +59,8 @@ export function resolveBookingDetailPayment({
    * left out where the narrative says the group organiser pays.
    */
   narrativeState: BookingNarrativeState;
-  /** #4872: the payment's live superseded-capture hold-back (`loadSupersededHeldBackCents`); none by default. */
-  supersededHeldBackCents?: number;
+  /** #4872: the payment's live superseded-capture hold-back (`loadSupersededHeldBack`); none by default. */
+  supersededHeldBack?: SupersededCaptureHeldBackReading;
 }) {
   const { canManageBooking, isBookingOwner, nonOwnerAdminViewer, canSeeOwnerCredit } = viewer;
   const { isDeleted } = access;
@@ -161,7 +162,7 @@ export function resolveBookingDetailPayment({
   // #3827 (`INV-PAY-118`): net of every hand-back still promised back by bank
   // transfer, of the credit minted from late cash and (#4124) of the card
   // refunds still owed - the figure the appeal route caps at.
-  const appealCeiling = refundAppealCeilingParts(booking.payment, booking.creditsFromCancellation, supersededHeldBackCents);
+  const appealCeiling = refundAppealCeilingParts(booking.payment, booking.creditsFromCancellation, supersededHeldBack);
   const maxRefundableCents = appealCeiling.ceilingCents;
   // #4124: the card refund still owed that lowered it, for the appeal form's
   // "still being refunded to your card" line. Owner-only: the line is

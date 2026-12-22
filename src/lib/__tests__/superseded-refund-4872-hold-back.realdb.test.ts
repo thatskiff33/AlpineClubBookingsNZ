@@ -437,6 +437,24 @@ let harnessRole: { restore: () => void } | undefined;
       await returnCapture(supersededRefund!);
     });
 
+    // ALP-1036 (`INV-PAY-118`, `INV-PAY-150`): the payment's total counts the superseded capture once (the gross of
+    // its captured charges, rebuilt here from the ledger), and R's $65 is both the hold-back and an open card refund
+    // row's debt. The cap nets it once: $195 - $65 = $130, the booking's whole charge (it read $65 when netted twice).
+    it("the appeal cap nets a live superseded capture's refund once, so the booking's whole charge can be approved", async () => {
+      const supersededRefund = await seed();
+      await reconcilePaymentAggregates({ paymentId: PAYMENT_ID });
+      expect(await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID }, select: { amountCents: true, refundedAmountCents: true } }))
+        .toEqual({ amountCents: PRIMARY_CENTS + SUPERSEDED_CENTS, refundedAmountCents: 0 });
+      const { refundAppealApprovalCeiling } = await import("@/lib/edit-refund-hand-back");
+      const cap = await prisma.$transaction(async (tx) => refundAppealApprovalCeiling(tx, { id: PAYMENT_ID, bookingId: BOOKING_ID }));
+      expect(cap.ceilingCents).toBe(PRIMARY_CENTS);
+      expect(cap.handedBack.cardRefundOwedCents).toBe(0);
+      await prisma.refundRequest.create({ data: { id: REQUEST_ID, bookingId: BOOKING_ID, memberId: MEMBER_ID, reason: "race-4872", requestedAmountCents: PRIMARY_CENTS } });
+      expect(await approve(PRIMARY_CENTS)).toMatchObject({ status: 200 });
+      expect(await refunded(PRIMARY_TXN)).toBe(PRIMARY_CENTS);
+      await returnCapture(supersededRefund!);
+    });
+
     it("an approval is refused unchanged when only the superseded capture would pay it", async () => {
       const supersededRefund = await seed({ supersededOnly: true });
       await prisma.refundRequest.create({ data: { id: REQUEST_ID, bookingId: BOOKING_ID, memberId: MEMBER_ID, reason: "race-4872", requestedAmountCents: SLICE_CENTS } });
