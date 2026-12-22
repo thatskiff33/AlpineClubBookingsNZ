@@ -93,7 +93,8 @@ vi.mock("@/lib/booking-ledger-credit-sync", () => ({
 }));
 
 const mockApplyLocalRefundAllocation = vi.fn();
-const mockReadSupersededCaptureHeldBack = vi.fn<(...args: unknown[]) => Promise<{ byTransaction: Map<string, number>; totalCents: number }>>(async () => ({ byTransaction: new Map(), totalCents: 0 }));
+type HeldBack = { superseded: { byTransaction: Map<string, number>; totalCents: number }; byTransaction: Map<string, number>; owedHeldCents: number };
+const mockReadCardPlanHeldBack = vi.fn<(...args: unknown[]) => Promise<HeldBack>>(async () => ({ superseded: { byTransaction: new Map(), totalCents: 0 }, byTransaction: new Map(), owedHeldCents: 0 }));
 const mockStartXeroSyncOperation = vi.fn();
 const mockKickQueuedXeroOutbox = vi.fn().mockResolvedValue(null);
 const mockRepairLegacyAppliedCreditNoteAllocationsForBooking = vi.fn();
@@ -102,8 +103,8 @@ vi.mock("@/lib/payment-transactions", () => ({
   applyLocalRefundAllocation: mockApplyLocalRefundAllocation,
   lockPaymentForRefundedTotal: vi.fn(async () => undefined),
 }));
-vi.mock("@/lib/superseded-capture-hold-back", () => ({
-  readSupersededCaptureHeldBack: (...args: unknown[]) => mockReadSupersededCaptureHeldBack(...args),
+vi.mock("@/lib/card-plan-held-back", () => ({
+  readCardPlanHeldBack: (...args: unknown[]) => mockReadCardPlanHeldBack(...args),
 }));
 vi.mock("@/lib/xero-sync", () => ({
   buildXeroIdempotencyKey: (...parts: unknown[]) => parts.join(":"),
@@ -373,13 +374,18 @@ describe("member-credit helpers", () => {
         amountCents: 3750,
         store: prisma,
         heldBackByTransaction: expect.any(Map),
+        journal: undefined,
       });
     });
 
-    it("passes a live superseded capture's hold-back into the allocation and locks the payment after the credit (#4872)", async () => {
+    // ALP-1056 (`INV-PAY-145`, `INV-PAY-150`): the merged card-plan hold-back, a live superseded capture's and what an
+    // open card refund row owes, never the superseded part alone, read after the Payment row is locked.
+    // MUTATION: pass `heldBack.superseded.byTransaction` and the allocation is handed the superseded charge alone.
+    it("passes the card plan's merged hold-back into the allocation and locks the payment after the credit (#4872, ALP-1056)", async () => {
       const { prisma } = await import("@/lib/prisma");
-      const held = new Map([["txn-superseded", 6_500]]);
-      mockReadSupersededCaptureHeldBack.mockResolvedValueOnce({ byTransaction: held, totalCents: 6_500 });
+      const superseded = new Map([["txn-superseded", 6_500]]);
+      const merged = new Map([["txn-superseded", 6_500], ["txn-change", 10_000]]);
+      mockReadCardPlanHeldBack.mockResolvedValueOnce({ superseded: { byTransaction: superseded, totalCents: 6_500 }, byTransaction: merged, owedHeldCents: 10_000 });
       vi.mocked(prisma.memberCredit.findUnique).mockResolvedValue(null);
       vi.mocked(prisma.memberCredit.create).mockResolvedValue({} as any);
 
@@ -389,14 +395,17 @@ describe("member-credit helpers", () => {
 
       expect(prisma.memberCredit.create).toHaveBeenCalled();
       expect(lockPaymentForRefundedTotal).toHaveBeenCalledWith(prisma, "payment-1");
+      expect(mockReadCardPlanHeldBack).toHaveBeenCalledWith(prisma, "payment-1");
       expect(vi.mocked(prisma.memberCredit.create).mock.invocationCallOrder[0]).toBeLessThan(
         vi.mocked(lockPaymentForRefundedTotal).mock.invocationCallOrder[0]!,
       );
+      expect(vi.mocked(lockPaymentForRefundedTotal).mock.invocationCallOrder[0]).toBeLessThan(mockReadCardPlanHeldBack.mock.invocationCallOrder.at(-1)!);
       expect(mockApplyLocalRefundAllocation).toHaveBeenCalledWith({
         paymentId: "payment-1",
         amountCents: 3750,
         store: prisma,
-        heldBackByTransaction: held,
+        heldBackByTransaction: merged,
+        journal: undefined,
       });
     });
 

@@ -91,6 +91,9 @@ async function creditTheReduction(bookingId: string, paymentId: string, modifica
     await cleanup();
     await seedHistoryFixtures(prisma, PREFIX);
     await prisma.member.update({ where: { id: NAMES.officerId }, data: { canLogin: true, accessRoles: { create: { role: "ADMIN" } } } });
+    // The door's capacity check needs a lodge capacity; the full-refund tier makes every cent of the cut returnable.
+    await prisma.lodgeSettings.create({ data: { id: NAMES.lodgeId, lodgeId: NAMES.lodgeId, capacity: 20 } });
+    await prisma.cancellationPolicy.updateMany({ where: { lodgeId: NAMES.lodgeId }, data: { refundPercentage: 100, creditRefundPercentage: 100 } });
   }, 300_000);
 
   afterEach(() => resetStripeRaceHooks());
@@ -103,33 +106,62 @@ async function creditTheReduction(bookingId: string, paymentId: string, modifica
   async function cleanup() {
     await prisma.auditLog.deleteMany({ where: { OR: [{ entityId: { startsWith: PREFIX } }, { targetId: { startsWith: PREFIX } }] } });
     await prisma.refundRequest.deleteMany({ where: { bookingId: { startsWith: PREFIX } } });
+    await prisma.lodgeSettings.deleteMany({ where: { id: NAMES.lodgeId } });
     await cleanHistories(prisma, PREFIX);
   }
 
-  // MUTATION: hand the allocation the superseded hold-back alone (`readSupersededCaptureHeldBack`) and $100.00 of the
-  // credit lands on the change charge: the appeal's refund then has no room there and the row stays owed.
-  it("the credit lands on the primary, and the appeal's held refund is then recorded on the change charge", async () => {
-    const { bookingId, paymentId, primaryId, changeId } = await bookingWithChangeCharge();
-    const appeal = await fileAppeal(bookingId, "a", APPEAL_CENTS);
+  /**
+   * Runs `step` on a booking with a change charge while an approved $100.00 appeal's card refund, planned on that
+   * charge, is held at Stripe; then lets the refund finish.
+   */
+  async function whileAppealRefundHeld(step: (booking: Awaited<ReturnType<typeof bookingWithChangeCharge>>) => Promise<void>) {
+    const booking = await bookingWithChangeCharge();
+    const appeal = await fileAppeal(booking.bookingId, "a", APPEAL_CENTS);
     const held = refundGates().hold(appeal);
     const approval = putApproval(appeal, APPEAL_CENTS);
     // An approval answered before it asks Stripe was refused: fail on its answer rather than wait for a call never made.
     await Promise.race([held.reached, approval.then((answer) => { throw new Error(`the appeal did not reach Stripe: ${JSON.stringify(answer)}`); })]);
     try {
-      const row = await prisma.paymentRecoveryOperation.findFirstOrThrow({ where: { bookingId, type: "REFUND_BOOKING_MODIFICATION" }, select: { allocationPlan: true } });
-      expect(row.allocationPlan).toEqual([{ paymentTransactionId: changeId, amountCents: APPEAL_CENTS }]);
-      expect(await refundsOwed(bookingId)).toBe(APPEAL_CENTS);
-
-      await creditTheReduction(bookingId, paymentId, `${bookingId}-mod`);
-
-      expect(await refundedByCharge(paymentId)).toEqual({ [primaryId]: CREDIT_CENTS, [changeId]: 0 });
+      const row = await prisma.paymentRecoveryOperation.findFirstOrThrow({ where: { bookingId: booking.bookingId, type: "REFUND_BOOKING_MODIFICATION" }, select: { allocationPlan: true } });
+      expect(row.allocationPlan).toEqual([{ paymentTransactionId: booking.changeId, amountCents: APPEAL_CENTS }]);
+      expect(await refundsOwed(booking.bookingId)).toBe(APPEAL_CENTS);
+      await step(booking);
     } finally {
       held.release();
     }
     expect((await approval).status).toBe(200);
+    return booking;
+  }
+
+  /** After the appeal's refund: the credit on the primary, the appeal's refund on the change charge, nothing owed. */
+  async function expectBothRecorded({ bookingId, paymentId, primaryId, changeId }: Awaited<ReturnType<typeof bookingWithChangeCharge>>) {
     expect(await refundedByCharge(paymentId)).toEqual({ [primaryId]: CREDIT_CENTS, [changeId]: APPEAL_CENTS });
     expect(await payment(bookingId)).toMatchObject({ refundedAmountCents: CREDIT_CENTS + APPEAL_CENTS });
     expect(await refundsOwed(bookingId)).toBe(0);
+  }
+
+  // MUTATION: hand the allocation the superseded hold-back alone (`readSupersededCaptureHeldBack`) and $100.00 of the
+  // credit lands on the change charge: the appeal's refund then has no room there and the row stays owed.
+  it("the credit writer: the credit lands on the primary, and the appeal's held refund is then recorded on the change charge", async () => {
+    const booking = await whileAppealRefundHeld(async ({ bookingId, paymentId, primaryId, changeId }) => {
+      await creditTheReduction(bookingId, paymentId, `${bookingId}-mod`);
+      expect(await refundedByCharge(paymentId)).toEqual({ [primaryId]: CREDIT_CENTS, [changeId]: 0 });
+    });
+    await expectBothRecorded(booking);
+  }, 300_000);
+
+  it("the date-change door: a stay cut by $200.00 taken as account credit mints and allocates it on the primary alone", async () => {
+    let edited: { accountCreditAmountCents?: number } | undefined;
+    const booking = await whileAppealRefundHeld(async ({ bookingId, paymentId, primaryId, changeId }) => {
+      const { modifyBookingDates } = await import("@/lib/booking-date-modification-service");
+      edited = await modifyBookingDates({
+        bookingId, actor: { id: NAMES.officerId, role: "ADMIN" }, ipAddress: "127.0.0.1",
+        input: { checkIn: "2027-08-01", checkOut: "2027-08-02", settlementMethod: "credit" },
+      });
+      expect(await refundedByCharge(paymentId)).toEqual({ [primaryId]: CREDIT_CENTS, [changeId]: 0 });
+    });
+    expect(edited).toMatchObject({ accountCreditAmountCents: CREDIT_CENTS });
+    await expectBothRecorded(booking);
   }, 300_000);
 
   it("the credit's allocation refuses without lock(1), and nothing is written", async () => {

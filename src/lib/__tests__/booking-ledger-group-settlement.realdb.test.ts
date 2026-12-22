@@ -583,7 +583,11 @@ let census: typeof import("@/lib/booking-ledger-projection-census-store");
       // allocates the credit against the payment's captured transactions: a
       // group child has none, so the whole edit rolls back.
       await expect(
-        prisma.$transaction((tx) => createBookingModificationCredit(MEMBER_ID, 1_500, child!, edit.id, undefined, tx, payment.id)),
+        // ALP-1056: under lock(1), as the edit doors hold it; the allocation's card-plan hold-back read asserts it.
+        prisma.$transaction(async (tx) => {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+          await createBookingModificationCredit(MEMBER_ID, 1_500, child!, edit.id, undefined, tx, payment.id);
+        }),
       ).rejects.toThrow("Refund amount exceeds captured payments");
       expect(await prisma.memberCredit.count({ where: { sourceBookingId: child! } })).toBe(0);
       expect((await prisma.payment.findUniqueOrThrow({ where: { id: payment.id } })).refundedAmountCents).toBe(0);
