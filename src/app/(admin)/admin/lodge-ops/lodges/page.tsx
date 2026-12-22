@@ -21,6 +21,7 @@ import {
   saveRefusalFromBody,
   saveRefusalFromResponse,
 } from "@/hooks/use-section-edit-state";
+import { apiQuestionCodeFromBody } from "@/lib/api-error-message";
 import { FocusedActionError } from "@/components/focused-action-error";
 import {
   AdminViewOnlySectionBanner,
@@ -276,9 +277,8 @@ export default function AdminLodgesPage() {
         // they are and let the admin confirm; a confirmed retry sends force.
         if (
           !force &&
-          response.status !== 403 &&
-          data?.code === "LODGE_HAS_DEPENDENCIES" &&
-          data.dependencies
+          data?.dependencies &&
+          apiQuestionCodeFromBody(response.status, data) === "LODGE_HAS_DEPENDENCIES"
         ) {
           const d = data.dependencies;
           const parts = [

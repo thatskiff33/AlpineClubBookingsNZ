@@ -29,6 +29,15 @@ import {
 import { useClubTime } from "@/components/club-time-provider";
 import { saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
 
+/** A refused write's sentence, and whether it was a 403, which also stands as a notice. */
+async function refusedWrite(res: Response, fallback: string) {
+  if (res.status === 403) {
+    const message = saveErrorMessage(await saveRefusalFromResponse(res, fallback), fallback);
+    return { message, forbidden: true };
+  }
+  return { message: saveErrorMessage(await saveRefusalFromResponse(res, fallback), fallback), forbidden: false };
+}
+
 // Mirrors LODGE_INSTRUCTION_KEYS / LODGE_INSTRUCTION_LABELS in
 // src/lib/lodge-instructions.ts (that module is server-only).
 const DOCUMENTS = [
@@ -220,10 +229,9 @@ export function LodgeInstructionsPanel() {
         }),
       });
       if (!res.ok) {
-        const fallback = `Failed to save ${title}`;
-        const message = saveErrorMessage(await saveRefusalFromResponse(res, fallback), fallback);
-        if (res.status === 403) setForbidden(message);
-        toast.error(message);
+        const refused = await refusedWrite(res, `Failed to save ${title}`);
+        if (refused.forbidden) setForbidden(refused.message);
+        toast.error(refused.message);
         return;
       }
       const body = (await res.json()) as { document: ApiDocument };
@@ -290,10 +298,9 @@ export function LodgeInstructionsPanel() {
         body: JSON.stringify({ key, lodgeId: requestedScope, remove: true }),
       });
       if (!res.ok) {
-        const fallback = `Failed to remove the ${title} override`;
-        const message = saveErrorMessage(await saveRefusalFromResponse(res, fallback), fallback);
-        if (res.status === 403) setForbidden(message);
-        toast.error(message);
+        const refused = await refusedWrite(res, `Failed to remove the ${title} override`);
+        if (refused.forbidden) setForbidden(refused.message);
+        toast.error(refused.message);
         return;
       }
       if (activeScopeRef.current !== requestedScope) return;

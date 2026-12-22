@@ -5,6 +5,7 @@ import {
   apiErrorCodeFromBody,
   apiErrorMessageFromBody,
   apiErrorMessageFromResponse,
+  apiQuestionCodeFromBody,
   apiRefusalFromResponse,
   readApiErrorBody,
   readApiObjectOrEmpty,
@@ -127,6 +128,17 @@ describe("a deliberately different reader stays different, on top of the shared 
     expect(
       templateErrorMessage({ error: { code: 7 }, issues: [] }, FALLBACK),
     ).toBe(FALLBACK);
+  });
+});
+
+describe("apiQuestionCodeFromBody", () => {
+  it("reads the route's code from a reply the officer may answer", () => {
+    expect(apiQuestionCodeFromBody(409, { error: "Confirm", code: "CONFIRM_REQUIRED" })).toBe("CONFIRM_REQUIRED");
+    expect(apiQuestionCodeFromBody(400, { error: "No code" })).toBeNull();
+  });
+
+  it("never reads a 403 as a question, whatever code it carries", () => {
+    expect(apiQuestionCodeFromBody(403, { error: "Not allowed.", code: "CONFIRM_REQUIRED" })).toBeNull();
   });
 });
 
