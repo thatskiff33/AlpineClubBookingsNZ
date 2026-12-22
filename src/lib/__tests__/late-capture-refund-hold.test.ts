@@ -60,6 +60,7 @@ vi.mock("@/lib/logger", () => ({
 
 import {
   heldLateCaptureReason,
+  holdLateCaptureOwedToAnotherRefund,
   holdLateCaptureRefusedByStripe,
   holdSupersededLateCaptureIfRequired,
   reannounceHeldLateCaptures,
@@ -307,6 +308,33 @@ describe("holdLateCaptureRefusedByStripe", () => {
     await expect(holdLateCaptureRefusedByStripe(CAPTURE, refunds)).resolves.toBe(false);
     expect(mocks.taskCreate).not.toHaveBeenCalled();
     expect(mocks.bookingDefaultsFindUnique).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * ALP-1051 (`INV-PAY-178`): the automatic refund was not sent because another open card refund still owes part of the
+ * capture's charge. Held whatever the setting, and the audit says why, so a treasurer reading the trail is not told
+ * the club chose approval. The webhook's wiring is pinned in `late-capture-own-charge-refund-dispute.test.ts`.
+ */
+describe("holdLateCaptureOwedToAnotherRefund", () => {
+  const CAPTURE = { bookingId: "booking-9", paymentId: "payment-9", paymentIntentId: "pi_late", amountCents: 2500, captureKind: "primary" as const };
+
+  it("holds on a club that refunds automatically, as one marked task, and writes owedToAnotherRefundAutomaticRefund", async () => {
+    mocks.bookingDefaultsFindUnique.mockResolvedValue({ lateCaptureRefundNeedsApproval: false });
+
+    await holdLateCaptureOwedToAnotherRefund(CAPTURE);
+
+    expect(mocks.taskCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({ amountCents: 2500, lateCaptureApprovalIntentId: "pi_late", status: "OPEN" }),
+      select: { id: true },
+    });
+    expect(mocks.logAudit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "booking.payment.late_capture_refund_held",
+        details: expect.stringContaining('"owedToAnotherRefundAutomaticRefund":true'),
+      }),
+    );
+    expect(mocks.sendHeldAlert).toHaveBeenCalledTimes(1);
   });
 });
 
