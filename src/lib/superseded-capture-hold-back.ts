@@ -52,8 +52,8 @@ export interface SupersededHoldBackCharge {
 }
 
 /**
- * A hold-back: per charge and in total, and (ALP-1036) the part of each charge's that is what open rows owe back
- * again (`owedAgainByIntent`, by charge), before the cap. Those rows are open card refund rows, so the owed card refund
+ * A hold-back: per charge and in total, and (ALP-1036) the cents on each charge that open rows owe back again
+ * (`owedAgainByIntent`, keyed by charge), uncapped. Those rows are open card refund rows, so the owed card refund
  * figure counts the same cents; a cap that nets both takes that overlap out
  * (`cardRefundOwedBesideSupersededHeldBack`). A reading without it nets them twice: the safe side.
  */

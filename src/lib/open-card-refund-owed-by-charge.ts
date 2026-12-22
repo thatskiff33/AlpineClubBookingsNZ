@@ -85,6 +85,9 @@ export function openPlanlessCardRefundUnsentCents(payment: CardRefundOwedPayment
   return planless;
 }
 
+/** No live superseded capture: nothing held back. */
+export const NO_SUPERSEDED_HELD_BACK: SupersededCaptureHeldBackReading = { byTransaction: new Map(), totalCents: 0 };
+
 /**
  * ALP-1036 (`INV-PAY-118`, `INV-PAY-150`): the card refunds the payment still owes (`openCardRefundOwedCents`) less
  * what of them the superseded-capture hold-back already holds, for a cap that nets that hold-back beside this debt (a

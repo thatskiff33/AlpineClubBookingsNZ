@@ -9,7 +9,8 @@ import {
   bookingWorthCents,
   recordedChangeFeeCents,
 } from "@/lib/booking-payment-state";
-import { NO_SUPERSEDED_HELD_BACK, refundAppealCeilingParts } from "@/lib/manual-refund-task-settlement-rules";
+import { refundAppealCeilingParts } from "@/lib/manual-refund-task-settlement-rules";
+import { NO_SUPERSEDED_HELD_BACK } from "@/lib/open-card-refund-owed-by-charge";
 import type { SupersededCaptureHeldBackReading } from "@/lib/superseded-capture-hold-back";
 import { keptAppliedCreditCents as keptAppliedCreditCentsOf } from "@/lib/member-credit-booking-rows";
 import { isBookingOwnAmountOwed } from "@/lib/booking-status";

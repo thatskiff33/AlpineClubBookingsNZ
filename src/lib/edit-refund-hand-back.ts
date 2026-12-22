@@ -448,7 +448,8 @@ export type RefundAppealHandedBack = {
   lateCashCreditCents: number;
   /**
    * #4124: the card refunds the payment still owes (`openCardRefundOwedCents`), less (ALP-1036) what open superseded
-   * refund rows owe of the superseded hold-back passed in (`cardRefundOwedBesideSupersededHeldBack`).
+   * refund rows, and rows owing a superseded refund again (`owedAgainByTransaction`), owe of the superseded hold-back
+   * passed in (`cardRefundOwedBesideSupersededHeldBack`).
    */
   cardRefundOwedCents: number;
 };
