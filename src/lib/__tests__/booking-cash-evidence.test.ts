@@ -622,6 +622,34 @@ describe("deriveBookingCashCover: a refund the price does not reflect (ALP-1058)
     expect(deriveBookingCashCover(snapshot({ booking: { status: "PAID" }, payment: paid }))).toEqual({ kind: "owes", cents: 25_000 });
   });
 
+  it("is unknown when a row's slice takes only part of a refund: the rest no operation sent", () => {
+    // A 15,000 edit refund marked as made by a 25,000 refund: the slice takes
+    // 15,000, and the 10,000 above it is money no app operation asked for.
+    const paid = payment({
+      status: "PARTIALLY_REFUNDED",
+      transactions: [refundedBy(25_000)],
+      recoveryOperations: [
+        { ...cardRefundOperation(15_000, "SUCCEEDED"), allocationPlan: [{ paymentTransactionId: "tx-1", amountCents: 15_000, madeRefundId: "re_dashboard" }] },
+      ],
+      refunds: [dashboardRefund({ amountCents: 25_000 })],
+    });
+    expect(deriveBookingCashCover(snapshot({ booking: { status: "PAID" }, payment: paid }))).toEqual({
+      kind: "unknown",
+      reason: "refund-not-in-price",
+    });
+  });
+
+  it("does not read a refund on no transaction: the attribution reads none, so none is unsent", () => {
+    // An organiser child's refund out of the combined charge names no
+    // transaction; on this payment it is not a card refund the reader weighs.
+    const paid = payment({
+      status: "PARTIALLY_REFUNDED",
+      transactions: [refundedBy(10_000)],
+      refunds: [{ ...dashboardRefund(), paymentTransactionId: null }],
+    });
+    expect(deriveBookingCashCover(snapshot({ booking: { status: "PAID" }, payment: paid }))).toEqual({ kind: "owes", cents: 10_000 });
+  });
+
   it("is unknown once an edit financial review has refunded the member, whatever the route", () => {
     // A legacy review (`INV-PAY-051`): the edit could not be priced, so an
     // officer's figure went back. The price cannot prove that figure.
