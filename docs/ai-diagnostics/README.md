@@ -251,11 +251,15 @@ readiness/health surface stay reachable without exposing the credential):
   club has opted into the product by enabling the module, and enabling it alone
   authorises no spend (fail-closed readiness gates every paid call).
 
-Route area: both the old `/admin/ai-diagnostics` address (the page is served at
-`/admin/system/ai-diagnostics`) and `/api/admin/ai-diagnostics` resolve
-to the **`support`** admin permission area (`admin-permissions.ts`) — `view` =
+Route area: the **page** (served at `/admin/system/ai-diagnostics`) is an
+**`overview`** area admitted on `any-admin`: any admitted administrator may open
+it, and its detailed readiness panel is gated on `support:view` in its own right
+(see [Who may open it, and why that is `overview`](#who-may-open-it-and-why-that-is-overview)).
+Only the **API**, `/api/admin/ai-diagnostics`, resolves to the **`support`**
+admin permission area (`admin-route-areas.ts`, `admin-permissions.ts`) — `view` =
 readiness/status, `edit` = budget change; the dedicated key write stays Full-Admin
-on the credentials route regardless of area level.
+on the credentials route regardless of area level. The old `/admin/ai-diagnostics`
+address is no longer registered under `support`.
 
 ### Cost math
 
