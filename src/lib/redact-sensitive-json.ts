@@ -1,6 +1,7 @@
 import { SENSITIVE_JSON_KEYS } from "@/lib/sensitive-json-keys";
 import { DIETARY_KEY_FRAGMENTS } from "@/lib/member-dietary-field";
 import { EMAIL_ADDRESS_VALUE_PATTERNS } from "@/lib/email-address-patterns";
+import { UUID_SHAPE } from "@/lib/uuid-shape";
 
 export const REDACTED_SECRET = "[REDACTED]";
 
@@ -240,8 +241,6 @@ const SENSITIVE_STRING_VALUE_PATTERNS = [
  * the value unmasked.
  */
 const PHONE_LIKE_DIGIT_RUN = /(?<![A-Za-z0-9])\+?[0-9]{8,15}(?![A-Za-z0-9])/;
-const UUID_SHAPE =
-  /(?<![A-Za-z0-9-])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![A-Za-z0-9-])/gi;
 const STRIPE_SECRET_VALUE_PATTERN =
   /\b(?:(?:sk|rk)_(?:live|test)_[A-Za-z0-9]+|whsec_[A-Za-z0-9]+|(?:pi|seti|si|cs)_[A-Za-z0-9]+_secret_[A-Za-z0-9]+)\b/g;
 const TOKEN_QUERY_VALUE_PATTERN =

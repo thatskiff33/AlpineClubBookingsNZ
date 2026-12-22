@@ -15,6 +15,7 @@ import { isAuditCategory, type AuditCategory } from "./audit-categories";
 import { getClientIp } from "./rate-limit-http";
 import type { AuditRetentionClass } from "@/lib/audit-retention-classes";
 import { containsHtmlTag } from "@/lib/html-tag-scan";
+import { isDigitRunInsideUuid } from "@/lib/uuid-shape";
 import { isDietaryKeyName } from "@/lib/member-dietary-field";
 import {
   resolveDeclaredMemberText,
@@ -397,9 +398,7 @@ function isLikelyPaymentCardNumber(value: string): boolean {
     let digit = Number(digits[index]);
     if (shouldDouble) {
       digit *= 2;
-      if (digit > 9) {
-        digit -= 9;
-      }
+      if (digit > 9) digit -= 9;
     }
     sum += digit;
     shouldDouble = !shouldDouble;
@@ -410,12 +409,13 @@ function isLikelyPaymentCardNumber(value: string): boolean {
 
 function redactSensitiveText(value: string): string {
   return value
-    .replace(SENSITIVE_TEXT_KEY_VALUE_PATTERN, (_match, key: string) => {
-      return `${key}=${REDACTED}`;
-    })
-    .replace(PAYMENT_CARD_NUMBER_PATTERN, (candidate) => {
-      return isLikelyPaymentCardNumber(candidate) ? REDACTED_CARD : candidate;
-    });
+    .replace(SENSITIVE_TEXT_KEY_VALUE_PATTERN, (_match, key: string) => `${key}=${REDACTED}`)
+    .replace(PAYMENT_CARD_NUMBER_PATTERN, (candidate: string, offset: number, text: string) =>
+      // A UUID's all-digit tail can pass Luhn: the id is kept whole (#5969).
+      isLikelyPaymentCardNumber(candidate) && !isDigitRunInsideUuid(text, offset, candidate)
+        ? REDACTED_CARD
+        : candidate
+    );
 }
 
 function sanitizeMetadataString(
