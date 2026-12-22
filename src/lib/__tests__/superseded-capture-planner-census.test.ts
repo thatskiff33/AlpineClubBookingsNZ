@@ -62,10 +62,10 @@ type NamedSliceDoor = { file: string; fn: string } & (
   | { readsOwedCash: false; sendsPlanOf: { file: string; fn: string } }
   | { readsOwedCash: false; reason: string }
 );
-/** ALP-1051 checks the primary handler's automatic refund only (`INV-PAY-178`); the other late-capture refunds are not checked yet. */
+/** ALP-1051 and ALP-1052 check both webhook handlers' automatic refund (`INV-PAY-178`); the repair's is not checked yet. */
 const WEBHOOK_LATE_CAPTURE_NOT_CHECKED =
-  "ALP-1051 (`INV-PAY-178`) checks only the primary handler's automatic refund of a late capture against the cash other open card refund " +
-  "rows owe on its charge (`lateCaptureSliceFitsFreeCash`); this late-capture refund is not checked yet";
+  "ALP-1051 and ALP-1052 (`INV-PAY-178`) check both webhook handlers' automatic refund of a late capture against the cash other open card " +
+  "refund rows owe on its charge (`lateCaptureSliceFitsFreeCash`); this late-capture refund is not checked yet";
 /**
  * ALP-1051: a function that reads the card plan's hold-back on its caller's behalf, so a door calling it reads owed cash.
  * Each is checked below to read the hold-back itself (`CARD_PLAN_HELD_BACK_READERS`), so the claim follows the call.
@@ -102,7 +102,7 @@ const NAMED_SLICE_DOORS: NamedSliceDoor[] = [
     readsOwedCash: false,
     reason: "a superseded capture's own refund: the cash the superseded hold-back sets aside is the cash this row sends (INV-PAY-150)",
   },
-  { file: "src/lib/stripe-webhook-service.ts", fn: "handleCancelledBookingAdditionalPaymentSucceeded", readsOwedCash: false, reason: WEBHOOK_LATE_CAPTURE_NOT_CHECKED },
+  // ALP-1052: both webhook handlers send a late capture's automatic refund through this one function.
   { file: "src/lib/late-capture-own-charge-refund.ts", fn: "refundLateCaptureFromOwnCharge", readsOwedCash: true },
   {
     file: "src/lib/xero-booking-repair-passes.ts",
@@ -255,8 +255,8 @@ describe("every card planner passes the superseded-capture hold-back (#4872)", {
         found.add(`${file}:${enclosingFunction(source, index)}`);
       }
     }
-    // The scan itself is live: the webhook's late-capture refund and the approval's plan are both in it.
-    expect(found).toContain("src/lib/stripe-webhook-service.ts:handleCancelledBookingAdditionalPaymentSucceeded");
+    // The scan itself is live: the webhooks' late-capture refund and the approval's plan are both in it.
+    expect(found).toContain("src/lib/late-capture-own-charge-refund.ts:refundLateCaptureFromOwnCharge");
     expect(found).toContain("src/lib/late-capture-refund-approval.ts:planLateCaptureApprovalRefund");
     const listed = new Set(NAMED_SLICE_DOORS.map((door) => `${door.file}:${door.fn}`));
     expect([...found].filter((key) => !listed.has(key)), "name each new door's hold-back decision in NAMED_SLICE_DOORS").toEqual([]);

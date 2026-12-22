@@ -5129,7 +5129,9 @@ One live answer per Stripe dashboard refund. Never by time and amount.
   race snapshot written before ALP-1051 names no intent and still decides
   the whole booking.
 - **A late capture's automatic refund leaves cash another refund owes.**
-  Before the primary handler sends it, `lateCaptureSliceFitsFreeCash` plans
+  Before either webhook handler sends it (the change payment's through the
+  primary's `refundLateCaptureFromOwnCharge` since ALP-1052),
+  `lateCaptureSliceFitsFreeCash` plans
   the slice on the capture's own charge past what other open card refund
   rows and live superseded refunds still owe there (`readCardPlanHeldBack`,
   `planCardRefundFromLedger`). If it does not fit, nothing is sent and the
@@ -5144,6 +5146,7 @@ One live answer per Stripe dashboard refund. Never by time and amount.
   is held for a treasurer once another row owes on the charge, never re-sent;
   Stripe's charge cap means nothing is paid twice.
 - Pinned by `door-card-refund-attribution-more.realdb.test.ts`,
+  `late-capture-held-back-doors.realdb.test.ts`,
   `cancellation-settled-money.test.ts`, `late-capture-free-cash.test.ts`,
   `late-capture-refund-hold.test.ts` and
   `late-capture-own-charge-refund-dispute.test.ts`.

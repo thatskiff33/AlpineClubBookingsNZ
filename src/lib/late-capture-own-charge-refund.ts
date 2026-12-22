@@ -34,7 +34,8 @@ export function lateCaptureOwnChargeSlice(
 }
 
 /**
- * The primary webhook handler's automatic refund of a late capture: one slice
+ * Both webhook handlers' automatic refund of a late capture (ALP-1052: the
+ * change payment's too, so it reads what other refunds owe the same way): one slice
  * on its own charge, capped at what it holds (`lateCaptureOwnChargeSlice`), sent
  * under the late-capture Stripe key and body the approval shares; nothing is
  * sent when the capture holds nothing.

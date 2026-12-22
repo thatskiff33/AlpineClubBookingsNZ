@@ -2344,6 +2344,9 @@ describe("Stripe webhook Xero alerting", () => {
       xeroInvoiceId: string | null = null,
       deletedAt: Date | null = new Date("2026-06-20"),
     ) {
+      // ALP-1052: the capture's own row as the handler's write left it, which the shared own-charge refund is pinned to.
+      mockPaymentTransactionFindUnique.mockImplementation(async ({ where }: { where: { stripePaymentIntentId?: string } }) =>
+        where.stripePaymentIntentId === "pi_additional_late" ? { id: "txn-9", paymentId: "payment-9", status: "SUCCEEDED", amountCents: 2500, refundedAmountCents: 0 } : null);
       mockBookingFindUnique.mockResolvedValue({
         id: "booking-9",
         status: "CANCELLED",
@@ -2924,6 +2927,7 @@ describe("Stripe webhook Xero alerting", () => {
           payment: { id: "payment-9", xeroInvoiceId: null },
         })
         .mockResolvedValueOnce({ deletedAt: new Date("2026-07-30") });
+      mockPaymentTransactionFindUnique.mockResolvedValue({ id: "txn-9", paymentId: "payment-9", status: "SUCCEEDED", amountCents: 2500, refundedAmountCents: 0 });
 
       const response = await POST(makeRequest());
 
@@ -2954,6 +2958,7 @@ describe("Stripe webhook Xero alerting", () => {
         status: "REFUNDED",
       });
       armCancelledBooking();
+      mockPaymentTransactionFindUnique.mockResolvedValue(null); // the replay never reaches the refund's own read
 
       const response = await POST(makeRequest());
 

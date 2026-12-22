@@ -5712,7 +5712,9 @@ raise also matches this task's `lateCaptureApprovalIntentId`, so whichever write
 second finds the first's row. From the cron it runs after the operation's claim and
 outside any other transaction, so it composes with nothing.
 
-**ALP-1051 adds a read before the primary handler's automatic refund.**
+**ALP-1051 adds a read before the primary handler's automatic refund**, and
+ALP-1052 before the change payment's, which now sends through the same
+`refundLateCaptureFromOwnCharge`.
 `lateCaptureSliceFitsFreeCash` (`src/lib/late-capture-free-cash.ts`) takes `lock(1)`,
 then the booking's Payment row, and reads what the capture's own charge has free of
 other open card refund rows (`readCardPlanHeldBack`, `INV-PAY-178`): the treasurer
