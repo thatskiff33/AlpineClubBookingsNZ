@@ -18,6 +18,7 @@ import {
   type CancellationRule,
 } from "@/lib/policies";
 import { normalizeCancellationRule } from "@/lib/cancellation-rules";
+import { CANCEL_REFUND_METHODS } from "@/lib/cancel-refund-method";
 import {
   addCalendarDays,
   dateOnlyInstantOf,
@@ -84,7 +85,7 @@ describe("calculateRefundAmount properties", () => {
         paidArb,
         daysArb,
         rulesArb,
-        fc.constantFrom("card", "credit") as fc.Arbitrary<"card" | "credit">,
+        fc.constantFrom(...CANCEL_REFUND_METHODS),
         (paid, days, rules, method) => {
           const { refundAmountCents } = calculateRefundAmount(
             paid,

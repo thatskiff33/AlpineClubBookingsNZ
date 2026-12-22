@@ -1,4 +1,5 @@
 import { normalizeCancellationRule, type CancellationRuleLike } from "../cancellation-rules";
+import type { CancelRefundMethod } from "../cancel-refund-method";
 import {
   calendarDateOfDateOnlyInstant,
   countClubNights,
@@ -67,7 +68,7 @@ export function calculateRefundAmount(
   paidAmountCents: number,
   daysUntilCheckIn: number,
   policyRules: CancellationRule[],
-  refundMethod: "card" | "credit" = "card"
+  refundMethod: CancelRefundMethod = "card"
 ): { refundAmountCents: number; refundPercentage: number } {
   const tier = getRefundTier(daysUntilCheckIn, policyRules);
   const refundPercentage =

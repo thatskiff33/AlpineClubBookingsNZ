@@ -12,8 +12,14 @@ import { PaymentSource } from "@prisma/client";
 
 export type ForcedCancelRefundMethod = "credit" | "organiser_card" | "organiser_by_hand" | null;
 
+/**
+ * A cancellation's refund methods: to the card, or held as account credit. The ONE list (#5964, `INV-SSOT`): the
+ * type below and the cancel request schema (`booking-cancel-schema.ts`) both come from it, so they cannot disagree.
+ */
+export const CANCEL_REFUND_METHODS = ["card", "credit"] as const;
+
 /** A cancellation's refund method: to the card, or held as account credit. */
-export type CancelRefundMethod = "card" | "credit";
+export type CancelRefundMethod = (typeof CANCEL_REFUND_METHODS)[number];
 
 /**
  * #3653: `paidByOrganiserCard` is the joiner's booking the group organiser paid

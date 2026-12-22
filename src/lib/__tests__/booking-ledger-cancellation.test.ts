@@ -29,6 +29,7 @@ import type { ModificationPricingSide } from "@/lib/booking-modification-lines";
 import { paidCancellationMoney } from "@/lib/paid-cancellation-money";
 import { memberMoneyTestContext } from "./support/member-money-fixtures";
 import type { CancellationRule } from "@/lib/policies/cancellation";
+import type { CancelRefundMethod } from "@/lib/cancel-refund-method";
 
 const D1 = new Date("2026-08-01T00:00:00.000Z");
 const D2 = new Date("2026-08-02T00:00:00.000Z");
@@ -126,7 +127,7 @@ function paidCancel(payment: {
   changeFeeCents: number;
   finalPriceCents: number;
   days: number;
-  refundMethod: "card" | "credit";
+  refundMethod: CancelRefundMethod;
   policy?: CancellationRule[];
 }) {
   const money = paidCancellationMoney({

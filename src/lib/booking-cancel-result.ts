@@ -2,6 +2,7 @@
 // so that file shrinks below its length on main (#4926: past the hard ceiling a
 // file may only stay or shrink). Type only.
 import type { OrganiserRefundMethod, OwnCardRefundMethod } from "@/lib/booking-modified-email-copy";
+import type { CancelRefundMethod } from "@/lib/cancel-refund-method";
 
 export interface CancelBookingResult {
   success: boolean;
@@ -10,7 +11,7 @@ export interface CancelBookingResult {
   // B5 (#2262): "manual" — the booking was settled in cash / by an off-Xero
   // bank transfer, so no card refund was planned and no account credit was
   // minted; a durable hand-back task was raised instead and its id is returned.
-  refundMethod: "card" | "credit" | "manual";
+  refundMethod: CancelRefundMethod | "manual";
   creditAmountCents?: number;
   creditRestoredCents?: number;
   stripeRefundId?: string;
