@@ -377,7 +377,8 @@ export function isNonCancellationHandBackTask(task: {
  * the cancel would leave the cancellation's kept figure and ledger lines saying
  * the opposite of what happened - and let a refund appeal re-promise the same
  * money. So both are refused once the booking is cancelled; completing an open
- * one is untouched. One sentence each, for the doors that throw them.
+ * one is untouched. One sentence each, for the doors that throw them (the
+ * reopen's is `EDIT_REFUND_HAND_BACK_REOPEN_AFTER_CANCEL_MESSAGE`, `manual-refund-task-copy.ts`).
  *
  * NOT a refund-request hand-back (D-3813-7). An appeal exists only on a
  * cancelled booking, so its task is always raised AFTER the cancel, which
@@ -386,20 +387,6 @@ export function isNonCancellationHandBackTask(task: {
  */
 export const EDIT_REFUND_HAND_BACK_DISMISS_AFTER_CANCEL_MESSAGE =
   "This booking has been cancelled since this edit refund was raised, and the cancellation's refund was worked out on the basis that this money goes back to the member. Send it and mark it paid back. If the club has decided not to pay it, that changes the cancellation's own figures, so take it to the treasurer to correct the cancelled booking rather than dismissing the task here.";
-
-export const EDIT_REFUND_HAND_BACK_REOPEN_AFTER_CANCEL_MESSAGE = reopenCountedByCancellationMessage("edit refund", "member");
-
-/**
- * #3949, ALP-1055 (`INV-PAY-117`, `INV-ADDPAY-042`): the one wording of the refusal to reopen a dismissed `what` (an
- * edit refund, or a bank refund to re-confirm) that a cancellation since sized its refund without, naming whose money
- * it is (`bankTransferRefundPayee`).
- */
-export function reopenCountedByCancellationMessage(what: string, payee: "member" | "organiser"): string {
-  const [booking, refund] = payee === "organiser"
-    ? ["This group booking", "the cancellation's refund to the group organiser"]
-    : ["This booking", "the cancellation's refund"];
-  return `${booking} has been cancelled since this ${what} was dismissed, and ${refund} was worked out without it. Putting it back on the queue would promise the ${payee} money the cancellation already accounted for. If more is owed, raise it against the cancelled booking, for example as a refund appeal.`;
-}
 
 /**
  * #3827 (`INV-PAY-117`): the same question as a query fragment, for the server

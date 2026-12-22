@@ -33,7 +33,6 @@ import type { ClubFormat } from "@/lib/club-format";
 import { bankTransferRefundPayee, type BankTransferRefundPayee } from "@/lib/group-organiser-paid";
 import {
   EDIT_REFUND_HAND_BACK_DISMISS_AFTER_CANCEL_MESSAGE,
-  reopenCountedByCancellationMessage,
   manualRefundTaskKindAllowsSettlement,
 } from "@/lib/manual-refund-task-settlement-rules";
 import { namedDisputes, STRIPE_DISPUTE_STATUS_LABEL } from "@/lib/stripe-dispute-note";
@@ -337,6 +336,21 @@ export function editRefundHandBackDismissAfterCancelMessage(booking: PayeeBookin
     ? "This group booking has been cancelled since this edit refund was raised, and the cancellation's refund to the group organiser was worked out on the basis that this money goes back to the organiser. Send it to the organiser and mark it paid back. If the club has decided not to pay it, that changes the cancellation's own figures, so take it to the treasurer to correct the cancelled booking rather than dismissing the task here."
     : EDIT_REFUND_HAND_BACK_DISMISS_AFTER_CANCEL_MESSAGE;
 }
+
+/**
+ * #3949, ALP-1055 (`INV-PAY-117`, `INV-ADDPAY-042`): the one wording of the refusal to reopen a dismissed `what` (an
+ * edit refund, or a bank refund to re-confirm) that a cancellation since sized its refund without, naming whose money
+ * it is (`bankTransferRefundPayee`).
+ */
+function reopenCountedByCancellationMessage(what: string, payee: BankTransferRefundPayee): string {
+  const [booking, refund] = payee === "organiser"
+    ? ["This group booking", "the cancellation's refund to the group organiser"]
+    : ["This booking", "the cancellation's refund"];
+  return `${booking} has been cancelled since this ${what} was dismissed, and ${refund} was worked out without it. Putting it back on the queue would promise the ${payee} money the cancellation already accounted for. If more is owed, raise it against the cancelled booking, for example as a refund appeal.`;
+}
+
+/** The member wording of an edit refund's (`INV-PAY-117`), before the group organiser variant (#3949). */
+export const EDIT_REFUND_HAND_BACK_REOPEN_AFTER_CANCEL_MESSAGE = reopenCountedByCancellationMessage("edit refund", "member");
 
 export function editRefundHandBackReopenAfterCancelMessage(booking: PayeeBooking): string {
   return reopenCountedByCancellationMessage("edit refund", bankTransferRefundPayee(booking));
