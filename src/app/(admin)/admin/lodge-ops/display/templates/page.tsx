@@ -17,10 +17,14 @@ import {
 } from "@/components/admin/display-token-textarea";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import {
-  ADMIN_FORBIDDEN_SAVE_REASON,
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
+import {
+  saveErrorMessage,
+  saveRefusalFromBody,
+  saveRefusalFromResponse,
+} from "@/hooks/use-section-edit-state";
 import { listDisplayCssTokens } from "@/lib/lodge-display/css-tokens";
 import { listDisplayModules } from "@/lib/lodge-display/module-registry";
 import { isBuiltInDisplayTemplateKey } from "@/lib/lodge-display/built-in-seeds";
@@ -402,15 +406,8 @@ export default function AdminDisplayTemplatesPage() {
     const response = await fetch(`/api/admin/display/templates/${item.id}`, {
       method: "DELETE",
     });
-    if (response.status === 403) {
-      setMessage(ADMIN_FORBIDDEN_SAVE_REASON);
-      return;
-    }
     if (!response.ok) {
-      const body = (await response.json().catch(() => null)) as
-        | { error?: string }
-        | null;
-      setMessage(body?.error ?? "Could not delete the template");
+      setMessage(saveErrorMessage(await saveRefusalFromResponse(response, "Could not delete the template"), "Could not delete the template"));
       return;
     }
     if (draft.id === item.id) startNew();
@@ -477,13 +474,11 @@ export default function AdminDisplayTemplatesPage() {
     setSaving(false);
 
     if (!response.ok) {
-      if (response.status === 403) {
-        setMessage(ADMIN_FORBIDDEN_SAVE_REASON);
-      } else if (body?.errors && body.errors.length > 0) {
+      if (body?.errors && body.errors.length > 0) {
         setErrors(body.errors);
         setWarnings(body.warnings ?? []);
       } else {
-        setMessage(body?.error ?? "Save failed");
+        setMessage(saveErrorMessage(saveRefusalFromBody(response.status, body, "Save failed"), "Save failed"));
       }
       return;
     }

@@ -17,12 +17,6 @@ export const pending: Record<string, readonly string[]> = {
     "raw: friendlySaveError(templateJson?.error)",
     "raw: body?.error ?? \"Could not start the preview.\"",
   ],
-  "src/app/(admin)/admin/lodge-ops/display/layouts/page.tsx": [
-    "status: response.status === 403",
-    "reason: setMessage(ADMIN_FORBIDDEN_SAVE_REASON)",
-    "status: response.status === 403",
-    "reason: setMessage(ADMIN_FORBIDDEN_SAVE_REASON)",
-  ],
   "src/app/(admin)/admin/lodge-ops/display/preview/page.tsx": [
     "raw: body?.error ?? \"Could not start the preview.\"",
   ],
@@ -38,12 +32,6 @@ export const pending: Record<string, readonly string[]> = {
     "status: bindResponse?.status === 403",
     "reason: ADMIN_FORBIDDEN_SAVE_REASON} The screen was not set to show ${",
     "status: armed?.status === 403",
-    "reason: setMessage(ADMIN_FORBIDDEN_SAVE_REASON)",
-  ],
-  "src/app/(admin)/admin/lodge-ops/display/templates/page.tsx": [
-    "status: response.status === 403",
-    "reason: setMessage(ADMIN_FORBIDDEN_SAVE_REASON)",
-    "status: response.status === 403",
     "reason: setMessage(ADMIN_FORBIDDEN_SAVE_REASON)",
   ],
   "src/app/(admin)/admin/lodge-ops/display/templates/restore-built-ins.tsx": [

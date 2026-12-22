@@ -13,10 +13,14 @@ import { Label } from "@/components/ui/label";
 import { BackLink } from "@/components/admin/back-link";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import {
-  ADMIN_FORBIDDEN_SAVE_REASON,
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
+import {
+  saveErrorMessage,
+  saveRefusalFromBody,
+  saveRefusalFromResponse,
+} from "@/hooks/use-section-edit-state";
 import { listDisplayConditions } from "@/lib/lodge-display/conditions";
 import { listDisplayCssTokens } from "@/lib/lodge-display/css-tokens";
 import { isBuiltInDisplayLayoutKey } from "@/lib/lodge-display/built-in-seeds";
@@ -337,15 +341,8 @@ export default function AdminDisplayLayoutsPage() {
     const response = await fetch(`/api/admin/display/layouts/${item.id}`, {
       method: "DELETE",
     });
-    if (response.status === 403) {
-      setMessage(ADMIN_FORBIDDEN_SAVE_REASON);
-      return;
-    }
     if (!response.ok) {
-      const body = (await response.json().catch(() => null)) as
-        | { error?: string }
-        | null;
-      setMessage(body?.error ?? "Could not delete the layout");
+      setMessage(saveErrorMessage(await saveRefusalFromResponse(response, "Could not delete the layout"), "Could not delete the layout"));
       return;
     }
     if (draft.id === item.id) startNew();
@@ -410,13 +407,11 @@ export default function AdminDisplayLayoutsPage() {
     setSaving(false);
 
     if (!response.ok) {
-      if (response.status === 403) {
-        setMessage(ADMIN_FORBIDDEN_SAVE_REASON);
-      } else if (body?.errors && body.errors.length > 0) {
+      if (body?.errors && body.errors.length > 0) {
         setErrors(body.errors);
         setWarnings(body.warnings ?? []);
       } else {
-        setMessage(body?.error ?? "Save failed");
+        setMessage(saveErrorMessage(saveRefusalFromBody(response.status, body, "Save failed"), "Save failed"));
       }
       return;
     }
