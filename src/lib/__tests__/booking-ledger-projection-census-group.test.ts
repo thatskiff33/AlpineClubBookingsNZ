@@ -209,6 +209,25 @@ describe("the census on a group-settled child (#3854)", () => {
     expect(mirrorPlanShareWritten(2_250, handBacks)).toBe(true);
   });
 
+  it("MUTATION (ALP-1059): a review completed before #3170 with no direction never wrote the mirror, so it is no mirror write", () => {
+    // It refunded the member (`settlementRefundedMember`), but only #3949's
+    // completion moves `refundedAmountCents`, and every review completed
+    // since #3170 carries a direction: the sum takes exactly REFUND_TO_MEMBER.
+    const review = (settlementDirection: "REFUND_TO_MEMBER" | "CHARGE_TO_MEMBER" | null) => ({
+      kind: "EDIT_FINANCIAL_REVIEW",
+      status: "COMPLETED",
+      occurrenceKey: null,
+      paymentId: "pay-1",
+      amountCents: 1_000,
+      settlementDirection,
+    });
+    const mirrorWrites = (direction: "REFUND_TO_MEMBER" | "CHARGE_TO_MEMBER" | null) =>
+      groupChildHandBacksFromRows("pay-1", [review(direction)]).completedOtherMirrorWritesCents;
+    expect(mirrorWrites("REFUND_TO_MEMBER")).toBe(1_000);
+    expect(mirrorWrites("CHARGE_TO_MEMBER")).toBe(0);
+    expect(mirrorWrites(null)).toBe(0);
+  });
+
   it("a plan refund line that disagrees with the frozen plan is SOURCE_DRIFT", () => {
     const subject = cancelledUnderPlan("INTERNET_BANKING", { refundPosted: true });
     expect(integrity({ ...subject, groupSettlement: { ...subject.groupSettlement!, refundPlan: { [B]: 2_000 } } })).toContain("SOURCE_DRIFT");
