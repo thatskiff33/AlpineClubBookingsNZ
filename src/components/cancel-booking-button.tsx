@@ -22,6 +22,7 @@ import { formatCents } from "@/lib/utils";
 import { useClubFormat } from "@/components/club-format-provider";
 import { CardRefundShortfallRows, CardRefundShortfallSentence, cardShortfallOptionLabel, ForcedRefundNote, HandBackRefundNote, NoRefundablePaymentNote } from "@/components/cancel-booking-payment-notes";
 import type { CancelCardRefundSplit } from "@/lib/cancel-card-refund-shortfall";
+import type { CancelRefundMethod } from "@/lib/cancel-refund-method";
 
 interface CancelPreview {
   refundAmountCents: number;
@@ -99,7 +100,7 @@ export function CancelBookingButton({
   const [preview, setPreview] = useState<CancelPreview | null>(null);
   const [result, setResult] = useState<CancelResult | null>(null);
   const [errorMsg, setErrorMsg] = useState("");
-  const [refundMethod, setRefundMethod] = useState<"card" | "credit">("card");
+  const [refundMethod, setRefundMethod] = useState<CancelRefundMethod>("card");
   // Issue #1705: the admin's explicit email choice dialog, and the choice that
   // was made (null = no choice offered, i.e. always-notify member self-cancel).
   const [notifyDialogOpen, setNotifyDialogOpen] = useState(false);
@@ -119,7 +120,7 @@ export function CancelBookingButton({
 
   function buildCancelBody(notifyMemberChoice?: boolean) {
     const body: {
-      refundMethod: "card" | "credit";
+      refundMethod: CancelRefundMethod;
       notifyMember?: boolean;
     } = { refundMethod };
     if (notifyMemberChoice !== undefined) body.notifyMember = notifyMemberChoice;

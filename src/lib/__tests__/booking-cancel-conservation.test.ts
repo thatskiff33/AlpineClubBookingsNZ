@@ -212,6 +212,7 @@ import {
 import { cancelBooking } from "@/lib/booking-cancel";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { lockedPaymentReReadDouble } from "./support/locked-payment-reread-double";
+import type { CancelRefundMethod } from "@/lib/cancel-refund-method";
 
 const POLICY: CancellationRule[] = [
   {
@@ -261,7 +262,7 @@ async function runCancel({
   payment,
 }: {
   days: number;
-  method: "card" | "credit";
+  method: CancelRefundMethod;
   payment: PaymentFixture;
 }) {
   mocks.daysUntilDate.mockReturnValue(days);
