@@ -696,7 +696,7 @@ async function capacityRaceDoor(): Promise<{ bookingId: string; door: Door & { c
       }
     }, 300_000);
 
-    it("a redelivery of a late-capture refund whose first send went unanswered re-sends under its key, even once another row owes on the charge (ALP-1051 replay)", async () => {
+    it("outside the journal's population a redelivery whose first send went unanswered is held for a treasurer once another row owes on the charge, and is never sent a second time (ALP-1051 replay limit)", async () => {
       const { bookingId, door, paymentId, ownIntent, newerId, newerIntent } = await ownIntentThenNewerCapture("distinct");
       const asked = refundsAsked();
       await door.run();
@@ -722,13 +722,13 @@ async function capacityRaceDoor(): Promise<{ bookingId: string; door: Door & { c
       expect(timedOut).toBe(true);
       expect(await prisma.paymentRefund.count({ where: { paymentTransactionId: newerId } })).toBe(0);
 
-      // Before the redelivery another door commits a row owing on that charge: the replay must not be held for it.
+      // Before the redelivery another door commits a row owing on that charge. This booking predates the journal, so
+      // no reservation records the first send: the replay cannot be told from a first attempt and is held, never re-sent.
       await otherRefundOwedOn(bookingId, paymentId, newerId);
       await notice();
 
-      expect(asked).toEqual([`${ownIntent}:${PAID_CENTS}`, `${newerIntent}:${PAID_CENTS}:lost`, `${newerIntent}:${PAID_CENTS}`]);
-      expect((await charges(paymentId))[1]).toEqual({ id: newerId, status: "REFUNDED", refundedAmountCents: PAID_CENTS });
-      expect(await raceTasks(bookingId)).not.toContainEqual(expect.objectContaining({ kind: "DELETED_BOOKING_LATE_CAPTURE", status: "OPEN" }));
+      expect(asked).toEqual([`${ownIntent}:${PAID_CENTS}`, `${newerIntent}:${PAID_CENTS}:lost`]);
+      expect(await raceTasks(bookingId)).toContainEqual(expect.objectContaining({ kind: "DELETED_BOOKING_LATE_CAPTURE", status: "OPEN" }));
     }, 300_000);
 
     it("a refund another row still owes on the race's own charge is left on it: the race refunds the rest, and the owed cents are its part to check", async () => {
