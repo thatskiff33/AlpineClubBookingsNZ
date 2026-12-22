@@ -406,12 +406,8 @@ const POST_COMMIT_SEND_REASONS: Readonly<Record<string, Entry>> = {
   "src/lib/stripe-webhook-service.ts#handleCancelledBookingAdditionalPaymentSucceeded#holdLateCaptureForTreasurerIfRequired": { calls: 1, after: [OWN_COMMIT], reason: LATE_CAPTURE_HOLD },
   "src/lib/stripe-webhook-service.ts#handleCancelledBookingAdditionalPaymentSucceeded#holdLateCaptureReservationRefused": { calls: 1, after: [OWN_COMMIT], reason: LATE_CAPTURE_HOLD },
   "src/lib/stripe-webhook-service.ts#handleCancelledBookingAdditionalPaymentSucceeded#holdLateCaptureDisputeRefused": { calls: 1, after: [OWN_COMMIT], reason: LATE_CAPTURE_HOLD },
+  "src/lib/stripe-webhook-service.ts#handleCancelledBookingAdditionalPaymentSucceeded#holdLateCaptureOwedToAnotherRefund": { calls: 1, after: [OWN_COMMIT], reason: LATE_CAPTURE_HOLD },
   "src/lib/stripe-webhook-service.ts#handleCancelledBookingAdditionalPaymentSucceeded#holdLateCaptureRefusedByStripe": { calls: 1, after: [OWN_COMMIT], reason: LATE_CAPTURE_HOLD },
-  "src/lib/stripe-webhook-service.ts#handleCancelledBookingAdditionalPaymentSucceeded#refundPaymentTransactions": {
-    calls: 1,
-    after: [OWN_COMMIT],
-    reason: CARD_REFUND_ALERTS,
-  },
   "src/lib/stripe-webhook-service.ts#handleChargeRefunded#syncRefundsFromStripeCharge": {
     calls: 1,
     after: [OWN_COMMIT],

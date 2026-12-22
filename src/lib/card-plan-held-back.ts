@@ -15,10 +15,11 @@
  * the plan that raised it left alone.
  *
  * ALP-1047: three settle and approval doors name the charge they return, and
- * ALP-1051 a fourth: the primary webhook handler's automatic late-capture refund asks, through
+ * ALP-1051 a further one: both webhook handlers' automatic late-capture refund (the change payment's
+ * through the primary's own since ALP-1052; the Xero repair's too, slice by slice) asks, through
  * the approval's own rule (`lateCaptureSliceFitsFreeCash`), whether its charge has
- * room past this hold-back, and holds the capture for a treasurer when it has not
- * (`INV-PAY-178`). The capacity race plans
+ * room past this hold-back, and holds the capture for a treasurer (the repair: fails the
+ * action, sending nothing) when it has not (`INV-PAY-178`). The capacity race plans
  * on the capture it just took and no other, past this hold-back (that
  * capture's ledger row is not always the newest), and paying its part leaves
  * the same cash alone. A late capture's approval reads it and refuses while

@@ -5712,17 +5712,27 @@ raise also matches this task's `lateCaptureApprovalIntentId`, so whichever write
 second finds the first's row. From the cron it runs after the operation's claim and
 outside any other transaction, so it composes with nothing.
 
-**ALP-1051 adds a read before the primary handler's automatic refund.**
+**ALP-1051 adds a read before the primary handler's automatic refund**, and
+ALP-1052 before the change payment's, which now sends through the same
+`refundLateCaptureFromOwnCharge`, and before each slice of the Xero repair's
+late-capture refund (`applyLateCaptureRefundRepair`). None of the three holds a
+lock when it asks; the read takes its own.
 `lateCaptureSliceFitsFreeCash` (`src/lib/late-capture-free-cash.ts`) takes `lock(1)`,
 then the booking's Payment row, and reads what the capture's own charge has free of
 other open card refund rows (`readCardPlanHeldBack`, `INV-PAY-178`): the treasurer
 approval plan's order and reading. Read-only, no new key, no provider call inside;
 the send follows outside it. Where the slice does not fit, nothing is sent and the
-capture is held through the hold above (`INV-LOCK-001`, `INV-LOCK-002`,
-`INV-LOCK-003`). It sees rows committed before it; a row another door commits
-after it is stopped by the journal's reservation or Stripe's charge cap, so the
-cents are never paid twice. A replay whose slice key already holds an unreleased
-reservation skips the read and re-sends under the same key.
+capture is held through the hold above (the repair: the action fails, sending
+nothing; a legacy plan-less repair refund reads `readOpenCardRefundDebt` instead,
+unlocked: it can only refuse, and a row committed after it is the limit below)
+(`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`). It sees rows committed before
+it. The send in flight has no recovery row, so another door (an appeal, an edit
+review, the runner's first plan for a plan-less row) can plan onto the same
+charge between this read's commit and the refund's record; that door's row is
+then refused (`C1_source_cap`, or Stripe's charge cap) and left owed
+(`INV-PAY-145`), never paid twice. Follow-up ALP-1054. A replay whose slice key
+already holds an unreleased reservation skips the read and re-sends under the
+same key.
 
 The middle read is a **refund fence**, and it is why the read must be inside
 this lock rather than beside it. The transaction row for this intent is re-read

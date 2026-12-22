@@ -503,6 +503,11 @@ import "./door-card-refund-attribution.realdb.test";
 // Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it owns and cleans its own
 // `race-alp1012-` fixtures.
 import "./door-card-refund-attribution-more.realdb.test";
+// ALP-1052 reuses it to prove the change payment's late-capture refund and the
+// Xero repair's send nothing over cash another open card refund row owes on the
+// capture's charge. Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it owns and
+// cleans its own `race-alp1052-` fixtures.
+import "./late-capture-held-back-doors.realdb.test";
 // #3971 reuses it to prove the membership subscription invoice retry: a row
 // stored before the fix comes back PENDING as its bare queue type, two retries
 // requeue it once, and the real active-correlation-key index refuses it while

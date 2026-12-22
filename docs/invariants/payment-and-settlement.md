@@ -5124,26 +5124,33 @@ One live answer per Stripe dashboard refund. Never by time and amount.
   The race's `CANCELLED` snapshot names the intent it refunded
   (`paymentIntentId`); `classifyCaptureOnCancelledBooking` reads that
   decision for that capture alone (`capacityRaceDecidedIntentId`). Another
-  capture on the booking, such as a saved-card charge written captured
-  before its settle, is a late capture, never "settled by cancellation". A
-  race snapshot written before ALP-1051 names no intent and still decides
-  the whole booking.
+  capture, such as a saved-card charge written captured before its settle,
+  is a late capture, never "settled by cancellation". A pre-ALP-1051
+  snapshot names no intent and decides the whole booking.
 - **A late capture's automatic refund leaves cash another refund owes.**
-  Before the primary handler sends it, `lateCaptureSliceFitsFreeCash` plans
-  the slice on the capture's own charge past what other open card refund
-  rows and live superseded refunds still owe there (`readCardPlanHeldBack`,
-  `planCardRefundFromLedger`). If it does not fit, nothing is sent and the
+  Before either webhook handler sends it (`refundLateCaptureFromOwnCharge`),
+  `lateCaptureSliceFitsFreeCash` plans the slice on its own charge past what
+  other open card refund rows and live superseded refunds owe there
+  (`readCardPlanHeldBack`). If it does not fit, nothing is sent and the
   capture is held for a treasurer whatever the club's setting
-  (`owedToAnotherRefundAutomaticRefund`), never redelivered.
-- The read takes `lock(1)`, then the Payment row, and writes nothing. No new
-  advisory key; the Stripe call stays outside it.
+  (`owedToAnotherRefundAutomaticRefund`) (the repair: the action fails,
+  sending nothing).
+- **So does the Xero repair's** (ALP-1052), each slice before any is sent;
+  a legacy plan-less one is refused, unlocked, while a card refund row owes on
+  the payment (`readOpenCardRefundDebt`).
+- The slice read takes `lock(1)`, then the Payment row, and writes nothing; no new
+  key, no Stripe call inside, no caller holding a lock.
 - **A redelivery finishes its first send.** Where the slice's Stripe key holds
-  an open reservation (`isRefundReservationOpen`), the read is skipped and the
-  refund re-sent under that key. Limit: a slice the journal does not reserve
-  (outside its population, journal inactive) has no reservation, so its redelivery after a lost Stripe answer
-  is held for a treasurer once another row owes on the charge, never re-sent;
-  Stripe's charge cap means nothing is paid twice.
+  an open reservation (`isRefundReservationOpen`), it re-sends under that key
+  unread. Limit: an unreserved slice (outside the
+  journal's population, journal inactive) redelivered after a lost Stripe
+  answer is held for a treasurer once another row owes on the charge.
+- Limit (ALP-1054): the send in flight has no recovery row, so another door
+  (appeal, edit review, the runner's first plan) can plan onto that charge
+  before it is recorded; that door's row is then refused and left owed
+  (`INV-PAY-145`), never paid twice.
 - Pinned by `door-card-refund-attribution-more.realdb.test.ts`,
+  `late-capture-held-back-doors.realdb.test.ts`,
   `cancellation-settled-money.test.ts`, `late-capture-free-cash.test.ts`,
   `late-capture-refund-hold.test.ts` and
   `late-capture-own-charge-refund-dispute.test.ts`.

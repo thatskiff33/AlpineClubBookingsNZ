@@ -1,7 +1,6 @@
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { receiptCaptureTime } from "@/lib/stripe-capture-date";
 import { postBookingReceipts, resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
-import { isCardRefundReservationRefusal } from "@/lib/member-money";
 import { bookingAmountOwedCents, bookingWorthCents } from "@/lib/booking-payment-state";
 import { bookingOwner, bookingOwnerEmail } from "@/lib/booking-owner";
 import { isPaidLikeBookingStatus } from "@/lib/booking-status";
@@ -40,11 +39,7 @@ import {
   recoverLostLateCaptureRecord,
   type LateCaptureIdentity,
 } from "@/lib/late-capture-record-recovery";
-import { lateCaptureOwnChargeSlice, refundLateCaptureFromOwnCharge } from "@/lib/late-capture-own-charge-refund";
-import {
-  buildLateCaptureRefundMetadata,
-  buildLateCaptureRefundStripeKeyPrefix,
-} from "@/lib/payment-recovery-keys";
+import { refundLateCaptureFromOwnCharge } from "@/lib/late-capture-own-charge-refund";
 import Stripe from "stripe";
 import logger from "@/lib/logger";
 import { ADDITIONAL_ASK_INTENT_TYPE } from "@/lib/ordinary-ask-request";
@@ -53,7 +48,6 @@ import {
   findPaymentTransactionByIntentId,
   markPaymentIntentTransactionFailed,
   markPaymentIntentTransactionSucceeded,
-  refundPaymentTransactions,
   syncRefundsFromStripeCharge,
   upsertPaymentIntentTransaction,
 } from "@/lib/payment-transactions";
@@ -71,7 +65,6 @@ import { adoptSavedCardChargeAttemptForIntent } from "@/lib/saved-card-charge-se
 import { GROUP_SETTLEMENT_INTENT_TYPE, appPaymentIntentRoute } from "@/lib/stripe-app-intent-metadata";
 import { recordUnmatchedAppStripePayment, recordUnrecognisedStripePayment } from "@/lib/unrecognised-stripe-payment";
 import { recordStripeDispute } from "@/lib/stripe-dispute";
-import { disputedCaptureRefusal } from "@/lib/stripe-dispute-hold";
 import { claimWebhookEventLease, completeWebhookEventLease, releaseWebhookEventLease } from "@/lib/webhook-claim-lease";
 import { PaymentStatus, PaymentTransactionKind } from "@prisma/client";
 import { isCapturedTransactionStatus, isRefusedRefundStatus } from "@/lib/payment-transaction-status";
@@ -1406,33 +1399,14 @@ async function handleCancelledBookingAdditionalPaymentSucceeded(
   // this refund; and a task that already owns this capture decides it.
   if (await holdLateCaptureForTreasurerIfRequired(lateCapture)) return;
 
-  let refundResult: Awaited<ReturnType<typeof refundPaymentTransactions>>;
-  try {
-    refundResult = await refundPaymentTransactions({
-      format,
-      paymentId: booking.payment.id,
-      amountCents: paymentIntent.amount,
-      // Pinned to THIS transaction (#4131, the one rule), so replays mint identical Stripe keys regardless of the
-      // payment's other transactions. Unrefunded: `acknowledgeSettledLateNotice` above returns on any refund of it.
-      allocation: [lateCaptureOwnChargeSlice({ id: paymentTransaction.id, status: PaymentStatus.SUCCEEDED, amountCents: paymentIntent.amount, refundedAmountCents: 0 }, paymentIntent.amount).slice],
-      metadata: buildLateCaptureRefundMetadata(booking.id),
-      idempotencyKeyPrefix: buildLateCaptureRefundStripeKeyPrefix(booking.id, paymentIntent.id),
-      // #4516 (M4c): the capture's return; this webhook defers its R05 to the reservation step.
-      obligation: { scope: "capture-return", id: paymentIntent.id, ensureFaceCents: paymentIntent.amount },
-    });
-  } catch (error) {
-    // #4911: nor is a refund of a capture the cardholder disputes.
-    if (disputedCaptureRefusal(error)) {
-      await holdLateCaptureDisputeRefused(lateCapture);
-      return;
-    }
-    // #4516: a refused reservation is never re-thrown for Stripe's redelivery, which would be refused the same way.
-    if (!isCardRefundReservationRefusal(error)) throw error;
-    await holdLateCaptureReservationRefused(lateCapture);
-    return;
-  }
-  if (await holdLateCaptureRefusedByStripe(lateCapture, refundResult.refunds)) return;
-  const refundId = refundResult.refunds[0]?.refundId ?? null;
+  // #4131 (`INV-PAY-106`): the primary handler's refund, from THIS capture's own charge (replays mint identical Stripe
+  // keys); ALP-1052 (`INV-PAY-178`): so it reads what other open card refund rows owe there first.
+  const { refunds, reservationRefused, disputeRefused, heldBackRefused } = await refundLateCaptureFromOwnCharge({ format, bookingId: booking.id, paymentId: booking.payment.id, paymentIntentId: paymentIntent.id, amountCents: paymentIntent.amount });
+  if (heldBackRefused) return holdLateCaptureOwedToAnotherRefund(lateCapture); // INV-PAY-178: another refund owes the charge; held
+  if (reservationRefused) return holdLateCaptureReservationRefused(lateCapture); // #4516: journal refused before Stripe; held
+  if (disputeRefused) return holdLateCaptureDisputeRefused(lateCapture); // #4911
+  if (await holdLateCaptureRefusedByStripe(lateCapture, refunds)) return;
+  const refundId = refunds[0]?.refundId ?? null;
 
   // #2700 / #2760 / #2773 / #2761 / #4149 — the record, the
   // `refunded_after_cancellation` entry, the one alert and the Xero note: one

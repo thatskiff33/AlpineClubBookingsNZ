@@ -23,11 +23,10 @@ const SENDERS: Record<string, number> = {
   "src/lib/booking-cancel.ts": 1, // cancellation
   "src/lib/booking-modification-settlement.ts": 1, // modification
   "src/lib/edit-financial-review-card-refund.ts": 1, // review
-  "src/lib/late-capture-own-charge-refund.ts": 1, // capture-return (deferred R05)
+  "src/lib/late-capture-own-charge-refund.ts": 1, // capture-return (deferred R05): both webhook handlers (ALP-1052)
   "src/lib/late-capture-refund-approval.ts": 1, // capture-return
   "src/lib/payment-reconciliation.ts": 2, // capture-return: duplicate capture, capacity race
   "src/lib/payment-recovery.ts": 2, // the runner: the row's debt (`resolveCardRefundObligation`)
-  "src/lib/stripe-webhook-service.ts": 1, // capture-return (deferred R05)
   "src/lib/xero-booking-repair-passes.ts": 1, // capture-return per slice
 };
 

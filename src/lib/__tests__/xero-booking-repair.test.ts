@@ -5,6 +5,7 @@ import {
   runBookingXeroRepair,
 } from "@/lib/xero-booking-repair";
 import { applyActionsForPass } from "@/lib/xero-booking-repair-passes";
+import { LATE_CAPTURE_REPAIR_OWED_TO_ANOTHER_REFUND_MESSAGE } from "@/lib/late-capture-repair-result-message";
 import { applyKeptChangeCaptureRecordAction } from "@/lib/xero-booking-repair-additional-capture";
 import { PartialRefundError } from "@/lib/payment-transactions";
 import { withTimeZoneAsync } from "@/lib/__tests__/helpers/timezone";
@@ -816,6 +817,9 @@ function createDependencies(state: {
     getPaymentIntent: vi.fn().mockResolvedValue({ status: "canceled" }),
     markPaymentIntentTransactionFailed,
     refundPaymentTransactions,
+    // ALP-1052: every late-capture slice fits past what other open card refunds owe, unless a case says otherwise.
+    lateCaptureSliceFitsFreeCash: vi.fn().mockResolvedValue(true),
+    readOpenCardRefundDebt: vi.fn().mockResolvedValue({ payment: null, cardRefundOwedCents: 0 }),
     // #3635 C2: the repaired late-capture refund's record and per-capture note.
     recordAndNoteRepairedLateCaptureRefunds: vi
       .fn()
@@ -8394,6 +8398,48 @@ describe("runBookingXeroRepair", () => {
       .toEqual({ scope: "capture-return", id: "pi_additional", ensureFaceCents: 3000 });
     expect(booking.payment.status).toBe("REFUNDED");
     expect(report.summary.bookingsWithFindings).toBe(0);
+  });
+
+  // ALP-1052 (`INV-PAY-178`): each slice is asked first, on the very Stripe key its send would use; one that does not
+  // fit past what another open card refund owes on its charge stops the whole refund before anything is sent.
+  it("sends nothing and fails the action when a slice does not fit past what another open card refund owes (ALP-1052)", async () => {
+    const booking = lateCaptureRefundBooking();
+    const deps = createDependencies({ bookings: [booking] });
+    deps.lateCaptureSliceFitsFreeCash.mockImplementation(async (_paymentId: string, slice: { paymentTransactionId: string }) => slice.paymentTransactionId !== "txn_primary");
+
+    const report = await runBookingXeroRepair(CLUB_FORMAT_TEST, {
+      apply: true,
+      applyActionKeys: ["late-capture-refund:booking_1:payment_1:13000"],
+      dependencies: deps,
+      scope: { all: true },
+    });
+
+    expect(deps.lateCaptureSliceFitsFreeCash.mock.calls).toEqual([
+      ["payment_1", { paymentTransactionId: "txn_additional", amountCents: 3000 }, "late_cancel_refund_repair_booking_1_txn_additional_3000"],
+      ["payment_1", { paymentTransactionId: "txn_primary", amountCents: 10000 }, "late_cancel_refund_repair_booking_1_txn_primary_10000"],
+    ]);
+    expect(deps.refundPaymentTransactions).not.toHaveBeenCalled();
+    const action = report.passes[0]!.bookings[0]!.actions.find((each) => each.type === "AUTO_REFUND_LATE_CAPTURED_PAYMENT");
+    expect(action).toMatchObject({ status: "failed", resultMessage: LATE_CAPTURE_REPAIR_OWED_TO_ANOTHER_REFUND_MESSAGE });
+  });
+
+  // ALP-1052 review (`INV-PAY-178`): a legacy payment (no ledger rows) carries no plan, so there is no slice to ask; while
+  // any card refund row still owes on the payment the whole refund is refused before anything is sent.
+  it("MUTATION: sends nothing for a legacy payment's plan-less late-capture refund while another card refund owes on it (ALP-1052)", async () => {
+    const booking = makeBooking({ status: "CANCELLED", payment: { ...makeBooking().payment, xeroInvoiceId: null, xeroInvoiceNumber: null } });
+    const deps = createDependencies({ bookings: [booking] });
+    const run = () => runBookingXeroRepair(CLUB_FORMAT_TEST, { apply: true, applyActionKeys: ["late-capture-refund:booking_1:payment_1:10000"], dependencies: deps, scope: { all: true } });
+    deps.readOpenCardRefundDebt.mockResolvedValueOnce({ payment: null, cardRefundOwedCents: 2500 });
+
+    const action = (await run()).passes[0]!.bookings[0]!.actions.find((each) => each.type === "AUTO_REFUND_LATE_CAPTURED_PAYMENT");
+    expect(action).toMatchObject({ payload: { allocation: null }, status: "failed", resultMessage: LATE_CAPTURE_REPAIR_OWED_TO_ANOTHER_REFUND_MESSAGE });
+    expect(deps.readOpenCardRefundDebt).toHaveBeenCalledWith(deps.prisma, "payment_1");
+    expect(deps.lateCaptureSliceFitsFreeCash).not.toHaveBeenCalled();
+    expect(deps.refundPaymentTransactions).not.toHaveBeenCalled();
+
+    // Nothing owed: the same refund goes, derived as before (the harness refunds ledger rows only, so its double throws after).
+    await run();
+    expect(deps.refundPaymentTransactions).toHaveBeenCalledWith(expect.objectContaining({ paymentId: "payment_1", amountCents: 10000, allocation: undefined }));
   });
 
   // #4132 (`INV-PAY-133`): two captures written in one transaction share a
