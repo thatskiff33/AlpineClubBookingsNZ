@@ -944,6 +944,11 @@ describe("reopening a dismissed bank refund void follow-up (ALP-1034, INV-PAY-11
       const message = bankRefundVoidFollowUpReopenAfterCancelMessage(ON_CANCELLED.booking);
       expect(message).toContain("bank refund to re-confirm");
       expect(message).not.toBe(EDIT_REFUND_HAND_BACK_REOPEN_AFTER_CANCEL_MESSAGE);
+      // ALP-1055 review: one builder for both; the edit's wording is exactly what it was.
+      expect(message).toBe(EDIT_REFUND_HAND_BACK_REOPEN_AFTER_CANCEL_MESSAGE.replace("edit refund", "bank refund to re-confirm"));
+      expect(EDIT_REFUND_HAND_BACK_REOPEN_AFTER_CANCEL_MESSAGE).toBe(
+        "This booking has been cancelled since this edit refund was dismissed, and the cancellation's refund was worked out without it. Putting it back on the queue would promise the member money the cancellation already accounted for. If more is owed, raise it against the cancelled booking, for example as a refund appeal.",
+      );
     });
 
     it("an older dismissal with no booking status recorded, and no cancellation since, is refused to check by hand", async () => {
@@ -1028,7 +1033,9 @@ describe("reopening a dismissed hand-back on a joiner the organiser paid for by 
     mocks.latestCancellation = { occurredAt: new Date("2026-06-21T00:00:00.000Z") };
 
     await expect(reopen()).rejects.toMatchObject({ status: 409, message: editRefundHandBackReopenAfterCancelMessage(GROUP_CHILD) });
-    expect(editRefundHandBackReopenAfterCancelMessage(GROUP_CHILD)).toContain("organiser");
+    expect(editRefundHandBackReopenAfterCancelMessage(GROUP_CHILD)).toBe(
+      "This group booking has been cancelled since this edit refund was dismissed, and the cancellation's refund to the group organiser was worked out without it. Putting it back on the queue would promise the organiser money the cancellation already accounted for. If more is owed, raise it against the cancelled booking, for example as a refund appeal.",
+    );
     expect(editRefundHandBackReopenAfterCancelMessage({ ...GROUP_CHILD, organiserSettled: false })).toBe(EDIT_REFUND_HAND_BACK_REOPEN_AFTER_CANCEL_MESSAGE);
     expect(mocks.updateMany).not.toHaveBeenCalled();
   });

@@ -33,7 +33,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import { bankTransferRefundPayee, type BankTransferRefundPayee } from "@/lib/group-organiser-paid";
 import {
   EDIT_REFUND_HAND_BACK_DISMISS_AFTER_CANCEL_MESSAGE,
-  EDIT_REFUND_HAND_BACK_REOPEN_AFTER_CANCEL_MESSAGE,
+  reopenCountedByCancellationMessage,
   manualRefundTaskKindAllowsSettlement,
 } from "@/lib/manual-refund-task-settlement-rules";
 import { namedDisputes, STRIPE_DISPUTE_STATUS_LABEL } from "@/lib/stripe-dispute-note";
@@ -339,9 +339,7 @@ export function editRefundHandBackDismissAfterCancelMessage(booking: PayeeBookin
 }
 
 export function editRefundHandBackReopenAfterCancelMessage(booking: PayeeBooking): string {
-  return bankTransferRefundPayee(booking) === "organiser"
-    ? "This group booking has been cancelled since this edit refund was dismissed, and the cancellation's refund to the group organiser was worked out without it. Putting it back on the queue would promise the organiser money the cancellation already accounted for. If more is owed, raise it against the cancelled booking, for example as a refund appeal."
-    : EDIT_REFUND_HAND_BACK_REOPEN_AFTER_CANCEL_MESSAGE;
+  return reopenCountedByCancellationMessage("edit refund", bankTransferRefundPayee(booking));
 }
 
 /**
@@ -349,10 +347,7 @@ export function editRefundHandBackReopenAfterCancelMessage(booking: PayeeBooking
  * void, dismissed before its booking's cancellation, which sized its refund without it.
  */
 export function bankRefundVoidFollowUpReopenAfterCancelMessage(booking: PayeeBooking): string {
-  const [whose, payee] = bankTransferRefundPayee(booking) === "organiser"
-    ? ["This group booking has been cancelled since this bank refund to re-confirm was dismissed, and the cancellation's refund to the group organiser", "the organiser"]
-    : ["This booking has been cancelled since this bank refund to re-confirm was dismissed, and the cancellation's refund", "the member"];
-  return `${whose} was worked out without it. Putting it back on the queue would promise ${payee} money the cancellation already accounted for. If more is owed, raise it against the cancelled booking, for example as a refund appeal.`;
+  return reopenCountedByCancellationMessage("bank refund to re-confirm", bankTransferRefundPayee(booking));
 }
 
 /**
