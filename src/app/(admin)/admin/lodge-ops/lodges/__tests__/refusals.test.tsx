@@ -89,6 +89,23 @@ describe("lodges: a refused active toggle", () => {
     expect(await screen.findAllByText("Failed to update lodge")).not.toHaveLength(0);
   });
 
+  it("shows a 403 that carries the dependencies code as a refusal, not a confirm", async () => {
+    const confirm = vi.fn(() => true);
+    vi.stubGlobal("confirm", confirm);
+    await toggleActive(() =>
+      Response.json(
+        {
+          error: "Your role may not deactivate lodges.",
+          code: "LODGE_HAS_DEPENDENCIES",
+          dependencies: { futureBookings: 2, waitlistEntries: 0, hutLeaderAssignments: 0, kioskBindings: 0 },
+        },
+        { status: 403 },
+      ),
+    );
+    expect(await screen.findAllByText("Your role may not deactivate lodges.")).not.toHaveLength(0);
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
   it("shows the route's own sentence for a 4xx", async () => {
     await toggleActive(() =>
       Response.json({ error: "At least one lodge must stay active." }, { status: 409 }),

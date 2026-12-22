@@ -557,7 +557,7 @@ export default function HutLeadersPage() {
         };
         // #2286 warn-and-confirm: not a failure, a question. Keep the form
         // exactly as it is and show the nights so the admin decides.
-        if (data.code === "CUSTODIAN_OVER_CAPACITY_CONFIRM_REQUIRED") {
+        if (res.status !== 403 && data.code === "CUSTODIAN_OVER_CAPACITY_CONFIRM_REQUIRED") {
           // One question on screen at a time (#2698 review L1-F4): two live
           // `role="alert"` cards is two assertive announcements, and the stale
           // one's primary button re-sends the request that just failed.
@@ -574,7 +574,7 @@ export default function HutLeadersPage() {
         }
         // #2698 ordering case: also a question, not a failure. Keep the form as
         // it is and show which nights leave the existing hold's sole occupancy.
-        if (data.code === "CUSTODIAN_OVERLAPS_WHOLE_LODGE_HOLD") {
+        if (res.status !== 403 && data.code === "CUSTODIAN_OVERLAPS_WHOLE_LODGE_HOLD") {
           // The over-capacity card is the one this replaces: the server checks
           // capacity first, so accepting it is what lets the request reach the
           // ordering question at all (#2698 review L1-F4).
@@ -667,7 +667,7 @@ export default function HutLeadersPage() {
       if (activeLodgeIdRef.current !== requestedLodgeId) return;
       if (!res.ok) {
         const data = await res.json().catch(() => null);
-        if (data?.code === "CUSTODIAN_OVER_CAPACITY_CONFIRM_REQUIRED") {
+        if (res.status !== 403 && data?.code === "CUSTODIAN_OVER_CAPACITY_CONFIRM_REQUIRED") {
           // One question on screen at a time (#2698 review L1-F4).
           setHoldAmendment(null);
           setOverCapacity({
@@ -686,7 +686,7 @@ export default function HutLeadersPage() {
           });
           return;
         }
-        if (data?.code === "CUSTODIAN_OVERLAPS_WHOLE_LODGE_HOLD") {
+        if (res.status !== 403 && data?.code === "CUSTODIAN_OVERLAPS_WHOLE_LODGE_HOLD") {
           // Dismiss the over-capacity card this one replaces (#2698 review
           // L1-F4): it was already accepted to get here, and its button would
           // re-send the request that just failed.

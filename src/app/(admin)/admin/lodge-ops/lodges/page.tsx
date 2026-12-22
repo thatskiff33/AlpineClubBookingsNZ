@@ -276,6 +276,7 @@ export default function AdminLodgesPage() {
         // they are and let the admin confirm; a confirmed retry sends force.
         if (
           !force &&
+          response.status !== 403 &&
           data?.code === "LODGE_HAS_DEPENDENCIES" &&
           data.dependencies
         ) {

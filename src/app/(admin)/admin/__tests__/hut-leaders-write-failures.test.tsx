@@ -147,6 +147,37 @@ async function releaseBed(answer: () => Response | Promise<Response>) {
   fireEvent.click(await screen.findByRole("button", { name: /release bed/i }));
 }
 
+// A confirm question is the server's answer to a request it would accept once
+// the officer agrees; a 403 refusal that carries the same code is not one.
+const FORBIDDEN_CONFIRM_SENTENCE = "Your role may not assign a custodian over capacity.";
+const forbiddenConfirmReply = (code: string) => () =>
+  Response.json(
+    {
+      error: FORBIDDEN_CONFIRM_SENTENCE,
+      code,
+      nightDetails: [{ date: "2099-07-10", occupiedBeds: 10, capacity: 8 }],
+      nights: [{ date: "2099-07-10", occupiedBeds: 10, capacity: 8 }],
+    },
+    { status: 403 },
+  );
+
+describe("hut leaders: a 403 that carries a confirm code is a refusal, not a question", () => {
+  it.each([
+    ["CUSTODIAN_OVER_CAPACITY_CONFIRM_REQUIRED", "create"],
+    ["CUSTODIAN_OVERLAPS_WHOLE_LODGE_HOLD", "create"],
+    ["CUSTODIAN_OVER_CAPACITY_CONFIRM_REQUIRED", "update"],
+    ["CUSTODIAN_OVERLAPS_WHOLE_LODGE_HOLD", "update"],
+  ] as const)("%s on a %s shows the sentence and no confirm card", async (code, save) => {
+    if (save === "create") await confirmAssignment(forbiddenConfirmReply(code));
+    else await releaseBed(forbiddenConfirmReply(code));
+
+    expect(await screen.findAllByText(FORBIDDEN_CONFIRM_SENTENCE)).not.toHaveLength(0);
+    expect(screen.queryByTestId("custodian-over-capacity-confirm")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /confirm anyway/i })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("custodian-hold-amendment-confirm")).not.toBeInTheDocument();
+  });
+});
+
 const ASSIGNMENTS_VIEW_FORBIDDEN =
   "Your admin role cannot view these assignments. Lodge view access is required. Refresh the page to see the latest permissions.";
 const UNASSIGNED_VIEW_FORBIDDEN =
