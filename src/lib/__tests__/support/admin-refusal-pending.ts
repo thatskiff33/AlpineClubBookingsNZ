@@ -12,14 +12,6 @@
  */
 export const pending: Record<string, readonly string[]> = {
   // Lodge operations
-  "src/app/(admin)/admin/lodge-ops/display/builder/display-builder.tsx": [
-    "raw: friendlySaveError(layoutJson?.error)",
-    "raw: friendlySaveError(templateJson?.error)",
-    "raw: body?.error ?? \"Could not start the preview.\"",
-  ],
-  "src/app/(admin)/admin/lodge-ops/display/preview/page.tsx": [
-    "raw: body?.error ?? \"Could not start the preview.\"",
-  ],
   "src/app/(admin)/admin/lodge-ops/display/setup/display-wizard-steps.tsx": [
     "status: current?.status === 403",
     "reason: setMessage(ADMIN_FORBIDDEN_SAVE_REASON)",

@@ -1,5 +1,6 @@
 "use client";
 
+import { saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { BackLink } from "@/components/admin/back-link";
@@ -83,8 +84,12 @@ export default function AdminDisplayPreviewPage() {
         }),
       });
       if (!response.ok) {
-        const body = (await response.json().catch(() => null)) as { error?: string } | null;
-        setError(body?.error ?? "Could not start the preview.");
+        setError(
+          saveErrorMessage(
+            await saveRefusalFromResponse(response, "Could not start the preview."),
+            "Could not start the preview.",
+          ),
+        );
         setLoading(false);
         return;
       }

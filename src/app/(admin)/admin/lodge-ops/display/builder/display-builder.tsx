@@ -78,6 +78,7 @@ import {
   setZoneOption,
   setZoneRotateSeconds,
 } from "./builder-state";
+import { saveErrorMessage, saveRefusalFromBody } from "@/hooks/use-section-edit-state";
 
 // Guided zone builder client (ADR-004 §1/§8). Composes a Layout+Template pair by
 // picking a skeleton and dropping modules into zones — no HTML by hand. DnD is
@@ -111,6 +112,21 @@ function friendlySaveError(raw: string | undefined | null): string | null {
     return "Check the board key — use lower-case letters, numbers and hyphens only (e.g. foyer-board).";
   }
   return raw ?? null;
+}
+
+/**
+ * The sentence for a refused save or preview. A worded refusal keeps its own
+ * sentence (a worded 403 included), a bare 403 reads as the shared reason, and
+ * a 5xx or unreadable reply reads as `fallback` (#5347). A reply that carries
+ * only a validation list has no sentence: the list is the message.
+ */
+function refusedMessage(
+  status: number,
+  body: { error?: string; errors?: unknown } | null,
+  fallback: string,
+): string | null {
+  if (body?.errors && !body.error) return null;
+  return friendlySaveError(saveErrorMessage(saveRefusalFromBody(status, body, fallback), fallback));
 }
 
 type PaletteItem =
@@ -327,7 +343,7 @@ export default function DisplayBuilder(props: DisplayBuilderProps) {
       if (!layoutRes.ok) {
         setErrors(layoutJson?.errors ?? []);
         setWarnings(layoutJson?.warnings ?? []);
-        setMessage(friendlySaveError(layoutJson?.error) ?? (layoutJson?.errors ? null : "Could not save the layout."));
+        setMessage(refusedMessage(layoutRes.status, layoutJson, "Could not save the layout."));
         setSaving(false);
         return;
       }
@@ -363,7 +379,7 @@ export default function DisplayBuilder(props: DisplayBuilderProps) {
       if (!templateRes.ok) {
         setErrors(templateJson?.errors ?? []);
         setWarnings((prev) => [...(layoutJson?.warnings ?? []), ...(templateJson?.warnings ?? []), ...prev]);
-        setMessage(friendlySaveError(templateJson?.error) ?? (templateJson?.errors ? null : "Could not save the template."));
+        setMessage(refusedMessage(templateRes.status, templateJson, "Could not save the template."));
         setSaving(false);
         return;
       }
@@ -409,7 +425,11 @@ export default function DisplayBuilder(props: DisplayBuilderProps) {
         // gate) — surface them exactly like a save failure, no frame is opened.
         setErrors(body?.errors ?? []);
         setWarnings(body?.warnings ?? []);
-        setMessage(body?.errors ? "Fix these before previewing:" : body?.error ?? "Could not start the preview.");
+        setMessage(
+          body?.errors
+            ? "Fix these before previewing:"
+            : refusedMessage(res.status, body, "Could not start the preview."),
+        );
         setPreviewing(false);
         return;
       }
