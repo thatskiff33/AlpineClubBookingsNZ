@@ -44,7 +44,7 @@ import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
 import { cardRefundOperationStripeKeyPrefix } from "@/lib/card-refund-stripe-key-prefix";
 import { assertGlobalLockHeld } from "@/lib/global-lock-held";
 import { readOpenRefundReservationsOnCharges } from "@/lib/member-money";
-import { OPEN_CARD_REFUND_OPERATION_WHERE, openCardRefundOwedCents, parseRefundAllocationPlan, type CardRefundOwedPaymentRow } from "@/lib/open-card-refund-owed";
+import { isOpenCardRefundOperationStatus, openCardRefundOwedCents, parseRefundAllocationPlan, type CardRefundOwedPaymentRow } from "@/lib/open-card-refund-owed";
 import { openCardRefundOwedByTransaction, openPlanlessCardRefundUnsentCents } from "@/lib/open-card-refund-owed-by-charge";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { isStripeKeyOfSenderPrefix } from "@/lib/payment-recovery-keys";
@@ -66,6 +66,22 @@ export type CardPlanHeldBack = {
 };
 
 /**
+ * The payment's cash columns and its card refund rows and recorded refunds (`netCollectedCardRefundSelect`), each row
+ * with the columns its Stripe key prefix is named from (`cardRefundOperationStripeKeyPrefix`), so the in-flight read
+ * (ALP-1054 review C-F5) leaves out an open row's own reservations on the rows this one read already holds.
+ */
+const OPEN_CARD_REFUND_DEBT_SELECT = {
+  status: true,
+  amountCents: true,
+  refundedAmountCents: true,
+  ...netCollectedCardRefundSelect,
+  recoveryOperations: {
+    ...netCollectedCardRefundSelect.recoveryOperations,
+    select: { ...netCollectedCardRefundSelect.recoveryOperations.select, bookingId: true, stripeKeyPrefix: true },
+  },
+} as const satisfies Prisma.PaymentSelect;
+
+/**
  * #4124 (`INV-PAY-118`): the card refunds the payment still OWES - a recovery
  * row's slices Stripe refused or never answered, or a refund it failed later -
  * the same figure "Refunds owed" counts (`openCardRefundOwedCents`). That money
@@ -77,12 +93,12 @@ export type CardPlanHeldBack = {
  * plan's per-charge hold-back here.
  */
 export async function readOpenCardRefundDebt(db: Pick<PrismaClient, "payment">, paymentId: string) {
-  const payment = await db.payment.findUnique({
-    where: { id: paymentId },
-    select: { status: true, amountCents: true, refundedAmountCents: true, ...netCollectedCardRefundSelect },
-  });
+  const payment = await db.payment.findUnique({ where: { id: paymentId }, select: OPEN_CARD_REFUND_DEBT_SELECT });
   return { payment, cardRefundOwedCents: payment ? openCardRefundOwedCents(payment) : 0 };
 }
+
+/** The payment row `readOpenCardRefundDebt` reads. */
+type OpenCardRefundDebtPayment = NonNullable<Awaited<ReturnType<typeof readOpenCardRefundDebt>>["payment"]>;
 
 /**
  * ALP-1054 (`INV-PAY-178`): the cents each charge's open member-money reservations hold that no open card refund row
@@ -207,21 +223,19 @@ type CardPlanHeldBackDb = Pick<Prisma.TransactionClient, "payment" | "paymentTra
   & Parameters<typeof readOpenRefundReservationsOnCharges>[0];
 
 /**
- * ALP-1054: what refunds with no open row have reserved on these charges (`unrowedReservedCentsByTransaction`), read
- * with the open card refund rows whose keys it leaves out. Under the Payment row a reservation and its release both take.
+ * ALP-1054: what refunds with no open row have reserved on these charges (`unrowedReservedCentsByTransaction`), leaving
+ * out the open card refund rows' own keys, on the rows the payment's one read already holds (`readOpenCardRefundDebt`).
+ * Under the Payment row a reservation and its release both take.
  */
 async function readUnrowedReservedCents(
   db: CardPlanHeldBackDb,
-  paymentId: string,
+  payment: OpenCardRefundDebtPayment,
   charges: readonly CardPlanCharge[],
   ownSenderKeyPrefix: string | undefined,
 ): Promise<Map<string, number>> {
   const reservations = await readOpenRefundReservationsOnCharges(db, charges.map((charge) => charge.id));
   if (reservations.length === 0) return new Map();
-  const openRows = await db.paymentRecoveryOperation.findMany({
-    where: { paymentId, ...OPEN_CARD_REFUND_OPERATION_WHERE },
-    select: { id: true, type: true, idempotencyKey: true, bookingId: true, stripeKeyPrefix: true },
-  });
+  const openRows = payment.recoveryOperations.filter((row) => isOpenCardRefundOperationStatus(row.status));
   const ownSender = ownSenderKeyPrefix === undefined ? [] : [ownSenderKeyPrefix];
   return unrowedReservedCentsByTransaction(reservations, [...openRows.map(cardRefundOperationStripeKeyPrefix), ...ownSender]);
 }
@@ -245,7 +259,7 @@ async function readCardPlanHeldBackParts(
     select: { id: true, source: true, stripePaymentIntentId: true, status: true, amountCents: true, refundedAmountCents: true, createdAt: true, insertionSeq: true },
     orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
   });
-  const inFlightByTransaction = await readUnrowedReservedCents(db, paymentId, charges, sizedOn.ownSenderKeyPrefix);
+  const inFlightByTransaction = await readUnrowedReservedCents(db, payment, charges, sizedOn.ownSenderKeyPrefix);
   return cardPlanHeldBack({ superseded, payment, charges, planningOperationId: sizedOn.planningOperationId, inFlightByTransaction });
 }
 

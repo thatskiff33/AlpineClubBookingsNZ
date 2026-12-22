@@ -168,9 +168,12 @@ export async function releaseReservationByOperator(tx: Db, context: BookingJourn
   return { bookingId, attemptKey: reservation.attemptKey, amountCents: reservation.amountCents };
 }
 
+/** ALP-1054 review (`INV-SSOT`): an open reservation, one no release answers yet. Both readers below ask it. */
+const OPEN_RESERVATION_WHERE = { release: { is: null } } as const satisfies Prisma.MemberMoneyRefundReservationWhereInput;
+
 /** Whether a Stripe key holds an open reservation, of any generation: a request made and never answered. */
 export async function isRefundReservationOpen(db: Pick<Db, "memberMoneyRefundReservation">, stripeKey: string): Promise<boolean> {
-  return (await db.memberMoneyRefundReservation.count({ where: { ...reservationGenerationsWhere(stripeKey), release: { is: null } } })) > 0;
+  return (await db.memberMoneyRefundReservation.count({ where: { ...reservationGenerationsWhere(stripeKey), ...OPEN_RESERVATION_WHERE } })) > 0;
 }
 
 /**
@@ -182,7 +185,7 @@ export async function isRefundReservationOpen(db: Pick<Db, "memberMoneyRefundRes
 export async function readOpenRefundReservationsOnCharges(db: Pick<Db, "memberMoneyRefundReservation">, paymentTransactionIds: readonly string[]):
   Promise<Array<{ stripeKey: string; paymentTransactionId: string; amountCents: number }>> {
   if (paymentTransactionIds.length === 0) return [];
-  const open = await db.memberMoneyRefundReservation.findMany({ where: { paymentTransactionId: { in: [...paymentTransactionIds] }, release: { is: null } },
+  const open = await db.memberMoneyRefundReservation.findMany({ where: { paymentTransactionId: { in: [...paymentTransactionIds] }, ...OPEN_RESERVATION_WHERE },
     select: { attemptKey: true, paymentTransactionId: true, amountCents: true }, orderBy: { attemptKey: "asc" } });
   return open.map((row) => ({ stripeKey: stripeKeyOfReservation(row.attemptKey), paymentTransactionId: row.paymentTransactionId, amountCents: row.amountCents }));
 }

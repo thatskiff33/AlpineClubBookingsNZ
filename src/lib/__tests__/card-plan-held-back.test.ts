@@ -274,9 +274,9 @@ describe("a card refund in flight with no row (ALP-1054)", () => {
 
 describe("the asking sender's own reservations (ALP-1054 review M-F1, C-F3)", () => {
   /** A database the hold-back reader reads, holding lock(1), with these open reservations on one late capture's charge. */
-  const db = (attemptKeys: Array<[string, number]>) => ({
+  const db = (attemptKeys: Array<[string, number]>, recoveryOperations: CardRefundOperationRow[] = []) => ({
     $queryRaw: async () => [{ held: true }],
-    payment: { findUnique: async () => owedPayment([], 45_000) },
+    payment: { findUnique: async () => owedPayment(recoveryOperations, 45_000) },
     paymentTransaction: { findMany: async () => [charge("txn-first", 40_000, 0), charge("txn-late", 5_000, 5)] },
     memberMoneyRefundReservation: {
       findMany: async () => attemptKeys.map(([attemptKey, amountCents]) => ({ attemptKey, paymentTransactionId: "txn-late", amountCents })),
@@ -295,5 +295,13 @@ describe("the asking sender's own reservations (ALP-1054 review M-F1, C-F3)", ()
     // Any other door counts them all, capped at what the charge still holds.
     const other = await readCardPlanHeldBack(store as never, "pay-1", { superseded });
     expect(Object.fromEntries(other.byTransaction)).toEqual({ "txn-late": 5_000 });
+  });
+
+  it("leaves out an open row's own reservation on the rows the payment's one read holds (review C-F5)", async () => {
+    // An open edit review row with nothing planned yet, its slice reserved under its own Stripe key prefix.
+    const open = { ...row({ id: "op-edit", idempotencyKey: "edit_review_t1" }), bookingId: "b1", stripeKeyPrefix: "edit_financial_review_refund_t1" };
+    const store = db([["edit_financial_review_refund_t1_txn-late_2000", 2_000], [`${own}_txn-late_1000`, 1_000]], [open]);
+    const held = await readCardPlanHeldBack(store as never, "pay-1", { superseded });
+    expect(Object.fromEntries(held.byTransaction)).toEqual({ "txn-late": 1_000 });
   });
 });

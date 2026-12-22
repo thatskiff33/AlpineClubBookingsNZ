@@ -267,11 +267,11 @@ describe("every card planner passes the superseded-capture hold-back (#4872)", {
     const source = stripComments(readFileSync(join(ROOT, "src/lib/card-plan-held-back.ts"), "utf8"));
     const parts = functionText(source, "readCardPlanHeldBackParts");
     // MUTATION: drop the reservations from the one reader and every door plans over a late-capture refund in flight.
-    expect(parts).toContain("readUnrowedReservedCents(db, paymentId, charges, sizedOn.ownSenderKeyPrefix)");
+    expect(parts).toContain("readUnrowedReservedCents(db, payment, charges, sizedOn.ownSenderKeyPrefix)");
     expect(parts).toMatch(/cardPlanHeldBack\(\{[^}]*\binFlightByTransaction\b[^}]*\}\)/);
     // An open row's own slices are what it owes already: the rule that names them is the runner's own (`INV-SSOT`).
     const unrowed = functionText(source, "readUnrowedReservedCents");
-    expect(unrowed).toContain("OPEN_CARD_REFUND_OPERATION_WHERE");
+    expect(unrowed).toContain("isOpenCardRefundOperationStatus");
     expect(unrowed).toContain("cardRefundOperationStripeKeyPrefix");
     for (const reader of ["readCardPlanHeldBack", "readCardPlanHeldBackAsAdvice", "readPlanlessRowCardPlanHeldBack"]) {
       expect(functionText(source, reader), `${reader} reads its parts somewhere else`).toContain("readCardPlanHeldBackParts(");
