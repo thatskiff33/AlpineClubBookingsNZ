@@ -85,6 +85,8 @@ import { reconcileBedAllocationsForBookingWithGlobalLockHeld } from "./bed-alloc
 import { bookingOwner } from "@/lib/booking-owner";
 import { cancelRefundableBaseCents, hasCapturedPayment } from "@/lib/booking-payment-state";
 import { openNonCancellationHandBackCents } from "@/lib/edit-refund-hand-back";
+import { readCardPlanHeldBack, readRefundedAfterCardPlanHeldBack } from "@/lib/card-plan-held-back";
+import { cancelCashHeldBackCents } from "@/lib/paid-cancellation-money";
 import { postGroupCancelChildLedgerLines, postGroupSettlementRefundLedgerLine } from "@/lib/booking-ledger-group-settlement-sync";
 import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { formatCents } from "@/lib/utils";
@@ -400,17 +402,27 @@ export async function settleGroupBookingOnOrganiserCancel(
      * payment is the locked re-read (their cash may have landed since the
      * load), and an uncollected change fee is not kept out of it (N4).
      */
-    const planChildRefund = async (child: (typeof children)[number], db: Prisma.TransactionClient | typeof prisma, extras?: OrganiserExtraState) => {
+    const planChildRefund = async (child: (typeof children)[number], { tx, extras }: { tx?: Prisma.TransactionClient; extras?: OrganiserExtraState } = {}) => {
       // What remains of the child's payment, less its change fee (`INV-PAY-018`).
       if (child.status !== BookingStatus.PAID || !child.payment) return null;
+      const db = tx ?? prisma;
       const payment = extras ? await db.payment.findUniqueOrThrow({ where: { id: child.payment.id } }) : child.payment;
       if (!hasCapturedPayment(payment)) return null;
+      // ALP-1060 (`INV-PAY-117`, `INV-PAY-150`): planned under `lock(1)` (`tx`), the cash the payment's card plan
+      // leaves alone is not this cancel's either, as a single cancel nets it (`cancelCashHeldBackCents`). One reading;
+      // the refunded total is re-read after it (`readRefundedAfterCardPlanHeldBack`): a child without extras was read
+      // before the fence, without its Payment row, so a refund recorded since is counted twice, never missed. The plan
+      // made without `lock(1)` (no child with extras) cannot assert it and reads none.
+      const heldBack = tx ? await readCardPlanHeldBack(tx, payment.id) : null;
+      const refundedAfterCents = tx ? await readRefundedAfterCardPlanHeldBack(tx, payment.id) : null;
       const basisCents = cancelRefundableBaseCents({
         ...payment,
+        refundedAmountCents: Math.max(payment.refundedAmountCents, refundedAfterCents ?? 0),
         ...(extras ? { changeFeeCents: effectiveOrganiserPaidChangeFeeCents(payment.changeFeeCents, extras) } : {}),
         // #3827 (`INV-PAY-117`): cash an earlier edit or refund request already
         // promised back by hand is not refunded a second time here.
-        openNonCancellationHandBackCents: await openNonCancellationHandBackCents(db, payment.id),
+        openNonCancellationHandBackCents:
+          (await openNonCancellationHandBackCents(db, payment.id)) + (heldBack ? cancelCashHeldBackCents(heldBack, { organiserCard: false }) : 0),
         finalPriceCents: child.finalPriceCents,
       });
       return { basisCents, ...calculateRefundAmount(basisCents, days, policy, "card") };
@@ -427,7 +439,7 @@ export async function settleGroupBookingOnOrganiserCancel(
           const withExtras = bankChildrenWithExtras.has(child.id) && child.payment !== null;
           if (withExtras) await lockPaymentForRefundedTotal(tx, child.payment!.id);
           const extras = withExtras ? await readOrganiserExtraState(tx, child.id) : undefined;
-          const refund = await planChildRefund(child, tx, extras);
+          const refund = await planChildRefund(child, { tx, extras });
           if (!refund) continue;
           if (refund.refundAmountCents > 0) planned.set(child.id, refund.refundAmountCents);
           if (withExtras) {
@@ -440,7 +452,7 @@ export async function settleGroupBookingOnOrganiserCancel(
       }, LOCK1_HOLDER_TRANSACTION_BUDGET);
     } else {
       for (const child of children) {
-        const refund = await planChildRefund(child, prisma);
+        const refund = await planChildRefund(child);
         if (refund && refund.refundAmountCents > 0) refundByChildId.set(child.id, refund.refundAmountCents);
       }
       // Persist the plan BEFORE the flip so a crash anywhere downstream re-drives
