@@ -802,6 +802,23 @@ describe("#3791's review closures: a line is judged by what the member was credi
     }
   });
 
+  // ALP-1059: a review completed before #3170 stored no direction and could
+  // only owe the member (`settlementRefundedMember`), so the census reads it
+  // as the back-post and the cash reader do: a refund.
+  it("MUTATION (ALP-1059): a no-direction review's give-back line is judged as a refund's, never as a share that gives nothing back", () => {
+    const legacy = (subject: BookingLedgerCensusRow) => ({ ...subject, tasks: subject.tasks.map((each) => ({ ...each, settlementDirection: null })) });
+    expect(findings(legacy(covered()))).toEqual([]);
+    expect(findings(legacy(covered(4_999)))).toHaveLength(1);
+  });
+
+  it("MUTATION (ALP-1059): after a cancellation a no-direction review's stand-in must be made like a refund's", () => {
+    const legacyTask = { ...task, settlementDirection: null };
+    const cancelled = (lineCents: number, rows: BookingLedgerCensusRow["credits"]) =>
+      row({ lines: new Ledger().post([share(lineCents)], LATER).lines, credits: rows, tasks: [legacyTask], booking: { id: B, status: "CANCELLED", deletedAt: null, organiserSettled: false, finalPriceCents: 19_000 } });
+    expect(findings(cancelled(2_500, [giveBack(2_500)]))).toEqual([]);
+    expect(findings(cancelled(2_500, []))).toEqual(["SOURCE_DRIFT:line-1"]);
+  });
+
   it("#3835 (#3907): on a captured payment the task's own refund - its card debt or its hand-back - makes the stand-in with any give-back, and only that bears out a smaller hand-back", () => {
     const debt = (cents: number, taskId = TASK) => ({ type: "REFUND_BOOKING_MODIFICATION" as const, status: "PENDING" as const, attempts: 0, nextRetryAt: LATER, amountCents: cents, idempotencyKey: buildEditFinancialReviewRefundRecoveryIdempotencyKey(taskId), paymentId: "pay-3583", paymentIntentId: "pi-3583" });
     const handBack = (cents: number, taskId = TASK) =>
@@ -1438,6 +1455,15 @@ describe("a cancellation's restore is recognised by the one restore test, marked
     const lateCash = credit("late-cash", "CANCELLATION_REFUND", 500, { description: `Internet Banking payment credit for booking ${B}` });
     const defects = cancelledOwedComponents({ ...subject, credits: [...subject.credits, lateCash] })[0]!.filter((component) => component.name === "KNOWN_DEFECT_HISTORY" && component.cents !== 0);
     expect(defects).toEqual([{ name: "KNOWN_DEFECT_HISTORY", cents: 8_000, detail: "#3792" }]);
+  });
+
+  it("MUTATION (ALP-1059): #3791's minted share is matched on a review completed before #3170 with no direction", () => {
+    const subject = defect3791();
+    const legacy = { ...subject, tasks: subject.tasks.map((each) => ({ ...each, settlementDirection: null })) };
+    const defects = (candidate: BookingLedgerCensusRow) =>
+      cancelledOwedComponents(candidate)[0]!.filter((component) => component.name === "KNOWN_DEFECT_HISTORY" && component.cents !== 0);
+    expect(defects(legacy)).toEqual(defects(subject));
+    expect(defects(legacy)).toEqual([{ name: "KNOWN_DEFECT_HISTORY", cents: -5_000, detail: "#3791" }]);
   });
 
   /** `defect3791`'s restore line, read against its restore row (`c3`) rewritten. */

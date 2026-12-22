@@ -32,6 +32,7 @@ import { internetBankingSettlementEvidence, type InternetBankingSettlementEviden
 import { isCancellationCreditRestoreOf, isCancellationCreditRestoreRow, isCreditAppliedToBooking, isCreditIssuedFromBooking } from "@/lib/member-credit-booking-rows";
 import { isGroupOrganiserHandBackTask } from "@/lib/group-organiser-hand-back-rules";
 import { isLateCaptureHandBackTask } from "@/lib/late-capture-hand-back-task";
+import { editReviewRefundedMember } from "@/lib/manual-refund-hand-back-route";
 import { isCancelCardShortfallTask, isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
 import { cardRefundOperationUnmadeCents } from "@/lib/open-card-refund-owed";
 import { isPaymentRecoveryOperationInFlight } from "@/lib/payment-recovery-constants";
@@ -638,7 +639,7 @@ function knownDefectHistory(row: BookingLedgerCensusRow): ResidualComponent[] {
   // the cancellation's restore — at any tier — paid it again. owed = +the share.
   const mints = row.credits.filter((credit) => credit.type === "BOOKING_MODIFICATION_REFUND" && credit.sourceBookingId === bookingId);
   const refundShares = row.tasks
-    .filter((task) => task.kind === "EDIT_FINANCIAL_REVIEW" && task.status === "COMPLETED" && task.settlementDirection === "REFUND_TO_MEMBER")
+    .filter(editReviewRefundedMember)
     .map((task) => task.amountCents ?? 0);
   const everyMintIsAShare =
     mints.length > 0 &&

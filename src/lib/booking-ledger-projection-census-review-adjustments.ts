@@ -37,6 +37,7 @@ import { liveLines } from "@/lib/booking-ledger-modification-posting";
 import { isAgreedGiveBackKey } from "@/lib/booking-ledger-posting-keys";
 import type { BookingLedgerCensusRow, CensusLedgerLine } from "@/lib/booking-ledger-projection-census-row";
 import { editReviewSettlementSign, isEditReviewHandBackLine } from "@/lib/edit-financial-review-charge-shape";
+import { settlementRefundedMember } from "@/lib/manual-refund-hand-back-route";
 import { buildEditFinancialReviewRefundRecoveryIdempotencyKey } from "@/lib/payment-recovery-keys";
 
 export type ReviewAdjustmentEvidence = {
@@ -288,7 +289,7 @@ function readReviewAdjustmentEvidence(row: BookingLedgerCensusRow): ReviewAdjust
     tasksWithGiveBackLine.add(task.id);
     const repriced = repricedAwayCents(row, task.id);
     const givenBack = repriced - line.amountCents;
-    if (task.settlementDirection !== "REFUND_TO_MEMBER" || line.amountCents >= 0) {
+    if (!settlementRefundedMember(task) || line.amountCents >= 0) {
       drift.set(line.id, `an agreed give-back of ${line.amountCents} on a share that gives nothing back`);
     } else if (givenBack > (task.amountCents ?? 0)) {
       drift.set(line.id, `an agreed give-back of ${line.amountCents} after a ${repriced} re-price is more than the ${task.amountCents ?? 0} share`);
@@ -335,7 +336,7 @@ function readReviewAdjustmentEvidence(row: BookingLedgerCensusRow): ReviewAdjust
   const refundStandIns = cancelled
     ? standIns.flatMap((line) => {
         const task = tasks.get(line.anchorId);
-        if (task?.settlementDirection !== "REFUND_TO_MEMBER" || line.amountCents >= 0) return [];
+        if (!task || !settlementRefundedMember(task) || line.amountCents >= 0) return [];
         // A task's own refund is used once: by its first live stand-in.
         const first = !ownRefunds.has(task.id);
         if (first) ownRefunds.set(task.id, ownRefundOf(row, task.id));
