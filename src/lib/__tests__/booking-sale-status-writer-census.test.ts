@@ -42,7 +42,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { RELEASE_ADMIN_CAPACITY_HOLD_UPDATE, RELEASE_WHOLE_LODGE_HOLD_UPDATE } from "@/lib/booking-status";
 import { compareOrdinal } from "@/lib/ordinal-order";
-import { callsInOwnBody, delegateCallsInOwnBody, enclosingFunction } from "./support/function-scope";
+import { callsInOwnBody, delegateCallsInOwnBody, enclosingFunction, isDelegateCall } from "./support/function-scope";
 import { productionSourceFiles } from "./support/prisma-delegate-read-scan";
 import { type SingleFileProgram, singleFileProgram } from "./support/single-file-program";
 import { stripComments } from "./support/strip-comments";
@@ -543,6 +543,45 @@ function census(): {
   };
 }
 
+/**
+ * ALP-1039: COMPLETED IS REACHED ONLY FROM PAID, so a finished stay has the
+ * Payment row its PAID write gave it. Every booking write whose payload sets a
+ * literal COMPLETED status must guard its `where` on a literal PAID status.
+ * Computed statuses are the census above's: each listed site was reviewed, and
+ * none reaches COMPLETED.
+ */
+function completedWrites(text: string, file: string): { place: string; guardedOnPaid: boolean }[] {
+  const { source } = bind(text, file);
+  const found: { place: string; guardedOnPaid: boolean }[] = [];
+  const statusOf = (object: ts.Expression | undefined): string | null => {
+    const value = object ? unwrap(object) : undefined;
+    if (!value || !ts.isObjectLiteralExpression(value)) return null;
+    for (const property of value.properties) {
+      if (ts.isPropertyAssignment(property) && !ts.isComputedPropertyName(property.name)
+        && property.name.getText(source).replace(/^["']|["']$/g, "") === "status") return literalStatus(property.initializer);
+    }
+    return null;
+  };
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && isDelegateCall(node, "booking", [...WRITE_METHODS])) {
+      const [argument] = node.arguments;
+      const args = argument ? unwrap(argument) : undefined;
+      if (args && ts.isObjectLiteralExpression(args)) {
+        const property = (name: string) => {
+          const match = args.properties.find((entry) => ts.isPropertyAssignment(entry) && entry.name.getText(source) === name);
+          return match && ts.isPropertyAssignment(match) ? match.initializer : undefined;
+        };
+        if ([property("data"), property("create"), property("update")].some((payload) => statusOf(payload) === "COMPLETED")) {
+          found.push({ place: placeOf(file, node), guardedOnPaid: statusOf(property("where")) === "PAID" });
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return found;
+}
+
 /** The status values a site's value names: `PAID`, or the `{…}` set of a computed, payload or spread site. */
 const siteValueStatuses = (value: string): string[] => {
   const set = /\{([^}]*)\}$/.exec(value);
@@ -586,6 +625,19 @@ describe("every booking PAID/CANCELLED writer is classified (#4628)", () => {
       paidReachingEntries().reduce((sum, site) => sum + Number(site.split("|").at(-1)), 0),
     );
   });
+
+  it("reaches COMPLETED only through a write guarded on PAID (ALP-1039)", () => {
+    const writes = scanned.flatMap((file) => {
+      const text = readFileSync(join(ROOT, file), "utf8");
+      return /\bCOMPLETED\b/.test(text) && /\bbooking\b/.test(text) ? completedWrites(text, file) : [];
+    });
+    expect(writes.map(({ place }) => place.replace(/:\d+$/, "")), "the booking writers that set COMPLETED").toEqual(["src/lib/cron-complete-bookings.ts"]);
+    expect(writes.filter(({ guardedOnPaid }) => !guardedOnPaid), "a COMPLETED write not guarded on a PAID status").toEqual([]);
+    // Fixture proof: an unguarded write is named; a guarded one is not; a chore's COMPLETED is not a booking's.
+    expect(completedWrites("await tx.booking.updateMany({ where: { id }, data: { status: BookingStatus.COMPLETED } });", "f.ts")).toEqual([{ place: "f.ts:1", guardedOnPaid: false }]);
+    expect(completedWrites("await tx.booking.updateMany({ where: { id, status: BookingStatus.PAID }, data: { status: BookingStatus.COMPLETED } });", "f.ts")).toEqual([{ place: "f.ts:1", guardedOnPaid: true }]);
+    expect(completedWrites('await tx.choreAssignment.update({ where: { id }, data: { status: "COMPLETED" } });', "f.ts")).toEqual([]);
+  }, CENSUS_TIMEOUT_MS);
 
   it.each(Object.entries(PAYMENT_ROW_HELPERS))("%s writes the Payment row itself (ALP-1039)", (name, { file, call }) => {
     const text = readFileSync(join(ROOT, file), "utf8");
