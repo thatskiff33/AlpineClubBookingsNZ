@@ -34,6 +34,7 @@ import {
   type BookingEventType,
   type PaymentStatus,
 } from "@prisma/client";
+import type { CancellationEventSnapshot } from "@/lib/booking-events";
 import { isManualSettlementMarkerEvent } from "@/lib/manual-settlement-reversal-event";
 import { storedShortBookingId } from "@/lib/booking-reference";
 import {
@@ -283,6 +284,9 @@ export function classifyCaptureOnCancelledBooking(
   return captureRefundState(capture).anyRefunded ? "already_refunded" : "late_capture";
 }
 
+/** The capacity race, as its writer spells it (`CancellationEventSnapshot`): the type keeps the two the same. */
+const CAPACITY_RACE_CANCELLED_BECAUSE: NonNullable<CancellationEventSnapshot["cancelledBecause"]> = "capacity_race";
+
 /**
  * ALP-1051 (`INV-PAY-178`): the intent a capacity race's decision covers, or null. The race plans its
  * refund on the capture it just took and no other (ALP-1047), and its snapshot keeps nothing (`retainedAmountCents`
@@ -292,8 +296,9 @@ export function classifyCaptureOnCancelledBooking(
  */
 export function capacityRaceDecidedIntentId(snapshot: unknown): string | null {
   if (snapshot === null || typeof snapshot !== "object") return null;
-  const s = snapshot as Record<string, unknown>;
-  return s.cancelledBecause === "capacity_race" && typeof s.paymentIntentId === "string" ? s.paymentIntentId : null;
+  // The writer's keys and literal, by type (`markBookingPaymentSucceeded`'s snapshot `satisfies` the same interface).
+  const s = snapshot as { [K in keyof Pick<CancellationEventSnapshot, "cancelledBecause" | "paymentIntentId">]?: unknown };
+  return s.cancelledBecause === CAPACITY_RACE_CANCELLED_BECAUSE && typeof s.paymentIntentId === "string" ? s.paymentIntentId : null;
 }
 
 /** The evidence that decides ONE capture: a capacity race's decision only for its own intent. */
