@@ -42,7 +42,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { RELEASE_ADMIN_CAPACITY_HOLD_UPDATE, RELEASE_WHOLE_LODGE_HOLD_UPDATE } from "@/lib/booking-status";
 import { compareOrdinal } from "@/lib/ordinal-order";
-import { callsInOwnBody, delegateCallsInOwnBody, enclosingFunction, isDelegateCall } from "./support/function-scope";
+import { callsInOwnBody, delegateCallsInOwnBody, enclosingFunction } from "./support/function-scope";
 import { productionSourceFiles } from "./support/prisma-delegate-read-scan";
 import { type SingleFileProgram, singleFileProgram } from "./support/single-file-program";
 import { stripComments } from "./support/strip-comments";
@@ -549,15 +549,16 @@ function census(): {
 
 /**
  * ALP-1039: COMPLETED IS REACHED ONLY FROM PAID, so a finished stay has the
- * Payment row its PAID write gave it. Every booking write whose payload sets a
- * literal COMPLETED status must guard its `where` on a literal PAID status.
- * Computed statuses are the census above's: each listed site was reviewed, and
- * none reaches COMPLETED.
+ * Payment row its PAID write gave it. Every booking write whose payload can set
+ * COMPLETED (a literal, or a computed, shorthand or spread status the census's
+ * own value resolution reads as COMPLETED) must guard its `where` on a literal
+ * PAID status. A status the scan cannot read (`?`) is the census above's
+ * listed, reviewed site.
  */
 function completedWrites(text: string, file: string): { place: string; guardedOnPaid: boolean }[] {
-  const { source } = bind(text, file);
+  const { source, checker } = bind(text, file);
   const found: { place: string; guardedOnPaid: boolean }[] = [];
-  const statusOf = (object: ts.Expression | undefined): string | null => {
+  const literalWhereStatus = (object: ts.Expression | undefined): string | null => {
     const value = object ? unwrap(object) : undefined;
     if (!value || !ts.isObjectLiteralExpression(value)) return null;
     for (const property of value.properties) {
@@ -567,17 +568,21 @@ function completedWrites(text: string, file: string): { place: string; guardedOn
     return null;
   };
   const visit = (node: ts.Node): void => {
-    if (ts.isCallExpression(node) && isDelegateCall(node, "booking", [...WRITE_METHODS])) {
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && WRITE_METHODS.has(node.expression.name.text)) {
+      const delegate = unwrap(node.expression.expression);
+      const isBooking = (ts.isPropertyAccessExpression(delegate) && delegate.name.text === "booking")
+        || (ts.isElementAccessExpression(delegate) && ts.isStringLiteralLike(delegate.argumentExpression) && delegate.argumentExpression.text === "booking");
       const [argument] = node.arguments;
-      const args = argument ? unwrap(argument) : undefined;
+      const args = isBooking && argument ? unwrap(argument) : undefined;
       if (args && ts.isObjectLiteralExpression(args)) {
         const property = (name: string) => {
           const match = args.properties.find((entry) => ts.isPropertyAssignment(entry) && entry.name.getText(source) === name);
           return match && ts.isPropertyAssignment(match) ? match.initializer : undefined;
         };
-        if ([property("data"), property("create"), property("update")].some((payload) => statusOf(payload) === "COMPLETED")) {
-          found.push({ place: placeOf(file, node), guardedOnPaid: statusOf(property("where")) === "PAID" });
-        }
+        const scanned = { source, checker, site: node };
+        const reachesCompleted = [property("data"), property("create"), property("update")]
+          .some((payload) => payload !== undefined && objectStatusValues(payload, scanned, 0).includes("COMPLETED"));
+        if (reachesCompleted) found.push({ place: placeOf(file, node), guardedOnPaid: literalWhereStatus(property("where")) === "PAID" });
       }
     }
     ts.forEachChild(node, visit);
@@ -596,7 +601,9 @@ const siteValueStatuses = (value: string): string[] => {
  * REVIEWED entries that can make a booking PAID, whatever their kind: any whose
  * value names PAID (so a PAID writer classified NOT_A_SALE is still held to its
  * row), and any POSTS entry that is not a cancellation, a confirmation whose
- * computed status the scan cannot read (`{?}`).
+ * computed status the scan cannot read (`{?}`). An unreadable (`?`) site
+ * classified NO_SALE_STATUS is excluded on review alone: each was read and
+ * never newly reaches PAID, so a new one needs the same reading.
  */
 const paidReachingEntries = () =>
   Object.entries(REVIEWED)
@@ -641,6 +648,10 @@ describe("every booking PAID/CANCELLED writer is classified (#4628)", () => {
     expect(completedWrites("await tx.booking.updateMany({ where: { id }, data: { status: BookingStatus.COMPLETED } });", "f.ts")).toEqual([{ place: "f.ts:1", guardedOnPaid: false }]);
     expect(completedWrites("await tx.booking.updateMany({ where: { id, status: BookingStatus.PAID }, data: { status: BookingStatus.COMPLETED } });", "f.ts")).toEqual([{ place: "f.ts:1", guardedOnPaid: true }]);
     expect(completedWrites('await tx.choreAssignment.update({ where: { id }, data: { status: "COMPLETED" } });', "f.ts")).toEqual([]);
+    // A computed, shorthand or spread COMPLETED, and a bracketed delegate, are read too.
+    expect(completedWrites("const next = BookingStatus.COMPLETED;\nawait tx.booking.update({ where: { id }, data: { status: next } });", "f.ts")).toEqual([{ place: "f.ts:2", guardedOnPaid: false }]);
+    expect(completedWrites("const status = BookingStatus.COMPLETED;\nawait tx.booking.update({ where: { id }, data: { status } });", "f.ts")).toEqual([{ place: "f.ts:2", guardedOnPaid: false }]);
+    expect(completedWrites("const done = { status: BookingStatus.COMPLETED };\nawait tx[\"booking\"].update({ where: { id }, data: { ...done } });", "f.ts")).toEqual([{ place: "f.ts:2", guardedOnPaid: false }]);
   }, CENSUS_TIMEOUT_MS);
 
   it.each(Object.entries(PAYMENT_ROW_HELPERS))("%s writes the Payment row itself (ALP-1039)", (name, { file, call }) => {

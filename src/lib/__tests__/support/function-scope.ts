@@ -51,6 +51,6 @@ export function delegateCallsInOwnBody(scope: ts.Node, model: string, method: st
 export function isDelegateCall(call: ts.CallExpression, model: string, methods: readonly string[]): boolean {
   if (!ts.isPropertyAccessExpression(call.expression) || !methods.includes(call.expression.name.text)) return false;
   let receiver: ts.Expression = call.expression.expression;
-  while (ts.isParenthesizedExpression(receiver) || ts.isNonNullExpression(receiver) || ts.isAsExpression(receiver)) receiver = receiver.expression;
+  while (ts.isParenthesizedExpression(receiver) || ts.isNonNullExpression(receiver) || ts.isAsExpression(receiver) || ts.isSatisfiesExpression(receiver)) receiver = receiver.expression;
   return ts.isPropertyAccessExpression(receiver) && receiver.name.text === model;
 }
