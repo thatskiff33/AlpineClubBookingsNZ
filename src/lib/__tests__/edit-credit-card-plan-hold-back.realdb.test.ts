@@ -164,6 +164,34 @@ async function creditTheReduction(bookingId: string, paymentId: string, modifica
     await expectBothRecorded(booking);
   }, 300_000);
 
+  // ALP-1056 review (F1): an edit review's account credit past the free cash is refused in the completion's own
+  // transaction, and the refusal, read there under the same locks (`accountCreditWriteRefusal`), names the open card
+  // refund row that owes the cash, not "more than was ever captured". $450.00 asked; $400.00 is free.
+  // MUTATION: hand `settlementWriteRefusal` no owed figure and the officer reads "more than was ever captured".
+  it("a review's account credit past the free cash is refused naming the open card refund, and nothing is written", async () => {
+    const { accountCreditWriteRefusal, REVIEW_CREDIT_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE } = await import("@/lib/manual-refund-task-settlement-refusal");
+    const { createBookingModificationCredit } = await import("@/lib/member-credit");
+    const { resolveBookingMoneyPostingContext } = await import("@/lib/member-money/doors");
+    const journal = await resolveBookingMoneyPostingContext();
+    const booking = await whileAppealRefundHeld(async ({ bookingId, paymentId, primaryId, changeId }) => {
+      const modificationId = `${bookingId}-review-mod`;
+      await prisma.bookingModification.create({ data: { id: modificationId, bookingId, memberId: NAMES.officerId, modificationType: "BATCH_MODIFY", previousData: {}, newData: {} } });
+      const refusal = await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+        try {
+          await createBookingModificationCredit(NAMES.memberId, 45_000, bookingId, modificationId, undefined, tx, paymentId, journal);
+        } catch (error) {
+          throw await accountCreditWriteRefusal(tx, error, paymentId);
+        }
+      }).then(() => null, (error: unknown) => error);
+      expect(refusal).toMatchObject({ status: 409, message: REVIEW_CREDIT_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE });
+      expect(await refundedByCharge(paymentId)).toEqual({ [primaryId]: 0, [changeId]: 0 });
+      expect(await prisma.memberCredit.count({ where: { sourceBookingId: bookingId } })).toBe(0);
+    });
+    expect(await refundedByCharge(booking.paymentId)).toEqual({ [booking.primaryId]: 0, [booking.changeId]: APPEAL_CENTS });
+    expect(await refundsOwed(booking.bookingId)).toBe(0);
+  }, 300_000);
+
   it("the credit's allocation refuses without lock(1), and nothing is written", async () => {
     const { bookingId, paymentId, primaryId, changeId } = await bookingWithChangeCharge();
     const { GlobalLockNotHeldError } = await import("@/lib/global-lock-held");

@@ -80,12 +80,19 @@ export const CARD_SHORTFALL_CHECK_NOTHING_TO_ALLOCATE_MESSAGE =
   "The payment's records show nothing left to refund for this - it may already have gone back. Check Stripe and the bank: once you have confirmed the card refund reached the member, dismiss this task with a note saying how. If it really is owed, take it to the treasurer before paying anything: the app cannot record it.";
 
 /**
+ * ALP-1056: the cause and the wait every refusal over cash an open card refund row still owes names
+ * (`readCardPlanHeldBack`): this part's and an edit review's account credit's (`settlementWriteRefusal`). One wording.
+ */
+export const OWED_TO_ANOTHER_CARD_REFUND_CAUSE = "Another card refund on this payment has not finished, and it owes the money this task would pay.";
+export const AFTER_THAT_CARD_REFUND = "once that refund has gone through (if it has stopped retrying, close it on the Stuck States page first)";
+
+/**
  * ALP-1033 (`INV-PAY-129`): a member cancel's part that does not fit while open card refund rows still owe cash on
  * the payment (`readCardPlanHeldBack`): the cancel's plan left that cash alone, and so does paying the part. What
  * is left once those rows finish decides it, so the sentence promises neither a payment nor a dismissal.
  */
 export const CARD_SHORTFALL_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE =
-  "Another card refund on this payment has not finished, and it owes the money this task would pay. Mark this again once that refund has gone through (if it has stopped retrying, close it on the Stuck States page first): the app will then pay what is left for this task, or say that nothing is left and how to close it.";
+  `${OWED_TO_ANOTHER_CARD_REFUND_CAUSE} Mark this again ${AFTER_THAT_CARD_REFUND}: the app will then pay what is left for this task, or say that nothing is left and how to close it.`;
 
 /**
  * #4154 review (M10): a capacity race's card refund that failed. Never "close

@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { CardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { matchesWhere } from "./support/prisma-where";
 
@@ -93,8 +94,7 @@ vi.mock("@/lib/booking-ledger-credit-sync", () => ({
 }));
 
 const mockApplyLocalRefundAllocation = vi.fn();
-type HeldBack = { superseded: { byTransaction: Map<string, number>; totalCents: number }; byTransaction: Map<string, number>; owedHeldCents: number };
-const mockReadCardPlanHeldBack = vi.fn<(...args: unknown[]) => Promise<HeldBack>>(async () => ({ superseded: { byTransaction: new Map(), totalCents: 0 }, byTransaction: new Map(), owedHeldCents: 0 }));
+const mockReadCardPlanHeldBack = vi.fn<(...args: unknown[]) => Promise<CardPlanHeldBack>>(async () => ({ superseded: { byTransaction: new Map(), totalCents: 0 }, byTransaction: new Map(), owedHeldCents: 0 }));
 const mockStartXeroSyncOperation = vi.fn();
 const mockKickQueuedXeroOutbox = vi.fn().mockResolvedValue(null);
 const mockRepairLegacyAppliedCreditNoteAllocationsForBooking = vi.fn();

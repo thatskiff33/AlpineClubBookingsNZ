@@ -9387,7 +9387,9 @@ The writer re-enters the member key, then takes the Payment row, then reads:
 global, lodge, member, Payment row (`INV-LOCK-002`). The doors' credit is written
 before their own card refund row (`reserveModificationRefundDebts`), so the edit
 never holds back its own refund. A review credit larger than the cash past the
-hold-back is refused and rolls back, the task left OPEN. No new key, order,
+hold-back is refused and rolls back, the task left OPEN; its refusal re-reads the
+hold-back in the same transaction, under the locks the writer took
+(`accountCreditWriteRefusal`), to name the refund holding the cash. No new key, order,
 participant or provider call (`INV-LOCK-003`: no site to register). Proven by
 `member-credit.test.ts` and `edit-credit-card-plan-hold-back.realdb.test.ts`.
 
