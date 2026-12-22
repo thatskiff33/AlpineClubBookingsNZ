@@ -142,7 +142,6 @@ export function AnthropicApiKeyCard({
     }
   }, [clearSaveFailure, failSave, router, slot, value]);
 
-  
   return (
     <Card>
       <CardHeader>
