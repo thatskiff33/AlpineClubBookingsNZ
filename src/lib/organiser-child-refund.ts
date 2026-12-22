@@ -50,11 +50,11 @@ import {
   getRemainingRefundableCents,
   hasCapturedPayment,
 } from "@/lib/booking-payment-state";
-import { openNonCancellationHandBackCents, refundAppealHandedBackParts, type RefundAppealHandedBack } from "@/lib/edit-refund-hand-back";
+import { refundAppealHandedBackParts, type RefundAppealHandedBack } from "@/lib/edit-refund-hand-back";
 import { organiserHasPaidSettlement, paidByOrganiserCard } from "@/lib/group-organiser-paid";
 import { calculateRefundAmount, type CancellationRule } from "@/lib/cancellation";
 import { readCardPlanHeldBack } from "@/lib/card-plan-held-back";
-import { cancelCashHeldBackCents } from "@/lib/paid-cancellation-money";
+import { cancelNotOwnedCents } from "@/lib/paid-cancellation-money";
 import logger from "@/lib/logger";
 import {
   buildOrganiserChildAppealRefundKey,
@@ -482,24 +482,15 @@ export async function planOrganiserCancelChildRefunds({
     const plan = new Map<string, number>();
     for (const child of children) {
       const payment = child.payment;
-      if (
-        child.status !== BookingStatus.PAID ||
-        !payment ||
-        payment.source !== PaymentSource.STRIPE ||
-        !hasCapturedPayment(payment)
-      ) {
-        continue;
-      }
-      // ALP-1060 (`INV-PAY-117`, `INV-PAY-150`): what the card plan leaves alone, read once under this lock(1) and
-      // BEFORE the committed refunds, so a refund recorded in between is counted twice, never missed. As a joiner's
-      // own cancel nets it (`cancelCashHeldBackCents`), the superseded hold-back alone: the committed refunds below
-      // already count every child refund owed.
-      const heldBackCents = cancelCashHeldBackCents(await readCardPlanHeldBack(tx, payment.id), { organiserCard: true });
+      if (child.status !== BookingStatus.PAID || !payment || payment.source !== PaymentSource.STRIPE || !hasCapturedPayment(payment)) continue;
+      // ALP-1060 (`INV-PAY-150`): the hold-back, read BEFORE the committed refunds (one counted twice, never missed).
+      const heldBack = await readCardPlanHeldBack(tx, payment.id);
       const baseCents = cancelRefundableBaseCents({
         amountCents: payment.amountCents,
         refundedAmountCents: await organiserChildCommittedRefundCents(tx, payment, combined.stripePaymentIntentId),
-        // #3827 (`INV-PAY-117`): cash already promised back by hand is not refunded twice.
-        openNonCancellationHandBackCents: (await openNonCancellationHandBackCents(tx, payment.id)) + heldBackCents,
+        // #3827, ALP-1060 (`INV-PAY-117`): cash promised back by hand or held back by the card plan is not refunded
+        // twice; the superseded hold-back alone (`organiserCard`), as the committed refunds count every child refund.
+        openNonCancellationHandBackCents: await cancelNotOwnedCents(tx, payment.id, heldBack, { organiserCard: true }),
         finalPriceCents: child.finalPriceCents,
         changeFeeCents: payment.changeFeeCents,
       });

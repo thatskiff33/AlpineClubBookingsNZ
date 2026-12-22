@@ -1967,7 +1967,7 @@ describe("ALP-1060: the organiser's Internet Banking plan, frozen under lock(1),
     });
   }
 
-  // MUTATION: drop the hold-back from the base in `planChildRefund` (`group-cancel.ts`) and the plan sizes on all
+  // MUTATION: drop the hold-back from the base in `planGroupCancelChildRefund` (`group-cancel.ts`) and the plan sizes on all
   // $45 (4500); net the superseded part alone (`organiserCard: true`) and it sizes on 4000. Both fail here.
   it("nets the superseded capture's hold-back and the card refund owed, read once under the lock, from the refundable base", async () => {
     bankGroupWithExtras();
@@ -1996,7 +1996,8 @@ describe("ALP-1060: the organiser's Internet Banking plan, frozen under lock(1),
     expect(mocks.calculateRefundAmount).toHaveBeenCalledWith(2300, 30, [], "card");
   });
 
-  it("the plan made without lock(1) (no child with extras) reads no hold-back, which it could not assert", async () => {
+  /** A paid Internet Banking group of one $45 place with no extra invoice. */
+  function bankGroupWithoutExtras() {
     mocks.groupBookingFindUnique.mockResolvedValue({
       id: GROUP_ID,
       paymentMode: GroupBookingPaymentMode.ORGANISER_PAYS,
@@ -2005,10 +2006,30 @@ describe("ALP-1060: the organiser's Internet Banking plan, frozen under lock(1),
     mocks.bookingFindMany.mockResolvedValue([
       child({ id: "child-1", status: BookingStatus.PAID, finalPriceCents: 4500, payment: { id: "pay-1", amountCents: 4500, refundedAmountCents: 0, changeFeeCents: 0, status: PaymentStatus.SUCCEEDED } }),
     ]);
+  }
+
+  // MUTATION: plan a group with no child holding extras off the fence again (`if (!settlement.stripePaymentIntentId &&
+  // bankChildrenWithExtras.size > 0)`, the old `else` on `prisma`) and the hold-back is never read: 4500, not 3300.
+  it("a group with no child holding extras is planned under lock(1) too, and nets the hold-back", async () => {
+    bankGroupWithoutExtras();
+    heldBackOnTheCharge();
 
     await settleGroupBookingOnOrganiserCancel(ORG_BOOKING, ORGANISER, "1.2.3.4", CLUB_FORMAT_TEST);
 
-    expect(heldBack.readCardPlanHeldBack).not.toHaveBeenCalled();
-    expect(mocks.calculateRefundAmount).toHaveBeenCalledWith(4500, 30, [], "card");
+    expect(heldBack.readCardPlanHeldBack.mock.calls).toEqual([[txClient, "pay-1"]]);
+    expect(heldBack.readCardPlanHeldBack.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.txExecuteRaw.mock.invocationCallOrder[0]!);
+    expect(mocks.calculateRefundAmount).toHaveBeenCalledWith(3300, 30, [], "card");
+    expect(mocks.settlementUpdate).toHaveBeenCalledWith({ where: { id: "settle-ib" }, data: { refundPlan: { "child-1": 3300 } } });
+  });
+
+  // MUTATION: persist the plan unconditionally and an empty `{}` lands, which the stuck-state tile counts as a
+  // settlement refund never carried out.
+  it("an empty plan with no invoice debt is not stored: it stays null, as before", async () => {
+    bankGroupWithoutExtras();
+    mocks.calculateRefundAmount.mockReturnValueOnce({ refundAmountCents: 0, refundPercentage: 0 });
+
+    await settleGroupBookingOnOrganiserCancel(ORG_BOOKING, ORGANISER, "1.2.3.4", CLUB_FORMAT_TEST);
+
+    expect(mocks.settlementUpdate).not.toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ refundPlan: expect.anything() }) }));
   });
 });
