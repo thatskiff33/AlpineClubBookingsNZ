@@ -63,18 +63,6 @@ export const pending: Record<string, readonly string[]> = {
     "status: response.status === 403",
     "reason: onResult(ADMIN_FORBIDDEN_SAVE_REASON, false)",
   ],
-  "src/app/(admin)/admin/lodge-ops/hut-leaders/page.tsx": [
-    "generic: apiErrorMessageFromResponse(res, ADMIN_LOAD_FAILED_ERROR)",
-    "generic: apiErrorMessageFromResponse(res, ADMIN_LOAD_FAILED_ERROR)",
-    "status: res.status === 403",
-    "reason: message: ADMIN_FORBIDDEN_SAVE_REASON",
-    "status: res.status === 403",
-    "reason: message: ADMIN_FORBIDDEN_SAVE_REASON",
-    "status: res.status === 403",
-    "reason: message: ADMIN_FORBIDDEN_SAVE_REASON",
-    "status: res.status === 403",
-    "reason: res.status === 403 ? ADMIN_FORBIDDEN_SAVE_REASON : await apiErrorMessageFromResponse(res, \"Failed to reset PIN\")",
-  ],
   "src/app/(admin)/admin/lodge-ops/lodge/page.tsx": [
     "status: res.status === 403",
     "reason: text: ADMIN_FORBIDDEN_SAVE_REASON",
