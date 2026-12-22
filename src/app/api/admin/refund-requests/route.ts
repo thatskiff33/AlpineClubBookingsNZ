@@ -110,8 +110,8 @@ export async function GET(req: NextRequest) {
       // screen's "Less ... not yet made" line) - never the rows.
       const { payment: loadedPayment, ...bookingRest } = listed.booking;
       // #4872 (`INV-PAY-150`): less a live superseded capture's hold-back, which the approval nets too.
-      const heldBackCents = loadedPayment ? (await readSupersededCaptureHeldBack(prisma, loadedPayment.id)).totalCents : 0;
-      const ceiling = refundAppealCeilingParts(loadedPayment, listed.booking.creditsFromCancellation, heldBackCents);
+      const heldBack = loadedPayment ? await readSupersededCaptureHeldBack(prisma, loadedPayment.id) : undefined;
+      const ceiling = refundAppealCeilingParts(loadedPayment, listed.booking.creditsFromCancellation, heldBack);
       // The payment's own columns only, named: never its hand-back or card-refund rows.
       const screenPayment = loadedPayment && {
         id: loadedPayment.id,

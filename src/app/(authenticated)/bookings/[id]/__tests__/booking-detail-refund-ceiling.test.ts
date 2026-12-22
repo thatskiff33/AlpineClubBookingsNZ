@@ -10,7 +10,7 @@ import { resolveBookingDetailPayment } from "../_lib/booking-detail-payment";
  */
 function resolve(
   manualRefundTasks: { amountCents: number | null }[],
-  options: { recoveryOperations?: unknown[]; refundedAmountCents?: number; isBookingOwner?: boolean; supersededHeldBackCents?: number } = {},
+  options: { recoveryOperations?: unknown[]; refundedAmountCents?: number; isBookingOwner?: boolean; supersededHeldBackCents?: number; supersededByTransaction?: Map<string, number> } = {},
 ) {
   const booking = {
     status: "CANCELLED",
@@ -48,7 +48,7 @@ function resolve(
     party: { hasProvisionalChildren: false, isProvisionalChild: false, isFlaggedProvisional: false } as never,
     amountOwed: { owedCents: 15000, dueCents: 15000, appliedCreditCents: 0 },
     narrativeState: "cancelled_post_payment",
-    supersededHeldBackCents: options.supersededHeldBackCents,
+    supersededHeldBack: { byTransaction: options.supersededByTransaction ?? new Map(), totalCents: options.supersededHeldBackCents ?? 0 },
   });
 }
 
@@ -81,6 +81,14 @@ describe("booking page refund-appeal ceiling (#3827)", () => {
   // #4872 (`INV-PAY-150`): the approval nets a live superseded capture's hold-back, so the form does too.
   it("is net of a live superseded capture's hold-back", () => {
     expect(resolve([], { supersededHeldBackCents: 2000 }).maxRefundableCents).toBe(10500);
+  });
+
+  // ALP-1036 (`INV-PAY-118`, `INV-PAY-150`): the superseded refund row's owed $20 is the hold-back's $20, netted once.
+  it("nets a superseded capture's refund once, not as hold-back and owed card refund both", () => {
+    const supersededRow = { ...OPEN_CARD_REFUND, id: "op-r", type: "REFUND_SUPERSEDED_PAYMENT", status: "PENDING", idempotencyKey: "payment_recovery_refund_txn-s_pi_s", amountCents: 2000, paymentTransactionId: "txn-s" };
+    const payment = resolve([], { recoveryOperations: [supersededRow], supersededHeldBackCents: 2000, supersededByTransaction: new Map([["txn-s", 2000]]) });
+    // MUTATION: drop the overlap (`cardRefundOwedBesideSupersededHeldBack`) and this reads 8500.
+    expect(payment.maxRefundableCents).toBe(10500);
   });
 });
 

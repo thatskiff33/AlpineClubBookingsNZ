@@ -2780,7 +2780,7 @@ _Legacy: settles tasks raised before #4317._
 - **An approved refund appeal's non-card part raises ONE officer refund task**
   (#3827; owner decision D-3813-7, #3492). Approval plans the Stripe refund
   in its own `lock(1)` transaction; on internet banking, its shortfall
-  raises a `ManualRefundTask` there
+  raises a `ManualRefundTask`
   (`raiseRefundRequestHandBack`), netted under that lock. A short card plan
   is logged drift, never a task. An unraisable task refuses the approval.
   - **One task per request**: occurrence key
@@ -2800,13 +2800,13 @@ _Legacy: settles tasks raised before #4317._
     `INV-ADDPAY-020`'s one note and refund-note coverage (#4265).
   - **An appeal's ceiling nets everything handed back**
     (`refundAppealHandedBackParts`; screens `refundAppealCeilingParts`): every
-    OPEN hand-back of any kind, late-cash credit and owed card
+    OPEN hand-back, any kind, late-cash credit, owed card
     refunds (`openCardRefundOwedCents`, #4124; an appeal's from its claim's
-    commit, ALP-921; each door's refund marked to its own row, ALP-1012),
-    read under `lock(1)` and the Payment row. None moves
-    `refundedAmountCents`. `INV-PAY-117`'s edit cap shares only the card part
+    commit, ALP-921; each door's refund marked to its own row, ALP-1012) bar
+    what `INV-PAY-150` holds (ALP-1036), under `lock(1)` and the Payment row.
+    None moves `refundedAmountCents`. `INV-PAY-117`'s edit cap shares only the card part
     (ALP-1004; edit sizing nets the hold-back, `INV-PAY-150`). Edits and
-    cancels exclude the cancellation's own task, whose reopen it caps (less
+    cancels exclude the cancellation's task, whose reopen it caps (less
     `#4872`'s hold-back).
   - **Dismissal asks why** (`INV-PAY-175`), never "the club keeps it" (#5740;
     Q3 covers an edit's).

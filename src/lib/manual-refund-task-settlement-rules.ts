@@ -2,7 +2,9 @@ import type { ManualRefundTaskKind, ManualRefundTaskStatus } from "@prisma/clien
 import type { FourWayDismissedParts } from "@/lib/manual-refund-task-four-way-state";
 import { getRemainingRefundableCentsNetOf } from "@/lib/booking-payment-state";
 import { sumInternetBankingLateCashCreditCents } from "@/lib/internet-banking-late-cash-credit";
-import { openCardRefundOwedCents, type CardRefundOwedPaymentRow } from "@/lib/open-card-refund-owed";
+import type { CardRefundOwedPaymentRow } from "@/lib/open-card-refund-owed";
+import { cardRefundOwedBesideSupersededHeldBack, NO_SUPERSEDED_HELD_BACK } from "@/lib/open-card-refund-owed-by-charge";
+import type { SupersededCaptureHeldBackReading } from "@/lib/superseded-capture-hold-back";
 import { BANK_REFUND_VOID_FOLLOW_UP_KEY_PREFIX, isBankRefundVoidFollowUpTask } from "@/lib/bank-refund-void-follow-up-key";
 import { isLateCaptureHandBackTask } from "@/lib/late-capture-hand-back-task";
 
@@ -462,24 +464,21 @@ export const OPEN_HAND_BACKS_FOR_REFUND_APPEAL_SELECT = {
 } as const;
 
 /**
- * A screen's refund-appeal ceiling (`INV-PAY-118`), from those two reads and
- * (#4124) the payment's open card-refund debts (`netCollectedCardRefundSelect`),
- * netted as `refundAppealHandedBackParts` nets them on the server, so a screen
- * offers the ceiling the route enforces. `cardRefundOwedCents` is what that debt
- * actually took off (never more than the ceiling held without it), for the line
- * saying why the ceiling is lower.
+ * A screen's refund-appeal ceiling (`INV-PAY-118`), from those two reads and (#4124) the payment's open card-refund
+ * debts (`netCollectedCardRefundSelect`), netted as `refundAppealHandedBackParts` nets them on the server, so a screen
+ * offers the ceiling the route enforces; ALP-1036: less what the superseded hold-back already holds of them
+ * (`cardRefundOwedBesideSupersededHeldBack`), so a superseded capture's refund is netted once. `cardRefundOwedCents` is
+ * what that debt actually took off (never more than the ceiling held without it), for the line saying why it is lower.
  */
 export function refundAppealCeilingParts(
   payment: (CardRefundOwedPaymentRow & { manualRefundTasks?: readonly { amountCents: number | null }[] }) | null | undefined,
   creditsFromCancellation: readonly { amountCents: number; description: string | null; type?: string | null }[] | null | undefined,
-  /** #4872 (`INV-PAY-150`): a live superseded capture's hold-back (`readSupersededCaptureHeldBack().totalCents`), which the approval nets too. */
-  supersededHeldBackCents = 0,
+  /** #4872 (`INV-PAY-150`): a live superseded capture's hold-back (`readSupersededCaptureHeldBack()`), which the approval nets too. */
+  supersededHeldBack: SupersededCaptureHeldBackReading = NO_SUPERSEDED_HELD_BACK,
 ): { ceilingCents: number; cardRefundOwedCents: number } {
-  const promisedCents =
-    sumOpenNonCancellationHandBackCents(payment?.manualRefundTasks) +
-    sumInternetBankingLateCashCreditCents(creditsFromCancellation) +
-    supersededHeldBackCents;
-  const cardDebtCents = payment ? openCardRefundOwedCents(payment) : 0;
+  const handedBackCents = sumOpenNonCancellationHandBackCents(payment?.manualRefundTasks) + sumInternetBankingLateCashCreditCents(creditsFromCancellation);
+  const promisedCents = handedBackCents + supersededHeldBack.totalCents;
+  const cardDebtCents = payment ? cardRefundOwedBesideSupersededHeldBack(payment, supersededHeldBack) : 0;
   const withoutCardDebtCents = getRemainingRefundableCentsNetOf(payment, promisedCents);
   return {
     ceilingCents: getRemainingRefundableCentsNetOf(payment, promisedCents + cardDebtCents),
