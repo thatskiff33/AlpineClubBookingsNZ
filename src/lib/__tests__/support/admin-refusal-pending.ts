@@ -63,12 +63,6 @@ export const pending: Record<string, readonly string[]> = {
     "status: response.status === 403",
     "reason: onResult(ADMIN_FORBIDDEN_SAVE_REASON, false)",
   ],
-  "src/components/admin/lodge-instructions-panel.tsx": [
-    "status: res.status === 403",
-    "raw: body?.error ?? `Failed to save ${title}`",
-    "status: res.status === 403",
-    "raw: body?.error ?? `Failed to remove the ${title} override`",
-  ],
   "src/components/admin/maintenance/maintenance-qr-section.tsx": [
     "raw: typeof data.error === \"string\" ? data.error : \"Failed to create the sign\"",
     "raw: typeof data.error === \"string\" ? data.error : \"That change was refused.\"",
