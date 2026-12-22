@@ -18,10 +18,10 @@ export const SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE =
 /**
  * ALP-1056: an edit review's account credit refused because an open card refund row owes the cash it would take.
  * Never a wait: when that refund sends, its cents move from held back to refunded, so the room left is the same
- * (as `reserveBookingModificationCardRefund` says). Only closing it unsent frees its cash.
+ * (as `reserveBookingModificationCardRefund` says), and settling it another way on Stuck States counts the same.
  */
 export const REVIEW_CREDIT_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE =
-  "That is more account credit than this payment has left once its other open card refund is paid back to the card. Lower the credit to what is left and complete this task again. If that card refund has stopped retrying and will not be sent, close it on the Stuck States page first: that frees its money.";
+  "That is more account credit than this payment has left once its other open card refund is paid back to the card. Lower the credit to what is left and complete this task again.";
 
 /** The allocation's refusal for want of headroom (`RefundAllocationExceedsCapturedError`), matched by its words so a caller's mocked module needs no new export (#3924 round 4). */
 const isAllocationShortOfHeadroom = (error: unknown) => error instanceof Error && error.message === "Refund amount exceeds captured payments";
