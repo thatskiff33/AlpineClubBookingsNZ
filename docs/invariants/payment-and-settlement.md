@@ -4184,9 +4184,9 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
   review's; a refund request, its cap and advisory ceilings; a
   capacity race's plan, on its own capture (shortfall: a task); a
   booking-change credit; a plan-less recovery row's first plan; a manual
-  hand-back and its card-shortfall check; "Paid another way" on another dead card
-  refund (closing the superseded refund itself uses its charge); the webhook's
-  late-capture refund (`INV-PAY-178`).
+  hand-back, its card-shortfall check; "Paid another way" on another dead card
+  refund (closing the superseded refund itself uses its charge); the primary
+  handler's late-capture refund (`INV-PAY-178`).
 - **Group cancellation cannot reach one:** it writes an organiser-settled
   child mirror's bank receipts; the webhook refunds its late capture.
 - **The race.** The hand-off flips the charge captured under the Payment row,
@@ -5139,8 +5139,8 @@ One live answer per Stripe dashboard refund. Never by time and amount.
   advisory key; the Stripe call stays outside it.
 - **A redelivery finishes its first send.** Where the slice's Stripe key holds
   an open reservation (`isRefundReservationOpen`), the read is skipped and the
-  refund re-sent under that key. Limit: a booking outside the refund journal's
-  population has no reservation, so its redelivery after a lost Stripe answer
+  refund re-sent under that key. Limit: a slice the journal does not reserve
+  (outside its population, journal inactive) has no reservation, so its redelivery after a lost Stripe answer
   is held for a treasurer once another row owes on the charge, never re-sent;
   Stripe's charge cap means nothing is paid twice.
 - Pinned by `door-card-refund-attribution-more.realdb.test.ts`,

@@ -15,7 +15,7 @@
  * the plan that raised it left alone.
  *
  * ALP-1047: three settle and approval doors name the charge they return, and
- * ALP-1051 a fourth: the webhook's automatic refund of a late capture asks, through
+ * ALP-1051 a fourth: the primary webhook handler's automatic late-capture refund asks, through
  * the approval's own rule (`lateCaptureSliceFitsFreeCash`), whether its charge has
  * room past this hold-back, and holds the capture for a treasurer when it has not
  * (`INV-PAY-178`). The capacity race plans
