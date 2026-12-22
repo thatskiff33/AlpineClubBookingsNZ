@@ -125,30 +125,23 @@ const lateTasks = (bookingId: string) => prisma.manualRefundTask.findMany({ wher
       expect(await lateTasks(bookingId)).toEqual([{ kind: "AUTOMATIC_LATE_CAPTURE_RECORD", status: "DISMISSED", amountCents: CHANGE_CENTS }]);
     }, 300_000);
 
-    it("a redelivery after another door's row was planned on the recorded capture is held for a treasurer, and nothing is sent over the owed cents", async () => {
+    it("a notice after another door's row was planned on the recorded capture is held for a treasurer, and nothing is sent over the owed cents", async () => {
       const { bookingId, paymentId, changeId, changeIntent, notice } = await cancelledWithLateChangeCapture();
       const asked = refundsAsked();
 
-      // The first delivery records the capture, then its refund call fails before Stripe made anything: 500, redelivered later.
-      const answer = stripeRaceHooks.refund!;
-      let failed = false;
-      stripeRaceHooks.refund = async (args) => {
-        if (args.paymentIntentId === changeIntent && !failed) {
-          failed = true;
-          throw new Error("Stripe connection refused");
-        }
-        return answer(args);
-      };
-      expect(await notice()).toMatchObject({ init: { status: 500 } });
-      expect(failed).toBe(true);
+      // An earlier delivery recorded the capture through the handler's own write and failed before its refund reserved
+      // anything (a database error: 500, redelivered later). The same window is open inside one delivery, between that
+      // write and the refund. A send whose reservation is open is a replay, and finishes under its key (ALP-1051).
+      const { markPaymentIntentTransactionSucceeded } = await import("@/lib/payment-transactions");
+      const { resolveBookingMoneyPostingContext } = await import("@/lib/member-money/doors");
+      await markPaymentIntentTransactionSucceeded({ journal: await resolveBookingMoneyPostingContext(), capturedAt: new Date("2026-06-30T00:00:00.000Z"), paymentIntentId: changeIntent, amountCents: CHANGE_CENTS, paymentMethodId: null });
       expect(await prisma.paymentTransaction.findUniqueOrThrow({ where: { id: changeId }, select: { status: true, refundedAmountCents: true } })).toEqual({ status: "SUCCEEDED", refundedAmountCents: 0 });
-      expect(await prisma.paymentRefund.count({ where: { paymentTransactionId: changeId } })).toBe(0);
 
-      // Before the redelivery another door commits a row owing part of that charge.
+      // Before the notice another door commits a row owing part of that charge.
       await otherRefundOwedOn(bookingId, paymentId, changeId, OWED_CENTS);
       await notice();
 
-      // The redelivery sends nothing: the slice would take the cents the other row owes (`INV-PAY-178`).
+      // The notice sends nothing: the slice would take the cents the other row owes (`INV-PAY-178`).
       expect(asked).toEqual([]);
       expect(await prisma.paymentRefund.count({ where: { paymentTransactionId: changeId } })).toBe(0);
       expect(await lateTasks(bookingId)).toEqual([{ kind: "DELETED_BOOKING_LATE_CAPTURE", status: "OPEN", amountCents: CHANGE_CENTS }]);
