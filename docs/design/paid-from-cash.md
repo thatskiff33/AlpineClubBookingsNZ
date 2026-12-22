@@ -535,7 +535,7 @@ inventory. No production data or live provider was used.
   lowers the price, so the cover answers `owes` and the narrative says
   "Balance to pay" for money the club gave back (`INV-PAY-176`). An old
   `EDIT_FINANCIAL_REVIEW` task closed with a refund above the price drop does
-  the same. The reader is unchanged here; ALP-1039 decides what such a
+  the same. The reader is unchanged here; ALP-1058 decides what such a
   booking should read.
 - The inventory's pass cannot see a status held under another name (§2 of
   the inventory). Three such sites were found by reading callers; there may
