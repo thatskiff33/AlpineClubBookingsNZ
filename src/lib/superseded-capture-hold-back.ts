@@ -51,8 +51,24 @@ export interface SupersededHoldBackCharge {
   refundedAmountCents: number;
 }
 
+/**
+ * A hold-back: per charge and in total, and (ALP-1036) the part of each charge's that is what open rows owe back
+ * again (`owedAgainByIntent`, by charge), before the cap. Those rows are open card refund rows, so the owed card refund
+ * figure counts the same cents; a cap that nets both takes that overlap out
+ * (`cardRefundOwedBesideSupersededHeldBack`). A reading without it nets them twice: the safe side.
+ */
+export type SupersededCaptureHeldBack = {
+  byTransaction: Map<string, number>;
+  totalCents: number;
+  owedAgainByTransaction?: Map<string, number>;
+};
+
 /** A hold-back as a reader passes it on, read-only (`readSupersededCaptureHeldBack`). */
-export type SupersededCaptureHeldBackReading = { readonly byTransaction: ReadonlyMap<string, number>; readonly totalCents: number };
+export type SupersededCaptureHeldBackReading = {
+  readonly byTransaction: ReadonlyMap<string, number>;
+  readonly totalCents: number;
+  readonly owedAgainByTransaction?: ReadonlyMap<string, number>;
+};
 
 /** The ownership a hold-back is sized from (`readSupersededCaptureOwnership`). */
 export type SupersededCaptureOwnership = { owning: readonly SupersededOwningRow[]; owedAgainByIntent: ReadonlyMap<string, number> };
@@ -65,8 +81,9 @@ export type SupersededCaptureOwnership = { owning: readonly SupersededOwningRow[
 export function supersededCaptureHeldBack(
   { owning, owedAgainByIntent }: SupersededCaptureOwnership,
   charges: readonly SupersededHoldBackCharge[],
-): { byTransaction: Map<string, number>; totalCents: number } {
+): SupersededCaptureHeldBack & { owedAgainByTransaction: Map<string, number> } {
   const byTransaction = new Map<string, number>();
+  const owedAgainByTransaction = new Map<string, number>();
   const hold = (charge: SupersededHoldBackCharge, cents: number) => {
     if (!isCapturedTransactionStatus(charge.status)) return;
     const holdsCents = refundHeadroomIncrementCents(charge, charge.amountCents);
@@ -85,20 +102,22 @@ export function supersededCaptureHeldBack(
   }
   for (const [intent, cents] of owedAgainByIntent) {
     const charge = charges.find((row) => row.stripePaymentIntentId === intent);
-    if (charge) hold(charge, cents);
+    if (!charge) continue;
+    hold(charge, cents);
+    if (isCapturedTransactionStatus(charge.status) && cents > 0) owedAgainByTransaction.set(charge.id, (owedAgainByTransaction.get(charge.id) ?? 0) + cents);
   }
   let totalCents = 0;
   for (const cents of byTransaction.values()) totalCents += cents;
-  return { byTransaction, totalCents };
+  return { byTransaction, totalCents, owedAgainByTransaction };
 }
 
 /** `supersededCaptureHeldBack` on the rows as they stand, read through the caller's transaction or snapshot. */
 export async function readSupersededCaptureHeldBack(
   db: OwnershipReader & Pick<Prisma.TransactionClient, "paymentTransaction">,
   paymentId: string,
-): Promise<{ byTransaction: Map<string, number>; totalCents: number }> {
+): Promise<SupersededCaptureHeldBack> {
   const ownership = await readSupersededCaptureOwnership(db, paymentId);
-  if (ownership.owning.length === 0 && ownership.owedAgainByIntent.size === 0) return { byTransaction: new Map(), totalCents: 0 };
+  if (ownership.owning.length === 0 && ownership.owedAgainByIntent.size === 0) return { byTransaction: new Map(), totalCents: 0, owedAgainByTransaction: new Map() };
   const charges = await db.paymentTransaction.findMany({
     where: { paymentId },
     select: { id: true, paymentId: true, status: true, stripePaymentIntentId: true, amountCents: true, refundedAmountCents: true },

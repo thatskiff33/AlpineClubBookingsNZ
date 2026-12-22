@@ -16,6 +16,7 @@ import {
   type CardRefundOperationRow,
   type CardRefundOwedPaymentRow,
 } from "@/lib/open-card-refund-owed";
+import type { SupersededCaptureHeldBackReading } from "@/lib/superseded-capture-hold-back";
 
 /**
  * What open card refund rows still have to send out of each charge, in cents,
@@ -86,20 +87,23 @@ export function openPlanlessCardRefundUnsentCents(payment: CardRefundOwedPayment
 
 /**
  * ALP-1036 (`INV-PAY-118`, `INV-PAY-150`): the card refunds the payment still owes (`openCardRefundOwedCents`) less
- * what its open superseded refund rows (`REFUND_SUPERSEDED_PAYMENT`) owe on a charge the superseded-capture hold-back
- * already holds, for a cap that nets that hold-back beside this debt (a refund appeal's). An open superseded row is
- * in both: the owed figure counts its unsent slice, and the hold-back the same cash on its charge
- * (`reArmWouldSendCents`). `Payment.amountCents` counts the superseded capture once (the gross of every captured
- * charge), so netting both took it off twice and the appeal refused cash the club could refund. Per charge, at most
- * the hold-back there: a superseded row's cash the hold-back does not hold stays owed here. The owed figure's
+ * what of them the superseded-capture hold-back already holds, for a cap that nets that hold-back beside this debt (a
+ * refund appeal's). `Payment.amountCents` counts a superseded capture once (the gross of every captured charge), and two
+ * kinds of open card refund row are in the hold-back too:
+ * - a superseded refund row (`REFUND_SUPERSEDED_PAYMENT`): its unsent slice, held as what it would send
+ *   (`reArmWouldSendCents`);
+ * - a row owing a superseded refund again after Stripe failed it later: what the hold-back's own reader counts as owed
+ *   again on the charge (`owedAgainByTransaction`, `supersededRefundsOwedAgainCents`), never every row on the charge.
+ * Per charge, at most the hold-back there, so cash the hold-back does not hold stays owed here. The owed figure's
  * per-payment cap is left as it is, so a debt it caps nets to no more cash than the payment holds. Pure.
  */
 export function cardRefundOwedBesideSupersededHeldBack(
   payment: CardRefundOwedPaymentRow,
-  supersededByTransaction: ReadonlyMap<string, number>,
+  supersededHeldBack: SupersededCaptureHeldBackReading,
 ): number {
-  const supersededRowsOwe = openCardRefundUnsentByTransaction(payment, (operation) => !holdsCardPlanCash(operation));
+  const alsoHeld = openCardRefundUnsentByTransaction(payment, (operation) => !holdsCardPlanCash(operation));
+  for (const [transactionId, cents] of supersededHeldBack.owedAgainByTransaction ?? []) alsoHeld.set(transactionId, (alsoHeld.get(transactionId) ?? 0) + cents);
   let heldTwiceCents = 0;
-  for (const [transactionId, cents] of supersededRowsOwe) heldTwiceCents += Math.min(cents, supersededByTransaction.get(transactionId) ?? 0);
+  for (const [transactionId, cents] of alsoHeld) heldTwiceCents += Math.min(cents, supersededHeldBack.byTransaction.get(transactionId) ?? 0);
   return Math.max(0, openCardRefundOwedCents(payment) - heldTwiceCents);
 }

@@ -28,7 +28,7 @@ import { readOpenCardRefundDebt } from "@/lib/card-plan-held-back";
 import { cardRefundOwedBesideSupersededHeldBack } from "@/lib/open-card-refund-owed-by-charge";
 import { sumInternetBankingMintedCentsForBookings } from "@/lib/internet-banking-late-cash-credit";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
-import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
+import { readSupersededCaptureHeldBack, type SupersededCaptureHeldBackReading } from "@/lib/superseded-capture-hold-back";
 import { MANUAL_REFUND_TASK_REASON_MAX } from "@/lib/manual-subscription-payment";
 import { bankTransferRefundPayee, type BankTransferRefundPayee } from "@/lib/group-organiser-paid";
 import { GroupCancelInProgressError, groupCancelInProgress } from "@/lib/group-cancel-in-progress";
@@ -455,18 +455,18 @@ export type RefundAppealHandedBack = {
 
 /**
  * The three parts of what a refund appeal treats as already handed back (`RefundAppealHandedBack`).
- * `supersededByTransaction` (ALP-1036): the superseded-capture hold-back the cap also nets, so the card part leaves out
+ * `supersededHeldBack` (ALP-1036): the superseded-capture hold-back the cap also nets, so the card part leaves out
  * the cash it already holds; none for a caller that nets no hold-back (the organiser-card cap reads no card part).
  */
 export async function refundAppealHandedBackParts(
   db: RefundAppealCapDb,
   payment: { id: string; bookingId: string },
-  supersededByTransaction: ReadonlyMap<string, number> = new Map(),
+  supersededHeldBack: SupersededCaptureHeldBackReading = { byTransaction: new Map(), totalCents: 0 },
 ): Promise<RefundAppealHandedBack> {
   return {
     handBackCents: await openHandBackCentsForRefundAppeal(db, payment.id),
     lateCashCreditCents: await sumInternetBankingMintedCentsForBookings(db, [payment.bookingId]),
-    cardRefundOwedCents: await openCardRefundDebtCents(db, payment.id, supersededByTransaction),
+    cardRefundOwedCents: await openCardRefundDebtCents(db, payment.id, supersededHeldBack),
   };
 }
 
@@ -482,10 +482,10 @@ export function totalRefundAppealHandedBackCents(parts: RefundAppealHandedBack):
 async function openCardRefundDebtCents(
   db: Pick<PrismaClient, "payment">,
   paymentId: string,
-  supersededByTransaction: ReadonlyMap<string, number>,
+  supersededHeldBack: SupersededCaptureHeldBackReading,
 ): Promise<number> {
   const { payment } = await readOpenCardRefundDebt(db, paymentId);
-  return payment ? cardRefundOwedBesideSupersededHeldBack(payment, supersededByTransaction) : 0;
+  return payment ? cardRefundOwedBesideSupersededHeldBack(payment, supersededHeldBack) : 0;
 }
 
 /**
@@ -504,10 +504,10 @@ async function openCardRefundDebtCents(
  * card refunds (`cardRefundOwedCents`).
  *
  * ALP-1036: each cent once. `Payment.amountCents` counts a superseded capture
- * once, and an open superseded refund row is in both the hold-back and the owed
- * card refunds, so the card part leaves out what the hold-back holds
- * (`cardRefundOwedBesideSupersededHeldBack`), as the card plan's own hold-back
- * does (`openCardRefundOwedByTransaction`).
+ * once, and an open superseded refund row, or a row owing its refund again
+ * after Stripe failed it later, is in both the hold-back and the owed card
+ * refunds, so the card part leaves out what the hold-back holds of them
+ * (`cardRefundOwedBesideSupersededHeldBack`).
  */
 export async function refundAppealApprovalCeiling(
   db: RefundAppealCapDb & Pick<Prisma.TransactionClient, "paymentTransaction" | "paymentRecoveryOperation">,
@@ -518,7 +518,7 @@ export async function refundAppealApprovalCeiling(
   payment: Pick<Payment, "id" | "source" | "status" | "amountCents" | "refundedAmountCents"> | null;
 }> {
   const heldBack = await readSupersededCaptureHeldBack(db, payment.id);
-  const handedBack = await refundAppealHandedBackParts(db, payment, heldBack.byTransaction);
+  const handedBack = await refundAppealHandedBackParts(db, payment, heldBack);
   const fresh = await db.payment.findUnique({
     where: { id: payment.id },
     select: { id: true, source: true, status: true, amountCents: true, refundedAmountCents: true },

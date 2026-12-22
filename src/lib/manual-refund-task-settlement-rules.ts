@@ -486,7 +486,7 @@ export function refundAppealCeilingParts(
     sumOpenNonCancellationHandBackCents(payment?.manualRefundTasks) +
     sumInternetBankingLateCashCreditCents(creditsFromCancellation) +
     supersededHeldBack.totalCents;
-  const cardDebtCents = payment ? cardRefundOwedBesideSupersededHeldBack(payment, supersededHeldBack.byTransaction) : 0;
+  const cardDebtCents = payment ? cardRefundOwedBesideSupersededHeldBack(payment, supersededHeldBack) : 0;
   const withoutCardDebtCents = getRemainingRefundableCentsNetOf(payment, promisedCents);
   return {
     ceilingCents: getRemainingRefundableCentsNetOf(payment, promisedCents + cardDebtCents),
