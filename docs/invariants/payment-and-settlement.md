@@ -5142,7 +5142,7 @@ One live answer per Stripe dashboard refund. Never by time and amount.
   no Stripe call inside.
 - **A redelivery finishes its first send.** Where the slice's Stripe key holds
   an open reservation (`isRefundReservationOpen`), it re-sends under that key
-  unread. Limit: an unreserved slice (journal inactive) redelivered after a
+  unread. Limit: an unreserved slice redelivered after a
   lost Stripe answer is held for a treasurer once another row owes on the
   charge.
 - **Its reservation holds its charge** for every door but its own sender

@@ -51,8 +51,9 @@ export function lateCaptureAmountFitsFreeCash(
  * person: the door's row, left owed (`INV-PAY-145`), or the late capture, held for a treasurer. Nothing is paid twice.
  * A replay (`attemptKey`, the slice's Stripe key, already holds an open reservation: `isRefundReservationOpen`, an
  * earlier attempt claimed this slice and may have been answered by Stripe) is not re-checked, so it re-sends under
- * the same key and finishes the earlier refund. The limit: a booking outside the refund journal's population makes no
- * reservation, so its redelivery after a lost Stripe answer is checked like a first attempt and, once another row owes
+ * the same key and finishes the earlier refund. The limit: a slice the journal does not reserve (journal inactive, or the
+ * booking outside its population or without a receipt: reserveCardRefundSlice's step 1) is checked on redelivery after a
+ * lost Stripe answer like a first attempt and, once another row owes
  * on the charge, held for a treasurer rather than re-sent; Stripe's cap on the charge means nothing is paid twice.
  */
 export async function lateCaptureSliceFitsFreeCash(paymentId: string, slice: RefundAllocationSlice, senderKeyPrefix: string): Promise<boolean> {
