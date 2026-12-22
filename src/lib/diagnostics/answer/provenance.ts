@@ -42,6 +42,7 @@ import {
 } from "../consent-copy";
 import {
   DIAGNOSTICS_NO_TOOLS_AVAILABLE_NOTICE,
+  DIAGNOSTICS_NO_TOOLS_AVAILABLE_NOTICE_WITHOUT_CODE,
   type DiagnosticsWithheldSummary,
 } from "../tools/definitions";
 import { diagnosticsToolRequiresProviderCheck } from "../tools/registry";
@@ -244,7 +245,10 @@ export function buildDiagnosticsProvenance(
         ? opensWithNoDataAccess
           ? // The registry's own sentence, verbatim and whole. Its full stop is dropped
             // because the line adds its own.
-            DIAGNOSTICS_NO_TOOLS_AVAILABLE_NOTICE.replace(/\.$/, "")
+            (codeUnavailable
+              ? DIAGNOSTICS_NO_TOOLS_AVAILABLE_NOTICE_WITHOUT_CODE
+              : DIAGNOSTICS_NO_TOOLS_AVAILABLE_NOTICE
+            ).replace(/\.$/, "")
           : codeUnavailable
             ? "No live data was read — this answer is based only on the page you are on"
             : "No live data was read — this answer is based on the deployed code and the page you are on"

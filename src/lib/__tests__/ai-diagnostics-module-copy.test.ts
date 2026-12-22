@@ -8,6 +8,7 @@
 
 import { describe, expect, it } from "vitest";
 
+import { AI_DIAGNOSTICS_BUDGET_EDITOR_PHRASE } from "@/config/ai-spend";
 import { MODULE_DEFINITIONS, resolveModuleDependencies } from "@/config/modules";
 import { adminMenuPath } from "@/lib/admin-menu-path";
 import { ANTHROPIC_API_KEY_CARD_HEADING } from "@/lib/anthropic-key-slots";
@@ -20,7 +21,7 @@ const all = [card.description, ...steps].join("\n");
 
 describe("AI Diagnostics module card", () => {
   it("says what it is for, in words an officer uses", () => {
-    expect(card.description).toMatch(/why a booking, member or payment/);
+    expect(card.description).toMatch(/why a booking, member, payment or job/);
     expect(card.description).toMatch(/never changes anything/);
     // The words it used to hide behind.
     expect(all).not.toMatch(/bounded|permission-scoped|operational evidence|security model/i);
@@ -38,6 +39,8 @@ describe("AI Diagnostics module card", () => {
     expect(steps[1]).toMatch(/Full Admin/);
     // 3. A budget above zero, which ships at zero.
     expect(steps[2]).toMatch(/budget above zero/);
+    // ...and who can change it, in the words the status page uses.
+    expect(steps[2]).toContain(AI_DIAGNOSTICS_BUDGET_EDITOR_PHRASE);
     // 4. The database login, which needs nothing from the officer.
     expect(steps[3]).toMatch(/read-only database login/);
     expect(steps[3]).toMatch(/Nothing to set up/);

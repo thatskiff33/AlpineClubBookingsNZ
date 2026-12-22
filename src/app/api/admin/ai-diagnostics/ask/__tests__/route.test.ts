@@ -501,6 +501,24 @@ describe("a rejected API key is named only to someone who can replace it (ALP-94
     expect(json).toMatchObject({ status: "blocked", reason: "provider_unavailable" });
     expect(JSON.stringify(json)).not.toMatch(/key/i);
   });
+
+  it("gives a scoped admin who can EDIT support the generic reason too: editing support is not Full Admin", async () => {
+    // Only a Full Admin can save the key, so a support editor (who can see readiness
+    // detail) still must not be told the key was rejected.
+    asUser(["ADMIN_CONTENT"]);
+    mocks.freshMatrix.mockResolvedValue({ ok: true, matrix: { support: "edit" } });
+    mocks.runAnswer.mockResolvedValue(rejected);
+    const json = await (await POST(request())).json();
+    expect(json).toMatchObject({ status: "blocked", reason: "provider_unavailable" });
+    expect(JSON.stringify(json)).not.toMatch(/key/i);
+  });
+
+  it("does not raise a second alert for a rejected key: the loop already reports it", async () => {
+    asUser(["ADMIN"]);
+    mocks.runAnswer.mockResolvedValue(rejected);
+    await POST(request());
+    expect(reportAiError).not.toHaveBeenCalled();
+  });
 });
 
 describe("client values are selectors, never facts (#2378, owner directive 3 Aug)", () => {

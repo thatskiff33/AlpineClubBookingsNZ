@@ -27,6 +27,12 @@ export const AI_ASSISTANT_DEFAULT_MONTHLY_BUDGET_CENTS = 1000;
 export const AI_DIAGNOSTICS_DEFAULT_MONTHLY_BUDGET_CENTS = 0;
 
 /**
+ * Who can change the Diagnostics budget, in the words every screen uses for it (ALP-947):
+ * the module card and the status page's "budget not set" item both read this.
+ */
+export const AI_DIAGNOSTICS_BUDGET_EDITOR_PHRASE = "someone who can edit support settings";
+
+/**
  * The largest monthly cap an officer may set, a guard so a fat-finger cannot
  * uncap spend. Page help: 1,000.00 in the club's currency. AI Diagnostics
  * reasons over code with tools, so it can cost materially more per session

@@ -20,7 +20,10 @@ import {
   DIAGNOSTICS_RECORD_BUTTON_LABEL,
 } from "../../consent-copy";
 import { matchDiagnosticsPageRoute } from "../../page-context/match";
-import { DIAGNOSTICS_NO_TOOLS_AVAILABLE_NOTICE } from "../../tools/definitions";
+import {
+  DIAGNOSTICS_NO_TOOLS_AVAILABLE_NOTICE,
+  DIAGNOSTICS_NO_TOOLS_AVAILABLE_NOTICE_WITHOUT_CODE,
+} from "../../tools/definitions";
 import {
   DIAGNOSTICS_PROVENANCE_CAVEATS,
   buildDiagnosticsProvenance,
@@ -149,6 +152,28 @@ describe("an unavailable deployed-code bundle is said, not silently dropped (ALP
     expect(provenance.line).not.toMatch(/based on the deployed code/);
     expect(provenance.line).toContain("based only on the page you are on");
     expect(provenance.line).toContain(DIAGNOSTICS_PROVENANCE_CAVEATS.codeUnavailable);
+  });
+
+  it("a caller with no data access gets a code-free headline too, not 'based only on the deployed code'", () => {
+    const provenance = buildDiagnosticsProvenance({
+      sources: [],
+      summary: summariseDiagnosticCase(caseWith([])),
+      roundsUsed: 1,
+      withheld: {
+        noDataAccess: true,
+        noRecordChosen: true,
+        searchOff: true,
+        pageHasRecordButton: false,
+      },
+      codeEvidence: "unavailable",
+      now: NOW,
+    });
+    expect(provenance.line).toContain(
+      DIAGNOSTICS_NO_TOOLS_AVAILABLE_NOTICE_WITHOUT_CODE.replace(/\.$/, ""),
+    );
+    expect(provenance.line).not.toMatch(/deployed code and the page/);
+    expect(provenance.line).toContain(DIAGNOSTICS_PROVENANCE_CAVEATS.codeUnavailable);
+    expect(provenance.hasCaveat).toBe(true);
   });
 
   it("says nothing extra when the bundle was available, or the caller did not say", () => {

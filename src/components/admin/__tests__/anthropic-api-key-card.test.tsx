@@ -6,6 +6,7 @@
  * reaches the markup, and only a Full Admin is offered a field at all.
  */
 
+import { ANTHROPIC_KEY_REENTRY_CAUSE } from "@/lib/anthropic-key-slots";
 import fs from "node:fs";
 import path from "node:path";
 import { fireEvent, render, screen } from "@/lib/__tests__/support/club-time-render";
@@ -154,6 +155,8 @@ describe.each(SLOTS)("AnthropicApiKeyCard, %s slot", (slot) => {
     );
     expect(screen.getByText("Re-enter required")).toBeTruthy();
     expect(screen.getByRole("alert").textContent).toMatch(/could not be decrypted/);
+    // One wording for the cause, shared with the Diagnostics status item (ALP-947).
+    expect(screen.getByRole("alert").textContent).toContain(ANTHROPIC_KEY_REENTRY_CAUSE);
     expect(container.querySelector("input")).toBeNull();
     expect(screen.queryByText(/needs Full Admin access/)).toBeNull();
   });

@@ -598,19 +598,13 @@ export async function POST(request: Request) {
   });
 
   if (!result.ok) {
-    if (
-      result.reason === "provider_unavailable" ||
-      result.reason === "provider_key_rejected"
-    ) {
+    // `provider_key_rejected` is reported by the loop itself (`diagnostics-answer-auth`),
+    // so only the unreachable case is reported here; reporting both would raise two
+    // alerts for one rejected key.
+    if (result.reason === "provider_unavailable") {
       reportAiError({
-        tag:
-          result.reason === "provider_key_rejected"
-            ? "diagnostics-ask-key-rejected"
-            : "diagnostics-ask-unavailable",
-        message:
-          result.reason === "provider_key_rejected"
-            ? "The provider rejected the stored AI Diagnostics API key"
-            : "An AI Diagnostics question could not be answered by the provider",
+        tag: "diagnostics-ask-unavailable",
+        message: "An AI Diagnostics question could not be answered by the provider",
         // The matched ROUTE KEY, never the raw pathname: a members-detail pathname
         // carries a member id, and the AID substrate keeps identifiers out of
         // durable rows and telemetry alike. The key names the screen, which is all

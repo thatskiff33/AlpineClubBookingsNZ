@@ -297,8 +297,10 @@ export async function runDiagnosticsAnswer(
 
     if (!response.ok) {
       if (response.code === "auth") {
-        // The stored diagnostics key is bad and an operator must re-enter it. Bridged
-        // here rather than returned: see `failureForProviderError`. No question text.
+        // The stored diagnostics key is bad and an operator must re-enter it. Reported
+        // here AND returned (as `provider_key_rejected`, see `failureForProviderError`):
+        // the alert must fire whoever asked, while the route decides who is told the
+        // cause. The route does not report it again. No question text.
         reportAiError({
           tag: "diagnostics-answer-auth",
           message:

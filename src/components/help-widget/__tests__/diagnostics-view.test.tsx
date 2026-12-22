@@ -25,7 +25,11 @@ import {
   type DiagnosticsViewState,
 } from "@/components/help-widget/help-widget-context";
 import type { HelpPageContent } from "@/lib/help/types";
-import { adminHref } from "@/lib/admin-hubs";
+import { adminAnchorHref, adminHref } from "@/lib/admin-hubs";
+import {
+  DIAGNOSTICS_PAGE_ANCHORS,
+  DIAGNOSTICS_PAGE_ANCHOR_LABELS,
+} from "@/lib/ai-diagnostics-blockers";
 import { adminPageLabelById } from "@/lib/admin-menu-path";
 import {
   DIAGNOSTICS_ASK_BLOCKED_COPY,
@@ -775,15 +779,26 @@ describe("a refusal whose fix is on the AI Diagnostics page links there (ALP-947
     await screen.findByTestId("diagnostics-message-assistant");
   }
 
-  it.each(["not_ready", "not_configured", "budget_exhausted", "provider_key_rejected"] as const)(
-    "%s offers the page as a link, not only as a path to follow",
-    async (reason) => {
-      await refuse(reason);
-      const link = screen.getByTestId("diagnostics-refusal-link");
-      expect(link.getAttribute("href")).toBe(adminHref("ai-diagnostics"));
-      expect(link.textContent).toBe(`Open ${adminPageLabelById("ai-diagnostics")}`);
-    },
-  );
+  it("not_ready offers the page as a link, not only as a path to follow", async () => {
+    await refuse("not_ready");
+    const link = screen.getByTestId("diagnostics-refusal-link");
+    expect(link.getAttribute("href")).toBe(adminHref("ai-diagnostics"));
+    expect(link.textContent).toBe(`Open ${adminPageLabelById("ai-diagnostics")}`);
+  });
+
+  // A rejected key's page shows "Ready" and "Saved", so a link to the page top leaves the
+  // officer hunting for the card that fixes it: these go straight to it.
+  it.each([
+    ["not_configured", DIAGNOSTICS_PAGE_ANCHORS.key],
+    ["provider_key_rejected", DIAGNOSTICS_PAGE_ANCHORS.key],
+    ["budget_exhausted", DIAGNOSTICS_PAGE_ANCHORS.budget],
+  ] as const)("%s links straight to its section", async (reason, anchor) => {
+    await refuse(reason);
+    const link = screen.getByTestId("diagnostics-refusal-link");
+    expect(link.getAttribute("href")).toBe(adminAnchorHref("ai-diagnostics", anchor));
+    expect(link.getAttribute("href")).toContain(`#${anchor}`);
+    expect(link.textContent).toBe(DIAGNOSTICS_PAGE_ANCHOR_LABELS[anchor]);
+  });
 
   it.each(["rate_limited", "provider_busy", "provider_unavailable", "permissions_unreadable"] as const)(
     "%s has nothing on that page to fix, so no link",

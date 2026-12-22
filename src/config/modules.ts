@@ -5,6 +5,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import { formatCents } from "@/lib/utils";
 import {
   AI_ASSISTANT_DEFAULT_MONTHLY_BUDGET_CENTS,
+  AI_DIAGNOSTICS_BUDGET_EDITOR_PHRASE,
   AI_DIAGNOSTICS_DEFAULT_MONTHLY_BUDGET_CENTS,
 } from "./ai-spend";
 import type { FeatureFlags } from "./schema";
@@ -529,7 +530,7 @@ export const MODULE_DEFINITIONS: Record<ModuleKey, ModuleDefinition> = {
     // "retrieve bounded, permission-scoped operational evidence" and list only two
     // of the four things that have to be true before it answers anything.
     description:
-      "Lets an administrator ask, from the Help button, why a booking, member or payment is in the state it is in. It reads the system and explains; it never changes anything. It is separate from the AI help assistant: it has its own Anthropic key and its own monthly budget.",
+      "Lets an administrator ask, from the Help button, why a booking, member, payment or job is in the state it is in. It reads the system and explains; it never changes anything. It is separate from the AI help assistant: it has its own Anthropic key and its own monthly budget.",
     dependencies: [
       // Stated because turning the switch on does NOT by itself enable anything
       // that spends money: the steps below are what make it answer.
@@ -540,7 +541,7 @@ export const MODULE_DEFINITIONS: Record<ModuleKey, ModuleDefinition> = {
       (_format, menu) =>
         `Then save a dedicated Anthropic API key in ${menu("ai-diagnostics", { within: [ANTHROPIC_API_KEY_CARD_HEADING] })}. It must be a different key from the AI help assistant's; the two are never shared. Only a Full Admin can save it.`,
       (format) =>
-        `Then set a monthly budget above zero on the same page. It starts at ${formatCents(AI_DIAGNOSTICS_DEFAULT_MONTHLY_BUDGET_CENTS, format)}, which stops every paid question until you raise it. Changing it needs support access at edit level.`,
+        `Then set a monthly budget above zero on the same page. It starts at ${formatCents(AI_DIAGNOSTICS_DEFAULT_MONTHLY_BUDGET_CENTS, format)}, which stops every paid question until you raise it. Changing it needs ${AI_DIAGNOSTICS_BUDGET_EDITOR_PHRASE}.`,
       // No setup step (ALP-944): the deploy makes the role. Stated so nobody
       // goes looking for one, and so they know where its state is shown.
       (_format, menu) =>

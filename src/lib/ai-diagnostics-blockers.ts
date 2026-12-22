@@ -27,7 +27,10 @@
  * lookups only and has its own, separate list at the foot of this file.
  */
 
+import { AI_DIAGNOSTICS_BUDGET_EDITOR_PHRASE } from "@/config/ai-spend";
+import type { AdminPageAnchor } from "@/lib/admin-hubs";
 import { adminMenuPath, adminPageLabelById } from "@/lib/admin-menu-path";
+import { ANTHROPIC_KEY_REENTRY_CAUSE } from "@/lib/anthropic-key-slots";
 
 /**
  * Every readiness blocker code, in the PRIORITY ORDER an operator should act on
@@ -72,7 +75,7 @@ export const DIAGNOSTICS_BLOCKER_DESCRIPTIONS: Record<
   credential_not_configured:
     "no dedicated Anthropic API key is stored for diagnostics. A page-help key does not count and is never used.",
   credential_needs_reentry:
-    "a dedicated key IS stored but no longer decrypts, which happens after the application's auth secret is rotated. It must be entered again.",
+    `a dedicated key IS stored but no longer decrypts, because ${ANTHROPIC_KEY_REENTRY_CAUSE} (for example the application's auth secret was rotated). It must be entered again.`,
   budget_not_set:
     "the monthly diagnostics budget is zero or negative, so no paid call is authorised. Enabling the module alone authorises no spend.",
   resolve_error:
@@ -87,12 +90,24 @@ export const DIAGNOSTICS_BLOCKER_DESCRIPTIONS: Record<
 export const DIAGNOSTICS_PAGE_ANCHORS = {
   key: "diagnostics-key",
   budget: "diagnostics-budget",
-} as const;
+} as const satisfies Record<string, AdminPageAnchor<"ai-diagnostics">>;
+
+/** One anchor on that page. */
+export type DiagnosticsPageAnchor =
+  (typeof DIAGNOSTICS_PAGE_ANCHORS)[keyof typeof DIAGNOSTICS_PAGE_ANCHORS];
+
+/** What a link to each anchor says, for the status page and the Help panel alike. */
+export const DIAGNOSTICS_PAGE_ANCHOR_LABELS: Record<DiagnosticsPageAnchor, string> = {
+  "diagnostics-key": "Go to the API key",
+  "diagnostics-budget": "Go to the monthly budget",
+};
 
 /** Where an operator's action link goes: the Modules page, or a section of this one. */
 export type DiagnosticsBlockerTarget =
   | { readonly page: "modules" }
-  | { readonly anchor: (typeof DIAGNOSTICS_PAGE_ANCHORS)[keyof typeof DIAGNOSTICS_PAGE_ANCHORS] };
+  | { readonly anchor: DiagnosticsPageAnchor };
+
+const capitalise = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /**
  * WHAT AN OPERATOR IS TOLD FOR EACH CODE: one plain sentence and, where there is
@@ -113,6 +128,11 @@ export const DIAGNOSTICS_BLOCKER_OPERATOR_STEPS: Record<
       readonly label: string;
       readonly target: DiagnosticsBlockerTarget;
     } | null;
+    /**
+     * The action is offered only to a reader who can edit support settings: it leads to a
+     * control a view-only reader cannot use (ALP-947).
+     */
+    readonly actionNeedsSupportEdit?: true;
   }
 > = {
   module_flags_unreadable: {
@@ -131,25 +151,25 @@ export const DIAGNOSTICS_BLOCKER_OPERATOR_STEPS: Record<
     sentence:
       "No Anthropic API key has been saved for AI Diagnostics. A Full Admin needs to enter one.",
     action: {
-      label: "Go to the API key",
+      label: DIAGNOSTICS_PAGE_ANCHOR_LABELS[DIAGNOSTICS_PAGE_ANCHORS.key],
       target: { anchor: DIAGNOSTICS_PAGE_ANCHORS.key },
     },
   },
   credential_needs_reentry: {
     sentence:
-      "The saved Anthropic API key can no longer be read, because the app's secret was changed. A Full Admin needs to enter the key again.",
+      `The saved Anthropic API key can no longer be read, because ${ANTHROPIC_KEY_REENTRY_CAUSE}. A Full Admin needs to enter the key again.`,
     action: {
-      label: "Go to the API key",
+      label: DIAGNOSTICS_PAGE_ANCHOR_LABELS[DIAGNOSTICS_PAGE_ANCHORS.key],
       target: { anchor: DIAGNOSTICS_PAGE_ANCHORS.key },
     },
   },
   budget_not_set: {
-    sentence:
-      "The monthly budget is zero, so no question can be answered. Set it above zero.",
+    sentence: `The monthly budget is zero, so no question can be answered. ${capitalise(AI_DIAGNOSTICS_BUDGET_EDITOR_PHRASE)} needs to set it above zero.`,
     action: {
-      label: "Go to the monthly budget",
+      label: DIAGNOSTICS_PAGE_ANCHOR_LABELS[DIAGNOSTICS_PAGE_ANCHORS.budget],
       target: { anchor: DIAGNOSTICS_PAGE_ANCHORS.budget },
     },
+    actionNeedsSupportEdit: true,
   },
   resolve_error: {
     sentence:

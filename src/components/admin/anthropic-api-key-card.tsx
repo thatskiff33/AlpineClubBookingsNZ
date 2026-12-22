@@ -47,6 +47,7 @@ import {
   ANTHROPIC_API_KEY_CARD_HEADING,
   ANTHROPIC_API_KEY_CREDENTIAL_KEY,
   ANTHROPIC_KEY_SLOTS,
+  ANTHROPIC_KEY_REENTRY_CAUSE,
   ANTHROPIC_KEY_STATE_LABELS,
   type AnthropicKeySlot,
   type AnthropicKeyState,
@@ -164,8 +165,8 @@ export function AnthropicApiKeyCard({
             role="alert"
             className="rounded-md border border-danger bg-danger-muted px-3 py-2 text-sm text-danger"
           >
-            The stored Anthropic key could not be decrypted (the app encryption
-            key changed). {copy.offWithoutKey}
+            The stored Anthropic key could not be decrypted ({ANTHROPIC_KEY_REENTRY_CAUSE}).{" "}
+            {copy.offWithoutKey}
           </div>
         ) : null}
 

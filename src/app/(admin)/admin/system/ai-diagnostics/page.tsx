@@ -74,7 +74,7 @@ import {
   DIAGNOSTICS_BLOCKER_OPERATOR_STEPS,
   DIAGNOSTICS_PAGE_ANCHORS,
 } from "@/lib/ai-diagnostics-blockers";
-import { adminHref } from "@/lib/admin-hubs";
+import { adminAnchorHref, adminHref } from "@/lib/admin-hubs";
 import { ANTHROPIC_KEY_STATE_LABELS } from "@/lib/anthropic-key-slots";
 
 import { DiagnosticsBudgetCard } from "./_components/diagnostics-budget-card";
@@ -116,6 +116,9 @@ export default async function DiagnosticsPage() {
           () => ({ state: readiness.keyState, keySetAt: null }),
         )
       : null;
+
+  // A control a view-only reader cannot use is not offered to them as a next step.
+  const canEditSupport = guard.permissionMatrix.support === "edit";
 
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
@@ -192,7 +195,8 @@ export default async function DiagnosticsPage() {
                     return (
                       <li key={blocker} data-testid={`blocker-${blocker}`}>
                         <span>{step.sentence}</span>
-                        {step.action ? (
+                        {step.action &&
+                        (!step.actionNeedsSupportEdit || canEditSupport) ? (
                           <>
                             {" "}
                             <Link
@@ -200,7 +204,10 @@ export default async function DiagnosticsPage() {
                               href={
                                 "page" in step.action.target
                                   ? adminHref(step.action.target.page)
-                                  : `#${step.action.target.anchor}`
+                                  : adminAnchorHref(
+                                      "ai-diagnostics",
+                                      step.action.target.anchor,
+                                    )
                               }
                             >
                               {step.action.label}
@@ -235,9 +242,8 @@ export default async function DiagnosticsPage() {
         {readiness.moduleEnabled === null && (
           <p className="mt-3 text-sm text-muted-foreground">
             Whether the module is switched on could not be established — this is not
-            the same as it being off, so switching it on will not help. The blocker
-            list above names it, and it usually means the club settings could not be
-            read. Try again shortly.
+            the same as it being off, so switching it on will not help. It usually
+            means the club settings could not be read. Try again shortly.
           </p>
         )}
       </section>

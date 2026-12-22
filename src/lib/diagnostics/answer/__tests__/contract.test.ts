@@ -17,6 +17,7 @@
 import { describe, expect, it } from "vitest";
 
 import { adminMenuPath } from "@/lib/admin-menu-path";
+import { DIAGNOSTICS_PAGE_ANCHORS } from "@/lib/ai-diagnostics-blockers";
 import { DIAGNOSTICS_ASK_BLOCKED_COPY } from "../contract";
 import {
   DIAGNOSTICS_NETWORK_FAILURE_COPY,
@@ -79,11 +80,27 @@ describe("who can fix it is named correctly (ALP-947)", () => {
 describe("a refusal that links to the AI Diagnostics page also says where it is (ALP-947)", () => {
   it("every linkTo entry's sentence names that page, so the link and the words agree", () => {
     const linked = Object.entries(DIAGNOSTICS_ASK_BLOCKED_COPY).filter(
-      ([, copy]) => copy.linkTo === "ai-diagnostics",
+      ([, copy]) => copy.linkTo?.page === "ai-diagnostics",
     );
     expect(linked.length).toBeGreaterThan(0);
     for (const [reason, copy] of linked) {
       expect(copy.nextStep, reason).toContain(adminMenuPath("ai-diagnostics"));
     }
+  });
+});
+
+describe("a refusal links to the section that holds its fix (ALP-947)", () => {
+  it("the key refusals go to the key card and the budget refusal to the budget", () => {
+    expect(DIAGNOSTICS_ASK_BLOCKED_COPY.provider_key_rejected.linkTo?.anchor).toBe(
+      DIAGNOSTICS_PAGE_ANCHORS.key,
+    );
+    expect(DIAGNOSTICS_ASK_BLOCKED_COPY.not_configured.linkTo?.anchor).toBe(
+      DIAGNOSTICS_PAGE_ANCHORS.key,
+    );
+    expect(DIAGNOSTICS_ASK_BLOCKED_COPY.budget_exhausted.linkTo?.anchor).toBe(
+      DIAGNOSTICS_PAGE_ANCHORS.budget,
+    );
+    // Not-ready has no single fix, so it links to the page's status block.
+    expect(DIAGNOSTICS_ASK_BLOCKED_COPY.not_ready.linkTo?.anchor).toBeUndefined();
   });
 });

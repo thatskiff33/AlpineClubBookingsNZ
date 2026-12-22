@@ -10,8 +10,10 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { adminHref } from "@/lib/admin-hubs";
+import { adminAnchorHref, adminHref } from "@/lib/admin-hubs";
 import type { AdminPermissionMatrix } from "@/lib/admin-permissions";
+import { AI_DIAGNOSTICS_BUDGET_EDITOR_PHRASE } from "@/config/ai-spend";
+import { ANTHROPIC_KEY_REENTRY_CAUSE } from "@/lib/anthropic-key-slots";
 import {
   DIAGNOSTICS_BLOCKER_CODES,
   DIAGNOSTICS_BLOCKER_OPERATOR_STEPS,
@@ -24,13 +26,14 @@ import type {
 
 const mocks = vi.hoisted(() => ({
   blockers: [] as string[],
+  support: "edit" as "edit" | "view",
   keyState: "not_configured" as "not_configured" | "saved" | "needs_reentry",
 }));
 
 vi.mock("@/lib/admin-layout-guard", () => ({
   guardAdminLayout: async () => ({
     outcome: "admitted" as const,
-    permissionMatrix: { support: "edit" } as unknown as AdminPermissionMatrix,
+    permissionMatrix: { support: mocks.support } as unknown as AdminPermissionMatrix,
   }),
 }));
 
@@ -68,9 +71,11 @@ afterEach(cleanup);
 async function renderPage(
   blockers: DiagnosticsBlocker[],
   keyState: typeof mocks.keyState = "not_configured",
+  support: "edit" | "view" = "edit",
 ) {
   mocks.blockers = blockers;
   mocks.keyState = keyState;
+  mocks.support = support;
   render(await DiagnosticsPage());
 }
 
@@ -98,12 +103,12 @@ describe("blockers on the status page", () => {
     ]);
     expect(
       link("credential_not_configured").map((a) => a.getAttribute("href")),
-    ).toEqual([`#${DIAGNOSTICS_PAGE_ANCHORS.key}`]);
+    ).toEqual([adminAnchorHref("ai-diagnostics", DIAGNOSTICS_PAGE_ANCHORS.key)]);
     expect(
       link("credential_needs_reentry").map((a) => a.getAttribute("href")),
-    ).toEqual([`#${DIAGNOSTICS_PAGE_ANCHORS.key}`]);
+    ).toEqual([adminAnchorHref("ai-diagnostics", DIAGNOSTICS_PAGE_ANCHORS.key)]);
     expect(link("budget_not_set").map((a) => a.getAttribute("href"))).toEqual([
-      `#${DIAGNOSTICS_PAGE_ANCHORS.budget}`,
+      adminAnchorHref("ai-diagnostics", DIAGNOSTICS_PAGE_ANCHORS.budget),
     ]);
     // Nothing to do but wait: no link, rather than a link that goes nowhere useful.
     expect(link("module_flags_unreadable")).toHaveLength(0);
@@ -114,6 +119,27 @@ describe("blockers on the status page", () => {
     await renderPage(["credential_not_configured", "budget_not_set"]);
     expect(document.getElementById(DIAGNOSTICS_PAGE_ANCHORS.key)).not.toBeNull();
     expect(document.getElementById(DIAGNOSTICS_PAGE_ANCHORS.budget)).not.toBeNull();
+  });
+
+  it("names who can set the budget, and offers its link only to someone who can", async () => {
+    await renderPage(["budget_not_set"]);
+    const item = screen.getByTestId("blocker-budget_not_set");
+    expect(item.textContent).toContain(AI_DIAGNOSTICS_BUDGET_EDITOR_PHRASE.slice(1));
+    expect(within(item).queryAllByRole("link")).toHaveLength(1);
+    cleanup();
+    // A view-only reader sees the item and who can act, but no link to a control they
+    // cannot use.
+    await renderPage(["budget_not_set"], "saved", "view");
+    const viewOnly = screen.getByTestId("blocker-budget_not_set");
+    expect(viewOnly.textContent).toContain(AI_DIAGNOSTICS_BUDGET_EDITOR_PHRASE.slice(1));
+    expect(within(viewOnly).queryAllByRole("link")).toHaveLength(0);
+  });
+
+  it("says why a stored key needs entering again in the key card's own words", async () => {
+    await renderPage(["credential_needs_reentry"], "needs_reentry");
+    expect(
+      screen.getByTestId("blocker-credential_needs_reentry").textContent,
+    ).toContain(ANTHROPIC_KEY_REENTRY_CAUSE);
   });
 
   it("names a Full Admin for the key, since only a Full Admin can save it", async () => {

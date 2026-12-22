@@ -29,6 +29,10 @@
 
 import { adminMenuPath } from "@/lib/admin-menu-path";
 import { ANTHROPIC_API_KEY_CARD_HEADING } from "@/lib/anthropic-key-slots";
+import {
+  DIAGNOSTICS_PAGE_ANCHORS,
+  type DiagnosticsPageAnchor,
+} from "@/lib/ai-diagnostics-blockers";
 import type { AdminPermissionArea } from "@/lib/admin-permissions";
 
 import type { DiagnosticsEvidenceState } from "../case/states";
@@ -220,11 +224,12 @@ export interface DiagnosticsAskBlockedCopy {
   message: string;
   nextStep?: string;
   /**
-   * The page the next step sends the operator to, so the Help panel can offer it as a
-   * link instead of a menu path to follow by hand (ALP-947). The panel resolves the
-   * address from the registry; this only names the page.
+   * Where the next step sends the operator, so the Help panel can offer it as a link
+   * instead of a menu path to follow by hand (ALP-947): the AI Diagnostics page, and
+   * the section of it that holds the fix when there is one. The panel resolves the
+   * address from the registry; this only names the destination.
    */
-  linkTo?: "ai-diagnostics";
+  linkTo?: { page: "ai-diagnostics"; anchor?: DiagnosticsPageAnchor };
 }
 
 /**
@@ -249,20 +254,20 @@ export const DIAGNOSTICS_ASK_BLOCKED_COPY: Record<
       "Diagnostics is not ready to answer questions in this deployment yet.",
     nextStep:
       `Open ${adminMenuPath("ai-diagnostics")} to see what is still needed, or ask a Full Admin to finish the setup.`,
-    linkTo: "ai-diagnostics",
+    linkTo: { page: "ai-diagnostics" },
   },
   not_configured: {
     message: "Diagnostics has not been given its own API key yet.",
     nextStep:
       `A Full Admin can add it in ${adminMenuPath("ai-diagnostics", { within: [ANTHROPIC_API_KEY_CARD_HEADING] })}.`,
-    linkTo: "ai-diagnostics",
+    linkTo: { page: "ai-diagnostics", anchor: DIAGNOSTICS_PAGE_ANCHORS.key },
   },
   budget_exhausted: {
     message:
       "Diagnostics has reached this month's spending limit, so it cannot answer any more questions right now.",
     nextStep:
       `Someone who can manage the diagnostics budget can raise it in ${adminMenuPath("ai-diagnostics")}.`,
-    linkTo: "ai-diagnostics",
+    linkTo: { page: "ai-diagnostics", anchor: DIAGNOSTICS_PAGE_ANCHORS.budget },
   },
   metering_unavailable: {
     message:
@@ -293,7 +298,7 @@ export const DIAGNOSTICS_ASK_BLOCKED_COPY: Record<
       "Anthropic rejected the API key saved for Diagnostics, so it cannot answer questions. The key may be wrong, or it may have been revoked.",
     nextStep:
       `A Full Admin can enter a working key in ${adminMenuPath("ai-diagnostics", { within: [ANTHROPIC_API_KEY_CARD_HEADING] })}.`,
-    linkTo: "ai-diagnostics",
+    linkTo: { page: "ai-diagnostics", anchor: DIAGNOSTICS_PAGE_ANCHORS.key },
   },
   provider_refused: {
     message: "The assistant declined to answer that question.",
