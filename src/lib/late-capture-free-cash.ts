@@ -40,8 +40,9 @@ export function lateCaptureAmountFitsFreeCash(
  * booking's Payment row, the order and reading of the treasurer's approval (`planLateCaptureApprovalRefund`); no new
  * key (`INV-LOCK-001`, `INV-LOCK-002`). A slice frozen over those cents is the same money asked for twice: Stripe
  * refuses whichever arrives second. The send stays outside this transaction, as every late-capture refund's does.
- * The read sees rows committed before it; a row another door commits after it is stopped by the journal's
- * reservation of the slice or, failing that, by Stripe's cap on the charge - never paid twice.
+ * The read sees rows committed before it. The send in flight has no recovery row, so another door (an appeal, an edit
+ * review, the runner's first plan) can plan onto this charge before the refund is recorded: THAT door's row is refused
+ * (`C1_source_cap` or Stripe's cap) and left owed (`INV-PAY-145`), never paid twice - follow-up ALP-1054.
  * A replay (`attemptKey`, the slice's Stripe key, already holds an open reservation: `isRefundReservationOpen`, an
  * earlier attempt claimed this slice and may have been answered by Stripe) is not re-checked, so it re-sends under
  * the same key and finishes the earlier refund. The limit: a booking outside the refund journal's population makes no

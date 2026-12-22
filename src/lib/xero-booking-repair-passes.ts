@@ -278,10 +278,8 @@ async function applyLateCaptureRefundRepair(
   // The payload's `invoiceId` (the booking's pre-cancel invoice) no longer
   // decides the note (#3635 C2); it stays in the payload for the report.
 
-  // #3639 delta D1: the classifier pins the refund to the captures no
-  // treasurer-approval task owns. Without that plan this refuses rather than
-  // letting a newest-first allocation reach a held capture.
-  // A legacy payment with no ledger rows carries no plan (and can hold nothing).
+  // #3639 delta D1: the classifier pins the refund to the captures no treasurer-approval task owns. Without that plan this refuses
+  // rather than letting a newest-first allocation reach a held capture. A legacy payment with no ledger rows carries no plan (and can hold nothing).
   const allocation = Array.isArray(action.payload.allocation)
     ? (action.payload.allocation as { paymentTransactionId: string; amountCents: number }[])
     : null;
@@ -302,9 +300,8 @@ async function applyLateCaptureRefundRepair(
     : [];
   const slices = allocation?.map((slice) => sliceAfterRecordedRefusals(slice, recorded));
   const idempotencyKeyPrefix = `late_cancel_refund_repair_${bookingId}`;
-  // ALP-1052 (`INV-PAY-178`): the webhooks' read, under lock(1) then the Payment row, before anything is sent. A slice over
-  // cash another open card refund row owes on its capture's charge asks for that money twice: nothing goes, and a person decides.
-  // A legacy payment's plan-less refund has no slice to ask: any card refund row still owed on it refuses it whole.
+  // ALP-1052 (`INV-PAY-178`): the webhooks' read, under lock(1) then the Payment row, before anything is sent. A slice over cash another open card refund
+  // row owes on its capture's charge asks for that money twice: nothing goes, and a person decides. A legacy plan-less refund: any row owed on the payment.
   let owedToAnother = !slices && (await deps.readOpenCardRefundDebt(deps.prisma, paymentId)).cardRefundOwedCents > 0;
   for (const slice of slices ?? []) {
     owedToAnother ||= slice.amountCents > 0 && !(await deps.lateCaptureSliceFitsFreeCash(paymentId, slice, refundSliceStripeIdempotencyKey(idempotencyKeyPrefix, slice)));

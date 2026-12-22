@@ -5722,11 +5722,16 @@ then the booking's Payment row, and reads what the capture's own charge has free
 other open card refund rows (`readCardPlanHeldBack`, `INV-PAY-178`): the treasurer
 approval plan's order and reading. Read-only, no new key, no provider call inside;
 the send follows outside it. Where the slice does not fit, nothing is sent and the
-capture is held through the hold above (`INV-LOCK-001`, `INV-LOCK-002`,
-`INV-LOCK-003`). It sees rows committed before it; a row another door commits
-after it is stopped by the journal's reservation or Stripe's charge cap, so the
-cents are never paid twice. A replay whose slice key already holds an unreleased
-reservation skips the read and re-sends under the same key.
+capture is held through the hold above (the repair: the action fails, sending
+nothing; a legacy plan-less repair refund reads `readOpenCardRefundDebt` instead)
+(`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`). It sees rows committed before
+it. The send in flight has no recovery row, so another door (an appeal, an edit
+review, the runner's first plan for a plan-less row) can plan onto the same
+charge between this read's commit and the refund's record; that door's row is
+then refused (`C1_source_cap`, or Stripe's charge cap) and left owed
+(`INV-PAY-145`), never paid twice. Follow-up ALP-1054. A replay whose slice key
+already holds an unreleased reservation skips the read and re-sends under the
+same key.
 
 The middle read is a **refund fence**, and it is why the read must be inside
 this lock rather than beside it. The transaction row for this intent is re-read
