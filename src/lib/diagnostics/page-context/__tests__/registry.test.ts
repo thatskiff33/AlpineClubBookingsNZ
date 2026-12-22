@@ -298,7 +298,7 @@ describe("a row's record button is declared where a page renders one (ALP-945)",
     "src/app/(admin)/admin/booking-desk/bookings/page.tsx": "admin.bookings",
     "src/app/(admin)/admin/booking-desk/waitlist/page.tsx": "admin.waitlist",
     "src/app/(admin)/admin/finance/payments/page.tsx": "admin.payments",
-    "src/app/(admin)/admin/finance/refund-requests/page.tsx":
+    "src/app/(admin)/admin/finance/refund-requests/_appeal-header-actions.tsx":
       "admin.refund-requests",
     "src/components/admin/booking-requests/booking-approvals-panel.tsx":
       "admin.booking-requests",
