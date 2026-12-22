@@ -932,7 +932,8 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 ## INV-PAY-106
 
 - **Nothing later re-decides what a cancellation settled** (#3639). One rule,
-  `classifyCaptureOnCancelledBooking` (`src/lib/cancellation-settled-money.ts`).
+  `classifyCaptureOnCancelledBooking`; a capacity race's decision covers its own
+  capture (`INV-PAY-178`).
   A decision is a paid-path policy snapshot (by shape, so unpaid
   auto-cancel and hold-expiry snapshots and #2262 markers are not), a
   cancellation credit or a live cancel-refund recovery.
@@ -961,10 +962,9 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   account-credit note, or such an operation queued or failed.
 - Pinned by `cancellation-settled-money.test.ts`, `stripe-webhook-alerts.test.ts`,
   `payment-recovery.test.ts`, `manual-refund-task.test.ts`,
-  `xero-booking-repair.test.ts`, `late-capture-own-charge-refund.realdb.test.ts`,
-  `late-capture-record-recovery.realdb.test.ts`,
-  `late-capture-approval-refund-race.realdb.test.ts` and
-  `late-capture-hand-back-race.realdb.test.ts`.
+  `xero-booking-repair.test.ts` and the `late-capture-own-charge-refund`,
+  `late-capture-record-recovery`, `late-capture-approval-refund-race` and
+  `late-capture-hand-back-race` realdb tests.
 
 ## INV-PAY-110
 
@@ -4185,7 +4185,8 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
   capacity race's plan, on its own capture (shortfall: a task); a
   booking-change credit; a plan-less recovery row's first plan; a manual
   hand-back and its card-shortfall check; "Paid another way" on another dead card
-  refund (closing the superseded refund itself uses its charge).
+  refund (closing the superseded refund itself uses its charge); the webhook's
+  late-capture refund (`INV-PAY-178`).
 - **Group cancellation cannot reach one:** it writes an organiser-settled
   child mirror's bank receipts; the webhook refunds its late capture.
 - **The race.** The hand-off flips the charge captured under the Payment row,
@@ -4194,9 +4195,7 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
 - Proven by `superseded-capture-hold-back.test.ts`,
   `cancel-card-refund-shortfall-preview.test.ts`,
   `clipped-mirror-open-hand-back.test.ts`,
-  `superseded-refund-cancel-hold-back.realdb.test.ts`,
-  `superseded-refund-4872-hold-back.realdb.test.ts`,
-  `superseded-refund-other-doors-hold-back.realdb.test.ts` and
+  the three `superseded-refund-*-hold-back.realdb.test.ts` and
   `door-card-refund-attribution-more.realdb.test.ts`.
 
 ## INV-PAY-151
