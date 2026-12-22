@@ -171,6 +171,21 @@ describe("audit helper", () => {
     });
   });
 
+  it("keeps a UUID whose digit tail passes Luhn, and still scrubs a card number beside it (#5969)", () => {
+    // 9000-886987897041 is 16 digits that pass Luhn: before #5969 this id was
+    // stored as 532bd74d-4d7e-4d7b-[REDACTED_CARD].
+    const runId = "532bd74d-4d7e-4d7b-9000-886987897041";
+    const sanitized = sanitizeAuditMetadata({
+      runId,
+      note: `run ${runId} paid with 4242 4242 4242 4242`,
+      glued: "4242424242424242-532bd74d",
+    }) as Record<string, unknown>;
+
+    expect(sanitized.runId).toBe(runId);
+    expect(sanitized.note).toBe(`run ${runId} paid with [REDACTED_CARD]`);
+    expect(String(sanitized.glued)).toContain("[REDACTED_CARD]");
+  });
+
   it("sanitizes metadata secrets, raw bodies, card data, and long HTML", () => {
     const sanitized = sanitizeAuditMetadata({
       password: "secret",
