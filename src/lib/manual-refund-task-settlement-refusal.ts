@@ -4,6 +4,7 @@ import { SchoolHasNoCreditAccountError } from "@/lib/member-credit";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { RefundAllocationRacedError } from "@/lib/payment-transactions";
 import { CARD_SHORTFALL_NOTHING_TO_ALLOCATE_MESSAGE, CARD_SHORTFALL_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE } from "@/lib/cancel-card-refund-shortfall-settle";
+import { readCardPlanHeldBack } from "@/lib/card-plan-held-back";
 import {
   needsOperatorXeroRetry,
   XeroAppliedCreditOperationBusyError,
@@ -13,6 +14,17 @@ import {
  * #5171 review: the edit review's card refund names the same cause with this sentence (`INV-SSOT`). */
 export const SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE =
   "Part of this payment is still being refunded on a card payment that was replaced. Try again once that refund has completed.";
+
+/**
+ * ALP-1056: an edit review's account credit refused because an open card refund row owes the cash it would take.
+ * Never a wait: when that refund sends, its cents move from held back to refunded, so the room left is the same
+ * (as `reserveBookingModificationCardRefund` says), and settling it another way on Stuck States counts the same.
+ */
+export const REVIEW_CREDIT_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE =
+  "That is more account credit than this payment has left once its other open card refund is paid back to the card. Lower the credit to what is left and complete this task again.";
+
+/** The allocation's refusal for want of headroom (`RefundAllocationExceedsCapturedError`), matched by its words so a caller's mocked module needs no new export (#3924 round 4). */
+const isAllocationShortOfHeadroom = (error: unknown) => error instanceof Error && error.message === "Refund amount exceeds captured payments";
 
 /**
  * A settlement write's refusal, as the operator should read it - or the error
@@ -37,9 +49,7 @@ export function settlementWriteRefusal(
   // check, so the operator was told "Could not close the refund task" and
   // monitoring recorded a 500 for working code. This says what is wrong and
   // what to do about it.
-  // The message `RefundAllocationExceedsCapturedError` carries (#3924 round 4),
-  // matched by its words so a caller's mocked module needs no new export.
-  if (error instanceof Error && error.message === "Refund amount exceeds captured payments") {
+  if (isAllocationShortOfHeadroom(error)) {
     // #4097 (`INV-PAY-129`): a card refund shortfall the ledger holds nothing for is dismissed, not repriced.
     // #4154 (`INV-PAY-135`): a capacity race's names its own way out.
     // ALP-1033: short while another open card refund still owes the cash, it waits on that refund; dismissing comes after.
@@ -49,6 +59,8 @@ export function settlementWriteRefusal(
     if (supersededHeldBackCents > 0) {
       return new ManualBookingPaymentError(SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE, 409);
     }
+    // ALP-1056 (`INV-PAY-150`): an edit review's account credit is allocated past what open card refund rows owe.
+    if (route?.kind === "account-credit" && owedCardCashHeldCents > 0) return new ManualBookingPaymentError(REVIEW_CREDIT_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE, 409);
     return new ManualBookingPaymentError("That is more than was ever captured on this payment — check the amount against the booking's payment history.", 400);
   }
   // #3032: a lock-free writer on the same payment (the charge.refunded sync; a
@@ -80,4 +92,22 @@ export function settlementWriteRefusal(
     );
   }
   return error;
+}
+
+/**
+ * ALP-1056: an edit review's account-credit write's refusal (`writeEditReviewAccountCredit`), naming the cash its
+ * allocation left alone. Short of headroom against a payment, it reads the card plan's hold-back here, in the caller's
+ * transaction: the allocation threw in JavaScript, so the transaction is still live and still holds `lock(1)`, the
+ * booking row, the owner's credit key and the Payment row the writer took, and this reads what the allocation read.
+ * Read here rather than carried out of `createBookingModificationCredit`, which every edit door shares and whose own
+ * sizing never reaches this refusal. Any other error is `settlementWriteRefusal`'s, with no read.
+ */
+export async function accountCreditWriteRefusal(
+  tx: Parameters<typeof readCardPlanHeldBack>[0],
+  error: unknown,
+  paymentId: string | null,
+): Promise<unknown> {
+  if (!paymentId || !isAllocationShortOfHeadroom(error)) return settlementWriteRefusal(error);
+  const heldBack = await readCardPlanHeldBack(tx, paymentId);
+  return settlementWriteRefusal(error, { kind: "account-credit" }, heldBack.superseded.totalCents, heldBack.owedHeldCents);
 }

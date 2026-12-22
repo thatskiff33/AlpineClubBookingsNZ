@@ -258,7 +258,11 @@ let harnessRole: { restore: () => void } | undefined;
     async function credit() {
       await modification();
       const { createBookingModificationCredit } = await import("@/lib/member-credit");
-      await createBookingModificationCredit(MEMBER_ID, SLICE_CENTS, BOOKING_ID, MOD_ID, undefined, undefined, PAYMENT_ID);
+      // ALP-1056: under lock(1), as every edit door holds it; the allocation's card-plan hold-back read asserts it.
+      await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+        await createBookingModificationCredit(MEMBER_ID, SLICE_CENTS, BOOKING_ID, MOD_ID, undefined, tx, PAYMENT_ID);
+      });
     }
 
     async function planlessRecovery(plan: unknown = null) {

@@ -27,7 +27,7 @@ import {
 } from "@/lib/member-money/doors";
 export type { BookingJournalContext };
 import { applyLocalRefundAllocation, lockPaymentForRefundedTotal } from "./payment-transactions";
-import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
+import { readCardPlanHeldBack } from "@/lib/card-plan-held-back";
 import logger from "@/lib/logger";
 import { formatCents } from "@/lib/utils";
 import { clubFormatValues } from "@/lib/club-format-server";
@@ -336,13 +336,10 @@ export async function createBookingModificationCredit(
 
     if (paymentId) {
       await lockPaymentForRefundedTotal(db, paymentId);
-      const heldBack = await readSupersededCaptureHeldBack(db, paymentId);
-      await applyLocalRefundAllocation({
-        paymentId,
-        amountCents,
-        store: db,
-        heldBackByTransaction: heldBack.byTransaction, journal,
-      });
+      // ALP-1056 (`INV-PAY-145`, `INV-PAY-150`): past what superseded captures and open card refund rows hold on each
+      // charge, as the edit's card plan is. Every caller holds lock(1) (asserted), then this Payment row (`INV-LOCK-002`).
+      const heldBack = await readCardPlanHeldBack(db, paymentId);
+      await applyLocalRefundAllocation({ paymentId, amountCents, store: db, heldBackByTransaction: heldBack.byTransaction, journal });
     }
   });
 }

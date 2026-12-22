@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { hostingCoverageOverrideSchema } from "@/lib/adult-member-hosting-same-owner";
+import { CANCEL_REFUND_METHODS } from "@/lib/cancel-refund-method";
 
 /**
  * The body of `POST /api/bookings/[id]/cancel`.
@@ -11,7 +12,7 @@ import { hostingCoverageOverrideSchema } from "@/lib/adult-member-hosting-same-o
  * `INV-SSOT`). The route stays the authority on who may send the other two.
  */
 export const cancelBookingMutationSchema = z.object({
-  refundMethod: z.enum(["card", "credit"]),
+  refundMethod: z.enum(CANCEL_REFUND_METHODS),
   // Issue #1705: per-action member-email choice for admin cancellations, same
   // semantics as the modify routes (#1696): booking-management ADMIN only,
   // absent means notify.

@@ -27,7 +27,7 @@ import { applyLocalRefundAllocation, lockPaymentForRefundedTotal } from "@/lib/p
 import { owedHeldCentsOn, readHandBackAllocationHeldBack } from "@/lib/card-plan-held-back";
 import { readCapacityRaceStripeRefundedForTask } from "@/lib/capacity-race-refunded-total-correction";
 // A settlement write's refusal, as the operator reads it (#3827 split it out).
-import { settlementWriteRefusal } from "@/lib/manual-refund-task-settlement-refusal";
+import { accountCreditWriteRefusal, settlementWriteRefusal } from "@/lib/manual-refund-task-settlement-refusal";
 import { prisma } from "@/lib/prisma";
 import { clubToday } from "@/lib/club-time";
 import { lockBookingRowForOwnerRead, postRefundObligation, resolveBookingDoorClock, reverseKeptCapture } from "@/lib/member-money/doors";
@@ -511,7 +511,7 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
                   store: tx, journal,
                 });
               } catch (error) {
-                throw settlementWriteRefusal(error);
+                throw await accountCreditWriteRefusal(tx, error, creditRoute.allocateAgainstPaymentId); // ALP-1056: names the cash its allocation left alone
               }
               // What the member was actually credited: the stand-in line and
               // the invoice-divergence check read this, not the typed share.

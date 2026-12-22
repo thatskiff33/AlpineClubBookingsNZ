@@ -27,6 +27,7 @@ import {
 } from "@/lib/cancel-card-refund-event-reason";
 import type { ClubFormat } from "@/lib/club-format";
 import type { CancellationLedgerSnapshot } from "@/lib/paid-cancellation-event";
+import type { CancelRefundMethod } from "@/lib/cancel-refund-method";
 import { parsePaidCancellationDecisionSnapshot } from "@/lib/cancellation-settled-money";
 import { prisma } from "@/lib/prisma";
 import logger from "@/lib/logger";
@@ -47,7 +48,7 @@ export interface CancellationEventSnapshot {
    * the REFUNDED event is written when the task is completed — so the narrative
    * must not read the absent settlement as "no refund was due".
    */
-  refundMethod: "card" | "credit" | "manual";
+  refundMethod: CancelRefundMethod | "manual";
   refundPercentage: number;
   /** Amount the member had paid (net of earlier refunds) before this cancel. */
   paidAmountCents: number;
