@@ -875,7 +875,9 @@ function pauseAtClose(operationId: string, probe: () => Promise<void>): MockInst
       expect(await coverAcross(bookingId, () =>
         ledger.recordStripeRefundsAgainstTransaction({ paymentId: paymentOf(bookingId), paymentTransactionId: capture.id, refunds: [refund], store: prisma }),
       )).toEqual(COVERED);
-      expect(await cover(bookingId)).toEqual(OWES(5_000));
+      // A fresh snapshot sees the refund. No card refund row stands behind it,
+      // so it reads unknown rather than a balance (ALP-1058).
+      expect(await cover(bookingId)).toEqual({ kind: "unknown", reason: "refund-not-in-price" });
     });
 
     it("a credit application", async () => {
