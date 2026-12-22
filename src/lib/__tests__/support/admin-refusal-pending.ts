@@ -63,11 +63,6 @@ export const pending: Record<string, readonly string[]> = {
     "status: response.status === 403",
     "reason: onResult(ADMIN_FORBIDDEN_SAVE_REASON, false)",
   ],
-  "src/components/admin/lodge-capacity-card.tsx": [
-    "status: response.status === 403",
-    "status: response.status === 403",
-    "reason: setError(ADMIN_FORBIDDEN_SAVE_REASON)",
-  ],
   "src/components/admin/lodge-details-panel.tsx": [
     "status: response.status === 403",
   ],
