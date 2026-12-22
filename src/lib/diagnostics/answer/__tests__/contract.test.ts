@@ -53,3 +53,24 @@ describe("no diagnostics refusal invites a reload (#2804)", () => {
     }
   });
 });
+
+describe("who can fix it is named correctly (ALP-947)", () => {
+  it("never sends an operator to 'support access' to add the key or finish setup", () => {
+    // Only a Full Admin can save the Anthropic key (the credentials route), so
+    // pointing at "support access" for it sent officers to someone who could not.
+    expect(DIAGNOSTICS_ASK_BLOCKED_COPY.not_ready.nextStep).toMatch(/Full Admin/);
+    expect(DIAGNOSTICS_ASK_BLOCKED_COPY.not_ready.nextStep).not.toMatch(
+      /support access/i,
+    );
+    expect(DIAGNOSTICS_ASK_BLOCKED_COPY.not_configured.nextStep).toMatch(/Full Admin/);
+  });
+
+  it("a rejected key is its own message, distinct from 'could not be reached'", () => {
+    const rejected = DIAGNOSTICS_ASK_BLOCKED_COPY.provider_key_rejected;
+    expect(rejected.message).toMatch(/rejected the API key/);
+    expect(rejected.message).not.toBe(
+      DIAGNOSTICS_ASK_BLOCKED_COPY.provider_unavailable.message,
+    );
+    expect(rejected.nextStep).toMatch(/Full Admin/);
+  });
+});

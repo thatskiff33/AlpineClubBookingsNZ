@@ -17,6 +17,7 @@ import {
   rateLimitedResponse,
   rateLimiters,
 } from "@/lib/rate-limit";
+import { isFullAdmin } from "@/lib/access-roles";
 import { requireAdmin } from "@/lib/session-guards";
 
 import {
@@ -581,10 +582,19 @@ export async function POST(request: Request) {
   });
 
   if (!result.ok) {
-    if (result.reason === "provider_unavailable") {
+    if (
+      result.reason === "provider_unavailable" ||
+      result.reason === "provider_key_rejected"
+    ) {
       reportAiError({
-        tag: "diagnostics-ask-unavailable",
-        message: "An AI Diagnostics question could not be answered by the provider",
+        tag:
+          result.reason === "provider_key_rejected"
+            ? "diagnostics-ask-key-rejected"
+            : "diagnostics-ask-unavailable",
+        message:
+          result.reason === "provider_key_rejected"
+            ? "The provider rejected the stored AI Diagnostics API key"
+            : "An AI Diagnostics question could not be answered by the provider",
         // The matched ROUTE KEY, never the raw pathname: a members-detail pathname
         // carries a member id, and the AID substrate keeps identifiers out of
         // durable rows and telemetry alike. The key names the screen, which is all
@@ -592,7 +602,16 @@ export async function POST(request: Request) {
         context: { routeKey: matched?.route.key ?? "unmatched" },
       });
     }
-    return blocked(result.reason, provenance);
+    // THE KEY'S REJECTION IS ONLY NAMED TO SOMEONE WHO CAN REPLACE IT (ALP-947).
+    // Only a Full Admin may save the key (the credentials route), and the stored
+    // credential is support-only detail like gates 8 and 9, so anyone else gets the
+    // same generic "could not be reached" they always did.
+    const reason =
+      result.reason === "provider_key_rejected" &&
+      !isFullAdmin(guard.session.user)
+        ? "provider_unavailable"
+        : result.reason;
+    return blocked(reason, provenance);
   }
 
   const body: DiagnosticsAskResponse = {

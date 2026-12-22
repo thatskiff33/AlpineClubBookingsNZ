@@ -462,6 +462,40 @@ describe("the failure states are first-class and structured (#2378)", () => {
   });
 });
 
+describe("a rejected API key is named only to someone who can replace it (ALP-947)", () => {
+  const rejected = {
+    ok: false,
+    reason: "provider_key_rejected",
+    sources: [],
+    summary: OK_SUMMARY,
+    roundsUsed: 1,
+  };
+
+  function asUser(accessRoles: string[]) {
+    mocks.requireAdmin.mockResolvedValue({
+      ok: true,
+      session: { user: { id: "member-1", accessRoles, canLogin: true } },
+    });
+  }
+
+  it("tells a Full Admin the key was rejected, and where to enter another", async () => {
+    asUser(["ADMIN"]);
+    mocks.runAnswer.mockResolvedValue(rejected);
+    const json = await (await POST(request())).json();
+    expect(json).toMatchObject({ status: "blocked", reason: "provider_key_rejected" });
+    expect(json.message).toMatch(/rejected the API key/);
+    expect(json.nextStep).toMatch(/Full Admin/);
+  });
+
+  it("gives everyone else the generic 'could not be reached', never the key's state", async () => {
+    asUser(["USER"]);
+    mocks.runAnswer.mockResolvedValue(rejected);
+    const json = await (await POST(request())).json();
+    expect(json).toMatchObject({ status: "blocked", reason: "provider_unavailable" });
+    expect(JSON.stringify(json)).not.toMatch(/key/i);
+  });
+});
+
 describe("client values are selectors, never facts (#2378, owner directive 3 Aug)", () => {
   it("derives the route key and record id from the pathname, server-side", async () => {
     await POST(request());

@@ -130,6 +130,7 @@ export type DiagnosticsAskBlockedReason =
   | "rate_limited"
   | "provider_busy"
   | "provider_unavailable"
+  | "provider_key_rejected"
   | "provider_refused"
   | "round_limit_reached"
   | "no_answer";
@@ -233,7 +234,7 @@ export const DIAGNOSTICS_ASK_BLOCKED_COPY: Record<
     message:
       "Diagnostics is not ready to answer questions in this deployment yet.",
     nextStep:
-      `Open ${adminMenuPath("ai-diagnostics")} to see what is still needed, or ask someone with support access to finish the setup.`,
+      `Open ${adminMenuPath("ai-diagnostics")} to see what is still needed, or ask a Full Admin to finish the setup.`,
   },
   not_configured: {
     message: "Diagnostics has not been given its own API key yet.",
@@ -263,6 +264,12 @@ export const DIAGNOSTICS_ASK_BLOCKED_COPY: Record<
     message: "The assistant could not be reached.",
     nextStep:
       "Try again shortly. If it keeps happening, someone with support access should check the diagnostics settings.",
+  },
+  provider_key_rejected: {
+    message:
+      "Anthropic rejected the API key saved for Diagnostics, so it cannot answer questions. The key may be wrong, or it may have been revoked.",
+    nextStep:
+      `A Full Admin can enter a working key in ${adminMenuPath("ai-diagnostics", { within: [ANTHROPIC_API_KEY_CARD_HEADING] })}.`,
   },
   provider_refused: {
     message: "The assistant declined to answer that question.",

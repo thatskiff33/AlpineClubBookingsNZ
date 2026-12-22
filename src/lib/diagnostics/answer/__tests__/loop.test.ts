@@ -306,10 +306,16 @@ describe("the loop is bounded (#2378)", () => {
     expect(result).toMatchObject({ ok: false, reason: "provider_refused" });
   });
 
-  it("does not leak an auth failure to the caller", async () => {
-    // A bad stored key is an operator-fixable fault, but naming it to whoever happens
-    // to be asking tells them about the deployment's credentials.
+  it("reports a rejected key as its own reason (ALP-947), not as 'could not be reached'", async () => {
+    // The loop says what happened; the ROUTE decides who is told (only a Full Admin
+    // can replace the key), and is tested for that in its own suite.
     mocks.runRound.mockResolvedValue({ ok: false, code: "auth", usage: USAGE });
+    const result = await runDiagnosticsAnswer(input());
+    expect(result).toMatchObject({ ok: false, reason: "provider_key_rejected" });
+  });
+
+  it("keeps a timeout as provider_unavailable", async () => {
+    mocks.runRound.mockResolvedValue({ ok: false, code: "timeout", usage: USAGE });
     const result = await runDiagnosticsAnswer(input());
     expect(result).toMatchObject({ ok: false, reason: "provider_unavailable" });
   });

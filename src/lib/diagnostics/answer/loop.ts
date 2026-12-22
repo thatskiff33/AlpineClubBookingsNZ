@@ -95,8 +95,14 @@ export type DiagnosticsAnswerFailureReason =
   | "provider_refused"
   /** The provider was rate-limited or overloaded. Retrying later is reasonable. */
   | "provider_busy"
-  /** The provider could not be reached, or the stored key is bad. */
+  /** The provider could not be reached, or answered in a way nothing here can act on. */
   | "provider_unavailable"
+  /**
+   * The provider rejected the stored API key (wrong, or revoked). The loop reports
+   * it as what it is; the ROUTE decides who is told, because the key is a deployment
+   * credential and only a Full Admin can replace it (ALP-947).
+   */
+  | "provider_key_rejected"
   /** The loop used every round it is allowed and never reached a final answer. */
   | "round_limit_reached"
   /** The provider returned nothing usable. */
@@ -179,11 +185,14 @@ function failureForProviderError(
     case "rate_limited":
     case "overloaded":
       return "provider_busy";
-    // `auth` joins the unavailable group deliberately: a bad stored key is an
-    // operator-fixable configuration fault, but naming it to whoever happens to be
-    // asking tells them about the deployment's credentials. The route bridges the
-    // real cause to Sentry instead, exactly as the help route does.
+    // `auth` is its own reason (ALP-947): a bad stored key is an operator-fixable
+    // fault, and folding it into "could not be reached" sent a Full Admin looking
+    // for an outage that was a revoked key. Naming it to whoever happens to be
+    // asking would tell them about the deployment's credentials, so the route
+    // narrows it back to `provider_unavailable` for anyone who cannot replace the
+    // key. It also bridges the real cause to Sentry, exactly as the help route does.
     case "auth":
+      return "provider_key_rejected";
     case "timeout":
     case "invalid_request":
     case "unknown":
