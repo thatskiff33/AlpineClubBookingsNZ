@@ -67,9 +67,10 @@ import {
   captureRefundState,
   grossCapturedCents,
   isCapturedTransactionStatus,
+  isRecordedRefundStatus,
   LEGACY_BACKFILL_REASONS,
 } from "@/lib/payment-transaction-status";
-import { CARD_REFUND_RECOVERY_OPERATION_TYPES, cardRefundCentsNoOperationSent } from "@/lib/open-card-refund-owed";
+import { attributeRecordedRefunds, CARD_REFUND_RECOVERY_OPERATION_TYPES, type RecordedCardRefundRow } from "@/lib/open-card-refund-owed";
 import { openCardRefundUnsentByTransaction } from "@/lib/open-card-refund-owed-by-charge";
 import { disputedCaptureCents, paymentDisputedCaptureCents } from "@/lib/stripe-dispute-hold";
 import { supersededCaptureHeldBack, type SupersededCaptureOwnership } from "@/lib/superseded-capture-hold-back";
@@ -305,6 +306,27 @@ function deriveGroupChildCover(snapshot: BookingCashSnapshot): BookingCashCover 
   // the organiser (`organiser-extra-invoice-queue.ts`); a card child's rise is
   // refused (`ORGANISER_CHILD_CHARGE_REFUSAL`), so a shortfall there is unproven.
   return paidByOrganiserInternetBanking(child) ? { kind: "organiser_pays" } : unknown("organiser-share-unproven");
+}
+
+/**
+ * The cents of a payment's counted card refunds that the owed attribution
+ * (`attributeRecordedRefunds`, Net Collected's own) gives no card refund row:
+ * money Stripe sent back that no app operation asked for. A refund a row's
+ * slice takes only in part counts its remainder. A refund on no transaction
+ * (an organiser child's, out of the combined charge) is not read, as the
+ * attribution does not read it.
+ */
+function cardRefundCentsNoOperationSent(payment: CashEvidencePayment): number {
+  const takenCents = new Map<RecordedCardRefundRow, number>();
+  attributeRecordedRefunds(payment, (refund, _operation, _sliceIndex, cents) => {
+    takenCents.set(refund, (takenCents.get(refund) ?? 0) + cents);
+  });
+  let cents = 0;
+  for (const refund of payment.refunds) {
+    if (refund.paymentTransactionId === null || !isRecordedRefundStatus(refund.status)) continue;
+    cents += Math.max(0, refund.amountCents - (takenCents.get(refund) ?? 0));
+  }
+  return cents;
 }
 
 const COMPLETED_TASK = "COMPLETED" satisfies ManualRefundTaskStatus;

@@ -542,7 +542,7 @@ inventory. No production data or live provider was used.
   an unproven refund as `unknown`. The two triggers, from rows the reader
   already loads:
   - a counted card refund that the owed attribution gives no card refund row
-    (`cardRefundCentsNoOperationSent`, beside `attributeRecordedRefunds`).
+    (`attributeRecordedRefunds`, read by `cardRefundCentsNoOperationSent`).
     Every app door sends its refund through such a row, sized by the price
     change that raised it, so that refund is the row's. A dashboard refund
     that pays no open debt is no row's, and nor is one an officer answered
