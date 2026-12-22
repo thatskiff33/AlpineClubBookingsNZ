@@ -180,7 +180,7 @@ describe("deriveBookingCashCover: what the cash proves", () => {
 
   it("never counts an open bank hand-back as cover", () => {
     const paid = payment({ source: "INTERNET_BANKING", transactions: [captured(50_000, { source: "INTERNET_BANKING", reason: "xero_invoice_paid_cash" })] });
-    const tasks = [{ status: "OPEN", kind: "CANCELLED_BOOKING_HAND_BACK", amountCents: 25_000, partPaymentReviewPaymentId: null, occurrenceKey: "edit-refund-hand-back:m-1", reason: "edit refund" }];
+    const tasks = [{ status: "OPEN", kind: "CANCELLED_BOOKING_HAND_BACK", amountCents: 25_000, partPaymentReviewPaymentId: null, occurrenceKey: "edit-refund-hand-back:m-1", reason: "edit refund", settlementDirection: null }];
     expect(deriveBookingCashCover(snapshot({ booking: { status: "PAID", manualRefundTasks: tasks }, payment: paid }))).toEqual({
       kind: "owes",
       cents: 25_000,
@@ -220,7 +220,7 @@ describe("deriveBookingCashCover: one refund comes off exactly once", () => {
   });
 
   it("a bank hand-back, open then completed", () => {
-    const task = (status: string) => ({ status, kind: "CANCELLED_BOOKING_HAND_BACK", amountCents: 25_000, partPaymentReviewPaymentId: null, occurrenceKey: "edit-refund-hand-back:m-1", reason: "edit refund" });
+    const task = (status: string) => ({ status, kind: "CANCELLED_BOOKING_HAND_BACK", amountCents: 25_000, partPaymentReviewPaymentId: null, occurrenceKey: "edit-refund-hand-back:m-1", reason: "edit refund", settlementDirection: null });
     const bank = (refundedAmountCents: number) =>
       payment({
         source: "INTERNET_BANKING",
@@ -277,9 +277,12 @@ describe("deriveBookingCashCover: a superseded capture is never cover (blueprint
     ["recorded, its row not yet closed", "PROCESSING", { owning: [owningRefundRow], owedAgainByIntent: new Map<string, number>() }],
     ["recorded, its row closed", "SUCCEEDED", noOwnership],
   ])("the refund %s: the same 25,000, once", (_label, status, supersededOwnership) => {
+    // A row closes once Stripe has made its refund, so a closed row's close is
+    // never before it (`operationWindowTakes`): the refund is the row's own.
+    const row = { ...refundRow(status), succeededAt: status === "SUCCEEDED" ? AFTER : null };
     expect(
       paid({
-        payment: payment({ status: "PARTIALLY_REFUNDED", transactions: [ordinary, refundedCapture], recoveryOperations: [refundRow(status)], refunds: [refundRecorded] }),
+        payment: payment({ status: "PARTIALLY_REFUNDED", transactions: [ordinary, refundedCapture], recoveryOperations: [row], refunds: [refundRecorded] }),
         supersededOwnership,
       }),
     ).toEqual({ kind: "owes", cents: 25_000 });
@@ -330,7 +333,7 @@ describe("deriveBookingCashCover: a superseded capture is never cover (blueprint
 
   it("never takes off more than the payment holds", () => {
     // A hand-back for all the ordinary capture and the cancel-owned capture: nothing is left, and nothing below nothing.
-    const tasks = [{ status: "OPEN", kind: "CANCELLED_BOOKING_HAND_BACK", amountCents: 40_000, partPaymentReviewPaymentId: null, occurrenceKey: "edit-refund-hand-back:m-1", reason: "edit refund" }];
+    const tasks = [{ status: "OPEN", kind: "CANCELLED_BOOKING_HAND_BACK", amountCents: 40_000, partPaymentReviewPaymentId: null, occurrenceKey: "edit-refund-hand-back:m-1", reason: "edit refund", settlementDirection: null }];
     expect(
       paid({
         booking: { manualRefundTasks: tasks },
@@ -509,5 +512,109 @@ describe("deriveBookingCashCover: group children", () => {
   it("treats a child switched to paying for itself as an ordinary booking", () => {
     const switched = child({ booking: { status: "PAYMENT_PENDING", organiserSettled: false }, payment: null, group: group({ settlement: settlement("PENDING") }) });
     expect(deriveBookingCashCover(switched)).toEqual({ kind: "owes", cents: 4_500 });
+  });
+});
+
+describe("deriveBookingCashCover: a refund the price does not reflect (ALP-1058)", () => {
+  // Paid 50,000 by card; the price is still 50,000. A 10,000 refund made in
+  // the Stripe dashboard is recorded by `charge.refunded`
+  // (`syncRefundsFromStripeCharge`): the row and mirror move, the price does
+  // not, and no app operation sent it.
+  const dashboardRefund = (over: { amountCents?: number; status?: string; createdAt?: Date } = {}) => ({
+    stripeRefundId: "re_dashboard",
+    paymentTransactionId: "tx-1",
+    amountCents: over.amountCents ?? 10_000,
+    status: over.status ?? "succeeded",
+    createdAt: over.createdAt ?? T0,
+  });
+  const refundedBy = (cents: number) =>
+    captured(50_000, { status: cents > 0 ? "PARTIALLY_REFUNDED" : "SUCCEEDED", refundedAmountCents: cents });
+
+  it("is unknown, never a balance to pay, when no app operation sent the refund", () => {
+    const paid = payment({ status: "PARTIALLY_REFUNDED", transactions: [refundedBy(10_000)], refunds: [dashboardRefund()] });
+    for (const status of ["PAID", "COMPLETED", "CONFIRMED"] as const) {
+      expect(deriveBookingCashCover(snapshot({ booking: { status }, payment: paid })), status).toEqual({
+        kind: "unknown",
+        reason: "refund-not-in-price",
+      });
+    }
+  });
+
+  it("is unknown when an open debt on the charge is for another amount: the refund is not its slice", () => {
+    const paid = payment({
+      status: "PARTIALLY_REFUNDED",
+      transactions: [refundedBy(10_000)],
+      recoveryOperations: [cardRefundOperation(25_000, "PENDING")],
+      refunds: [dashboardRefund()],
+    });
+    expect(deriveBookingCashCover(snapshot({ booking: { status: "PAID" }, payment: paid }))).toEqual({
+      kind: "unknown",
+      reason: "refund-not-in-price",
+    });
+  });
+
+  it("is unknown when the refund was made before the debt it matches was raised", () => {
+    const paid = payment({
+      status: "PARTIALLY_REFUNDED",
+      transactions: [refundedBy(10_000)],
+      recoveryOperations: [{ ...cardRefundOperation(10_000, "SUCCEEDED"), createdAt: new Date(T0.getTime() + 60_000), succeededAt: new Date(T0.getTime() + 60_000) }],
+      refunds: [dashboardRefund()],
+    });
+    expect(deriveBookingCashCover(snapshot({ booking: { status: "PAID" }, payment: paid }))).toEqual({
+      kind: "unknown",
+      reason: "refund-not-in-price",
+    });
+  });
+
+  it("stays covered where the cash still covers the price: there is nothing to ask either way", () => {
+    const paid = payment({ status: "PARTIALLY_REFUNDED", transactions: [refundedBy(10_000)], refunds: [dashboardRefund()] });
+    expect(deriveBookingCashCover(snapshot({ booking: { status: "PAID", finalPriceCents: 40_000 }, payment: paid }))).toEqual({ kind: "covered" });
+  });
+
+  it("ignores a dashboard refund Stripe failed: it is not money back", () => {
+    const paid = payment({ transactions: [captured(50_000)], refunds: [dashboardRefund({ status: "failed" })] });
+    expect(deriveBookingCashCover(snapshot({ booking: { status: "PAID", finalPriceCents: 60_000 }, payment: paid }))).toEqual({
+      kind: "owes",
+      cents: 10_000,
+    });
+  });
+
+  it("keeps the balance an app refund leaves once the price rose again: that refund is its operation's", () => {
+    // The 25,000 an edit sent back, then a later edit raised the price back.
+    const paid = payment({
+      status: "PARTIALLY_REFUNDED",
+      transactions: [refundedBy(25_000)],
+      recoveryOperations: [cardRefundOperation(25_000, "SUCCEEDED")],
+      refunds: [dashboardRefund({ amountCents: 25_000 })],
+    });
+    expect(deriveBookingCashCover(snapshot({ booking: { status: "PAID" }, payment: paid }))).toEqual({ kind: "owes", cents: 25_000 });
+  });
+
+  it("is unknown once an edit financial review has refunded the member, whatever the route", () => {
+    // A legacy review (`INV-PAY-051`): the edit could not be priced, so an
+    // officer's figure went back. The price cannot prove that figure.
+    const review = (status: string, settlementDirection: "REFUND_TO_MEMBER" | "CHARGE_TO_MEMBER" | null) => ({
+      status,
+      kind: "EDIT_FINANCIAL_REVIEW",
+      amountCents: 15_000,
+      partPaymentReviewPaymentId: null,
+      occurrenceKey: "edit-financial-review:m-1",
+      reason: "edit review",
+      settlementDirection,
+    });
+    const paid = payment({
+      status: "PARTIALLY_REFUNDED",
+      transactions: [refundedBy(15_000)],
+      recoveryOperations: [cardRefundOperation(15_000, "SUCCEEDED")],
+      refunds: [dashboardRefund({ amountCents: 15_000 })],
+    });
+    const cover = (task: ReturnType<typeof review>) =>
+      deriveBookingCashCover(snapshot({ booking: { status: "PAID", manualRefundTasks: [task] }, payment: paid }));
+    expect(cover(review("COMPLETED", "REFUND_TO_MEMBER"))).toEqual({ kind: "unknown", reason: "refund-not-in-price" });
+    // Before #3170 a completion stated no direction, and silence meant a refund.
+    expect(cover(review("COMPLETED", null))).toEqual({ kind: "unknown", reason: "refund-not-in-price" });
+    // A charge to the member, or a review dismissed or still open, refunded nothing.
+    expect(cover(review("COMPLETED", "CHARGE_TO_MEMBER"))).toEqual({ kind: "owes", cents: 15_000 });
+    expect(cover(review("DISMISSED", null))).toEqual({ kind: "owes", cents: 15_000 });
   });
 });

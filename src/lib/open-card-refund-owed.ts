@@ -646,6 +646,28 @@ export function cardRefundsAttributedByOperation(
 }
 
 /**
+ * ALP-1058 (`INV-PAY-159`): the cents of a payment's counted card refunds that
+ * the attribution the owed figure runs (`attributeRecordedRefunds`) gives no
+ * card refund row: money Stripe sent back that no app operation asked for, such
+ * as a refund made in the Stripe dashboard with no open debt it pays. A refund
+ * a row's slice takes only in part counts its remainder. A refund on no
+ * transaction (an organiser child's, out of the combined charge) is not read,
+ * as the attribution does not read it.
+ */
+export function cardRefundCentsNoOperationSent(payment: CardRefundAttributionRow): number {
+  const takenCents = new Map<RecordedCardRefundRow, number>();
+  attributeRecordedRefunds(payment, (refund, _operation, _sliceIndex, cents) => {
+    takenCents.set(refund, (takenCents.get(refund) ?? 0) + cents);
+  });
+  let cents = 0;
+  for (const refund of payment.refunds) {
+    if (refund.paymentTransactionId === null || !isRecordedRefundStatus(refund.status)) continue;
+    cents += Math.max(0, refund.amountCents - (takenCents.get(refund) ?? 0));
+  }
+  return cents;
+}
+
+/**
  * #3924 round 5 (concurrency F2): what Stripe refunded to the card for each of
  * these closed operations AFTER the treasurer closed it as paid another way -
  * a refund Stripe made before the close and the app recorded after it
