@@ -10402,6 +10402,7 @@ model MemberMoneyRefundReservation {
   release MemberMoneyRefundReservationRelease?
   @@index([obligationId, stripePaymentIntentId], map: "mm_refund_reservation_obligation_capture_idx")
   @@index([fundingJournalId])
+  @@index([paymentTransactionId])
 }
 
 enum MemberMoneyRefundReservationReleaseReason {
