@@ -235,6 +235,36 @@ describe("LodgeDetailsPanel — cross-area denial (E3 #1929)", () => {
     expect(screen.queryByRole("button", { name: /Retry/i })).toBeNull();
   });
 
+  it("treats the route's bare 'Forbidden' 403 as the permission answer, not a failure (#5347)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ error: "Forbidden" }, { status: 403 })),
+    );
+
+    render(<LodgeDetailsPanel />);
+
+    expect(await screen.findByText(/does not include lodge access/i)).toBeInTheDocument();
+    expect(mocks.toastError).not.toHaveBeenCalled();
+    expect(screen.queryByText("Forbidden")).toBeNull();
+  });
+
+  it("keeps a worded 403's own sentence instead of the permission notice (#5347)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({ error: "Confirm it's you before continuing." }, { status: 403 }),
+      ),
+    );
+
+    render(<LodgeDetailsPanel />);
+
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith("Confirm it's you before continuing."),
+    );
+    expect(screen.queryByText(/does not include lodge access/i)).toBeNull();
+    expect(screen.getByRole("button", { name: /Retry/i })).toBeInTheDocument();
+  });
+
   /*
     #2925: `GET /api/admin/lodges` now admits any admitted admin and NARROWS its
     payload for a caller without `lodge:view`, so the refusal this card used to

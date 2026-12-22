@@ -63,9 +63,6 @@ export const pending: Record<string, readonly string[]> = {
     "status: response.status === 403",
     "reason: onResult(ADMIN_FORBIDDEN_SAVE_REASON, false)",
   ],
-  "src/components/admin/lodge-details-panel.tsx": [
-    "status: response.status === 403",
-  ],
   "src/components/admin/lodge-instructions-panel.tsx": [
     "status: res.status === 403",
     "raw: body?.error ?? `Failed to save ${title}`",
