@@ -404,6 +404,44 @@ describe("the refund appeal ceiling (INV-PAY-118)", () => {
     await expect(refundAppealHandedBackParts(store as never, payment)).resolves.toEqual({ handBackCents: 2000, lateCashCreditCents: 500, cardRefundOwedCents: 4000 });
   });
 
+  // ALP-1036 (`INV-PAY-118`, `INV-PAY-150`): a $100 booking charge and a $50 superseded capture the machinery is
+  // still to refund. `Payment.amountCents` is the gross of both ($150), so the $50 comes off once: as the hold-back,
+  // whose cash the open superseded refund row owes too. $150 - $20 open - $5 late-cash - $50 = $75 (not $25).
+  it("ALP-1036 server: an open superseded refund row's cash is netted once, as the hold-back, never again as owed", async () => {
+    const supersededRow = {
+      id: "op-superseded", type: "REFUND_SUPERSEDED_PAYMENT" as const, status: "PENDING" as const,
+      idempotencyKey: "payment_recovery_refund_txn-s_pi_s", amountCents: 5000, allocationPlan: null,
+      paymentTransactionId: "txn-s", createdAt: new Date("2026-06-20T00:00:00.000Z"), succeededAt: null,
+    };
+    heldBack.cents = 5000;
+    heldBack.byTransaction = new Map([["txn-s", 5000]]);
+    try {
+      const store = selectingStore({ amountCents: 15000, refundedAmountCents: 0, recoveryOperations: [supersededRow] });
+      const ceiling = await refundAppealApprovalCeiling(store as never, payment);
+      // MUTATION: net `openCardRefundOwedCents` whole (drop `cardRefundOwedBesideSupersededHeldBack`) and this is 2500.
+      expect(ceiling.ceilingCents).toBe(7500);
+      expect(ceiling.handedBack).toEqual({ handBackCents: 2000, lateCashCreditCents: 500, cardRefundOwedCents: 0 });
+      // Held back on another charge, the row's cash is not the hold-back's: it stays owed, and both come off.
+      heldBack.byTransaction = new Map([["txn-other", 5000]]);
+      await expect(approvalCeilingCents(store as never, payment)).resolves.toBe(2500);
+      // Only part held back on its own charge: the rest of what the row owes stays owed.
+      heldBack.cents = 3000;
+      heldBack.byTransaction = new Map([["txn-s", 3000]]);
+      await expect(approvalCeilingCents(store as never, payment)).resolves.toBe(7500);
+      // No hold-back passed (the organiser-card cap's read): the card part is the whole owed figure.
+      await expect(refundAppealHandedBackParts(store as never, payment)).resolves.toMatchObject({ cardRefundOwedCents: 5000 });
+      // The screen nets it the same way.
+      const loaded = { ...payment, amountCents: 15000, recoveryOperations: [supersededRow], refunds: [], manualRefundTasks: [] };
+      expect(refundAppealCeilingParts(loaded, null, { byTransaction: new Map([["txn-s", 5000]]), totalCents: 5000 })).toEqual({
+        ceilingCents: 10000,
+        cardRefundOwedCents: 0,
+      });
+    } finally {
+      heldBack.cents = 0;
+      heldBack.byTransaction = new Map();
+    }
+  });
+
   it("ALP-1024 server: the approval's card plan leaves alone what an open card refund row still owes on its charge", async () => {
     // $100 captured over two charges; the refused $25 slice is still owed out of txn-1, beside a superseded hold-back on txn-2.
     const charge = (id: string, amountCents: number, refundedAmountCents: number, minute: number) => ({

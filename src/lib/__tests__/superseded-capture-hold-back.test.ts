@@ -14,6 +14,8 @@ import {
   type SupersededHoldBackCharge,
 } from "@/lib/superseded-capture-hold-back";
 import type { SupersededOwningRow } from "@/lib/superseded-intent-ownership";
+import { openCardRefundOwedCents } from "@/lib/open-card-refund-owed";
+import { refundAppealCeilingParts } from "@/lib/manual-refund-task-settlement-rules";
 
 type SupersededHoldBackOperation = SupersededOwningRow;
 
@@ -53,6 +55,7 @@ describe("supersededCaptureHeldBack (#4866)", () => {
     expect(supersededCaptureHeldBack([supersededRefund("sup", 6_500)], [charge("prim", 13_000), charge("sup", 6_500)])).toEqual({
       byTransaction: new Map([["sup", 6_500]]),
       totalCents: 6_500,
+      owedAgainByTransaction: new Map(),
     });
     // Part already refunded (its own earlier request, or another door's before it was raised): only the rest.
     expect(supersededCaptureHeldBack([supersededRefund("sup", 6_500)], [charge("sup", 6_500, 2_000, "PARTIALLY_REFUNDED")]).totalCents).toBe(4_500);
@@ -77,6 +80,7 @@ describe("supersededCaptureHeldBack (#4866)", () => {
     expect(supersededCaptureHeldBack([cancelRow("sup", 6_500), supersededRefund("sup", 6_500)], [charge("sup", 6_500)])).toEqual({
       byTransaction: new Map([["sup", 6_500]]),
       totalCents: 6_500,
+      owedAgainByTransaction: new Map(),
     });
   });
 
@@ -91,11 +95,14 @@ describe("supersededCaptureHeldBack (#4866)", () => {
     expect(supersededCaptureHeldBack([], [charge("prim", 13_000), charge("sup", 6_500)], new Map([["pi_sup", 6_500]]))).toEqual({
       byTransaction: new Map([["sup", 6_500]]),
       totalCents: 6_500,
+      // ALP-1036: which part is owed again, by charge, for a cap that also nets the owed card refunds.
+      owedAgainByTransaction: new Map([["sup", 6_500]]),
     });
     // Never more than the charge holds, and nothing on a charge no longer captured.
     expect(supersededCaptureHeldBack([], [charge("sup", 6_500, 2_000, "PARTIALLY_REFUNDED")], new Map([["pi_sup", 6_500]])).totalCents).toBe(4_500);
     expect(supersededCaptureHeldBack([supersededRefund("sup", 6_500)], [charge("sup", 6_500)], new Map([["pi_sup", 6_500]])).totalCents).toBe(6_500);
     expect(supersededCaptureHeldBack([], [charge("sup", 6_500, 0, "PENDING")], new Map([["pi_sup", 6_500]])).totalCents).toBe(0);
+    expect(supersededCaptureHeldBack([], [charge("sup", 6_500, 0, "PENDING")], new Map([["pi_sup", 6_500]])).owedAgainByTransaction).toEqual(new Map());
   });
 
   it("reads ownership through the Xero reading's one home: the same rows, and the payment only when a superseded row exists", async () => {
@@ -111,7 +118,7 @@ describe("supersededCaptureHeldBack (#4866)", () => {
       payment: { findUnique: async () => { paymentReads += 1; return { status: "SUCCEEDED", amountCents: 6_500, refundedAmountCents: 0, recoveryOperations: [], refunds: [] }; } },
       paymentTransaction: { findMany: async () => [charge("sup", 6_500)] },
     };
-    expect(await readSupersededCaptureHeldBack(db as never, PAYMENT)).toEqual({ byTransaction: new Map(), totalCents: 0 });
+    expect(await readSupersededCaptureHeldBack(db as never, PAYMENT)).toEqual({ byTransaction: new Map(), totalCents: 0, owedAgainByTransaction: new Map() });
     expect(paymentReads).toBe(0);
     // The shared reading's rows: superseded refunds of any status, open failed-later and card refund rows, in-flight cancels.
     expect(JSON.stringify(seenWhere[0])).toContain("REFUND_SUPERSEDED_PAYMENT");
@@ -119,8 +126,42 @@ describe("supersededCaptureHeldBack (#4866)", () => {
     expect(JSON.stringify(seenWhere[0])).toContain(String.raw`card\\_refund\\_failed\\_later\\_`); // the failed-later key prefix, escaped for LIKE
     rows = [{ id: "r", type: "REFUND_SUPERSEDED_PAYMENT", status: "SUCCEEDED", paymentId: PAYMENT, paymentIntentId: "pi_sup", paymentTransactionId: "sup", idempotencyKey: "k", attempts: 1, nextRetryAt: null, amountCents: 6_500, allocationPlan: null }];
     // A closed superseded refund owns nothing of its own; nothing owed back again here.
-    expect(await readSupersededCaptureHeldBack(db as never, PAYMENT)).toEqual({ byTransaction: new Map(), totalCents: 0 });
+    expect(await readSupersededCaptureHeldBack(db as never, PAYMENT)).toEqual({ byTransaction: new Map(), totalCents: 0, owedAgainByTransaction: new Map() });
     expect(paymentReads).toBe(1);
+  });
+
+  // ALP-1036 (`INV-PAY-118`): a $100 booking charge and a $50 superseded capture whose refund R made and Stripe then
+  // failed later. The failed-later row owes the $50 again: it is in the hold-back (owed again) and in the owed card
+  // refunds both. `Payment.amountCents` is $150, so the appeal cap is $150 - $50 = $100, not $50.
+  it("an appeal cap nets a superseded refund owed again after it failed later once, through the hold-back's own reading", async () => {
+    const madeAt = new Date("2026-06-10T00:00:00.000Z");
+    const superseded = { id: "r", type: "REFUND_SUPERSEDED_PAYMENT", status: "SUCCEEDED", paymentId: PAYMENT, paymentIntentId: "pi_sup", paymentTransactionId: "sup", idempotencyKey: "payment_recovery_refund_sup_pi_sup", attempts: 1, nextRetryAt: null, amountCents: 5_000, allocationPlan: null, createdAt: madeAt, succeededAt: madeAt };
+    const failedLater = { id: "fl", type: "REFUND_BOOKING_MODIFICATION", status: "PENDING", paymentId: PAYMENT, paymentIntentId: "pi_sup", paymentTransactionId: null, idempotencyKey: "card_refund_failed_later_re_sup", attempts: 0, nextRetryAt: null, amountCents: 5_000, allocationPlan: [{ paymentTransactionId: "sup", amountCents: 5_000, madeByOperationId: "r" }], createdAt: new Date("2026-06-20T00:00:00.000Z"), succeededAt: null };
+    const payment = { status: "SUCCEEDED" as const, amountCents: 15_000, refundedAmountCents: 0, recoveryOperations: [superseded, failedLater], refunds: [] };
+    const db = {
+      paymentRecoveryOperation: { findMany: async () => [superseded, failedLater] },
+      payment: { findUnique: async () => payment },
+      paymentTransaction: { findMany: async () => [charge("prim", 10_000), charge("sup", 5_000)] },
+    };
+    const heldBack = await readSupersededCaptureHeldBack(db as never, PAYMENT);
+    expect(heldBack).toEqual({ byTransaction: new Map([["sup", 5_000]]), totalCents: 5_000, owedAgainByTransaction: new Map([["sup", 5_000]]) });
+    expect(openCardRefundOwedCents(payment)).toBe(5_000);
+    // MUTATION: leave `owedAgainByTransaction` out of `cardRefundOwedBesideSupersededHeldBack` and this is 5_000.
+    expect(refundAppealCeilingParts({ ...payment, manualRefundTasks: [] }, null, heldBack)).toEqual({ ceilingCents: 10_000, cardRefundOwedCents: 0 });
+    // Owed again on another charge than the one held back: nothing is taken out twice, so both come off.
+    expect(refundAppealCeilingParts({ ...payment, manualRefundTasks: [] }, null, { ...heldBack, byTransaction: new Map([["prim", 5_000]]) }).ceilingCents).toBe(5_000);
+  });
+
+  // ALP-1036: only the rows the hold-back counts come out, never every row on its charge. A cancel row still in
+  // flight holds the whole $50 capture; a refused $10 appeal refund planned on that charge is owed beside it, not
+  // inside it: both come off ($150 - $50 - $10 = $90), never $100.
+  it("an appeal cap keeps an ordinary card refund owed on a held charge: only superseded and owed-again rows overlap", () => {
+    const refused = { id: "op-refused", type: "REFUND_BOOKING_MODIFICATION", status: "FAILED", idempotencyKey: "refund_request_refund_rr0", amountCents: 1_000, allocationPlan: [{ paymentTransactionId: "sup", amountCents: 1_000, stripeKeySuffix: "refused1" }], paymentTransactionId: null, createdAt: new Date("2026-06-20T00:00:00.000Z"), succeededAt: null };
+    const payment = { status: "SUCCEEDED" as const, amountCents: 15_000, refundedAmountCents: 0, recoveryOperations: [refused], refunds: [], manualRefundTasks: [] };
+    const heldBack = supersededCaptureHeldBack([cancelRow("sup", 5_000)], [charge("prim", 10_000), charge("sup", 5_000)]);
+    expect(heldBack.totalCents).toBe(5_000);
+    // MUTATION: take the overlap over every open row on the charge (`openCardRefundUnsentByTransaction(payment)`) and this is 10_000.
+    expect(refundAppealCeilingParts(payment, null, heldBack)).toEqual({ ceilingCents: 9_000, cardRefundOwedCents: 1_000 });
   });
 });
 
