@@ -932,7 +932,8 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 ## INV-PAY-106
 
 - **Nothing later re-decides what a cancellation settled** (#3639). One rule,
-  `classifyCaptureOnCancelledBooking` (`src/lib/cancellation-settled-money.ts`).
+  `classifyCaptureOnCancelledBooking`; a capacity race's decision covers its own
+  capture (`INV-PAY-178`).
   A decision is a paid-path policy snapshot (by shape, so unpaid
   auto-cancel and hold-expiry snapshots and #2262 markers are not), a
   cancellation credit or a live cancel-refund recovery.
@@ -961,10 +962,9 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   account-credit note, or such an operation queued or failed.
 - Pinned by `cancellation-settled-money.test.ts`, `stripe-webhook-alerts.test.ts`,
   `payment-recovery.test.ts`, `manual-refund-task.test.ts`,
-  `xero-booking-repair.test.ts`, `late-capture-own-charge-refund.realdb.test.ts`,
-  `late-capture-record-recovery.realdb.test.ts`,
-  `late-capture-approval-refund-race.realdb.test.ts` and
-  `late-capture-hand-back-race.realdb.test.ts`.
+  `xero-booking-repair.test.ts` and the `late-capture-own-charge-refund`,
+  `late-capture-record-recovery`, `late-capture-approval-refund-race` and
+  `late-capture-hand-back-race` realdb tests.
 
 ## INV-PAY-110
 
@@ -4184,8 +4184,9 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
   review's; a refund request, its cap and advisory ceilings; a
   capacity race's plan, on its own capture (shortfall: a task); a
   booking-change credit; a plan-less recovery row's first plan; a manual
-  hand-back and its card-shortfall check; "Paid another way" on another dead card
-  refund (closing the superseded refund itself uses its charge).
+  hand-back, its card-shortfall check; "Paid another way" on another dead card
+  refund (closing the superseded refund itself uses its charge); the primary
+  handler's late-capture refund (`INV-PAY-178`).
 - **Group cancellation cannot reach one:** it writes an organiser-settled
   child mirror's bank receipts; the webhook refunds its late capture.
 - **The race.** The hand-off flips the charge captured under the Payment row,
@@ -4194,9 +4195,7 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
 - Proven by `superseded-capture-hold-back.test.ts`,
   `cancel-card-refund-shortfall-preview.test.ts`,
   `clipped-mirror-open-hand-back.test.ts`,
-  `superseded-refund-cancel-hold-back.realdb.test.ts`,
-  `superseded-refund-4872-hold-back.realdb.test.ts`,
-  `superseded-refund-other-doors-hold-back.realdb.test.ts` and
+  the three `superseded-refund-*-hold-back.realdb.test.ts` and
   `door-card-refund-attribution-more.realdb.test.ts`.
 
 ## INV-PAY-151
@@ -5116,3 +5115,35 @@ One live answer per Stripe dashboard refund. Never by time and amount.
   `booking-status-banners-cash-cover.test.tsx`,
   `booking-detail-history-amount-owed.test.ts`, `payment-link.test.ts` and
   `amount-owed-one-home.test.ts`.
+
+## INV-PAY-178
+
+**Related: `INV-PAY-106`**, **`INV-PAY-135`**, **`INV-PAY-150`**.
+
+- **A capacity race's cancel decides its own capture only** (ALP-1051).
+  The race's `CANCELLED` snapshot names the intent it refunded
+  (`paymentIntentId`); `classifyCaptureOnCancelledBooking` reads that
+  decision for that capture alone (`capacityRaceDecidedIntentId`). Another
+  capture on the booking, such as a saved-card charge written captured
+  before its settle, is a late capture, never "settled by cancellation". A
+  race snapshot written before ALP-1051 names no intent and still decides
+  the whole booking.
+- **A late capture's automatic refund leaves cash another refund owes.**
+  Before the primary handler sends it, `lateCaptureSliceFitsFreeCash` plans
+  the slice on the capture's own charge past what other open card refund
+  rows and live superseded refunds still owe there (`readCardPlanHeldBack`,
+  `planCardRefundFromLedger`). If it does not fit, nothing is sent and the
+  capture is held for a treasurer whatever the club's setting
+  (`owedToAnotherRefundAutomaticRefund`), never redelivered.
+- The read takes `lock(1)`, then the Payment row, and writes nothing. No new
+  advisory key; the Stripe call stays outside it.
+- **A redelivery finishes its first send.** Where the slice's Stripe key holds
+  an open reservation (`isRefundReservationOpen`), the read is skipped and the
+  refund re-sent under that key. Limit: a slice the journal does not reserve
+  (outside its population, journal inactive) has no reservation, so its redelivery after a lost Stripe answer
+  is held for a treasurer once another row owes on the charge, never re-sent;
+  Stripe's charge cap means nothing is paid twice.
+- Pinned by `door-card-refund-attribution-more.realdb.test.ts`,
+  `cancellation-settled-money.test.ts`, `late-capture-free-cash.test.ts`,
+  `late-capture-refund-hold.test.ts` and
+  `late-capture-own-charge-refund-dispute.test.ts`.

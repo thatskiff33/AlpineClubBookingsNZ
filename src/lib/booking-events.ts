@@ -74,6 +74,11 @@ export interface CancellationEventSnapshot {
    * payment was completing (the capacity race). Absent on a member's cancel.
    */
   cancelledBecause?: "capacity_race";
+  /**
+   * ALP-1051 (`INV-PAY-178`): a capacity race's own intent, the one capture its decision covers
+   * (`capacityRaceDecidedIntentId`). Absent on a member's cancel and on a race cancelled before ALP-1051.
+   */
+  paymentIntentId?: string;
 }
 
 /** Frozen bump facts stored on a BUMPED event. */

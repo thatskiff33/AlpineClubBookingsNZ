@@ -21,12 +21,12 @@ import {
 import {
   isCapturedTransactionStatus,
   lockPaymentForRefundedTotal,
-  planCardRefundFromLedger,
   refundPaymentTransactions,
   type RefundAllocationSlice,
 } from "@/lib/payment-transactions";
 import { captureRefundState } from "@/lib/payment-transaction-status";
 import { lateCaptureOwnChargeSlice } from "@/lib/late-capture-own-charge-refund";
+import { LATE_CAPTURE_CHARGE_SELECT, lateCaptureAmountFitsFreeCash } from "@/lib/late-capture-free-cash";
 import { inlineCardRefundFailure, settlePrePersistedCardRefundRow } from "@/lib/pre-persisted-refund-settle";
 import { type RefundAttempt, sliceAfterRecordedRefusals } from "@/lib/refused-card-refund-retry";
 
@@ -90,7 +90,8 @@ export const LATE_CAPTURE_APPROVAL_OWED_TO_ANOTHER_REFUND_MESSAGE =
  * this Payment row, and refuses before the claim with its own sentence: the
  * task stays OPEN, nothing is owed for it and nothing is sent. Once that
  * refund is recorded, the refusal above is the one that answers. The free
- * cents are the card planner's own (`planCardRefundFromLedger`, `INV-SSOT`).
+ * cents are the card planner's own, asked through the one rule the webhook's automatic refund asks too
+ * (`lateCaptureAmountFitsFreeCash`, `INV-SSOT`).
  * Where only a replaced capture's own refund holds the charge (it clears itself), the refusal is the hand-back
  * door's "try again once that refund has completed" (`SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE`, #5171).
  */
@@ -109,18 +110,7 @@ export async function planLateCaptureApprovalRefund({
     paymentIntentId && task.paymentId
       ? await store.paymentTransaction.findUnique({
           where: { stripePaymentIntentId: paymentIntentId },
-          select: {
-            id: true,
-            paymentId: true,
-            kind: true,
-            source: true,
-            status: true,
-            amountCents: true,
-            refundedAmountCents: true,
-            stripePaymentIntentId: true,
-            createdAt: true,
-            insertionSeq: true,
-          },
+          select: LATE_CAPTURE_CHARGE_SELECT,
         })
       : null;
   if (
@@ -139,11 +129,11 @@ export async function planLateCaptureApprovalRefund({
     );
   }
   const heldBack = await readCardPlanHeldBack(store, transaction.paymentId);
-  if (planCardRefundFromLedger([transaction], amountCents, heldBack.byTransaction).plannedAmountCents < amountCents) {
+  if (!lateCaptureAmountFitsFreeCash(transaction, amountCents, heldBack.byTransaction)) {
     // ALP-1047 review (#5171's precedent, `INV-SSOT`): when what open refund rows owe here leaves room, the replaced
     // capture's own refund is what stands in the way, and that one clears itself: say so, not "never from here".
     const supersededHere = heldBack.superseded.byTransaction.get(transaction.id) ?? 0;
-    if (supersededHere > 0 && planCardRefundFromLedger([transaction], amountCents, releaseSupersededHeldBack(heldBack).byTransaction).plannedAmountCents >= amountCents) {
+    if (supersededHere > 0 && lateCaptureAmountFitsFreeCash(transaction, amountCents, releaseSupersededHeldBack(heldBack).byTransaction)) {
       throw new ManualBookingPaymentError(SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE, 409);
     }
     throw new ManualBookingPaymentError(LATE_CAPTURE_APPROVAL_OWED_TO_ANOTHER_REFUND_MESSAGE, 409);

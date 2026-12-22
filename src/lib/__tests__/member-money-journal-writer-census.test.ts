@@ -62,6 +62,11 @@ const READERS: Record<string, { reason: string; importOnly: boolean }> = {
     reason: "the recovery runner stops a card refund row whose reservation was refused (a pure error test)",
     importOnly: true,
   },
+  // ALP-1051: a redelivery whose slice key already holds an open reservation finishes its first send unchecked.
+  "src/lib/late-capture-free-cash.ts": {
+    reason: "a late capture's free-cash read skips a replay whose Stripe key holds an open reservation (`isRefundReservationOpen`, read-only)",
+    importOnly: true,
+  },
   "src/lib/late-capture-own-charge-refund.ts": {
     reason: "a webhook's late-capture refund holds the capture when its reservation was refused (a pure error test)",
     importOnly: true,

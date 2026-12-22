@@ -62,10 +62,16 @@ type NamedSliceDoor = { file: string; fn: string } & (
   | { readsOwedCash: false; sendsPlanOf: { file: string; fn: string } }
   | { readsOwedCash: false; reason: string }
 );
-/** Outside ALP-1047's brief (its three doors); whether another door's open row can owe cash on a late capture first is a follow-up. */
+/** ALP-1051 checks the primary handler's automatic refund only (`INV-PAY-178`); the other late-capture refunds are not checked yet. */
 const WEBHOOK_LATE_CAPTURE_NOT_CHECKED =
-  "ALP-1047 review: a late capture's refund outside the brief's three doors, not checked here; whether another door's open card refund row " +
-  "can owe cash on the late capture's charge before this refund is the follow-up the PR notes name";
+  "ALP-1051 (`INV-PAY-178`) checks only the primary handler's automatic refund of a late capture against the cash other open card refund " +
+  "rows owe on its charge (`lateCaptureSliceFitsFreeCash`); this late-capture refund is not checked yet";
+/**
+ * ALP-1051: a function that reads the card plan's hold-back on its caller's behalf, so a door calling it reads owed cash.
+ * Each is checked below to read the hold-back itself (`CARD_PLAN_HELD_BACK_READERS`), so the claim follows the call.
+ */
+const HELD_BACK_READING_HELPERS = [{ file: "src/lib/late-capture-free-cash.ts", fn: "lateCaptureSliceFitsFreeCash" }] as const;
+const callsHeldBackReadingHelper = (text: string) => HELD_BACK_READING_HELPERS.some(({ fn }) => new RegExp(`\\b${fn}\\s*\\(`).test(text));
 const NAMED_SLICE_DOORS: NamedSliceDoor[] = [
   { file: "src/lib/late-capture-refund-approval.ts", fn: "planLateCaptureApprovalRefund", readsOwedCash: true },
   { file: "src/lib/late-capture-refund-approval.ts", fn: "executeLateCaptureApprovalRefund", readsOwedCash: false, sendsPlanOf: { file: "src/lib/late-capture-refund-approval.ts", fn: "planLateCaptureApprovalRefund" } },
@@ -97,7 +103,7 @@ const NAMED_SLICE_DOORS: NamedSliceDoor[] = [
     reason: "a superseded capture's own refund: the cash the superseded hold-back sets aside is the cash this row sends (INV-PAY-150)",
   },
   { file: "src/lib/stripe-webhook-service.ts", fn: "handleCancelledBookingAdditionalPaymentSucceeded", readsOwedCash: false, reason: WEBHOOK_LATE_CAPTURE_NOT_CHECKED },
-  { file: "src/lib/late-capture-own-charge-refund.ts", fn: "refundLateCaptureFromOwnCharge", readsOwedCash: false, reason: WEBHOOK_LATE_CAPTURE_NOT_CHECKED },
+  { file: "src/lib/late-capture-own-charge-refund.ts", fn: "refundLateCaptureFromOwnCharge", readsOwedCash: true },
   {
     file: "src/lib/xero-booking-repair-passes.ts",
     fn: "applyLateCaptureRefundRepair",
@@ -226,8 +232,12 @@ describe("every card planner passes the superseded-capture hold-back (#4872)", {
     const readsHoldBack = (file: string, fn: string) => {
       const text = functionText(stripComments(readFileSync(join(ROOT, file), "utf8")), fn);
       expect(text, `${file}:${fn} is gone; update the list`).not.toBe("");
-      return CARD_PLAN_HELD_BACK_READERS.test(text);
+      return CARD_PLAN_HELD_BACK_READERS.test(text) || callsHeldBackReadingHelper(text);
     };
+    for (const helper of HELD_BACK_READING_HELPERS) {
+      const text = functionText(stripComments(readFileSync(join(ROOT, helper.file), "utf8")), helper.fn);
+      expect(CARD_PLAN_HELD_BACK_READERS.test(text), `${helper.file}:${helper.fn} no longer reads the hold-back itself`).toBe(true);
+    }
     for (const door of NAMED_SLICE_DOORS) {
       expect(readsHoldBack(door.file, door.fn), `${door.file}:${door.fn} reads the hold-back: ${door.readsOwedCash ? "kept" : "take it off as an exemption"}`).toBe(door.readsOwedCash);
       if ("sendsPlanOf" in door) expect(readsHoldBack(door.sendsPlanOf.file, door.sendsPlanOf.fn), `${door.fn} sends ${door.sendsPlanOf.fn}'s plan, which no longer reads the hold-back`).toBe(true);

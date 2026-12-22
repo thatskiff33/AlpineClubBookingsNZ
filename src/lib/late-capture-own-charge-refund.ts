@@ -1,6 +1,7 @@
 import type { ClubFormat } from "@/lib/club-format";
+import { lateCaptureSliceFitsFreeCash } from "@/lib/late-capture-free-cash";
 import logger from "@/lib/logger";
-import { buildLateCaptureRefundMetadata, buildLateCaptureRefundStripeKeyPrefix } from "@/lib/payment-recovery-keys";
+import { buildLateCaptureRefundMetadata, buildLateCaptureRefundStripeKeyPrefix, refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { captureRefundState, isCapturedTransactionStatus, isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 import { refundPaymentTransactions, type RefundAllocationSlice } from "@/lib/payment-transactions";
 import { isCardRefundReservationRefusal } from "@/lib/member-money";
@@ -53,10 +54,11 @@ export function lateCaptureOwnChargeSlice(
  * Throws when the capture's row is missing or not captured (the handler wrote
  * it just before), and as `refundPaymentTransactions` does: the webhook answers
  * 500 and Stripe redelivers under the same keys.
- * Two refusals are answered instead, since a redelivery would meet them again:
- * a refused reservation (`reservationRefused`, #4516) and a capture the
- * cardholder disputes (`disputeRefused`, #4911); the caller holds either for a
- * treasurer.
+ * Three refusals are answered instead, since a redelivery would meet them again:
+ * a refused reservation (`reservationRefused`, #4516), a capture the
+ * cardholder disputes (`disputeRefused`, #4911), and (ALP-1051) a capture part of
+ * which another open card refund still owes (`heldBackRefused`,
+ * `lateCaptureSliceFitsFreeCash`); the caller holds each for a treasurer.
  */
 export async function refundLateCaptureFromOwnCharge(params: {
   format: ClubFormat;
@@ -75,6 +77,14 @@ export async function refundLateCaptureFromOwnCharge(params: {
     );
   }
   const { slice, shortCents } = lateCaptureOwnChargeSlice(capture, params.amountCents);
+  const idempotencyKeyPrefix = buildLateCaptureRefundStripeKeyPrefix(params.bookingId, params.paymentIntentId);
+  if (slice.amountCents > 0 && !(await lateCaptureSliceFitsFreeCash(params.paymentId, slice, refundSliceStripeIdempotencyKey(idempotencyKeyPrefix, slice)))) {
+    logger.warn(
+      { bookingId: params.bookingId, paymentIntentId: params.paymentIntentId, slice },
+      "Late capture's automatic refund not sent: another open card refund still owes part of its charge (ALP-1051, INV-PAY-178)",
+    );
+    return { refunds: [], reservationRefused: false, disputeRefused: false, heldBackRefused: true, audit: { refundedNowCents: 0 } };
+  }
   let reservationRefused = false;
   let disputeRefused = false;
   const refunds =
@@ -85,7 +95,7 @@ export async function refundLateCaptureFromOwnCharge(params: {
           amountCents: slice.amountCents,
           allocation: [slice],
           metadata: buildLateCaptureRefundMetadata(params.bookingId),
-          idempotencyKeyPrefix: buildLateCaptureRefundStripeKeyPrefix(params.bookingId, params.paymentIntentId),
+          idempotencyKeyPrefix,
           // #4516 (M4c): the capture's return; its R05 posts in the reservation step (the webhook defers it).
           obligation: { scope: "capture-return", id: params.paymentIntentId, ensureFaceCents: slice.amountCents },
         }).then((result) => result.refunds, (error: unknown) => {
@@ -110,6 +120,7 @@ export async function refundLateCaptureFromOwnCharge(params: {
     refunds,
     reservationRefused,
     disputeRefused,
+    heldBackRefused: false,
     audit: {
       refundedNowCents: refunds
         .filter((refund) => !isRefusedRefundStatus(refund.status))

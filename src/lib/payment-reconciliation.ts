@@ -53,7 +53,7 @@ import {
   MANUAL_SETTLEMENT_REVERSAL_EVENT_REASON,
   type ManualSettlementReversalEventSnapshot,
 } from "@/lib/manual-settlement-reversal-event";
-import { closeCapacityRaceRefundRecordingEvent, recordBookingEvent, recordDuplicateCaptureRefundEvent } from "@/lib/booking-events";
+import { closeCapacityRaceRefundRecordingEvent, recordBookingEvent, recordDuplicateCaptureRefundEvent, type CancellationEventSnapshot } from "@/lib/booking-events";
 import { alertCapacityRaceRefundShortfall, raiseCapacityRaceRefundShortfallTask } from "@/lib/capacity-race-refund-shortfall";
 import { sendAdminDuplicateCaptureRefundAlert, sendAdminPaymentFailureAlert } from "@/lib/email";
 import logger from "@/lib/logger";
@@ -1771,12 +1771,12 @@ export async function markBookingPaymentSucceeded({
       snapshot: {
         policySummary:
           "These dates were no longer available when payment completed, so the full amount is being refunded.",
-        refundMethod: "card", cancelledBecause: "capacity_race",
+        refundMethod: "card", cancelledBecause: "capacity_race", paymentIntentId, // ALP-1051: the one capture it decides.
         refundPercentage: 100,
         paidAmountCents: amountCents,
         settledAmountCents: reconciliation.plannedRefundCents, // #4125: what the plan refunds; any rest is the club's to follow up.
         retainedAmountCents: 0,
-      },
+      } satisfies CancellationEventSnapshot,
     });
 
     // The refund debt was persisted INSIDE the claim transaction with the

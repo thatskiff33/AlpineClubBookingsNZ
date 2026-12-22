@@ -32,7 +32,7 @@ import {
   reportWithheldLateCaptureRefund,
 } from "@/lib/cancelled-booking-late-capture";
 import { CANCELLED_BOOKING_LATE_CAPTURE_REASON } from "@/lib/cancellation-settled-money";
-import { holdLateCaptureDisputeRefused, holdLateCaptureForTreasurerIfRequired, holdLateCaptureRefusedByStripe, holdLateCaptureReservationRefused } from "@/lib/late-capture-refund-hold";
+import { holdLateCaptureDisputeRefused, holdLateCaptureForTreasurerIfRequired, holdLateCaptureOwedToAnotherRefund, holdLateCaptureRefusedByStripe, holdLateCaptureReservationRefused } from "@/lib/late-capture-refund-hold";
 import { queueLateCaptureRefundCreditNote } from "@/lib/late-capture-refund-credit-note";
 import {
   describeLateCaptureFromBooking,
@@ -1605,9 +1605,9 @@ async function handleCancelledBookingPaymentSucceeded(
   if (await holdLateCaptureForTreasurerIfRequired(lateCapture)) return;
 
   // #4131 (`INV-PAY-106`): from the capture's OWN charge only, capped at what it holds.
-  const { refunds, audit, reservationRefused, disputeRefused } = await refundLateCaptureFromOwnCharge({ format, bookingId: booking.id, paymentId: booking.payment.id, paymentIntentId: paymentIntent.id, amountCents: paymentIntent.amount });
-  // #4516: refused by the journal before Stripe was asked; held for a treasurer, never redelivered.
-  if (reservationRefused) return holdLateCaptureReservationRefused(lateCapture);
+  const { refunds, audit, reservationRefused, disputeRefused, heldBackRefused } = await refundLateCaptureFromOwnCharge({ format, bookingId: booking.id, paymentId: booking.payment.id, paymentIntentId: paymentIntent.id, amountCents: paymentIntent.amount });
+  if (heldBackRefused) return holdLateCaptureOwedToAnotherRefund(lateCapture); // INV-PAY-178: another refund owes the charge; held
+  if (reservationRefused) return holdLateCaptureReservationRefused(lateCapture); // #4516: journal refused before Stripe; held
   if (disputeRefused) return holdLateCaptureDisputeRefused(lateCapture); // #4911
   if (await holdLateCaptureRefusedByStripe(lateCapture, refunds)) {
     // #4103: the one slice on the capture's own charge was refused, so it made nothing; the note still answers the capture's own earlier refunds.

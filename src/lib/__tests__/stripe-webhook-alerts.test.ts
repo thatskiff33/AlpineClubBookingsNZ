@@ -280,6 +280,9 @@ vi.mock("@/lib/payment-recovery", () => ({
       : paymentIntent.payment_method?.id ?? null,
 }));
 
+// ALP-1051: the free-cash read takes lock(1) on a real transaction; these cases own no other open card refund row.
+vi.mock("@/lib/late-capture-free-cash", () => ({ lateCaptureSliceFitsFreeCash: async () => true }));
+
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     processedWebhookEvent: {

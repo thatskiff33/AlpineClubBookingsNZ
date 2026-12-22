@@ -14,8 +14,11 @@
  * cancellation's shortfall part (`INV-PAY-129`), so it takes none of the cash
  * the plan that raised it left alone.
  *
- * ALP-1047: three settle and approval doors name the charge they return (the
- * webhook's own refund of a late capture is outside this). The capacity race plans
+ * ALP-1047: three settle and approval doors name the charge they return, and
+ * ALP-1051 a fourth: the primary webhook handler's automatic late-capture refund asks, through
+ * the approval's own rule (`lateCaptureSliceFitsFreeCash`), whether its charge has
+ * room past this hold-back, and holds the capture for a treasurer when it has not
+ * (`INV-PAY-178`). The capacity race plans
  * on the capture it just took and no other, past this hold-back (that
  * capture's ledger row is not always the newest), and paying its part leaves
  * the same cash alone. A late capture's approval reads it and refuses while

@@ -142,6 +142,7 @@ async function classifyNoticeOnCancelledBooking(params: {
         amountCents: captureRow.amountCents,
         refundedAmountCents: captureRow.refundedAmountCents,
         capturedAfterCancellation,
+        paymentIntentId: params.paymentIntentId,
       },
       evidence
     ),
