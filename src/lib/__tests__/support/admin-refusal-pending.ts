@@ -75,15 +75,6 @@ export const pending: Record<string, readonly string[]> = {
     "status: res.status === 403",
     "reason: res.status === 403 ? ADMIN_FORBIDDEN_SAVE_REASON : await apiErrorMessageFromResponse(res, \"Failed to reset PIN\")",
   ],
-  "src/app/(admin)/admin/lodge-ops/lockers/page.tsx": [
-    "generic: apiRefusalFromResponse(response, fallback)",
-    "status: response.status === 403",
-    "reason: failAction(ADMIN_FORBIDDEN_SAVE_REASON, requestedScope)",
-    "status: response.status === 403",
-    "reason: failAction(ADMIN_FORBIDDEN_SAVE_REASON, requestedScope)",
-    "status: response.status === 403",
-    "reason: failAction(ADMIN_FORBIDDEN_SAVE_REASON, requestedScope)",
-  ],
   "src/app/(admin)/admin/lodge-ops/lodge/page.tsx": [
     "status: res.status === 403",
     "reason: text: ADMIN_FORBIDDEN_SAVE_REASON",

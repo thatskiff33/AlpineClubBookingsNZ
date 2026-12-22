@@ -40,13 +40,20 @@ import { LodgeScopeStatusNotice } from "@/components/admin/lodge-options-status"
 import { deriveSettledLodgeOptionScope } from "@/lib/lodge-option-scope";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import {
-  ADMIN_FORBIDDEN_SAVE_REASON,
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
 import { useClubFormat } from "@/components/club-format-provider";
 import { FocusedActionError } from "@/components/focused-action-error";
-import { apiRefusalFromResponse, refusalMessageOr } from "@/lib/api-error-message";
+import { refusalMessageOr } from "@/lib/api-error-message";
+import {
+  loadRefusalFromResponse,
+  saveErrorMessage,
+  saveRefusalFromResponse,
+} from "@/hooks/use-section-edit-state";
+
+const VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot view lockers. Lodge view access is required. Refresh the page to see the latest permissions.";
 
 type MemberSummary = {
   id: string;
@@ -175,7 +182,7 @@ export default function LockersPage() {
         { signal },
       );
       if (!response.ok) {
-        throw await apiRefusalFromResponse(response, fallback);
+        throw await loadRefusalFromResponse(response, fallback, VIEW_FORBIDDEN_REASON);
       }
       const body = await response.json();
 
@@ -238,15 +245,7 @@ export default function LockersPage() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(payload),
           });
-      if (!response.ok) {
-        // Stale-tab / narrowed-permission save surfaces the persistent
-        // forbidden-save reason in the action alert (#1940).
-        if (response.status === 403) {
-          failAction(ADMIN_FORBIDDEN_SAVE_REASON, requestedScope);
-          return;
-        }
-        throw await apiRefusalFromResponse(response, fallback);
-      }
+      if (!response.ok) throw await saveRefusalFromResponse(response, fallback);
       const body = await response.json();
       if (activeScopeRef.current !== requestedScope) return;
 
@@ -265,7 +264,7 @@ export default function LockersPage() {
       setAllocatedToMemberId("UNALLOCATED");
       setAllocatedToSearch("");
     } catch (submitError) {
-      failAction(refusalMessageOr(submitError, fallback), requestedScope);
+      failAction(saveErrorMessage(submitError, fallback), requestedScope);
     } finally {
       setSaving(false);
     }
@@ -318,13 +317,7 @@ export default function LockersPage() {
       const response = await fetch(`/api/admin/lockers/${locker.id}`, {
         method: "DELETE",
       });
-      if (!response.ok) {
-        if (response.status === 403) {
-          failAction(ADMIN_FORBIDDEN_SAVE_REASON, requestedScope);
-          return;
-        }
-        throw await apiRefusalFromResponse(response, fallback);
-      }
+      if (!response.ok) throw await saveRefusalFromResponse(response, fallback);
       if (activeScopeRef.current !== requestedScope) return;
 
       setLockers((previous) =>
@@ -334,7 +327,7 @@ export default function LockersPage() {
         resetForm();
       }
     } catch (deleteError) {
-      failAction(refusalMessageOr(deleteError, fallback), requestedScope);
+      failAction(saveErrorMessage(deleteError, fallback), requestedScope);
     } finally {
       setDeletingLockerId(null);
     }
@@ -357,18 +350,12 @@ export default function LockersPage() {
           lodgeId: scopedLodgeId,
         }),
       });
-      if (!response.ok) {
-        if (response.status === 403) {
-          failAction(ADMIN_FORBIDDEN_SAVE_REASON, requestedScope);
-          return;
-        }
-        throw await apiRefusalFromResponse(response, fallback);
-      }
+      if (!response.ok) throw await saveRefusalFromResponse(response, fallback);
       if (activeScopeRef.current !== requestedScope) return;
       setBulkCount("");
       await loadData();
     } catch (bulkError) {
-      failAction(refusalMessageOr(bulkError, fallback), requestedScope);
+      failAction(saveErrorMessage(bulkError, fallback), requestedScope);
     } finally {
       setBulkSaving(false);
     }
