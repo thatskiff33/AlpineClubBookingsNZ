@@ -17,18 +17,6 @@ export const pending: Record<string, readonly string[]> = {
     "raw: friendlySaveError(templateJson?.error)",
     "raw: body?.error ?? \"Could not start the preview.\"",
   ],
-  "src/app/(admin)/admin/lodge-ops/display/devices/page.tsx": [
-    "status: response.status === 403",
-    "reason: setMessage(ADMIN_FORBIDDEN_SAVE_REASON)",
-    "status: response.status === 403",
-    "reason: response.status === 403 ? ADMIN_FORBIDDEN_SAVE_REASON : body?.error ?? \"Pairing failed\"",
-    "status: response.status === 403",
-    "reason: setMessage(ADMIN_FORBIDDEN_SAVE_REASON)",
-    "status: response.status === 403",
-    "reason: setMessage(ADMIN_FORBIDDEN_SAVE_REASON)",
-    "status: response.status === 403",
-    "reason: setMessage(ADMIN_FORBIDDEN_SAVE_REASON)",
-  ],
   "src/app/(admin)/admin/lodge-ops/display/layouts/page.tsx": [
     "status: response.status === 403",
     "reason: setMessage(ADMIN_FORBIDDEN_SAVE_REASON)",

@@ -14,11 +14,15 @@ import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import { useClubTime } from "@/components/club-time-provider";
 import { requireInstant } from "@/lib/club-time";
 import {
-  ADMIN_FORBIDDEN_SAVE_REASON,
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
 import { adminLink } from "@/lib/admin-hubs";
+import {
+  saveErrorMessage,
+  saveRefusalFromBody,
+  saveRefusalFromResponse,
+} from "@/hooks/use-section-edit-state";
 
 // Lobby display device management (fork issue hoppers99/AlpineClubBookingsNZ#33, epic hoppers99/AlpineClubBookingsNZ#25): list devices
 // with pairing/last-seen state, create a device, arm pairing by entering the
@@ -135,13 +139,8 @@ export default function AdminDisplayDevicesPage() {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ name: newName, lodgeId: newLodgeId }),
     });
-    if (response.status === 403) {
-      setMessage(ADMIN_FORBIDDEN_SAVE_REASON);
-      return;
-    }
     if (!response.ok) {
-      const body = (await response.json().catch(() => null)) as { error?: string } | null;
-      setMessage(body?.error ?? "Could not create the device");
+      setMessage(saveErrorMessage(await saveRefusalFromResponse(response, "Could not create the device"), "Could not create the device"));
       return;
     }
     setNewName("");
@@ -156,15 +155,11 @@ export default function AdminDisplayDevicesPage() {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ code }),
     });
-    const body = (await response.json().catch(() => null)) as
-      | { ok?: boolean; error?: string }
-      | null;
+    const body = (await response.json().catch(() => null)) as unknown;
     setMessage(
       response.ok
         ? "Pairing armed — the display will connect within a few seconds."
-        : response.status === 403
-          ? ADMIN_FORBIDDEN_SAVE_REASON
-          : body?.error ?? "Pairing failed"
+        : saveErrorMessage(saveRefusalFromBody(response.status, body, "Pairing failed"), "Pairing failed")
     );
     if (response.ok) {
       setCodeByDevice((current) => ({ ...current, [deviceId]: "" }));
@@ -185,13 +180,8 @@ export default function AdminDisplayDevicesPage() {
       headers: { "content-type": "application/json" },
       body: JSON.stringify(patch),
     });
-    if (response.status === 403) {
-      setMessage(ADMIN_FORBIDDEN_SAVE_REASON);
-      return;
-    }
     if (!response.ok) {
-      const body = (await response.json().catch(() => null)) as { error?: string } | null;
-      setMessage(body?.error ?? "Could not assign the template");
+      setMessage(saveErrorMessage(await saveRefusalFromResponse(response, "Could not assign the template"), "Could not assign the template"));
       return;
     }
     await refresh();
@@ -222,13 +212,8 @@ export default function AdminDisplayDevicesPage() {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ pollSeconds }),
     });
-    if (response.status === 403) {
-      setMessage(ADMIN_FORBIDDEN_SAVE_REASON);
-      return;
-    }
     if (!response.ok) {
-      const body = (await response.json().catch(() => null)) as { error?: string } | null;
-      setMessage(body?.error ?? "Could not update the refresh interval");
+      setMessage(saveErrorMessage(await saveRefusalFromResponse(response, "Could not update the refresh interval"), "Could not update the refresh interval"));
       return;
     }
     await refresh();
@@ -246,12 +231,8 @@ export default function AdminDisplayDevicesPage() {
     const response = await fetch(`/api/admin/display/devices/${device.id}/revoke`, {
       method: "POST",
     });
-    if (response.status === 403) {
-      setMessage(ADMIN_FORBIDDEN_SAVE_REASON);
-      return;
-    }
     if (!response.ok) {
-      setMessage("Could not revoke the device");
+      setMessage(saveErrorMessage(await saveRefusalFromResponse(response, "Could not revoke the device"), "Could not revoke the device"));
       return;
     }
     await refresh();
