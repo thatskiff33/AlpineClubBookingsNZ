@@ -31,6 +31,7 @@ vi.mock("@/components/lodge-select", async (importOriginal) => ({
 }));
 
 import { ADMIN_FORBIDDEN_SAVE_REASON } from "@/components/admin/view-only-action";
+import { itWordsA403Save } from "@/lib/__tests__/support/failed-write-cases";
 import AdminWorkPartiesPage from "../page";
 
 const BEE = {
@@ -99,6 +100,13 @@ describe("Work parties: a refused delete says why", () => {
     await deleteBee();
 
     expect(await screen.findByText(ADMIN_FORBIDDEN_SAVE_REASON)).toBeInTheDocument();
+  });
+
+  itWordsA403Save({
+    submit: async (answer) => {
+      mockDelete(answer);
+      await deleteBee();
+    },
   });
 
   it.each([500, 502])("shows the fallback, not a parse error, for an HTML %i", async (status) => {

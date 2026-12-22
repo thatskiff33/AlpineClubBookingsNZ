@@ -2,6 +2,9 @@
 
 import { useState } from "react";
 import { useConfirm } from "@/components/confirm-dialog";
+import { saveErrorMessage, saveRefusalFromBody } from "@/hooks/use-section-edit-state";
+
+const HIDE_FALLBACK = "Failed to hide the lodge";
 
 /** What the panel shows, by the list, after a Hide. */
 export type HideMessage = { kind: "ok" | "err"; text: string };
@@ -42,18 +45,24 @@ export function useHideUnlistedLodge({
       const response = await fetch(`/api/admin/other-lodges/${lodge.id}/hide`, {
         method: "POST",
       });
-      const data = (await response.json().catch(() => null)) as { error?: string } | null;
+      const data = (await response.json().catch(() => null)) as unknown;
       setMessage(
         response.ok
           ? { kind: "ok", text: `${lodge.name} is hidden.` }
-          : { kind: "err", text: data?.error ?? "Failed to hide the lodge" },
+          : {
+              kind: "err",
+              text: saveErrorMessage(
+                saveRefusalFromBody(response.status, data, HIDE_FALLBACK),
+                HIDE_FALLBACK,
+              ),
+            },
       );
       await reload();
       // The row's button is gone on success, and usually on a refusal too (the
       // reload shows the list as it is now): focus goes to the list's heading.
       afterHide();
     } catch {
-      setMessage({ kind: "err", text: "Failed to hide the lodge" });
+      setMessage({ kind: "err", text: HIDE_FALLBACK });
     } finally {
       setHidingId(null);
     }

@@ -151,7 +151,9 @@ describe("lodge setup wizard", () => {
         }
         if (url === "/api/admin/modules") return ok({ settings: { bedAllocation: false } });
         if (url.startsWith("/api/admin/lodges/") && init?.method === "PATCH") {
-          return options.saveError ? failing(options.saveError) : ok({ lodge });
+          // A refused save (4xx) shows the server's sentence; a 5xx shows the
+          // screen's own message (#5347), which is not what this probes.
+          return options.saveError ? failing(options.saveError, 422) : ok({ lodge });
         }
         if (url.startsWith("/api/admin/lodge-settings")) {
           return ok({ capacity: 12, setUpForBookings: true, resolvedCapacity: 12 });

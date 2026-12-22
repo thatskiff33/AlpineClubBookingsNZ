@@ -31,10 +31,8 @@ import {
 } from "@/components/ui/table";
 import { useClubFormat } from "@/components/club-format-provider";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
-import {
-  ADMIN_FORBIDDEN_SAVE_REASON,
-  ViewOnlyActionButton,
-} from "@/components/admin/view-only-action";
+import { ViewOnlyActionButton } from "@/components/admin/view-only-action";
+import { saveErrorMessage, saveRefusalFromBody } from "@/hooks/use-section-edit-state";
 import { adminHref } from "@/lib/admin-hubs";
 import { isSafeHttpUrl } from "@/lib/http-url";
 import { SERVER_VERSION_PAUSE_SUMMARY } from "@/lib/servernz-api-version";
@@ -44,7 +42,6 @@ import { uploadAfterSaveNotice } from "./other-lodge-upload-notice";
 import {
   AMENITIES_PER_LODGE_MAX,
   OTHER_LODGE_BOUNDS,
-  OTHER_LODGE_NOT_OWNED_CODE,
   otherLodgeChoiceLabel,
   ownedOtherLodgeEditLabel,
   type AdminOtherLodgesResponse,
@@ -203,20 +200,11 @@ export function OtherLodgesPanel({
         otherLodge?: OtherLodgeRecord;
         upload?: UploadAfterSave;
       } | null;
-      if (response.status === 403) {
-        // Two different refusals share the status: the administrator's role
-        // (the generic view-only message) and the central server's answer about
-        // whose lodge this is, which the route marks with a code and explains.
-        setError(
-          data?.code === OTHER_LODGE_NOT_OWNED_CODE && data.error
-            ? data.error
-            : ADMIN_FORBIDDEN_SAVE_REASON,
-        );
-        return;
-      }
-      if (!response.ok) {
-        throw new Error(data?.error ?? "Failed to save lodge");
-      }
+      // Two different refusals share status 403: the administrator's role (a
+      // bare 403, which reads as the shared view-only reason) and the central
+      // server's answer about whose lodge this is, which the route words and
+      // marks with `OTHER_LODGE_NOT_OWNED_CODE`. A worded 403 keeps its sentence.
+      if (!response.ok) throw saveRefusalFromBody(response.status, data, "Failed to save lodge");
       // Show what was saved straight away, so the list is not stale (and an
       // Edit click on the old row cannot overwrite this save) while the
       // refresh below is still on its way.
@@ -224,7 +212,7 @@ export function OtherLodgesPanel({
       setUploadNotice(uploadAfterSaveNotice(data?.upload));
       saved = true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save lodge");
+      setError(saveErrorMessage(err, "Failed to save lodge"));
     } finally {
       setSaving(false);
     }

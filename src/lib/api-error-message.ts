@@ -167,6 +167,16 @@ export function apiErrorCodeFromBody(body: unknown): string | null {
 }
 
 /**
+ * The route's `code` for a reply that may be a question the officer can answer
+ * ("confirm over capacity?", "deactivate anyway?"), or `null`. A 403 is a
+ * refusal, never a question, whatever code its body carries (#5347): the
+ * officer is not allowed to say yes, so the screen words the refusal instead.
+ */
+export function apiQuestionCodeFromBody(status: number, body: unknown): string | null {
+  return status === 403 ? null : apiErrorCodeFromBody(body);
+}
+
+/**
  * Parse a reply's body once, safely: `null` when it is not JSON.
  *
  * A `Response` body can only be read once, so a caller that needs both the code

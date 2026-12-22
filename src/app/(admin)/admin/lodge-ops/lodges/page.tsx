@@ -16,9 +16,14 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import { useActionAttention } from "@/hooks/use-scroll-to-feedback";
+import {
+  saveErrorMessage,
+  saveRefusalFromBody,
+  saveRefusalFromResponse,
+} from "@/hooks/use-section-edit-state";
+import { apiQuestionCodeFromBody } from "@/lib/api-error-message";
 import { FocusedActionError } from "@/components/focused-action-error";
 import {
-  ADMIN_FORBIDDEN_SAVE_REASON,
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
@@ -230,16 +235,7 @@ export default function AdminLodgesPage() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(formPayload(form)),
           });
-      if (response.status === 403) {
-        failAction(ADMIN_FORBIDDEN_SAVE_REASON);
-        return;
-      }
-      if (!response.ok) {
-        const data = (await response.json().catch(() => null)) as {
-          error?: string;
-        } | null;
-        throw new Error(data?.error ?? "Failed to save lodge");
-      }
+      if (!response.ok) throw await saveRefusalFromResponse(response, "Failed to save lodge");
       if (creating) {
         // A new lodge lands straight in the guided setup wizard; identity is
         // pre-filled there and every remaining step can be skipped.
@@ -251,7 +247,7 @@ export default function AdminLodgesPage() {
       setSavesLanded((count) => count + 1);
       await loadLodges();
     } catch (err) {
-      failAction(err instanceof Error ? err.message : "Failed to save lodge");
+      failAction(saveErrorMessage(err, "Failed to save lodge"));
     } finally {
       setSaving(false);
     }
@@ -266,10 +262,6 @@ export default function AdminLodgesPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(force ? { active, force: true } : { active }),
       });
-      if (response.status === 403) {
-        failAction(ADMIN_FORBIDDEN_SAVE_REASON);
-        return;
-      }
       if (!response.ok) {
         const data = (await response.json().catch(() => null)) as {
           error?: string;
@@ -285,8 +277,8 @@ export default function AdminLodgesPage() {
         // they are and let the admin confirm; a confirmed retry sends force.
         if (
           !force &&
-          data?.code === "LODGE_HAS_DEPENDENCIES" &&
-          data.dependencies
+          data?.dependencies &&
+          apiQuestionCodeFromBody(response.status, data) === "LODGE_HAS_DEPENDENCIES"
         ) {
           const d = data.dependencies;
           const parts = [
@@ -305,11 +297,11 @@ export default function AdminLodgesPage() {
           }
           return;
         }
-        throw new Error(data?.error ?? "Failed to update lodge");
+        throw saveRefusalFromBody(response.status, data, "Failed to update lodge");
       }
       await loadLodges();
     } catch (err) {
-      failAction(err instanceof Error ? err.message : "Failed to update lodge");
+      failAction(saveErrorMessage(err, "Failed to update lodge"));
     } finally {
       setSaving(false);
     }

@@ -17,10 +17,14 @@ import {
 } from "@/components/admin/display-token-textarea";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import {
-  ADMIN_FORBIDDEN_SAVE_REASON,
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
+import {
+  saveErrorMessage,
+  saveRefusalFromBody,
+  saveRefusalFromResponse,
+} from "@/hooks/use-section-edit-state";
 import { listDisplayCssTokens } from "@/lib/lodge-display/css-tokens";
 import { listDisplayModules } from "@/lib/lodge-display/module-registry";
 import { isBuiltInDisplayTemplateKey } from "@/lib/lodge-display/built-in-seeds";
@@ -35,7 +39,7 @@ import {
 import {
   DisplayTemplatesEmptyState,
   shouldOfferBuiltInRestore,
-  templatesLoadStateForStatus,
+  readTemplatesLoad,
   useRestoreBuiltInBoards,
   type TemplatesLoadState,
 } from "./restore-built-ins";
@@ -159,6 +163,7 @@ export default function AdminDisplayTemplatesPage() {
   const [loading, setLoading] = useState(true);
   // Why the gallery is empty, when it is (#2247) — see restore-built-ins.tsx.
   const [loadState, setLoadState] = useState<TemplatesLoadState>("loading");
+  const [loadRefusal, setLoadRefusal] = useState<string | null>(null);
   const [draft, setDraft] = useState<TemplateDraft>(emptyDraft);
   const [message, setMessage] = useState<string | null>(null);
   const [errors, setErrors] = useState<ValidationIssue[]>([]);
@@ -214,7 +219,9 @@ export default function AdminDisplayTemplatesPage() {
         fetch("/api/admin/lodges").catch(() => null),
       ]);
       // No response at all → status 0, which maps to the "unreachable" state.
-      setLoadState(templatesLoadStateForStatus(templatesRes?.status ?? 0));
+      const load = await readTemplatesLoad(templatesRes);
+      setLoadState(load.state);
+      setLoadRefusal(load.refusal);
 
       if (templatesRes?.ok) {
         const body = (await templatesRes.json().catch(() => null)) as {
@@ -402,15 +409,8 @@ export default function AdminDisplayTemplatesPage() {
     const response = await fetch(`/api/admin/display/templates/${item.id}`, {
       method: "DELETE",
     });
-    if (response.status === 403) {
-      setMessage(ADMIN_FORBIDDEN_SAVE_REASON);
-      return;
-    }
     if (!response.ok) {
-      const body = (await response.json().catch(() => null)) as
-        | { error?: string }
-        | null;
-      setMessage(body?.error ?? "Could not delete the template");
+      setMessage(saveErrorMessage(await saveRefusalFromResponse(response, "Could not delete the template"), "Could not delete the template"));
       return;
     }
     if (draft.id === item.id) startNew();
@@ -477,13 +477,11 @@ export default function AdminDisplayTemplatesPage() {
     setSaving(false);
 
     if (!response.ok) {
-      if (response.status === 403) {
-        setMessage(ADMIN_FORBIDDEN_SAVE_REASON);
-      } else if (body?.errors && body.errors.length > 0) {
+      if (body?.errors && body.errors.length > 0) {
         setErrors(body.errors);
         setWarnings(body.warnings ?? []);
       } else {
-        setMessage(body?.error ?? "Save failed");
+        setMessage(saveErrorMessage(saveRefusalFromBody(response.status, body, "Save failed"), "Save failed"));
       }
       return;
     }
@@ -609,7 +607,7 @@ export default function AdminDisplayTemplatesPage() {
         <CardContent>
           {loading && <p className="text-muted-foreground text-sm">Loading…</p>}
           {!loading && templates.length === 0 && (
-            <DisplayTemplatesEmptyState state={loadState} canEdit={canEdit} />
+            <DisplayTemplatesEmptyState state={loadState} canEdit={canEdit} refusal={loadRefusal} />
           )}
           <div className="space-y-3">
             {templates.map((item) => (

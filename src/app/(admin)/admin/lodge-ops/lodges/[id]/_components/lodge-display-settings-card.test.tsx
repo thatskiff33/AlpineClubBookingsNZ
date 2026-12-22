@@ -30,6 +30,8 @@ vi.mock("next-auth/react", () => ({
 }));
 
 import { LodgeDisplaySettingsCard } from "./lodge-display-settings-card";
+import "@testing-library/jest-dom/vitest";
+import { htmlErrorPage, itWordsA403Save } from "@/lib/__tests__/support/failed-write-cases";
 
 // LTV-035 (hoppers99/AlpineClubBookingsNZ#81): the per-lodge display settings card edits THE LODGE BEING
 // VIEWED. The old /admin/display/settings surface never sent a lodgeId, so it
@@ -233,5 +235,28 @@ describe("LodgeDisplaySettingsCard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save display settings" }));
 
     await screen.findByText(/must be a lower-case slug/);
+  });
+});
+
+describe("LodgeDisplaySettingsCard: a refused save (#5347)", () => {
+  async function refuseSave(answer: () => Response | Promise<Response>) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) =>
+        init?.method === "PUT"
+          ? answer()
+          : Response.json(lodge({ lodgeId: "lodge-grads", displayConfig: { "wifi-code": "grads-1234" } })),
+      ),
+    );
+    render(<LodgeDisplaySettingsCard lodgeId="lodge-grads" />);
+    await screen.findByDisplayValue("grads-1234");
+    fireEvent.click(screen.getByRole("button", { name: "Save display settings" }));
+  }
+
+  itWordsA403Save({ submit: refuseSave });
+
+  it("shows the screen's own sentence for an HTML 502", async () => {
+    await refuseSave(() => htmlErrorPage(502));
+    expect(await screen.findByText("Save failed")).toBeInTheDocument();
   });
 });

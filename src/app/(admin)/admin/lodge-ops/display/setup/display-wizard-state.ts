@@ -275,3 +275,8 @@ export const DISPLAY_WIZARD_SHARED_CURSOR_NOTE =
   "another admin opening this wizard resumes from the same step, and every " +
   "step re-checks the real state of your club, so nothing can be ticked off " +
   "that has not actually happened.";
+
+/** A refusal's sentence, ended with a full stop when it has no terminal mark. */
+export function endedSentence(sentence: string): string {
+  return /[.!?]["')]?$/.test(sentence) ? sentence : `${sentence}.`;
+}

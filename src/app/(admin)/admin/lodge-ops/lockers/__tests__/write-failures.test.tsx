@@ -14,7 +14,12 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { itShowsEveryRefusal } from "@/lib/__tests__/support/failed-write-cases";
+import {
+  itKeepsAWordedForbiddenLoad,
+  itShowsEveryRefusal,
+  itWordsABareForbiddenLoad,
+  itWordsA403Save,
+} from "@/lib/__tests__/support/failed-write-cases";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
@@ -96,6 +101,16 @@ describe("Lockers: a failed list load says why", () => {
     fallback: "Failed to load lockers",
   });
 
+  const submitLoad = async (answer: () => Response | Promise<Response>) => {
+    stubFetch(isList, answer);
+    render(<LockersPage />);
+  };
+  itKeepsAWordedForbiddenLoad({ submit: submitLoad });
+  itWordsABareForbiddenLoad({
+    submit: submitLoad,
+    viewForbidden: "Your admin role cannot view lockers. Membership view access is required. Refresh the page to see the latest permissions.",
+  });
+
   it("lists the lockers when the load succeeds", async () => {
     stubFetch(() => false, () => Response.json({}));
     render(<LockersPage />);
@@ -105,6 +120,7 @@ describe("Lockers: a failed list load says why", () => {
 
 describe("Lockers: a refused save says why", () => {
   itShowsEveryRefusal({ submit: createLocker, fallback: "Failed to create locker" });
+  itWordsA403Save({ submit: createLocker });
 
   it("adds the saved locker to the list", async () => {
     await createLocker(() =>
@@ -117,6 +133,7 @@ describe("Lockers: a refused save says why", () => {
 
 describe("Lockers: a refused delete says why", () => {
   itShowsEveryRefusal({ submit: deleteLocker, fallback: "Failed to delete locker" });
+  itWordsA403Save({ submit: deleteLocker });
 
   it("drops the locker from the list after a successful delete", async () => {
     await deleteLocker(() => Response.json({ success: true }));
@@ -127,6 +144,7 @@ describe("Lockers: a refused delete says why", () => {
 
 describe("Lockers: a refused bulk create says why", () => {
   itShowsEveryRefusal({ submit: bulkCreate, fallback: "Failed to create lockers" });
+  itWordsA403Save({ submit: bulkCreate });
 
   it("reloads the list after a successful bulk create", async () => {
     const fetchMock = stubFetch(isBulk, () => Response.json({ created: 3 }));

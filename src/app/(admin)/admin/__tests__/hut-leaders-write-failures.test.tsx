@@ -4,7 +4,13 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { settleLodgeScopedPage } from "@/lib/__tests__/helpers/lodge-scope-settle";
-import { itShowsEveryRefusal } from "@/lib/__tests__/support/failed-write-cases";
+import {
+  htmlErrorPage,
+  itKeepsAWordedForbiddenLoad,
+  itShowsEveryRefusal,
+  itWordsABareForbiddenLoad,
+  itWordsA403Save,
+} from "@/lib/__tests__/support/failed-write-cases";
 import HutLeadersPage from "@/app/(admin)/admin/lodge-ops/hut-leaders/page";
 
 /*
@@ -124,6 +130,59 @@ async function resetPin(answer: () => Response | Promise<Response>) {
   return fetchMock;
 }
 
+async function deleteAssignment(answer: () => Response | Promise<Response>) {
+  stubFetch({ url: "/api/admin/hut-leaders/a1", method: "DELETE" }, answer, [ASSIGNMENT]);
+  vi.stubGlobal("confirm", () => true);
+  render(<HutLeadersPage />);
+  await settleLodgeScopedPage("/api/admin/hut-leaders?lodgeId=");
+  fireEvent.click(await screen.findByRole("button", { name: /delete assignment/i }));
+}
+
+async function releaseBed(answer: () => Response | Promise<Response>) {
+  stubFetch({ url: "/api/admin/hut-leaders/a1", method: "PUT" }, answer, [
+    { ...ASSIGNMENT, bedId: "bed-1", bedName: "Bed 1", bedRoomName: "Room 1" },
+  ]);
+  render(<HutLeadersPage />);
+  await settleLodgeScopedPage("/api/admin/hut-leaders?lodgeId=");
+  fireEvent.click(await screen.findByRole("button", { name: /release bed/i }));
+}
+
+// A confirm question is the server's answer to a request it would accept once
+// the officer agrees; a 403 refusal that carries the same code is not one.
+const FORBIDDEN_CONFIRM_SENTENCE = "Your role may not assign a custodian over capacity.";
+const forbiddenConfirmReply = (code: string) => () =>
+  Response.json(
+    {
+      error: FORBIDDEN_CONFIRM_SENTENCE,
+      code,
+      nightDetails: [{ date: "2099-07-10", occupiedBeds: 10, capacity: 8 }],
+      nights: [{ date: "2099-07-10", occupiedBeds: 10, capacity: 8 }],
+    },
+    { status: 403 },
+  );
+
+describe("hut leaders: a 403 that carries a confirm code is a refusal, not a question", () => {
+  it.each([
+    ["CUSTODIAN_OVER_CAPACITY_CONFIRM_REQUIRED", "create"],
+    ["CUSTODIAN_OVERLAPS_WHOLE_LODGE_HOLD", "create"],
+    ["CUSTODIAN_OVER_CAPACITY_CONFIRM_REQUIRED", "update"],
+    ["CUSTODIAN_OVERLAPS_WHOLE_LODGE_HOLD", "update"],
+  ] as const)("%s on a %s shows the sentence and no confirm card", async (code, save) => {
+    if (save === "create") await confirmAssignment(forbiddenConfirmReply(code));
+    else await releaseBed(forbiddenConfirmReply(code));
+
+    expect(await screen.findAllByText(FORBIDDEN_CONFIRM_SENTENCE)).not.toHaveLength(0);
+    expect(screen.queryByTestId("custodian-over-capacity-confirm")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /confirm anyway/i })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("custodian-hold-amendment-confirm")).not.toBeInTheDocument();
+  });
+});
+
+const ASSIGNMENTS_VIEW_FORBIDDEN =
+  "Your admin role cannot view these assignments. Lodge view access is required. Refresh the page to see the latest permissions.";
+const UNASSIGNED_VIEW_FORBIDDEN =
+  "Your admin role cannot view the upcoming nights that need cover. Lodge view access is required. Refresh the page to see the latest permissions.";
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -132,6 +191,7 @@ afterEach(() => {
 
 describe("hut leaders: assignment save refused", () => {
   itShowsEveryRefusal({ submit: async (answer) => void (await confirmAssignment(answer)), fallback: "Failed to create" });
+  itWordsA403Save({ submit: async (answer) => void (await confirmAssignment(answer)) });
 
   it("reloads the assignments on success", async () => {
     const fetchMock = await confirmAssignment(() => Response.json({ id: "a2" }));
@@ -142,6 +202,7 @@ describe("hut leaders: assignment save refused", () => {
 
 describe("hut leaders: kiosk PIN reset refused", () => {
   itShowsEveryRefusal({ submit: async (answer) => void (await resetPin(answer)), fallback: "Failed to reset PIN" });
+  itWordsA403Save({ submit: async (answer) => void (await resetPin(answer)) });
 
   it("shows the new PIN and reloads the assignments on success", async () => {
     const fetchMock = await resetPin(() => Response.json({ pin: "4821", emailSent: false }));
@@ -149,4 +210,44 @@ describe("hut leaders: kiosk PIN reset refused", () => {
     expect(await screen.findByText("4821")).toBeInTheDocument();
     expect(listLoads(fetchMock)).toBeGreaterThanOrEqual(2);
   });
+});
+
+describe("hut leaders: assignment delete refused", () => {
+  itWordsA403Save({ submit: deleteAssignment });
+
+  it("shows the screen's own sentence, not a parse error, for an HTML 502", async () => {
+    await deleteAssignment(() => htmlErrorPage(502));
+
+    expect(
+      await screen.findAllByText("Failed to delete this hut leader assignment. Reload and try again."),
+    ).not.toHaveLength(0);
+  });
+});
+
+describe("hut leaders: bed release refused", () => {
+  itWordsA403Save({ submit: releaseBed });
+
+  it("shows the screen's own sentence, not a parse error, for an HTML 502", async () => {
+    await releaseBed(() => htmlErrorPage(502));
+
+    expect(await screen.findAllByText("Failed to update the assignment")).not.toHaveLength(0);
+  });
+});
+
+describe("hut leaders: the assignments list refused", () => {
+  const submit = async (answer: () => Response | Promise<Response>) => {
+    stubFetch({ url: "/api/admin/hut-leaders?lodgeId=lodge-1", method: "GET" }, answer, []);
+    render(<HutLeadersPage />);
+  };
+  itKeepsAWordedForbiddenLoad({ submit });
+  itWordsABareForbiddenLoad({ submit, viewForbidden: ASSIGNMENTS_VIEW_FORBIDDEN });
+});
+
+describe("hut leaders: the nights needing cover refused", () => {
+  const submit = async (answer: () => Response | Promise<Response>) => {
+    stubFetch({ url: "/api/admin/hut-leaders/unassigned-dates?lodgeId=lodge-1", method: "GET" }, answer, []);
+    render(<HutLeadersPage />);
+  };
+  itKeepsAWordedForbiddenLoad({ submit });
+  itWordsABareForbiddenLoad({ submit, viewForbidden: UNASSIGNED_VIEW_FORBIDDEN });
 });

@@ -39,7 +39,9 @@ import {
 import { AdminViewOnlyNotice } from "@/components/admin/view-only-action";
 import { AllocationPreferencesPanel } from "@/components/admin/allocation-preferences-section";
 import { LodgeScopeStatusNotice } from "@/components/admin/lodge-options-status";
-import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
+import { refusalMessageOr } from "@/lib/api-error-message";
+import { saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
+import { ROOMS_LOAD_FALLBACK, readRoomsLoadRefusal } from "@/components/admin/rooms-beds-load-refusal";
 import type { AdminPermissionMatrix } from "@/lib/admin-permissions";
 import type { LodgeCapacityStatus } from "@/lib/lodge-capacity";
 import { deriveSettledLodgeOptionScope } from "@/lib/lodge-option-scope";
@@ -403,11 +405,8 @@ export function RoomsBedsManager({
       // difference on purpose (`moduleGatedNotFoundResponse` in
       // `src/lib/session-guards.ts`). Neither state has rooms to manage, and a
       // toast reading "Not found" would name neither.
-      if (
-        response.status === 401 ||
-        response.status === 403 ||
-        response.status === 404
-      ) {
+      const { refusal, hidesManager } = await readRoomsLoadRefusal(response);
+      if (hidesManager) {
         if (process.env.NODE_ENV !== "production") {
           console.warn(
             "RoomsBedsManager: bed-allocation fetch denied or unavailable; hiding manager (module off, revoked session, or matrix/enforcement drift?)",
@@ -416,9 +415,7 @@ export function RoomsBedsManager({
         setForbidden(true);
         return;
       }
-      if (!response.ok) {
-        throw new Error(await apiErrorMessageFromResponse(response, "Failed to load rooms and beds"));
-      }
+      if (refusal) throw refusal;
 
       const data = (await response.json()) as RoomsBedsPayload;
       // A newer load started while this one was in flight — drop this (stale)
@@ -450,7 +447,7 @@ export function RoomsBedsManager({
       if (error instanceof DOMException && error.name === "AbortError") {
         return;
       }
-      toast.error(error instanceof Error ? error.message : "Failed to load rooms and beds");
+      toast.error(refusalMessageOr(error, ROOMS_LOAD_FALLBACK));
     } finally {
       // Only the latest request owns the loading flag; a superseded one must not
       // clear it while the newer fetch is still running.
@@ -497,15 +494,13 @@ export function RoomsBedsManager({
     setSaving(label);
     try {
       const response = await request();
-      if (!response.ok) {
-        throw new Error(await apiErrorMessageFromResponse(response, "Request failed"));
-      }
+      if (!response.ok) throw await saveRefusalFromResponse(response, "Request failed");
       if (activeScopeRef.current !== requestedScope) return false;
       toast.success(success);
       await loadRooms(undefined, saved);
       return true;
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Request failed";
+      const message = saveErrorMessage(error, "Request failed");
       toast.error(message);
       onError?.(message);
       return false;
@@ -749,7 +744,7 @@ export function RoomsBedsManager({
         method: "DELETE",
       });
       if (!response.ok) {
-        const message = await apiErrorMessageFromResponse(response, "Failed to delete room");
+        const message = saveErrorMessage(await saveRefusalFromResponse(response, "Failed to delete room"), "Failed to delete room");
         setDeleteErrors((current) => ({ ...current, [roomId]: message }));
         return;
       }
@@ -758,8 +753,7 @@ export function RoomsBedsManager({
     } catch (error) {
       setDeleteErrors((current) => ({
         ...current,
-        [roomId]:
-          error instanceof Error ? error.message : "Failed to delete room",
+        [roomId]: saveErrorMessage(error, "Failed to delete room"),
       }));
     } finally {
       setSaving(null);

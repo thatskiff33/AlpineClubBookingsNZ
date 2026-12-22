@@ -46,7 +46,6 @@ import { deriveSettledLodgeOptionScope } from "@/lib/lodge-option-scope";
 import { useClubIdentity } from "@/components/club-identity-provider";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import {
-  ADMIN_FORBIDDEN_SAVE_REASON,
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
@@ -69,17 +68,27 @@ import {
 } from "./_components/leader-calendar-overlay";
 import type { HutLeaderOnNight } from "@/lib/hut-leader-handover";
 import { notifyAdminQueueChanged } from "@/lib/admin-queue-events";
+import { apiQuestionCodeFromBody, readApiObjectOrEmpty } from "@/lib/api-error-message";
 import {
-  apiErrorMessageFromBody,
-  apiErrorMessageFromResponse,
-  readApiObjectOrEmpty,
-} from "@/lib/api-error-message";
+  loadRefusalFromResponse,
+  saveErrorMessage,
+  saveRefusalFromBody,
+  saveRefusalFromResponse,
+} from "@/hooks/use-section-edit-state";
 import type {
   HutLeaderAssignment,
   UnassignedDate,
 } from "./_components/hut-leaders-page-types";
 
 // Compute the last inclusive day of a "YYYY-MM" month.
+const CREATE_FALLBACK = "Failed to create";
+const UPDATE_FALLBACK = "Failed to update the assignment";
+const RESET_PIN_FALLBACK = "Failed to reset PIN";
+const ASSIGNMENTS_VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot view these assignments. Lodge view access is required. Refresh the page to see the latest permissions.";
+const UNASSIGNED_VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot view the upcoming nights that need cover. Lodge view access is required. Refresh the page to see the latest permissions.";
+
 function monthBounds(monthKey: string) {
   const start = parseDateOnly(`${monthKey}-01`);
   // Sliced at the fixed `YYYY-MM` offsets rather than split: the two halves
@@ -282,7 +291,9 @@ export default function HutLeadersPage() {
           setAssignmentsLoadError(null);
         }
       } else {
-        failed(await apiErrorMessageFromResponse(res, ADMIN_LOAD_FAILED_ERROR));
+        failed(
+          (await loadRefusalFromResponse(res, ADMIN_LOAD_FAILED_ERROR, ASSIGNMENTS_VIEW_FORBIDDEN_REASON)).message,
+        );
       }
     } catch {
       failed(ADMIN_LOAD_NETWORK_ERROR);
@@ -316,7 +327,9 @@ export default function HutLeadersPage() {
           setUnassignedLoadError(null);
         }
       } else {
-        failed(await apiErrorMessageFromResponse(res, ADMIN_LOAD_FAILED_ERROR));
+        failed(
+          (await loadRefusalFromResponse(res, ADMIN_LOAD_FAILED_ERROR, UNASSIGNED_VIEW_FORBIDDEN_REASON)).message,
+        );
       }
     } catch {
       failed(ADMIN_LOAD_NETWORK_ERROR);
@@ -532,13 +545,6 @@ export default function HutLeadersPage() {
       });
       if (activeLodgeIdRef.current !== requestedLodgeId) return;
       if (!res.ok) {
-        if (res.status === 403) {
-          setError({
-            message: ADMIN_FORBIDDEN_SAVE_REASON,
-            memberId: target.memberId,
-          });
-          return;
-        }
         // A refusal is not always JSON: an HTML error page reads as no body,
         // and falls through to this screen's own sentence (ALP-589).
         const data = (await readApiObjectOrEmpty(res)) as {
@@ -549,9 +555,10 @@ export default function HutLeadersPage() {
           amendments?: unknown;
           lastNightStayed?: unknown;
         };
+        const question = apiQuestionCodeFromBody(res.status, data);
         // #2286 warn-and-confirm: not a failure, a question. Keep the form
         // exactly as it is and show the nights so the admin decides.
-        if (data.code === "CUSTODIAN_OVER_CAPACITY_CONFIRM_REQUIRED") {
+        if (question === "CUSTODIAN_OVER_CAPACITY_CONFIRM_REQUIRED") {
           // One question on screen at a time (#2698 review L1-F4): two live
           // `role="alert"` cards is two assertive announcements, and the stale
           // one's primary button re-sends the request that just failed.
@@ -568,7 +575,7 @@ export default function HutLeadersPage() {
         }
         // #2698 ordering case: also a question, not a failure. Keep the form as
         // it is and show which nights leave the existing hold's sole occupancy.
-        if (data.code === "CUSTODIAN_OVERLAPS_WHOLE_LODGE_HOLD") {
+        if (question === "CUSTODIAN_OVERLAPS_WHOLE_LODGE_HOLD") {
           // The over-capacity card is the one this replaces: the server checks
           // capacity first, so accepting it is what lets the request reach the
           // ordering question at all (#2698 review L1-F4).
@@ -582,7 +589,7 @@ export default function HutLeadersPage() {
           return;
         }
         setError({
-          message: apiErrorMessageFromBody(data, "Failed to create"),
+          message: saveErrorMessage(saveRefusalFromBody(res.status, data, CREATE_FALLBACK), CREATE_FALLBACK),
           memberId: target.memberId,
           // #3817: the stay refusal names the last night stayed from the start
           // date; the form offers it as the corrected end.
@@ -613,7 +620,7 @@ export default function HutLeadersPage() {
       refreshOverlay(visibleMonthKey);
     } catch {
       if (activeLodgeIdRef.current !== requestedLodgeId) return;
-      setError({ message: "Failed to create", memberId: target.memberId });
+      setError({ message: CREATE_FALLBACK, memberId: target.memberId });
     } finally {
       if (activeLodgeIdRef.current === requestedLodgeId) setCreating(false);
     }
@@ -660,12 +667,9 @@ export default function HutLeadersPage() {
       });
       if (activeLodgeIdRef.current !== requestedLodgeId) return;
       if (!res.ok) {
-        if (res.status === 403) {
-          setError({ message: ADMIN_FORBIDDEN_SAVE_REASON, memberId: null });
-          return;
-        }
         const data = await res.json().catch(() => null);
-        if (data?.code === "CUSTODIAN_OVER_CAPACITY_CONFIRM_REQUIRED") {
+        const question = apiQuestionCodeFromBody(res.status, data);
+        if (question === "CUSTODIAN_OVER_CAPACITY_CONFIRM_REQUIRED") {
           // One question on screen at a time (#2698 review L1-F4).
           setHoldAmendment(null);
           setOverCapacity({
@@ -684,7 +688,7 @@ export default function HutLeadersPage() {
           });
           return;
         }
-        if (data?.code === "CUSTODIAN_OVERLAPS_WHOLE_LODGE_HOLD") {
+        if (question === "CUSTODIAN_OVERLAPS_WHOLE_LODGE_HOLD") {
           // Dismiss the over-capacity card this one replaces (#2698 review
           // L1-F4): it was already accepted to get here, and its button would
           // re-send the request that just failed.
@@ -704,7 +708,7 @@ export default function HutLeadersPage() {
           return;
         }
         setError({
-          message: data?.error || "Failed to update the assignment",
+          message: saveErrorMessage(saveRefusalFromBody(res.status, data, UPDATE_FALLBACK), UPDATE_FALLBACK),
           memberId: null,
         });
         return;
@@ -747,21 +751,16 @@ export default function HutLeadersPage() {
       refreshOverlay(visibleMonthKey);
       return;
     }
-    if (res.status === 403) {
-      setError({ message: ADMIN_FORBIDDEN_SAVE_REASON, memberId: null });
-      return;
-    }
-    // Every other refusal, said out loud (#2698 review A-2). The delete gained
-    // a 409 — the row moved lodges while the key was being taken — and this
+    // Every refusal, said out loud (#2698 review A-2). The delete gained a
+    // 409 — the row moved lodges while the key was being taken — and this
     // handler used to fall off the end for anything that was not 403, so the
     // officer clicked Delete, the row stayed, and nothing on the page said why.
     // The server's own sentence is preferred; the fallback covers a body that
     // is missing or unparseable.
     const data = await res.json().catch(() => null);
+    const fallback = `Failed to delete this ${hutLeaderLabel.toLowerCase()} assignment. Reload and try again.`;
     setError({
-      message:
-        data?.error ||
-        `Failed to delete this ${hutLeaderLabel.toLowerCase()} assignment. Reload and try again.`,
+      message: saveErrorMessage(saveRefusalFromBody(res.status, data, fallback), fallback),
       memberId: null,
     });
   }
@@ -787,10 +786,10 @@ export default function HutLeadersPage() {
       if (activeLodgeIdRef.current !== requestedLodgeId) return;
       if (!res.ok) {
         setError({
-          message:
-            res.status === 403
-              ? ADMIN_FORBIDDEN_SAVE_REASON
-              : await apiErrorMessageFromResponse(res, "Failed to reset PIN"),
+          message: saveErrorMessage(
+            await saveRefusalFromResponse(res, RESET_PIN_FALLBACK),
+            RESET_PIN_FALLBACK,
+          ),
           memberId: null,
         });
         return;
@@ -805,7 +804,7 @@ export default function HutLeadersPage() {
       fetchAssignments();
     } catch {
       if (activeLodgeIdRef.current !== requestedLodgeId) return;
-      setError({ message: "Failed to reset PIN", memberId: null });
+      setError({ message: RESET_PIN_FALLBACK, memberId: null });
     } finally {
       if (activeLodgeIdRef.current === requestedLodgeId) {
         setResettingPinId(null);

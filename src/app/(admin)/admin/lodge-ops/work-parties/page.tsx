@@ -23,16 +23,16 @@ import { LodgeScopeStatusNotice } from "@/components/admin/lodge-options-status"
 import { deriveSettledLodgeOptionScope } from "@/lib/lodge-option-scope";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import {
-  ADMIN_FORBIDDEN_SAVE_REASON,
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
 import { formatCents } from "@/lib/pricing";
+import { refusalMessageOr } from "@/lib/api-error-message";
 import {
-  apiErrorMessageFromResponse,
-  apiRefusalFromResponse,
-  refusalMessageOr,
-} from "@/lib/api-error-message";
+  loadRefusalFromResponse,
+  saveErrorMessage,
+  saveRefusalFromResponse,
+} from "@/hooks/use-section-edit-state";
 import {
   DETAIL_FALLBACK,
   ExpandedEventBookings,
@@ -42,6 +42,9 @@ import {
 } from "./_components/event-bookings";
 import { useClubFormat } from "@/components/club-format-provider";
 import { StatusRegion } from "@/components/status-region";
+
+const VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot view work party events. Lodge view access is required. Refresh the page to see the latest permissions.";
 
 interface WorkPartyEventRow {
   id: string;
@@ -154,7 +157,7 @@ export default function AdminWorkPartiesPage() {
     const fallback = "Failed to load work party events";
     try {
       const res = await fetch("/api/admin/work-parties");
-      if (!res.ok) throw await apiRefusalFromResponse(res, fallback);
+      if (!res.ok) throw await loadRefusalFromResponse(res, fallback, VIEW_FORBIDDEN_REASON);
       const data = await res.json();
       setEvents(data.events);
     } catch (err) {
@@ -229,11 +232,7 @@ export default function AdminWorkPartiesPage() {
           body: JSON.stringify(payload),
         }
       );
-      if (res.status === 403) {
-        setError(ADMIN_FORBIDDEN_SAVE_REASON);
-        return;
-      }
-      if (!res.ok) throw await apiRefusalFromResponse(res, fallback);
+      if (!res.ok) throw await saveRefusalFromResponse(res, fallback);
       const data = await res.json();
       showCalendarNotice(data.calendarWarning || "");
       setShowForm(false);
@@ -241,7 +240,7 @@ export default function AdminWorkPartiesPage() {
       setForm(emptyForm);
       await fetchEvents();
     } catch (err) {
-      setError(refusalMessageOr(err, fallback));
+      setError(saveErrorMessage(err, fallback));
     } finally {
       setSaving(false);
     }
@@ -266,13 +265,9 @@ export default function AdminWorkPartiesPage() {
           lodgeId: event.lodgeId,
         }),
       });
-      if (res.status === 403) {
-        setError(ADMIN_FORBIDDEN_SAVE_REASON);
-        return;
-      }
-      if (!res.ok) throw await apiRefusalFromResponse(res, fallback);
+      if (!res.ok) throw await saveRefusalFromResponse(res, fallback);
     } catch (err) {
-      setError(refusalMessageOr(err, fallback));
+      setError(saveErrorMessage(err, fallback));
       return;
     }
     await fetchEvents();
@@ -285,13 +280,9 @@ export default function AdminWorkPartiesPage() {
     const fallback = "Failed to add the work party to the calendar";
     try {
       const res = await fetch(`/api/admin/work-parties/${event.id}/calendar`, { method: "POST" });
-      if (res.status === 403) {
-        setError(ADMIN_FORBIDDEN_SAVE_REASON);
-        return;
-      }
-      if (!res.ok) throw await apiRefusalFromResponse(res, fallback);
+      if (!res.ok) throw await saveRefusalFromResponse(res, fallback);
     } catch (err) {
-      setError(refusalMessageOr(err, fallback));
+      setError(saveErrorMessage(err, fallback));
       return;
     }
     showCalendarNotice(`${event.name} is now on the Events Calendar.`);
@@ -311,12 +302,8 @@ export default function AdminWorkPartiesPage() {
       setError(fallback);
       return;
     }
-    if (res.status === 403) {
-      setError(ADMIN_FORBIDDEN_SAVE_REASON);
-      return;
-    }
     if (!res.ok) {
-      setError(await apiErrorMessageFromResponse(res, fallback));
+      setError(saveErrorMessage(await saveRefusalFromResponse(res, fallback), fallback));
       return;
     }
     await fetchEvents();
