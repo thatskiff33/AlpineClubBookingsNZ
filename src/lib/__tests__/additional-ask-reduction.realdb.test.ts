@@ -792,6 +792,8 @@ let webhookClient: PrismaClient;
 
       const outcome = await prisma
         .$transaction(async (tx) => {
+          // As every edit door does (ALP-1035: the edit's cash basis asserts it).
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
           const booking = await tx.booking.findUniqueOrThrow({ where: { id: BOOKING_ID }, include: { payment: true, guests: true } });
           const reduction = await readReductionAgainstUnpaidAsk(tx, booking, -8_000);
           const settlementOptions = await calculateModificationSettlementOptions({
@@ -826,6 +828,8 @@ let webhookClient: PrismaClient;
         ]);
 
         const result = await prisma.$transaction(async (tx) => {
+          // As every edit door does (ALP-1035: the edit's cash basis asserts it).
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
           const booking = await tx.booking.findUniqueOrThrow({ where: { id: BOOKING_ID }, include: { payment: true, guests: true } });
           // A $20 cut with a $5 fee: $15 off the $50 ask, nothing refunded.
           const reduction = await readReductionAgainstUnpaidAsk(tx, booking, -1_500);

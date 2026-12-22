@@ -1200,6 +1200,7 @@ joiners', whose Net Collected already treats that money as refunded.
 | **Reverse manual payment** is not offered | A refund, a card payment, an open task against **that payment**, or a Xero invoice has appeared since | Cancel the booking instead; a reversal can no longer be undone cleanly |
 | An old review row still shows pricing or settlement controls | The page was loaded before officer edit reviews were retired | Reload the page. Reviews can no longer be settled or closed here; their recorded history remains on the booking and in the audit log |
 | A row shows a booking identifier instead of a link | Your admin role covers finance but not bookings, and the booking is not your own | Quote the identifier to an admin who can open bookings, or ask for bookings view access |
+| A booking change offers less back than the price went down by, on a card payment | A card refund is still owed on the payment (approved but not yet paid by Stripe, or one Stripe refused or failed later), so that money is already going back and the change cannot offer it again (ALP-1035) | Nothing to fix. The change offers the same amount once that refund is paid. Find the owed refund under **Refunds owed**; if it is stuck, deal with it there |
 
 ### Find older edit refunds with no card recovery record
 

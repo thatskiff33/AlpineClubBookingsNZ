@@ -1,5 +1,8 @@
 import logger from "@/lib/logger";
 
+// ALP-1035: an edit's cash basis reads the card plan's hold-back; these payments have no open card refund row.
+vi.mock("@/lib/card-plan-held-back", async (importOriginal) =>
+  (await import("./support/card-plan-held-back-double")).supersededOnlyCardPlanHeldBack(await importOriginal()));
 vi.mock("@/lib/logger", () => ({ default: { error: vi.fn() } }));
 
 import { PaymentSource, PaymentStatus } from "@prisma/client";

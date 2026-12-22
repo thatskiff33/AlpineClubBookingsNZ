@@ -32,6 +32,8 @@ export function supersededOnlyCardPlanHeldBack(original: CardPlanHeldBackModule)
     readCardPlanHeldBackAsAdvice: vi.fn<CardPlanHeldBackModule["readCardPlanHeldBackAsAdvice"]>(
       (db, paymentId, sizedOn) => read(db, paymentId, sizedOn?.superseded),
     ),
+    // ALP-1035: no refund is recorded mid-read, so an edit sizes its cash on the payment its door loaded.
+    readRefundedAfterCardPlanHeldBack: vi.fn(async () => null),
     // A hand-back's allocation (`readHandBackAllocationHeldBack`): the same answer for either kind of route.
     readHandBackAllocationHeldBack: vi.fn((db: Parameters<CardPlanHeldBackModule["readHandBackAllocationHeldBack"]>[0], paymentId: string) => read(db, paymentId)),
   };

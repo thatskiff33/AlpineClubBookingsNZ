@@ -16,6 +16,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 // #5238: these cases pin the save's own writes, driven through the route, not
 // the door's rule that a save carries its preview's figures (pinned by
 // `modify-quoted-figures.test.ts`), so their figure-less bodies still reach it.
+// ALP-1035: an edit's cash basis reads the card plan's hold-back; these payments have no open card refund row.
+vi.mock("@/lib/card-plan-held-back", async (importOriginal) =>
+  (await import("./support/card-plan-held-back-double")).supersededOnlyCardPlanHeldBack(await importOriginal()));
 vi.mock("@/lib/edit-quoted-figures", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/edit-quoted-figures")),
   requireEditQuotedFigures: () => {},

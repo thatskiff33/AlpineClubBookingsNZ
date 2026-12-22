@@ -250,8 +250,8 @@ export async function applyPaymentAdjustments(
   // booking never arrives with a fee (`lateNoticeChangeFee`), and a caller that
   // records the fee on the amount owed itself (#3750) already did.
   const feeRecordedHereCents = changeFeeCents > 0 && !changeFeeRecordedByCaller ? changeFeeCents : 0;
-  // #3827 (`INV-PAY-117`): net of edit refunds already promised back by hand.
-  const remainingRefundableCents = await refundableCashForModification(tx, booking.payment, reduction);
+  // #3827 (`INV-PAY-117`): net of hand-backs owed and (ALP-1035) the card plan's hold-back; read for a reduction only.
+  const remainingRefundableCents = netAmountCents < 0 ? await refundableCashForModification(tx, booking.payment, reduction) : 0;
 
   // INV-PAY-154: decide under the door's global/lodge locks; the quote's read only shaped the choices.
   // OPEN/LOST disputes send the whole reduction to the treasurer; options that found a hold keep it (they offered no choice).

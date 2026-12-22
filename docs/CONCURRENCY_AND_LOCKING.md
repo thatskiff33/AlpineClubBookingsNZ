@@ -9322,6 +9322,34 @@ the task still DISMISSED (`appeal-card-refund-in-flight-cap.realdb.test.ts`).
 The still-owed preview reads it lock-free, as advice. No new key, transaction
 or provider call.
 
+**An edit's cash basis reads the card plan's hold-back under `lock(1)`
+(ALP-1035).** `refundableCashForModification` (`INV-PAY-117`, `INV-PAY-150`),
+the one figure an edit's quote, its options and its settlement size a
+reduction from, nets the same merged hold-back the edit's card plan leaves
+alone (`readCardPlanHeldBack`: the superseded hold-back, what open card refund
+rows owe, unreleased reservations), so no arm (card, credit, hand-back) offers
+cash a card refund row already owes. Its readers are the date-change,
+guest-removal and batch doors' options and `applyPaymentAdjustments` (a
+reduction only), the acceptance re-price's full-reduction route and the batch
+door's untiered one. Each holds `lock(1)`, which the read asserts, and its
+lodge key; none adds a key or changes its order. The Payment row comes later,
+at the freeze (`reserveBookingModificationCardRefund`), so the sizing reads
+are not under it, as the open hand-backs and the superseded hold-back were
+already read. Every writer that creates or raises a card refund row under
+`lock(1)` cannot land in between. A writer holding only the Payment row can: a
+duplicate capture's row, a failed-later debt or a late capture's reservation
+then reads as held (less offered, the safe side). A refund the runner or a
+webhook records moves its cents from owed to `refundedAmountCents`, so the
+read re-reads `refundedAmountCents` after the hold-back
+(`readRefundedAfterCardPlanHeldBack`, never below the door's figure): a refund
+recorded in between is held twice, never missed. The window is closed for
+every arm, card, credit and hand-back alike, because all three are sized on
+this one figure and it can only err low; no lock or order changes. The modify-quote route reads
+it lock-free (`advice`); the save re-reads it. Proven by
+`edit-refundable-card-debt.test.ts` and, through the date-change door while an
+appeal's card refund is held at Stripe,
+`edit-refundable-card-debt.realdb.test.ts`.
+
 A cancellation hand-back's completion holds `lock(1)`,
 then the booking row, then the Payment row (#4516 M4d), so its cash posts
 against the owner. A card shortfall part to check's dismissal, and a disputed

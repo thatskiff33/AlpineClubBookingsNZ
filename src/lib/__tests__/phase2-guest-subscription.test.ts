@@ -29,6 +29,9 @@ const mockTx = {
   memberSubscription: { findFirst: vi.fn(), findMany: vi.fn() },
 };
 
+// ALP-1035: an edit's cash basis reads the card plan's hold-back; these payments have no open card refund row.
+vi.mock("@/lib/card-plan-held-back", async (importOriginal) =>
+  (await import("./support/card-plan-held-back-double")).supersededOnlyCardPlanHeldBack(await importOriginal()));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     // #3770 R2: the create route reads the booker's lodge restrictions before

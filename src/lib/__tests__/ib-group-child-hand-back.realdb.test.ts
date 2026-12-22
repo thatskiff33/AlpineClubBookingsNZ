@@ -490,7 +490,7 @@ const money = async (bookingId: string) =>
     try {
       const options = await calculateModificationSettlementOptions({
         booking: booking as never, netChargeCents: -EDIT_CENTS, reduction: noReductionAgainstUnpaidAsk(-EDIT_CENTS),
-        db: prisma, todayAtClub: requireCalendarDate("2026-07-01"),
+        db: prisma, todayAtClub: requireCalendarDate("2026-07-01"), advice: true, // ALP-1035: read lock-free, as the quote reads it
       });
       expect(options).toMatchObject({
         returnsToOrganiser: true, organiserRefundByBankTransfer: true, requiresSettlementMethod: false,
