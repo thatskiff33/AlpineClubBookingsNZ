@@ -25,7 +25,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 import { createZeroPriceConfirmationPayment } from "@/lib/booking-zero-price-payment";
-import { callsInOwnBody, enclosingFunction } from "./support/function-scope";
+import { callsInOwnBody, enclosingFunction, isDelegateCall } from "./support/function-scope";
 import { productionSourceFiles } from "./support/prisma-delegate-read-scan";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
@@ -52,13 +52,8 @@ function calls(source: ts.SourceFile, match: (call: ts.CallExpression) => boolea
 const callsNamed = (name: string) => (call: ts.CallExpression) =>
   ts.isIdentifier(call.expression) && call.expression.text === name;
 
-/** `<client>.<model>.<method>(...)`, by the last two property names. */
-const delegateCall = (model: string, methods: string[]) => (call: ts.CallExpression) => {
-  if (!ts.isPropertyAccessExpression(call.expression)) return false;
-  const receiver = call.expression.expression;
-  return methods.includes(call.expression.name.text)
-    && ts.isPropertyAccessExpression(receiver) && receiver.name.text === model;
-};
+/** `<client>.<model>.<method>(...)`, by the last two property names (`isDelegateCall`). */
+const delegateCall = (model: string, methods: string[]) => (call: ts.CallExpression) => isDelegateCall(call, model, methods);
 
 /** A booking write whose own arguments set `status: BookingStatus.PAID`. */
 function setsPaid(call: ts.CallExpression, source: ts.SourceFile): boolean {

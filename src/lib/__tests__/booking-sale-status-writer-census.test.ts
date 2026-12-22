@@ -42,7 +42,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { RELEASE_ADMIN_CAPACITY_HOLD_UPDATE, RELEASE_WHOLE_LODGE_HOLD_UPDATE } from "@/lib/booking-status";
 import { compareOrdinal } from "@/lib/ordinal-order";
-import { callsInOwnBody, enclosingFunction } from "./support/function-scope";
+import { callsInOwnBody, delegateCallsInOwnBody, enclosingFunction } from "./support/function-scope";
 import { productionSourceFiles } from "./support/prisma-delegate-read-scan";
 import { type SingleFileProgram, singleFileProgram } from "./support/single-file-program";
 import { stripComments } from "./support/strip-comments";
@@ -141,21 +141,10 @@ const PAYMENT_ROW_HELPERS: Record<string, { file: string; call: string }> = {
   applyLifecycleTransitions: { file: "src/lib/booking-modify-settlement.ts", call: "payment.upsert" },
 };
 
-/** How often `scope` itself makes `call`: a helper by name, or `<client>.<model>.<method>(...)`. */
+/** How often `scope` itself makes `call`: a helper by name, or a `<model>.<method>` delegate call. */
 function paymentRowCallsInOwnBody(scope: ts.Node, call: string): number {
   const [model, method] = call.split(".");
-  if (method === undefined) return callsInOwnBody(scope, call);
-  let count = 0;
-  const visit = (node: ts.Node): void => {
-    if (ts.isFunctionLike(node)) return;
-    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === method) {
-      const receiver = unwrap(node.expression.expression);
-      if (ts.isPropertyAccessExpression(receiver) && receiver.name.text === model) count += 1;
-    }
-    ts.forEachChild(node, visit);
-  };
-  ts.forEachChild(scope, visit);
-  return count;
+  return method === undefined || model === undefined ? callsInOwnBody(scope, call) : delegateCallsInOwnBody(scope, model, method);
 }
 
 /** Spreads of an imported constant, checked here to hold no `status` at all. */
