@@ -106,11 +106,6 @@ export const pending: Record<string, readonly string[]> = {
     "status: response.status === 403",
     "reason: failAction(ADMIN_FORBIDDEN_SAVE_REASON)",
   ],
-  "src/app/(admin)/admin/lodge-ops/roster/page.tsx": [
-    "raw: typeof body === \"object\" && body !== null && \"error\" in body && typeof body.error === \"string\" ? body.error : \"Roster could not be loaded. Try again.\"",
-    "status: response.status === 403",
-    "reason: new Error(ADMIN_FORBIDDEN_SAVE_REASON)",
-  ],
   "src/components/admin/lodge-capacity-card.tsx": [
     "status: response.status === 403",
     "status: response.status === 403",

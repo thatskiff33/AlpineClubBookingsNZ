@@ -3,6 +3,12 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { expectRecoveryAlertToHoldFocus } from "@/lib/__tests__/helpers/focus"
+import {
+  htmlErrorPage,
+  itKeepsAWordedForbiddenLoad,
+  itWordsABareForbiddenLoad,
+  itWordsA403Save,
+} from "@/lib/__tests__/support/failed-write-cases"
 
 vi.mock("@/hooks/use-admin-area-edit-access", () => ({
   useAdminAreaEditAccess: () => true,
@@ -389,5 +395,68 @@ describe("admin roster page draft transitions", () => {
     const requested = getRosterCalls(fetchMock).map(([url]) => String(url))
     expect(requested.some((url) => url.includes(chosen.day))).toBe(true)
     expect(requested.some((url) => url.includes(environmentDay))).toBe(false)
+  })
+})
+
+describe("admin roster page refused replies (#5347)", () => {
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = vi.fn()
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  async function refuseLoad(answer: () => Response | Promise<Response>) {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url.startsWith("/api/admin/roster/status")) {
+        return new Response(JSON.stringify({ statuses: [] }), { status: 200 })
+      }
+      return answer()
+    }))
+    render(<RosterPage />)
+  }
+
+  async function refuseAction(answer: () => Response | Promise<Response>) {
+    const fetchMock = successfulFetch()
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.startsWith("/api/admin/roster/status")) return new Response(JSON.stringify({ statuses: [] }), { status: 200 })
+      if (init?.method === "PUT") return answer()
+      return new Response(JSON.stringify(roster()), { status: 200 })
+    })
+    await renderLoaded(fetchMock)
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate Roster" }))
+  }
+
+  describe("a refused load", () => {
+    itKeepsAWordedForbiddenLoad({ submit: refuseLoad })
+    itWordsABareForbiddenLoad({
+      submit: refuseLoad,
+      viewForbidden:
+        "Your admin role cannot view the roster. Lodge view access is required. Refresh the page to see the latest permissions.",
+    })
+
+    it("keeps the unreadable-response sentence for an HTML 502", async () => {
+      await refuseLoad(() => htmlErrorPage(502))
+      expect(await screen.findByText(
+        "Roster could not be loaded because the service returned an unreadable response. Try again.",
+      )).toBeTruthy()
+    })
+
+    it("shows the route's own sentence for a 4xx", async () => {
+      await refuseLoad(() => Response.json({ error: "That date is outside the season." }, { status: 400 }))
+      expect(await screen.findByText("That date is outside the season.")).toBeTruthy()
+    })
+  })
+
+  describe("a refused roster action", () => {
+    itWordsA403Save({ submit: refuseAction })
+
+    it("shows the route's own sentence for a 4xx", async () => {
+      await refuseAction(() => Response.json({ error: "The roster changed. Reload it." }, { status: 409 }))
+      expect(await screen.findByText("The roster changed. Reload it.")).toBeTruthy()
+    })
   })
 })

@@ -20,7 +20,6 @@ import {
 } from "@/components/lodge-select"
 import { OccupancyCalendar, type CalendarTone } from "@/components/admin/occupancy-calendar"
 import {
-  ADMIN_FORBIDDEN_SAVE_REASON,
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action"
@@ -37,6 +36,18 @@ import { useActionAttention } from "@/hooks/use-scroll-to-feedback"
 import type { RosterDayStatus, RosterDayStatusResult } from "@/lib/roster-status"
 import { deriveSettledLodgeOptionScope } from "@/lib/lodge-option-scope"
 import { adminHref, getAdminPage } from "@/lib/admin-hubs"
+import { ApiRefusalError, refusalMessageOr } from "@/lib/api-error-message"
+import {
+  loadRefusalFromBody,
+  saveErrorMessage,
+  saveRefusalFromBody,
+} from "@/hooks/use-section-edit-state"
+
+const ROSTER_LOAD_FALLBACK = "Roster could not be loaded. Try again."
+const ROSTER_UNREADABLE_LOAD =
+  "Roster could not be loaded because the service returned an unreadable response. Try again."
+const VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot view the roster. Lodge view access is required. Refresh the page to see the latest permissions."
 
 // #2264: deliberately not one of the shared house shapes — the printed chore
 // roster heads the page with the full weekday and month, matching the
@@ -226,22 +237,24 @@ export default function RosterPage() {
     setError("")
     try {
       const response = await fetch(rosterUrl(date), { signal })
-      let body: unknown
+      let body: unknown = null
+      let unreadable = false
       try {
         body = await response.json()
       } catch {
-        throw new Error("Roster could not be loaded because the service returned an unreadable response. Try again.")
+        unreadable = true
       }
       if (requestId !== rosterRequestRef.current) return
       if (!response.ok) {
-        const message = typeof body === "object" && body !== null &&
-          "error" in body && typeof body.error === "string"
-          ? body.error
-          : "Roster could not be loaded. Try again."
-        throw new Error(message)
+        throw loadRefusalFromBody(
+          response.status,
+          body,
+          unreadable ? ROSTER_UNREADABLE_LOAD : ROSTER_LOAD_FALLBACK,
+          VIEW_FORBIDDEN_REASON,
+        )
       }
-      if (!isRosterData(body)) {
-        throw new Error("Roster could not be loaded because the service returned an unreadable response. Try again.")
+      if (unreadable || !isRosterData(body)) {
+        throw new ApiRefusalError(ROSTER_UNREADABLE_LOAD)
       }
       setRoster(body)
       setRosterLoadVersion((version) => version + 1)
@@ -258,9 +271,10 @@ export default function RosterPage() {
           ? ""
           : loadError instanceof TypeError
             ? "Roster could not be loaded because the service could not be reached. Try again."
-            : loadError instanceof Error
-              ? loadError.message
-              : "Roster could not be loaded because the service could not be reached. Try again.",
+            : refusalMessageOr(
+                loadError,
+                "Roster could not be loaded because the service could not be reached. Try again.",
+              ),
       )
     } finally {
       if (requestId === rosterRequestRef.current) setLoading(false)
@@ -320,24 +334,26 @@ export default function RosterPage() {
           body: JSON.stringify(body),
         })
       } catch {
-        throw new Error(actionFailure(failureLabel, failureKind))
+        throw new ApiRefusalError(actionFailure(failureLabel, failureKind))
       }
-      if (response.status === 403) throw new Error(ADMIN_FORBIDDEN_SAVE_REASON)
-      let decoded: unknown
+      let decoded: unknown = null
+      let unreadable = false
       try {
         decoded = await response.json()
       } catch {
-        throw new Error(unreadableActionFailure(failureLabel, failureKind))
-      }
-      if (!isActionRecord(decoded)) {
-        throw new Error(unreadableActionFailure(failureLabel, failureKind))
+        unreadable = true
       }
       if (!response.ok) {
-        throw new Error(
-          typeof decoded.error === "string"
-            ? decoded.error
+        throw saveRefusalFromBody(
+          response.status,
+          decoded,
+          unreadable
+            ? unreadableActionFailure(failureLabel, failureKind)
             : actionFailure(failureLabel, failureKind),
         )
+      }
+      if (unreadable || !isActionRecord(decoded)) {
+        throw new ApiRefusalError(unreadableActionFailure(failureLabel, failureKind))
       }
       if (
         lodgeIdRef.current !== requestedLodgeId ||
@@ -347,11 +363,7 @@ export default function RosterPage() {
       }
       return decoded
     } catch (actionError) {
-      setError(
-        actionError instanceof Error
-          ? actionError.message
-          : actionFailure(failureLabel, failureKind),
-      )
+      setError(saveErrorMessage(actionError, actionFailure(failureLabel, failureKind)))
       return null
     } finally {
       setSavingAction(false)
