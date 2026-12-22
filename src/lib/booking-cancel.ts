@@ -46,10 +46,10 @@ import {
 import { bookingOwner } from "@/lib/booking-owner";
 import { BOOKING_OWNER_NAME_SELECT, bookingOwnerName } from "@/lib/booking-owner-name";
 import logger from "@/lib/logger";
-import { cancellationKeptCents, paidCancellationMoney, type PaidCancellationMoney } from "@/lib/paid-cancellation-money";
+import { cancelCashHeldBackCents, cancellationKeptCents, paidCancellationMoney, type PaidCancellationMoney } from "@/lib/paid-cancellation-money";
 import { openNonCancellationHandBackCents } from "@/lib/edit-refund-hand-back";
 import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
-import { readCardPlanHeldBack } from "@/lib/card-plan-held-back";
+import { readCardPlanHeldBack, type CardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { bookingReducedThroughCreditGiveBack } from "@/lib/booking-credit-give-back-marker";
 import { cancelTieredAppliedCreditCents } from "@/lib/booking-payment-state";
 import { refundedPaymentCreditRestore } from "@/lib/cancel-refunded-payment-credit";
@@ -1748,9 +1748,14 @@ async function claimPaidCancellation(
       }),
       (row, amountCents) => foldIntoTransactionRefundedAmount({ paymentTransactionId: row.id, amountCents, store: tx }), supersededHeldBack.byTransaction,
     );
+    // ALP-1033, ALP-1048 (`INV-PAY-117`, `INV-PAY-150`): ONE read of what the card plan leaves alone, after the fold moved
+    // the charges' refunded totals, beside the superseded reading above: a live superseded capture and the cash open card
+    // refund rows from another door still owe. The money below is sized past it and the card plan below is handed it, so
+    // the two cannot disagree. Under lock(1), the lodge key, the member key and the Payment row (`INV-LOCK-002`).
+    const cardPlanHeldBack = await readCardPlanHeldBack(tx, payment.id, { superseded: supersededHeldBack });
 
     const { days, policy, restoreMemberId, appliedCreditCents, organiserExtraState, tieredPayment, money } =
-      await freezePaidCancellationMoney({ tx, bookingId, todayAtClub, fresh, payment, organiserCard, organiserByHand, refundMethod, supersededHeldBack });
+      await freezePaidCancellationMoney({ tx, bookingId, todayAtClub, fresh, payment, organiserCard, organiserByHand, refundMethod, cardPlanHeldBack });
     const { paidAmountCents, refundableBaseCents } = money;
     if (refuseRefund && (money.refundAmountCents > 0 || money.creditToRestoreCents > 0)) throw new CancelRefundRefusedError();
 
@@ -1834,9 +1839,9 @@ async function claimPaidCancellation(
     let plannedCardRefundCents = 0;
     let cardShortfall: CancelCardShortfall | null = null;
     if (refundMethod === "card" && refundAmountCents > 0 && !organiserCard) {
-      // ALP-1033 (`INV-PAY-150`): the plan leaves alone a live superseded capture (#4866, the reading the money above
-      // was sized on) and the cash open card refund rows still owe, charge by charge, read after the fold moved the charges' refunded totals.
-      const heldBackByTransaction = (await readCardPlanHeldBack(tx, payment.id, { superseded: supersededHeldBack })).byTransaction;
+      // ALP-1033 (`INV-PAY-150`): the plan leaves alone a live superseded capture (#4866) and the cash open card refund
+      // rows still owe, charge by charge: the one reading the money above was sized past (ALP-1048).
+      const heldBackByTransaction = cardPlanHeldBack.byTransaction;
       const { slices, plannedAmountCents } = await planStripeRefundAllocation({ paymentId: payment.id, amountCents: refundAmountCents, store: tx, heldBackByTransaction });
       cardRefundPlan = slices;
       plannedCardRefundCents = plannedAmountCents;
@@ -2006,11 +2011,11 @@ type PaidCancellationFrozenMoney = {
 
 /** The refund plan frozen from the claim's locked reads. Reads only: the claim owns every write. */
 async function freezePaidCancellationMoney(
-  { tx, bookingId, todayAtClub, fresh, payment, organiserCard, organiserByHand, refundMethod, supersededHeldBack }: {
+  { tx, bookingId, todayAtClub, fresh, payment, organiserCard, organiserByHand, refundMethod, cardPlanHeldBack }: {
     tx: Prisma.TransactionClient; bookingId: string; todayAtClub: CancellationContext["todayAtClub"];
     fresh: PaidCancellationBooking; payment: Payment; organiserCard: PaidCancellationDisposition["organiserCard"];
     organiserByHand: boolean; refundMethod: CancelRefundMethod;
-    supersededHeldBack: Awaited<ReturnType<typeof readSupersededCaptureHeldBack>>;
+    cardPlanHeldBack: CardPlanHeldBack;
   },
 ): Promise<PaidCancellationFrozenMoney> {
   // Freeze the refund plan from the LOCKED read. Change fees (from prior
@@ -2041,7 +2046,9 @@ async function freezePaidCancellationMoney(
       : tieredPayment,
     // #3827 (`INV-PAY-117`): read under lock(1), which every edit that raises
     // such a task also holds, so none can appear before this cancel commits.
-    openNonCancellationHandBackCents: (await openNonCancellationHandBackCents(tx, payment.id)) + supersededHeldBack.totalCents, // #4866
+    // #4866, ALP-1048: and the cash the card plan leaves alone (`cancelCashHeldBackCents`).
+    openNonCancellationHandBackCents:
+      (await openNonCancellationHandBackCents(tx, payment.id)) + cancelCashHeldBackCents(cardPlanHeldBack, { organiserCard: organiserCard !== null }),
     finalPriceCents: fresh.finalPriceCents,
     appliedCreditCents,
     restoresToMemberLedger: restoreMemberId !== null,

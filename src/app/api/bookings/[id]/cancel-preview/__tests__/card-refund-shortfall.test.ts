@@ -156,7 +156,21 @@ describe("the cancel preview's card line (#4119)", () => {
   ])("does not plan a card refund for $why", async ({ payment }) => {
     seed(payment, [CARD, BANK]);
     expect(await preview()).not.toHaveProperty("cardShortfall");
-    expect(mocks.paymentFindUnique).not.toHaveBeenCalled();
-    expect(mocks.transaction).not.toHaveBeenCalled();
+    // ALP-1048: the one snapshot still reads what the cancel's money is sized past, and nothing more.
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
+  });
+
+  // ALP-1048 (`INV-PAY-117`, `INV-PAY-131`): a $50.00 card refund another door raised is still owed out of the $140.00
+  // card charge. The cancel sizes its refund past it, so the preview quotes $150.00 (all of the $200.00 but that $50.00),
+  // $90.00 by card and the $60.00 bank-paid rest by bank transfer, from the one snapshot.
+  it("ALP-1048: quotes the refund past a card refund still owed by another door, and plans the card line beside it", async () => {
+    seed({}, [CARD, BANK]);
+    const owed = {
+      id: "op-edit", type: "REFUND_BOOKING_MODIFICATION", status: "PENDING", idempotencyKey: "booking_mod_refund_booking-1_1", amountCents: 5_000,
+      allocationPlan: [{ paymentTransactionId: CARD.id, amountCents: 5_000 }], paymentTransactionId: null, createdAt: new Date("2026-06-01T00:00:00.000Z"), succeededAt: null,
+    };
+    mocks.paymentFindUnique.mockImplementation(async () => ({ ...(await mocks.bookingFindUnique()).payment, transactions: [CARD, BANK], recoveryOperations: [owed], refunds: [] }));
+    expect(await preview()).toMatchObject({ refundAmountCents: 15_000, cardShortfall: { cardCents: 9_000, bankCents: 6_000, checkCents: 0 } });
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
   });
 });

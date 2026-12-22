@@ -3,7 +3,7 @@ import "server-only";
 import type { PaymentSource, PrismaClient } from "@prisma/client";
 
 import { cancelRaisesCardShortfall, sizeCancelCardShortfall, sumHeadroomCents, type CancelCardRefundSplit } from "@/lib/cancel-card-refund-shortfall";
-import { readCardPlanHeldBackAsAdvice } from "@/lib/card-plan-held-back";
+import { readCardPlanHeldBackAsAdvice, type CardPlanCharge, type CardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { nonCardChargeHeadroom } from "@/lib/cancel-card-refund-shortfall-settle";
 import { cancelRefundDisposition } from "@/lib/cancel-refund-method";
 import { foldMirrorRefundIntoLedger } from "@/lib/mirror-refund-fold";
@@ -46,17 +46,33 @@ export async function previewCancelCardRefundSplit(
   db: PaymentStore,
   params: { paymentId: string; refundAmountCents: number },
 ): Promise<CancelCardRefundSplit | null> {
-  const payment = await loadPaymentWithTransactions(db, params.paymentId);
+  return splitOnCancelPreviewCardPlan(await readCancelPreviewCardPlanIn(db, params.paymentId), params.refundAmountCents);
+}
+
+/**
+ * ALP-1048: steps 1 to 3's reads, once: the folded ledger the claim plans on and its hold-back
+ * (`CardPlanHeldBack`), which the cancel's money is also sized past (`cancelCashHeldBackCents`).
+ */
+export type CancelPreviewCardPlan = {
+  /** The payment's charges, folded and with any backfill rows, as the claim's planner reads them. */
+  ledger: CardPlanCharge[];
+  /** The claim's one hold-back reading: the superseded hold-back before the fold, the owed cash after it. */
+  heldBack: CardPlanHeldBack;
+};
+
+/** Steps 1 to 3's reads, inside the caller's read-only snapshot. */
+async function readCancelPreviewCardPlanIn(db: PaymentStore, paymentId: string): Promise<CancelPreviewCardPlan> {
+  const payment = await loadPaymentWithTransactions(db, paymentId);
   if (!payment) throw new Error("Payment not found");
   const rows = payment.transactions.map((row) => ({ ...row }));
   const captured = () => rows.filter((row) => isCapturedTransactionStatus(row.status));
   // #4866: the live superseded captures, read before the fold as the claim reads them, which neither it nor the plan takes.
-  const heldBack = supersededCaptureHeldBack(await readSupersededCaptureOwnership(db, params.paymentId), rows);
+  const supersededHeldBack = supersededCaptureHeldBack(await readSupersededCaptureOwnership(db, paymentId), rows);
   await foldMirrorRefundIntoLedger(payment, captured, (row, cents) => {
     const taken = refundHeadroomIncrementCents(row, cents);
     row.refundedAmountCents += taken;
     return taken;
-  }, heldBack.byTransaction);
+  }, supersededHeldBack.byTransaction);
   // A backfilled row is the newest (inserted after every stored row, #4132); only the planned total is read here,
   // and it does not depend on the order.
   const lastSeq = rows.reduce((max, row) => Math.max(max, row.insertionSeq), 0);
@@ -71,12 +87,28 @@ export async function previewCancelCardRefundSplit(
   ];
   // ALP-1033: the claim's plan reads its hold-back after the fold and before the backfill (`readCardPlanHeldBack`), so
   // this sizes what open card refund rows owe each charge on the folded stored rows, beside the same superseded reading.
-  const planHeldBack = await readCardPlanHeldBackAsAdvice(db, params.paymentId, { superseded: heldBack, charges: rows });
-  const { plannedAmountCents: plannedCardRefundCents } = planCardRefundFromLedger(ledger, params.refundAmountCents, planHeldBack.byTransaction);
+  const heldBack = await readCardPlanHeldBackAsAdvice(db, paymentId, { superseded: supersededHeldBack, charges: rows });
+  return { ledger, heldBack };
+}
+
+/** Step 3's plan and step 4's split on a plan already read; reads nothing more. */
+function splitOnCancelPreviewCardPlan({ ledger, heldBack }: CancelPreviewCardPlan, refundAmountCents: number): Promise<CancelCardRefundSplit | null> {
+  const { plannedAmountCents: plannedCardRefundCents } = planCardRefundFromLedger(ledger, refundAmountCents, heldBack.byTransaction);
   return sizeCancelCardShortfall(
-    { refundAmountCents: params.refundAmountCents, plannedCardRefundCents },
+    { refundAmountCents, plannedCardRefundCents },
     () => sumHeadroomCents(nonCardChargeHeadroom(ledger.filter((row) => isCapturedTransactionStatus(row.status)))),
   );
+}
+
+/**
+ * ALP-1048 (`INV-PAY-131`, `INV-PAY-117`): the cancel preview's reading of the card plan, in ONE read-only
+ * `RepeatableRead` snapshot (`withReadOnlySnapshot`): the claim's fold, ledger and hold-back. The preview's refund is
+ * sized past its hold-back as the claim's money is (`cancelCashHeldBackCents`), and its card line is planned on it
+ * (`cancelPreviewCardShortfall`), so the figure quoted and the card line come from one moment. Takes no lock, writes
+ * nothing, calls no provider: advisory, the cancel re-reads under its locks.
+ */
+export async function readCancelPreviewCardPlan(client: Pick<PrismaClient, "$transaction">, paymentId: string): Promise<CancelPreviewCardPlan> {
+  return withReadOnlySnapshot(client, (tx) => readCancelPreviewCardPlanIn(tx, paymentId));
 }
 
 /**
@@ -108,6 +140,8 @@ export async function cancelPreviewCardShortfall(
     disputed: boolean;
     /** The preview's card-tier refund. */
     refundAmountCents: number;
+    /** ALP-1048: the plan the preview's refund was sized on (`readCancelPreviewCardPlan`); absent, read here in its own snapshot. */
+    cardPlan?: CancelPreviewCardPlan;
   },
 ): Promise<{ cardShortfall?: CancelCardRefundSplit }> {
   const { payment, organiserCard, refundAmountCents } = params;
@@ -123,6 +157,6 @@ export async function cancelPreviewCardShortfall(
   });
   const branch = paidCancellationBranch({ manualDisposition, refundMethod, refundAmountCents });
   if (!cancelRaisesCardShortfall({ branch, organiserCard })) return {};
-  const cardShortfall = await withReadOnlySnapshot(client, (tx) => previewCancelCardRefundSplit(tx, { paymentId: payment.id, refundAmountCents }));
+  const cardShortfall = await splitOnCancelPreviewCardPlan(params.cardPlan ?? await readCancelPreviewCardPlan(client, payment.id), refundAmountCents);
   return cardShortfall ? { cardShortfall } : {};
 }

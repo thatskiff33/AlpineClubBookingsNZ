@@ -19,8 +19,8 @@ import logger from "@/lib/logger";
 import { hasAdminAccess } from "@/lib/access-roles";
 import { hasAdminAreaAccess } from "@/lib/admin-permissions";
 import { cancelRefundDisposition } from "@/lib/cancel-refund-method";
-import { cancelPreviewCardShortfall } from "@/lib/cancel-card-refund-shortfall-preview";
-import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
+import { cancelPreviewCardShortfall, readCancelPreviewCardPlan } from "@/lib/cancel-card-refund-shortfall-preview";
+import { cancelCashHeldBackCents } from "@/lib/paid-cancellation-money";
 import { paidByOrganiserCard, paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 import {
   findGroupCancellationChildDebt,
@@ -167,6 +167,9 @@ export async function GET(
     const organiserCard = paidByOrganiserCard(booking) ? await organiserChildCancelBasis(prisma, booking, booking.payment) : null;
     const organiserByBank = paidByOrganiserInternetBanking(booking); // #3949: refunded to the organiser by hand, on the card tiers
     const disputed = (await paymentDisputedCaptureCents(prisma, booking.payment)).cents > 0; // #4911 (`INV-PAY-154`): the cancel's own read
+    // ALP-1048 (`INV-PAY-131`): the claim's one reading of what its card plan leaves alone, in one read-only snapshot.
+    // The refund below is sized past it as the cancel's money is, and the card line is planned on it.
+    const cardPlan = await readCancelPreviewCardPlan(prisma, booking.payment.id);
     const preview = calculateCancellationPreview({
       // #3643: the cash the cancel will record, not the invoice's face value.
       payment: partPayment
@@ -181,7 +184,9 @@ export async function GET(
             creditAppliedCents: cancelTieredAppliedCreditCents(booking.payment, await deriveBookingAppliedCreditCents(booking.id)),
           },
       // #3827 (`INV-PAY-117`): cash an earlier edit already promised back by hand.
-      openNonCancellationHandBackCents: sumOpenNonCancellationHandBackCents(booking.payment.manualRefundTasks) + (await readSupersededCaptureHeldBack(prisma, booking.payment.id)).totalCents, // #4866: a live superseded capture's, as the cancel counts it
+      // #4866, ALP-1048: and a live superseded capture's and the card refunds open rows still owe, as the cancel counts them.
+      openNonCancellationHandBackCents:
+        sumOpenNonCancellationHandBackCents(booking.payment.manualRefundTasks) + cancelCashHeldBackCents(cardPlan.heldBack, { organiserCard: organiserCard !== null }),
       finalPriceCents: booking.finalPriceCents,
       checkIn: booking.checkIn,
       policyRules: policy,
@@ -210,7 +215,7 @@ export async function GET(
     return connectionJson(request, paidCancelPreviewAnswer({
       preview,
       groupCancellationRefund,
-      cardShortfall: await cancelPreviewCardShortfall(prisma, { payment: booking.payment, organiserCard: organiserCard !== null, organiserByBank, disputed, refundAmountCents: preview.refundAmountCents }), // #4119: the card's part as the cancel plans it
+      cardShortfall: await cancelPreviewCardShortfall(prisma, { payment: booking.payment, organiserCard: organiserCard !== null, organiserByBank, disputed, refundAmountCents: preview.refundAmountCents, cardPlan }), // #4119: the card's part as the cancel plans it
       // B5 (#2262): this booking was settled in cash / by an off-Xero bank
       // transfer, so cancelling raises a hand-back task an admin pays by hand —
       // no card refund and no account credit. The FIGURES are unchanged (the
