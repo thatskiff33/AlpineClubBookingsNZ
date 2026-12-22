@@ -633,11 +633,27 @@ function pauseAtClose(operationId: string, probe: () => Promise<void>): MockInst
       await paidCardBooking(failedId);
       const capture = await primaryCapture(failedId);
       const refund = stripeRefund({ paymentIntentId: intentOf(failedId), amountCents: 5_000, metadata: { bookingId: failedId, reason: "date_change_price_decrease" } }, `re_${failedId}`, "pending");
-      // The door's own write of the refund Stripe answered `pending`. No card
-      // refund row stands behind it here, so the records cannot tell it from a
-      // refund made in the Stripe dashboard (ALP-1058): unknown, not a balance.
+      // The door's own write of the refund Stripe answered `pending`, then its
+      // card refund row closed with the slice marked by that refund, as an edit
+      // door's inline send leaves it. Direct write: the row is what a door
+      // writes, and no edit here moves the price, so the refund is a shortfall.
       await ledger.recordStripeRefundsAgainstTransaction({ paymentId: paymentOf(failedId), paymentTransactionId: capture.id, refunds: [refund], fallbackPaymentIntentId: intentOf(failedId) });
-      expect(await cover(failedId)).toEqual({ kind: "unknown", reason: "refund-not-in-price" });
+      const { buildBookingModificationRefundRecoveryIdempotencyKey } = await import("@/lib/payment-recovery-keys");
+      await prisma.paymentRecoveryOperation.create({
+        data: {
+          type: "REFUND_BOOKING_MODIFICATION",
+          status: "SUCCEEDED",
+          bookingId: failedId,
+          paymentId: paymentOf(failedId),
+          paymentIntentId: intentOf(failedId),
+          amountCents: 5_000,
+          idempotencyKey: buildBookingModificationRefundRecoveryIdempotencyKey(`${failedId}-cut`),
+          allocationPlan: [{ paymentTransactionId: capture.id, amountCents: 5_000, madeRefundId: refund.id }],
+          succeededAt: new Date(),
+          nextRetryAt: null,
+        },
+      });
+      expect(await cover(failedId)).toEqual(OWES(5_000));
 
       // Stripe fails it days later (the refund webhook's recorder).
       const { recordRefusedCardRefund } = await import("@/lib/card-refund-status-sync");

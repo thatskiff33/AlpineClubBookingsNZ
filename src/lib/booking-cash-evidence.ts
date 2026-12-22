@@ -37,8 +37,6 @@ import {
   type BookingStatus,
   type GroupBookingPaymentMode,
   type ManualRefundTaskDirection,
-  type ManualRefundTaskKind,
-  type ManualRefundTaskStatus,
   type PaymentSource,
   type PaymentStatus,
   type PaymentTransactionKind,
@@ -67,16 +65,21 @@ import {
   captureRefundState,
   grossCapturedCents,
   isCapturedTransactionStatus,
-  isRecordedRefundStatus,
   LEGACY_BACKFILL_REASONS,
 } from "@/lib/payment-transaction-status";
-import { attributeRecordedRefunds, CARD_REFUND_RECOVERY_OPERATION_TYPES, type RecordedCardRefundRow } from "@/lib/open-card-refund-owed";
+import {
+  attributeRecordedRefunds,
+  CARD_REFUND_RECOVERY_OPERATION_TYPES,
+  isCountedCardRefund,
+  type RecordedCardRefundRow,
+} from "@/lib/open-card-refund-owed";
 import { openCardRefundUnsentByTransaction } from "@/lib/open-card-refund-owed-by-charge";
 import { disputedCaptureCents, paymentDisputedCaptureCents } from "@/lib/stripe-dispute-hold";
 import { supersededCaptureHeldBack, type SupersededCaptureOwnership } from "@/lib/superseded-capture-hold-back";
 import { readSupersededCaptureOwnership } from "@/lib/superseded-intent-ownership";
 import { isStoredFigureBankReceipt } from "@/lib/xero-inbound/ib-receipt-reasons";
 import type { HandBackTaskRow } from "@/lib/manual-refund-task-settlement-rules";
+import { editReviewRefundedMember } from "@/lib/manual-refund-hand-back-route";
 
 /** Why the records cannot prove what a booking holds. */
 export type BookingCashUnknownReason =
@@ -322,16 +325,11 @@ function cardRefundCentsNoOperationSent(payment: CashEvidencePayment): number {
     takenCents.set(refund, (takenCents.get(refund) ?? 0) + cents);
   });
   let cents = 0;
-  for (const refund of payment.refunds) {
-    if (refund.paymentTransactionId === null || !isRecordedRefundStatus(refund.status)) continue;
+  for (const refund of payment.refunds.filter(isCountedCardRefund)) {
     cents += Math.max(0, refund.amountCents - (takenCents.get(refund) ?? 0));
   }
   return cents;
 }
-
-const COMPLETED_TASK = "COMPLETED" satisfies ManualRefundTaskStatus;
-const EDIT_FINANCIAL_REVIEW_KIND = "EDIT_FINANCIAL_REVIEW" satisfies ManualRefundTaskKind;
-const CHARGE_TO_MEMBER = "CHARGE_TO_MEMBER" satisfies ManualRefundTaskDirection;
 
 /**
  * Did money go back that the price does not reflect (ALP-1058)? The app's own
@@ -352,13 +350,7 @@ const CHARGE_TO_MEMBER = "CHARGE_TO_MEMBER" satisfies ManualRefundTaskDirection;
  * shortfall beside one is `unknown`, never a balance to pay.
  */
 function refundNotInPrice({ booking, payment }: BookingCashSnapshot): boolean {
-  const reviewRefunded = booking.manualRefundTasks.some(
-    (task) =>
-      task.kind === EDIT_FINANCIAL_REVIEW_KIND &&
-      task.status === COMPLETED_TASK &&
-      task.settlementDirection !== CHARGE_TO_MEMBER,
-  );
-  return reviewRefunded || (payment !== null && cardRefundCentsNoOperationSent(payment) > 0);
+  return booking.manualRefundTasks.some(editReviewRefundedMember) || (payment !== null && cardRefundCentsNoOperationSent(payment) > 0);
 }
 
 /** THE answer, from one snapshot (`INV-PAY-159`). Pure. */
