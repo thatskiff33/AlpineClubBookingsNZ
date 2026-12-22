@@ -27,7 +27,7 @@
  * lookups only and has its own, separate list at the foot of this file.
  */
 
-import { adminMenuPath } from "@/lib/admin-menu-path";
+import { adminMenuPath, adminPageLabelById } from "@/lib/admin-menu-path";
 
 /**
  * Every readiness blocker code, in the PRIORITY ORDER an operator should act on
@@ -77,6 +77,85 @@ export const DIAGNOSTICS_BLOCKER_DESCRIPTIONS: Record<
     "the monthly diagnostics budget is zero or negative, so no paid call is authorised. Enabling the module alone authorises no spend.",
   resolve_error:
     "readiness could not be resolved at all: the credential state or the budget check failed. Nothing on the row is established, and it is reported as not ready because a surface that cannot prove it is configured must not spend.",
+};
+
+/**
+ * The anchors on the AI Diagnostics page an action link can jump to. The page puts
+ * these ids on its sections and `DIAGNOSTICS_BLOCKER_OPERATOR_STEPS` links to them,
+ * so a link cannot point at an id the page does not carry (`INV-SSOT`).
+ */
+export const DIAGNOSTICS_PAGE_ANCHORS = {
+  key: "diagnostics-key",
+  budget: "diagnostics-budget",
+} as const;
+
+/** Where an operator's action link goes: the Modules page, or a section of this one. */
+export type DiagnosticsBlockerTarget =
+  | { readonly page: "modules" }
+  | { readonly anchor: (typeof DIAGNOSTICS_PAGE_ANCHORS)[keyof typeof DIAGNOSTICS_PAGE_ANCHORS] };
+
+/**
+ * WHAT AN OPERATOR IS TOLD FOR EACH CODE: one plain sentence and, where there is
+ * something to do, one action link (ALP-947). The status page shows these, with the
+ * code itself only in small text beside them.
+ *
+ * A SEPARATE SET FROM `DIAGNOSTICS_BLOCKER_DESCRIPTIONS` ON PURPOSE. Those are
+ * written for the model (they say "report it as a fault", "do not tell anyone to…")
+ * and quote internals an officer has no use for; these are written for the officer
+ * and say who can act. Same total `Record`, so a code added without one is a compile
+ * error. A code with a null action has nothing the reader can do but wait.
+ */
+export const DIAGNOSTICS_BLOCKER_OPERATOR_STEPS: Record<
+  DiagnosticsBlocker,
+  {
+    readonly sentence: string;
+    readonly action: {
+      readonly label: string;
+      readonly target: DiagnosticsBlockerTarget;
+    } | null;
+  }
+> = {
+  module_flags_unreadable: {
+    sentence:
+      "The club's settings could not be read just now, so it is not known whether AI Diagnostics is switched on. Try again shortly. Switching it on will not help.",
+    action: null,
+  },
+  module_off: {
+    sentence: "AI Diagnostics is switched off for this club.",
+    action: {
+      label: `Open ${adminPageLabelById("modules")}`,
+      target: { page: "modules" },
+    },
+  },
+  credential_not_configured: {
+    sentence:
+      "No Anthropic API key has been saved for AI Diagnostics. A Full Admin needs to enter one.",
+    action: {
+      label: "Go to the API key",
+      target: { anchor: DIAGNOSTICS_PAGE_ANCHORS.key },
+    },
+  },
+  credential_needs_reentry: {
+    sentence:
+      "The saved Anthropic API key can no longer be read, because the app's secret was changed. A Full Admin needs to enter the key again.",
+    action: {
+      label: "Go to the API key",
+      target: { anchor: DIAGNOSTICS_PAGE_ANCHORS.key },
+    },
+  },
+  budget_not_set: {
+    sentence:
+      "The monthly budget is zero, so no question can be answered. Set it above zero.",
+    action: {
+      label: "Go to the monthly budget",
+      target: { anchor: DIAGNOSTICS_PAGE_ANCHORS.budget },
+    },
+  },
+  resolve_error: {
+    sentence:
+      "Setup could not be checked just now, so Diagnostics is held off until it can be. Try again shortly.",
+    action: null,
+  },
 };
 
 /**

@@ -31,3 +31,14 @@ export type AnthropicKeyState = "not_configured" | "saved" | "needs_reentry";
  * as their `within` step, so the path and the heading cannot drift apart.
  */
 export const ANTHROPIC_API_KEY_CARD_HEADING = "Anthropic API key";
+
+/**
+ * What each stored-key state is called on screen: the key card's pill and the
+ * AI Diagnostics status row both read this, so a state is never shown as its raw
+ * token (`not_configured`) in one place and a sentence in another (`INV-SSOT`).
+ */
+export const ANTHROPIC_KEY_STATE_LABELS: Record<AnthropicKeyState, string> = {
+  saved: "Saved",
+  needs_reentry: "Re-enter required",
+  not_configured: "Not configured",
+};

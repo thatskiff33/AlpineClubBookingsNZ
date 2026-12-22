@@ -47,6 +47,7 @@ import {
   ANTHROPIC_API_KEY_CARD_HEADING,
   ANTHROPIC_API_KEY_CREDENTIAL_KEY,
   ANTHROPIC_KEY_SLOTS,
+  ANTHROPIC_KEY_STATE_LABELS,
   type AnthropicKeySlot,
   type AnthropicKeyState,
 } from "@/lib/anthropic-key-slots";
@@ -69,10 +70,10 @@ const SLOT_COPY: Record<AnthropicKeySlot, { description: string; offWithoutKey: 
   },
 };
 
-const STATE_PILL: Record<AnthropicKeyState, { label: string; tone: string }> = {
-  saved: { label: "Saved", tone: "bg-success-muted text-success" },
-  needs_reentry: { label: "Re-enter required", tone: "bg-danger-muted text-danger" },
-  not_configured: { label: "Not configured", tone: "bg-muted text-muted-foreground" },
+const STATE_PILL_TONE: Record<AnthropicKeyState, string> = {
+  saved: "bg-success-muted text-success",
+  needs_reentry: "bg-danger-muted text-danger",
+  not_configured: "bg-muted text-muted-foreground",
 };
 
 export function AnthropicApiKeyCard({
@@ -141,17 +142,16 @@ export function AnthropicApiKeyCard({
     }
   }, [clearSaveFailure, failSave, router, slot, value]);
 
-  const pill = STATE_PILL[keyState];
-
+  
   return (
     <Card>
       <CardHeader>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <CardTitle headingLevel={2}>{ANTHROPIC_API_KEY_CARD_HEADING}</CardTitle>
           <span
-            className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${pill.tone}`}
+            className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${STATE_PILL_TONE[keyState]}`}
           >
-            {pill.label}
+            {ANTHROPIC_KEY_STATE_LABELS[keyState]}
           </span>
         </div>
         <CardDescription>
