@@ -38,7 +38,7 @@ import type { DiagnosticsEvidenceState } from "../case/states";
 import {
   DIAGNOSTICS_CONSENT_COPY,
   DIAGNOSTICS_MEMBER_NO_BUTTON_HINT,
-  DIAGNOSTICS_RECORD_BUTTON_LABEL,
+  DIAGNOSTICS_RECORD_CONTROL_PHRASE,
 } from "../consent-copy";
 import {
   DIAGNOSTICS_NO_TOOLS_AVAILABLE_NOTICE,
@@ -125,18 +125,18 @@ function agoPhrase(observedAt: string, now: Date): string {
 export const DIAGNOSTICS_PROVENANCE_CAVEATS = {
   personalDetailsWithheld: `names, email addresses and typed text were not read — tick “${DIAGNOSTICS_CONSENT_COPY.record.label}” to include them`,
   /** A record outside the question was refused, on a page whose rows have record buttons. */
-  recordNotIncluded: `a record that is not part of this question was not read — choose it with its “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button to include it (${DIAGNOSTICS_MEMBER_NO_BUTTON_HINT})`,
+  recordNotIncluded: `a record that is not part of this question was not read — choose it with ${DIAGNOSTICS_RECORD_CONTROL_PHRASE} to include it (${DIAGNOSTICS_MEMBER_NO_BUTTON_HINT})`,
   /** The same refusal, asked from a page with no record button to send the operator to. */
-  recordNotIncludedElsewhere: `a record that is not part of this question was not read — to include it, ask from a list that has an “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button for it (${DIAGNOSTICS_MEMBER_NO_BUTTON_HINT})`,
+  recordNotIncludedElsewhere: `a record that is not part of this question was not read — to include it, ask from a list that has ${DIAGNOSTICS_RECORD_CONTROL_PHRASE} for it (${DIAGNOSTICS_MEMBER_NO_BUTTON_HINT})`,
   searchWithheld: `a search was not run — tick “${DIAGNOSTICS_CONSENT_COPY.search.label}” to allow it`,
   /** No record on the question: the page has record buttons, and search could be ticked. */
-  noRecordChosenButtonOrSearch: `no record was chosen, so no record's data was read — choose one with its “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button, or tick “${DIAGNOSTICS_CONSENT_COPY.search.label}”`,
+  noRecordChosenButtonOrSearch: `no record was chosen, so no record's data was read — choose one with ${DIAGNOSTICS_RECORD_CONTROL_PHRASE}, or tick “${DIAGNOSTICS_CONSENT_COPY.search.label}”`,
   /** No record on the question, and this caller has no search to tick. */
-  noRecordChosenButton: `no record was chosen, so no record's data was read — choose one with its “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button`,
+  noRecordChosenButton: `no record was chosen, so no record's data was read — choose one with ${DIAGNOSTICS_RECORD_CONTROL_PHRASE}`,
   /** No record on the question, asked from a page with no record button. */
-  noRecordChosenSearch: `no record was chosen, so no record's data was read — tick “${DIAGNOSTICS_CONSENT_COPY.search.label}”, or ask from a list that has an “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button`,
+  noRecordChosenSearch: `no record was chosen, so no record's data was read — tick “${DIAGNOSTICS_CONSENT_COPY.search.label}”, or ask from a list that has ${DIAGNOSTICS_RECORD_CONTROL_PHRASE}`,
   /** No record, no record button on this page, and this caller has no search to tick. */
-  noRecordChosenElsewhere: `no record was chosen, so no record's data was read — ask from a list that has an “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button`,
+  noRecordChosenElsewhere: `no record was chosen, so no record's data was read — ask from a list that has ${DIAGNOSTICS_RECORD_CONTROL_PHRASE}`,
   /**
    * The deployed code could not be consulted (ALP-947): no knowledge bundle, or one that
    * failed verification and is therefore not used. Without this the line said an answer

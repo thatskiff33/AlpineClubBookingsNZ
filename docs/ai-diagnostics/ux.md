@@ -203,7 +203,7 @@ the control's own label:
 | what happened | the line says |
 |---|---|
 | names, emails or typed text were refused | tick "Include the personal details of the records I selected" |
-| a record outside the question was refused | choose it with its "Ask diagnostics about" button; on a page with no such button, ask from a list that has one. Either way it adds that a member has no button and is asked about from that member's own page |
+| a record outside the question was refused | choose it with the small stethoscope icon (its "Ask diagnostics about" button); on a page with no such icon, ask from a list that has one. Either way it adds that a member has no button and is asked about from that member's own page |
 | a search was refused | tick "Let the assistant search for people and records" |
 | no record was chosen, so per-record tools were not offered | choose one with its button, or tick search — whichever of the two applies on that page and for that operator |
 | the operator's areas reach no diagnostics data tool | ask a Full Admin; it never suggests a tick that could not help |

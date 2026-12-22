@@ -71,11 +71,17 @@ export const DIAGNOSTICS_MEMBER_NO_BUTTON_HINT =
   "a member has no button: ask from that member's own page";
 
 /**
+ * What the record control looks like and is called: an icon with no visible text, so
+ * every sentence that sends an operator to it says both. One phrase, so they cannot drift.
+ */
+export const DIAGNOSTICS_RECORD_CONTROL_PHRASE = `the small stethoscope icon (its “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button)`;
+
+/**
  * How to bring a refused record into a question, for the two sentences that are fixed
  * per refusal reason and per evidence state and so cannot know the page they are read
  * on (`tools/types.ts`, `case/states.ts`). One sentence here, so the two cannot drift.
  */
-export const DIAGNOSTICS_INCLUDE_RECORD_SENTENCE = `To include that record, choose it with the small stethoscope icon (its “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button) on a list that shows one (${DIAGNOSTICS_MEMBER_NO_BUTTON_HINT}).`;
+export const DIAGNOSTICS_INCLUDE_RECORD_SENTENCE = `To include that record, choose it with ${DIAGNOSTICS_RECORD_CONTROL_PHRASE} on a list that shows one (${DIAGNOSTICS_MEMBER_NO_BUTTON_HINT}).`;
 
 /** The full accessible name of one row's stethoscope button. */
 export function diagnosticsRecordButtonLabel(subject: string): string {
@@ -122,7 +128,7 @@ export const DIAGNOSTICS_SUBJECT_COPY = {
  */
 export const DIAGNOSTICS_NO_PAGE_CONTEXT_COPY = {
   heading: "AI Diagnostics cannot see this page",
-  body: `It does not know what this page is showing, so it cannot explain a filter or a row here. Open a page it covers, such as a list with a small stethoscope icon on each row (its “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button), or a member's own page, and ask from there.`,
+  body: `It does not know what this page is showing, so it cannot explain a filter or a row here. Open a page it covers, such as a list with ${DIAGNOSTICS_RECORD_CONTROL_PHRASE} on each row, or a member's own page, and ask from there.`,
 } as const;
 
 /**

@@ -18,6 +18,7 @@ import {
   DIAGNOSTICS_CONSENT_COPY,
   DIAGNOSTICS_MEMBER_NO_BUTTON_HINT,
   DIAGNOSTICS_RECORD_BUTTON_LABEL,
+  DIAGNOSTICS_RECORD_CONTROL_PHRASE,
 } from "../../consent-copy";
 import { matchDiagnosticsPageRoute } from "../../page-context/match";
 import {
@@ -395,10 +396,10 @@ describe("the line names the control that would have allowed a read (ALP-945)", 
     const caveats = DIAGNOSTICS_PROVENANCE_CAVEATS;
     expect(caveats.personalDetailsWithheld).toContain(tick);
     expect(caveats.recordNotIncluded).toContain(button);
-    expect(caveats.recordNotIncluded).toContain("choose it with its");
+    expect(caveats.recordNotIncluded).toContain(`choose it with ${DIAGNOSTICS_RECORD_CONTROL_PHRASE}`);
     expect(caveats.recordNotIncludedElsewhere).toContain(button);
     // The page has no such button, so this one must not tell the operator to press it.
-    expect(caveats.recordNotIncludedElsewhere).not.toContain("choose it with its");
+    expect(caveats.recordNotIncludedElsewhere).not.toContain("choose it with");
     expect(caveats.recordNotIncludedElsewhere).toContain("ask from a list that has");
     // The refused record may be a member, and no list has a button for a member.
     expect(caveats.recordNotIncluded).toContain(DIAGNOSTICS_MEMBER_NO_BUTTON_HINT);
