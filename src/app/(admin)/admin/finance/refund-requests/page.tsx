@@ -139,6 +139,22 @@ function appealCeiling(req: RefundRequestData): number {
   return req.booking.organiserCardMaxRefundableCents ?? req.booking.appealCeilingCents
 }
 
+/**
+ * What the row's stethoscope tells Diagnostics the question is about (ALP-947).
+ * `req.member` is the APPELLANT, not necessarily the booking's owner, so the
+ * subject says who appealed rather than whose booking it is, and the check-in is
+ * the club-formatted date the card shows beside it, never the raw ISO string.
+ */
+function refundAppealSubject(
+  req: RefundRequestData,
+  format: Parameters<typeof formatStayDateOrNull>[1],
+): string {
+  const checkIn = formatStayDateOrNull(req.booking.checkIn, format)
+  return `the booking appealed by ${req.member.firstName} ${req.member.lastName}${
+    checkIn === null ? "" : `, checking in ${checkIn}`
+  }`
+}
+
 interface AdminActor {
   id: string
   firstName: string
@@ -587,7 +603,7 @@ export default function RefundRequestsPage() {
                               Diagnostics is available to this admin. */}
                           <DiagnosticsRecordButton
                             recordId={req.booking.id}
-                            subject={`the booking for ${req.member.firstName} ${req.member.lastName}, ${req.booking.checkIn}`}
+                            subject={refundAppealSubject(req, format)}
                           />
                           <Badge
                             variant={

@@ -66,7 +66,7 @@ const SLOT_COPY: Record<AnthropicKeySlot, { description: string; offWithoutKey: 
   },
   diagnostics: {
     description:
-      "A dedicated key for AI Diagnostics, separate from the AI help assistant's key; the two are never shared. Saving a key is one of several setup steps: Diagnostics also needs a monthly budget above zero and its verified read-only (SELECT-only) database role before it answers anything.",
+      "A dedicated key for AI Diagnostics, separate from the AI help assistant's key; the two are never shared. Saving a key is one of several setup steps: Diagnostics also needs a monthly budget above zero before it answers anything. Questions about a particular booking, member or payment also need its read-only database login, shown as Record lookups on this page; general questions are answered without it.",
     offWithoutKey: "Diagnostics is off until you re-enter the key below.",
   },
 };

@@ -162,6 +162,20 @@ describe.each(SLOTS)("AnthropicApiKeyCard, %s slot", (slot) => {
   });
 });
 
+describe("the Diagnostics card's setup sentence (ALP-947)", () => {
+  // Since ALP-944 the read-only database login limits record lookups only; the
+  // verdict and general questions do not wait for it, so the card must not say the
+  // product answers nothing until it is set up.
+  it("does not make the read-only database role a precondition for answering", () => {
+    render(<AnthropicApiKeyCard slot="diagnostics" initialState="saved" keySetAt={null} />);
+    const text = document.body.textContent ?? "";
+    expect(text).not.toMatch(/before it answers anything[^.]*database/i);
+    expect(text).not.toMatch(/database role before it answers/i);
+    expect(text).toContain("a monthly budget above zero before it answers anything");
+    expect(text).toContain("general questions are answered without it");
+  });
+});
+
 describe("AnthropicApiKeyCard props", () => {
   it("takes a slot, never a provider", () => {
     render(

@@ -117,11 +117,12 @@ export const DIAGNOSTICS_SUBJECT_COPY = {
  * component that shows this reads that same answer (`matchDiagnosticsPageRoute`), so
  * no page can claim context here that the server would not read. It names the
  * stethoscope by `DIAGNOSTICS_RECORD_BUTTON_LABEL`, so the note calls the control what
- * the control is called.
+ * the control is called, and says what it looks like, because the control is an
+ * icon with no visible text.
  */
 export const DIAGNOSTICS_NO_PAGE_CONTEXT_COPY = {
   heading: "AI Diagnostics cannot see this page",
-  body: `It does not know what this page is showing, so it cannot explain a filter or a row here. Open a page it covers, such as a list with an “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button, or a member's own page, and ask from there.`,
+  body: `It does not know what this page is showing, so it cannot explain a filter or a row here. Open a page it covers, such as a list with a small stethoscope icon on each row (its “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button), or a member's own page, and ask from there.`,
 } as const;
 
 /**

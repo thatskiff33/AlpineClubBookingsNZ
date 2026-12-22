@@ -171,10 +171,13 @@ describe("the panel says when the page it is on gives no context (ALP-947)", () 
     expect(screen.getByTestId("diagnostics-input")).toBeTruthy();
   });
 
-  it("names the stethoscope as the control is named", () => {
+  it("names the stethoscope as the control is named, and says it is an icon", () => {
     expect(DIAGNOSTICS_NO_PAGE_CONTEXT_COPY.body).toContain(
       "“Ask diagnostics about”",
     );
+    // The control has no visible text, so an officer looking for a button with
+    // that name on the screen would find none.
+    expect(DIAGNOSTICS_NO_PAGE_CONTEXT_COPY.body).toContain("stethoscope icon");
   });
 
   it.each([
