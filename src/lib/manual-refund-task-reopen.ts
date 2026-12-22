@@ -536,9 +536,9 @@ function reopenForLess(task: ReopenTask, ceiling: number | null, reopenBy: Reope
  * `INV-LOCK-002`), which the refunded-total writers, a hand-back's completion and the failed-later card refund debt
  * hold without `lock(1)`, and reads the payment afresh under it. The task is DISMISSED here, so every OPEN sum below
  * leaves it out.
- * - Every other non-cancellation hand-back (ALP-1004, ALP-1034): `editHandBackCashCeiling`, the refundable cash net of
- *   the other open non-cancellation hand-backs and the card refunds still owed (an appeal's in flight, or refused by
- *   Stripe). Past it the reopen is refused, never made for less. That is an edit's, and a bank refund to re-confirm
+ * - A non-cancellation hand-back but an appeal's (ALP-1004, ALP-1034): `editHandBackCashCeiling`, the refundable
+ *   cash net of the other open non-cancellation hand-backs and the card refunds still owed (an appeal's in flight, or
+ *   refused by Stripe). Past it the reopen is refused, never made for less. That is an edit's, and a bank refund to re-confirm
  *   after its note's void (`INV-ADDPAY-042`), whose INTERNET_BANKING payment can carry a card capture and its refunds
  *   (`INV-ADDPAY-047`). A card refund's paid-another-way close is born COMPLETED, so it never reaches a reopen. Every
  *   journal edit hand-back already holds its Payment row from above (`isDisputeLossHandBack` covers them all); taking
