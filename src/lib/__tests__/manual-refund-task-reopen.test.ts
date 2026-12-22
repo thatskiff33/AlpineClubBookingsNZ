@@ -821,6 +821,97 @@ describe("reopening a dismissed refund APPEAL hand-back (#3827, D-3813-7, INV-PA
 });
 
 /**
+ * ALP-1034 (`INV-PAY-117`, `INV-ADDPAY-042`): a bank refund to re-confirm (the follow-up a voided bank-transfer refund
+ * note raises) is netted from refundable cash while open, like an edit's hand-back. Dismissed and put back, it is
+ * capped by the same figure as an edit's (`editHandBackCashCeiling`): the cash left once the open non-cancellation
+ * hand-backs AND the card refunds the payment still owes are counted, read under its Payment row. Past it, refused.
+ * MUTATION (applied 22 Dec 2026, then undone): sizing this branch with `refundableCashNetOfOpenHandBacks` again (no
+ * card debt, the task read's snapshot, no Payment row) fails the first, fourth and fifth cases here.
+ */
+describe("reopening a dismissed bank refund void follow-up (ALP-1034, INV-PAY-117)", () => {
+  /** A $100.00 bank refund to re-confirm on a $400.00 payment, nothing refunded since the void took it back out. */
+  const DISMISSED_FOLLOW_UP = {
+    ...DISMISSED_BY_OFFICER,
+    paymentId: "pay-1",
+    occurrenceKey: "bank-refund-void:pay-1:cn-1",
+    amountCents: 10000,
+    raisedAmountCents: 10000,
+    payment: { id: "pay-1", bookingId: "booking-1", status: "SUCCEEDED", amountCents: 40000, refundedAmountCents: 0 },
+    booking: { memberId: "member-1", status: "CONFIRMED", organisation: null },
+  };
+  /** A card refund the payment still owes (an appeal's, refused by Stripe), on a card capture of the same payment. */
+  const owedCard = (amountCents: number) => [{
+    id: "op-appeal", type: "REFUND_BOOKING_MODIFICATION", status: "FAILED", idempotencyKey: "refund_request_req-1", amountCents,
+    allocationPlan: [{ paymentTransactionId: "txn-1", amountCents }], paymentTransactionId: null,
+    createdAt: new Date("2026-06-25T00:00:00.000Z"), succeededAt: null,
+  }];
+
+  beforeEach(() => {
+    mocks.findUnique.mockResolvedValue(DISMISSED_FOLLOW_UP);
+  });
+
+  it("one cent short of its $100.00 once $300.01 is owed by card: refused, with nothing written", async () => {
+    mocks.cardRefundOperations = owedCard(30_001);
+
+    await expect(reopen()).rejects.toMatchObject({ status: 409, message: REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE });
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+    expect(mocks.restoreHandBackObligation).not.toHaveBeenCalled();
+    expect(mocks.createAuditLog).not.toHaveBeenCalled();
+  });
+
+  it("exactly $100.00 left once $300.00 is owed by card: reopened whole", async () => {
+    mocks.cardRefundOperations = owedCard(30_000);
+
+    await expect(reopen()).resolves.toMatchObject({ status: ManualRefundTaskStatus.OPEN });
+    expect(mocks.updateMany).toHaveBeenCalledTimes(1);
+    expect(mocks.updateMany.mock.calls[0]![0].data).not.toHaveProperty("amountCents");
+  });
+
+  it("still nets the other open non-cancellation hand-backs, as before", async () => {
+    mocks.aggregate.mockResolvedValue({ _sum: { amountCents: 30_001 } });
+
+    await expect(reopen()).rejects.toMatchObject({ status: 409, message: REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE });
+    expect(mocks.aggregate).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ paymentId: "pay-1", status: "OPEN" }) }),
+    );
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("reads the payment afresh under its row, not the task read's snapshot", async () => {
+    // The snapshot says nothing refunded; under the lock $300.01 has gone back, so only $99.99 is free.
+    mocks.freshPayment = { ...DISMISSED_FOLLOW_UP.payment, refundedAmountCents: 30_001 };
+
+    await expect(reopen()).rejects.toMatchObject({ status: 409, message: REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE });
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("takes the Payment row after lock(1) and before the cap's reads; no booking row, never the appeal's parts", async () => {
+    mocks.cardRefundOperations = owedCard(30_000);
+
+    await reopen();
+
+    // Not a journal hand-back: no booking row. lock(1), the task read, the Payment row, then the claim.
+    expect(calls.filter((call) => !call.startsWith("lock:"))).toEqual(["findUnique", "paymentRow", "updateMany"]);
+    const paymentRowAt = mocks.lockPaymentForRefundedTotal.mock.invocationCallOrder.at(-1)!;
+    expect(mocks.lockPaymentForRefundedTotal).toHaveBeenLastCalledWith(tx, "pay-1");
+    expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(paymentRowAt);
+    const reads = [...mocks.aggregate.mock.invocationCallOrder, ...mocks.paymentRead.mock.invocationCallOrder];
+    expect(reads).toHaveLength(2); // the open hand-backs, then the payment with its card refund rows
+    for (const readAt of reads) expect(paymentRowAt).toBeLessThan(readAt);
+    expect(mocks.creditAggregate).not.toHaveBeenCalled();
+    expect(mocks.heldBackRead).not.toHaveBeenCalled();
+  });
+
+  it("with no payment, nothing is free: refused", async () => {
+    mocks.findUnique.mockResolvedValue({ ...DISMISSED_FOLLOW_UP, paymentId: null, payment: null });
+
+    await expect(reopen()).rejects.toMatchObject({ status: 409, message: REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE });
+    expect(mocks.lockPaymentForRefundedTotal).not.toHaveBeenCalled();
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+/**
  * #3949 (`INV-PAY-137`): the same two keys on a joiner's booking the group
  * organiser paid for by internet banking. The rules are unchanged - the group
  * cancel nets an open edit refund as a member's cancel does - and the refusal

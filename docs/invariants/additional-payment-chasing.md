@@ -1395,9 +1395,10 @@ _Legacy: settles tasks raised before #4317._
   unique key `bank-refund-void:<payment>:<note>`, then unwind the allocation,
   reverse the hand-back's line and recompute the total from the detail. The
   follow-up is a new open `CANCELLED_BOOKING_HAND_BACK`; the completed task is
-  never reopened. A note matches by the task it names, else by a unique amount.
-  For an unmatched one a person picks the live bank refunds it recorded on
-  Stuck States, and the same undo runs (owner, 18 Oct 2026): one pick per
+  never reopened. A dismissed follow-up reopens within `INV-PAY-117`'s cap. A
+  note matches by the task it names, else by a unique amount. For an unmatched
+  one a person picks the live bank refunds it recorded on Stuck States, and the
+  same undo runs (owner, 18 Oct 2026): one pick per
   refund, keyed `<payment>:<note>:<line>`, until the picks add up to the
   note's amount (one pick if unreadable). A line its own live notes record
   even in part is never matched or picked; a card refund's record is never undone

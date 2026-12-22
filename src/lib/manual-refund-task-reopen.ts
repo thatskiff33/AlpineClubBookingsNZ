@@ -4,11 +4,7 @@ import { BookingEventType, BookingStatus, ManualRefundTaskKind, ManualRefundTask
 
 import { bookingOwner } from "@/lib/booking-owner";
 import { hasCapturedPayment } from "@/lib/booking-payment-state";
-import {
-  refundAppealApprovalCeiling,
-  editHandBackCashCeiling,
-  refundableCashNetOfOpenHandBacks,
-} from "@/lib/edit-refund-hand-back";
+import { refundAppealApprovalCeiling, editHandBackCashCeiling } from "@/lib/edit-refund-hand-back";
 import {
   isEditRefundHandBackTask,
   isNonCancellationHandBackTask,
@@ -536,14 +532,18 @@ function reopenForLess(task: ReopenTask, ceiling: number | null, reopenBy: Reope
 /**
  * #3827 (`INV-PAY-117`, `INV-PAY-118`): the most a dismissed hand-back may promise back when it is reopened, or null
  * for a task no cash cap applies to. Read under `lock(1)`, which every edit, acceptance, paid cancel, approval and
- * hand-back dismissal holds. An edit's, an appeal's and a cancellation's own also read under the Payment row (`lock(1)`
- * then the Payment row, `INV-LOCK-002`), which the refunded-total writers, a hand-back's completion and the
- * failed-later card refund debt hold without `lock(1)`, and read the payment afresh under it. The task is DISMISSED
- * here, so every OPEN sum below leaves it out.
- * - An edit's (ALP-1004): `editHandBackCashCeiling`, the refundable cash net of the other open non-cancellation
- *   hand-backs and the card refunds still owed (an appeal's in flight, or refused by Stripe). Past it the reopen is
- *   refused, never made for less. Every journal edit hand-back already holds its Payment row from above
- *   (`isDisputeLossHandBack` covers them all); taking it again here keeps the cap's read locked on its own.
+ * hand-back dismissal holds. Every capped task also reads under the Payment row (`lock(1)` then the Payment row,
+ * `INV-LOCK-002`), which the refunded-total writers, a hand-back's completion and the failed-later card refund debt
+ * hold without `lock(1)`, and reads the payment afresh under it. The task is DISMISSED here, so every OPEN sum below
+ * leaves it out.
+ * - A non-cancellation hand-back but an appeal's (ALP-1004, ALP-1034): `editHandBackCashCeiling`, the refundable
+ *   cash net of the other open non-cancellation hand-backs and the card refunds still owed (an appeal's in flight, or
+ *   refused by Stripe). Past it the reopen is refused, never made for less. That is an edit's, and a bank refund to re-confirm
+ *   after its note's void (`INV-ADDPAY-042`), whose INTERNET_BANKING payment can carry a card capture and its refunds
+ *   (`INV-ADDPAY-047`). A card refund's paid-another-way close is born COMPLETED, so it never reaches a reopen. Every
+ *   journal edit hand-back already holds its Payment row from above (`isDisputeLossHandBack` covers them all); taking
+ *   it again here keeps the cap's read locked on its own. A void follow-up is no journal hand-back, so this is its
+ *   first row lock: `lock(1)`, then the Payment row, no booking row.
  * - An approved appeal's (D-3813-7) and a cancellation's own (ALP-907): an appeal's approval ceiling
  *   (`refundAppealApprovalCeiling`): every open hand-back of any kind, the late-cash credit, (#4124) the card refunds
  *   still owed and (#4872) a live superseded capture's hold-back. A cancellation's dismissal freed its amount for an
@@ -553,17 +553,16 @@ function reopenForLess(task: ReopenTask, ceiling: number | null, reopenBy: Reope
  *   appeal's and an edit's ceilings read 0, so nothing can have promised its cash: left uncapped, as before.
  */
 async function reopenCashCeiling(tx: Prisma.TransactionClient, task: ReopenTask): Promise<number | null> {
-  if (isEditRefundHandBackTask(task)) {
-    if (!task.payment) return 0;
-    await lockPaymentForRefundedTotal(tx, task.payment.id);
-    return (await editHandBackCashCeiling(tx, task.payment.id)).ceilingCents;
-  }
   if (isRefundRequestHandBackTask(task)) {
     if (!task.payment) return 0;
     await lockPaymentForRefundedTotal(tx, task.payment.id);
     return (await refundAppealApprovalCeiling(tx, task.payment)).ceilingCents;
   }
-  if (isNonCancellationHandBackTask(task)) return refundableCashNetOfOpenHandBacks(tx, task.payment);
+  if (isNonCancellationHandBackTask(task)) {
+    if (!task.payment) return 0;
+    await lockPaymentForRefundedTotal(tx, task.payment.id);
+    return (await editHandBackCashCeiling(tx, task.payment.id)).ceilingCents;
+  }
   if (isCancellationOwnHandBack(task) && task.payment) {
     // No capture: no appeal or edit can have promised this payment's cash (their ceilings read 0), so nothing to cap.
     const fresh = await tx.payment.findUnique({ where: { id: task.payment.id }, select: { status: true, amountCents: true } });

@@ -6235,15 +6235,20 @@ still owes, and past it is refused, never reopened for less. Every journal edit
 hand-back already holds its Payment row from the dispute-loss branch
 (`isDisputeLossHandBack` covers them all), so `reopenCashCeiling` takes it a
 second time (`lockPaymentForRefundedTotal`, re-entrant) before reading the
-payment afresh: kept as a defence in case that condition is ever narrowed. A
+payment afresh: kept as a defence in case that condition is ever narrowed.
+**ALP-1034:** a dismissed bank refund to re-confirm (`INV-ADDPAY-042`) is capped
+the same way. It is no journal hand-back, so it takes no booking row: the
+Payment row `reopenCashCeiling` takes after `lock(1)` is its only row lock, and
+adds no edge beyond the edit reopen's. A
 reopened hand-back's restored R05 reads its debtor under that booking row, so
 the reopen never adds a Payment → booking edge, and it takes the booking row
 before its audit row's
 Member key share, as member merge (which never waits for a Payment row, #4823)
 orders them. **The bounded-exception rule that keeps the closure path key-free
 has nothing to apply to here**: the reopen calls no provider, sends no email,
-writes no allocation and re-prices nothing — the transaction is one read, one
-status-fenced `updateMany` and one audit row, all local. Single-lock holder,
+writes no allocation and re-prices nothing — the transaction reads, takes the
+row locks above, runs one status-fenced `updateMany`, restores or lowers the
+debt and writes one audit row, all local. One advisory key (`lock(1)`),
 composing with no narrower tier, so `INV-LOCK-002`'s global -> lodge -> member
 order is satisfied trivially and no cycle is reachable. Registered as
 `reopenInTransaction#1` in `advisory-lock-guard.test.ts`.
