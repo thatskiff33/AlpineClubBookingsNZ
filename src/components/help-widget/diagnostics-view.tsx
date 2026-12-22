@@ -482,6 +482,17 @@ export function DiagnosticsView({
               }
             >
               <p className="whitespace-pre-wrap">{message.text}</p>
+              {message.link ? (
+                <p className="mt-1">
+                  <Link
+                    className="underline"
+                    href={message.link.href}
+                    data-testid="diagnostics-refusal-link"
+                  >
+                    {message.link.label}
+                  </Link>
+                </p>
+              ) : null}
               {message.truncated ? (
                 <p className="mt-1 text-xs text-muted-foreground">
                   That answer was shortened. Ask a follow-up if you need the rest.

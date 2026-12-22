@@ -16,6 +16,7 @@
 
 import { describe, expect, it } from "vitest";
 
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { DIAGNOSTICS_ASK_BLOCKED_COPY } from "../contract";
 import {
   DIAGNOSTICS_NETWORK_FAILURE_COPY,
@@ -72,5 +73,17 @@ describe("who can fix it is named correctly (ALP-947)", () => {
       DIAGNOSTICS_ASK_BLOCKED_COPY.provider_unavailable.message,
     );
     expect(rejected.nextStep).toMatch(/Full Admin/);
+  });
+});
+
+describe("a refusal that links to the AI Diagnostics page also says where it is (ALP-947)", () => {
+  it("every linkTo entry's sentence names that page, so the link and the words agree", () => {
+    const linked = Object.entries(DIAGNOSTICS_ASK_BLOCKED_COPY).filter(
+      ([, copy]) => copy.linkTo === "ai-diagnostics",
+    );
+    expect(linked.length).toBeGreaterThan(0);
+    for (const [reason, copy] of linked) {
+      expect(copy.nextStep, reason).toContain(adminMenuPath("ai-diagnostics"));
+    }
   });
 });

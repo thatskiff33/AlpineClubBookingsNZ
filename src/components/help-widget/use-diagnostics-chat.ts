@@ -2,7 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { adminHref } from "@/lib/admin-hubs";
+import { adminPageLabelById } from "@/lib/admin-menu-path";
 import {
+  DIAGNOSTICS_ASK_BLOCKED_COPY,
   DIAGNOSTICS_WIRE_BOUNDS,
   type DiagnosticsAskProvenance,
   type DiagnosticsAskRequest,
@@ -48,6 +51,11 @@ export interface DiagnosticsMessage {
    * replaying it invites the model to reason about its own plumbing.
    */
   blocked?: boolean;
+  /**
+   * A refusal whose fix is on the AI Diagnostics page carries a link to it (ALP-947),
+   * so the operator is not left to follow a menu path from the sentence by hand.
+   */
+  link?: { href: string; label: string };
   /**
    * The screen this turn was asked from. Client-side only, and never sent: it exists
    * so the panel can tell the operator that the conversation began somewhere else.
@@ -311,6 +319,16 @@ export function useDiagnosticsChat(): UseDiagnosticsChat {
             role: "assistant",
             text: data.nextStep ? `${data.message} ${data.nextStep}` : data.message,
             blocked: true,
+            // `?.` because a server a release ahead may send a reason this build
+            // has no entry for; it then simply has no link.
+            ...(DIAGNOSTICS_ASK_BLOCKED_COPY[data.reason]?.linkTo
+              ? {
+                  link: {
+                    href: adminHref("ai-diagnostics"),
+                    label: `Open ${adminPageLabelById("ai-diagnostics")}`,
+                  },
+                }
+              : {}),
             ...(data.provenance ? { provenance: data.provenance } : {}),
           });
           return;

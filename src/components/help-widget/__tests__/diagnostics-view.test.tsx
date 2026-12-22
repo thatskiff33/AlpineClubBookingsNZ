@@ -25,7 +25,12 @@ import {
   type DiagnosticsViewState,
 } from "@/components/help-widget/help-widget-context";
 import type { HelpPageContent } from "@/lib/help/types";
-import type { DiagnosticsAskResponse } from "@/lib/diagnostics/answer/contract";
+import { adminHref } from "@/lib/admin-hubs";
+import { adminPageLabelById } from "@/lib/admin-menu-path";
+import {
+  DIAGNOSTICS_ASK_BLOCKED_COPY,
+  type DiagnosticsAskResponse,
+} from "@/lib/diagnostics/answer/contract";
 import {
   DIAGNOSTICS_CONSENT_COPY,
   DIAGNOSTICS_SUBJECT_COPY,
@@ -752,6 +757,42 @@ function renderWidgetWithPublisher(view: DiagnosticsViewState | undefined) {
     navigateAway: () => rerender(tree(undefined, false)),
   };
 }
+
+describe("a refusal whose fix is on the AI Diagnostics page links there (ALP-947)", () => {
+  async function refuse(reason: keyof typeof DIAGNOSTICS_ASK_BLOCKED_COPY) {
+    const copy = DIAGNOSTICS_ASK_BLOCKED_COPY[reason];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({ status: "blocked", reason, ...copy }),
+      }),
+    );
+    renderWidget();
+    openDiagnostics();
+    await ask("why is this stuck?");
+    await screen.findByTestId("diagnostics-message-assistant");
+  }
+
+  it.each(["not_ready", "not_configured", "budget_exhausted", "provider_key_rejected"] as const)(
+    "%s offers the page as a link, not only as a path to follow",
+    async (reason) => {
+      await refuse(reason);
+      const link = screen.getByTestId("diagnostics-refusal-link");
+      expect(link.getAttribute("href")).toBe(adminHref("ai-diagnostics"));
+      expect(link.textContent).toBe(`Open ${adminPageLabelById("ai-diagnostics")}`);
+    },
+  );
+
+  it.each(["rate_limited", "provider_busy", "provider_unavailable", "permissions_unreadable"] as const)(
+    "%s has nothing on that page to fix, so no link",
+    async (reason) => {
+      await refuse(reason);
+      expect(screen.queryByTestId("diagnostics-refusal-link")).toBeNull();
+    },
+  );
+});
 
 function sentBody(call = 0) {
   return JSON.parse(
