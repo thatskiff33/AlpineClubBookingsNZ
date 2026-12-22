@@ -508,6 +508,11 @@ import "./door-card-refund-attribution-more.realdb.test";
 // capture's charge. Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it owns and
 // cleans its own `race-alp1052-` fixtures.
 import "./late-capture-held-back-doors.realdb.test";
+// ALP-1054 reuses it to prove a late-capture refund in flight (reserved, no
+// recovery row) holds its charge back from an appeal approved meanwhile, so the
+// appeal's row is not left owed. Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it
+// owns and cleans its own `race-alp1054-` fixtures.
+import "./late-capture-in-flight-hold-back.realdb.test";
 // #3971 reuses it to prove the membership subscription invoice retry: a row
 // stored before the fix comes back PENDING as its bare queue type, two retries
 // requeue it once, and the real active-correlation-key index refuses it while
