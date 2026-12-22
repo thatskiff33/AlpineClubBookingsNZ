@@ -75,12 +75,12 @@ const txClient = {
 // ALP-1060: the card plan's hold-back the locked Internet Banking plan nets (`readCardPlanHeldBack`), and the extras
 // that put a child in that plan. Each double answers as the real module would here until a case says otherwise.
 const heldBack = vi.hoisted(() => ({
-  readCardPlanHeldBack: vi.fn(async (_db: unknown, _paymentId: string) => ({
+  readCardPlanHeldBack: vi.fn<(db: unknown, paymentId: string) => Promise<unknown>>(async () => ({
     superseded: { byTransaction: new Map<string, number>(), totalCents: 0, owedAgainByTransaction: new Map<string, number>() },
     byTransaction: new Map<string, number>(),
     owedHeldCents: 0,
   })),
-  readRefundedAfterCardPlanHeldBack: vi.fn(async (_db: unknown, _paymentId: string): Promise<number | null> => null),
+  readRefundedAfterCardPlanHeldBack: vi.fn<(db: unknown, paymentId: string) => Promise<number | null>>(async () => null),
 }));
 vi.mock("@/lib/card-plan-held-back", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/card-plan-held-back")),

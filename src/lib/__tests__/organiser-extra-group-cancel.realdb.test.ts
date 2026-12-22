@@ -12,6 +12,7 @@
  *    hand-back - and no ordinary refund note beside them.
  *  - N-e: a plan an earlier run froze WITHOUT the debts (pre-#4299 code) is
  *    finished the old way on re-drive - one ordinary refund note, no debts.
+ *  - ALP-1060: the plan sizes past a live superseded capture on the payment.
  *
  *   RUN_CONCURRENCY_RACE_TESTS=1 \
  *   CONCURRENCY_RACE_DATABASE_URL=postgresql://user:pass@127.0.0.1:55442/concurrency_race_1881 \
@@ -126,6 +127,39 @@ let resolution: typeof import("@/lib/manual-refund-task-resolution");
       .toEqual([["WAITING_PAYMENT", 15_000, task.id], ["WAITING_PAYMENT", 500, task.id]].sort());
     // The debts carry the Xero side: no ordinary refund note beside them.
     expect(await prisma.xeroSyncOperation.count({ where: { localId: paymentId, queueType: "REFUND_CREDIT_NOTE" } })).toBe(0);
+  });
+
+  /**
+   * ALP-1060 (`INV-PAY-117`, `INV-PAY-150`): a $20 capture on an intent the place's payment superseded, still owned
+   * by its own refund row, sits on the payment beside the bank cash. The plan, frozen under lock(1), sizes past it
+   * (`readCardPlanHeldBack`, `cancelCashHeldBackCents`) as a single cancel does: the same $155 as without it, never
+   * 50% of $330 ($165), and the capture is left whole for its own refund.
+   *
+   * MUTATION: drop the hold-back from `planChildRefund`'s base (`group-cancel.ts`) and the plan is $165 here.
+   */
+  it("ALP-1060: sizes the plan past a live superseded capture on the place's payment, leaving that capture to its own refund", async () => {
+    const supersededTxn = `${P}-txn-superseded`;
+    const supersededIntent = "pi_race_4299_gc_superseded";
+    await prisma.paymentTransaction.create({
+      data: { id: supersededTxn, paymentId, kind: "ADDITIONAL", source: "STRIPE", stripePaymentIntentId: supersededIntent, amountCents: 2_000, status: "SUCCEEDED", createdAt: new Date("2026-06-01T00:00:00.000Z") },
+    });
+    await reconcile({ paymentId });
+    expect((await prisma.payment.findUniqueOrThrow({ where: { id: paymentId } })).amountCents).toBe(34_000);
+    const { buildSupersededPaymentRefundRecoveryIdempotencyKey } = await import("@/lib/payment-recovery-keys");
+    await prisma.paymentRecoveryOperation.create({
+      data: {
+        type: "REFUND_SUPERSEDED_PAYMENT", status: "PENDING", bookingId: childId, paymentId, paymentTransactionId: supersededTxn, paymentIntentId: supersededIntent,
+        amountCents: 2_000, idempotencyKey: buildSupersededPaymentRefundRecoveryIdempotencyKey(supersededTxn, supersededIntent), nextRetryAt: new Date("2099-01-01T00:00:00.000Z"),
+      },
+    });
+
+    await groupCancel.settleGroupBookingOnOrganiserCancel(organiserId, memberId, "127.0.0.1", CLUB_FORMAT_TEST);
+
+    const settlement = await prisma.groupBookingSettlement.findUniqueOrThrow({ where: { id: settlementId } });
+    expect(settlement.refundPlan).toEqual({ [childId]: 15_500 });
+    expect((await prisma.payment.findUniqueOrThrow({ where: { id: paymentId } })).refundedAmountCents).toBe(15_500);
+    // The capture is untouched: its own refund row still has all of it to send.
+    expect((await prisma.paymentTransaction.findUniqueOrThrow({ where: { id: supersededTxn } })).refundedAmountCents).toBe(0);
   });
 
   /** The officer marks the organiser's hand-back paid, through the real resolver. */
