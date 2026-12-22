@@ -277,7 +277,7 @@ export function classifyCaptureOnCancelledBooking(
   if (!isCapturedTransactionStatus(capture.status)) return "late_capture";
   if (
     !capture.capturedAfterCancellation &&
-    isCancellationRefundDecisionRecorded(decisionEvidenceForCapture(capture.paymentIntentId, evidence))
+    isCaptureDecidedByCancellation(capture.paymentIntentId, evidence)
   ) {
     return "settled_by_cancellation";
   }
@@ -299,6 +299,17 @@ export function capacityRaceDecidedIntentId(snapshot: unknown): string | null {
   // The writer's keys and literal, by type (`markBookingPaymentSucceeded`'s snapshot `satisfies` the same interface).
   const s = snapshot as { [K in keyof Pick<CancellationEventSnapshot, "cancelledBecause" | "paymentIntentId">]?: unknown };
   return s.cancelledBecause === CAPACITY_RACE_CANCELLED_BECAUSE && typeof s.paymentIntentId === "string" ? s.paymentIntentId : null;
+}
+
+/**
+ * `isCancellationRefundDecisionRecorded` asked of ONE capture: a capacity race's decision counts only for its own
+ * intent (`INV-PAY-178`). The webhook's verdict and the Xero repair's late-capture finding (ALP-1053) both ask this.
+ */
+export function isCaptureDecidedByCancellation(
+  paymentIntentId: string | null,
+  evidence: CancellationRefundDecisionEvidence
+): boolean {
+  return isCancellationRefundDecisionRecorded(decisionEvidenceForCapture(paymentIntentId, evidence));
 }
 
 /** The evidence that decides ONE capture: a capacity race's decision only for its own intent. */

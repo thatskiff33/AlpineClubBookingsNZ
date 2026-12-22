@@ -923,7 +923,8 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   flattened legacy mirror) keeps its status and refund history, its captured
   Stripe intent is not sent a cancel, and no clearing note is enqueued. The
   repair pass's late-capture finding fires only when a cancelled booking retains
-  captured value with NO recorded cancellation-refund decision (no CANCELLED
+  captured value with NO recorded cancellation-refund decision for that
+  capture (`INV-PAY-178`; no CANCELLED
   policy snapshot, no cancellation credit, no LIVE booking-cancel refund recovery
   operation) and is never auto-applied: an operator executes it with
   `--apply --apply-action <key>` (#1491). Rows flattened by the old defect are
@@ -5121,11 +5122,10 @@ One live answer per Stripe dashboard refund. Never by time and amount.
 **Related: `INV-PAY-106`**, **`INV-PAY-135`**, **`INV-PAY-150`**.
 
 - **A capacity race's cancel decides its own capture only** (ALP-1051).
-  The race's `CANCELLED` snapshot names the intent it refunded
-  (`paymentIntentId`); `classifyCaptureOnCancelledBooking` reads that
-  decision for that capture alone (`capacityRaceDecidedIntentId`). Another
-  capture, such as a saved-card charge written captured before its settle,
-  is a late capture, never "settled by cancellation". A pre-ALP-1051
+  Its snapshot names the refunded intent (`paymentIntentId`);
+  `isCaptureDecidedByCancellation` reads it for that capture alone, for the
+  webhook and the Xero repair's late-capture finding (ALP-1053). Any other
+  capture, such as a saved-card charge, is a late capture. A pre-ALP-1051
   snapshot names no intent and decides the whole booking.
 - **A late capture's automatic refund leaves cash another refund owes.**
   Before either webhook handler sends it (`refundLateCaptureFromOwnCharge`),
@@ -5151,6 +5151,7 @@ One live answer per Stripe dashboard refund. Never by time and amount.
   (`INV-PAY-145`), never paid twice.
 - Pinned by `door-card-refund-attribution-more.realdb.test.ts`,
   `late-capture-held-back-doors.realdb.test.ts`,
-  `cancellation-settled-money.test.ts`, `late-capture-free-cash.test.ts`,
+  `cancellation-settled-money.test.ts`, `xero-booking-repair.test.ts`,
+  `late-capture-free-cash.test.ts`,
   `late-capture-refund-hold.test.ts` and
   `late-capture-own-charge-refund-dispute.test.ts`.
