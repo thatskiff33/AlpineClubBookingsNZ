@@ -12,7 +12,8 @@
  * member-money journal (`C1_source_cap`) and its row is left owed for good, a
  * stored plan never being re-planned (`INV-PAY-145`). These doors read it
  * here, so none can pass half the input: a refund appeal's approval, a
- * cancellation and its preview, a booking edit, an edit financial review and
+ * cancellation and its preview, a booking edit and (ALP-1056) its account
+ * credit's allocation, an edit financial review and
  * the runner's first plan for a row saved without one; and the payment of a
  * cancellation's shortfall part (`INV-PAY-129`), so it takes none of the cash
  * the plan that raised it left alone.

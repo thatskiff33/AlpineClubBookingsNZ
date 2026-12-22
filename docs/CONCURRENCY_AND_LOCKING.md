@@ -9373,6 +9373,29 @@ make it quote less. Proven by
 `door-card-refund-attribution-more.realdb.test.ts` and the route's
 `card-refund-shortfall.test.ts`.
 
+**An edit's account credit is allocated past the same hold-back (ALP-1056).**
+`createBookingModificationCredit`, handed a payment, reads `readCardPlanHeldBack`
+after it takes the Payment row and hands its per-charge map to
+`applyLocalRefundAllocation` (`INV-PAY-150`), as the cancel's credit branch does,
+so a credit never takes a charge's headroom an open card refund row still owes
+(`INV-PAY-145`). Its four callers all hold `lock(1)`, which the read asserts:
+the date-change, guest-removal and batch doors (`lock(1)`, the lodge key, the
+roster-date and member-night keys, the owner's credit key) and the
+`EDIT_FINANCIAL_REVIEW` completion's account-credit route
+(`resolveManualRefundTask`: `lock(1)`, the booking row, the owner's credit key).
+The writer re-enters the member key, then takes the Payment row, then reads:
+global, lodge, member, Payment row (`INV-LOCK-002`). The doors' credit is written
+before their own card refund row (`reserveModificationRefundDebts`), so the edit
+never holds back its own refund. A review credit larger than the cash past the
+hold-back is refused and rolls back, the task left OPEN; its refusal re-reads the
+hold-back in the same transaction, under the locks the writer took
+(`accountCreditWriteRefusal`), to name the refund holding the cash. A door's
+credit can likewise be refused inside the late-capture reservation window
+(ALP-1054: the reservation lands after the door sized its credit), and the edit
+rolls back with nothing written. No new key, order,
+participant or provider call (`INV-LOCK-003`: no site to register). Proven by
+`member-credit.test.ts` and `edit-credit-card-plan-hold-back.realdb.test.ts`.
+
 A cancellation hand-back's completion holds `lock(1)`,
 then the booking row, then the Payment row (#4516 M4d), so its cash posts
 against the owner. A card shortfall part to check's dismissal, and a disputed
