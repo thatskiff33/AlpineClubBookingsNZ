@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { readCardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { isRefundReservationOpen } from "@/lib/member-money";
 import { lockPaymentForRefundedTotal, planCardRefundFromLedger, type RefundAllocationSlice } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
 
@@ -40,15 +41,17 @@ export function lateCaptureAmountFitsFreeCash(
  * refuses whichever arrives second. The send stays outside this transaction, as every late-capture refund's does.
  * The read sees rows committed before it; a row another door commits after it is stopped by the journal's
  * reservation of the slice or, failing that, by Stripe's cap on the charge - never paid twice.
- * A replay (`attemptKey` already holds an unreleased reservation: an earlier attempt claimed this slice and may have
- * been answered by Stripe) is not re-checked, so it re-sends under the same key and finishes the earlier refund.
+ * A replay (`attemptKey`, the slice's Stripe key, already holds an open reservation: `isRefundReservationOpen`, an
+ * earlier attempt claimed this slice and may have been answered by Stripe) is not re-checked, so it re-sends under
+ * the same key and finishes the earlier refund. The limit: a booking outside the refund journal's population makes no
+ * reservation, so its redelivery after a lost Stripe answer is checked like a first attempt and, once another row owes
+ * on the charge, held for a treasurer rather than re-sent; Stripe's cap on the charge means nothing is paid twice.
  */
 export async function lateCaptureSliceFitsFreeCash(paymentId: string, slice: RefundAllocationSlice, attemptKey: string): Promise<boolean> {
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     await lockPaymentForRefundedTotal(tx, paymentId);
-    const claimed = await tx.memberMoneyRefundReservation.findFirst({ where: { attemptKey, release: null }, select: { id: true } });
-    if (claimed) return true;
+    if (await isRefundReservationOpen(tx, attemptKey)) return true;
     const charge = await tx.paymentTransaction.findUniqueOrThrow({ where: { id: slice.paymentTransactionId }, select: LATE_CAPTURE_CHARGE_SELECT });
     const heldBack = await readCardPlanHeldBack(tx, paymentId);
     return lateCaptureAmountFitsFreeCash(charge, slice.amountCents, heldBack.byTransaction);

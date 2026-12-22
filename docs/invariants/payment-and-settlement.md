@@ -5137,6 +5137,13 @@ One live answer per Stripe dashboard refund. Never by time and amount.
   (`owedToAnotherRefundAutomaticRefund`), never redelivered.
 - The read takes `lock(1)`, then the Payment row, and writes nothing. No new
   advisory key; the Stripe call stays outside it.
+- **A redelivery finishes its first send.** Where the slice's Stripe key holds
+  an open reservation (`isRefundReservationOpen`), the read is skipped and the
+  refund re-sent under that key. Limit: a booking outside the refund journal's
+  population has no reservation, so its redelivery after a lost Stripe answer
+  is held for a treasurer once another row owes on the charge, never re-sent;
+  Stripe's charge cap means nothing is paid twice.
 - Pinned by `door-card-refund-attribution-more.realdb.test.ts`,
-  `cancellation-settled-money.test.ts` and
+  `cancellation-settled-money.test.ts`, `late-capture-free-cash.test.ts`,
+  `late-capture-refund-hold.test.ts` and
   `late-capture-own-charge-refund-dispute.test.ts`.
