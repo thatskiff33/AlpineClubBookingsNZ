@@ -70,11 +70,6 @@ export const pending: Record<string, readonly string[]> = {
   "src/components/admin/maintenance/maintenance-queue-section.tsx": [
     "raw: typeof data.error === \"string\" ? data.error : \"That change was refused.\"",
   ],
-  "src/components/admin/rooms-beds-manager.tsx": [
-    "status: response.status === 403",
-    "generic: apiErrorMessageFromResponse(response, \"Request failed\")",
-    "generic: apiErrorMessageFromResponse(response, \"Failed to delete room\")",
-  ],
   // Membership
   "src/app/(admin)/admin/membership/committee/page.tsx": [
     "generic: apiErrorMessageFromBody(rolesBody, \"Failed to load committee roles\")",
