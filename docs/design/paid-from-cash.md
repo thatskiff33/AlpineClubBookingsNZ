@@ -281,6 +281,14 @@ money and needs no rows; it reads `covered` through §2.2.
   legitimate absence of child capture rows exempts it only from ordinary
   row-to-mirror reconciliation, not from the unknown-evidence rules (§2.5).
 - A bank receipt recorded from cash is taken at the cash Xero showed.
+- A booking with no payment row holds no cash, so only applied credit covers
+  it. That shape is never a paid booking (ALP-1039): every write that makes a
+  booking `PAID` writes or holds its payment row in the same function, a $0
+  or fully credit-covered one as a $0 `SUCCEEDED` row, and `COMPLETED` is
+  reached only from `PAID`. The sale-status census
+  (`booking-sale-status-writer-census.test.ts`) pins each writer to its row,
+  so an `owes` with no row is an unpaid status's. Seeds under `prisma/` are
+  fixtures and are not held to it.
 
 ## 3. Inventory
 

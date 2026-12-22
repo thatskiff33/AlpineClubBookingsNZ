@@ -4495,7 +4495,7 @@ window), **`INV-LOCK-001`** to **`INV-LOCK-003`**.
   Collected's cash half (`getNetCollectedCashParts`): captured cash less
   recorded refunds, open hand-backs, card refunds not yet paid and late
   captures, each capped. A refund owed leaves the open operand in the snapshot
-  its paid form lands, so it comes off once. A superseded capture being sent
+  its paid form lands: it comes off once. A superseded capture being sent
   back is never cover: until its refund row exists its in-flight cancel row
   owns it (`supersededCaptureHeldBack`).
 - **Evidence.** The payment counts only where its captured
@@ -4505,20 +4505,21 @@ window), **`INV-LOCK-001`** to **`INV-LOCK-003`**.
   included), a booking not live and an organiser share the frozen settlement
   cannot prove answer `unknown`, which no caller turns into paid, unpaid, zero
   due or a personal demand.
-- **Group children.** An organiser-settled child never counts the parent's
-  cash; its share counts only where `planGroupChildLines` proves it. A joiner
-  the organiser pays for, and a bank-paid child's later rise, are
+- **Group children.** An organiser-settled child counts only the share
+  `planGroupChildLines` proves, never the parent's cash. A joiner the
+  organiser pays for, and a bank-paid child's later rise, are
   `organiser_pays`: the member is never asked.
 - It writes nothing, takes no lock, calls no provider and reads through the
   caller's client, in one `withReadOnlySnapshot` with what it is shown
-  beside. It never reads the ledger balance or `readBookingAmountOwed`
-  (unchanged). Ledger M11 (#4523) extends this reader; nothing adds a second.
+  beside, never the ledger balance or `readBookingAmountOwed`. M11 (#4523)
+  extends it; nothing adds a second.
 - Callers: `INV-EXCEPT-031`'s email, the booking narrative (`INV-PAY-177`).
   Status-deciding surfaces:
   [`paid-from-cash.md`](../design/paid-from-cash.md).
 - Proven by `booking-cash-evidence.test.ts`, its `.realdb` twin,
   `booking-exception-approved-interleaving.test.ts` and
-  `amount-owed-one-home.test.ts`.
+  `amount-owed-one-home.test.ts`; every `PAID` booking's Payment row, by
+  `booking-sale-status-writer-census.test.ts`.
 
 ## INV-PAY-160
 
