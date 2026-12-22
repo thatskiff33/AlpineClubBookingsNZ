@@ -1879,6 +1879,13 @@ key, never re-noting the completed slices. Tiered cancels that
 deliberately retained a policy penalty produce no finding at all — their
 books are correct.
 
+Before it sends anything, the confirmed refund asks of each slice whether
+another open card refund (an appeal's, an edit's) still owes part of that
+capture's charge (ALP-1052, `INV-PAY-178`). If one does, nothing is refunded
+and the action reports `failed`, saying so: the refund would ask Stripe for the
+same money twice. Run it again once that refund has gone out or been closed,
+or settle the capture by hand.
+
 A late capture a treasurer-approval task owns is never offered for refund
 (#3639). One the treasurer **kept** (the task was closed without refunding) is
 recorded in Xero by the app (#3635, `INV-PAY-110`; a change payment on a

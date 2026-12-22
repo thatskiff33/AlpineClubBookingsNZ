@@ -14,9 +14,9 @@ import { NOTE_ALLOCATION_ROLE } from "@/lib/xero-note-allocation-link-roles";
 import { type SupplementaryInvoiceChargeKind } from "./xero-booking-repair-payments";
 import { releaseRepairedSupplementaryInvoiceIfAlreadyPaid } from "./xero-booking-repair-supplementary-release";
 import type { BookingXeroRepairAction, BookingXeroRepairBookingSummary, BookingXeroRepairPassReport, XeroBookingRepairActionStatus } from "./xero-booking-repair-types";
-import { LATE_CAPTURE_REPAIR_REFUND_METADATA_REASON } from "@/lib/payment-recovery-keys";
+import { LATE_CAPTURE_REPAIR_REFUND_METADATA_REASON, refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
 import type { RepairDependencies } from "./xero-booking-repair-deps";
-import { describeRefusedRepairedLateCaptureRefund, describeRepairedLateCaptureRefund, madeRepairRefunds } from "@/lib/late-capture-repair-result-message";
+import { describeRefusedRepairedLateCaptureRefund, describeRepairedLateCaptureRefund, LATE_CAPTURE_REPAIR_OWED_TO_ANOTHER_REFUND_MESSAGE, madeRepairRefunds } from "@/lib/late-capture-repair-result-message";
 import { createCountMap } from "./xero-booking-repair-utils";
 import { applyAdditionalCaptureReceiptAction, applyKeptChangeCaptureRecordAction } from "./xero-booking-repair-additional-capture";
 import { applyPaidAnotherWayCloseReceiptAction } from "./xero-booking-repair-paid-another-way";
@@ -300,6 +300,17 @@ async function applyLateCaptureRefundRepair(
   const recorded = allocation
     ? await deps.prisma.paymentRefund.findMany({ where: { paymentId }, select: { paymentTransactionId: true, amountCents: true, status: true } })
     : [];
+  const slices = allocation?.map((slice) => sliceAfterRecordedRefusals(slice, recorded));
+  const idempotencyKeyPrefix = `late_cancel_refund_repair_${bookingId}`;
+  // ALP-1052 (`INV-PAY-178`): the webhooks' read, under lock(1) then the Payment row, before anything is sent. A slice over
+  // cash another open card refund row owes on its capture's charge asks for that money twice: nothing goes, and a person decides.
+  for (const slice of slices ?? []) {
+    if (slice.amountCents > 0 && !(await deps.lateCaptureSliceFitsFreeCash(paymentId, slice, refundSliceStripeIdempotencyKey(idempotencyKeyPrefix, slice)))) {
+      action.status = "failed";
+      action.resultMessage = LATE_CAPTURE_REPAIR_OWED_TO_ANOTHER_REFUND_MESSAGE;
+      return;
+    }
+  }
   let refundResult: Awaited<
     ReturnType<typeof deps.refundPaymentTransactions>
   >;
@@ -308,13 +319,13 @@ async function applyLateCaptureRefundRepair(
       format,
       paymentId,
       amountCents: refundAmountCents,
-      allocation: allocation?.map((slice) => sliceAfterRecordedRefusals(slice, recorded)),
+      allocation: slices,
       reason: "requested_by_customer",
       metadata: {
         bookingId,
         reason: LATE_CAPTURE_REPAIR_REFUND_METADATA_REASON,
       },
-      idempotencyKeyPrefix: `late_cancel_refund_repair_${bookingId}`,
+      idempotencyKeyPrefix,
       // #4516 (M4c): each slice returns its own capture (plan section 5, the runner's map); its R05 posts on reserving.
       obligation: (slice) => ({ scope: "capture-return", id: slice.paymentIntentId, ensureFaceCents: slice.amountCents }),
     });

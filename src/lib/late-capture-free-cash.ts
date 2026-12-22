@@ -22,7 +22,8 @@ export const LATE_CAPTURE_CHARGE_SELECT = {
 /**
  * ALP-1047 / ALP-1051 (`INV-PAY-150`, `INV-PAY-178`, `INV-SSOT`): the one rule for whether `amountCents` fits in what a
  * late capture's own charge has FREE past `heldBackByTransaction` (`readCardPlanHeldBack`), as the card planner
- * (`planCardRefundFromLedger`) plans it. The webhook's automatic refund and the treasurer's approval both ask it.
+ * (`planCardRefundFromLedger`) plans it. The webhooks' automatic refund, the Xero repair's (ALP-1052) and the
+ * treasurer's approval all ask it.
  */
 export function lateCaptureAmountFitsFreeCash(
   charge: Parameters<typeof planCardRefundFromLedger>[0][number],

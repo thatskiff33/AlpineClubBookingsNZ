@@ -5129,16 +5129,16 @@ One live answer per Stripe dashboard refund. Never by time and amount.
   race snapshot written before ALP-1051 names no intent and still decides
   the whole booking.
 - **A late capture's automatic refund leaves cash another refund owes.**
-  Before either webhook handler sends it (the change payment's through the
-  primary's `refundLateCaptureFromOwnCharge` since ALP-1052),
-  `lateCaptureSliceFitsFreeCash` plans
-  the slice on the capture's own charge past what other open card refund
+  Before either webhook handler sends it (`refundLateCaptureFromOwnCharge`),
+  `lateCaptureSliceFitsFreeCash` plans the slice on the capture's own charge past what other open card refund
   rows and live superseded refunds still owe there (`readCardPlanHeldBack`,
   `planCardRefundFromLedger`). If it does not fit, nothing is sent and the
   capture is held for a treasurer whatever the club's setting
   (`owedToAnotherRefundAutomaticRefund`), never redelivered.
+- **So does the Xero repair's** (ALP-1052), for each slice before any is
+  sent; if one does not fit, nothing is sent and the action fails.
 - The read takes `lock(1)`, then the Payment row, and writes nothing. No new
-  advisory key; the Stripe call stays outside it.
+  advisory key; the Stripe call stays outside it. No caller holds a lock.
 - **A redelivery finishes its first send.** Where the slice's Stripe key holds
   an open reservation (`isRefundReservationOpen`), the read is skipped and the
   refund re-sent under that key. Limit: a slice the journal does not reserve

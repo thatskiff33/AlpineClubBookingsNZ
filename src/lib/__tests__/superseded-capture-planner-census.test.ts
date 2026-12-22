@@ -62,10 +62,6 @@ type NamedSliceDoor = { file: string; fn: string } & (
   | { readsOwedCash: false; sendsPlanOf: { file: string; fn: string } }
   | { readsOwedCash: false; reason: string }
 );
-/** ALP-1051 and ALP-1052 check both webhook handlers' automatic refund (`INV-PAY-178`); the repair's is not checked yet. */
-const WEBHOOK_LATE_CAPTURE_NOT_CHECKED =
-  "ALP-1051 and ALP-1052 (`INV-PAY-178`) check both webhook handlers' automatic refund of a late capture against the cash other open card " +
-  "refund rows owe on its charge (`lateCaptureSliceFitsFreeCash`); this late-capture refund is not checked yet";
 /**
  * ALP-1051: a function that reads the card plan's hold-back on its caller's behalf, so a door calling it reads owed cash.
  * Each is checked below to read the hold-back itself (`CARD_PLAN_HELD_BACK_READERS`), so the claim follows the call.
@@ -104,12 +100,8 @@ const NAMED_SLICE_DOORS: NamedSliceDoor[] = [
   },
   // ALP-1052: both webhook handlers send a late capture's automatic refund through this one function.
   { file: "src/lib/late-capture-own-charge-refund.ts", fn: "refundLateCaptureFromOwnCharge", readsOwedCash: true },
-  {
-    file: "src/lib/xero-booking-repair-passes.ts",
-    fn: "applyLateCaptureRefundRepair",
-    readsOwedCash: false,
-    reason: `the Xero repair's late-capture refund, pinned by its classifier to captures no treasurer task owns. ${WEBHOOK_LATE_CAPTURE_NOT_CHECKED}`,
-  },
+  // ALP-1052 (`INV-PAY-178`): the Xero repair's late-capture refund asks the webhooks' rule of each slice before it sends.
+  { file: "src/lib/xero-booking-repair-passes.ts", fn: "applyLateCaptureRefundRepair", readsOwedCash: true },
 ];
 
 /** The innermost top-level function, in comment-stripped source, that a match at `index` sits in. */
