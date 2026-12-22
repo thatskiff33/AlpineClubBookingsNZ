@@ -19,8 +19,9 @@ import { stripeDisputeLateWinReopenKey } from "@/lib/stripe-dispute-keys";
 import { recordManualRefundTaskReopenAudit } from "@/lib/manual-refund-task-reopen-audit";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
+import { isBankRefundVoidFollowUpTask } from "@/lib/bank-refund-void-follow-up-key";
 import { bankTransferRefundPayee } from "@/lib/group-organiser-paid";
-import { editRefundHandBackReopenAfterCancelMessage } from "@/lib/manual-refund-task-copy";
+import { bankRefundVoidFollowUpReopenAfterCancelMessage, editRefundHandBackReopenAfterCancelMessage } from "@/lib/manual-refund-task-copy";
 import {
   MANUAL_PAYMENT_NOTE_MAX,
   normaliseManualPaymentNote,
@@ -430,10 +431,15 @@ async function reopenInTransaction(
   // dispute allows (#4516, owner decision 18 Nov 2026): the cancel counted the
   // task as going back, so putting it back restores what the cancel assumed.
   // An older dismissal with no recorded status cannot be told either way: refused, for a person to check.
-  if (isEditRefundHandBackTask(task) && task.booking.status === BookingStatus.CANCELLED) {
+  // ALP-1055: a bank refund to re-confirm (`INV-ADDPAY-042`) too. The cancel sized its refund without it, and a
+  // hand-settled cancel's own hand-back moves no refunded total until paid, so the cash cap below cannot see it.
+  const voidFollowUp = isBankRefundVoidFollowUpTask(task);
+  if ((voidFollowUp || isEditRefundHandBackTask(task)) && task.booking.status === BookingStatus.CANCELLED) {
     const dismissal = await dismissalAgainstCancellation(tx, task);
     if (dismissal === "status-unrecorded") throw new ManualBookingPaymentError(REOPEN_DISMISSAL_STATUS_UNRECORDED_MESSAGE, 409);
-    if (dismissal === "counted") throw new ReopenCountedByCancellationError(editRefundHandBackReopenAfterCancelMessage(task.booking)); // #3949
+    if (dismissal === "counted") {
+      throw new ReopenCountedByCancellationError((voidFollowUp ? bankRefundVoidFollowUpReopenAfterCancelMessage : editRefundHandBackReopenAfterCancelMessage)(task.booking)); // #3949
+    }
   }
   // #3827 (`INV-PAY-117`, `INV-PAY-118`): never promise back more cash than the payment still has free.
   const forLess = reopenForLess(task, await reopenCashCeiling(tx, task), reopenBy);
@@ -590,7 +596,7 @@ const CANCELLATION_EVENT_WHERE = [
 ] satisfies Prisma.BookingEventWhereInput[];
 
 /**
- * #5197: whether this edit hand-back was dismissed AFTER its booking's latest cancellation. The after-cancel
+ * #5197: whether this edit hand-back (ALP-1055: or bank refund to re-confirm) was dismissed AFTER its booking's latest cancellation. The after-cancel
  * dismissal refusal (`INV-PAY-117`) lets only a lost dispute through (#4516, owner decision 18 Nov 2026), and then the
  * cancellation counted the task as going back (`after-cancel`). Two records, both required, each failing towards a
  * refusal:

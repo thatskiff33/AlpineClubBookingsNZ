@@ -345,6 +345,17 @@ export function editRefundHandBackReopenAfterCancelMessage(booking: PayeeBooking
 }
 
 /**
+ * ALP-1055 (`INV-PAY-117`, `INV-ADDPAY-042`): the same reopen refusal for a bank refund to re-confirm after its note's
+ * void, dismissed before its booking's cancellation, which sized its refund without it.
+ */
+export function bankRefundVoidFollowUpReopenAfterCancelMessage(booking: PayeeBooking): string {
+  const [whose, payee] = bankTransferRefundPayee(booking) === "organiser"
+    ? ["This group booking has been cancelled since this bank refund to re-confirm was dismissed, and the cancellation's refund to the group organiser", "the organiser"]
+    : ["This booking has been cancelled since this bank refund to re-confirm was dismissed, and the cancellation's refund", "the member"];
+  return `${whose} was worked out without it. Putting it back on the queue would promise ${payee} money the cancellation already accounted for. If more is owed, raise it against the cancelled booking, for example as a refund appeal.`;
+}
+
+/**
  * #5355 (owner decisions, 14 and 15 Nov 2026 on #4516): what the alert emails say about dismissing a real bank or
  * cash hand-back, whose Dismiss asks why (`HAND_BACK_DISMISS_REASONS`) and records each answer as what it is.
  */
