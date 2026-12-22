@@ -123,20 +123,6 @@ export const pending: Record<string, readonly string[]> = {
     "status: response.status === 403",
     "reason: new Error(ADMIN_FORBIDDEN_SAVE_REASON)",
   ],
-  "src/app/(admin)/admin/lodge-ops/work-parties/_components/event-bookings.tsx": [
-    "generic: apiRefusalFromResponse(res, DETAIL_FALLBACK)",
-  ],
-  "src/app/(admin)/admin/lodge-ops/work-parties/page.tsx": [
-    "generic: apiRefusalFromResponse(res, fallback)",
-    "status: res.status === 403",
-    "reason: setError(ADMIN_FORBIDDEN_SAVE_REASON)",
-    "status: res.status === 403",
-    "reason: setError(ADMIN_FORBIDDEN_SAVE_REASON)",
-    "status: res.status === 403",
-    "reason: setError(ADMIN_FORBIDDEN_SAVE_REASON)",
-    "status: res.status === 403",
-    "reason: setError(ADMIN_FORBIDDEN_SAVE_REASON)",
-  ],
   "src/components/admin/lodge-capacity-card.tsx": [
     "status: response.status === 403",
     "status: response.status === 403",

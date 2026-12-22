@@ -20,7 +20,13 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { htmlErrorPage, itShowsEveryRefusal } from "@/lib/__tests__/support/failed-write-cases";
+import {
+  htmlErrorPage,
+  itKeepsAWordedForbiddenLoad,
+  itShowsEveryRefusal,
+  itWordsABareForbiddenLoad,
+  itWordsA403Save,
+} from "@/lib/__tests__/support/failed-write-cases";
 
 vi.mock("@/hooks/use-admin-area-edit-access", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/hooks/use-admin-area-edit-access")),
@@ -126,6 +132,16 @@ describe("Work parties: a failed list load says why", () => {
     fallback: "Failed to load work party events",
   });
 
+  const submitLoad = async (answer: Answer) => {
+    stubFetch((url, method) => url === LIST && method === "GET", answer);
+    render(<AdminWorkPartiesPage />);
+  };
+  itKeepsAWordedForbiddenLoad({ submit: submitLoad });
+  itWordsABareForbiddenLoad({
+    submit: submitLoad,
+    viewForbidden: "Your admin role cannot view work party events. Lodge view access is required. Refresh the page to see the latest permissions.",
+  });
+
   it("lists the events when the load succeeds", async () => {
     stubFetch(() => false, () => Response.json({}));
     render(<AdminWorkPartiesPage />);
@@ -135,6 +151,7 @@ describe("Work parties: a failed list load says why", () => {
 
 describe("Work parties: a refused save says why", () => {
   itShowsEveryRefusal({ submit: async (answer) => void (await saveEdit(answer)), fallback: "Failed to save work party event" });
+  itWordsA403Save({ submit: async (answer) => void (await saveEdit(answer)) });
 
   it("keeps the permission sentence for a 403", async () => {
     await saveEdit(() => Response.json({ error: "Forbidden" }, { status: 403 }));
@@ -150,6 +167,7 @@ describe("Work parties: a refused save says why", () => {
 
 describe("Work parties: a refused active toggle says why", () => {
   itShowsEveryRefusal({ submit: async (answer) => void (await toggle(answer)), fallback: "Failed to update work party event" });
+  itWordsA403Save({ submit: async (answer) => void (await toggle(answer)) });
 
   it("keeps the permission sentence for a 403", async () => {
     await toggle(() => Response.json({ error: "Forbidden" }, { status: 403 }));
@@ -162,8 +180,25 @@ describe("Work parties: a refused active toggle says why", () => {
   });
 });
 
+async function addToCalendar(answer: Answer) {
+  events = [{ ...BEE, canAddToCalendar: true } as (typeof events)[number]];
+  stubFetch((url, method) => url === `${LIST}/wp-1/calendar` && method === "POST", answer);
+  render(<AdminWorkPartiesPage />);
+  fireEvent.click(await screen.findByRole("button", { name: "Add to calendar" }));
+}
+
+describe("Work parties: a refused add to calendar says why", () => {
+  itShowsEveryRefusal({ submit: addToCalendar, fallback: "Failed to add the work party to the calendar" });
+  itWordsA403Save({ submit: addToCalendar });
+});
+
 describe("Work parties: a failed attending-bookings read says why", () => {
   itShowsEveryRefusal({ submit: async (answer) => void (await showBookings(answer)), fallback: "Failed to load attending bookings" });
+  itKeepsAWordedForbiddenLoad({ submit: async (answer) => void (await showBookings(answer)) });
+  itWordsABareForbiddenLoad({
+    submit: async (answer) => void (await showBookings(answer)),
+    viewForbidden: "Your admin role cannot view attending bookings. Lodge view access is required. Refresh the page to see the latest permissions.",
+  });
 
   it("says why inside the event's card, not in the page banner, and stops loading", async () => {
     await showBookings(() => htmlErrorPage(502));
