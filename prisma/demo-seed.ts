@@ -521,7 +521,7 @@ async function main() {
   ) {
     const nights = nightsBetween(checkIn, checkOut).length;
     const total = NIGHTLY * nights;
-    return createDemoBooking(prisma, {
+    const booking = await createDemoBooking(prisma, {
       memberId: member.id,
       status,
       totalPriceCents: total,
@@ -529,6 +529,19 @@ async function main() {
       ...over,
       ...seededBookingDates(checkIn, checkOut),
     });
+    // ALP-1057: a PAID booking always carries a SUCCEEDED Payment of its full
+    // worth, as every production writer leaves it (ALP-1039). Without it the
+    // cash-cover reader (INV-PAY-159) answers "owes" on the demo site.
+    if (status === "PAID") {
+      await createDemoPrimaryPayment(prisma, {
+        bookingId: booking.id,
+        amountCents: booking.finalPriceCents,
+        source: "STRIPE",
+        status: "SUCCEEDED",
+        stripePaymentIntentId: `pi_demo_paid_${booking.id}`,
+      });
+    }
+    return booking;
   }
 
   // 1. DRAFT (past, expiry already passed)
