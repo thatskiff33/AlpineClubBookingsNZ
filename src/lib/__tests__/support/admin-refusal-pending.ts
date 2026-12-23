@@ -12,11 +12,6 @@
  */
 export const pending: Record<string, readonly string[]> = {
   // Membership
-  "src/app/(admin)/admin/membership/members/[id]/_components/member-committee-assignments-card.tsx": [
-    "generic: apiErrorMessageFromBody(body, \"Failed to load committee roles\")",
-    "generic: apiErrorMessageFromBody(body, \"Failed to save committee assignment\")",
-    "generic: apiErrorMessageFromBody(body, \"Failed to remove committee assignment\")",
-  ],
   "src/app/(admin)/admin/membership/members/[id]/_components/member-lodge-access-card.tsx": [
     "generic: apiRefusalFromResponse(res, LOAD_FALLBACK)",
     "generic: apiRefusalFromResponse(res, SAVE_FALLBACK)",
