@@ -12,11 +12,6 @@
  */
 export const pending: Record<string, readonly string[]> = {
   // Membership
-  "src/app/(admin)/admin/membership/members/[id]/_hooks/use-member-credits.ts": [
-    "generic: apiErrorMessageFromBody(data, \"Failed to save adjustment\")",
-    "generic: apiRefusalFromResponse(res, \"Failed to review adjustment\")",
-    "generic: apiRefusalFromResponse(res, \"Failed to cancel Xero correction\")",
-  ],
   "src/app/(admin)/admin/membership/members/[id]/_hooks/use-member-delete.ts": [
     "raw: data.error || \"Failed to create delete request\"",
     "raw: data.error || \"Failed to review delete request\"",

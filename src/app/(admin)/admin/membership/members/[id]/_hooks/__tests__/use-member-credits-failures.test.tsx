@@ -11,7 +11,7 @@
 
 import { cleanup, fireEvent, render, screen } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { itShowsEveryRefusal } from "@/lib/__tests__/support/failed-write-cases";
+import { itShowsEveryRefusal, itWordsA403Save } from "@/lib/__tests__/support/failed-write-cases";
 
 vi.mock("sonner", async () => (await import("@/lib/__tests__/support/toast-to-document")).sonnerToDocument);
 
@@ -104,6 +104,14 @@ describe("member credit adjustments", () => {
       },
     });
 
+    // #5347: a worded 403 keeps its sentence; a bare one shows the shared reason.
+    itWordsA403Save({
+      submit: async (answer) => {
+        installFetch({ submit: answer });
+        submitADebit();
+      },
+    });
+
     it("reloads the credits after a submitted adjustment", async () => {
       const fetchMock = installFetch({});
       submitADebit();
@@ -116,6 +124,14 @@ describe("member credit adjustments", () => {
   describe("cancelling a reserved Xero correction", () => {
     itShowsEveryRefusal({
       fallback: "Failed to cancel Xero correction",
+      submit: async (answer) => {
+        installFetch({ submit: answer });
+        render(<Harness />);
+        fireEvent.click(screen.getByRole("button", { name: "Cancel correction" }));
+      },
+    });
+
+    itWordsA403Save({
       submit: async (answer) => {
         installFetch({ submit: answer });
         render(<Harness />);
@@ -136,6 +152,13 @@ describe("member credit adjustments", () => {
   describe("reviewing an adjustment request", () => {
     itShowsEveryRefusal({
       fallback: "Failed to review adjustment",
+      submit: async (answer) => {
+        installFetch({ review: answer });
+        approveTheRequest();
+      },
+    });
+
+    itWordsA403Save({
       submit: async (answer) => {
         installFetch({ review: answer });
         approveTheRequest();

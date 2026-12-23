@@ -3,13 +3,12 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useClubFormat } from "@/components/club-format-provider";
+import { readApiObjectOrEmpty } from "@/lib/api-error-message";
 import {
-  ApiRefusalError,
-  apiErrorMessageFromBody,
-  apiRefusalFromResponse,
-  refusalMessageOr,
-  readApiObjectOrEmpty,
-} from "@/lib/api-error-message";
+  saveErrorMessage,
+  saveRefusalFromBody,
+  saveRefusalFromResponse,
+} from "@/hooks/use-section-edit-state";
 import { OWN_MONEY_RECEIPT_ACCOUNT_REQUIRED_MESSAGE, type AdminCreditGrantAccount, type OwnMoneyReceiptAccount, type OwnMoneyDocumentNotice, type OwnMoneyGrantConfirmation } from "@/lib/admin-credit-grant-account";
 import { invalidAmountMessage } from "@/lib/amount-field-copy";
 import { parseSignedDecimalDollarsToCents } from "@/lib/money-input";
@@ -122,7 +121,7 @@ export function useMemberCredits(id: string) {
       });
       const data = await readApiObjectOrEmpty(res);
       if (!res.ok) {
-        throw new ApiRefusalError(apiErrorMessageFromBody(data, "Failed to save adjustment"));
+        throw saveRefusalFromBody(res.status, data, "Failed to save adjustment");
       }
       setShowAdjustmentForm(false);
       setAdjustmentAmount("");
@@ -131,9 +130,7 @@ export function useMemberCredits(id: string) {
       toast.success((typeof data.message === "string" && data.message) || "Credit adjustment submitted for approval");
       await fetchCredits();
     } catch (err) {
-      setAdjustmentError(
-        refusalMessageOr(err, "Failed to save adjustment"),
-      );
+      setAdjustmentError(saveErrorMessage(err, "Failed to save adjustment"));
     } finally {
       setAdjustmentSaving(false);
     }
@@ -161,16 +158,14 @@ export function useMemberCredits(id: string) {
         body: JSON.stringify({ decision, ...(decision === "APPROVE" && ownMoneyConfirmation ? { ownMoneyConfirmation } : {}) }),
       });
       if (!res.ok) {
-        throw await apiRefusalFromResponse(res, "Failed to review adjustment");
+        throw await saveRefusalFromResponse(res, "Failed to review adjustment");
       }
 
       const data = await res.json();
       toast.success(data.message || "Adjustment reviewed");
       await fetchCredits();
     } catch (err) {
-      setAdjustmentError(
-        refusalMessageOr(err, "Failed to review adjustment"),
-      );
+      setAdjustmentError(saveErrorMessage(err, "Failed to review adjustment"));
     } finally {
       setReviewingAdjustmentId(null);
     }
@@ -181,11 +176,11 @@ export function useMemberCredits(id: string) {
     setAdjustmentError("");
     try {
       const res = await fetch(`/api/admin/members/${id}/credits/corrections/${correctionId}`, { method: "POST" });
-      if (!res.ok) throw await apiRefusalFromResponse(res, "Failed to cancel Xero correction");
+      if (!res.ok) throw await saveRefusalFromResponse(res, "Failed to cancel Xero correction");
       toast.success("Xero correction cancelled and credit restored");
       await fetchCredits();
     } catch (err) {
-      setAdjustmentError(refusalMessageOr(err, "Failed to cancel Xero correction"));
+      setAdjustmentError(saveErrorMessage(err, "Failed to cancel Xero correction"));
     } finally {
       setCancellingCorrectionId(null);
     }
