@@ -14,7 +14,7 @@ import {
   CARD_SHORTFALL_NOTHING_TO_ALLOCATE_MESSAGE,
   CARD_SHORTFALL_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE,
 } from "@/lib/cancel-card-refund-shortfall-settle";
-import { settlementWriteRefusal } from "@/lib/manual-refund-task-settlement-refusal";
+import { HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE, settlementWriteRefusal } from "@/lib/manual-refund-task-settlement-refusal";
 import { RefundAllocationExceedsCapturedError } from "@/lib/payment-transactions";
 import { owedHeldCentsOn } from "@/lib/card-plan-held-back";
 
@@ -33,8 +33,11 @@ describe("a card shortfall part short of cash another open card refund owes", ()
     expect(settlementWriteRefusal(short(), bankPart)).toMatchObject({ message: CARD_SHORTFALL_NOTHING_TO_ALLOCATE_MESSAGE, status: 400 });
   });
 
-  it("never words another hand-back's refusal: only a card shortfall part reads the owed cash", () => {
-    expect(settlementWriteRefusal(short(), { kind: "local-allocation" }, 0, 10_000)).toMatchObject({ status: 400, message: expect.stringContaining("more than was ever captured") });
+  // ALP-1061: every hand-back completed under lock(1) now reads the owed cash too, so its refusal names that refund
+  // in its own words (`HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE`), never the part's wait.
+  it("words another hand-back's refusal as its own, never a card shortfall part's wait", () => {
+    expect(settlementWriteRefusal(short(), { kind: "local-allocation" }, 0, 10_000)).toMatchObject({ status: 409, message: HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE });
+    expect(settlementWriteRefusal(short(), { kind: "local-allocation" }, 0, 0)).toMatchObject({ status: 400, message: expect.stringContaining("more than was ever captured") });
   });
 });
 

@@ -9283,7 +9283,8 @@ own row there and stops if another run has stored its plan. A cancellation's
 shortfall part, marked paid back, reads the same hold-back before its
 allocation (`resolveManualRefundTask`, `INV-PAY-129`), under the `lock(1)` and
 Payment row a cancellation hand-back's completion already takes, so it never
-takes the cash an open row owes. The cancel preview
+takes the cash an open row owes; since ALP-1061 every hand-back completed under
+`lock(1)` reads it too. The cancel preview
 and the edit review's read-only preview take no lock and are advice. ALP-1047
 adds three readers under the same `lock(1)` then Payment row: the capacity
 race's plan (`settleBookingPaymentInTransaction`, on its own capture alone),
@@ -9416,6 +9417,29 @@ credit can likewise be refused inside the late-capture reservation window
 rolls back with nothing written. No new key, order,
 participant or provider call (`INV-LOCK-003`: no site to register). Proven by
 `member-credit.test.ts` and `edit-credit-card-plan-hold-back.realdb.test.ts`.
+
+**Every hand-back marked paid back under `lock(1)` is allocated past the same
+hold-back (ALP-1061).** `resolveManualRefundTask` hands
+`applyLocalRefundAllocation` the full reading (`readHandBackAllocationHeldBack`,
+`INV-PAY-150`) whenever its transaction took `lock(1)` first
+(`resolveManualRefundTask#1`), not only for a card shortfall part: a
+cancellation's own hand-back, an edit's, a refund request's, a group
+organiser's, a bank-refund re-confirmation and an edit review paid by hand. The
+read follows the Payment row the allocation takes, as the shortfall part's
+already did: global, then (where taken) the booking row and the owner's credit
+key, then the Payment row (`INV-LOCK-002`). Since ALP-1048 the cancel sizes
+its hand-back past the cash open card refund rows owe, so its completion now
+allocates past the same cash and never raises a charge's refunded total into a
+refund another door is about to record. A late capture's hand-back (#2700)
+takes no `lock(1)`, so it keeps the superseded hold-back alone
+(`readCardPlanHeldBack` refuses without that lock). That is a limit: its
+allocation can still take cash an open card refund row owes on its payment,
+and that refund is then short of room on its charge and left owed for a person
+(`INV-PAY-145`). A refusal for want of that cash names the other refund (409),
+the task left OPEN. No new key, order, participant or provider
+call (`INV-LOCK-003`: no site to register). Proven by
+`manual-refund-task.test.ts` and
+`cancel-hand-back-card-plan-hold-back.realdb.test.ts`.
 
 A cancellation hand-back's completion holds `lock(1)`,
 then the booking row, then the Payment row (#4516 M4d), so its cash posts

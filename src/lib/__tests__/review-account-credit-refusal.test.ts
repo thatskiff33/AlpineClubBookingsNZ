@@ -19,6 +19,7 @@ vi.mock("@/lib/card-plan-held-back", async (importOriginal) => ({
 import type { CardPlanHeldBack } from "@/lib/card-plan-held-back";
 import {
   accountCreditWriteRefusal,
+  HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE,
   REVIEW_CREDIT_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE,
   settlementWriteRefusal,
   SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE,
@@ -62,11 +63,12 @@ describe("an edit review's account credit refused for want of headroom", () => {
     expect(mockReadCardPlanHeldBack).not.toHaveBeenCalled();
   });
 
-  it("only the account-credit route reads the owed figure, and its refusal asks for less credit, not a wait", () => {
-    expect(settlementWriteRefusal(new RefundAllocationExceedsCapturedError(), { kind: "local-allocation" }, 0, 10_000)).toMatchObject({ status: 400 });
-    // Review (money lens): the other refund sending never frees room, so the refusal asks for a lower credit, never a wait.
+  // ALP-1061: a hand-back's local allocation reads the owed figure too, in its own words, never the credit's.
+  it("the account-credit refusal asks for less credit, not a wait; a hand-back's names the other refund in its own words", () => {
+    expect(settlementWriteRefusal(new RefundAllocationExceedsCapturedError(), { kind: "local-allocation" }, 0, 10_000)).toMatchObject({ status: 409, message: HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE });
+    // Review (money lens): the other refund sending never frees room, so neither refusal is a wait.
     expect(REVIEW_CREDIT_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE).toContain("Lower the credit");
-    expect(REVIEW_CREDIT_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE).not.toMatch(/once that refund has gone through/);
+    for (const message of [REVIEW_CREDIT_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE, HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE]) expect(message).not.toMatch(/once that refund has gone through/);
   });
 });
 
