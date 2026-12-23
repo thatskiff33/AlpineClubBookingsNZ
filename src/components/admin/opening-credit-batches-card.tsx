@@ -22,7 +22,7 @@ import {
 } from "@/components/ui/dialog"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
-import { apiErrorMessageFromResponse } from "@/lib/api-error-message"
+import { saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state"
 import { parseInstant } from "@/lib/club-time"
 import type { OpeningCreditBatchListItem } from "@/lib/opening-credit-batch"
 import { OPENING_CREDIT_REVERSAL_REASON_MAX_LENGTH } from "@/lib/opening-credit-csv"
@@ -88,7 +88,7 @@ export function OpeningCreditBatchesCard({
         body: JSON.stringify({ reason }),
       })
       if (!response.ok) {
-        setDialogError(await apiErrorMessageFromResponse(response, "The batch could not be reversed"))
+        setDialogError(saveErrorMessage(await saveRefusalFromResponse(response, "The batch could not be reversed"), "The batch could not be reversed"))
         return
       }
       toast.success(`Reversed the opening-credit batch of ${formatCents(reversing.totalCents, format)}`)
