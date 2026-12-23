@@ -182,5 +182,15 @@ export function summariseDiagnosticsWithheld(
  * ask for them by name and be refused, which is a worse experience than being
  * told what to do about it.
  */
-export const DIAGNOSTICS_NO_TOOLS_AVAILABLE_NOTICE =
-  "Your admin access does not currently include any area that the diagnostics data tools read, so this answer is based only on the deployed code and the page you are on. Ask a Full Admin if you need data access added.";
+const NO_TOOLS_LEAD =
+  "Your admin access does not currently include any area that the diagnostics data tools read, so this answer is based only on";
+const NO_TOOLS_TAIL = "Ask a Full Admin if you need data access added.";
+
+export const DIAGNOSTICS_NO_TOOLS_AVAILABLE_NOTICE = `${NO_TOOLS_LEAD} the deployed code and the page you are on. ${NO_TOOLS_TAIL}`;
+
+/**
+ * The same sentence for when the deployed code could not be consulted either (ALP-947):
+ * it must not claim an answer rests on code that was never read. Built from the same
+ * parts, so the two cannot drift.
+ */
+export const DIAGNOSTICS_NO_TOOLS_AVAILABLE_NOTICE_WITHOUT_CODE = `${NO_TOOLS_LEAD} the page you are on. ${NO_TOOLS_TAIL}`;

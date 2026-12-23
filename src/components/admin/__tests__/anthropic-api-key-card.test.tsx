@@ -6,6 +6,7 @@
  * reaches the markup, and only a Full Admin is offered a field at all.
  */
 
+import { ANTHROPIC_KEY_REENTRY_CAUSE } from "@/lib/anthropic-key-slots";
 import fs from "node:fs";
 import path from "node:path";
 import { fireEvent, render, screen } from "@/lib/__tests__/support/club-time-render";
@@ -154,8 +155,24 @@ describe.each(SLOTS)("AnthropicApiKeyCard, %s slot", (slot) => {
     );
     expect(screen.getByText("Re-enter required")).toBeTruthy();
     expect(screen.getByRole("alert").textContent).toMatch(/could not be decrypted/);
+    // One wording for the cause, shared with the Diagnostics status item (ALP-947).
+    expect(screen.getByRole("alert").textContent).toContain(ANTHROPIC_KEY_REENTRY_CAUSE);
     expect(container.querySelector("input")).toBeNull();
     expect(screen.queryByText(/needs Full Admin access/)).toBeNull();
+  });
+});
+
+describe("the Diagnostics card's setup sentence (ALP-947)", () => {
+  // Since ALP-944 the read-only database login limits record lookups only; the
+  // verdict and general questions do not wait for it, so the card must not say the
+  // product answers nothing until it is set up.
+  it("does not make the read-only database role a precondition for answering", () => {
+    render(<AnthropicApiKeyCard slot="diagnostics" initialState="saved" keySetAt={null} />);
+    const text = document.body.textContent ?? "";
+    expect(text).not.toMatch(/before it answers anything[^.]*database/i);
+    expect(text).not.toMatch(/database role before it answers/i);
+    expect(text).toContain("a monthly budget above zero before it answers anything");
+    expect(text).toContain("general questions are answered without it");
   });
 });
 

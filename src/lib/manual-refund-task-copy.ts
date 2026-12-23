@@ -408,6 +408,9 @@ export const DISPUTED_HAND_BACK_LOST_NOT_PAYABLE =
 /** The reduce action failed for a reason the server did not name: the route's answer and the screen's fallback. */
 export const DISPUTED_HAND_BACK_REDUCTION_FAILED = "Could not reduce the refund.";
 
+/** Giving a refund as account credit failed for a reason the server did not name: the route's answer and the screen's fallback. */
+export const ACCOUNT_CREDIT_FAILED = "Could not give this refund as account credit. Reload the queue to see whether it was given.";
+
 /** That hand-back once every lost dispute has reduced it and the rest is still owed. */
 export const DISPUTED_HAND_BACK_REDUCED_REFUSAL =
   "This refund can't be dismissed: the lost card dispute has already reduced it, and the club still owes the rest. Mark it paid once the money has gone back.";

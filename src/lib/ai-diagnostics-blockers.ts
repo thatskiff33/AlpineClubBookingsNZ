@@ -27,7 +27,10 @@
  * lookups only and has its own, separate list at the foot of this file.
  */
 
-import { adminMenuPath } from "@/lib/admin-menu-path";
+import { AI_DIAGNOSTICS_BUDGET_EDITOR_PHRASE } from "@/config/ai-spend";
+import type { AdminPageAnchor } from "@/lib/admin-hubs";
+import { adminMenuPath, adminPageLabelById } from "@/lib/admin-menu-path";
+import { ANTHROPIC_KEY_REENTRY_CAUSE } from "@/lib/anthropic-key-slots";
 
 /**
  * Every readiness blocker code, in the PRIORITY ORDER an operator should act on
@@ -72,11 +75,108 @@ export const DIAGNOSTICS_BLOCKER_DESCRIPTIONS: Record<
   credential_not_configured:
     "no dedicated Anthropic API key is stored for diagnostics. A page-help key does not count and is never used.",
   credential_needs_reentry:
-    "a dedicated key IS stored but no longer decrypts, which happens after the application's auth secret is rotated. It must be entered again.",
+    `a dedicated key IS stored but no longer decrypts, because ${ANTHROPIC_KEY_REENTRY_CAUSE} (for example the application's auth secret was rotated). It must be entered again.`,
   budget_not_set:
     "the monthly diagnostics budget is zero or negative, so no paid call is authorised. Enabling the module alone authorises no spend.",
   resolve_error:
     "readiness could not be resolved at all: the credential state or the budget check failed. Nothing on the row is established, and it is reported as not ready because a surface that cannot prove it is configured must not spend.",
+};
+
+/**
+ * The anchors on the AI Diagnostics page an action link can jump to. The page puts
+ * these ids on its sections and `DIAGNOSTICS_BLOCKER_OPERATOR_STEPS` links to them,
+ * so a link cannot point at an id the page does not carry (`INV-SSOT`).
+ */
+export const DIAGNOSTICS_PAGE_ANCHORS = {
+  key: "diagnostics-key",
+  budget: "diagnostics-budget",
+} as const satisfies Record<string, AdminPageAnchor<"ai-diagnostics">>;
+
+/** One anchor on that page. */
+export type DiagnosticsPageAnchor =
+  (typeof DIAGNOSTICS_PAGE_ANCHORS)[keyof typeof DIAGNOSTICS_PAGE_ANCHORS];
+
+/** What a link to each anchor says, for the status page and the Help panel alike. */
+export const DIAGNOSTICS_PAGE_ANCHOR_LABELS: Record<DiagnosticsPageAnchor, string> = {
+  "diagnostics-key": "Go to the API key",
+  "diagnostics-budget": "Go to the monthly budget",
+};
+
+/** Where an operator's action link goes: the Modules page, or a section of this one. */
+export type DiagnosticsBlockerTarget =
+  | { readonly page: "modules" }
+  | { readonly anchor: DiagnosticsPageAnchor };
+
+/** A phrase such as `AI_DIAGNOSTICS_BUDGET_EDITOR_PHRASE` at the start of a sentence. */
+export const capitalise = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/**
+ * WHAT AN OPERATOR IS TOLD FOR EACH CODE: one plain sentence and, where there is
+ * something to do, one action link (ALP-947). The status page shows these, with the
+ * code itself only in small text beside them.
+ *
+ * A SEPARATE SET FROM `DIAGNOSTICS_BLOCKER_DESCRIPTIONS` ON PURPOSE. Those are
+ * written for the model (they say "report it as a fault", "do not tell anyone to…")
+ * and quote internals an officer has no use for; these are written for the officer
+ * and say who can act. Same total `Record`, so a code added without one is a compile
+ * error. A code with a null action has nothing the reader can do but wait.
+ */
+export const DIAGNOSTICS_BLOCKER_OPERATOR_STEPS: Record<
+  DiagnosticsBlocker,
+  {
+    readonly sentence: string;
+    readonly action: {
+      readonly label: string;
+      readonly target: DiagnosticsBlockerTarget;
+    } | null;
+    /**
+     * The action is offered only to a reader who can edit support settings: it leads to a
+     * control a view-only reader cannot use (ALP-947).
+     */
+    readonly actionNeedsSupportEdit?: true;
+  }
+> = {
+  module_flags_unreadable: {
+    sentence:
+      "The club's settings could not be read just now, so it is not known whether AI Diagnostics is switched on. Try again shortly. Switching it on will not help.",
+    action: null,
+  },
+  module_off: {
+    sentence: "AI Diagnostics is switched off for this club.",
+    action: {
+      label: `Open ${adminPageLabelById("modules")}`,
+      target: { page: "modules" },
+    },
+  },
+  credential_not_configured: {
+    sentence:
+      "No Anthropic API key has been saved for AI Diagnostics. A Full Admin needs to enter one.",
+    action: {
+      label: DIAGNOSTICS_PAGE_ANCHOR_LABELS[DIAGNOSTICS_PAGE_ANCHORS.key],
+      target: { anchor: DIAGNOSTICS_PAGE_ANCHORS.key },
+    },
+  },
+  credential_needs_reentry: {
+    sentence:
+      `The saved Anthropic API key can no longer be read, because ${ANTHROPIC_KEY_REENTRY_CAUSE}. A Full Admin needs to enter the key again.`,
+    action: {
+      label: DIAGNOSTICS_PAGE_ANCHOR_LABELS[DIAGNOSTICS_PAGE_ANCHORS.key],
+      target: { anchor: DIAGNOSTICS_PAGE_ANCHORS.key },
+    },
+  },
+  budget_not_set: {
+    sentence: `The monthly budget is zero, so no question can be answered. ${capitalise(AI_DIAGNOSTICS_BUDGET_EDITOR_PHRASE)} needs to set it above zero.`,
+    action: {
+      label: DIAGNOSTICS_PAGE_ANCHOR_LABELS[DIAGNOSTICS_PAGE_ANCHORS.budget],
+      target: { anchor: DIAGNOSTICS_PAGE_ANCHORS.budget },
+    },
+    actionNeedsSupportEdit: true,
+  },
+  resolve_error: {
+    sentence:
+      "Setup could not be checked just now, so Diagnostics is held off until it can be. Try again shortly.",
+    action: null,
+  },
 };
 
 /**

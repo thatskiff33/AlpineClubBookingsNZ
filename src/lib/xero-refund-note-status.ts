@@ -132,7 +132,7 @@ type JudgedNoteLinkRole = (typeof REFUND_NOTE_LINK_ROLES)[number] | typeof ACCOU
  * fetch every reader below shares. #4288: optionally of one note only, and of
  * a refund request's role instead of the payment's own.
  */
-async function readRefundNoteLinks(
+export async function readRefundNoteLinks(
   localId: string | { in: string[] },
   db: Pick<Prisma.TransactionClient, "xeroObjectLink">,
   only?: { xeroObjectId?: string; role?: JudgedNoteLinkRole },
@@ -145,26 +145,26 @@ async function readRefundNoteLinks(
 }
 
 /**
- * The payment's refund notes, active or not, in one read on the caller's client:
- * its per-refund notes (#3880), the notes Xero recorded VOIDED/DELETED, which
- * are never re-adopted as its one refund note (`INV-ADDPAY-041`), and (#4250)
- * the notes with an active link - all from the same read, so a void landing
- * meanwhile never shows in one set and not another.
+ * The payment's refund notes, active or not, from one read on the caller's client,
+ * so a void landing meanwhile never shows in one set and not another: per-refund
+ * (#3880); recorded VOIDED/DELETED, never re-adopted as its one refund note
+ * (`INV-ADDPAY-041`); with an active link (#4250); (#4051) live, a link active and
+ * not so recorded (not one awaiting the nightly cleanup); voided, so recorded, not live.
  */
-export async function refundNoteIdSets(
-  paymentId: string,
-  db: Pick<Prisma.TransactionClient, "xeroObjectLink">,
-): Promise<{ perDelta: Set<string>; cancelled: Set<string>; active: Set<string> }> {
+export async function refundNoteIdSets(paymentId: string, db: Pick<Prisma.TransactionClient, "xeroObjectLink">) {
   return refundNoteIdSetsOf(await readRefundNoteLinks(paymentId, db));
 }
 
-/** ALP-922 (`INV-SSOT-002`): the one place the three sets are built from refund-note links. */
+/** ALP-922 (`INV-SSOT-002`): the one place the sets are built from refund-note links (#4051: `INV-PAY-179`). */
 export function refundNoteIdSetsOf(links: ReadonlyArray<{ xeroObjectId: string; metadata: unknown; active: boolean }>) {
   const idsWhere = (keep: (link: (typeof links)[number]) => boolean) => new Set(links.filter(keep).map((link) => link.xeroObjectId));
+  const cancelled = idsWhere((link) => isRefundCreditNoteLinkCancelledInXero(link.metadata));
+  const live = idsWhere((link) => link.active === true && !isRefundCreditNoteLinkCancelledInXero(link.metadata));
   return {
     perDelta: idsWhere((link) => isPerDeltaRefundNoteLink(link.metadata)),
-    cancelled: idsWhere((link) => isRefundCreditNoteLinkCancelledInXero(link.metadata)),
     active: idsWhere((link) => link.active === true),
+    cancelled, live,
+    voided: new Set([...cancelled].filter((noteId) => !live.has(noteId))),
   };
 }
 
