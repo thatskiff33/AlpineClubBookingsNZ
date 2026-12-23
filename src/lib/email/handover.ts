@@ -93,10 +93,12 @@ export async function claimEmailHandover(emailLogId: string): Promise<Date | nul
  * longer the sender's, and its late gate, failure or SENT write matches
  * nothing.
  *
- * A deferred row is `FAILED`, so not swept, but the retry job may claim it once
- * `EMAIL_RETRY_BACKOFF_MS` has passed, and its sender still has gate writes to
- * make ("No emails", blocked address, environment) after reads that can stall
- * that long. So those are guarded on `DEFERRED_AND_UNCLAIMED` (#5616).
+ * A deferred row is `FAILED`, so it is not swept until the retry job has claimed
+ * it, which that job may do once `EMAIL_RETRY_BACKOFF_MS` has passed. Its sender
+ * still has gate writes to make ("No emails", blocked address, environment)
+ * after reads that can stall that long, so those are guarded on
+ * `DEFERRED_AND_UNCLAIMED` (#5616). Without that, a late fault write (`FAILED`,
+ * body kept) would have an email the job already sent go out twice.
  */
 export interface SenderEmailRow {
   readonly id: string;
