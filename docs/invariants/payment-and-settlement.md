@@ -969,14 +969,14 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 
 ## INV-PAY-110
 
-**Related: `INV-PAY-106`** (who decides) **and `INV-PAY-104`**
-(the change's waiting invoice).
+**Related: `INV-PAY-106`** (who decides), **`INV-PAY-104`**
+(the change's waiting invoice) **and `INV-PAY-179`**.
 
 - **A kept late capture is recorded as a card receipt** (owner and
   orchestrator decisions 29 Sep 2026, [#3635](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/3635)):
   an invoice for the GROSS capture, paid from `stripeBankAccount`, both dated
   the club day of the Stripe charge (`stripe-capture-date.ts`), stored on the
-  row before the send. Keeping is dismissing the #3639 task; one pure
+  row before the send. Keeping dismisses the #3639 task; one pure
   `decideLateCapture` (`late-capture-kept-xero-rules.ts`) answers everywhere.
 - **Which document**: a change payment on an invoiced booking goes by its
   change's evidence (`INV-PAY-144`); anything else (#4380: cleared-invoice
@@ -993,16 +993,48 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 - **The task row is the lock**: the enqueue and the worker's send-time check
   take it `FOR UPDATE`. A raised invoice's payment is retried whatever the
   task's status, by the repair tool too. An approval withdraws an unsent row;
-  one already past its check still sends, and its worker notes the refund.
+  one past its check still sends, and its worker notes the refund.
 - **The repair tool** queues a missing one (`KEPT_LATE_CAPTURE_WITHOUT_XERO_INVOICE`).
-  Its late-capture refund writes the webhook's record first, then notes per
-  capture alike (#3635).
+  Its late-capture refund records as the webhook does, then notes per
+  capture (#3635).
 - **Resolved in Xero** (`INV-INT-025`): never re-sent; unless its invoice
   link stays active, the app notes no refund of it and
   `KEPT_LATE_CAPTURE_REFUND_RECORD_BY_HAND` asks an officer to (#4039).
 - Pinned by `xero-kept-late-capture-ledger`, `xero-kept-late-capture-invoice`,
   `refund-note-eligible-cash`, `credit-release-refund-note.realdb` and
   `unreceived-capture-refund-note.realdb`.
+
+## INV-PAY-179
+
+**Related: `INV-PAY-110`** (the late capture's refunds), `INV-INT-025` and
+`INV-INT-028` (a refund note resolved by hand).
+
+- **A late capture's card note counts once in what Xero holds** (#4051). An
+  officer's retry runs a FAILED note again on a new row, which names its
+  original (`retryOfOperationId`) or shares its key; the two are one retry
+  group (`refundNoteRetryGroups`). The card-note reader
+  (`readLateCaptureCardNotesInXero`) and the payment's resolved coverage
+  (`readResolvedRefundCreditNoteCoverage`), which the refund-note caps read,
+  count a group by its credit note where a row holds one, else by one row
+  resolved by hand. Since #4424 resolving the original is refused; this
+  covers rows resolved before it. A group whose note Xero voided counts its
+  row resolved by hand, in both readers alike.
+- **A note Xero voided counts nothing** (#4051): a row naming a note recorded
+  VOIDED or DELETED that no live link holds (`refundNoteIdSets(...).voided`)
+  is not in Xero, whether or not the nightly cleanup has switched its link
+  off. Another note naming no capture may stand in its place, so once no app
+  note can land it is `mayBeInXeroCents`: check Xero, never record it unchecked.
+- **The late-capture writer never asks for a voided one again** (owner
+  decision, 24 Dec 2026,
+  [#6010](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/6010)):
+  it still counts as asked, as does a FAILED original whose retry's note was
+  voided. The nightly credit check raises it on a card payment whose booking
+  has a Xero invoice while the app's receipt for the charge stands
+  (`INV-ADDPAY-041`); otherwise an officer does, as Stuck States says for a
+  bank transfer.
+- Pinned by `paid-another-way-receipt-state`,
+  `xero-resolved-refund-note-coverage`, `late-capture-note-room`,
+  `refund-note-retry-group` and `late-capture-retried-note-counted-once.realdb`.
 
 ## INV-PAY-019
 

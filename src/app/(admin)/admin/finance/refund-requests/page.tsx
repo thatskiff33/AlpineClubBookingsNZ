@@ -17,6 +17,7 @@ import {
   type OwnMoneyReceiptStatus,
 } from "@/lib/admin-credit-grant-account"
 import { Badge } from "@/components/ui/badge"
+import { RefundAppealHeaderActions } from "./_appeal-header-actions"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { FocusedActionError } from "@/components/focused-action-error"
@@ -578,17 +579,7 @@ export default function RefundRequestsPage() {
                         <CardTitle headingLevel={3} className="text-lg">
                           {req.member.firstName} {req.member.lastName}
                         </CardTitle>
-                        <Badge
-                          variant={
-                            req.status === "PENDING"
-                              ? "outline"
-                              : req.status === "APPROVED"
-                                ? "default"
-                                : "destructive"
-                          }
-                        >
-                          {req.status}
-                        </Badge>
+                        <RefundAppealHeaderActions req={req} format={format} />
                       </div>
                     </CardHeader>
                     <CardContent className="space-y-3">

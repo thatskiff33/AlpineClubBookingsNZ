@@ -1,5 +1,6 @@
 "use client";
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
+import { saveRefusalSentence } from "@/hooks/use-section-edit-state";
 
 import { adminHref } from "@/lib/admin-hubs";
 import { useId, useRef, useState } from "react";
@@ -121,7 +122,7 @@ export function CardRefundsPaidTwiceList({ rows }: { rows: CardRefundPaidTwicePa
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        fail(typeof data.error === "string" ? data.error : "Could not mark it resolved.");
+        fail(saveRefusalSentence(res.status, data, "Could not mark it resolved."));
         if (res.status === 409) router.refresh();
         return;
       }

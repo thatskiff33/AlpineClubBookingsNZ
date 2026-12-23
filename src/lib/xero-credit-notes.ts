@@ -14,6 +14,7 @@
  * `xero-account-credit-note-stamp.ts` (#4685).
  */
 
+import { retryOfOperationStamp } from "@/lib/refund-note-retry-group";
 import { reviewTaskKeyParts } from "@/lib/xero-review-task-key";
 import { assertNoRefundCreditNoteInFlight, passUnrecordedRefundNoteFence } from "@/lib/xero-refund-note-in-flight";
 import { recordCreatedRefundNote, RefundNoteNotRecordedError } from "@/lib/xero-refund-note-record";
@@ -123,6 +124,7 @@ export interface CreateXeroRefundCreditNoteOptions
   paymentIntentId?: string;
   /** #3880: the operator's REQUEUE row this retry runs under - its own claim. */
   requeueOperationId?: string;
+  retryOfOperationId?: string; // #4051: the row an officer's retry runs again, recorded on the new row
   /** #3880: the review task this note answers; kept in the payload for a retry. */
   reviewTaskId?: string;
   /** #3635 round-3 R3: the club day the refund left Stripe; omitted, today. */
@@ -552,6 +554,7 @@ export async function createXeroCreditNote(
   // capture's notes can be counted.
   const recordedPayloadFields = {
     ...(options?.paymentIntentId ? { paymentIntentId: options.paymentIntentId } : {}),
+    ...retryOfOperationStamp(options?.retryOfOperationId), // #4051: an original and its retries count once
     ...(options?.documentDate ? { documentDate: options.documentDate } : {}),
     // #3827 (D-3813-8): rides at the top level of the executed payload too, so
     // a retry or a repair of this row keeps it a request's own note.

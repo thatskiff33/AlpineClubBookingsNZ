@@ -87,6 +87,9 @@ export const SYSTEM_HUB = defineHub({
       area: "overview",
       admission: "any-admin",
       flags: ["aiDiagnostics"],
+      // The sections a refusal or a status item links straight to (ALP-947); the
+      // page carries these ids, and `DIAGNOSTICS_PAGE_ANCHORS` names them.
+      anchors: ["diagnostics-key", "diagnostics-budget"],
       keywords: [
         "diagnose", "investigate", "why", "blocked", "evidence", "troubleshoot",
         "explain",

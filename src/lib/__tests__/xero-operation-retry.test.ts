@@ -962,6 +962,7 @@ describe("retryXeroSyncOperation", () => {
     // Delta mode re-entered: the watermark is threaded through (the value is
     // advisory — createXeroCreditNote recomputes coverage at execution time).
     expect(mocks.createXeroCreditNote).toHaveBeenCalledWith("pay_9", 3000, {
+      retryOfOperationId: "op_123",
       createdByMemberId: "admin_1",
       repairExistingLink: true,
       watermarkCents: 8000,
@@ -986,6 +987,7 @@ describe("retryXeroSyncOperation", () => {
     await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { createdByMemberId: "admin_1" });
 
     expect(mocks.createXeroCreditNote).toHaveBeenCalledWith("pay_9", 3000, {
+      retryOfOperationId: "op_123",
       createdByMemberId: "admin_1",
       repairExistingLink: true,
       watermarkCents: 8000,
@@ -1027,6 +1029,7 @@ describe("retryXeroSyncOperation", () => {
     await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { createdByMemberId: "admin_1" });
 
     expect(mocks.createXeroCreditNote).toHaveBeenCalledWith("pay_9", 3000, {
+      retryOfOperationId: "op_123",
       createdByMemberId: "admin_1",
       repairExistingLink: true,
       watermarkCents: 8000,
@@ -1077,6 +1080,7 @@ describe("retryXeroSyncOperation", () => {
     ).resolves.toEqual({ message: "Retried Xero refund credit note creation." });
 
     expect(mocks.createXeroCreditNote).toHaveBeenCalledWith("pay_9", 3000, {
+      retryOfOperationId: "op_123",
       createdByMemberId: "admin_1",
       repairExistingLink: true,
       watermarkCents: 0,
@@ -1102,6 +1106,7 @@ describe("retryXeroSyncOperation", () => {
     await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { createdByMemberId: "admin_1" });
 
     expect(mocks.createXeroCreditNote).toHaveBeenCalledWith("pay_9", 3000, {
+      retryOfOperationId: "op_123",
       createdByMemberId: "admin_1",
       repairExistingLink: true,
       watermarkCents: 0,
@@ -1145,6 +1150,7 @@ describe("retryXeroSyncOperation", () => {
     await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { createdByMemberId: "admin_1" });
 
     expect(mocks.createXeroCreditNote).toHaveBeenCalledWith("pay_9", 3000, {
+      retryOfOperationId: "op_123",
       createdByMemberId: "admin_1",
       repairExistingLink: true,
       watermarkCents: 8000,
@@ -1681,6 +1687,7 @@ describe("retryXeroSyncOperation", () => {
     await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { createdByMemberId: "admin_1" });
 
     expect(mocks.createXeroCreditNote).toHaveBeenCalledWith("pay_123", 1234, {
+      retryOfOperationId: "op_123",
       createdByMemberId: "admin_1",
       repairExistingLink: true,
     });
@@ -3571,7 +3578,7 @@ describe("retryXeroSyncOperation", () => {
       const message = await refusal({ closeCents: null, cardCents: 25000, mayBeInXeroCents: 15000 });
       expect(message).toMatch(/Record the \$250\.00 refunded to the card by hand in Xero/);
       expect(message).toMatch(
-        /A refund credit note for \$150\.00 refunded to the card may be in Xero: the app tried to send it and cannot tell whether Xero took it\. Check Xero for that credit note first, and record that \$150\.00 by hand only if Xero does not hold it\.$/,
+        /A refund credit note for \$150\.00 refunded to the card may be in Xero: the app sent one, or tried to, and cannot tell whether Xero holds one now\. Check Xero for that credit note first, and record that \$150\.00 by hand only if Xero does not hold it\.$/,
       );
       expect(message).not.toMatch(/If this charge is refunded to the card/);
       const onlySent = await refusal({ closeCents: null, cardCents: 0, mayBeInXeroCents: 15000 });
