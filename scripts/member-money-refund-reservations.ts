@@ -3,8 +3,9 @@
  * of every population payment's card refund journal. `--reconcile` answers (or releases, REFUSED) the reservations a
  * recovery row marks made by an exact refund on record, through the one cash writer: the reconciliation a redeploy
  * after a rollback across M4c runs. On every population payment that writer also posts any refund cash it missed and
- * applies or reverses a dashboard refund's answer to match its record (#5535). `--release <reservationId> --note "<why>"` releases one reservation nothing can
- * answer (OPERATOR), with its funding, audited (`card-refund-reservation-operator.ts`). `--repair-refund-families`
+ * applies or reverses a dashboard refund's answer to match its record (#5535). A fault stops it at one payment, which
+ * the error names; every payment before it committed. `--release <reservationId> --note "<why>"` releases one
+ * reservation nothing can answer (OPERATOR), with its funding, audited (`card-refund-reservation-operator.ts`). `--repair-refund-families`
  * (#5438) closes each refund debt withdrawn whole after a member merge on the survivor, for every booking the census
  * lists with a `repairable` `REFUND_PAYABLE_UNBALANCED` family, one transaction per booking (`repairRefundFamilies`);
  * journal-only, and a second run posts nothing. It prints each booking's closes (each closed booking audited), each
@@ -58,7 +59,11 @@ async function main() {
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 60_000 });
   let posted = 0;
   if (reconcile) for (const paymentId of paymentIds) {
-    posted += await prisma.$transaction((tx) => reconcileMadeRefundReservations(tx, context, paymentId), { timeout: 30_000 });
+    try {
+      posted += await prisma.$transaction((tx) => reconcileMadeRefundReservations(tx, context, paymentId), { timeout: 30_000 });
+    } catch (error) {
+      throw new Error(`Reconcile stopped at payment ${paymentId}, posting nothing for it; ${posted} batches before it are kept: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+    }
   }
   let repaired: Omit<RefundFamilyRepairRun, "posted"> | undefined;
   if (repair) {

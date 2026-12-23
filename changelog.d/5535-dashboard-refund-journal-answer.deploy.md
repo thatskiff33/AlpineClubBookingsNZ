@@ -22,5 +22,11 @@ stays listed when it was recorded as paying none of the debts, when the journal
 does not hold that debt or has no room left on it, or when a member merge moved
 the debt to another member; one whose card payment has no receipt in the journal
 is listed as `RESERVATION_SKIPPED_NO_RECEIPT`. None of those needs a second run.
+
+If it stops with "Reconcile stopped at payment …" and prints no `posted`, it did
+not finish: everything before that payment is kept and nothing after it was
+looked at. Give the message to a developer, and run the command again once that
+payment is put right.
+
 The command ends with exit code 2 when it lists an open reservation or an
 unbalanced refund debt: that is about those rows, not a failure of this step.

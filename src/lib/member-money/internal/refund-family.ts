@@ -45,8 +45,9 @@ export async function memberMoneyChainTip(tx: Pick<Db, "memberMoneyEvent">, base
 
 /**
  * A card refund's answers (`refund-answer:<id>`), walked once (#5535, `INV-SSOT`). An answer an officer undid is
- * reversed and the next posts under the chain's next key. `live` is the answer standing now; `next` the key a fresh one posts under; `applied` the last answer that said what the refund paid: the live one, or one
- * only Stripe's failure reversed (R13). One an officer undid (`OFFICER`) said nothing, and is never read back.
+ * reversed and the next posts under the chain's next key. `live` is the answer standing now; `next` the key a fresh one
+ * posts under; `applied` the last answer that said what the refund paid: the live one, or one only Stripe's failure
+ * reversed (R13). One an officer undid (`OFFICER`) said nothing, and is never read back.
  */
 export async function refundAnswerChain(tx: Pick<Db, "memberMoneyEvent">, stripeRefundId: string): Promise<{
   live: MemberMoneyEventKey | null; next: MemberMoneyEventKey; applied: MemberMoneyEventKey | null;

@@ -95,36 +95,38 @@ export async function postCardRefundCash(tx: Db, context: BookingJournalContext,
     select: { stripeRefundId: true, stripePaymentIntentId: true, amountCents: true, status: true, stripeCreatedAt: true, createdAt: true, updatedAt: true } });
   const dashboard = await dashboardAnswers(tx, input.paymentId);
   let posted = 0;
-  // Every answer no longer given goes first: the slice it paid may be the one another refund's answer now pays.
+  // What no longer stands goes first, a failed refund's and an answer no longer given: the slice either paid may be the one another refund's answer now pays.
   for (const row of rows) {
     const answers = dashboard.get(row.stripeRefundId);
-    if (answers && isRecordedRefundStatus(row.status)) posted += await reverseUngivenAnswer(tx, context, input.paymentId, row.stripeRefundId, answers.live, input.undone);
-  }
-  for (const row of rows) {
-    const attemptKey = input.attemptKeys.get(row.stripeRefundId);
-    const r12Key = memberMoneyEventKeys.refund(row.stripeRefundId);
-    const r12 = await journalOf(tx, r12Key);
-    const answers = dashboard.get(row.stripeRefundId);
-    if (answers && isRecordedRefundStatus(row.status)) {
-      if (!r12) posted += await postRefundCash(tx, receiptFactContext(context, row.stripeCreatedAt ?? row.createdAt), booking, row, undefined);
-      posted += await applyDashboardAnswer(tx, context, booking, input.paymentId, row, answers.live);
-      continue;
-    }
     if (isRecordedRefundStatus(row.status)) {
-      if (!r12) posted += await postRefundCash(tx, receiptFactContext(context, row.stripeCreatedAt ?? row.createdAt), booking, row, attemptKey);
-      else if (!r12.reversedBy && r12.applications.length === 0 && attemptKey) posted += await postRefundAnswer(tx, context, booking, row, attemptKey, r12);
+      if (answers) posted += await reverseUngivenAnswer(tx, context, input.paymentId, row.stripeRefundId, answers.live, input.undone);
       continue;
     }
+    const r12 = await journalOf(tx, memberMoneyEventKeys.refund(row.stripeRefundId));
     const failed = receiptFactContext(context, row.updatedAt);
     const firstSeen = r12 ? !r12.reversedBy : input.firstRecorded?.has(row.stripeRefundId) === true;
     if (r12) posted += await reverseFailedRefund(tx, failed, row.stripeRefundId, r12);
     // An answered reservation was consumed, so only one this refund never answered is still open here.
-    const reservation = firstSeen ? await answeringReservation(tx, booking.bookingId, row, attemptKey) : null;
+    const reservation = firstSeen ? await answeringReservation(tx, booking.bookingId, row, input.attemptKeys.get(row.stripeRefundId)) : null;
     if (reservation) {
       await releaseMemberMoneyRefundReservation(tx, failed, { bookingId: booking.bookingId, reservationId: reservation.id, reason: "REFUSED",
         source: { kind: "REFUND", id: row.stripeRefundId, version: `refused:${reservation.attemptKey}` } });
       posted++;
     }
+  }
+  for (const row of rows) {
+    if (!isRecordedRefundStatus(row.status)) continue;
+    const attemptKey = input.attemptKeys.get(row.stripeRefundId);
+    const r12Key = memberMoneyEventKeys.refund(row.stripeRefundId);
+    const r12 = await journalOf(tx, r12Key);
+    const answers = dashboard.get(row.stripeRefundId);
+    if (answers) {
+      if (!r12) posted += await postRefundCash(tx, receiptFactContext(context, row.stripeCreatedAt ?? row.createdAt), booking, row, undefined);
+      posted += await applyDashboardAnswer(tx, context, booking, input.paymentId, row, answers.live);
+      continue;
+    }
+    if (!r12) posted += await postRefundCash(tx, receiptFactContext(context, row.stripeCreatedAt ?? row.createdAt), booking, row, attemptKey);
+    else if (!r12.reversedBy && r12.applications.length === 0 && attemptKey) posted += await postRefundAnswer(tx, context, booking, row, attemptKey, r12);
   }
   return posted;
 }
@@ -254,8 +256,8 @@ async function reverseUngivenAnswer(tx: Db, context: MemberMoneyPostingContext, 
     const slice = await markedSlice(tx, paymentId, refundId, answer.operation);
     if (!slice || !consumed || stripeKeyOfReservation(consumed.attemptKey) === slice.attemptKey) return 0;
   }
-  // An Undo recorded without this step is caught up under no name: the audit log has who made it.
-  const by = { origin: "OFFICER" as const, actorMemberId: undone?.stripeRefundId === refundId ? undone.memberId : answer?.answeredByMemberId ?? null };
+  // Only the Undo being made now has a name. One caught up later has none, not that of whoever answered since: the audit log has who made it.
+  const by = { origin: "OFFICER" as const, actorMemberId: undone?.stripeRefundId === refundId ? undone.memberId : null };
   await reverse(tx, context, standing.id, refundId, "Dashboard refund's answer undone", by);
   if (!consumed || consumed.fundingJournal.reversedBy) return 1;
   await reverse(tx, context, consumed.fundingJournalId, refundId, "Dashboard refund's answer undone: the receipt it drew on is free again", by);

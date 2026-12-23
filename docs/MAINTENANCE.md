@@ -2529,7 +2529,9 @@ recovery row's plan marks made (`madeRefundId`) by a refund on record;
 through the one cash writer, one Payment-row transaction per payment. On every
 payment that writer also posts any refund cash it missed, and applies or
 reverses a dashboard refund's answer to match its record (`INV-PAY-176`), so it
-catches up one recorded or undone without the journal's step. `STRANDED_RESERVATION` is one nothing names: in flight while its sender runs,
+catches up one recorded or undone without the journal's step. A fault stops the
+run at one payment, which the error names; those before it are kept.
+`STRANDED_RESERVATION` is one nothing names: in flight while its sender runs,
 otherwise stranded. Only the owner releases one, with `--release` and a note;
 the release is audited and reverses its funding, and a refund Stripe later
 records against it posts unapplied. `UNAPPLIED_CARD_REFUND` and
@@ -2537,9 +2539,9 @@ records against it posts unapplied. `UNAPPLIED_CARD_REFUND` and
 refund not recorded as paying one, a debt not in the journal or with no room
 left, a capture with no receipt, a merged debtor). Recording which debt a
 dashboard refund paid clears it when the journal holds that debt and can fund
-it, and Undo lists it again. An app refund that turns up after an officer
-recorded a dashboard refund as paying its slice stays listed, even once that
-answer is undone: its reservation was used. `CARD_REFUND_WITHOUT_EVENT`
+it, and Undo lists it again. An app refund that turns up after a dashboard
+refund was recorded as paying its slice stays listed, even once that answer is
+undone: its reservation was used. `CARD_REFUND_WITHOUT_EVENT`
 is a counted refund the next cash-writer run on its payment posts.
 `PAID_ANOTHER_WAY_WITHOUT_EVENT` is a "Paid another way" close with no R14: one
 made before M4c (M9 back-posts history) or while the journal was inactive.

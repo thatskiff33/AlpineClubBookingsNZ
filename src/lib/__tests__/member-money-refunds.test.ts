@@ -604,10 +604,26 @@ describe("the journal follows a dashboard refund's answer (#5535, INV-PAY-176)",
     expect((await t.census()).map((f) => f.identity)).toEqual(["re_dash"]);
   });
 
+  it("MUTATION (review): a failed refund frees its slice before another refund's answer to it posts, whichever sorts first", async () => {
+    const t = await dashboardRefund();
+    await t.refund(t.row, "re_aaa", 8_000);
+    await t.answer("officer");
+    // Failed with the journal's step missed, and the slice since recorded as paid by re_aaa.
+    t.db.rows("paymentRefund", { stripeRefundId: "re_dash" })[0]!.status = "failed";
+    t.mark("re_aaa");
+    t.db.seed("cardRefundDashboardAnswer", { id: "after-failure", paymentId: `${t.id}-payment`, stripeRefundId: "re_aaa", amountCents: 8_000, paymentRecoveryOperationId: "op", sliceIndex: 0, answered: true, source: "automatic" });
+    expect(await t.follow()).toBe(4); // re_dash's answer, cash and funding, then re_aaa's answer
+    expect(t.answers()).toEqual([{ origin: "OFFICER", actor: OFFICER, standing: false }]);
+    expect(t.answers("re_aaa")).toEqual([{ origin: "APP", actor: null, standing: true }]);
+    expect([t.applied(), await t.follow(), await t.census(), t.caps()]).toEqual([8_000, 0, [], []]);
+  });
+
   it("MUTATION (review): an Undo caught up later, or beside another refund's, names no officer who did not make it", async () => {
     const t = await dashboardRefund();
     await t.answer("automatic");
     t.undoRecordOnly();
+    // Another officer has since recorded that it paid none: they made that answer, not the Undo.
+    t.db.seed("cardRefundDashboardAnswer", { id: "none-since", paymentId: `${t.id}-payment`, stripeRefundId: "re_dash", amountCents: 8_000, answered: true, source: "officer", answeredByMemberId: "other-officer" });
     expect(await t.follow({ stripeRefundId: "re_other", memberId: OFFICER })).toBe(2);
     const reversal = t.db.rows("memberMoneyEvent", { eventKey: keys.reversal(t.journalOf(keys.refundAnswer("re_dash"))!.id as string) })[0]!;
     expect(reversal).toMatchObject({ origin: "OFFICER", actorMemberId: null });
