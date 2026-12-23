@@ -11,27 +11,6 @@
  * shared readers in `src/hooks/use-section-edit-state.ts` instead.
  */
 export const pending: Record<string, readonly string[]> = {
-  // Membership
-  "src/components/admin/committee-photo-display-control.tsx": [
-    "raw: new Error(data.error)",
-  ],
-  "src/components/admin/family-group-editor.tsx": [
-    "raw: groupData.error || \"Failed to load family group\"",
-    "raw: data.error || \"Failed to save family group\"",
-    "raw: data.error || \"Password setup email could not be sent.\"",
-    "raw: data.error || \"Failed to save login holder.\"",
-    "raw: data.error || \"Failed to delete family group\"",
-  ],
-  "src/components/admin/family-groups/request-review-section.tsx": [
-    "raw: data.error || \"Failed to search member records.\"",
-    "raw: data.error || `Failed to ${action} request.`",
-  ],
-  "src/components/admin/joining-fee-preview.tsx": [
-    "raw: (data && data.error) || \"Failed to load default\"",
-  ],
-  "src/components/admin/subscription-liability-rule-section.tsx": [
-    "generic: apiErrorMessageFromResponse(res, PREVIEW_FALLBACK)",
-  ],
   // Finance and Xero
   "src/app/(admin)/admin/finance/gst/_components/club-tax-card.tsx": [
     "status: response.status === 403",

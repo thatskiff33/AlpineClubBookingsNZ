@@ -6,10 +6,14 @@ import { toast } from "sonner";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
+import { saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
+import { ApiRefusalError } from "@/lib/api-error-message";
 import {
   AdminViewOnlyNotice,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
+
+const SAVE_FALLBACK = "Could not update committee photo display.";
 
 type PhotoDisplay = "NONE" | "CIRCLE" | "SQUARE";
 
@@ -70,7 +74,7 @@ export function CommitteePhotoDisplayControl() {
       // committeePhotoDisplay, so we preserve whatever else changed meanwhile.
       const currentResponse = await fetch("/api/admin/public-content-settings");
       if (!currentResponse.ok) {
-        throw new Error("Could not load the current settings to save.");
+        throw new ApiRefusalError("Could not load the current settings to save.");
       }
       const currentData = (await currentResponse.json()) as {
         settings: PublicContentSettings;
@@ -84,19 +88,10 @@ export function CommitteePhotoDisplayControl() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      if (!response.ok) {
-        const data = (await response.json().catch(() => ({}))) as {
-          error?: string;
-        };
-        throw new Error(data.error);
-      }
+      if (!response.ok) throw await saveRefusalFromResponse(response, SAVE_FALLBACK);
       toast.success("Committee photo display updated.");
     } catch (error) {
-      toast.error(
-        error instanceof Error && error.message
-          ? error.message
-          : "Could not update committee photo display.",
-      );
+      toast.error(saveErrorMessage(error, SAVE_FALLBACK));
     } finally {
       setSaving(false);
     }

@@ -27,7 +27,6 @@ import {
   saveRefusalFromResponse,
   useSectionEditState,
 } from "@/hooks/use-section-edit-state";
-import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
 import {
   hasChosenLiabilityRule,
   LIABILITY_RULE_CHOICE_PERMISSIONS,
@@ -66,6 +65,9 @@ const SAVE_FALLBACK = "Failed to save the subscription liability rule";
 export const SUBSCRIPTION_LIABILITY_VIEW_FORBIDDEN_REASON =
   "Your admin role cannot view the subscription liability rule. Membership view access is required. Refresh the page to see the latest permissions.";
 const PREVIEW_FALLBACK = "Could not work out who this rule would change. Try again.";
+// The impact route needs Membership view access, like the settings it previews.
+const PREVIEW_FORBIDDEN =
+  "Your admin role cannot preview who this rule would change. Membership view access is required. Refresh the page to see the latest permissions.";
 
 type ChoosableRequiredTypeAgeRule = Exclude<SubscriptionRequiredTypeAgeRule, "NOT_CHOSEN">;
 type ShownAgeSource = Exclude<SubscriptionLiabilityAgeSource, "NOT_CHOSEN">;
@@ -227,7 +229,7 @@ export function SubscriptionLiabilityRuleSection() {
         credentials: "same-origin",
       });
       if (!res.ok) {
-        const message = await apiErrorMessageFromResponse(res, PREVIEW_FALLBACK);
+        const message = (await loadRefusalFromResponse(res, PREVIEW_FALLBACK, PREVIEW_FORBIDDEN)).message;
         if (!current()) return;
         setPreview(null);
         setPreviewError(message);
