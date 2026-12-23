@@ -826,14 +826,21 @@ and no site to register (`INV-LOCK-003`). No status, claim or money moves.
 | --- | --- | --- |
 | Outbox claim | PENDING -> RUNNING | The mark's compare-and-set on PENDING lands before the claim, or misses and the second statement marks the row as it runs |
 | The run's failure, or its give-back | RUNNING -> FAILED or PENDING | One statement covers PENDING, RUNNING and FAILED. If the mark waits on that write, PostgreSQL re-checks its guard on the row as written. If the mark lands first, the outcome never writes the column |
-| Officer's Retry, stale reset | FAILED -> RUNNING, RUNNING -> FAILED | Neither writes the column, and the Retry reads it after its claim. A Retry that claims between the enqueue's lookup and the mark makes the edit's own insert lose, and the mark is made on the row that insert is handed |
+| Officer's Retry, stale reset | FAILED -> RUNNING, RUNNING -> FAILED | Neither writes the column, and the Retry reads it after its claim. The failed creates are marked first, by a statement guarded on FAILED, so a Retry runs unemailed or has claimed already. If it has, the second statement marks it as it runs: that statement matches every create of the invoice, not only the one the edit found. A Retry that claims later still makes the edit's own insert lose, and the marking runs again on the row that insert is handed |
 | The run itself | reads the column when it starts, and again before it decides the email | A mark committed before the second read withholds the email |
 
-The limit: a mark that commits after the run's second read is too late for that
-run, because no lock is held across a Xero call. A retry of it is still marked.
+Two limits, both in favour of the email. A mark that commits after the run's
+second read is too late for that run, because no lock is held across a Xero
+call; a retry of it is still marked. And if that second read itself fails, the
+run goes on what it read at the start and has Xero email the member: withholding
+there could leave a member nobody asked with no email at all. A marking
+that fails after the insert is logged, not thrown, so the edit still queues its
+credit allocation.
+
 Proven against real PostgreSQL by `ib-unlinked-fee-ask.realdb.test.ts`: a create
-running at the edit that then fails and is retried, one that succeeds, and one
-whose failure is being written as the mark lands.
+running at the edit that then fails and is retried; one that succeeds; one whose
+failure, or give-back to PENDING, is being written as the mark lands; and an
+older failed create that a Retry claims as the edit looks.
 
 ### Two callers on one Xero operation row: guarded outcomes (#4356)
 
