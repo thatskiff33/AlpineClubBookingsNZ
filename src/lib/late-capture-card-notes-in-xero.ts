@@ -22,7 +22,7 @@ import {
 } from "@/lib/xero-payment-credit-note-payload";
 import { XERO_OUTBOX_REFUND_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { xeroRefusedOperation } from "@/lib/xero-error-shape";
-import { readRefundNoteLinks, voidedRefundNoteIdsOf } from "@/lib/xero-refund-note-status";
+import { readRefundNoteLinks, refundNoteIdSetsOf } from "@/lib/xero-refund-note-status";
 import { refundNoteRetryGroups } from "@/lib/refund-note-retry-group";
 
 type CardNoteStore = Pick<Prisma.TransactionClient, "xeroSyncOperation" | "xeroObjectLink">;
@@ -174,6 +174,23 @@ export async function readLateCaptureCardNotesInXero(paymentId: string, paymentI
     resolvedByHandCents += row.cents;
   }
   return { inXeroCents: [...inXeroByNote.values()].reduce((sum, cents) => sum + cents, resolvedByHandCents), sentCents };
+}
+
+/**
+ * #4051 case 4 (`INV-PAY-179`): the notes Xero voided or deleted that no
+ * active link still holds - the link switched off, the recorded status
+ * cancelled (`isRefundCreditNoteLinkCancelledInXero`, through
+ * `refundNoteIdSetsOf`). A row still naming such a note holds nothing in
+ * Xero. Built from the payment's links, read once (`readRefundNoteLinks`).
+ */
+function voidedRefundNoteIdsOf(links: ReadonlyArray<{ xeroObjectId: string; metadata: unknown; active: boolean }>): Set<string> {
+  const sets = refundNoteIdSetsOf(links);
+  return new Set([...sets.cancelled].filter((noteId) => !sets.active.has(noteId)));
+}
+
+/** `voidedRefundNoteIdsOf` for one payment, from one read of its links. */
+export async function readVoidedRefundNoteIds(paymentId: string, db: Pick<Prisma.TransactionClient, "xeroObjectLink">): Promise<Set<string>> {
+  return voidedRefundNoteIdsOf(await readRefundNoteLinks(paymentId, db));
 }
 
 /**

@@ -17,8 +17,8 @@ import {
   lateCaptureCardNoteAsks,
   readLateCaptureCardNotes,
   readLateCaptureCardNotesInXero,
+  readVoidedRefundNoteIds,
 } from "@/lib/late-capture-card-notes-in-xero";
-import { readVoidedRefundNoteIds } from "@/lib/xero-refund-note-status";
 import { xeroDocumentDateFromInstant } from "@/lib/xero-provider-dates";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import type { Prisma } from "@prisma/client";

@@ -124,8 +124,7 @@ export interface CreateXeroRefundCreditNoteOptions
   paymentIntentId?: string;
   /** #3880: the operator's REQUEUE row this retry runs under - its own claim. */
   requeueOperationId?: string;
-  /** #4051: the row an officer's retry runs again; rides the new row (`refundNoteRetryGroups`). */
-  retryOfOperationId?: string;
+  retryOfOperationId?: string; // #4051: the row an officer's retry runs again, recorded on the new row
   /** #3880: the review task this note answers; kept in the payload for a retry. */
   reviewTaskId?: string;
   /** #3635 round-3 R3: the club day the refund left Stripe; omitted, today. */

@@ -23,7 +23,7 @@ import { REDACTED_SECRET } from "@/lib/redact-sensitive-json";
 import { asRecord, readString } from "@/lib/xero-json";
 
 /** The payload key a retry's row records its original under. */
-export const RETRY_OF_OPERATION_ID_KEY = "retryOfOperationId" as const;
+const RETRY_OF_OPERATION_ID_KEY = "retryOfOperationId" as const;
 
 /** The key and value to spread into a retry's recorded payload. */
 export function retryOfOperationStamp(retryOfOperationId: string | undefined): { [RETRY_OF_OPERATION_ID_KEY]?: string } {
@@ -36,7 +36,7 @@ export function readRetryOfOperationId(requestPayload: unknown): string | null {
   return value && value !== REDACTED_SECRET ? value : null;
 }
 
-export type RetryGroupRow = { id: string; correlationKey: string | null; requestPayload: unknown };
+type RetryGroupRow = { id: string; correlationKey: string | null; requestPayload: unknown };
 
 /**
  * Each row's retry group, as the id of one row in it. A row named by no other
