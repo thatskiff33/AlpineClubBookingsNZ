@@ -59,6 +59,7 @@ import { FocusedActionError } from "@/components/focused-action-error";
 import { buildHrefWithReturnTo } from "@/lib/internal-return-path";
 import { adminHref } from "@/lib/admin-hubs";
 import { notifyAdminQueueChanged } from "@/lib/admin-queue-events";
+import { saveErrorMessage, saveRefusalFromBody } from "@/hooks/use-section-edit-state";
 
 /** #2264 — the rejection-reason hint id, spelled once. Only one review dialog
  *  is mounted at a time, so a fixed id cannot collide. */
@@ -529,7 +530,7 @@ export default function DeletionRequestsClient({
           setRecoveryAttentionVersion((version) => version + 1);
           return;
         }
-        throw new Error(body.error || "Failed");
+        throw saveRefusalFromBody(res.status, body, "Failed to process request");
       }
       setReviewDialog(null);
       setReviewNote("");
@@ -538,9 +539,7 @@ export default function DeletionRequestsClient({
       await fetchRequests();
     } catch (err) {
       setReviewDialog(null);
-      showActionError(
-        err instanceof Error ? err.message : "Failed to process request",
-      );
+      showActionError(saveErrorMessage(err, "Failed to process request"));
     } finally {
       setSubmitting(false);
     }
@@ -1231,7 +1230,9 @@ function AdminInitiatedDeletionSection({
         return;
       }
       const body = parsed.body;
-      if (!res.ok) throw new Error(body.error || "Failed");
+      if (!res.ok) {
+        throw saveRefusalFromBody(res.status, body, "Failed to process request");
+      }
       setDialog(null);
       setNote("");
       setUnconfirmedRequestId(null);
@@ -1239,7 +1240,7 @@ function AdminInitiatedDeletionSection({
       fetchRequests();
     } catch (err) {
       setDialog(null);
-      setError(err instanceof Error ? err.message : "Failed to process request");
+      setError(saveErrorMessage(err, "Failed to process request"));
       setErrorAttentionVersion((version) => version + 1);
     } finally {
       setSubmitting(false);

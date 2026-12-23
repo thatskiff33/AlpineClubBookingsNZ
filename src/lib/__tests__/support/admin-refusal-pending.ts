@@ -12,10 +12,6 @@
  */
 export const pending: Record<string, readonly string[]> = {
   // Membership
-  "src/app/(admin)/admin/membership/deletion-requests/deletion-requests-client.tsx": [
-    "raw: body.error || \"Failed\"",
-    "raw: body.error || \"Failed\"",
-  ],
   "src/app/(admin)/admin/membership/family-groups/page.tsx": [
     "generic: apiErrorMessageFromResponse(res, fallback)",
     "generic: apiErrorMessageFromResponse(res, fallback)",
