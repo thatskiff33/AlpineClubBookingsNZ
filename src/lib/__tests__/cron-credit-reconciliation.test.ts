@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   findPaymentsWithUnrecordedLateCaptures: vi.fn(),
   readRefundCreditNoteGap: vi.fn(),
   findUnrecordedRefundNoteOperation: vi.fn(),
+  markSpareCardRefundVoids: vi.fn(),
+  listCardRefundVoidsToAnswer: vi.fn(),
   logger: {
     info: vi.fn(),
     error: vi.fn(),
@@ -44,7 +46,16 @@ vi.mock("@/lib/xero-operation-outbox", () => ({
 vi.mock("@/lib/xero-admin-health", () => ({
   REFUND_CREDIT_NOTE_GRACE_HOURS: 24,
   getRefundsMissingXeroCreditNotes: mocks.getRefundsMissingXeroCreditNotes,
+}));
+
+vi.mock("@/lib/xero-refund-credit-note-gap", () => ({
   readRefundCreditNoteGap: mocks.readRefundCreditNoteGap,
+}));
+
+// #6010: the voided card notes, tested over PostgreSQL in `card-refund-void-scan.realdb.test.ts`.
+vi.mock("@/lib/card-refund-void-scan", () => ({
+  markSpareCardRefundVoids: mocks.markSpareCardRefundVoids,
+  listCardRefundVoidsToAnswer: mocks.listCardRefundVoidsToAnswer,
 }));
 
 vi.mock("@/lib/orphaned-applied-credit-backfill", () => ({
@@ -80,7 +91,8 @@ vi.mock("@sentry/nextjs", () => ({
 import * as Sentry from "@sentry/nextjs";
 import { reconcileCreditBalances } from "@/lib/cron-credit-reconciliation";
 import { resetObservabilityBridgeForTests } from "@/lib/observability-bridge";
-import { adminHref } from "@/lib/admin-hubs";
+import { adminAnchorHref, adminHref } from "@/lib/admin-hubs";
+import { refundCreditNoteGap } from "@/lib/__tests__/helpers/refund-credit-note-gap";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -108,6 +120,8 @@ beforeEach(() => {
     skipped: 0,
   });
   mocks.findOrphanedAppliedCredits.mockResolvedValue({ scanned: 0, findings: [] });
+  mocks.markSpareCardRefundVoids.mockResolvedValue(0);
+  mocks.listCardRefundVoidsToAnswer.mockResolvedValue([]);
 });
 
 describe("reconcileCreditBalances", () => {
@@ -211,9 +225,9 @@ describe("reconcileCreditBalances", () => {
       count: 2,
       payments: [
         // Only the close's own note is missing: nothing for a card note.
-        { paymentId: "pay_bank", bookingId: "b_1", refundedAmountCents: 9000, cashRefundedCents: 9000, uncoveredCents: 9000, paidAnotherWayUncoveredCents: 9000, refundedAt: new Date("2026-07-01T00:00:00.000Z") },
+        { paymentId: "pay_bank", bookingId: "b_1", refundedAmountCents: 9000, cashRefundedCents: 9000, uncoveredCents: 9000, paidAnotherWayUncoveredCents: 9000, cardNoteRaisableCents: 0, refundedAt: new Date("2026-07-01T00:00:00.000Z") },
         // A card refund is missing too: the card note asks only for that.
-        { paymentId: "pay_both", bookingId: "b_2", refundedAmountCents: 12000, cashRefundedCents: 12000, uncoveredCents: 12000, paidAnotherWayUncoveredCents: 4000, refundedAt: new Date("2026-07-01T00:00:00.000Z") },
+        { paymentId: "pay_both", bookingId: "b_2", refundedAmountCents: 12000, cashRefundedCents: 12000, uncoveredCents: 12000, paidAnotherWayUncoveredCents: 4000, cardNoteRaisableCents: 8000, refundedAt: new Date("2026-07-01T00:00:00.000Z") },
       ],
     });
 
@@ -230,8 +244,8 @@ describe("reconcileCreditBalances", () => {
     mocks.getRefundsMissingXeroCreditNotes.mockResolvedValue({
       count: 2,
       payments: [
-        { paymentId: "pay_bank", bookingId: "b_1", refundedAmountCents: 9000, cashRefundedCents: 9000, uncoveredCents: 9000, paidAnotherWayUncoveredCents: 9000, refundedAt: new Date("2026-07-01T00:00:00.000Z") },
-        { paymentId: "pay_card", bookingId: "b_2", refundedAmountCents: 3000, cashRefundedCents: 3000, uncoveredCents: 3000, paidAnotherWayUncoveredCents: 0, refundedAt: new Date("2026-07-01T00:00:00.000Z") },
+        { paymentId: "pay_bank", bookingId: "b_1", refundedAmountCents: 9000, cashRefundedCents: 9000, uncoveredCents: 9000, paidAnotherWayUncoveredCents: 9000, cardNoteRaisableCents: 0, refundedAt: new Date("2026-07-01T00:00:00.000Z") },
+        { paymentId: "pay_card", bookingId: "b_2", refundedAmountCents: 3000, cashRefundedCents: 3000, uncoveredCents: 3000, paidAnotherWayUncoveredCents: 0, cardNoteRaisableCents: 3000, refundedAt: new Date("2026-07-01T00:00:00.000Z") },
       ],
     });
     mocks.queueWaitingPaidAnotherWayNotesForPayment.mockResolvedValue(1);
@@ -249,7 +263,7 @@ describe("reconcileCreditBalances", () => {
     mocks.getRefundsMissingXeroCreditNotes.mockResolvedValue({
       count: 1,
       payments: [
-        { paymentId: "pay_both", bookingId: "b_2", refundedAmountCents: 12000, cashRefundedCents: 12000, uncoveredCents: 12000, paidAnotherWayUncoveredCents: 4000, refundedAt: new Date("2026-07-01T00:00:00.000Z") },
+        { paymentId: "pay_both", bookingId: "b_2", refundedAmountCents: 12000, cashRefundedCents: 12000, uncoveredCents: 12000, paidAnotherWayUncoveredCents: 4000, cardNoteRaisableCents: 8000, refundedAt: new Date("2026-07-01T00:00:00.000Z") },
       ],
     });
     mocks.queueWaitingPaidAnotherWayNotesForPayment.mockRejectedValue(new Error("lock timeout"));
@@ -277,6 +291,7 @@ describe("reconcileCreditBalances", () => {
           cashRefundedCents: 6000,
           uncoveredCents: 5000,
           paidAnotherWayUncoveredCents: 0,
+          cardNoteRaisableCents: 5000,
           refundedAt: new Date("2026-07-01T00:00:00.000Z"),
         },
         {
@@ -286,6 +301,7 @@ describe("reconcileCreditBalances", () => {
           cashRefundedCents: 3000,
           uncoveredCents: 3000,
           paidAnotherWayUncoveredCents: 0,
+          cardNoteRaisableCents: 3000,
           refundedAt: new Date("2026-07-02T00:00:00.000Z"),
         },
       ],
@@ -319,6 +335,7 @@ describe("reconcileCreditBalances", () => {
       cashRefundedCents: 8000,
       uncoveredCents: 8000,
       paidAnotherWayUncoveredCents: 3000,
+      cardNoteRaisableCents: 5000,
       refundedAt: new Date("2026-07-01T00:00:00.000Z"),
     });
     mocks.getRefundsMissingXeroCreditNotes.mockResolvedValue({ count: 2, payments: [flagged("pay_fenced"), flagged("pay_open")] });
@@ -350,6 +367,7 @@ describe("reconcileCreditBalances", () => {
       cashRefundedCents: 12000,
       uncoveredCents: 12000,
       paidAnotherWayUncoveredCents,
+      cardNoteRaisableCents: 12000 - paidAnotherWayUncoveredCents,
       refundedAt: new Date("2026-07-01T00:00:00.000Z"),
     });
 
@@ -362,7 +380,7 @@ describe("reconcileCreditBalances", () => {
       });
       mocks.readRefundCreditNoteGap.mockImplementation(async ({ id }: { id: string }) => {
         order.push(`gap:${id}`);
-        return { uncoveredCents: 12000, paidAnotherWayUncoveredCents: 0 };
+        return refundCreditNoteGap({ uncoveredCents: 12000 });
       });
       mocks.enqueueXeroRefundCreditNoteOperation.mockImplementation(async (paymentId: string) => {
         order.push(`enqueue:${paymentId}`);
@@ -414,7 +432,7 @@ describe("reconcileCreditBalances", () => {
         unresolved: false,
       }));
       // The recovered capture's refund left the note-eligible cash: 3000 of the 12000 is still owed a note.
-      mocks.readRefundCreditNoteGap.mockResolvedValue({ uncoveredCents: 3000, paidAnotherWayUncoveredCents: 0 });
+      mocks.readRefundCreditNoteGap.mockResolvedValue(refundCreditNoteGap({ uncoveredCents: 3000 }));
 
       await reconcileCreditBalances();
 
@@ -431,7 +449,7 @@ describe("reconcileCreditBalances", () => {
     it("queues nothing when the recovered capture was the whole gap", async () => {
       mocks.getRefundsMissingXeroCreditNotes.mockResolvedValue({ count: 1, payments: [flagged("pay_late")] });
       mocks.recoverLostLateCaptureRecordsForPayment.mockResolvedValue({ recovered: ["pi_late"], unresolved: false });
-      mocks.readRefundCreditNoteGap.mockResolvedValue({ uncoveredCents: 0, paidAnotherWayUncoveredCents: 0 });
+      mocks.readRefundCreditNoteGap.mockResolvedValue(refundCreditNoteGap({ uncoveredCents: 0 }));
 
       await reconcileCreditBalances();
 
@@ -456,6 +474,84 @@ describe("reconcileCreditBalances", () => {
       expect(mocks.enqueueXeroRefundCreditNoteOperation).toHaveBeenCalledWith("pay_ok", 12000);
       // The close's own bank-transfer note step is not a card note and still runs.
       expect(mocks.queueWaitingPaidAnotherWayNotesForPayment).toHaveBeenCalledWith("pay_unchecked");
+    });
+  });
+
+  describe("card refunds whose Xero credit note was voided (#6010)", () => {
+    const waiting = (linkId: string, paymentId: string) => ({
+      linkId,
+      paymentId,
+      bookingId: `booking_${paymentId}`,
+      bookingReference: "BK-1",
+      creditNoteNumber: "CN-0456",
+      heldCents: 5000,
+      noteAmountCents: 5000,
+      foundVoidedAt: "2026-06-20T00:00:00.000Z",
+      retiredNotFoundInXero: false,
+    });
+
+    it("queues only what no voided note holds back, never the whole gap", async () => {
+      mocks.getRefundsMissingXeroCreditNotes.mockResolvedValue({
+        count: 1,
+        payments: [
+          // $50 voided and $30 never raised: $50 held, $30 raised.
+          { paymentId: "pay_1", bookingId: "b_1", refundedAmountCents: 8000, cashRefundedCents: 8000, uncoveredCents: 8000, paidAnotherWayUncoveredCents: 0, cardNoteRaisableCents: 3000, refundedAt: new Date("2026-07-01T00:00:00.000Z") },
+        ],
+      });
+
+      await reconcileCreditBalances();
+
+      expect(mocks.enqueueXeroRefundCreditNoteOperation).toHaveBeenCalledTimes(1);
+      expect(mocks.enqueueXeroRefundCreditNoteOperation).toHaveBeenCalledWith("pay_1", 3000);
+    });
+
+    it("marks the spare ones before it reads who is waiting, and both before the missing notes", async () => {
+      const order: string[] = [];
+      mocks.markSpareCardRefundVoids.mockImplementation(async () => { order.push("spares"); return 1; });
+      mocks.listCardRefundVoidsToAnswer.mockImplementation(async () => { order.push("waiting"); return []; });
+      mocks.getRefundsMissingXeroCreditNotes.mockImplementation(async () => { order.push("missing"); return { count: 0, payments: [] }; });
+
+      await reconcileCreditBalances();
+
+      expect(order).toEqual(["spares", "waiting", "missing"]);
+      expect(mocks.logger.error).not.toHaveBeenCalled();
+    });
+
+    it("tells officers how many wait, with a count and payment ids and nothing else", async () => {
+      mocks.listCardRefundVoidsToAnswer.mockResolvedValue([waiting("link_1", "pay_1"), waiting("link_2", "pay_1"), waiting("link_3", "pay_2")]);
+
+      await reconcileCreditBalances();
+
+      expect(mocks.logger.error).toHaveBeenCalledWith(
+        {
+          scope: "cron",
+          alert: "CARD_REFUND_VOIDS_TO_ANSWER",
+          count: 3,
+          paymentIds: ["pay_1", "pay_2"],
+          href: adminAnchorHref("stuck-states", "card-refund-voids"),
+        },
+        "3 card refund credit note(s) voided or retired in Xero are waiting for an officer's answer",
+      );
+      expect(Sentry.captureMessage).toHaveBeenCalledWith(
+        expect.stringContaining("3 card refund credit note(s)"),
+        expect.objectContaining({ fingerprint: ["cron", "credit-reconciliation:card-refund-voids-to-answer"] }),
+      );
+      const said = JSON.stringify([mocks.logger.error.mock.calls, vi.mocked(Sentry.captureMessage).mock.calls]);
+      expect(said).not.toContain("CN-0456");
+      expect(said).not.toContain("BK-1");
+    });
+
+    it("a failed check is logged and never stops the missing notes from being raised", async () => {
+      mocks.markSpareCardRefundVoids.mockRejectedValue(new Error("database is down"));
+      mocks.getRefundsMissingXeroCreditNotes.mockResolvedValue({
+        count: 1,
+        payments: [{ paymentId: "pay_ok", bookingId: "b_1", refundedAmountCents: 3000, cashRefundedCents: 3000, uncoveredCents: 3000, paidAnotherWayUncoveredCents: 0, cardNoteRaisableCents: 3000, refundedAt: new Date("2026-07-01T00:00:00.000Z") }],
+      });
+
+      await reconcileCreditBalances();
+
+      expect(mocks.logger.error).toHaveBeenCalledWith(expect.objectContaining({ err: expect.any(Error) }), expect.stringContaining("voided card refund credit notes"));
+      expect(mocks.enqueueXeroRefundCreditNoteOperation).toHaveBeenCalledWith("pay_ok", 3000);
     });
   });
 

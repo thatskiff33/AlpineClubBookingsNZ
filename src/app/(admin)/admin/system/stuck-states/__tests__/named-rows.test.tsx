@@ -19,6 +19,7 @@ vi.mock("@/lib/admin-permissions", () => ({
 vi.mock("@/lib/stuck-state-dashboard", () => ({ getStuckStateDashboard: mocks.getStuckStateDashboard }));
 vi.mock("@/lib/card-refund-paid-another-way", () => ({ listDeadCardRefunds: mocks.listDeadCardRefunds }));
 vi.mock("@/lib/bank-refund-void-follow-up", () => ({ listBankRefundVoidsToAnswerRows: async () => [] }));
+vi.mock("@/lib/card-refund-void-scan", () => ({ listCardRefundVoidsToAnswer: async () => [] }));
 vi.mock("@/lib/card-refund-paid-twice", () => ({ listCardRefundsPaidTwice: async () => [] }));
 vi.mock("@/lib/club-time/server", async () => {
   const { bindClubTime, requireClubTimeZone } = await import("@/lib/club-time");

@@ -748,11 +748,13 @@ describe("findStripeRefundNoteLinkRepairs", () => {
     expect(plan?.repairable).toBe(false);
     expect(plan?.reactivateLinkIds).toEqual([]);
     // The shortfall message must NOT tell the operator to void more notes —
-    // that was the pre-fix defect. It points at status recording / self-heal.
+    // that was the pre-fix defect. It points at status recording / self-heal,
+    // and says a voided note's refund waits for an officer (#6010).
     expect(plan?.manualReviewReason).toContain(
       "short of the provider-backed cash refund target"
     );
-    expect(plan?.manualReviewReason).not.toContain("void");
+    expect(plan?.manualReviewReason).not.toMatch(/\bvoid\b/i);
+    expect(plan?.manualReviewReason).toContain("unless a voided note recorded that refund: an officer answers for that on Stuck States");
     expect(
       plan?.links.find((link) => link.linkId === "link_voided")?.plannedAction
     ).toBe("leave-inactive");

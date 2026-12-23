@@ -38,6 +38,15 @@ function cardGapPaymentId(row: NoteRow): string | null {
   return input?.kind === "refund" && !input.refundRequestId && !input.paidAnotherWayTaskId ? row.localId : null;
 }
 
+/** Which of these payments has a voided refund note at all: only their gaps are worth measuring. */
+async function paymentIdsWithVoidedNote(paymentIds: Iterable<string>): Promise<Set<string>> {
+  const links = await prisma.xeroObjectLink.findMany({
+    where: { ...REFUND_CREDIT_NOTE_LINK_WHERE, localId: { in: [...new Set(paymentIds)] } },
+    select: { localId: true, metadata: true },
+  });
+  return new Set(links.filter((link) => isRefundCreditNoteLinkCancelledInXero(link.metadata)).map((link) => link.localId));
+}
+
 /** What holds back the payment's whole card gap, or null when a card note may still raise something, or nothing is owed. */
 async function readCardGapHeld(paymentId: string): Promise<CardRefundNoteHeld | null> {
   const payment = await prisma.payment.findUnique({ where: { id: paymentId }, select: { id: true, bookingId: true, refundedAmountCents: true } });
@@ -50,7 +59,8 @@ async function readCardGapHeld(paymentId: string): Promise<CardRefundNoteHeld | 
 /** Why Retry (single, Requeue and Retry all) refuses this row, or null when it may go ahead. */
 export async function heldCardNoteRetryRefusal(row: NoteRow): Promise<string | null> {
   const paymentId = cardGapPaymentId(row);
-  return paymentId === null ? null : ((await readCardGapHeld(paymentId))?.reason ?? null);
+  if (paymentId === null || !(await paymentIdsWithVoidedNote([paymentId])).has(paymentId)) return null;
+  return (await readCardGapHeld(paymentId))?.reason ?? null;
 }
 
 /** What a listed operation says of the hold: never retryable while held, and whether it waits for an officer. */
@@ -73,14 +83,9 @@ export async function readHeldCardNoteRows(rows: readonly NoteRow[]): Promise<Ma
   }
   const held = new Map<string, CardRefundNoteHeld>();
   if (paymentIdByRow.size === 0) return held;
-  const links = await prisma.xeroObjectLink.findMany({
-    where: { ...REFUND_CREDIT_NOTE_LINK_WHERE, localId: { in: [...new Set(paymentIdByRow.values())] } },
-    select: { localId: true, metadata: true },
-  });
   const heldByPayment = new Map<string, CardRefundNoteHeld | null>();
-  for (const link of links) {
-    if (heldByPayment.has(link.localId) || !isRefundCreditNoteLinkCancelledInXero(link.metadata)) continue;
-    heldByPayment.set(link.localId, await readCardGapHeld(link.localId));
+  for (const paymentId of await paymentIdsWithVoidedNote(paymentIdByRow.values())) {
+    heldByPayment.set(paymentId, await readCardGapHeld(paymentId));
   }
   for (const [rowId, paymentId] of paymentIdByRow) {
     const paymentHeld = heldByPayment.get(paymentId);

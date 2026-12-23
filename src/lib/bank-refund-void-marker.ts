@@ -1,0 +1,66 @@
+/**
+ * THE MARKER A VOIDED REFUND NOTE'S LINK CARRIES once it is done with, and the
+ * link fields its readers share. A leaf: the note-raising doors read it
+ * (`card-refund-void-hold.ts`) without the scans behind it.
+ */
+import type { Prisma } from "@prisma/client";
+
+import { asRecord, readNumber, readString } from "@/lib/xero-json";
+
+/** The link metadata key a handled-without-a-follow-up marker lives under. */
+export const BANK_REFUND_VOID_MARKER_KEY = "bankRefundVoid";
+
+/**
+ * Why a voided note was handled with no nightly follow-up: a spare, answered by
+ * a person on Stuck States, or picked in full by a person (each pick raised its
+ * own follow-up; the marker says no more picks are owed).
+ *
+ * #6010 (owner decision, 24 Dec 2026, `INV-ADDPAY-041`): on a CARD payment the
+ * marker is an officer's answer instead - `fresh-note` (the app makes a new
+ * one), `recorded-in-xero` (they made one by hand, recorded with its number) or
+ * `none-needed` - or `spare`, a void the payment's other notes already cover
+ * (`card-refund-void-hold.ts` says what each does to the payment's gap).
+ */
+export const BANK_REFUND_VOID_MARKER_OUTCOMES = ["spare", "answered", "picked", "fresh-note", "recorded-in-xero", "none-needed"] as const;
+export type BankRefundVoidMarkerOutcome = (typeof BANK_REFUND_VOID_MARKER_OUTCOMES)[number];
+
+export interface BankRefundVoidMarker {
+  outcome: BankRefundVoidMarkerOutcome;
+  at: string;
+  memberId?: string | null;
+  note?: string | null;
+  /** #6010: the refund money a `none-needed` answer covers, when it is less than the note's own amount. */
+  amountCents?: number | null;
+}
+
+/** The marker a link carries, or null. */
+export function readBankRefundVoidMarker(metadata: unknown): BankRefundVoidMarker | null {
+  const marker = asRecord(asRecord(metadata)?.[BANK_REFUND_VOID_MARKER_KEY]);
+  const read = readString(marker?.outcome);
+  const outcome = BANK_REFUND_VOID_MARKER_OUTCOMES.find((known) => known === read);
+  const at = readString(marker?.at);
+  if (!outcome || !at) return null;
+  return {
+    outcome,
+    at,
+    memberId: readString(marker?.memberId),
+    note: readString(marker?.note),
+    amountCents: readNumber(marker?.amountCents),
+  };
+}
+
+/** The voided note link's fields every reader needs. */
+export const VOIDED_LINK_SELECT = {
+  id: true,
+  localModel: true,
+  localId: true,
+  xeroObjectType: true,
+  xeroObjectId: true,
+  xeroObjectNumber: true,
+  role: true,
+  active: true,
+  metadata: true,
+  updatedAt: true,
+} as const satisfies Prisma.XeroObjectLinkSelect;
+
+export type VoidedLink = Prisma.XeroObjectLinkGetPayload<{ select: typeof VOIDED_LINK_SELECT }>;

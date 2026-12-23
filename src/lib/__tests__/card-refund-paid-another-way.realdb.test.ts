@@ -95,7 +95,7 @@ let netCollectedCardRefundSelect: (typeof import("@/lib/additional-ledger-gap"))
 let recordStripeRefundsAgainstTransaction: (typeof import("@/lib/payment-transactions"))["recordStripeRefundsAgainstTransaction"];
 let realElapsedMs: (typeof import("@/lib/__tests__/helpers/clock"))["realElapsedMs"];
 let resolveRefundNoteEligibleCash: (typeof import("@/lib/refund-note-eligible-cash"))["resolveRefundNoteEligibleCash"];
-let readRefundCreditNoteGap: (typeof import("@/lib/xero-admin-health"))["readRefundCreditNoteGap"];
+let readRefundCreditNoteGap: (typeof import("@/lib/xero-refund-credit-note-gap"))["readRefundCreditNoteGap"];
 let failedLaterCardNoteCoverCents: (typeof import("@/lib/card-refund-paid-another-way-xero"))["failedLaterCardNoteCoverCents"];
 let readRefundNoteCoverageAboveCashCents: (typeof import("@/lib/refund-note-coverage-above-cash"))["readRefundNoteCoverageAboveCashCents"];
 let readFailedCardRefundRecountCentsByPayment: (typeof import("@/lib/xero-inbound/failed-card-refund-recount"))["readFailedCardRefundRecountCentsByPayment"];
@@ -172,7 +172,8 @@ const LOCK_POLL_TIMEOUT_MS = 5_000;
       ({ recordStripeRefundsAgainstTransaction } = await import("@/lib/payment-transactions"));
       ({ realElapsedMs } = await import("@/lib/__tests__/helpers/clock"));
       ({ resolveRefundNoteEligibleCash } = await import("@/lib/refund-note-eligible-cash"));
-      ({ readRefundCreditNoteGap, getRefundsMissingXeroCreditNotes } = await import("@/lib/xero-admin-health"));
+      ({ getRefundsMissingXeroCreditNotes } = await import("@/lib/xero-admin-health"));
+      ({ readRefundCreditNoteGap } = await import("@/lib/xero-refund-credit-note-gap"));
       ({ enqueueXeroRefundCreditNoteOperation } = await import("@/lib/xero-operation-outbox"));
       ({ createXeroKeptLateCaptureInvoice } = await import("@/lib/xero-kept-late-capture-invoice"));
       ({ resolveCardRefundPaidTwice, listCardRefundsPaidTwice } = await import("@/lib/card-refund-paid-twice"));

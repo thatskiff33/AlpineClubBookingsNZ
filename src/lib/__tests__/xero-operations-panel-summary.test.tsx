@@ -38,6 +38,7 @@ function makeOperation(overrides: Partial<XeroOperation> = {}): XeroOperation {
     updatedAt: "2026-07-06T00:00:00.000Z",
     supported: false,
     reason: null,
+    awaitsRefundNoteAnswer: false,
     failureState: null,
     failureStateReason: null,
     failureRootKey: null,
@@ -163,6 +164,32 @@ describe("OperationItem credit-used-outside-the-app chip (#4220)", () => {
       const { unmount } = renderItem(operation);
       expect(screen.queryByText("Credit used outside the app")).toBeNull();
       expect(screen.queryByText(/chased from Xero/)).toBeNull();
+      unmount();
+    }
+  });
+});
+
+describe("OperationItem for a card note a voided note holds back (#6010)", () => {
+  const reason = "Not sent: this refund's credit note was voided in Xero, and the app asks an officer before making another.";
+
+  it("reads as waiting for an officer, not as failed or finished, and offers no Retry", () => {
+    for (const operation of [
+      makeOperation({ status: "FAILED", entityType: "CREDIT_NOTE", replayable: true, failureState: "ACTIVE", awaitsRefundNoteAnswer: true, reason }),
+      makeOperation({ status: "CANCELLED", entityType: "CREDIT_NOTE", awaitsRefundNoteAnswer: true, reason }),
+    ]) {
+      const { unmount } = renderItem(operation);
+      expect(screen.getByText("Waiting for an officer")).toBeDefined();
+      expect(screen.getByText(reason)).toBeDefined();
+      expect(screen.queryByText("Active")).toBeNull();
+      expect(screen.queryByRole("button", { name: /retry/i })).toBeNull();
+      unmount();
+    }
+  });
+
+  it("is not said of any other failed or cancelled row", () => {
+    for (const status of ["FAILED", "CANCELLED"]) {
+      const { unmount } = renderItem(makeOperation({ status, entityType: "CREDIT_NOTE" }));
+      expect(screen.queryByText("Waiting for an officer")).toBeNull();
       unmount();
     }
   });

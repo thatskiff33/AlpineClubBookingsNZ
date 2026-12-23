@@ -32,7 +32,7 @@ import type { Prisma } from "@prisma/client";
 
 import { CARD_REFUND_VOIDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
 import { readPaidAnotherWayCloseShare, readPaidAnotherWayUncoveredCents } from "@/lib/card-refund-paid-another-way-cash";
-import { readBankRefundVoidMarker, VOIDED_LINK_SELECT, type VoidedLink } from "@/lib/bank-refund-void-scan";
+import { readBankRefundVoidMarker, VOIDED_LINK_SELECT, type VoidedLink } from "@/lib/bank-refund-void-marker";
 import { asRecord, readString } from "@/lib/xero-json";
 import {
   isRefundCreditNoteLinkCancelledInXero,

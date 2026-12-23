@@ -1,11 +1,11 @@
 import type { Prisma } from "@prisma/client";
 
 import { formatCentsPlain } from "@/lib/utils";
+import type { BankRefundVoidMarkerOutcome } from "@/lib/bank-refund-void-marker";
 import {
   classifyVoidedBankRefundNote,
   readVoidedBankRefundNoteLinkIds,
   type BankRefundVoidClassification,
-  type BankRefundVoidMarkerOutcome,
   type BankRefundVoidUnmatchedReason,
 } from "@/lib/bank-refund-void-scan";
 

@@ -8,6 +8,7 @@ import { applyActionsForPass } from "@/lib/xero-booking-repair-passes";
 import { LATE_CAPTURE_REPAIR_OWED_TO_ANOTHER_REFUND_MESSAGE } from "@/lib/late-capture-repair-result-message";
 import { applyKeptChangeCaptureRecordAction } from "@/lib/xero-booking-repair-additional-capture";
 import { PartialRefundError } from "@/lib/payment-transactions";
+import { refundCreditNoteGap } from "@/lib/__tests__/helpers/refund-credit-note-gap";
 import { withTimeZoneAsync } from "@/lib/__tests__/helpers/timezone";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { SECOND_INSTRUMENT_SETTLEMENT_CONFLICT_EVENT_KIND } from "@/lib/manual-settlement-reversal-event";
@@ -835,7 +836,7 @@ function createDependencies(state: {
     // #3635: the refund-note gap reader. By default every refunded cent is a
     // gap, which is what the missing-refund-note arm assumed before.
     readRefundCreditNoteGap: vi.fn().mockImplementation(
-      async (payment: { refundedAmountCents: number }) => ({
+      async (payment: { refundedAmountCents: number }) => refundCreditNoteGap({
         cashRefundCents: payment.refundedAmountCents,
         coveredCents: 0,
         resolvedInXeroCents: 0,
@@ -1067,7 +1068,7 @@ describe("runBookingXeroRepair", () => {
     const deps = createDependencies({ bookings: [booking], links, operations: [makePrimaryInvoiceCreateOperation(), noteRow] });
     vi.mocked(deps.prisma.xeroObjectLink.findMany).mockImplementation((async ({ where }: any) =>
       links.filter((candidate) => where?.active === undefined || candidate.active === where.active)) as never);
-    deps.readRefundCreditNoteGap = vi.fn().mockResolvedValue({ cashRefundCents: 3000, coveredCents: 0, resolvedInXeroCents: 0, uncoveredCents: 3000, paidAnotherWayUncoveredCents: 0, unreadableResolvedOperationIds: [], lateCaptureExcludedCents: 0, neverReceivedExcludedCents: 0 });
+    deps.readRefundCreditNoteGap = vi.fn().mockResolvedValue(refundCreditNoteGap({ cashRefundCents: 3000, coveredCents: 0, resolvedInXeroCents: 0, uncoveredCents: 3000, paidAnotherWayUncoveredCents: 0, unreadableResolvedOperationIds: [], lateCaptureExcludedCents: 0, neverReceivedExcludedCents: 0 }));
 
     const report = await runBookingXeroRepair(CLUB_FORMAT_TEST, { dependencies: deps, scope: { all: true } });
 
@@ -1136,7 +1137,7 @@ describe("runBookingXeroRepair", () => {
       ];
       const deps = createDependencies({ bookings: [cancelledBank()], links });
       // What the one gap reader answers: the per-refund note counts as cover.
-      deps.readRefundCreditNoteGap = vi.fn().mockResolvedValue({ cashRefundCents: 3000, coveredCents: 3000 - uncoveredCents, resolvedInXeroCents: 0, uncoveredCents, paidAnotherWayUncoveredCents: 0, unreadableResolvedOperationIds: [], lateCaptureExcludedCents: 0, neverReceivedExcludedCents: 0 });
+      deps.readRefundCreditNoteGap = vi.fn().mockResolvedValue(refundCreditNoteGap({ cashRefundCents: 3000, coveredCents: 3000 - uncoveredCents, resolvedInXeroCents: 0, uncoveredCents, paidAnotherWayUncoveredCents: 0, unreadableResolvedOperationIds: [], lateCaptureExcludedCents: 0, neverReceivedExcludedCents: 0 }));
       const report = await runBookingXeroRepair(CLUB_FORMAT_TEST, { dependencies: deps, scope: { all: true } });
       return { deps, booking: report.passes[0].bookings[0] };
     };
@@ -1168,7 +1169,7 @@ describe("runBookingXeroRepair", () => {
         ],
       };
       const deps = createDependencies({ bookings: [withCredit], links });
-      deps.readRefundCreditNoteGap = vi.fn().mockResolvedValue({ cashRefundCents: 3000, coveredCents: 3000, resolvedInXeroCents: 0, uncoveredCents: 0, paidAnotherWayUncoveredCents: 0, unreadableResolvedOperationIds: [], lateCaptureExcludedCents: 0, neverReceivedExcludedCents: 0 });
+      deps.readRefundCreditNoteGap = vi.fn().mockResolvedValue(refundCreditNoteGap({ cashRefundCents: 3000, coveredCents: 3000, resolvedInXeroCents: 0, uncoveredCents: 0, paidAnotherWayUncoveredCents: 0, unreadableResolvedOperationIds: [], lateCaptureExcludedCents: 0, neverReceivedExcludedCents: 0 }));
       const report = await runBookingXeroRepair(CLUB_FORMAT_TEST, { dependencies: deps, scope: { all: true } });
       expect(report.passes[0].bookings[0].findings.map((finding) => finding.summary)).not.toContain(
         "The booking appears to have a cash cancellation refund, but the missing Xero refund note amount cannot be derived safely from local history.",
@@ -10428,14 +10429,14 @@ describe("the missing-refund-note arm asks only for what a note may answer (#363
     });
   const classify = async (uncoveredCents: number) => {
     const deps = createDependencies({ bookings: [cancelledRefunded()] });
-    deps.readRefundCreditNoteGap = vi.fn().mockResolvedValue({
+    deps.readRefundCreditNoteGap = vi.fn().mockResolvedValue(refundCreditNoteGap({
       cashRefundCents: uncoveredCents,
       coveredCents: 0,
       resolvedInXeroCents: 0,
       uncoveredCents,
       paidAnotherWayUncoveredCents: 0,
       unreadableResolvedOperationIds: [],
-    });
+    }));
     const report = await runBookingXeroRepair(CLUB_FORMAT_TEST, {
       dependencies: deps,
       scope: { all: true },
@@ -12327,7 +12328,7 @@ describe("a bank payment's several live refund notes are judged together (#4328,
   }) => {
     const deps = createDependencies({ bookings: [cancelledBank()], links: state.links, operations: [makePrimaryInvoiceCreateOperation()], paidBackRefundRequests: state.paidBackRefundRequests });
     const cashRefundCents = state.cashRefundCents ?? 10000;
-    deps.readRefundCreditNoteGap = vi.fn().mockResolvedValue({
+    deps.readRefundCreditNoteGap = vi.fn().mockResolvedValue(refundCreditNoteGap({
       cashRefundCents,
       coveredCents: state.coveredCents,
       resolvedInXeroCents: 0,
@@ -12336,7 +12337,7 @@ describe("a bank payment's several live refund notes are judged together (#4328,
       unreadableResolvedOperationIds: state.unreadableResolvedOperationIds ?? [],
       lateCaptureExcludedCents: state.lateCaptureExcludedCents ?? 0,
       neverReceivedExcludedCents: state.neverReceivedExcludedCents ?? 0,
-    });
+    }));
     const report = await runBookingXeroRepair(CLUB_FORMAT_TEST, { apply: state.apply, dependencies: deps, scope: { all: true } });
     const booking = report.passes[0].bookings[0];
     return { deps, booking, mismatches: booking.findings.filter((finding) => finding.code === "XERO_AMOUNT_MISMATCH") };
@@ -12349,7 +12350,7 @@ describe("a bank payment's several live refund notes are judged together (#4328,
       payment: { ...cancelledBank().payment, source: "STRIPE" },
     });
     const deps = createDependencies({ bookings: [cancelledCard], links: severalNotes, operations: [makePrimaryInvoiceCreateOperation()] });
-    deps.readRefundCreditNoteGap = vi.fn().mockResolvedValue({
+    deps.readRefundCreditNoteGap = vi.fn().mockResolvedValue(refundCreditNoteGap({
       cashRefundCents: 10000,
       coveredCents: 10000,
       resolvedInXeroCents: 0,
@@ -12358,7 +12359,7 @@ describe("a bank payment's several live refund notes are judged together (#4328,
       unreadableResolvedOperationIds: [],
       lateCaptureExcludedCents: 0,
       neverReceivedExcludedCents: 0,
-    });
+    }));
     const report = await runBookingXeroRepair(CLUB_FORMAT_TEST, { dependencies: deps, scope: { all: true } });
     const mismatches = report.passes[0].bookings[0].findings.filter((finding) => finding.code === "XERO_AMOUNT_MISMATCH");
     // The several-notes path would find 10,000 covered and say nothing; the card
@@ -12462,7 +12463,7 @@ describe("a bank payment's several live refund notes are judged together (#4328,
       links: severalNotes,
       operations: [makePrimaryInvoiceCreateOperation()],
     });
-    deps.readRefundCreditNoteGap = vi.fn().mockResolvedValue({ cashRefundCents: 10000, coveredCents: 10000, resolvedInXeroCents: 0, uncoveredCents: 0, paidAnotherWayUncoveredCents: 0, unreadableResolvedOperationIds: [], lateCaptureExcludedCents: 0, neverReceivedExcludedCents: 0 });
+    deps.readRefundCreditNoteGap = vi.fn().mockResolvedValue(refundCreditNoteGap({ cashRefundCents: 10000, coveredCents: 10000, resolvedInXeroCents: 0, uncoveredCents: 0, paidAnotherWayUncoveredCents: 0, unreadableResolvedOperationIds: [], lateCaptureExcludedCents: 0, neverReceivedExcludedCents: 0 }));
     const report = await runBookingXeroRepair(CLUB_FORMAT_TEST, { dependencies: deps, scope: { all: true } });
     expect(deps.readRefundCreditNoteGap).toHaveBeenCalledTimes(1);
     expect(report.passes[0].bookings[0].findings.map((finding) => finding.code)).not.toContain("XERO_AMOUNT_MISMATCH");

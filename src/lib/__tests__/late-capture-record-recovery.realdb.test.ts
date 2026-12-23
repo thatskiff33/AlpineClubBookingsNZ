@@ -69,7 +69,7 @@ const ALERT_KEYS = [OUTSIDE_APP_ALERT_KEY, `late-capture-double-refund:${LATE_IN
 let prisma: (typeof import("@/lib/prisma"))["prisma"];
 let webhook: typeof import("@/lib/stripe-webhook-service");
 let recovery: typeof import("@/lib/late-capture-record-recovery");
-let readRefundCreditNoteGap: (typeof import("@/lib/xero-admin-health"))["readRefundCreditNoteGap"];
+let readRefundCreditNoteGap: (typeof import("@/lib/xero-refund-credit-note-gap"))["readRefundCreditNoteGap"];
 let deletedBookingModificationRefundReason: (typeof import("@/lib/deleted-booking-modification-payment"))["deletedBookingModificationRefundReason"];
 let eventSequence = 0;
 
@@ -368,7 +368,7 @@ function lateCaptureRefund(): Stripe.Refund {
       restoreAuditCreate = () => auditCreate.mockRestore();
       webhook = await import("@/lib/stripe-webhook-service");
       recovery = await import("@/lib/late-capture-record-recovery");
-      ({ readRefundCreditNoteGap } = await import("@/lib/xero-admin-health"));
+      ({ readRefundCreditNoteGap } = await import("@/lib/xero-refund-credit-note-gap"));
       ({ deletedBookingModificationRefundReason } = await import("@/lib/deleted-booking-modification-payment"));
 
       await deleteFixtures();

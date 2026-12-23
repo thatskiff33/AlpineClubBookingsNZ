@@ -7,10 +7,14 @@ import {
 } from "@/lib/bank-refund-void-follow-up-copy";
 import {
   BANK_REFUND_VOID_MARKER_KEY,
+  readBankRefundVoidMarker,
+  type BankRefundVoidMarker,
+  type BankRefundVoidMarkerOutcome,
+} from "@/lib/bank-refund-void-marker";
+import {
   BANK_REFUND_VOID_DEFERRAL_ALERT_DAYS,
   classifyVoidedBankRefundNote,
   listBankRefundVoidsForAPerson,
-  readBankRefundVoidMarker,
   readPickableHandBackLines,
   readVoidedBankRefundNoteLinkIds,
   isCardMoneyVoidReason,
@@ -18,8 +22,6 @@ import {
   type BankRefundVoidClassification,
   type BankRefundVoidUndo,
   type PickRefusal,
-  type BankRefundVoidMarker,
-  type BankRefundVoidMarkerOutcome,
   type ClassifiedVoidedNote,
 } from "@/lib/bank-refund-void-scan";
 import { settlementLineReversal } from "@/lib/booking-ledger-settlement-posting";

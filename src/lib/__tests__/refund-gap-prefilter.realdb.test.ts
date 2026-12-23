@@ -200,7 +200,8 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
     });
 
     it("MUTATION: the list is the exact reader's answer for every payment, in order", async () => {
-      const { getRefundsMissingXeroCreditNotes, readRefundCreditNoteGap } = await import("@/lib/xero-admin-health");
+      const { getRefundsMissingXeroCreditNotes } = await import("@/lib/xero-admin-health");
+      const { readRefundCreditNoteGap } = await import("@/lib/xero-refund-credit-note-gap");
 
       const listed = (await getRefundsMissingXeroCreditNotes({ now: LATER_NIGHT })).payments.filter((row) => PAYMENT_IDS.includes(row.paymentId));
 

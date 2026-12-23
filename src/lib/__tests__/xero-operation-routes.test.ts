@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   xeroOperationCount: vi.fn(),
   xeroOperationUpdate: vi.fn(),
   xeroOperationUpdateMany: vi.fn(),
+  xeroObjectLinkFindMany: vi.fn(),
   resolveFailedXeroOperationStates: vi.fn(),
   enqueueXeroSyncOperationRetry: vi.fn(),
   processQueuedXeroOperationRetries: vi.fn(),
@@ -100,6 +101,8 @@ vi.mock("@/lib/prisma", () => ({
         return mocks.xeroOperationUpdateMany(...args);
       },
     },
+    // #6010: the listing asks which payments have a voided refund note; none do unless a test says so.
+    xeroObjectLink: { findMany: mocks.xeroObjectLinkFindMany },
   },
 }));
 
@@ -177,6 +180,7 @@ describe("Xero operation admin retry routes", () => {
     );
     mocks.auth.mockResolvedValue({ user: { id: "admin-1", role: "ADMIN", accessRoles: [{ role: "ADMIN" }] } });
     mocks.requireActiveSessionUser.mockResolvedValue(null);
+    mocks.xeroObjectLinkFindMany.mockResolvedValue([]);
     mocks.enqueueXeroSyncOperationRetry.mockResolvedValue({
       queueOperationId: "queue_1",
       message: "Xero operation queued for background retry.",

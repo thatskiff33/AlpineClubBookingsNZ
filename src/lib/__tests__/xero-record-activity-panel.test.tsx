@@ -99,6 +99,7 @@ describe("XeroRecordActivityPanel", () => {
         updatedAt: "2026-07-06T00:00:00.000Z",
         supported: false,
         reason: null,
+        awaitsRefundNoteAnswer: false,
       },
     ];
 
