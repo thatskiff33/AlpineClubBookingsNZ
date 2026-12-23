@@ -11,8 +11,11 @@ import { applyRateLimit, rateLimiters } from "@/lib/rate-limit";
  * Verify a public booking request's contact email from the emailed token.
  * On first verification the request moves NEW -> VERIFIED and joins the
  * admin queue. Returns only non-sensitive summary fields.
+ *
+ * POST only, sent by the button on the emailed page: there is no GET, so
+ * opening an address can never confirm a request (`INV-AUTH-017`).
  */
-export async function GET(
+export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ token: string }> }
 ) {

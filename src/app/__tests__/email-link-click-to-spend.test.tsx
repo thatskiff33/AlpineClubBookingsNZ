@@ -27,6 +27,7 @@ vi.mock("next/navigation", () => ({ useSearchParams: () => mocks.searchParams })
 
 import ConfirmEmailChangePage from "../(public)/confirm-email-change/page";
 import VerifyEmailPage from "../(public)/verify-email/page";
+import { BookingRequestVerifyClient } from "../(website-dynamic)/booking-requests/verify/[token]/booking-request-verify-client";
 import { EMAIL_LINK_RETRY_MESSAGE } from "@/components/email-link-action-card";
 
 const TOKEN = "a".repeat(64);
@@ -133,5 +134,66 @@ describe.each([
     fireEvent.click(button(label));
     await waitFor(() => expect(mocks.assign).toHaveBeenCalledWith(done));
     expect(mocks.fetch).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("/booking-requests/verify/[token]", () => {
+  const page = <BookingRequestVerifyClient token={TOKEN} clubLodgeName="Test Lodge" />;
+  const label = "Confirm my email";
+  const confirmed = { outcome: "verified", guestCount: 2 };
+
+  it("does nothing on load", async () => {
+    await openLink(page);
+    expect(button(label)).toBeEnabled();
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
+  it("a double press confirms once and announces the outcome", async () => {
+    mocks.fetch.mockResolvedValue(answer(200, confirmed));
+    await openLink(page);
+    const status = screen.getByRole("status");
+    expect(status).toBeEmptyDOMElement();
+    const press = button(label);
+    act(() => {
+      press.click();
+      press.click();
+    });
+    await waitFor(() => expect(status).toHaveTextContent("Your email address is confirmed."));
+    expect(mocks.fetch).toHaveBeenCalledTimes(1);
+    expect(mocks.fetch).toHaveBeenCalledWith(`/api/booking-requests/verify/${TOKEN}`, {
+      method: "POST",
+    });
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it.each([
+    [200, { outcome: "already_verified" }, "Your email address is confirmed."],
+    [404, { outcome: "invalid" }, "This confirmation link is not valid."],
+    [410, { outcome: "expired" }, "This confirmation link has expired."],
+  ])("%i %j is final", async (status, body, message) => {
+    mocks.fetch.mockResolvedValue(answer(status, body));
+    await openLink(page);
+    fireEvent.click(button(label));
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it.each([
+    ["405 from an older server", () => Promise.resolve(new Response("", { status: 405 }))],
+    ["429", () => Promise.resolve(answer(429, { error: "Too many requests" }))],
+    ["500", () => Promise.resolve(new Response("", { status: 500 }))],
+    ["network failure", () => Promise.reject(new TypeError("Failed to fetch"))],
+    ["an answer it does not know", () => Promise.resolve(answer(200, null))],
+  ])("%s keeps the button and never calls the link invalid", async (_case, outcome) => {
+    mocks.fetch.mockImplementationOnce(outcome);
+    await openLink(page);
+    fireEvent.click(button(label));
+    const alert = await screen.findByText(EMAIL_LINK_RETRY_MESSAGE);
+    await expectRecoveryAlertToHoldFocus(alert);
+    expect(screen.queryByText(/not valid/)).toBeNull();
+
+    mocks.fetch.mockResolvedValueOnce(answer(200, confirmed));
+    fireEvent.click(button(label));
+    expect(await screen.findByText("Your email address is confirmed.")).toBeVisible();
   });
 });

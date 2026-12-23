@@ -4,7 +4,8 @@
  * Mail scanners and link previews issue GETs. So the two account endpoints may
  * answer a GET only by handing the link to the page with the button, without
  * touching the database, and the same token must still work when it is POSTed.
- * The page half is `src/app/__tests__/email-link-click-to-spend.test.tsx`.
+ * The booking-request endpoint has no GET at all. The page half is
+ * `src/app/__tests__/email-link-click-to-spend.test.tsx`.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
@@ -70,6 +71,7 @@ vi.mock("@/lib/member-email-inheritance", () => ({
 }));
 
 import * as confirmEmailChangeRoute from "@/app/api/auth/confirm-email-change/route";
+import * as verifyBookingRequestRoute from "@/app/api/booking-requests/verify/[token]/route";
 import * as verifyEmailRoute from "@/app/api/auth/verify-email/route";
 
 const TOKEN = "a".repeat(64);
@@ -178,5 +180,11 @@ describe.each(ACCOUNT_LINKS)("$page", ({ page, route, row, done, refused }) => {
     mocks.applyRateLimit.mockResolvedValue(new Response("{}", { status: 429 }));
     expect((await press({ token: TOKEN })).status).toBe(429);
     expect(mocks.prismaCalls).toEqual([]);
+  });
+});
+
+describe("/booking-requests/verify/[token]", () => {
+  it("confirms only on POST: the endpoint has no GET to open", () => {
+    expect(Object.keys(verifyBookingRequestRoute)).toEqual(["POST"]);
   });
 });

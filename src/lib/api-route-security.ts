@@ -129,7 +129,7 @@ export const explicitPublicApiRoutes = {
   "src/app/api/booking-requests/verify/[token]/route.ts": {
     boundary: "public",
     reason:
-      "Token-bearing booking request email verification endpoint; returns only non-PII summary fields and is rate limited.",
+      "Token-bearing booking request email verification endpoint; POST only, sent by the button on the emailed page; returns only non-PII summary fields and is rate limited.",
   },
   "src/app/api/booking-calendar/[id]/route.ts": {
     boundary: "public",
