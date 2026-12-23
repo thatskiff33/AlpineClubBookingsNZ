@@ -309,10 +309,9 @@ export async function readCardPlanHeldBack(
  * `readsOwedCardCash` true) the cash open card refund rows owe and (ALP-1054)
  * refunds with no row have reserved as well, as a card plan does. Those are a
  * cancellation's hand-backs (its own, and each card shortfall part, a capacity
- * race's included), an edit's, a refund request's, a group organiser's and an
- * edit review's by hand. A late capture's hand-back (#2700) takes no `lock(1)`
- * and reads the superseded hold-back alone: `readCardPlanHeldBack` refuses
- * without that lock. Same locks as `readCardPlanHeldBack`; `owedHeldCents` is
+ * race's included), an edit's, a refund request's, a group organiser's, an
+ * edit review's by hand and (#5997) a late capture's (#2700). Same locks as
+ * `readCardPlanHeldBack`, which refuses without `lock(1)`; `owedHeldCents` is
  * 0 when the flag is false.
  */
 export async function readHandBackAllocationHeldBack(

@@ -3225,7 +3225,8 @@ describe("#3032 - routing a confirmed review amount through canonical settlement
   });
 
   // ALP-1047 review (both lenses): the late-capture hold can stamp its marker on an OPEN #2700 question between the
-  // unlocked kind read and the re-read, so the completion holds no lock(1) where the approval reads the hold-back.
+  // unlocked kind read and the re-read, so the completion has not taken the booking row the approval takes before its
+  // Payment row. Since #5997 it holds lock(1) (a #2700 hand-back's), and still refuses before the booking row or claim.
   it("refuses 409 when the late-capture marker lands between the head read and the re-read, before any claim (ALP-1047)", async () => {
     const question = {
       id: "task-1", bookingId: "booking-1", paymentId: "payment-1", amountCents: 5000, raisedAmountCents: 5000, kind: null, occurrenceKey: null,
@@ -3237,7 +3238,8 @@ describe("#3032 - routing a confirmed review amount through canonical settlement
     await expect(
       resolveManualRefundTask({ taskId: "task-1", resolution: "completed", note: null, actingMemberId: "admin-1", confirmedAmountCents: null, direction: null, recordedNightPrices: null }, CLUB_FORMAT_TEST),
     ).rejects.toMatchObject({ status: 409, message: TASK_CHANGED_WHILE_CLOSING_MESSAGE });
-    expect(mocks.executeRaw).not.toHaveBeenCalled();
+    expect(mocks.executeRaw).toHaveBeenCalledTimes(1);
+    expect(String((mocks.executeRaw.mock.calls[0]![0] as TemplateStringsArray).join(""))).toContain("pg_advisory_xact_lock(1)");
     expect(mocks.manualRefundTaskUpdateMany).not.toHaveBeenCalled();
   });
 
@@ -5874,8 +5876,12 @@ describe("#3639 - a #2700 hand-back asks what already happened to its capture", 
       amountCents: 2500,
       store: tx,
      heldBackByTransaction: expect.any(Map), journal: expect.anything(),});
-    // ALP-1061: a #2700 hand-back takes no lock(1), so its allocation reads the superseded hold-back alone.
-    expect(readHandBackAllocationHeldBack).toHaveBeenCalledExactlyOnceWith(tx, "payment-1", false);
+    // #5997 (`INV-PAY-150`): a #2700 hand-back takes lock(1) first, so its allocation reads the full hold-back: the
+    // cash open card refund rows owe as well as the superseded one.
+    // MUTATION: drop `isLateCaptureHandBackTask(head)` from `holdsGlobalLock` and no lock(1) is taken and this reads `false`.
+    expect(String((mocks.executeRaw.mock.calls[0]![0] as TemplateStringsArray).join(""))).toContain("pg_advisory_xact_lock(1)");
+    expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(mocks.lockPaymentForRefundedTotal.mock.invocationCallOrder[0]!);
+    expect(readHandBackAllocationHeldBack).toHaveBeenCalledExactlyOnceWith(tx, "payment-1", true);
     // #4838: the Payment row before the capture is read, and so before the claim.
     expect(mocks.lockPaymentForRefundedTotal.mock.invocationCallOrder[0]).toBeLessThan(mocks.paymentTransactionFindMany.mock.invocationCallOrder[0]!);
     expect(mocks.lockPaymentForRefundedTotal.mock.invocationCallOrder[0]).toBeLessThan(mocks.manualRefundTaskUpdateMany.mock.invocationCallOrder[0]!);
@@ -5941,6 +5947,9 @@ describe("#3639 - a #2700 hand-back asks what already happened to its capture", 
 
       expect(mocks.lockPaymentForRefundedTotal.mock.invocationCallOrder[0]).toBeLessThan(mocks.paymentTransactionFindMany.mock.invocationCallOrder[0]!);
       expect(mocks.applyLocalRefundAllocation).toHaveBeenCalledWith({ paymentId: "payment-1", amountCents: 2500, store: tx, heldBackByTransaction: expect.any(Map), journal: expect.anything() });
+      // #5997: found by its sentence, so it takes lock(1) first and its allocation reads the full hold-back too.
+      expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(mocks.lockPaymentForRefundedTotal.mock.invocationCallOrder[0]!);
+      expect(readHandBackAllocationHeldBack).toHaveBeenCalledExactlyOnceWith(tx, "payment-1", true);
     });
 
     it("leaves a NULL-kind row with any other reason alone: a cancellation's own hand-back asks nothing of a capture", async () => {
