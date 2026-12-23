@@ -2,6 +2,10 @@
 
 import { useState, type Dispatch, type SetStateAction } from "react";
 import { toast } from "sonner";
+import {
+  saveErrorMessage,
+  saveRefusalFromBody,
+} from "@/hooks/use-section-edit-state";
 
 interface UseMemberLifecycleActionsParams {
   id: string;
@@ -45,7 +49,7 @@ export function useMemberLifecycleActions({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.error || "Failed to unarchive member");
+        throw saveRefusalFromBody(res.status, data, "Failed to unarchive member");
       }
 
       toast.success("Member unarchived. They stay cancelled.");
@@ -53,9 +57,7 @@ export function useMemberLifecycleActions({
       await fetchMember();
       return true;
     } catch (err) {
-      setUnarchiveError(
-        err instanceof Error ? err.message : "Failed to unarchive member",
-      );
+      setUnarchiveError(saveErrorMessage(err, "Failed to unarchive member"));
       return false;
     } finally {
       setUnarchiveSubmitting(false);
@@ -79,7 +81,7 @@ export function useMemberLifecycleActions({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.error || "Failed to request archive");
+        throw saveRefusalFromBody(res.status, data, "Failed to request archive");
       }
 
       setArchiveReason("");
@@ -87,9 +89,7 @@ export function useMemberLifecycleActions({
       setLoading(true);
       await fetchMember();
     } catch (err) {
-      setArchiveError(
-        err instanceof Error ? err.message : "Failed to request archive",
-      );
+      setArchiveError(saveErrorMessage(err, "Failed to request archive"));
     } finally {
       setArchiveActionLoading(null);
     }
@@ -120,7 +120,7 @@ export function useMemberLifecycleActions({
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.error || "Failed to review archive request");
+        throw saveRefusalFromBody(res.status, data, "Failed to review archive request");
       }
 
       setArchiveReviewNotes((current) => {
@@ -138,9 +138,7 @@ export function useMemberLifecycleActions({
       setLoading(true);
       await fetchMember();
     } catch (err) {
-      setArchiveError(
-        err instanceof Error ? err.message : "Failed to review archive request",
-      );
+      setArchiveError(saveErrorMessage(err, "Failed to review archive request"));
     } finally {
       setArchiveActionLoading(null);
     }
@@ -166,7 +164,7 @@ export function useMemberLifecycleActions({
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.error || "Failed to request cancellation");
+        throw saveRefusalFromBody(res.status, data, "Failed to request cancellation");
       }
 
       setCancellationReason("");
@@ -174,9 +172,7 @@ export function useMemberLifecycleActions({
       setLoading(true);
       await fetchMember();
     } catch (err) {
-      setCancellationError(
-        err instanceof Error ? err.message : "Failed to request cancellation",
-      );
+      setCancellationError(saveErrorMessage(err, "Failed to request cancellation"));
     } finally {
       setCancellationSubmitting(false);
     }

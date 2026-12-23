@@ -13,7 +13,6 @@ import {
   withDefaultNzCountry,
   type MemberAddressValues,
 } from "@/lib/member-address";
-import { formatValidationErrorResponse } from "@/lib/format-validation-errors";
 import type {
   DependentDialogMode,
   DependentForm,
@@ -21,6 +20,11 @@ import type {
   LinkDependentSearchResult,
   MemberDetail,
 } from "../_types";
+import {
+  saveErrorMessage,
+  saveRefusalFromBody,
+} from "@/hooks/use-section-edit-state";
+import { validationSaveRefusalFromBody } from "@/hooks/validation-save-refusal";
 
 const defaultDependentForm: DependentForm = {
   title: "",
@@ -274,12 +278,12 @@ export function useMemberDependentDialog({
 
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        // Surface per-field zod errors (one line each) instead of a bare
-        // "Validation failed"; the dialog renders them with `whitespace-pre-line`.
-        throw new Error(
-          formatValidationErrorResponse(data, {
-            defaultMessage: "Failed to create dependent",
-          }).join("\n"),
+        // Per-field zod errors (one line each) instead of a bare "Validation
+        // failed"; the dialog renders them with `whitespace-pre-line`.
+        throw validationSaveRefusalFromBody(
+          res.status,
+          data,
+          "Failed to create dependent",
         );
       }
 
@@ -288,9 +292,7 @@ export function useMemberDependentDialog({
       setLoading(true);
       await fetchMember();
     } catch (err) {
-      setDependentFormError(
-        err instanceof Error ? err.message : "Failed to create dependent",
-      );
+      setDependentFormError(saveErrorMessage(err, "Failed to create dependent"));
     } finally {
       setDependentSaving(false);
     }
@@ -361,7 +363,7 @@ export function useMemberDependentDialog({
       const data = await res.json().catch(() => ({}));
 
       if (!res.ok) {
-        throw new Error(data.error || "Failed to link dependent");
+        throw saveRefusalFromBody(res.status, data, "Failed to link dependent");
       }
 
       setDependentOpen(false);
@@ -369,9 +371,7 @@ export function useMemberDependentDialog({
       setLoading(true);
       await fetchMember();
     } catch (err) {
-      setDependentFormError(
-        err instanceof Error ? err.message : "Failed to link dependent",
-      );
+      setDependentFormError(saveErrorMessage(err, "Failed to link dependent"));
     } finally {
       setDependentSaving(false);
     }

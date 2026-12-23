@@ -2,6 +2,10 @@
 
 import { useState, type Dispatch, type SetStateAction } from "react";
 import { toast } from "sonner";
+import {
+  saveErrorMessage,
+  saveRefusalFromBody,
+} from "@/hooks/use-section-edit-state";
 
 interface UseMemberRelationshipsParams {
   fetchMember: () => Promise<void>;
@@ -39,18 +43,14 @@ export function useMemberRelationships({
       const data = await res.json().catch(() => ({}));
 
       if (!res.ok) {
-        throw new Error(data.error || "Failed to remove parent/dependant link");
+        throw saveRefusalFromBody(res.status, data, "Failed to remove parent/dependant link");
       }
 
       toast.success("Parent/dependant link removed");
       setLoading(true);
       await fetchMember();
     } catch (err) {
-      setRelationshipError(
-        err instanceof Error
-          ? err.message
-          : "Failed to remove parent/dependant link",
-      );
+      setRelationshipError(saveErrorMessage(err, "Failed to remove parent/dependant link"));
     } finally {
       setUnlinkingDependentId(null);
     }

@@ -4,6 +4,10 @@ import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 import { useState, type Dispatch, type SetStateAction } from "react";
 import { toast } from "sonner";
 import type { MemberDetail, MemberLifecycleActionRequest } from "../_types";
+import {
+  saveErrorMessage,
+  saveRefusalFromBody,
+} from "@/hooks/use-section-edit-state";
 
 interface UseMemberDeleteParams {
   member: MemberDetail | null;
@@ -45,7 +49,7 @@ export function useMemberDelete({
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.error || "Failed to create delete request");
+        throw saveRefusalFromBody(res.status, data, "Failed to create delete request");
       }
 
       setDeleteDialogOpen(false);
@@ -54,9 +58,7 @@ export function useMemberDelete({
       setLoading(true);
       await fetchMember();
     } catch (err) {
-      setDeleteError(
-        err instanceof Error ? err.message : "Failed to create delete request",
-      );
+      setDeleteError(saveErrorMessage(err, "Failed to create delete request"));
     } finally {
       setDeleteSubmitting(false);
     }
@@ -80,7 +82,7 @@ export function useMemberDelete({
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.error || "Failed to review delete request");
+        throw saveRefusalFromBody(res.status, data, "Failed to review delete request");
       }
 
       setDeleteReviewDialog(null);
@@ -95,9 +97,7 @@ export function useMemberDelete({
       setLoading(true);
       await fetchMember();
     } catch (err) {
-      setDeleteReviewError(
-        err instanceof Error ? err.message : "Failed to review delete request",
-      );
+      setDeleteReviewError(saveErrorMessage(err, "Failed to review delete request"));
     } finally {
       setDeleteReviewSubmitting(false);
     }
