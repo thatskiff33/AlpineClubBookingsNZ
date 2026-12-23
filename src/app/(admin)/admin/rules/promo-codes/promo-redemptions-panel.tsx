@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/table";
 import { loadRefusalFromResponse } from "@/hooks/use-section-edit-state";
 import { refusalMessageOr } from "@/lib/api-error-message";
+import { EXPORT_FALLBACK, EXPORT_FORBIDDEN, LOAD_FALLBACK, LOAD_FORBIDDEN } from "./promo-redemptions-refusals";
 import { AdminDataTable } from "@/components/admin/admin-data-table";
 import { DatasetResetButton } from "@/components/admin/dataset-reset-button";
 import { DateRangeControls } from "@/components/admin/date-range-controls";
@@ -64,14 +65,6 @@ const TYPE_LABELS: Record<string, string> = {
 };
 
 const PAGE_SIZE = 50;
-
-const LOAD_FALLBACK = "Failed to load redemptions";
-const EXPORT_FALLBACK = "Failed to export redemptions";
-// The redemptions route (list and export alike) needs Bookings view access.
-const LOAD_FORBIDDEN =
-  "Your admin role cannot view this promo code's redemptions. Bookings view access is required. Refresh the page to see the latest permissions.";
-const EXPORT_FORBIDDEN =
-  "Your admin role cannot export this promo code's redemptions. Bookings view access is required. Refresh the page to see the latest permissions.";
 
 interface Totals {
   // PromoRedemption rows — applications of the code, one per booking.

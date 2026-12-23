@@ -13,6 +13,7 @@ import { FieldHint, describedByFieldHint, useFieldHint } from "@/components/ui/f
 import { FocusedActionError } from "@/components/focused-action-error";
 import { refusedWrite } from "@/hooks/refused-write";
 import { loadRefusalFromResponse } from "@/hooks/use-section-edit-state";
+import { HUT_FEES_VIEW_FORBIDDEN } from "./hut-fees-refusals";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
@@ -117,10 +118,6 @@ const FALLBACK_TIERS: AgeTierSetting[] = [
   be called per table; the id is derived from the membership type id and spelled
   exactly once here.
 */
-/** The seasons read needs Bookings view access: that is the permission a bare 403 names. */
-const HUT_FEES_VIEW_FORBIDDEN =
-  "You don't have permission to view this section. Hut fees are managed by bookings admins; ask a bookings admin if you need to see nightly rates.";
-
 function rateHintId(membershipTypeId: string): string {
   return `rate-hint-${membershipTypeId}`;
 }
@@ -179,8 +176,6 @@ export function HutFeesSection({ canEdit }: { canEdit: boolean }) {
   // operator on the shared /admin/fees console gets a 403 here. Surface that as
   // a friendly read-only notice instead of a raw fetch-failed error (E7 review,
   // Lens-A F1). The read API area is intentionally left unchanged.
-  // Holds the notice's sentence: the server's own for a worded 403, else
-  // `HUT_FEES_VIEW_FORBIDDEN` (#5347).
   const [forbiddenNotice, setForbiddenNotice] = useState<string | null>(null);
   const forbidden = forbiddenNotice !== null;
   const [showForm, setShowForm] = useState(false);
@@ -337,8 +332,7 @@ export function HutFeesSection({ canEdit }: { canEdit: boolean }) {
         { signal },
       );
       if (res.status === 403) {
-        const refusal = await loadRefusalFromResponse(res, "Failed to fetch seasons", HUT_FEES_VIEW_FORBIDDEN);
-        setForbiddenNotice(refusal.message);
+        setForbiddenNotice((await loadRefusalFromResponse(res, "Failed to fetch seasons", HUT_FEES_VIEW_FORBIDDEN)).message);
         setError("");
         return;
       }
@@ -930,9 +924,7 @@ export function HutFeesSection({ canEdit }: { canEdit: boolean }) {
         {!forbidden && viewOnlyBanner}
         <div className="space-y-6">
         {forbidden && (
-          <AdminViewOnlyNotice canEdit={false}>
-            {forbiddenNotice}
-          </AdminViewOnlyNotice>
+          <AdminViewOnlyNotice canEdit={false}>{forbiddenNotice}</AdminViewOnlyNotice>
         )}
 
         {/* #2701: say the lodge list failed, above the lodge-scoped rates it
