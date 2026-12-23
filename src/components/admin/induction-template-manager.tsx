@@ -24,8 +24,9 @@ import {
   INDUCTION_SECTION_PRIORITIES,
 } from "@/lib/induction-display";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
+import { refusalMessageOr } from "@/lib/api-error-message";
 import { loadRefusalFromResponse, saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
-import { OPEN_FORBIDDEN_REASON } from "@/components/admin/induction-template-refusal-copy";
+import { OPEN_FORBIDDEN_REASON, TEMPLATES_FORBIDDEN_REASON } from "@/components/admin/induction-template-refusal-copy";
 import {
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
@@ -111,6 +112,7 @@ export function InductionTemplateManager() {
       const res = await fetch("/api/admin/induction-templates", {
         credentials: "same-origin",
       });
+      if (!res.ok) throw await loadRefusalFromResponse(res, "Failed to load templates", TEMPLATES_FORBIDDEN_REASON);
       const body = await res.json();
       const list: TemplateSummary[] = body.templates ?? [];
       setTemplates(list);
@@ -120,13 +122,14 @@ export function InductionTemplateManager() {
         const detail = await fetch(`/api/admin/induction-templates/${active.id}`, {
           credentials: "same-origin",
         });
+        if (!detail.ok) throw await loadRefusalFromResponse(detail, "Failed to open template", OPEN_FORBIDDEN_REASON);
         const detailBody = await detail.json();
         if (detailBody.template) setActiveTemplate(detailBody.template as ActiveTemplate);
       } else {
         setActiveTemplate(null);
       }
-    } catch {
-      toast.error("Failed to load templates");
+    } catch (err) {
+      toast.error(refusalMessageOr(err, "Failed to load templates"));
     } finally {
       setLoading(false);
     }
@@ -144,7 +147,7 @@ export function InductionTemplateManager() {
       body: JSON.stringify({ isActive: true }),
     });
     if (!res.ok) {
-      toast.error("Failed to activate template");
+      toast.error(saveErrorMessage(await saveRefusalFromResponse(res, "Failed to activate template"), "Failed to activate template"));
       return;
     }
     toast.success("Template activated");
