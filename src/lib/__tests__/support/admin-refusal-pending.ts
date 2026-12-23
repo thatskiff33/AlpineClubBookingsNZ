@@ -12,10 +12,6 @@
  */
 export const pending: Record<string, readonly string[]> = {
   // Membership
-  "src/app/(admin)/admin/membership/members/[id]/_components/member-lodge-access-card.tsx": [
-    "generic: apiRefusalFromResponse(res, LOAD_FALLBACK)",
-    "generic: apiRefusalFromResponse(res, SAVE_FALLBACK)",
-  ],
   "src/app/(admin)/admin/membership/members/[id]/_components/member-partner-link-card.tsx": [
     "raw: data.error || \"Failed to assign partner\"",
     "raw: data.error || \"Failed to remove partner link\"",

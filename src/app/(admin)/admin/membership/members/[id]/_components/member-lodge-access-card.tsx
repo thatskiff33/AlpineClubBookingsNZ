@@ -9,7 +9,12 @@ import {
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access"
 import { useActionFailure } from "@/hooks/use-action-failure"
 import { FocusedActionError } from "@/components/focused-action-error"
-import { apiRefusalFromResponse, refusalMessageOr } from "@/lib/api-error-message"
+import { refusalMessageOr } from "@/lib/api-error-message"
+import {
+  loadRefusalFromResponse,
+  saveErrorMessage,
+  saveRefusalFromResponse,
+} from "@/hooks/use-section-edit-state"
 import {
   Card,
   CardContent,
@@ -23,6 +28,8 @@ import { useLodgeOptions } from "@/components/lodge-select"
 
 const LOAD_FALLBACK = "Failed to load lodge access"
 const SAVE_FALLBACK = "Failed to save lodge access"
+const VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot view this member's lodge access. Membership view access is required. Refresh the page to see the latest permissions."
 
 interface LodgeAccessRow {
   id: string
@@ -145,7 +152,7 @@ export function MemberLodgeAccessCard({
     try {
       const res = await fetch(`/api/admin/members/${memberId}/lodge-access`)
       // A stale refusal lands in the catch, which drops it the same way.
-      if (!res.ok) throw await apiRefusalFromResponse(res, LOAD_FALLBACK)
+      if (!res.ok) throw await loadRefusalFromResponse(res, LOAD_FALLBACK, VIEW_FORBIDDEN_REASON)
       const body = await res.json()
       if (
         sequence !== loadSequenceRef.current ||
@@ -206,14 +213,14 @@ export function MemberLodgeAccessCard({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ bookingRestrictionLodgeIds, staffLodgeIds }),
       })
-      if (!res.ok) throw await apiRefusalFromResponse(res, SAVE_FALLBACK)
+      if (!res.ok) throw await saveRefusalFromResponse(res, SAVE_FALLBACK)
       if (!ownsCurrentScope()) return
       // The save landed, so a failed earlier read of the same grants is moot.
       setLoadError("")
       setSuccess("Lodge access saved.")
     } catch (saveError) {
       if (!ownsCurrentScope()) return
-      failSave(refusalMessageOr(saveError, SAVE_FALLBACK))
+      failSave(saveErrorMessage(saveError, SAVE_FALLBACK))
     } finally {
       if (ownsCurrentScope()) setSaving(false)
     }
