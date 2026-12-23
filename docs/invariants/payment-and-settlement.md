@@ -2757,7 +2757,7 @@ _Legacy: settles tasks raised before #4317._
     `ON CONFLICT DO NOTHING`: replays neither duplicate it nor abort the
     edit.
   - **Kind `CANCELLED_BOOKING_HAND_BACK`, marked by that key**, reused for
-    older versions' hand-back readers.
+    older hand-back readers.
     `isEditRefundHandBackTask` and `NOT_NON_CANCELLATION_HAND_BACK_WHERE`
     (`manual-refund-task-settlement-rules.ts`) are the one spelling; kind-based
     cancellation hand-back readers spread the exclusion (`edit-refund-hand-back-readers-census.test.ts`).
@@ -2772,7 +2772,7 @@ _Legacy: settles tasks raised before #4317._
     without a row (`cardPlanHeldBackCents`, ALP-1054), an organiser-card joiner's
     only the superseded hold-back. By-hand reviews, reopened edits and
     `bank-refund-void:` hand-backs are refused past `editHandBackCashCeiling`
-    under the Payment row (ALP-1004; cancelled: `INV-PAY-118`'s).
+    under the Payment row (ALP-1004; cancelled, ALP-1062: `INV-PAY-118`'s).
     Completing one, or approving an appeal, takes `lock(1)`. Once cancelled
     it is only paid (`INV-PAY-175`): the cancel counted it, unless dismissed
     after it (#5197, `INV-ADDPAY-042`).
@@ -2785,7 +2785,7 @@ _Legacy: settles tasks raised before #4317._
 
 - **An approved refund appeal's non-card part raises ONE officer refund task**
   (#3827; owner decision D-3813-7, #3492). Approval plans the Stripe refund
-  in its own `lock(1)` transaction; on internet banking, its shortfall
+  in one `lock(1)` transaction; on internet banking, its shortfall
   raises a `ManualRefundTask`
   (`raiseRefundRequestHandBack`), netted under that lock. A short card plan
   is logged drift, never a task. An unraisable task refuses the approval.
@@ -2801,7 +2801,7 @@ _Legacy: settles tasks raised before #4317._
   - **Its Xero note is queued on payout, one live note per request**
     (D-3813-8; a voided one, `INV-ADDPAY-041`): the approval notes the
     card part; completion atomically queues the request's note for the amount
-    paid (`enqueueXeroRefundRequestCreditNoteOperation`), keyed by the request,
+    paid (`enqueueXeroRefundRequestCreditNoteOperation`), keyed by request,
     linked as `REFUND_REQUEST_CREDIT_NOTE`, outside
     `INV-ADDPAY-020`'s one note and refund-note coverage (#4265).
   - **An appeal's ceiling nets everything handed back**
@@ -2812,8 +2812,8 @@ _Legacy: settles tasks raised before #4317._
     what `INV-PAY-150` holds (ALP-1036), under `lock(1)` and the Payment row.
     None moves `refundedAmountCents`. `INV-PAY-117`'s edit cap shares only the card part
     (ALP-1004; edit sizing nets the hold-back, `INV-PAY-150`). Edits and
-    cancels exclude the cancellation's task, whose reopen it caps (less
-    `#4872`'s hold-back).
+    cancels exclude the cancellation's task, whose reopen, and a cancelled
+    edit's (ALP-1062), it caps (less `#4872`'s hold-back).
   - **Dismissal asks why** (`INV-PAY-175`), never "the club keeps it" (#5740;
     Q3 covers an edit's).
   - **A cash-settled payment is refused**: a dismissed cancellation
@@ -2821,7 +2821,7 @@ _Legacy: settles tasks raised before #4317._
   - **Its card plan skips cash open card refunds owe, plan-less too**
     (ALP-1024; `INV-PAY-150`).
   - **The member is told the club WILL refund by bank transfer**
-    (`refundRequestApprovedRefundSentence`); card wording unchanged.
+    (`refundRequestApprovedRefundSentence`).
 
 ## INV-PAY-137
 
