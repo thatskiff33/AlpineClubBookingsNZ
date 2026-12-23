@@ -6235,7 +6235,9 @@ hand-back already holds its Payment row from the dispute-loss branch
 (`isDisputeLossHandBack` covers them all), so `reopenCashCeiling` takes it a
 second time (`lockPaymentForRefundedTotal`, re-entrant) before reading the
 payment afresh: kept as a defence in case that condition is ever narrowed.
-**ALP-1034:** a dismissed bank refund to re-confirm (`INV-ADDPAY-042`) is capped
+**ALP-1062:** on a cancelled booking it reads the appeal's ceiling instead,
+which nets the cancel's own open hand-back, under that same Payment row: no new
+acquisition. **ALP-1034:** a dismissed bank refund to re-confirm (`INV-ADDPAY-042`) is capped
 the same way. It is no journal hand-back, so it takes no booking row: the
 Payment row `reopenCashCeiling` takes after `lock(1)` is its only row lock, and
 adds no edge beyond the edit reopen's. A
@@ -9299,7 +9301,8 @@ commit between the reads: this writer and every other refunded-total writer
 hold the Payment row.
 
 **Edit hand-back caps read under the Payment row too (ALP-1004).** The reopen
-of a dismissed edit hand-back and an edit review refunded by hand cap at
+of a dismissed edit hand-back (on a live booking; cancelled, the appeal's
+ceiling, ALP-1062) and an edit review refunded by hand cap at
 `editHandBackCashCeiling` (`INV-PAY-117`): the refundable cash less the open
 non-cancellation hand-backs and the same owed card part the appeal reads
 (`openCardRefundOwedCents`, one fresh read shared with
