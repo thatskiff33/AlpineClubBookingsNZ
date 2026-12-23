@@ -1235,6 +1235,12 @@ describe("a stored payment event is told only while the payment stands (ALP-948)
     expect(paymentEventTime([HAND_PAID, REVERSED, CARD_PAID, again, third], TAKEN)).toEqual(third.occurredAt);
   });
 
+  it("MUTATION: a payment event with no amount is retired by a reversal too, so it dates nothing", () => {
+    const noAmount = event(BookingEventType.MEMBER_PAID, "2026-05-02T00:00:00.000Z");
+    expect(paymentEventTime([noAmount], TAKEN)).toEqual(noAmount.occurredAt);
+    expect(paymentEventTime([noAmount, REVERSED], TAKEN)).toBeNull();
+  });
+
   it("CONTROL: another settlement marker retires no payment: those record a second payment or a check, not a reversal", () => {
     for (const { kind } of SETTLEMENT_MARKERS.filter((marker) => marker.kind !== MANUAL_SETTLEMENT_REVERSAL_EVENT_KIND)) {
       const marker = event(BookingEventType.CANCELLED, "2026-05-04T06:00:00.000Z", { snapshot: { kind } });
