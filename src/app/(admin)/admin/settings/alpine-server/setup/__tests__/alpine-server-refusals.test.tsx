@@ -185,6 +185,14 @@ describe("Alpine server setup refusals", () => {
   describe("downloading the lodges after a key save (Full Admin)", () => {
     const fallback = "Could not download this club's lodges.";
     itWordsAFullAdminWrite({ fallback, submit: downloadLodges });
+
+    // The lodge download ends in respondToSyncError too, so its 502 is worded.
+    it("keeps the route's own sentence for a 502", async () => {
+      await downloadLodges(() =>
+        Response.json({ error: "Could not reach the Alpine Central Server." }, { status: 502 }),
+      );
+      expect(await screen.findByText("Could not reach the Alpine Central Server.")).toBeInTheDocument();
+    });
   });
 
   describe("saving the lodge links (Full Admin)", () => {

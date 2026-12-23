@@ -1,5 +1,5 @@
-import { apiErrorMessageFromBody, readApiErrorBody } from "@/lib/api-error-message";
-import { fullAdminWriteRefusalSentence } from "@/hooks/refused-write";
+import { readApiErrorBody } from "@/lib/api-error-message";
+import { fullAdminWriteRefusalSentence, keptWordedSentence } from "@/hooks/refused-write";
 import { saveRefusalSentence } from "@/hooks/use-section-edit-state";
 
 /**
@@ -29,12 +29,21 @@ export async function refusedWriteSentence(
 }
 
 /**
- * A refused other-lodges upload or download (#5347). The sync routes answer a
- * 502 with a sentence written for the officer ("Could not reach the Alpine
- * Central Server.", `respondToSyncError`), so a 502 keeps it; every other
+ * The status a central-server sync answers with a sentence written for the
+ * officer (`respondToSyncError`: "Could not reach the Alpine Central
+ * Server."). The other-lodges upload and download and the lodge download
+ * after a key save keep it (#5347).
+ */
+export const SYNC_WORDED_STATUS = 502;
+
+/**
+ * A refused other-lodges upload or download (#5347): a
+ * {@link SYNC_WORDED_STATUS} reply keeps the route's sentence; every other
  * status follows {@link refusedBodySentence}.
  */
 export function refusedSyncSentence(status: number, body: unknown, fallback: string): string {
-  if (status === 502) return apiErrorMessageFromBody(body, fallback);
-  return refusedBodySentence(status, body, fallback, false);
+  return (
+    keptWordedSentence(status, body, fallback, SYNC_WORDED_STATUS) ??
+    refusedBodySentence(status, body, fallback, false)
+  );
 }

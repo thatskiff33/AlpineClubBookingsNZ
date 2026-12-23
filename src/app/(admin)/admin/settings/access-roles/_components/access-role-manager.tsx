@@ -45,8 +45,9 @@ import {
   type TwoFactorChoice,
 } from "./access-role-two-factor";
 import type { AccessRole } from "@prisma/client";
-import { ApiRefusalError, readApiErrorBody, refusalMessageOr } from "@/lib/api-error-message";
-import { fullAdminWriteRefusalSentence } from "@/hooks/refused-write";
+// Managing roles is Full-Admin only, so a bare 403 says so (#5347).
+import { refusalMessageOr } from "@/lib/api-error-message";
+import { fullAdminWriteRefusal } from "@/hooks/refused-write";
 
 type ManagedAccessRole = {
   id: string;
@@ -114,24 +115,6 @@ const PROTECTED_ROLES = (["ADMIN", "LODGE", "USER", "ORG"] as const).map(
 
 const SAVE_FAILED = "Failed to save access role";
 const DELETE_FAILED = "Failed to delete access role";
-
-/**
- * The sentence for a refused role write (#5347). Managing roles is Full-Admin
- * only, so a bare 403 says so, not the shared area-edit reason; a worded 403
- * keeps its own sentence.
- */
-async function refusedRoleWrite(
-  response: Response,
-  fallback: string,
-): Promise<ApiRefusalError> {
-  return new ApiRefusalError(
-    fullAdminWriteRefusalSentence(
-      response.status,
-      await readApiErrorBody(response),
-      fallback,
-    ),
-  );
-}
 
 export function AccessRoleManager({
   actorIsFullAdmin,
@@ -211,7 +194,7 @@ export function AccessRoleManager({
         },
       );
       if (!response.ok) {
-        throw await refusedRoleWrite(response, SAVE_FAILED);
+        throw await fullAdminWriteRefusal(response, SAVE_FAILED);
       }
       setDialogOpen(false);
       setNotice(editingRole ? "Access role updated" : "Access role created");
@@ -233,7 +216,7 @@ export function AccessRoleManager({
         { method: "DELETE" },
       );
       if (!response.ok) {
-        throw await refusedRoleWrite(response, DELETE_FAILED);
+        throw await fullAdminWriteRefusal(response, DELETE_FAILED);
       }
       setDeletingRole(null);
       setNotice("Access role deleted");

@@ -1,5 +1,5 @@
-import { ApiRefusalError, readApiErrorBody } from "@/lib/api-error-message";
-import { fullAdminWriteRefusalSentence } from "@/hooks/refused-write";
+import type { ApiRefusalError } from "@/lib/api-error-message";
+import { fullAdminWriteRefusal } from "@/hooks/refused-write";
 
 /**
  * The error a wizard step throws when the credentials route refuses a write
@@ -11,6 +11,5 @@ import { fullAdminWriteRefusalSentence } from "@/hooks/refused-write";
  * never read or shown.
  */
 export async function credentialWriteRefusal(res: Response, key: string): Promise<ApiRefusalError> {
-  const body = await readApiErrorBody(res);
-  return new ApiRefusalError(fullAdminWriteRefusalSentence(res.status, body, `Failed to save ${key}.`));
+  return fullAdminWriteRefusal(res, `Failed to save ${key}.`);
 }

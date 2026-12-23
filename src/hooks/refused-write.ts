@@ -1,4 +1,4 @@
-import { ApiRefusalError, readApiErrorBody } from "@/lib/api-error-message";
+import { ApiRefusalError, apiErrorMessageFromBody, readApiErrorBody } from "@/lib/api-error-message";
 import {
   fullAdminSaveRefusalSentence,
   saveErrorMessage,
@@ -33,18 +33,64 @@ export function refusedWriteFromBody(
 }
 
 /**
+ * The route's own sentence when the reply has `keepWordedStatus`, else `null`
+ * (#5347). Only for a route that words that 5xx for the officer, such as the
+ * Alpine sync routes' 502 ("Could not reach the Alpine Central Server.") or
+ * the config import's 503 (its pre-apply backup failed); every other 5xx shows
+ * the screen's own message.
+ */
+export function keptWordedSentence(
+  status: number,
+  body: unknown,
+  fallback: string,
+  keepWordedStatus?: number,
+): string | null {
+  return keepWordedStatus !== undefined && status === keepWordedStatus
+    ? apiErrorMessageFromBody(body, fallback)
+    : null;
+}
+
+/**
  * The sentence for a refused write only a Full Admin may make (#5347): a worded
  * 403 keeps its own sentence, a bare 403 says the write needs Full Admin
- * access, and any other status follows {@link refusedWriteFromBody}.
+ * access, a `keepWordedStatus` reply keeps the route's sentence
+ * ({@link keptWordedSentence}), and any other status follows
+ * {@link refusedWriteFromBody}.
  */
 export function fullAdminWriteRefusalSentence(
   status: number,
   body: unknown,
   fallback: string,
+  keepWordedStatus?: number,
 ): string {
   return (
+    keptWordedSentence(status, body, fallback, keepWordedStatus) ??
     fullAdminSaveRefusalSentence(status, body, fallback) ??
     ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE
+  );
+}
+
+/** {@link fullAdminWriteRefusalSentence} as the error a write throws. */
+export function fullAdminWriteRefusalFromBody(
+  status: number,
+  body: unknown,
+  fallback: string,
+  keepWordedStatus?: number,
+): ApiRefusalError {
+  return new ApiRefusalError(fullAdminWriteRefusalSentence(status, body, fallback, keepWordedStatus));
+}
+
+/** {@link fullAdminWriteRefusalFromBody} for a reply not yet read. */
+export async function fullAdminWriteRefusal(
+  response: Response,
+  fallback: string,
+  keepWordedStatus?: number,
+): Promise<ApiRefusalError> {
+  return fullAdminWriteRefusalFromBody(
+    response.status,
+    await readApiErrorBody(response),
+    fallback,
+    keepWordedStatus,
   );
 }
 
