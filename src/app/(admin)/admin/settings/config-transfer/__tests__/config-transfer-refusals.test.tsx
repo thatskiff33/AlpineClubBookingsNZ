@@ -11,7 +11,7 @@
 
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@/lib/__tests__/support/club-time-render";
-import { afterEach, describe, expect, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   itShowsEveryRefusal,
   itWordsAFullAdminWrite,
@@ -106,5 +106,18 @@ describe("config transfer refusals", () => {
   describe.each(cases)("%s", (_name, fallback, submit) => {
     itShowsEveryRefusal({ fallback, submit });
     itWordsAFullAdminWrite({ fallback, submit });
+  });
+
+  // A failed pre-apply backup answers a 503 worded for the officer; it is kept.
+  it("keeps the apply route's backup-failed sentence for a 503", async () => {
+    const sentence = "Refusing to import: the pre-apply database backup failed (disk full).";
+    await applyBundle(() => Response.json({ error: sentence }, { status: 503 }));
+    expect(await screen.findByText(sentence)).toBeInTheDocument();
+  });
+
+  it("shows the screen's message, not the body, for an apply 500", async () => {
+    await applyBundle(() => Response.json({ error: "raw internal detail" }, { status: 500 }));
+    expect(await screen.findByText("Apply failed.")).toBeInTheDocument();
+    expect(screen.queryByText("raw internal detail")).not.toBeInTheDocument();
   });
 });

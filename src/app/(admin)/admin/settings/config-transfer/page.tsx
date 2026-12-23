@@ -27,7 +27,7 @@ import {
 import { getAdminPage } from "@/lib/admin-hubs";
 import { ConfigImportClearUpWarning } from "@/components/admin/config-import-clear-up-warning";
 import { ApiRefusalError, refusalMessageOr } from "@/lib/api-error-message";
-import { refusalFromBody, refusalFromResponse } from "./config-transfer-refusals";
+import { applyRefusalFromBody, refusalFromBody, refusalFromResponse } from "./config-transfer-refusals";
 
 // Full-admin Configuration Export & Import page. Export selected categories to a
 // portable zip; import a bundle via a mandatory dry-run before applying (the
@@ -282,7 +282,7 @@ export default function ConfigTransferPage() {
             error?: string;
           }
         | null;
-      if (!res.ok) throw refusalFromBody(res, data, "Apply failed.");
+      if (!res.ok) throw applyRefusalFromBody(res, data, "Apply failed.");
       if (!data?.result) throw new ApiRefusalError("Apply failed.");
       const t = data.result.totals;
       setApplied(`Applied: ${formatConfigImportTotals(t)}.`);

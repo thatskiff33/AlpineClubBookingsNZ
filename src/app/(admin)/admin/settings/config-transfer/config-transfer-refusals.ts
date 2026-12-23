@@ -1,4 +1,4 @@
-import { ApiRefusalError, readApiErrorBody } from "@/lib/api-error-message";
+import { ApiRefusalError, apiErrorMessageFromBody, readApiErrorBody } from "@/lib/api-error-message";
 import { fullAdminWriteRefusalSentence } from "@/hooks/refused-write";
 
 /**
@@ -13,4 +13,14 @@ export function refusalFromBody(res: Response, body: unknown, fallback: string):
 /** {@link refusalFromBody} for a reply not yet read. */
 export async function refusalFromResponse(res: Response, fallback: string): Promise<ApiRefusalError> {
   return refusalFromBody(res, await readApiErrorBody(res), fallback);
+}
+
+/**
+ * A refused apply (#5347). The apply route answers a 503 when the pre-apply
+ * backup failed, with a sentence saying nothing was imported, so a 503 keeps
+ * it; every other status follows {@link refusalFromBody}.
+ */
+export function applyRefusalFromBody(res: Response, body: unknown, fallback: string): ApiRefusalError {
+  if (res.status === 503) return new ApiRefusalError(apiErrorMessageFromBody(body, fallback));
+  return refusalFromBody(res, body, fallback);
 }

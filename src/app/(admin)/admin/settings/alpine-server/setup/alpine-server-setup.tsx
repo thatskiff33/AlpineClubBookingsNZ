@@ -43,7 +43,7 @@ import { registrationMessage, useLodgeLinkStep, type KeySaveRegistration, type S
 import { FocusedActionError } from "@/components/focused-action-error";
 import { useActionFailure, type ActionFailure } from "@/hooks/use-action-failure";
 import { apiErrorCodeFromBody, readApiObjectOrEmpty } from "@/lib/api-error-message";
-import { refusedBodySentence, refusedWriteSentence } from "./refused-write-sentence";
+import { refusedBodySentence, refusedSyncSentence, refusedWriteSentence } from "./refused-write-sentence";
 import { adminHref } from "@/lib/admin-hubs";
 
 interface InitialState {
@@ -375,7 +375,7 @@ export function AlpineServerSetup({ initialState }: { initialState: InitialState
           setMessage({ kind: "warn", text: body.error });
           return;
         }
-        return failure.fail(refusedBodySentence(res.status, body, fallback, false));
+        return failure.fail(refusedSyncSentence(res.status, body, fallback));
       }
       const data = (await res.json()) as SyncReply;
       if (direction === "upload" && data.ownedUnknown) {

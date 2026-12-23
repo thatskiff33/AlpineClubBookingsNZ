@@ -11,7 +11,7 @@
 
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   itShowsEveryRefusal,
   itWordsAFullAdminWrite,
@@ -200,5 +200,20 @@ describe("Alpine server setup refusals", () => {
   describe("uploading to the central server (finance edit)", () => {
     itShowsEveryRefusal({ fallback: "Failed to upload", submit: upload });
     itWordsA403Save({ submit: upload });
+
+    // The sync route words its 502 for the officer (respondToSyncError), so
+    // that sentence is kept; any other 5xx still shows the screen's message.
+    it("keeps the sync route's own sentence for a 502", async () => {
+      await upload(() =>
+        Response.json({ error: "Could not reach the Alpine Central Server." }, { status: 502 }),
+      );
+      expect(await screen.findByText("Could not reach the Alpine Central Server.")).toBeInTheDocument();
+    });
+
+    it("shows the screen's message, not the body, for a 500", async () => {
+      await upload(() => Response.json({ error: "raw internal detail" }, { status: 500 }));
+      expect(await screen.findByText("Failed to upload")).toBeInTheDocument();
+      expect(screen.queryByText("raw internal detail")).not.toBeInTheDocument();
+    });
   });
 });
