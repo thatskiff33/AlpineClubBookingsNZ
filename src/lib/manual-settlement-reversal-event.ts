@@ -16,6 +16,10 @@
  * reversed and LATER genuinely cancelled would show the member the reversal's
  * date as its cancellation date.
  *
+ * The narrative also reads this one marker for what it says of the payment: it
+ * retires every payment event before it (`isManualSettlementReversalEvent`,
+ * ALP-948). So it commits in the reversal's own transaction.
+ *
  * This module is intentionally free of the database client and logger so the
  * pure narrative resolver can import the predicate without pulling
  * `@/lib/prisma` into its bundle. It depends only on the `@prisma/client` enum,

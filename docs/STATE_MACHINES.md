@@ -2547,9 +2547,12 @@ records a durable `BookingEvent` — a `CANCELLED` event carrying the
 (`src/lib/manual-settlement-reversal-event.ts`), which the shared narrative
 EXCLUDES so a later genuine cancellation is not misdated by it. The same marker
 retires every payment event stored before it: no reader of the narrative quotes
-or dates a payment by one (ALP-948). The marker is written best effort after the
-reversal commits, so a payment event is told only where the payment itself says
-money was taken (`bookingPaymentTaken`, `INV-PAY-177`). The reciprocal
+or dates a payment by one (ALP-948). The marker commits in the reversal's own
+transaction, dated after its locks. Before ALP-948 it was written best effort
+after the commit and could be lost, and a payment event is in any case told only
+where the payment itself says money was taken (`bookingPaymentTaken`,
+`INV-PAY-177`). A reversal whose marker was lost then, on a booking since paid
+again, still quotes the first payment's event. The reciprocal
 inbound fence records its conflict the same way, under the
 `manual_settlement_xero_conflict` discriminator.
 

@@ -6661,7 +6661,9 @@ the pre-#4217 code). Now:
   before it deletes the stale asks' cancellation and refund recovery rows. It
   used to delete those rows first and reach the `Payment` row only at its own
   write, while the claim hold takes the `Payment` row and then upserts the same
-  cancellation rows: a deadlock.
+  cancellation rows: a deadlock. Its last write is its `BookingEvent` marker,
+  one un-swallowed insert dated after the locks (ALP-948), so the marker commits
+  or rolls back with the reversal; it takes no key of its own.
 - The superseded-intent hand-off (`handoffSucceededSupersededIntentToRefund`,
   #4320) re-claims its cancel row, marks the capture SUCCEEDED
   (`markSupersededTransactionSucceeded`) and rebuilds in one transaction, the

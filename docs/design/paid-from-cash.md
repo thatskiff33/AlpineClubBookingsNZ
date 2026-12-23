@@ -180,10 +180,10 @@ helpers and count each obligation once. The deduction order is:
    neither which nor that money moved. A card source is still not proof of
    where the money went, so the card exceptions above keep the card words.
 
-   The rule decides the headline only when no payment event names an amount.
-   When one does, the headline tells that event's story even if the payment
-   record says nothing was captured (a hand-recorded payment later reversed):
-   that direction is a separate task, ALP-948;
+   The rule also decides whether a stored payment event is told (ALP-948,
+   `INV-PAY-177`). The event says when and how much; with no payment taken none
+   is told, and a hand-recorded payment's reversal retires every payment event
+   before it;
 2. less open hand-backs (`openTaskOwedCents`), never a group organiser's
    (`isGroupOrganiserHandBackTask`, `INV-PAY-124`);
 3. less card refunds started and not yet paid, failed or owed — a
@@ -381,7 +381,7 @@ reverts alone.
    `bookingPaymentTaken` (ALP-941)
    stays: it asks whether money was ever taken, gross, which a cancelled
    booking's sentence needs and the cover, answering `unknown` there, cannot
-   give.
+   give. It also decides whether a payment event is told (ALP-948).
 3. Booking page pay card and breakdown gate.
 4. Dashboard Payment Owed card.
 5. Confirmation email's due line.

@@ -194,7 +194,8 @@ function standingPaymentEvents(events: readonly NarrativeEvent[]): readonly Narr
  * The first standing payment event that names an amount: the paid fact a
  * narrative quotes. An event says when and how much; whether a payment was
  * taken is `paymentTaken`'s to say, so with none taken there is no event to
- * tell (ALP-948): a reversal's marker is written best effort and can be missing.
+ * tell (ALP-948). That also covers a reversal with no marker: until ALP-948 it
+ * was written best effort, after the reversal's commit, and could be lost.
  */
 function findAmountPaidEvent(
   events: readonly NarrativeEvent[],
