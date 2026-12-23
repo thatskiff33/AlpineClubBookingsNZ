@@ -32,44 +32,6 @@ export const pending: Record<string, readonly string[]> = {
   "src/components/admin/subscription-liability-rule-section.tsx": [
     "generic: apiErrorMessageFromResponse(res, PREVIEW_FALLBACK)",
   ],
-  // Rules
-  "src/app/(admin)/admin/rules/age-tier-settings/page.tsx": [
-    "generic: apiRefusalFromResponse(res, fallback)",
-    "status: res.status === 403",
-    "reason: saveFailure.fail(ADMIN_FORBIDDEN_SAVE_REASON)",
-  ],
-  "src/app/(admin)/admin/rules/fees/_components/finance-fees-sections.tsx": [
-    "status: response.status === 403",
-    "generic: apiRefusalFromResponse(response, \"Failed to load Xero chart of accounts\")",
-    "generic: apiRefusalFromResponse(response, \"Failed to load Xero items\")",
-    "generic: apiRefusalFromResponse(response, \"Failed to save fee configuration\")",
-  ],
-  "src/app/(admin)/admin/rules/fees/_components/hut-fees-section.tsx": [
-    "status: res.status === 403",
-    "generic: apiErrorMessageFromResponse(res, fallback)",
-    "generic: apiErrorMessageFromResponse(res, fallback)",
-    "generic: apiErrorMessageFromResponse(res, fallback)",
-  ],
-  "src/app/(admin)/admin/rules/promo-codes/promo-codes-page-client.tsx": [
-    "status: status === 403",
-    "status: res.status === 403",
-    "reason: raiseError(ADMIN_FORBIDDEN_SAVE_REASON)",
-    "status: res.status === 403",
-    "reason: setError(ADMIN_FORBIDDEN_SAVE_REASON)",
-    "status: res.status === 403",
-    "reason: setError(ADMIN_FORBIDDEN_SAVE_REASON)",
-    "status: res.status === 403",
-    "reason: setError(ADMIN_FORBIDDEN_SAVE_REASON)",
-  ],
-  "src/app/(admin)/admin/rules/promo-codes/promo-redemptions-panel.tsx": [
-    "raw: body.error || \"Failed to load redemptions\"",
-    "raw: body.error || \"Failed to export redemptions\"",
-  ],
-  "src/app/(admin)/admin/rules/seasons/page.tsx": [
-    "generic: apiErrorMessageFromResponse(res, fallback)",
-    "generic: apiErrorMessageFromResponse(res, fallback)",
-    "generic: apiErrorMessageFromResponse(res, fallback)",
-  ],
   // Finance and Xero
   "src/app/(admin)/admin/finance/gst/_components/club-tax-card.tsx": [
     "status: response.status === 403",

@@ -18,6 +18,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { loadRefusalFromResponse } from "@/hooks/use-section-edit-state";
+import { refusalMessageOr } from "@/lib/api-error-message";
 import { AdminDataTable } from "@/components/admin/admin-data-table";
 import { DatasetResetButton } from "@/components/admin/dataset-reset-button";
 import { DateRangeControls } from "@/components/admin/date-range-controls";
@@ -62,6 +64,14 @@ const TYPE_LABELS: Record<string, string> = {
 };
 
 const PAGE_SIZE = 50;
+
+const LOAD_FALLBACK = "Failed to load redemptions";
+const EXPORT_FALLBACK = "Failed to export redemptions";
+// The redemptions route (list and export alike) needs Bookings view access.
+const LOAD_FORBIDDEN =
+  "Your admin role cannot view this promo code's redemptions. Bookings view access is required. Refresh the page to see the latest permissions.";
+const EXPORT_FORBIDDEN =
+  "Your admin role cannot export this promo code's redemptions. Bookings view access is required. Refresh the page to see the latest permissions.";
 
 interface Totals {
   // PromoRedemption rows — applications of the code, one per booking.
@@ -275,14 +285,11 @@ export function PromoRedemptionsPanel({
       const res = await fetch(
         `/api/admin/promo-codes/${promo.id}/redemptions?${buildQuery(page, PAGE_SIZE)}`
       );
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error || "Failed to load redemptions");
-      }
+      if (!res.ok) throw await loadRefusalFromResponse(res, LOAD_FALLBACK, LOAD_FORBIDDEN);
       const json = (await res.json()) as RedemptionsResponse;
       setData(json);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load redemptions");
+      setError(refusalMessageOr(err, LOAD_FALLBACK));
     } finally {
       setLoading(false);
     }
@@ -364,10 +371,7 @@ export function PromoRedemptionsPanel({
       const res = await fetch(
         `/api/admin/promo-codes/${promo.id}/redemptions?${params.toString()}`
       );
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error || "Failed to export redemptions");
-      }
+      if (!res.ok) throw await loadRefusalFromResponse(res, EXPORT_FALLBACK, EXPORT_FORBIDDEN);
       const json = (await res.json()) as RedemptionsResponse;
 
       // The server caps an export at `export.limit` rows (#2244). The file is
@@ -400,7 +404,7 @@ export function PromoRedemptionsPanel({
       anchor.click();
       URL.revokeObjectURL(url);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to export redemptions");
+      setError(refusalMessageOr(err, EXPORT_FALLBACK));
     } finally {
       setExporting(false);
     }
