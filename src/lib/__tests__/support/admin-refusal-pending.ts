@@ -178,19 +178,6 @@ export const pending: Record<string, readonly string[]> = {
   "src/components/admin/xero-record-activity-panel.tsx": [
     "generic: apiRefusalFromResponse(res, LOAD_FALLBACK)",
   ],
-  // System and modules
-  "src/components/admin/ai-spend-currency-card.tsx": [
-    "status: response.status === 403",
-  ],
-  "src/components/admin/anthropic-api-key-card.tsx": [
-    "generic: apiErrorMessageFromResponse(res, \"Could not store the API key.\")",
-  ],
-  "src/components/admin/environment-safety-panel.tsx": [
-    "raw: payload?.error ?? \"Could not save the change.\"",
-  ],
-  "src/components/admin/use-admin-preview-control.ts": [
-    "raw: typeof body?.error === \"string\" ? body.error : FAILED",
-  ],
   // Booking desk and requests
   "src/app/(admin)/admin/booking-desk/bed-allocation/page.tsx": [
     "generic: apiErrorMessageFromResponse(response, \"Failed to load bed allocation\")",

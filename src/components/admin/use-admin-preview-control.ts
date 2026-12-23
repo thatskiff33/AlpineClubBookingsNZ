@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 
+import { fullAdminWriteRefusal } from "@/hooks/refused-write";
+
 const FAILED = "Preview could not be changed.";
 
 /**
@@ -25,10 +27,8 @@ export function useAdminPreviewControl() {
         body: token ? JSON.stringify({ roleToken: token }) : undefined,
       });
       if (!response.ok) {
-        const body = (await response.json().catch(() => null)) as {
-          error?: unknown;
-        } | null;
-        setError(typeof body?.error === "string" ? body.error : FAILED);
+        // Full Admin only: a worded 403 keeps its sentence, a bare one says so.
+        setError((await fullAdminWriteRefusal(response, FAILED)).message);
         return;
       }
       router.refresh();
