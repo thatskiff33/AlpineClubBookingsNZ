@@ -169,7 +169,7 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
     const task = await tx.manualRefundTask.findUnique({ where: { id: taskId }, select: MANUAL_REFUND_TASK_RESOLUTION_SELECT });
     if (!task) throw new ManualBookingPaymentError("Refund task not found.", 404);
     if (task.status !== ManualRefundTaskStatus.OPEN) throw new ManualBookingPaymentError("This refund task has already been closed.", 409);
-    if (task.lateCaptureApprovalIntentId !== head?.lateCaptureApprovalIntentId) throw new ManualBookingPaymentError(TASK_CHANGED_WHILE_CLOSING_MESSAGE, 409); // ALP-1047 review: the late-capture hold stamped its marker after the unlocked head read, so this run holds no lock(1) for the approval's hold-back read
+    if (task.lateCaptureApprovalIntentId !== head?.lateCaptureApprovalIntentId) throw new ManualBookingPaymentError(TASK_CHANGED_WHILE_CLOSING_MESSAGE, 409); // ALP-1047 review: the late-capture hold stamped its marker after the unlocked head read, so this run took no booking row before its Payment row, as an approval's plan must (#5997: it holds lock(1) either way)
     if (task.kind === ManualRefundTaskKind.EDIT_FINANCIAL_REVIEW) await lockBookingOwnerCreditLedger(bookingOwner(task.booking).memberId, tx); // INV-LOCK-002: the owner's credit key under the booking row, before any Payment row; the review's credit writes re-enter it
     assertNoUnfinishedReopen(task); // #5355 review MEDIUM 2: under the locks taken so far, before the claim
     // #3213 (`INV-PAY-051`): the DISMISS-ONLY door. Refused before the claim and

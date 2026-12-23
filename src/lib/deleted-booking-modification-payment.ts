@@ -146,11 +146,13 @@ export {
  *
  * WHAT IT DOES NOT CLOSE, STATED RATHER THAN IMPLIED. A hand-completion that
  * commits AFTER this read but before or during the Stripe refund is not caught
- * here: `resolveManualRefundTask` takes no advisory lock for this kind (#3582), and closing the window
- * would mean holding `pg_advisory_xact_lock(1)` across a provider round trip,
- * which `docs/CONCURRENCY_AND_LOCKING.md` forbids outright. What the fence does is
- * shrink the exposure from "any time in the hours or days the task sits OPEN" to
- * "the duration of one Stripe refund call". The residue is DETECTED afterwards
+ * here. Since #5997 `resolveManualRefundTask` takes `pg_advisory_xact_lock(1)` for
+ * this kind, and refuses while this refund is reserved and not yet recorded
+ * (`assertLateCaptureHandBackStillOwed`), but closing the window would mean
+ * holding that lock across the Stripe refund, which
+ * `docs/CONCURRENCY_AND_LOCKING.md` forbids outright, so the fence only narrows
+ * it: from "any time in the hours or days the task sits OPEN" to at most "the
+ * duration of one Stripe refund call". The residue is DETECTED afterwards
  * instead: the record writer re-reads the row under the lock and reports
  * `existingStatus: COMPLETED`, which the caller escalates to a `critical` audit row
  * and an alert saying the member may have been paid twice.

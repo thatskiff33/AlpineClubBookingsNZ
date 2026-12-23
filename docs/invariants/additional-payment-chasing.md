@@ -1276,9 +1276,10 @@ difference without its own owner decision.
 Split from INV-ADDPAY-039 (20 Dec 2026).
 
 **What the fence does not close.** A hand-completion committing after the fence
-read but during the Stripe refund is not caught: `resolveManualRefundTask` takes
-no advisory lock for this kind, and `pg_advisory_xact_lock(1)` is never held
-across a provider round trip (`docs/CONCURRENCY_AND_LOCKING.md`). It is
+read but during the Stripe refund is not caught by it. Since #5997 the
+completion takes `pg_advisory_xact_lock(1)` and is refused while this refund is
+reserved, but that lock is never held across a provider round trip
+(`docs/CONCURRENCY_AND_LOCKING.md`), so the window only narrows. It is
 **detected**: the record writer re-reads the row under the lock and returns
 `existingStatus: COMPLETED`, and the caller escalates to a `critical`
 `booking.payment.late_capture_double_refund_suspected` audit row and an alert

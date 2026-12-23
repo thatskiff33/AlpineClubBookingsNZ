@@ -9439,7 +9439,12 @@ Every counterpart on the late-capture path takes `lock(1)` first (the #2700
 raise, the treasurer hold, the record writer, the free-cash read, a "Paid
 another way" close, the approval and keep) or the Payment row alone (the
 `charge.refunded` sync), so no new edge. A refusal for want of that cash names the other
-refund and the task's own way out (409), the task left OPEN. No new key, order or provider
+refund and the task's own way out (409), the task left OPEN. Its still-owed
+check also nets what refunds with no row have reserved on the capture's own
+charge (`readUnrowedReservedCentsOnCharge`, under the same locks): the
+webhook's own refund of this capture in flight refuses it (409) rather than
+spilling onto the kept fee and being recorded twice (#5997 review F2, proven in
+`late-capture-in-flight-hold-back.realdb.test.ts`). No new key, order or provider
 call (`INV-LOCK-003`: the site's registry reason names it). Proven by
 `manual-refund-task.test.ts`,
 `cancel-hand-back-card-plan-hold-back.realdb.test.ts` and
