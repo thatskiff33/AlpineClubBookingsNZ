@@ -13,25 +13,32 @@ import {
 
 type LiveCreate = { id: string; status: string; invoiceEmailDelivery: string | null };
 
-/** Whether this instruction already has Xero email nothing, so an edit's ask adds nothing to it. */
-function xeroEmailsNothing(instruction: XeroInvoiceEmailInstruction | null): boolean {
-  return xeroInvoiceEmailIsAskedByEdit(instruction) || xeroInvoiceEmailIsWithheldAtCreation(instruction);
+/** The instructions that already have Xero email nothing, so an edit's ask adds nothing to them. */
+const XERO_EMAILS_NOTHING: readonly XeroInvoiceEmailInstruction[] = [
+  XERO_INVOICE_EMAIL_ASKED_BY_EDIT,
+  XERO_INVOICE_EMAIL_WITHHELD_AT_CREATION,
+];
+
+/**
+ * This booking's primary invoice creates that Xero would still email: anything
+ * recorded but {@link XERO_EMAILS_NOTHING}, by the reader's rule, an
+ * unrecognised value and null included.
+ */
+function createsXeroWouldEmail(bookingId: string, paymentId: string) {
+  return {
+    correlationKey: buildXeroBookingInvoiceCorrelationKey(bookingId),
+    direction: "OUTBOUND",
+    entityType: "INVOICE",
+    operationType: "CREATE",
+    localModel: "Payment",
+    localId: paymentId,
+    OR: [{ invoiceEmailDelivery: null }, { invoiceEmailDelivery: { notIn: [...XERO_EMAILS_NOTHING] } }],
+  } satisfies Prisma.XeroSyncOperationWhereInput;
 }
 
 /**
- * {@link xeroEmailsNothing}'s opposite in SQL, by the reader's rule: anything
- * but those two instructions, an unrecognised value and null included.
- */
-const XERO_WOULD_EMAIL_IT = {
-  OR: [
-    { invoiceEmailDelivery: null },
-    { invoiceEmailDelivery: { notIn: [XERO_INVOICE_EMAIL_ASKED_BY_EDIT, XERO_INVOICE_EMAIL_WITHHELD_AT_CREATION] } },
-  ],
-} satisfies Prisma.XeroSyncOperationWhereInput;
-
-/**
  * #5552 (`INV-PAY-163`): `enqueueXeroBookingInvoiceOperation` calls this with
- * its caller's instruction and the live create it reuses, if any. A booking
+ * its caller's instruction and the live create it found, if any. A booking
  * edit that asked the member itself, net of credit, can meet a primary-invoice
  * create queued before it - by the missing-invoices or repair tools while Xero
  * was down, say. Left as it was, that create would raise the invoice at the
@@ -57,8 +64,32 @@ export async function markBookingInvoiceCreatesAskedByEdit(
   asked: XeroInvoiceEmailInstruction | null,
 ) {
   if (!xeroInvoiceEmailIsAskedByEdit(asked)) return;
-  if (live) await markLiveCreate(bookingId, live);
   await markFailedCreates(bookingId, paymentId);
+  if (live) {
+    const recorded = readXeroInvoiceEmailInstruction(live.invoiceEmailDelivery);
+    // An edit's own, or marked by an earlier one that marked every other create too.
+    if (xeroInvoiceEmailIsAskedByEdit(recorded)) return;
+    if (!xeroInvoiceEmailIsWithheldAtCreation(recorded) && (await markWaitingCreate(live))) return;
+  }
+  await markCreatesThatCanRun(bookingId, paymentId, live);
+}
+
+/**
+ * The same marking once the edit's insert has answered (#5603). An insert that
+ * lost to another caller's create, or to an officer's Retry, is given that row,
+ * which does not carry the edit's instruction. The create is queued by now and
+ * the edit's credit allocation is queued next, so a failure here is logged,
+ * never thrown.
+ */
+export async function markBookingInvoiceCreatesAfterInsert(...args: Parameters<typeof markBookingInvoiceCreatesAskedByEdit>) {
+  try {
+    await markBookingInvoiceCreatesAskedByEdit(...args);
+  } catch (error) {
+    logger.error(
+      { err: error, bookingId: args[0], operationId: args[2]?.id },
+      "Could not check this booking's primary Xero invoice creates after a booking edit that asked the member itself; if another create is running, Xero may email its invoice before the applied credit is allocated (#5603)",
+    );
+  }
 }
 
 /**
@@ -66,21 +97,12 @@ export async function markBookingInvoiceCreatesAskedByEdit(
  * on its own instruction (`runWithClaimedOriginal`), whatever a newer create
  * for the booking records. Every one is marked, not only the latest: each can
  * be retried. One statement guarded on `FAILED`, so it and that claim exclude
- * each other: the retry runs unemailed, or it claimed first and is the live
- * create the enqueue finds, or is given when its own insert loses to it.
+ * each other: the retry runs unemailed, or it claimed first and
+ * `markCreatesThatCanRun` meets it running.
  */
 async function markFailedCreates(bookingId: string, paymentId: string) {
   const marked = await prisma.xeroSyncOperation.updateMany({
-    where: {
-      correlationKey: buildXeroBookingInvoiceCorrelationKey(bookingId),
-      direction: "OUTBOUND",
-      entityType: "INVOICE",
-      operationType: "CREATE",
-      localModel: "Payment",
-      localId: paymentId,
-      status: "FAILED",
-      ...XERO_WOULD_EMAIL_IT,
-    },
+    where: { ...createsXeroWouldEmail(bookingId, paymentId), status: "FAILED" },
     data: { invoiceEmailDelivery: XERO_INVOICE_EMAIL_ASKED_BY_EDIT },
   });
   if (marked.count > 0) {
@@ -92,58 +114,64 @@ async function markFailedCreates(bookingId: string, paymentId: string) {
 }
 
 /**
- * The live create the edit reuses. Read `PENDING`, it takes a compare-and-set
- * on that status with the instruction read here, so it and the worker's claim
+ * The waiting create the edit reuses. A compare-and-set on the row still
+ * `PENDING` with the instruction read here, so it and the worker's claim
  * (guarded on `PENDING` too) exclude each other. A create returned to `PENDING`
- * for a retry takes it too.
- *
- * Read `RUNNING`, or claimed since, it is marked where it runs (#5603). One
- * statement over every status it can still run from: a run that fails, or gives
- * its row back, while this waits on the row is re-checked as that write left
- * it, so the mark lands either way. It writes the instruction alone, never the
- * status or claim, so the run's own outcome write is unaffected. A miss means
- * the create finished, or was marked by another edit.
+ * for a retry takes it too. Answers whether it marked.
  */
-async function markLiveCreate(bookingId: string, live: LiveCreate) {
-  if (xeroEmailsNothing(readXeroInvoiceEmailInstruction(live.invoiceEmailDelivery))) return;
-  const data = { invoiceEmailDelivery: XERO_INVOICE_EMAIL_ASKED_BY_EDIT };
-  if (live.status === "PENDING") {
-    const unclaimed = await prisma.xeroSyncOperation.updateMany({
-      where: { id: live.id, status: "PENDING", invoiceEmailDelivery: live.invoiceEmailDelivery },
-      data,
-    });
-    if (unclaimed.count > 0) return;
-  }
-  const running = await prisma.xeroSyncOperation.updateMany({
-    where: { id: live.id, status: { in: ["PENDING", "RUNNING", "FAILED"] }, ...XERO_WOULD_EMAIL_IT },
-    data,
+async function markWaitingCreate(live: LiveCreate): Promise<boolean> {
+  if (live.status !== "PENDING") return false;
+  const marked = await prisma.xeroSyncOperation.updateMany({
+    where: { id: live.id, status: "PENDING", invoiceEmailDelivery: live.invoiceEmailDelivery },
+    data: { invoiceEmailDelivery: XERO_INVOICE_EMAIL_ASKED_BY_EDIT },
   });
-  if (running.count > 0) {
+  return marked.count > 0;
+}
+
+/**
+ * A create that is running, or was claimed since it was read, marked where it
+ * runs (#5603). By the invoice's key, not the row read: an officer's Retry can
+ * have claimed another of its failed creates meanwhile. One statement over
+ * every status a create can still run from: a run that fails, or gives its row
+ * back, while this waits on the row is re-checked as that write left it, so the
+ * mark lands either way. It writes the instruction alone, never the status or
+ * claim, so the run's own outcome write is unaffected.
+ */
+async function markCreatesThatCanRun(bookingId: string, paymentId: string, live: LiveCreate | null) {
+  const marked = await prisma.xeroSyncOperation.updateMany({
+    where: { ...createsXeroWouldEmail(bookingId, paymentId), status: { in: ["PENDING", "RUNNING", "FAILED"] } },
+    data: { invoiceEmailDelivery: XERO_INVOICE_EMAIL_ASKED_BY_EDIT },
+  });
+  const read = { bookingId, operationId: live?.id, statusRead: live?.status };
+  if (marked.count > 0) {
     logger.info(
-      { bookingId, operationId: live.id, statusRead: live.status },
-      "A booking edit asked the member itself while this booking's primary Xero invoice create was running, so a retry of it will not have Xero email the invoice, nor will that run unless it has already (#5603)",
+      { ...read, creates: marked.count },
+      "A booking edit asked the member itself while this booking's primary Xero invoice create was under way, so a retry of it will not have Xero email the invoice, nor will that run unless it has already (#5603)",
     );
-    return;
+  } else if (live && !xeroInvoiceEmailIsWithheldAtCreation(readXeroInvoiceEmailInstruction(live.invoiceEmailDelivery))) {
+    logger.warn(
+      read,
+      "A booking edit asked the member itself, but the primary Xero invoice create it reuses was not there to mark: it finished, or was marked or failed, after it was read. If it finished, Xero may have emailed that invoice before the applied credit is allocated (#5552)",
+    );
   }
-  logger.warn(
-    { bookingId, operationId: live.id, statusRead: live.status },
-    "A booking edit asked the member itself, but the primary Xero invoice create it reuses could not be marked: it finished, or was given another instruction, after it was read. If it finished, Xero may have emailed that invoice before the applied credit is allocated (#5552)",
-  );
 }
 
 /**
  * Whether a booking edit has asked the member for this invoice itself, asked by
  * the create as it decides on Xero's email (#5603). `readAtStart` is what the
  * run read before its first provider call; an edit since then has marked the
- * row (`markLiveCreate`), so an instruction that would still send is read again.
- * It can only withhold. The invoice exists by now and is not linked yet, so a
- * read that fails must not throw: the run goes on what it read at the start.
+ * row (`markCreatesThatCanRun`), so an instruction that would still send is read
+ * again. It can only withhold. The invoice exists by now and is not linked yet, so a
+ * read that fails must not throw: the run goes on what it read at the start, and
+ * so has Xero email the member, who would otherwise not learn what they owe.
  */
 export async function bookingEditAskedForInvoice(
   operationId: string | null,
   readAtStart: XeroInvoiceEmailInstruction | null,
 ): Promise<boolean> {
-  if (!operationId || xeroEmailsNothing(readAtStart)) return xeroInvoiceEmailIsAskedByEdit(readAtStart);
+  if (!operationId || (readAtStart && XERO_EMAILS_NOTHING.includes(readAtStart))) {
+    return xeroInvoiceEmailIsAskedByEdit(readAtStart);
+  }
   try {
     const row = await prisma.xeroSyncOperation.findUnique({
       where: { id: operationId },

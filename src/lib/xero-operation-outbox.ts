@@ -93,7 +93,7 @@ import {
   membershipChargeNeedsNoInvoice,
 } from "@/lib/subscription-charge-already-paid";
 import { readXeroInvoiceEmailInstruction, type XeroInvoiceEmailInstruction } from "@/lib/xero-invoice-email-instruction";
-import { markBookingInvoiceCreatesAskedByEdit } from "@/lib/xero-booking-invoice-asked-by-edit";
+import { markBookingInvoiceCreatesAfterInsert, markBookingInvoiceCreatesAskedByEdit } from "@/lib/xero-booking-invoice-asked-by-edit";
 import {
   getQueuedOutboxExpectedOperation,
   readQueuedOutboxRequestFor,
@@ -607,8 +607,7 @@ export async function enqueueXeroBookingInvoiceOperation(
       })),
     createdByMemberId: options?.createdByMemberId ?? null,
   });
-  // #5603: an insert that lost to another caller's create, or an officer's Retry, is given that row, unmarked.
-  await markBookingInvoiceCreatesAskedByEdit(bookingId, booking.payment.id, queuedOperation, options.invoiceEmailDelivery);
+  await markBookingInvoiceCreatesAfterInsert(bookingId, booking.payment.id, queuedOperation, options.invoiceEmailDelivery);
 
   return {
     queueOperationId: queuedOperation.id,

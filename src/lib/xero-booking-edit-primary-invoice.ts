@@ -24,7 +24,8 @@ export async function kickQueuedXeroOperation(queued: { queueOperationId: string
  * Xero emails an Internet Banking invoice inside the create, before the
  * allocation operation has run, so its email would show the booking's whole
  * worth as due. The booking-changed email has already asked for what is due
- * after the credit, and is the only ask.
+ * after the credit, and is the only ask. (An officer who chose not to notify the
+ * member of the edit withholds that ask too, and Xero's email with it.)
  *
  * A create already waiting or running is reused, and takes the edit's
  * instruction; so does a failed one an officer may yet Retry (#5552, #5603,

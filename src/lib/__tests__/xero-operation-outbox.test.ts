@@ -760,16 +760,15 @@ describe("enqueueXeroBookingInvoiceOperation", () => {
       expect(waitingCreateMarkings()).toEqual([]);
     });
 
-    // #5603: one statement over every status the create can still run from, so
-    // it cannot miss a run that fails, or gives the row back, meanwhile.
+    // #5603: one statement over every status a create can still run from, so it
+    // cannot miss a run that fails, or gives the row back, meanwhile; and over
+    // every create of the invoice, so it cannot miss one a Retry claimed.
     const runningCreateMarking = {
-      where: {
-        id: "op_waiting",
-        status: { in: ["PENDING", "RUNNING", "FAILED"] },
-        OR: failedCreatesMarking.where.OR,
-      },
+      where: { ...failedCreatesMarking.where, status: { in: ["PENDING", "RUNNING", "FAILED"] } },
       data: { invoiceEmailDelivery: "ASKED_BY_EDIT" },
     };
+    const runningCreateMarkings = () =>
+      mocks.updateManyOperation.mock.calls.filter(([args]) => typeof args.where.status === "object");
 
     it.each([null, "SEND", "unrecognised"])("marks a running create recorded %s ASKED_BY_EDIT (#5603)", async (recorded) => {
       waitingCreate("RUNNING", recorded);
@@ -778,7 +777,8 @@ describe("enqueueXeroBookingInvoiceOperation", () => {
         enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: "ASKED_BY_EDIT" }),
       ).resolves.toMatchObject({ queueOperationId: "op_waiting" });
 
-      expect(waitingCreateMarkings()).toEqual([[runningCreateMarking]]);
+      expect(waitingCreateMarkings()).toEqual([]);
+      expect(runningCreateMarkings()).toEqual([[runningCreateMarking]]);
     });
 
     it("marks a create a worker claimed after it was read waiting (#5603)", async () => {
@@ -787,8 +787,8 @@ describe("enqueueXeroBookingInvoiceOperation", () => {
 
       await enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: "ASKED_BY_EDIT" });
 
-      expect(waitingCreateMarkings()).toHaveLength(2);
-      expect(waitingCreateMarkings()[1]).toEqual([runningCreateMarking]);
+      expect(waitingCreateMarkings()).toHaveLength(1);
+      expect(runningCreateMarkings()).toEqual([[runningCreateMarking]]);
     });
 
     it("marks another caller's create when its insert won the race (#5603)", async () => {
@@ -798,7 +798,19 @@ describe("enqueueXeroBookingInvoiceOperation", () => {
 
       await enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: "ASKED_BY_EDIT" });
 
-      expect(waitingCreateMarkings()).toEqual([[runningCreateMarking]]);
+      // Once before the insert, and again on the row it was handed.
+      expect(runningCreateMarkings()).toEqual([[runningCreateMarking], [runningCreateMarking]]);
+    });
+
+    it("answers the queued create when the marking after its insert fails, so the edit still queues its credit (#5603)", async () => {
+      mocks.startXeroSyncOperation.mockImplementation(async () => {
+        mocks.updateManyOperation.mockRejectedValue(new Error("connection lost"));
+        return { id: "op_waiting", status: "RUNNING", invoiceEmailDelivery: null };
+      });
+
+      await expect(
+        enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: "ASKED_BY_EDIT" }),
+      ).resolves.toMatchObject({ queueOperationId: "op_waiting" });
     });
 
     it("marks nothing on the edit's own fresh create, which carries the instruction already", async () => {

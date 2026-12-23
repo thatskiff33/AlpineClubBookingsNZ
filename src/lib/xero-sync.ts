@@ -47,9 +47,9 @@ export interface XeroSyncOperationInput {
    * operation (#2929), or absent where the enqueuer has none to record: every
    * one but the on-behalf booking create and #5288's edit (`ASKED_BY_EDIT`).
    *
-   * Written once here and not updated afterwards (bar #5552's `ASKED_BY_EDIT`
-   * on a PENDING or FAILED create), like `queueType`: the handlers that rewrite
-   * `requestPayload` wholesale would otherwise destroy it. Typed rather than a
+   * Written once here, like `queueType`: the handlers that rewrite
+   * `requestPayload` wholesale would otherwise destroy it. The one later write
+   * is a booking edit's `ASKED_BY_EDIT` (#5552, #5603). Typed rather than a
    * bare string so an enqueuer cannot invent a third value, and read back only
    * through `readXeroInvoiceEmailInstruction`.
    */
@@ -584,8 +584,8 @@ export async function startXeroSyncOperation(
           replayable: input.replayable ?? true,
           requestPayload,
           queueType,
-          // #2929: immutable after enqueue, exactly like `queueType` above and
-          // for the same reason — the booking-invoice handler rewrites
+          // #2929: set here, like `queueType` above (bar an edit's mark, #5603)
+          // and for the same reason — the booking-invoice handler rewrites
           // `requestPayload` wholesale before its first provider call, so the
           // instruction cannot live there and survive a retry.
           invoiceEmailDelivery: input.invoiceEmailDelivery ?? null,

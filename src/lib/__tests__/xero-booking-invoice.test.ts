@@ -2294,7 +2294,7 @@ describe("createXeroInvoiceForBooking", () => {
       itself, for what is due after account credit. Xero's email goes out inside
       the create, before the credit is allocated, and would show the whole worth.
 
-      THE MUTATION THAT FAILS IT: drop the `xeroInvoiceEmailIsAskedByEdit` term
+      THE MUTATION THAT FAILS IT: drop the `bookingEditAskedForInvoice` term
       from `shouldEmailInvoice` in xero-booking-invoices.ts.
     */
     it("MUTATION: does not ask Xero to email an invoice the booking edit asked for itself, and records no withhold (#5288)", async () => {

@@ -637,16 +637,18 @@ async function expectFeeAskedOnNewPrimaryInvoice(): Promise<void> {
     expect(await emailAskedCents()).toBe(FEE_CENTS);
   }, 60_000);
 
-  it("a running create whose failure is being written as the edit marks it is still marked (#5603)", async () => {
+  it.each([
+    { outcome: "failure", written: { status: "FAILED" } },
+    { outcome: "give-back for a later try", written: { status: "PENDING", startedAt: null } },
+  ] as const)("a running create whose $outcome is being written as the edit marks it is still marked (#5603)", async ({ written }) => {
     const queued = await outbox.enqueueXeroBookingInvoiceOperation(BOOKING_ID, { invoiceEmailDelivery: null });
     const id = queued.queueOperationId!;
-    const startedAt = new Date();
-    await prisma.xeroSyncOperation.update({ where: { id }, data: { status: "RUNNING", startedAt } });
+    await prisma.xeroSyncOperation.update({ where: { id }, data: { status: "RUNNING", startedAt: new Date() } });
 
-    // The failure write holds the row, uncommitted, until the edit's marking waits on it.
+    // The run's own write holds the row, uncommitted, until the edit's marking waits on it.
     let edit: Promise<unknown> | undefined;
     await prisma.$transaction(async (tx) => {
-      await tx.xeroSyncOperation.updateMany({ where: { id, status: "RUNNING" }, data: { status: "FAILED" } });
+      await tx.xeroSyncOperation.updateMany({ where: { id, status: "RUNNING" }, data: written });
       edit = moveByDates().then(drainXeroWork);
       const started = process.hrtime.bigint();
       for (;;) {
@@ -654,13 +656,42 @@ async function expectFeeAskedOnNewPrimaryInvoice(): Promise<void> {
           SELECT count(*) AS waiting FROM pg_stat_activity
           WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'UPDATE%XeroSyncOperation%'`;
         if (waiting > 0n) break;
-        if (realElapsedMs(started) > 10_000) throw new Error("the edit's marking never waited on the failure write");
+        if (realElapsedMs(started) > 10_000) throw new Error("the edit's marking never waited on the run's write");
         await new Promise((resolve) => setTimeout(resolve, 25));
       }
     }, { timeout: 30_000 });
     await edit;
 
-    expect((await primaryInvoiceOps()).find((create) => create.id === id)).toEqual({ id, status: "FAILED", invoiceEmailDelivery: "ASKED_BY_EDIT" });
+    expect(await primaryInvoiceOps()).toEqual([{ id, status: written.status, invoiceEmailDelivery: "ASKED_BY_EDIT" }]);
+  }, 60_000);
+
+  it("an older failed create that a Retry claims as the edit looks is marked where it runs (#5603)", async () => {
+    // Two creates from before the edit: the older failed, the newer still running.
+    const older = (await outbox.enqueueXeroBookingInvoiceOperation(BOOKING_ID, { invoiceEmailDelivery: null })).queueOperationId!;
+    await prisma.xeroSyncOperation.update({ where: { id: older }, data: { status: "FAILED" } });
+    const newer = (await outbox.enqueueXeroBookingInvoiceOperation(BOOKING_ID, { invoiceEmailDelivery: null })).queueOperationId!;
+    await prisma.xeroSyncOperation.update({ where: { id: newer }, data: { status: "RUNNING", startedAt: new Date() } });
+
+    // Between the edit finding the newer create and its first mark, that create fails and the Retry claims the older.
+    const mark = prisma.xeroSyncOperation.updateMany.bind(prisma.xeroSyncOperation);
+    const spy = vi.spyOn(prisma.xeroSyncOperation, "updateMany").mockImplementationOnce((async (args: Parameters<typeof mark>[0]) => {
+      await mark({ where: { id: newer, status: "RUNNING" }, data: { status: "FAILED" } });
+      await mark({ where: { id: older, status: "FAILED" }, data: { status: "RUNNING", startedAt: new Date() } });
+      return mark(args);
+    }) as never);
+    try {
+      await moveByDates();
+      await drainXeroWork();
+    } finally {
+      spy.mockRestore();
+    }
+
+    const creates = await primaryInvoiceOps();
+    expect(creates).toHaveLength(2);
+    expect(creates).toEqual(expect.arrayContaining([
+      { id: older, status: "RUNNING", invoiceEmailDelivery: "ASKED_BY_EDIT" },
+      { id: newer, status: "FAILED", invoiceEmailDelivery: "ASKED_BY_EDIT" },
+    ]));
   }, 60_000);
 
   it("a running create withheld at creation keeps the officer's choice (#5603)", async () => {

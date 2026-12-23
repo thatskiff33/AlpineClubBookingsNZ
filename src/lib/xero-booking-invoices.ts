@@ -391,15 +391,15 @@ export async function createXeroInvoiceForBooking(
     retry that cannot tell a deliberate withhold from a lost flag sends the
     member the very email the officer chose to withhold.
 
-    Read from `options.syncOperation` — the row a dispatcher CLAIMED — rather
-    than from the operation this function may mint for itself a few lines below.
-    A self-minted operation has no enqueuer and therefore no instruction, so
-    reading it back would be asking a row what we just wrote into it.
+    Read from `options.syncOperation`, the row a dispatcher CLAIMED. A row this
+    function mints for itself below has no enqueuer and so no instruction. Either
+    row is read once more before the email is decided, as a booking edit can mark
+    it meanwhile (`bookingEditAskedForInvoice`, #5603; that read fails OPEN).
 
     HOW THIS FAILS, stated exactly, because the neighbouring switch gate below
     fails the OTHER WAY and the two must not be confused:
 
-      - the read THROWING is the only fail-closed case, and it is deliberately
+      - THIS read THROWING is the only fail-closed case, and it is deliberately
         not wrapped in a try/catch: the whole invoice creation fails before any
         invoice exists and before any email could be sent;
       - an UNRECOGNISED stored value, and a `syncOperationId` naming a row that
