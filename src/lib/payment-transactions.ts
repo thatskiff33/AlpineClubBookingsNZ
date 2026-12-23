@@ -25,7 +25,7 @@ import { alertCardRefundCapOverflow, readCardRefundCapOverflow, type CardRefundC
 import logger from "@/lib/logger";
 import { IntentLedgerRowOnAnotherPaymentError, writePaymentIntentTransaction } from "@/lib/payment-intent-ledger-row-write";
 import { accountCreditDispositionCents } from "@/lib/stripe-cash-refund-evidence";
-import { readCardRefundBankCashByPayment } from "@/lib/card-refund-paid-another-way-cash";
+import { readPaymentRefundedFloorInputs } from "@/lib/payment-refunded-floor-inputs";
 import type { ClubFormat } from "@/lib/club-format";
 import { DisputedCaptureRefundRefusedError, disputedCaptureCents } from "@/lib/stripe-dispute-hold";
 import { MemberMoneyReservationRefused, postBookingReceipts, postCardRefundCash, reserveCardRefundSlice, resolveBookingMoneyPostingContext,
@@ -51,7 +51,7 @@ import {
   LEGACY_ADDITIONAL_BACKFILL_REASON,
   LEGACY_PRIMARY_BACKFILL_REASON,
   UNEVIDENCED_CARD_CAPTURE_REASON,
-  latestTransactionOfKind, NO_CARD_REFUND_BANK_CASH, STRIPE_REFUND_EXCEEDS_CAPTURED_MESSAGE,
+  latestTransactionOfKind, STRIPE_REFUND_EXCEEDS_CAPTURED_MESSAGE,
 } from "@/lib/payment-transaction-status";
 
 export { isCapturedTransactionStatus };
@@ -774,20 +774,9 @@ async function reversalFloorForTransaction(
   if (!payment) {
     return 0;
   }
-  const counted = await db.paymentRefund.aggregate({
-    where: {
-      paymentId,
-      status: { notIn: EXCLUDED_LEDGER_REFUND_STATUSES },
-    },
-    _sum: { amountCents: true },
-  });
   const paymentFloorCents = expectedRefundedFloorCents({
-    amountCents: payment.transactions
-      .filter((transaction) => isCapturedTransactionStatus(transaction.status))
-      .reduce((sum, transaction) => sum + transaction.amountCents, 0),
-    cardRefundCents: counted._sum.amountCents ?? 0,
+    ...(await readPaymentRefundedFloorInputs(db, payment)),
     accountCreditCents: await accountCreditDispositionCents(db, payment.bookingId),
-    bankCash: (await readCardRefundBankCashByPayment(db, { paymentId })).get(paymentId) ?? NO_CARD_REFUND_BANK_CASH,
   });
   const otherTransactionsCents = payment.transactions
     .filter((transaction) => transaction.id !== paymentTransactionId)

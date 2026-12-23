@@ -78,8 +78,8 @@
  *   row lands on `failed`.
  */
 import { Prisma } from "@prisma/client";
-import { readPaidAnotherWayCash } from "@/lib/card-refund-paid-another-way-cash";
-import { BOOKING_ISSUED_CREDIT_TYPES } from "@/lib/member-credit-booking-rows";
+import { type PaidAnotherWayCash, readPaidAnotherWayCash } from "@/lib/card-refund-paid-another-way-cash";
+import { BOOKING_ISSUED_CREDIT_TYPES, notCancellationCreditRestoreWhere } from "@/lib/member-credit-booking-rows";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import { prisma } from "@/lib/prisma";
 
@@ -138,6 +138,36 @@ export const ACCOUNT_CREDIT_DISPOSITION_WHERE = {
   // applyLocalRefundAllocation, so they are not part of the mirror.
   restoredFromBookingId: null,
 } satisfies Prisma.MemberCreditWhereInput;
+
+/**
+ * #3879: `ACCOUNT_CREDIT_DISPOSITION_WHERE` with restores told apart by the one
+ * restore test (`notCancellationCreditRestoreWhere`) instead of the marker
+ * alone - the expression #3879's second PR will make the constant above, once
+ * the owner has the measured population. Until then its only reader is that
+ * measurement (`restore-disposition-measure.ts`), so the measured "after" and
+ * the fix cannot differ. No money reader may use it before then.
+ */
+export const ACCOUNT_CREDIT_DISPOSITION_ONE_RESTORE_RULE_WHERE = {
+  ...ACCOUNT_CREDIT_DISPOSITION_WHERE,
+  ...notCancellationCreditRestoreWhere(),
+} satisfies Prisma.MemberCreditWhereInput;
+
+/**
+ * The legacy-mirror cash figure (no `PaymentRefund` rows): the refunded mirror
+ * less the account-credit dispositions and the paid-another-way cash, never
+ * negative. Pure, so the #3879 measurement can ask it of a second disposition
+ * figure without a second copy of the formula.
+ */
+export function legacyMirrorCashRefundCents(input: {
+  mirrorCents: number;
+  accountCreditCents: number;
+  paidAnotherWay: Pick<PaidAnotherWayCash, "unnotedCents" | "awaitingReceiptCents">;
+}): number {
+  return Math.max(
+    0,
+    input.mirrorCents - input.accountCreditCents - input.paidAnotherWay.unnotedCents - input.paidAnotherWay.awaitingReceiptCents,
+  );
+}
 
 /** The booking's account-credit dispositions, in cents (never negative). */
 export async function accountCreditDispositionCents(
@@ -199,10 +229,7 @@ export async function resolveStripeCashRefundEvidence(
   const accountCreditCents = await accountCreditDispositionCents(db, payment.bookingId);
 
   return {
-    cashRefundCents: Math.max(
-      0,
-      mirrorCents - accountCreditCents - paidAnotherWay.unnotedCents - paidAnotherWay.awaitingReceiptCents,
-    ),
+    cashRefundCents: legacyMirrorCashRefundCents({ mirrorCents, accountCreditCents, paidAnotherWay }),
     countedRefundCents: 0,
     refundLedgerRowCount: 0,
     accountCreditCents,

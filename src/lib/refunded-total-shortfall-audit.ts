@@ -133,10 +133,14 @@ export async function auditRefundedTotalShortfalls(options?: {
   db?: typeof prisma;
 }): Promise<RefundedTotalShortfallAuditResult> {
   // A whole-table read: give it room, and fail rather than queue forever.
-  return withReadOnlySnapshot(options?.db ?? prisma, auditInSnapshot, { maxWait: 10_000, timeout: 120_000 });
+  return withReadOnlySnapshot(options?.db ?? prisma, auditRefundedTotalShortfallsInSnapshot, { maxWait: 10_000, timeout: 120_000 });
 }
 
-async function auditInSnapshot(db: Prisma.TransactionClient): Promise<RefundedTotalShortfallAuditResult> {
+/**
+ * The audit inside a read-only snapshot the caller already holds - the #3879
+ * measurement runs it in its own, beside its other reads.
+ */
+export async function auditRefundedTotalShortfallsInSnapshot(db: Prisma.TransactionClient): Promise<RefundedTotalShortfallAuditResult> {
   const payments = await db.payment.findMany({
     where: {
       // A payment that has captured money, and so can have a refunded total
