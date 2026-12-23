@@ -57,15 +57,20 @@ import { useClubTime } from "@/components/club-time-provider";
 import { requireInstant } from "@/lib/club-time";
 import { FocusedActionError } from "@/components/focused-action-error";
 import { buildHrefWithReturnTo } from "@/lib/internal-return-path";
+import { refusalMessageOr } from "@/lib/api-error-message";
 import { adminHref } from "@/lib/admin-hubs";
 import { notifyAdminQueueChanged } from "@/lib/admin-queue-events";
-import { saveErrorMessage, saveRefusalFromBody } from "@/hooks/use-section-edit-state";
+import { loadRefusalFromResponse, saveErrorMessage, saveRefusalFromBody } from "@/hooks/use-section-edit-state";
 
 /** #2264 — the rejection-reason hint id, spelled once. Only one review dialog
  *  is mounted at a time, so a fixed id cannot collide. */
 const REVIEW_NOTE_HINT_ID = "review-note-hint";
 
 /** Shown on a row whose last review outcome was never legibly confirmed. */
+/** A bare 403 loading a deletion queue: both queue reads are Membership view. */
+const QUEUE_VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot view deletion requests. Membership view access is required. Refresh the page to see the latest permissions.";
+
 const UNCONFIRMED_REVIEW_REASON =
   "The last review of this request could not be confirmed. Check its current status before acting again.";
 
@@ -195,16 +200,18 @@ export default function DeletionRequestsClient({
         page: String(page),
       });
       const res = await fetch(`/api/admin/deletion-requests?${params}`);
-      if (!res.ok) throw new Error("Failed to load");
+      if (!res.ok) {
+        throw await loadRefusalFromResponse(res, "Failed to load deletion requests.", QUEUE_VIEW_FORBIDDEN_REASON);
+      }
       const body = (await res.json()) as ApiResponse;
       if (!isCurrent()) return true; // a newer read owns the list
       setData(body);
       receive(body, Array.isArray(body?.requests) ? body.requests.length : 0);
       return true;
-    } catch {
+    } catch (err) {
       if (!isCurrent()) return true;
       // The hook holds the failed read and `AdminLoadError` says it (#5361).
-      fail("Failed to load deletion requests.", { afterRecordedDecision });
+      fail(refusalMessageOr(err, "Failed to load deletion requests."), { afterRecordedDecision });
       return false;
     } finally {
       if (isCurrent()) setLoading(false);
@@ -1158,15 +1165,17 @@ function AdminInitiatedDeletionSection({
       const res = await fetch(
         `/api/admin/member-lifecycle-action-requests?${params}`
       );
-      if (!res.ok) throw new Error("Failed to load");
+      if (!res.ok) {
+        throw await loadRefusalFromResponse(res, "Failed to load admin-initiated deletion requests.", QUEUE_VIEW_FORBIDDEN_REASON);
+      }
       const body = (await res.json()) as LifecycleApiResponse;
       if (!isCurrent()) return; // a newer read owns the list
       setData(body);
       receive(body, Array.isArray(body?.requests) ? body.requests.length : 0);
-    } catch {
+    } catch (err) {
       if (!isCurrent()) return;
       // The hook holds the failed read and `AdminLoadError` says it (#5361).
-      fail("Failed to load admin-initiated deletion requests.");
+      fail(refusalMessageOr(err, "Failed to load admin-initiated deletion requests."));
     } finally {
       if (isCurrent()) setLoading(false);
     }
