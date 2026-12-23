@@ -51,6 +51,40 @@ interface MemberPartnerLinkCardProps extends AncestorViewOnlyBannerProps {
  * (#1742): shows the confirmed link and pending requests, assigns a partner
  * directly (CONFIRMED immediately, no consent round-trip), and removes links.
  */
+/**
+ * The card's read of the member's partner links. #5347: a refused or failed
+ * read says so (`loadError`), never an empty card that offers Assign Partner
+ * over a partner it could not see; only the latest read lands, so a slow
+ * failed read never covers a newer one.
+ */
+function usePartnerLinkState(memberId: string) {
+  const [state, setState] = useState<SerializedPartnerLinkState | null>(null)
+  const [loadError, setLoadError] = useState("")
+  const loadSequenceRef = useRef(0)
+
+  async function loadState() {
+    const sequence = ++loadSequenceRef.current
+    try {
+      const res = await fetch(`/api/admin/members/${memberId}/partner-link`)
+      if (!res.ok) throw await loadRefusalFromResponse(res, LOAD_FALLBACK, VIEW_FORBIDDEN_REASON)
+      const next = await res.json()
+      if (sequence !== loadSequenceRef.current) return
+      setState(next)
+      setLoadError("")
+    } catch (cause) {
+      if (sequence !== loadSequenceRef.current) return
+      setLoadError(refusalMessageOr(cause, LOAD_FALLBACK))
+    }
+  }
+
+  useEffect(() => {
+    loadState().catch(() => {})
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [memberId])
+
+  return { state, loadError, loadState }
+}
+
 export function MemberPartnerLinkCard({
   memberId,
   isAdultMember,
@@ -63,15 +97,12 @@ export function MemberPartnerLinkCard({
   // Assign/remove write /api/admin/members/[id]/partner-link (membership area);
   // a view-only membership admin sees the link but cannot change it (#1997).
   const canEdit = useAdminAreaEditAccess("membership")
-  const [state, setState] = useState<SerializedPartnerLinkState | null>(null)
+  const { state, loadError, loadState } = usePartnerLinkState(memberId)
   const [assignOpen, setAssignOpen] = useState(false)
   const [search, setSearch] = useState("")
   const [saving, setSaving] = useState(false)
   const [removingId, setRemovingId] = useState<string | null>(null)
   const [error, setError] = useState("")
-  // #5347: a refused or failed read says so, never an empty card that offers
-  // Assign Partner over a partner it could not see.
-  const [loadError, setLoadError] = useState("")
   // #1769a: which action is waiting on the admin's notify-or-not choice, and
   // whether the dialog is open. Only assign and CONFIRMED-remove open it — a
   // PENDING remove sends no email so it never asks. The choice is kept set
@@ -96,28 +127,6 @@ export function MemberPartnerLinkCard({
     enabled: assignOpen,
     params: { pageSize: "8", partnerLinkEligibleFor: memberId },
   })
-
-  // Only the latest read may land: a slow failed read never covers a newer one.
-  const loadSequenceRef = useRef(0)
-  async function loadState() {
-    const sequence = ++loadSequenceRef.current
-    try {
-      const res = await fetch(`/api/admin/members/${memberId}/partner-link`)
-      if (!res.ok) throw await loadRefusalFromResponse(res, LOAD_FALLBACK, VIEW_FORBIDDEN_REASON)
-      const next = await res.json()
-      if (sequence !== loadSequenceRef.current) return
-      setState(next)
-      setLoadError("")
-    } catch (cause) {
-      if (sequence !== loadSequenceRef.current) return
-      setLoadError(refusalMessageOr(cause, LOAD_FALLBACK))
-    }
-  }
-
-  useEffect(() => {
-    loadState().catch(() => {})
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [memberId])
 
   async function performAssign(partnerMemberId: string, notifyMember: boolean) {
     setError("")
