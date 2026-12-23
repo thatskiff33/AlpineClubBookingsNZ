@@ -186,9 +186,8 @@ const PAID_EVENT_TYPES: BookingEventType[] = [
  * payment, and a later one is. Events oldest first.
  */
 function standingPaymentEvents(events: readonly NarrativeEvent[]): readonly NarrativeEvent[] {
-  return events
-    .slice(events.findLastIndex(isManualSettlementReversalEvent) + 1)
-    .filter((e) => PAID_EVENT_TYPES.includes(e.type));
+  const latestReversal = events.map(isManualSettlementReversalEvent).lastIndexOf(true);
+  return events.slice(latestReversal + 1).filter((e) => PAID_EVENT_TYPES.includes(e.type));
 }
 
 /**
