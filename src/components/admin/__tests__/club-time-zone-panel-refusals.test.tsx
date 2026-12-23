@@ -14,7 +14,9 @@ import { cleanup, fireEvent, render, screen } from "@/lib/__tests__/support/club
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   bareForbiddenReply,
+  itKeepsAWordedForbiddenLoad,
   itShowsEveryRefusal,
+  itWordsABareForbiddenLoad,
 } from "@/lib/__tests__/support/failed-write-cases";
 import { ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE } from "@/hooks/use-admin-area-edit-access";
 import { ADMIN_FORBIDDEN_SAVE_REASON } from "@/components/admin/view-only-action";
@@ -67,4 +69,19 @@ describe("a refused club time zone save", () => {
     expect(screen.queryByText(ADMIN_FORBIDDEN_SAVE_REASON)).not.toBeInTheDocument();
     expect(screen.queryByText("Forbidden")).not.toBeInTheDocument();
   });
+});
+
+async function load(answer: Answer) {
+  vi.stubGlobal("fetch", vi.fn(async () => answer()));
+  render(<ClubTimeZonePanel />);
+}
+
+describe("a refused club time zone load", () => {
+  itShowsEveryRefusal({ submit: load, fallback: "Could not load the club time zone." });
+  itWordsABareForbiddenLoad({
+    submit: load,
+    viewForbidden:
+      "Your admin role cannot view the club time zone. Full Admin access is required. Refresh the page to see the latest permissions.",
+  });
+  itKeepsAWordedForbiddenLoad({ submit: load });
 });

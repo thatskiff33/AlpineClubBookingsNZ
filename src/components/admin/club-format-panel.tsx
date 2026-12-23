@@ -14,6 +14,8 @@ import {
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
+import { fullAdminSaveRefusalSentence } from "@/hooks/use-section-edit-state";
+import { readApiErrorBody } from "@/lib/api-error-message";
 import {
   ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE,
   ADMIN_FULL_ADMIN_ONLY_ACTION_REASON,
@@ -32,8 +34,6 @@ import {
   clubFormatXeroBaseCurrencyMismatch,
 } from "@/lib/club-format-copy";
 import { xeroBaseCurrencyMismatch } from "@/lib/xero-base-currency";
-import { readApiErrorBody, wordedForbiddenRefusal } from "@/lib/api-error-message";
-import { saveRefusalSentence } from "@/hooks/use-section-edit-state";
 import {
   ClubFormatCurrencyChange,
   type ClubFormatInFlightCardPayments,
@@ -105,18 +105,6 @@ import {
 
 const SAVE_FALLBACK = "Could not save the club's currency and locale.";
 
-/*
-  The sentence for a refused save, or `null` for the bare 403 the panel shows as
-  its Full-Admin notice instead. That is the defence-in-depth case behind the
-  gating: a tab opened while this admin was a Full Admin, whose Full Admin was
-  removed since. A worded refusal keeps its own sentence; the bare "Forbidden"
-  says nothing useful, and the shared reason ("can view this area but cannot
-  make changes") names the wrong permission for a Full-Admin-only write.
-*/
-function refusedSaveMessage(status: number, payload: unknown): string | null {
-  if (status === 403) return wordedForbiddenRefusal(payload)?.message ?? null;
-  return saveRefusalSentence(status, payload, SAVE_FALLBACK);
-}
 
 type ClubFormatFieldSource =
   | "persisted"
@@ -425,7 +413,10 @@ export function ClubFormatPanel({
       });
       const payload = await readApiErrorBody(response);
       if (!response.ok) {
-        const message = refusedSaveMessage(response.status, payload);
+        // `null`: a bare 403, which the Full-Admin notice below words (a tab
+        // opened while this admin was a Full Admin, whose Full Admin was
+        // removed since).
+        const message = fullAdminSaveRefusalSentence(response.status, payload, SAVE_FALLBACK);
         if (message === null) setForbiddenSave(true);
         else setError(message);
         return;

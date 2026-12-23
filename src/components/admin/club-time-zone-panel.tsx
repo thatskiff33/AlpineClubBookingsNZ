@@ -12,11 +12,18 @@ import {
 } from "@/lib/club-time-zone";
 import { useClubTime } from "@/components/club-time-provider";
 import { adminMenuPath } from "@/lib/admin-menu-path";
-import { readApiErrorBody, wordedForbiddenRefusal } from "@/lib/api-error-message";
+import { readApiErrorBody, refusalMessageOr } from "@/lib/api-error-message";
 import { ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE } from "@/hooks/use-admin-area-edit-access";
-import { saveRefusalSentence } from "@/hooks/use-section-edit-state";
+import {
+  fullAdminSaveRefusalSentence,
+  loadRefusalFromResponse,
+} from "@/hooks/use-section-edit-state";
 
+const LOAD_FALLBACK = "Could not load the club time zone.";
 const SAVE_FALLBACK = "Could not save the club time zone.";
+// The route needs Full Admin on both verbs (`requireAdmin({ permission: false })`).
+const VIEW_FORBIDDEN =
+  "Your admin role cannot view the club time zone. Full Admin access is required. Refresh the page to see the latest permissions.";
 
 /**
  * The club-timezone maintenance panel (CT-1, #2989; epic #2988).
@@ -186,7 +193,7 @@ function matchesFilter(zone: string, filter: string): boolean {
 export function ClubTimeZonePanel() {
   const formatChangedAt = useChangedAtFormatter();
   const [state, setState] = useState<ClubTimeZoneState | null>(null);
-  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadFailed, setLoadFailed] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [choice, setChoice] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
@@ -203,26 +210,26 @@ export function ClubTimeZonePanel() {
   const allZones = useMemo(() => listSelectableClubTimeZones(), []);
 
   function load() {
-    setLoadFailed(false);
+    setLoadFailed(null);
     void fetch("/api/admin/club-time-zone")
       .then(async (response) => {
-        if (!response.ok) throw new Error("load failed");
+        if (!response.ok) {
+          throw await loadRefusalFromResponse(response, LOAD_FALLBACK, VIEW_FORBIDDEN);
+        }
         const payload = (await response.json()) as { state: ClubTimeZoneState };
         setState(payload.state);
       })
-      .catch(() => setLoadFailed(true));
+      .catch((err) => setLoadFailed(refusalMessageOr(err, LOAD_FALLBACK)));
   }
 
   useEffect(() => {
     load();
   }, []);
 
-  if (loadFailed) {
+  if (loadFailed !== null) {
     return (
       <div className="space-y-3 rounded-md border bg-card p-6">
-        <p className="text-sm text-danger">
-          Could not load the club time zone.
-        </p>
+        <p className="text-sm text-danger">{loadFailed}</p>
         <Button variant="outline" onClick={load}>
           Retry
         </Button>
@@ -292,12 +299,9 @@ export function ClubTimeZonePanel() {
       });
       const payload = await readApiErrorBody(response);
       if (!response.ok) {
-        // Full Admin is this screen's only level, so a bare 403 names it rather
-        // than the shared reason's area-edit level.
         setError(
-          response.status === 403
-            ? (wordedForbiddenRefusal(payload)?.message ?? ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE)
-            : saveRefusalSentence(response.status, payload, SAVE_FALLBACK),
+          fullAdminSaveRefusalSentence(response.status, payload, SAVE_FALLBACK) ??
+            ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE,
         );
         return;
       }

@@ -50,6 +50,8 @@ export function ClubContactPanel() {
     setAccessDenied(null);
     void fetch("/api/admin/club-contact")
       .then(async (response) => {
+        // A 403 shows as the standing access notice, which has no Retry; any
+        // other refusal shows the load failure with one.
         if (response.status === 403) {
           const refusal = await loadRefusalFromResponse(response, LOAD_FALLBACK, VIEW_FORBIDDEN);
           setAccessDenied(refusal.message);

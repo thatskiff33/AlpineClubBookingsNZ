@@ -156,6 +156,22 @@ export function saveRefusalSentence(status: number, body: unknown, fallback: str
 }
 
 /**
+ * {@link saveRefusalSentence} for a write only a Full Admin may make, or `null`
+ * for the bare 403 the card words as `ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE`
+ * (`use-admin-area-edit-access.ts`): the shared save reason names an area's
+ * edit level, the wrong permission for these writes. A worded 403 keeps its own
+ * sentence (#5347).
+ */
+export function fullAdminSaveRefusalSentence(
+  status: number,
+  body: unknown,
+  fallback: string,
+): string | null {
+  if (status === 403) return wordedForbiddenRefusal(body)?.message ?? null;
+  return saveRefusalSentence(status, body, fallback);
+}
+
+/**
  * {@link loadRefusalFromResponse} for an already-parsed body: the same rule as
  * {@link saveRefusalFromBody}, except that a 403 carrying nothing better than
  * the bare word "Forbidden" (or an unreadable page) shows
