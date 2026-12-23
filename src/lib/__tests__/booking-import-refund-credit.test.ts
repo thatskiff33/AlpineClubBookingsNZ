@@ -33,6 +33,7 @@ vi.mock("@/lib/manual-refund-task-hand-back-journal", async (importOriginal) => 
   ...((await importOriginal()) as typeof import("@/lib/manual-refund-task-hand-back-journal")),
   withdrawCreditedHandBackDebt: vi.fn(async () => { h.order.push("withdraw debt"); }),
   restoreReopenedHandBackDebt: vi.fn(async () => { h.order.push("undo dismissal"); }),
+  decideJournalHandBackDismissal: vi.fn(async () => ({ refusal: null, asksReason: true })),
 }));
 vi.mock("@/lib/member-credit", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/member-credit")),
@@ -68,7 +69,7 @@ import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { sendImportedRefundCreditedEmail } from "@/lib/email/imported-refund-credited";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES, SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE } from "@/lib/manual-refund-task-settlement-refusal";
-import { restoreReopenedHandBackDebt, withdrawCreditedHandBackDebt } from "@/lib/manual-refund-task-hand-back-journal";
+import { decideJournalHandBackDismissal, restoreReopenedHandBackDebt, withdrawCreditedHandBackDebt } from "@/lib/manual-refund-task-hand-back-journal";
 import { createCancellationCredit } from "@/lib/member-credit";
 import { applyLocalRefundAllocation } from "@/lib/payment-transactions";
 import { enqueueXeroAccountCreditNoteOperation, kickQueuedXeroOutboxOperationsIfConnected } from "@/lib/xero-operation-outbox";
@@ -213,7 +214,11 @@ describe("giveImportedRefundAsCredit", () => {
       vi.mocked(readCardPlanHeldBack).mockResolvedValueOnce(heldBack(supersededCents, owedHeldCents));
       return give();
     };
-    await expect(refusedWith(0, 10_000)).rejects.toEqual(new ManualBookingPaymentError(HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES["imported-credit"], 409));
+    // Review L1: the way out this task's own Dismiss offers, "raised in error" where it asks why, else the treasurer.
+    await expect(refusedWith(0, 10_000)).rejects.toEqual(new ManualBookingPaymentError(HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES["dismiss-as-raised-in-error"], 409));
+    expect(decideJournalHandBackDismissal).toHaveBeenLastCalledWith(h.tx, expect.objectContaining({ id: "task-1" }), "completed");
+    vi.mocked(decideJournalHandBackDismissal).mockResolvedValueOnce({ asksReason: false } as never);
+    await expect(refusedWith(0, 10_000)).rejects.toEqual(new ManualBookingPaymentError(HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES.treasurer, 409));
     await expect(refusedWith(5_000, 10_000)).rejects.toEqual(new ManualBookingPaymentError(SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE, 409));
     expect(createCancellationCredit).not.toHaveBeenCalled();
   });

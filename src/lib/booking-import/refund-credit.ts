@@ -13,7 +13,7 @@ import { sendImportedRefundCreditedEmail } from "@/lib/email/imported-refund-cre
 import logger from "@/lib/logger";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { normaliseManualPaymentNote } from "@/lib/manual-subscription-payment";
-import { withdrawCreditedHandBackDebt } from "@/lib/manual-refund-task-hand-back-journal";
+import { decideJournalHandBackDismissal, dismissOffersRaisedInError, withdrawCreditedHandBackDebt } from "@/lib/manual-refund-task-hand-back-journal";
 import { settlementWriteRefusal } from "@/lib/manual-refund-task-settlement-refusal";
 import { createCancellationCredit, lockMemberCreditLedger, requireMemberCreditRecipient } from "@/lib/member-credit";
 import { resolveBookingDoorClock } from "@/lib/member-money/doors";
@@ -51,7 +51,7 @@ import { enqueueXeroAccountCreditNoteOperation, kickQueuedXeroOutboxOperationsIf
 
 const TASK_SELECT = {
   id: true, bookingId: true, paymentId: true, kind: true, occurrenceKey: true, partPaymentReviewPaymentId: true, reason: true,
-  status: true, amountCents: true, raisedAmountCents: true, dismissalOutcome: true,
+  status: true, amountCents: true, raisedAmountCents: true, dismissalOutcome: true, createdAt: true,
   booking: {
     select: {
       memberId: true, lodgeId: true, checkIn: true, checkOut: true,
@@ -135,7 +135,9 @@ async function giveImportedRefundAsCreditOnce(input: ImportedRefundCreditInput, 
     try {
       await applyLocalRefundAllocation({ paymentId, amountCents, store: tx, heldBackByTransaction: heldBack.byTransaction });
     } catch (error) {
-      throw settlementWriteRefusal(error, { kind: "local-allocation" }, heldBack.superseded.totalCents, heldBack.owedHeldCents, "imported-credit");
+      // ALP-1063 review (L1): the way out this task's own Dismiss offers, as Mark paid back names it (ALP-1061 F2).
+      const raisedInError = heldBack.owedHeldCents > 0 && dismissOffersRaisedInError(task, await decideJournalHandBackDismissal(tx, task, "completed"), true);
+      throw settlementWriteRefusal(error, { kind: "local-allocation" }, heldBack.superseded.totalCents, heldBack.owedHeldCents, raisedInError ? "dismiss-as-raised-in-error" : "treasurer");
     }
     const memberCreditId = await createCancellationCredit(tx, memberId, amountCents, task.bookingId, undefined, journal);
     await tx.manualRefundTask.update({ where: { id: task.id }, data: { settledAsCreditId: memberCreditId } });

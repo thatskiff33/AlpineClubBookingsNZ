@@ -463,7 +463,7 @@ transaction, on `LOCK1_HOLDER_TRANSACTION_BUDGET`. The registered site is
 `readCardPlanHeldBack` under those locks and allocates past the superseded
 hold-back and the cash open card refund rows still owe (ALP-1063,
 `INV-PAY-150`), as an edit's account credit does; short of headroom, it is
-refused (409) and rolls back, the task left OPEN. No new key, order or
+refused and rolls back, the task left OPEN. No new key, order or
 participant. The member email and the Xero worker's nudge run after commit.
 
 ### A writer that does BOTH takes BOTH — global first
