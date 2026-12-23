@@ -4205,7 +4205,7 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
   `cancel-card-refund-shortfall-preview` and `clipped-mirror-open-hand-back`
   (`.test.ts`), and `superseded-refund-*-hold-back`,
   `door-card-refund-attribution-more`, `edit-credit-card-plan-hold-back` and
-  `cancel-hand-back-card-plan-hold-back` (`.realdb.test.ts`).
+  `*-hand-back-card-plan-hold-back` (`.realdb.test.ts`).
 
 ## INV-PAY-151
 
