@@ -9174,6 +9174,16 @@ An officer's answer and its undo (`answerDashboardRefund`,
 Paid another way close of the same debt waits, and one refund cannot pay two
 debts.
 
+All three then have the member-money journal follow the answer
+(`followDashboardAnswersInJournal`, #5535) in the same transaction, through the
+one card-refund cash writer. It locks the same Payment row again and nothing
+else: no new advisory key, tier or order. The journal context is resolved before
+the transaction opens (`INV-LOCK-004`). The slice's reservation and its answer
+sit in a savepoint: a refused cap takes back only what the journal posted, and
+any other fault rolls back the answer too. Every other caller of the cash writer
+holds the same Payment row, so an answer, its Undo and a refund recorded
+together post in turn, and each reads the live answer under that row.
+
 Slice evidence (#4510, `INV-PAY-147`) adds one writer and no key. Once a
 charge's provider read and ledger write have finished, the preflight marks the
 slices whose `refundSliceKey` it found in one compare-and-set of

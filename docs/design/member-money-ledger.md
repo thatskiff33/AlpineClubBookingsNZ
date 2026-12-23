@@ -1350,7 +1350,9 @@ key's next generation, `<key>#<n>`, while Stripe is sent the key unchanged
 beyond it, the preflight adopts the key's evidence first, `INV-PAY-147`). A
 replayed refusal releases nothing again, so that generation stays open until the
 same sender's next key supersedes it, or the census lists it for the OPERATOR
-release. A key a refund answered reserves nothing. A retry replays its claim
+release. A key a refund answered reserves nothing, unless that was a dashboard
+refund's answer since reversed (`INV-PAY-176`): Stripe made that refund under
+no key of ours, so the slice's next send is a new one. A retry replays its claim
 only for the same slice; a superseded row's one request, found unused at
 Stripe, is reserved again at its new amount. With no receipt, no R05 in the
 journal, or a receipt on a member a merge moved away from, nothing is reserved
@@ -1363,7 +1365,22 @@ The cash writer posts R12 once per counted refund, applied only through the
 reservation its own key names (the sender's, or Stripe's `refundSliceKey`
 evidence), else unapplied. A key arriving later answers an unapplied R12 while
 it still counts. R13 reverses the answer, the cash and the answered
-reservation's funding once, so the re-send funds again. A failed refund whose
+reservation's funding once, so the re-send funds again.
+
+A Stripe dashboard refund carries no key of ours, so its answer follows the
+one record of what it paid (`CardRefundDashboardAnswer`, #5535,
+`INV-PAY-176`). The run that posts it is the one that writes that record: the
+automatic answer, an officer's and an Undo each call the cash writer
+(`followDashboardAnswersInJournal`) in their own transaction, and any later run
+of it on the payment catches up one that missed. A live answer naming a debt
+reserves the marked slice as its sender would and answers the R12 through that
+reservation. Undo, or a change to "pays none", reverses the answer and its
+funding once; the R12 stands, unapplied again. A new answer posts under the
+answer's next key (`refundAnswerChain`), so no event is ever posted twice. A
+slice whose debt is not in the journal, or that breaks a cap, posts nothing
+here: the officer's record stands and the census goes on listing the refund.
+
+A failed refund whose
 key's reservation is still open releases it (REFUSED) when the failure is first
 seen. A "Paid another way" close posts R14 from the close record, funded from the
 allocation's receipts and trimmed to what is open, and closes the row's unmade
@@ -1376,8 +1393,9 @@ family's D4 successor is posted lazily, under the Payment row, by the first
 refund writer that finds the owner moved.
 
 **Expected after M4c, until the milestone that answers unapplied refunds.** A
-refund that posts unapplied (a debt raised before M4c, a Stripe dashboard
-refund, a refund on a member a merge moved away from) pays no refund obligation,
+refund that stays unapplied (a debt raised before M4c, a Stripe dashboard refund
+not yet recorded as paying a debt, a refund on a member a merge moved away from)
+pays no refund obligation,
 so the receipt census's `OVER_COLLECTED` stays listed for its booking: the
 capture's receipt still counts as collected against a charge the refund has in
 fact given back. The refund census lists the refund itself

@@ -2526,7 +2526,10 @@ otherwise stranded. Only the owner releases one, with `--release` and a note;
 the release is audited and reverses its funding, and a refund Stripe later
 records against it posts unapplied. `UNAPPLIED_CARD_REFUND` and
 `RESERVATION_SKIPPED_NO_RECEIPT` are refunds answered to no debt (a dashboard
-refund, a capture with no receipt, a merged debtor); `CARD_REFUND_WITHOUT_EVENT`
+refund not recorded as paying one, a capture with no receipt, a merged debtor).
+Recording what a dashboard refund paid clears it, and Undo lists it again
+(`INV-PAY-176`); `--reconcile` clears one answered before the release that
+carries #5535's journal step. `CARD_REFUND_WITHOUT_EVENT`
 is a counted refund the next cash-writer run on its payment posts.
 `PAID_ANOTHER_WAY_WITHOUT_EVENT` is a "Paid another way" close with no R14: one
 made before M4c (M9 back-posts history) or while the journal was inactive.
@@ -2574,9 +2577,9 @@ colour can still raise or pay a hand-back after the new one's first event, and
 such a task is listed too: acknowledge those once the old colour has drained.
 
 Expected until the milestone that answers unapplied refunds: a refund that
-posted unapplied (a debt raised before M4c, a Stripe dashboard refund, a merged
-debtor's) pays no refund obligation, so the receipt census keeps listing its
-booking as `OVER_COLLECTED`. Both censuses list it; nothing to repair by hand.
+stays unapplied (a debt raised before M4c, a Stripe dashboard refund not recorded
+as paying a debt, a merged debtor's) pays no refund obligation, so the receipt
+census keeps listing its booking as `OVER_COLLECTED`. Both censuses list it; nothing to repair by hand.
 
 ### Back-fill Stripe balance evidence (M8, #5069)
 

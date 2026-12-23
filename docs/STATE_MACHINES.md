@@ -6322,7 +6322,9 @@ PENDING|FAILED -> same (#5535 automatic dashboard answer: one Stripe refund made
                        row, compare-and-set on status, attempts and the plan
                        read; status unchanged. Never a PROCESSING row, never a
                        slice re-sending a failed refund: those stay a question
-                       that holds the row; INV-PAY-176)
+                       that holds the row; the member-money journal's answer
+                       posts in the same transaction, as it does for an
+                       officer's answer; INV-PAY-176)
 PENDING|FAILED -> same (#5535 officer answer "This refund paid this debt":
                        finance:edit, recent sign-in, lock(1), then the Payment
                        row; refused (409) while PROCESSING, once closed, for a
@@ -6330,8 +6332,9 @@ PENDING|FAILED -> same (#5535 officer answer "This refund paid this debt":
                        figure moved; marks the slice; no answer closes a row -
                        "Nothing left owed" does; INV-PAY-176)
 PENDING|FAILED -> same (#5535 officer undo of an answer: the mark is cleared,
-                       compare-and-set as above; refused while PROCESSING or
-                       once SUCCEEDED)
+                       compare-and-set as above, and the journal's answer is
+                       reversed once; refused while PROCESSING or once
+                       SUCCEEDED)
 PENDING|FAILED -> same (#5535 an answered refund Stripe counted, failing later:
                        the answer is undone and the mark kept; the failed-later
                        writer re-plans that slice on its next key. A debt
