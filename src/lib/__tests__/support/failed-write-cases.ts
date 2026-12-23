@@ -35,6 +35,33 @@ const ROUTE_SENTENCE = "That record no longer exists.";
 // JSON, such as a raw-JSON editor.
 const JSON_PARSE_ERROR = /Unexpected token|not valid JSON|Unexpected end of JSON|JSON\.parse/;
 
+/**
+ * {@link itShowsEveryRefusal} for the replies the server answered: a screen
+ * whose request has no catch for a request that never gets an answer cannot
+ * show a message for one, so that case is left out.
+ */
+export function itShowsEveryAnsweredRefusal({ submit, fallback }: FailedWriteCase): void {
+  it("shows the route's own sentence from a JSON refusal", async () => {
+    await submit(() => Response.json({ error: ROUTE_SENTENCE }, { status: 404 }));
+
+    expect(await screen.findAllByText(ROUTE_SENTENCE)).not.toHaveLength(0);
+  });
+
+  it.each([500, 502])("shows the fallback, not a parse error, for an HTML %i", async (status) => {
+    await submit(() => htmlErrorPage(status));
+
+    expect(await screen.findAllByText(fallback)).not.toHaveLength(0);
+    expect(screen.queryByText(JSON_PARSE_ERROR)).not.toBeInTheDocument();
+  });
+
+  it("shows the fallback for a 5xx that carries a sentence", async () => {
+    await submit(() => Response.json({ error: "connect ECONNREFUSED 10.0.0.4" }, { status: 500 }));
+
+    expect(await screen.findAllByText(fallback)).not.toHaveLength(0);
+    expect(screen.queryByText(/ECONNREFUSED/)).not.toBeInTheDocument();
+  });
+}
+
 export function itShowsEveryRefusal({ submit, fallback }: FailedWriteCase): void {
   it("shows the route's own sentence from a JSON refusal", async () => {
     await submit(() => Response.json({ error: ROUTE_SENTENCE }, { status: 404 }));

@@ -14,6 +14,15 @@ import {
   type RequestMemberMatch,
 } from "@/lib/admin-family-group-ui-helpers";
 import { notifyAdminQueueChanged } from "@/lib/admin-queue-events";
+import {
+  loadRefusalFromBody,
+  saveErrorMessage,
+  saveRefusalFromResponse,
+} from "@/hooks/use-section-edit-state";
+import {
+  MEMBER_SEARCH_FALLBACK,
+  MEMBER_SEARCH_FORBIDDEN,
+} from "@/components/admin/family-groups/family-group-refusals";
 
 // #1789: only the CHILD_REQUEST and GROUP_CREATE decisions email the requester
 // (approve and reject alike), so only those actions open the notify-choice
@@ -158,10 +167,8 @@ export function FamilyGroupRequestReviewSection({
       const data = await res.json().catch(() => ({}));
 
       if (!res.ok) {
-        setRequestErrors((current) => ({
-          ...current,
-          [request.id]: data.error || "Failed to search member records.",
-        }));
+        const refusal = loadRefusalFromBody(res.status, data, MEMBER_SEARCH_FALLBACK, MEMBER_SEARCH_FORBIDDEN);
+        setRequestErrors((current) => ({ ...current, [request.id]: refusal.message }));
         return;
       }
 
@@ -350,12 +357,10 @@ export function FamilyGroupRequestReviewSection({
         }),
       });
 
-      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setRequestErrors((current) => ({
-          ...current,
-          [request.id]: data.error || `Failed to ${action} request.`,
-        }));
+        const fallback = `Failed to ${action} request.`;
+        const refusal = await saveRefusalFromResponse(res, fallback);
+        setRequestErrors((current) => ({ ...current, [request.id]: saveErrorMessage(refusal, fallback) }));
         return;
       }
 
