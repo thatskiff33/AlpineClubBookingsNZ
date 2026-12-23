@@ -1129,6 +1129,44 @@ async function existingBooking(ref: string, guests: Line[]) {
       expect(await handBackJournal(bookingId)).toMatchObject({ findings: [], openRefundPayableCents: 0, paidByBank: outcomes[1]!.status === "fulfilled" });
     }, 120_000);
 
+    it("ALP-1063: allocates past the cash an open card refund row still owes on a newer charge", async () => {
+      // An imported $300.00 payment with a newer $100.00 card charge, all of which an approved appeal's card refund row
+      // still owes (planned on that charge, not yet sent). Written directly: the state under test is the open row, not
+      // the door that raised it.
+      const ref = "C7";
+      const bookingId = importedId((await importFile([line({ ref, member: PEOPLE.owner, amount: "300" })])).result, ref);
+      const payment = await prisma.payment.findUniqueOrThrow({ where: { bookingId }, select: { id: true } });
+      const [primary] = await prisma.paymentTransaction.findMany({ where: { paymentId: payment.id }, select: { id: true } });
+      const changeIntent = `pi_${bookingId}_change`;
+      const change = await prisma.paymentTransaction.create({
+        data: { paymentId: payment.id, kind: "ADDITIONAL", source: "STRIPE", amountCents: 10_000, status: "PROCESSING", stripePaymentIntentId: changeIntent },
+        select: { id: true },
+      });
+      const { markPaymentIntentTransactionSucceeded } = await import("@/lib/payment-transactions");
+      const { resolveBookingMoneyPostingContext } = await import("@/lib/member-money/doors");
+      await markPaymentIntentTransactionSucceeded({ journal: await resolveBookingMoneyPostingContext(), capturedAt: new Date("2026-06-30T00:00:00.000Z"), paymentIntentId: changeIntent, amountCents: 10_000, paymentMethodId: null });
+      await prisma.paymentRecoveryOperation.create({
+        data: {
+          type: "REFUND_BOOKING_MODIFICATION", status: "PENDING", bookingId, paymentId: payment.id, paymentIntentId: changeIntent,
+          amountCents: 10_000, allocationPlan: [{ paymentTransactionId: change.id, amountCents: 10_000 }], idempotencyKey: `${bookingId}-alp1063-appeal`,
+        },
+      });
+      // The cancel nets the $100.00 the row owes (ALP-1048) and raises its by-hand task at the policy's 50% of the rest.
+      const { cancelBooking } = await import("@/lib/booking-cancel");
+      expect((await cancelBooking(bookingId, OWNER, "USER", "127.0.0.1", CLUB_FORMAT_TEST)).status).toBe(200);
+      const task = await prisma.manualRefundTask.findFirstOrThrow({ where: { bookingId, status: "OPEN" }, select: { id: true, amountCents: true } });
+      expect(task.amountCents).toBe(15_000);
+      const refundedBefore = await prisma.paymentTransaction.findMany({ where: { paymentId: payment.id }, select: { id: true, refundedAmountCents: true } });
+      expect(refundedBefore.every((row) => row.refundedAmountCents === 0)).toBe(true);
+
+      // MUTATION: allocate past `readSupersededCaptureHeldBack(tx, paymentId).byTransaction` alone in `refund-credit.ts`
+      // and $100.00 of the credit lands on the change charge, leaving the appeal's row no room there (`INV-PAY-145`).
+      await giveAsCredit(task.id, 15_000);
+      const refunded = Object.fromEntries((await prisma.paymentTransaction.findMany({ where: { paymentId: payment.id }, select: { id: true, refundedAmountCents: true } }))
+        .map((row) => [row.id, row.refundedAmountCents]));
+      expect(refunded).toEqual({ [primary!.id]: 15_000, [change.id]: 0 });
+    }, 120_000);
+
     it("refuses a cash booking with no import row, which is paid back by hand as before", async () => {
       const { bookingId, taskId } = await cancelledImport("C6");
       // The booking as an ordinary cash booking: no import row names it.
