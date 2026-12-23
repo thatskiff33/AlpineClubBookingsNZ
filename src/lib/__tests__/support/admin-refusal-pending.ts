@@ -178,25 +178,6 @@ export const pending: Record<string, readonly string[]> = {
   "src/components/admin/xero-record-activity-panel.tsx": [
     "generic: apiRefusalFromResponse(res, LOAD_FALLBACK)",
   ],
-  // Messages
-  "src/app/(admin)/admin/messages/communications/page.tsx": [
-    "generic: apiErrorMessageFromResponse(res, \"Failed to send. Please try again.\")",
-  ],
-  "src/app/(admin)/admin/messages/notifications/notifications-settings.tsx": [
-    "status: response.status === 403",
-    "reason: response.status === 403 ? ADMIN_FORBIDDEN_SAVE_REASON : (data?.error ?? DEFAULT_SAVE_ERROR)",
-  ],
-  "src/components/admin/booking-messages/booking-messages-panel.tsx": [
-    "raw: responseBody?.error ?? \"Failed to load booking messages\"",
-    "status: response.status === 403",
-    "raw: responseBody?.issues?.join(\" \") ?? responseBody?.error",
-    "status: response.status === 403",
-    "raw: responseBody?.error ?? \"Failed to restore default\"",
-    "raw: responseBody?.issues?.join(\" \") ?? responseBody?.error",
-  ],
-  "src/components/admin/email-settings/notification-delivery-policy-settings.tsx": [
-    "raw: body?.error ?? \"Failed to update delivery policy\"",
-  ],
   // System and modules
   "src/app/(admin)/admin/settings/access-roles/_components/access-role-manager.tsx": [
     "raw: data.error || \"Failed to save access role\"",
