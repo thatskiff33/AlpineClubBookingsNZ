@@ -11,9 +11,13 @@
  *   same way, which is how `findSupersedingRefundNoteRun` (#4424) knows a row
  *   was superseded;
  * - the retry's recorded original (`retryOfOperationId`), stamped by the
- *   officer's retry (`retryXeroSyncOperation`) where the keys can differ. A
- *   REQUEUE row's key names its original, but no note row names that REQUEUE
- *   row, so it cannot place a retry's row.
+ *   officer's retry (`retryXeroSyncOperation`) where the keys can differ. It
+ *   names the original directly (#4051 section 8, option A). The retry runs
+ *   under a REQUEUE row whose key names the original
+ *   (`parseXeroOperationRequeueOriginalId`), but it is handed that row's id
+ *   (`requeueOperationId`) only as its in-flight claim, recorded nowhere on
+ *   the note row; placing it from the REQUEUE row would need that id recorded
+ *   and a read of the REQUEUE row's key.
  *
  * The coverage readers (`readLateCaptureCardNotesInXero`,
  * `readResolvedRefundCreditNoteCoverage`) count a group once: by its credit
