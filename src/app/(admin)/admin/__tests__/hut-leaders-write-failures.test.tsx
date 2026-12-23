@@ -5,7 +5,6 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@/lib/__tests__/sup
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { settleLodgeScopedPage } from "@/lib/__tests__/helpers/lodge-scope-settle";
 import {
-  htmlErrorPage,
   itKeepsAWordedForbiddenLoad,
   itShowsEveryRefusal,
   itWordsABareForbiddenLoad,
@@ -212,25 +211,33 @@ describe("hut leaders: kiosk PIN reset refused", () => {
   });
 });
 
+const DELETE_FALLBACK = "Failed to delete this hut leader assignment. Reload and try again.";
+const UPDATE_FALLBACK = "Failed to update the assignment";
+const networkFailure = () => Promise.reject(new TypeError("Failed to fetch"));
+
 describe("hut leaders: assignment delete refused", () => {
+  // #5991: the shared cases include a request that never gets an answer.
+  itShowsEveryRefusal({ submit: deleteAssignment, fallback: DELETE_FALLBACK });
   itWordsA403Save({ submit: deleteAssignment });
 
-  it("shows the screen's own sentence, not a parse error, for an HTML 502", async () => {
-    await deleteAssignment(() => htmlErrorPage(502));
+  it("leaves the row and its controls usable after a network failure", async () => {
+    await deleteAssignment(networkFailure);
 
-    expect(
-      await screen.findAllByText("Failed to delete this hut leader assignment. Reload and try again."),
-    ).not.toHaveLength(0);
+    expect(await screen.findAllByText(DELETE_FALLBACK)).not.toHaveLength(0);
+    expect(screen.getByRole("button", { name: /delete assignment/i })).toBeEnabled();
   });
 });
 
 describe("hut leaders: bed release refused", () => {
+  // #5991: the shared cases include a request that never gets an answer.
+  itShowsEveryRefusal({ submit: releaseBed, fallback: UPDATE_FALLBACK });
   itWordsA403Save({ submit: releaseBed });
 
-  it("shows the screen's own sentence, not a parse error, for an HTML 502", async () => {
-    await releaseBed(() => htmlErrorPage(502));
+  it("clears the saving state after a network failure", async () => {
+    await releaseBed(networkFailure);
 
-    expect(await screen.findAllByText("Failed to update the assignment")).not.toHaveLength(0);
+    expect(await screen.findAllByText(UPDATE_FALLBACK)).not.toHaveLength(0);
+    await waitFor(() => expect(screen.getByRole("button", { name: /release bed/i })).toBeEnabled());
   });
 });
 
