@@ -31,3 +31,21 @@ export type AnthropicKeyState = "not_configured" | "saved" | "needs_reentry";
  * as their `within` step, so the path and the heading cannot drift apart.
  */
 export const ANTHROPIC_API_KEY_CARD_HEADING = "Anthropic API key";
+
+/**
+ * Why a stored key needs entering again, in the one wording the key card's alert and the
+ * Diagnostics status item share (ALP-947). It covers both real causes: the app's auth
+ * secret being rotated, or a data-encryption key being removed or unset.
+ */
+export const ANTHROPIC_KEY_REENTRY_CAUSE = "the app's encryption settings changed";
+
+/**
+ * What each stored-key state is called on screen: the key card's pill and the
+ * AI Diagnostics status row both read this, so a state is never shown as its raw
+ * token (`not_configured`) in one place and a sentence in another (`INV-SSOT`).
+ */
+export const ANTHROPIC_KEY_STATE_LABELS: Record<AnthropicKeyState, string> = {
+  saved: "Saved",
+  needs_reentry: "Re-enter required",
+  not_configured: "Not configured",
+};

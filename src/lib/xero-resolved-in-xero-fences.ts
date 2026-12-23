@@ -14,6 +14,7 @@ import { XERO_OUTBOX_REFUND_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbox
 import { parsePaymentCreditNoteRetryInput } from "@/lib/xero-payment-credit-note-payload";
 import { countsTowardRefundNoteCoverage, refundNoteIdSets } from "@/lib/xero-refund-note-status";
 import { sumCoveredRefundCreditNoteCents } from "@/lib/xero-sync";
+import { refundNoteRetryGroups } from "@/lib/refund-note-retry-group";
 
 type OperationReader = Pick<Prisma.TransactionClient, "xeroSyncOperation">;
 type CoverageReader = Pick<Prisma.TransactionClient, "xeroSyncOperation" | "xeroObjectLink">;
@@ -60,6 +61,13 @@ function toResolved(
  * request's note (`INV-PAY-118`), live or voided, or a row closed as covered
  * by another note. Its key and id are still reported, so the request's own
  * fence holds; its amount is never read, so an unreadable one refuses nothing.
+ *
+ * #4051 case 1: nor does a resolved row naming no note whose original or
+ * retry (`refundNoteRetryGroups`) has a note with a live link - active and
+ * not recorded VOIDED/DELETED; the link counts that note - and of a group's
+ * resolved rows naming no note, one amount counts. Before #4424 an officer
+ * could resolve a FAILED row by hand after its retry landed the note; its key
+ * and id are still reported.
  *
  * A resolved row whose amount cannot be read is reported in
  * `unreadableOperationIds`; callers must refuse loudly on it rather than guess.
@@ -173,9 +181,11 @@ export async function readResolvedRefundCreditNoteCoverage(
     },
   });
   const noteIds = [...new Set((rows ?? []).flatMap((row) => (row.xeroObjectId ? [row.xeroObjectId] : [])))];
+  const namesNoNote = (rows ?? []).some((row) => !row.xeroObjectId);
   // #4250 review (concurrency F1): which notes are live and which Xero voided,
   // from ONE read of the payment's refund-note links.
-  const links = noteIds.length > 0 ? await refundNoteIdSets(paymentId, db) : null;
+  const links = noteIds.length > 0 || namesNoNote ? await refundNoteIdSets(paymentId, db) : null;
+  const handResolved = namesNoNote && links ? await handResolvedRetryGroups(paymentId, links.live, db) : null;
   const coverage: ResolvedRefundCreditNoteCoverage = {
     coveredCents: 0,
     correlationKeys: [],
@@ -195,6 +205,7 @@ export async function readResolvedRefundCreditNoteCoverage(
   };
   for (const row of rows ?? []) {
     const recorded = parsePaymentCreditNoteRetryInput(row);
+    // #4051: `cancelled` equals `voided` here - a payment holds one refund-note link per note (unique link key).
     if (row.xeroObjectId && links?.cancelled.has(row.xeroObjectId)) {
       if (recorded && recorded.kind !== "refund") continue;
       // #4250 review (money P2): no key - a re-raise's key can equal it.
@@ -213,6 +224,12 @@ export async function readResolvedRefundCreditNoteCoverage(
       continue;
     }
     if (recorded.kind !== "refund") continue;
+    // #4051 case 1: one resolved naming no note adds nothing where its retry
+    // group already counts - by a live link, or by another such row.
+    if (!row.xeroObjectId && handResolved && !handResolved.claim(row.id)) {
+      report(row);
+      continue;
+    }
     if (!row.xeroObjectId || !links?.active.has(row.xeroObjectId)) {
       coverage.coveredCents += recorded.amountCents;
       coverage.countedRows.push(countedRow(row, recorded));
@@ -221,6 +238,34 @@ export async function readResolvedRefundCreditNoteCoverage(
   }
   coverage.operationIds.push(...unkeyedOperationIds);
   return coverage;
+}
+
+/**
+ * #4051 case 1 (`INV-INT-025`): the payment's refund-note retry groups
+ * (`refundNoteRetryGroups`, over every create row on it), for a row resolved
+ * by hand naming no note. `claim` answers whether that row's amount counts:
+ * not where a row of its group names a note with a live link
+ * (`refundNoteIdSets(...).live`) - the link sum
+ * (`sumRefundCreditNoteCoverageCents`) counts that note; an active link
+ * marked voided it counts nothing - nor after another such row of the group
+ * counted.
+ */
+async function handResolvedRetryGroups(paymentId: string, liveNoteIds: ReadonlySet<string>, db: CoverageReader) {
+  const rows =
+    (await db.xeroSyncOperation.findMany({
+      where: paymentRefundNoteCreateRowsWhere(paymentId),
+      select: { id: true, correlationKey: true, requestPayload: true, xeroObjectId: true },
+    })) ?? [];
+  const groupOf = refundNoteRetryGroups(rows);
+  const counted = new Set(rows.flatMap((row) => (row.xeroObjectId && liveNoteIds.has(row.xeroObjectId) ? [groupOf.get(row.id)!] : [])));
+  return {
+    claim(rowId: string): boolean {
+      const group = groupOf.get(rowId) ?? rowId;
+      if (counted.has(group)) return false;
+      counted.add(group);
+      return true;
+    },
+  };
 }
 
 /**

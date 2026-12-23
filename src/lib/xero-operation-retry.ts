@@ -1800,6 +1800,7 @@ export async function retryXeroSyncOperation(
           ...(retryInput.refundRequestId ? { refundRequestId: retryInput.refundRequestId } : {}),
           ...(options?.requeueOperationId ? { requeueOperationId: options.requeueOperationId } : {}),
           ...(retriedReviewTaskId ? { reviewTaskId: retriedReviewTaskId } : {}),
+          retryOfOperationId: operation.id, // #4051: the new row names this one, so the two count once
         });
         return { message: "Retried Xero refund credit note creation." };
       }
