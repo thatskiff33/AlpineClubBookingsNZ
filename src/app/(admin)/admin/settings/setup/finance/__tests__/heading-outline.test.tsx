@@ -86,7 +86,10 @@ describe("/admin/settings/setup/finance heading outline (#5216)", () => {
       serve(state);
       render(await FinanceSetupPage());
       fireEvent.click(screen.getByRole("button", { name: PANEL }));
-      if (state === "failed") await screen.findByText("The service is unavailable");
+      if (state === "failed") {
+        // A 5xx shows the panel's own message, not the server's text (#5347).
+        await screen.findByText("Failed to load finance mappings");
+      }
       // The accordion header and the panel's card both carry the name; only
       // the header is a heading.
       expect(screen.getAllByText(PANEL)).toHaveLength(2);
