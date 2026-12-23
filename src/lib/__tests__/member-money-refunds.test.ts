@@ -479,6 +479,111 @@ describe("R12 and R13 in the one cash writer", () => {
   });
 });
 
+/** #5535: a debt's recovery row and an unapplied dashboard refund of its 8000, with the answer a writer then records. */
+async function dashboardRefund(input: { recoveryKey?: string } = {}) {
+  const t = await cancelled();
+  const operation = t.db.seed("paymentRecoveryOperation", { id: "op", type: "REFUND_BOOKING_MODIFICATION", idempotencyKey: input.recoveryKey ?? `booking_cancel_refund_recovery_${t.id}`,
+    bookingId: t.id, paymentId: `${t.id}-payment`, paymentIntentId: t.row.stripePaymentIntentId, amountCents: 8_000 })[0]!;
+  const mark = (madeRefundId?: string) => { operation.allocationPlan = [{ paymentTransactionId: t.row.id, amountCents: 8_000, ...(madeRefundId ? { madeRefundId } : {}) }]; };
+  mark();
+  await t.refund(t.row, "re_dash", 8_000);
+  const follow = (undoneByMemberId?: string) => postCardRefundCash(t.db.tx, context, { paymentId: `${t.id}-payment`, attemptKeys: new Map(), undoneByMemberId });
+  let live: Record<string, unknown> | undefined;
+  const answer = (source: "automatic" | "officer", extra: Record<string, unknown> = {}) => {
+    mark("re_dash");
+    live = t.db.seed("cardRefundDashboardAnswer", { id: `answer-${t.db.rows("cardRefundDashboardAnswer").length}`, paymentId: `${t.id}-payment`, stripeRefundId: "re_dash", amountCents: 8_000,
+      paymentRecoveryOperationId: "op", sliceIndex: 0, answered: true, source, answeredByMemberId: source === "officer" ? OFFICER : null, ...extra })[0]!;
+    return follow();
+  };
+  const undo = () => { mark(); live!.undoneAt = new Date(context.effectiveAt); return follow(OFFICER); };
+  const applied = () => t.family(t.root).paid;
+  const answers = () => t.db.rows("memberMoneyEvent").filter((e) => String(e.eventKey).startsWith(keys.refundAnswer("re_dash")))
+    .map((e) => ({ origin: e.origin, actor: e.actorMemberId, standing: !t.reversed(String(e.eventKey)) }));
+  return { ...t, mark, follow, answer, undo, applied, answers };
+}
+
+describe("the journal follows a dashboard refund's answer (#5535, INV-PAY-176)", () => {
+  it("MUTATION: an answer applies the refund to the debt its row marks, once; Undo reverses it and its funding, once; answering again applies it again", async () => {
+    const t = await dashboardRefund();
+    expect((await t.census()).map((f) => f.kind)).toEqual(["UNAPPLIED_CARD_REFUND"]);
+    expect(await t.answer("automatic")).toBe(1);
+    expect(t.answers()).toEqual([{ origin: "APP", actor: null, standing: true }]);
+    expect([t.applied(), await t.follow(), await t.census()]).toEqual([8_000, 0, []]);
+
+    expect(await t.undo()).toBe(2);
+    expect([t.applied(), t.family(t.root).funded, await t.follow(OFFICER)]).toEqual([0, 0, 0]);
+    expect(t.reversed(keys.refund("re_dash"))).toBe(false);
+    expect((await t.census()).map((f) => f.kind)).toEqual(["UNAPPLIED_CARD_REFUND"]);
+
+    expect(await t.answer("officer")).toBe(1);
+    expect(t.answers()).toEqual([{ origin: "APP", actor: null, standing: false }, { origin: "OFFICER", actor: OFFICER, standing: true }]);
+    expect(t.applied()).toBe(8_000);
+    // Stripe fails it later: the standing answer, the cash and that answer's own funding, never the first answer's again.
+    expect(await t.refund(t.row, "re_dash", 8_000, "failed")).toBe(3);
+    expect([t.applied(), t.family(t.root).funded, await t.census()]).toEqual([0, 0, []]);
+    expect(t.caps()).toEqual([]);
+  });
+
+  it("MUTATION: an undone answer says nothing of what the refund paid; one only Stripe's failure reversed still does", async () => {
+    const t = await dashboardRefund();
+    const failedLater = { type: "REFUND_BOOKING_MODIFICATION", idempotencyKey: "card_refund_failed_later_re_dash", bookingId: t.id, paymentIntentId: "pi", amountCents: 8_000 };
+    await t.answer("automatic");
+    await t.undo();
+    expect(await resolveCardRefundObligation(t.db.tx, failedLater)).toBeNull();
+    await t.answer("officer");
+    await t.refund(t.row, "re_dash", 8_000, "failed");
+    expect(await resolveCardRefundObligation(t.db.tx, failedLater)).toEqual({ scope: "cancellation", id: t.id });
+  });
+
+  it("MUTATION: an undone answer leaves the slice's own key free to send, and that send's refund then spends it", async () => {
+    const t = await dashboardRefund();
+    const send = () => t.reserve(t.row, { scope: "cancellation", id: t.id }, t.key, 8_000);
+    await t.answer("officer");
+    expect(await send()).toEqual({ outcome: "skipped", reason: "key-already-decided" });
+    await t.undo();
+    expect(await send()).toMatchObject({ outcome: "reserved", attemptKey: `${t.key}#2`, replayed: false });
+    await t.refund(t.row, "re_sent", 8_000, "succeeded", t.key);
+    await t.refund(t.row, "re_sent", 8_000, "failed"); // reversed, but Stripe replays it to this key
+    expect(await send()).toEqual({ outcome: "skipped", reason: "key-already-decided" });
+  });
+
+  it("applies nothing for an answer that it paid none of the debts, an open question, a debt not in the journal, or a slice not marked", async () => {
+    const none = await dashboardRefund();
+    expect(await none.answer("officer", { paymentRecoveryOperationId: null, sliceIndex: null })).toBe(0);
+    const question = await dashboardRefund();
+    expect(await question.answer("automatic", { answered: false })).toBe(0);
+    const unposted = await dashboardRefund({ recoveryKey: "booking_modification_refund_missing" });
+    expect(await unposted.answer("automatic")).toBe(0);
+    const unmarked = await dashboardRefund();
+    unmarked.db.seed("cardRefundDashboardAnswer", { id: "unmarked", paymentId: `${unmarked.id}-payment`, stripeRefundId: "re_dash", paymentRecoveryOperationId: "op", answered: true, source: "automatic" });
+    expect(await unmarked.follow()).toBe(0);
+    for (const t of [none, question, unposted, unmarked]) {
+      expect(t.answers()).toEqual([]);
+      expect((await t.census()).map((f) => f.kind)).toEqual(["UNAPPLIED_CARD_REFUND"]);
+    }
+  });
+
+  it("MUTATION: a refund the reservation it would consume cannot answer leaves no reservation behind", async () => {
+    const t = await dashboardRefund();
+    t.db.rows("paymentRefund", { stripeRefundId: "re_dash" })[0]!.stripePaymentIntentId = "another-capture";
+    expect(await t.answer("automatic")).toBe(0);
+    expect(t.reservation(t.key)).toBeNull();
+    expect(t.family(t.root)).toMatchObject({ funded: 0, reserved: 0 });
+  });
+
+  it("MUTATION: a cap the debt cannot meet takes back what it posted, says so, and leaves the refund listed", async () => {
+    const t = await dashboardRefund();
+    await t.reserve(t.row, { scope: "cancellation", id: t.id }, "other_sender", 8_000); // the whole debt, in flight elsewhere
+    const error = vi.spyOn(logger, "error").mockImplementation(() => undefined as never);
+    const events = t.db.rows("memberMoneyEvent").length;
+    expect(await t.answer("automatic")).toBe(0);
+    expect(t.db.rows("memberMoneyEvent")).toHaveLength(events);
+    expect(error).toHaveBeenCalledWith(expect.objectContaining({ stripeRefundId: "re_dash" }), expect.stringContaining("#5535"));
+    error.mockRestore();
+    expect((await t.census()).map((f) => f.kind)).toContain("UNAPPLIED_CARD_REFUND");
+  });
+});
+
 describe("a Paid another way close", () => {
   const close = (t: Awaited<ReturnType<typeof cancelled>>, recordId: string, amountCents: number, restCents: number, rest: "club-keeps" | "still-owed" | null) =>
     postPaidAnotherWayClose(t.db.tx, context, { bookingId: t.id, obligation: { scope: "cancellation", id: t.id }, recordId, amountCents, restCents, rest,

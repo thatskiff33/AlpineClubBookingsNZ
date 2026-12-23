@@ -184,6 +184,8 @@ const DOORS: Record<string, string> = {
   "src/lib/refund-family-repair.ts": "the owner's audited close (posted as OFFICER) of a refund family a whole withdrawal left unbalanced after a merge",
   // #4516 review L1: a superseded intent's first request, answered to its open reservation by the one cash writer.
   "src/lib/superseded-first-request-answer.ts": "the one cash writer answering a superseded row's first request to its open reservation",
+  // #5535 (INV-PAY-176): the automatic answer, and the step an officer's answer and Undo take in their own transaction.
+  "src/lib/card-refund-dashboard-answer-store.ts": "the one cash writer following a dashboard refund's answer, or its Undo, in the transaction that records it",
 
   "src/lib/booking-ledger-confirmation-sync.ts": "R01: a confirmation's lines, beside the legacy write",
   "src/lib/booking-ledger-group-settlement-sync.ts": "R01 child charges and the M6a combined receipt",
@@ -232,6 +234,8 @@ const CONTEXT_RESOLVERS: readonly string[] = [
   // #5197: a dispute-loss hand-back's reopen (an officer's, or a late win's) resolves the journal; its restored R05
   // posts through the hand-back journal door.
   "src/lib/manual-refund-task-reopen.ts",
+  // #5535: an officer's answer to a dashboard refund, and its Undo; the answer store's journal step posts them.
+  "src/lib/card-refund-dashboard-answer-officer.ts",
   "src/app/api/bookings/[id]/confirm-modification-payment/route.ts",
   "src/app/api/bookings/[id]/guests/route.ts",
   "src/app/api/bookings/[id]/guests/[guestId]/route.ts",
