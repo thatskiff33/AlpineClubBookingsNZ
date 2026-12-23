@@ -23,6 +23,7 @@ it("shows a network wait and lets the member retry the unconsumed token from mem
   signIn.mockResolvedValueOnce({ error: ADDRESS_THROTTLED_CODE, code: ADDRESS_THROTTLED_CODE })
     .mockResolvedValueOnce({ error: "CredentialsSignin", code: "PASSWORD_CHANGE_REQUIRED" });
   render(<StrictMode><MagicLinkPage /></StrictMode>);
+  fireEvent.click(screen.getByRole("button", { name: "Sign me in" }));
   expect(await screen.findByText(ADDRESS_THROTTLED_MESSAGE)).toBeTruthy();
   // #4951: the paused screen is a single card, so its title is the page's one h1.
   expect(
@@ -39,6 +40,7 @@ it("shows a network wait and lets the member retry the unconsumed token from mem
 it("still describes an invalid token as invalid", async () => {
   signIn.mockResolvedValue({ error: "CredentialsSignin", code: "credentials" });
   render(<MagicLinkPage />);
+  fireEvent.click(screen.getByRole("button", { name: "Sign me in" }));
   await waitFor(() => expect(screen.getByText(/may have expired/i)).toBeTruthy());
   expect(screen.queryByText(ADDRESS_THROTTLED_MESSAGE)).toBeNull();
 });

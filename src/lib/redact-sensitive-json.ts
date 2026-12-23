@@ -1,6 +1,11 @@
 import { SENSITIVE_JSON_KEYS } from "@/lib/sensitive-json-keys";
 import { DIETARY_KEY_FRAGMENTS } from "@/lib/member-dietary-field";
 import { EMAIL_ADDRESS_VALUE_PATTERNS } from "@/lib/email-address-patterns";
+import {
+  ENCODED_TOKEN_PATH_PATTERN,
+  TOKEN_PATH_PATTERN,
+  TOKEN_QUERY_VALUE_PATTERN,
+} from "@/lib/token-bearing-url";
 import { UUID_SHAPE } from "@/lib/uuid-shape";
 
 export const REDACTED_SECRET = "[REDACTED]";
@@ -243,8 +248,6 @@ const SENSITIVE_STRING_VALUE_PATTERNS = [
 const PHONE_LIKE_DIGIT_RUN = /(?<![A-Za-z0-9])\+?[0-9]{8,15}(?![A-Za-z0-9])/;
 const STRIPE_SECRET_VALUE_PATTERN =
   /\b(?:(?:sk|rk)_(?:live|test)_[A-Za-z0-9]+|whsec_[A-Za-z0-9]+|(?:pi|seti|si|cs)_[A-Za-z0-9]+_secret_[A-Za-z0-9]+)\b/g;
-const TOKEN_QUERY_VALUE_PATTERN =
-  /([?&](?:access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|payment[_-]?intent[_-]?client[_-]?secret|setup[_-]?intent[_-]?client[_-]?secret|oauth[_-]?state|token|state|code)=)[^&#\s]+/gi;
 const TOKEN_KEY_VALUE_PATTERN =
   /\b(access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|api[_-]?key|password|stripe[_-]?token|token)\s*([:=])\s*("[^"]*"|'[^']*'|[^,\s;&]+)/gi;
 /**
@@ -489,18 +492,6 @@ function redactJsonStringCandidate(
     ctx.rendered = outerRendered;
   }
 }
-
-// Token-bearing paths can land in webserver, proxy, callbackUrl, and
-// observability access logs. Redact both literal paths and URL-encoded callback
-// paths so opaque action tokens do not leak through login redirects.
-// `lodge-maintenance` joins the list with #2780: the per-lodge QR sign carries a
-// 256-bit bearer token in the path, and it is the one token here that a stranger
-// can walk into a building and photograph, so keeping it out of proxy and Sentry
-// logs matters at least as much as for the emailed ones.
-const TOKEN_PATH_PATTERN =
-  /(\/(?:membership-cancellation|chores|nominations|pay|lodge-maintenance)\/|\/booking-requests\/(?:verify|respond)\/|\/group-bookings\/join\/verify\/)[A-Za-z0-9_-]+/g;
-const ENCODED_TOKEN_PATH_PATTERN =
-  /(%2F(?:membership-cancellation|chores|nominations|pay|lodge-maintenance)%2F|%2Fbooking-requests%2F(?:verify|respond)%2F|%2Fgroup-bookings%2Fjoin%2Fverify%2F)[A-Za-z0-9_-]+/gi;
 
 function redactSensitiveTextValue(
   value: string,

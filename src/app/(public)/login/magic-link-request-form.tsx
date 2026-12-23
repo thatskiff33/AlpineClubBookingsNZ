@@ -12,7 +12,7 @@ import { Label } from "@/components/ui/label";
 // the email belongs to a real, active, verified member — the endpoint is
 // enumeration-safe and this UI must not leak account state either.
 const CONFIRMATION_MESSAGE =
-  "If that email belongs to an active account, we've sent a sign-in link. Check your inbox (and spam folder) and click the link to sign in. It can be used once and expires shortly.";
+  "If that email belongs to an active account, we've sent a sign-in link. Check your inbox (and spam folder) and open the link, then press Sign me in. It can be used once and expires shortly.";
 
 export function MagicLinkRequestForm() {
   const [email, setEmail] = useState("");

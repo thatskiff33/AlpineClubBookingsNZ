@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
 import * as Sentry from "@sentry/nextjs";
 
 import { browserSentryReady } from "@/lib/observability/browser-sentry-client";
 import { SENTRY_REPLAY_POLICY_CHANGED, SENTRY_REPLAY_POLICY_PATH } from "@/lib/privacy-retention-replay";
+import { urlCarriesToken } from "@/lib/token-bearing-url";
 
 /** Replay has no integration or buffer until the club explicitly enables it. */
 export function SentryReplayPolicy({ enabled: supplied }: { enabled?: boolean }) {
@@ -45,17 +47,26 @@ export function SentryReplayPolicy({ enabled: supplied }: { enabled?: boolean })
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [supplied]);
-  const enabled = supplied ?? resolved;
+  // A recording stores the page's address, which masking does not cover. An
+  // emailed link waits for its button with the token still in that address
+  // (`INV-AUTH-017`), so nothing records there. Off until the address is read.
+  const pathname = usePathname();
+  const [tokenInAddress, setTokenInAddress] = useState(true);
+  useEffect(() => setTokenInAddress(urlCarriesToken(window.location.href)), [pathname]);
+  const enabled = (supplied ?? resolved) && !tokenInAddress;
   useEffect(() => {
+    // Moving to such an address (Back to the waiting page) has already put it in
+    // the unsent part of the recording, so that part is dropped, not sent.
+    const stop = () => { void Sentry.getReplay()?.stop({ flush: !urlCarriesToken(window.location.href) }); };
     if (!enabled || !dsn) {
-      void Sentry.getReplay()?.stop();
+      stop();
       return;
     }
     if (!Sentry.getReplay()) {
       Sentry.addIntegration(Sentry.replayIntegration({ maskAllText: true, blockAllMedia: true }));
     }
     Sentry.getReplay()?.start();
-    return () => { void Sentry.getReplay()?.stop(); };
+    return stop;
   }, [enabled, dsn]);
   return null;
 }

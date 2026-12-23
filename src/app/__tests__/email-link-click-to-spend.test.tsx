@@ -21,11 +21,14 @@ const mocks = vi.hoisted(() => ({
   searchParams: new URLSearchParams(),
   fetch: vi.fn(),
   assign: vi.fn(),
+  signIn: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({ useSearchParams: () => mocks.searchParams }));
+vi.mock("next-auth/react", () => ({ signIn: mocks.signIn }));
 
 import ConfirmEmailChangePage from "../(public)/confirm-email-change/page";
+import MagicLinkPage from "../(public)/login/magic/page";
 import VerifyEmailPage from "../(public)/verify-email/page";
 import { BookingRequestVerifyClient } from "../(website-dynamic)/booking-requests/verify/[token]/booking-request-verify-client";
 import { EMAIL_LINK_RETRY_MESSAGE } from "@/components/email-link-action-card";
@@ -48,6 +51,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   Object.defineProperty(window, "location", {
     configurable: true,
     writable: true,
@@ -106,6 +110,19 @@ describe.each([
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ token: TOKEN }),
     });
+  });
+
+  it("is usable again when Back restores the page as it was left", async () => {
+    mocks.fetch.mockImplementation(async () => answer(500, { redirectTo: done }));
+    await openLink(page);
+    const press = button(label);
+    fireEvent.click(press);
+    await waitFor(() => expect(mocks.assign).toHaveBeenCalledTimes(1));
+    expect(press).toBeDisabled();
+    fireEvent(window, Object.assign(new Event("pageshow"), { persisted: true }));
+    expect(press).toBeEnabled();
+    fireEvent.click(press);
+    await waitFor(() => expect(mocks.assign).toHaveBeenCalledTimes(2));
   });
 
   it("follows a refusal to the page that explains it", async () => {
@@ -195,5 +212,75 @@ describe("/booking-requests/verify/[token]", () => {
     mocks.fetch.mockResolvedValueOnce(answer(200, confirmed));
     fireEvent.click(button(label));
     expect(await screen.findByText("Your email address is confirmed.")).toBeVisible();
+  });
+});
+
+describe("/login/magic", () => {
+  const label = "Sign me in";
+  let replaceState: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    replaceState = vi.spyOn(window.history, "replaceState");
+  });
+
+  /** Answers the two reads the page makes once `signIn` has succeeded. */
+  function signedInWith(twoFactor: Record<string, unknown>) {
+    mocks.signIn.mockResolvedValue({ error: undefined });
+    mocks.fetch.mockImplementation(async (url: string) =>
+      answer(200, url === "/api/auth/2fa/status" ? twoFactor : { path: "/admin" }),
+    );
+  }
+
+  it("does nothing on load", async () => {
+    await openLink(<MagicLinkPage />);
+    expect(button(label)).toBeEnabled();
+    expect(mocks.signIn).not.toHaveBeenCalled();
+    expect(mocks.fetch).not.toHaveBeenCalled();
+    expect(mocks.assign).not.toHaveBeenCalled();
+    expect(replaceState).not.toHaveBeenCalled();
+  });
+
+  it("a double press scrubs the address, signs in once and goes to the landing page", async () => {
+    signedInWith({ required: false });
+    await openLink(<MagicLinkPage />);
+    const press = button(label);
+    act(() => {
+      press.click();
+      press.click();
+    });
+    await waitFor(() => expect(mocks.assign).toHaveBeenCalledWith("/admin"));
+    expect(mocks.signIn).toHaveBeenCalledTimes(1);
+    expect(mocks.signIn).toHaveBeenCalledWith("magic-link", { token: TOKEN, redirect: false });
+    expect(replaceState).toHaveBeenCalledWith(null, "", "/login/magic");
+    expect(replaceState.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.signIn.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it("a member with two-factor sign-in is still challenged after the press", async () => {
+    signedInWith({ required: true, verified: false, enrolled: true });
+    await openLink(<MagicLinkPage />);
+    fireEvent.click(button(label));
+    await waitFor(() => expect(mocks.assign).toHaveBeenCalledWith("/login/verify"));
+    expect(mocks.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("announces what replaces the button", async () => {
+    mocks.signIn.mockResolvedValue({ error: "CredentialsSignin" });
+    await openLink(<MagicLinkPage />);
+    const status = screen.getByRole("status");
+    fireEvent.click(button(label));
+    await waitFor(() => expect(status).toHaveTextContent("This sign-in link didn't work"));
+    expect(status).toBeInTheDocument();
+  });
+
+  it("a link with no token says so at once, with nothing to press", async () => {
+    mocks.searchParams = new URLSearchParams();
+    await openLink(<MagicLinkPage />);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+      "This sign-in link didn't work",
+    );
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(mocks.signIn).not.toHaveBeenCalled();
   });
 });

@@ -12,6 +12,7 @@ vi.mock("@sentry/nextjs", () => ({
   replayIntegration: sentry.replayIntegration,
   addIntegration: sentry.addIntegration,
 }));
+vi.mock("next/navigation", () => ({ usePathname: () => window.location.pathname }));
 vi.mock("@/lib/observability/browser-sentry-client", () => ({
   get browserSentryReady() { return sentry.ready; },
 }));
@@ -26,7 +27,7 @@ beforeEach(() => {
   });
   sentry.ready = Promise.resolve("https://example.invalid");
 });
-afterEach(() => { cleanup(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+afterEach(() => { cleanup(); window.history.replaceState(null, "", "/"); vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("club opt-in for Sentry Replay", () => {
   it("creates no recorder when off, including on an error-capable client", () => {
@@ -40,7 +41,26 @@ describe("club opt-in for Sentry Replay", () => {
     expect(sentry.replay?.start).toHaveBeenCalledOnce();
     const replay = sentry.replay;
     view.rerender(<SentryReplayPolicy enabled={false} />);
-    expect(replay?.stop).toHaveBeenCalled();
+    expect(replay?.stop).toHaveBeenCalledWith({ flush: true });
+  });
+  it.each(["/login/magic?token=t", "/verify-email?token=t", "/confirm-email-change?token=t", "/booking-requests/verify/t"])(
+    "never records while the address holds a token: %s", async (address) => {
+      window.history.replaceState(null, "", address);
+      const view = render(<SentryReplayPolicy enabled />);
+      await act(async () => {});
+      expect(sentry.addIntegration).not.toHaveBeenCalled();
+      window.history.replaceState(null, "", "/dashboard");
+      await act(async () => { view.rerender(<SentryReplayPolicy enabled />); });
+      expect(sentry.replay?.start).toHaveBeenCalledOnce();
+    });
+  it("drops the unsent recording when Back returns to an address with a token", async () => {
+    window.history.replaceState(null, "", "/dashboard");
+    const view = render(<SentryReplayPolicy enabled />);
+    await waitFor(() => expect(sentry.replay?.start).toHaveBeenCalledOnce());
+    window.history.replaceState(null, "", "/verify-email?token=t");
+    await act(async () => { view.rerender(<SentryReplayPolicy enabled />); });
+    expect(sentry.replay?.stop).toHaveBeenCalled();
+    expect(sentry.replay?.stop).not.toHaveBeenCalledWith({ flush: true });
   });
   it("stops an existing recorder without a runtime Sentry destination", async () => {
     sentry.ready = Promise.resolve(null);
