@@ -5,10 +5,15 @@
  *
  * A $400.00 card booking's payment holds an older $400.00 primary charge and a newer $50.00 change payment. An officer
  * approves a $50.00 card refund appeal; its plan (newest charge first) lands wholly on the $50.00 charge, and its
- * Stripe call is held: the row owes all $50.00 and no `refundedAmountCents` has moved. The payment is then settled by
- * hand, so its cancel hands the refund back by hand (manual disposition), and cancelled at 100%: the cancel
- * nets the owed $50.00 and raises a $400.00 hand-back. The treasurer marks it paid back while the appeal's refund is
- * still held.
+ * Stripe call is held: the row owes all $50.00 and no `refundedAmountCents` has moved. The cancel then hands the refund
+ * back by hand (manual disposition) at 100%: it nets the owed $50.00 and raises a $400.00 hand-back. The treasurer
+ * marks it paid back while the appeal's refund is still held.
+ *
+ * Review F4: on a card payment the reachable door to a manual disposition is a disputed capture
+ * (`cancelRefundDisposition`'s `disputed`, #4911, `INV-PAY-154`): an OPEN dispute on the primary charge. The fixture
+ * reaches the same disposition through the manual-settle arm instead (Internet Banking, marked paid), written directly,
+ * so the dispute rules a disputed hand-back's Mark paid back also reads (`journalHandBackDismissal`) stay out of a
+ * proof about the allocation alone.
  *
  * Before the fix the allocation (newest charge first) took the $50.00 charge's whole headroom and $350.00 of the
  * primary, leaving the appeal's slice no room on its own charge: once Stripe answered, its refund could not be
@@ -109,10 +114,9 @@ async function refundedByCharge(paymentId: string): Promise<Record<string, numbe
       expect(row.allocationPlan).toEqual([{ paymentTransactionId: changeId, amountCents: CHANGE_CENTS }]);
       expect(await refundsOwed(bookingId)).toBe(CHANGE_CENTS);
 
-      // The payment is then settled by hand, as the manual settle writes it (`markBookingPaymentSucceeded`'s manual
-      // arm: Internet Banking, marked paid), so its cancel hands the refund back by hand (`cancelRefundDisposition`).
-      // Written directly: the appeal door refuses a hand-settled payment, and the open row it left is the state under
-      // test, whichever door raised it.
+      // A manual disposition (`cancelRefundDisposition`), through the manual-settle arm (Internet Banking, marked paid),
+      // written directly. Not a reachable door on a card payment; a disputed capture is (header, review F4). The open
+      // row the appeal left is the state under test, whichever door raised it.
       await prisma.payment.update({ where: { id: paymentId }, data: { source: "INTERNET_BANKING", manuallyMarkedPaidAt: new Date("2026-06-30T00:00:00.000Z") } });
       // The cancel nets the owed $50.00 (ALP-1048) and hands the rest back by hand.
       const { cancelBooking } = await import("@/lib/booking-cancel");
