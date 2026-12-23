@@ -17,7 +17,7 @@ import {
 } from "@/lib/admin-dataset-reset-state";
 import { loadAdminXeroContactGroups } from "@/lib/admin-xero-contact-groups";
 import { ADMIN_LOAD_FAILED_ERROR, ADMIN_LOAD_NETWORK_ERROR } from "@/lib/admin-query-error";
-import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
+import { financeLoadSentence, financeWriteSentence, SUBSCRIPTIONS_VIEW_FORBIDDEN } from "@/app/(admin)/admin/finance/_lib/finance-refusals";
 import { getAgeTierLabel, useAgeTierOptions } from "@/lib/use-age-tier-options";
 import { buildHrefWithReturnTo } from "@/lib/internal-return-path";
 import { cn } from "@/lib/utils";
@@ -328,7 +328,7 @@ export default function SubscriptionsPage() {
         });
         fetchData();
       } else {
-        setSyncMessage({ type: "error", text: await apiErrorMessageFromResponse(res, "Sync failed") });
+        setSyncMessage({ type: "error", text: await financeWriteSentence(res, "Sync failed") });
       }
     } catch {
       setSyncMessage({ type: "error", text: "Sync failed" });
@@ -393,7 +393,7 @@ export default function SubscriptionsPage() {
       } else {
         setSyncMessage({
           type: "error",
-          text: await apiErrorMessageFromResponse(res, "Manual payment failed."),
+          text: await financeWriteSentence(res, "Manual payment failed."),
         });
       }
     } catch {
@@ -459,7 +459,7 @@ export default function SubscriptionsPage() {
         setLoadError(null);
       } else {
         clearDataset();
-        setLoadError(await apiErrorMessageFromResponse(res, ADMIN_LOAD_FAILED_ERROR));
+        setLoadError(await financeLoadSentence(res, ADMIN_LOAD_FAILED_ERROR, SUBSCRIPTIONS_VIEW_FORBIDDEN));
       }
     } catch {
       clearDataset();

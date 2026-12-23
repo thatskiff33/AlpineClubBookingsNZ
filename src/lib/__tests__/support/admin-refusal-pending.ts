@@ -12,29 +12,6 @@
  */
 export const pending: Record<string, readonly string[]> = {
   // Finance and Xero
-  "src/app/(admin)/admin/finance/gst/_components/club-tax-card.tsx": [
-    "status: response.status === 403",
-  ],
-  "src/app/(admin)/admin/finance/payments/page.tsx": [
-    "generic: apiErrorMessageFromResponse(res, ADMIN_LOAD_FAILED_ERROR)",
-    "generic: apiErrorMessageFromResponse(res, \"Failed to generate invoice\")",
-  ],
-  "src/app/(admin)/admin/finance/refund-requests/page.tsx": [
-    "raw: data.error || \"Failed to process\"",
-    "raw: data.error || \"Failed to review credit adjustment\"",
-  ],
-  "src/app/(admin)/admin/finance/reports/page.tsx": [
-    "generic: apiErrorMessageFromResponse(res, fallback)",
-  ],
-  "src/app/(admin)/admin/finance/subscriptions/_components/subscription-billing-panel.tsx": [
-    "generic: apiErrorMessageFromResponse(response, fallback)",
-    "generic: apiErrorMessageFromResponse(response, fallback)",
-  ],
-  "src/app/(admin)/admin/finance/subscriptions/page.tsx": [
-    "generic: apiErrorMessageFromResponse(res, \"Sync failed\")",
-    "generic: apiErrorMessageFromResponse(res, \"Manual payment failed.\")",
-    "generic: apiErrorMessageFromResponse(res, ADMIN_LOAD_FAILED_ERROR)",
-  ],
   "src/app/(admin)/admin/finance/xero/_components/api.ts": [
     "generic: apiErrorMessageFromBody(data, message === \"\" ? fallback : message)",
   ],

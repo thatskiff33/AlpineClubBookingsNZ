@@ -117,7 +117,7 @@ describe("refund and credit review queue", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string, init?: RequestInit) => {
-        if (init?.method === "PATCH") return failing("Credit already reviewed.");
+        if (init?.method === "PATCH") return failing("Credit already reviewed.", 409);
         if (url.startsWith("/api/admin/credit-approvals")) return ok([CREDIT]);
         return ok([]);
       }),

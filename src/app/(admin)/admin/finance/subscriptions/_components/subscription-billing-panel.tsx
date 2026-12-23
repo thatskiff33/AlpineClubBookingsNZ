@@ -19,7 +19,11 @@ import { AdminViewOnlySectionBanner, ViewOnlyActionButton } from "@/components/a
 import { chargeAxisDisplayName } from "@/lib/membership-charge-axis";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import { formatCents } from "@/lib/utils";
-import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
+import {
+  BILLING_VIEW_FORBIDDEN,
+  financeLoadSentence,
+  financeWriteSentence,
+} from "@/app/(admin)/admin/finance/_lib/finance-refusals";
 import { useClubTime } from "@/components/club-time-provider";
 import { useClubFormat } from "@/components/club-format-provider";
 import {
@@ -209,7 +213,7 @@ export function SubscriptionBillingPanel({ seasonYear }: { seasonYear: number })
     try {
       const response = await fetch(`/api/admin/subscription-billing?seasonYear=${selection.seasonYear}&decisionDate=${selection.decisionDate}`);
       if (!response.ok) {
-        const text = await apiErrorMessageFromResponse(response, fallback);
+        const text = await financeLoadSentence(response, fallback, BILLING_VIEW_FORBIDDEN);
         if (generation !== loadGeneration.current) return;
         setLoadFeedback({ kind: "error", text });
         return;
@@ -249,7 +253,7 @@ export function SubscriptionBillingPanel({ seasonYear }: { seasonYear: number })
       });
       if (!response.ok) {
         setData(null);
-        setMutationFeedback({ kind: "error", text: await apiErrorMessageFromResponse(response, fallback) });
+        setMutationFeedback({ kind: "error", text: await financeWriteSentence(response, fallback) });
         return false;
       }
       const result = await response.json();

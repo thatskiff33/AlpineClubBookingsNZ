@@ -6,7 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ClubTimeProvider } from "@/components/club-time-provider";
 import { ENVIRONMENT_CLUB_ZONE } from "@/lib/__tests__/helpers/environment-club-zone";
 import { chooseDivergentClubZone } from "@/lib/__tests__/helpers/club-time-zone";
-import { itShowsEveryRefusal } from "@/lib/__tests__/support/failed-write-cases";
+import {
+  itKeepsAWordedForbiddenLoad,
+  itShowsEveryRefusal,
+  itWordsA403Save,
+  itWordsABareForbiddenLoad,
+} from "@/lib/__tests__/support/failed-write-cases";
 import { escapeRegExp } from "@/lib/escape-regexp";
 
 const mocks = vi.hoisted(() => ({
@@ -252,7 +257,7 @@ describe("subscription billing panel", () => {
     const fetchMock = vi.mocked(fetch);
     fetchMock.mockImplementationOnce(() => older);
     render(<SubscriptionBillingPanel seasonYear={2026} />);
-    fetchMock.mockResolvedValueOnce(Response.json({ error: "newer preview failed" }, { status: 503 }));
+    fetchMock.mockResolvedValueOnce(Response.json({ error: "newer preview failed" }, { status: 409 }));
     fireEvent.change(screen.getByLabelText("Decision date"), { target: { value: "2026-08-01" } });
     expect(await screen.findByText("newer preview failed")).toBeTruthy();
 
@@ -805,19 +810,27 @@ describe("subscription billing panel: whatever the refusal looks like", () => {
   });
 
   describe("loading the preview", () => {
-    itShowsEveryRefusal({
+    const loadRefused = {
       fallback: "Could not load billing preview.",
-      submit: async (answer) => {
+      submit: async (answer: () => Response | Promise<Response>) => {
         vi.stubGlobal("fetch", vi.fn(async () => answer()));
         render(<SubscriptionBillingPanel seasonYear={2026} />);
       },
+    };
+    itShowsEveryRefusal(loadRefused);
+    // The route needs Finance view access (#5347).
+    itWordsABareForbiddenLoad({
+      submit: loadRefused.submit,
+      viewForbidden:
+        "Your admin role cannot view the billing preview. Finance view access is required. Refresh the page to see the latest permissions.",
     });
+    itKeepsAWordedForbiddenLoad(loadRefused);
   });
 
   describe("a billing action", () => {
-    itShowsEveryRefusal({
+    const actionRefused = {
       fallback: "Billing action failed.",
-      submit: async (answer) => {
+      submit: async (answer: () => Response | Promise<Response>) => {
         vi.stubGlobal(
           "fetch",
           vi.fn(async (_input: string, init?: RequestInit) =>
@@ -827,6 +840,8 @@ describe("subscription billing panel: whatever the refusal looks like", () => {
         render(<SubscriptionBillingPanel seasonYear={2026} />);
         fireEvent.click(await screen.findByRole("button", { name: "Save due days" }));
       },
-    });
+    };
+    itShowsEveryRefusal(actionRefused);
+    itWordsA403Save(actionRefused);
   });
 });
