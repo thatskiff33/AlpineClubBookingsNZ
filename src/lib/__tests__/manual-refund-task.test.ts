@@ -333,7 +333,8 @@ vi.mock("@/lib/member-credit", () => {
 import { resolveManualRefundTask, TASK_CHANGED_WHILE_CLOSING_MESSAGE } from "@/lib/manual-refund-task-resolution";
 import { chooseEditReviewSettlementRoute } from "@/lib/edit-financial-review-settlement";
 import { HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES, SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE } from "@/lib/manual-refund-task-settlement-refusal";
-import { readHandBackAllocationHeldBack } from "@/lib/card-plan-held-back";
+import { readHandBackAllocationHeldBack, readUnrowedReservedCentsOnCharge } from "@/lib/card-plan-held-back";
+import { LATE_CAPTURE_HAND_BACK_REFUND_IN_FLIGHT_MESSAGE } from "@/lib/late-capture-refund-approval";
 import { CARD_SHORTFALL_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE } from "@/lib/cancel-card-refund-shortfall-settle";
 import { closeKeptCaptureReturn, postHandBackCloseOut, postHandBackPayment, postRefundObligation, withdrawRefundObligation } from "@/lib/member-money/doors";
 import { HAND_BACK_CLUB_KEEPS_DEBT_DIFFERS, HAND_BACK_CLUB_KEEPS_NOT_OFFERED, HAND_BACK_DISMISS_REASON_NOT_THIS_TASK, HAND_BACK_DISMISS_REASON_REQUIRED } from "@/lib/manual-refund-task-dismiss-reason-copy";
@@ -5847,9 +5848,9 @@ describe("#3639 - a #2700 hand-back asks what already happened to its capture", 
       booking: { memberId: "member-1", lodgeId: "lodge-1", status: "CANCELLED", payment: null },
     });
     mocks.paymentTransactionFindMany.mockResolvedValue([
-      { stripePaymentIntentId: "pi_primary", amountCents: 12000, refundedAmountCents: 0 },
+      { id: "txn-primary", paymentId: "payment-1", stripePaymentIntentId: "pi_primary", amountCents: 12000, refundedAmountCents: 0 },
       ...(capture
-        ? [{ stripePaymentIntentId: "pi_mod", amountCents: 2500, ...capture }]
+        ? [{ id: "txn-mod", paymentId: "payment-1", stripePaymentIntentId: "pi_mod", amountCents: 2500, ...capture }]
         : []),
     ]);
   }
@@ -5898,6 +5899,22 @@ describe("#3639 - a #2700 hand-back asks what already happened to its capture", 
     await expect(complete()).rejects.toMatchObject({ status: 409, message: HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES.dismiss });
     expect(HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES.dismiss).toContain("If that card refund already pays the member this money, dismiss this task; if not, check both with the treasurer.");
     expect(mocks.recordBookingEvent).not.toHaveBeenCalled();
+  });
+
+  // #5997 review F2: the capture's own refund to the card reserved and not yet recorded (the webhook's automatic one,
+  // in flight) is the same money. Under lock(1) the allocation would hold those cents back and land the hand-back on
+  // the kept primary charge, and the webhook would then record its refund too: one capture counted back twice.
+  // MUTATION: drop the in-flight read from `assertLateCaptureHandBackStillOwed` and this completes on the primary.
+  it("refuses, before the claim, while the capture's own refund is in flight - the task stays OPEN", async () => {
+    armHandBack({ refundedAmountCents: 0 });
+    vi.mocked(readUnrowedReservedCentsOnCharge).mockResolvedValueOnce(2500);
+
+    await expect(complete()).rejects.toMatchObject({ status: 409, message: LATE_CAPTURE_HAND_BACK_REFUND_IN_FLIGHT_MESSAGE });
+
+    expect(readUnrowedReservedCentsOnCharge).toHaveBeenCalledExactlyOnceWith(tx, "payment-1", "txn-mod");
+    expect(mocks.lockPaymentForRefundedTotal.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(readUnrowedReservedCentsOnCharge).mock.invocationCallOrder[0]!);
+    expect(mocks.manualRefundTaskUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.applyLocalRefundAllocation).not.toHaveBeenCalled();
   });
 
   it("refuses, before the claim, a capture Stripe already refunded - the task stays OPEN", async () => {

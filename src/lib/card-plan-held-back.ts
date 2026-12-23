@@ -248,7 +248,7 @@ type CardPlanHeldBackDb = Pick<Prisma.TransactionClient, "payment" | "paymentTra
 async function readUnrowedReservedCents(
   db: CardPlanHeldBackDb,
   payment: OpenCardRefundDebtPayment,
-  charges: readonly CardPlanCharge[],
+  charges: readonly Pick<CardPlanCharge, "id">[],
   ownSenderKeyPrefix: string | undefined,
 ): Promise<Map<string, number>> {
   const reservations = await readOpenRefundReservationsOnCharges(db, charges.map((charge) => charge.id));
@@ -256,6 +256,18 @@ async function readUnrowedReservedCents(
   const openRows = payment.recoveryOperations.filter((row) => isOpenCardRefundOperationStatus(row.status));
   const ownSender = ownSenderKeyPrefix === undefined ? [] : [ownSenderKeyPrefix];
   return unrowedReservedCentsByTransaction(reservations, [...openRows.map(cardRefundOperationStripeKeyPrefix), ...ownSender]);
+}
+
+/**
+ * #5997 review F2 (`INV-PAY-150`): the cents a refund with no open row has reserved on one charge and not yet recorded
+ * (`readUnrowedReservedCents`). Only a late capture's own refund sends with no row (the webhooks' automatic one, the
+ * Xero repair's), each pinned to the capture's own charge (`lateCaptureOwnChargeSlice`), so on a late capture's charge
+ * this is that capture's refund in flight. Under the Payment row a reservation and its release both take.
+ */
+export async function readUnrowedReservedCentsOnCharge(db: CardPlanHeldBackDb, paymentId: string, transactionId: string): Promise<number> {
+  const { payment } = await readOpenCardRefundDebt(db, paymentId);
+  if (!payment) return 0;
+  return (await readUnrowedReservedCents(db, payment, [{ id: transactionId }], undefined)).get(transactionId) ?? 0;
 }
 
 /**
