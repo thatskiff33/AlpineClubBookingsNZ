@@ -34,6 +34,8 @@ import {
 } from "@/lib/induction-display";
 
 import { adminHref } from "@/lib/admin-hubs";
+import { saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
+
 interface RegisterRow {
   id: string;
   kind: InductionKind;
@@ -212,9 +214,8 @@ export function InductionRegisterTable() {
         signerMemberIds: reassignSigners.map((signer) => signer.id),
       }),
     });
-    const body = await res.json().catch(() => ({}));
     if (!res.ok) {
-      toast.error(body.error ?? "Failed to reassign signers");
+      toast.error(saveErrorMessage(await saveRefusalFromResponse(res, "Failed to reassign signers"), "Failed to reassign signers"));
       return;
     }
     toast.success("Assigned signers updated");
@@ -237,9 +238,8 @@ export function InductionRegisterTable() {
         signerMemberIds: selectedSigners.map((s) => s.id),
       }),
     });
-    const body = await res.json().catch(() => ({}));
     if (!res.ok) {
-      toast.error(body.error ?? "Failed to create induction");
+      toast.error(saveErrorMessage(await saveRefusalFromResponse(res, "Failed to create induction"), "Failed to create induction"));
       return;
     }
     toast.success(
@@ -263,8 +263,7 @@ export function InductionRegisterTable() {
       body: JSON.stringify({ action: "OVERRIDE_COMPLETE" }),
     });
     if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      toast.error(body.error ?? "Failed to complete induction");
+      toast.error(saveErrorMessage(await saveRefusalFromResponse(res, "Failed to complete induction"), "Failed to complete induction"));
       return;
     }
     toast.success("Induction marked complete");
@@ -286,8 +285,7 @@ export function InductionRegisterTable() {
       body: JSON.stringify({ action: "VOID", reason }),
     });
     if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      toast.error(body.error ?? "Failed to void induction");
+      toast.error(saveErrorMessage(await saveRefusalFromResponse(res, "Failed to void induction"), "Failed to void induction"));
       return;
     }
     toast.success("Induction voided");

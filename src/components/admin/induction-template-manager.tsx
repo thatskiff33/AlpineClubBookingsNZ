@@ -25,9 +25,18 @@ import {
 } from "@/lib/induction-display";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import {
+  loadRefusalFromResponse,
+  saveErrorMessage,
+  saveRefusalFromResponse,
+} from "@/hooks/use-section-edit-state";
+import {
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
+
+/** A bare 403 on opening a template: the template read is Membership view. */
+const OPEN_FORBIDDEN_REASON =
+  "Your admin role cannot open induction templates. Membership view access is required. Refresh the page to see the latest permissions.";
 
 interface TemplateSummary {
   id: string;
@@ -154,9 +163,8 @@ export function InductionTemplateManager() {
       method: "DELETE",
       credentials: "same-origin",
     });
-    const body = await res.json().catch(() => ({}));
     if (!res.ok) {
-      toast.error(body.error ?? "Failed to delete template");
+      toast.error(saveErrorMessage(await saveRefusalFromResponse(res, "Failed to delete template"), "Failed to delete template"));
       return;
     }
     toast.success("Template deleted");
@@ -179,11 +187,11 @@ export function InductionTemplateManager() {
         cloneFromId,
       }),
     });
-    const body = await res.json().catch(() => ({}));
     if (!res.ok) {
-      toast.error(body.error ?? "Failed to create template");
+      toast.error(saveErrorMessage(await saveRefusalFromResponse(res, "Failed to create template"), "Failed to create template"));
       return;
     }
+    const body = await res.json().catch(() => ({}));
     toast.success("Template created");
     setNewVersion("");
     void loadTemplates();
@@ -194,11 +202,12 @@ export function InductionTemplateManager() {
     const res = await fetch(`/api/admin/induction-templates/${id}`, {
       credentials: "same-origin",
     });
-    const body = await res.json().catch(() => ({}));
     if (!res.ok) {
-      toast.error(body.error ?? "Failed to open template");
+      const refusal = await loadRefusalFromResponse(res, "Failed to open template", OPEN_FORBIDDEN_REASON);
+      toast.error(refusal.message);
       return;
     }
+    const body = await res.json().catch(() => ({}));
     if (body.used) {
       toast.error("This template has been used and cannot be edited.");
       return;
@@ -327,9 +336,8 @@ export function InductionTemplateManager() {
           })),
         }),
       });
-      const body = await res.json().catch(() => ({}));
       if (!res.ok) {
-        toast.error(body.error ?? "Failed to save template");
+        toast.error(saveErrorMessage(await saveRefusalFromResponse(res, "Failed to save template"), "Failed to save template"));
         return;
       }
       toast.success("Template saved");

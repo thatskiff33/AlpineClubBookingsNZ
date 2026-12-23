@@ -33,6 +33,15 @@ import {
   type SubscriptionAccountOption,
 } from "@/components/admin/subscription-account-select";
 import { useYearEndRefresh } from "@/components/admin/use-year-end-refresh";
+import {
+  loadRefusalFromResponse,
+  saveErrorMessage,
+  saveRefusalFromResponse,
+} from "@/hooks/use-section-edit-state";
+
+/** A bare 403 on the lockout settings read: it reads at Membership view. */
+const VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot view the subscription lockout settings. Membership view access is required. Refresh the page to see the latest permissions.";
 
 const MONTH_NAMES = [
   "January",
@@ -201,17 +210,29 @@ export function SubscriptionLockoutSettingsPanel({
 
         // In-panel backstop: the settings are the membership-area backbone, so a
         // denial here (matrix↔enforcement drift or a mid-session revocation)
-        // hides the whole panel quietly rather than stalling on "Loading…".
-        if (
-          lockoutRes &&
-          (lockoutRes.status === 401 || lockoutRes.status === 403)
-        ) {
+        // hides the whole panel rather than stalling on "Loading…". A 401 hides
+        // it quietly (the session is gone); a 403 also says why, in the
+        // route's own words or the shared view-forbidden sentence (#5347).
+        const hidePanel = () => {
           if (process.env.NODE_ENV !== "production") {
             console.warn(
               "SubscriptionLockoutSettingsPanel: lockout-settings fetch denied; hiding panel (matrix/enforcement drift or revoked session?)",
             );
           }
           setForbidden(true);
+        };
+        if (lockoutRes?.status === 403) {
+          const refusal = await loadRefusalFromResponse(
+            lockoutRes,
+            "Failed to load lockout settings",
+            VIEW_FORBIDDEN_REASON,
+          );
+          toast.error(refusal.message);
+          hidePanel();
+          return;
+        }
+        if (lockoutRes?.status === 401) {
+          hidePanel();
           return;
         }
 
@@ -289,11 +310,11 @@ export function SubscriptionLockoutSettingsPanel({
             }),
           },
         );
-        const lockoutBody = await lockoutRes.json().catch(() => ({}));
         if (!lockoutRes.ok) {
-          toast.error(lockoutBody.error ?? "Failed to save settings");
+          toast.error(saveErrorMessage(await saveRefusalFromResponse(lockoutRes, "Failed to save settings"), "Failed to save settings"));
           return;
         }
+        const lockoutBody = await lockoutRes.json().catch(() => ({}));
         if (lockoutBody.clearedStaleRecords > 0) {
           toast.success(subscriptionResetMessage(lockoutBody.clearedStaleRecords));
         }
@@ -330,8 +351,7 @@ export function SubscriptionLockoutSettingsPanel({
           }),
         });
         if (!mappingsRes.ok) {
-          const body = await mappingsRes.json().catch(() => ({}));
-          toast.error(body.error ?? "Failed to save detection codes");
+          toast.error(saveErrorMessage(await saveRefusalFromResponse(mappingsRes, "Failed to save detection codes"), "Failed to save detection codes"));
           return;
         }
       }

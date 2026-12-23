@@ -110,32 +110,11 @@ export const pending: Record<string, readonly string[]> = {
     "raw: data.error || \"Failed to search member records.\"",
     "raw: data.error || `Failed to ${action} request.`",
   ],
-  "src/components/admin/induction-register-table.tsx": [
-    "raw: body.error ?? \"Failed to reassign signers\"",
-    "raw: body.error ?? \"Failed to create induction\"",
-    "raw: body.error ?? \"Failed to complete induction\"",
-    "raw: body.error ?? \"Failed to void induction\"",
-  ],
-  "src/components/admin/induction-settings-panel.tsx": [
-    "status: res.status === 403",
-    "raw: body.error ?? \"Failed to save settings\"",
-  ],
-  "src/components/admin/induction-template-manager.tsx": [
-    "raw: body.error ?? \"Failed to delete template\"",
-    "raw: body.error ?? \"Failed to create template\"",
-    "raw: body.error ?? \"Failed to open template\"",
-    "raw: body.error ?? \"Failed to save template\"",
-  ],
   "src/components/admin/joining-fee-preview.tsx": [
     "raw: (data && data.error) || \"Failed to load default\"",
   ],
   "src/components/admin/subscription-liability-rule-section.tsx": [
     "generic: apiErrorMessageFromResponse(res, PREVIEW_FALLBACK)",
-  ],
-  "src/components/admin/subscription-lockout-settings-panel.tsx": [
-    "status: lockoutRes.status === 403",
-    "raw: lockoutBody.error ?? \"Failed to save settings\"",
-    "raw: body.error ?? \"Failed to save detection codes\"",
   ],
   // Rules
   "src/app/(admin)/admin/rules/age-tier-settings/page.tsx": [
