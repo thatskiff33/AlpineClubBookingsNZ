@@ -730,6 +730,11 @@ export default function HutLeadersPage() {
       notifyAdminQueueChanged();
       fetchUnassignedDates();
       refreshOverlay(visibleMonthKey);
+    } catch {
+      // A network failure (#5991): the request never answered, so the
+      // screen's own message says the save failed, as create and pin do.
+      if (activeLodgeIdRef.current !== requestedLodgeId) return;
+      setError({ message: UPDATE_FALLBACK, memberId: null });
     } finally {
       if (activeLodgeIdRef.current === requestedLodgeId) {
         setSavingBedForId(null);
@@ -741,7 +746,17 @@ export default function HutLeadersPage() {
     if (!scopedLodgeId) return;
     const requestedLodgeId = scopedLodgeId;
     if (!confirm(`Delete this ${hutLeaderLabel.toLowerCase()} assignment?`)) return;
-    const res = await fetch(`/api/admin/hut-leaders/${id}`, { method: "DELETE" });
+    const fallback = `Failed to delete this ${hutLeaderLabel.toLowerCase()} assignment. Reload and try again.`;
+    let res: Response;
+    try {
+      res = await fetch(`/api/admin/hut-leaders/${id}`, { method: "DELETE" });
+    } catch {
+      // A network failure (#5991): no answer, so say the delete failed and
+      // point at Reload, which shows whether the row is still there.
+      if (activeLodgeIdRef.current !== requestedLodgeId) return;
+      setError({ message: fallback, memberId: null });
+      return;
+    }
     if (activeLodgeIdRef.current !== requestedLodgeId) return;
     if (res.ok) {
       setError(null);
@@ -758,7 +773,6 @@ export default function HutLeadersPage() {
     // The server's own sentence is preferred; the fallback covers a body that
     // is missing or unparseable.
     const data = await res.json().catch(() => null);
-    const fallback = `Failed to delete this ${hutLeaderLabel.toLowerCase()} assignment. Reload and try again.`;
     setError({
       message: saveErrorMessage(saveRefusalFromBody(res.status, data, fallback), fallback),
       memberId: null,
