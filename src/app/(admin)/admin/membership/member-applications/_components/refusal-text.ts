@@ -5,8 +5,7 @@ import {
 } from "@/hooks/use-section-edit-state";
 
 /** A bare 403 on the member search: `/api/admin/members` reads at Membership view. */
-export const MEMBER_SEARCH_FORBIDDEN_REASON =
-  "Your admin role cannot search members. Membership view access is required. Refresh the page to see the latest permissions.";
+export { MEMBER_SEARCH_FORBIDDEN_REASON } from "@/components/admin/induction-template-refusal-copy";
 
 /** A bare 403 on the applications list: it reads at Membership view. */
 export const APPLICATIONS_VIEW_FORBIDDEN_REASON =
