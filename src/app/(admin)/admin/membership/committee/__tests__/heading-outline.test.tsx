@@ -112,7 +112,7 @@ describe("/admin/membership/committee heading outline (#5216)", () => {
   });
 
   it("failed to load", async () => {
-    serve(() => Response.json({ error: "Committee is unavailable" }, { status: 500 }));
+    serve(() => Response.json({ error: "Committee is unavailable" }, { status: 409 }));
     render(<CommitteePage />);
     await screen.findByText("Committee is unavailable");
     expectCardsAtLevelTwo();
