@@ -29,6 +29,7 @@ import { canonicalizeAgeTiers } from "@/lib/age-tier-schema";
 import { loadAdminXeroContactGroups } from "@/lib/admin-xero-contact-groups";
 import { useClubTime } from "@/components/club-time-provider";
 import { requireInstant } from "@/lib/club-time";
+import { ApiRefusalError, refusalMessageOr } from "@/lib/api-error-message";
 import { MEMBER_GROUPING_VIEW_FORBIDDEN } from "../../_lib/finance-refusals";
 import {
   CategoryGroupsCard,
@@ -115,7 +116,7 @@ const MODE_HELP: Record<GroupingMode, string> = {
 const REQUEST_FAILED = "Request failed";
 const LOAD_FAILED = "Failed to load configuration";
 
-class ApiError extends Error {
+class ApiError extends ApiRefusalError {
   status: number;
   reason?: string;
   constructor(message: string, status: number, reason?: string) {
@@ -183,7 +184,7 @@ export default function XeroMemberGroupingPage() {
       if (!res.ok) throw await loadRefusalFromResponse(res, LOAD_FAILED, MEMBER_GROUPING_VIEW_FORBIDDEN);
       setConfig(await res.json());
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : "Failed to load");
+      setLoadError(refusalMessageOr(err, LOAD_FAILED));
     }
   }, []);
 
@@ -225,7 +226,7 @@ export default function XeroMemberGroupingPage() {
         if (after) after(json);
         else setConfig(json);
       } catch (err) {
-        failAction(err instanceof Error ? err.message : REQUEST_FAILED);
+        failAction(refusalMessageOr(err, REQUEST_FAILED));
       } finally {
         setBusy(false);
       }
@@ -273,7 +274,7 @@ export default function XeroMemberGroupingPage() {
         });
         void load();
       } catch (err) {
-        failAction(err instanceof Error ? err.message : REQUEST_FAILED);
+        failAction(refusalMessageOr(err, REQUEST_FAILED));
         // A server-side dry-run freshness rejection (stale/absent dry-run, or a
         // rule/cache change since review) carries a `reason`. Invalidate the
         // reviewed diff so the admin must re-run the dry-run before retrying.
