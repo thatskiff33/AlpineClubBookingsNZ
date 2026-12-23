@@ -4184,9 +4184,9 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
   takes it. An empty reading changes no slice, amount or Stripe key. A stored plan
   is never rewritten. A missing plan the hold-back or a bank charge would shrink,
   against recorded refunds alone, keeps the debt.
-- **Card plans, edits' and cancels' sizing and credit, and `lock(1)` hand-backs
+- **Card plans, edits' and cancels' sizing, and `lock(1)` credit and hand-backs
   skip cash open card refunds owe** (ALP-1033, ALP-1047, ALP-1035, ALP-1048,
-  ALP-1056, ALP-1061, `readCardPlanHeldBack`), bar a
+  ALP-1056, ALP-1061, ALP-1063, `readCardPlanHeldBack`), bar a
   duplicate capture's (#5955). Caps keep the superseded figure; short
   edit-review and late-capture plans refuse.
 - **Doors:** cancellation and its preview; an edit's own-card plan, an edit
@@ -4200,7 +4200,7 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
   (ALP-1060); its mirror writes bank receipts; the webhook refunds its late capture.
 - **The race.** The hand-off flips the charge captured under the Payment row,
   then writes the refund row before closing its cancel row, so a queued claim
-  sees one live. No new lock (`INV-LOCK-001` to `INV-LOCK-003`).
+  sees one live. No new lock (`INV-LOCK-001`–`INV-LOCK-003`).
 - Proven by `superseded-capture-hold-back`,
   `cancel-card-refund-shortfall-preview` and `clipped-mirror-open-hand-back`
   (`.test.ts`), and `superseded-refund-*-hold-back`,
