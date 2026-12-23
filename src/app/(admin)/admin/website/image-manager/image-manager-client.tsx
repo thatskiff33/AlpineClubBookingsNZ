@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { ApiRefusalError, apiErrorMessageFromBody, apiRefusalFromResponse, refusalMessageOr, readApiObjectOrEmpty } from "@/lib/api-error-message";
+import { ApiRefusalError, refusalMessageOr, readApiObjectOrEmpty } from "@/lib/api-error-message";
+import { refusedWrite, refusedWriteFromBody } from "@/hooks/refused-write";
 import {
   FolderOpen,
   Folder,
@@ -160,11 +161,13 @@ export function ImageManagerClient() {
           results?: Array<{ filename: string; ok: boolean; error?: string }>;
           error?: string;
         };
-        // A non-ok response (e.g. storage volume missing/read-only) carries a
-        // single { error } message rather than per-file results — surface it.
+        // A non-ok response (e.g. a 4xx, or a storage volume missing/read-only)
+        // carries a single { error } message rather than per-file results; it
+        // is worded like every other refused write (#5347).
         if (!res.ok || !data.results) {
-          if (res.status === 403) setForbidden(true);
-          throw new ApiRefusalError(apiErrorMessageFromBody(data, "Upload failed"));
+          const refused = refusedWriteFromBody(res.status, data, "Upload failed");
+          if (refused.forbidden) setForbidden(true);
+          throw new ApiRefusalError(refused.message);
         }
         const failed = data.results.filter((r) => !r.ok);
         const succeeded = data.results.filter((r) => r.ok);
@@ -261,8 +264,9 @@ export function ImageManagerClient() {
           }),
         });
         if (!res.ok) {
-          if (res.status === 403) setForbidden(true);
-          throw await apiRefusalFromResponse(res, fallback);
+          const refused = await refusedWrite(res, fallback);
+          if (refused.forbidden) setForbidden(true);
+          throw new ApiRefusalError(refused.message);
         }
         toast.success("Directory created");
         await loadDirectories();
@@ -278,8 +282,9 @@ export function ImageManagerClient() {
           }),
         });
         if (!res.ok) {
-          if (res.status === 403) setForbidden(true);
-          throw await apiRefusalFromResponse(res, fallback);
+          const refused = await refusedWrite(res, fallback);
+          if (refused.forbidden) setForbidden(true);
+          throw new ApiRefusalError(refused.message);
         }
         toast.success("Directory renamed");
         // If the renamed dir was selected, update selection
@@ -299,8 +304,9 @@ export function ImageManagerClient() {
           body: JSON.stringify({ path: dialog.path }),
         });
         if (!res.ok) {
-          if (res.status === 403) setForbidden(true);
-          throw await apiRefusalFromResponse(res, fallback);
+          const refused = await refusedWrite(res, fallback);
+          if (refused.forbidden) setForbidden(true);
+          throw new ApiRefusalError(refused.message);
         }
         toast.success("Directory deleted");
         if (
@@ -319,8 +325,9 @@ export function ImageManagerClient() {
           body: JSON.stringify({ dir: dialog.dir, filename: dialog.filename }),
         });
         if (!res.ok) {
-          if (res.status === 403) setForbidden(true);
-          throw await apiRefusalFromResponse(res, fallback);
+          const refused = await refusedWrite(res, fallback);
+          if (refused.forbidden) setForbidden(true);
+          throw new ApiRefusalError(refused.message);
         }
         toast.success("Image deleted");
         await loadImages(selectedDir);

@@ -16,7 +16,9 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { FocusedActionError } from "@/components/focused-action-error";
-import { apiRefusalFromResponse, refusalMessageOr } from "@/lib/api-error-message";
+import { ApiRefusalError, refusalMessageOr } from "@/lib/api-error-message";
+import { refusedWrite } from "@/hooks/refused-write";
+import { loadRefusalFromResponse } from "@/hooks/use-section-edit-state";
 import {
   Card,
   CardContent,
@@ -70,6 +72,12 @@ const VISIBILITY_FALLBACK = "Failed to save section visibility";
 const CONFIG_FALLBACK = "Failed to save source configuration";
 const IMPORT_FALLBACK = "Failed to import selectors";
 const PREVIEW_FALLBACK = "Preview failed";
+// Shown for a bare 403 on a read, in place of the raw word "Forbidden" (#5347).
+// The route reads at content view.
+const LOAD_VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot view the mountain conditions. Content view access is required. Refresh the page to see the latest permissions.";
+const EXPORT_VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot export the mountain conditions configuration. Content view access is required. Refresh the page to see the latest permissions.";
 
 const VISIBILITY_SECTIONS: {
   key: keyof WhakapapaSectionVisibility;
@@ -172,7 +180,7 @@ export function MountainConditionsPanel() {
     try {
       const response = await fetch("/api/admin/mountain-conditions");
       if (!response.ok) {
-        throw await apiRefusalFromResponse(response, LOAD_FALLBACK);
+        throw await loadRefusalFromResponse(response, LOAD_FALLBACK, LOAD_VIEW_FORBIDDEN_REASON);
       }
       const body = (await response.json()) as ApiResponse;
 
@@ -221,8 +229,9 @@ export function MountainConditionsPanel() {
         body: JSON.stringify({ rawJson }),
       });
       if (!response.ok) {
-        if (response.status === 403) setForbidden(true);
-        throw await apiRefusalFromResponse(response, SAVE_FALLBACK);
+        const refused = await refusedWrite(response, SAVE_FALLBACK);
+        if (refused.forbidden) setForbidden(true);
+        throw new ApiRefusalError(refused.message);
       }
       const body = (await response.json()) as ApiResponse;
 
@@ -252,8 +261,9 @@ export function MountainConditionsPanel() {
         method: "POST",
       });
       if (!response.ok) {
-        if (response.status === 403) setForbidden(true);
-        throw await apiRefusalFromResponse(response, REFRESH_FALLBACK);
+        const refused = await refusedWrite(response, REFRESH_FALLBACK);
+        if (refused.forbidden) setForbidden(true);
+        throw new ApiRefusalError(refused.message);
       }
       const body = (await response.json()) as ApiResponse;
 
@@ -285,8 +295,9 @@ export function MountainConditionsPanel() {
         body: JSON.stringify({ visibility }),
       });
       if (!response.ok) {
-        if (response.status === 403) setForbidden(true);
-        throw await apiRefusalFromResponse(response, VISIBILITY_FALLBACK);
+        const refused = await refusedWrite(response, VISIBILITY_FALLBACK);
+        if (refused.forbidden) setForbidden(true);
+        throw new ApiRefusalError(refused.message);
       }
       const body = (await response.json()) as ApiResponse;
 
@@ -326,7 +337,7 @@ export function MountainConditionsPanel() {
       // reflects what is stored, not any unsaved edits in the form.
       const response = await fetch("/api/admin/mountain-conditions");
       if (!response.ok) {
-        throw await apiRefusalFromResponse(response, EXPORT_FALLBACK);
+        throw await loadRefusalFromResponse(response, EXPORT_FALLBACK, EXPORT_VIEW_FORBIDDEN_REASON);
       }
       const body = (await response.json()) as ApiResponse;
 
@@ -433,8 +444,9 @@ export function MountainConditionsPanel() {
       body: JSON.stringify({ config }),
     });
     if (!response.ok) {
-      if (response.status === 403) setForbidden(true);
-      throw await apiRefusalFromResponse(response, CONFIG_FALLBACK);
+      const refused = await refusedWrite(response, CONFIG_FALLBACK);
+      if (refused.forbidden) setForbidden(true);
+      throw new ApiRefusalError(refused.message);
     }
     const body = (await response.json()) as ApiResponse;
 
@@ -475,8 +487,9 @@ export function MountainConditionsPanel() {
         body: JSON.stringify({ preview: true, config: buildConfigPayload() }),
       });
       if (!response.ok) {
-        if (response.status === 403) setForbidden(true);
-        throw await apiRefusalFromResponse(response, PREVIEW_FALLBACK);
+        const refused = await refusedWrite(response, PREVIEW_FALLBACK);
+        if (refused.forbidden) setForbidden(true);
+        throw new ApiRefusalError(refused.message);
       }
       const body = (await response.json()) as PreviewResponse;
 

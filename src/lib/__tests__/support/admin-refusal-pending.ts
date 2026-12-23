@@ -179,37 +179,6 @@ export const pending: Record<string, readonly string[]> = {
     "generic: apiRefusalFromResponse(res, LOAD_FALLBACK)",
   ],
   // Website and content
-  "src/app/(admin)/admin/website/image-manager/image-manager-client.tsx": [
-    "status: res.status === 403",
-    "generic: apiErrorMessageFromBody(data, \"Upload failed\")",
-    "status: res.status === 403",
-    "generic: apiRefusalFromResponse(res, fallback)",
-    "status: res.status === 403",
-    "generic: apiRefusalFromResponse(res, fallback)",
-    "status: res.status === 403",
-    "generic: apiRefusalFromResponse(res, fallback)",
-    "status: res.status === 403",
-    "generic: apiRefusalFromResponse(res, fallback)",
-  ],
-  "src/app/(admin)/admin/website/mountain-conditions/_components/mountain-conditions-panel.tsx": [
-    "generic: apiRefusalFromResponse(response, LOAD_FALLBACK)",
-    "status: response.status === 403",
-    "generic: apiRefusalFromResponse(response, SAVE_FALLBACK)",
-    "status: response.status === 403",
-    "generic: apiRefusalFromResponse(response, REFRESH_FALLBACK)",
-    "status: response.status === 403",
-    "generic: apiRefusalFromResponse(response, VISIBILITY_FALLBACK)",
-    "generic: apiRefusalFromResponse(response, EXPORT_FALLBACK)",
-    "status: response.status === 403",
-    "generic: apiRefusalFromResponse(response, CONFIG_FALLBACK)",
-    "status: response.status === 403",
-    "generic: apiRefusalFromResponse(response, PREVIEW_FALLBACK)",
-  ],
-  "src/app/(admin)/admin/website/site-style/site-style-wizard.tsx": [
-    "status: response.status === 403",
-    "generic: apiErrorMessageFromBody(body, \"Failed to save site style\")",
-    "generic: apiErrorMessageFromBody(payload, \"Logo could not be uploaded.\")",
-  ],
   "src/components/admin/analytics-integration-card.tsx": [
     "raw: String((payload as { error: unknown; }).error)",
   ],
@@ -224,41 +193,6 @@ export const pending: Record<string, readonly string[]> = {
   ],
   "src/components/admin/club-time-zone-panel.tsx": [
     "raw: payload?.error ?? \"Could not save the club time zone.\"",
-  ],
-  "src/components/admin/notice-audience-picker.tsx": [
-    "status: lodgesRes.status === 403",
-  ],
-  "src/components/admin/notice-editor.tsx": [
-    "status: res.status === 403",
-    "raw: data?.error ?? \"Failed to save the notice. Please try again.\"",
-  ],
-  "src/components/admin/page-content-panel.tsx": [
-    "raw: body?.error ?? \"Failed to upload image\"",
-    "raw: body?.error ?? \"Failed to delete image\"",
-    "raw: body?.error ?? \"Failed to load editable pages\"",
-    "status: response.status === 403",
-    "raw: body?.error ?? \"Failed to update page visibility\"",
-    "status: response.status === 403",
-    "raw: body?.error ?? \"Failed to delete page\"",
-    "status: response.status === 403",
-    "raw: body?.error ?? \"Failed to save page content\"",
-    "status: response.status === 403",
-    "raw: body?.error ?? \"Failed to create page\"",
-  ],
-  "src/components/admin/public-content-settings-panel.tsx": [
-    "raw: typeof body?.error === \"string\" ? body.error : \"Could not update public content visibility.\"",
-  ],
-  "src/components/admin/site-banners-panel.tsx": [
-    "status: res.status === 403",
-    "raw: body?.error ?? \"Failed to save banner\"",
-    "status: res.status === 403",
-    "raw: body?.error ?? \"Failed to update banner\"",
-    "status: res.status === 403",
-    "raw: body?.error ?? \"Failed to delete banner\"",
-  ],
-  "src/components/admin/site-content-panel.tsx": [
-    "status: res.status === 403",
-    "raw: body?.error ?? `Failed to save ${title}`",
   ],
   // Messages
   "src/app/(admin)/admin/messages/communications/page.tsx": [

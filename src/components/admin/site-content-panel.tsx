@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Save } from "lucide-react";
 import { toast } from "sonner";
+import { refusedWrite } from "@/hooks/refused-write";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -152,11 +153,9 @@ export function SiteContentPanel() {
         body: JSON.stringify({ key, contentHtml }),
       });
       if (!res.ok) {
-        if (res.status === 403) {
-          setForbidden(true);
-        }
-        const body = await res.json().catch(() => null);
-        toast.error(body?.error ?? `Failed to save ${title}`);
+        const refused = await refusedWrite(res, `Failed to save ${title}`);
+        if (refused.forbidden) setForbidden(true);
+        toast.error(refused.message);
         return;
       }
       const body = (await res.json()) as { document: ApiDocument };

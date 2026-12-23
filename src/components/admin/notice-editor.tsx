@@ -33,6 +33,7 @@ import {
 import { useClubTime } from "@/components/club-time-provider";
 import { parseCalendarDate } from "@/lib/club-time";
 import { adminHref } from "@/lib/admin-hubs";
+import { refusedWrite } from "@/hooks/refused-write";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import {
   NOTICE_BODY_MAX_LENGTH,
@@ -43,6 +44,8 @@ import {
   type Audience,
   type InitialAudience,
 } from "@/components/admin/notice-audience-picker";
+
+const NOTICE_SAVE_FALLBACK = "Failed to save the notice. Please try again.";
 
 // Notice status literals (mirror the Prisma enum without importing server code).
 export type NoticeStatusValue = "DRAFT" | "PUBLISHED" | "ARCHIVED";
@@ -254,17 +257,15 @@ export function NoticeEditor({ mode, notice }: NoticeEditorProps) {
         body: JSON.stringify(payload),
       });
       if (!res.ok) {
-        if (res.status === 403) {
-          setForbidden(true);
-        }
-        const data = await res.json().catch(() => null);
-        setError(data?.error ?? "Failed to save the notice. Please try again.");
+        const refused = await refusedWrite(res, NOTICE_SAVE_FALLBACK);
+        if (refused.forbidden) setForbidden(true);
+        setError(refused.message);
         return;
       }
       router.push(adminHref("notices"));
       router.refresh();
     } catch {
-      setError("Failed to save the notice. Please try again.");
+      setError(NOTICE_SAVE_FALLBACK);
     } finally {
       setSaving(false);
     }

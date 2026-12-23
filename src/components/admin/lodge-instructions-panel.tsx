@@ -27,16 +27,7 @@ import {
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
 import { useClubTime } from "@/components/club-time-provider";
-import { saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
-
-/** A refused write's sentence, and whether it was a 403, which also stands as a notice. */
-async function refusedWrite(res: Response, fallback: string) {
-  if (res.status === 403) {
-    const message = saveErrorMessage(await saveRefusalFromResponse(res, fallback), fallback);
-    return { message, forbidden: true };
-  }
-  return { message: saveErrorMessage(await saveRefusalFromResponse(res, fallback), fallback), forbidden: false };
-}
+import { refusedWrite } from "@/hooks/refused-write";
 
 // Mirrors LODGE_INSTRUCTION_KEYS / LODGE_INSTRUCTION_LABELS in
 // src/lib/lodge-instructions.ts (that module is server-only).

@@ -61,7 +61,8 @@ import {
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
-import { apiErrorMessageFromBody } from "@/lib/api-error-message";
+import { ApiRefusalError, refusalMessageOr } from "@/lib/api-error-message";
+import { refusedWriteFromBody } from "@/hooks/refused-write";
 
 // Type-only reference to the lazy-loaded zod schema. `typeof import(...)` in a
 // type position emits no runtime import, so naming the schema's type here never
@@ -364,10 +365,13 @@ export function SiteStyleWizard({ initialTheme }: SiteStyleWizardProps) {
       });
       const body = await response.json().catch(() => null);
       if (!response.ok || !body?.theme) {
-        if (response.status === 403) setForbidden(true);
-        throw new Error(
-          apiErrorMessageFromBody(body, "Failed to save site style"),
+        const refused = refusedWriteFromBody(
+          response.status,
+          body,
+          "Failed to save site style",
         );
+        if (refused.forbidden) setForbidden(true);
+        throw new ApiRefusalError(refused.message);
       }
 
       const theme = body.theme as SiteStyleThemeResponse;
@@ -393,11 +397,7 @@ export function SiteStyleWizard({ initialTheme }: SiteStyleWizardProps) {
       router.refresh();
       return true;
     } catch (saveError) {
-      failure.fail(
-        saveError instanceof Error
-          ? saveError.message
-          : "Failed to save site style",
-      );
+      failure.fail(refusalMessageOr(saveError, "Failed to save site style"));
       return false;
     } finally {
       setSaving(false);
@@ -464,7 +464,9 @@ export function SiteStyleWizard({ initialTheme }: SiteStyleWizardProps) {
       }
 
       if (!response.ok) {
-        failure.fail(apiErrorMessageFromBody(payload, "Logo could not be uploaded."));
+        failure.fail(
+          refusedWriteFromBody(response.status, payload, "Logo could not be uploaded.").message,
+        );
         return;
       }
 
