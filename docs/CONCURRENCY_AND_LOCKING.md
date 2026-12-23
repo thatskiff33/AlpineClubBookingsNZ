@@ -9432,11 +9432,11 @@ its hand-back past the cash open card refund rows owe, so its completion now
 allocates past the same cash and never raises a charge's refunded total into a
 refund another door is about to record. A late capture's hand-back (#2700)
 takes no `lock(1)`, so it keeps the superseded hold-back alone
-(`readCardPlanHeldBack` refuses without that lock). That is a limit: its
-allocation can still take cash an open card refund row owes on its payment,
-and that refund is then short of room on its charge and left owed for a person
-(`INV-PAY-145`). A refusal for want of that cash names the other refund (409),
-the task left OPEN. No new key, order, participant or provider
+(`readCardPlanHeldBack` refuses without that lock). That is a limit, filed as
+#5997: its allocation can still take cash an open card refund row owes on its
+payment, and that refund is then short of room on its charge and left owed for
+a person (`INV-PAY-145`). A refusal for want of that cash names the other
+refund and the task's own way out (409), the task left OPEN. No new key, order, participant or provider
 call (`INV-LOCK-003`: no site to register). Proven by
 `manual-refund-task.test.ts` and
 `cancel-hand-back-card-plan-hold-back.realdb.test.ts`.
