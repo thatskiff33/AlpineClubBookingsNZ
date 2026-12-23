@@ -8,9 +8,9 @@ import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import { useActionFailure } from "@/hooks/use-action-failure";
 import { useActionAttention } from "@/hooks/use-scroll-to-feedback";
 import { FocusedActionError } from "@/components/focused-action-error";
-import { apiRefusalFromResponse, refusalMessageOr } from "@/lib/api-error-message";
+import { refusalMessageOr } from "@/lib/api-error-message";
+import { loadRefusalFromResponse, saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
 import {
-  ADMIN_FORBIDDEN_SAVE_REASON,
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
@@ -29,6 +29,10 @@ import { useConfirm } from "@/components/confirm-dialog";
 import { getAdminPage } from "@/lib/admin-hubs";
 import { AGE_TIER_DEFAULTS } from "@/lib/policies/age-tier";
 import { type AgeTierRow, normalizeAgeTierRows } from "./_lib/age-tier-rows";
+
+/** The tiers load needs Bookings view access, so that is what a bare 403 names. */
+const VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot view the age tier settings. Bookings view access is required. Refresh the page to see the latest permissions.";
 
 export default function AgeTierSettingsPage() {
   // Age-tier boundaries are a bookings-area setting; a bookings:view admin sees
@@ -66,7 +70,7 @@ export default function AgeTierSettingsPage() {
     async function load() {
       try {
         const res = await fetch("/api/admin/age-tier-settings");
-        if (!res.ok) throw await apiRefusalFromResponse(res, fallback);
+        if (!res.ok) throw await loadRefusalFromResponse(res, fallback, VIEW_FORBIDDEN_REASON);
         const d = await res.json();
         const rows = d.settings ?? [];
         const data = normalizeAgeTierRows(rows.length > 0 ? rows : AGE_TIER_DEFAULTS);
@@ -162,11 +166,8 @@ export default function AgeTierSettingsPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ settings: payload }),
       });
-      if (res.status === 403) {
-        saveFailure.fail(ADMIN_FORBIDDEN_SAVE_REASON);
-        return;
-      }
-      if (!res.ok) throw await apiRefusalFromResponse(res, fallback);
+      // A worded 403 keeps its sentence, a bare one gets the shared reason.
+      if (!res.ok) throw await saveRefusalFromResponse(res, fallback);
       const data = await res.json();
       setSettings(data.settings);
       setSavedSettings(data.settings);
@@ -176,7 +177,7 @@ export default function AgeTierSettingsPage() {
       setLoadError("");
       setSavesLanded((count) => count + 1);
     } catch (err) {
-      saveFailure.fail(refusalMessageOr(err, fallback));
+      saveFailure.fail(saveErrorMessage(err, fallback));
     } finally {
       setSaving(false);
     }
