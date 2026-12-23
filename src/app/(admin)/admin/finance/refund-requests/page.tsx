@@ -21,6 +21,7 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { FocusedActionError } from "@/components/focused-action-error"
 import { useActionFailure } from "@/hooks/use-action-failure"
+import { saveErrorMessage, saveRefusalFromBody } from "@/hooks/use-section-edit-state"
 import { DatasetResetButton } from "@/components/admin/dataset-reset-button"
 import { OpeningCreditBatchesCard } from "@/components/admin/opening-credit-batches-card"
 import { AdminLoadError } from "@/components/admin/admin-load-error"
@@ -65,6 +66,9 @@ import { notifyAdminQueueChanged } from "@/lib/admin-queue-events"
 
 /** Where this page is served under the switch: its own address, as officers see it. */
 const REFUND_REQUESTS_HREF = adminHref("refund-requests")
+// What a refused review says (#5347): both writes need Finance edit access, so a bare 403 is the shared save reason.
+const REVIEW_FALLBACK = "Failed to process"
+const CREDIT_REVIEW_FALLBACK = "Failed to review credit adjustment"
 
 type ReviewFilter = "PENDING" | "APPROVED" | "REJECTED" | "ALL"
 const reviewFilters = new Set<ReviewFilter>(["PENDING", "APPROVED", "REJECTED", "ALL"])
@@ -377,9 +381,7 @@ export default function RefundRequestsPage() {
       })
 
       const data = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to process")
-      }
+      if (!res.ok) throw saveRefusalFromBody(res.status, data, REVIEW_FALLBACK)
 
       setReviewingRefundId(null)
       setAdminNotes("")
@@ -405,7 +407,7 @@ export default function RefundRequestsPage() {
       notifyAdminQueueChanged()
       await fetchRequests()
     } catch (err) {
-      failAction(err instanceof Error ? err.message : "Unknown error")
+      failAction(saveErrorMessage(err, REVIEW_FALLBACK))
     } finally {
       setProcessingRefund(false)
     }
@@ -431,9 +433,7 @@ export default function RefundRequestsPage() {
       )
 
       const data = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to review credit adjustment")
-      }
+      if (!res.ok) throw saveRefusalFromBody(res.status, data, CREDIT_REVIEW_FALLBACK)
 
       toast.success(
         data.message ||
@@ -444,9 +444,7 @@ export default function RefundRequestsPage() {
       notifyAdminQueueChanged()
       await fetchRequests()
     } catch (err) {
-      failAction(
-        err instanceof Error ? err.message : "Failed to review credit adjustment"
-      )
+      failAction(saveErrorMessage(err, CREDIT_REVIEW_FALLBACK))
     } finally {
       setReviewingCreditId(null)
     }

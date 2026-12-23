@@ -12,16 +12,9 @@
  */
 export const pending: Record<string, readonly string[]> = {
   // Finance and Xero
-  "src/app/(admin)/admin/finance/gst/_components/club-tax-card.tsx": [
-    "status: response.status === 403",
-  ],
   "src/app/(admin)/admin/finance/payments/page.tsx": [
     "generic: apiErrorMessageFromResponse(res, ADMIN_LOAD_FAILED_ERROR)",
     "generic: apiErrorMessageFromResponse(res, \"Failed to generate invoice\")",
-  ],
-  "src/app/(admin)/admin/finance/refund-requests/page.tsx": [
-    "raw: data.error || \"Failed to process\"",
-    "raw: data.error || \"Failed to review credit adjustment\"",
   ],
   "src/app/(admin)/admin/finance/reports/page.tsx": [
     "generic: apiErrorMessageFromResponse(res, fallback)",
