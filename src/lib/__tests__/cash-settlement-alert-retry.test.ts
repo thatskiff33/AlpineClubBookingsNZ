@@ -100,6 +100,30 @@ it("selects only unsent settlement markers older than the in-flight window", asy
   expect(mocks.send).not.toHaveBeenCalled();
 });
 
+/** #5561 (`INV-PAY-179`): what a credit note that stopped counting leaves, as its writer records it. */
+const uncountedNoteSnapshot = (invoiceId: string | null): IbSettlementFigureCheckEventSnapshot => ({
+  ...snapshot, invoiceId, refusal: null, recordedCents: 30000, cashCents: null, cashComplete: false, owedCents: 20000,
+  uncountedNote: { creditNoteId: "cn-1", excessCents: 10000 },
+});
+
+it.each([["invoice"], [null]])("MUTATION (#5561): the sweep is what sends an uncounted note's marker, once, naming its excess (invoice %s)", async (invoiceId) => {
+  snapshot = uncountedNoteSnapshot(invoiceId);
+  await cron();
+  await cron();
+  expect(mocks.send).toHaveBeenCalledTimes(1);
+  expect(mocks.send.mock.calls[0]?.[0]).toMatchObject({
+    keptReason: null, owed: null, recordedCents: 30000, cashCents: null, owedCents: 20000, uncountedExcessCents: 10000,
+  });
+  expect(snapshot.alertSentAt).toBe("2026-07-01T00:00:00.000Z");
+});
+
+it("MUTATION (#5561): a settle's own marker that names no invoice is still never sent", async () => {
+  snapshot = { ...snapshot, invoiceId: null };
+  await cron();
+  expect(mocks.send).not.toHaveBeenCalled();
+  expect(snapshot.alertSentAt).toBeNull();
+});
+
 it("the real cooldown claim permits one send when a sweep races a delivery", async () => {
   await Promise.all([retryCashSettlementAlerts(CLUB_FORMAT_TEST), delivery()]);
   expect(mocks.send).toHaveBeenCalledTimes(1);

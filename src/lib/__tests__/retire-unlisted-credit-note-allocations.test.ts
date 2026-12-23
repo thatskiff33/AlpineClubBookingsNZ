@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   decideLinked: vi.fn(),
   floor: vi.fn(),
   sendFloorAlert: vi.fn(),
+  recordExcess: vi.fn(),
   refundedTotalStatus: vi.fn(),
   paymentsOfInvoices: vi.fn(),
   cardPayments: vi.fn(),
@@ -57,6 +58,8 @@ vi.mock("@/lib/xero-inbound/bank-transfer-payment-of-invoice", () => ({
 vi.mock("@/lib/xero-inbound/shared-note-owner", () => ({ readCardPaymentsCountingNoteAllocations: mocks.cardPayments }));
 // The one status rule (`refundedTotalStatus`) is pinned in xero-refunded-columns.test.ts and the recount's suite.
 vi.mock("@/lib/xero-inbound/modification-note-refunds", () => ({ refundedTotalStatus: mocks.refundedTotalStatus }));
+// #5561: what a lowered total leaves above the booking is pinned in uncounted-note-excess.test.ts.
+vi.mock("@/lib/xero-inbound/uncounted-note-excess", () => ({ recordUncountedNoteExcess: mocks.recordExcess }));
 vi.mock("@/lib/club-format-settings", () => ({ getClubFormat: vi.fn(async () => ({ timeZone: "Pacific/Auckland" })) }));
 
 import {
@@ -459,6 +462,18 @@ describe("the allocation write decides its bank-transfer payment's refunded tota
   it("MUTATION (guarded claim): a claim lost under the Payment row lock throws, rolling the allocation write back with it", async () => {
     paymentUpdate.mockResolvedValue({ count: 0 });
     await expect(writeCurrentCreditNoteAllocation(link, target)).rejects.toThrow(/claim lost/);
+    expect(mocks.recordExcess).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION (#5561, INV-PAY-179): a won claim hands the payment as read, the total decided and the note to the excess marker, in the same transaction", async () => {
+    mocks.decideLinked.mockResolvedValue(new Map([["pay-1", { cents: 0, correctionCents: 0 }]]));
+    await writeCurrentCreditNoteAllocation(link, target);
+    expect(mocks.recordExcess).toHaveBeenCalledTimes(1);
+    expect(mocks.recordExcess).toHaveBeenCalledWith(expect.objectContaining({ $executeRaw: mocks.lock }), {
+      payment,
+      decided: expect.objectContaining({ refundedAmountCents: 0, unprovenUnrefund: null }),
+      creditNoteId: NOTE,
+    });
   });
 
   it("decides nothing for a payment that is not a bank transfer", async () => {

@@ -88,16 +88,28 @@ vi.mock("@/lib/xero-error-alert", () => ({
 const logger = vi.hoisted(() => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }));
 vi.mock("@/lib/logger", () => ({ default: logger }));
 
+// #5561 (`INV-PAY-179`): what a bank transfer's lowered total leaves above its booking, pinned on its own in
+// `uncounted-note-excess.test.ts`; which writes ask for it is the module's own answer, pinned below.
+const excess = vi.hoisted(() => ({ record: vi.fn() }));
+vi.mock("@/lib/xero-inbound/uncounted-note-excess", async (importOriginal) => ({ ...((await importOriginal()) as object), recordUncountedNoteExcess: excess.record }));
+
 import { repairAccountCreditAllocationBusinessState, repairRefundedPaymentBusinessState } from "@/lib/xero-inbound/credit-note-repairs";
 import { decideLinkedRefundedTotalCents } from "@/lib/xero-inbound/linked-refunded-total";
 import { prisma } from "@/lib/prisma";
 import { resolveModificationRefundAmountsByPaymentId } from "@/lib/xero-inbound/modification-note-refunds";
 import { COMPLETED_REFUND_REQUEST_HAND_BACK_TASK_WHERE } from "@/lib/manual-refund-task-settlement-rules";
 
+/** The client of a transaction that takes only the Payment row, then writes. */
+const paymentRowTx = { $executeRaw: vi.fn<(sql: TemplateStringsArray, ...values: unknown[]) => Promise<number>>(async () => 1), payment: { updateMany: mocks.paymentUpdateMany } };
+
 // #3979: the repair writes through a claim on what it read
 // (`updateMany` keyed on id, status and refunded total). These suites assert the
 // data written through `paymentUpdate`; the claim itself is pinned below.
 beforeEach(() => {
+  excess.record.mockReset();
+  // #5561: a bank transfer's lowered total is claimed under its Payment row, so its write opens a transaction.
+  paymentRowTx.$executeRaw.mockClear();
+  mocks.transaction.mockImplementation(async (callback: (tx: unknown) => Promise<unknown>) => callback(paymentRowTx));
   mocks.paymentUpdateMany.mockImplementation(async ({ where, data }: { where: { id: string }; data: unknown }) => {
     await mocks.paymentUpdate({ where: { id: where.id }, data });
     return { count: 1 };
@@ -1088,8 +1100,35 @@ describe("the un-refund guard's limits and the write's claim (#3979 review C)", 
       },
       data: { refundedAmountCents: 0, status: PaymentStatus.PENDING },
     });
-    // An ordinary payment's restore takes no lock(1): its rows decide it.
+    // An ordinary payment's restore takes no lock(1): its rows decide it. Its Payment row is all it takes (#5561).
+    expect(paymentRowTx.$executeRaw).toHaveBeenCalledTimes(1);
+    expect(paymentRowTx.$executeRaw.mock.calls[0]![0].join("?")).toMatch(/"Payment".*FOR (NO KEY )?UPDATE/s);
+    expect(excess.record).toHaveBeenCalledWith(paymentRowTx, {
+      payment: expect.objectContaining({ id: "pay-1", refundedAmountCents: 10_000 }),
+      decided: expect.objectContaining({ refundedAmountCents: 0 }),
+      creditNoteId: "cn-current",
+    });
+  });
+
+  it("MUTATION (#5561): a lowered bank transfer whose claim is lost records no excess", async () => {
+    mocks.paymentTransactionFindMany.mockResolvedValue([
+      { kind: "PRIMARY", status: PaymentStatus.SUCCEEDED, createdAt: new Date("2026-06-01T00:00:00.000Z") },
+    ]);
+    mocks.paymentUpdateMany.mockResolvedValue({ count: 0 });
+    const result = await runRepair({ paymentRow: folded(), creditNote: { status: "VOIDED", total: 100 } });
+    expect(result.unsettledPaymentIds).toEqual(["pay-1"]);
+    expect(mocks.paymentUpdateMany).toHaveBeenCalled();
+    expect(excess.record).not.toHaveBeenCalled();
+  });
+
+  it("#5561: a raised bank transfer opens no transaction and records no excess", async () => {
+    mocks.paymentTransactionFindMany.mockResolvedValue([
+      { kind: "PRIMARY", status: PaymentStatus.SUCCEEDED, createdAt: new Date("2026-06-01T00:00:00.000Z") },
+    ]);
+    await runRepair({ paymentRow: folded(), creditNote: { status: "AUTHORISED", total: 150 } });
+    expect(mocks.paymentUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { refundedAmountCents: 15_000 } }));
     expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(excess.record).not.toHaveBeenCalled();
   });
 
   it("MUTATION: a cancel between the repair's read and its write is never overwritten - the re-run leaves the cancelled status", async () => {
@@ -1458,13 +1497,14 @@ describe("a void on a payment with no proof of capture is decided under lock(1) 
   it("MUTATION (re-read under the locks): a receipt captured while the restore waited is not decided as missing; the re-run reads it", async () => {
     // Lock-free, the payment has no rows; under the locks a captured receipt is there.
     const captured = { kind: "PRIMARY", status: PaymentStatus.SUCCEEDED, createdAt: new Date("2026-06-01T00:00:00.000Z") };
-    openWith(restoreTx({ payment: ORDINARY_NOW, rows: [captured] }));
+    const client = restoreTx({ payment: ORDINARY_NOW, rows: [captured] });
+    openWith(client);
     mocks.paymentTransactionFindMany.mockResolvedValueOnce([]).mockResolvedValue([captured]);
 
     const result = await runRepair({ paymentRow: folded(), creditNote: VOID });
 
-    // The first pass wrote nothing; the re-run takes the ordinary rule's answer on its own claim.
-    expect(mocks.transaction).toHaveBeenCalledTimes(1);
+    // The first pass wrote nothing; the re-run takes the ordinary rule's answer on its own claim, under the Payment row alone (#5561).
+    expect(client.order.filter((step) => step === "lock(1)" || step === "payment-row")).toEqual(["lock(1)", "payment-row", "payment-row"]);
     expect(mocks.paymentUpdateMany).toHaveBeenCalledTimes(1);
     expect(mocks.paymentUpdateMany).toHaveBeenCalledWith({ where: AS_READ, data: { refundedAmountCents: 0, status: PaymentStatus.SUCCEEDED } });
     expect(result).toEqual({ matchedPayments: 1, updatedPayments: 1 });
@@ -1729,6 +1769,17 @@ describe("#4288: the claim and the re-read of the note's own row, under the Paym
 
     await expect(repair()).resolves.toEqual({ matchedPayments: 1, updatedPayments: 0, unsettledPaymentIds: ["pay-1"] });
     expect(mocks.paymentUpdateMany).toHaveBeenCalledTimes(2);
+  });
+
+  it("MUTATION (#5561, INV-ADDPAY-042): a void of the payment's own refund note records no excess: that money was given back, and its void has its own follow-up", async () => {
+    mocks.paymentFindMany.mockResolvedValue([payment({ source: PaymentSource.INTERNET_BANKING, refundedAmountCents: 10_000, status: PaymentStatus.PARTIALLY_REFUNDED })]);
+    mocks.paymentTransactionFindMany.mockResolvedValue([{ kind: "PRIMARY", status: PaymentStatus.SUCCEEDED, createdAt: new Date("2026-06-01T00:00:00.000Z") }]);
+    mocks.xeroObjectLinkFindMany.mockImplementation(async ({ where }: { where: { xeroObjectId?: string; role?: string } }) => (linkReads(where).length ? [NOTE_ROW("VOIDED")] : []));
+    mocks.transaction.mockImplementation(async (callback: (tx: unknown) => Promise<unknown>) => callback(lockedTx(() => [NOTE_ROW("VOIDED")])));
+
+    await expect(repair()).resolves.toEqual({ matchedPayments: 1, updatedPayments: 1 });
+    expect(mocks.paymentUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ refundedAmountCents: 0 }) }));
+    expect(excess.record).not.toHaveBeenCalled();
   });
 
   it("a claim lost once and won on the retry settles: nothing is handed back", async () => {

@@ -12,6 +12,9 @@
  * that money was ever paid (it kept the stored figure because it could not read
  * the cash), so it moves nothing and asks a person.
  *
+ * Only a note the payment does not hold as its own. A void of its own refund
+ * note is followed up by itself (`INV-ADDPAY-042`), so its writer never asks.
+ *
  * The ask is the bank-transfer settlement alert's own durable marker (#3979,
  * `INV-PAY-125`), under a second registered reason: written in the transaction
  * that lowered the total, so it commits or rolls back with it, and sent by the

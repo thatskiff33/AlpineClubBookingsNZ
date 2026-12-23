@@ -28,6 +28,12 @@ vi.mock("@/lib/xero-inbound/failed-card-refund-recount", () => {
 });
 
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { matchesWhere } from "./support/prisma-where";
+import {
+  IB_SETTLEMENT_FIGURE_CHECK_EVENT_KIND,
+  IB_SETTLEMENT_FIGURE_CHECK_EVENT_REASON,
+  IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON,
+} from "@/lib/manual-settlement-reversal-event";
 import {
   decideInternetBankingReceiptFigure,
   paidInvoiceFacts,
@@ -35,7 +41,7 @@ import {
   type CashSettlementTransaction,
 } from "@/lib/xero-inbound/settle-from-cash";
 import { receiptCountsInvoiceCorrections } from "@/lib/xero-inbound/ib-receipt-reasons";
-import { readCashSettlementNotice } from "@/lib/xero-inbound/settle-from-cash-notice";
+import { cashSettlementMarkerInTransaction, readCashSettlementNotice } from "@/lib/xero-inbound/settle-from-cash-notice";
 import { ibSettlementFigureParagraph } from "@/lib/ib-settlement-figure-note";
 import { adminBankTransferSettlementFigureTemplate } from "@/lib/email-templates/admin-bank-transfer-settlement";
 
@@ -283,6 +289,27 @@ describe("readCashSettlementNotice (#3979)", () => {
   });
 });
 
+describe("the settle's own marker on an invoice (#3979, #5561)", () => {
+  const uncountedNoteRow = {
+    id: "marker-note",
+    bookingId: "b-1",
+    type: "CANCELLED",
+    reason: IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON,
+    snapshot: { kind: IB_SETTLEMENT_FIGURE_CHECK_EVENT_KIND, invoiceId: "inv-1", alertSentAt: null, uncountedNote: { creditNoteId: "cn-1", excessCents: 10_000 } },
+  };
+  const settleRow = { ...uncountedNoteRow, id: "marker-settle", reason: IB_SETTLEMENT_FIGURE_CHECK_EVENT_REASON, snapshot: { kind: IB_SETTLEMENT_FIGURE_CHECK_EVENT_KIND, invoiceId: "inv-1", alertSentAt: null } };
+  const markerOf = (rows: Array<typeof uncountedNoteRow | typeof settleRow>) =>
+    cashSettlementMarkerInTransaction(
+      { bookingEvent: { findFirst: async ({ where }: { where: Record<string, unknown> }) => rows.find((row) => matchesWhere(row, where)) ?? null } } as never,
+      { bookingId: "b-1", invoiceId: "inv-1", invoiceNumber: "INV-1", notice: null },
+    );
+
+  it("MUTATION (#5561): a later delivery never takes an uncounted note's marker for the settle's own", async () => {
+    await expect(markerOf([uncountedNoteRow])).resolves.toBeNull();
+    await expect(markerOf([uncountedNoteRow, settleRow])).resolves.toMatchObject({ id: "marker-settle" });
+  });
+});
+
 describe("the alert's words (#3979)", () => {
   it("names the kept figure's reason and who corrects it", () => {
     const text = ibSettlementFigureParagraph({ keptReason: "several-payments", owed: null, hasSupplementaryInvoice: false });
@@ -298,6 +325,16 @@ describe("the alert's words (#3979)", () => {
     expect(ibSettlementFigureParagraph({ keptReason: null, owed: "underpaid", hasSupplementaryInvoice: true })).toBe(
       "The member paid less than the booking owes, by more than its supplementary invoice bills: collect the rest.",
     );
+  });
+
+  it("#5561 (INV-PAY-179): says what a note that stopped counting left, and claims neither that it was paid nor that it was returned", () => {
+    const text = ibSettlementFigureParagraph({ keptReason: null, owed: null, hasSupplementaryInvoice: false, uncountedExcess: "$100.00" });
+    expect(text).toContain("is now $100.00 more than the booking accounts for");
+    expect(text).toContain("The app does not know whether the member paid that $100.00");
+    expect(text).toContain("The app has not given that money back");
+    expect(text).toContain("the owner or a developer");
+    expect(text).not.toContain("kept the amount");
+    expect(text).not.toContain("audit-ib-settled-cash");
   });
 
   it("renders the figures through the club's format", () => {

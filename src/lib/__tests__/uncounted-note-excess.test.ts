@@ -1,0 +1,153 @@
+/**
+ * #5561 (`INV-PAY-179`): what a credit note that stopped counting leaves on a
+ * bank transfer above its booking is recorded for an officer, in the
+ * transaction that lowered the refunded total. The real-PostgreSQL void,
+ * sweep and cancel are in `kept-settle-queued-cancel.realdb.test.ts`.
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({ owed: vi.fn(), handBack: vi.fn(), invoiceIds: vi.fn() }));
+vi.mock("@/lib/booking-amount-owed", () => ({ readBookingAmountOwed: mocks.owed }));
+vi.mock("@/lib/edit-refund-hand-back", () => ({ openNonCancellationHandBackCents: mocks.handBack }));
+vi.mock("@/lib/xero-inbound/bank-transfer-payment-of-invoice", () => ({ decisionInvoiceIdsOf: mocks.invoiceIds }));
+
+import type { Prisma } from "@prisma/client";
+import { IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON, NOT_A_SETTLEMENT_MARKER_WHERE, settlementMarkerOf } from "@/lib/manual-settlement-reversal-event";
+import { lowersBankTransferRefundedTotal, recordUncountedNoteExcess, type UncountedNotePayment } from "@/lib/xero-inbound/uncounted-note-excess";
+
+const create = vi.fn();
+const findUniqueOrThrow = vi.fn();
+const tx = { payment: { findUniqueOrThrow }, bookingEvent: { create } } as unknown as Prisma.TransactionClient;
+
+/** $300 recorded on a transfer with a $100 correction counted refunded, before the note stopped counting. */
+const payment: UncountedNotePayment = {
+  id: "pay-1",
+  bookingId: "booking-1",
+  source: "INTERNET_BANKING",
+  amountCents: 30_000,
+  refundedAmountCents: 10_000,
+  xeroInvoiceId: "inv-1",
+  booking: { organiserSettled: false },
+};
+const facts = {
+  changeFeeCents: 0,
+  xeroInvoiceNumber: "INV-1",
+  booking: { status: "PAID", finalPriceCents: 20_000 },
+  transactions: [{ status: "SUCCEEDED" }],
+};
+const record = (input: { payment?: Partial<UncountedNotePayment>; refundedAmountCents?: number; unprovenUnrefund?: "no-payment-records" } = {}) =>
+  recordUncountedNoteExcess(tx, {
+    payment: { ...payment, ...input.payment },
+    decided: { refundedAmountCents: input.refundedAmountCents ?? 0, unprovenUnrefund: input.unprovenUnrefund ?? null },
+    creditNoteId: "cn-1",
+  });
+const recordedExcess = () => create.mock.calls.map(([call]) => call.data.amountCents);
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  findUniqueOrThrow.mockResolvedValue(facts);
+  mocks.owed.mockResolvedValue({ owedCents: 20_000 });
+  mocks.handBack.mockResolvedValue(0);
+  mocks.invoiceIds.mockResolvedValue(new Map([["pay-1", "inv-1"]]));
+});
+
+describe("the excess a credit note that stopped counting leaves on a bank transfer (#5561)", () => {
+  it("records one admin-only marker with the excess, the figures and its alert owed", async () => {
+    await record();
+    expect(create).toHaveBeenCalledTimes(1);
+    const { data } = create.mock.calls[0]![0];
+    expect(data).toEqual({
+      bookingId: "booking-1",
+      type: "CANCELLED",
+      actorMemberId: null,
+      amountCents: 10_000,
+      reason: IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON,
+      snapshot: {
+        kind: "ib_settlement_figure_check",
+        invoiceId: "inv-1",
+        invoiceNumber: "INV-1",
+        refusal: null,
+        recordedCents: 30_000,
+        cashCents: null,
+        cashComplete: false,
+        owedCents: 20_000,
+        hasSupplementaryInvoice: false,
+        uncountedNote: { creditNoteId: "cn-1", excessCents: 10_000 },
+        alertSentAt: null,
+      },
+    });
+    // It cancels nothing: every reader of cancellations leaves it out, by kind and by reason.
+    expect(settlementMarkerOf(data)?.adminTitle).toBe("Bank-transfer amount needs checking");
+    expect(NOT_A_SETTLEMENT_MARKER_WHERE.OR[1]).toEqual({ reason: { notIn: expect.arrayContaining([IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON]) } });
+    expect(mocks.owed).toHaveBeenCalledWith({ id: "booking-1", finalPriceCents: 20_000, payment: { changeFeeCents: 0 } }, tx);
+  });
+
+  it("MUTATION: records nothing when the booking's price covers the whole net", async () => {
+    mocks.owed.mockResolvedValue({ owedCents: 30_000 });
+    await record();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: records only the part above what the booking owes", async () => {
+    mocks.owed.mockResolvedValue({ owedCents: 26_000 });
+    await record();
+    expect(recordedExcess()).toEqual([4_000]);
+  });
+
+  it("MUTATION: never blames the note for money that already stood above the booking before it", async () => {
+    mocks.owed.mockResolvedValue({ owedCents: 5_000 });
+    await record();
+    expect(recordedExcess()).toEqual([10_000]);
+  });
+
+  it("MUTATION: leaves out the cash an open hand-back already promises the member (INV-PAY-117)", async () => {
+    mocks.handBack.mockResolvedValue(7_000);
+    await record();
+    expect(mocks.handBack).toHaveBeenCalledWith(tx, "pay-1");
+    expect(recordedExcess()).toEqual([3_000]);
+  });
+
+  it("MUTATION: a cancelled booking owes nothing more, so all the note uncovered is recorded, its price unread", async () => {
+    findUniqueOrThrow.mockResolvedValue({ ...facts, booking: { status: "CANCELLED", finalPriceCents: 30_000 } });
+    mocks.owed.mockResolvedValue({ owedCents: 30_000 });
+    await record();
+    expect(create.mock.calls[0]![0].data).toMatchObject({ amountCents: 10_000, snapshot: { owedCents: 0 } });
+    expect(mocks.owed).not.toHaveBeenCalled();
+  });
+
+  it("names no invoice when no one invoice names the payment", async () => {
+    mocks.invoiceIds.mockResolvedValue(new Map());
+    await record({ payment: { xeroInvoiceId: null } });
+    expect(create.mock.calls[0]![0].data.snapshot.invoiceId).toBeNull();
+  });
+
+  it("MUTATION: a payment with no captured row was never paid, so it records nothing", async () => {
+    findUniqueOrThrow.mockResolvedValue({ ...facts, transactions: [{ status: "PENDING" }] });
+    await record();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: a payment from before the payment ledger, with no rows at all, is recorded", async () => {
+    findUniqueOrThrow.mockResolvedValue({ ...facts, transactions: [] });
+    await record({ refundedAmountCents: 4_000 });
+    expect(recordedExcess()).toEqual([6_000]);
+  });
+
+  it.each([
+    ["MUTATION: a total that did not fall", { refundedAmountCents: 10_000 }],
+    ["MUTATION: a total that rose", { refundedAmountCents: 12_000 }],
+    ["MUTATION: a card payment, whose total is Stripe's", { payment: { source: "STRIPE" as const } }],
+    ["MUTATION: a joiner the group organiser paid for", { payment: { booking: { organiserSettled: true } } }],
+    ["MUTATION: a total with no proof of capture, which the recount alerts for itself (#3911)", { unprovenUnrefund: "no-payment-records" as const }],
+  ])("%s records nothing, and reads nothing", async (_name, input) => {
+    await record(input);
+    expect(findUniqueOrThrow).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("asks for the Payment row only where a bank transfer's total falls", () => {
+    expect(lowersBankTransferRefundedTotal(payment, { refundedAmountCents: 9_999 })).toBe(true);
+    expect(lowersBankTransferRefundedTotal(payment, { refundedAmountCents: 10_000 })).toBe(false);
+    expect(lowersBankTransferRefundedTotal({ ...payment, source: "STRIPE" }, { refundedAmountCents: 0 })).toBe(false);
+  });
+});

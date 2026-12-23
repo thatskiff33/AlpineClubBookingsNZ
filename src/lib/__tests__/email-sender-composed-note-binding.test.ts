@@ -476,6 +476,17 @@ describe("#2320 review — senders supply the composed notes their defaults rend
     expect(owedRendered).toContain("The member paid more than the booking owes");
     expect(owedRendered).not.toContain("kept the amount");
     expect(owedRendered).toContain("Booking owes: $150.00");
+
+    // #5561: a credit note that stopped counting names its excess, and reads no cash from Xero.
+    mocks.sendUnmuteableAdminAlert.mockClear();
+    await sendAdminBankTransferSettlementFigureAlert(
+      { ...alert, keptReason: null, cashCents: null, owedCents: 20000, uncountedExcessCents: 10000 },
+      CLUB_FORMAT_TEST,
+    );
+    const excessRendered = renderDefaultBody("admin-bank-transfer-settlement-figure", capturedUnmuteableTemplateData());
+    expect(excessRendered).toContain("is now $100.00 more than the booking accounts for");
+    expect(excessRendered).toContain("Cash Xero shows: check in Xero");
+    expect(excessRendered).toContain("Booking owes: $200.00");
   });
 
   it("admin-late-capture-refunded-outside-app: {{outsideAppRefundNote}} says what the app did not do (#4170)", async () => {

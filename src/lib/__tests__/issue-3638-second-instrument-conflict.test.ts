@@ -1899,9 +1899,11 @@ describe("the marker is admin-only (#3638)", () => {
     }
     expect(unreadable, "every exported *_EVENT_KIND must be a plain string-literal const").toEqual([]);
     expect(declaredKinds.length).toBeGreaterThanOrEqual(3);
-    expect(SETTLEMENT_MARKERS.map((marker) => marker.kind).sort()).toEqual(
+    // One kind may carry several reasons (#5561), each its own entry, so every stored row stays excluded.
+    expect([...new Set<string>(SETTLEMENT_MARKERS.map((marker) => marker.kind))].sort()).toEqual(
       [...declaredKinds].sort(),
     );
+    expect(new Set(SETTLEMENT_MARKER_EVENT_REASONS).size).toBe(SETTLEMENT_MARKERS.length);
     for (const marker of SETTLEMENT_MARKERS) {
       expect(
         isManualSettlementMarkerEvent({

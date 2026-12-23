@@ -313,8 +313,9 @@ async function repairRefundedPaymentsDeciding(input: RefundedPaymentRepairInput,
     const asRead = { id: payment.id, status: payment.status, refundedAmountCents: payment.refundedAmountCents, amountCents: payment.amountCents, updatedAt: payment.updatedAt };
     const hasNoteRows = currentNoteRows.has(payment.id);
     // #5561 (`INV-PAY-179`): a bank transfer's lowered total may leave it above its booking; that alert is written with it, below.
-    const lowersBankTransfer = lowersBankTransferRefundedTotal(payment, decided);
-    if (!hasNoteRows && !decided.unprovenUnrefund && !lowersBankTransfer) {
+    // Never for the payment's own refund or account-credit note: that money was given back, and a void of it is followed up on its own (`INV-ADDPAY-042`).
+    const mayLeaveExcess = !hasNoteRows && lowersBankTransferRefundedTotal(payment, decided);
+    if (!hasNoteRows && !decided.unprovenUnrefund && !mayLeaveExcess) {
       if (Object.keys(updates).length === 0) return "unchanged";
       return (await prisma.payment.updateMany({ where: asRead, data: updates })).count === 1 ? "updated" : "lost";
     }
@@ -347,7 +348,7 @@ async function repairRefundedPaymentsDeciding(input: RefundedPaymentRepairInput,
       if (hasNoteRows && (await noteStoppedCounting(tx))) return "recount" as const;
       if (Object.keys(updates).length === 0) return (await tx.payment.findFirst({ where: asRead, select: { id: true } })) ? ("unchanged" as const) : ("lost" as const);
       if ((await tx.payment.updateMany({ where: asRead, data: updates })).count !== 1) return "lost" as const;
-      await recordUncountedNoteExcess(tx, { payment, decided, creditNoteId: input.creditNoteId });
+      if (mayLeaveExcess) await recordUncountedNoteExcess(tx, { payment, decided, creditNoteId: input.creditNoteId });
       return "updated" as const;
     }, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);
   };

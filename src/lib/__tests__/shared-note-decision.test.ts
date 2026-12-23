@@ -36,13 +36,16 @@ const db = vi.hoisted(() => {
       return { count: hit.length };
     },
   });
-  return Object.assign(state, {
-    prisma: { xeroObjectLink: table(() => state.links), payment: table(() => state.payments), bookingModification: table(() => state.edits) },
-  });
+  const prisma = { xeroObjectLink: table(() => state.links), payment: table(() => state.payments), bookingModification: table(() => state.edits) };
+  // #5561: a bank transfer's lowered total is written under its Payment row; the store is the transaction's client too.
+  const tx = { ...prisma, $executeRaw: async () => 1 };
+  return Object.assign(state, { prisma: { ...prisma, $transaction: async (run: (client: typeof tx) => Promise<unknown>) => run(tx) } });
 });
 
 vi.mock("@/lib/prisma", () => ({ prisma: db.prisma }));
 vi.mock("@/lib/logger", () => ({ default: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
+// #5561: what a lowered total leaves above its booking is pinned in `uncounted-note-excess.test.ts`.
+vi.mock("@/lib/xero-inbound/uncounted-note-excess", async (importOriginal) => ({ ...((await importOriginal()) as object), recordUncountedNoteExcess: async () => undefined }));
 vi.mock("@/lib/club-format-settings", async () => {
   const { CLUB_FORMAT_TEST } = await import("./support/club-format-fixture");
   return { getClubFormat: vi.fn(async () => CLUB_FORMAT_TEST) };
