@@ -26,9 +26,9 @@ export async function kickQueuedXeroOperation(queued: { queueOperationId: string
  * worth as due. The booking-changed email has already asked for what is due
  * after the credit, and is the only ask.
  *
- * A create already waiting is reused, and takes the edit's instruction while
- * no worker has claimed it; so does a failed one an officer may yet Retry
- * (#5552, `markBookingInvoiceCreatesAskedByEdit`).
+ * A create already waiting or running is reused, and takes the edit's
+ * instruction; so does a failed one an officer may yet Retry (#5552, #5603,
+ * `markBookingInvoiceCreatesAskedByEdit`).
  *
  * The allocation is queued only behind an invoice operation: the one just
  * queued, or one already waiting. A refused enqueue - a linked or externally

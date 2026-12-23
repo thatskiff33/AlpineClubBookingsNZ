@@ -573,13 +573,9 @@ export async function enqueueXeroBookingInvoiceOperation(
       operationType: "CREATE",
       localModel: "Payment",
       localId: booking.payment.id,
-      status: {
-        in: ["PENDING", "RUNNING"],
-      },
+      status: { in: ["PENDING", "RUNNING"] },
     },
-    orderBy: {
-      createdAt: "desc",
-    },
+    orderBy: { createdAt: "desc" },
   });
 
   await markBookingInvoiceCreatesAskedByEdit(bookingId, booking.payment.id, existingQueuedOperation, options.invoiceEmailDelivery);
@@ -611,6 +607,8 @@ export async function enqueueXeroBookingInvoiceOperation(
       })),
     createdByMemberId: options?.createdByMemberId ?? null,
   });
+  // #5603: an insert that lost to another caller's create, or an officer's Retry, is given that row, unmarked.
+  await markBookingInvoiceCreatesAskedByEdit(bookingId, booking.payment.id, queuedOperation, options.invoiceEmailDelivery);
 
   return {
     queueOperationId: queuedOperation.id,

@@ -41,10 +41,8 @@ import {
   resolveXeroInvoiceEmailPolicy,
   sendXeroInvoiceEmail,
 } from "@/lib/xero-invoice-email";
-import {
-  readXeroInvoiceEmailInstruction,
-  xeroInvoiceEmailIsAskedByEdit, xeroInvoiceEmailIsWithheldAtCreation,
-} from "@/lib/xero-invoice-email-instruction";
+import { bookingEditAskedForInvoice } from "@/lib/xero-booking-invoice-asked-by-edit";
+import { readXeroInvoiceEmailInstruction, xeroInvoiceEmailIsWithheldAtCreation } from "@/lib/xero-invoice-email-instruction";
 import {
   getAccountMapping,
   getHutFeeItemCodeMap,
@@ -863,8 +861,8 @@ export async function createXeroInvoiceForBooking(
       it from Xero yourself", because the switch may be on.
     */
     let invoiceEmailFailureCause: XeroInvoiceEmailFailureCause | null = null;
-    const shouldEmailInvoice = // #5288: not where the edit that raised it asked the member, net of credit, itself
-      booking.payment.source === PaymentSource.INTERNET_BANKING && !xeroInvoiceEmailIsAskedByEdit(queuedInvoiceEmailInstruction);
+    const shouldEmailInvoice = // #5288, #5603: not where a booking edit, before or during this run, asked the member, net of credit, itself
+      booking.payment.source === PaymentSource.INTERNET_BANKING && !(await bookingEditAskedForInvoice(operationId, queuedInvoiceEmailInstruction));
 
     // #2258 (owner decision D10): the per-booking "No emails" switch withholds
     // EVERYTHING for the booking, including the invoice email XERO sends on our

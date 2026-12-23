@@ -750,15 +750,61 @@ describe("enqueueXeroBookingInvoiceOperation", () => {
       },
     );
 
-    it.each([
-      { case: "a create withheld at creation", status: "PENDING", recorded: "WITHHELD_AT_CREATION" },
-      { case: "a create already running", status: "RUNNING", recorded: null },
-    ] as const)("leaves the waiting create as it is for $case", async ({ status, recorded }) => {
-      waitingCreate(status, recorded);
+    it.each(["PENDING", "RUNNING"])("leaves a %s create withheld at creation as it is", async (status) => {
+      waitingCreate(status, "WITHHELD_AT_CREATION");
 
       await expect(
         enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: "ASKED_BY_EDIT" }),
       ).resolves.toMatchObject({ queueOperationId: "op_waiting" });
+
+      expect(waitingCreateMarkings()).toEqual([]);
+    });
+
+    // #5603: one statement over every status the create can still run from, so
+    // it cannot miss a run that fails, or gives the row back, meanwhile.
+    const runningCreateMarking = {
+      where: {
+        id: "op_waiting",
+        status: { in: ["PENDING", "RUNNING", "FAILED"] },
+        OR: failedCreatesMarking.where.OR,
+      },
+      data: { invoiceEmailDelivery: "ASKED_BY_EDIT" },
+    };
+
+    it.each([null, "SEND", "unrecognised"])("marks a running create recorded %s ASKED_BY_EDIT (#5603)", async (recorded) => {
+      waitingCreate("RUNNING", recorded);
+
+      await expect(
+        enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: "ASKED_BY_EDIT" }),
+      ).resolves.toMatchObject({ queueOperationId: "op_waiting" });
+
+      expect(waitingCreateMarkings()).toEqual([[runningCreateMarking]]);
+    });
+
+    it("marks a create a worker claimed after it was read waiting (#5603)", async () => {
+      waitingCreate("PENDING", null);
+      mocks.updateManyOperation.mockImplementation(async (args: { where: { status: unknown } }) => ({ count: args.where.status === "PENDING" ? 0 : 1 }));
+
+      await enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: "ASKED_BY_EDIT" });
+
+      expect(waitingCreateMarkings()).toHaveLength(2);
+      expect(waitingCreateMarkings()[1]).toEqual([runningCreateMarking]);
+    });
+
+    it("marks another caller's create when its insert won the race (#5603)", async () => {
+      // `startXeroSyncOperation` answers the winner's row, without the edit's instruction.
+      mocks.startXeroSyncOperation.mockResolvedValue({ id: "op_waiting", status: "RUNNING", invoiceEmailDelivery: null });
+      mocks.updateManyOperation.mockResolvedValue({ count: 1 });
+
+      await enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: "ASKED_BY_EDIT" });
+
+      expect(waitingCreateMarkings()).toEqual([[runningCreateMarking]]);
+    });
+
+    it("marks nothing on the edit's own fresh create, which carries the instruction already", async () => {
+      mocks.startXeroSyncOperation.mockResolvedValue({ id: "op_waiting", status: "PENDING", invoiceEmailDelivery: "ASKED_BY_EDIT" });
+
+      await enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: "ASKED_BY_EDIT" });
 
       expect(waitingCreateMarkings()).toEqual([]);
     });

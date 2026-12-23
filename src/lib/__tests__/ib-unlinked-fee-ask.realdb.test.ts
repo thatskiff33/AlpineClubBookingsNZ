@@ -39,7 +39,7 @@ import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
 import { memberMoneyTestContext } from "@/lib/__tests__/support/member-money-fixtures";
-import { fakeXero, type SentDocument } from "@/lib/__tests__/support/xero-queued-request-fixtures";
+import { fakeXero, runOutboxRow, type SentDocument } from "@/lib/__tests__/support/xero-queued-request-fixtures";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -283,26 +283,64 @@ async function createFailedBeforeTheEdit(): Promise<string> {
 }
 
 /**
- * An officer's Retry of a primary-invoice create (`retryXeroSyncOperation`)
- * against a fake Xero, on an installation cleared to send invoice emails: what
- * Xero was sent, and how many invoice emails it was asked for. No provider is
- * called.
+ * A fake Xero on an installation cleared to send invoice emails, for `run`:
+ * what Xero was sent, and how many invoice emails it was asked for. No provider
+ * is called. `duringCreate`, when given, happens once, as the worker's
+ * `createInvoices` is in flight; throw there and that call fails.
  */
-async function officerRetry(operationId: string): Promise<{ sent: SentDocument[]; invoiceEmails: number }> {
+async function withFakeXero(run: () => Promise<unknown>, duringCreate?: () => Promise<void>): Promise<{ sent: SentDocument[]; invoiceEmails: number }> {
   const sent: SentDocument[] = [];
   const invoiceEmail = await import("@/lib/xero-invoice-email");
-  const { retryXeroSyncOperation } = await import("@/lib/xero-operation-retry");
+  const apiClient = await import("@/lib/xero-api-client");
   const restoreXero = await fakeXero("race-5288-", sent, new Map());
+  let inFlight = duringCreate;
+  vi.mocked(apiClient.callXeroApi).mockImplementation((async (call: () => unknown, options?: { operation?: string }) => {
+    if (inFlight && options?.operation === "createInvoices") {
+      const happens = inFlight;
+      inFlight = undefined;
+      await happens();
+    }
+    return call();
+  }) as never);
   const policy = vi.spyOn(invoiceEmail, "resolveXeroInvoiceEmailPolicy").mockResolvedValue({ kind: "allow", clearance: {} } as never);
   const email = vi.spyOn(invoiceEmail, "sendXeroInvoiceEmail").mockResolvedValue({ body: { emailed: true } } as never);
   try {
-    await retryXeroSyncOperation(operationId, CLUB_FORMAT_TEST, { createdByMemberId: OFFICER_ID });
+    await run();
     await drainXeroWork();
     return { sent, invoiceEmails: email.mock.calls.length };
   } finally {
     for (const spy of [policy, email]) spy.mockRestore();
     restoreXero();
   }
+}
+
+/** An officer's Retry of a primary-invoice create (`retryXeroSyncOperation`). */
+async function officerRetry(operationId: string): Promise<{ sent: SentDocument[]; invoiceEmails: number }> {
+  const { retryXeroSyncOperation } = await import("@/lib/xero-operation-retry");
+  return withFakeXero(() => retryXeroSyncOperation(operationId, CLUB_FORMAT_TEST, { createdByMemberId: OFFICER_ID }));
+}
+
+/**
+ * #5603: the outbox worker claims a create queued before the edit, with no
+ * instruction, and the booking is edited while its `createInvoices` is in
+ * flight; `failing` then fails that call. The real claim, edit and outcome
+ * writers throughout.
+ */
+async function editWhileTheCreateRuns({ failing }: { failing: boolean }) {
+  const queued = await outbox.enqueueXeroBookingInvoiceOperation(BOOKING_ID, { invoiceEmailDelivery: null });
+  const id = queued.queueOperationId!;
+  let statusAtEdit: string | undefined;
+  const run = await withFakeXero(
+    () => runOutboxRow(prisma, id, "race-5288-"),
+    async () => {
+      statusAtEdit = (await primaryInvoiceOps()).find((create) => create.id === id)?.status;
+      await moveByDates();
+      await drainXeroWork();
+      if (failing) throw new Error("race-5288: Xero refused the invoice");
+    },
+  );
+  expect(statusAtEdit).toBe("RUNNING");
+  return { id, run };
 }
 
 /**
@@ -573,17 +611,67 @@ async function expectFeeAskedOnNewPrimaryInvoice(): Promise<void> {
     expect(await expectEmailAsksInvoiceDue()).toBe(FEE_CENTS);
   }, 60_000);
 
-  it("MUTATION: a create a worker claimed before the edit is left as it was", async () => {
-    const before = await outbox.enqueueXeroBookingInvoiceOperation(BOOKING_ID, { invoiceEmailDelivery: null });
-    await prisma.xeroSyncOperation.update({ where: { id: before.queueOperationId! }, data: { status: "RUNNING" } });
+  it("a create running at the edit, that then fails, is raised unemailed on an officer's Retry (#5603)", async () => {
+    const { id, run } = await editWhileTheCreateRuns({ failing: true });
+
+    // The run failed before Xero held an invoice, and its row kept the edit's instruction.
+    expect(run).toEqual({ sent: [], invoiceEmails: 0 });
+    const asked = { id, invoiceEmailDelivery: "ASKED_BY_EDIT" };
+    expect(await primaryInvoiceOps()).toEqual([{ ...asked, status: "FAILED" }]);
+    expect(await allocationOps()).toEqual([{ status: "PENDING" }]);
+    // The member is asked for the net: the fee, the applied credit covering the nights.
+    expect(await expectEmailAsksInvoiceDue()).toBe(FEE_CENTS);
+
+    // Raised at the booking's whole worth, the credit not yet allocated: Xero is not asked to email it.
+    expect(await officerRetry(id)).toEqual({ sent: [{ operation: "createInvoices", cents: PRICE_CENTS + FEE_CENTS }], invoiceEmails: 0 });
+    expect(await primaryInvoiceOps()).toEqual([{ ...asked, status: "SUCCEEDED" }]);
+    expect(await emailAskedCents()).toBe(FEE_CENTS);
+  }, 60_000);
+
+  it("a create running at the edit, that then succeeds, does not have Xero email it (#5603)", async () => {
+    const { id, run } = await editWhileTheCreateRuns({ failing: false });
+
+    // Built before the edit, so without its fee, which the link save bills after.
+    expect(run).toEqual({ sent: [{ operation: "createInvoices", cents: PRICE_CENTS }], invoiceEmails: 0 });
+    expect(await primaryInvoiceOps()).toEqual([{ id, status: "SUCCEEDED", invoiceEmailDelivery: "ASKED_BY_EDIT" }]);
+    expect(await emailAskedCents()).toBe(FEE_CENTS);
+  }, 60_000);
+
+  it("a running create whose failure is being written as the edit marks it is still marked (#5603)", async () => {
+    const queued = await outbox.enqueueXeroBookingInvoiceOperation(BOOKING_ID, { invoiceEmailDelivery: null });
+    const id = queued.queueOperationId!;
+    const startedAt = new Date();
+    await prisma.xeroSyncOperation.update({ where: { id }, data: { status: "RUNNING", startedAt } });
+
+    // The failure write holds the row, uncommitted, until the edit's marking waits on it.
+    let edit: Promise<unknown> | undefined;
+    await prisma.$transaction(async (tx) => {
+      await tx.xeroSyncOperation.updateMany({ where: { id, status: "RUNNING" }, data: { status: "FAILED" } });
+      edit = moveByDates().then(drainXeroWork);
+      const started = process.hrtime.bigint();
+      for (;;) {
+        const [{ waiting }] = await prisma.$queryRaw<Array<{ waiting: bigint }>>`
+          SELECT count(*) AS waiting FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'UPDATE%XeroSyncOperation%'`;
+        if (waiting > 0n) break;
+        if (realElapsedMs(started) > 10_000) throw new Error("the edit's marking never waited on the failure write");
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+    }, { timeout: 30_000 });
+    await edit;
+
+    expect((await primaryInvoiceOps()).find((create) => create.id === id)).toEqual({ id, status: "FAILED", invoiceEmailDelivery: "ASKED_BY_EDIT" });
+  }, 60_000);
+
+  it("a running create withheld at creation keeps the officer's choice (#5603)", async () => {
+    const queued = await outbox.enqueueXeroBookingInvoiceOperation(BOOKING_ID, { invoiceEmailDelivery: "WITHHELD_AT_CREATION" });
+    const id = queued.queueOperationId!;
+    await prisma.xeroSyncOperation.update({ where: { id }, data: { status: "RUNNING", startedAt: new Date() } });
 
     await moveByDates();
     await drainXeroWork();
 
-    // Its run has read its instruction already: rewriting the row would only
-    // misrecord what that run did.
-    expect(await primaryInvoiceOps()).toEqual([{ id: before.queueOperationId, status: "RUNNING", invoiceEmailDelivery: null }]);
-    expect(await allocationOps()).toEqual([{ status: "PENDING" }]);
+    expect(await primaryInvoiceOps()).toEqual([{ id, status: "RUNNING", invoiceEmailDelivery: "WITHHELD_AT_CREATION" }]);
   }, 60_000);
 
   it("a create that failed before the edit is raised unemailed on an officer's Retry (#5552)", async () => {
