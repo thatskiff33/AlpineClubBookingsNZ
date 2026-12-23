@@ -34,6 +34,16 @@ export const ADMIN_FULL_ADMIN_ONLY_ACTION_REASON =
   "This change needs Full Admin access, which your admin role does not have.";
 
 /**
+ * What a Full-Admin-only write shows when the server refuses it with the bare
+ * "Forbidden": a tab opened while this admin was a Full Admin, whose Full Admin
+ * was removed since. The shared save reason names an area's edit level, the
+ * wrong permission for these writes (#5347).
+ */
+export const ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE =
+  `Nothing was saved. ${ADMIN_FULL_ADMIN_ONLY_ACTION_REASON} ` +
+  "Refresh the page to see the latest permissions.";
+
+/**
  * Tri-state admin edit-access gate (#2065).
  *
  * Returns:

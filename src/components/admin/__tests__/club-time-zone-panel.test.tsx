@@ -637,6 +637,7 @@ describe("ClubTimeZonePanel", () => {
       init?.method === "PUT"
         ? {
             ok: false,
+            status: 422,
             json: async () => ({ error: "Nope, not a real timezone." }),
           }
         : respondWith(SERVER_STATE),

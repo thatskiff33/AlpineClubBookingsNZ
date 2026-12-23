@@ -178,22 +178,6 @@ export const pending: Record<string, readonly string[]> = {
   "src/components/admin/xero-record-activity-panel.tsx": [
     "generic: apiRefusalFromResponse(res, LOAD_FALLBACK)",
   ],
-  // Website and content
-  "src/components/admin/analytics-integration-card.tsx": [
-    "raw: String((payload as { error: unknown; }).error)",
-  ],
-  "src/components/admin/club-contact-panel.tsx": [
-    "status: response.status === 403",
-  ],
-  "src/components/admin/club-format-panel.tsx": [
-    "status: response.status === 403",
-  ],
-  "src/components/admin/club-posts/club-posts-admin.tsx": [
-    "raw: payload?.error ?? \"That change could not be saved.\"",
-  ],
-  "src/components/admin/club-time-zone-panel.tsx": [
-    "raw: payload?.error ?? \"Could not save the club time zone.\"",
-  ],
   // Messages
   "src/app/(admin)/admin/messages/communications/page.tsx": [
     "generic: apiErrorMessageFromResponse(res, \"Failed to send. Please try again.\")",
