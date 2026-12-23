@@ -321,8 +321,9 @@ member is told the club will arrange their refund.
    group organiser's repayment, cannot be dismissed or changed here: take it
    to the treasurer to correct the booking's figures. An edit review paid by
    hand: lower the amount to what is left and complete it again. Since #5997 a
-   late capture's hand-back is held to the same rule: take a refused one to
-   the treasurer.
+   late capture's hand-back is held to the same rule. Its Dismiss asks no
+   reason: dismiss it if that card refund already pays the member this money;
+   if not, check both with the treasurer.
 
 **The same task for a booking change (#3827).** When a member or an officer
 changes a booking that was paid by internet banking or in cash, and the change

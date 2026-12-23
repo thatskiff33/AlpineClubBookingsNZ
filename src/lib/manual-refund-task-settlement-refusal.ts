@@ -32,14 +32,17 @@ const HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND =
  * would record. As with the credit above, the refund sending leaves the room the same, so it is never a wait; each
  * names the way out its task has (review F2, F3). An edit review lowers its amount, as the credit above does. A
  * hand-back whose Dismiss offers "raised in error" is dismissed so if that card refund already pays the money back.
- * Any other (an edit's refund once its booking is cancelled, a group organiser's) goes to the treasurer: its amount is
- * fixed and its Dismiss refused or offers no such reason.
+ * A late capture's hand-back (#2700), whose Dismiss asks no reason, is dismissed if that card refund already pays it
+ * (#5997 review F1). Any other (an edit's refund once its booking is cancelled, a group organiser's) goes to the
+ * treasurer: its amount is fixed and its Dismiss refused or offers no such reason.
  */
 export const HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES = {
   "lower-the-amount":
     "That is more than this payment has left once its other open card refund is paid back to the card. Lower the amount to what is left and complete this task again.",
   "dismiss-as-raised-in-error":
     `${HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND} If that card refund already pays the member this money, dismiss this task as raised in error; if not, check both with the treasurer.`,
+  dismiss:
+    `${HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND} If that card refund already pays the member this money, dismiss this task; if not, check both with the treasurer.`,
   treasurer:
     `${HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND} Take this task and that card refund to the treasurer: the booking's figures need correcting before this task can be closed.`,
 } as const;

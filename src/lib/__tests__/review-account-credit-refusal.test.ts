@@ -72,6 +72,7 @@ describe("an edit review's account credit refused for want of headroom", () => {
     expect(refused("lower-the-amount")).toMatchObject({ status: 409, message: expect.stringContaining("Lower the amount to what is left and complete this task again") });
     expect(refused("dismiss-as-raised-in-error")).toMatchObject({ status: 409, message: expect.stringContaining("dismiss this task as raised in error") });
     expect(refused("treasurer")).toMatchObject({ status: 409, message: expect.stringContaining("to the treasurer") });
+    expect(refused("dismiss")).toMatchObject({ status: 409, message: expect.stringContaining("dismiss this task; if not") }); // #5997 review F1
     expect(refused()).toMatchObject({ message: HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES.treasurer });
     // Review (money lens): the other refund sending never frees room, so no refusal is a wait.
     expect(REVIEW_CREDIT_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE).toContain("Lower the credit");

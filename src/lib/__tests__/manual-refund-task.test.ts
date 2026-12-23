@@ -5887,6 +5887,19 @@ describe("#3639 - a #2700 hand-back asks what already happened to its capture", 
     expect(mocks.lockPaymentForRefundedTotal.mock.invocationCallOrder[0]).toBeLessThan(mocks.manualRefundTaskUpdateMany.mock.invocationCallOrder[0]!);
   });
 
+  // #5997 review F1: refused for the cash an open card refund row owes, it names the way out this task has. Its Dismiss
+  // asks no reason (it is not a journal hand-back), so it is told to dismiss, never sent to the treasurer to close it.
+  // MUTATION: drop the `isLateCaptureHandBackTask(task) ? "dismiss"` arm and this reads the treasurer's sentence.
+  it("refused for an open card refund row's cash, it is told to dismiss if that refund already pays it", async () => {
+    armHandBack({ refundedAmountCents: 0 });
+    vi.mocked(readHandBackAllocationHeldBack).mockResolvedValueOnce({ superseded: { byTransaction: new Map(), totalCents: 0 }, byTransaction: new Map([["txn-card", 5_000]]), owedHeldCents: 5_000 });
+    mocks.applyLocalRefundAllocation.mockRejectedValueOnce(new Error("Refund amount exceeds captured payments"));
+
+    await expect(complete()).rejects.toMatchObject({ status: 409, message: HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES.dismiss });
+    expect(HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES.dismiss).toContain("If that card refund already pays the member this money, dismiss this task; if not, check both with the treasurer.");
+    expect(mocks.recordBookingEvent).not.toHaveBeenCalled();
+  });
+
   it("refuses, before the claim, a capture Stripe already refunded - the task stays OPEN", async () => {
     // Refunded in the Stripe dashboard. The primary payment still has room, so
     // without this check the hand-back would land on IT and count twice.
