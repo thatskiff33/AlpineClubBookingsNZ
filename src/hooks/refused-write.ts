@@ -1,4 +1,4 @@
-import { readApiErrorBody } from "@/lib/api-error-message";
+import { ApiRefusalError, readApiErrorBody } from "@/lib/api-error-message";
 import { saveRefusalSentence } from "@/hooks/use-section-edit-state";
 
 /**
@@ -22,4 +22,17 @@ export function refusedWriteFromBody(
 /** Reads a refused write's reply once, as the shared readers do (ALP-749). */
 export async function refusedWrite(response: Response, fallback: string): Promise<RefusedWrite> {
   return refusedWriteFromBody(response.status, await readApiErrorBody(response), fallback);
+}
+
+/**
+ * A refused write as the error a screen throws into its own catch, which shows
+ * `refusalMessageOr(error, fallback)`. A 403 first hands its sentence to
+ * `onForbidden`, the screen's standing forbidden notice.
+ */
+export function refusalError(
+  refused: RefusedWrite,
+  onForbidden: (message: string) => void,
+): ApiRefusalError {
+  if (refused.forbidden) onForbidden(refused.message);
+  return new ApiRefusalError(refused.message);
 }

@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { ApiRefusalError, refusalMessageOr, readApiObjectOrEmpty } from "@/lib/api-error-message";
-import { refusedWrite, refusedWriteFromBody } from "@/hooks/refused-write";
+import { refusalMessageOr, readApiObjectOrEmpty } from "@/lib/api-error-message";
+import { refusalError, refusedWrite, refusedWriteFromBody } from "@/hooks/refused-write";
 import {
   FolderOpen,
   Folder,
@@ -166,8 +166,7 @@ export function ImageManagerClient() {
         // is worded like every other refused write (#5347).
         if (!res.ok || !data.results) {
           const refused = refusedWriteFromBody(res.status, data, "Upload failed");
-          if (refused.forbidden) setForbidden(refused.message);
-          throw new ApiRefusalError(refused.message);
+          throw refusalError(refused, setForbidden);
         }
         const failed = data.results.filter((r) => !r.ok);
         const succeeded = data.results.filter((r) => r.ok);
@@ -264,9 +263,7 @@ export function ImageManagerClient() {
           }),
         });
         if (!res.ok) {
-          const refused = await refusedWrite(res, fallback);
-          if (refused.forbidden) setForbidden(refused.message);
-          throw new ApiRefusalError(refused.message);
+          throw refusalError(await refusedWrite(res, fallback), setForbidden);
         }
         toast.success("Directory created");
         await loadDirectories();
@@ -282,9 +279,7 @@ export function ImageManagerClient() {
           }),
         });
         if (!res.ok) {
-          const refused = await refusedWrite(res, fallback);
-          if (refused.forbidden) setForbidden(refused.message);
-          throw new ApiRefusalError(refused.message);
+          throw refusalError(await refusedWrite(res, fallback), setForbidden);
         }
         toast.success("Directory renamed");
         // If the renamed dir was selected, update selection
@@ -304,9 +299,7 @@ export function ImageManagerClient() {
           body: JSON.stringify({ path: dialog.path }),
         });
         if (!res.ok) {
-          const refused = await refusedWrite(res, fallback);
-          if (refused.forbidden) setForbidden(refused.message);
-          throw new ApiRefusalError(refused.message);
+          throw refusalError(await refusedWrite(res, fallback), setForbidden);
         }
         toast.success("Directory deleted");
         if (
@@ -325,9 +318,7 @@ export function ImageManagerClient() {
           body: JSON.stringify({ dir: dialog.dir, filename: dialog.filename }),
         });
         if (!res.ok) {
-          const refused = await refusedWrite(res, fallback);
-          if (refused.forbidden) setForbidden(refused.message);
-          throw new ApiRefusalError(refused.message);
+          throw refusalError(await refusedWrite(res, fallback), setForbidden);
         }
         toast.success("Image deleted");
         await loadImages(selectedDir);

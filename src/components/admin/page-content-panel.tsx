@@ -88,29 +88,9 @@ import {
 import { useClubTime } from "@/components/club-time-provider";
 import { ApiRefusalError, refusalMessageOr } from "@/lib/api-error-message";
 import { refusedWriteFromBody } from "@/hooks/refused-write";
+import { PAGES_VIEW_FORBIDDEN_REASON, pageWriteError } from "@/components/admin/page-content-refusals";
 import { loadRefusalFromBody } from "@/hooks/use-section-edit-state";
 
-
-// Shown for a bare 403 on the page list's load, in place of the raw word
-// "Forbidden" (#5347). The route reads at content view.
-const PAGES_VIEW_FORBIDDEN_REASON =
-  "Your admin role cannot view the editable pages. Content view access is required. Refresh the page to see the latest permissions.";
-
-/**
- * A refused page write's sentence (the toast), and the sentence for the
- * standing forbidden notice, or null when the refusal is not a permission one.
- * The page-content routes' custom forbiddenResponse replies 401
- * ("Unauthorized") on permission denial, so a 401 raises the notice too, with
- * the shared reason as for a bare 403: only authenticated admins can reach this
- * panel.
- */
-function pageWriteRefusal(response: Response, body: unknown, fallback: string) {
-  const refused = refusedWriteFromBody(response.status, body, fallback);
-  if (response.status === 401) {
-    return { message: refused.message, notice: refusedWriteFromBody(403, null, fallback).message };
-  }
-  return { message: refused.message, notice: refused.forbidden ? refused.message : null };
-}
 
 function stripHtml(html: string): string {
   return html
@@ -1649,9 +1629,7 @@ export function PageContentPanel() {
       });
       const body = await response.json().catch(() => null);
       if (!response.ok) {
-        const refused = pageWriteRefusal(response, body, "Failed to update page visibility");
-        if (refused.notice) setForbidden(refused.notice);
-        throw new ApiRefusalError(refused.message);
+        throw pageWriteError(response, body, "Failed to update page visibility", setForbidden);
       }
       setPages((current) =>
         current.map((item) =>
@@ -1836,9 +1814,7 @@ export function PageContentPanel() {
       });
       const body = await response.json().catch(() => null);
       if (!response.ok) {
-        const refused = pageWriteRefusal(response, body, "Failed to delete page");
-        if (refused.notice) setForbidden(refused.notice);
-        throw new ApiRefusalError(refused.message);
+        throw pageWriteError(response, body, "Failed to delete page", setForbidden);
       }
 
       setPages((current) => current.filter((item) => item.id !== page.id));
@@ -1954,9 +1930,7 @@ export function PageContentPanel() {
 
       const body = await response.json().catch(() => null);
       if (!response.ok) {
-        const refused = pageWriteRefusal(response, body, "Failed to save page content");
-        if (refused.notice) setForbidden(refused.notice);
-        throw new ApiRefusalError(refused.message);
+        throw pageWriteError(response, body, "Failed to save page content", setForbidden);
       }
 
       setPages((current) =>
@@ -2024,9 +1998,7 @@ export function PageContentPanel() {
 
       const body = await response.json().catch(() => null);
       if (!response.ok) {
-        const refused = pageWriteRefusal(response, body, "Failed to create page");
-        if (refused.notice) setForbidden(refused.notice);
-        throw new ApiRefusalError(refused.message);
+        throw pageWriteError(response, body, "Failed to create page", setForbidden);
       }
 
       const createdPage = body.page as EditablePageRecord;

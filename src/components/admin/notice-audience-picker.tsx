@@ -16,7 +16,8 @@ import { loadRefusalFromResponse } from "@/hooks/use-section-edit-state";
 
 // Shown for a bare 403 on the lodge list, in place of the raw word "Forbidden"
 // (#5347). The route admits any admin, so the sentence names no permission.
-const LODGE_AUDIENCES_VIEW_FORBIDDEN_REASON =
+const LODGES_FALLBACK = "Failed to load lodge audiences.";
+const LODGES_VIEW_FORBIDDEN =
   "Your admin role cannot view lodge audiences. Refresh the page to see the latest permissions.";
 
 // Audience input union sent to the notices API. Mirrors NoticeAudienceInput in
@@ -151,11 +152,7 @@ export function NoticeAudiencePicker({
           if (!cancelled) setLodges(data.lodges ?? []);
         } else if (!cancelled) {
           setLodges([]);
-          const refusal = await loadRefusalFromResponse(
-            lodgesRes,
-            "Failed to load lodge audiences.",
-            LODGE_AUDIENCES_VIEW_FORBIDDEN_REASON,
-          );
+          const refusal = await loadRefusalFromResponse(lodgesRes, LODGES_FALLBACK, LODGES_VIEW_FORBIDDEN);
           if (!cancelled) setLodgeListError(refusal.message);
         }
         if (rolesRes.ok) {

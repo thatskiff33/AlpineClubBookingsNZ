@@ -16,9 +16,10 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { FocusedActionError } from "@/components/focused-action-error";
-import { ApiRefusalError, refusalMessageOr } from "@/lib/api-error-message";
-import { refusedWrite } from "@/hooks/refused-write";
+import { refusalMessageOr } from "@/lib/api-error-message";
+import { refusalError, refusedWrite } from "@/hooks/refused-write";
 import { loadRefusalFromResponse } from "@/hooks/use-section-edit-state";
+import { EXPORT_VIEW_FORBIDDEN_REASON, LOAD_VIEW_FORBIDDEN_REASON } from "./mountain-conditions-refusals";
 import {
   Card,
   CardContent,
@@ -72,12 +73,6 @@ const VISIBILITY_FALLBACK = "Failed to save section visibility";
 const CONFIG_FALLBACK = "Failed to save source configuration";
 const IMPORT_FALLBACK = "Failed to import selectors";
 const PREVIEW_FALLBACK = "Preview failed";
-// Shown for a bare 403 on a read, in place of the raw word "Forbidden" (#5347).
-// The route reads at content view.
-const LOAD_VIEW_FORBIDDEN_REASON =
-  "Your admin role cannot view the mountain conditions. Content view access is required. Refresh the page to see the latest permissions.";
-const EXPORT_VIEW_FORBIDDEN_REASON =
-  "Your admin role cannot export the mountain conditions configuration. Content view access is required. Refresh the page to see the latest permissions.";
 
 const VISIBILITY_SECTIONS: {
   key: keyof WhakapapaSectionVisibility;
@@ -229,9 +224,7 @@ export function MountainConditionsPanel() {
         body: JSON.stringify({ rawJson }),
       });
       if (!response.ok) {
-        const refused = await refusedWrite(response, SAVE_FALLBACK);
-        if (refused.forbidden) setForbidden(refused.message);
-        throw new ApiRefusalError(refused.message);
+        throw refusalError(await refusedWrite(response, SAVE_FALLBACK), setForbidden);
       }
       const body = (await response.json()) as ApiResponse;
 
@@ -261,9 +254,7 @@ export function MountainConditionsPanel() {
         method: "POST",
       });
       if (!response.ok) {
-        const refused = await refusedWrite(response, REFRESH_FALLBACK);
-        if (refused.forbidden) setForbidden(refused.message);
-        throw new ApiRefusalError(refused.message);
+        throw refusalError(await refusedWrite(response, REFRESH_FALLBACK), setForbidden);
       }
       const body = (await response.json()) as ApiResponse;
 
@@ -295,9 +286,7 @@ export function MountainConditionsPanel() {
         body: JSON.stringify({ visibility }),
       });
       if (!response.ok) {
-        const refused = await refusedWrite(response, VISIBILITY_FALLBACK);
-        if (refused.forbidden) setForbidden(refused.message);
-        throw new ApiRefusalError(refused.message);
+        throw refusalError(await refusedWrite(response, VISIBILITY_FALLBACK), setForbidden);
       }
       const body = (await response.json()) as ApiResponse;
 
@@ -444,9 +433,7 @@ export function MountainConditionsPanel() {
       body: JSON.stringify({ config }),
     });
     if (!response.ok) {
-      const refused = await refusedWrite(response, CONFIG_FALLBACK);
-      if (refused.forbidden) setForbidden(refused.message);
-      throw new ApiRefusalError(refused.message);
+      throw refusalError(await refusedWrite(response, CONFIG_FALLBACK), setForbidden);
     }
     const body = (await response.json()) as ApiResponse;
 
@@ -487,9 +474,7 @@ export function MountainConditionsPanel() {
         body: JSON.stringify({ preview: true, config: buildConfigPayload() }),
       });
       if (!response.ok) {
-        const refused = await refusedWrite(response, PREVIEW_FALLBACK);
-        if (refused.forbidden) setForbidden(refused.message);
-        throw new ApiRefusalError(refused.message);
+        throw refusalError(await refusedWrite(response, PREVIEW_FALLBACK), setForbidden);
       }
       const body = (await response.json()) as PreviewResponse;
 
