@@ -48,7 +48,7 @@ function serve(state: State) {
     "fetch",
     vi.fn(async () => {
       if (state === "loading") return new Promise<Response>(() => {});
-      if (state === "failed") return Response.json({ error: "down" }, { status: 500 });
+      if (state === "failed") return Response.json({ error: "down" }, { status: 409 });
       return Response.json({
         subscriptionCategories: [
           category("cat-individual", "Individual", 1),
