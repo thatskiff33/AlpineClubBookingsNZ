@@ -12,8 +12,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { FieldHint, describedByFieldHint, useFieldHint } from "@/components/ui/field-hint";
 import { FocusedActionError } from "@/components/focused-action-error";
 import { refusedWrite } from "@/hooks/refused-write";
-import { loadRefusalFromResponse } from "@/hooks/use-section-edit-state";
-import { HUT_FEES_VIEW_FORBIDDEN } from "./hut-fees-refusals";
+import { hutFeesForbiddenNotice } from "./hut-fees-refusals";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
@@ -332,10 +331,8 @@ export function HutFeesSection({ canEdit }: { canEdit: boolean }) {
         { signal },
       );
       if (res.status === 403) {
-        const refusal = await loadRefusalFromResponse(res, "Failed to fetch seasons", HUT_FEES_VIEW_FORBIDDEN);
-        // The body read swallows an abort, so a superseded lodge's 403 stops here.
-        if (signal?.aborted) return;
-        setForbiddenNotice(refusal.message);
+        const notice = await hutFeesForbiddenNotice(res, signal);
+        if (notice !== null) setForbiddenNotice(notice);
         setError("");
         return;
       }
