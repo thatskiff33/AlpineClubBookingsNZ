@@ -32,12 +32,14 @@ import {
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
 import type { XeroAccount } from "@/lib/xero-admin-cache";
+import { loadRefusalFromBody, saveErrorMessage, saveRefusalFromBody } from "@/hooks/use-section-edit-state";
+import { readApiObjectOrNull, refusalMessageOr } from "@/lib/api-error-message";
 import {
-  apiErrorMessageFromBody,
-  ApiRefusalError,
-  readApiObjectOrNull,
-  refusalMessageOr,
-} from "@/lib/api-error-message";
+  BACKFILL_FALLBACK,
+  hidesPanel,
+  SAVE_FALLBACK,
+  VIEW_FORBIDDEN,
+} from "@/components/admin/finance-report-mappings-refusals";
 
 const LOAD_FALLBACK = "Failed to load finance mappings";
 const ACCOUNTS_FALLBACK = "Failed to load Xero chart of accounts";
@@ -195,18 +197,7 @@ export function FinanceReportMappingsPanel() {
       // nothing to edit in either state, so the panel goes quiet exactly as it
       // does for a denial rather than showing a red box that names neither
       // cause.
-      if (
-        response.status === 401 ||
-        response.status === 403 ||
-        response.status === 404
-      ) {
-        // Dev breadcrumb: the embedding page hides this panel by matrix, so a
-        // denial here means matrix↔enforcement drift or mid-session revocation.
-        if (process.env.NODE_ENV !== "production") {
-          console.warn(
-            "FinanceReportMappingsPanel: mappings fetch denied; hiding panel (matrix/enforcement drift or revoked session?)",
-          );
-        }
+      if (await hidesPanel(response, "mappings", [401, 404])) {
         setForbidden(true);
         return;
       }
@@ -217,7 +208,9 @@ export function FinanceReportMappingsPanel() {
         | { error?: string }
         | null;
       if (!response.ok || !body || !("categories" in body)) {
-        throw new ApiRefusalError(apiErrorMessageFromBody(body, LOAD_FALLBACK));
+        // A 4xx shows the route's sentence; a 5xx or an unreadable page, the
+        // fallback (#5347). The 403 has already left above.
+        throw loadRefusalFromBody(response.status, body, LOAD_FALLBACK, VIEW_FORBIDDEN);
       }
       setState(toEditorState(body));
     } catch (loadError) {
@@ -237,12 +230,7 @@ export function FinanceReportMappingsPanel() {
       // whole panel quietly. This route returns 500 (not 401/403) when Xero is
       // simply not connected, so the coaError amber note stays the graceful path
       // for a legitimate finance viewer.
-      if (response.status === 401 || response.status === 403) {
-        if (process.env.NODE_ENV !== "production") {
-          console.warn(
-            "FinanceReportMappingsPanel: chart-of-accounts fetch denied; hiding panel (matrix/enforcement drift or revoked session?)",
-          );
-        }
+      if (await hidesPanel(response, "chart-of-accounts", [401])) {
         setForbidden(true);
         return;
       }
@@ -262,7 +250,7 @@ export function FinanceReportMappingsPanel() {
       }
       const body = await readApiObjectOrNull(response);
       if (!response.ok || !Array.isArray(body?.accounts)) {
-        throw new ApiRefusalError(apiErrorMessageFromBody(body, ACCOUNTS_FALLBACK));
+        throw loadRefusalFromBody(response.status, body, ACCOUNTS_FALLBACK, VIEW_FORBIDDEN);
       }
       setAccounts(body.accounts as XeroAccount[]);
     } catch (accountsError) {
@@ -390,8 +378,11 @@ export function FinanceReportMappingsPanel() {
           Array.isArray(body.details)
             ? ` ${body.details.join(" ")}`
             : "";
+        // A worded 403 keeps its sentence, a bare one is the shared reason, a
+        // 4xx shows the route's sentence plus its details, a 5xx the fallback
+        // (#5347).
         throw new Error(
-          `${apiErrorMessageFromBody(body, "Failed to save finance mappings")}${detailText}`,
+          `${saveErrorMessage(saveRefusalFromBody(response.status, body, SAVE_FALLBACK), SAVE_FALLBACK)}${detailText}`,
         );
       }
       setState(toEditorState(body));
@@ -400,7 +391,7 @@ export function FinanceReportMappingsPanel() {
       setError(
         saveError instanceof Error
           ? saveError.message
-          : "Failed to save finance mappings",
+          : SAVE_FALLBACK,
       );
     } finally {
       setSaving(false);
@@ -423,7 +414,9 @@ export function FinanceReportMappingsPanel() {
         | { status?: string; snapshotCount?: number; error?: string }
         | null;
       if (!response.ok) {
-        throw new Error(apiErrorMessageFromBody(body, "Finance backfill failed"));
+        throw new Error(
+          saveErrorMessage(saveRefusalFromBody(response.status, body, BACKFILL_FALLBACK), BACKFILL_FALLBACK),
+        );
       }
       setMessage(
         `Finance backfill ${body?.status ?? "completed"} with ${body?.snapshotCount ?? 0} snapshots.`,
@@ -433,7 +426,7 @@ export function FinanceReportMappingsPanel() {
       setError(
         backfillError instanceof Error
           ? backfillError.message
-          : "Finance backfill failed",
+          : BACKFILL_FALLBACK,
       );
     } finally {
       setBackfilling(false);

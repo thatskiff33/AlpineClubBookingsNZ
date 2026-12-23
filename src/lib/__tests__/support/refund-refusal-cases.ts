@@ -37,3 +37,15 @@ export function contendedRefusalCases(fallback: string): RefusalCase[] {
     ["an unreadable 503 shows the screen's own message", () => reply(503, "<html>Service unavailable</html>"), fallback],
   ];
 }
+
+/**
+ * {@link refusalCases} for a load: a bare or unreadable 403 shows the screen's
+ * own view-forbidden sentence, not the save reason (#5347 step 11d).
+ */
+export function loadRefusalCases(fallback: string, viewForbidden: string): RefusalCase[] {
+  return refusalCases(fallback).map(([name, answer, expected]): RefusalCase =>
+    expected === ADMIN_FORBIDDEN_SAVE_REASON
+      ? [name.replace("the shared reason", "the screen's view-forbidden sentence"), answer, viewForbidden]
+      : [name, answer, expected],
+  );
+}

@@ -17,7 +17,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { apiErrorMessageFromResponse } from "@/lib/api-error-message"
+import { saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state"
 import type { OpeningCreditPreview } from "@/lib/opening-credit-batch"
 import { OPENING_CREDIT_CSV_MAX_CHARS } from "@/lib/opening-credit-csv"
 import { formatCents } from "@/lib/utils"
@@ -76,7 +76,7 @@ export function OpeningCreditImportDialog({
         body: JSON.stringify({ csvText: text }),
       })
       if (!response.ok) {
-        setDialogError(await apiErrorMessageFromResponse(response, "The file could not be previewed"))
+        setDialogError(saveErrorMessage(await saveRefusalFromResponse(response, "The file could not be previewed"), "The file could not be previewed"))
         return
       }
       setPreview((await response.json()) as Preview)
@@ -96,7 +96,7 @@ export function OpeningCreditImportDialog({
         body: JSON.stringify({ csvText, batchKey: preview.batchKey, totalCents: preview.totalCents }),
       })
       if (!response.ok) {
-        setDialogError(await apiErrorMessageFromResponse(response, "The batch could not be posted"))
+        setDialogError(saveErrorMessage(await saveRefusalFromResponse(response, "The batch could not be posted"), "The batch could not be posted"))
         return
       }
       toast.success(`Posted ${preview.matchedCount} opening credits totalling ${formatCents(preview.totalCents, format)}`)

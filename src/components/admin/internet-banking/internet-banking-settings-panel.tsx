@@ -8,6 +8,9 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
+import { refusalError, refusedWrite } from "@/hooks/refused-write";
+import { loadRefusalFromResponse } from "@/hooks/use-section-edit-state";
+import { refusalMessageOr } from "@/lib/api-error-message";
 import {
   AdminForbiddenSaveNotice,
   AdminViewOnlySectionBanner,
@@ -25,6 +28,12 @@ interface ModuleState {
   internetBankingPaymentsEnabled: boolean;
   ready: boolean;
 }
+
+const LOAD_FALLBACK = "Failed to load Internet Banking settings";
+const SAVE_FALLBACK = "Failed to save Internet Banking settings";
+// The settings route needs the Finance area at view level to read.
+const VIEW_FORBIDDEN =
+  "Your admin role cannot view Internet Banking settings. Finance view access is required. Refresh the page to see the latest permissions.";
 
 export function InternetBankingSettingsPanel() {
   const [settings, setSettings] = useState<InternetBankingSettings | null>(null);
@@ -44,18 +53,16 @@ export function InternetBankingSettingsPanel() {
       const response = await fetch("/api/admin/internet-banking-settings", {
         credentials: "same-origin",
       });
-      const responseBody = await response.json().catch(() => null);
       if (!response.ok) {
-        throw new Error(responseBody?.error ?? "Failed to load Internet Banking settings");
+        throw await loadRefusalFromResponse(response, LOAD_FALLBACK, VIEW_FORBIDDEN);
       }
+      const responseBody = await response.json().catch(() => null);
       setSettings(responseBody.settings);
       setModuleState(responseBody.moduleState);
       setHoldPolicySummary(responseBody.holdPolicySummary ?? "");
       setXeroBehaviour(responseBody.xeroBehaviour ?? "");
     } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "Failed to load Internet Banking settings",
-      );
+      toast.error(refusalMessageOr(error, LOAD_FALLBACK));
     } finally {
       setLoading(false);
     }
@@ -80,18 +87,15 @@ export function InternetBankingSettingsPanel() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(settings),
       });
-      const responseBody = await response.json().catch(() => null);
       if (!response.ok) {
-        if (response.status === 403) setForbiddenSave(true);
-        throw new Error(responseBody?.error ?? "Failed to save Internet Banking settings");
+        throw refusalError(await refusedWrite(response, SAVE_FALLBACK), () => setForbiddenSave(true));
       }
+      const responseBody = await response.json().catch(() => null);
       setSettings(responseBody.settings);
       setHoldPolicySummary(responseBody.holdPolicySummary ?? "");
       toast.success("Internet Banking settings saved");
     } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "Failed to save Internet Banking settings",
-      );
+      toast.error(refusalMessageOr(error, SAVE_FALLBACK));
     } finally {
       setSaving(false);
     }
