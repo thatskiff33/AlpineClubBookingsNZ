@@ -879,6 +879,11 @@ import "./other-lodge-name-index-window.realdb.test";
 // follow-up through the link the resolve wrote. Skipped unless
 // RUN_CONCURRENCY_RACE_TESTS=1; it owns and cleans its own `race-4421-` fixtures.
 import "./resolve-records-refund-note.realdb.test";
+// #4051 reuses it to prove a late capture's card note that FAILED and was
+// retried through the real retry route counts once in what Xero holds, and that
+// #4424's resolve refuses the original; one resolved before #4424 counts once.
+// Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it owns its `race-4051-` fixtures.
+import "./late-capture-retried-note-counted-once.realdb.test";
 // #4426 reuses it to prove a refund credit-note create that stalls in Xero, is
 // marked failed and is resolved by hand recording the officer's note, records
 // nothing when it returns: the officer's note stays recorded and linked, the

@@ -9,9 +9,10 @@
  *
  * Pure: the one home of the sentence, read by the linked change invoice's
  * 409 and every record-by-hand finding of the repair tool (`INV-SSOT`).
+ * #4051: also said of a note Xero voided, which another may have replaced.
  */
 export function cardNoteMayBeInXeroSentence(amountLabel: string): string {
-  return `A refund credit note for ${amountLabel} refunded to the card may be in Xero: the app tried to send it and cannot tell whether Xero took it. Check Xero for that credit note first, and record that ${amountLabel} by hand only if Xero does not hold it.`;
+  return `A refund credit note for ${amountLabel} refunded to the card may be in Xero: the app sent one, or tried to, and cannot tell whether Xero holds one now. Check Xero for that credit note first, and record that ${amountLabel} by hand only if Xero does not hold it.`;
 }
 
 /**

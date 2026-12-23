@@ -3,6 +3,7 @@ import {
   fullAdminSaveRefusalSentence,
   saveErrorMessage,
   saveRefusalFromBody,
+  saveRefusalSentence,
 } from "@/hooks/use-section-edit-state";
 import { ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE } from "@/hooks/use-admin-area-edit-access";
 
@@ -48,6 +49,23 @@ export function keptWordedSentence(
   return keepWordedStatus !== undefined && status === keepWordedStatus
     ? apiErrorMessageFromBody(body, fallback)
     : null;
+}
+
+/** The status `transactionContendedResponse` answers with (`INV-LOCK-006`). */
+const CONTENDED_STATUS = 503;
+
+/**
+ * The sentence for a refused write whose route answers a contended transaction
+ * with `transactionContendedResponse`: its 503 says nothing was saved and to
+ * try again, which the screen's own message does not, so it is kept
+ * ({@link keptWordedSentence}). Every other status follows
+ * {@link saveRefusalSentence} (#5347).
+ */
+export function contendedWriteRefusalSentence(status: number, body: unknown, fallback: string): string {
+  return (
+    keptWordedSentence(status, body, fallback, CONTENDED_STATUS) ??
+    saveRefusalSentence(status, body, fallback)
+  );
 }
 
 /**
