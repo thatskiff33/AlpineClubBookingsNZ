@@ -60,7 +60,9 @@ import {
   type XeroActionRecovery,
 } from "@/lib/admin-member-xero-actions";
 import { memberName } from "@/lib/member-serialization";
-import { formatValidationErrorResponse } from "@/lib/format-validation-errors";
+import { ApiRefusalError } from "@/lib/api-error-message";
+import { saveErrorMessage } from "@/hooks/use-section-edit-state";
+import { validationSaveRefusalFromBody } from "@/hooks/validation-save-refusal";
 import {
   getXeroPartialSuccessGuidance,
   isXeroPartialSuccessRecovery,
@@ -580,25 +582,25 @@ export function MemberEditorDialog({
     setFormError("");
     try {
       if (!currentEditingMember && xeroConnected === null) {
-        throw new Error(
+        throw new ApiRefusalError(
           "Still checking Xero connection status. Please try again in a moment.",
         );
       }
       if (!currentEditingMember && xeroConnected) {
         if (!xeroChoice) {
-          throw new Error(
+          throw new ApiRefusalError(
             "Choose whether to link an existing Xero contact or create a new one.",
           );
         }
         if (xeroChoice === "link" && !selectedXeroContactId) {
-          throw new Error(
+          throw new ApiRefusalError(
             "Select an existing unlinked Xero contact before creating the member.",
           );
         }
         if (xeroChoice === "create") {
           const missingFields = getMissingFieldsForXeroCreate(form);
           if (missingFields.length > 0) {
-            throw new Error(
+            throw new ApiRefusalError(
               `Complete these fields before creating in Xero: ${missingFields.join(", ")}`,
             );
           }
@@ -671,12 +673,10 @@ export function MemberEditorDialog({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      const data = (await res
-        .json()
-        .catch(() => ({}))) as MemberSaveResponse & { error?: string };
+      const data = (await res.json().catch(() => ({}))) as MemberSaveResponse;
       // Surface per-field zod errors (one line each) instead of a bare
       // "Validation failed"; the banner renders them with `whitespace-pre-line`.
-      if (!res.ok) throw new Error(formatValidationErrorResponse(data).join("\n"));
+      if (!res.ok) throw validationSaveRefusalFromBody(res.status, data, "Save failed");
 
       let warning = data.warning;
       let xeroPartialRecovery: AdminMemberXeroActionError | null = null;
@@ -770,7 +770,7 @@ export function MemberEditorDialog({
       if (warning) onWarning(warning);
       onSaved();
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : "Save failed");
+      setFormError(saveErrorMessage(err, "Save failed"));
     } finally {
       setSaving(false);
     }

@@ -20,6 +20,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { useAccessRoleOptions } from "@/hooks/use-access-role-options"
+import { saveErrorMessage, saveRefusalFromBody } from "@/hooks/use-section-edit-state"
 import type { BulkAction } from "../_types"
 
 // What each action really does on the server (#4973). Keep these sentences
@@ -78,11 +79,11 @@ export function MemberBulkDialog({
         body: JSON.stringify(body),
       })
       const data = (await res.json().catch(() => ({}))) as { updated?: number; error?: string }
-      if (!res.ok) throw new Error(data.error || "Bulk update failed")
+      if (!res.ok) throw saveRefusalFromBody(res.status, data, "Bulk update failed")
       onUpdated(data.updated ?? 0)
       onOpenChange(false)
     } catch (err) {
-      onError(err instanceof Error ? err.message : "Bulk update failed")
+      onError(saveErrorMessage(err, "Bulk update failed"))
     } finally {
       setBulkLoading(false)
     }

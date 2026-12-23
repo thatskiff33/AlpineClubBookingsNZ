@@ -1,0 +1,2 @@
+- **The member list's dialogs now show the server's own reason when a write is refused (#5347).**
+  Bulk access, membership type and subscription category changes (their previews too), the member import, the password reset and setup invite emails, and the add and edit member form now follow the same rule as the other admin screens. A refusal with a reason shows that reason, and a refusal with none shows that your admin role cannot make the change, instead of the bare word "Forbidden". A server fault shows the dialog's own message. Nothing to do after upgrading.
