@@ -381,7 +381,9 @@ export default function RefundRequestsPage() {
       })
 
       const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw saveRefusalFromBody(res.status, data, REVIEW_FALLBACK)
+      if (!res.ok) {
+        throw saveRefusalFromBody(res.status, data, REVIEW_FALLBACK)
+      }
 
       setReviewingRefundId(null)
       setAdminNotes("")
