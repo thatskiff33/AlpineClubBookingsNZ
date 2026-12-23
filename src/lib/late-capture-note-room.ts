@@ -101,10 +101,12 @@ export async function sumLateCaptureNotedCents(
  * "not-a-card-booking"). It holds if a later change lets a capped receipt
  * reach an Internet Banking payment.
  *
- * Stated limit: the other notes are every non-CANCELLED row, as main counts
- * asks, so a sibling note that never lands (FAILED, refused, voided later)
- * keeps holding its room until it is cancelled and the next note call runs.
- * It under-notes for that while; it never notes past the receipt.
+ * Stated limit: the other notes are every non-CANCELLED row still asking
+ * (`lateCaptureCardNoteAsks`), as main counts asks, so a sibling note that
+ * never lands (FAILED, refused) keeps holding its room until it is cancelled
+ * and the next note call runs. One whose note Xero voided (#4051) holds none
+ * once its link records the void, switched off or not. It under-notes for
+ * that while; it never notes past the receipt.
  */
 export async function capLateCaptureCardRefundNoteCents(
   db: NoteRoomStore,
