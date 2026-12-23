@@ -43,10 +43,9 @@ import { useClubTime } from "@/components/club-time-provider";
 import { parseInstant, type BoundClubTime } from "@/lib/club-time";
 import { buildHrefWithReturnTo, buildPathWithSearch } from "@/lib/internal-return-path";
 import { FocusedActionError } from "@/components/focused-action-error";
-import { contendedWriteRefusalSentence, refusedWriteFromBody } from "@/hooks/refused-write";
+import { refusedWriteFromBody } from "@/hooks/refused-write";
 import { loadRefusalFromBody } from "@/hooks/use-section-edit-state";
-import { WAITLIST_VIEW_FORBIDDEN } from "@/components/admin/bed-desk-refusals";
-import { wordWholeLodgeHoldRefusal } from "@/lib/whole-lodge-hold-refusal";
+import { WAITLIST_VIEW_FORBIDDEN, forceConfirmRefusalSentence } from "@/components/admin/bed-desk-refusals";
 import { unverifiedWriteMessage } from "@/lib/unverified-write-copy";
 import { readApiObjectOrNull, refusalMessageOr } from "@/lib/api-error-message";
 import { useClubFormat } from "@/components/club-format-provider";
@@ -556,11 +555,8 @@ export default function AdminWaitlistPage() {
         });
       } else {
         setForceConfirmReport(null);
-        // A 2xx that is not the route's success leaves the outcome unknown; so does
-        // a server fault, whose catch also covers steps after the commit.
-        const unknown = res.ok || res.status >= 500;
-        const fallback = unknown ? FORCE_CONFIRM_UNCONFIRMED : "Failed to force-confirm booking";
-        setError(res.ok ? fallback : contendedWriteRefusalSentence(res.status, wordWholeLodgeHoldRefusal(data), fallback));
+        // A 2xx that is not the success the route sends leaves the outcome unknown.
+        setError(res.ok ? FORCE_CONFIRM_UNCONFIRMED : forceConfirmRefusalSentence(res.status, data, FORCE_CONFIRM_UNCONFIRMED));
         setErrorAttention((value) => value + 1);
       }
     } catch {

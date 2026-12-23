@@ -86,6 +86,16 @@ export function confirmPendingGuestsRefusalSentence(status: number, body: unknow
   );
 }
 
+/**
+ * The sentence for a refused force-confirm from the waitlist. The busy 503 is
+ * kept; any other server fault is `unconfirmed`, because the route's last catch
+ * also covers steps after its commit.
+ */
+export function forceConfirmRefusalSentence(status: number, body: unknown, unconfirmed: string): string {
+  const fallback = status >= 500 ? unconfirmed : "Failed to force-confirm booking";
+  return contendedWriteRefusalSentence(status, wordWholeLodgeHoldRefusal(body), fallback);
+}
+
 // The refusal sentences of the dialogs and the panel, kept here so each screen's
 // handler stays a line long. A preview or a load is read by the load reader (a
 // bare 403 is about viewing); a write by the writer reader, which keeps the
