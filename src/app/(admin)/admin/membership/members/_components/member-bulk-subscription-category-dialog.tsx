@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { useClubSeason } from "@/components/club-season-provider"
+import { saveErrorMessage, saveRefusalFromBody } from "@/hooks/use-section-edit-state"
 import type { SubscriptionCategoryOption } from "@/hooks/use-subscription-category-options"
 import {
   LinkedGuestBookingList,
@@ -400,11 +401,11 @@ export function MemberBulkSubscriptionCategoryDialog({
       const data = (await res.json().catch(() => ({}))) as PreviewResponse & {
         error?: string
       }
-      if (!res.ok) throw new Error(data.error || "Preview failed")
+      if (!res.ok) throw saveRefusalFromBody(res.status, data, "Preview failed")
       setPreview(data)
       setStep("preview")
     } catch (err) {
-      onError(err instanceof Error ? err.message : "Preview failed")
+      onError(saveErrorMessage(err, "Preview failed"))
     } finally {
       setLoading(false)
     }
@@ -431,11 +432,11 @@ export function MemberBulkSubscriptionCategoryDialog({
       const data = (await res.json().catch(() => ({}))) as SaveResponse & {
         error?: string
       }
-      if (!res.ok) throw new Error(data.error || "Bulk category change failed")
+      if (!res.ok) throw saveRefusalFromBody(res.status, data, "Bulk category change failed")
       setSaveResult(data)
       setStep("results")
     } catch (err) {
-      onError(err instanceof Error ? err.message : "Bulk category change failed")
+      onError(saveErrorMessage(err, "Bulk category change failed"))
     } finally {
       setLoading(false)
     }

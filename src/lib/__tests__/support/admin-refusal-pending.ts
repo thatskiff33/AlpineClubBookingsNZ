@@ -12,27 +12,6 @@
  */
 export const pending: Record<string, readonly string[]> = {
   // Membership
-  "src/app/(admin)/admin/membership/members/_components/member-bulk-dialog.tsx": [
-    "raw: data.error || \"Bulk update failed\"",
-  ],
-  "src/app/(admin)/admin/membership/members/_components/member-bulk-membership-dialog.tsx": [
-    "raw: data.error || \"Preview failed\"",
-    "raw: data.error || \"Bulk membership change failed\"",
-  ],
-  "src/app/(admin)/admin/membership/members/_components/member-bulk-subscription-category-dialog.tsx": [
-    "raw: data.error || \"Preview failed\"",
-    "raw: data.error || \"Bulk category change failed\"",
-  ],
-  "src/app/(admin)/admin/membership/members/_components/member-editor-dialog.tsx": [
-    "generic: formatValidationErrorResponse(data)",
-  ],
-  "src/app/(admin)/admin/membership/members/_components/member-import-dialog.tsx": [
-    "raw: data.error || \"Import failed\"",
-  ],
-  "src/app/(admin)/admin/membership/members/_components/member-password-action-dialog.tsx": [
-    "raw: data.error || \"Failed to send password reset\"",
-    "raw: data.error || \"Failed to send setup invite\"",
-  ],
   "src/components/admin/committee-photo-display-control.tsx": [
     "raw: new Error(data.error)",
   ],
