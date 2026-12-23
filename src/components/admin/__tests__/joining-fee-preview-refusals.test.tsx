@@ -20,7 +20,7 @@ import {
 import { useJoiningFeePreview } from "@/components/admin/joining-fee-preview";
 
 const VIEW_FORBIDDEN =
-  "Your admin role cannot view the default joining fee. Finance view access is required.";
+  "Your admin role cannot view the default joining fee. Finance view access is required. Refresh the page to see the latest permissions.";
 
 function Preview() {
   const state = useJoiningFeePreview({ pathId: "member-1", enabled: true });

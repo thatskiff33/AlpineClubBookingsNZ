@@ -12,5 +12,5 @@ export const LOGIN_HOLDER_FALLBACK = "Failed to save login holder.";
 export const MEMBER_SEARCH_FALLBACK = "Failed to search member records.";
 export const GROUP_VIEW_FORBIDDEN =
   "Your admin role cannot view this family group. Membership view access is required. Refresh the page to see the latest permissions.";
-export const MEMBER_SEARCH_FORBIDDEN =
-  "Your admin role cannot search member records. Membership view access is required. Refresh the page to see the latest permissions.";
+// The member search's bare-403 sentence is the one shared Membership-view search sentence (INV-SSOT).
+export { MEMBER_SEARCH_FORBIDDEN_REASON as MEMBER_SEARCH_FORBIDDEN } from "@/components/admin/induction-template-refusal-copy";

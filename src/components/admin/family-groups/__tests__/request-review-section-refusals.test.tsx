@@ -41,7 +41,7 @@ vi.mock("@/components/admin/family-groups/request-review-card", () => ({
 import { FamilyGroupRequestReviewSection } from "@/components/admin/family-groups/request-review-section";
 
 const SEARCH_FORBIDDEN =
-  "Your admin role cannot search member records. Membership view access is required. Refresh the page to see the latest permissions.";
+  "Your admin role cannot search members. Membership view access is required. Refresh the page to see the latest permissions.";
 
 const REQUEST: FamilyGroupRequest = {
   id: "req-child",

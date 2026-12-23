@@ -40,7 +40,7 @@ export interface JoiningFeePreviewInputs {
 const LOAD_FALLBACK = "Failed to load default"
 // The preview route needs Finance view access: that is the permission a bare 403 names.
 const VIEW_FORBIDDEN =
-  "Your admin role cannot view the default joining fee. Finance view access is required."
+  "Your admin role cannot view the default joining fee. Finance view access is required. Refresh the page to see the latest permissions."
 
 const IDLE: JoiningFeePreviewState = { loading: false, loaded: false, error: null, preview: null }
 
