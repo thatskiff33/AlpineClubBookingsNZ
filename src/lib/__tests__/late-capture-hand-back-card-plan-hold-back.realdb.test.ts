@@ -4,10 +4,11 @@
  * completed under `lock(1)` has since ALP-1061, not past the superseded-capture hold-back alone.
  *
  * The booking was cancelled and kept its $200.00 primary charge as a fee; its $80.00 change payment was captured after
- * the cancel, and an officer is asked to hand that $80.00 back by hand. A card refund row on the same payment is open
- * and still owes $30.00 out of the late capture's own charge: its Stripe call has not been answered, so no
- * `refundedAmountCents` has moved. The row is written directly: the open row is the state under test, whichever door
- * raised it.
+ * the cancel, and an officer is asked to hand that $80.00 back by hand. A fee appeal's card refund row on the same
+ * payment is open and still owes $30.00 out of the late capture's own charge (newest charge first, the appeal's plan
+ * landed there): its Stripe call has not been answered, so no `refundedAmountCents` has moved. The row is written
+ * directly: the open row is the state under test. It is another obligation, not this capture's own refund: that one,
+ * in flight, refuses the hand-back instead (#5997 review F2, `assertLateCaptureHandBackStillOwed`).
  *
  * Before the fix the completion took no `lock(1)`, so its allocation could not read what open card refund rows owe
  * (`readCardPlanHeldBack` refuses without that lock) and, newest charge first, took the late charge's whole $80.00. The
@@ -68,6 +69,7 @@ let CLUB_FORMAT_TEST: (typeof import("@/lib/__tests__/support/club-format-fixtur
 let resolveManualRefundTask: (typeof import("@/lib/manual-refund-task-resolution"))["resolveManualRefundTask"];
 let recordStripeRefundsAgainstTransaction: (typeof import("@/lib/payment-transactions"))["recordStripeRefundsAgainstTransaction"];
 let reasons: { cancelled: string; deleted: string };
+let buildRefundRequestRefundRecoveryIdempotencyKey: (typeof import("@/lib/payment-recovery-keys"))["buildRefundRequestRefundRecoveryIdempotencyKey"];
 
 /** #4843: the row as raised today, and as a #2700 row raised before `kind` existed. */
 const TASK_VARIANTS = [
@@ -122,7 +124,7 @@ const TASK_VARIANTS = [
       return Object.fromEntries(rows.map((row) => [row.id, row.refundedAmountCents]));
     }
 
-    /** A card refund row, open and unanswered, that owes `OWED_CENTS` out of the late capture's own charge. */
+    /** A fee appeal's card refund row, open and unanswered, that owes `OWED_CENTS` out of the late capture's own charge. */
     async function openCardRefundRowOnLateCharge() {
       await prisma.paymentRecoveryOperation.create({
         data: {
@@ -134,7 +136,8 @@ const TASK_VARIANTS = [
           paymentIntentId: LATE_INTENT,
           amountCents: OWED_CENTS,
           allocationPlan: [{ paymentTransactionId: LATE_TX_ID, amountCents: OWED_CENTS }],
-          idempotencyKey: `race_5997_open_refund_${BOOKING_ID}`,
+          // An approved fee appeal's row, by its real key (`buildRefundRequestRefundRecoveryIdempotencyKey`).
+          idempotencyKey: buildRefundRequestRefundRecoveryIdempotencyKey("race-5997-appeal"),
           createdAt: new Date("2026-06-20T00:00:00.000Z"),
         },
       });
@@ -146,6 +149,7 @@ const TASK_VARIANTS = [
       ({ CLUB_FORMAT_TEST } = await import("@/lib/__tests__/support/club-format-fixture"));
       ({ resolveManualRefundTask } = await import("@/lib/manual-refund-task-resolution"));
       ({ recordStripeRefundsAgainstTransaction } = await import("@/lib/payment-transactions"));
+      ({ buildRefundRequestRefundRecoveryIdempotencyKey } = await import("@/lib/payment-recovery-keys"));
       // The REAL builders: the frozen reason sentence is the key the hand-back finds its capture by.
       const { cancelledBookingModificationRefundReason, deletedBookingModificationRefundReason } = await import("@/lib/deleted-booking-modification-payment");
       reasons = { cancelled: cancelledBookingModificationRefundReason(LATE_INTENT), deleted: deletedBookingModificationRefundReason(LATE_INTENT) };
