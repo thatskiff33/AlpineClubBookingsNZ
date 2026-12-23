@@ -5,7 +5,10 @@ import { postHandBackObligation } from "@/lib/member-money/doors";
 import { memberMoneyEventKeys } from "@/lib/member-money";
 import { editRefundHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { EDIT_REFUND_HAND_BACK_REOPEN_AFTER_CANCEL_MESSAGE } from "@/lib/manual-refund-task-copy";
-import { REOPEN_DISMISSAL_STATUS_UNRECORDED_MESSAGE } from "@/lib/manual-refund-task-reopen";
+import { REOPEN_DISMISSAL_STATUS_UNRECORDED_MESSAGE, REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE } from "@/lib/manual-refund-task-reopen";
+import { NextRequest } from "next/server";
+import { buildRefundRequestRefundRecoveryIdempotencyKey } from "@/lib/payment-recovery-keys";
+import { raceSession } from "./support/race-session-double";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { cleanHistories, createHistoryBooking, historyNames, seedHistoryFixtures, settleHistoryByCard } from "./support/booking-ledger-history";
 import { memberMoneyTestContext } from "./support/member-money-fixtures";
@@ -116,6 +119,26 @@ async function deliverWon(disputeId: string, eventId = `evt_${PREFIX}${++eventSe
   return result.init?.status ?? 200;
 }
 
+/** An officer approves a refund appeal through the real admin route. */
+async function approveAppeal(bookingId: string, cents: number) {
+  const requestId = `${bookingId}-appeal`;
+  await db.refundRequest.create({ data: { id: requestId, bookingId, memberId: names.memberId, reason: "ALP-1062 appeal", requestedAmountCents: cents } });
+  const email = await import("@/lib/email");
+  const spy = vi.spyOn(email, "sendEmail").mockResolvedValue(undefined as never);
+  raceSession.current = { user: { id: names.officerId, role: "ADMIN" } };
+  try {
+    const { PUT } = await import("@/app/api/admin/refund-requests/[id]/route");
+    const response = await PUT(new NextRequest(`http://localhost/api/admin/refund-requests/${requestId}`, {
+      method: "PUT", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ status: "APPROVED", approvedAmountCents: cents, notifyMember: false }),
+    }), { params: Promise.resolve({ id: requestId }) });
+    return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+  } finally {
+    raceSession.current = null;
+    spy.mockRestore();
+  }
+}
+
 const task = async (taskId: string) => db.manualRefundTask.findUniqueOrThrow({ where: { id: taskId }, select: { status: true, amountCents: true } });
 /** What the journal says the club still owes the member as refunds on this booking (credit balance of refund payable). */
 const refundPayable = async (bookingId: string) => (await db.memberMoneyLine.findMany({ where: { bookingId, account: "REFUND_PAYABLE" }, select: { side: true, amountCents: true } }))
@@ -134,6 +157,8 @@ const liveHandBackDebts = (taskId: string) => db.memberMoneyEvent.count({ where:
     ({ prisma: db } = await import("@/lib/prisma"));
     await cleanup();
     await seedHistoryFixtures(db, PREFIX);
+    // ALP-1062: the appeal approval route's door, a signed-in officer holding the admin access role.
+    await db.member.update({ where: { id: names.officerId }, data: { canLogin: true, accessRoles: { create: { role: "ADMIN" } } } });
   }, 60_000);
   afterAll(async () => {
     if (db) await cleanup();
@@ -147,6 +172,8 @@ const liveHandBackDebts = (taskId: string) => db.memberMoneyEvent.count({ where:
     await db.alertCooldown.deleteMany({ where: { key: { contains: `dp_${PREFIX}` } } });
     await db.processedWebhookEvent.deleteMany({ where: { eventId: { startsWith: `evt_${PREFIX}` } } });
     await db.stripeDispute.deleteMany({ where: { stripeDisputeId: { startsWith: `dp_${PREFIX}` } } });
+    await db.auditLog.deleteMany({ where: { entityId: { startsWith: PREFIX } } });
+    await db.refundRequest.deleteMany({ where: { bookingId: { startsWith: PREFIX } } });
     await cleanHistories(db, PREFIX);
   }
 
@@ -229,6 +256,39 @@ const liveHandBackDebts = (taskId: string) => db.memberMoneyEvent.count({ where:
     expect(await task(cancel)).toEqual({ status: "OPEN", amountCents: 30_000 });
     expect(await refundPayable(id)).toBe(40_000);
     expect(lateWinAlerts(disputeId)[0]!.disputeNextStep).toContain(`task ${cancel} ($300.00); task ${edit} ($100.00)`);
+  });
+
+  it("ALP-1062: an edit hand-back dismissed after a by-hand cancel for a lost dispute, an appeal approved since: a late win does not reopen it past the cancel's own", async () => {
+    const id = await cardBooking();
+    const disputeId = await dispute(id, 10_000, "OPEN");
+    // The edit lowers the price by $100.00 while the dispute holds the card refund: E, raised by the edit door's rule.
+    const edit = await raise(id, "edit", 10_000, 1);
+    // The cancel hands the disputed capture's refund to the treasurer, sized net of E: C, here its policy's half of $300.00.
+    const { cancelBooking } = await import("@/lib/booking-cancel");
+    expect((await cancelBooking(id, names.officerId, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "card")).status).toBe(200);
+    const own = await db.manualRefundTask.findFirstOrThrow({ where: { bookingId: id, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: null }, select: { id: true, amountCents: true } });
+    expect(own.amountCents).toBe(15_000);
+    // The dispute is lost, so the officer dismisses E after the cancel (#4516).
+    await db.stripeDispute.update({ where: { stripeDisputeId: disputeId }, data: { status: "LOST", stripeStatus: "lost" } });
+    await dismiss(edit);
+    // An appeal for the $250.00 the appeal's figure leaves ($400.00 less C), approved; the dispute holds its card
+    // refund, so it is owed on its recovery row.
+    const approval = await approveAppeal(id, 25_000);
+    expect(approval.status).toBe(200);
+    expect(await db.paymentRecoveryOperation.findUniqueOrThrow({ where: { idempotencyKey: buildRefundRequestRefundRecoveryIdempotencyKey(`${id}-appeal`) }, select: { amountCents: true } })).toEqual({ amountCents: 25_000 });
+
+    expect(await deliverWon(disputeId)).toBe(200);
+
+    // Before ALP-1062 the edit's figure ($400.00 less the $250.00 card refund owed) left out C and reopened E:
+    // C $150.00 + E $100.00 + the appeal's $250.00 promised on $400.00. MUTATION (applied 23 Dec 2026, then undone):
+    // capping it by `editHandBackCashCeiling` again reopens E and fails this case.
+    expect(await task(edit)).toEqual({ status: "DISMISSED", amountCents: 10_000 });
+    expect(await task(own.id)).toEqual({ status: "OPEN", amountCents: 15_000 });
+    expect(await reopenAudits(edit)).toBe(0);
+    expect(await liveHandBackDebts(edit)).toBe(0);
+    expect(lateWinAlerts(disputeId)[0]!.disputeNextStep).toContain(`could not reopen them: task ${edit} ($100.00): ${REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE}`);
+    // The officer meets the same refusal.
+    await expect(officerReopen(edit)).rejects.toMatchObject({ status: 409, message: REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE });
   });
 
   it("an edit hand-back dismissed before the cancel is not reopened: the alert says the cancellation counted it", async () => {
