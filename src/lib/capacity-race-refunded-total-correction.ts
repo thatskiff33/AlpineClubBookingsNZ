@@ -223,11 +223,6 @@ export async function noteMayCover(
 const toSeconds = (at: Date) => Math.floor(at.getTime() / 1000);
 
 /**
- * The race's own charge, ready to take `amountCents` - corrected first where
- * it holds too little and every condition holds. Throws the refusal, naming
- * the blocker, otherwise.
- */
-/**
  * #4159: the correction refuses (`"account-credit"`) while the booking issued
  * any account credit. Pure, so the #3879 measurement asks it of a second
  * disposition figure without a second copy of the test.
@@ -236,6 +231,11 @@ export function capacityRaceRefusesForAccountCredit(accountCreditDispositionCent
   return accountCreditDispositionCents > 0;
 }
 
+/**
+ * The race's own charge, ready to take `amountCents` - corrected first where
+ * it holds too little and every condition holds. Throws the refusal, naming
+ * the blocker, otherwise.
+ */
 export async function capacityRaceChargeForHandBack(
   store: Prisma.TransactionClient,
   params: {
