@@ -5207,13 +5207,13 @@ One live answer per Stripe dashboard refund. Never by time and amount.
 
 - **A credit note that stops counting, leaving a bank transfer above its
   booking, is put to an officer** (#5561). A kept receipt counts an invoice
-  correction refunded (`INV-PAY-126`), so voiding or unapplying the note
+  correction as refunded (`INV-PAY-126`), so voiding or unapplying the note
   raises the money kept, and a cancel keeps any above the price and change fee.
 - **It moves nothing**: the app cannot tell if the member paid it.
 - **What is asked about** (`recordUncountedNoteExcess`): on a live booking, what
   the payment keeps beyond the amount owed (`INV-PAY-119`) and any open
   hand-back. Off that amount come an extra payment still asked for and what a
-  supplementary invoice bills, sent or paid or not: neither is on this receipt;
+  supplementary invoice bills, sent, paid or not: neither is on this receipt;
   an edit with its own extra payment is counted by it alone. Never more than
   this change uncovered; once cancelled, all of that.
 - **The ask** is `INV-PAY-125`'s marker and unmuteable alert under a second
