@@ -12,9 +12,6 @@
  */
 export const pending: Record<string, readonly string[]> = {
   // Membership
-  "src/app/(admin)/admin/membership/members/[id]/_components/officer-factor-reset-button.tsx": [
-    "raw: body?.error ?? \"The reset did not run.\"",
-  ],
   "src/app/(admin)/admin/membership/members/[id]/_components/subject-access-report.tsx": [
     "raw: body.error ?? \"Could not produce the report.\"",
     "raw: body.error ?? \"Could not search guests.\"",

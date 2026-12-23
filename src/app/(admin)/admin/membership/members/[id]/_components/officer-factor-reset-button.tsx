@@ -9,7 +9,11 @@ import { FocusedActionError } from "@/components/focused-action-error";
 import { Button } from "@/components/ui/button";
 import { isKioskSessionMember } from "@/lib/member-roles";
 import { factorResetAvailable } from "@/lib/factor-reset-availability";
+import { saveErrorMessage, saveRefusalFromBody } from "@/hooks/use-section-edit-state";
+import { apiErrorCodeFromBody, readApiErrorBody } from "@/lib/api-error-message";
 import { REAUTH_REQUIRED_CODE } from "@/lib/recent-auth";
+
+const RESET_FALLBACK = "The reset did not run.";
 
 /**
  * The reset button where it may be offered: the club-wide two-factor module
@@ -53,22 +57,21 @@ export function OfficerFactorResetButton({ memberId }: { memberId: string }) {
         `/api/admin/security/two-factor-reset/${memberId}`,
         { method: "POST", credentials: "same-origin" },
       );
-      const body = (await response.json().catch(() => null)) as {
-        error?: string;
-        code?: string;
-      } | null;
       if (!response.ok) {
+        const body = await readApiErrorBody(response);
+        // #5347: a worded 403 keeps its sentence and a bare one reads as the
+        // shared reason, like every other admin write; a 5xx shows our own.
         setFailure(
-          body?.code === REAUTH_REQUIRED_CODE
+          apiErrorCodeFromBody(body) === REAUTH_REQUIRED_CODE
             ? "The reset needs you to confirm it's you first."
-            : (body?.error ?? "The reset did not run."),
+            : saveErrorMessage(saveRefusalFromBody(response.status, body, RESET_FALLBACK), RESET_FALLBACK),
         );
         return;
       }
       setMessage("Their authenticator and passkeys were reset, and their sessions ended.");
       router.refresh();
     } catch {
-      setFailure("The reset did not run.");
+      setFailure(RESET_FALLBACK);
     } finally {
       setPending(false);
     }

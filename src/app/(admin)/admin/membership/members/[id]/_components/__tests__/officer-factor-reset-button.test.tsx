@@ -3,6 +3,7 @@
 import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { itWordsA403Save } from "@/lib/__tests__/support/failed-write-cases";
 
 const refresh = vi.hoisted(() => vi.fn());
 const release = vi.hoisted(() => ({ on: false }));
@@ -115,5 +116,36 @@ describe("officer factor reset button (#4618, #4620)", () => {
     expect(screen.getByRole("status")).not.toHaveClass("sr-only");
     expect(screen.getByRole("alert")).toHaveTextContent("");
     expect(refresh).toHaveBeenCalledTimes(1);
+  });
+});
+
+// #5347: a refused reset reads the one way every admin write does.
+describe("a refused officer factor reset (#5347)", () => {
+  async function pressReset(answer: () => Response | Promise<Response>) {
+    vi.stubGlobal("fetch", vi.fn(async () => answer()));
+    render(<OfficerFactorResetButton memberId="member-2" />);
+    fireEvent.click(screen.getByRole("button", { name: "Reset two-factor" }));
+  }
+
+  beforeEach(() => {
+    refresh.mockReset();
+  });
+
+  itWordsA403Save({ submit: pressReset });
+
+  it("keeps the confirm-it's-you sentence for the re-authentication refusal", async () => {
+    stubReset(403, { error: "Confirm it's you before continuing.", code: "REAUTH_REQUIRED" });
+    // No confirm dialog is mounted, so the replay is never offered.
+    render(<OfficerFactorResetButton memberId="member-2" />);
+    fireEvent.click(screen.getByRole("button", { name: "Reset two-factor" }));
+
+    expect(await screen.findByText("The reset needs you to confirm it's you first.")).toBeInTheDocument();
+  });
+
+  it("shows the button's own sentence for a 500, never the server's text", async () => {
+    await pressReset(() => Response.json({ error: "db exploded" }, { status: 500 }));
+
+    expect(await screen.findByText("The reset did not run.")).toBeInTheDocument();
+    expect(screen.queryByText("db exploded")).not.toBeInTheDocument();
   });
 });
