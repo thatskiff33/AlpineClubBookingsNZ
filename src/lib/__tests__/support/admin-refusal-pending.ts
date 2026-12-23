@@ -12,14 +12,6 @@
  */
 export const pending: Record<string, readonly string[]> = {
   // Membership
-  "src/app/(admin)/admin/membership/members/[id]/_components/member-seasonal-membership-card.tsx": [
-    "generic: apiErrorMessageFromBody(body, \"Failed to load membership types\")",
-    "generic: apiErrorMessageFromBody(body, \"Failed to preview membership change\")",
-    "generic: apiErrorMessageFromBody(body, \"Failed to save membership change\")",
-  ],
-  "src/app/(admin)/admin/membership/members/[id]/_components/member-subscription-category-field.tsx": [
-    "generic: apiErrorMessageFromBody(body, \"Failed to load subscription categories\")",
-  ],
   "src/app/(admin)/admin/membership/members/[id]/_components/officer-factor-reset-button.tsx": [
     "raw: body?.error ?? \"The reset did not run.\"",
   ],
