@@ -45,6 +45,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 import FamilyGroupsPage from "../page";
+import { GROUP_LOAD_FALLBACK } from "@/components/admin/family-groups/family-group-refusals";
 
 const PARENT = {
   id: "parent-1",
@@ -243,7 +244,8 @@ describe("/admin/membership/family-groups heading outline, Groups tab (#5216)", 
     serve(ok, { detail: down });
     render(<FamilyGroupsPage />);
     fireEvent.click(await screen.findByRole("button", { name: "Edit Smith Family" }));
-    await screen.findByText("Family groups are unavailable");
+    // A 5xx's own text is hidden (#5347): the editor shows its own load message.
+    await screen.findByText(GROUP_LOAD_FALLBACK);
     expectGroupsTab(QUEUES(1));
   });
 });
