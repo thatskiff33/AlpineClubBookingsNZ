@@ -1,19 +1,15 @@
 "use client";
 
-import { Suspense, useEffect } from "react";
+import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { EmailLinkActionCard } from "@/components/email-link-action-card";
 
 function VerifyEmailContent() {
   const searchParams = useSearchParams();
   const token = searchParams.get("token");
-
-  useEffect(() => {
-    if (!token) return;
-    window.location.href = `/api/auth/verify-email?token=${encodeURIComponent(token)}`;
-  }, [token]);
 
   if (!token) {
     return (
@@ -34,14 +30,14 @@ function VerifyEmailContent() {
   }
 
   return (
-    <Card className="w-full max-w-md">
-      <CardHeader>
-        <CardTitle headingLevel={1} className="text-center">Verifying Email...</CardTitle>
-      </CardHeader>
-      <CardContent className="text-center">
-        <p className="text-muted-foreground">Please wait while we verify your email address.</p>
-      </CardContent>
-    </Card>
+    <EmailLinkActionCard
+      endpoint="/api/auth/verify-email"
+      token={token}
+      title="Verify your email"
+      description="Press the button to verify the email address on your account."
+      buttonLabel="Verify my email"
+      pendingLabel="Verifying..."
+    />
   );
 }
 

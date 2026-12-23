@@ -71,7 +71,7 @@ vi.mock("@/lib/age-tier", () => ({
 
 import { prisma } from "@/lib/prisma";
 import logger from "@/lib/logger";
-import { GET as confirmEmailChange } from "@/app/api/auth/confirm-email-change/route";
+import { POST as confirmEmailChange } from "@/app/api/auth/confirm-email-change/route";
 import { POST as importMembers } from "@/app/api/admin/members/import/route";
 import { createWorkPartyEventWithPromo } from "@/lib/work-party";
 import {
@@ -107,13 +107,15 @@ describe("confirm-email-change only blames the address for an email clash", () =
 
   const confirm = () =>
     confirmEmailChange(
-      new NextRequest(
-        "http://localhost/api/auth/confirm-email-change?token=abcdef",
-      ),
+      new NextRequest("http://localhost/api/auth/confirm-email-change", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: "abcdef" }),
+      }),
     );
 
   const redirectTarget = async () =>
-    (await confirm()).headers.get("location") ?? "";
+    ((await (await confirm()).json()) as { redirectTo: string }).redirectTo;
 
   it("still tells the member the address is taken on a login-email clash", async () => {
     vi.mocked(prisma.$transaction).mockRejectedValue(

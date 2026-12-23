@@ -51,7 +51,8 @@ export const explicitPublicApiRoutes = {
   },
   "src/app/api/auth/confirm-email-change/route.ts": {
     boundary: "public",
-    reason: "Token-bearing email-change confirmation endpoint.",
+    reason:
+      "Token-bearing email-change confirmation endpoint: only the POST from the page's button spends the token; GET redirects to that page without reading it.",
   },
   "src/app/api/auth/forgot-password/route.ts": {
     boundary: "public",
@@ -92,7 +93,8 @@ export const explicitPublicApiRoutes = {
   },
   "src/app/api/auth/verify-email/route.ts": {
     boundary: "public",
-    reason: "Token-bearing email verification endpoint.",
+    reason:
+      "Token-bearing email verification endpoint: only the POST from the page's button spends the token; GET redirects to that page without reading it.",
   },
   "src/app/api/booking-messages/route.ts": {
     boundary: "public",

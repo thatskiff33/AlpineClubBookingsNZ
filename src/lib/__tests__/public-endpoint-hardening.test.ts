@@ -152,9 +152,9 @@ describe("public endpoint abuse hardening", () => {
   });
 
   it("rejects malformed verification tokens before database lookup", async () => {
-    const { GET } = await import("@/app/api/auth/verify-email/route");
+    const { GET, POST } = await import("@/app/api/auth/verify-email/route");
 
-    const response = await GET(
+    const response = GET(
       new NextRequest("http://localhost/api/auth/verify-email?token=not-a-token")
     );
 
@@ -163,6 +163,18 @@ describe("public endpoint abuse hardening", () => {
     expect(`${redirect.pathname}${redirect.search}`).toBe(
       "/login?verifyError=invalid"
     );
+
+    const posted = await POST(
+      new NextRequest("http://localhost/api/auth/verify-email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: "not-a-token" }),
+      })
+    );
+    expect(posted.status).toBe(400);
+    await expect(posted.json()).resolves.toEqual({
+      redirectTo: "/login?verifyError=invalid",
+    });
     expect(mocks.emailVerificationFindUnique).not.toHaveBeenCalled();
   });
 
