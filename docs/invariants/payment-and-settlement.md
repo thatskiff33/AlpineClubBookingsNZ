@@ -1029,8 +1029,9 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   [#6010](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/6010)):
   it still counts as asked, as does a FAILED original whose retry's note was
   voided. The nightly credit check raises it on a card payment whose booking
-  has a Xero invoice (`INV-ADDPAY-041`); on any other an officer does, as
-  Stuck States says for a bank transfer.
+  has a Xero invoice while the app's receipt for the charge stands
+  (`INV-ADDPAY-041`); otherwise an officer does, as Stuck States says for a
+  bank transfer.
 - Pinned by `paid-another-way-receipt-state`,
   `xero-resolved-refund-note-coverage`, `late-capture-note-room`,
   `refund-note-retry-group` and `late-capture-retried-note-counted-once.realdb`.

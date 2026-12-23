@@ -519,6 +519,18 @@ describe("#4051: a retried note counts once (case 1), and a note Xero voided cou
     await expect(figuresOf("payment_1", "pi_late")).resolves.toEqual({ byHandCents: 40000, mayBeInXeroCents: 40000 });
   });
 
+  it("MUTATION (#6008 review): a voided note named first by an answered group is still one to check, whatever the row order", async () => {
+    // Row B names A's voided note; B's own group already has a live $100 note.
+    const rowA = oneNote()[0];
+    const rowB = { ...rowA, id: "op_2", correlationKey: "key_2" };
+    const liveOfB = { ...cardNote(10000), id: "op_3", correlationKey: "key_2", xeroObjectId: "cn_live" };
+    mocks.links.mockResolvedValue([voidedCn1, { xeroObjectId: "cn_live", active: true, metadata: { amountCents: 10000, paymentIntentId: "pi_late" } }]);
+    for (const rows of [[rowA, rowB, liveOfB], [rowB, liveOfB, rowA]]) {
+      mocks.notes.mockResolvedValue(rows);
+      await expect(figuresOf("payment_1", "pi_late")).resolves.toEqual({ byHandCents: 30000, mayBeInXeroCents: 40000 });
+    }
+  });
+
   it("MUTATION (#6008 review): one retry group with two voided notes is one amount", async () => {
     mocks.notes.mockResolvedValue([original({ status: "SUCCEEDED", xeroObjectId: "cn_0", manuallyResolvedAt: null }), retry()]);
     mocks.links.mockResolvedValue([voidedCn1, { ...voidedCn1, xeroObjectId: "cn_0" }]);

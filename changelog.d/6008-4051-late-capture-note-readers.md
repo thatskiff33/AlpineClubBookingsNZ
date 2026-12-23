@@ -8,4 +8,5 @@
   longer counts as in Xero: the app asks you to check Xero for a note in its
   place before you record that amount by hand. Who raises the replacement is
   unchanged: the nightly credit check does on a card payment whose booking has
-  a Xero invoice, and you do otherwise. Nothing to do after upgrading.
+  a Xero invoice, while the app's own receipt for the charge stands, and you
+  do otherwise. Nothing to do after upgrading.
