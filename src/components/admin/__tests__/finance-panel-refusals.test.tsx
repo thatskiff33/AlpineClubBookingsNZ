@@ -2,7 +2,7 @@
 
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@/lib/__tests__/support/club-time-render";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 const toastError = vi.hoisted(() => vi.fn());
 const toastSuccess = vi.hoisted(() => vi.fn());
@@ -270,8 +270,7 @@ describe("opening credit screens", () => {
 /**
  * ALP-1066: a request that never answers. MUTATION PROOF. Each guard was removed
  * in turn and a case here went red: the preview's and the post's `catch`, the emptied
- * picker, the rows check and the refresh after a dropped post. Without the
- * refresh's own `catch` the run fails on an unhandled rejection.
+ * picker, the rows check, the refresh after a dropped post and the refresh's own `catch`.
  */
 describe("opening credit import, lost replies", () => {
   const UNVERIFIED =
@@ -337,6 +336,9 @@ describe("opening credit import, lost replies", () => {
   ])("when the list refresh fails, %s", async (_name, answer, expectOutcome) => {
     stub([["/preview", () => Response.json(PREVIEW)], ["/confirm", answer]]);
     const refresh = vi.fn(() => Promise.reject(new TypeError("Failed to fetch")));
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    onTestFinished(() => void process.off("unhandledRejection", unhandled));
     render(<OpeningCreditImportDialog open onOpenChange={vi.fn()} onPosted={refresh} when={(iso) => iso} />);
     pick();
     await post();
@@ -344,6 +346,9 @@ describe("opening credit import, lost replies", () => {
     expectOutcome();
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(toastError).not.toHaveBeenCalled();
+    // Node reports an unhandled rejection once the current task's promises settle.
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(unhandled).not.toHaveBeenCalled();
   });
 });
 
