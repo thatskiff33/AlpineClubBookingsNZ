@@ -50,8 +50,8 @@ export interface XeroSyncOperationInput {
    * Written once here, like `queueType`: the handlers that rewrite
    * `requestPayload` wholesale would otherwise destroy it. The one later write
    * is a booking edit's `ASKED_BY_EDIT` (#5552, #5603). Typed rather than a
-   * bare string so an enqueuer cannot invent a third value, and read back only
-   * through `readXeroInvoiceEmailInstruction`.
+   * bare string so an enqueuer cannot invent a value of its own, and read
+   * back only through `readXeroInvoiceEmailInstruction`.
    */
   invoiceEmailDelivery?: XeroInvoiceEmailInstruction | null;
   /**

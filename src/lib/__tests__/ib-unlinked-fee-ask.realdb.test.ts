@@ -675,6 +675,7 @@ async function expectFeeAskedOnNewPrimaryInvoice(): Promise<void> {
     // Between the edit finding the newer create and its first mark, that create fails and the Retry claims the older.
     const mark = prisma.xeroSyncOperation.updateMany.bind(prisma.xeroSyncOperation);
     const spy = vi.spyOn(prisma.xeroSyncOperation, "updateMany").mockImplementationOnce((async (args: Parameters<typeof mark>[0]) => {
+      expect(args).toMatchObject({ where: { status: "FAILED" }, data: { invoiceEmailDelivery: "ASKED_BY_EDIT" } });
       await mark({ where: { id: newer, status: "RUNNING" }, data: { status: "FAILED" } });
       await mark({ where: { id: older, status: "FAILED" }, data: { status: "RUNNING", startedAt: new Date() } });
       return mark(args);

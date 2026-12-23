@@ -829,13 +829,16 @@ and no site to register (`INV-LOCK-003`). No status, claim or money moves.
 | Officer's Retry, stale reset | FAILED -> RUNNING, RUNNING -> FAILED | Neither writes the column, and the Retry reads it after its claim. The failed creates are marked first, by a statement guarded on FAILED, so a Retry runs unemailed or has claimed already. If it has, the second statement marks it as it runs: that statement matches every create of the invoice, not only the one the edit found. A Retry that claims later still makes the edit's own insert lose, and the marking runs again on the row that insert is handed |
 | The run itself | reads the column when it starts, and again before it decides the email | A mark committed before the second read withholds the email |
 
-Two limits, both in favour of the email. A mark that commits after the run's
-second read is too late for that run, because no lock is held across a Xero
-call; a retry of it is still marked. And if that second read itself fails, the
-run goes on what it read at the start and has Xero email the member: withholding
-there could leave a member nobody asked with no email at all. A marking
-that fails after the insert is logged, not thrown, so the edit still queues its
-credit allocation.
+Three limits, each in favour of the email:
+
+- A mark that commits after the run's second read is too late for that run,
+  because no lock is held across a Xero call. A retry of it is still marked.
+- If that second read itself fails, the run goes on what it read at the start
+  and has Xero email the member: withholding there could leave a member nobody
+  asked with no email at all.
+- A marking that fails after the insert is logged, not thrown, so the edit still
+  queues its credit allocation. Another caller's create the insert was handed
+  then stays unmarked, and Xero may email it, on that run or a retry.
 
 Proven against real PostgreSQL by `ib-unlinked-fee-ask.realdb.test.ts`: a create
 running at the edit that then fails and is retried; one that succeeds; one whose
