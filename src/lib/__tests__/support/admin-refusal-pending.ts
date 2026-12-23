@@ -575,9 +575,4 @@ export const pending: Record<string, readonly string[]> = {
     "status: response.status === 403",
     "generic: apiErrorMessageFromBody(responseBody, \"Failed to reset email template\")",
   ],
-  "src/components/admin/membership-cancellation-settings-panel.tsx": [
-    "generic: apiErrorMessageFromBody(body, LOAD_FALLBACK)",
-    "status: response.status === 403",
-    "generic: apiErrorMessageFromBody(body, \"Failed to save membership cancellation settings\")",
-  ],
 };
