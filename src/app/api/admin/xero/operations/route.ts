@@ -7,6 +7,7 @@ import logger from "@/lib/logger";
 import { applyXeroOrgShortCode, buildXeroObjectUrl } from "@/lib/xero-links";
 import { getXeroOrgShortCode } from "@/lib/xero-link-short-code";
 import { getXeroOperationRetryMeta } from "@/lib/xero-operation-retry";
+import { heldCardNoteFields, readHeldCardNoteRows } from "@/lib/card-refund-void-retry";
 import { buildLocalAdminUrl } from "@/lib/xero-record-links";
 import { isStaleRunningXeroOperation } from "@/lib/xero-stale-operations";
 import { refundNoteResolveShape, resolveCreditNotePrompt } from "@/lib/xero-resolve-refund-note";
@@ -160,10 +161,15 @@ export async function GET(request: NextRequest) {
       operations.filter((operation) => refundNoteResolveShape(operation).kind === "asks-number"),
     );
 
+    // #6010 (`INV-ADDPAY-041`): a card note a voided note holds back waits for
+    // an officer: neither finished nor broken, and not worth a Retry.
+    const heldCardNotes = await readHeldCardNoteRows(operations);
+
     return connectionJson(request, {
       data: operations.map((operation) => ({
         ...operation,
         ...getXeroOperationRetryMeta(operation),
+        ...heldCardNoteFields(heldCardNotes.get(operation.id)),
         failureState: failureResolutions.get(operation.id)?.state ?? null,
         failureStateReason: failureResolutions.get(operation.id)?.reason ?? null,
         failureRootKey: failureResolutions.get(operation.id)?.rootKey ?? null,

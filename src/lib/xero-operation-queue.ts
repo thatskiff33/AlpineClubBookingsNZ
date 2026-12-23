@@ -19,6 +19,8 @@ import {
   XeroOperationResolvedInXeroError,
   XeroOperationRetryError,
 } from "@/lib/xero-operation-retry";
+import { CardRefundNoteHeldError } from "@/lib/card-refund-void-hold";
+import { heldCardNoteRetryRefusal } from "@/lib/card-refund-void-retry";
 import type { ClubFormat } from "@/lib/club-format";
 import { STALE_RUNNING_XERO_OPERATION_MINUTES } from "@/lib/xero-stale-operations";
 import { xeroSyncErrorText } from "@/lib/xero-sync-error-text";
@@ -116,6 +118,9 @@ export async function enqueueXeroSyncOperationRetry(
   // skips it with the reason. A retry queued before the note went unrecorded waits at the create instead.
   const unrecordedRefusal = await unrecordedRefundNoteRetryRefusal(operation);
   if (unrecordedRefusal) throw new XeroOperationRetryError(unrecordedRefusal, 409);
+  // #6010 (`INV-ADDPAY-041`): nor while a voided note holds the row's whole refund back.
+  const heldRefusal = await heldCardNoteRetryRefusal(operation);
+  if (heldRefusal) throw new XeroOperationRetryError(heldRefusal, 409);
 
   const correlationKey = buildXeroOperationRequeueCorrelationKey(operationId);
   const existingQueuedRetry = await prisma.xeroSyncOperation.findFirst({
@@ -283,6 +288,21 @@ export async function processQueuedXeroOperationRetries(
             skipped: "not-replayable",
             reason: error.message,
             note: "Nothing ran. The operation is marked not replayable, so there is nothing to requeue.",
+          },
+        });
+        result.skipped += 1;
+        continue;
+      }
+      if (error instanceof CardRefundNoteHeldError) {
+        // #6010: the refund's note was voided after this retry was queued.
+        // Nothing ran and trying again raises nothing, so it is skipped.
+        await completeXeroSyncOperation(claimed, {
+          status: "CANCELLED",
+          responsePayload: {
+            originalOperationId,
+            skipped: "held-after-void",
+            reason: error.message,
+            note: "Nothing ran, and no credit note was made.",
           },
         });
         result.skipped += 1;

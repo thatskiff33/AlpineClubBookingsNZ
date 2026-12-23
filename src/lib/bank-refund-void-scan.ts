@@ -73,7 +73,7 @@ import { unwindableHandBackCents } from "@/lib/refund-allocation-unwind";
 import { resolveRefundNoteEligibleCash } from "@/lib/refund-note-eligible-cash";
 import { decodeRawRows } from "@/lib/raw-sql-rows";
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
-import { asRecord, readString } from "@/lib/xero-json";
+import { asRecord, readNumber, readString } from "@/lib/xero-json";
 import { retiredNotFoundInXero } from "@/lib/xero-missing-refund-note";
 import { findBlockingRefundCreditNoteOperationId } from "@/lib/xero-refund-note-link-repair";
 import {
@@ -99,48 +99,62 @@ export const BANK_REFUND_VOID_MARKER_KEY = "bankRefundVoid";
  * Why a voided note was handled with no nightly follow-up: a spare, answered by
  * a person on Stuck States, or picked in full by a person (each pick raised its
  * own follow-up; the marker says no more picks are owed).
+ *
+ * #6010 (owner decision, 24 Dec 2026, `INV-ADDPAY-041`): on a CARD payment the
+ * marker is an officer's answer instead - `fresh-note` (the app makes a new
+ * one), `recorded-in-xero` (they made one by hand, recorded with its number) or
+ * `none-needed` - or `spare`, a void the payment's other notes already cover
+ * (`card-refund-void-hold.ts` says what each does to the payment's gap).
  */
-export type BankRefundVoidMarkerOutcome = "spare" | "answered" | "picked";
+export const BANK_REFUND_VOID_MARKER_OUTCOMES = ["spare", "answered", "picked", "fresh-note", "recorded-in-xero", "none-needed"] as const;
+export type BankRefundVoidMarkerOutcome = (typeof BANK_REFUND_VOID_MARKER_OUTCOMES)[number];
 
 export interface BankRefundVoidMarker {
   outcome: BankRefundVoidMarkerOutcome;
   at: string;
   memberId?: string | null;
   note?: string | null;
+  /** #6010: the refund money a `none-needed` answer covers, when it is less than the note's own amount. */
+  amountCents?: number | null;
 }
 
 /** The marker a link carries, or null. */
 export function readBankRefundVoidMarker(metadata: unknown): BankRefundVoidMarker | null {
   const marker = asRecord(asRecord(metadata)?.[BANK_REFUND_VOID_MARKER_KEY]);
-  const outcome = readString(marker?.outcome);
+  const read = readString(marker?.outcome);
+  const outcome = BANK_REFUND_VOID_MARKER_OUTCOMES.find((known) => known === read);
   const at = readString(marker?.at);
-  if ((outcome !== "spare" && outcome !== "answered" && outcome !== "picked") || !at) return null;
+  if (!outcome || !at) return null;
   return {
     outcome,
     at,
     memberId: readString(marker?.memberId),
     note: readString(marker?.note),
+    amountCents: readNumber(marker?.amountCents),
   };
 }
 
 const CANDIDATE_ROW = z.object({ id: z.string() });
 
 /**
- * The ids of the refund-note links on bank-transfer payments whose recorded
- * status is VOIDED or DELETED, read the way `readRefundCreditNoteLinkStatus`
+ * The ids of the refund-note links on payments of one source (bank transfers
+ * unless `source` says card) whose recorded status is VOIDED or DELETED, read the way `readRefundCreditNoteLinkStatus`
  * reads it (trimmed, any case), oldest write first. One statement, so neither
  * a status stored in another case nor the card payments' many retired notes
  * are read row by row; each row is re-checked in code (`classify…`).
  *
  * Handled notes - a follow-up raised under the note's key, or a marker on the
  * link - are left out in SQL unless `includeHandled` (the count reports them),
- * so the nightly run does not re-read every note it ever handled.
+ * so the nightly run does not re-read every note it ever handled. A card
+ * payment's "none needed" answer still holds refund money (`card-refund-void-hold.ts`),
+ * so `includeNoneNeeded` keeps those in.
  */
 export async function readVoidedBankRefundNoteLinkIds(
   db: Pick<Reader, "$queryRaw">,
-  options?: { includeHandled?: boolean },
+  options?: { includeHandled?: boolean; source?: PaymentSource; includeNoneNeeded?: boolean },
 ): Promise<string[]> {
   const includeHandled = options?.includeHandled === true;
+  const includeNoneNeeded = options?.includeNoneNeeded === true;
   const rows = await db.$queryRaw`
     SELECT l."id"
     FROM "XeroObjectLink" l
@@ -149,9 +163,10 @@ export async function readVoidedBankRefundNoteLinkIds(
       AND l."xeroObjectType" = 'CREDIT_NOTE'
       AND l."role" = 'REFUND_CREDIT_NOTE'
       AND upper(btrim(l."metadata"->>'status')) IN (${PrismaRuntime.join([...CANCELLED_CREDIT_NOTE_STATUSES])})
-      AND p."source" = 'INTERNET_BANKING'
+      AND p."source"::text = ${options?.source ?? "INTERNET_BANKING"}
       AND (${includeHandled}::boolean OR (
-        (l."metadata" -> ${BANK_REFUND_VOID_MARKER_KEY}::text) IS NULL
+        ((l."metadata" -> ${BANK_REFUND_VOID_MARKER_KEY}::text) IS NULL
+          OR (${includeNoneNeeded}::boolean AND l."metadata" -> ${BANK_REFUND_VOID_MARKER_KEY}::text ->> 'outcome' = 'none-needed'))
         AND NOT EXISTS (
           SELECT 1 FROM "ManualRefundTask" t
           WHERE t."occurrenceKey" = ${BANK_REFUND_VOID_FOLLOW_UP_KEY_PREFIX}::text || p."id" || ':' || l."xeroObjectId"
@@ -159,7 +174,7 @@ export async function readVoidedBankRefundNoteLinkIds(
       ))
     ORDER BY l."updatedAt" ASC, l."id" ASC
   `;
-  return decodeRawRows(rows, CANDIDATE_ROW, "voided bank-transfer refund notes").map((row) => row.id);
+  return decodeRawRows(rows, CANDIDATE_ROW, "voided refund notes").map((row) => row.id);
 }
 
 /** The voided note link's fields every reader here needs. */

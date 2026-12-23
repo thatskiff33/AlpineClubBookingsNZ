@@ -41,6 +41,13 @@ import { prisma } from "./prisma";
 import { bookingOwner } from "@/lib/booking-owner";
 import logger from "@/lib/logger";
 import { resolveRefundNoteEligibleCash } from "@/lib/refund-note-eligible-cash";
+import {
+  CardRefundNoteHeldError,
+  cardRefundVoidHeldMessage,
+  heldCardGapCents,
+  readCardRefundVoidHold,
+  SKIPPED_AWAITING_OFFICER_KEY,
+} from "@/lib/card-refund-void-hold";
 import { paidAnotherWayCloseNoteRowsWhere, readPaidAnotherWayCloseShare, readPaidAnotherWayUncoveredCents } from "@/lib/card-refund-paid-another-way-cash";
 import { cardRefundNoteKey } from "@/lib/card-refund-own-note-share";
 import { readCardRefundNoteRoom } from "@/lib/late-capture-note-room";
@@ -393,6 +400,8 @@ export async function createXeroCreditNote(
     const coveredCents = await sumRefundCreditNoteCoverageCents(paymentId, resolvedCoverage);
     const paidAnotherWayTaskId = options?.paidAnotherWayTaskId ?? null;
     let uncoveredCents: number;
+    // #6010 (`INV-ADDPAY-041`): why, when a voided note holds refund money back.
+    let heldMessage: string | null = null;
     let evidenceLog: Record<string, unknown>;
     if (paidAnotherWayTaskId !== null) {
       // #3924 round 8 (money review, `INV-PAY-122`): a "Paid another way"
@@ -441,10 +450,32 @@ export async function createXeroCreditNote(
         eligible = await resolveRefundNoteEligibleCash({ id: payment.id, bookingId: payment.bookingId, refundedAmountCents: payment.refundedAmountCents });
       }
       const { evidence, eligibleCashCents } = eligible;
-      uncoveredCents = Math.max(0, eligibleCashCents - coveredCents - closesUncoveredCents);
-      evidenceLog = { cashRefundCents: evidence.cashRefundCents, cashEvidenceSource: evidence.source, paidAnotherWayUncoveredCents: closesUncoveredCents };
+      const cardGapCents = Math.max(0, eligibleCashCents - coveredCents - closesUncoveredCents);
+      // #6010 (`INV-ADDPAY-041`): less what a voided note holds back, so a
+      // replacement queued before the hold existed, or before the void, raises
+      // nothing an officer has not answered for. Read LAST, after coverage: a
+      // void landing in between leaves the money counted covered and held
+      // both, so this run raises too little and never the voided note again.
+      const hold = await readCardRefundVoidHold(prisma, paymentId, cardGapCents);
+      const heldCents = heldCardGapCents(hold);
+      if (heldCents > 0) heldMessage = cardRefundVoidHeldMessage(hold.card);
+      uncoveredCents = cardGapCents - heldCents;
+      evidenceLog = { ...(heldCents > 0 ? { heldAfterVoidCents: heldCents } : {}), cashRefundCents: evidence.cashRefundCents, cashEvidenceSource: evidence.source, paidAnotherWayUncoveredCents: closesUncoveredCents };
     }
 
+    if (uncoveredCents <= 0 && heldMessage !== null) {
+      // #6010: closed as held, never against the payment's
+      // other notes, which do not cover the held refund. CANCELLED, not
+      // SUCCEEDED: no note was made, and a late capture's note then does not
+      // count as asked (`lateCaptureCardNoteRowsWhere`).
+      logger.warn({ paymentId, refundAmountCents, coveredCents, ...evidenceLog }, "Xero refund credit note not raised: a voided note on this payment holds the refund back (#6010)");
+      if (!queuedOperation) throw new CardRefundNoteHeldError(heldMessage);
+      await completeXeroSyncOperation(queuedOperation, {
+        status: "CANCELLED",
+        responsePayload: { [SKIPPED_AWAITING_OFFICER_KEY]: true, reason: heldMessage, coveredCents, ...evidenceLog },
+      });
+      return (await readCanonicalRefundNoteField(payment, prisma)) ?? "";
+    }
     if (uncoveredCents <= 0) {
       // Nothing uncovered at execution time: the enqueue-time delta was
       // already settled by other notes (or the request raced a competing

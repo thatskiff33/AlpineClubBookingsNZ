@@ -5,6 +5,7 @@ import {
   classifyVoidedBankRefundNote,
   readVoidedBankRefundNoteLinkIds,
   type BankRefundVoidClassification,
+  type BankRefundVoidMarkerOutcome,
   type BankRefundVoidUnmatchedReason,
 } from "@/lib/bank-refund-void-scan";
 
@@ -23,10 +24,8 @@ import {
 
 export type BankRefundVoidCountBucket =
   | "awaiting-heal"
-  | "handled-follow-up"
-  | "handled-spare"
-  | "handled-answered"
-  | "handled-picked"
+  // A card refund's own answers (#6010) are part of the marker's type, and no bank note carries one.
+  | `handled-${"follow-up" | BankRefundVoidMarkerOutcome}`
   | "deferred"
   | "spare"
   | "undo-total-below-detail"

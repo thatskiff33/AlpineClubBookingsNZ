@@ -14,6 +14,7 @@ import { formatCents } from "@/lib/utils";
 import type { ClubFormat } from "@/lib/club-format";
 import { applyXeroOrgShortCode, buildXeroObjectUrl } from "@/lib/xero-links";
 import { getXeroOrgShortCode } from "@/lib/xero-link-short-code";
+import { heldCardNoteFields, readHeldCardNoteRows } from "@/lib/card-refund-void-retry";
 import { getXeroOperationRetryMeta } from "@/lib/xero-operation-retry";
 import { buildLocalAdminUrl, type XeroLocalModel } from "@/lib/xero-record-links";
 import { canReplayXeroInboundEvent } from "@/lib/xero-stale-operations";
@@ -703,6 +704,9 @@ export async function getXeroRecordActivity(
   // go.xero.com form; it never hides one.
   const shortCode = await getXeroOrgShortCode();
 
+  // #6010: as the operations list marks them.
+  const heldCardNotes = await readHeldCardNoteRows(operations);
+
   const mappedOperations: XeroRecordActivityOperation[] = operations.map((operation) => {
     const retryMeta = getXeroOperationRetryMeta(operation);
     const scopeRecord =
@@ -745,6 +749,7 @@ export async function getXeroRecordActivity(
       updatedAt: operation.updatedAt.toISOString(),
       supported: retryMeta.supported,
       reason: retryMeta.reason,
+      ...heldCardNoteFields(heldCardNotes.get(operation.id)),
     };
   });
 

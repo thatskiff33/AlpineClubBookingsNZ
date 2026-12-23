@@ -1,0 +1,204 @@
+/**
+ * #6010 (owner decision, 24 Dec 2026, `INV-ADDPAY-041`): WHAT A CARD REFUND'S
+ * VOIDED NOTE HOLDS BACK. When someone voids a card refund's credit note in
+ * Xero, the app asks an officer first and never makes another by itself. This
+ * replaces the 21 Oct 2026 decision on #4250, which raised it again overnight.
+ *
+ * The refund stays in the payment's records - Stripe proves the money left -
+ * so the void re-opens a gap no note covers. THE ONE READING of how much of
+ * that gap is an officer's to answer, taken by every door that would raise a
+ * card note: the enqueue, the note's own execution, the nightly check, the
+ * repair tool, and an officer's retry.
+ *
+ * SHARING THE GAP. The gap is a payment-wide figure, so it is shared among the
+ * payment's voided notes, each up to its own amount: the ones nobody has
+ * answered first, newest void first, then those answered "none needed". What
+ * is left was never raised, or its note failed, and is raised as before. A
+ * voided note whose amount cannot be read takes all that is left: it errs
+ * towards asking. A marker (`readBankRefundVoidMarker`) takes a note out: a
+ * `spare` holds nothing, and a `fresh-note` or `recorded-in-xero` answer left
+ * its refund to another note.
+ *
+ * "PAID ANOTHER WAY" CLOSES. A close's note answers its own record and nothing
+ * else (`readPaidAnotherWayCloseShare`), and no door re-raises it once a row
+ * for it exists. Its voided note is shared within that close alone and
+ * reported here, so an officer is told, and never comes off the card ask.
+ *
+ * A link counts as voided by its recorded status, active or not: until #4161's
+ * nightly heal turns a cancelled link off, coverage already reads it as
+ * nothing. A payment with no voided note costs one query.
+ */
+import type { Prisma } from "@prisma/client";
+
+import { CARD_REFUND_VOIDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
+import { readPaidAnotherWayCloseShare, readPaidAnotherWayUncoveredCents } from "@/lib/card-refund-paid-another-way-cash";
+import { readBankRefundVoidMarker, VOIDED_LINK_SELECT, type VoidedLink } from "@/lib/bank-refund-void-scan";
+import { asRecord, readString } from "@/lib/xero-json";
+import {
+  isRefundCreditNoteLinkCancelledInXero,
+  readRefundNoteRaisingRow,
+  recordedRefundNoteAmountCents,
+  REFUND_CREDIT_NOTE_LINK_WHERE,
+} from "@/lib/xero-refund-note-status";
+
+type HoldStore = Pick<Prisma.TransactionClient, "xeroSyncOperation"> & Parameters<typeof readPaidAnotherWayUncoveredCents>[0];
+
+/** One voided note of the payment's, and the refund money it holds back. */
+export interface CardRefundVoidedNote {
+  link: VoidedLink;
+  /** The note's recorded amount, or null when it cannot be read. */
+  amountCents: number | null;
+  /** Refund money waiting on an officer's answer about this note. */
+  awaitingOfficerCents: number;
+  /** Refund money an officer said needs no note, on this note. */
+  noneNeededCents: number;
+  /** The "Paid another way" close whose own note this was, or null for a card refund's. */
+  paidAnotherWayTaskId: string | null;
+}
+
+export interface CardRefundVoidShares {
+  awaitingOfficerCents: number;
+  noneNeededCents: number;
+}
+
+export interface CardRefundVoidHold {
+  /** Held out of the card gap the caller measured. */
+  card: CardRefundVoidShares;
+  /** Held out of the payment's "Paid another way" closes, each within its own record. */
+  closes: CardRefundVoidShares;
+  /** Every voided note that is not marked done with, those holding nothing included. */
+  notes: CardRefundVoidedNote[];
+}
+
+const NOTHING: CardRefundVoidShares = { awaitingOfficerCents: 0, noneNeededCents: 0 };
+
+/** The refund money held out of a caller's card gap, whichever way it is held. */
+export function heldCardGapCents(hold: CardRefundVoidHold): number {
+  return hold.card.awaitingOfficerCents + hold.card.noneNeededCents;
+}
+
+/** What the enqueue, the retry doors and the operations list say of a card note held for an officer. */
+const CARD_REFUND_VOID_ASKED_MESSAGE = `Not sent: this refund's credit note was voided in Xero, and the app asks an officer before making another. Retrying will not change that. It is listed on Stuck States under "${CARD_REFUND_VOIDS_TITLE}".`;
+
+/** The same, where every voided note holding the refund back was answered "none needed". */
+const CARD_REFUND_VOID_NONE_NEEDED_MESSAGE =
+  "Not sent: this refund's credit note was voided in Xero, and an officer said no other is needed.";
+
+/** Why a card note was not raised, for a hold that left nothing to raise. */
+export function cardRefundVoidHeldMessage(shares: CardRefundVoidShares): string {
+  return shares.awaitingOfficerCents > 0 ? CARD_REFUND_VOID_ASKED_MESSAGE : CARD_REFUND_VOID_NONE_NEEDED_MESSAGE;
+}
+
+/** A retry of a card note a voided note holds back: nothing ran, and trying again changes nothing. */
+export class CardRefundNoteHeldError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CardRefundNoteHeldError";
+  }
+}
+
+/** The response-payload key of a note row closed without raising anything because a voided note holds its refund back. */
+export const SKIPPED_AWAITING_OFFICER_KEY = "skippedAwaitingOfficer";
+
+interface NoteToShare {
+  link: VoidedLink;
+  /** The most this note can hold: null when it cannot be read, so it takes all that is left. */
+  capCents: number | null;
+  noneNeeded: boolean;
+}
+
+/** Newest void first: the link's last write is when the app found the note voided. */
+function newestVoidFirst(a: VoidedLink, b: VoidedLink): number {
+  return b.updatedAt.getTime() - a.updatedAt.getTime() || (a.id < b.id ? 1 : -1);
+}
+
+/** Share one gap among its voided notes (see the module comment), keyed by link id. */
+function shareGap(gapCents: number, notes: readonly NoteToShare[]): Map<string, number> {
+  const held = new Map<string, number>();
+  let left = Math.max(0, gapCents);
+  for (const noneNeeded of [false, true]) {
+    for (const note of notes.filter((candidate) => candidate.noneNeeded === noneNeeded).sort((a, b) => newestVoidFirst(a.link, b.link))) {
+      const cents = Math.min(left, note.capCents ?? left);
+      held.set(note.link.id, cents);
+      left -= cents;
+    }
+  }
+  return held;
+}
+
+function readableCents(cents: number | null | undefined): number | null {
+  return typeof cents === "number" && Number.isSafeInteger(cents) && cents > 0 ? cents : null;
+}
+
+/**
+ * What the voided refund notes on one card payment hold back. `cardGapCents`
+ * is the card refund money no note covers: the payment's gap less its closes'
+ * (`readPaidAnotherWayUncoveredCents`), which the caller has already measured.
+ *
+ * READ IT AFTER COVERAGE. A void landing between the two reads is then counted
+ * as covered and also held, so a racing door raises too little, which the next
+ * nightly check makes good, and never a replacement for the voided note.
+ */
+export async function readCardRefundVoidHold(db: HoldStore, paymentId: string, cardGapCents: number): Promise<CardRefundVoidHold> {
+  const hold: CardRefundVoidHold = { card: { ...NOTHING }, closes: { ...NOTHING }, notes: [] };
+  const links = (await db.xeroObjectLink.findMany({ where: { ...REFUND_CREDIT_NOTE_LINK_WHERE, localId: paymentId }, select: VOIDED_LINK_SELECT })) ?? [];
+  const voided = links.filter((link) => {
+    if (!isRefundCreditNoteLinkCancelledInXero(link.metadata)) return false;
+    const outcome = readBankRefundVoidMarker(link.metadata)?.outcome;
+    return outcome === undefined || outcome === "none-needed";
+  });
+  if (voided.length === 0) return hold;
+  // A bank transfer's voided notes have their own follow-up (`bank-refund-void-follow-up.ts`).
+  const payment = await db.payment.findUnique({ where: { id: paymentId }, select: { source: true } });
+  if (payment?.source !== "STRIPE") return hold;
+
+  const pools = new Map<string | null, NoteToShare[]>();
+  const amounts = new Map<string, number | null>();
+  for (const link of voided) {
+    const marker = readBankRefundVoidMarker(link.metadata);
+    const amountCents = readableCents(await recordedRefundNoteAmountCents(paymentId, link, db));
+    amounts.set(link.id, amountCents);
+    const raisedBy = asRecord((await readRefundNoteRaisingRow(paymentId, link.xeroObjectId, db))?.requestPayload);
+    const closeId = readString(raisedBy?.paidAnotherWayTaskId);
+    const pool = pools.get(closeId) ?? [];
+    pool.push({ link, capCents: readableCents(marker?.amountCents) ?? amountCents, noneNeeded: marker !== null });
+    pools.set(closeId, pool);
+  }
+  for (const [closeId, pool] of pools) {
+    const gapCents = closeId === null ? cardGapCents : ((await readPaidAnotherWayCloseShare(db, paymentId, closeId))?.uncoveredCents ?? 0);
+    const held = shareGap(gapCents, pool);
+    const shares = closeId === null ? hold.card : hold.closes;
+    for (const { link, noneNeeded } of pool) {
+      const cents = held.get(link.id) ?? 0;
+      shares[noneNeeded ? "noneNeededCents" : "awaitingOfficerCents"] += cents;
+      hold.notes.push({
+        link,
+        amountCents: amounts.get(link.id) ?? null,
+        awaitingOfficerCents: noneNeeded ? 0 : cents,
+        noneNeededCents: noneNeeded ? cents : 0,
+        paidAnotherWayTaskId: closeId,
+      });
+    }
+  }
+  return hold;
+}
+
+/**
+ * A payment-wide gap split into what an officer must answer for (or said needs
+ * no note) and what a card note may be raised for, for a caller that caps an
+ * ask rather than measuring the whole gap (`readRefundCreditNoteGap` does
+ * that). With nothing held the gap comes back untouched, closes' cash and all,
+ * as such a caller read it before; with something held, the closes' cash is
+ * taken off too, so the held refund is never filled from it.
+ */
+export async function readUnheldCardGap(
+  db: HoldStore,
+  paymentId: string,
+  uncoveredCents: number,
+): Promise<{ unheldCents: number; held: CardRefundVoidShares | null }> {
+  if (uncoveredCents <= 0) return { unheldCents: 0, held: null };
+  const cardGapCents = Math.max(0, uncoveredCents - (await readPaidAnotherWayUncoveredCents(db, paymentId)));
+  const hold = await readCardRefundVoidHold(db, paymentId, cardGapCents);
+  const heldCents = heldCardGapCents(hold);
+  return heldCents > 0 ? { unheldCents: cardGapCents - heldCents, held: hold.card } : { unheldCents: uncoveredCents, held: null };
+}

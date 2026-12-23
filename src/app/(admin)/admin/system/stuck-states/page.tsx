@@ -47,6 +47,8 @@ import { DeadCardRefundsPanel } from "@/components/admin/dead-card-refunds-panel
 import { CardRefundsPaidTwiceList } from "@/components/admin/card-refunds-paid-twice-list";
 import { BankRefundVoidsToAnswerPanel } from "@/components/admin/bank-refund-voids-to-answer-panel";
 import { listBankRefundVoidsToAnswerRows } from "@/lib/bank-refund-void-follow-up";
+import { CardRefundVoidsPanel } from "@/components/admin/card-refund-voids-panel";
+import { listCardRefundVoidsToAnswer } from "@/lib/card-refund-void-scan";
 import { isXeroBankRefundVoidWritesEnabled } from "@/lib/xero-feature-flags";
 import { describeRefundMethod } from "@/lib/xero-refund-method";
 import { adminHref } from "@/lib/admin-hubs";
@@ -216,9 +218,10 @@ export default async function AdminStuckStatesPage() {
   // money), finance:edit to answer.
   // The list is read once: a finance viewer's dashboard count is its length (review, security 7).
   // #4959: the dead card refunds too, so an exhausted row can point at this list.
-  const [bankRefundVoidsToAnswer, deadCardRefunds] = viewerCanViewFinance
-    ? await Promise.all([listBankRefundVoidsToAnswerRows(), listDeadCardRefunds()])
-    : [[], []];
+  // #6010 (`INV-ADDPAY-041`): and the voided card refund notes, under the same gate.
+  const [bankRefundVoidsToAnswer, deadCardRefunds, cardRefundVoidsToAnswer] = viewerCanViewFinance
+    ? await Promise.all([listBankRefundVoidsToAnswerRows(), listDeadCardRefunds(), listCardRefundVoidsToAnswer()])
+    : [[], [], []];
   const [dashboard, cardRefundsPaidTwice] = await Promise.all([
     getStuckStateDashboard({
       viewerCanViewMembership,
@@ -227,6 +230,7 @@ export default async function AdminStuckStatesPage() {
         ? {
             deps: {
               countBankRefundVoidsToAnswer: async () => bankRefundVoidsToAnswer.length,
+              countCardRefundVoidsToAnswer: async () => cardRefundVoidsToAnswer.length,
               listDeadCardRefundOperationIds: async () =>
                 new Set(deadCardRefunds.map((row) => row.operationId)),
             },
@@ -315,6 +319,8 @@ export default async function AdminStuckStatesPage() {
       {viewerCanViewFinance ? <CardRefundsPaidTwiceList rows={cardRefundsPaidTwice} /> : null}
 
       {viewerCanViewFinance ? <BankRefundVoidsToAnswerPanel rows={bankRefundVoidsToAnswer} writesEnabled={isXeroBankRefundVoidWritesEnabled()} /> : null}
+
+      {viewerCanViewFinance ? <CardRefundVoidsPanel rows={cardRefundVoidsToAnswer} /> : null}
 
       <Card>
         <CardHeader className="flex flex-row items-center justify-between gap-3">
