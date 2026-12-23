@@ -315,11 +315,12 @@ follows. If it is there, what you do depends on whether the app linked it:
   note may have replaced. If the charge still has another invoice in Xero, or one
   on its way there, the app notes its card refunds against that one: record
   none of them by hand, because the app notes any not yet noted the next time
-  it notes the charge. The exception is a card note voided in Xero on a bank
-  transfer payment, which you
-  [raise by hand](#pick-the-refund-a-voided-bank-refund-note-recorded); on a
-  card payment the nightly credit check
+  it notes the charge. The exception is a card note voided in Xero. On a card
+  payment whose booking has a Xero invoice, the nightly credit check
   [raises a fresh one](payments.md#answer-a-bank-refund-whose-xero-credit-note-was-voided).
+  Otherwise raise it by hand: a bank transfer payment is listed
+  [here](#pick-the-refund-a-voided-bank-refund-note-recorded), and a card
+  payment whose booking Xero never invoiced is not listed anywhere.
 
 The Xero repair tool a developer runs retries the other failed records, and
 queues a note that never followed its record. If the note itself fails, the

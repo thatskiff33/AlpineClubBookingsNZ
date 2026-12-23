@@ -2089,8 +2089,9 @@ one to check for first (`INV-PAY-179`). While the capture
 still has another invoice in Xero, or another receipt on its way there, its
 card notes land there: nothing of them is recorded by hand, and the 409 says
 the app notes what no note covers yet the next time it notes the charge. A
-voided card note is not among them: an officer raises it by hand on a bank
-transfer payment, and the nightly credit check does on a card one. With
+voided card note is not among them: the nightly credit check raises it on a
+card payment whose booking has a Xero invoice, and an officer does by hand on
+any other. With
 no close, or a $0 one, it says to record any card refund by hand. The nightly credit check also re-runs the note step for any payment
 whose closes' notes do not cover what they paid back; it queues a note that
 was never queued, but a FAILED note needs **Retry in background** in Xero

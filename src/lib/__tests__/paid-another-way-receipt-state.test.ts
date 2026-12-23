@@ -512,6 +512,19 @@ describe("#4051: a retried note counts once (case 1), and a note Xero voided cou
     await expect(figuresOf("payment_1", "pi_late")).resolves.toEqual({ byHandCents: 0, mayBeInXeroCents: 40000 });
   });
 
+  it("MUTATION (#6008 review): two rows naming one voided note are one note", async () => {
+    // The second row found the first's note already covering it (`coveredByExistingNote`).
+    mocks.notes.mockResolvedValue([...oneNote(), { ...oneNote()[0], id: "op_2", correlationKey: "key_2" }]);
+    mocks.links.mockResolvedValue([voidedCn1]);
+    await expect(figuresOf("payment_1", "pi_late")).resolves.toEqual({ byHandCents: 40000, mayBeInXeroCents: 40000 });
+  });
+
+  it("MUTATION (#6008 review): one retry group with two voided notes is one amount", async () => {
+    mocks.notes.mockResolvedValue([original({ status: "SUCCEEDED", xeroObjectId: "cn_0", manuallyResolvedAt: null }), retry()]);
+    mocks.links.mockResolvedValue([voidedCn1, { ...voidedCn1, xeroObjectId: "cn_0" }]);
+    await expect(figuresOf("payment_1", "pi_late")).resolves.toEqual({ byHandCents: 40000, mayBeInXeroCents: 40000 });
+  });
+
   it("MUTATION (case 4): a voided note only its link names is checked first too", async () => {
     mocks.notes.mockResolvedValue([]);
     mocks.links.mockResolvedValue([voidedCn1]);

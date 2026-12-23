@@ -7,5 +7,5 @@
   original and its retries now count as one note. A note voided in Xero no
   longer counts as in Xero: the app asks you to check Xero for a note in its
   place before you record that amount by hand. Who raises the replacement is
-  unchanged: you do on a bank transfer payment, as Stuck States says, and the
-  nightly credit check does on a card payment. Nothing to do after upgrading.
+  unchanged: the nightly credit check does on a card payment whose booking has
+  a Xero invoice, and you do otherwise. Nothing to do after upgrading.

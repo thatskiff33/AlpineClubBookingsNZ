@@ -158,14 +158,15 @@ export async function readLateCaptureCardNotesInXero(paymentId: string, paymentI
   const groupOf = refundNoteRetryGroups(notes);
   const notedGroups = new Set<string>();
   const handRows: Array<{ group: string; cents: number }> = [];
-  const voidedRows: Array<{ group: string; cents: number }> = [];
+  const voidedRowsByNote = new Map<string, { group: string; cents: number }>();
   let checkFirstCents = 0;
   for (const note of notes) {
     const standing = classifyLateCaptureCardNote(note);
     const cents = parsePaymentCreditNoteRetryInput(note)?.amountCents ?? 0;
     if (note.xeroObjectId && voidedNoteIds.has(note.xeroObjectId)) {
-      voidedRows.push({ group: groupOf.get(note.id)!, cents: voidedByNote.get(note.xeroObjectId) ?? cents });
-      voidedByNote.delete(note.xeroObjectId);
+      if (!voidedRowsByNote.has(note.xeroObjectId)) {
+        voidedRowsByNote.set(note.xeroObjectId, { group: groupOf.get(note.id)!, cents: voidedByNote.get(note.xeroObjectId) ?? cents });
+      }
     } else if (standing === "sent-outcome-unknown") checkFirstCents += cents;
     else if (standing !== "in-xero") continue;
     else if (!note.xeroObjectId) handRows.push({ group: groupOf.get(note.id)!, cents });
@@ -180,10 +181,14 @@ export async function readLateCaptureCardNotesInXero(paymentId: string, paymentI
     notedGroups.add(row.group);
     resolvedByHandCents += row.cents;
   }
-  // A voided note whose group holds a live note or a hand resolve is answered; one no row names still counts.
-  checkFirstCents = voidedRows
-    .filter((row) => !notedGroups.has(row.group))
-    .reduce((sum, row) => sum + row.cents, [...voidedByNote.values()].reduce((sum, cents) => sum + cents, checkFirstCents));
+  // Voided notes, once per note and once per retry group: a group holding a live note or a hand
+  // resolve is answered, and a note no row names stands alone.
+  const voidedByGroup = new Map<string, number>();
+  for (const { group, cents } of voidedRowsByNote.values()) {
+    if (!notedGroups.has(group)) voidedByGroup.set(group, Math.max(cents, voidedByGroup.get(group) ?? 0));
+  }
+  for (const cents of voidedByGroup.values()) checkFirstCents += cents;
+  for (const [noteId, cents] of voidedByNote) if (!voidedRowsByNote.has(noteId)) checkFirstCents += cents;
   return { inXeroCents: [...inXeroByNote.values()].reduce((sum, cents) => sum + cents, resolvedByHandCents), checkFirstCents };
 }
 
