@@ -207,12 +207,14 @@ describe("giveImportedRefundAsCredit", () => {
 
   it("ALP-1063: a refusal short of headroom names the open card refund owing the cash, or the superseded refund first", async () => {
     const heldBack = (supersededCents: number, owedHeldCents: number) => ({ superseded: { byTransaction: new Map(), totalCents: supersededCents }, byTransaction: new Map(), owedHeldCents });
-    const short = new Error("Refund amount exceeds captured payments");
-    vi.mocked(applyLocalRefundAllocation).mockRejectedValueOnce(short).mockRejectedValueOnce(short);
-    vi.mocked(readCardPlanHeldBack).mockResolvedValueOnce(heldBack(0, 10_000));
-    await expect(give()).rejects.toEqual(new ManualBookingPaymentError(HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES["imported-credit"], 409));
-    vi.mocked(readCardPlanHeldBack).mockResolvedValueOnce(heldBack(5_000, 10_000));
-    await expect(give()).rejects.toEqual(new ManualBookingPaymentError(SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE, 409));
+    // Each refusal queued just before its own call, so a failing expectation leaves nothing queued for the next test.
+    const refusedWith = (supersededCents: number, owedHeldCents: number) => {
+      vi.mocked(applyLocalRefundAllocation).mockRejectedValueOnce(new Error("Refund amount exceeds captured payments"));
+      vi.mocked(readCardPlanHeldBack).mockResolvedValueOnce(heldBack(supersededCents, owedHeldCents));
+      return give();
+    };
+    await expect(refusedWith(0, 10_000)).rejects.toEqual(new ManualBookingPaymentError(HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES["imported-credit"], 409));
+    await expect(refusedWith(5_000, 10_000)).rejects.toEqual(new ManualBookingPaymentError(SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE, 409));
     expect(createCancellationCredit).not.toHaveBeenCalled();
   });
 
