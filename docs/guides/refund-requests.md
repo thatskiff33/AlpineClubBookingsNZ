@@ -299,6 +299,7 @@ governed by the [cancellation policy](../CANCELLATIONS.md#refund-policy).
 | The queue is empty | The status filter excludes the request | Switch to **All** to see approved/rejected items |
 | An opening-credit row says **Unmatched** | No member has that ID or email, or two members share the email and the name does not tell them apart | Fix the ID or email, or add **First Name** and **Last Name** |
 | Posting says the file was already posted | The same rows were posted as an earlier batch | If that batch still stands, nothing to do. If it was reversed, change the file (such as a description) so it posts as a new batch |
+| Posting says the app could not verify whether the opening credits were posted | The connection dropped before the answer came back, so the batch may or may not have posted | Close the import and look for the batch in the **Opening credits** list. If it is there, it posted. If not, import the file again; the same file cannot post twice |
 | A row says the member already has an opening credit | An earlier batch that has not been reversed credited them | Reverse that batch, or leave the member out of this file |
 | A deduction says the credit's Xero note is still being raised | The grant's own credit note is queued for Xero | Approve once the note exists (the Xero operations list shows it) |
 | A credit correction failed with "NOTE_CHANGED_IN_XERO" | The note was used, changed or voided in Xero after the deduction was approved | **Cancel** it if offered, then request the deduction again against what is left |

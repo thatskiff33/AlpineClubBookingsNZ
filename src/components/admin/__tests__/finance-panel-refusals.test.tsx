@@ -267,6 +267,85 @@ describe("opening credit screens", () => {
   });
 });
 
+/**
+ * ALP-1066: a request that never answers. MUTATION PROOF. Each guard was removed
+ * in turn and the named case went red: the two `catch` blocks, the emptied
+ * picker, the rows check, the refresh after a dropped post, and the refresh's
+ * own `catch`.
+ */
+describe("opening credit import, lost replies", () => {
+  const UNVERIFIED =
+    "The service response could not be read, so we could not verify whether the opening credits were posted. Check the list of opening credit batches before posting again.";
+  const PREVIEW = {
+    batchKey: "key-1", totalCents: 2500, matchedCount: 1, errorCount: 0, skippedZeroRows: 0, rows: [], alreadyPosted: null,
+  };
+  const dropped: Answer = () => { throw new TypeError("Failed to fetch"); };
+  const posted: Answer = () => Response.json({ batchId: "batch-1" }, { status: 201 });
+  const pick = () =>
+    fireEvent.change(screen.getByLabelText("CSV file"), {
+      target: { files: [new File(["Email,Amount\na@b.example,25"], "credits.csv", { type: "text/csv" })] },
+    });
+  const post = async () => fireEvent.click(await screen.findByRole("button", { name: /^Post \$/ }));
+
+  it.each<[string, Answer]>([
+    ["a dropped connection", dropped],
+    ["an unreadable reply", () => new Response("<html>ok</html>", { status: 200 })],
+    ["a reply without the rows", () => Response.json({})],
+  ])("previewing: %s says so and the file can be chosen again", async (_name, answer) => {
+    let previews = 0;
+    stub([["/preview", () => (previews++ === 0 ? answer() : Response.json(PREVIEW))]]);
+    render(<OpeningCreditImportDialog open onOpenChange={vi.fn()} onPosted={async () => {}} when={(iso) => iso} />);
+    // jsdom cannot hold a chosen file's name, so watch the picker being emptied:
+    // a browser stays silent when the file it still holds is chosen again.
+    const emptied = vi.spyOn(screen.getByLabelText<HTMLInputElement>("CSV file"), "value", "set");
+    pick();
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^The file could not be previewed$/);
+    expect(emptied).toHaveBeenCalledWith("");
+    expect(screen.queryByText("credits.csv")).toBeNull();
+    await waitFor(() => expect(screen.getByLabelText("CSV file")).toBeEnabled());
+    pick();
+    expect(await screen.findByRole("button", { name: /^Post \$/ })).toBeEnabled();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("posting: a dropped connection never says it failed, and refreshes the batches list", async () => {
+    let landed = false;
+    stub(
+      [["/preview", () => Response.json(PREVIEW)], ["/confirm", () => { landed = true; return dropped(); }]],
+      () => Response.json({ batches: landed ? [BATCH] : [] }),
+    );
+    render(<OpeningCreditBatchesCard canEdit />);
+    await screen.findByText("No opening-credit batches have been posted.");
+    fireEvent.click(screen.getByRole("button", { name: "Import opening credits" }));
+    pick();
+    await post();
+    expect(await screen.findByRole("alert")).toHaveTextContent(UNVERIFIED);
+    expect(await screen.findByText(/\$50\.00 across 2 members/)).toBeInTheDocument();
+    expect(toastSuccess).not.toHaveBeenCalled();
+    expect(screen.queryByText(/failed|could not be posted/i)).toBeNull();
+  });
+
+  it.each<[string, Answer, () => void]>([
+    ["a post that succeeded still reads as posted", posted, () => {
+      expect(toastSuccess).toHaveBeenCalledWith("Posted 1 opening credits totalling $25.00");
+      expect(screen.queryByRole("alert")).toBeNull();
+    }],
+    ["a dropped post still reads as unconfirmed", dropped, () => {
+      expect(screen.getByRole("alert")).toHaveTextContent(UNVERIFIED);
+    }],
+  ])("when the list refresh fails, %s", async (_name, answer, expectOutcome) => {
+    stub([["/preview", () => Response.json(PREVIEW)], ["/confirm", answer]]);
+    const refresh = vi.fn(() => Promise.reject(new TypeError("Failed to fetch")));
+    render(<OpeningCreditImportDialog open onOpenChange={vi.fn()} onPosted={refresh} when={(iso) => iso} />);
+    pick();
+    await post();
+    await waitFor(() => expect(screen.getByLabelText("CSV file")).toBeEnabled());
+    expectOutcome();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(toastError).not.toHaveBeenCalled();
+  });
+});
+
 describe("school contact editor", () => {
   const VIEW = "Your admin role cannot view school details. Bookings view access is required. Refresh the page to see the latest permissions.";
   async function open() {
