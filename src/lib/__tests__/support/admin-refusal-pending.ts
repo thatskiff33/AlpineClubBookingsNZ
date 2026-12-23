@@ -15,30 +15,6 @@ export const pending: Record<string, readonly string[]> = {
   "src/components/admin/bank-refund-voids-to-answer-panel.tsx": [
     "raw: typeof data.error === \"string\" ? data.error : \"Could not record that.\"",
   ],
-  "src/components/admin/finance-report-mappings-panel.tsx": [
-    "status: response.status === 403",
-    "status: response.status === 403",
-    "generic: apiErrorMessageFromBody(body, \"Failed to save finance mappings\")",
-    "generic: apiErrorMessageFromBody(body, \"Finance backfill failed\")",
-  ],
-  "src/components/admin/internet-banking/internet-banking-settings-panel.tsx": [
-    "raw: responseBody?.error ?? \"Failed to load Internet Banking settings\"",
-    "status: response.status === 403",
-    "raw: responseBody?.error ?? \"Failed to save Internet Banking settings\"",
-  ],
-  "src/components/admin/opening-credit-batches-card.tsx": [
-    "generic: apiErrorMessageFromResponse(response, \"The batch could not be reversed\")",
-  ],
-  "src/components/admin/opening-credit-import-dialog.tsx": [
-    "generic: apiErrorMessageFromResponse(response, \"The file could not be previewed\")",
-    "generic: apiErrorMessageFromResponse(response, \"The batch could not be posted\")",
-  ],
-  "src/components/admin/school-contact-editor.tsx": [
-    "generic: apiErrorMessageFromBody(body, fallback)",
-  ],
-  "src/components/admin/xero-record-activity-panel.tsx": [
-    "generic: apiRefusalFromResponse(res, LOAD_FALLBACK)",
-  ],
   // Booking desk and requests
   "src/app/(admin)/admin/booking-desk/bed-allocation/page.tsx": [
     "generic: apiErrorMessageFromResponse(response, \"Failed to load bed allocation\")",
