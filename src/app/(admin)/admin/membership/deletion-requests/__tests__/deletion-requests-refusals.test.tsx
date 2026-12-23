@@ -137,3 +137,46 @@ describe.each([
     expect(screen.queryByText("private database detail")).not.toBeInTheDocument();
   });
 });
+
+describe.each([
+  ["self-service", "/api/admin/deletion-requests", "Failed to load deletion requests."],
+  [
+    "admin-initiated",
+    "/api/admin/member-lifecycle-action-requests",
+    "Failed to load admin-initiated deletion requests.",
+  ],
+])("a refused %s queue load", (_label, route, fallback) => {
+  const VIEW_FORBIDDEN =
+    "Your admin role cannot view deletion requests. Membership view access is required. Refresh the page to see the latest permissions.";
+
+  function refuseLoad(answer: Answer) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        return url.includes(route) ? answer() : page([]);
+      }),
+    );
+    render(<DeletionRequestsClient sessionMemberId="admin-1" />);
+  }
+
+  it("names view access for a bare 403, never the raw word", async () => {
+    refuseLoad(() => Response.json({ error: "Forbidden" }, { status: 403 }));
+
+    expect(await screen.findByText(VIEW_FORBIDDEN)).toBeInTheDocument();
+    expect(screen.queryByText("Forbidden")).not.toBeInTheDocument();
+  });
+
+  it("keeps a worded 403's own sentence", async () => {
+    refuseLoad(() => Response.json({ error: "Confirm it's you before continuing." }, { status: 403 }));
+
+    expect(await screen.findByText("Confirm it's you before continuing.")).toBeInTheDocument();
+  });
+
+  it("shows the screen's own sentence for a 500", async () => {
+    refuseLoad(() => Response.json({ error: "private database detail" }, { status: 500 }));
+
+    expect(await screen.findByText(fallback)).toBeInTheDocument();
+    expect(screen.queryByText("private database detail")).not.toBeInTheDocument();
+  });
+});

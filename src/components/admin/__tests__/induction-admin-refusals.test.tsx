@@ -231,3 +231,85 @@ describe("a refused template open", () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Failed to open template"));
   });
 });
+
+const REGISTER_FORBIDDEN =
+  "Your admin role cannot view the induction register. Membership view access is required. Refresh the page to see the latest permissions.";
+const SEARCH_FORBIDDEN =
+  "Your admin role cannot search members. Membership view access is required. Refresh the page to see the latest permissions.";
+const TEMPLATES_FORBIDDEN =
+  "Your admin role cannot view induction templates. Membership view access is required. Refresh the page to see the latest permissions.";
+
+function renderRegister() {
+  render(
+    <ClubIdentityProvider value={clubIdentity}>
+      <InductionRegisterTable />
+    </ClubIdentityProvider>,
+  );
+}
+
+describe("a refused induction register load", () => {
+  const refusesLoad = (url: string, m: string) => m === "GET" && url.startsWith("/api/admin/inductions");
+
+  it("keeps a worded 403's own sentence, not an empty register", async () => {
+    stubFetch(refusesLoad, () => Response.json({ error: WORDED }, { status: 403 }));
+    renderRegister();
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(WORDED));
+  });
+
+  it("names view access for a bare 403", async () => {
+    stubFetch(refusesLoad, bareForbiddenReply);
+    renderRegister();
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(REGISTER_FORBIDDEN));
+    expect(toast.error).not.toHaveBeenCalledWith("Forbidden");
+  });
+
+  it("shows the screen's own sentence for a 500", async () => {
+    stubFetch(refusesLoad, () => Response.json({ error: "private database detail" }, { status: 500 }));
+    renderRegister();
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Failed to load register"));
+  });
+});
+
+describe("a refused member search", () => {
+  const refusesSearch = (url: string) => url.startsWith("/api/admin/members");
+
+  it("shows the refusal for the member search, not an empty result list", async () => {
+    stubFetch(refusesSearch, bareForbiddenReply);
+    renderRegister();
+    fireEvent.change((await screen.findAllByPlaceholderText("Name or email"))[0], { target: { value: "Jo" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "Search" })[0]);
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(SEARCH_FORBIDDEN));
+  });
+
+  it("shows the refusal for the signer search", async () => {
+    stubFetch(refusesSearch, () => Response.json({ error: WORDED }, { status: 403 }));
+    renderRegister();
+    fireEvent.change((await screen.findAllByPlaceholderText("Name or email"))[1], { target: { value: "Jo" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "Search" })[1]);
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(WORDED));
+  });
+});
+
+describe("a refused template list load or activate", () => {
+  it("names view access for a bare 403 on the list", async () => {
+    stubFetch((url, m) => m === "GET" && url === "/api/admin/induction-templates", bareForbiddenReply);
+    render(<InductionTemplateManager />);
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(TEMPLATES_FORBIDDEN));
+  });
+
+  it("shows the server's reason for a refused activate", async () => {
+    stubFetch(writes("/api/admin/induction-templates/t1", "PATCH"), () =>
+      Response.json({ error: WORDED }, { status: 403 }),
+    );
+    render(<InductionTemplateManager />);
+    fireEvent.click(await screen.findByRole("button", { name: /Activate/ }));
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(WORDED));
+  });
+});
