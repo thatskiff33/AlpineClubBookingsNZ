@@ -12,11 +12,6 @@
  */
 export const pending: Record<string, readonly string[]> = {
   // Membership
-  "src/app/(admin)/admin/membership/family-groups/page.tsx": [
-    "generic: apiErrorMessageFromResponse(res, fallback)",
-    "generic: apiErrorMessageFromResponse(res, fallback)",
-    "raw: data.error || `Could not revoke the invitation to ${invite.invitedEmail}. It may have just been claimed or already revoked.`",
-  ],
   "src/app/(admin)/admin/membership/member-applications/_components/approval-mapping-panel.tsx": [
     "generic: apiErrorMessageFromResponse(response, \"Could not build the mapping preview.\")",
     "generic: apiErrorMessageFromResponse(response, \"Could not search members.\")",
