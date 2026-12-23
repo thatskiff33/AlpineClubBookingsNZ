@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { useClubFormat } from "@/components/club-format-provider";
 import { readApiObjectOrEmpty } from "@/lib/api-error-message";
 import {
+  loadRefusalFromResponse,
   saveErrorMessage,
   saveRefusalFromBody,
   saveRefusalFromResponse,
@@ -18,6 +19,10 @@ import type {
   PendingCreditAdjustmentItem,
   PendingCreditDeductionCorrectionItem,
 } from "../_types";
+
+/** A bare 403 on the member's credit read: it reads at Finance view. */
+const CREDIT_VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot view this member's credit. Finance view access is required. Refresh the page to see the latest permissions.";
 
 export function useMemberCredits(id: string) {
   const format = useClubFormat();
@@ -51,7 +56,12 @@ export function useMemberCredits(id: string) {
     try {
       const res = await fetch(`/api/admin/members/${id}/credits`);
       if (!res.ok) {
-        setCreditError("Failed to load credits");
+        const refusal = await loadRefusalFromResponse(
+          res,
+          "Failed to load credits",
+          CREDIT_VIEW_FORBIDDEN_REASON,
+        );
+        setCreditError(refusal.message);
         return;
       }
       const data = await res.json();
