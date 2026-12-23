@@ -1081,8 +1081,8 @@ After a crash, only a `QUEUED` email provably never handed to the mail server ca
 resent automatically (#5298).
 
 - **Claim.** The sender must win `PENDING` at attempt 1 to `STARTED` before sending;
-  `handover_lost` sends nothing. Sender and replay writes check row ownership. Retry
-  claims write `STARTED`.
+  `handover_lost` sends nothing. Sender and replay writes check row ownership, a
+  deferred row's sender included (#5616). Retry claims write `STARTED`.
 - **Sweep.** Each 30-minute retry run checks up to 50 rows past
   `strandedQueuedAfterMs()`, ignoring rows older than seven days. Guarding each write
   against the row as read, it releases unclaimed first attempts for owner-retried alerts

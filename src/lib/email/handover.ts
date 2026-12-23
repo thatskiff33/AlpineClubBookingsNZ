@@ -4,7 +4,13 @@ import { prisma } from "@/lib/prisma";
 import { alertOfficersOfUndeliveredEmail } from "./delivery-failed-alert";
 import { isOwnerRetriedAlertTemplate } from "./internal";
 import { replayInFlightWindowMs } from "./replay-in-flight";
-import { EMAIL_RETRY_MAX_ATTEMPTS, FIRST_EMAIL_ATTEMPT, HANDED_OVER, RETAINS_REPLAYABLE_EMAIL_BODY } from "./retry-selection";
+import {
+  EMAIL_RETRY_MAX_ATTEMPTS,
+  FIRST_EMAIL_ATTEMPT,
+  HANDED_OVER,
+  REPLAYABLE_FAILED_EMAIL_WHERE,
+  RETAINS_REPLAYABLE_EMAIL_BODY,
+} from "./retry-selection";
 
 /**
  * #5298 (INV-INT-043): an email is recorded `QUEUED` before it is handed to the
@@ -52,6 +58,15 @@ const STRANDED_QUEUED_BATCH = 50;
 const NEVER_HANDED_OVER = { status: "QUEUED", handoverState: "PENDING", attempts: FIRST_EMAIL_ATTEMPT } as const;
 
 /**
+ * A deferred row as its sender recorded it (`recordEmailAttempt`): one the
+ * email retry job may replay, still at its first attempt. That job's claim
+ * raises the attempts, and everything else it or an officer writes moves the
+ * row off `FAILED`, raises the attempts or drops the body, so a row the job
+ * has claimed or settled no longer matches.
+ */
+const DEFERRED_AND_UNCLAIMED = { ...REPLAYABLE_FAILED_EMAIL_WHERE, attempts: FIRST_EMAIL_ATTEMPT } satisfies Prisma.EmailLogWhereInput;
+
+/**
  * The sender's licence to hand this row to the mail server: moves it from
  * PENDING (`NEVER_HANDED_OVER`) to STARTED, and answers the stamp it wrote only for the one caller
  * whose write landed (null when it lost). The stamp restarts the stranded
@@ -76,8 +91,12 @@ export async function claimEmailHandover(emailLogId: string): Promise<Date | nul
  * stamp), so a sender that stalls past `strandedQueuedAfterMs()` cannot undo
  * the sweep: the row the sweep handed to the retry job, or flagged, is no
  * longer the sender's, and its late gate, failure or SENT write matches
- * nothing. A deferred row is the retry job's from the start and never swept,
- * so it is written by id, as before.
+ * nothing.
+ *
+ * A deferred row is never swept, but the retry job may claim it once
+ * `EMAIL_RETRY_BACKOFF_MS` has passed, and its sender still has gate writes to
+ * make ("No emails", blocked address, environment) after reads that can stall
+ * that long. So those are guarded on `DEFERRED_AND_UNCLAIMED` (#5616).
  */
 export interface SenderEmailRow {
   readonly id: string;
@@ -95,14 +114,15 @@ export interface SenderEmailRow {
 }
 
 export function senderEmailRow(id: string, options: { deferred: boolean }): SenderEmailRow {
-  let guard: Prisma.EmailLogWhereInput = options.deferred ? { id } : { id, ...NEVER_HANDED_OVER };
+  let guard: Prisma.EmailLogWhereInput = { id, ...(options.deferred ? DEFERRED_AND_UNCLAIMED : NEVER_HANDED_OVER) };
+  const settledBy = options.deferred ? "the email retry job had already taken it (#5616)" : "the stranded-email sweep had already settled it (#5298)";
   return {
     id,
     async write(data, what) {
       try {
         const { count } = await prisma.emailLog.updateMany({ where: guard, data });
         if (count === 1) return true;
-        logger.warn({ emailLogId: id, what }, "Left an email row as it is: the stranded-email sweep had already settled it (#5298)");
+        logger.warn({ emailLogId: id, what }, `Left an email row as it is: ${settledBy}`);
       } catch (err) {
         logger.error({ err, emailLogId: id }, `Failed to update EmailLog: ${what}`);
       }

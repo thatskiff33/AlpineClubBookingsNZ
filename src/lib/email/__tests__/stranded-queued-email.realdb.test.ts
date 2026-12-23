@@ -26,6 +26,11 @@
  *    SENT or FAILED write leaves the flag (the replay's SENT since #5569).
  *    When an officer's Try again starts a new attempt on that row, the old
  *    replay's late SENT leaves the new attempt's outcome and alert alone.
+ * 5. A deferred email (#5616): its row is the retry job's, never swept. A
+ *    sender that stalls at its gates past the back-off, while the retry job
+ *    claims the row and is sending it, changes nothing when its late gate
+ *    write lands, so the replay is still recorded SENT; one that is on time
+ *    settles the row and nothing is sent.
  *
  * Only the delivery policy and the mail transport are replaced (a harness is
  * never the club's live site, and no provider is contacted); officer alerts
@@ -45,6 +50,8 @@
  * limit reads `createdAt`.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { resolveDeliveryPolicy } from "@/lib/environment-delivery-policy";
 
 import { assertSafeRaceDbUrl } from "../../__tests__/support/race-db-url";
 
@@ -334,6 +341,49 @@ let review: typeof import("@/lib/email-failure-review");
     moveClock(THIRTY_ONE_MINUTES);
     await retryFailedEmails();
     expect(sendsTo(to)).toBe(1);
+  });
+
+  // #5616: a deferred row can be claimed once its back-off passes, so its
+  // sender's late gate write must not land on a row the retry job is sending.
+  it.each([
+    ["after the retry job claimed the row", true],
+    ["before the retry job reached the row", false],
+  ] as const)("sends a deferred email only as the first writer decides, when its sender's gate answers %s", async (_label, claimedFirst) => {
+    const to = `deferred-${claimedFirst ? "late" : "on-time"}@${P}.test`;
+    let answerGate: ((decision: { kind: "suppress_non_production" }) => void) | undefined;
+    vi.mocked(resolveDeliveryPolicy).mockImplementationOnce(() => new Promise((resolve) => (answerGate = resolve as typeof answerGate)));
+    const sender = sendEmail({
+      to, subject: SUBJECT, html: "<p>Your invoice</p>", templateName: TEMPLATE, bookingContext: "none", idempotencyKey: to, deferDelivery: true,
+    });
+    await vi.waitFor(() => expect(answerGate).toBeDefined(), { timeout: 30_000 });
+    const [row] = await prisma.emailLog.findMany({ where: { subject: SUBJECT, to } });
+    expect(row).toEqual(expect.objectContaining({ status: "FAILED", attempts: 1, handoverState: null }));
+    await prisma.emailLog.update({ where: { id: row!.id }, data: { createdAt: FIRST_CREATED } });
+    moveClock(THIRTY_ONE_MINUTES);
+
+    if (!claimedFirst) {
+      answerGate!({ kind: "suppress_non_production" });
+      await expect(sender).resolves.toMatchObject({ status: "withheld_for_environment" });
+      await retryFailedEmails();
+      expect(sendsTo(to)).toBe(0);
+      expect(await read(row!.id)).toEqual(expect.objectContaining({ status: "SKIPPED_NON_PRODUCTION", attempts: 1, htmlBody: null }));
+      return;
+    }
+
+    const stalled = stallNextSendMail();
+    const replay = retryFailedEmails();
+    await vi.waitFor(() => expect(stalled.finish).toBeDefined(), { timeout: 30_000 });
+    const claimed = await read(row!.id);
+    expect(claimed).toEqual(expect.objectContaining({ status: "QUEUED", handoverState: "STARTED", attempts: 2 }));
+
+    answerGate!({ kind: "suppress_non_production" });
+    await expect(sender).resolves.toMatchObject({ status: "withheld_for_environment" });
+    expect(await read(row!.id)).toEqual(claimed);
+
+    stalled.finish!("returns");
+    await replay;
+    expect(sendsTo(to)).toBe(1);
+    expect(await read(row!.id)).toEqual(expect.objectContaining({ status: "SENT", attempts: 2, messageId: `${P}-late` }));
   });
 
   // The same for the retry job's own replay: a replay that stalls past the
