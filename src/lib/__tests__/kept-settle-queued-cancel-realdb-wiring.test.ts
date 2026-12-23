@@ -30,6 +30,8 @@ describe("the kept settle's queued-cancel real-database proof stays wired into C
     // #5289 B, C, G: the outbound completion and link-only races, on the real sync.
     expect(suite).toContain("LINK-ONLY, SETTLE FIRST:");
     expect(suite).toContain("OUTBOUND FIRST:");
+    // #5561: the one case whose cancel credit the booking price does not cap.
+    expect(suite).toContain("CANCEL AFTER A VOID, PRICE UNCAPPED:");
     expect(suite).toContain("syncFakeXeroCreditNote");
   });
 

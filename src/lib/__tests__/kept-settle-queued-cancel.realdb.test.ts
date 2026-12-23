@@ -31,6 +31,8 @@
  * Payment rows the note is counted on before it writes the status, and
  * decides each total again under them, so a note voided while the settle runs
  * is never counted by the settle and then read by a queued cancel (VOID cases).
+ * #5561: those cases cut the price below the receipt, so the credit is capped at
+ * the price and cannot tell the two apart; PRICE UNCAPPED proves it on the credit.
  *
  * Each case seeds the booking, payment, invoice link and edit notes as their
  * writers leave them (the shapes `ib-settle-from-cash.realdb.test.ts`
@@ -420,6 +422,15 @@ async function expectCancelCredits(cents: number): Promise<void> {
   expect(credits.reduce((sum, credit) => sum + credit.amountCents, 0)).toBe(cents);
 }
 
+/** Wait until `done` holds, polled on the real clock. */
+async function until(done: () => boolean): Promise<void> {
+  const startedAt = process.hrtime.bigint();
+  while (!done()) {
+    if (realElapsedMs(startedAt) >= 20_000) throw new Error("Waited 20 seconds for a step that never came");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
 /** The backend ids queued behind `blockerPid` (`pg_blocking_pids`), polled on the real clock. */
 async function untilQueuedBehind(
   blockerPid: number,
@@ -769,6 +780,62 @@ async function paymentFigures() {
       await reading?.catch(() => undefined);
     }
     expect(await paymentFigures()).toMatchObject({ refundedAmountCents: 0, status: "SUCCEEDED" });
+  }, 60_000);
+
+  it("MUTATION (#5561) CANCEL AFTER A VOID, PRICE UNCAPPED: with the booking price at the whole receipt, the real cancel run between the settle's commit and either later repair credits the full $300 once the voided note's status is written, never $200", async () => {
+    // The price no longer caps the credit (the VOID cases above cut it to $200, where a net of $200 and one of $300 credit the same).
+    await bookInvoicedAndCutTo(30_000);
+    await queueModificationNote(CORRECTION, 10_000, { noteWording: "invoice-correction" });
+    await syncNote(CORRECTION, 10_000);
+    // Both later repairs decide the total from the links again, and would hide a status write that did not:
+    // the void's allocation removal, and the settle's recount after its commit. Each waits until the cancel is done.
+    let resume!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    let statusWritten = false;
+    const retire = await import("@/lib/xero-inbound/retire-unlisted-credit-note-allocations");
+    const removal = retire.writeCurrentCreditNoteAllocations;
+    const pauseRemoval = vi.spyOn(retire, "writeCurrentCreditNoteAllocations").mockImplementation((async (...args: Parameters<typeof removal>) => {
+      statusWritten = true;
+      await gate;
+      return removal(...args);
+    }) as typeof removal);
+    const recount = await import("@/lib/xero-inbound/kept-settle-correction-recount");
+    const afterCommit = recount.afterKeptSettleCommits;
+    let recountPaused = false;
+    const pauseRecount = vi.spyOn(recount, "afterKeptSettleCommits").mockImplementation((async (...args: Parameters<typeof afterCommit>) => {
+      recountPaused = true;
+      await gate;
+      return afterCommit(...args);
+    }) as typeof afterCommit);
+
+    const receipt = await holdReceiptRow();
+    const settling = settleKept([{ id: CORRECTION.noteId, cents: 10_000 }]);
+    let voiding: Promise<void> | null = null;
+    try {
+      const [settlePid] = await untilQueuedBehind(receipt.pid);
+      // The settle has read the note live and counts it; the treasurer voids it in Xero now.
+      voiding = voidNote(CORRECTION, 10_000);
+      await untilQueuedBehind(settlePid, { unless: () => statusWritten });
+      receipt.release();
+      // A cancel pressed before the settle commits plans for an unpaid booking and is refused under the lock
+      // (409, press it again), so the one that pays is this one: both commits in, neither repair run.
+      await until(() => statusWritten && recountPaused);
+      expect(await noteLinkStatus(CORRECTION)).toBe("VOIDED");
+      expect(await allocationActive(CORRECTION, 10_000)).toBe(true);
+      await expectCancelCredits(30_000);
+    } finally {
+      resume();
+      receipt.release();
+      await receipt.done;
+      await settling;
+      await voiding?.catch(() => undefined);
+      pauseRemoval.mockRestore();
+      pauseRecount.mockRestore();
+    }
+    // The repairs, running after the cancel, leave its credit as the whole refund.
+    expect(await paymentFigures()).toMatchObject({ amountCents: 30_000, refundedAmountCents: 30_000, status: "REFUNDED" });
   }, 60_000);
 
   it("A CORRECTION SYNCED BEFORE THE SETTLE: the keep counts it in its own transaction, so a writer queued on lock(1) reads $200 of net and the cancel credits $200", async () => {
