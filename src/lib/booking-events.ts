@@ -131,8 +131,9 @@ type BookingEventClient = Pick<typeof prisma, "bookingEvent">;
  * #5433 PR 4), which commits with the bump and its owed notices, at the bump's
  * own time (`occurredAt`; the column's default is the transaction's start),
  * and the reversal marker of a hand-recorded payment
- * (`writeManualSettlementReversalEvent`, ALP-948, `INV-PAY-177`), which commits with the reversal it records, at the
- * reversal's own time: the narrative reads it to retire earlier payment events.
+ * (`writeManualSettlementReversalEvent`, ALP-948, `INV-PAY-177`), which commits
+ * with the reversal it records, at the reversal's own time: the narrative reads
+ * it to retire earlier payment events.
  */
 export async function recordBookingEvent(
   input: RecordBookingEventInput,
