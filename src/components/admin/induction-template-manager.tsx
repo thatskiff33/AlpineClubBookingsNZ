@@ -26,7 +26,7 @@ import {
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import { refusalMessageOr } from "@/lib/api-error-message";
 import { loadRefusalFromResponse, saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
-import { OPEN_FORBIDDEN_REASON, TEMPLATES_FORBIDDEN_REASON } from "@/components/admin/induction-template-refusal-copy";
+import { OPEN_FORBIDDEN_REASON, readInductionJson, TEMPLATES_FORBIDDEN_REASON } from "@/components/admin/induction-template-refusal-copy";
 import {
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
@@ -109,21 +109,13 @@ export function InductionTemplateManager() {
   const loadTemplates = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch("/api/admin/induction-templates", {
-        credentials: "same-origin",
-      });
-      if (!res.ok) throw await loadRefusalFromResponse(res, "Failed to load templates", TEMPLATES_FORBIDDEN_REASON);
-      const body = await res.json();
-      const list: TemplateSummary[] = body.templates ?? [];
+      const body = await readInductionJson("/api/admin/induction-templates", "Failed to load templates", TEMPLATES_FORBIDDEN_REASON);
+      const list = (body.templates ?? []) as TemplateSummary[];
       setTemplates(list);
       // Pre-load the active template for the selected workflow type.
       const active = list.find((t) => t.isActive && t.kind === newKind);
       if (active) {
-        const detail = await fetch(`/api/admin/induction-templates/${active.id}`, {
-          credentials: "same-origin",
-        });
-        if (!detail.ok) throw await loadRefusalFromResponse(detail, "Failed to open template", OPEN_FORBIDDEN_REASON);
-        const detailBody = await detail.json();
+        const detailBody = await readInductionJson(`/api/admin/induction-templates/${active.id}`, "Failed to open template", OPEN_FORBIDDEN_REASON);
         if (detailBody.template) setActiveTemplate(detailBody.template as ActiveTemplate);
       } else {
         setActiveTemplate(null);
