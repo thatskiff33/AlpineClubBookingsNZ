@@ -812,6 +812,29 @@ after VOIDED and DELETED, a lost claim on a live note and its replay, a won
 claim after a stored void, Xero answering voided, live adoption, and the
 per-refund and refund-request roles.
 
+### A booking edit marks the primary invoice creates before it (#5552, #5603)
+
+A booking edit that asked the member itself (`INV-PAY-163`) marks every earlier
+primary invoice create that can still run `ASKED_BY_EDIT`, after its own
+transaction has committed (`markBookingInvoiceCreatesAskedByEdit`), so Xero
+emails none of them. Each mark is a status-guarded `updateMany` of
+`XeroSyncOperation.invoiceEmailDelivery` alone. It takes no advisory key and is
+in no tier (`INV-LOCK-001`), so there is no order to compose (`INV-LOCK-002`)
+and no site to register (`INV-LOCK-003`). No status, claim or money moves.
+
+| Counterpart writer | Its write | Why the mark holds |
+| --- | --- | --- |
+| Outbox claim | PENDING -> RUNNING | The mark's compare-and-set on PENDING lands before the claim, or misses and the second statement marks the row as it runs |
+| The run's failure, or its give-back | RUNNING -> FAILED or PENDING | One statement covers PENDING, RUNNING and FAILED. If the mark waits on that write, PostgreSQL re-checks its guard on the row as written. If the mark lands first, the outcome never writes the column |
+| Officer's Retry, stale reset | FAILED -> RUNNING, RUNNING -> FAILED | Neither writes the column, and the Retry reads it after its claim. A Retry that claims between the enqueue's lookup and the mark makes the edit's own insert lose, and the mark is made on the row that insert is handed |
+| The run itself | reads the column when it starts, and again before it decides the email | A mark committed before the second read withholds the email |
+
+The limit: a mark that commits after the run's second read is too late for that
+run, because no lock is held across a Xero call. A retry of it is still marked.
+Proven against real PostgreSQL by `ib-unlinked-fee-ask.realdb.test.ts`: a create
+running at the edit that then fails and is retried, one that succeeds, and one
+whose failure is being written as the mark lands.
+
 ### Two callers on one Xero operation row: guarded outcomes (#4356)
 
 A start that loses the insert race on the one-ACTIVE-row index (#1354) is
