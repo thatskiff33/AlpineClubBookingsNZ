@@ -92,7 +92,25 @@ export function cardRefundCapOverflowMessage(discarded: string, paidAnotherWay: 
  *   email then asks for a check the drift wording would also want.
  */
 async function memberPaidAnotherWay(paymentId: string, bookingId: string): Promise<boolean> {
-  const handBacks = await prisma.manualRefundTask.count({
+  const handBacks = await countPaidAnotherWayHandBacks(prisma, paymentId, bookingId);
+  return handBacks > 0 || paidAnotherWayByAccountCredit(await accountCreditDispositionCents(prisma, bookingId));
+}
+
+/**
+ * Account credit given back from the booking counts as paid another way. Pure,
+ * so the #3879 measurement asks it of a second disposition figure.
+ */
+export function paidAnotherWayByAccountCredit(accountCreditDispositionCents: number): boolean {
+  return accountCreditDispositionCents > 0;
+}
+
+/** The completed hand-backs `memberPaidAnotherWay` counts (above). Also read by the #3879 measurement. */
+export async function countPaidAnotherWayHandBacks(
+  db: Pick<Prisma.TransactionClient, "manualRefundTask">,
+  paymentId: string,
+  bookingId: string,
+): Promise<number> {
+  return db.manualRefundTask.count({
     where: {
       status: "COMPLETED",
       OR: [
@@ -102,7 +120,6 @@ async function memberPaidAnotherWay(paymentId: string, bookingId: string): Promi
       ],
     },
   });
-  return handBacks > 0 || (await accountCreditDispositionCents(prisma, bookingId)) > 0;
 }
 
 /** Tell the officers, once per charge and set of counted refunds. After the commit; never throws. */

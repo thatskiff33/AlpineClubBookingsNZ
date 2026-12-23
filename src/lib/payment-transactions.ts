@@ -770,9 +770,32 @@ async function reversalFloorForTransaction(
   paymentId: string,
   paymentTransactionId: string
 ): Promise<number> {
+  const floor = await readPaymentRefundedFloorInputs(db, paymentId);
+  if (!floor) {
+    return 0;
+  }
+  const { payment, inputs } = floor;
+  const paymentFloorCents = expectedRefundedFloorCents({
+    ...inputs,
+    accountCreditCents: await accountCreditDispositionCents(db, payment.bookingId),
+  });
+  const otherTransactionsCents = payment.transactions
+    .filter((transaction) => transaction.id !== paymentTransactionId)
+    .reduce((sum, transaction) => sum + transaction.refundedAmountCents, 0);
+  return Math.max(paymentFloorCents - otherTransactionsCents, 0);
+}
+
+/**
+ * The payment-wide inputs of the reversal floor (`expectedRefundedFloorCents`)
+ * other than its account-credit dispositions: what its charges captured, its
+ * card refunds still counted and its card refunds' bank cash. Read by the
+ * reversal floor above, and by the #3879 measurement, which pairs them with
+ * two disposition figures - so the floor's inputs have one reader.
+ */
+export async function readPaymentRefundedFloorInputs(db: PaymentStore, paymentId: string) {
   const payment = await loadPaymentWithTransactions(db, paymentId);
   if (!payment) {
-    return 0;
+    return null;
   }
   const counted = await db.paymentRefund.aggregate({
     where: {
@@ -781,18 +804,16 @@ async function reversalFloorForTransaction(
     },
     _sum: { amountCents: true },
   });
-  const paymentFloorCents = expectedRefundedFloorCents({
-    amountCents: payment.transactions
-      .filter((transaction) => isCapturedTransactionStatus(transaction.status))
-      .reduce((sum, transaction) => sum + transaction.amountCents, 0),
-    cardRefundCents: counted._sum.amountCents ?? 0,
-    accountCreditCents: await accountCreditDispositionCents(db, payment.bookingId),
-    bankCash: (await readCardRefundBankCashByPayment(db, { paymentId })).get(paymentId) ?? NO_CARD_REFUND_BANK_CASH,
-  });
-  const otherTransactionsCents = payment.transactions
-    .filter((transaction) => transaction.id !== paymentTransactionId)
-    .reduce((sum, transaction) => sum + transaction.refundedAmountCents, 0);
-  return Math.max(paymentFloorCents - otherTransactionsCents, 0);
+  return {
+    payment,
+    inputs: {
+      amountCents: payment.transactions
+        .filter((transaction) => isCapturedTransactionStatus(transaction.status))
+        .reduce((sum, transaction) => sum + transaction.amountCents, 0),
+      cardRefundCents: counted._sum.amountCents ?? 0,
+      bankCash: (await readCardRefundBankCashByPayment(db, { paymentId })).get(paymentId) ?? NO_CARD_REFUND_BANK_CASH,
+    },
+  };
 }
 
 /**
