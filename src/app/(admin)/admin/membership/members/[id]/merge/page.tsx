@@ -1,6 +1,7 @@
 "use client";
 import { FocusedActionError } from "@/components/focused-action-error";
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
+import { saveRefusalSentence } from "@/hooks/use-section-edit-state";
 
 import { use, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -146,7 +147,7 @@ export default function MemberMergePage({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        reportFailure(data.error || "Failed to build the merge preview.");
+        reportFailure(saveRefusalSentence(res.status, data, "Failed to build the merge preview."));
         setPreview(null);
         return;
       }
@@ -185,7 +186,7 @@ export default function MemberMergePage({
       }
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        reportFailure(data.error || "The merge could not be completed.");
+        reportFailure(saveRefusalSentence(res.status, data, "The merge could not be completed."));
         return;
       }
       toast.success("Members merged. The duplicate has been deleted.");

@@ -27,6 +27,7 @@ import {
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
 import { useClubTime } from "@/components/club-time-provider";
+import { refusedWrite } from "@/hooks/refused-write";
 
 // Mirrors LODGE_INSTRUCTION_KEYS / LODGE_INSTRUCTION_LABELS in
 // src/lib/lodge-instructions.ts (that module is server-only).
@@ -100,7 +101,7 @@ export function LodgeInstructionsPanel() {
   const canEdit = useAdminAreaEditAccess("lodge");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [forbidden, setForbidden] = useState(false);
+  const [forbidden, setForbidden] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<KeyedRecord<string>>(emptyRecord(""));
   const [updatedAt, setUpdatedAt] = useState<KeyedRecord<string | null>>(
     emptyRecord(null),
@@ -206,7 +207,7 @@ export function LodgeInstructionsPanel() {
     const requestedScope = scopeLodgeId;
     const contentHtml = editorRefs.current[key]?.getHtml() ?? drafts[key];
     setSavingKey(key);
-    setForbidden(false);
+    setForbidden(null);
     try {
       const res = await fetch("/api/admin/lodge-instructions", {
         method: "PUT",
@@ -219,11 +220,9 @@ export function LodgeInstructionsPanel() {
         }),
       });
       if (!res.ok) {
-        if (res.status === 403) {
-          setForbidden(true);
-        }
-        const body = await res.json().catch(() => null);
-        toast.error(body?.error ?? `Failed to save ${title}`);
+        const refused = await refusedWrite(res, `Failed to save ${title}`);
+        if (refused.forbidden) setForbidden(refused.message);
+        toast.error(refused.message);
         return;
       }
       const body = (await res.json()) as { document: ApiDocument };
@@ -281,7 +280,7 @@ export function LodgeInstructionsPanel() {
       return;
     }
     setSavingKey(key);
-    setForbidden(false);
+    setForbidden(null);
     try {
       const res = await fetch("/api/admin/lodge-instructions", {
         method: "PUT",
@@ -290,11 +289,9 @@ export function LodgeInstructionsPanel() {
         body: JSON.stringify({ key, lodgeId: requestedScope, remove: true }),
       });
       if (!res.ok) {
-        if (res.status === 403) {
-          setForbidden(true);
-        }
-        const body = await res.json().catch(() => null);
-        toast.error(body?.error ?? `Failed to remove the ${title} override`);
+        const refused = await refusedWrite(res, `Failed to remove the ${title} override`);
+        if (refused.forbidden) setForbidden(refused.message);
+        toast.error(refused.message);
         return;
       }
       if (activeScopeRef.current !== requestedScope) return;
@@ -390,7 +387,7 @@ export function LodgeInstructionsPanel() {
       <div className="space-y-6">
       {scopeControl}
 
-      {forbidden ? <AdminForbiddenSaveNotice /> : null}
+      {forbidden ? <AdminForbiddenSaveNotice>{forbidden}</AdminForbiddenSaveNotice> : null}
 
       {DOCUMENTS.map((doc) => {
         const showEditor =

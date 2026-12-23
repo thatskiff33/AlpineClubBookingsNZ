@@ -55,6 +55,7 @@ import {
   type BoundClubTime,
 } from "@/lib/club-time";
 import { adminHref } from "@/lib/admin-hubs";
+import { auditLoadMessage, auditLoadRefusal } from "./audit-log-refusals";
 import {
   ADMIN_LIST_DEFAULT_PAGE_SIZE,
   formatAdminListRange,
@@ -587,12 +588,10 @@ export default function AuditLogPage() {
       params.set("pageSize", String(pageSize));
 
       const res = await fetch(`/api/admin/audit-log?${params.toString()}`);
-      const json = (await res.json().catch(() => ({}))) as AdminAuditResponse & {
-        error?: string;
-      };
+      const json = (await res.json().catch(() => ({}))) as AdminAuditResponse;
 
       if (!res.ok) {
-        throw new Error(json.error || "Failed to load audit log");
+        throw auditLoadRefusal(res.status, json);
       }
 
       setEntries(json.data ?? []);
@@ -603,7 +602,7 @@ export default function AuditLogPage() {
       setEntries([]);
       setTotal(0);
       setTotalPages(1);
-      setError(err instanceof Error ? err.message : "Failed to load audit log");
+      setError(auditLoadMessage(err));
     } finally {
       setLoading(false);
     }

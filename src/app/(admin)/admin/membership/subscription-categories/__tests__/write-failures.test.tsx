@@ -8,16 +8,18 @@
  * refusal, and showed `err.message`: an HTML 502 from the proxy read as a JSON
  * parse error and a dropped connection as "Failed to fetch". Each now reads
  * through the shared response reader and throws an `ApiRefusalError`, so
- * anything else shows the handler's own fallback. A 403 keeps the shared
- * forbidden-save reason.
+ * anything else shows the handler's own fallback. A worded 403 keeps its own
+ * sentence and a bare one shows the shared reason (#5347).
  */
 
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ADMIN_FORBIDDEN_SAVE_REASON } from "@/components/admin/view-only-action";
 import {
   htmlErrorPage,
+  itKeepsAWordedForbiddenLoad,
   itShowsEveryRefusal,
+  itWordsA403Save,
+  itWordsABareForbiddenLoad,
 } from "@/lib/__tests__/support/failed-write-cases";
 
 vi.mock("next-auth/react", () => ({
@@ -140,58 +142,48 @@ describe("loading subscription categories", () => {
     expect(await screen.findByText("Failed to load subscription categories")).toBeTruthy();
     expect(screen.queryByText("Failed to fetch")).toBeNull();
   });
+
+  itKeepsAWordedForbiddenLoad({ submit: async (answer) => loadWith(answer) });
+  itWordsABareForbiddenLoad({
+    submit: async (answer) => loadWith(answer),
+    viewForbidden:
+      "Your admin role cannot view subscription categories. Membership view access is required. Refresh the page to see the latest permissions.",
+  });
 });
 
 describe("creating a subscription category", () => {
-  itShowsEveryRefusal({
-    fallback: "Failed to create subscription category",
-    async submit(answer) {
-      installFetch({ method: "POST", url: LIST_URL, answer });
-      await renderPage();
-      fireEvent.click(screen.getByRole("button", { name: /new category/i }));
-      fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Family" } });
-      fireEvent.click(screen.getByRole("button", { name: /save/i }));
-    },
-  });
-
-  it("keeps the shared forbidden-save reason for a 403", async () => {
-    installFetch({
-      method: "POST",
-      url: LIST_URL,
-      answer: () => Response.json({ error: "Nope." }, { status: 403 }),
-    });
+  const refuseCreate = async (answer: Answer) => {
+    installFetch({ method: "POST", url: LIST_URL, answer });
     await renderPage();
     fireEvent.click(screen.getByRole("button", { name: /new category/i }));
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Family" } });
     fireEvent.click(screen.getByRole("button", { name: /save/i }));
-
-    expect(await screen.findAllByText(ADMIN_FORBIDDEN_SAVE_REASON)).not.toHaveLength(0);
-  });
+  };
+  itShowsEveryRefusal({ fallback: "Failed to create subscription category", submit: refuseCreate });
+  itWordsA403Save({ submit: refuseCreate });
 });
 
 describe("saving a subscription category", () => {
-  itShowsEveryRefusal({
-    fallback: "Failed to save subscription category",
-    async submit(answer) {
-      installFetch({ method: "PATCH", url: COUPLE_URL, answer });
-      await renderPage();
-      fireEvent.click(coupleCard().getByRole("button", { name: /edit/i }));
-      fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Couple plus" } });
-      fireEvent.click(screen.getByRole("button", { name: /save/i }));
-    },
-  });
+  const refuseSave = async (answer: Answer) => {
+    installFetch({ method: "PATCH", url: COUPLE_URL, answer });
+    await renderPage();
+    fireEvent.click(coupleCard().getByRole("button", { name: /edit/i }));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Couple plus" } });
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+  };
+  itShowsEveryRefusal({ fallback: "Failed to save subscription category", submit: refuseSave });
+  itWordsA403Save({ submit: refuseSave });
 });
 
 describe("deleting a subscription category", () => {
-  itShowsEveryRefusal({
-    fallback: "Failed to delete subscription category",
-    async submit(answer) {
-      installFetch({ method: "DELETE", url: COUPLE_URL, answer });
-      await renderPage();
-      fireEvent.click(coupleCard().getByRole("button", { name: /delete/i }));
-      fireEvent.click(await screen.findByRole("button", { name: /delete category/i }));
-    },
-  });
+  const refuseDelete = async (answer: Answer) => {
+    installFetch({ method: "DELETE", url: COUPLE_URL, answer });
+    await renderPage();
+    fireEvent.click(coupleCard().getByRole("button", { name: /delete/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /delete category/i }));
+  };
+  itShowsEveryRefusal({ fallback: "Failed to delete subscription category", submit: refuseDelete });
+  itWordsA403Save({ submit: refuseDelete });
 
   it("removes the category when the delete succeeds", async () => {
     installFetch();

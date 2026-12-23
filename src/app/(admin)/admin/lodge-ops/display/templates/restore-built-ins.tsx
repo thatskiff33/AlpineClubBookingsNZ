@@ -2,7 +2,12 @@
 
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import { useConfirm } from "@/components/confirm-dialog";
-import { ADMIN_FORBIDDEN_SAVE_REASON } from "@/components/admin/view-only-action";
+import { readApiErrorBody, wordedForbiddenRefusal } from "@/lib/api-error-message";
+import {
+  loadRefusalFromBody,
+  saveErrorMessage,
+  saveRefusalFromResponse,
+} from "@/hooks/use-section-edit-state";
 import {
   BUILT_IN_DISPLAY_LAYOUTS,
   BUILT_IN_DISPLAY_TEMPLATES,
@@ -66,14 +71,37 @@ export type TemplatesLoadState =
  * fetch is normalised to) when no response was produced at all.
  */
 export function templatesLoadStateForStatus(
-  status: number
+  status: number,
+  body?: unknown
 ): TemplatesLoadState {
   if (status === 401) return "signed-out";
-  if (status === 403) return "forbidden";
+  // A 403 that carries its own sentence is a refusal to be read, not the bare
+  // "your role cannot see this" answer (#5347).
+  if (status === 403) {
+    const sentence = wordedForbiddenRefusal(body)?.message ?? null;
+    return sentence === null ? "forbidden" : "error";
+  }
   if (status === 404) return "module-off";
   if (status >= 200 && status < 300) return "loaded";
   if (status < 100) return "unreachable";
   return "error";
+}
+
+/**
+ * The load state for a templates GET, and the route's own sentence when the
+ * read was refused (a worded 403 or other 4xx). A bare 403 is the "forbidden"
+ * state, a 5xx the unexplained one, so neither carries a sentence (#5347).
+ */
+export async function readTemplatesLoad(
+  response: Response | null
+): Promise<{ state: TemplatesLoadState; refusal: string | null }> {
+  const body = response && !response.ok ? await readApiErrorBody(response) : null;
+  return {
+    state: templatesLoadStateForStatus(response?.status ?? 0, body),
+    refusal: response && !response.ok
+      ? loadRefusalFromBody(response.status, body, "", "").message || null
+      : null,
+  };
 }
 
 /**
@@ -95,8 +123,11 @@ export function shouldOfferBuiltInRestore(state: TemplatesLoadState): boolean {
 export function DisplayTemplatesEmptyState({
   state,
   canEdit,
+  refusal,
 }: {
   state: TemplatesLoadState;
+  /** The route's own sentence for a refused read, shown in the error state. */
+  refusal?: string | null;
   /** Tri-state (#2065): `undefined` while the session is still resolving. */
   canEdit: boolean | undefined;
 }) {
@@ -153,7 +184,7 @@ export function DisplayTemplatesEmptyState({
   if (state === "error") {
     return (
       <EmptyStateBox heading="The templates list could not be loaded.">
-        The server did not say why. Reload the page; if it keeps happening, the
+        {refusal ?? "The server did not say why."} Reload the page; if it keeps happening, the
         server log for{" "}
         <code className="bg-muted rounded px-1">
           /api/admin/display/templates
@@ -273,15 +304,9 @@ export function useRestoreBuiltInBoards(options: {
       );
       return;
     }
-    if (response.status === 403) {
-      onResult(ADMIN_FORBIDDEN_SAVE_REASON, false);
-      return;
-    }
     if (!response.ok) {
-      const body = (await response.json().catch(() => null)) as
-        | { error?: string }
-        | null;
-      onResult(body?.error ?? "Could not restore the built-in boards.", false);
+      const fallback = "Could not restore the built-in boards.";
+      onResult(saveErrorMessage(await saveRefusalFromResponse(response, fallback), fallback), false);
       return;
     }
 

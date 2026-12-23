@@ -95,7 +95,7 @@ describe("site style wizard", () => {
   }
 
   it("focuses a failed save, and focuses it again when it repeats", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => failing("Theme not stored.")));
+    vi.stubGlobal("fetch", vi.fn(async () => failing("Theme not stored.", 422)));
     renderWizard();
     const alert = document.getElementById("site-style-action-error");
 
@@ -151,7 +151,9 @@ describe("lodge setup wizard", () => {
         }
         if (url === "/api/admin/modules") return ok({ settings: { bedAllocation: false } });
         if (url.startsWith("/api/admin/lodges/") && init?.method === "PATCH") {
-          return options.saveError ? failing(options.saveError) : ok({ lodge });
+          // A refused save (4xx) shows the server's sentence; a 5xx shows the
+          // screen's own message (#5347), which is not what this probes.
+          return options.saveError ? failing(options.saveError, 422) : ok({ lodge });
         }
         if (url.startsWith("/api/admin/lodge-settings")) {
           return ok({ capacity: 12, setUpForBookings: true, resolvedCapacity: 12 });
@@ -219,7 +221,7 @@ describe("Alpine server lodge download after a key save", () => {
   }
 
   it("focuses a failed download, and focuses it again when it repeats", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => failing("The central server is unreachable.", 502)));
+    vi.stubGlobal("fetch", vi.fn(async () => failing("The central server is unreachable.", 422)));
     render(<LodgeLinkHarness />);
     const alert = document.getElementById("lodge-link-error");
 

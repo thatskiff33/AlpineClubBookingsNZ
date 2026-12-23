@@ -208,7 +208,10 @@ function serve(state: State) {
       if (key !== "/api/admin/lodges") {
         if (state === "loading") return new Promise<Response>(() => {});
         if (state === "failed") {
-          return Response.json({ error: "The service is unavailable" }, { status: 500 });
+          // A refused read (4xx) carries the server's sentence on screen; a 5xx
+          // on a screen moved onto the shared refusal readers (#5347) shows
+          // the screen's own message, which these probes do not wait for.
+          return Response.json({ error: "The service is unavailable" }, { status: 409 });
         }
       }
       return Response.json(READS[key]);

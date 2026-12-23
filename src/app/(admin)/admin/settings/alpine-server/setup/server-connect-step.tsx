@@ -12,7 +12,10 @@ import {
 import { Label } from "@/components/ui/label";
 import { FocusedActionError } from "@/components/focused-action-error";
 import { useActionFailure } from "@/hooks/use-action-failure";
-import { apiRefusalFromResponse, refusalMessageOr } from "@/lib/api-error-message";
+import { refusalMessageOr } from "@/lib/api-error-message";
+// Linking is Full-Admin only, so a bare 403 says so (#5347).
+import { fullAdminWriteRefusal } from "@/hooks/refused-write";
+import { SYNC_WORDED_STATUS } from "./refused-write-sentence";
 import {
   Select,
   SelectContent,
@@ -93,7 +96,7 @@ export function useLodgeLinkStep() {
     setStatus({ kind: "ok", text: "Downloading this club's lodges from the central server…" });
     try {
       const res = await fetch("/api/admin/alpine-server/lodge-links", { method: "POST" });
-      if (!res.ok) throw await apiRefusalFromResponse(res, LODGE_DOWNLOAD_FAILED);
+      if (!res.ok) throw await fullAdminWriteRefusal(res, LODGE_DOWNLOAD_FAILED, SYNC_WORDED_STATUS);
       const data = (await res.json()) as LodgeLinkStepResult;
       const step = data.step;
       switch (step.kind) {
@@ -182,7 +185,7 @@ export function LodgeLinkDialog({ step, onClose }: { step: Choose; onClose: (sav
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ links }),
       });
-      if (!res.ok) throw await apiRefusalFromResponse(res, LINKS_SAVE_FAILED);
+      if (!res.ok) throw await fullAdminWriteRefusal(res, LINKS_SAVE_FAILED);
       onClose(true);
     } catch (e) {
       setError(refusalMessageOr(e, LINKS_SAVE_FAILED));

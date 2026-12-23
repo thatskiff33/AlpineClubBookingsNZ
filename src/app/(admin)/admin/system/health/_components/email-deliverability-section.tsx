@@ -12,9 +12,19 @@ import {
 } from "@/hooks/use-admin-area-edit-access";
 import { useClubTime } from "@/components/club-time-provider";
 import { adminHref } from "@/lib/admin-hubs";
+import {
+  saveErrorMessage,
+  saveRefusalFromBody,
+  saveRefusalFromResponse,
+} from "@/hooks/use-section-edit-state";
 import { buildBookingDetailPath } from "@/lib/booking-email-contract";
 import { StatusBadge, formatDate } from "./shared";
 import type { HealthData } from "./types";
+
+const CLEAR_SUPPRESSION_FALLBACK = "Failed to clear suppression";
+const ARCHIVE_FALLBACK = "Failed to archive exhausted email failure";
+const RETRY_FALLBACK = "Failed to hand the email back to the retry job";
+const REISSUE_FALLBACK = "Failed to reissue token email";
 
 type ExhaustedEmailFailure = HealthData["emailFailures"]["failures"][number];
 
@@ -119,10 +129,10 @@ export function EmailDeliverabilitySection({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ reason: "Reviewed from admin health dashboard" }),
       });
-      if (!res.ok) throw new Error("Failed to clear suppression");
+      if (!res.ok) throw await saveRefusalFromResponse(res, CLEAR_SUPPRESSION_FALLBACK);
       await onRefresh();
     } catch (err) {
-      onError(err instanceof Error ? err.message : "Unknown error");
+      onError(saveErrorMessage(err, CLEAR_SUPPRESSION_FALLBACK));
     } finally {
       setClearingSuppressionId(null);
     }
@@ -147,10 +157,10 @@ export function EmailDeliverabilitySection({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ reason }),
       });
-      if (!res.ok) throw new Error("Failed to archive exhausted email failure");
+      if (!res.ok) throw await saveRefusalFromResponse(res, ARCHIVE_FALLBACK);
       await onRefresh();
     } catch (err) {
-      onError(err instanceof Error ? err.message : "Unknown error");
+      onError(saveErrorMessage(err, ARCHIVE_FALLBACK));
     } finally {
       setReviewingEmailFailureId(null);
     }
@@ -174,12 +184,10 @@ export function EmailDeliverabilitySection({
         method: "POST",
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to hand the email back to the retry job");
-      }
+      if (!res.ok) throw saveRefusalFromBody(res.status, data, RETRY_FALLBACK);
       await onRefresh();
     } catch (err) {
-      onError(err instanceof Error ? err.message : "Unknown error");
+      onError(saveErrorMessage(err, RETRY_FALLBACK));
     } finally {
       setRequeueingEmailFailureId(null);
     }
@@ -202,15 +210,13 @@ export function EmailDeliverabilitySection({
         method: "POST",
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to reissue token email");
-      }
+      if (!res.ok) throw saveRefusalFromBody(res.status, data, REISSUE_FALLBACK);
       if (Array.isArray(data.emailWarnings) && data.emailWarnings.length > 0) {
         onError(data.emailWarnings.join(" "));
       }
       await onRefresh();
     } catch (err) {
-      onError(err instanceof Error ? err.message : "Unknown error");
+      onError(saveErrorMessage(err, REISSUE_FALLBACK));
     } finally {
       setReissuingTokenEmailId(null);
     }

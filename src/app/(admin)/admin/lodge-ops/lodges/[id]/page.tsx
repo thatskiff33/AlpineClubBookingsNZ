@@ -45,10 +45,10 @@ import {
   parseConfiguredLodgeCapacity,
 } from "@/lib/lodge-effective-capacity";
 import {
-  ADMIN_FORBIDDEN_SAVE_REASON,
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
+import { saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
 
 // Lodge configuration hub (ADR-003): one place to see a lodge's setup state,
 // with links into the existing per-area pages pre-filtered via ?lodgeId=.
@@ -287,14 +287,7 @@ export default function LodgeConfigurationHubPage() {
           body: JSON.stringify({ capacity, lodgeId }),
         },
       );
-      if (res.status === 403) {
-        setCapacityMessage({ type: "error", text: ADMIN_FORBIDDEN_SAVE_REASON });
-        return;
-      }
-      if (!res.ok) {
-        const data = await res.json().catch(() => null);
-        throw new Error(data?.error ?? "Failed to save capacity");
-      }
+      if (!res.ok) throw await saveRefusalFromResponse(res, "Failed to save capacity");
       setSavedCapacityOverride(trimmed);
       setCapacityMessage({ type: "success", text: "Capacity saved" });
       // Re-read the resolved figure (the lower of beds and this capacity wins).
@@ -316,7 +309,7 @@ export default function LodgeConfigurationHubPage() {
     } catch (err) {
       setCapacityMessage({
         type: "error",
-        text: err instanceof Error ? err.message : "Failed to save capacity",
+        text: saveErrorMessage(err, "Failed to save capacity"),
       });
     } finally {
       setSavingCapacity(false);

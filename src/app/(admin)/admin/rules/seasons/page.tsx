@@ -28,7 +28,7 @@ import { LodgeScopeStatusNotice } from "@/components/admin/lodge-options-status"
 import { formatSeasonEdge, readSeasonSchedule } from "../../_lib/season-schedule";
 import type { Season } from "./_lib/season-window";
 import { deriveSettledLodgeOptionScope } from "@/lib/lodge-option-scope"
-import { apiErrorMessageFromResponse } from "@/lib/api-error-message"
+import { refusedWrite } from "@/hooks/refused-write"
 import { useClubTime } from "@/components/club-time-provider"
 import { useClubFormat } from "@/components/club-format-provider"
 import { calendarDateOfSerialisedDbDateOrNull } from "@/lib/club-time"
@@ -218,7 +218,7 @@ export default function SeasonsPage() {
         body: JSON.stringify(payload),
       })
       if (!res.ok) {
-        const message = await apiErrorMessageFromResponse(res, fallback)
+        const message = (await refusedWrite(res, fallback)).message
         // A refusal from a lodge the admin has since left must not take focus.
         if (activeScopeRef.current !== requestedScope) return
         actionFailure.fail(message)
@@ -246,7 +246,7 @@ export default function SeasonsPage() {
     try {
       const res = await fetch(`/api/admin/seasons/${season.id}`, { method: "DELETE" })
       if (!res.ok) {
-        const message = await apiErrorMessageFromResponse(res, fallback)
+        const message = (await refusedWrite(res, fallback)).message
         // A refusal from a lodge the admin has since left must not take focus.
         if (activeScopeRef.current !== requestedScope) return
         actionFailure.fail(message)
@@ -276,7 +276,7 @@ export default function SeasonsPage() {
         body: JSON.stringify({ active: !season.active }),
       })
       if (!res.ok) {
-        const message = await apiErrorMessageFromResponse(res, fallback)
+        const message = (await refusedWrite(res, fallback)).message
         // A refusal from a lodge the admin has since left must not take focus.
         if (activeScopeRef.current !== requestedScope) return
         actionFailure.fail(message)

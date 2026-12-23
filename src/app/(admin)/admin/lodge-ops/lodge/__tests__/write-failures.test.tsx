@@ -3,7 +3,7 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { htmlErrorPage, itShowsEveryRefusal } from "@/lib/__tests__/support/failed-write-cases";
+import { htmlErrorPage, itShowsEveryRefusal, itWordsA403Save } from "@/lib/__tests__/support/failed-write-cases";
 import AdminLodgePage from "@/app/(admin)/admin/lodge-ops/lodge/page";
 
 /*
@@ -80,6 +80,7 @@ afterEach(() => {
 
 describe("kiosk account: save refused", () => {
   itShowsEveryRefusal({ submit: async (answer) => void (await saveAccount(answer)), fallback: "Failed to save changes" });
+  itWordsA403Save({ submit: async (answer) => void (await saveAccount(answer)) });
 
   it("reloads the accounts on success", async () => {
     const fetchMock = await saveAccount(() => Response.json({ ok: true }));
@@ -94,6 +95,7 @@ describe("kiosk account: create refused", () => {
     submit: async (answer) => void (await createAccount(answer)),
     fallback: "Failed to create account",
   });
+  itWordsA403Save({ submit: async (answer) => void (await createAccount(answer)) });
 
   it("reloads the accounts on success", async () => {
     const fetchMock = await createAccount(() => Response.json({ ok: true }, { status: 201 }));

@@ -2,10 +2,14 @@
 
 import { useEffect, useId, useState } from "react";
 import { toast } from "sonner";
+import { ApiRefusalError, refusalMessageOr } from "@/lib/api-error-message";
+import { refusedWriteFromBody } from "@/hooks/refused-write";
 import { Button } from "@/components/ui/button";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import { PUBLIC_CONTENT_SETTINGS_CHANGED_EVENT } from "@/lib/public-content-settings-events";
 import { AdminViewOnlySectionBanner, ViewOnlyActionButton } from "@/components/admin/view-only-action";
+
+const SAVE_FALLBACK = "Could not update public content visibility.";
 
 type Settings = {
   membershipTypes: boolean;
@@ -120,12 +124,12 @@ export function PublicContentSettingsPanel() {
     try {
       const response = await fetch("/api/admin/public-content-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) });
       const body = await response.json().catch(() => null);
-      if (!response.ok || !body?.settings) throw new Error(typeof body?.error === "string" ? body.error : "Could not update public content visibility.");
+      if (!response.ok || !body?.settings) throw new ApiRefusalError(refusedWriteFromBody(response.status, body, SAVE_FALLBACK).message);
       setSettings(body.settings);
       setSavedTarget(body.settings.bookNowTarget);
       toast.success("Public content visibility updated.");
     } catch (error) {
-      const message = error instanceof Error && error.message ? error.message : "Could not update public content visibility.";
+      const message = refusalMessageOr(error, SAVE_FALLBACK);
       setSaveError(message);
       toast.error(message);
     }

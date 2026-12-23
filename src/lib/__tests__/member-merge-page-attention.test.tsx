@@ -9,6 +9,7 @@ import {
   waitFor,
 } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { itWordsA403Save } from "./support/failed-write-cases";
 import {
   expectRecoveryAlertToHoldFocus,
   installScrollIntoViewSpy,
@@ -28,7 +29,7 @@ vi.mock("@/components/confirm-its-you", () => ({
 }));
 import MemberMergePage from "@/app/(admin)/admin/membership/members/[id]/merge/page";
 import { servedAdminPathname } from "@/lib/admin-hubs";
-const response = (body: unknown, ok = true) => ({ ok, json: async () => body });
+const response = (body: unknown, ok = true) => ({ ok, status: ok ? 200 : 400, json: async () => body });
 const preview = {
   masterId: "master",
   loserId: "duplicate",
@@ -157,5 +158,48 @@ describe("Member merge action attention", () => {
       "Members merged. The duplicate has been deleted.",
     );
     expect(scroll).not.toHaveBeenCalled();
+  });
+});
+
+// #5347: a refused preview or merge words itself the way every admin write does.
+describe("Member merge refusals", () => {
+  const answerNext = (answer: () => Response | Promise<Response>) =>
+    fetchMock.mockImplementationOnce(async () => answer());
+
+  async function refusePreview(answer: () => Response | Promise<Response>) {
+    const button = await mount();
+    answerNext(answer);
+    fireEvent.click(button);
+  }
+
+  async function refuseMerge(answer: () => Response | Promise<Response>) {
+    const button = await buildPreview();
+    answerNext(answer);
+    fireEvent.click(button);
+  }
+
+  describe("building the preview", () => {
+    itWordsA403Save({ submit: refusePreview });
+
+    it("shows the page's own sentence for a 500, never the server's text", async () => {
+      await refusePreview(() => Response.json({ error: "db exploded" }, { status: 500 }));
+      expect(await screen.findByText("Failed to build the merge preview.")).toBeInTheDocument();
+      expect(screen.queryByText("db exploded")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("running the merge", () => {
+    itWordsA403Save({ submit: refuseMerge });
+
+    it("shows the server's sentence for a 409", async () => {
+      await refuseMerge(() => Response.json({ error: "The preview is out of date." }, { status: 409 }));
+      expect(await screen.findByText("The preview is out of date.")).toBeInTheDocument();
+    });
+
+    it("shows the page's own sentence for a 500, never the server's text", async () => {
+      await refuseMerge(() => Response.json({ error: "db exploded" }, { status: 500 }));
+      expect(await screen.findByText("The merge could not be completed.")).toBeInTheDocument();
+      expect(screen.queryByText("db exploded")).not.toBeInTheDocument();
+    });
   });
 });

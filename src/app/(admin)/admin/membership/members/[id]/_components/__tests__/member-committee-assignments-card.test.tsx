@@ -299,7 +299,7 @@ describe("MemberCommitteeAssignmentsCard action failures (#4975)", () => {
   it("keeps a failed role load passive", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => ({ ok: false, status: 500, json: async () => ({ error: "Roles unavailable." }) }) as Response),
+      vi.fn(async () => ({ ok: false, status: 409, json: async () => ({ error: "Roles unavailable." }) }) as Response),
     );
     render(<MemberCommitteeAssignmentsCard member={buildMember()} onSaved={vi.fn()} />);
     const loadMessage = await screen.findByText("Roles unavailable.");

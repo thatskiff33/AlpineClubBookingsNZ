@@ -1238,7 +1238,8 @@ describe("reopening a dispute-loss hand-back (#5197)", () => {
       expect(mocks.updateMany).not.toHaveBeenCalled();
     });
 
-    it("takes the Payment row after lock(1) and before the cap's reads", async () => {
+    // ALP-1062: on its cancelled booking the cap is the appeal's figure, every read of it under the Payment row.
+    it("takes the Payment row after lock(1) and before every read the appeal's figure makes", async () => {
       mocks.cardRefundOperations = owedCard(30_000);
 
       await reopen();
@@ -1246,12 +1247,33 @@ describe("reopening a dispute-loss hand-back (#5197)", () => {
       const paymentRowAt = mocks.lockPaymentForRefundedTotal.mock.invocationCallOrder.at(-1)!;
       expect(mocks.lockPaymentForRefundedTotal).toHaveBeenLastCalledWith(tx, "pay-1");
       expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(paymentRowAt);
-      const reads = [...mocks.aggregate.mock.invocationCallOrder, ...mocks.paymentRead.mock.invocationCallOrder];
-      expect(reads).toHaveLength(2); // the open hand-backs, then the payment with its card refund rows
+      const reads = [
+        ...mocks.aggregate.mock.invocationCallOrder,
+        ...mocks.creditAggregate.mock.invocationCallOrder,
+        ...mocks.paymentRead.mock.invocationCallOrder,
+        ...mocks.heldBackRead.mock.invocationCallOrder,
+      ];
+      expect(mocks.creditAggregate).toHaveBeenCalled();
+      expect(mocks.heldBackRead).toHaveBeenCalledWith(tx, "pay-1");
       for (const readAt of reads) expect(paymentRowAt).toBeLessThan(readAt);
-      // Never the appeal's own parts: no late-cash credit, no hold-back.
-      expect(mocks.creditAggregate).not.toHaveBeenCalled();
-      expect(mocks.heldBackRead).not.toHaveBeenCalled();
+    });
+
+    /**
+     * ALP-1062 (`INV-PAY-117`): dismissed after the cancel for a lost dispute, it competes with the cancel's own open
+     * hand-back for the same cash, which the edit's figure leaves out (it has no occurrence key). $400 taken, the
+     * cancel's $300 open, an appeal's $100 owed by card: nothing is free, refused at either door.
+     * MUTATION (applied 23 Dec 2026, then undone): capping it by the edit's figure again (`editHandBackCashCeiling`)
+     * reopens it, $500 promised against $400, and fails this case.
+     */
+    it.each(doors)("%s: with the cancel's own $300.00 open and an appeal's $100.00 owed by card, refused with nothing written", async (_door, door) => {
+      mocks.cardRefundOperations = owedCard(10_000);
+      mocks.aggregate.mockImplementation(async ({ where }: { where: { OR?: unknown } }) =>
+        ({ _sum: { amountCents: where.OR ? null : 30_000 } })); // the edit's sum leaves the cancel's own out
+
+      await expect(door()).rejects.toMatchObject({ status: 409, message: REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE });
+      expect(mocks.updateMany).not.toHaveBeenCalled();
+      expect(mocks.restoreHandBackObligation).not.toHaveBeenCalled();
+      expect(mocks.createAuditLog).not.toHaveBeenCalled();
     });
   });
 

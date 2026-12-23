@@ -21,12 +21,21 @@ import {
   parseConfiguredLodgeCapacity,
 } from "@/lib/lodge-effective-capacity";
 import {
-  ADMIN_FORBIDDEN_SAVE_REASON,
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
 import { LodgeScopeStatusNotice } from "@/components/admin/lodge-options-status";
+import { refusalMessageOr } from "@/lib/api-error-message";
+import {
+  loadRefusalFromResponse,
+  saveErrorMessage,
+  saveRefusalFromResponse,
+} from "@/hooks/use-section-edit-state";
 import { deriveSettledLodgeOptionScope } from "@/lib/lodge-option-scope";
+
+const LOAD_FALLBACK = "Failed to load lodge settings";
+const VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot view the lodge capacity settings. Lodge view access is required. Refresh the page to see the latest permissions.";
 
 interface LodgeSettingsResponse {
   capacity: number | null;
@@ -120,7 +129,9 @@ export function LodgeCapacityCard() {
       // in-card backstop keeps a future cross-area embedding degrading quietly
       // (render nothing) instead of showing the error box for a viewer who
       // simply lacks lodge access. Genuine failures (5xx/network) keep it.
-      if (response.status === 403 || response.status === 401) {
+      // A worded refusal keeps its own sentence (#5347); a bare 403 or 401 hides the card.
+      const refusal = response.ok ? null : await loadRefusalFromResponse(response, LOAD_FALLBACK, VIEW_FORBIDDEN_REASON);
+      if (response.status === 401 || refusal?.message === VIEW_FORBIDDEN_REASON) {
         // Dev breadcrumb: the embedding page hides this card by matrix, so a
         // denial here means matrix↔enforcement drift or mid-session revocation.
         if (process.env.NODE_ENV !== "production") {
@@ -131,7 +142,7 @@ export function LodgeCapacityCard() {
         setForbidden(true);
         return;
       }
-      if (!response.ok) throw new Error("Failed to load lodge settings");
+      if (refusal) throw refusal;
       const body = (await response.json()) as LodgeSettingsResponse;
       if (signal.aborted || sequence !== loadSequenceRef.current) return;
       setClubConfigCapacity(body.clubConfigCapacity);
@@ -140,7 +151,7 @@ export function LodgeCapacityCard() {
       setSoftCapValue(String(body.schoolGroupSoftCap));
     } catch (err) {
       if (signal.aborted || sequence !== loadSequenceRef.current) return;
-      setError(err instanceof Error ? err.message : "Failed to load lodge settings");
+      setError(refusalMessageOr(err, LOAD_FALLBACK));
     } finally {
       if (!signal.aborted && sequence === loadSequenceRef.current) {
         setLoading(false);
@@ -245,12 +256,8 @@ export function LodgeCapacityCard() {
       });
       if (!ownsCurrentScope()) return;
       // A stale tab whose permissions were narrowed after load surfaces a
-      // persistent forbidden-save message rather than the generic failure (#1940).
-      if (response.status === 403) {
-        setError(ADMIN_FORBIDDEN_SAVE_REASON);
-        return;
-      }
-      if (!response.ok) throw new Error("Failed to save lodge settings");
+      // persistent forbidden-save message, a worded refusal its own (#1940, #5347).
+      if (!response.ok) throw await saveRefusalFromResponse(response, "Failed to save lodge settings");
       const body = (await response.json()) as LodgeSettingsResponse;
       if (!ownsCurrentScope()) return;
       setClubConfigCapacity(body.clubConfigCapacity);
@@ -260,7 +267,7 @@ export function LodgeCapacityCard() {
       setSavedMessage("Lodge settings saved.");
     } catch (err) {
       if (!ownsCurrentScope()) return;
-      setError(err instanceof Error ? err.message : "Failed to save lodge settings");
+      setError(saveErrorMessage(err, "Failed to save lodge settings"));
     } finally {
       if (ownsCurrentScope()) setSaving(false);
     }

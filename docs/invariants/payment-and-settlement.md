@@ -2585,8 +2585,9 @@ _Legacy: settles tasks raised before #4317._
   and the amount stays a POSITIVE magnitude on both directions — the sign of a
   money value is never overloaded to mean a direction. An `EDIT_FINANCIAL_REVIEW`
   completion that states no direction is refused before the claim; silence on a
-  legacy kind means `REFUND_TO_MEMBER`, and `CHARGE_TO_MEMBER` on one is refused
-  outright. A dismissal records no direction.
+  legacy kind means `REFUND_TO_MEMBER` (`settlementRefundedMember`), and
+  `CHARGE_TO_MEMBER` on one is refused outright. A dismissal records no
+  direction.
 - **The charging direction is the additional-payment path, not a new mechanism.**
   A `CHARGE_TO_MEMBER` completion re-enters
   `createModificationAdditionalPaymentIntent`, as every ordinary edit increase
@@ -2784,7 +2785,7 @@ _Legacy: settles tasks raised before #4317._
 
 - **An approved refund appeal's non-card part raises ONE officer refund task**
   (#3827; owner decision D-3813-7, #3492). Approval plans the Stripe refund
-  in its own `lock(1)` transaction; on internet banking, its shortfall
+  in one `lock(1)` transaction; on internet banking, its shortfall
   raises a `ManualRefundTask`
   (`raiseRefundRequestHandBack`), netted under that lock. A short card plan
   is logged drift, never a task. An unraisable task refuses the approval.
@@ -2800,7 +2801,7 @@ _Legacy: settles tasks raised before #4317._
   - **Its Xero note is queued on payout, one live note per request**
     (D-3813-8; a voided one, `INV-ADDPAY-041`): the approval notes the
     card part; completion atomically queues the request's note for the amount
-    paid (`enqueueXeroRefundRequestCreditNoteOperation`), keyed by the request,
+    paid (`enqueueXeroRefundRequestCreditNoteOperation`), keyed by request,
     linked as `REFUND_REQUEST_CREDIT_NOTE`, outside
     `INV-ADDPAY-020`'s one note and refund-note coverage (#4265).
   - **An appeal's ceiling nets everything handed back**
@@ -2811,8 +2812,8 @@ _Legacy: settles tasks raised before #4317._
     what `INV-PAY-150` holds (ALP-1036), under `lock(1)` and the Payment row.
     None moves `refundedAmountCents`. `INV-PAY-117`'s edit cap shares only the card part
     (ALP-1004; edit sizing nets the hold-back, `INV-PAY-150`). Edits and
-    cancels exclude the cancellation's task, whose reopen it caps (less
-    `#4872`'s hold-back).
+    cancels exclude the cancellation's task, whose reopen, and a cancelled
+    edit's (ALP-1062), it caps (less `#4872`'s hold-back).
   - **Dismissal asks why** (`INV-PAY-175`), never "the club keeps it" (#5740;
     Q3 covers an edit's).
   - **A cash-settled payment is refused**: a dismissed cancellation
@@ -2820,7 +2821,7 @@ _Legacy: settles tasks raised before #4317._
   - **Its card plan skips cash open card refunds owe, plan-less too**
     (ALP-1024; `INV-PAY-150`).
   - **The member is told the club WILL refund by bank transfer**
-    (`refundRequestApprovedRefundSentence`); card wording unchanged.
+    (`refundRequestApprovedRefundSentence`).
 
 ## INV-PAY-137
 
@@ -4183,28 +4184,28 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
   takes it. An empty reading changes no slice, amount or Stripe key. A stored plan
   is never rewritten. A missing plan the hold-back or a bank charge would shrink,
   against recorded refunds alone, keeps the debt.
-- **Card plans, and edits' and cancels' sizing and credit, skip cash open card
-  refunds owe** (ALP-1033, ALP-1047, ALP-1035, ALP-1048, ALP-1056,
-  `readCardPlanHeldBack`), bar a
+- **Card plans, edits' and cancels' sizing, and `lock(1)` credit and hand-backs
+  skip cash open card refunds owe** (ALP-1033, ALP-1047, ALP-1035, ALP-1048,
+  ALP-1056, ALP-1061, ALP-1063, `readCardPlanHeldBack`), bar a
   duplicate capture's (#5955). Caps keep the superseded figure; short
   edit-review and late-capture plans refuse.
 - **Doors:** cancellation and its preview; an edit's own-card plan, an edit
-  review's; a refund request, its cap and advisory ceilings; a
+  review's; a refund request and its ceilings; a
   capacity race's plan, on its own capture (shortfall: a task);
   booking-change credit; a plan-less recovery row's first plan; a manual
-  hand-back, its card-shortfall check; "Paid another way" on another dead card
+  hand-back; "Paid another way" on another dead card
   refund (closing the superseded refund uses its charge); primary
   handler's late-capture refund (`INV-PAY-178`).
-- **Group cancellation cannot reach one:** it writes an organiser-settled
-  child mirror's bank receipts; the webhook refunds its late capture.
+- **Group cancellation sizes every child past it under `lock(1)`**
+  (ALP-1060); its mirror writes bank receipts; the webhook refunds its late capture.
 - **The race.** The hand-off flips the charge captured under the Payment row,
   then writes the refund row before closing its cancel row, so a queued claim
-  sees one live. No new lock (`INV-LOCK-001` to `INV-LOCK-003`).
+  sees one live. No new lock (`INV-LOCK-001`–`INV-LOCK-003`).
 - Proven by `superseded-capture-hold-back`,
   `cancel-card-refund-shortfall-preview` and `clipped-mirror-open-hand-back`
   (`.test.ts`), and `superseded-refund-*-hold-back`,
-  `door-card-refund-attribution-more` and `edit-credit-card-plan-hold-back`
-  (`.realdb.test.ts`).
+  `door-card-refund-attribution-more`, `edit-credit-card-plan-hold-back` and
+  `*-hand-back-card-plan-hold-back` (`.realdb.test.ts`).
 
 ## INV-PAY-151
 

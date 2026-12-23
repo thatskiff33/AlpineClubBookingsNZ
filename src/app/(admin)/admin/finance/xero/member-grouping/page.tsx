@@ -23,11 +23,15 @@ import {
   useAdminAreaViewAccess,
 } from "@/hooks/use-admin-area-edit-access";
 import { useActionFailure } from "@/hooks/use-action-failure";
+import { loadRefusalFromResponse } from "@/hooks/use-section-edit-state";
 import { formatAgeTierName } from "@/lib/use-age-tier-options";
 import { canonicalizeAgeTiers } from "@/lib/age-tier-schema";
 import { loadAdminXeroContactGroups } from "@/lib/admin-xero-contact-groups";
 import { useClubTime } from "@/components/club-time-provider";
 import { requireInstant } from "@/lib/club-time";
+import { refusalMessageOr } from "@/lib/api-error-message";
+import { MEMBER_GROUPING_VIEW_FORBIDDEN } from "../../_lib/finance-refusals";
+import { ApiError, REQUEST_FAILED, api } from "./member-grouping-api";
 import {
   CategoryGroupsCard,
   type CategoryGroupMapping,
@@ -110,29 +114,7 @@ const MODE_HELP: Record<GroupingMode, string> = {
   MEMBERSHIP_TYPE_AND_AGE: "Membership Type + Age: the most specific rule wins — type+tier beats type-only beats tier-only.",
 };
 
-class ApiError extends Error {
-  status: number;
-  reason?: string;
-  constructor(message: string, status: number, reason?: string) {
-    super(message);
-    this.name = "ApiError";
-    this.status = status;
-    this.reason = reason;
-  }
-}
-
-async function api(body: unknown) {
-  const res = await fetch("/api/admin/xero/member-grouping", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new ApiError(json.error ?? "Request failed", res.status, json.reason);
-  }
-  return json;
-}
+const LOAD_FAILED = "Failed to load configuration";
 
 export default function XeroMemberGroupingPage() {
   // The Xero contact-group cache refresh stamp is a real INSTANT (CT-4, #2870).
@@ -175,10 +157,10 @@ export default function XeroMemberGroupingPage() {
     setLoadError(null);
     try {
       const res = await fetch("/api/admin/xero/member-grouping");
-      if (!res.ok) throw new Error("Failed to load configuration");
+      if (!res.ok) throw await loadRefusalFromResponse(res, LOAD_FAILED, MEMBER_GROUPING_VIEW_FORBIDDEN);
       setConfig(await res.json());
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : "Failed to load");
+      setLoadError(refusalMessageOr(err, LOAD_FAILED));
     }
   }, []);
 
@@ -220,7 +202,7 @@ export default function XeroMemberGroupingPage() {
         if (after) after(json);
         else setConfig(json);
       } catch (err) {
-        failAction(err instanceof Error ? err.message : "Request failed");
+        failAction(refusalMessageOr(err, REQUEST_FAILED));
       } finally {
         setBusy(false);
       }
@@ -268,7 +250,7 @@ export default function XeroMemberGroupingPage() {
         });
         void load();
       } catch (err) {
-        failAction(err instanceof Error ? err.message : "Request failed");
+        failAction(refusalMessageOr(err, REQUEST_FAILED));
         // A server-side dry-run freshness rejection (stale/absent dry-run, or a
         // rule/cache change since review) carries a `reason`. Invalidate the
         // reviewed diff so the admin must re-run the dry-run before retrying.

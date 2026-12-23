@@ -16,7 +16,12 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { itShowsEveryRefusal } from "@/lib/__tests__/support/failed-write-cases";
+import {
+  itKeepsAWordedForbiddenLoad,
+  itShowsEveryRefusal,
+  itWordsABareForbiddenLoad,
+  itWordsA403Save,
+} from "@/lib/__tests__/support/failed-write-cases";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
@@ -105,6 +110,7 @@ afterEach(() => {
 
 describe("Chores: a refused save says why", () => {
   itShowsEveryRefusal({ submit: async (answer) => void (await createChore(answer)), fallback: "Failed to save" });
+  itWordsA403Save({ submit: async (answer) => void (await createChore(answer)) });
 
   it("closes the form and reloads the list after a successful save", async () => {
     const fetchMock = await createChore(() => Response.json(CHORE, { status: 201 }));
@@ -116,6 +122,7 @@ describe("Chores: a refused save says why", () => {
 
 describe("Chores: a refused delete says why", () => {
   itShowsEveryRefusal({ submit: async (answer) => void (await deleteChore(answer)), fallback: "Failed to delete" });
+  itWordsA403Save({ submit: async (answer) => void (await deleteChore(answer)) });
 
   it("reloads the list after a successful delete", async () => {
     const fetchMock = await deleteChore(() => Response.json({ success: true }));
@@ -126,6 +133,7 @@ describe("Chores: a refused delete says why", () => {
 
 describe("Chores: a refused active toggle says why", () => {
   itShowsEveryRefusal({ submit: async (answer) => void (await toggleChore(answer)), fallback: "Failed to update" });
+  itWordsA403Save({ submit: async (answer) => void (await toggleChore(answer)) });
 
   it("reloads the list after a successful toggle", async () => {
     const fetchMock = await toggleChore(() => Response.json({ ...CHORE, active: false }));
@@ -141,6 +149,16 @@ describe("Chores: a failed list read says why", () => {
       render(<ChoresPage />);
     },
     fallback: "Failed to fetch chores",
+  });
+
+  const submitLoad = async (answer: Answer) => {
+    stubFetch(isList, answer);
+    render(<ChoresPage />);
+  };
+  itKeepsAWordedForbiddenLoad({ submit: submitLoad });
+  itWordsABareForbiddenLoad({
+    submit: submitLoad,
+    viewForbidden: "Your admin role cannot view lodge chores. Lodge view access is required. Refresh the page to see the latest permissions.",
   });
 
   it("lists the chores when the read succeeds", async () => {

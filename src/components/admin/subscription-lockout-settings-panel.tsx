@@ -33,6 +33,8 @@ import {
   type SubscriptionAccountOption,
 } from "@/components/admin/subscription-account-select";
 import { useYearEndRefresh } from "@/components/admin/use-year-end-refresh";
+import { saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
+import { lockoutReadDenied } from "@/components/admin/subscription-lockout-read-denial";
 
 const MONTH_NAMES = [
   "January",
@@ -199,18 +201,9 @@ export function SubscriptionLockoutSettingsPanel({
               : null,
           ]);
 
-        // In-panel backstop: the settings are the membership-area backbone, so a
-        // denial here (matrix↔enforcement drift or a mid-session revocation)
-        // hides the whole panel quietly rather than stalling on "Loading…".
-        if (
-          lockoutRes &&
-          (lockoutRes.status === 401 || lockoutRes.status === 403)
-        ) {
-          if (process.env.NODE_ENV !== "production") {
-            console.warn(
-              "SubscriptionLockoutSettingsPanel: lockout-settings fetch denied; hiding panel (matrix/enforcement drift or revoked session?)",
-            );
-          }
+        // In-panel backstop: a denial hides the whole panel rather than
+        // stalling on "Loading…" (see `lockoutReadDenied`).
+        if (await lockoutReadDenied(lockoutRes)) {
           setForbidden(true);
           return;
         }
@@ -289,11 +282,11 @@ export function SubscriptionLockoutSettingsPanel({
             }),
           },
         );
-        const lockoutBody = await lockoutRes.json().catch(() => ({}));
         if (!lockoutRes.ok) {
-          toast.error(lockoutBody.error ?? "Failed to save settings");
+          toast.error(saveErrorMessage(await saveRefusalFromResponse(lockoutRes, "Failed to save settings"), "Failed to save settings"));
           return;
         }
+        const lockoutBody = await lockoutRes.json().catch(() => ({}));
         if (lockoutBody.clearedStaleRecords > 0) {
           toast.success(subscriptionResetMessage(lockoutBody.clearedStaleRecords));
         }
@@ -330,8 +323,7 @@ export function SubscriptionLockoutSettingsPanel({
           }),
         });
         if (!mappingsRes.ok) {
-          const body = await mappingsRes.json().catch(() => ({}));
-          toast.error(body.error ?? "Failed to save detection codes");
+          toast.error(saveErrorMessage(await saveRefusalFromResponse(mappingsRes, "Failed to save detection codes"), "Failed to save detection codes"));
           return;
         }
       }

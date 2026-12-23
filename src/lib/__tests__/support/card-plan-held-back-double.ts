@@ -34,6 +34,8 @@ export function supersededOnlyCardPlanHeldBack(original: CardPlanHeldBackModule)
     ),
     // ALP-1035: no refund is recorded mid-read, so an edit sizes its cash on the payment its door loaded.
     readRefundedAfterCardPlanHeldBack: vi.fn(async () => null),
+    // #5997 review F2: a late capture's own refund in flight (`readUnrowedReservedCentsOnCharge`): none reserved.
+    readUnrowedReservedCentsOnCharge: vi.fn(async () => 0),
     // A hand-back's allocation (`readHandBackAllocationHeldBack`): the same answer for either kind of route.
     readHandBackAllocationHeldBack: vi.fn((db: Parameters<CardPlanHeldBackModule["readHandBackAllocationHeldBack"]>[0], paymentId: string) => read(db, paymentId)),
   };

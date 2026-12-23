@@ -43,7 +43,12 @@ import {
   canOpenAdminPathWithMatrix,
   type AdminPermissionMatrix,
 } from "@/lib/admin-permissions";
-import { ApiRefusalError, apiErrorMessageFromBody, readApiErrorBody, refusalMessageOr, readApiObjectOrEmpty } from "@/lib/api-error-message";
+import { ApiRefusalError, readApiErrorBody, refusalMessageOr, readApiObjectOrEmpty } from "@/lib/api-error-message";
+import {
+  loadRefusalFromBody,
+  saveErrorMessage,
+  saveRefusalFromBody,
+} from "@/hooks/use-section-edit-state";
 import type {
   ProgressStatus,
   Provider,
@@ -149,6 +154,14 @@ function SetupHubCards({
   );
 }
 
+const LOAD_FALLBACK = "Failed to load setup readiness";
+const PROGRESS_FALLBACK = "Failed to update setup progress";
+const FINISH_FALLBACK = "Failed to finish setup";
+const PROVIDER_FALLBACK = "Provider test failed";
+// `GET /api/admin/setup` needs `support:view` (#5347).
+const VIEW_FORBIDDEN =
+  "Your admin role cannot view the setup readiness. Support view access is required. Refresh the page to see the latest permissions.";
+
 export function SetupPageClient({
   permissionMatrix,
   features,
@@ -197,16 +210,17 @@ export function SetupPageClient({
         credentials: "same-origin",
       });
       const body = (await readApiObjectOrEmpty(response)) as SetupResponse | { error?: string };
-      if (!response.ok || !("readiness" in body)) {
-        throw new ApiRefusalError(apiErrorMessageFromBody(body, "Failed to load setup readiness"));
+      if (!response.ok) {
+        throw loadRefusalFromBody(response.status, body, LOAD_FALLBACK, VIEW_FORBIDDEN);
       }
+      if (!("readiness" in body)) throw new ApiRefusalError(LOAD_FALLBACK);
       setReadiness(body.readiness);
       setProgress(body.progress);
       // A reload that finds setup reopened retires this session's finish notice.
       if (!body.progress.completedAt) setFinishMessage("");
       return body;
     } catch (loadFailure) {
-      setLoadError(refusalMessageOr(loadFailure, "Failed to load setup readiness"));
+      setLoadError(refusalMessageOr(loadFailure, LOAD_FALLBACK));
     } finally {
       setLoading(false);
       onSettled?.(); // In the update that re-enables Refresh, not after it.
@@ -261,12 +275,10 @@ export function SetupPageClient({
         body: JSON.stringify({ action, stepId }),
       });
       const body = await readApiErrorBody(response);
-      if (!response.ok) {
-        throw new ApiRefusalError(apiErrorMessageFromBody(body, "Failed to update setup progress"));
-      }
+      if (!response.ok) throw saveRefusalFromBody(response.status, body, PROGRESS_FALLBACK);
       await loadSetup();
     } catch (saveError) {
-      setError(refusalMessageOr(saveError, "Failed to update setup progress"));
+      setError(saveErrorMessage(saveError, PROGRESS_FALLBACK));
     } finally {
       setSavingStep(null);
       progressFocusReturn.release();
@@ -286,15 +298,13 @@ export function SetupPageClient({
         body: JSON.stringify({ action: "finish" }),
       });
       const body = await readApiErrorBody(response);
-      if (!response.ok) {
-        throw new ApiRefusalError(apiErrorMessageFromBody(body, "Failed to finish setup"));
-      }
+      if (!response.ok) throw saveRefusalFromBody(response.status, body, FINISH_FALLBACK);
       const updated = await loadSetup();
       if (updated?.progress.completedAt) {
         setFinishMessage(SETUP_COMPLETE_MESSAGE);
       }
     } catch (finishError) {
-      setError(refusalMessageOr(finishError, "Failed to finish setup"));
+      setError(saveErrorMessage(finishError, FINISH_FALLBACK));
     } finally {
       setFinishing(false);
       finishFocusReturn.release();
@@ -313,9 +323,8 @@ export function SetupPageClient({
         body: JSON.stringify({ provider }),
       });
       const body = (await readApiObjectOrEmpty(response)) as ProviderTestResult | { error?: string };
-      if (!response.ok || !("ok" in body)) {
-        throw new ApiRefusalError(apiErrorMessageFromBody(body, "Provider test failed"));
-      }
+      if (!response.ok) throw saveRefusalFromBody(response.status, body, PROVIDER_FALLBACK);
+      if (!("ok" in body)) throw new ApiRefusalError(PROVIDER_FALLBACK);
       setProviderResults((current) => ({
         ...current,
         [provider]: body,
@@ -323,7 +332,7 @@ export function SetupPageClient({
       await loadSetup();
       if (!body.ok) setError(body.message);
     } catch (providerError) {
-      const message = refusalMessageOr(providerError, "Provider test failed");
+      const message = saveErrorMessage(providerError, PROVIDER_FALLBACK);
       setError(message);
       setProviderResults((current) => ({
         ...current,

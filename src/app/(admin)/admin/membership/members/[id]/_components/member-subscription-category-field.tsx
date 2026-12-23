@@ -9,12 +9,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  ApiRefusalError,
-  apiErrorMessageFromBody,
-  refusalMessageOr,
-  readApiObjectOrEmpty,
-} from "@/lib/api-error-message";
+import { refusalMessageOr, readApiObjectOrEmpty } from "@/lib/api-error-message";
+import { loadRefusalFromBody } from "@/hooks/use-section-edit-state";
 
 // The full admin CRUD shape from /api/admin/subscription-categories — a
 // superset of the slim SubscriptionCategorySummary embedded on an assignment
@@ -65,8 +61,11 @@ export function MemberSubscriptionCategoryField({
           | SubscriptionCategoriesResponse
           | { error?: string };
         if (!response.ok || !("subscriptionCategories" in body)) {
-          throw new ApiRefusalError(
-            apiErrorMessageFromBody(body, "Failed to load subscription categories"),
+          throw loadRefusalFromBody(
+            response.status,
+            body,
+            "Failed to load subscription categories",
+            "Your admin role cannot view subscription categories. Membership view access is required. Refresh the page to see the latest permissions.",
           );
         }
         if (!cancelled) setCategories(body.subscriptionCategories);

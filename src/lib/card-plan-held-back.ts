@@ -16,7 +16,8 @@
  * credit's allocation, an edit financial review and
  * the runner's first plan for a row saved without one; and the payment of a
  * cancellation's shortfall part (`INV-PAY-129`), so it takes none of the cash
- * the plan that raised it left alone.
+ * the plan that raised it left alone, and (ALP-1061) every other hand-back's
+ * allocation under `lock(1)` (`readHandBackAllocationHeldBack`).
  *
  * ALP-1047: three settle and approval doors name the charge they return, and
  * ALP-1051 a further one: both webhook handlers' automatic late-capture refund (the change payment's
@@ -247,7 +248,7 @@ type CardPlanHeldBackDb = Pick<Prisma.TransactionClient, "payment" | "paymentTra
 async function readUnrowedReservedCents(
   db: CardPlanHeldBackDb,
   payment: OpenCardRefundDebtPayment,
-  charges: readonly CardPlanCharge[],
+  charges: readonly Pick<CardPlanCharge, "id">[],
   ownSenderKeyPrefix: string | undefined,
 ): Promise<Map<string, number>> {
   const reservations = await readOpenRefundReservationsOnCharges(db, charges.map((charge) => charge.id));
@@ -255,6 +256,18 @@ async function readUnrowedReservedCents(
   const openRows = payment.recoveryOperations.filter((row) => isOpenCardRefundOperationStatus(row.status));
   const ownSender = ownSenderKeyPrefix === undefined ? [] : [ownSenderKeyPrefix];
   return unrowedReservedCentsByTransaction(reservations, [...openRows.map(cardRefundOperationStripeKeyPrefix), ...ownSender]);
+}
+
+/**
+ * #5997 review F2 (`INV-PAY-150`): the cents a refund with no open row has reserved on one charge and not yet recorded
+ * (`readUnrowedReservedCents`). Only a late capture's own refund sends with no row (the webhooks' automatic one, the
+ * Xero repair's), each pinned to the capture's own charge (`lateCaptureOwnChargeSlice`), so on a late capture's charge
+ * this is that capture's refund in flight. Under the Payment row a reservation and its release both take.
+ */
+export async function readUnrowedReservedCentsOnCharge(db: CardPlanHeldBackDb, paymentId: string, transactionId: string): Promise<number> {
+  const { payment } = await readOpenCardRefundDebt(db, paymentId);
+  if (!payment) return 0;
+  return (await readUnrowedReservedCents(db, payment, [{ id: transactionId }], undefined)).get(transactionId) ?? 0;
 }
 
 /**
@@ -302,21 +315,24 @@ export async function readCardPlanHeldBack(
 }
 
 /**
- * ALP-1033 (`INV-PAY-129`): what a hand-back's allocation leaves alone
- * (`resolveManualRefundTask`): the superseded hold-back, and for a card
- * shortfall part (a cancellation's, or since ALP-1047 a capacity race's; the
- * caller passes `isCardShortfallPart` true) the cash open card refund rows owe
- * and (ALP-1054) refunds with no row have reserved as well, as the plan that
- * raised the part did. Same
- * locks as `readCardPlanHeldBack`; `owedHeldCents` is 0 for any other route.
+ * ALP-1033 (`INV-PAY-129`), ALP-1061 (`INV-PAY-150`): what a hand-back's
+ * allocation leaves alone (`resolveManualRefundTask`): the superseded
+ * hold-back, and for every completion that holds `lock(1)` (the caller passes
+ * `readsOwedCardCash` true) the cash open card refund rows owe and (ALP-1054)
+ * refunds with no row have reserved as well, as a card plan does. Those are a
+ * cancellation's hand-backs (its own, and each card shortfall part, a capacity
+ * race's included), an edit's, a refund request's, a group organiser's, an
+ * edit review's by hand and (#5997) a late capture's (#2700). Same locks as
+ * `readCardPlanHeldBack`, which refuses without `lock(1)`; `owedHeldCents` is
+ * 0 when the flag is false.
  */
 export async function readHandBackAllocationHeldBack(
   tx: CardPlanHeldBackDb & Pick<Prisma.TransactionClient, "$queryRaw">,
   paymentId: string,
-  isCardShortfallPart: boolean,
+  readsOwedCardCash: boolean,
 ): Promise<CardPlanHeldBack> {
   const superseded = await readSupersededCaptureHeldBack(tx, paymentId);
-  if (!isCardShortfallPart) return cardPlanHeldBack({ superseded, payment: null, charges: [] });
+  if (!readsOwedCardCash) return cardPlanHeldBack({ superseded, payment: null, charges: [] });
   return readCardPlanHeldBack(tx, paymentId, { superseded });
 }
 

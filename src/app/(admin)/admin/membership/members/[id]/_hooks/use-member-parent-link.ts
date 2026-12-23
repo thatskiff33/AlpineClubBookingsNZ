@@ -5,6 +5,10 @@ import { toast } from "sonner";
 import { shouldDefaultLinkSideEffects } from "@/lib/admin-member-detail-helpers";
 import { useDebouncedMemberSearch } from "@/hooks/use-debounced-member-search";
 import type { LinkParentSearchResult, MemberDetail } from "../_types";
+import {
+  saveErrorMessage,
+  saveRefusalFromBody,
+} from "@/hooks/use-section-edit-state";
 
 interface UseMemberParentLinkParams {
   member: MemberDetail | null;
@@ -152,7 +156,7 @@ export function useMemberParentLink({
       const data = await res.json().catch(() => ({}));
 
       if (!res.ok) {
-        throw new Error(data.error || "Failed to link parent");
+        throw saveRefusalFromBody(res.status, data, "Failed to link parent");
       }
 
       setParentLinkOpen(false);
@@ -160,9 +164,7 @@ export function useMemberParentLink({
       setLoading(true);
       await fetchMember();
     } catch (err) {
-      setParentLinkError(
-        err instanceof Error ? err.message : "Failed to link parent",
-      );
+      setParentLinkError(saveErrorMessage(err, "Failed to link parent"));
     } finally {
       setParentLinkSaving(false);
     }

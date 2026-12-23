@@ -12,6 +12,12 @@ import {
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
+import { refusalMessageOr } from "@/lib/api-error-message";
+import { loadRefusalFromResponse } from "@/hooks/use-section-edit-state";
+
+const LOAD_FAILED_MESSAGE = "Could not load lodge details.";
+const VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot view lodge details. Lodge view access is required. Refresh the page to see the latest permissions.";
 
 type Lodge = {
   id: string;
@@ -66,11 +72,17 @@ export function LodgeDetailsPanel() {
       .then(async (response) => {
         // A cross-area denial (content-only admin without lodge:view) is not a
         // failure — render a read-only explanation instead of an error + Retry.
-        if (response.status === 403) {
+        // A worded refusal keeps its own sentence (#5347); only a bare 403,
+        // which the shared reader words as the view-forbidden sentence, is the
+        // permission answer.
+        const refusal = response.ok
+          ? null
+          : await loadRefusalFromResponse(response, LOAD_FAILED_MESSAGE, VIEW_FORBIDDEN_REASON);
+        if (refusal?.message === VIEW_FORBIDDEN_REASON) {
           setAccessDenied(true);
           return;
         }
-        if (!response.ok) throw new Error();
+        if (refusal) throw refusal;
         const rows: unknown[] = (await response.json()).lodges ?? [];
         // A narrowed payload means this admin holds no lodge:view (#2925), so
         // refuse before the single/multi-lodge split — the explanation is the
@@ -90,9 +102,9 @@ export function LodgeDetailsPanel() {
           setMultiLodge(true);
         }
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         setLoadFailed(true);
-        toast.error("Could not load lodge details.");
+        toast.error(refusalMessageOr(err, LOAD_FAILED_MESSAGE));
       });
   }
   useEffect(() => {

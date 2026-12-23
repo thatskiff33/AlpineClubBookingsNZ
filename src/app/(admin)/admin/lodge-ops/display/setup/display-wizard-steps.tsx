@@ -14,11 +14,14 @@ import { Textarea } from "@/components/ui/textarea";
 import { CopyField, useStepSaving } from "@/components/admin/integration-wizard";
 import type { WizardStepHelpers } from "@/components/admin/integration-wizard";
 import {
-  ADMIN_FORBIDDEN_SAVE_REASON,
   ViewOnlyActionButton,
   type AncestorViewOnlyBannerProps,
 } from "@/components/admin/view-only-action";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
+import {
+  saveErrorMessage,
+  saveRefusalFromResponse,
+} from "@/hooks/use-section-edit-state";
 import { useClubTime } from "@/components/club-time-provider";
 import { requireInstant } from "@/lib/club-time";
 import { unverifiedWriteMessage } from "@/lib/unverified-write-copy";
@@ -31,6 +34,7 @@ import {
 import {
   DISPLAY_WIZARD_SHARED_CURSOR_NOTE,
   boundTemplateId,
+  endedSentence,
   isLodgeUnresolved,
   liveDevicesForLodge,
   pendingDeviceForLodge,
@@ -233,6 +237,22 @@ function CheckAgainButton({
 // Step 1 — module check
 // ---------------------------------------------------------------------------
 
+/**
+ * The sentence a failed wizard write shows: a worded 403 keeps its own words,
+ * a bare 403 gets the shared reason, other 4xx show the server's sentence, and
+ * a 5xx or a reply that never came shows the step's own `fallback`.
+ */
+async function refusalText(
+  response: Response | null,
+  fallback: string,
+): Promise<string> {
+  if (!response) return fallback;
+  return saveErrorMessage(
+    await saveRefusalFromResponse(response, fallback),
+    fallback,
+  );
+}
+
 interface ModuleSettingsPayload {
   settings?: Record<string, boolean>;
 }
@@ -258,17 +278,12 @@ export function ModuleStep({ context, helpers }: StepProps) {
     const current = await fetch("/api/admin/modules", {
       cache: "no-store",
     }).catch(() => null);
-    if (current?.status === 403) {
-      setBusy(false);
-      setMessage(ADMIN_FORBIDDEN_SAVE_REASON);
-      return;
-    }
     if (!current?.ok) {
-      setBusy(false);
-      setMessage(
+      const unreadable =
         "Could not read the current module settings, so nothing was changed. " +
-          `Turn Lobby TV display on under ${adminMenuPath("modules")} instead.`,
-      );
+        `Turn Lobby TV display on under ${adminMenuPath("modules")} instead.`;
+      setBusy(false);
+      setMessage(await refusalText(current, unreadable));
       return;
     }
     const body = (await current.json().catch(() => null)) as
@@ -290,15 +305,8 @@ export function ModuleStep({ context, helpers }: StepProps) {
     }).catch(() => null);
     setBusy(false);
 
-    if (response?.status === 403) {
-      setMessage(ADMIN_FORBIDDEN_SAVE_REASON);
-      return;
-    }
     if (!response?.ok) {
-      const errorBody = (await response?.json().catch(() => null)) as {
-        error?: string;
-      } | null;
-      setMessage(errorBody?.error ?? "Could not turn the module on.");
+      setMessage(await refusalText(response, "Could not turn the module on."));
       return;
     }
     setMessage(null);
@@ -735,15 +743,10 @@ export function ConfigStep({
     }).catch(() => null);
     setBusy(false);
 
-    if (response?.status === 403) {
-      setMessage(ADMIN_FORBIDDEN_SAVE_REASON);
-      return;
-    }
     if (!response?.ok) {
-      const body = (await response?.json().catch(() => null)) as {
-        error?: string;
-      } | null;
-      setMessage(body?.error ?? "Could not save the lodge display details.");
+      setMessage(
+        await refusalText(response, "Could not save the lodge display details."),
+      );
       return;
     }
     setMessage("Saved. The screens pick this up on their next refresh.");
@@ -998,17 +1001,11 @@ export function PairStep({
           ...(context.lodgeId ? { lodgeId: context.lodgeId } : {}),
         }),
       }).catch(() => null);
-      if (created?.status === 403) {
-        setBusy(false);
-        setMessage(ADMIN_FORBIDDEN_SAVE_REASON);
-        return;
-      }
       if (!created?.ok) {
-        const body = (await created?.json().catch(() => null)) as {
-          error?: string;
-        } | null;
         setBusy(false);
-        setMessage(body?.error ?? "Could not create the screen record.");
+        setMessage(
+          await refusalText(created, "Could not create the screen record."),
+        );
         return;
       }
       const body = (await created.json()) as { device?: { id: string } };
@@ -1041,34 +1038,39 @@ export function PairStep({
       ).catch(() => null);
       if (!bindResponse?.ok) {
         bindFailed = true;
-        const body = (await bindResponse?.json().catch(() => null)) as {
-          error?: string;
-        } | null;
-        setBindWarning(
-          bindResponse?.status === 403
-            ? `${ADMIN_FORBIDDEN_SAVE_REASON} The screen was not set to show ${
-                chosen?.name ?? "the board you picked"
-              }.`
-            : bindResponse === null
-              ? /*
-                  #2668. A rejected `fetch` is not a refusal: the PATCH may have
-                  bound the board and lost only its answer. The old wording went
-                  straight on to say the screen "will come up on the club
-                  default board", which is a statement about the stored binding
-                  this side cannot make — and it is wrong precisely when the
-                  bind DID land. Say what is unknown, and send them to the page
-                  that holds the answer. Setting the board there again is safe.
-                */
-                `${unverifiedWriteMessage(
-                  `this screen was set to show ${chosen?.name ?? "the board you picked"}`,
-                  "Pairing carried on either way.",
-                )} Check the screen's board on the Devices page.`
-              : `${
-                  body?.error ?? "The board could not be assigned to this screen."
-                } Pairing carried on, so the screen will come up on ${
-                  pending?.templateName ?? "the club default board"
-                } — set the board on the Devices page.`,
-        );
+        const bindFallback = "The board could not be assigned to this screen.";
+        const boardName = chosen?.name ?? "the board you picked";
+        if (bindResponse?.status === 403) {
+          const refusal = await saveRefusalFromResponse(
+            bindResponse,
+            bindFallback,
+          );
+          setBindWarning(
+            `${endedSentence(saveErrorMessage(refusal, bindFallback))} The screen was not set to show ${boardName}.`,
+          );
+        } else if (bindResponse === null) {
+          /*
+            #2668. A rejected `fetch` is not a refusal: the PATCH may have
+            bound the board and lost only its answer. The old wording went
+            straight on to say the screen "will come up on the club
+            default board", which is a statement about the stored binding
+            this side cannot make — and it is wrong precisely when the
+            bind DID land. Say what is unknown, and send them to the page
+            that holds the answer. Setting the board there again is safe.
+          */
+          setBindWarning(
+            `${unverifiedWriteMessage(
+              `this screen was set to show ${boardName}`,
+              "Pairing carried on either way.",
+            )} Check the screen's board on the Devices page.`,
+          );
+        } else {
+          setBindWarning(
+            `${await refusalText(bindResponse, bindFallback)} Pairing carried on, so the screen will come up on ${
+              pending?.templateName ?? "the club default board"
+            } — set the board on the Devices page.`,
+          );
+        }
       }
     }
 
@@ -1087,10 +1089,6 @@ export function PairStep({
     // creating another one.
     if (createdNow || bindFailed) helpers.refresh();
 
-    if (armed?.status === 403) {
-      setMessage(ADMIN_FORBIDDEN_SAVE_REASON);
-      return;
-    }
     if (armed?.status === 429) {
       setMessage(
         "Too many pairing attempts. Wait a minute, then read the code off the TV again — it changes when it expires.",
@@ -1098,12 +1096,11 @@ export function PairStep({
       return;
     }
     if (!armed?.ok) {
-      const body = (await armed?.json().catch(() => null)) as {
-        error?: string;
-      } | null;
       setMessage(
-        body?.error ??
+        await refusalText(
+          armed,
           "That code was not accepted. Check the six characters on the TV and try again.",
+        ),
       );
       return;
     }

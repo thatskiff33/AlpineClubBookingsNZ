@@ -17,15 +17,22 @@ import {
 import { LodgeScopeStatusNotice } from "@/components/admin/lodge-options-status"
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access"
 import {
-  ADMIN_FORBIDDEN_SAVE_REASON,
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action"
 import { deriveSettledLodgeOptionScope } from "@/lib/lodge-option-scope"
 import { getAdminPage } from "@/lib/admin-hubs"
 import { FocusedActionError } from "@/components/focused-action-error"
-import { apiRefusalFromResponse, refusalMessageOr } from "@/lib/api-error-message"
+import { refusalMessageOr } from "@/lib/api-error-message"
+import {
+  loadRefusalFromResponse,
+  saveErrorMessage,
+  saveRefusalFromResponse,
+} from "@/hooks/use-section-edit-state"
 import { useActionAttention } from "@/hooks/use-scroll-to-feedback"
+
+const VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot view lodge chores. Lodge view access is required. Refresh the page to see the latest permissions."
 
 interface ChoreTemplate {
   id: string
@@ -180,7 +187,7 @@ export default function ChoresPage() {
         `/api/admin/chores?lodgeId=${encodeURIComponent(scopedLodgeId)}`,
         { signal }
       )
-      if (!res.ok) throw await apiRefusalFromResponse(res, fallback)
+      if (!res.ok) throw await loadRefusalFromResponse(res, fallback, VIEW_FORBIDDEN_REASON)
       const data = await res.json()
       setChores(data)
       setLoadError("")
@@ -293,19 +300,13 @@ export default function ChoresPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       })
-      if (!res.ok) {
-        if (res.status === 403) {
-          failAction(ADMIN_FORBIDDEN_SAVE_REASON, requestedScope)
-          return
-        }
-        throw await apiRefusalFromResponse(res, fallback)
-      }
+      if (!res.ok) throw await saveRefusalFromResponse(res, fallback)
       if (activeScopeRef.current !== requestedScope) return
       resetForm()
       setSavesLanded((count) => count + 1)
       fetchChores()
     } catch (err) {
-      failAction(refusalMessageOr(err, fallback), requestedScope)
+      failAction(saveErrorMessage(err, fallback), requestedScope)
     } finally {
       setSaving(false)
     }
@@ -319,17 +320,11 @@ export default function ChoresPage() {
     const fallback = "Failed to delete"
     try {
       const res = await fetch(`/api/admin/chores/${id}`, { method: "DELETE" })
-      if (!res.ok) {
-        if (res.status === 403) {
-          failAction(ADMIN_FORBIDDEN_SAVE_REASON, requestedScope)
-          return
-        }
-        throw await apiRefusalFromResponse(res, fallback)
-      }
+      if (!res.ok) throw await saveRefusalFromResponse(res, fallback)
       if (activeScopeRef.current !== requestedScope) return
       fetchChores()
     } catch (err) {
-      failAction(refusalMessageOr(err, fallback), requestedScope)
+      failAction(saveErrorMessage(err, fallback), requestedScope)
     }
   }
 
@@ -344,17 +339,11 @@ export default function ChoresPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ active: !chore.active }),
       })
-      if (!res.ok) {
-        if (res.status === 403) {
-          failAction(ADMIN_FORBIDDEN_SAVE_REASON, requestedScope)
-          return
-        }
-        throw await apiRefusalFromResponse(res, fallback)
-      }
+      if (!res.ok) throw await saveRefusalFromResponse(res, fallback)
       if (activeScopeRef.current !== requestedScope) return
       fetchChores()
     } catch (err) {
-      failAction(refusalMessageOr(err, fallback), requestedScope)
+      failAction(saveErrorMessage(err, fallback), requestedScope)
     }
   }
 

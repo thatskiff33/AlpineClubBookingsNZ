@@ -57,8 +57,10 @@ import { useClubTime } from "@/components/club-time-provider";
 import { requireInstant } from "@/lib/club-time";
 import { FocusedActionError } from "@/components/focused-action-error";
 import { buildHrefWithReturnTo } from "@/lib/internal-return-path";
+import { queueLoadMessage, queueLoadRefusal } from "./deletion-requests-load-refusal";
 import { adminHref } from "@/lib/admin-hubs";
 import { notifyAdminQueueChanged } from "@/lib/admin-queue-events";
+import { saveErrorMessage, saveRefusalFromBody } from "@/hooks/use-section-edit-state";
 
 /** #2264 — the rejection-reason hint id, spelled once. Only one review dialog
  *  is mounted at a time, so a fixed id cannot collide. */
@@ -194,16 +196,16 @@ export default function DeletionRequestsClient({
         page: String(page),
       });
       const res = await fetch(`/api/admin/deletion-requests?${params}`);
-      if (!res.ok) throw new Error("Failed to load");
+      if (!res.ok) throw await queueLoadRefusal(res, "Failed to load deletion requests.");
       const body = (await res.json()) as ApiResponse;
       if (!isCurrent()) return true; // a newer read owns the list
       setData(body);
       receive(body, Array.isArray(body?.requests) ? body.requests.length : 0);
       return true;
-    } catch {
+    } catch (err) {
       if (!isCurrent()) return true;
       // The hook holds the failed read and `AdminLoadError` says it (#5361).
-      fail("Failed to load deletion requests.", { afterRecordedDecision });
+      fail(queueLoadMessage(err, "Failed to load deletion requests."), { afterRecordedDecision });
       return false;
     } finally {
       if (isCurrent()) setLoading(false);
@@ -529,7 +531,7 @@ export default function DeletionRequestsClient({
           setRecoveryAttentionVersion((version) => version + 1);
           return;
         }
-        throw new Error(body.error || "Failed");
+        throw saveRefusalFromBody(res.status, body, "Failed to process request");
       }
       setReviewDialog(null);
       setReviewNote("");
@@ -538,9 +540,7 @@ export default function DeletionRequestsClient({
       await fetchRequests();
     } catch (err) {
       setReviewDialog(null);
-      showActionError(
-        err instanceof Error ? err.message : "Failed to process request",
-      );
+      showActionError(saveErrorMessage(err, "Failed to process request"));
     } finally {
       setSubmitting(false);
     }
@@ -1159,15 +1159,15 @@ function AdminInitiatedDeletionSection({
       const res = await fetch(
         `/api/admin/member-lifecycle-action-requests?${params}`
       );
-      if (!res.ok) throw new Error("Failed to load");
+      if (!res.ok) throw await queueLoadRefusal(res, "Failed to load admin-initiated deletion requests.");
       const body = (await res.json()) as LifecycleApiResponse;
       if (!isCurrent()) return; // a newer read owns the list
       setData(body);
       receive(body, Array.isArray(body?.requests) ? body.requests.length : 0);
-    } catch {
+    } catch (err) {
       if (!isCurrent()) return;
       // The hook holds the failed read and `AdminLoadError` says it (#5361).
-      fail("Failed to load admin-initiated deletion requests.");
+      fail(queueLoadMessage(err, "Failed to load admin-initiated deletion requests."));
     } finally {
       if (isCurrent()) setLoading(false);
     }
@@ -1231,7 +1231,7 @@ function AdminInitiatedDeletionSection({
         return;
       }
       const body = parsed.body;
-      if (!res.ok) throw new Error(body.error || "Failed");
+      if (!res.ok) throw saveRefusalFromBody(res.status, body, "Failed to process request");
       setDialog(null);
       setNote("");
       setUnconfirmedRequestId(null);
@@ -1239,7 +1239,7 @@ function AdminInitiatedDeletionSection({
       fetchRequests();
     } catch (err) {
       setDialog(null);
-      setError(err instanceof Error ? err.message : "Failed to process request");
+      setError(saveErrorMessage(err, "Failed to process request"));
       setErrorAttentionVersion((version) => version + 1);
     } finally {
       setSubmitting(false);

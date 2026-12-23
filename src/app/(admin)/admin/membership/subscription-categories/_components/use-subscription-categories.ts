@@ -2,14 +2,16 @@
 
 import { useEffect, useState } from "react";
 import { useConfirm } from "@/components/confirm-dialog";
-import { ADMIN_FORBIDDEN_SAVE_REASON } from "@/components/admin/view-only-action";
 import {
-  ApiRefusalError,
-  apiErrorMessageFromBody,
   readApiErrorBody,
   refusalMessageOr,
   readApiObjectOrEmpty,
 } from "@/lib/api-error-message";
+import {
+  loadRefusalFromBody,
+  saveErrorMessage,
+  saveRefusalFromBody,
+} from "@/hooks/use-section-edit-state";
 import {
   createEmptyDraft,
   draftFromCategory,
@@ -20,6 +22,10 @@ import {
   type SubscriptionCategoriesResponse,
   type SubscriptionCategory,
 } from "./subscription-category-draft";
+
+/** A bare 403 on the categories read: it reads at Membership view. */
+const VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot view subscription categories. Membership view access is required. Refresh the page to see the latest permissions.";
 
 /**
  * The Subscription Categories page's state and its calls to
@@ -53,7 +59,12 @@ export function useSubscriptionCategories() {
         | SubscriptionCategoriesResponse
         | { error?: string };
       if (!response.ok || !("subscriptionCategories" in body)) {
-        throw new ApiRefusalError(apiErrorMessageFromBody(body, "Failed to load subscription categories"));
+        throw loadRefusalFromBody(
+          response.status,
+          body,
+          "Failed to load subscription categories",
+          VIEW_FORBIDDEN_REASON,
+        );
       }
       setSubscriptionCategories(body.subscriptionCategories);
       setDrafts(Object.fromEntries(body.subscriptionCategories.map((category) => [category.id, draftFromCategory(category)])));
@@ -98,11 +109,7 @@ export function useSubscriptionCategories() {
         | { subscriptionCategory: SubscriptionCategory }
         | { error?: string };
       if (!response.ok || !("subscriptionCategory" in body)) {
-        if (response.status === 403) {
-          setError(ADMIN_FORBIDDEN_SAVE_REASON);
-          return;
-        }
-        throw new ApiRefusalError(apiErrorMessageFromBody(body, "Failed to create subscription category"));
+        throw saveRefusalFromBody(response.status, body, "Failed to create subscription category");
       }
       setSubscriptionCategories((current) => [...current, body.subscriptionCategory]);
       setDrafts((current) => ({ ...current, [body.subscriptionCategory.id]: draftFromCategory(body.subscriptionCategory) }));
@@ -110,7 +117,7 @@ export function useSubscriptionCategories() {
       setEditorTarget(null);
       setSavedMessage("Subscription category created.");
     } catch (createError) {
-      setError(refusalMessageOr(createError, "Failed to create subscription category"));
+      setError(saveErrorMessage(createError, "Failed to create subscription category"));
     } finally {
       setCreating(false);
     }
@@ -139,11 +146,7 @@ export function useSubscriptionCategories() {
         | { subscriptionCategory: SubscriptionCategory }
         | { error?: string };
       if (!response.ok || !("subscriptionCategory" in body)) {
-        if (response.status === 403) {
-          setError(ADMIN_FORBIDDEN_SAVE_REASON);
-          return false;
-        }
-        throw new ApiRefusalError(apiErrorMessageFromBody(body, "Failed to save subscription category"));
+        throw saveRefusalFromBody(response.status, body, "Failed to save subscription category");
       }
       setSubscriptionCategories((current) =>
         current.map((item) => (item.id === body.subscriptionCategory.id ? body.subscriptionCategory : item)));
@@ -151,7 +154,7 @@ export function useSubscriptionCategories() {
       setSavedMessage("Subscription category saved.");
       return true;
     } catch (saveError) {
-      setError(refusalMessageOr(saveError, "Failed to save subscription category"));
+      setError(saveErrorMessage(saveError, "Failed to save subscription category"));
       return false;
     } finally {
       setSavingId(null);
@@ -176,11 +179,7 @@ export function useSubscriptionCategories() {
       });
       const body = (await readApiErrorBody(response)) as { ok?: boolean; error?: string } | null;
       if (!response.ok || !body?.ok) {
-        if (response.status === 403) {
-          setError(ADMIN_FORBIDDEN_SAVE_REASON);
-          return;
-        }
-        throw new ApiRefusalError(apiErrorMessageFromBody(body, "Failed to delete subscription category"));
+        throw saveRefusalFromBody(response.status, body, "Failed to delete subscription category");
       }
       setSubscriptionCategories((current) => current.filter((item) => item.id !== category.id));
       setDrafts((current) => {
@@ -190,7 +189,7 @@ export function useSubscriptionCategories() {
       });
       setSavedMessage(`Deleted ${category.name}.`);
     } catch (deleteError) {
-      setError(refusalMessageOr(deleteError, "Failed to delete subscription category"));
+      setError(saveErrorMessage(deleteError, "Failed to delete subscription category"));
     } finally {
       setDeletingId(null);
     }

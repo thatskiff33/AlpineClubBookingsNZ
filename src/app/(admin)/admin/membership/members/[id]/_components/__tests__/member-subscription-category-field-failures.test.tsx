@@ -52,6 +52,31 @@ describe("loading the subscription categories for a member", () => {
     await waitFor(() => expect(onLoadError).toHaveBeenCalledWith(FALLBACK));
   });
 
+  // #5347: a refused read never shows the raw word "Forbidden".
+  it("reports a worded 403's own sentence", async () => {
+    const onLoadError = loadWith(() =>
+      Response.json({ error: "Confirm it's you before continuing." }, { status: 403 }),
+    );
+
+    await waitFor(() => expect(onLoadError).toHaveBeenCalledWith("Confirm it's you before continuing."));
+  });
+
+  it("reports the view-forbidden sentence for a bare 403, never the raw word", async () => {
+    const onLoadError = loadWith(() => Response.json({ error: "Forbidden" }, { status: 403 }));
+
+    await waitFor(() =>
+      expect(onLoadError).toHaveBeenCalledWith(
+        "Your admin role cannot view subscription categories. Membership view access is required. Refresh the page to see the latest permissions.",
+      ),
+    );
+  });
+
+  it("reports the fallback for a 500 that carries a sentence", async () => {
+    const onLoadError = loadWith(() => Response.json({ error: "db exploded" }, { status: 500 }));
+
+    await waitFor(() => expect(onLoadError).toHaveBeenCalledWith(FALLBACK));
+  });
+
   it("reports the fallback when the request never gets an answer", async () => {
     const onLoadError = loadWith(() => Promise.reject(new TypeError("Failed to fetch")));
 

@@ -12,13 +12,13 @@ import { LodgeOptionsUnavailableNotice } from "@/components/admin/lodge-options-
 import { useClubIdentity } from "@/components/club-identity-provider";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import {
-  ADMIN_FORBIDDEN_SAVE_REASON,
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
 import { useClubTime } from "@/components/club-time-provider";
 import { requireInstant } from "@/lib/club-time";
-import { ApiRefusalError, apiErrorMessageFromResponse, refusalMessageOr } from "@/lib/api-error-message";
+import { ApiRefusalError, refusalMessageOr } from "@/lib/api-error-message";
+import { saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
 
 // Multi-lodge kiosks: one shared login per lodge device. Each account can
 // bind to a lodge (a MemberLodgeAccess STAFF grant, managed through this
@@ -104,20 +104,13 @@ function AccountCard({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      if (res.status === 403) {
-        setSaveMessage({ type: "error", text: ADMIN_FORBIDDEN_SAVE_REASON });
-        return;
-      }
-      if (!res.ok) {
-        setSaveMessage({ type: "error", text: await apiErrorMessageFromResponse(res, "Failed to save changes") });
-        return;
-      }
+      if (!res.ok) throw await saveRefusalFromResponse(res, "Failed to save changes");
       setPassword("");
       setEditing(false);
       setSaveMessage({ type: "success", text: "Kiosk account updated successfully" });
       onSaved();
-    } catch {
-      setSaveMessage({ type: "error", text: "Failed to save changes" });
+    } catch (err) {
+      setSaveMessage({ type: "error", text: saveErrorMessage(err, "Failed to save changes") });
     } finally {
       setSaving(false);
     }
@@ -368,22 +361,15 @@ export default function AdminLodgePage() {
           lodgeId: newLodgeId || undefined,
         }),
       });
-      if (res.status === 403) {
-        setCreateMessage({ type: "error", text: ADMIN_FORBIDDEN_SAVE_REASON });
-        return;
-      }
-      if (!res.ok) {
-        setCreateMessage({ type: "error", text: await apiErrorMessageFromResponse(res, "Failed to create account") });
-        return;
-      }
+      if (!res.ok) throw await saveRefusalFromResponse(res, "Failed to create account");
       setAdding(false);
       setNewEmail("");
       setNewPassword("");
       setNewLodgeId("");
       setCreateMessage({ type: "success", text: "Kiosk account created" });
       await load();
-    } catch {
-      setCreateMessage({ type: "error", text: "Failed to create account" });
+    } catch (err) {
+      setCreateMessage({ type: "error", text: saveErrorMessage(err, "Failed to create account") });
     } finally {
       setCreating(false);
     }

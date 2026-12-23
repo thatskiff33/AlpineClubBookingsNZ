@@ -436,7 +436,7 @@ async function reopenInTransaction(
   // Unlike an edit's, it may be dismissed after the cancel with no lost dispute (the dismiss door refuses only an
   // edit's): the cancel netted it then, so `after-cancel` reopens it within the appeal's figure (`reopenCashCeiling`).
   const voidFollowUp = isBankRefundVoidFollowUpTask(task);
-  if ((voidFollowUp || isEditRefundHandBackTask(task)) && task.booking.status === BookingStatus.CANCELLED) {
+  if (isNettedByCancellation(task)) {
     const dismissal = await dismissalAgainstCancellation(tx, task);
     if (dismissal === "status-unrecorded") throw new ManualBookingPaymentError(REOPEN_DISMISSAL_STATUS_UNRECORDED_MESSAGE, 409);
     if (dismissal === "counted") {
@@ -546,28 +546,30 @@ function reopenForLess(task: ReopenTask, ceiling: number | null, reopenBy: Reope
  * leaves it out.
  * - A non-cancellation hand-back but an appeal's (ALP-1004, ALP-1034): `editHandBackCashCeiling`, the refundable
  *   cash net of the other open non-cancellation hand-backs and the card refunds still owed (an appeal's in flight, or
- *   refused by Stripe). Past it the reopen is refused, never made for less. That is an edit's, and a bank refund to re-confirm
+ *   refused by Stripe). Past it the reopen is refused, never made for less. That is an edit's on a live booking, and a bank refund to re-confirm
  *   after its note's void (`INV-ADDPAY-042`), whose INTERNET_BANKING payment can carry a card capture and its refunds
  *   (`INV-ADDPAY-047`). A card refund's paid-another-way close is born COMPLETED, so it never reaches a reopen. Every
  *   journal edit hand-back already holds its Payment row from above (`isDisputeLossHandBack` covers them all); taking
  *   it again here keeps the cap's read locked on its own. A void follow-up is no journal hand-back, so this is its
  *   first row lock: `lock(1)`, then the Payment row, no booking row.
- * - An approved appeal's (D-3813-7), a bank refund to re-confirm on a cancelled booking (ALP-1055) and a
- *   cancellation's own (ALP-907): an appeal's approval ceiling
+ * - An approved appeal's (D-3813-7), a bank refund to re-confirm or (ALP-1062) an edit's on a cancelled booking
+ *   (ALP-1055, `isNettedByCancellation`) and a cancellation's own (ALP-907): an appeal's approval ceiling
  *   (`refundAppealApprovalCeiling`): every open hand-back of any kind, the late-cash credit, (#4124) the card refunds
  *   still owed and (#4872) a live superseded capture's hold-back. A cancellation's dismissal freed its amount for an
  *   appeal, so an appeal approved since may have promised that cash; reopening it whole would promise the same money
  *   twice, so it goes back for what is left (`reopenForLess`).
  *   Its Payment row was taken above with every dispute-loss hand-back's. On a payment that shows no capture an
  *   appeal's and an edit's ceilings read 0, so nothing can have promised its cash: left uncapped, as before.
- *   A void follow-up dismissed after its booking's cancel (ALP-1055) takes its Payment row in its own branch, as an
- *   appeal's does. The edit's figure leaves out the cancel's own open hand-back: $400 taken, the cancel's $300 open and
- *   an appeal's $100 approved since would read $300 free. Past this figure it is refused, never made for less.
+ *   A void follow-up or edit hand-back dismissed after its booking's cancel takes its Payment row in its own branch, as
+ *   an appeal's does. The edit's figure leaves out the cancel's own open hand-back (it has no occurrence key): $400
+ *   taken, the cancel's $300 open and an appeal's $100 approved since would read $300 free. Past this figure it is
+ *   refused, never made for less; a late win's refusal is named in its alert.
  */
 async function reopenCashCeiling(tx: Prisma.TransactionClient, task: ReopenTask): Promise<number | null> {
-  // ALP-1055: a bank refund to re-confirm on a cancelled booking (reaching here only dismissed after the cancel) competes
-  // with the cancel's own hand-back and any appeal for the same cash, so it takes the appeal's figure, which nets them.
-  if (isRefundRequestHandBackTask(task) || (isBankRefundVoidFollowUpTask(task) && task.booking.status === BookingStatus.CANCELLED)) {
+  // ALP-1055, ALP-1062: a bank refund to re-confirm or an edit's on a cancelled booking (reaching here only dismissed
+  // after the cancel) competes with the cancel's own hand-back and any appeal for the same cash, so it takes the
+  // appeal's figure, which nets them.
+  if (isRefundRequestHandBackTask(task) || isNettedByCancellation(task)) {
     if (!task.payment) return 0;
     await lockPaymentForRefundedTotal(tx, task.payment.id);
     return (await refundAppealApprovalCeiling(tx, task.payment)).ceilingCents;
@@ -584,6 +586,15 @@ async function reopenCashCeiling(tx: Prisma.TransactionClient, task: ReopenTask)
     return (await refundAppealApprovalCeiling(tx, task.payment)).ceilingCents;
   }
   return null;
+}
+
+/**
+ * #3827, ALP-1055, ALP-1062 (`INV-PAY-117`): an edit hand-back or a bank refund to re-confirm on a cancelled booking.
+ * The cancel sized its refund net of it, so its reopen is refused unless dismissed after the cancel
+ * (`dismissalAgainstCancellation`), and is then capped by the appeal's figure (`reopenCashCeiling`).
+ */
+function isNettedByCancellation(task: ReopenTask): boolean {
+  return (isBankRefundVoidFollowUpTask(task) || isEditRefundHandBackTask(task)) && task.booking.status === BookingStatus.CANCELLED;
 }
 
 /** #5197: a late win's reopen names its dispute, which must read won on the task's own payment. */

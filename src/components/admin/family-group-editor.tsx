@@ -28,6 +28,21 @@ import {
   type SharedEmailCluster,
 } from "@/lib/admin-family-group-ui-helpers";
 import { useDebouncedMemberSearch } from "@/hooks/use-debounced-member-search";
+import {
+  loadRefusalFromResponse,
+  saveErrorMessage,
+  saveRefusalFromBody,
+  saveRefusalFromResponse,
+} from "@/hooks/use-section-edit-state";
+import { readApiErrorBody, refusalMessageOr } from "@/lib/api-error-message";
+import {
+  GROUP_DELETE_FALLBACK,
+  GROUP_LOAD_FALLBACK,
+  GROUP_SAVE_FALLBACK,
+  GROUP_VIEW_FORBIDDEN,
+  LOGIN_HOLDER_FALLBACK,
+  SETUP_INVITE_FALLBACK,
+} from "@/components/admin/family-groups/family-group-refusals";
 import { useScrollToFeedback } from "@/hooks/use-scroll-to-feedback";
 import { resolveEffectiveEmail } from "@/lib/member-email";
 
@@ -121,10 +136,10 @@ export function FamilyGroupEditor({
         fetch("/api/admin/family-groups/requests"),
       ]);
 
-      const groupData = await groupRes.json().catch(() => ({}));
       if (!groupRes.ok) {
-        throw new Error(groupData.error || "Failed to load family group");
+        throw await loadRefusalFromResponse(groupRes, GROUP_LOAD_FALLBACK, GROUP_VIEW_FORBIDDEN);
       }
+      const groupData = await groupRes.json().catch(() => ({}));
 
       const rawMembers = (groupData.members ?? []) as FamilyGroupMemberRow[];
       const members = await Promise.all(
@@ -166,7 +181,7 @@ export function FamilyGroupEditor({
         setRequests(groupRequests);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load family group");
+      setError(refusalMessageOr(err, GROUP_LOAD_FALLBACK));
     } finally {
       setLoading(false);
     }
@@ -215,9 +230,9 @@ export function FamilyGroupEditor({
         }),
       });
 
-      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(data.error || "Failed to save family group");
+        const refusal = await saveRefusalFromResponse(res, GROUP_SAVE_FALLBACK);
+        setError(saveErrorMessage(refusal, GROUP_SAVE_FALLBACK));
         return;
       }
 
@@ -236,9 +251,9 @@ export function FamilyGroupEditor({
     setDeleting(true);
     try {
       const res = await fetch(`/api/admin/family-groups/${groupId}`, { method: "DELETE" });
-      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(data.error || "Failed to delete family group");
+        const refusal = await saveRefusalFromResponse(res, GROUP_DELETE_FALLBACK);
+        setError(saveErrorMessage(refusal, GROUP_DELETE_FALLBACK));
         return;
       }
 
@@ -264,12 +279,13 @@ export function FamilyGroupEditor({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ memberIds: [member.id] }),
       });
-      const data = await res.json().catch(() => ({}));
-
-      if (!res.ok || data.sent !== 1) {
+      const data = await readApiErrorBody(res);
+      const sent = (data as { sent?: number } | null)?.sent === 1;
+      if (!res.ok || !sent) {
+        const refusal = saveRefusalFromBody(res.status, data, SETUP_INVITE_FALLBACK);
         setSetupInviteMessages((current) => ({
           ...current,
-          [member.id]: data.error || "Password setup email could not be sent.",
+          [member.id]: saveErrorMessage(refusal, SETUP_INVITE_FALLBACK),
         }));
         return;
       }
@@ -312,12 +328,11 @@ export function FamilyGroupEditor({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: cluster.email, newHolderId }),
       });
-      const data = await res.json().catch(() => ({}));
-
       if (!res.ok) {
+        const refusal = await saveRefusalFromResponse(res, LOGIN_HOLDER_FALLBACK);
         setLoginHolderErrors((current) => ({
           ...current,
-          [cluster.email]: data.error || "Failed to save login holder.",
+          [cluster.email]: saveErrorMessage(refusal, LOGIN_HOLDER_FALLBACK),
         }));
         return;
       }

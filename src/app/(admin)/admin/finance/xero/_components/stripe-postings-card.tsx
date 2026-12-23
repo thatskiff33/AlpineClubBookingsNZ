@@ -13,7 +13,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access"
-import { loadRefusalFromResponse, saveRefusalFromBody, useSectionEditState } from "@/hooks/use-section-edit-state"
+import { loadRefusalFromBody, loadRefusalFromResponse, saveRefusalFromBody, useSectionEditState } from "@/hooks/use-section-edit-state"
 import { adminHref } from "@/lib/admin-hubs"
 import { xeroMappingHref } from "@/lib/admin-hubs/xero-setup"
 import { ApiRefusalError, apiErrorMessageFromBody, readApiErrorBody } from "@/lib/api-error-message"
@@ -27,6 +27,8 @@ import type {
   StripeXeroPreviewGroup,
 } from "@/lib/stripe-xero-posting-settings"
 import { formatCents } from "@/lib/utils"
+
+import { financeViewForbidden } from "../../_lib/finance-refusals"
 
 /**
  * The "Stripe fees and payouts" card on the Xero page (#4997 PR 2b;
@@ -53,8 +55,11 @@ const API_PATH = "/api/admin/xero/stripe-postings"
 const LOAD_FALLBACK = "Could not load the Stripe fee and payout posting settings."
 const SAVE_FALLBACK = "Could not save the Stripe fee and payout posting settings."
 const PREVIEW_FALLBACK = "Could not work out what would post. Try again."
-const VIEW_FORBIDDEN = "You need finance access to see the Stripe fee and payout posting settings."
+const VIEW_FORBIDDEN = financeViewForbidden("the Stripe fee and payout posting settings")
 const SEARCH_FALLBACK = "Could not search Xero contacts."
+// A bare 403 on the two reads below (#5347): both routes are Finance view.
+const SEARCH_VIEW_FORBIDDEN = financeViewForbidden("Xero contacts")
+const PREVIEW_VIEW_FORBIDDEN = financeViewForbidden("what would post")
 
 type Draft = {
   loaded: boolean
@@ -151,7 +156,7 @@ function ContactPicker({ disabled, searchRef, onChoose }: { disabled: boolean; s
         if (cancelled) return
         if (!response.ok) {
           setResults(null)
-          setProblem(response.status >= 500 ? SEARCH_FALLBACK : apiErrorMessageFromBody(payload, SEARCH_FALLBACK))
+          setProblem(loadRefusalFromBody(response.status, payload, SEARCH_FALLBACK, SEARCH_VIEW_FORBIDDEN).message)
           return
         }
         setProblem("")
@@ -433,7 +438,7 @@ export function StripePostingsCard() {
       const response = await fetch(`${API_PATH}?${query.toString()}`)
       const payload = (await readApiErrorBody(response)) as { preview?: StripeXeroPostingPreview } | null
       if (!response.ok) {
-        setPreviewError(response.status >= 500 ? PREVIEW_FALLBACK : apiErrorMessageFromBody(payload, PREVIEW_FALLBACK))
+        setPreviewError(loadRefusalFromBody(response.status, payload, PREVIEW_FALLBACK, PREVIEW_VIEW_FORBIDDEN).message)
         return
       }
       if (!payload?.preview || typeof payload.preview.digest !== "string") {

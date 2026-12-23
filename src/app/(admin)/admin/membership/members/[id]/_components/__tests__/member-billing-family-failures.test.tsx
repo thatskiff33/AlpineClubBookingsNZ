@@ -11,7 +11,7 @@
 import { cleanup, fireEvent, render, screen } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
-import { itShowsEveryRefusal } from "@/lib/__tests__/support/failed-write-cases";
+import { itShowsEveryRefusal, itWordsA403Save } from "@/lib/__tests__/support/failed-write-cases";
 
 vi.mock("sonner", async () => (await import("@/lib/__tests__/support/toast-to-document")).sonnerToDocument);
 
@@ -76,6 +76,9 @@ describe("member billing family card", () => {
     fallback: "Failed to update billing family",
     submit: chooseTheSecondFamily,
   });
+
+  // #5347: a refused change reads the one way every admin write does.
+  itWordsA403Save({ submit: chooseTheSecondFamily });
 
   it("puts the selection back after a refusal", async () => {
     await chooseTheSecondFamily(() => Response.json({ error: "No." }, { status: 409 }));

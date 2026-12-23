@@ -10,6 +10,7 @@ import { BOOKING_OWNER_NAME_SELECT, bookingOwnerName } from "@/lib/booking-owner
 import { formatBookingReference } from "@/lib/booking-reference";
 import { EXHAUSTED_CARD_REFUND_NOT_LISTED_HINT } from "@/lib/card-refund-repair-copy";
 import { groupSettlementReapDeadline } from "@/lib/cron-group-settlement-reaper";
+import { settlementCardRefundStillToMake } from "@/lib/group-settlement-refund-plan";
 import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
 import { CARD_REFUND_RECOVERY_OPERATION_TYPES } from "@/lib/open-card-refund-owed";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS, PAYMENT_RECOVERY_EXHAUSTED_WHERE } from "@/lib/payment-recovery-constants";
@@ -216,7 +217,9 @@ export async function getPaymentSignals(
   // refund plan was never executed — the organiser's settlement refund has not
   // completed. The recovery queue retries it (and alerts on exhaustion); this
   // tile keeps the state visible to operators the whole time, including for
-  // incidents that predate the durable retry. #4959: the rows are this same
+  // incidents that predate the durable retry. #5993: a bank settlement stores
+  // a plan but never has a card refund to make, so only a card refund still to
+  // make counts (`settlementCardRefundStillToMake`). #4959: the rows are this same
   // filtered read, oldest first, so they cannot drift from the count.
   const unexecuted = (
     (await deps.db.groupBookingSettlement.findMany({
@@ -225,11 +228,15 @@ export async function getPaymentSignals(
         groupBooking: { status: "CANCELLED" },
       },
       select: showRows
-        ? { refundPlan: true, id: true, amountCents: true, ...SETTLEMENT_ORGANISER_SELECT }
-        : { refundPlan: true },
+        ? { refundPlan: true, status: true, stripePaymentIntentId: true, id: true, amountCents: true, ...SETTLEMENT_ORGANISER_SELECT }
+        : { refundPlan: true, status: true, stripePaymentIntentId: true },
       orderBy: [{ updatedAt: "asc" }, { id: "asc" }],
-    })) as Array<{ refundPlan: unknown } & Partial<{ id: string; amountCents: number } & SettlementOrganiser>>
-  ).filter((settlement) => settlement.refundPlan != null);
+    })) as Array<
+      { refundPlan: unknown; status: string; stripePaymentIntentId: string | null } & Partial<
+        { id: string; amountCents: number } & SettlementOrganiser
+      >
+    >
+  ).filter((settlement) => settlementCardRefundStillToMake(settlement));
 
   const stale = (
     (await deps.db.groupBookingSettlement.findMany({

@@ -52,10 +52,11 @@ import {
   type AnthropicKeySlot,
   type AnthropicKeyState,
 } from "@/lib/anthropic-key-slots";
-import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
+import { fullAdminWriteRefusal } from "@/hooks/refused-write";
 import { requireInstant } from "@/lib/club-time";
 
 const CREDENTIALS_URL = "/api/admin/integrations/credentials";
+const SAVE_FALLBACK = "Could not store the API key.";
 
 /** What each slot's card says: which product the key is for, and what stays off without it. */
 const SLOT_COPY: Record<AnthropicKeySlot, { description: string; offWithoutKey: string }> = {
@@ -125,7 +126,8 @@ export function AnthropicApiKeyCard({
         }),
       });
       if (!res.ok) {
-        failSave(await apiErrorMessageFromResponse(res, "Could not store the API key."));
+        // Full Admin only: a worded 403 keeps its sentence, a bare one says so.
+        failSave((await fullAdminWriteRefusal(res, SAVE_FALLBACK)).message);
         return;
       }
       // Empty the element as well as the state: SecretInput is uncontrolled.
@@ -137,7 +139,7 @@ export function AnthropicApiKeyCard({
       // The host page's server-rendered state (readiness, blockers) reads the store.
       router.refresh();
     } catch {
-      failSave("Could not store the API key.");
+      failSave(SAVE_FALLBACK);
     } finally {
       setSaving(false);
     }

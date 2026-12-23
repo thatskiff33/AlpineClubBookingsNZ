@@ -34,6 +34,14 @@ import {
 } from "@/lib/induction-display";
 
 import { adminHref } from "@/lib/admin-hubs";
+import { saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
+import { refusalMessageOr } from "@/lib/api-error-message";
+import {
+  MEMBER_SEARCH_FORBIDDEN_REASON,
+  readInductionJson,
+  REGISTER_FORBIDDEN_REASON,
+} from "@/components/admin/induction-template-refusal-copy";
+
 interface RegisterRow {
   id: string;
   kind: InductionKind;
@@ -85,6 +93,18 @@ const KIND_OPTIONS: InductionKind[] = [
   "YOUTH_TO_FULL",
 ];
 
+/** Up to ten members for a name or email; a refused search shows its refusal and finds none. */
+async function findMembers(term: string): Promise<MemberResult[] | null> {
+  try {
+    const url = `/api/admin/members?search=${encodeURIComponent(term)}`;
+    const body = await readInductionJson(url, "Failed to search members", MEMBER_SEARCH_FORBIDDEN_REASON);
+    return ((body.members ?? []) as MemberResult[]).slice(0, 10);
+  } catch (err) {
+    toast.error(refusalMessageOr(err, "Failed to search members"));
+    return null;
+  }
+}
+
 export function InductionRegisterTable() {
   const { hutLeaderLabel } = useClubIdentity();
   const clubTime = useClubTime();
@@ -113,13 +133,10 @@ export function InductionRegisterTable() {
       const params = new URLSearchParams();
       if (statusFilter) params.set("status", statusFilter);
       if (search.trim()) params.set("search", search.trim());
-      const res = await fetch(`/api/admin/inductions?${params.toString()}`, {
-        credentials: "same-origin",
-      });
-      const body = await res.json();
-      setRows(body.inductions ?? []);
-    } catch {
-      toast.error("Failed to load register");
+      const body = await readInductionJson(`/api/admin/inductions?${params.toString()}`, "Failed to load register", REGISTER_FORBIDDEN_REASON);
+      setRows((body.inductions ?? []) as RegisterRow[]);
+    } catch (err) {
+      toast.error(refusalMessageOr(err, "Failed to load register"));
     } finally {
       setLoading(false);
     }
@@ -131,23 +148,14 @@ export function InductionRegisterTable() {
 
   async function searchMembers() {
     if (!memberSearch.trim()) return;
-    const res = await fetch(
-      `/api/admin/members?search=${encodeURIComponent(memberSearch.trim())}`,
-      { credentials: "same-origin" }
-    );
-    const body = await res.json().catch(() => ({}));
-    setMemberResults((body.members ?? []).slice(0, 10));
+    const found = await findMembers(memberSearch.trim());
+    if (found) setMemberResults(found);
   }
 
   async function searchSigners() {
     if (!signerSearch.trim()) return;
-    const res = await fetch(
-      `/api/admin/members?search=${encodeURIComponent(signerSearch.trim())}`,
-      { credentials: "same-origin" }
-    );
-    const body = await res.json().catch(() => ({}));
-    const results: MemberResult[] = (body.members ?? []).slice(0, 10);
-    setSignerResults(results.filter((m) => !selectedSigners.some((s) => s.id === m.id)));
+    const found = await findMembers(signerSearch.trim());
+    if (found) setSignerResults(found.filter((m) => !selectedSigners.some((s) => s.id === m.id)));
   }
 
   function addSigner(member: MemberResult) {
@@ -178,15 +186,8 @@ export function InductionRegisterTable() {
 
   async function searchReassignSigners() {
     if (!reassignSearch.trim()) return;
-    const res = await fetch(
-      `/api/admin/members?search=${encodeURIComponent(reassignSearch.trim())}`,
-      { credentials: "same-origin" }
-    );
-    const body = await res.json().catch(() => ({}));
-    const results: MemberResult[] = (body.members ?? []).slice(0, 10);
-    setReassignResults(
-      results.filter((m) => !reassignSigners.some((s) => s.id === m.id))
-    );
+    const found = await findMembers(reassignSearch.trim());
+    if (found) setReassignResults(found.filter((m) => !reassignSigners.some((s) => s.id === m.id)));
   }
 
   function addReassignSigner(member: MemberResult) {
@@ -212,9 +213,8 @@ export function InductionRegisterTable() {
         signerMemberIds: reassignSigners.map((signer) => signer.id),
       }),
     });
-    const body = await res.json().catch(() => ({}));
     if (!res.ok) {
-      toast.error(body.error ?? "Failed to reassign signers");
+      toast.error(saveErrorMessage(await saveRefusalFromResponse(res, "Failed to reassign signers"), "Failed to reassign signers"));
       return;
     }
     toast.success("Assigned signers updated");
@@ -237,9 +237,8 @@ export function InductionRegisterTable() {
         signerMemberIds: selectedSigners.map((s) => s.id),
       }),
     });
-    const body = await res.json().catch(() => ({}));
     if (!res.ok) {
-      toast.error(body.error ?? "Failed to create induction");
+      toast.error(saveErrorMessage(await saveRefusalFromResponse(res, "Failed to create induction"), "Failed to create induction"));
       return;
     }
     toast.success(
@@ -263,8 +262,7 @@ export function InductionRegisterTable() {
       body: JSON.stringify({ action: "OVERRIDE_COMPLETE" }),
     });
     if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      toast.error(body.error ?? "Failed to complete induction");
+      toast.error(saveErrorMessage(await saveRefusalFromResponse(res, "Failed to complete induction"), "Failed to complete induction"));
       return;
     }
     toast.success("Induction marked complete");
@@ -286,8 +284,7 @@ export function InductionRegisterTable() {
       body: JSON.stringify({ action: "VOID", reason }),
     });
     if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      toast.error(body.error ?? "Failed to void induction");
+      toast.error(saveErrorMessage(await saveRefusalFromResponse(res, "Failed to void induction"), "Failed to void induction"));
       return;
     }
     toast.success("Induction voided");

@@ -26,10 +26,23 @@ import type { AnthropicKeyState } from "@/lib/anthropic-key-slots";
 import { formatCents } from "@/lib/utils";
 import { AI_ASSISTANT_MAX_MONTHLY_BUDGET_CENTS } from "@/config/ai-spend";
 import { centsToDollars, parseDollarsToCents } from "./budget";
-import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
+import {
+  loadRefusalFromResponse,
+  saveErrorMessage,
+  saveRefusalFromResponse,
+} from "@/hooks/use-section-edit-state";
 
 const USAGE_URL = "/api/admin/ai-assistant/usage";
 const SETTINGS_URL = "/api/admin/ai-assistant/settings";
+const CAP_LOAD_FALLBACK = "Could not load the spend cap.";
+const CAP_SAVE_FALLBACK = "Could not save the spend cap.";
+const USAGE_LOAD_FALLBACK = "Could not load AI usage.";
+// Shown for a bare 403 on a read, in place of the raw word "Forbidden" (#5347).
+// Both routes read at support view.
+const CAP_VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot view the spend cap. Support view access is required. Refresh the page to see the latest permissions.";
+const USAGE_VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot view AI usage. Support view access is required. Refresh the page to see the latest permissions.";
 
 type BudgetStatus = "healthy" | "warning" | "critical" | "exhausted";
 
@@ -130,7 +143,11 @@ function BudgetCard() {
       try {
         const res = await fetch(SETTINGS_URL, { cache: "no-store" });
         if (!res.ok) {
-          if (!cancelled) setLoadError(await apiErrorMessageFromResponse(res, "Could not load the spend cap."));
+          if (!cancelled) {
+            setLoadError(
+              (await loadRefusalFromResponse(res, CAP_LOAD_FALLBACK, CAP_VIEW_FORBIDDEN_REASON)).message,
+            );
+          }
           return;
         }
         const data = (await res.json()) as { monthlyBudgetCents: number };
@@ -139,7 +156,7 @@ function BudgetCard() {
           setDollars(centsToDollars(data.monthlyBudgetCents));
         }
       } catch {
-        if (!cancelled) setLoadError("Could not load the spend cap.");
+        if (!cancelled) setLoadError(CAP_LOAD_FALLBACK);
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -165,7 +182,7 @@ function BudgetCard() {
         body: JSON.stringify({ monthlyBudgetCents: parsed.cents }),
       });
       if (!res.ok) {
-        failSave(await apiErrorMessageFromResponse(res, "Could not save the spend cap."));
+        failSave(saveErrorMessage(await saveRefusalFromResponse(res, CAP_SAVE_FALLBACK), CAP_SAVE_FALLBACK));
         return;
       }
       const data = (await res.json()) as { monthlyBudgetCents: number };
@@ -175,7 +192,7 @@ function BudgetCard() {
       setLoadError("");
       setSuccess("Monthly spend cap saved.");
     } catch {
-      failSave("Could not save the spend cap.");
+      failSave(CAP_SAVE_FALLBACK);
     } finally {
       setSaving(false);
     }
@@ -295,12 +312,14 @@ function UsageCard() {
     try {
       const res = await fetch(USAGE_URL, { cache: "no-store" });
       if (!res.ok) {
-        setError(await apiErrorMessageFromResponse(res, "Could not load AI usage."));
+        setError(
+          (await loadRefusalFromResponse(res, USAGE_LOAD_FALLBACK, USAGE_VIEW_FORBIDDEN_REASON)).message,
+        );
         return;
       }
       setUsage((await res.json()) as UsageSummary);
     } catch {
-      setError("Could not load AI usage.");
+      setError(USAGE_LOAD_FALLBACK);
     } finally {
       setLoading(false);
     }

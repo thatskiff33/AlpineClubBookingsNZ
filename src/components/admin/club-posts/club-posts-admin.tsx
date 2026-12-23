@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
+import { saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
 import type {
   AdminClubPost,
   AdminPostTab,
@@ -21,6 +22,8 @@ import type {
 import { ClubPostShareProblems } from "@/components/admin/club-posts/club-post-share-problems";
 import { useClubTime } from "@/components/club-time-provider";
 import { adminHref } from "@/lib/admin-hubs";
+
+const SAVE_FALLBACK = "That change could not be saved.";
 
 /** A recorded reason ends as a sentence, whatever the server's text did. */
 function sentence(text: string): string {
@@ -84,17 +87,11 @@ export function ClubPostsAdmin({
     setPanelError(null);
     try {
       const res = await request();
-      if (!res.ok) {
-        const payload = (await res.json().catch(() => null)) as {
-          error?: string;
-        } | null;
-        throw new Error(payload?.error ?? "That change could not be saved.");
-      }
+      if (!res.ok) throw await saveRefusalFromResponse(res, SAVE_FALLBACK);
       setEditingId(null);
       startTransition(() => router.refresh());
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "That change could not be saved.";
+      const message = saveErrorMessage(err, SAVE_FALLBACK);
       if (inline) setPanelError({ postId: id, message });
       else setError(message);
     } finally {

@@ -12,6 +12,13 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
+import { loadRefusalFromResponse } from "@/hooks/use-section-edit-state";
+
+// Shown for a bare 403 on the lodge list, in place of the raw word "Forbidden"
+// (#5347). The route admits any admin, so the sentence names no permission.
+const LODGES_FALLBACK = "Failed to load lodge audiences.";
+const LODGES_VIEW_FORBIDDEN =
+  "Your admin role cannot view lodge audiences. Refresh the page to see the latest permissions.";
 
 // Audience input union sent to the notices API. Mirrors NoticeAudienceInput in
 // the server-only `@/lib/notices` module; redeclared locally so this client
@@ -145,11 +152,8 @@ export function NoticeAudiencePicker({
           if (!cancelled) setLodges(data.lodges ?? []);
         } else if (!cancelled) {
           setLodges([]);
-          setLodgeListError(
-            lodgesRes.status === 403
-              ? "Your role cannot view lodge audiences."
-              : "Failed to load lodge audiences.",
-          );
+          const refusal = await loadRefusalFromResponse(lodgesRes, LODGES_FALLBACK, LODGES_VIEW_FORBIDDEN);
+          if (!cancelled) setLodgeListError(refusal.message);
         }
         if (rolesRes.ok) {
           const data = (await rolesRes.json()) as { roles?: NamedOption[] };

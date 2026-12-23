@@ -13,11 +13,16 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
+import { refusedWriteFromBody } from "@/hooks/refused-write"
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access"
+import { loadRefusalFromResponse } from "@/hooks/use-section-edit-state"
+import { readApiErrorBody, refusalMessageOr } from "@/lib/api-error-message"
 import { formatBookingReference } from "@/lib/booking-reference"
 import { formatCents } from "@/lib/utils"
 import type { XeroLineTaxMismatch } from "@/lib/xero-line-tax-mismatches"
 import { xeroTaxOverrideDocumentLabel, type XeroTaxOverrideDocumentRole } from "@/lib/xero-tax-override-document"
+
+import { TAX_OVERRIDES_VIEW_FORBIDDEN } from "../../_lib/finance-refusals"
 
 /**
  * The "GST overrides" card on the Xero page (#5208), served by
@@ -53,16 +58,19 @@ type PauseView = { invoices: FlaggedInvoice[]; problem: string | null }
 
 const API_PATH = "/api/admin/xero/tax-override-pause"
 const CLEAR_PATH = "/api/admin/xero/tax-override-pause/clear"
+const LOAD_FALLBACK = "Could not load the GST override status."
+const RESUME_FALLBACK = "Could not resume the GST figures."
 
 export function XeroTaxOverridePauseCard() {
   const clubFormat = useClubFormat()
   const [view, setView] = useState<PauseView | null>(null)
-  const [loadFailed, setLoadFailed] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [checked, setChecked] = useState(false)
   const [note, setNote] = useState("")
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [forbiddenSave, setForbiddenSave] = useState(false)
+  // A refused resume answered 403: the route's own sentence, or the shared reason for a bare one.
+  const [forbiddenSave, setForbiddenSave] = useState<string | null>(null)
   const checkedId = useId()
   const noteId = useId()
 
@@ -77,13 +85,13 @@ export function XeroTaxOverridePauseCard() {
   )
 
   function load() {
-    setLoadFailed(false)
+    setLoadError(null)
     void fetch(API_PATH)
       .then(async (response) => {
-        if (!response.ok) throw new Error("load failed")
+        if (!response.ok) throw await loadRefusalFromResponse(response, LOAD_FALLBACK, TAX_OVERRIDES_VIEW_FORBIDDEN)
         setView((await response.json()) as PauseView)
       })
-      .catch(() => setLoadFailed(true))
+      .catch((err: unknown) => setLoadError(refusalMessageOr(err, LOAD_FALLBACK)))
   }
 
   useEffect(() => {
@@ -98,27 +106,30 @@ export function XeroTaxOverridePauseCard() {
     if (canEdit !== true || !view || !readyToResume) return
     setSaving(true)
     setError(null)
-    setForbiddenSave(false)
+    setForbiddenSave(null)
     try {
       const response = await fetch(CLEAR_PATH, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ ids: view.invoices.map((invoice) => invoice.id), note: note.trim(), confirmed: true }),
       })
-      const payload = (await response.json().catch(() => null)) as (PauseView & { error?: string }) | null
-      if (response.status === 403) {
-        setForbiddenSave(true)
+      const payload = await readApiErrorBody(response)
+      if (!response.ok) {
+        const refused = refusedWriteFromBody(response.status, payload, RESUME_FALLBACK)
+        if (refused.forbidden) setForbiddenSave(refused.message)
+        else setError(refused.message)
         return
       }
-      if (!response.ok || !payload?.invoices) {
-        setError(payload?.error ?? "Could not resume the GST figures.")
+      const resumed = payload as PauseView | null
+      if (!resumed?.invoices) {
+        setError(RESUME_FALLBACK)
         return
       }
-      setView({ invoices: payload.invoices, problem: payload.problem })
+      setView({ invoices: resumed.invoices, problem: resumed.problem })
       setChecked(false)
       setNote("")
     } catch {
-      setError("Could not resume the GST figures.")
+      setError(RESUME_FALLBACK)
     } finally {
       setSaving(false)
     }
@@ -136,9 +147,9 @@ export function XeroTaxOverridePauseCard() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          {loadFailed ? (
+          {loadError ? (
             <p className="text-sm text-danger">
-              Could not load the GST override status.{" "}
+              {loadError}{" "}
               <Button variant="link" size="sm" className="h-auto p-0" onClick={load}>
                 Try again
               </Button>
@@ -199,12 +210,7 @@ export function XeroTaxOverridePauseCard() {
                   />
                 </div>
                 {error ? <p className="text-sm text-danger">{error}</p> : null}
-                {forbiddenSave ? (
-                  <AdminForbiddenSaveNotice>
-                    Nothing was changed. Resuming needs finance edit access. Refresh the page to see the latest
-                    permissions.
-                  </AdminForbiddenSaveNotice>
-                ) : null}
+                {forbiddenSave ? <AdminForbiddenSaveNotice>{forbiddenSave}</AdminForbiddenSaveNotice> : null}
                 <ViewOnlyActionButton
                   canEdit={canEdit}
                   describeReason={false}

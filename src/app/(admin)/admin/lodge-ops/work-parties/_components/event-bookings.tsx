@@ -20,7 +20,7 @@ import { FocusedActionError } from "@/components/focused-action-error";
 import { useClubFormat } from "@/components/club-format-provider";
 import { calendarDateOfSerialisedDbDateOrNull } from "@/lib/club-time";
 import { formatCents } from "@/lib/pricing";
-import { apiRefusalFromResponse } from "@/lib/api-error-message";
+import { loadRefusalFromResponse } from "@/hooks/use-section-edit-state";
 
 interface AttendingBooking {
   id: string;
@@ -58,6 +58,9 @@ export function formatStoredDate(value: string) {
 
 export const DETAIL_FALLBACK = "Failed to load attending bookings";
 
+const DETAIL_VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot view attending bookings. Lodge view access is required. Refresh the page to see the latest permissions.";
+
 /**
  * One event's attending bookings. A failed read used to leave "Loading
  * bookings..." standing for good; the refusal is now thrown, and the caller
@@ -66,7 +69,7 @@ export const DETAIL_FALLBACK = "Failed to load attending bookings";
  */
 export async function fetchEventDetail(eventId: string): Promise<EventDetail> {
   const res = await fetch(`/api/admin/work-parties/${eventId}`);
-  if (!res.ok) throw await apiRefusalFromResponse(res, DETAIL_FALLBACK);
+  if (!res.ok) throw await loadRefusalFromResponse(res, DETAIL_FALLBACK, DETAIL_VIEW_FORBIDDEN_REASON);
   const data = await res.json();
   return { attendingBookings: data.attendingBookings, totalDiscountCents: data.totalDiscountCents };
 }

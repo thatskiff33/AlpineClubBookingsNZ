@@ -4,14 +4,22 @@ import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-season-render";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { itShowsEveryRefusal } from "@/lib/__tests__/support/failed-write-cases";
+import {
+  itKeepsAWordedForbiddenLoad,
+  itShowsEveryRefusal,
+  itWordsA403Save,
+  itWordsABareForbiddenLoad,
+} from "@/lib/__tests__/support/failed-write-cases";
 import SubscriptionsPage from "@/app/(admin)/admin/finance/subscriptions/page";
 
 /*
   The two writes on the subscriptions board — the Xero membership sync and the
   manual mark-paid — check `res.ok` before parsing and read a refusal through
-  `apiErrorMessageFromResponse` (ALP-589). The billing panel and the manual
-  payment dialog have their own suites; here they are stand-ins.
+  the shared readers (ALP-589, #5347), as does the list read: a worded 403 keeps
+  its sentence, a bare 403 shows the shared save reason (the writes need Finance
+  edit) or the list's own "cannot view" sentence (Finance view), never the raw
+  word "Forbidden". The billing panel and the manual payment dialog have their
+  own suites; here they are stand-ins.
 */
 
 // One instance each: the list query depends on both, so a fresh one per render
@@ -118,12 +126,22 @@ async function markPaid(answer: () => Response | Promise<Response>) {
   fireEvent.click(await screen.findByRole("button", { name: "Record manual payment" }));
 }
 
+async function loadList(answer: () => Response | Promise<Response>) {
+  vi.stubGlobal("fetch", vi.fn(async () => answer()));
+  render(<SubscriptionsPage />);
+  await screen.findByRole("alert");
+}
+
+const SUBSCRIPTIONS_VIEW_FORBIDDEN =
+  "Your admin role cannot view subscriptions. Finance view access is required. Refresh the page to see the latest permissions.";
+
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
 describe("subscriptions: Xero membership sync refused", () => {
   itShowsEveryRefusal({ submit: sync, fallback: "Sync failed" });
+  itWordsA403Save({ submit: sync });
 
   it("reports the counts and reloads the list on success", async () => {
     await sync(() => Response.json({ checked: 4, updated: 1 }));
@@ -135,6 +153,7 @@ describe("subscriptions: Xero membership sync refused", () => {
 
 describe("subscriptions: manual mark-paid refused", () => {
   itShowsEveryRefusal({ submit: markPaid, fallback: "Manual payment failed." });
+  itWordsA403Save({ submit: markPaid });
 
   it("shows the route's message and reloads the list on success", async () => {
     await markPaid(() => Response.json({ message: "Marked paid." }));
@@ -142,4 +161,9 @@ describe("subscriptions: manual mark-paid refused", () => {
     expect(await screen.findByText("Marked paid.")).toBeInTheDocument();
     await waitFor(() => expect(listCalls().length).toBeGreaterThanOrEqual(2));
   });
+});
+
+describe("subscriptions: the list read refused", () => {
+  itWordsABareForbiddenLoad({ submit: loadList, viewForbidden: SUBSCRIPTIONS_VIEW_FORBIDDEN });
+  itKeepsAWordedForbiddenLoad({ submit: loadList });
 });

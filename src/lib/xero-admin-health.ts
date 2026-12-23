@@ -8,7 +8,7 @@ import {
   type ContactGroupMismatchCounts,
 } from "@/lib/xero-contact-group-mismatch-summary";
 import { prisma } from "@/lib/prisma";
-import { resolveRefundNoteEligibleCash } from "@/lib/refund-note-eligible-cash";
+import { refundNoteUncoveredCents, resolveRefundNoteEligibleCash } from "@/lib/refund-note-eligible-cash";
 import { readPaidAnotherWayUncoveredCents } from "@/lib/card-refund-paid-another-way-cash";
 import { getFailedXeroOperationOverview } from "@/lib/xero-admin-failures";
 import { getTodaysXeroUsageSummary } from "@/lib/xero-api-usage";
@@ -388,7 +388,7 @@ export async function readRefundCreditNoteGap(payment: {
     };
   }
   const coveredCents = await sumRefundCreditNoteCoverageCents(payment.id, resolved);
-  const uncoveredCents = Math.max(0, eligibleCashCents - coveredCents);
+  const uncoveredCents = refundNoteUncoveredCents(eligibleCashCents, coveredCents);
   return {
     cashRefundCents: eligibleCashCents,
     coveredCents,

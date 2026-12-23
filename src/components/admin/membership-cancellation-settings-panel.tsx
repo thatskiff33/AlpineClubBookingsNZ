@@ -13,15 +13,18 @@ import {
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
+import { readApiObjectOrNull, refusalMessageOr } from "@/lib/api-error-message";
 import {
-  apiErrorMessageFromBody,
-  ApiRefusalError,
-  readApiObjectOrNull,
-  refusalMessageOr,
-  wordedForbiddenRefusal,
-} from "@/lib/api-error-message";
+  loadRefusalFromBody,
+  saveErrorMessage,
+  saveRefusalFromBody,
+} from "@/hooks/use-section-edit-state";
 
 const LOAD_FALLBACK = "Failed to load membership cancellation settings";
+const SAVE_FALLBACK = "Failed to save membership cancellation settings";
+/** A bare 403 on the settings read: it reads at Membership view. */
+const VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot view the membership cancellation settings. Membership view access is required. Refresh the page to see the latest permissions.";
 
 interface XeroGroup {
   groupId: string;
@@ -62,7 +65,8 @@ export function MembershipCancellationSettingsPanel() {
     useState<EditableMembershipCancellationSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [forbiddenSave, setForbiddenSave] = useState(false);
+  // The sentence of a refused (403) save, kept as a standing notice (#1940, #5347).
+  const [forbiddenSave, setForbiddenSave] = useState<string | null>(null);
   // Membership cancellation config lives under the membership area (its write
   // route enforces membership:edit), so gate the editor on that area (#1940).
   const canEdit = useAdminAreaEditAccess("membership");
@@ -79,7 +83,7 @@ export function MembershipCancellationSettingsPanel() {
         settings?: MembershipCancellationSettings;
       } | null;
       if (!response.ok || !body?.settings) {
-        throw new ApiRefusalError(apiErrorMessageFromBody(body, LOAD_FALLBACK));
+        throw loadRefusalFromBody(response.status, body, LOAD_FALLBACK, VIEW_FORBIDDEN_REASON);
       }
       setSettings(toEditableSettings(body.settings));
     } catch (error) {
@@ -137,7 +141,7 @@ export function MembershipCancellationSettingsPanel() {
     if (!settings) return;
 
     setSaving(true);
-    setForbiddenSave(false);
+    setForbiddenSave(null);
     try {
       const response = await fetch("/api/admin/membership-cancellation-settings", {
         method: "PUT",
@@ -156,23 +160,21 @@ export function MembershipCancellationSettingsPanel() {
       const body = await response.json().catch(() => null);
       if (!response.ok) {
         // Stale-tab / narrowed-permission save surfaces a persistent inline
-        // error, not only a transient toast (#1940).
-        // A worded 403 ("Two-factor verification required") is its own reason.
-        if (response.status === 403 && !wordedForbiddenRefusal(body)) setForbiddenSave(true);
-        throw new Error(
-          apiErrorMessageFromBody(body, "Failed to save membership cancellation settings"),
-        );
+        // error, not only a transient toast (#1940). A worded 403
+        // ("Two-factor verification required") keeps its own sentence there.
+        if (response.status === 403) {
+          const refusal = saveRefusalFromBody(response.status, body, SAVE_FALLBACK);
+          setForbiddenSave(saveErrorMessage(refusal, SAVE_FALLBACK));
+          throw refusal;
+        }
+        throw saveRefusalFromBody(response.status, body, SAVE_FALLBACK);
       }
       if (body?.settings) {
         setSettings(toEditableSettings(body.settings));
       }
       toast.success("Membership cancellation settings saved");
     } catch (error) {
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : "Failed to save membership cancellation settings",
-      );
+      toast.error(saveErrorMessage(error, SAVE_FALLBACK));
     } finally {
       setSaving(false);
     }
@@ -330,7 +332,7 @@ export function MembershipCancellationSettingsPanel() {
         </Label>
       </div>
 
-      {forbiddenSave ? <AdminForbiddenSaveNotice /> : null}
+      {forbiddenSave ? <AdminForbiddenSaveNotice>{forbiddenSave}</AdminForbiddenSaveNotice> : null}
       <ViewOnlyActionButton canEdit={canEdit} describeReason={false} onClick={saveSettings} disabled={saving}>
         {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
         {saving ? "Saving" : "Save Cancellation Settings"}

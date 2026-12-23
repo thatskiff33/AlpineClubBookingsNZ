@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { toast } from "sonner";
-import { apiRefusalFromResponse, refusalMessageOr } from "@/lib/api-error-message";
+import { saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -64,12 +64,12 @@ export function MemberBillingFamilyCard({
           billingFamilyGroupId: next === "none" ? null : next,
         }),
       });
-      if (!response.ok) throw await apiRefusalFromResponse(response, "Failed to update billing family");
+      if (!response.ok) throw await saveRefusalFromResponse(response, "Failed to update billing family");
       toast.success("Billing family updated");
       onChange?.(next === "none" ? null : next);
     } catch (cause) {
       setValue(previous);
-      toast.error(refusalMessageOr(cause, "Failed to update billing family"));
+      toast.error(saveErrorMessage(cause, "Failed to update billing family"));
     } finally {
       setSaving(false);
     }

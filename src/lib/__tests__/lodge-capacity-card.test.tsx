@@ -67,6 +67,7 @@ vi.mock("@/components/club-identity-provider", () => ({
 }));
 import { LodgeCapacityCard } from "@/components/admin/lodge-capacity-card";
 import { expectRecoveryAlertToHoldFocus } from "@/lib/__tests__/helpers/focus";
+import { htmlErrorPage, itWordsA403Save } from "@/lib/__tests__/support/failed-write-cases";
 
 function settings(capacity: number) {
   return {
@@ -128,6 +129,24 @@ describe("LodgeCapacityCard — graceful cross-area 403 (#1548)", () => {
       expect(screen.queryByText("Lodge settings")).toBeNull();
     });
     expect(screen.queryByText("Failed to load lodge settings")).toBeNull();
+  });
+
+  it("keeps a worded 403's own sentence in the error box instead of hiding the card (#5347)", async () => {
+    stubFetch(403, { error: "Confirm it's you before continuing." });
+    render(<LodgeCapacityCard />);
+
+    expect(await screen.findByText("Confirm it's you before continuing.")).toBeTruthy();
+    expect(screen.getByText("Lodge settings")).toBeTruthy();
+  });
+
+  it("renders nothing on a 401 and shows no error box", async () => {
+    stubFetch(401, { error: "Unauthorized" });
+    render(<LodgeCapacityCard />);
+
+    await waitFor(() => {
+      expect(screen.queryByText("Lodge settings")).toBeNull();
+    });
+    expect(screen.queryByText("Unauthorized")).toBeNull();
   });
 
   it("keeps the error box on a genuine 500 failure", async () => {
@@ -258,5 +277,27 @@ describe("LodgeCapacityCard reads the shared capacity bounds (#2724)", () => {
         "Enter a whole number from 1 to 100,000, or clear it to fall back.",
       ),
     ).toBeInTheDocument();
+  });
+});
+
+describe("LodgeCapacityCard — a refused save (#5347)", () => {
+  async function refuseSave(answer: () => Response | Promise<Response>) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) =>
+        init?.method === "PUT" ? answer() : Response.json(settings(11)),
+      ),
+    );
+    render(<LodgeCapacityCard />);
+    await waitFor(() => expect(screen.getByLabelText("Capacity (beds/guests)")).toHaveValue(11));
+    fireEvent.change(screen.getByLabelText("Capacity (beds/guests)"), { target: { value: "15" } });
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
+  }
+
+  itWordsA403Save({ submit: refuseSave });
+
+  it("shows the card's own sentence for an HTML 502", async () => {
+    await refuseSave(() => htmlErrorPage(502));
+    expect(await screen.findByText("Failed to save lodge settings")).toBeInTheDocument();
   });
 });

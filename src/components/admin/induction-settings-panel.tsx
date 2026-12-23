@@ -13,6 +13,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
+import { saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
 import {
   AdminForbiddenSaveNotice,
   AdminViewOnlySectionBanner,
@@ -30,7 +31,8 @@ interface Settings {
 export function InductionSettingsPanel() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [saving, setSaving] = useState(false);
-  const [forbiddenSave, setForbiddenSave] = useState(false);
+  // The sentence of a refused (403) save, kept as a standing notice (#1940, #5347).
+  const [forbiddenSave, setForbiddenSave] = useState<string | null>(null);
   // Nomination settings live under the membership area (the write route enforces
   // membership:edit), so gate the editor on the same area (#1940).
   const canEdit = useAdminAreaEditAccess("membership");
@@ -53,7 +55,7 @@ export function InductionSettingsPanel() {
   async function save() {
     if (!settings) return;
     setSaving(true);
-    setForbiddenSave(false);
+    setForbiddenSave(null);
     try {
       const res = await fetch("/api/admin/membership-nomination-settings", {
         method: "PUT",
@@ -69,14 +71,20 @@ export function InductionSettingsPanel() {
             : null,
         }),
       });
-      const body = await res.json().catch(() => ({}));
       if (!res.ok) {
         // A stale tab whose permissions were narrowed after load surfaces a
         // persistent inline error rather than only a transient toast (#1940).
-        if (res.status === 403) setForbiddenSave(true);
-        toast.error(body.error ?? "Failed to save settings");
+        if (res.status === 403) {
+          const refusal = await saveRefusalFromResponse(res, "Failed to save settings");
+          const message = saveErrorMessage(refusal, "Failed to save settings");
+          setForbiddenSave(message);
+          toast.error(message);
+          return;
+        }
+        toast.error(saveErrorMessage(await saveRefusalFromResponse(res, "Failed to save settings"), "Failed to save settings"));
         return;
       }
+      const body = await res.json().catch(() => ({}));
       setSettings(body.settings as Settings);
       toast.success("Settings saved");
     } catch {
@@ -197,7 +205,7 @@ export function InductionSettingsPanel() {
           </p>
         </div>
 
-        {forbiddenSave ? <AdminForbiddenSaveNotice /> : null}
+        {forbiddenSave ? <AdminForbiddenSaveNotice>{forbiddenSave}</AdminForbiddenSaveNotice> : null}
         <ViewOnlyActionButton canEdit={canEdit} describeReason={false} onClick={save} disabled={saving}>
           {saving ? "Saving…" : "Save settings"}
         </ViewOnlyActionButton>

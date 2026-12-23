@@ -11,7 +11,7 @@
 
 import { cleanup, fireEvent, render, screen } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { itShowsEveryRefusal } from "@/lib/__tests__/support/failed-write-cases";
+import { itShowsEveryRefusal, itWordsA403Save } from "@/lib/__tests__/support/failed-write-cases";
 
 vi.mock("sonner", async () => (await import("@/lib/__tests__/support/toast-to-document")).sonnerToDocument);
 
@@ -22,6 +22,7 @@ function Harness() {
   const credits = useMemberCredits("member-1");
   return (
     <>
+      {credits.creditError && <p role="status">{credits.creditError}</p>}
       {credits.adjustmentError && <p role="alert">{credits.adjustmentError}</p>}
       <input
         aria-label="Amount"
@@ -51,7 +52,7 @@ function Harness() {
 
 type Answer = () => Response | Promise<Response>;
 
-function installFetch({ submit, review }: { submit?: Answer; review?: Answer }) {
+function installFetch({ submit, review, load }: { submit?: Answer; review?: Answer; load?: Answer }) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (init?.method === "PATCH") {
@@ -61,6 +62,7 @@ function installFetch({ submit, review }: { submit?: Answer; review?: Answer }) 
       return (submit ?? (() => Response.json({ message: "Submitted for approval" })))();
     }
     if (url === "/api/admin/members/member-1/credits") {
+      if (load) return load();
       return Response.json({ balanceCents: 0, history: [], pendingRequests: [] });
     }
     throw new Error(`unexpected fetch ${url}`);
@@ -104,6 +106,14 @@ describe("member credit adjustments", () => {
       },
     });
 
+    // #5347: a worded 403 keeps its sentence; a bare one shows the shared reason.
+    itWordsA403Save({
+      submit: async (answer) => {
+        installFetch({ submit: answer });
+        submitADebit();
+      },
+    });
+
     it("reloads the credits after a submitted adjustment", async () => {
       const fetchMock = installFetch({});
       submitADebit();
@@ -116,6 +126,14 @@ describe("member credit adjustments", () => {
   describe("cancelling a reserved Xero correction", () => {
     itShowsEveryRefusal({
       fallback: "Failed to cancel Xero correction",
+      submit: async (answer) => {
+        installFetch({ submit: answer });
+        render(<Harness />);
+        fireEvent.click(screen.getByRole("button", { name: "Cancel correction" }));
+      },
+    });
+
+    itWordsA403Save({
       submit: async (answer) => {
         installFetch({ submit: answer });
         render(<Harness />);
@@ -142,6 +160,13 @@ describe("member credit adjustments", () => {
       },
     });
 
+    itWordsA403Save({
+      submit: async (answer) => {
+        installFetch({ review: answer });
+        approveTheRequest();
+      },
+    });
+
     it("reloads the credits after a review", async () => {
       const fetchMock = installFetch({});
       approveTheRequest();
@@ -149,5 +174,23 @@ describe("member credit adjustments", () => {
       expect(await screen.findByText("Adjustment approved")).toBeInTheDocument();
       await vi.waitFor(() => expect(creditLoads(fetchMock)).toBe(2));
     });
+  });
+});
+
+describe("loading the member's credit", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ["a worded 403 keeps its sentence", () => Response.json({ error: "Two-factor verification required" }, { status: 403 }), "Two-factor verification required"],
+    ["a bare 403 names the access a read needs", () => new Response("Forbidden", { status: 403 }), "Your admin role cannot view this member's credit. Finance view access is required. Refresh the page to see the latest permissions."],
+    ["a 4xx shows the route's sentence", () => Response.json({ error: "Member not found" }, { status: 404 }), "Member not found"],
+    ["a 5xx shows the card's own sentence", () => Response.json({ error: "db exploded" }, { status: 500 }), "Failed to load credits"],
+  ])("%s", async (_name, load, shown) => {
+    installFetch({ load });
+    render(<Harness />);
+    expect(await screen.findByRole("status")).toHaveTextContent(shown);
   });
 });

@@ -18,7 +18,7 @@ import {
   ADMIN_LOAD_NETWORK_ERROR,
   readAdminQueryErrorMessage,
 } from "@/lib/admin-query-error";
-import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
+import { financeLoadSentence, financeWriteSentence, PAYMENTS_VIEW_FORBIDDEN } from "@/app/(admin)/admin/finance/_lib/finance-refusals";
 import {
   getPaymentsDatasetDefaults,
   PAYMENT_DATASET_QUERY_KEYS,
@@ -604,7 +604,7 @@ export default function PaymentsPage() {
         } else {
           setFilterError(null);
           setLoadError({
-            message: await apiErrorMessageFromResponse(res, ADMIN_LOAD_FAILED_ERROR),
+            message: await financeLoadSentence(res, ADMIN_LOAD_FAILED_ERROR, PAYMENTS_VIEW_FORBIDDEN),
             refused: false,
           });
         }
@@ -670,7 +670,7 @@ export default function PaymentsPage() {
           setInvoiceNotice(result.message);
         }
       } else {
-        setInvoiceError(await apiErrorMessageFromResponse(res, "Failed to generate invoice"));
+        setInvoiceError(await financeWriteSentence(res, "Failed to generate invoice"));
       }
     } catch {
       setInvoiceError("Failed to generate invoice");

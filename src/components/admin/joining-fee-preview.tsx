@@ -10,6 +10,7 @@
 import { useEffect, useRef, useState } from "react"
 import { formatCents, formatCentsPlain } from "@/lib/utils"
 import { useClubFormat } from "@/components/club-format-provider"
+import { loadRefusalFromBody } from "@/hooks/use-section-edit-state"
 
 export interface JoiningFeePreviewResult {
   defaultAmountCents: number | null
@@ -35,6 +36,11 @@ export interface JoiningFeePreviewInputs {
   ageTier?: string
   dateOfBirth?: string // YYYY-MM-DD
 }
+
+const LOAD_FALLBACK = "Failed to load default"
+// The preview route needs Finance view access: that is the permission a bare 403 names.
+const VIEW_FORBIDDEN =
+  "Your admin role cannot view the default joining fee. Finance view access is required. Refresh the page to see the latest permissions."
 
 const IDLE: JoiningFeePreviewState = { loading: false, loaded: false, error: null, preview: null }
 
@@ -68,13 +74,14 @@ export function useJoiningFeePreview(params: {
         const data = await res.json().catch(() => null)
         if (cancelled) return
         if (!res.ok) {
-          setState({ loading: false, loaded: false, error: (data && data.error) || "Failed to load default", preview: null })
+          const error = loadRefusalFromBody(res.status, data, LOAD_FALLBACK, VIEW_FORBIDDEN).message
+          setState({ loading: false, loaded: false, error, preview: null })
           return
         }
         setState({ loading: false, loaded: true, error: null, preview: data as JoiningFeePreviewResult })
       })
       .catch(() => {
-        if (!cancelled) setState({ loading: false, loaded: false, error: "Failed to load default", preview: null })
+        if (!cancelled) setState({ loading: false, loaded: false, error: LOAD_FALLBACK, preview: null })
       })
     return () => {
       cancelled = true

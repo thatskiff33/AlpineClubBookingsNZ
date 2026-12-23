@@ -22,14 +22,16 @@ import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import { useZodForm } from "@/hooks/use-zod-form";
 import { CommitteePhotoDisplayControl } from "@/components/admin/committee-photo-display-control";
 import {
-  ADMIN_FORBIDDEN_SAVE_REASON,
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
+import { refusalMessageOr } from "@/lib/api-error-message";
 import {
-  apiErrorMessageFromBody,
-  apiErrorMessageFromResponse,
-} from "@/lib/api-error-message";
+  loadRefusalFromBody,
+  saveErrorMessage,
+  saveRefusalFromBody,
+  saveRefusalFromResponse,
+} from "@/hooks/use-section-edit-state";
 import {
   committeeRoleFormSchema,
   type CommitteeRoleFormValues,
@@ -86,6 +88,9 @@ const emptyAssignmentForm = {
   contactable: false,
   isActive: true,
 };
+
+const VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot view committee roles and assignments. Membership view access is required. Refresh the page to see the latest permissions.";
 
 async function readJson(response: Response) {
   return response.json().catch(() => null);
@@ -173,27 +178,26 @@ export default function CommitteePage() {
       ]);
 
       if (!rolesRes.ok) {
-        throw new Error(
-          apiErrorMessageFromBody(rolesBody, "Failed to load committee roles"),
+        throw loadRefusalFromBody(
+          rolesRes.status,
+          rolesBody,
+          "Failed to load committee roles",
+          VIEW_FORBIDDEN_REASON,
         );
       }
       if (!assignmentsRes.ok) {
-        throw new Error(
-          apiErrorMessageFromBody(
-            assignmentsBody,
-            "Failed to load committee assignments",
-          ),
+        throw loadRefusalFromBody(
+          assignmentsRes.status,
+          assignmentsBody,
+          "Failed to load committee assignments",
+          VIEW_FORBIDDEN_REASON,
         );
       }
 
       setRoles(rolesBody?.roles ?? []);
       setAssignments(assignmentsBody?.assignments ?? []);
     } catch (loadError) {
-      setError(
-        loadError instanceof Error
-          ? loadError.message
-          : "Failed to load committee data",
-      );
+      setError(refusalMessageOr(loadError, "Failed to load committee data"));
     } finally {
       setLoading(false);
     }
@@ -267,24 +271,18 @@ export default function CommitteePage() {
       });
       const body = await readJson(response);
       if (!response.ok) {
-        // Stale-tab / narrowed-permission save surfaces the persistent
-        // forbidden-save reason in the existing error banner (#1940).
-        if (response.status === 403) {
-          setError(ADMIN_FORBIDDEN_SAVE_REASON);
-          return;
-        }
         // A field the route refused is marked on that field and listed in
         // the form's error summary, which takes focus (#4467).
         if (applyServerValidationErrors(roleForm, response.status, body)) return;
-        throw new Error(apiErrorMessageFromBody(body, "Failed to save role"));
+        // A stale-tab / narrowed-permission 403 reads through the shared
+        // reader, so a worded 403 keeps its sentence (#1940, #5347).
+        throw saveRefusalFromBody(response.status, body, "Failed to save role");
       }
       closeRoleForm();
       await fetchCommitteeData();
       setSavesLanded((landed) => landed + 1);
     } catch (saveError) {
-      setError(
-        saveError instanceof Error ? saveError.message : "Failed to save role",
-      );
+      setError(saveErrorMessage(saveError, "Failed to save role"));
     } finally {
       setSaving(false);
     }
@@ -315,23 +313,17 @@ export default function CommitteePage() {
       );
       const body = await readJson(response);
       if (!response.ok) {
-        if (response.status === 403) {
-          setError(ADMIN_FORBIDDEN_SAVE_REASON);
-          return;
-        }
-        throw new Error(
-          apiErrorMessageFromBody(body, "Failed to save assignment"),
+        throw saveRefusalFromBody(
+          response.status,
+          body,
+          "Failed to save assignment",
         );
       }
       closeAssignmentForm();
       await fetchCommitteeData();
       setSavesLanded((landed) => landed + 1);
     } catch (saveError) {
-      setError(
-        saveError instanceof Error
-          ? saveError.message
-          : "Failed to save assignment",
-      );
+      setError(saveErrorMessage(saveError, "Failed to save assignment"));
     } finally {
       setSaving(false);
     }
@@ -353,10 +345,10 @@ export default function CommitteePage() {
       );
       if (response.ok) {
         await fetchCommitteeData();
-      } else if (response.status === 403) {
-        setError(ADMIN_FORBIDDEN_SAVE_REASON);
       } else {
-        setError(await apiErrorMessageFromResponse(response, fallback));
+        setError(
+          saveErrorMessage(await saveRefusalFromResponse(response, fallback), fallback),
+        );
       }
     } catch {
       setError(fallback);

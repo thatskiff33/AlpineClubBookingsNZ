@@ -4,6 +4,7 @@ import type { Prisma } from "@prisma/client";
 
 import { compareOrdinal } from "@/lib/ordinal-order";
 import logger from "@/lib/logger";
+import { SETTLEMENT_REFUNDED_MEMBER_WHERE } from "@/lib/manual-refund-hand-back-route";
 import { NON_CANCELLATION_HAND_BACK_WHERE, NOT_NON_CANCELLATION_HAND_BACK_WHERE } from "@/lib/manual-refund-task-settlement-rules";
 import { EXCLUDED_LEDGER_REFUND_STATUSES } from "@/lib/payment-transaction-status";
 import { prisma } from "@/lib/prisma";
@@ -91,17 +92,45 @@ export function cardRefundCapOverflowMessage(discarded: string, paidAnotherWay: 
  *   email then asks for a check the drift wording would also want.
  */
 async function memberPaidAnotherWay(paymentId: string, bookingId: string): Promise<boolean> {
-  const handBacks = await prisma.manualRefundTask.count({
+  const handBacks = await countPaidAnotherWayHandBacks(prisma, paymentId, bookingId);
+  // Account credit is read only when no hand-back completed, as before.
+  if (handBacks > 0) return true;
+  return paidAnotherWayFrom(handBacks, await accountCreditDispositionCents(prisma, bookingId));
+}
+
+/**
+ * Paid another way: a completed hand-back, or account credit given back from
+ * the booking. Pure, so the #3879 measurement asks it of a second disposition
+ * figure without a second copy of the rule.
+ */
+export function paidAnotherWayFrom(completedHandBacks: number, accountCreditDispositionCents: number): boolean {
+  return completedHandBacks > 0 || paidAnotherWayByAccountCredit(accountCreditDispositionCents);
+}
+
+/**
+ * Account credit given back from the booking counts as paid another way. Pure,
+ * so the #3879 measurement asks it of a second disposition figure.
+ */
+export function paidAnotherWayByAccountCredit(accountCreditDispositionCents: number): boolean {
+  return accountCreditDispositionCents > 0;
+}
+
+/** The completed hand-backs `memberPaidAnotherWay` counts (above). Also read by the #3879 measurement. */
+export async function countPaidAnotherWayHandBacks(
+  db: Pick<Prisma.TransactionClient, "manualRefundTask">,
+  paymentId: string,
+  bookingId: string,
+): Promise<number> {
+  return db.manualRefundTask.count({
     where: {
       status: "COMPLETED",
       OR: [
         { paymentId, OR: [{ kind: "CANCELLED_BOOKING_HAND_BACK", ...NOT_NON_CANCELLATION_HAND_BACK_WHERE }, NON_CANCELLATION_HAND_BACK_WHERE] },
-        // A review completed before #3170 stored no direction, and could then only owe the member.
-        { bookingId, kind: "EDIT_FINANCIAL_REVIEW", OR: [{ settlementDirection: "REFUND_TO_MEMBER" }, { settlementDirection: null }], booking: { payment: { source: { not: "STRIPE" } } } },
+        // Owed to the member, a pre-#3170 review with no direction included (`settlementRefundedMember`).
+        { bookingId, kind: "EDIT_FINANCIAL_REVIEW", ...SETTLEMENT_REFUNDED_MEMBER_WHERE, booking: { payment: { source: { not: "STRIPE" } } } },
       ],
     },
   });
-  return handBacks > 0 || (await accountCreditDispositionCents(prisma, bookingId)) > 0;
 }
 
 /** Tell the officers, once per charge and set of counted refunds. After the commit; never throws. */

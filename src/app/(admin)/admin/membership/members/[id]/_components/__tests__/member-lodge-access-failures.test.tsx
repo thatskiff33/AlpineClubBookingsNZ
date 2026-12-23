@@ -13,7 +13,12 @@
 import "@testing-library/jest-dom/vitest"
 import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { itShowsEveryRefusal } from "@/lib/__tests__/support/failed-write-cases"
+import {
+  itKeepsAWordedForbiddenLoad,
+  itShowsEveryRefusal,
+  itWordsA403Save,
+  itWordsABareForbiddenLoad,
+} from "@/lib/__tests__/support/failed-write-cases"
 
 vi.mock("@/components/lodge-select", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/components/lodge-select")),
@@ -72,6 +77,18 @@ describe("Member lodge access: a failed load says why", () => {
     fallback: "Failed to load lodge access",
   })
 
+  // #5347: a refused read of the grants never shows the raw word "Forbidden".
+  const loadAccess = async (answer: Answer) => {
+    stubFetch({ load: answer })
+    render(<MemberLodgeAccessCard memberId="member-1" />)
+  }
+  itKeepsAWordedForbiddenLoad({ submit: loadAccess })
+  itWordsABareForbiddenLoad({
+    submit: loadAccess,
+    viewForbidden:
+      "Your admin role cannot view this member's lodge access. Membership view access is required. Refresh the page to see the latest permissions.",
+  })
+
   it("ticks the stored grants when the load succeeds", async () => {
     stubFetch({})
     render(<MemberLodgeAccessCard memberId="member-1" />)
@@ -82,6 +99,7 @@ describe("Member lodge access: a failed load says why", () => {
 
 describe("Member lodge access: a refused save says why", () => {
   itShowsEveryRefusal({ submit: saveAccess, fallback: "Failed to save lodge access" })
+  itWordsA403Save({ submit: saveAccess })
 
   it("confirms a successful save", async () => {
     await saveAccess(GRANTS)

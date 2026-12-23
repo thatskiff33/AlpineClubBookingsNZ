@@ -27,7 +27,9 @@ import { XeroAccountSelect, XeroItemSelect } from "@/components/admin/xero-code-
 import { adminHref } from "@/lib/admin-hubs";
 import { amountFieldLabel, invalidAmountMessage } from "@/lib/amount-field-copy";
 import type { XeroAccount, XeroItem } from "@/lib/xero-admin-cache";
-import { ApiRefusalError, apiRefusalFromResponse, refusalMessageOr } from "@/lib/api-error-message";
+import { ApiRefusalError, refusalMessageOr } from "@/lib/api-error-message";
+import { loadRefusalFromResponse, saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
+import { XERO_LISTS_VIEW_FORBIDDEN } from "../../../_lib/xero-lists-refusal";
 
 // The Joining Fees + Annual Membership Fees + Family billing sections of the
 // consolidated /admin/fees console (#1933, E7). Moved verbatim from the former
@@ -100,6 +102,14 @@ const prorationLabel = (rule: string | null | undefined) => PRORATION_LABELS[rul
 const componentIsProrated = (fee: Fee, component: FeeComponent) =>
   (fee.prorationRule ?? "NONE") !== "NONE" && component.prorate;
 
+const LOAD_FALLBACK = "Failed to load fee configuration";
+const SAVE_FALLBACK = "Failed to save fee configuration";
+/** The fee schedules read needs Finance view access: that is the permission a bare 403 names. */
+const FEES_VIEW_FORBIDDEN =
+  "You don't have permission to view this section. Joining fees and annual membership fees are managed by finance admins; ask a finance admin if you need to see fee schedules.";
+// The Xero pickers are optional (the codes can be typed), so a refused list's
+// sentence is read but not shown: the amber note stands in for it.
+
 export function FinanceFeesSections({ financeCanEdit }: { financeCanEdit?: boolean } = {}) {
   /*
     The club's RECORDED currency, not the build's (#3564; INV-CONFIG-006).
@@ -128,7 +138,10 @@ export function FinanceFeesSections({ financeCanEdit }: { financeCanEdit?: boole
   // bookings-only operator on the shared /admin/fees console gets a 403 here.
   // Surface that as a friendly read-only notice instead of a raw fetch-failed
   // error (E7 review, Lens-A F1). The read API area is intentionally unchanged.
-  const [forbidden, setForbidden] = useState(false);
+  // Holds the notice's sentence: the server's own for a worded 403, else
+  // `FEES_VIEW_FORBIDDEN` (#5347).
+  const [forbiddenNotice, setForbiddenNotice] = useState<string | null>(null);
+  const forbidden = forbiddenNotice !== null;
   // Xero reference data for the component Account/Item pickers (#2068). Fetched
   // via the admin-gated proxy endpoints (no Xero secrets ever reach the client);
   // a load error surfaces an amber notice and enables manual-code entry so the
@@ -206,16 +219,17 @@ export function FinanceFeesSections({ financeCanEdit }: { financeCanEdit?: boole
   const load = useCallback(async () => {
     const response = await fetch("/api/admin/fee-configuration");
     if (response.status === 403) {
-      setForbidden(true);
+      const refusal = await loadRefusalFromResponse(response, LOAD_FALLBACK, FEES_VIEW_FORBIDDEN);
+      setForbiddenNotice(refusal.message);
       setError(null);
       return;
     }
-    if (!response.ok) throw await apiRefusalFromResponse(response, "Failed to load fee configuration");
+    if (!response.ok) throw await loadRefusalFromResponse(response, LOAD_FALLBACK, FEES_VIEW_FORBIDDEN);
     const body = await response.json();
-    setForbidden(false);
+    setForbiddenNotice(null);
     setData(body);
   }, []);
-  useEffect(() => { load().catch((cause) => setError(refusalMessageOr(cause, "Failed to load fee configuration"))); }, [load]);
+  useEffect(() => { load().catch((cause) => setError(refusalMessageOr(cause, LOAD_FALLBACK))); }, [load]);
   // Load the Xero account/item lists for the component pickers on mount (#2068).
   // Mirrors FinanceReportMappingsPanel's fetch/amber-fallback pattern; the two
   // requests are independent so one failing still lets the other populate.
@@ -224,7 +238,7 @@ export function FinanceFeesSections({ financeCanEdit }: { financeCanEdit?: boole
     async function loadXeroReference() {
       try {
         const response = await fetch("/api/admin/xero/chart-of-accounts", { credentials: "same-origin" });
-        if (!response.ok) throw await apiRefusalFromResponse(response, "Failed to load Xero chart of accounts");
+        if (!response.ok) throw await loadRefusalFromResponse(response, "Failed to load Xero chart of accounts", XERO_LISTS_VIEW_FORBIDDEN);
         const body = await response.json();
         if (!Array.isArray(body.accounts)) throw new ApiRefusalError("Failed to load Xero chart of accounts");
         if (!cancelled) setAccounts(body.accounts);
@@ -233,7 +247,7 @@ export function FinanceFeesSections({ financeCanEdit }: { financeCanEdit?: boole
       }
       try {
         const response = await fetch("/api/admin/xero/items", { credentials: "same-origin" });
-        if (!response.ok) throw await apiRefusalFromResponse(response, "Failed to load Xero items");
+        if (!response.ok) throw await loadRefusalFromResponse(response, "Failed to load Xero items", XERO_LISTS_VIEW_FORBIDDEN);
         const body = await response.json();
         if (!Array.isArray(body.items)) throw new ApiRefusalError("Failed to load Xero items");
         if (!cancelled) setItems(body.items);
@@ -276,7 +290,7 @@ export function FinanceFeesSections({ financeCanEdit }: { financeCanEdit?: boole
     setSaving(true); setError(null);
     try {
       const response = await fetch("/api/admin/fee-configuration", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-      if (!response.ok) throw await apiRefusalFromResponse(response, "Failed to save fee configuration");
+      if (!response.ok) throw await saveRefusalFromResponse(response, SAVE_FALLBACK);
       setData(await response.json());
       // The family-billing loop suppresses per-call success toasts and fires one
       // summary instead; errors still toast so a mid-loop failure is visible.
@@ -284,7 +298,7 @@ export function FinanceFeesSections({ financeCanEdit }: { financeCanEdit?: boole
       if (!options?.silent) toast.success(action.startsWith("DELETE_") ? "Fee schedule deleted" : action === "SET_FAMILY_BILLING_MEMBER" ? "Billing member updated" : "Fee schedule saved");
       return true;
     } catch (cause) {
-      const message = refusalMessageOr(cause, "Failed to save fee configuration");
+      const message = saveErrorMessage(cause, SAVE_FALLBACK);
       setError(message);
       toast.error(message);
       return false;
@@ -426,11 +440,7 @@ export function FinanceFeesSections({ financeCanEdit }: { financeCanEdit?: boole
 
   if (forbidden) {
     return <div className="space-y-6">
-      <AdminViewOnlyNotice canEdit={false}>
-        You don&apos;t have permission to view this section. Joining fees and annual
-        membership fees are managed by finance admins; ask a finance admin if you need
-        to see fee schedules.
-      </AdminViewOnlyNotice>
+      <AdminViewOnlyNotice canEdit={false}>{forbiddenNotice}</AdminViewOnlyNotice>
     </div>;
   }
 

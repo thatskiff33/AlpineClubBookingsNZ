@@ -30,7 +30,12 @@ import type {
   CommitteeRoleSummary,
   MemberDetail,
 } from "../_types";
-import { apiErrorMessageFromBody } from "@/lib/api-error-message";
+import { refusalMessageOr } from "@/lib/api-error-message";
+import {
+  loadRefusalFromBody,
+  saveErrorMessage,
+  saveRefusalFromBody,
+} from "@/hooks/use-section-edit-state";
 
 interface RolesResponse {
   roles: CommitteeRoleSummary[];
@@ -53,6 +58,9 @@ const emptyForm = {
   contactEmailOverride: "",
   isActive: true,
 };
+
+const VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot view committee roles. Membership view access is required. Refresh the page to see the latest permissions.";
 
 async function readJson(response: Response) {
   return response.json().catch(() => null);
@@ -151,17 +159,16 @@ export function MemberCommitteeAssignmentsCard({
         | { error?: string }
         | null;
       if (!response.ok || !body || !("roles" in body)) {
-        throw new Error(
-          apiErrorMessageFromBody(body, "Failed to load committee roles"),
+        throw loadRefusalFromBody(
+          response.status,
+          body,
+          "Failed to load committee roles",
+          VIEW_FORBIDDEN_REASON,
         );
       }
       setRoles(body.roles);
     } catch (loadFailure) {
-      setLoadError(
-        loadFailure instanceof Error
-          ? loadFailure.message
-          : "Failed to load committee roles",
-      );
+      setLoadError(refusalMessageOr(loadFailure, "Failed to load committee roles"));
     } finally {
       setRolesLoading(false);
     }
@@ -286,8 +293,10 @@ export function MemberCommitteeAssignmentsCard({
       );
       const body = await readJson(response);
       if (!response.ok) {
-        throw new Error(
-          apiErrorMessageFromBody(body, "Failed to save committee assignment"),
+        throw saveRefusalFromBody(
+          response.status,
+          body,
+          "Failed to save committee assignment",
         );
       }
       setMessage("Committee assignment saved");
@@ -295,11 +304,7 @@ export function MemberCommitteeAssignmentsCard({
       await onSaved();
       await loadRoles();
     } catch (saveError) {
-      failAction(
-        saveError instanceof Error
-          ? saveError.message
-          : "Failed to save committee assignment",
-      );
+      failAction(saveErrorMessage(saveError, "Failed to save committee assignment"));
     } finally {
       setSaving(false);
     }
@@ -323,19 +328,17 @@ export function MemberCommitteeAssignmentsCard({
       );
       const body = await readJson(response);
       if (!response.ok) {
-        throw new Error(
-          apiErrorMessageFromBody(body, "Failed to remove committee assignment"),
+        throw saveRefusalFromBody(
+          response.status,
+          body,
+          "Failed to remove committee assignment",
         );
       }
       setMessage("Committee assignment removed");
       await onSaved();
       await loadRoles();
     } catch (removeError) {
-      failAction(
-        removeError instanceof Error
-          ? removeError.message
-          : "Failed to remove committee assignment",
-      );
+      failAction(saveErrorMessage(removeError, "Failed to remove committee assignment"));
     } finally {
       setSaving(false);
     }

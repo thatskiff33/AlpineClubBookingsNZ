@@ -32,7 +32,7 @@ import { useClubTime } from "@/components/club-time-provider";
 import { formatPayloadInstantDate } from "../../_lib/payload-instant";
 import { useRevealAttention } from "@/hooks/use-scroll-to-feedback";
 import { FocusedActionError } from "@/components/focused-action-error";
-import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
+import { saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
 import { useActionFailure } from "@/hooks/use-action-failure";
 
 type PartnerInvite = {
@@ -362,7 +362,7 @@ function FamilyGroupsTab() {
           });
 
       if (!res.ok) {
-        saveFailure.fail(await apiErrorMessageFromResponse(res, fallback));
+        saveFailure.fail(saveErrorMessage(await saveRefusalFromResponse(res, fallback), fallback));
         return;
       }
 
@@ -392,7 +392,7 @@ function FamilyGroupsTab() {
         fetchData();
         return;
       }
-      deleteFailure.fail(await apiErrorMessageFromResponse(res, fallback));
+      deleteFailure.fail(saveErrorMessage(await saveRefusalFromResponse(res, fallback), fallback));
     } catch {
       deleteFailure.fail(fallback);
     }
@@ -415,11 +415,8 @@ function FamilyGroupsTab() {
         fetchData();
         return;
       }
-      const data = await res.json().catch(() => ({}));
-      partnerInviteFailure.fail(
-        data.error ||
-          `Could not revoke the invitation to ${invite.invitedEmail}. It may have just been claimed or already revoked.`
-      );
+      const fallback = `Could not revoke the invitation to ${invite.invitedEmail}. It may have just been claimed or already revoked.`;
+      partnerInviteFailure.fail(saveErrorMessage(await saveRefusalFromResponse(res, fallback), fallback));
     } catch {
       partnerInviteFailure.fail(
         `Could not revoke the invitation to ${invite.invitedEmail}. Please try again.`

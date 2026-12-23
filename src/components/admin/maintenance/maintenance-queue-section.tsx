@@ -41,6 +41,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import { useClubTime } from "@/components/club-time-provider";
+import { saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
 
 /**
  * The maintenance officer's queue (#2780, owner decision 4). Lodge Operations.
@@ -306,12 +307,7 @@ export function MaintenanceQueueSection() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      if (!res.ok) {
-        const data = (await res.json().catch(() => ({}))) as { error?: unknown };
-        throw new Error(
-          typeof data.error === "string" ? data.error : "That change was refused.",
-        );
-      }
+      if (!res.ok) throw await saveRefusalFromResponse(res, "That change was refused.");
       const data = (await res.json()) as { report: DetailReport | null };
       setDetail(data.report);
       // The list's status and photo columns have just changed underneath, so it is
@@ -319,9 +315,7 @@ export function MaintenanceQueueSection() {
       // knows whether a photo is still retained.
       await load();
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "That change could not be saved.",
-      );
+      setError(saveErrorMessage(err, "That change could not be saved."));
     } finally {
       setBusy(false);
     }

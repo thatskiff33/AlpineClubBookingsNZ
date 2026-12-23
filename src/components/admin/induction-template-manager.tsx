@@ -24,6 +24,9 @@ import {
   INDUCTION_SECTION_PRIORITIES,
 } from "@/lib/induction-display";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
+import { refusalMessageOr } from "@/lib/api-error-message";
+import { loadRefusalFromResponse, saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
+import { OPEN_FORBIDDEN_REASON, readInductionJson, TEMPLATES_FORBIDDEN_REASON } from "@/components/admin/induction-template-refusal-copy";
 import {
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
@@ -106,25 +109,19 @@ export function InductionTemplateManager() {
   const loadTemplates = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch("/api/admin/induction-templates", {
-        credentials: "same-origin",
-      });
-      const body = await res.json();
-      const list: TemplateSummary[] = body.templates ?? [];
+      const body = await readInductionJson("/api/admin/induction-templates", "Failed to load templates", TEMPLATES_FORBIDDEN_REASON);
+      const list = (body.templates ?? []) as TemplateSummary[];
       setTemplates(list);
       // Pre-load the active template for the selected workflow type.
       const active = list.find((t) => t.isActive && t.kind === newKind);
       if (active) {
-        const detail = await fetch(`/api/admin/induction-templates/${active.id}`, {
-          credentials: "same-origin",
-        });
-        const detailBody = await detail.json();
+        const detailBody = await readInductionJson(`/api/admin/induction-templates/${active.id}`, "Failed to open template", OPEN_FORBIDDEN_REASON);
         if (detailBody.template) setActiveTemplate(detailBody.template as ActiveTemplate);
       } else {
         setActiveTemplate(null);
       }
-    } catch {
-      toast.error("Failed to load templates");
+    } catch (err) {
+      toast.error(refusalMessageOr(err, "Failed to load templates"));
     } finally {
       setLoading(false);
     }
@@ -142,7 +139,7 @@ export function InductionTemplateManager() {
       body: JSON.stringify({ isActive: true }),
     });
     if (!res.ok) {
-      toast.error("Failed to activate template");
+      toast.error(saveErrorMessage(await saveRefusalFromResponse(res, "Failed to activate template"), "Failed to activate template"));
       return;
     }
     toast.success("Template activated");
@@ -154,9 +151,8 @@ export function InductionTemplateManager() {
       method: "DELETE",
       credentials: "same-origin",
     });
-    const body = await res.json().catch(() => ({}));
     if (!res.ok) {
-      toast.error(body.error ?? "Failed to delete template");
+      toast.error(saveErrorMessage(await saveRefusalFromResponse(res, "Failed to delete template"), "Failed to delete template"));
       return;
     }
     toast.success("Template deleted");
@@ -179,11 +175,11 @@ export function InductionTemplateManager() {
         cloneFromId,
       }),
     });
-    const body = await res.json().catch(() => ({}));
     if (!res.ok) {
-      toast.error(body.error ?? "Failed to create template");
+      toast.error(saveErrorMessage(await saveRefusalFromResponse(res, "Failed to create template"), "Failed to create template"));
       return;
     }
+    const body = await res.json().catch(() => ({}));
     toast.success("Template created");
     setNewVersion("");
     void loadTemplates();
@@ -194,11 +190,11 @@ export function InductionTemplateManager() {
     const res = await fetch(`/api/admin/induction-templates/${id}`, {
       credentials: "same-origin",
     });
-    const body = await res.json().catch(() => ({}));
     if (!res.ok) {
-      toast.error(body.error ?? "Failed to open template");
+      toast.error((await loadRefusalFromResponse(res, "Failed to open template", OPEN_FORBIDDEN_REASON)).message);
       return;
     }
+    const body = await res.json().catch(() => ({}));
     if (body.used) {
       toast.error("This template has been used and cannot be edited.");
       return;
@@ -327,9 +323,8 @@ export function InductionTemplateManager() {
           })),
         }),
       });
-      const body = await res.json().catch(() => ({}));
       if (!res.ok) {
-        toast.error(body.error ?? "Failed to save template");
+        toast.error(saveErrorMessage(await saveRefusalFromResponse(res, "Failed to save template"), "Failed to save template"));
         return;
       }
       toast.success("Template saved");

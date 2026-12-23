@@ -12,7 +12,7 @@ import {
   useJoiningFeePrefill,
   useJoiningFeePreview,
 } from "@/components/admin/joining-fee-preview";
-import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
+import { MEMBER_SEARCH_FORBIDDEN_REASON, readRefusalText, writeRefusalText } from "./refusal-text";
 
 // E10 (#1936): the extracted application-approval flow — per-person Create/Map
 // decisions, candidate chips + live search, a field-by-field diff preview, the
@@ -270,7 +270,7 @@ export default function ApprovalMappingPanel({
         },
       );
       if (!response.ok) {
-        onError(await apiErrorMessageFromResponse(response, "Could not build the mapping preview."));
+        onError(await writeRefusalText(response, "Could not build the mapping preview."));
         return;
       }
       const data = await response.json();
@@ -295,7 +295,7 @@ export default function ApprovalMappingPanel({
         `/api/admin/members?q=${encodeURIComponent(query)}&active=true&pageSize=5`,
       );
       if (!response.ok) {
-        onError(await apiErrorMessageFromResponse(response, "Could not search members."));
+        onError(await readRefusalText(response, "Could not search members.", MEMBER_SEARCH_FORBIDDEN_REASON));
         return;
       }
       const data = await response.json();

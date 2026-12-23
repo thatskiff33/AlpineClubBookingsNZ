@@ -133,7 +133,7 @@ describe("SubscriptionLockoutSettingsPanel — permission-aware cross-area secti
     expect(calls).toHaveLength(0);
   });
 
-  it("renders nothing quietly on a 403 from the backbone settings load (no toast)", async () => {
+  it("hides the panel and says why on a 403 from the backbone settings load (#5347)", async () => {
     const sonner = await import("sonner");
     stubFetch({ "membership-lockout-settings": { status: 403 } });
     render(
@@ -152,7 +152,12 @@ describe("SubscriptionLockoutSettingsPanel — permission-aware cross-area secti
       expect(screen.queryByText("Loading settings…")).toBeNull();
     });
     expect(screen.queryByText("Booking lockout")).toBeNull();
-    expect(sonner.toast.error).not.toHaveBeenCalled();
+    // A bare 403 reads as the screen's own view-forbidden sentence, never the
+    // raw word, and nothing else is toasted.
+    expect(sonner.toast.error).toHaveBeenCalledTimes(1);
+    expect(sonner.toast.error).toHaveBeenCalledWith(
+      "Your admin role cannot view the subscription lockout settings. Membership view access is required. Refresh the page to see the latest permissions.",
+    );
   });
 
   it("does NOT quiet-hide on a genuine 500 from the backbone load", async () => {

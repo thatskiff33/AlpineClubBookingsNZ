@@ -93,7 +93,10 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
   const fail = () => {
     if (failure === "network") throw new TypeError("Failed to fetch");
     if (failure === "bare") return new Response("<html>Bad gateway</html>", { status: 502, headers: { "Content-Type": "text/html" } });
-    return response({ error: "The list service is unavailable." }, 500);
+    // A refused read (4xx) carries its own sentence on every screen; a 5xx on
+    // a screen moved onto the shared refusal readers (#5347) shows the
+    // screen's own message instead, so this fake is not a 500.
+    return response({ error: "The list service is unavailable." }, 409);
   };
   if (init?.method && init.method !== "GET") return response({ eligibleRecipients: 1, filteredByPreference: 0 });
   if (url.startsWith("/api/admin/payments?")) return failure ? fail() : response({ data: [payment], total: 60, summary: { netCollectedCents: 12345, refundedCents: 200, count: 1 } });

@@ -3545,6 +3545,33 @@ read-only `RepeatableRead` snapshot, held for up to 120 seconds, and on a very
 large database it may reach that timeout and fail; run it again in a quiet
 window rather than raising the bound.
 
+### Measure pre-marker credit restores read as account credit (#3879)
+
+A credit restore written before 8 Jul 2026 carries no `restoredFromBookingId`
+marker, so `ACCOUNT_CREDIT_DISPOSITION_WHERE` still counts it as account credit
+the booking issued. Before that reader moves to the one restore rule,
+`scripts/measure-restore-disposition.ts` measures what would change: the
+bookings and cents moved, then for each of the five readers the legacy cash and
+the refund-note gap the nightly self-heal would newly ask for, the
+refund-reversal floor, the shortfall-audit rows that would drop, the open
+capacity-race tasks that would stop refusing, and the card payments whose
+cap-overflow alert would change wording.
+
+The owner runs it on a restored backup, never on production, and posts only
+the aggregate figures on #3879; `--list` adds booking, payment and task ids
+(never names or emails) for the owner's own check.
+
+```bash
+DATABASE_URL=<restored backup> pnpm run payments:audit-restore-disposition
+DATABASE_URL=<restored backup> pnpm run payments:audit-restore-disposition --list
+DATABASE_URL=<restored backup> pnpm run payments:audit-restore-disposition --json
+```
+
+It is READ-ONLY: every read runs in one read-only `RepeatableRead` snapshot,
+held for up to 300 seconds, that takes no lock, writes nothing and calls no
+provider. Like the refunded-total audit above, do not run it while a migration
+runs. The logic is in `src/lib/restore-disposition-measure.ts`.
+
 ### Retire links to payments deleted in Xero (#4531)
 
 Before #4531 a payment deleted in Xero kept its link here active, because Xero

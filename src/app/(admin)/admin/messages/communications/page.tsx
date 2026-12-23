@@ -25,7 +25,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
+import { readApiErrorBody } from "@/lib/api-error-message";
+import { saveRefusalSentence } from "@/hooks/use-section-edit-state";
 import type { BulkRecipientFilter } from "@/lib/bulk-communication-recipients";
 import {
   BULK_EMAIL_CATEGORY_LABELS,
@@ -41,6 +42,8 @@ import {
   peopleCount,
   useRecipientPreview,
 } from "./_hooks/use-recipient-counts";
+
+const SEND_FALLBACK = "Failed to send. Please try again.";
 
 type OfferedAudience = Exclude<BulkRecipientFilter, "custom">;
 
@@ -186,13 +189,13 @@ export default function CommunicationsPage() {
       } else {
         setResult({
           success: false,
-          message: await apiErrorMessageFromResponse(res, "Failed to send. Please try again."),
+          message: saveRefusalSentence(res.status, await readApiErrorBody(res), SEND_FALLBACK),
         });
       }
     } catch {
       setResult({
         success: false,
-        message: "Failed to send. Please try again.",
+        message: SEND_FALLBACK,
       });
     } finally {
       setSendPhase("idle");

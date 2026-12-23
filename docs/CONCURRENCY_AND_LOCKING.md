@@ -459,8 +459,12 @@ buttons serialise and the second finds the task closed. The claim is an
 `updateMany` on status OPEN and the amount shown; the allocation, credit,
 journal withdrawal and the Xero note's outbox row follow it in the same
 transaction, on `LOCK1_HOLDER_TRANSACTION_BUDGET`. The registered site is
-`giveImportedRefundAsCredit#1`; it adds no key. The member email and the Xero
-worker's nudge run after commit.
+`giveImportedRefundAsCredit#1`; it adds no key. After the claim it reads
+`readCardPlanHeldBack` under those locks and allocates past the superseded
+hold-back and the cash open card refund rows still owe (ALP-1063,
+`INV-PAY-150`), as an edit's account credit does; short of headroom, it is
+refused and rolls back, the task left OPEN. No new key, order or
+participant. The member email and the Xero worker's nudge run after commit.
 
 ### A writer that does BOTH takes BOTH — global first
 
@@ -5891,9 +5895,8 @@ PostgreSQL by `late-capture-record-recovery.realdb.test.ts`.
 `findCompletedHandBackForLateCapture` — a single unlocked `findFirst` for a
 `COMPLETED` `ManualRefundTask` on this capture, which means an operator has already
 paid the member back by hand and refunding again would pay them twice. It takes no
-lock, and it CANNOT be made to close its own window: `resolveManualRefundTask` (the
-hand-completion) holds no advisory key either (since #3582 only an
-`EDIT_FINANCIAL_REVIEW` completion takes one, below), so serialising them would require the
+lock, and it CANNOT be made to close its own window: since #5997 the #2700
+hand-completion (`resolveManualRefundTask`) takes `lock(1)`, but serialising them would still require the
 webhook to hold `lock(1)` across the Stripe refund round trip — the bounded-exception
 rule in this document forbids exactly that. So the fence is documented as a
 **window-narrowing** guard rather than a mutual exclusion: it shrinks the exposure
@@ -6236,7 +6239,9 @@ hand-back already holds its Payment row from the dispute-loss branch
 (`isDisputeLossHandBack` covers them all), so `reopenCashCeiling` takes it a
 second time (`lockPaymentForRefundedTotal`, re-entrant) before reading the
 payment afresh: kept as a defence in case that condition is ever narrowed.
-**ALP-1034:** a dismissed bank refund to re-confirm (`INV-ADDPAY-042`) is capped
+**ALP-1062:** on a cancelled booking it reads the appeal's ceiling instead,
+which nets the cancel's own open hand-back, under that same Payment row: no new
+acquisition. **ALP-1034:** a dismissed bank refund to re-confirm (`INV-ADDPAY-042`) is capped
 the same way. It is no journal hand-back, so it takes no booking row: the
 Payment row `reopenCashCeiling` takes after `lock(1)` is its only row lock, and
 adds no edge beyond the edit reopen's. A
@@ -8159,7 +8164,7 @@ writers (`INV-LOCK-001`–`003`). Each mutation and its tiers:
   (#5312).
 - **A #2700 hand-back** of a late capture (no approval intent) takes the same
   Payment row before it reads what its capture still holds, then claims
-  (#4838). Nothing between takes a lodge, member-credit or task-row lock: the
+  (#4838); since #5997 after `lock(1)`, with no booking row. Nothing between takes a lodge, member-credit or task-row lock: the
   group-mirror and card-shortfall routes return before locking for this kind.
   Read first, a `charge.refunded` sync committing before the claim let the
   mirror land on another charge's headroom as well; proven by
@@ -9283,7 +9288,8 @@ own row there and stops if another run has stored its plan. A cancellation's
 shortfall part, marked paid back, reads the same hold-back before its
 allocation (`resolveManualRefundTask`, `INV-PAY-129`), under the `lock(1)` and
 Payment row a cancellation hand-back's completion already takes, so it never
-takes the cash an open row owes. The cancel preview
+takes the cash an open row owes; since ALP-1061 every hand-back completed under
+`lock(1)` reads it too. The cancel preview
 and the edit review's read-only preview take no lock and are advice. ALP-1047
 adds three readers under the same `lock(1)` then Payment row: the capacity
 race's plan (`settleBookingPaymentInTransaction`, on its own capture alone),
@@ -9299,7 +9305,8 @@ commit between the reads: this writer and every other refunded-total writer
 hold the Payment row.
 
 **Edit hand-back caps read under the Payment row too (ALP-1004).** The reopen
-of a dismissed edit hand-back and an edit review refunded by hand cap at
+of a dismissed edit hand-back (on a live booking; cancelled, the appeal's
+ceiling, ALP-1062) and an edit review refunded by hand cap at
 `editHandBackCashCeiling` (`INV-PAY-117`): the refundable cash less the open
 non-cancellation hand-backs and the same owed card part the appeal reads
 (`openCardRefundOwedCents`, one fresh read shared with
@@ -9373,6 +9380,27 @@ make it quote less. Proven by
 `door-card-refund-attribution-more.realdb.test.ts` and the route's
 `card-refund-shortfall.test.ts`.
 
+**The organiser's cancel of a group plans each child past the same hold-back
+(ALP-1060).** Its per-child card plan (`planOrganiserCancelChildRefunds`) and
+its Internet Banking plan (`planGroupCancelChildRefund` in `group-cancel.ts`)
+each already hold `lock(1)`, and read
+`readCardPlanHeldBack` once per child there, netting it with the open
+hand-backs (`cancelNotOwnedCents`) from the refundable base. The card plan holds no child Payment row, and the
+bank plan holds one only for a child with extras, so each reads the refunded
+figure after the hold-back: the card plan's committed refunds, and the bank
+plan's `readRefundedAfterCardPlanHeldBack`. A refund recorded in between is
+held twice, never missed. The card plan nets the superseded hold-back alone, as
+a joiner's own cancel does: its base already counts every child refund owed.
+Neither makes a card plan or credit attribution of its own; the debts and plan
+each freezes are sized past the reading. Every bank plan is frozen in that
+transaction, with or without extras: the lock was already this function's,
+and takes no new Payment row. An empty plan with no invoice debt is still not
+stored. There is no group preview to match. No new key, order, participant or provider call
+(`INV-LOCK-003`: no site to register). Proven by
+`organiser-child-cancel-held-back.test.ts`, `group-cancel.test.ts`,
+`organiser-child-refund.realdb.test.ts` and
+`organiser-extra-group-cancel.realdb.test.ts`.
+
 **An edit's account credit is allocated past the same hold-back (ALP-1056).**
 `createBookingModificationCredit`, handed a payment, reads `readCardPlanHeldBack`
 after it takes the Payment row and hands its per-charge map to
@@ -9395,6 +9423,39 @@ credit can likewise be refused inside the late-capture reservation window
 rolls back with nothing written. No new key, order,
 participant or provider call (`INV-LOCK-003`: no site to register). Proven by
 `member-credit.test.ts` and `edit-credit-card-plan-hold-back.realdb.test.ts`.
+
+**Every hand-back marked paid back under `lock(1)` is allocated past the same
+hold-back (ALP-1061).** `resolveManualRefundTask` hands
+`applyLocalRefundAllocation` the full reading (`readHandBackAllocationHeldBack`,
+`INV-PAY-150`) whenever its transaction took `lock(1)` first
+(`resolveManualRefundTask#1`), not only for a card shortfall part: a
+cancellation's own hand-back, an edit's, a refund request's, a group
+organiser's, a bank-refund re-confirmation and an edit review paid by hand. The
+read follows the Payment row the allocation takes, as the shortfall part's
+already did: global, then (where taken) the booking row and the owner's credit
+key, then the Payment row (`INV-LOCK-002`). Since ALP-1048 the cancel sizes
+its hand-back past the cash open card refund rows owe, so its completion now
+allocates past the same cash and never raises a charge's refunded total into a
+refund another door is about to record. Since #5997 a late capture's
+hand-back (#2700; a legacy NULL-kind row by its sentence,
+`isLateCaptureHandBackTask`) takes `lock(1)` first too, one predicate deciding
+both the lock and the read, so its allocation leaves an open card refund row's
+owed cash alone. It is a new `lock(1)` participant on the existing site: global,
+then the Payment row its still-owed check takes, then the claim; no booking row.
+Every counterpart on the late-capture path takes `lock(1)` first (the #2700
+raise, the treasurer hold, the record writer, the free-cash read, a "Paid
+another way" close, the approval and keep) or the Payment row alone (the
+`charge.refunded` sync), so no new edge. A refusal for want of that cash names the other
+refund and the task's own way out (409), the task left OPEN. Its still-owed
+check also nets what refunds with no row have reserved on the capture's own
+charge (`readUnrowedReservedCentsOnCharge`, under the same locks): the
+webhook's own refund of this capture in flight refuses it (409) rather than
+spilling onto the kept fee and being recorded twice (#5997 review F2, proven in
+`late-capture-in-flight-hold-back.realdb.test.ts`). No new key, order or provider
+call (`INV-LOCK-003`: the site's registry reason names it). Proven by
+`manual-refund-task.test.ts`,
+`cancel-hand-back-card-plan-hold-back.realdb.test.ts` and
+`late-capture-hand-back-card-plan-hold-back.realdb.test.ts`.
 
 A cancellation hand-back's completion holds `lock(1)`,
 then the booking row, then the Payment row (#4516 M4d), so its cash posts

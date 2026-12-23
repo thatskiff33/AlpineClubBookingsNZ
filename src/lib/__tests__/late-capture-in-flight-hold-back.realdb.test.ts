@@ -11,7 +11,8 @@
  *
  * Here the late-capture send is held at the Stripe hook after its reservation, an officer approves an appeal on the
  * same booking through the real admin route, and the send is released: the appeal's plan must land past the
- * reserved cents, and every refund go back once with nothing left owed.
+ * reserved cents, and every refund go back once with nothing left owed. #5997 review F2: a #2700 hand-back of the
+ * same capture, marked paid back in that window, is refused rather than landing on the kept primary charge.
  *
  * Ordinary Vitest runs skip the whole file. `concurrency-lock-races.realdb.test.ts` imports it and
  * `scripts/ci/kept-change-realdb.sh` names it; it owns and cleans its own `race-alp1054-` fixtures.
@@ -151,5 +152,48 @@ const { cardBooking, refundGates, fileAppeal, putApproval, refundsOwed } = doorC
     expect(await prisma.paymentTransaction.findUniqueOrThrow({ where: { id: changeId }, select: { refundedAmountCents: true } })).toEqual({ refundedAmountCents: CHANGE_CENTS });
     expect(await prisma.paymentTransaction.findUniqueOrThrow({ where: { id: primaryId }, select: { refundedAmountCents: true } })).toEqual({ refundedAmountCents: APPEAL_CENTS });
     expect(await openReservationsOn(changeId)).toEqual([]);
+  }, 300_000);
+
+  // #5997 review F2 (`INV-PAY-150`): a #2700 hand-back of the same capture, marked paid back while the webhook's
+  // refund of it is out. Under lock(1) its allocation holds the reserved cents back, so before the fix it landed on
+  // the kept primary charge and completed; the webhook then recorded its refund too, one capture counted back twice.
+  // MUTATION: drop the in-flight read from `assertLateCaptureHandBackStillOwed` and the hand-back completes on the
+  // primary charge, which then shows $50.00 refunded beside the late charge's.
+  it("#5997: a late capture's hand-back marked paid back while its own refund is out is refused, and the refund closes the task", async () => {
+    const { bookingId, paymentId, changeId, primaryId, changeIntent, notice } = await cancelledWithLateChangeCapture();
+    const { cancelledBookingModificationRefundReason } = await import("@/lib/deleted-booking-modification-payment");
+    const { resolveManualRefundTask } = await import("@/lib/manual-refund-task-resolution");
+    const { LATE_CAPTURE_HAND_BACK_REFUND_IN_FLIGHT_MESSAGE } = await import("@/lib/late-capture-refund-approval");
+    const { CLUB_FORMAT_TEST } = await import("@/lib/__tests__/support/club-format-fixture");
+    const task = await prisma.manualRefundTask.create({
+      data: { bookingId, paymentId, kind: "DELETED_BOOKING_LATE_CAPTURE", status: "OPEN", amountCents: CHANGE_CENTS, raisedAmountCents: CHANGE_CENTS, reason: cancelledBookingModificationRefundReason(changeIntent) },
+      select: { id: true },
+    });
+    const { gates } = gatedStripe();
+
+    const lateSend = gates.hold("late_cancel_refund_");
+    const noticed = notice();
+    await Promise.race([
+      lateSend.reached,
+      noticed.then(() => {
+        throw new Error("the late capture's refund never reached Stripe");
+      }),
+    ]);
+    try {
+      expect(await openReservationsOn(changeId)).toEqual([{ amountCents: CHANGE_CENTS }]);
+      await expect(resolveManualRefundTask({
+        taskId: task.id, resolution: "completed", note: "paid back by bank transfer (#5997 F2 proof)", actingMemberId: historyNames(PREFIX).officerId,
+        confirmedAmountCents: null, direction: "REFUND_TO_MEMBER", recordedNightPrices: null,
+      }, CLUB_FORMAT_TEST)).rejects.toMatchObject({ status: 409, message: LATE_CAPTURE_HAND_BACK_REFUND_IN_FLIGHT_MESSAGE });
+      expect(await prisma.manualRefundTask.findUniqueOrThrow({ where: { id: task.id }, select: { status: true } })).toEqual({ status: "OPEN" });
+    } finally {
+      lateSend.release();
+    }
+    await noticed;
+
+    // The refund went back once, from the late charge; the kept fee is untouched and the webhook answered the task.
+    expect(await prisma.paymentTransaction.findUniqueOrThrow({ where: { id: changeId }, select: { refundedAmountCents: true } })).toEqual({ refundedAmountCents: CHANGE_CENTS });
+    expect(await prisma.paymentTransaction.findUniqueOrThrow({ where: { id: primaryId }, select: { refundedAmountCents: true } })).toEqual({ refundedAmountCents: 0 });
+    expect(await prisma.manualRefundTask.findUniqueOrThrow({ where: { id: task.id }, select: { status: true } })).toEqual({ status: "DISMISSED" });
   }, 300_000);
 });

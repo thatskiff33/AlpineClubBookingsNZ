@@ -80,6 +80,7 @@ vi.mock("@/components/admin/allocation-preferences-section", async (importOrigin
 }));
 
 import { RoomsBedsManager } from "@/components/admin/rooms-beds-manager";
+import { ADMIN_FORBIDDEN_SAVE_REASON } from "@/components/admin/view-only-action";
 
 const ROOMS_PAYLOAD = {
   rooms: [],
@@ -1124,4 +1125,66 @@ describe("RoomsBedsManager — allocation preferences live here (#2937)", () => 
       expect(panel.getAttribute("data-lodge")).toBe("");
     },
   );
+});
+
+describe("RoomsBedsManager — refused replies read the shared way (#5347)", () => {
+  const WORDED = "Confirm it's you before continuing.";
+  const permission = () => matrix({ lodge: "edit", bookings: "view" });
+
+  afterEach(() => {
+    mockConfirm.mockReset();
+  });
+
+  it("keeps a worded 403's own sentence on the load, and the shell with it", async () => {
+    const sonner = await import("sonner");
+    vi.mocked(sonner.toast.error).mockClear();
+    stubFetch(403, { error: WORDED });
+    render(<RoomsBedsManager permissionMatrix={permission()} />);
+
+    await waitFor(() => expect(sonner.toast.error).toHaveBeenCalledWith(WORDED));
+    expect(screen.getByText("Rooms & Beds")).toBeTruthy();
+  });
+
+  it.each([401, 404])("renders nothing quietly on a %i from the load", async (status) => {
+    const sonner = await import("sonner");
+    vi.mocked(sonner.toast.error).mockClear();
+    stubFetch(status, { error: "Not found" });
+    render(<RoomsBedsManager permissionMatrix={permission()} />);
+
+    await waitFor(() => expect(screen.queryByText("Rooms & Beds")).toBeNull());
+    expect(sonner.toast.error).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a worded 403 keeps its sentence", WORDED, WORDED],
+    ["a bare 403 shows the shared reason", "Forbidden", ADMIN_FORBIDDEN_SAVE_REASON],
+  ])("an Add Bed refused with %s", async (_label, error, shown) => {
+    const sonner = await import("sonner");
+    vi.mocked(sonner.toast.error).mockClear();
+    stubStatefulFetch([seedRoom({ id: "room-1", name: "Room 1" })], {
+      bedCreateFailure: { status: 403, error },
+    });
+    render(<RoomsBedsManager permissionMatrix={editorMatrix()} />);
+    await screen.findByDisplayValue("Room 1");
+    fireEvent.change(screen.getByPlaceholderText("Bed name"), { target: { value: "Draft bed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add Bed" }));
+
+    await waitFor(() => expect(sonner.toast.error).toHaveBeenCalledWith(shown));
+    expect(sonner.toast.error).not.toHaveBeenCalledWith("Forbidden");
+  });
+
+  it.each([
+    ["a worded 403 keeps its sentence", WORDED, WORDED],
+    ["a bare 403 shows the shared reason", "Forbidden", ADMIN_FORBIDDEN_SAVE_REASON],
+  ])("a room delete refused with %s", async (_label, error, shown) => {
+    mockConfirm.mockResolvedValue(true);
+    stubStatefulFetch([seedRoom({ id: "room-1", name: "Room 1" })], {
+      roomDeleteFailure: { status: 403, error },
+    });
+    render(<RoomsBedsManager permissionMatrix={editorMatrix()} />);
+    await screen.findByDisplayValue("Room 1");
+    fireEvent.click(screen.getByRole("button", { name: "Delete room" }));
+
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(shown));
+  });
 });

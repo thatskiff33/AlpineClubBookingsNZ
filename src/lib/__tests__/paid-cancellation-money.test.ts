@@ -4,10 +4,10 @@
  * and the ledger's kept figure come from the same call and differ by exactly the
  * applied credit the tier did not restore (design §5.1).
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { cancelRefundableBaseCents } from "@/lib/booking-payment-state";
-import { cancelCashHeldBackCents, paidCancellationMoney } from "@/lib/paid-cancellation-money";
+import { cancelCashHeldBackCents, cancelNotOwnedCents, paidCancellationMoney } from "@/lib/paid-cancellation-money";
 import {
   calculateAppliedCreditRestore,
   calculateRefundAmount,
@@ -144,5 +144,26 @@ describe("cancelCashHeldBackCents (ALP-1048)", () => {
     expect(result.refundAmountCents).toBe(15_000);
     // The owed $50.00 is the other door's to send, never retained by the club.
     expect(result.retainedAmountCents).toBe(0);
+  });
+});
+
+// ALP-1060 (`INV-SSOT`): the one sum every cancel nets, the open edit hand-backs read from the payment plus the hold-back.
+describe("cancelNotOwnedCents (ALP-1060)", () => {
+  const heldBack = { superseded: { byTransaction: new Map([["txn-a", 2_000]]), totalCents: 2_000 }, byTransaction: new Map([["txn-a", 2_000], ["txn-b", 5_000]]), owedHeldCents: 5_000 };
+  const db = (openCents: number | null) => {
+    const aggregate = vi.fn().mockResolvedValue({ _sum: { amountCents: openCents } });
+    return { aggregate, db: { manualRefundTask: { aggregate } } as unknown as Parameters<typeof cancelNotOwnedCents>[0] };
+  };
+
+  it("adds the payment's open hand-backs to the hold-back, joiner or not", async () => {
+    const own = db(3_000);
+    // MUTATION: drop either term and these read 7_000 / 3_000, or 3_000 / 2_000.
+    expect(await cancelNotOwnedCents(own.db, "pay-1", heldBack, { organiserCard: false })).toBe(10_000);
+    expect(own.aggregate).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ paymentId: "pay-1" }) }));
+    expect(await cancelNotOwnedCents(db(3_000).db, "pay-1", heldBack, { organiserCard: true })).toBe(5_000);
+  });
+
+  it("no open hand-back leaves the hold-back alone", async () => {
+    expect(await cancelNotOwnedCents(db(null).db, "pay-1", heldBack, { organiserCard: false })).toBe(7_000);
   });
 });
