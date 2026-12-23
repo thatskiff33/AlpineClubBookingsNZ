@@ -93,7 +93,18 @@ export function cardRefundCapOverflowMessage(discarded: string, paidAnotherWay: 
  */
 async function memberPaidAnotherWay(paymentId: string, bookingId: string): Promise<boolean> {
   const handBacks = await countPaidAnotherWayHandBacks(prisma, paymentId, bookingId);
-  return handBacks > 0 || paidAnotherWayByAccountCredit(await accountCreditDispositionCents(prisma, bookingId));
+  // Account credit is read only when no hand-back completed, as before.
+  if (handBacks > 0) return true;
+  return paidAnotherWayFrom(handBacks, await accountCreditDispositionCents(prisma, bookingId));
+}
+
+/**
+ * Paid another way: a completed hand-back, or account credit given back from
+ * the booking. Pure, so the #3879 measurement asks it of a second disposition
+ * figure without a second copy of the rule.
+ */
+export function paidAnotherWayFrom(completedHandBacks: number, accountCreditDispositionCents: number): boolean {
+  return completedHandBacks > 0 || paidAnotherWayByAccountCredit(accountCreditDispositionCents);
 }
 
 /**

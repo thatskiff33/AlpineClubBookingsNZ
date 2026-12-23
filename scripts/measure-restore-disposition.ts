@@ -6,7 +6,8 @@
  *
  *   pnpm run payments:audit-restore-disposition           # counts and cents
  *   pnpm run payments:audit-restore-disposition --list    # also booking, payment and task ids
- *   pnpm run payments:audit-restore-disposition --json    # machine-readable
+ *   pnpm run payments:audit-restore-disposition --json    # machine-readable, aggregates only
+ *   pnpm run payments:audit-restore-disposition --json --list  # machine-readable, with ids
  *
  * Every read runs in one read-only snapshot the server refuses to write in; it
  * takes no lock, writes nothing and calls no provider. It prints no member
@@ -15,7 +16,7 @@
 import "dotenv/config";
 import { prisma } from "../src/lib/prisma";
 import { readClubTimeZoneOutsideRequest } from "../src/lib/club-time-zone-runtime";
-import { formatRestoreDispositionMeasure, measureRestoreDisposition } from "../src/lib/restore-disposition-measure";
+import { formatRestoreDispositionMeasure, measureRestoreDisposition, restoreDispositionAggregates } from "../src/lib/restore-disposition-measure";
 
 async function main() {
   const argv = process.argv.slice(2);
@@ -24,7 +25,12 @@ async function main() {
     return;
   }
   const measure = await measureRestoreDisposition(prisma, await readClubTimeZoneOutsideRequest());
-  console.log(argv.includes("--json") ? JSON.stringify(measure, null, 2) : formatRestoreDispositionMeasure(measure, { list: argv.includes("--list") }));
+  const list = argv.includes("--list");
+  console.log(
+    argv.includes("--json")
+      ? JSON.stringify(list ? measure : restoreDispositionAggregates(measure), null, 2)
+      : formatRestoreDispositionMeasure(measure, { list }),
+  );
 }
 
 main()

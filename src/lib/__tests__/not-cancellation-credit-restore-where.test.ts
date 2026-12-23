@@ -11,13 +11,12 @@ import { matchesWhere } from "./support/prisma-where";
 /**
  * #3879: the bookingless query form of "not a restore" agrees with the one
  * restore test, `isCancellationCreditRestoreRow`, on every combination of
- * marker, type and description, null included (body section 7: a `NOT` over
- * `startsWith` alone would drop a null description).
+ * marker, type and description. `MemberCredit.description` is NOT NULL in the
+ * schema, so no null description is tested: the database cannot hold one.
  */
 const MARKERS = [null, "booking-1"] as const;
 const TYPES = [...BOOKING_ISSUED_CREDIT_TYPES, "BOOKING_APPLIED", "ADMIN_ADJUSTMENT"] as const;
 const DESCRIPTIONS = [
-  null,
   "",
   `${RESTORED_CREDIT_PREFIX} booking-1`,
   RESTORED_CREDIT_PREFIX,
@@ -36,11 +35,6 @@ describe("notCancellationCreditRestoreWhere agrees with isCancellationCreditRest
       }
     }
   }
-
-  it("keeps a null-description cancellation credit (the null branch)", () => {
-    const row = { type: "CANCELLATION_REFUND", description: null, restoredFromBookingId: null, sourceBookingId: "b" };
-    expect(matchesWhere(row, notCancellationCreditRestoreWhere())).toBe(true);
-  });
 
   it("sets no type, so a caller's own type filter survives the spread", () => {
     expect(notCancellationCreditRestoreWhere()).not.toHaveProperty("type");

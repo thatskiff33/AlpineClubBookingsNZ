@@ -4,6 +4,7 @@ import { RESTORED_CREDIT_PREFIX } from "@/lib/member-credit-booking-rows";
 import {
   changedDispositions,
   formatRestoreDispositionMeasure,
+  restoreDispositionAggregates,
   legacyCashChange,
   measureRestoreDisposition,
   shortfallChange,
@@ -26,7 +27,7 @@ import { matchesWhere } from "./support/prisma-where";
 type CreditRow = {
   type: string;
   amountCents: number;
-  description: string | null;
+  description: string;
   restoredFromBookingId: string | null;
   sourceBookingId: string | null;
 };
@@ -51,8 +52,8 @@ const ROWS: CreditRow[] = [
   credit({ sourceBookingId: "booking-b", description: RESTORE, restoredFromBookingId: "booking-b", amountCents: 4000 }),
   // booking-c: a genuine cancellation grant only.
   credit({ sourceBookingId: "booking-c", amountCents: 2500 }),
-  // booking-d: a grant with no description, and a modification refund worded like a restore.
-  credit({ sourceBookingId: "booking-d", description: null, amountCents: 700 }),
+  // booking-d: a grant with an empty description, and a modification refund worded like a restore.
+  credit({ sourceBookingId: "booking-d", description: "", amountCents: 700 }),
   credit({ sourceBookingId: "booking-d", type: "BOOKING_MODIFICATION_REFUND", description: RESTORE, amountCents: 300 }),
   // An applied-credit row is never a disposition.
   credit({ sourceBookingId: "booking-e", type: "BOOKING_APPLIED", amountCents: -900 }),
@@ -166,12 +167,13 @@ describe("formatRestoreDispositionMeasure", () => {
 
   it("prints aggregates and no ids by default", () => {
     const text = formatRestoreDispositionMeasure(measure);
-    expect(text).toContain("Bookings whose account-credit disposition changes under the one restore rule: 1");
-    expect(text).toContain("newly asked 50.00");
-    expect(text).toContain("headroom opened 50.00");
+    expect(text).toContain("Bookings whose account-credit disposition changes under the one restore rule: 1 (");
+    expect(text).toContain("increase 50.00");
+    expect(text).toContain("floor lowered by at most 50.00");
     expect(text).toContain("1 of 1 row(s) on these bookings drop");
     expect(text).toContain("1 of 1 open task(s) would stop refusing");
     expect(text).not.toMatch(/booking-a|payment-a|task-a/);
+    expect(JSON.stringify(restoreDispositionAggregates(measure))).not.toMatch(/booking-a|payment-a|task-a/);
   });
 
   it("lists ids and the cancelled date with list", () => {

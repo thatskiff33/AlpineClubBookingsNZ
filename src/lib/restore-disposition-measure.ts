@@ -30,9 +30,10 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { capacityRaceRefusesForAccountCredit } from "@/lib/capacity-race-refunded-total-correction";
 import { capacityRaceShortfallIntentId } from "@/lib/capacity-race-shortfall-task-key";
-import { countPaidAnotherWayHandBacks, paidAnotherWayByAccountCredit } from "@/lib/card-refund-cap-overflow";
+import { countPaidAnotherWayHandBacks, paidAnotherWayFrom } from "@/lib/card-refund-cap-overflow";
 import { readPaidAnotherWayCash, type PaidAnotherWayCash } from "@/lib/card-refund-paid-another-way-cash";
 import { clubCalendarDateOf, parseInstant, type ClubTimeZone } from "@/lib/club-time";
+import { compareOrdinal } from "@/lib/ordinal-order";
 import { expectedRefundedFloorCents } from "@/lib/payment-transaction-status";
 import { readPaymentRefundedFloorInputs } from "@/lib/payment-refunded-floor-inputs";
 import { loadPaymentWithTransactions } from "@/lib/payment-transactions";
@@ -88,7 +89,7 @@ export function changedDispositions(
   return [...new Set([...todayBy.keys(), ...afterBy.keys()])]
     .map((bookingId) => ({ bookingId, todayCents: todayBy.get(bookingId) ?? 0, afterCents: afterBy.get(bookingId) ?? 0 }))
     .filter((row) => row.todayCents !== row.afterCents)
-    .sort((a, b) => (a.bookingId < b.bookingId ? -1 : a.bookingId > b.bookingId ? 1 : 0));
+    .sort((a, b) => compareOrdinal(a.bookingId, b.bookingId));
 }
 
 /** Reader 1, per legacy-mirror payment: its cash and its refund-note gap, today and after. */
@@ -206,8 +207,8 @@ export async function readRestoreDispositionMeasure(
       result.capOverflow.push({
         paymentId: payment.id,
         bookingId: payment.bookingId,
-        paidAnotherWayToday: handBacks > 0 || paidAnotherWayByAccountCredit(todayCents),
-        paidAnotherWayAfter: handBacks > 0 || paidAnotherWayByAccountCredit(afterCents),
+        paidAnotherWayToday: paidAnotherWayFrom(handBacks, todayCents),
+        paidAnotherWayAfter: paidAnotherWayFrom(handBacks, afterCents),
       });
     }
   }
@@ -246,7 +247,47 @@ export async function measureRestoreDisposition(
   return withReadOnlySnapshot(client, (tx) => read(tx, zone), { maxWait: 10_000, timeout: 300_000 });
 }
 
-const sum = <T>(rows: readonly T[], cents: (row: T) => number) => rows.reduce((total, row) => total + cents(row), 0);
+function sum<T>(rows: readonly T[], cents: (row: T) => number): number {
+  return rows.reduce((total, row) => total + cents(row), 0);
+}
+
+/**
+ * The `--json` output without `--list`: counts and cents per reader, no booking,
+ * payment or task id, so it can be posted on the public issue as it stands.
+ */
+export function restoreDispositionAggregates(measure: RestoreDispositionMeasure) {
+  const cash = measure.legacyCash.filter((row) => row.cashTodayCents !== row.cashAfterCents || row.gapTodayCents !== row.gapAfterCents);
+  const floor = measure.reversalFloor.filter((row) => row.floorTodayCents !== row.floorAfterCents);
+  return {
+    bookings: measure.bookings.length,
+    payments: new Set(measure.reversalFloor.map((row) => row.paymentId)).size,
+    dispositionTodayCents: sum(measure.bookings, (row) => row.todayCents),
+    dispositionAfterCents: sum(measure.bookings, (row) => row.afterCents),
+    legacyCash: {
+      payments: cash.length,
+      cashTodayCents: sum(cash, (row) => row.cashTodayCents),
+      cashAfterCents: sum(cash, (row) => row.cashAfterCents),
+      gapTodayCents: sum(cash, (row) => row.gapTodayCents),
+      gapAfterCents: sum(cash, (row) => row.gapAfterCents),
+    },
+    reversalFloor: {
+      payments: floor.length,
+      floorTodayCents: sum(floor, (row) => row.floorTodayCents),
+      floorAfterCents: sum(floor, (row) => row.floorAfterCents),
+    },
+    shortfallAudit: {
+      rows: measure.shortfallAudit.length,
+      drops: measure.shortfallAudit.filter((row) => row.drops).length,
+      shortfallTodayCents: sum(measure.shortfallAudit, (row) => row.shortfallTodayCents),
+      shortfallAfterCents: sum(measure.shortfallAudit, (row) => row.shortfallAfterCents),
+    },
+    capacityRace: {
+      openTasks: measure.capacityRace.length,
+      wouldStopRefusingForAccountCredit: measure.capacityRace.filter((row) => row.refusesToday && !row.refusesAfter).length,
+    },
+    capOverflow: { paymentsReworded: measure.capOverflow.filter((row) => row.paidAnotherWayToday !== row.paidAnotherWayAfter).length },
+  };
+}
 
 /** Plain English, aggregates by default; booking, payment and task ids only with `list`. Never a name or email. */
 export function formatRestoreDispositionMeasure(measure: RestoreDispositionMeasure, options?: { list?: boolean }): string {
@@ -254,8 +295,9 @@ export function formatRestoreDispositionMeasure(measure: RestoreDispositionMeasu
   const list = options?.list ?? false;
   const lines: string[] = [];
   const { bookings } = measure;
+  const paymentCount = new Set(measure.reversalFloor.map((row) => row.paymentId)).size;
   lines.push(
-    `Bookings whose account-credit disposition changes under the one restore rule: ${bookings.length}`,
+    `Bookings whose account-credit disposition changes under the one restore rule: ${bookings.length} (${paymentCount} payment(s) on them)`,
     `  Disposition today ${money(sum(bookings, (b) => b.todayCents))}, after ${money(sum(bookings, (b) => b.afterCents))}`,
   );
   if (list) for (const b of bookings) lines.push(`    booking ${b.bookingId}, cancelled ${b.cancelledOn ?? "(no date)"}: ${money(b.todayCents)} -> ${money(b.afterCents)}`);
@@ -264,14 +306,14 @@ export function formatRestoreDispositionMeasure(measure: RestoreDispositionMeasu
   lines.push(
     `1. Legacy cash and refund-note gap (nightly self-heal): ${cash.length} payment(s) change`,
     `  Cash today ${money(sum(cash, (r) => r.cashTodayCents))}, after ${money(sum(cash, (r) => r.cashAfterCents))}`,
-    `  Gap the self-heal asks for: today ${money(sum(cash, (r) => r.gapTodayCents))}, after ${money(sum(cash, (r) => r.gapAfterCents))} (newly asked ${money(sum(cash, (r) => r.gapAfterCents - r.gapTodayCents))})`,
+    `  Uncovered refund-note gap (before the self-heal leaves a paid-another-way close's share to that close's own note): today ${money(sum(cash, (r) => r.gapTodayCents))}, after ${money(sum(cash, (r) => r.gapAfterCents))} (increase ${money(sum(cash, (r) => r.gapAfterCents - r.gapTodayCents))})`,
   );
   if (list) for (const r of cash) lines.push(`    payment ${r.paymentId} (booking ${r.bookingId}): cash ${money(r.cashTodayCents)} -> ${money(r.cashAfterCents)}, gap ${money(r.gapTodayCents)} -> ${money(r.gapAfterCents)}`);
 
   const floor = measure.reversalFloor.filter((row) => row.floorTodayCents !== row.floorAfterCents);
   lines.push(
     `2. Refund-reversal floor: ${floor.length} payment(s) change`,
-    `  Floor today ${money(sum(floor, (r) => r.floorTodayCents))}, after ${money(sum(floor, (r) => r.floorAfterCents))} (headroom opened ${money(sum(floor, (r) => r.floorTodayCents - r.floorAfterCents))})`,
+    `  Floor today ${money(sum(floor, (r) => r.floorTodayCents))}, after ${money(sum(floor, (r) => r.floorAfterCents))} (floor lowered by at most ${money(sum(floor, (r) => r.floorTodayCents - r.floorAfterCents))})`,
   );
   if (list) for (const r of floor) lines.push(`    payment ${r.paymentId} (booking ${r.bookingId}): ${money(r.floorTodayCents)} -> ${money(r.floorAfterCents)}`);
 
@@ -283,7 +325,7 @@ export function formatRestoreDispositionMeasure(measure: RestoreDispositionMeasu
   if (list) for (const r of measure.shortfallAudit) lines.push(`    payment ${r.paymentId} (booking ${r.bookingId}): ${money(r.shortfallTodayCents)} -> ${money(r.shortfallAfterCents)}${r.drops ? " (drops)" : ""}`);
 
   const unrefused = measure.capacityRace.filter((row) => row.refusesToday && !row.refusesAfter);
-  lines.push(`4. Capacity-race correction: ${unrefused.length} of ${measure.capacityRace.length} open task(s) would stop refusing for account credit`);
+  lines.push(`4. Capacity-race correction: ${unrefused.length} of ${measure.capacityRace.length} open task(s) would stop refusing for account credit (the account-credit check only; an earlier check, such as a charge before the refund ledger, may still refuse)`);
   if (list) for (const r of unrefused) lines.push(`    task ${r.taskId} (booking ${r.bookingId})`);
 
   const reworded = measure.capOverflow.filter((row) => row.paidAnotherWayToday !== row.paidAnotherWayAfter);
