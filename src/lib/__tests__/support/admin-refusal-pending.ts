@@ -179,44 +179,6 @@ export const pending: Record<string, readonly string[]> = {
     "generic: apiRefusalFromResponse(res, LOAD_FALLBACK)",
   ],
   // System and modules
-  "src/app/(admin)/admin/settings/access-roles/_components/access-role-manager.tsx": [
-    "raw: data.error || \"Failed to save access role\"",
-    "raw: data.error || \"Failed to delete access role\"",
-  ],
-  "src/app/(admin)/admin/settings/alpine-server/setup/alpine-server-setup.tsx": [
-    "generic: apiErrorMessageFromResponse(res, fallback)",
-    "generic: apiErrorMessageFromBody(data, fallback)",
-    "generic: apiErrorMessageFromResponse(res, fallback)",
-    "generic: apiErrorMessageFromBody(body, fallback)",
-  ],
-  "src/app/(admin)/admin/settings/alpine-server/setup/server-connect-step.tsx": [
-    "generic: apiRefusalFromResponse(res, LODGE_DOWNLOAD_FAILED)",
-    "generic: apiRefusalFromResponse(res, LINKS_SAVE_FAILED)",
-  ],
-  "src/app/(admin)/admin/settings/config-transfer/page.tsx": [
-    "raw: data?.error ?? \"Export failed.\"",
-    "raw: data?.error ?? \"Could not read the bundle.\"",
-    "raw: data?.error ?? \"Reseal failed.\"",
-    "raw: data?.error ?? \"Apply failed.\"",
-  ],
-  "src/app/(admin)/admin/settings/google/setup/google-wizard-steps.tsx": [
-    "raw: data?.error || `Failed to save ${key}.`",
-    "raw: data?.error || \"Could not start verification. Try again.\"",
-  ],
-  "src/app/(admin)/admin/settings/modules/page.tsx": [
-    "generic: apiErrorMessageFromBody(body, \"Failed to load modules\")",
-    "status: response.status === 403",
-    "reason: new ApiRefusalError(ADMIN_FORBIDDEN_SAVE_REASON)",
-  ],
-  "src/app/(admin)/admin/settings/setup/setup-page-client.tsx": [
-    "generic: apiErrorMessageFromBody(body, \"Failed to load setup readiness\")",
-    "generic: apiErrorMessageFromBody(body, \"Failed to update setup progress\")",
-    "generic: apiErrorMessageFromBody(body, \"Failed to finish setup\")",
-    "generic: apiErrorMessageFromBody(body, \"Provider test failed\")",
-  ],
-  "src/app/(admin)/admin/settings/stripe/setup/stripe-wizard-steps.tsx": [
-    "raw: data?.error || `Failed to save ${key}.`",
-  ],
   "src/components/admin/ai-spend-currency-card.tsx": [
     "status: response.status === 403",
   ],

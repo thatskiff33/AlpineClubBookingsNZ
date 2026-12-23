@@ -1,5 +1,10 @@
 import { ApiRefusalError, readApiErrorBody } from "@/lib/api-error-message";
-import { saveErrorMessage, saveRefusalFromBody } from "@/hooks/use-section-edit-state";
+import {
+  fullAdminSaveRefusalSentence,
+  saveErrorMessage,
+  saveRefusalFromBody,
+} from "@/hooks/use-section-edit-state";
+import { ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE } from "@/hooks/use-admin-area-edit-access";
 
 /**
  * A refused write made outside `useSectionEditState`: the sentence to show,
@@ -25,6 +30,22 @@ export function refusedWriteFromBody(
   const message = saveErrorMessage(reader(status, body, fallback), fallback);
   if (status === 403) return { message, forbidden: true };
   return { message, forbidden: false };
+}
+
+/**
+ * The sentence for a refused write only a Full Admin may make (#5347): a worded
+ * 403 keeps its own sentence, a bare 403 says the write needs Full Admin
+ * access, and any other status follows {@link refusedWriteFromBody}.
+ */
+export function fullAdminWriteRefusalSentence(
+  status: number,
+  body: unknown,
+  fallback: string,
+): string {
+  return (
+    fullAdminSaveRefusalSentence(status, body, fallback) ??
+    ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE
+  );
 }
 
 /** Reads a refused write's reply once, as the shared readers do (ALP-749). */

@@ -8,6 +8,7 @@ import { FieldHint, useFieldHint } from "@/components/ui/field-hint";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { CopyField, useStepSaving } from "@/components/admin/integration-wizard";
+import { credentialWriteRefusal } from "@/components/admin/integration-wizard/credential-write";
 import { STRIPE_WEBHOOK_EVENT_TYPES } from "@/lib/stripe-webhook-events";
 import type { WizardStepHelpers } from "@/components/admin/integration-wizard";
 import { ViewOnlyActionButton } from "@/components/admin/view-only-action";
@@ -65,12 +66,7 @@ async function writeCredential(key: StripeCredentialKey, value: string): Promise
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ provider: "stripe", key, value }),
   });
-  if (!res.ok) {
-    const data = (await res.json().catch(() => null)) as {
-      error?: string;
-    } | null;
-    throw new Error(data?.error || `Failed to save ${key}.`);
-  }
+  if (!res.ok) throw await credentialWriteRefusal(res, key);
 }
 
 /** Step 1 — "Find your Stripe keys": portal-mirroring instructions. */

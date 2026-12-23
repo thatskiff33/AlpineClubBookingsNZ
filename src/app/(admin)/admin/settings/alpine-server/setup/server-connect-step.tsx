@@ -12,7 +12,8 @@ import {
 import { Label } from "@/components/ui/label";
 import { FocusedActionError } from "@/components/focused-action-error";
 import { useActionFailure } from "@/hooks/use-action-failure";
-import { apiRefusalFromResponse, refusalMessageOr } from "@/lib/api-error-message";
+import { ApiRefusalError, readApiErrorBody, refusalMessageOr } from "@/lib/api-error-message";
+import { fullAdminWriteRefusalSentence } from "@/hooks/refused-write";
 import {
   Select,
   SelectContent,
@@ -78,6 +79,15 @@ type Choose = Extract<LodgeLinkStep, { kind: "choose" }>;
 const NOT_LINKED = "__not_linked__";
 
 /**
+ * A refused lodge-link write (#5347). Linking is Full-Admin only, so a bare 403
+ * says so, and a worded 403 keeps its own sentence.
+ */
+async function refusedLodgeLinkWrite(res: Response, fallback: string): Promise<ApiRefusalError> {
+  const body = await readApiErrorBody(res);
+  return new ApiRefusalError(fullAdminWriteRefusalSentence(res.status, body, fallback));
+}
+
+/**
  * The lodge step: run it after a key save, then show its outcome (and the
  * dialog when the club must choose).
  */
@@ -93,7 +103,7 @@ export function useLodgeLinkStep() {
     setStatus({ kind: "ok", text: "Downloading this club's lodges from the central server…" });
     try {
       const res = await fetch("/api/admin/alpine-server/lodge-links", { method: "POST" });
-      if (!res.ok) throw await apiRefusalFromResponse(res, LODGE_DOWNLOAD_FAILED);
+      if (!res.ok) throw await refusedLodgeLinkWrite(res, LODGE_DOWNLOAD_FAILED);
       const data = (await res.json()) as LodgeLinkStepResult;
       const step = data.step;
       switch (step.kind) {
@@ -182,7 +192,7 @@ export function LodgeLinkDialog({ step, onClose }: { step: Choose; onClose: (sav
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ links }),
       });
-      if (!res.ok) throw await apiRefusalFromResponse(res, LINKS_SAVE_FAILED);
+      if (!res.ok) throw await refusedLodgeLinkWrite(res, LINKS_SAVE_FAILED);
       onClose(true);
     } catch (e) {
       setError(refusalMessageOr(e, LINKS_SAVE_FAILED));

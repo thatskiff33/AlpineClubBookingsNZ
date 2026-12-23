@@ -26,6 +26,8 @@ import {
 } from "@/lib/config-transfer/preview";
 import { getAdminPage } from "@/lib/admin-hubs";
 import { ConfigImportClearUpWarning } from "@/components/admin/config-import-clear-up-warning";
+import { ApiRefusalError, readApiErrorBody, refusalMessageOr } from "@/lib/api-error-message";
+import { fullAdminWriteRefusalSentence } from "@/hooks/refused-write";
 
 // Full-admin Configuration Export & Import page. Export selected categories to a
 // portable zip; import a bundle via a mandatory dry-run before applying (the
@@ -89,6 +91,20 @@ function downloadBlob(blob: Blob, filename: string): void {
   URL.revokeObjectURL(url);
 }
 
+const READ_FAILED = "Could not read the bundle.";
+
+/**
+ * The sentence for a refused config transfer call (#5347). Every one of these
+ * routes is Full-Admin only, so a bare 403 says so; a worded 403 keeps its own.
+ */
+function refusalFromBody(res: Response, body: unknown, fallback: string): ApiRefusalError {
+  return new ApiRefusalError(fullAdminWriteRefusalSentence(res.status, body, fallback));
+}
+
+async function refusalFromResponse(res: Response, fallback: string): Promise<ApiRefusalError> {
+  return refusalFromBody(res, await readApiErrorBody(res), fallback);
+}
+
 export default function ConfigTransferPage() {
   // The exported bundle is stamped with the CLUB's PERSISTED day. Two operators
   // in different countries already got the same filename — the build's
@@ -150,16 +166,13 @@ export default function ConfigTransferPage() {
           includeDoorCodes,
         }),
       });
-      if (!res.ok) {
-        const data = (await res.json().catch(() => null)) as { error?: string } | null;
-        throw new Error(data?.error ?? "Export failed.");
-      }
+      if (!res.ok) throw await refusalFromResponse(res, "Export failed.");
       downloadBlob(
         await res.blob(),
         `config-transfer-${clubTime.today()}.zip`,
       );
     } catch (err) {
-      setExportError(err instanceof Error ? err.message : "Export failed.");
+      setExportError(refusalMessageOr(err, "Export failed."));
     } finally {
       setExporting(false);
     }
@@ -196,12 +209,11 @@ export default function ConfigTransferPage() {
       const data = (await res.json().catch(() => null)) as
         | { plan?: ImportPlan; error?: string }
         | null;
-      if (!res.ok || !data?.plan) {
-        throw new Error(data?.error ?? "Could not read the bundle.");
-      }
+      if (!res.ok) throw refusalFromBody(res, data, READ_FAILED);
+      if (!data?.plan) throw new ApiRefusalError(READ_FAILED);
       setPlan(data.plan);
     } catch (err) {
-      setImportError(err instanceof Error ? err.message : "Preview failed.");
+      setImportError(refusalMessageOr(err, READ_FAILED));
     } finally {
       setPlanning(false);
     }
@@ -241,16 +253,13 @@ export default function ConfigTransferPage() {
         method: "POST",
         body: form,
       });
-      if (!res.ok) {
-        const data = (await res.json().catch(() => null)) as { error?: string } | null;
-        throw new Error(data?.error ?? "Reseal failed.");
-      }
+      if (!res.ok) throw await refusalFromResponse(res, "Reseal failed.");
       downloadBlob(
         await res.blob(),
         `config-transfer-resealed-${clubTime.today()}.zip`,
       );
     } catch (err) {
-      setImportError(err instanceof Error ? err.message : "Reseal failed.");
+      setImportError(refusalMessageOr(err, "Reseal failed."));
     } finally {
       setResealing(false);
     }
@@ -285,9 +294,8 @@ export default function ConfigTransferPage() {
             error?: string;
           }
         | null;
-      if (!res.ok || !data?.result) {
-        throw new Error(data?.error ?? "Apply failed.");
-      }
+      if (!res.ok) throw refusalFromBody(res, data, "Apply failed.");
+      if (!data?.result) throw new ApiRefusalError("Apply failed.");
       const t = data.result.totals;
       setApplied(`Applied: ${formatConfigImportTotals(t)}.`);
       setClearUpFailed(data.result.liabilityClearUp === "failed");
@@ -295,7 +303,7 @@ export default function ConfigTransferPage() {
       setResolutions([]);
       setImportCategories(null);
     } catch (err) {
-      setImportError(err instanceof Error ? err.message : "Apply failed.");
+      setImportError(refusalMessageOr(err, "Apply failed."));
     } finally {
       setApplying(false);
     }

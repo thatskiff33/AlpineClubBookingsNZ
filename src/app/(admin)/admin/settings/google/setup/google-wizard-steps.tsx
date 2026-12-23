@@ -13,11 +13,14 @@ import { Label } from "@/components/ui/label";
 import { signIn } from "next-auth/react";
 import { adminHref } from "@/lib/admin-hubs";
 import { CopyField, useStepSaving } from "@/components/admin/integration-wizard";
+import { credentialWriteRefusal } from "@/components/admin/integration-wizard/credential-write";
 import type { WizardStepHelpers } from "@/components/admin/integration-wizard";
 import { ViewOnlyActionButton } from "@/components/admin/view-only-action";
 import { ADMIN_FULL_ADMIN_ONLY_ACTION_REASON } from "@/hooks/use-admin-area-edit-access";
 import { useClubTime } from "@/components/club-time-provider";
 import { FocusedActionError } from "@/components/focused-action-error";
+import { readApiErrorBody } from "@/lib/api-error-message";
+import { fullAdminWriteRefusalSentence } from "@/hooks/refused-write";
 import { useActionFailure } from "@/hooks/use-action-failure";
 import { parseInstant, type BoundClubTime } from "@/lib/club-time";
 import type {
@@ -26,6 +29,7 @@ import type {
 } from "./use-google-wizard-context";
 
 const CREDENTIALS_ENDPOINT = "/api/admin/integrations/credentials";
+const VERIFY_START_FAILED = "Could not start verification. Try again.";
 const VERIFY_START_ENDPOINT = "/api/admin/integrations/google/verify/start";
 
 // A credential's "set at" is a real INSTANT, shown in the club's persisted zone
@@ -70,12 +74,7 @@ async function writeCredential(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ provider: "google", key, value }),
   });
-  if (!res.ok) {
-    const data = (await res.json().catch(() => null)) as {
-      error?: string;
-    } | null;
-    throw new Error(data?.error || `Failed to save ${key}.`);
-  }
+  if (!res.ok) throw await credentialWriteRefusal(res, key);
 }
 
 /** Step 1 — "Create your OAuth client": portal-mirroring instructions + redirect URI. */
@@ -339,10 +338,10 @@ export function VerifyStep({
         credentials: "same-origin",
       });
       if (!res.ok) {
-        const data = (await res.json().catch(() => null)) as {
-          error?: string;
-        } | null;
-        failure.fail(data?.error || "Could not start verification. Try again.");
+        // Verifying is Full-Admin only (#5347).
+        failure.fail(
+          fullAdminWriteRefusalSentence(res.status, await readApiErrorBody(res), VERIFY_START_FAILED),
+        );
         setStarting(false);
         return;
       }
@@ -352,7 +351,7 @@ export function VerifyStep({
       // is minted and no account is linked.
       await signIn("google", { callbackUrl: adminHref("google-setup") });
     } catch {
-      failure.fail("Could not start verification. Try again.");
+      failure.fail(VERIFY_START_FAILED);
       setStarting(false);
     }
   }
