@@ -12,39 +12,6 @@
  */
 export const pending: Record<string, readonly string[]> = {
   // Finance and Xero
-  "src/app/(admin)/admin/finance/xero/_components/api.ts": [
-    "generic: apiErrorMessageFromBody(data, message === \"\" ? fallback : message)",
-  ],
-  "src/app/(admin)/admin/finance/xero/_components/contact-sync-panel.tsx": [
-    "raw: data.error || \"Failed to import Xero contact\"",
-  ],
-  "src/app/(admin)/admin/finance/xero/_components/stripe-postings-card.tsx": [
-    "generic: apiErrorMessageFromBody(payload, SEARCH_FALLBACK)",
-    "generic: apiErrorMessageFromBody(payload, PREVIEW_FALLBACK)",
-  ],
-  "src/app/(admin)/admin/finance/xero/_components/tax-category-mapping-card.tsx": [
-    "status: response.status === 403",
-  ],
-  "src/app/(admin)/admin/finance/xero/_components/xero-tax-override-pause-card.tsx": [
-    "status: response.status === 403",
-  ],
-  "src/app/(admin)/admin/finance/xero/member-grouping/page.tsx": [
-    "raw: json.error ?? \"Request failed\"",
-  ],
-  "src/app/(admin)/admin/finance/xero/setup/use-xero-wizard-context.ts": [
-    "status: orgRes.status === 403",
-  ],
-  "src/app/(admin)/admin/finance/xero/setup/xero-completion-steps.tsx": [
-    "raw: data?.error || \"Failed to save the webhook key.\"",
-  ],
-  "src/app/(admin)/admin/finance/xero/setup/xero-wizard-steps.tsx": [
-    "raw: data?.error || `Failed to save ${key}.`",
-  ],
-  "src/app/(admin)/admin/finance/xero/unallocated-payments/page.tsx": [
-    "generic: apiErrorMessageFromBody(body, \"Could not load unallocated payments.\")",
-    "generic: apiErrorMessageFromBody(body, unverifiedCashCreditRefresh)",
-    "generic: apiErrorMessageFromBody(body, \"Could not send the conversion for approval.\")",
-  ],
   "src/components/admin/bank-refund-voids-to-answer-panel.tsx": [
     "raw: typeof data.error === \"string\" ? data.error : \"Could not record that.\"",
   ],

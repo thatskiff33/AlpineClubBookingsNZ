@@ -21,6 +21,8 @@ import { useXeroConnection } from "../_hooks/use-xero-connection";
 import { FocusedActionError } from "@/components/focused-action-error";
 import { scrollToTop } from "@/hooks/use-scroll-to-feedback";
 import { useActionFailure } from "@/hooks/use-action-failure";
+import { credentialWriteRefusal } from "@/components/admin/integration-wizard/credential-write";
+import { refusalMessageOr } from "@/lib/api-error-message";
 import type {
   XeroOrgReadError,
   XeroWizardContext,
@@ -142,12 +144,7 @@ export function CredentialsStep({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ provider: "xero", key, value }),
     });
-    if (!res.ok) {
-      const data = (await res.json().catch(() => null)) as {
-        error?: string;
-      } | null;
-      throw new Error(data?.error || `Failed to save ${key}.`);
-    }
+    if (!res.ok) throw await credentialWriteRefusal(res, key);
   }
 
   async function handleSave() {
@@ -166,9 +163,7 @@ export function CredentialsStep({
       );
       helpers.refresh();
     } catch (saveError) {
-      failure.fail(
-        saveError instanceof Error ? saveError.message : "Failed to save.",
-      );
+      failure.fail(refusalMessageOr(saveError, "Failed to save."));
     } finally {
       setSaving(false);
     }
@@ -392,6 +387,10 @@ function describeOrgReadError(error: XeroOrgReadError): {
       };
     }
     case "forbidden":
+      // A 403 that carried its own sentence shows it, and says no more (#5347).
+      if (error.message) {
+        return { heading: error.message, detail: "", canRetry: false };
+      }
       return {
         heading: "Your admin role cannot read the Xero organisation details.",
         detail:

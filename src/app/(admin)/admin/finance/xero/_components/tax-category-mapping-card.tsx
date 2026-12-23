@@ -17,13 +17,18 @@ import {
   ADMIN_FULL_ADMIN_ONLY_ACTION_REASON,
   useFullAdminEditAccess,
 } from "@/hooks/use-admin-area-edit-access"
+import { keptWordedSentence } from "@/hooks/refused-write"
+import { fullAdminSaveRefusalSentence, loadRefusalFromResponse } from "@/hooks/use-section-edit-state"
 import { adminHref } from "@/lib/admin-hubs"
+import { readApiErrorBody, refusalMessageOr } from "@/lib/api-error-message"
 import {
   usableXeroTaxCategoryRates,
   type MappedXeroTaxCategory,
   type XeroTaxCategoryKey,
 } from "@/lib/xero-tax-categories"
 import type { XeroTaxRateOption } from "@/lib/xero-tax-rate-options"
+
+import { TAX_CATEGORIES_VIEW_FORBIDDEN } from "../../_lib/finance-refusals"
 
 /**
  * The "Tax categories" card (#5209; `INV-CONFIG-008`), shown once Xero is
@@ -63,6 +68,10 @@ type StateView = {
 }
 
 const API_PATH = "/api/admin/xero/tax-categories"
+const LOAD_FALLBACK = "Could not load the tax categories."
+const SAVE_FALLBACK = "Could not save the tax category."
+// The route words a 503 for the officer ("Xero's tax rates could not be read ...", "Another update is in progress").
+const WORDED_STATUS = 503
 const GST_CARD_HREF = `${adminHref("gst")}#club-tax-treatment`
 
 function rateName(rates: readonly XeroTaxRateOption[] | null, taxType: string): string {
@@ -223,7 +232,7 @@ function MappedRow({
 
 export function TaxCategoryMappingCard() {
   const [state, setState] = useState<StateView | null>(null)
-  const [loadFailed, setLoadFailed] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [editing, setEditing] = useState<MappedXeroTaxCategory | null>(null)
   const [draft, setDraft] = useState("")
   const [saving, setSaving] = useState(false)
@@ -234,14 +243,14 @@ export function TaxCategoryMappingCard() {
   const canEdit = useFullAdminEditAccess()
 
   function load() {
-    setLoadFailed(false)
+    setLoadError(null)
     void fetch(API_PATH)
       .then(async (response) => {
-        if (!response.ok) throw new Error("load failed")
+        if (!response.ok) throw await loadRefusalFromResponse(response, LOAD_FALLBACK, TAX_CATEGORIES_VIEW_FORBIDDEN)
         const payload = (await response.json()) as { state: StateView }
         setState(payload.state)
       })
-      .catch(() => setLoadFailed(true))
+      .catch((err: unknown) => setLoadError(refusalMessageOr(err, LOAD_FALLBACK)))
   }
 
   useEffect(() => {
@@ -258,19 +267,25 @@ export function TaxCategoryMappingCard() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
       })
-      const payload = (await response.json().catch(() => null)) as { state?: StateView; error?: string } | null
-      if (response.status === 403) {
-        setForbiddenSave(true)
+      const payload = await readApiErrorBody(response)
+      if (!response.ok) {
+        // `null`: a bare 403, which the Full-Admin notice below words (writes here need Full Admin).
+        const message =
+          keptWordedSentence(response.status, payload, SAVE_FALLBACK, WORDED_STATUS) ??
+          fullAdminSaveRefusalSentence(response.status, payload, SAVE_FALLBACK)
+        if (message === null) setForbiddenSave(true)
+        else setError(message)
         return false
       }
-      if (!response.ok || !payload?.state) {
-        setError(payload?.error ?? "Could not save the tax category.")
+      const saved = (payload as { state?: StateView } | null)?.state
+      if (!saved) {
+        setError(SAVE_FALLBACK)
         return false
       }
-      setState(payload.state)
+      setState(saved)
       return true
     } catch {
-      setError("Could not save the tax category.")
+      setError(SAVE_FALLBACK)
       return false
     } finally {
       setSaving(false)
@@ -322,9 +337,9 @@ export function TaxCategoryMappingCard() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          {loadFailed ? (
+          {loadError ? (
             <>
-              <p className="text-sm text-danger">Could not load the tax categories.</p>
+              <p className="text-sm text-danger">{loadError}</p>
               <Button variant="outline" onClick={load}>
                 Retry
               </Button>

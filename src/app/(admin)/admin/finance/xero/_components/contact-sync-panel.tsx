@@ -9,6 +9,7 @@ import { buildHrefWithReturnTo } from "@/lib/internal-return-path"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { xeroWriteSentence } from "../../_lib/xero-refusals"
 import { fetchJson, postJson, XERO_ACTION_NETWORK_ERROR, type ActionResponse } from "./api"
 import { SectionCard, type ToggleSection } from "./shared"
 import { xeroSectionId } from "./types"
@@ -21,6 +22,8 @@ import {
 
 import { adminHref } from "@/lib/admin-hubs";
 type ForceSyncType = "CONTACT" | "INVOICE" | "MEMBERSHIP"
+
+const IMPORT_FALLBACK = "Failed to import Xero contact"
 
 export function ContactSyncPanel({
   connected,
@@ -284,7 +287,6 @@ export function ContactSyncPanel({
         throw new Error(XERO_ACTION_NETWORK_ERROR)
       }
       const data = (await response.json().catch(() => ({}))) as ActionResponse & XeroPartialSuccessRecovery & {
-        error?: string
         memberImported?: boolean
         xeroContactLinked?: boolean
         subscriptionRefreshPending?: boolean
@@ -319,7 +321,7 @@ export function ContactSyncPanel({
           )
           return
         }
-        throw new Error(data.error || "Failed to import Xero contact")
+        throw new Error(xeroWriteSentence(response.status, data, IMPORT_FALLBACK))
       }
       setSelectedMember({
         id: data.memberId ?? "",
@@ -335,7 +337,7 @@ export function ContactSyncPanel({
       onMessage(data.warning ? `${data.message ?? "Xero contact imported."} ${data.warning}` : data.message ?? "Xero contact imported.")
       onRefreshDiagnostics()
     } catch (err) {
-      showActionError(err instanceof Error ? err.message : "Failed to import Xero contact")
+      showActionError(err instanceof Error ? err.message : IMPORT_FALLBACK)
     } finally {
       setImportingXeroContactId(null)
     }
