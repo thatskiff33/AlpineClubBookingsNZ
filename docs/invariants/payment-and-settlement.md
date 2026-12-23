@@ -5175,28 +5175,28 @@ One live answer per Stripe dashboard refund. Never by time and amount.
 
 - **A credit note that stops counting, leaving a bank transfer above its
   booking, is put to an officer** (#5561). A kept receipt counts an invoice
-  correction as refunded (`INV-PAY-126`), so voiding or unapplying the note raises
-  the money kept. A cancel refunds at most the price plus the change fee
-  (`cancelRefundableBaseCents`) and keeps the rest.
-- **It moves nothing**: the app cannot tell whether the member paid the excess.
+  correction as refunded (`INV-PAY-126`), so voiding or unapplying the note
+  raises the money kept, and a cancel keeps any above the price and change fee.
+- **It moves nothing**: the app cannot tell if the member paid the excess.
 - **What is asked about** (`recordUncountedNoteExcess`): on a live booking, what
   the payment keeps beyond the amount owed (`INV-PAY-119`) and any open
   hand-back. Off that amount come an extra payment still asked for and what a
-  supplementary invoice bills, sent or not, paid or not: neither is on this
-  receipt. An edit with an extra payment of its own is counted by that alone.
-  Never more than this change uncovered; once cancelled, all of it.
+  supplementary invoice bills, sent or paid or not: neither is on this receipt;
+  an edit with its own extra payment is counted by it alone. Never more than
+  this change uncovered; once cancelled, all of that.
 - **The ask** is `INV-PAY-125`'s marker and unmuteable alert under a second
-  registered reason, written in the transaction that lowers the total, after its
-  claim, under its `Payment` row (`INV-LOCK-001`). The inbound cron sends it.
+  reason, written with the lowered total, after its claim, under its `Payment`
+  row (`INV-LOCK-001`). The inbound cron sends it.
 - **Not asked:** a sync of the payment's own refund or account-credit note
   (`INV-ADDPAY-042` follows its void up), a payment with no proof of capture
-  (`INV-PAY-126` alerts), an organiser-settled joiner. After a cancel the
-  bank-transfer floor (`INV-ADDPAY-021`) usually holds the total and alerts.
-- **Limits.** A ledger recount (`reconcilePaymentAggregates`), such as a card
-  ask's, drops a counted correction whose note is still live; until a note
-  recount, a cancel reads more money kept and a void asks nothing (ALP-1068).
-  One invoice billing several edits counts only the edit it is linked to; a
-  request folded into another edit's may count twice.
+  (`INV-PAY-126` alerts), an organiser-settled joiner. After a cancel,
+  `INV-ADDPAY-021`'s floor usually alerts.
+- **Limits.** A ledger recount (`reconcilePaymentAggregates`), as for a card
+  ask, drops a counted correction whose note is live; until a note recount, a
+  cancel reads more kept and a void asks nothing (ALP-1068). A card request
+  waiting in its recovery reads as paid. The figure can be low or high where one
+  invoice bills several edits (ALP-1070), and high where requests were folded,
+  or the primary invoice or a switch to bank transfer took in the rise.
 - Pinned by `uncounted-note-excess.test.ts`,
   `retire-unlisted-credit-note-allocations.test.ts`,
   `xero-credit-note-repairs.test.ts`, `cash-settlement-alert-retry.test.ts` and
