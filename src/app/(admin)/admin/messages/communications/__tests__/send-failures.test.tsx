@@ -11,7 +11,7 @@
 
 import { cleanup, fireEvent, render, screen, within } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { itShowsEveryRefusal } from "@/lib/__tests__/support/failed-write-cases";
+import { itShowsEveryRefusal, itWordsA403Save } from "@/lib/__tests__/support/failed-write-cases";
 
 vi.mock("next-auth/react", () => ({
   useSession: () => ({
@@ -82,6 +82,15 @@ describe("sending a bulk message", () => {
 
   itShowsEveryRefusal({
     fallback: "Failed to send. Please try again.",
+    submit: async (answer) => {
+      installFetch(answer);
+      await sendAMessage();
+    },
+  });
+
+  // A refused send reads as every admin write does (#5347): a worded 403 keeps
+  // its sentence, a bare 403 shows the shared reason, never "Forbidden".
+  itWordsA403Save({
     submit: async (answer) => {
       installFetch(answer);
       await sendAMessage();

@@ -5,13 +5,21 @@ import { fireEvent, render, screen } from "@/lib/__tests__/support/club-time-ren
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HelpWidgetProvider } from "@/components/help-widget/help-widget-context";
-import { itShowsEveryRefusal } from "@/lib/__tests__/support/failed-write-cases";
+import {
+  itKeepsAWordedForbiddenLoad,
+  itShowsEveryRefusal,
+  itWordsA403Save,
+  itWordsABareForbiddenLoad,
+} from "@/lib/__tests__/support/failed-write-cases";
 import PaymentsPage from "@/app/(admin)/admin/finance/payments/page";
 
 /*
-  Generate Invoice on the payments board reads a refusal through
-  `apiErrorMessageFromResponse` (ALP-589): an HTML error page from the proxy
-  shows the screen's own sentence, never "Unexpected token < in JSON".
+  Generate Invoice on the payments board and the payments list read a refusal
+  through the shared readers (ALP-589, #5347): an HTML error page from the proxy
+  shows the screen's own sentence, never "Unexpected token < in JSON", a worded
+  403 keeps its sentence, and a bare 403 shows the shared save reason (the write
+  needs Finance edit) or the list's own "cannot view" sentence (Finance view),
+  never the raw word "Forbidden".
 */
 
 // One instance each: the page's queries depend on both, so a fresh one per
@@ -105,6 +113,19 @@ async function generateInvoice(answer: () => Response | Promise<Response>) {
   fireEvent.click(await screen.findByRole("button", { name: /Generate Invoice/ }));
 }
 
+async function loadList(answer: () => Response | Promise<Response>) {
+  vi.stubGlobal("fetch", vi.fn(async () => answer()));
+  render(
+    <HelpWidgetProvider>
+      <PaymentsPage />
+    </HelpWidgetProvider>,
+  );
+  await screen.findByTestId("payments-load-error");
+}
+
+const PAYMENTS_VIEW_FORBIDDEN =
+  "Your admin role cannot view payments. Finance view access is required. Refresh the page to see the latest permissions.";
+
 beforeEach(() => {
   vi.unstubAllGlobals();
 });
@@ -115,6 +136,7 @@ afterEach(() => {
 
 describe("payments: Generate Invoice refused", () => {
   itShowsEveryRefusal({ submit: generateInvoice, fallback: "Failed to generate invoice" });
+  itWordsA403Save({ submit: generateInvoice });
 
   it("links the new invoice on success", async () => {
     await generateInvoice(() =>
@@ -123,4 +145,9 @@ describe("payments: Generate Invoice refused", () => {
 
     expect(await screen.findByText("INV-0042")).toBeInTheDocument();
   });
+});
+
+describe("payments: the list read refused", () => {
+  itWordsABareForbiddenLoad({ submit: loadList, viewForbidden: PAYMENTS_VIEW_FORBIDDEN });
+  itKeepsAWordedForbiddenLoad({ submit: loadList });
 });

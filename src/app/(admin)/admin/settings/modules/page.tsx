@@ -10,22 +10,31 @@ import { useActionAttention } from "@/hooks/use-scroll-to-feedback";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import { getAdminPage } from "@/lib/admin-hubs";
 import {
-  ADMIN_FORBIDDEN_SAVE_REASON,
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
 import {
   ApiRefusalError,
-  apiErrorMessageFromBody,
   refusalMessageOr,
   readApiObjectOrEmpty,
 } from "@/lib/api-error-message";
+import {
+  loadRefusalFromBody,
+  saveErrorMessage,
+  saveRefusalFromBody,
+} from "@/hooks/use-section-edit-state";
 import { ModulesInfoNote } from "./_components/modules-info-note";
 import { ModuleCard, type ModuleStatus } from "./_components/module-card";
 import {
   AI_DIAGNOSTICS_DISCLOSURE,
   AI_DIAGNOSTICS_DISCLOSURE_VERSION,
 } from "@/lib/ai-diagnostics-disclosure";
+
+const LOAD_FALLBACK = "Failed to load modules";
+const SAVE_FALLBACK = "Failed to save modules";
+// The route's GET needs `support:view` (#5347).
+const VIEW_FORBIDDEN =
+  "Your admin role cannot view the module settings. Support view access is required. Refresh the page to see the latest permissions.";
 
 interface ModulesResponse {
   settings: ModuleSettingsValues;
@@ -99,17 +108,18 @@ export default function AdminModulesPage() {
         credentials: "same-origin",
       });
       const body = (await readApiObjectOrEmpty(response)) as ModulesResponse | { error?: string };
-      if (!response.ok || !("settings" in body) || !("modules" in body)) {
-        throw new ApiRefusalError(apiErrorMessageFromBody(body, "Failed to load modules"));
+      if (!response.ok) {
+        throw loadRefusalFromBody(response.status, body, LOAD_FALLBACK, VIEW_FORBIDDEN);
+      }
+      if (!("settings" in body) || !("modules" in body)) {
+        throw new ApiRefusalError(LOAD_FALLBACK);
       }
       setPayload(body);
       setDraft(cloneSettings(body.settings));
       setAiDiagnosticsAcknowledged(false);
       return true;
     } catch (loadError) {
-      setError(
-        refusalMessageOr(loadError, "Failed to load modules"),
-      );
+      setError(refusalMessageOr(loadError, LOAD_FALLBACK));
       return false;
     } finally {
       setLoading(false);
@@ -194,12 +204,10 @@ export default function AdminModulesPage() {
             : { settings: draft },
         ),
       });
-      if (response.status === 403) {
-        throw new ApiRefusalError(ADMIN_FORBIDDEN_SAVE_REASON);
-      }
       const body = (await readApiObjectOrEmpty(response)) as ModulesResponse | { error?: string };
-      if (!response.ok || !("settings" in body) || !("modules" in body)) {
-        throw new ApiRefusalError(apiErrorMessageFromBody(body, "Failed to save modules"));
+      if (!response.ok) throw saveRefusalFromBody(response.status, body, SAVE_FALLBACK);
+      if (!("settings" in body) || !("modules" in body)) {
+        throw new ApiRefusalError(SAVE_FALLBACK);
       }
       setPayload(body);
       setDraft(cloneSettings(body.settings));
@@ -207,9 +215,7 @@ export default function AdminModulesPage() {
       setSavedMessage("Module settings saved.");
       router.refresh();
     } catch (saveError) {
-      setError(
-        refusalMessageOr(saveError, "Failed to save modules"),
-      );
+      setError(saveErrorMessage(saveError, SAVE_FALLBACK));
     } finally {
       setSaving(false);
     }

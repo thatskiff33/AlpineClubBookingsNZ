@@ -223,6 +223,15 @@ export async function noteMayCover(
 const toSeconds = (at: Date) => Math.floor(at.getTime() / 1000);
 
 /**
+ * #4159: the correction refuses (`"account-credit"`) while the booking issued
+ * any account credit. Pure, so the #3879 measurement asks it of a second
+ * disposition figure without a second copy of the test.
+ */
+export function capacityRaceRefusesForAccountCredit(accountCreditDispositionCents: number): boolean {
+  return accountCreditDispositionCents > 0;
+}
+
+/**
  * The race's own charge, ready to take `amountCents` - corrected first where
  * it holds too little and every condition holds. Throws the refusal, naming
  * the blocker, otherwise.
@@ -272,7 +281,7 @@ export async function capacityRaceChargeForHandBack(
 
   const ledgerStart = await refundLedgerStartSeconds(store);
   if (predatesRefundLedger(toSeconds(charge.createdAt), ledgerStart, "pre-ledger")) throw refuse("charge-before-ledger");
-  if ((await accountCreditDispositionCents(store, task.bookingId)) > 0) throw refuse("account-credit");
+  if (capacityRaceRefusesForAccountCredit(await accountCreditDispositionCents(store, task.bookingId))) throw refuse("account-credit");
   const otherTasks = await store.manualRefundTask.count({
     where: { id: { not: task.id }, OR: [{ bookingId: task.bookingId }, { paymentId: task.paymentId }] },
   });

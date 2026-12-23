@@ -14,7 +14,10 @@ import {
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
+import { fullAdminSaveRefusalSentence } from "@/hooks/use-section-edit-state";
+import { readApiErrorBody } from "@/lib/api-error-message";
 import {
+  ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE,
   ADMIN_FULL_ADMIN_ONLY_ACTION_REASON,
   useFullAdminEditAccess,
 } from "@/hooks/use-admin-area-edit-access";
@@ -99,6 +102,9 @@ import {
  * the sentence `clubFormatXeroBaseCurrencyMismatch`, the ones the Xero setup
  * wizard and the setup-readiness list use. A warning only: nothing is blocked.
  */
+
+const SAVE_FALLBACK = "Could not save the club's currency and locale.";
+
 
 type ClubFormatFieldSource =
   | "persisted"
@@ -405,26 +411,22 @@ export function ClubFormatPanel({
           currencyChangeConfirmed: currencyChanges && currencyAcknowledged,
         }),
       });
-      const payload = (await response.json().catch(() => null)) as
-        | { state?: ClubFormatState; error?: string }
-        | null;
-      if (response.status === 403) {
-        /*
-          The defence-in-depth case behind the gating above: a tab opened while
-          this admin was a Full Admin, whose Full Admin was removed since. The
-          route's own "Forbidden" says nothing useful, so the shared notice
-          below carries the Full-Admin reason rather than its area-level default.
-        */
-        setForbiddenSave(true);
+      const payload = await readApiErrorBody(response);
+      if (!response.ok) {
+        // `null`: a bare 403, which the Full-Admin notice below words (a tab
+        // opened while this admin was a Full Admin, whose Full Admin was
+        // removed since).
+        const message = fullAdminSaveRefusalSentence(response.status, payload, SAVE_FALLBACK);
+        if (message === null) setForbiddenSave(true);
+        else setError(message);
         return;
       }
-      if (!response.ok || !payload?.state) {
-        setError(
-          payload?.error ?? "Could not save the club's currency and locale.",
-        );
+      const saved = (payload as { state?: ClubFormatState } | null)?.state;
+      if (!saved) {
+        setError(SAVE_FALLBACK);
         return;
       }
-      setState(payload.state);
+      setState(saved);
       cancelEditing();
       /*
         #3633 review: the club's currency also reaches the browser through
@@ -436,7 +438,7 @@ export function ClubFormatPanel({
       */
       router.refresh();
     } catch {
-      setError("Could not save the club's currency and locale.");
+      setError(SAVE_FALLBACK);
     } finally {
       setSaving(false);
     }
@@ -637,8 +639,7 @@ export function ClubFormatPanel({
                 instead — the same reason the two buttons carry.
               */
               <AdminForbiddenSaveNotice>
-                {`Nothing was saved. ${ADMIN_FULL_ADMIN_ONLY_ACTION_REASON} ` +
-                  "Refresh the page to see the latest permissions."}
+                {ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE}
               </AdminForbiddenSaveNotice>
             ) : null}
 

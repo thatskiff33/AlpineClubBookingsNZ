@@ -11,7 +11,9 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { FieldHint, describedByFieldHint, useFieldHint } from "@/components/ui/field-hint";
 import { FocusedActionError } from "@/components/focused-action-error";
-import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
+import { refusedWrite } from "@/hooks/refused-write";
+import { loadRefusalFromResponse } from "@/hooks/use-section-edit-state";
+import { HUT_FEES_VIEW_FORBIDDEN } from "./hut-fees-refusals";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
@@ -174,7 +176,8 @@ export function HutFeesSection({ canEdit }: { canEdit: boolean }) {
   // operator on the shared /admin/fees console gets a 403 here. Surface that as
   // a friendly read-only notice instead of a raw fetch-failed error (E7 review,
   // Lens-A F1). The read API area is intentionally left unchanged.
-  const [forbidden, setForbidden] = useState(false);
+  const [forbiddenNotice, setForbiddenNotice] = useState<string | null>(null);
+  const forbidden = forbiddenNotice !== null;
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const sectionRef = useRef<HTMLDivElement>(null);
@@ -329,13 +332,15 @@ export function HutFeesSection({ canEdit }: { canEdit: boolean }) {
         { signal },
       );
       if (res.status === 403) {
-        setForbidden(true);
+        const refusal = await loadRefusalFromResponse(res, "Failed to fetch seasons", HUT_FEES_VIEW_FORBIDDEN);
+        if (signal?.aborted) return; // the body read swallows an abort
+        setForbiddenNotice(refusal.message);
         setError("");
         return;
       }
       if (!res.ok) throw new Error("Failed to fetch seasons");
       const data = await res.json();
-      setForbidden(false);
+      setForbiddenNotice(null);
       setSeasons(data);
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return;
@@ -600,7 +605,7 @@ export function HutFeesSection({ canEdit }: { canEdit: boolean }) {
       });
 
       if (!res.ok) {
-        raiseError(await apiErrorMessageFromResponse(res, fallback));
+        raiseError((await refusedWrite(res, fallback)).message);
         return;
       }
 
@@ -624,7 +629,7 @@ export function HutFeesSection({ canEdit }: { canEdit: boolean }) {
     try {
       const res = await fetch(`/api/admin/seasons/${season.id}`, { method: "DELETE" });
       if (!res.ok) {
-        raiseError(await apiErrorMessageFromResponse(res, fallback));
+        raiseError((await refusedWrite(res, fallback)).message);
         return;
       }
       if (activeScopeRef.current !== requestedScope) return;
@@ -648,7 +653,7 @@ export function HutFeesSection({ canEdit }: { canEdit: boolean }) {
         body: JSON.stringify({ active: !season.active }),
       });
       if (!res.ok) {
-        raiseError(await apiErrorMessageFromResponse(res, fallback));
+        raiseError((await refusedWrite(res, fallback)).message);
         return;
       }
       if (activeScopeRef.current !== requestedScope) return;
@@ -920,12 +925,7 @@ export function HutFeesSection({ canEdit }: { canEdit: boolean }) {
       <CardContent>
         {!forbidden && viewOnlyBanner}
         <div className="space-y-6">
-        {forbidden && (
-          <AdminViewOnlyNotice canEdit={false}>
-            You don&apos;t have permission to view this section. Hut fees are managed by
-            bookings admins; ask a bookings admin if you need to see nightly rates.
-          </AdminViewOnlyNotice>
-        )}
+        {forbidden && <AdminViewOnlyNotice canEdit={false}>{forbiddenNotice}</AdminViewOnlyNotice>}
 
         {/* #2701: say the lodge list failed, above the lodge-scoped rates it
             silently replaced with the default lodge's. Skipped in the

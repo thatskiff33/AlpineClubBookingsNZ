@@ -76,7 +76,7 @@ describe("Age tier settings: a refused load says why", () => {
 
   it("does not show the built-in defaults as the club's tiers after a refused read", async () => {
     await loadTiers(() => Response.json({ error: "Forbidden" }, { status: 403 }));
-    expect(await screen.findByText("Forbidden")).toBeInTheDocument();
+    expect(await screen.findByText(/Your admin role cannot view the age tier settings/)).toBeInTheDocument();
     expect(screen.queryByDisplayValue(DEFAULT_INFANT_LABEL)).not.toBeInTheDocument();
     expect(screen.queryByText(DEFAULT_INFANT_LABEL)).not.toBeInTheDocument();
   });

@@ -120,7 +120,8 @@ function xeroContext(overrides: Partial<XeroWizardContext> = {}): XeroWizardCont
 function failingWrite(message: string) {
   return {
     ok: false,
-    status: 500,
+    // A refusal with a sentence is a 4xx: a 5xx shows the step's own message (#5347).
+    status: 422,
     json: async () => ({ error: message }),
   };
 }

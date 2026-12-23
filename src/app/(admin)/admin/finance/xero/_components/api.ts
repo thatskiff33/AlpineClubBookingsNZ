@@ -1,6 +1,7 @@
 "use client"
 
-import { apiErrorMessageFromBody } from "@/lib/api-error-message"
+import { XERO_VIEW_FORBIDDEN } from "../../_lib/finance-refusals"
+import { xeroLoadSentence, xeroWriteSentence } from "../../_lib/xero-refusals"
 
 type ErrorBody = {
   error?: string
@@ -23,14 +24,30 @@ async function readOptionalJson<T>(res: Response, fallback: T): Promise<T> {
   }
 }
 
+// What a bare 403 on a read says (#5347). Every `/api/admin/xero` read is
+// Finance view; the few other reads these panels make (members, bookings,
+// membership types, age tiers) each name their own area's access, so they say
+// no more than that the role cannot view it.
+const OTHER_VIEW_FORBIDDEN = "Your admin role cannot view this. Refresh the page to see the latest permissions."
+
 // The Xero routes are the one admin surface whose refusals sometimes carry a
 // `message` key rather than `error`. That second key is read here, once, and
 // only as the fallback the shared rule is handed: a blank or non-text `error`
 // then lands on `message`, and a blank or non-text `message` on the caller's
 // own sentence — never on an empty alert or "[object Object]" (#3445).
-function errorMessageOf(data: ErrorBody | null, fallback: string): string {
+function fallbackOf(data: ErrorBody | null, fallback: string): string {
   const message = typeof data?.message === "string" ? data.message.trim() : ""
-  return apiErrorMessageFromBody(data, message === "" ? fallback : message)
+  return message === "" ? fallback : message
+}
+
+/**
+ * A refused request as the sentence the panel shows (#5347): the shared reading
+ * of `xero-refusals.ts`, a read's bare 403 naming the access its route needs.
+ */
+function refusalSentence(url: string, method: string | undefined, status: number, data: ErrorBody | null, fallback: string): string {
+  const own = fallbackOf(data, fallback)
+  if ((method ?? "GET").toUpperCase() !== "GET") return xeroWriteSentence(status, data, own)
+  return xeroLoadSentence(status, data, own, url.startsWith("/api/admin/xero") ? XERO_VIEW_FORBIDDEN : OTHER_VIEW_FORBIDDEN)
 }
 
 /**
@@ -56,7 +73,7 @@ export async function fetchJson<T>(url: string, options?: RequestInit, fallbackM
   }
   if (!res.ok) {
     const data = await readOptionalJson<ErrorBody | null>(res, null)
-    throw new XeroRequestError(errorMessageOf(data, fallbackMessage), res.status, data)
+    throw new XeroRequestError(refusalSentence(url, options?.method, res.status, data, fallbackMessage), res.status, data)
   }
   return readJson<T>(res)
 }

@@ -75,7 +75,7 @@ describe("/admin/rules/age-tier-settings heading outline (#5216)", () => {
   it("failed to load", async () => {
     serve(() => Response.json({ error: "Forbidden" }, { status: 403 }));
     render(<AgeTierSettingsPage />);
-    await screen.findByText("Forbidden");
+    await screen.findByText(/Your admin role cannot view the age tier settings/);
     await expectBothCards();
     expectSoundOutline(H1);
   });

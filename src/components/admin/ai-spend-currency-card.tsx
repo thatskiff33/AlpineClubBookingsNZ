@@ -21,6 +21,7 @@ import {
 } from "@/lib/ai-spend-currency";
 import { requireInstant } from "@/lib/club-time";
 import {
+  loadRefusalFromResponse,
   saveErrorMessage,
   saveRefusalFromResponse,
 } from "@/hooks/use-section-edit-state";
@@ -53,6 +54,10 @@ import {
 
 const RATE_URL = "/api/admin/ai-spend-currency";
 const SAVE_FALLBACK = "The rate could not be saved. Try again shortly.";
+const UNAVAILABLE = "The currency setting could not be read just now. Try again shortly.";
+/** Support view access is what the GET needs, so that is who this names. */
+const DENIED =
+  "The currency setting is not shown to your admin role. Someone with support access can see and change it.";
 
 type RateResponse = {
   clubCurrency: string;
@@ -66,8 +71,8 @@ type RateResponse = {
 
 type RateState =
   | { kind: "loading" }
-  | { kind: "not_permitted" }
-  | { kind: "unavailable" }
+  | { kind: "not_permitted"; message: string }
+  | { kind: "unavailable"; message: string }
   | { kind: "loaded"; data: RateResponse };
 
 export function AiSpendCurrencyCard() {
@@ -86,17 +91,25 @@ export function AiSpendCurrencyCard() {
   const load = useCallback(async () => {
     try {
       const response = await fetch(RATE_URL, { cache: "no-store" });
-      if (response.status === 401 || response.status === 403) {
-        setState({ kind: "not_permitted" });
+      if (response.status === 401) {
+        setState({ kind: "not_permitted", message: DENIED });
+        return;
+      }
+      if (response.status === 403) {
+        // A worded 403 keeps its sentence, a bare one gets DENIED.
+        const refusal = await loadRefusalFromResponse(response, UNAVAILABLE, DENIED);
+        setState({ kind: "not_permitted", message: refusal.message });
         return;
       }
       if (!response.ok) {
-        setState({ kind: "unavailable" });
+        // A 4xx shows the route's sentence; a 5xx or an unreadable reply the card's own.
+        const refusal = await loadRefusalFromResponse(response, UNAVAILABLE, DENIED);
+        setState({ kind: "unavailable", message: refusal.message });
         return;
       }
       setState({ kind: "loaded", data: (await response.json()) as RateResponse });
     } catch {
-      setState({ kind: "unavailable" });
+      setState({ kind: "unavailable", message: UNAVAILABLE });
     }
   }, []);
 
@@ -127,8 +140,7 @@ export function AiSpendCurrencyCard() {
       <div>
         {banner}
         <p className="text-sm text-muted-foreground" data-testid="spend-currency-denied">
-          The currency setting is not shown to your admin role. Someone with
-          support access can see and change it.
+          {state.message}
         </p>
       </div>
     );
@@ -142,7 +154,7 @@ export function AiSpendCurrencyCard() {
           className="text-sm text-muted-foreground"
           data-testid="spend-currency-unavailable"
         >
-          The currency setting could not be read just now. Try again shortly.
+          {state.message}
         </p>
       </div>
     );

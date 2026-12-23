@@ -117,7 +117,7 @@ describe("refund and credit review queue", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string, init?: RequestInit) => {
-        if (init?.method === "PATCH") return failing("Credit already reviewed.");
+        if (init?.method === "PATCH") return failing("Credit already reviewed.", 409);
         if (url.startsWith("/api/admin/credit-approvals")) return ok([CREDIT]);
         return ok([]);
       }),
@@ -299,8 +299,8 @@ describe("mountain conditions", () => {
       "fetch",
       vi.fn(async (_url: string, init?: RequestInit) =>
         init?.method === "POST"
-          ? failing("Upstream unreachable.", 502)
-          : failing("Conditions unavailable."),
+          ? failing("Upstream unreachable.", 409)
+          : failing("Conditions unavailable.", 404),
       ),
     );
     render(<MountainConditionsPanel />);

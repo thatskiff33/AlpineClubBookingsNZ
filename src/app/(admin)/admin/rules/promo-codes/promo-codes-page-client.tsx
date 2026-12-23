@@ -11,11 +11,9 @@ import {
 } from "@/components/ui/card";
 import { FieldHint, useFieldHint } from "@/components/ui/field-hint";
 import { FocusedActionError } from "@/components/focused-action-error";
-import {
-  ApiRefusalError,
-  apiErrorMessageFromResponse,
-  refusalMessageOr,
-} from "@/lib/api-error-message";
+import { ApiRefusalError, refusalMessageOr } from "@/lib/api-error-message";
+import { refusedWrite } from "@/hooks/refused-write";
+import { xeroReferenceDenial } from "./xero-reference-denial";
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/ui/money-input";
 import { Label } from "@/components/ui/label";
@@ -33,7 +31,6 @@ import { formatCents, formatCentsPlain } from "@/lib/utils";
 import { useLodgeOptions } from "@/components/lodge-select";
 import { LodgeScopeStatusNotice } from "@/components/admin/lodge-options-status";
 import {
-  ADMIN_FORBIDDEN_SAVE_REASON,
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
@@ -356,13 +353,12 @@ export function PromoCodesPageClient({
       // `src/lib/session-guards.ts`). Neither cause is "Xero is not connected",
       // and a promo code is perfectly usable with its account code typed by
       // hand, so the amber banner would be both wrong and in the way.
-      const denied = (status: number) =>
-        status === 401 || status === 403 || status === 404;
-
-      if (denied(accountsRes.status) || denied(itemsRes.status)) {
+      const denial = await xeroReferenceDenial(accountsRes, itemsRes);
+      if (denial !== null) {
         if (process.env.NODE_ENV !== "production") {
           console.warn(
             "PromoCodesPage: Xero reference fetch denied or unavailable; using manual entry (module off, revoked session, or matrix/enforcement drift?)",
+            denial,
           );
         }
         return;
@@ -659,12 +655,8 @@ export function PromoCodesPageClient({
         body: JSON.stringify(payload),
       });
 
-      if (res.status === 403) {
-        raiseError(ADMIN_FORBIDDEN_SAVE_REASON);
-        return;
-      }
       if (!res.ok) {
-        raiseError(await apiErrorMessageFromResponse(res, fallback));
+        raiseError((await refusedWrite(res, fallback)).message);
         return;
       }
 
@@ -694,12 +686,8 @@ export function PromoCodesPageClient({
       const res = await fetch(`/api/admin/promo-codes/${promo.id}`, {
         method: "DELETE",
       });
-      if (res.status === 403) {
-        setError(ADMIN_FORBIDDEN_SAVE_REASON);
-        return;
-      }
       if (!res.ok) {
-        setError(await apiErrorMessageFromResponse(res, fallback));
+        setError((await refusedWrite(res, fallback)).message);
         return;
       }
       fetchPromoCodes();
@@ -716,12 +704,8 @@ export function PromoCodesPageClient({
       const res = await fetch(`/api/admin/promo-codes/${id}`, {
         method: "PATCH",
       });
-      if (res.status === 403) {
-        setError(ADMIN_FORBIDDEN_SAVE_REASON);
-        return;
-      }
       if (!res.ok) {
-        setError(await apiErrorMessageFromResponse(res, fallback));
+        setError((await refusedWrite(res, fallback)).message);
         return;
       }
       fetchPromoCodes();
@@ -740,12 +724,8 @@ export function PromoCodesPageClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ active: !promo.active }),
       });
-      if (res.status === 403) {
-        setError(ADMIN_FORBIDDEN_SAVE_REASON);
-        return;
-      }
       if (!res.ok) {
-        setError(await apiErrorMessageFromResponse(res, fallback));
+        setError((await refusedWrite(res, fallback)).message);
         return;
       }
       fetchPromoCodes();

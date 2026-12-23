@@ -12,9 +12,12 @@ import {
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action"
 import {
+  ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE,
   ADMIN_FULL_ADMIN_ONLY_ACTION_REASON,
   useFullAdminEditAccess,
 } from "@/hooks/use-admin-area-edit-access"
+import { fullAdminSaveRefusalSentence } from "@/hooks/use-section-edit-state"
+import { readApiErrorBody } from "@/lib/api-error-message"
 import { GST_ACCOUNTING_BASIS_LABELS, GST_RETURN_FREQUENCY_LABELS } from "@/lib/gst-return-record"
 import { formatBasisPoints } from "@/lib/xero-tax-rate-options"
 
@@ -60,6 +63,8 @@ import {
  * new period the one it would follow; the writer refuses the same "unchanged"
  * save, so a caller that skips this card gets the same answer.
  */
+
+const SAVE_FALLBACK = "Could not save the club's GST history."
 
 const STATUS_LABEL: Record<ClubTaxPeriodView["status"], string> = {
   past: "Ended",
@@ -152,19 +157,23 @@ export function ClubTaxCard() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ ...body, confirmed: true }),
       })
-      const payload = (await response.json().catch(() => null)) as { state?: ClubTaxStateView; error?: string } | null
-      if (response.status === 403) {
-        setForbiddenSave(true)
+      const payload = await readApiErrorBody(response)
+      if (!response.ok) {
+        // `null`: a bare 403, which the Full-Admin notice below words (writes here need Full Admin).
+        const message = fullAdminSaveRefusalSentence(response.status, payload, SAVE_FALLBACK)
+        if (message === null) setForbiddenSave(true)
+        else setError(message)
         return false
       }
-      if (!response.ok || !payload?.state) {
-        setError(payload?.error ?? "Could not save the club's GST history.")
+      const saved = (payload as { state?: ClubTaxStateView } | null)?.state
+      if (!saved) {
+        setError(SAVE_FALLBACK)
         return false
       }
-      setState(payload.state)
+      setState(saved)
       return true
     } catch {
-      setError("Could not save the club's GST history.")
+      setError(SAVE_FALLBACK)
       return false
     } finally {
       setSaving(false)
@@ -190,9 +199,7 @@ export function ClubTaxCard() {
   }
 
   const forbiddenNotice = forbiddenSave ? (
-    <AdminForbiddenSaveNotice>
-      {`Nothing was saved. ${ADMIN_FULL_ADMIN_ONLY_ACTION_REASON} Refresh the page to see the latest permissions.`}
-    </AdminForbiddenSaveNotice>
+    <AdminForbiddenSaveNotice>{ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE}</AdminForbiddenSaveNotice>
   ) : null
 
   return (

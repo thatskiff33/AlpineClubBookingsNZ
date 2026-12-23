@@ -22,6 +22,8 @@ import { ADMIN_FULL_ADMIN_ONLY_ACTION_REASON } from "@/hooks/use-admin-area-edit
 import { useClubIdentity } from "@/components/club-identity-provider";
 import { FocusedActionError } from "@/components/focused-action-error";
 import { useActionFailure } from "@/hooks/use-action-failure";
+import { fullAdminWriteRefusal } from "@/hooks/refused-write";
+import { refusalMessageOr } from "@/lib/api-error-message";
 import { MappingsPanel } from "../_components/mappings-panel";
 import { TaxCategoryMappingCard } from "../_components/tax-category-mapping-card";
 import { SetupPanels } from "../_components/setup-panels";
@@ -116,12 +118,7 @@ export function WebhooksStep({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ provider: "xero", key: "webhook_key", value }),
       });
-      if (!res.ok) {
-        const data = (await res.json().catch(() => null)) as {
-          error?: string;
-        } | null;
-        throw new Error(data?.error || "Failed to save the webhook key.");
-      }
+      if (!res.ok) throw await fullAdminWriteRefusal(res, "Failed to save the webhook key.");
       setWebhookKey("");
       setNotice(
         "Webhook key saved. Click Verify below first, then in Xero use Send ‘intent to receive’ (or save the webhook there if it’s new) so its ping arrives while this page is waiting.",
@@ -130,9 +127,7 @@ export function WebhooksStep({
       // A key save/replace re-arms verification — refresh any mounted badge.
       window.dispatchEvent(new Event(XERO_WEBHOOK_STATE_CHANGED_EVENT));
     } catch (saveError) {
-      failAction(
-        saveError instanceof Error ? saveError.message : "Failed to save.",
-      );
+      failAction(refusalMessageOr(saveError, "Failed to save."));
     } finally {
       setSaving(false);
     }

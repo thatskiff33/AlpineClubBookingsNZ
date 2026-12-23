@@ -16,7 +16,10 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { FocusedActionError } from "@/components/focused-action-error";
-import { apiRefusalFromResponse, refusalMessageOr } from "@/lib/api-error-message";
+import { refusalMessageOr } from "@/lib/api-error-message";
+import { refusalError, refusedWrite } from "@/hooks/refused-write";
+import { loadRefusalFromResponse } from "@/hooks/use-section-edit-state";
+import { EXPORT_VIEW_FORBIDDEN_REASON, LOAD_VIEW_FORBIDDEN_REASON } from "./mountain-conditions-refusals";
 import {
   Card,
   CardContent,
@@ -132,7 +135,7 @@ function prettyJson(value: WhakapapaCurlData) {
 export function MountainConditionsPanel() {
   const clubTime = useClubTime();
   const canEdit = useAdminAreaEditAccess("content");
-  const [forbidden, setForbidden] = useState(false);
+  const [forbidden, setForbidden] = useState<string | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const [rawJson, setRawJson] = useState("");
   const [record, setRecord] = useState<AdminMountainConditionsRecord | null>(
@@ -172,7 +175,7 @@ export function MountainConditionsPanel() {
     try {
       const response = await fetch("/api/admin/mountain-conditions");
       if (!response.ok) {
-        throw await apiRefusalFromResponse(response, LOAD_FALLBACK);
+        throw await loadRefusalFromResponse(response, LOAD_FALLBACK, LOAD_VIEW_FORBIDDEN_REASON);
       }
       const body = (await response.json()) as ApiResponse;
 
@@ -213,7 +216,7 @@ export function MountainConditionsPanel() {
   async function saveRecord() {
     setSaving(true);
     clearMessages();
-    setForbidden(false);
+    setForbidden(null);
     try {
       const response = await fetch("/api/admin/mountain-conditions", {
         method: "PUT",
@@ -221,8 +224,7 @@ export function MountainConditionsPanel() {
         body: JSON.stringify({ rawJson }),
       });
       if (!response.ok) {
-        if (response.status === 403) setForbidden(true);
-        throw await apiRefusalFromResponse(response, SAVE_FALLBACK);
+        throw refusalError(await refusedWrite(response, SAVE_FALLBACK), setForbidden);
       }
       const body = (await response.json()) as ApiResponse;
 
@@ -246,14 +248,13 @@ export function MountainConditionsPanel() {
   async function refreshFromUpstream() {
     setRefreshing(true);
     clearMessages();
-    setForbidden(false);
+    setForbidden(null);
     try {
       const response = await fetch("/api/admin/mountain-conditions", {
         method: "POST",
       });
       if (!response.ok) {
-        if (response.status === 403) setForbidden(true);
-        throw await apiRefusalFromResponse(response, REFRESH_FALLBACK);
+        throw refusalError(await refusedWrite(response, REFRESH_FALLBACK), setForbidden);
       }
       const body = (await response.json()) as ApiResponse;
 
@@ -277,7 +278,7 @@ export function MountainConditionsPanel() {
   async function saveVisibility() {
     setSavingVisibility(true);
     clearMessages();
-    setForbidden(false);
+    setForbidden(null);
     try {
       const response = await fetch("/api/admin/mountain-conditions", {
         method: "PATCH",
@@ -285,8 +286,7 @@ export function MountainConditionsPanel() {
         body: JSON.stringify({ visibility }),
       });
       if (!response.ok) {
-        if (response.status === 403) setForbidden(true);
-        throw await apiRefusalFromResponse(response, VISIBILITY_FALLBACK);
+        throw refusalError(await refusedWrite(response, VISIBILITY_FALLBACK), setForbidden);
       }
       const body = (await response.json()) as ApiResponse;
 
@@ -326,7 +326,7 @@ export function MountainConditionsPanel() {
       // reflects what is stored, not any unsaved edits in the form.
       const response = await fetch("/api/admin/mountain-conditions");
       if (!response.ok) {
-        throw await apiRefusalFromResponse(response, EXPORT_FALLBACK);
+        throw await loadRefusalFromResponse(response, EXPORT_FALLBACK, EXPORT_VIEW_FORBIDDEN_REASON);
       }
       const body = (await response.json()) as ApiResponse;
 
@@ -365,7 +365,7 @@ export function MountainConditionsPanel() {
   async function importConfigFromFile(file: File) {
     setImportingConfig(true);
     clearMessages();
-    setForbidden(false);
+    setForbidden(null);
     try {
       const parsed = JSON.parse(await file.text());
 
@@ -433,8 +433,7 @@ export function MountainConditionsPanel() {
       body: JSON.stringify({ config }),
     });
     if (!response.ok) {
-      if (response.status === 403) setForbidden(true);
-      throw await apiRefusalFromResponse(response, CONFIG_FALLBACK);
+      throw refusalError(await refusedWrite(response, CONFIG_FALLBACK), setForbidden);
     }
     const body = (await response.json()) as ApiResponse;
 
@@ -449,7 +448,7 @@ export function MountainConditionsPanel() {
   async function saveConfig() {
     setSavingConfig(true);
     clearMessages();
-    setForbidden(false);
+    setForbidden(null);
     try {
       const message = await persistConfig(buildConfigPayload());
       toast.success(message);
@@ -466,7 +465,7 @@ export function MountainConditionsPanel() {
   async function previewConfig() {
     setPreviewing(true);
     clearMessages();
-    setForbidden(false);
+    setForbidden(null);
     setPreviewJson(null);
     try {
       const response = await fetch("/api/admin/mountain-conditions", {
@@ -475,8 +474,7 @@ export function MountainConditionsPanel() {
         body: JSON.stringify({ preview: true, config: buildConfigPayload() }),
       });
       if (!response.ok) {
-        if (response.status === 403) setForbidden(true);
-        throw await apiRefusalFromResponse(response, PREVIEW_FALLBACK);
+        throw refusalError(await refusedWrite(response, PREVIEW_FALLBACK), setForbidden);
       }
       const body = (await response.json()) as PreviewResponse;
 
@@ -527,7 +525,7 @@ export function MountainConditionsPanel() {
   return (
     <>
       {viewOnlyBanner}
-      {forbidden ? <AdminForbiddenSaveNotice className="mb-4" /> : null}
+      {forbidden ? <AdminForbiddenSaveNotice className="mb-4">{forbidden}</AdminForbiddenSaveNotice> : null}
       <div className="mb-4 flex items-center justify-end gap-2">
         <Button
           type="button"

@@ -42,12 +42,8 @@ import {
 import { registrationMessage, useLodgeLinkStep, type KeySaveRegistration, type StatusMessage } from "./server-connect-step";
 import { FocusedActionError } from "@/components/focused-action-error";
 import { useActionFailure, type ActionFailure } from "@/hooks/use-action-failure";
-import {
-  apiErrorCodeFromBody,
-  apiErrorMessageFromBody,
-  apiErrorMessageFromResponse,
-  readApiObjectOrEmpty,
-} from "@/lib/api-error-message";
+import { apiErrorCodeFromBody, readApiObjectOrEmpty } from "@/lib/api-error-message";
+import { refusedBodySentence, refusedSyncSentence, refusedWriteSentence } from "./refused-write-sentence";
 import { adminHref } from "@/lib/admin-hubs";
 
 interface InitialState {
@@ -264,7 +260,7 @@ export function AlpineServerSetup({ initialState }: { initialState: InitialState
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ baseUrl }),
       });
-      if (!res.ok) return failure.fail(await apiErrorMessageFromResponse(res, fallback));
+      if (!res.ok) return failure.fail(await refusedWriteSentence(res, fallback, true));
       // A success that is not JSON throws into the catch, never a blank save.
       const data = (await res.json()) as { baseUrl?: string | null; apiKeyCleared?: boolean };
       setSavedBaseUrl(data.baseUrl ?? "");
@@ -307,7 +303,7 @@ export function AlpineServerSetup({ initialState }: { initialState: InitialState
         // page cannot offer a retry that means anything: reload, then decide.
         return failure.fail(SERVERNZ_ADDRESS_CHANGED_MESSAGE);
       }
-      if (!res.ok) return failure.fail(apiErrorMessageFromBody(data, fallback));
+      if (!res.ok) return failure.fail(refusedBodySentence(res.status, data, fallback, true));
       setApiKeySet(true);
       setApiKey("");
       // The route registered this site's address; then the lodges are linked.
@@ -335,7 +331,7 @@ export function AlpineServerSetup({ initialState }: { initialState: InitialState
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ otherLodgesEnabled: next }),
       });
-      if (!res.ok) return failure.fail(await apiErrorMessageFromResponse(res, fallback));
+      if (!res.ok) return failure.fail(await refusedWriteSentence(res, fallback, false));
       const data = (await res.json()) as { otherLodgesEnabled?: boolean };
       setEnabled(Boolean(data.otherLodgesEnabled));
     } catch {
@@ -379,7 +375,7 @@ export function AlpineServerSetup({ initialState }: { initialState: InitialState
           setMessage({ kind: "warn", text: body.error });
           return;
         }
-        return failure.fail(apiErrorMessageFromBody(body, fallback));
+        return failure.fail(refusedSyncSentence(res.status, body, fallback));
       }
       const data = (await res.json()) as SyncReply;
       if (direction === "upload" && data.ownedUnknown) {

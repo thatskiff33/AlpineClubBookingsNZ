@@ -130,7 +130,7 @@ describe("the sharing problems panel", () => {
   });
 
   it("shows a failed withdrawal on its own entry", async () => {
-    fetchMock.mockResolvedValue(new Response(JSON.stringify({ error: "The central server did not confirm the withdrawal." }), { status: 502 }));
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ error: "The central server did not confirm the withdrawal." }), { status: 409 }));
     show([notRecorded]);
 
     fireEvent.click(panel().getByRole("button", { name: "Withdraw the shared copy" }));

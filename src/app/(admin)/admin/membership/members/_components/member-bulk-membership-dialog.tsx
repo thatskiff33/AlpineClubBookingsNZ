@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { useClubSeason } from "@/components/club-season-provider"
+import { saveErrorMessage, saveRefusalFromBody } from "@/hooks/use-section-edit-state"
 
 // Keep in lockstep with the route schema (`ids.max(100)`): bulk membership
 // changes are capped so one run stays a bounded, sequential set of saves.
@@ -245,11 +246,11 @@ export function MemberBulkMembershipDialog({
       const data = (await res.json().catch(() => ({}))) as PreviewResponse & {
         error?: string
       }
-      if (!res.ok) throw new Error(data.error || "Preview failed")
+      if (!res.ok) throw saveRefusalFromBody(res.status, data, "Preview failed")
       setPreview(data)
       setStep("preview")
     } catch (err) {
-      onError(err instanceof Error ? err.message : "Preview failed")
+      onError(saveErrorMessage(err, "Preview failed"))
     } finally {
       setLoading(false)
     }
@@ -276,11 +277,11 @@ export function MemberBulkMembershipDialog({
       const data = (await res.json().catch(() => ({}))) as SaveResponse & {
         error?: string
       }
-      if (!res.ok) throw new Error(data.error || "Bulk membership change failed")
+      if (!res.ok) throw saveRefusalFromBody(res.status, data, "Bulk membership change failed")
       setSaveResult(data)
       setStep("results")
     } catch (err) {
-      onError(err instanceof Error ? err.message : "Bulk membership change failed")
+      onError(saveErrorMessage(err, "Bulk membership change failed"))
     } finally {
       setLoading(false)
     }

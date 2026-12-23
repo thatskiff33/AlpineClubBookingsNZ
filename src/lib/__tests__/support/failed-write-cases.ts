@@ -2,6 +2,7 @@ import "@testing-library/jest-dom/vitest";
 import { screen } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { ADMIN_FORBIDDEN_SAVE_REASON } from "@/components/admin/view-only-action";
+import { ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE } from "@/hooks/use-admin-area-edit-access";
 
 /**
  * The refusals every admin write must survive (#4976, ALP-589): a JSON refusal
@@ -33,6 +34,33 @@ const ROUTE_SENTENCE = "That record no longer exists.";
 // Matching the bare word "JSON" would also catch screens whose own copy names
 // JSON, such as a raw-JSON editor.
 const JSON_PARSE_ERROR = /Unexpected token|not valid JSON|Unexpected end of JSON|JSON\.parse/;
+
+/**
+ * {@link itShowsEveryRefusal} for the replies the server answered: a screen
+ * whose request has no catch for a request that never gets an answer cannot
+ * show a message for one, so that case is left out.
+ */
+export function itShowsEveryAnsweredRefusal({ submit, fallback }: FailedWriteCase): void {
+  it("shows the route's own sentence from a JSON refusal", async () => {
+    await submit(() => Response.json({ error: ROUTE_SENTENCE }, { status: 404 }));
+
+    expect(await screen.findAllByText(ROUTE_SENTENCE)).not.toHaveLength(0);
+  });
+
+  it.each([500, 502])("shows the fallback, not a parse error, for an HTML %i", async (status) => {
+    await submit(() => htmlErrorPage(status));
+
+    expect(await screen.findAllByText(fallback)).not.toHaveLength(0);
+    expect(screen.queryByText(JSON_PARSE_ERROR)).not.toBeInTheDocument();
+  });
+
+  it("shows the fallback for a 5xx that carries a sentence", async () => {
+    await submit(() => Response.json({ error: "connect ECONNREFUSED 10.0.0.4" }, { status: 500 }));
+
+    expect(await screen.findAllByText(fallback)).not.toHaveLength(0);
+    expect(screen.queryByText(/ECONNREFUSED/)).not.toBeInTheDocument();
+  });
+}
 
 export function itShowsEveryRefusal({ submit, fallback }: FailedWriteCase): void {
   it("shows the route's own sentence from a JSON refusal", async () => {
@@ -112,5 +140,38 @@ export function itKeepsAWordedForbiddenLoad({ submit }: Pick<FailedWriteCase, "s
     await submit(() => Response.json({ error: WORDED_FORBIDDEN_SENTENCE }, { status: 403 }));
 
     expect(await screen.findAllByText(WORDED_FORBIDDEN_SENTENCE)).not.toHaveLength(0);
+  });
+}
+
+/**
+ * {@link itWordsA403Save} for a write only a Full Admin may make (#5347): the
+ * bare 403 shows the Full-Admin sentence, not the shared area-edit reason,
+ * which names the wrong permission. A 4xx still shows the route's sentence and
+ * a 5xx carrying one shows the screen's own `fallback`.
+ */
+export function itWordsAFullAdminWrite({
+  submit,
+  fallback,
+}: FailedWriteCase): void {
+  it("keeps a worded 403's own sentence on a Full-Admin write", async () => {
+    await submit(() => Response.json({ error: WORDED_FORBIDDEN_SENTENCE }, { status: 403 }));
+
+    expect(await screen.findAllByText(WORDED_FORBIDDEN_SENTENCE)).not.toHaveLength(0);
+    expect(screen.queryByText(ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE)).not.toBeInTheDocument();
+  });
+
+  it("shows the Full-Admin sentence for a bare 403, never the raw word or the area reason", async () => {
+    await submit(bareForbiddenReply);
+
+    expect(await screen.findAllByText(ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE)).not.toHaveLength(0);
+    expect(screen.queryByText("Forbidden")).not.toBeInTheDocument();
+    expect(screen.queryByText(ADMIN_FORBIDDEN_SAVE_REASON)).not.toBeInTheDocument();
+  });
+
+  it("shows the screen's own message for a 500 that carries a sentence", async () => {
+    await submit(() => Response.json({ error: "connect ECONNREFUSED 10.0.0.4" }, { status: 500 }));
+
+    expect(await screen.findAllByText(fallback)).not.toHaveLength(0);
+    expect(screen.queryByText(/ECONNREFUSED/)).not.toBeInTheDocument();
   });
 }

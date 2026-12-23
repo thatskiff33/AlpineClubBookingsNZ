@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Info, Pencil, Plus, Trash2, TriangleAlert, X } from "lucide-react";
 import { toast } from "sonner";
+import { refusedWrite } from "@/hooks/refused-write";
 import { useConfirm } from "@/components/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -147,7 +148,7 @@ export function SiteBannersPanel() {
   const [groups, setGroups] = useState<ApiGroups | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [forbidden, setForbidden] = useState(false);
+  const [forbidden, setForbidden] = useState<string | null>(null);
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -213,7 +214,7 @@ export function SiteBannersPanel() {
     }
 
     setSaving(true);
-    setForbidden(false);
+    setForbidden(null);
     try {
       const url = editingId
         ? `/api/admin/site-banners/${editingId}`
@@ -231,9 +232,9 @@ export function SiteBannersPanel() {
         }),
       });
       if (!res.ok) {
-        if (res.status === 403) setForbidden(true);
-        const body = await res.json().catch(() => null);
-        toast.error(body?.error ?? "Failed to save banner");
+        const refused = await refusedWrite(res, "Failed to save banner");
+        if (refused.forbidden) setForbidden(refused.message);
+        toast.error(refused.message);
         return;
       }
       toast.success(editingId ? "Banner updated" : "Banner created");
@@ -248,7 +249,7 @@ export function SiteBannersPanel() {
 
   async function toggleActive(banner: ApiBanner) {
     setBusyBannerId(banner.id);
-    setForbidden(false);
+    setForbidden(null);
     try {
       const res = await fetch(`/api/admin/site-banners/${banner.id}`, {
         method: "PATCH",
@@ -257,9 +258,9 @@ export function SiteBannersPanel() {
         body: JSON.stringify({ active: !banner.active }),
       });
       if (!res.ok) {
-        if (res.status === 403) setForbidden(true);
-        const body = await res.json().catch(() => null);
-        toast.error(body?.error ?? "Failed to update banner");
+        const refused = await refusedWrite(res, "Failed to update banner");
+        if (refused.forbidden) setForbidden(refused.message);
+        toast.error(refused.message);
         return;
       }
       toast.success(!banner.active ? "Banner activated" : "Banner deactivated");
@@ -283,16 +284,16 @@ export function SiteBannersPanel() {
       return;
     }
     setBusyBannerId(banner.id);
-    setForbidden(false);
+    setForbidden(null);
     try {
       const res = await fetch(`/api/admin/site-banners/${banner.id}`, {
         method: "DELETE",
         credentials: "same-origin",
       });
       if (!res.ok) {
-        if (res.status === 403) setForbidden(true);
-        const body = await res.json().catch(() => null);
-        toast.error(body?.error ?? "Failed to delete banner");
+        const refused = await refusedWrite(res, "Failed to delete banner");
+        if (refused.forbidden) setForbidden(refused.message);
+        toast.error(refused.message);
         return;
       }
       toast.success("Banner deleted");
@@ -352,7 +353,7 @@ export function SiteBannersPanel() {
       {viewOnlyBanner}
       <div className="space-y-6">
       {confirmDialog}
-      {forbidden ? <AdminForbiddenSaveNotice /> : null}
+      {forbidden ? <AdminForbiddenSaveNotice>{forbidden}</AdminForbiddenSaveNotice> : null}
       <div className="flex justify-end">
         <ViewOnlyActionButton
           canEdit={canEdit}

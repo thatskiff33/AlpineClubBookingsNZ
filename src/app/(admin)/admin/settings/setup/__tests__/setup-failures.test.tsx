@@ -7,11 +7,21 @@
  * The load and the provider test parsed the reply as JSON with no catch, and
  * every handler showed `err.message`, so an HTML 502 from the proxy read as a
  * JSON parse error and a dropped connection as "Failed to fetch".
+ *
+ * A refused load or write also reads the one way every admin screen does
+ * (#5347): a worded 403 keeps its own sentence, a bare 403 shows the shared save
+ * reason (or, on the load, the page's own view-forbidden sentence), never the raw
+ * word "Forbidden".
  */
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { itShowsEveryRefusal } from "@/lib/__tests__/support/failed-write-cases";
+import {
+  itKeepsAWordedForbiddenLoad,
+  itShowsEveryRefusal,
+  itWordsABareForbiddenLoad,
+  itWordsA403Save,
+} from "@/lib/__tests__/support/failed-write-cases";
 import { MODULE_KEYS } from "@/config/modules";
 import type { FeatureFlags } from "@/config/schema";
 import { emptyAdminPermissionMatrix } from "@/lib/admin-permissions";
@@ -94,23 +104,26 @@ afterEach(() => {
 
 describe("setup page refusals", () => {
   describe("loading setup readiness", () => {
-    itShowsEveryRefusal({
-      fallback: "Failed to load setup readiness",
-      submit: async (answer) => {
-        installFetch({ load: answer });
-        renderSetup();
-      },
+    const submit = async (answer: Answer) => {
+      installFetch({ load: answer });
+      renderSetup();
+    };
+    itShowsEveryRefusal({ fallback: "Failed to load setup readiness", submit });
+    itKeepsAWordedForbiddenLoad({ submit });
+    itWordsABareForbiddenLoad({
+      submit,
+      viewForbidden:
+        "Your admin role cannot view the setup readiness. Support view access is required. Refresh the page to see the latest permissions.",
     });
   });
 
   describe("acknowledging a step", () => {
-    itShowsEveryRefusal({
-      fallback: "Failed to update setup progress",
-      submit: async (answer) => {
-        installFetch({ progress: answer });
-        await press("Acknowledge");
-      },
-    });
+    const submit = async (answer: Answer) => {
+      installFetch({ progress: answer });
+      await press("Acknowledge");
+    };
+    itShowsEveryRefusal({ fallback: "Failed to update setup progress", submit });
+    itWordsA403Save({ submit });
 
     it("reloads readiness on success", async () => {
       const fetchMock = installFetch({});
@@ -121,23 +134,21 @@ describe("setup page refusals", () => {
   });
 
   describe("finishing setup", () => {
-    itShowsEveryRefusal({
-      fallback: "Failed to finish setup",
-      submit: async (answer) => {
-        installFetch({ progress: answer });
-        await press("Mark Setup Complete");
-      },
-    });
+    const submit = async (answer: Answer) => {
+      installFetch({ progress: answer });
+      await press("Mark Setup Complete");
+    };
+    itShowsEveryRefusal({ fallback: "Failed to finish setup", submit });
+    itWordsA403Save({ submit });
   });
 
   describe("testing a provider", () => {
-    itShowsEveryRefusal({
-      fallback: "Provider test failed",
-      submit: async (answer) => {
-        installFetch({ providerTest: answer });
-        await press("Test email");
-      },
-    });
+    const submit = async (answer: Answer) => {
+      installFetch({ providerTest: answer });
+      await press("Test email");
+    };
+    itShowsEveryRefusal({ fallback: "Provider test failed", submit });
+    itWordsA403Save({ submit });
 
     it("shows the result and reloads readiness on success", async () => {
       const fetchMock = installFetch({});

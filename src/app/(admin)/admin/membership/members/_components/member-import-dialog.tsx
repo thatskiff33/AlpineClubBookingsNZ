@@ -58,6 +58,7 @@ import {
   type MemberImportPreview,
 } from "@/lib/member-csv-import";
 import { MEMBER_SETUP_INVITE_TTL_DAYS } from "@/lib/member-setup-invite";
+import { saveErrorMessage, saveRefusalFromBody } from "@/hooks/use-section-edit-state";
 import type { ImportResult } from "../_types";
 import { useMemberFieldsSettings } from "@/lib/use-member-fields-settings";
 import type { MembershipTypeOption } from "@/hooks/use-membership-type-options";
@@ -503,10 +504,8 @@ export function MemberImportDialog({
           autoLinkXero: false,
         }),
       });
-      const data = (await res.json().catch(() => ({}))) as ImportResult & {
-        error?: string;
-      };
-      if (!res.ok) throw new Error(data.error || "Import failed");
+      const data = (await res.json().catch(() => ({}))) as ImportResult;
+      if (!res.ok) throw saveRefusalFromBody(res.status, data, "Import failed");
       setImportResult(data);
       if (data.errors.length > 0) {
         onError("No members were created");
@@ -515,7 +514,7 @@ export function MemberImportDialog({
       }
     } catch (err) {
       setWizardStep("validation");
-      onError(err instanceof Error ? err.message : "Import failed");
+      onError(saveErrorMessage(err, "Import failed"));
     } finally {
       setImportLoading(false);
     }

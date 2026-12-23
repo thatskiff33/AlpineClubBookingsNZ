@@ -95,7 +95,7 @@ describe("site style wizard", () => {
   }
 
   it("focuses a failed save, and focuses it again when it repeats", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => failing("Theme not stored.")));
+    vi.stubGlobal("fetch", vi.fn(async () => failing("Theme not stored.", 422)));
     renderWizard();
     const alert = document.getElementById("site-style-action-error");
 
@@ -221,7 +221,7 @@ describe("Alpine server lodge download after a key save", () => {
   }
 
   it("focuses a failed download, and focuses it again when it repeats", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => failing("The central server is unreachable.", 502)));
+    vi.stubGlobal("fetch", vi.fn(async () => failing("The central server is unreachable.", 422)));
     render(<LodgeLinkHarness />);
     const alert = document.getElementById("lodge-link-error");
 

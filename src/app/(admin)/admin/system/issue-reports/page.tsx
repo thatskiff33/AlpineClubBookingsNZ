@@ -50,7 +50,14 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { notifyAdminQueueChanged } from "@/lib/admin-queue-events";
-import { apiRefusalFromResponse, refusalMessageOr } from "@/lib/api-error-message";
+import {
+  listLoadMessage,
+  loadListRefusal,
+  loadReportRefusal,
+  reportLoadMessage,
+  reportUpdateMessage,
+  updateReportRefusal,
+} from "./issue-report-refusals";
 
 type IssueReportSummary = {
   id: string;
@@ -148,10 +155,10 @@ export default function AdminIssueReportsPage() {
         page: String(page),
       });
       const response = await fetch(`/api/admin/issue-reports?${params}`);
-      if (!response.ok) throw new Error("Failed to load issue reports");
+      if (!response.ok) throw await loadListRefusal(response);
       setData(await response.json());
-    } catch {
-      setError("Failed to load issue reports.");
+    } catch (err) {
+      setError(listLoadMessage(err));
     } finally {
       setLoading(false);
     }
@@ -161,12 +168,12 @@ export default function AdminIssueReportsPage() {
     setDetailLoading(true);
     try {
       const response = await fetch(`/api/admin/issue-reports/${id}`);
-      if (!response.ok) throw await apiRefusalFromResponse(response, "Failed to load report");
+      if (!response.ok) throw await loadReportRefusal(response);
       const body = await response.json();
       setSelectedReport(body.report);
       setResolutionNote(body.report?.resolutionNote ?? "");
     } catch (err) {
-      alert(refusalMessageOr(err, "Failed to load report"));
+      alert(reportLoadMessage(err));
     } finally {
       setDetailLoading(false);
     }
@@ -195,14 +202,14 @@ export default function AdminIssueReportsPage() {
           reason: action === "deleteScreenshot" ? "Deleted during admin triage" : undefined,
         }),
       });
-      if (!response.ok) throw await apiRefusalFromResponse(response, "Failed to update report");
+      if (!response.ok) throw await updateReportRefusal(response);
       const body = await response.json();
       setSelectedReport(body.report);
       setResolutionNote(body.report?.resolutionNote ?? "");
       notifyAdminQueueChanged();
       fetchReports();
     } catch (err) {
-      alert(refusalMessageOr(err, "Failed to update report"));
+      alert(reportUpdateMessage(err));
     } finally {
       setSubmitting(false);
     }

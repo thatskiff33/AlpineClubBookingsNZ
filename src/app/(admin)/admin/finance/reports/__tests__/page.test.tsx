@@ -50,7 +50,11 @@ import { ClubTimeProvider } from "@/components/club-time-provider";
 import { ENVIRONMENT_CLUB_ZONE } from "@/lib/__tests__/helpers/environment-club-zone";
 import { getReportsDatasetDefaults } from "@/lib/admin-dataset-reset-state";
 import { chooseDivergentClubZone } from "@/lib/__tests__/helpers/club-time-zone";
-import { itShowsEveryRefusal } from "@/lib/__tests__/support/failed-write-cases";
+import {
+  itKeepsAWordedForbiddenLoad,
+  itShowsEveryRefusal,
+  itWordsABareForbiddenLoad,
+} from "@/lib/__tests__/support/failed-write-cases";
 import { applyTailwindHiddenRule, expectSoundOutline } from "@/lib/__tests__/support/heading-outline";
 
 const EMPTY_REPORT = {
@@ -493,9 +497,9 @@ describe("a range the API refuses (#4937)", () => {
   describe("whatever the refusal looks like", () => {
     afterEach(() => vi.unstubAllGlobals());
 
-    itShowsEveryRefusal({
+    const refusedRead = {
       fallback: "Failed to fetch reports",
-      submit: async (answer) => {
+      submit: async (answer: () => Response | Promise<Response>) => {
         vi.stubGlobal(
           "fetch",
           vi.fn(async (url: string) =>
@@ -508,7 +512,15 @@ describe("a range the API refuses (#4937)", () => {
           target: { value: "2020-01-01" },
         });
       },
+    };
+    itShowsEveryRefusal(refusedRead);
+    // The route needs Finance view access (#5347).
+    itWordsABareForbiddenLoad({
+      submit: refusedRead.submit,
+      viewForbidden:
+        "Your admin role cannot view these reports. Finance view access is required. Refresh the page to see the latest permissions.",
     });
+    itKeepsAWordedForbiddenLoad(refusedRead);
   });
 });
 

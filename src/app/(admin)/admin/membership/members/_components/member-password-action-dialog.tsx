@@ -19,6 +19,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { MEMBER_SETUP_INVITE_TTL_DAYS } from "@/lib/member-setup-invite"
+import { saveErrorMessage, saveRefusalFromBody } from "@/hooks/use-section-edit-state"
 import {
   ADMIN_PASSWORD_RESET_EXPIRY_OPTIONS,
   DEFAULT_ADMIN_PASSWORD_RESET_EXPIRY_WINDOW,
@@ -131,7 +132,7 @@ export function MemberPasswordActionDialog({
       expiryLabel?: string
       error?: string
     }
-    if (!res.ok) throw new Error(data.error || "Failed to send password reset")
+    if (!res.ok) throw saveRefusalFromBody(res.status, data, "Failed to send password reset")
     return {
       sent: data.sent ?? 0,
       skipped: data.skipped ?? 0,
@@ -158,7 +159,7 @@ export function MemberPasswordActionDialog({
       }>
       error?: string
     }
-    if (!res.ok) throw new Error(data.error || "Failed to send setup invite")
+    if (!res.ok) throw saveRefusalFromBody(res.status, data, "Failed to send setup invite")
     const perMember = data.results ?? []
     const failures: SetupInviteFailure[] = perMember
       .filter((result) => result.status === "failed")
@@ -223,19 +224,13 @@ export function MemberPasswordActionDialog({
     if (inviteResult.status === "fulfilled") {
       next.invite = inviteResult.value
     } else {
-      next.inviteError =
-        inviteResult.reason instanceof Error
-          ? inviteResult.reason.message
-          : "Failed to send setup invite"
+      next.inviteError = saveErrorMessage(inviteResult.reason, "Failed to send setup invite")
     }
 
     if (resetResult.status === "fulfilled") {
       next.reset = resetResult.value
     } else {
-      next.resetError =
-        resetResult.reason instanceof Error
-          ? resetResult.reason.message
-          : "Failed to send password reset"
+      next.resetError = saveErrorMessage(resetResult.reason, "Failed to send password reset")
     }
 
     sendingRef.current = false

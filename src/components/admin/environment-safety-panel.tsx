@@ -8,6 +8,8 @@ import { Label } from "@/components/ui/label";
 import { useClubTime } from "@/components/club-time-provider";
 import type { BoundClubTime } from "@/lib/club-time";
 import { formatPayloadInstantDateTimeOrRaw } from "@/lib/payload-instant";
+import { readApiErrorBody } from "@/lib/api-error-message";
+import { fullAdminWriteRefusalSentence } from "@/hooks/refused-write";
 import {
   EnvironmentXeroContainment,
   type DeclarationKind,
@@ -107,6 +109,10 @@ type EnvironmentSafetyState = {
   xeroContactContainment: XeroContactContainment;
   notes: string[];
 };
+
+const SAVE_FALLBACK = "Could not save the change.";
+/** The route's own 503: a lost write race, told to try again, nothing written. */
+const RETRY_STATUS = 503;
 
 /** The words the operator guide uses, so the screen and the guide agree. */
 const ROLE_LABEL: Record<EnvironmentRole, string> = {
@@ -301,17 +307,23 @@ export function EnvironmentSafetyPanel() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ forceNonProduction: target, confirmed: true }),
       });
-      const payload = (await response.json().catch(() => null)) as
-        | { state?: EnvironmentSafetyState; error?: string }
+      const payload = (await readApiErrorBody(response)) as
+        | { state?: EnvironmentSafetyState }
         | null;
       if (!response.ok || !payload?.state) {
-        setError(payload?.error ?? "Could not save the change.");
+        // Full Admin only. The route's worded 503 (a lost write race, nothing
+        // written) keeps its "try again shortly"; any other 5xx is the panel's own.
+        setError(
+          response.ok
+            ? SAVE_FALLBACK
+            : fullAdminWriteRefusalSentence(response.status, payload, SAVE_FALLBACK, RETRY_STATUS),
+        );
         return;
       }
       setState(payload.state);
       cancelEditing();
     } catch {
-      setError("Could not save the change.");
+      setError(SAVE_FALLBACK);
     } finally {
       setSaving(false);
     }
