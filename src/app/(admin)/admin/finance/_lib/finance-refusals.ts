@@ -12,6 +12,7 @@ const REFRESH_HINT = "Refresh the page to see the latest permissions."
 export const PAYMENTS_VIEW_FORBIDDEN = `Your admin role cannot view payments. Finance view access is required. ${REFRESH_HINT}`
 export const REPORTS_VIEW_FORBIDDEN = `Your admin role cannot view these reports. Finance view access is required. ${REFRESH_HINT}`
 export const SUBSCRIPTIONS_VIEW_FORBIDDEN = `Your admin role cannot view subscriptions. Finance view access is required. ${REFRESH_HINT}`
+export const BILLING_VIEW_FORBIDDEN = `Your admin role cannot view the billing preview. Finance view access is required. ${REFRESH_HINT}`
 
 /** The sentence for a refused read: {@link loadRefusalFromResponse}'s. */
 export async function financeLoadSentence(
