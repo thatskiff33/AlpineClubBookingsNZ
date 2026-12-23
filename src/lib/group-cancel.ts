@@ -84,7 +84,8 @@ import {
 import { reconcileBedAllocationsForBookingWithGlobalLockHeld } from "./bed-allocation-lifecycle";
 import { bookingOwner } from "@/lib/booking-owner";
 import { cancelRefundableBaseCents, hasCapturedPayment } from "@/lib/booking-payment-state";
-import { openNonCancellationHandBackCents } from "@/lib/edit-refund-hand-back";
+import { readCardPlanHeldBack, readRefundedAfterCardPlanHeldBack } from "@/lib/card-plan-held-back";
+import { cancelNotOwnedCents } from "@/lib/paid-cancellation-money";
 import { postGroupCancelChildLedgerLines, postGroupSettlementRefundLedgerLine } from "@/lib/booking-ledger-group-settlement-sync";
 import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { formatCents } from "@/lib/utils";
@@ -135,6 +136,38 @@ import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 /** #4299: the scope of one child's invoice debts, frozen with the group cancel's plan. */
 function groupCancelExtraScope(settlementId: string, childId: string): string {
   return `group-cancel:${settlementId}:${childId}`;
+}
+
+/**
+ * ONE planner (#4299 review) for a bank group cancel's `{childId: cents}` plan, under `lock(1)` (`tx`): every child
+ * tiers off the first child's day and policy (`tier`). Extra invoices change only the BASIS: the payment is the locked
+ * re-read (their cash may have landed since the load), and an uncollected change fee is not kept out of it (N4).
+ * ALP-1060 (`INV-PAY-117`, `INV-PAY-150`): the cash the payment's card plan leaves alone is not this cancel's either,
+ * as a single cancel nets it (`cancelNotOwnedCents`). One reading; the refunded total is re-read after it
+ * (`readRefundedAfterCardPlanHeldBack`): a child without extras was read before the fence, without its Payment row, so
+ * a refund recorded since is counted twice, never missed.
+ */
+async function planGroupCancelChildRefund(
+  tx: Prisma.TransactionClient,
+  child: Prisma.BookingGetPayload<{ include: { payment: true } }>,
+  tier: { days: number; policy: Awaited<ReturnType<typeof loadCancellationPolicy>> },
+  extras?: OrganiserExtraState,
+) {
+  // What remains of the child's payment, less its change fee (`INV-PAY-018`).
+  if (child.status !== BookingStatus.PAID || !child.payment) return null;
+  const payment = extras ? await tx.payment.findUniqueOrThrow({ where: { id: child.payment.id } }) : child.payment;
+  if (!hasCapturedPayment(payment)) return null;
+  const heldBack = await readCardPlanHeldBack(tx, payment.id);
+  const refundedAfterCents = await readRefundedAfterCardPlanHeldBack(tx, payment.id);
+  const basisCents = cancelRefundableBaseCents({
+    ...payment,
+    refundedAmountCents: Math.max(payment.refundedAmountCents, refundedAfterCents ?? 0),
+    ...(extras ? { changeFeeCents: effectiveOrganiserPaidChangeFeeCents(payment.changeFeeCents, extras) } : {}),
+    // #3827 (`INV-PAY-117`): cash an earlier edit or refund request already promised back by hand is not refunded twice.
+    openNonCancellationHandBackCents: await cancelNotOwnedCents(tx, payment.id, heldBack, { organiserCard: false }),
+    finalPriceCents: child.finalPriceCents,
+  });
+  return { basisCents, ...calculateRefundAmount(basisCents, tier.days, tier.policy, "card") };
 }
 
 /**
@@ -394,64 +427,30 @@ export async function settleGroupBookingOnOrganiserCancel(
     const [firstChild] = children;
     const days = daysUntilDate(firstChild.checkIn, todayAtClub);
     const policy = await loadCancellationPolicy(firstChild.checkIn, firstChild.lodgeId);
-    /**
-     * ONE planner (#4299 review): every child tiers off the first child's day
-     * and policy, as before #4299. Extra invoices change only the BASIS: the
-     * payment is the locked re-read (their cash may have landed since the
-     * load), and an uncollected change fee is not kept out of it (N4).
-     */
-    const planChildRefund = async (child: (typeof children)[number], db: Prisma.TransactionClient | typeof prisma, extras?: OrganiserExtraState) => {
-      // What remains of the child's payment, less its change fee (`INV-PAY-018`).
-      if (child.status !== BookingStatus.PAID || !child.payment) return null;
-      const payment = extras ? await db.payment.findUniqueOrThrow({ where: { id: child.payment.id } }) : child.payment;
-      if (!hasCapturedPayment(payment)) return null;
-      const basisCents = cancelRefundableBaseCents({
-        ...payment,
-        ...(extras ? { changeFeeCents: effectiveOrganiserPaidChangeFeeCents(payment.changeFeeCents, extras) } : {}),
-        // #3827 (`INV-PAY-117`): cash an earlier edit or refund request already
-        // promised back by hand is not refunded a second time here.
-        openNonCancellationHandBackCents: await openNonCancellationHandBackCents(db, payment.id),
-        finalPriceCents: child.finalPriceCents,
-      });
-      return { basisCents, ...calculateRefundAmount(basisCents, days, policy, "card") };
-    };
-    if (!settlement.stripePaymentIntentId && bankChildrenWithExtras.size > 0) {
-      // Freeze the bank-transfer plan and all invoice debts with the same
-      // global money fence. Inbound cash cannot land between sizing and reserve.
-      refundByChildId = await prisma.$transaction(async (tx) => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-        const persisted = await tx.groupBookingSettlement.findUniqueOrThrow({ where: { id: settlement.id }, select: { refundPlan: true } });
-        if (persisted.refundPlan !== null) return deserializeRefundPlan(persisted.refundPlan);
-        const planned = new Map<string, number>();
-        for (const child of children) {
-          const withExtras = bankChildrenWithExtras.has(child.id) && child.payment !== null;
-          if (withExtras) await lockPaymentForRefundedTotal(tx, child.payment!.id);
-          const extras = withExtras ? await readOrganiserExtraState(tx, child.id) : undefined;
-          const refund = await planChildRefund(child, tx, extras);
-          if (!refund) continue;
-          if (refund.refundAmountCents > 0) planned.set(child.id, refund.refundAmountCents);
-          if (withExtras) {
-            await reserveOrganiserExtraCancellation(tx, { bookingId: child.id, scopeId: groupCancelExtraScope(settlement.id, child.id), refundAmountCents: refund.refundAmountCents,
-              refundBasisCents: refund.basisCents, refundPercentage: refund.refundPercentage, fixedFeeCents: getRefundTier(days, policy).fixedFeeCents, createdByMemberId: sessionUserId });
-          }
-        }
-        await tx.groupBookingSettlement.update({ where: { id: settlement.id }, data: { refundPlan: Object.fromEntries(planned) } });
-        return planned;
-      }, LOCK1_HOLDER_TRANSACTION_BUDGET);
-    } else {
+    // Only an Internet Banking settlement reaches here: a card mirror plan is always stored (above). ALP-1060: every
+    // bank plan is frozen under the global money fence, with all invoice debts, so inbound cash cannot land between
+    // sizing and reserve and the card plan's hold-back is read under the lock that asserts it.
+    refundByChildId = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+      const persisted = await tx.groupBookingSettlement.findUniqueOrThrow({ where: { id: settlement.id }, select: { refundPlan: true } });
+      if (persisted.refundPlan !== null) return deserializeRefundPlan(persisted.refundPlan);
+      const planned = new Map<string, number>();
       for (const child of children) {
-        const refund = await planChildRefund(child, prisma);
-        if (refund && refund.refundAmountCents > 0) refundByChildId.set(child.id, refund.refundAmountCents);
+        const withExtras = bankChildrenWithExtras.has(child.id) && child.payment !== null;
+        if (withExtras) await lockPaymentForRefundedTotal(tx, child.payment!.id);
+        const extras = withExtras ? await readOrganiserExtraState(tx, child.id) : undefined;
+        const refund = await planGroupCancelChildRefund(tx, child, { days, policy }, extras);
+        if (!refund) continue;
+        if (refund.refundAmountCents > 0) planned.set(child.id, refund.refundAmountCents);
+        if (withExtras) {
+          await reserveOrganiserExtraCancellation(tx, { bookingId: child.id, scopeId: groupCancelExtraScope(settlement.id, child.id), refundAmountCents: refund.refundAmountCents,
+            refundBasisCents: refund.basisCents, refundPercentage: refund.refundPercentage, fixedFeeCents: getRefundTier(days, policy).fixedFeeCents, createdByMemberId: sessionUserId });
+        }
       }
-      // Persist the plan BEFORE the flip so a crash anywhere downstream re-drives
-      // with the RECORDED per-child amounts instead of recomputing.
-      if (refundByChildId.size > 0) {
-        await prisma.groupBookingSettlement.update({
-          where: { id: settlement.id },
-          data: { refundPlan: Object.fromEntries(refundByChildId) as unknown as Prisma.InputJsonValue },
-        });
-      }
-    }
+      // An empty plan with no invoice debt stays null: a stored plan is an unexecuted refund to the stuck-state tile.
+      if (planned.size > 0 || bankChildrenWithExtras.size > 0) await tx.groupBookingSettlement.update({ where: { id: settlement.id }, data: { refundPlan: Object.fromEntries(planned) } });
+      return planned;
+    }, LOCK1_HOLDER_TRANSACTION_BUDGET);
   } else if (settlement?.stripePaymentIntentId) {
     ({ refunded: refundByChildId, owed: owedByChildId } = await refundOrganiserCancelChildren({
       settlementId: settlement.id,

@@ -14,7 +14,7 @@
  * the ledger's kept figure, which reads the credit ACTUALLY applied (the
  * booking's applied rows) wherever the mirror disagrees with it.
  *
- * Pure: the caller reads the rows and the policy; this reads nothing.
+ * Pure, bar `cancelNotOwnedCents`: the caller reads the rows and the policy.
  */
 import { cancelAppliedCreditBaseCents, cancelRefundableBaseCents } from "@/lib/booking-payment-state";
 import {
@@ -25,6 +25,7 @@ import {
 import { cancellationKeptCents } from "@/lib/cancellation-kept";
 import type { CancelRefundMethod } from "@/lib/cancel-refund-method";
 import { cardPlanHeldBackCents, type CardPlanHeldBack } from "@/lib/card-plan-held-back";
+import { openNonCancellationHandBackCents, type OpenNonCancellationHandBackDb } from "@/lib/edit-refund-hand-back";
 
 // The kept formula lives in a Prisma-free module (#3854) so the census can use
 // it; re-exported here for readers already holding this module.
@@ -44,6 +45,20 @@ export { cancellationKeptCents };
  */
 export function cancelCashHeldBackCents(heldBack: CardPlanHeldBack, { organiserCard }: { organiserCard: boolean }): number {
   return organiserCard ? heldBack.superseded.totalCents : cardPlanHeldBackCents(heldBack);
+}
+
+/**
+ * ALP-1060 (`INV-SSOT`): everything a cancellation counts as not its own, the one sum its base nets
+ * (`openNonCancellationHandBackCents`): the open edit hand-backs, read here, plus the hold-back above. Read under the
+ * caller's `lock(1)`, as the hold-back was.
+ */
+export async function cancelNotOwnedCents(
+  db: OpenNonCancellationHandBackDb,
+  paymentId: string,
+  heldBack: CardPlanHeldBack,
+  { organiserCard }: { organiserCard: boolean },
+): Promise<number> {
+  return (await openNonCancellationHandBackCents(db, paymentId)) + cancelCashHeldBackCents(heldBack, { organiserCard });
 }
 
 export type PaidCancellationMoney = {

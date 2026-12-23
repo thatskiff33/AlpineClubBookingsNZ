@@ -57,7 +57,7 @@ const txClient = {
   booking: { update: mocks.bookingUpdate, updateMany: mocks.bookingUpdate },
   payment: { update: mocks.paymentUpdate, updateMany: mocks.paymentUpdateMany, findUniqueOrThrow: mocks.paymentFindUniqueOrThrowLocked },
   // #3949: the replay reads the child's paid-back hand-backs under its Payment row; none by default.
-  manualRefundTask: { findMany: vi.fn(async () => [] as unknown[]) },
+  manualRefundTask: { findMany: vi.fn(async () => [] as unknown[]), aggregate: vi.fn(async () => ({ _sum: { amountCents: null } })) },
   // Review round 3: the latest CANCELLED event, whose snapshot marks a member's own cancel (none by default).
   bookingEvent: { findFirst: vi.fn(async (): Promise<unknown> => null) },
   // #4299: no extra-invoice cash rows on a child payment, and no invoice debts reserved by the plan, by default.
@@ -66,8 +66,38 @@ const txClient = {
   groupBookingSettlement: {
     updateMany: mocks.settlementUpdateMany,
     findUnique: mocks.settlementAtFenceFindUnique,
+    // #4299: the Internet Banking plan with extras is frozen in its own lock(1) transaction.
+    findUniqueOrThrow: vi.fn(async () => ({ refundPlan: null })),
+    update: mocks.settlementUpdate,
   },
 };
+
+// ALP-1060: the card plan's hold-back the locked Internet Banking plan nets (`readCardPlanHeldBack`), and the extras
+// that put a child in that plan. Each double answers as the real module would here until a case says otherwise.
+const heldBack = vi.hoisted(() => ({
+  readCardPlanHeldBack: vi.fn<(db: unknown, paymentId: string) => Promise<unknown>>(async () => ({
+    superseded: { byTransaction: new Map<string, number>(), totalCents: 0, owedAgainByTransaction: new Map<string, number>() },
+    byTransaction: new Map<string, number>(),
+    owedHeldCents: 0,
+  })),
+  readRefundedAfterCardPlanHeldBack: vi.fn<(db: unknown, paymentId: string) => Promise<number | null>>(async () => null),
+}));
+vi.mock("@/lib/card-plan-held-back", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/card-plan-held-back")),
+  ...heldBack,
+}));
+const extras = vi.hoisted(() => ({ readOrganiserExtraState: vi.fn(), reserveOrganiserExtraCancellation: vi.fn(), hasOrganiserExtraReservation: vi.fn() }));
+vi.mock("@/lib/organiser-extra-state", async (importOriginal) => {
+  const original = (await importOriginal()) as typeof import("@/lib/organiser-extra-state");
+  extras.readOrganiserExtraState.mockImplementation(original.readOrganiserExtraState);
+  return { ...original, readOrganiserExtraState: extras.readOrganiserExtraState };
+});
+vi.mock("@/lib/organiser-extra-netting", async (importOriginal) => {
+  const original = (await importOriginal()) as typeof import("@/lib/organiser-extra-netting");
+  extras.reserveOrganiserExtraCancellation.mockImplementation(original.reserveOrganiserExtraCancellation);
+  extras.hasOrganiserExtraReservation.mockImplementation(original.hasOrganiserExtraReservation);
+  return { ...original, reserveOrganiserExtraCancellation: extras.reserveOrganiserExtraCancellation, hasOrganiserExtraReservation: extras.hasOrganiserExtraReservation };
+});
 
 // #3611/#3854: a child's cancellation lines, its plan's refund and the kept figure are proved in
 // booking-ledger-cancellation.test.ts, booking-ledger-group-settlement-posting.test.ts and against PostgreSQL
@@ -127,6 +157,8 @@ vi.mock("@/lib/cancellation", () => ({
   calculateRefundAmount: mocks.calculateRefundAmount,
   daysUntilDate: mocks.daysUntilDate,
   loadCancellationPolicy: mocks.loadCancellationPolicy,
+  // ALP-1060: the locked Internet Banking plan freezes each extra's tier fee with its debts.
+  getRefundTier: () => ({ fixedFeeCents: 0 }),
 }));
 vi.mock("@/lib/bed-allocation-lifecycle", () => ({
   reconcileBedAllocationsForBookingWithGlobalLockHeld:
@@ -1906,5 +1938,98 @@ describe("#4042: an organiser's Internet Banking group cancel books each share o
       { settlementId: "settle-ib", organiserBookingId: ORG_BOOKING, format: CLUB_FORMAT_TEST },
       { settlementId: "settle-ib", organiserBookingId: ORG_BOOKING, format: CLUB_FORMAT_TEST },
     ]);
+  });
+});
+
+describe("ALP-1060: the organiser's Internet Banking plan, frozen under lock(1), sizes past the card plan's hold-back", () => {
+  const INVOICE = { modificationId: "mod-1", invoiceId: "inv-1", priceCents: 1000, feeCents: 0, cashCents: 1000, waivedCents: 0, refundedCents: 0, releasedPriceCents: 0 };
+  /** A paid Internet Banking group of one $45 place with an extra invoice: the plan the lock(1) transaction freezes. */
+  function bankGroupWithExtras() {
+    mocks.groupBookingFindUnique.mockResolvedValue({
+      id: GROUP_ID,
+      paymentMode: GroupBookingPaymentMode.ORGANISER_PAYS,
+      settlement: { id: "settle-ib", status: PaymentStatus.SUCCEEDED, amountCents: 4500, stripePaymentIntentId: null, source: PaymentSource.INTERNET_BANKING, refundPlan: null },
+    });
+    mocks.bookingFindMany.mockResolvedValue([
+      child({ id: "child-1", status: BookingStatus.PAID, finalPriceCents: 4500, payment: { id: "pay-1", amountCents: 4500, refundedAmountCents: 0, changeFeeCents: 0, status: PaymentStatus.SUCCEEDED } }),
+    ]);
+    // The pre-plan scan, then the read under the lock.
+    extras.readOrganiserExtraState.mockResolvedValueOnce({ bookingId: "child-1", invoices: [INVOICE] }).mockResolvedValueOnce({ bookingId: "child-1", invoices: [INVOICE] });
+    extras.reserveOrganiserExtraCancellation.mockResolvedValueOnce(undefined);
+    extras.hasOrganiserExtraReservation.mockResolvedValueOnce(false);
+  }
+  /** $5 a live superseded capture still has to refund, and $7 an open card refund row from another door owes. */
+  function heldBackOnTheCharge() {
+    heldBack.readCardPlanHeldBack.mockResolvedValueOnce({
+      superseded: { byTransaction: new Map([["txn-1", 500]]), totalCents: 500, owedAgainByTransaction: new Map() },
+      byTransaction: new Map([["txn-1", 1200]]),
+      owedHeldCents: 700,
+    });
+  }
+
+  // MUTATION: drop the hold-back from the base in `planGroupCancelChildRefund` (`group-cancel.ts`) and the plan sizes on all
+  // $45 (4500); net the superseded part alone (`organiserCard: true`) and it sizes on 4000. Both fail here.
+  it("nets the superseded capture's hold-back and the card refund owed, read once under the lock, from the refundable base", async () => {
+    bankGroupWithExtras();
+    heldBackOnTheCharge();
+
+    await settleGroupBookingOnOrganiserCancel(ORG_BOOKING, ORGANISER, "1.2.3.4", CLUB_FORMAT_TEST);
+
+    expect(heldBack.readCardPlanHeldBack.mock.calls).toEqual([[txClient, "pay-1"]]);
+    const fence = mocks.txExecuteRaw.mock.invocationCallOrder[0]!;
+    expect(heldBack.readCardPlanHeldBack.mock.invocationCallOrder[0]).toBeGreaterThan(fence);
+    expect(mocks.calculateRefundAmount).toHaveBeenCalledWith(3300, 30, [], "card");
+    expect(extras.reserveOrganiserExtraCancellation).toHaveBeenCalledWith(txClient, expect.objectContaining({ refundAmountCents: 3300, refundBasisCents: 3300 }));
+    expect(mocks.settlementUpdate).toHaveBeenCalledWith({ where: { id: "settle-ib" }, data: { refundPlan: { "child-1": 3300 } } });
+  });
+
+  // MUTATION: drop the re-read after the hold-back (`readRefundedAfterCardPlanHeldBack`) and the plan sizes on the
+  // refunded figure loaded before the fence (0), so 3300 rather than 2300: a refund recorded since is missed.
+  it("re-reads the refunded total after the hold-back, so a refund recorded since the load is not refunded again", async () => {
+    bankGroupWithExtras();
+    heldBackOnTheCharge();
+    heldBack.readRefundedAfterCardPlanHeldBack.mockResolvedValueOnce(1000);
+
+    await settleGroupBookingOnOrganiserCancel(ORG_BOOKING, ORGANISER, "1.2.3.4", CLUB_FORMAT_TEST);
+
+    expect(heldBack.readRefundedAfterCardPlanHeldBack.mock.invocationCallOrder[0]).toBeGreaterThan(heldBack.readCardPlanHeldBack.mock.invocationCallOrder[0]!);
+    expect(mocks.calculateRefundAmount).toHaveBeenCalledWith(2300, 30, [], "card");
+  });
+
+  /** A paid Internet Banking group of one $45 place with no extra invoice. */
+  function bankGroupWithoutExtras() {
+    mocks.groupBookingFindUnique.mockResolvedValue({
+      id: GROUP_ID,
+      paymentMode: GroupBookingPaymentMode.ORGANISER_PAYS,
+      settlement: { id: "settle-ib", status: PaymentStatus.SUCCEEDED, amountCents: 4500, stripePaymentIntentId: null, source: PaymentSource.INTERNET_BANKING, refundPlan: null },
+    });
+    mocks.bookingFindMany.mockResolvedValue([
+      child({ id: "child-1", status: BookingStatus.PAID, finalPriceCents: 4500, payment: { id: "pay-1", amountCents: 4500, refundedAmountCents: 0, changeFeeCents: 0, status: PaymentStatus.SUCCEEDED } }),
+    ]);
+  }
+
+  // MUTATION: plan a group with no child holding extras off the fence again (`if (!settlement.stripePaymentIntentId &&
+  // bankChildrenWithExtras.size > 0)`, the old `else` on `prisma`) and the hold-back is never read: 4500, not 3300.
+  it("a group with no child holding extras is planned under lock(1) too, and nets the hold-back", async () => {
+    bankGroupWithoutExtras();
+    heldBackOnTheCharge();
+
+    await settleGroupBookingOnOrganiserCancel(ORG_BOOKING, ORGANISER, "1.2.3.4", CLUB_FORMAT_TEST);
+
+    expect(heldBack.readCardPlanHeldBack.mock.calls).toEqual([[txClient, "pay-1"]]);
+    expect(heldBack.readCardPlanHeldBack.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.txExecuteRaw.mock.invocationCallOrder[0]!);
+    expect(mocks.calculateRefundAmount).toHaveBeenCalledWith(3300, 30, [], "card");
+    expect(mocks.settlementUpdate).toHaveBeenCalledWith({ where: { id: "settle-ib" }, data: { refundPlan: { "child-1": 3300 } } });
+  });
+
+  // MUTATION: persist the plan unconditionally and an empty `{}` lands, which the stuck-state tile counts as a
+  // settlement refund never carried out.
+  it("an empty plan with no invoice debt is not stored: it stays null, as before", async () => {
+    bankGroupWithoutExtras();
+    mocks.calculateRefundAmount.mockReturnValueOnce({ refundAmountCents: 0, refundPercentage: 0 });
+
+    await settleGroupBookingOnOrganiserCancel(ORG_BOOKING, ORGANISER, "1.2.3.4", CLUB_FORMAT_TEST);
+
+    expect(mocks.settlementUpdate).not.toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ refundPlan: expect.anything() }) }));
   });
 });

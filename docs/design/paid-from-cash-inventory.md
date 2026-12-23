@@ -200,7 +200,7 @@ stage: each changes what a person or a job may do.
 | `lib/booking-guest-acceptance-return-route.ts` — `fullReductionReturnRoute` | how a full reduction is returned | M15 · G13 |
 | `lib/booking-modify-credit-give-back.ts` — `isPaid` | credit is given back or the amount owed is lowered | M15 · G13 |
 | `lib/cron-additional-payment-reminders.ts` — `sendAdditionalPaymentReminders` | a reminder for an additional ask is sent | M15 · G9 |
-| `lib/group-cancel.ts` — `planChildRefund` | a `PAID` child with a captured payment is refunded on organiser cancel | M15 · G11 |
+| `lib/group-cancel.ts` — `planGroupCancelChildRefund` | a `PAID` child with a captured payment is refunded on organiser cancel | M15 · G11 |
 | `lib/organiser-child-refund.ts` — `planOrganiserCancelChildRefunds` | a `PAID` card child with a captured payment is refunded | M15 · G11 |
 | `app/api/bookings/[id]/guests/route.ts` — `hasSucceededPayment`, `hasIssuedXeroInvoice` | already cash-gated: status and a captured payment or an issued invoice | no move |
 | `lib/booking-batch-modification-service.ts` — `feeOnPrimaryInvoice` | already gated on an issued invoice | no move |

@@ -16,7 +16,8 @@
  *  - two reductions racing for the same captured cents cannot both reserve them
  *    (the headroom read and the insert are one decision under `lock(1)`);
  *  - a later cancellation sizes each child from what remains after refunds made
- *    AND owed, freezes its plan, and a re-plan changes nothing;
+ *    AND owed, freezes its plan, and a re-plan changes nothing; and (ALP-1060)
+ *    past a live superseded capture on the child's payment;
  *  - total refunds never exceed the combined capture;
  *  - the read-only audit tells a mirror Stripe backs from one it does not;
  *  - an edit door's Xero dispatch raises no modification note for a reduction
@@ -107,7 +108,9 @@ const N = { organiser: `${P}-n-organiser`, group: `${P}-n-group`, settlement: `$
 // ALP-889 final round: a refusal the webhook first sees with no row, whose
 // row the executor's record writes while the webhook waits on the lock (O).
 const O = { organiser: `${P}-o-organiser`, group: `${P}-o-group`, settlement: `${P}-o-settlement`, child: `${P}-o-child`, payment: `${P}-o-pay`, pi: "pi_race_3653_o" };
-const EXTRA = [D, E, F, G, H, I, J, K, L, M, N, O];
+// ALP-1060: a joiner's payment holding a live superseded capture beside the organiser's share (Q).
+const Q = { organiser: `${P}-q-organiser`, group: `${P}-q-group`, settlement: `${P}-q-settlement`, child: `${P}-q-child`, payment: `${P}-q-pay`, pi: "pi_race_3653_q" };
+const EXTRA = [D, E, F, G, H, I, J, K, L, M, N, O, Q];
 /** An appeal cap's hand-back parts with nothing promised back another way (`RefundAppealHandedBack`). */
 const NOTHING_HANDED_BACK = { handBackCents: 0, lateCashCreditCents: 0, cardRefundOwedCents: 0 };
 
@@ -240,6 +243,7 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
       await prisma.paymentRecoveryOperation.deleteMany({ where: { bookingId: { in: bookingIds } } });
       await prisma.manualRefundTask.deleteMany({ where: { bookingId: { in: bookingIds } } });
       await prisma.paymentRefund.deleteMany({ where: { paymentId: { in: paymentIds } } });
+      await prisma.paymentTransaction.deleteMany({ where: { paymentId: { in: paymentIds } } }); // ALP-1060's superseded capture
       await prisma.payment.deleteMany({ where: { id: { in: paymentIds } } });
       await prisma.groupBookingSettlement.deleteMany({
         where: { id: { in: [SETTLEMENT_ID, B.settlement, C.settlement, ...EXTRA.map((group) => group.settlement)] } },
@@ -403,6 +407,7 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
       await createOneChildGroup(M, 5_000, 5_000, booking);
       await createOneChildGroup(N, 5_000, 5_000, booking);
       await createOneChildGroup(O, 5_000, 5_000, booking);
+      await createOneChildGroup(Q, 10_000, 7_000, booking);
       // Child 3: a pre-#3653 phantom - a mirror nothing backs.
       await prisma.payment.update({ where: { id: PAYMENTS[2] }, data: { refundedAmountCents: 1_000, status: "PARTIALLY_REFUNDED" } });
     });
@@ -549,6 +554,41 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
         policy: [{ daysBeforeStay: 0, refundPercentage: 0, creditRefundPercentage: 0, fixedFeeCents: 0, creditFixedFeeCents: 0 }],
       });
       expect(Object.fromEntries(again)).toEqual({ [CHILDREN[1]!]: 750, [CHILDREN[2]!]: 750 });
+    });
+
+    /**
+     * ALP-1060 (`INV-PAY-117`, `INV-PAY-150`): $20 of the joiner's $70 payment is a capture on an intent it
+     * superseded, still owned by its own refund row. The organiser's cancel plans the child's refund past it, read
+     * under its lock(1) (`readCardPlanHeldBack`, the superseded part alone: `cancelCashHeldBackCents`), so 100% of the
+     * $50 that is the booking's, never of $70.
+     *
+     * MUTATION: drop `heldBackCents` from the base in `planOrganiserCancelChildRefunds` and the debt is 7000.
+     */
+    it("ALP-1060: plans a child's cancellation past a live superseded capture on its payment", async () => {
+      const supersededTxn = `${P}-q-txn-superseded`;
+      const supersededIntent = "pi_race_3653_q_superseded";
+      await prisma.paymentTransaction.create({
+        data: { id: supersededTxn, paymentId: Q.payment, kind: "PRIMARY", source: "STRIPE", stripePaymentIntentId: supersededIntent, amountCents: 2_000, status: "SUCCEEDED" },
+      });
+      const { buildOrganiserChildCancellationRefundKey, buildSupersededPaymentRefundRecoveryIdempotencyKey } = await import("@/lib/payment-recovery-keys");
+      await prisma.paymentRecoveryOperation.create({
+        data: {
+          type: "REFUND_SUPERSEDED_PAYMENT", status: "PENDING", bookingId: Q.child, paymentId: Q.payment, paymentTransactionId: supersededTxn, paymentIntentId: supersededIntent,
+          amountCents: 2_000, idempotencyKey: buildSupersededPaymentRefundRecoveryIdempotencyKey(supersededTxn, supersededIntent), nextRetryAt: new Date("2099-01-01T00:00:00.000Z"),
+        },
+      });
+
+      const plan = await core.planOrganiserCancelChildRefunds({
+        settlementId: Q.settlement,
+        organiserBookingId: Q.organiser,
+        activeChildStatuses: ["PAYMENT_PENDING", "CONFIRMED", "PAID"],
+        daysUntilCheckIn: 300,
+        policy: [{ daysBeforeStay: 0, refundPercentage: 100, creditRefundPercentage: 100, fixedFeeCents: 0, creditFixedFeeCents: 0 }],
+      });
+
+      expect(Object.fromEntries(plan)).toEqual({ [Q.child]: 5_000 });
+      const debt = await prisma.paymentRecoveryOperation.findUniqueOrThrow({ where: { idempotencyKey: buildOrganiserChildCancellationRefundKey(Q.settlement, Q.child) } });
+      expect(debt.amountCents).toBe(5_000);
     });
 
     it("runs every owed debt to completion without exceeding the combined capture", async () => {

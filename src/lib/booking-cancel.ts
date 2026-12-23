@@ -46,7 +46,7 @@ import {
 import { bookingOwner } from "@/lib/booking-owner";
 import { BOOKING_OWNER_NAME_SELECT, bookingOwnerName } from "@/lib/booking-owner-name";
 import logger from "@/lib/logger";
-import { cancelCashHeldBackCents, cancellationKeptCents, paidCancellationMoney, type PaidCancellationMoney } from "@/lib/paid-cancellation-money";
+import { cancelNotOwnedCents, cancellationKeptCents, paidCancellationMoney, type PaidCancellationMoney } from "@/lib/paid-cancellation-money";
 import { openNonCancellationHandBackCents } from "@/lib/edit-refund-hand-back";
 import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
 import { readCardPlanHeldBack, type CardPlanHeldBack } from "@/lib/card-plan-held-back";
@@ -2041,7 +2041,7 @@ async function freezePaidCancellationMoney(
       : tieredPayment,
     // #3827 (`INV-PAY-117`): read under lock(1), which every edit that raises
     // such a task also holds, so none can appear before this cancel commits.
-    openNonCancellationHandBackCents: (await openNonCancellationHandBackCents(tx, payment.id)) + cancelCashHeldBackCents(cardPlanHeldBack, { organiserCard: organiserCard !== null }), // #4866, ALP-1048
+    openNonCancellationHandBackCents: await cancelNotOwnedCents(tx, payment.id, cardPlanHeldBack, { organiserCard: organiserCard !== null }), // #4866, ALP-1048
     finalPriceCents: fresh.finalPriceCents,
     appliedCreditCents,
     restoresToMemberLedger: restoreMemberId !== null,
