@@ -504,13 +504,26 @@ describe("#2262 guard 1 — the manual settlement runs the ONE settlement body",
       expect.objectContaining({
         bookingId: "booking-1",
         type: "MEMBER_PAID",
-        // ALP-948: the settle's own time, so a reversal's marker always follows it.
-        occurredAt: new Date(),
         actorMemberId: ADMIN_ID,
         amountCents: 10000,
         reason: "manual_mark_paid",
       })
     );
+  });
+
+  it("dates that fact by the settle, however late it is written, so a reversal's marker always follows it (ALP-948)", async () => {
+    const settledAt = new Date();
+    vi.mocked(settleHostingCoverageAfterCommit).mockImplementationOnce(async () => {
+      vi.setSystemTime(new Date(settledAt.getTime() + 60_000));
+    });
+    try {
+      await settle();
+    } finally {
+      vi.setSystemTime(settledAt);
+    }
+
+    expect(settleHostingCoverageAfterCommit).toHaveBeenCalledTimes(1);
+    expect(mocks.recordBookingEvent).toHaveBeenCalledWith(expect.objectContaining({ occurredAt: settledAt }));
   });
 
   it("REFUSES on a capacity failure and writes nothing (no cancel, no refund machinery)", async () => {
