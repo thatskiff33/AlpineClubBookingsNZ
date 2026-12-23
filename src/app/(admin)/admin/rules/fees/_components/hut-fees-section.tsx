@@ -12,7 +12,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { FieldHint, describedByFieldHint, useFieldHint } from "@/components/ui/field-hint";
 import { FocusedActionError } from "@/components/focused-action-error";
 import { refusedWrite } from "@/hooks/refused-write";
-import { hutFeesForbiddenNotice } from "./hut-fees-refusals";
+import { loadRefusalFromResponse } from "@/hooks/use-section-edit-state";
+import { HUT_FEES_VIEW_FORBIDDEN } from "./hut-fees-refusals";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
@@ -331,8 +332,9 @@ export function HutFeesSection({ canEdit }: { canEdit: boolean }) {
         { signal },
       );
       if (res.status === 403) {
-        const notice = await hutFeesForbiddenNotice(res, signal);
-        if (notice !== null) setForbiddenNotice(notice);
+        const refusal = await loadRefusalFromResponse(res, "Failed to fetch seasons", HUT_FEES_VIEW_FORBIDDEN);
+        if (signal?.aborted) return; // the body read swallows an abort
+        setForbiddenNotice(refusal.message);
         setError("");
         return;
       }
@@ -923,9 +925,7 @@ export function HutFeesSection({ canEdit }: { canEdit: boolean }) {
       <CardContent>
         {!forbidden && viewOnlyBanner}
         <div className="space-y-6">
-        {forbidden && (
-          <AdminViewOnlyNotice canEdit={false}>{forbiddenNotice}</AdminViewOnlyNotice>
-        )}
+        {forbidden && <AdminViewOnlyNotice canEdit={false}>{forbiddenNotice}</AdminViewOnlyNotice>}
 
         {/* #2701: say the lodge list failed, above the lodge-scoped rates it
             silently replaced with the default lodge's. Skipped in the
