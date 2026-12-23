@@ -1,7 +1,8 @@
 /**
  * An officer's answer to which dashboard refund paid a card-refund debt,
  * and undoing that answer (INV-PAY-176). Sends nothing and does not re-queue
- * the row. The match and the automatic writer stay in
+ * the row. Each has the member-money journal follow the answer in its own
+ * transaction (#5535). The match and the automatic writer stay in
  * card-refund-dashboard-answer-store.ts.
  */
 import { PaymentRecoveryOperationStatus, Prisma } from "@prisma/client";

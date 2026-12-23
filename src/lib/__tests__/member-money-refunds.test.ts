@@ -573,11 +573,16 @@ describe("the journal follows a dashboard refund's answer (#5535, INV-PAY-176)",
 
   it("MUTATION: a cap the debt cannot meet takes back what it posted, says so, and leaves the refund listed", async () => {
     const t = await dashboardRefund();
-    await t.reserve(t.row, { scope: "cancellation", id: t.id }, "other_sender", 8_000); // the whole debt, in flight elsewhere
+    await t.reserve(t.row, { scope: "cancellation", id: t.id }, "other_sender", 5_000); // in flight elsewhere: no room for the whole slice
+    // The slice's own sender's superseded key, which the reservation step releases before the cap refuses it.
+    const stale = `booking_cancel_refund_${t.id}_${t.row.id}_3000`;
+    await t.reserve(t.row, { scope: "cancellation", id: t.id }, stale, 3_000);
     const error = vi.spyOn(logger, "error").mockImplementation(() => undefined as never);
     const events = t.db.rows("memberMoneyEvent").length;
     expect(await t.answer("automatic")).toBe(0);
     expect(t.db.rows("memberMoneyEvent")).toHaveLength(events);
+    expect(t.db.rows("memberMoneyRefundReservationRelease")).toEqual([]);
+    expect(t.family(t.root)).toMatchObject({ funded: 8_000, reserved: 8_000 });
     expect(error).toHaveBeenCalledWith(expect.objectContaining({ stripeRefundId: "re_dash" }), expect.stringContaining("#5535"));
     error.mockRestore();
     expect((await t.census()).map((f) => f.kind)).toContain("UNAPPLIED_CARD_REFUND");
