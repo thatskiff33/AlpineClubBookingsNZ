@@ -5173,7 +5173,7 @@ One live answer per Stripe dashboard refund. Never by time and amount.
 
 **Related: `INV-PAY-125`**, **`INV-PAY-126`**, **`INV-ADDPAY-042`**.
 
-- **A credit note that stops counting, and so leaves a bank transfer above its
+- **A credit note that stops counting, leaving a bank transfer above its
   booking, is put to an officer** (#5561). A kept receipt counts an invoice
   correction as refunded (`INV-PAY-126`), so voiding or unapplying the note raises
   the money kept. A cancel refunds at most the price plus the change fee
