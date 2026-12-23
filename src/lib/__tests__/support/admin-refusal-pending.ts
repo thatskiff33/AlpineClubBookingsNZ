@@ -12,37 +12,6 @@
  */
 export const pending: Record<string, readonly string[]> = {
   // Membership
-  "src/app/(admin)/admin/membership/members/[id]/_components/member-billing-family-card.tsx": [
-    "generic: apiRefusalFromResponse(response, \"Failed to update billing family\")",
-  ],
-  "src/app/(admin)/admin/membership/members/[id]/_components/member-committee-assignments-card.tsx": [
-    "generic: apiErrorMessageFromBody(body, \"Failed to load committee roles\")",
-    "generic: apiErrorMessageFromBody(body, \"Failed to save committee assignment\")",
-    "generic: apiErrorMessageFromBody(body, \"Failed to remove committee assignment\")",
-  ],
-  "src/app/(admin)/admin/membership/members/[id]/_components/member-lodge-access-card.tsx": [
-    "generic: apiRefusalFromResponse(res, LOAD_FALLBACK)",
-    "generic: apiRefusalFromResponse(res, SAVE_FALLBACK)",
-  ],
-  "src/app/(admin)/admin/membership/members/[id]/_components/member-partner-link-card.tsx": [
-    "raw: data.error || \"Failed to assign partner\"",
-    "raw: data.error || \"Failed to remove partner link\"",
-  ],
-  "src/app/(admin)/admin/membership/members/[id]/_components/member-seasonal-membership-card.tsx": [
-    "generic: apiErrorMessageFromBody(body, \"Failed to load membership types\")",
-    "generic: apiErrorMessageFromBody(body, \"Failed to preview membership change\")",
-    "generic: apiErrorMessageFromBody(body, \"Failed to save membership change\")",
-  ],
-  "src/app/(admin)/admin/membership/members/[id]/_components/member-subscription-category-field.tsx": [
-    "generic: apiErrorMessageFromBody(body, \"Failed to load subscription categories\")",
-  ],
-  "src/app/(admin)/admin/membership/members/[id]/_components/officer-factor-reset-button.tsx": [
-    "raw: body?.error ?? \"The reset did not run.\"",
-  ],
-  "src/app/(admin)/admin/membership/members/[id]/_components/subject-access-report.tsx": [
-    "raw: body.error ?? \"Could not produce the report.\"",
-    "raw: body.error ?? \"Could not search guests.\"",
-  ],
   "src/app/(admin)/admin/membership/members/[id]/_hooks/use-member-credits.ts": [
     "generic: apiErrorMessageFromBody(data, \"Failed to save adjustment\")",
     "generic: apiRefusalFromResponse(res, \"Failed to review adjustment\")",

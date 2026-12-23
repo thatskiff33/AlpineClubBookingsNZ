@@ -9,7 +9,15 @@ import { FocusedActionError } from "@/components/focused-action-error";
 import { Button } from "@/components/ui/button";
 import { isKioskSessionMember } from "@/lib/member-roles";
 import { factorResetAvailable } from "@/lib/factor-reset-availability";
+import { loadRefusalFromBody } from "@/hooks/use-section-edit-state";
+import { apiErrorCodeFromBody, readApiErrorBody, refusalMessageOr } from "@/lib/api-error-message";
 import { REAUTH_REQUIRED_CODE } from "@/lib/recent-auth";
+
+const RESET_FALLBACK = "The reset did not run.";
+// Both bare 403s this route gives (no support edit access, or not a Full Admin)
+// mean the same thing to the officer, so a bare 403 reads as this sentence the
+// way a card's refused read reads as its own (`loadRefusalFromBody`, #5347).
+const RESET_FORBIDDEN = "Only a Full Admin can reset two-factor sign-in.";
 
 /**
  * The reset button where it may be offered: the club-wide two-factor module
@@ -53,22 +61,24 @@ export function OfficerFactorResetButton({ memberId }: { memberId: string }) {
         `/api/admin/security/two-factor-reset/${memberId}`,
         { method: "POST", credentials: "same-origin" },
       );
-      const body = (await response.json().catch(() => null)) as {
-        error?: string;
-        code?: string;
-      } | null;
       if (!response.ok) {
+        const body = await readApiErrorBody(response);
+        // #5347: a worded 403 keeps its sentence and a bare one says only a
+        // Full Admin may reset; a 4xx shows the route's sentence, a 5xx our own.
         setFailure(
-          body?.code === REAUTH_REQUIRED_CODE
+          apiErrorCodeFromBody(body) === REAUTH_REQUIRED_CODE
             ? "The reset needs you to confirm it's you first."
-            : (body?.error ?? "The reset did not run."),
+            : refusalMessageOr(
+                loadRefusalFromBody(response.status, body, RESET_FALLBACK, RESET_FORBIDDEN),
+                RESET_FALLBACK,
+              ),
         );
         return;
       }
       setMessage("Their authenticator and passkeys were reset, and their sessions ended.");
       router.refresh();
     } catch {
-      setFailure("The reset did not run.");
+      setFailure(RESET_FALLBACK);
     } finally {
       setPending(false);
     }

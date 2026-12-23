@@ -13,7 +13,12 @@
 import { cleanup, fireEvent, render, screen } from "@/lib/__tests__/support/club-season-render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
-import { itShowsEveryRefusal } from "@/lib/__tests__/support/failed-write-cases";
+import {
+  itKeepsAWordedForbiddenLoad,
+  itShowsEveryRefusal,
+  itWordsA403Save,
+  itWordsABareForbiddenLoad,
+} from "@/lib/__tests__/support/failed-write-cases";
 
 vi.mock("next-auth/react", () => ({
   useSession: () => ({
@@ -134,11 +139,27 @@ describe("seasonal membership card refusals", () => {
       fallback: "Failed to load membership types",
       submit: async (answer) => renderWith({ load: answer }),
     });
+
+    // #5347: a refused read never shows the raw word "Forbidden".
+    const submit = async (answer: Answer) => renderWith({ load: answer });
+    itKeepsAWordedForbiddenLoad({ submit });
+    itWordsABareForbiddenLoad({
+      submit,
+      viewForbidden:
+        "Your admin role cannot view membership types. Membership view access is required. Refresh the page to see the latest permissions.",
+    });
   });
 
   describe("previewing a change", () => {
     itShowsEveryRefusal({
       fallback: "Failed to preview membership change",
+      submit: async (answer) => {
+        renderWith({ previewAnswer: answer });
+        await pressPreview();
+      },
+    });
+
+    itWordsA403Save({
       submit: async (answer) => {
         renderWith({ previewAnswer: answer });
         await pressPreview();
@@ -153,6 +174,21 @@ describe("seasonal membership card refusals", () => {
         renderWith({ save: answer });
         await previewAndSave();
       },
+    });
+
+    itWordsA403Save({
+      submit: async (answer) => {
+        renderWith({ save: answer });
+        await previewAndSave();
+      },
+    });
+
+    it("shows the card's own sentence for a 500, never the server's text", async () => {
+      renderWith({ save: () => Response.json({ error: "db exploded" }, { status: 500 }) });
+      await previewAndSave();
+
+      expect(await screen.findByText("Failed to save membership change")).toBeInTheDocument();
+      expect(screen.queryByText("db exploded")).not.toBeInTheDocument();
     });
 
     it("reports a saved change and refreshes the member", async () => {

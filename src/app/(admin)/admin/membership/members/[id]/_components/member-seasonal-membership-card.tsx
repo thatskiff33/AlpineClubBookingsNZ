@@ -37,12 +37,12 @@ import type {
   SeasonalMembershipAssignmentSummary,
   SubscriptionCategorySummary,
 } from "../_types";
+import { refusalMessageOr, readApiObjectOrEmpty } from "@/lib/api-error-message";
 import {
-  ApiRefusalError,
-  apiErrorMessageFromBody,
-  refusalMessageOr,
-  readApiObjectOrEmpty,
-} from "@/lib/api-error-message";
+  loadRefusalFromBody,
+  saveErrorMessage,
+  saveRefusalFromBody,
+} from "@/hooks/use-section-edit-state";
 import { MemberSubscriptionCategoryField } from "./member-subscription-category-field";
 import { useClubFormat } from "@/components/club-format-provider";
 
@@ -260,8 +260,11 @@ export function MemberSeasonalMembershipCard({
         | MembershipTypesResponse
         | { error?: string };
       if (!response.ok || !("membershipTypes" in body)) {
-        throw new ApiRefusalError(
-          apiErrorMessageFromBody(body, "Failed to load membership types"),
+        throw loadRefusalFromBody(
+          response.status,
+          body,
+          "Failed to load membership types",
+          "Your admin role cannot view membership types. Membership view access is required. Refresh the page to see the latest permissions.",
         );
       }
       setMembershipTypes(body.membershipTypes);
@@ -338,15 +341,11 @@ export function MemberSeasonalMembershipCard({
         | { preview: SeasonalMembershipPreview }
         | { error?: string };
       if (!response.ok || !("preview" in body)) {
-        throw new ApiRefusalError(
-          apiErrorMessageFromBody(body, "Failed to preview membership change"),
-        );
+        throw saveRefusalFromBody(response.status, body, "Failed to preview membership change");
       }
       setPreview(body.preview);
     } catch (previewError) {
-      setError(
-        refusalMessageOr(previewError, "Failed to preview membership change"),
-      );
+      setError(saveErrorMessage(previewError, "Failed to preview membership change"));
     } finally {
       setPreviewing(false);
     }
@@ -384,18 +383,14 @@ export function MemberSeasonalMembershipCard({
       );
       const body = (await readApiObjectOrEmpty(response)) as { error?: string };
       if (!response.ok) {
-        throw new ApiRefusalError(
-          apiErrorMessageFromBody(body, "Failed to save membership change"),
-        );
+        throw saveRefusalFromBody(response.status, body, "Failed to save membership change");
       }
       setPreview(null);
       setReason("");
       setMessage("Seasonal membership type saved.");
       await onSaved();
     } catch (saveError) {
-      setError(
-        refusalMessageOr(saveError, "Failed to save membership change"),
-      );
+      setError(saveErrorMessage(saveError, "Failed to save membership change"));
     } finally {
       setSaving(false);
     }

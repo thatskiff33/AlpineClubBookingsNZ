@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import { Badge } from "@/components/ui/badge"
@@ -23,6 +23,14 @@ import type {
 } from "@/lib/partner-link-views"
 
 import { adminHref } from "@/lib/admin-hubs";
+import { loadRefusalFromResponse, saveRefusalSentence } from "@/hooks/use-section-edit-state"
+import { refusalMessageOr } from "@/lib/api-error-message"
+
+const LOAD_FALLBACK = "Failed to load partner link"
+const VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot view this member's partner link. Membership view access is required. Refresh the page to see the latest permissions."
+
+
 interface PartnerSearchResult {
   id: string
   firstName: string
@@ -43,6 +51,40 @@ interface MemberPartnerLinkCardProps extends AncestorViewOnlyBannerProps {
  * (#1742): shows the confirmed link and pending requests, assigns a partner
  * directly (CONFIRMED immediately, no consent round-trip), and removes links.
  */
+/**
+ * The card's read of the member's partner links. #5347: a refused or failed
+ * read says so (`loadError`), never an empty card that offers Assign Partner
+ * over a partner it could not see; only the latest read lands, so a slow
+ * failed read never covers a newer one.
+ */
+function usePartnerLinkState(memberId: string) {
+  const [state, setState] = useState<SerializedPartnerLinkState | null>(null)
+  const [loadError, setLoadError] = useState("")
+  const loadSequenceRef = useRef(0)
+
+  async function loadState() {
+    const sequence = ++loadSequenceRef.current
+    try {
+      const res = await fetch(`/api/admin/members/${memberId}/partner-link`)
+      if (!res.ok) throw await loadRefusalFromResponse(res, LOAD_FALLBACK, VIEW_FORBIDDEN_REASON)
+      const next = await res.json()
+      if (sequence !== loadSequenceRef.current) return
+      setState(next)
+      setLoadError("")
+    } catch (cause) {
+      if (sequence !== loadSequenceRef.current) return
+      setLoadError(refusalMessageOr(cause, LOAD_FALLBACK))
+    }
+  }
+
+  useEffect(() => {
+    loadState().catch(() => {})
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [memberId])
+
+  return { state, loadError, loadState }
+}
+
 export function MemberPartnerLinkCard({
   memberId,
   isAdultMember,
@@ -55,7 +97,7 @@ export function MemberPartnerLinkCard({
   // Assign/remove write /api/admin/members/[id]/partner-link (membership area);
   // a view-only membership admin sees the link but cannot change it (#1997).
   const canEdit = useAdminAreaEditAccess("membership")
-  const [state, setState] = useState<SerializedPartnerLinkState | null>(null)
+  const { state, loadError, loadState } = usePartnerLinkState(memberId)
   const [assignOpen, setAssignOpen] = useState(false)
   const [search, setSearch] = useState("")
   const [saving, setSaving] = useState(false)
@@ -86,17 +128,6 @@ export function MemberPartnerLinkCard({
     params: { pageSize: "8", partnerLinkEligibleFor: memberId },
   })
 
-  async function loadState() {
-    const res = await fetch(`/api/admin/members/${memberId}/partner-link`)
-    if (!res.ok) return
-    setState(await res.json())
-  }
-
-  useEffect(() => {
-    loadState().catch(() => {})
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [memberId])
-
   async function performAssign(partnerMemberId: string, notifyMember: boolean) {
     setError("")
     setSaving(true)
@@ -108,7 +139,7 @@ export function MemberPartnerLinkCard({
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        setError(data.error || "Failed to assign partner")
+        setError(saveRefusalSentence(res.status, data, "Failed to assign partner"))
         return
       }
       toast.success(
@@ -164,7 +195,7 @@ export function MemberPartnerLinkCard({
       )
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        setError(data.error || "Failed to remove partner link")
+        setError(saveRefusalSentence(res.status, data, "Failed to remove partner link"))
         return
       }
       toast.success(
@@ -259,7 +290,7 @@ export function MemberPartnerLinkCard({
           <Badge variant="secondary" className="border-border bg-muted text-foreground">
             Archived
           </Badge>
-        ) : !state?.confirmed && isAdultMember ? (
+        ) : !loadError && !state?.confirmed && isAdultMember ? (
           <ViewOnlyActionButton canEdit={canEdit} describeReason={!ancestorRendersViewOnlyBanner} variant="outline" size="sm" onClick={() => setAssignOpen((open) => !open)}>
             <HeartHandshake className="h-4 w-4 mr-1" />
             Assign Partner
@@ -268,6 +299,14 @@ export function MemberPartnerLinkCard({
       </CardHeader>
       <CardContent>
         <div className="space-y-3">
+          {loadError && (
+            <div role="alert" className="flex flex-wrap items-center gap-2 rounded border border-danger/20 bg-danger-muted p-2 text-sm text-danger">
+              <span>{loadError}</span>
+              <Button type="button" variant="outline" size="sm" onClick={() => void loadState()}>
+                Load the partner link again
+              </Button>
+            </div>
+          )}
           {(error || searchError) && (
             <div className="rounded border border-danger/20 bg-danger-muted p-2 text-sm text-danger">
               {error || searchError}
