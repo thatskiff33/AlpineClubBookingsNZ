@@ -280,7 +280,8 @@ const liveHandBackDebts = (taskId: string) => db.memberMoneyEvent.count({ where:
     expect(await deliverWon(disputeId)).toBe(200);
 
     // Before ALP-1062 the edit's figure ($400.00 less the $250.00 card refund owed) left out C and reopened E:
-    // C $150.00 + E $100.00 + the appeal's $250.00 promised on $400.00.
+    // C $150.00 + E $100.00 + the appeal's $250.00 promised on $400.00. MUTATION (applied 23 Dec 2026, then undone):
+    // capping it by `editHandBackCashCeiling` again reopens E and fails this case.
     expect(await task(edit)).toEqual({ status: "DISMISSED", amountCents: 10_000 });
     expect(await task(own.id)).toEqual({ status: "OPEN", amountCents: 15_000 });
     expect(await reopenAudits(edit)).toBe(0);
