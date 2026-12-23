@@ -7,8 +7,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
+import { saveRefusalSentence } from "@/hooks/use-section-edit-state";
 import {
-  ADMIN_FORBIDDEN_SAVE_REASON,
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
@@ -164,10 +164,7 @@ export function AdminNotificationSettings({
               return {
                 memberId,
                 ok: false,
-                error:
-                  response.status === 403
-                    ? ADMIN_FORBIDDEN_SAVE_REASON
-                    : (data?.error ?? DEFAULT_SAVE_ERROR),
+                error: saveRefusalSentence(response.status, data, DEFAULT_SAVE_ERROR),
               };
             }
             return {

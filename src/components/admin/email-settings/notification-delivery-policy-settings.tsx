@@ -12,6 +12,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
+import { saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
 import { AdminViewOnlyNotice } from "@/components/admin/view-only-action";
 import type { NotificationDeliveryModeValue } from "@/lib/email-message-registry";
 
@@ -28,6 +29,8 @@ const modeLabels: Record<NotificationDeliveryModeValue, string> = {
   content_only: "Only when content exists",
   disabled: "Do not email",
 };
+
+const SAVE_FALLBACK = "Failed to update delivery policy";
 
 export function NotificationDeliveryPolicySettings({
   initialPolicies,
@@ -62,18 +65,11 @@ export function NotificationDeliveryPolicySettings({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ templateName, mode }),
       });
-      const body = await response.json().catch(() => null);
-      if (!response.ok) {
-        throw new Error(body?.error ?? "Failed to update delivery policy");
-      }
+      if (!response.ok) throw await saveRefusalFromResponse(response, SAVE_FALLBACK);
       toast.success("Delivery policy updated");
     } catch (error) {
       setPolicies(previous);
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : "Failed to update delivery policy",
-      );
+      toast.error(saveErrorMessage(error, SAVE_FALLBACK));
     } finally {
       setSavingTemplate(null);
     }

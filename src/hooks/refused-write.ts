@@ -1,5 +1,5 @@
 import { ApiRefusalError, readApiErrorBody } from "@/lib/api-error-message";
-import { saveRefusalSentence } from "@/hooks/use-section-edit-state";
+import { saveErrorMessage, saveRefusalFromBody } from "@/hooks/use-section-edit-state";
 
 /**
  * A refused write made outside `useSectionEditState`: the sentence to show,
@@ -8,13 +8,21 @@ import { saveRefusalSentence } from "@/hooks/use-section-edit-state";
  */
 export type RefusedWrite = { message: string; forbidden: boolean };
 
-/** {@link refusedWrite} for a body the caller has already parsed. */
+/** How a refused write's status and body become the error it is worded from. */
+export type WriteRefusalReader = (status: number, body: unknown, fallback: string) => Error;
+
+/**
+ * {@link refusedWrite} for a body the caller has already parsed. A screen whose
+ * route words more than `error` on a 400 passes its own `reader`, which must
+ * still answer a 403 and a 5xx as {@link saveRefusalFromBody} does.
+ */
 export function refusedWriteFromBody(
   status: number,
   body: unknown,
   fallback: string,
+  reader: WriteRefusalReader = saveRefusalFromBody,
 ): RefusedWrite {
-  const message = saveRefusalSentence(status, body, fallback);
+  const message = saveErrorMessage(reader(status, body, fallback), fallback);
   if (status === 403) return { message, forbidden: true };
   return { message, forbidden: false };
 }

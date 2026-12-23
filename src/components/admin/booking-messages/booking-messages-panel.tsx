@@ -16,6 +16,18 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
+import { refusedWriteFromBody } from "@/hooks/refused-write";
+import { loadRefusalFromBody } from "@/hooks/use-section-edit-state";
+import { ApiRefusalError, refusalMessageOr } from "@/lib/api-error-message";
+import {
+  LOAD_FALLBACK,
+  LOAD_VIEW_FORBIDDEN,
+  PREVIEW_FALLBACK,
+  RESET_FALLBACK,
+  SAVE_FALLBACK,
+  bookingMessagePreviewRefusal,
+  bookingMessageSaveRefusal,
+} from "@/components/admin/booking-messages/booking-message-refusal";
 import {
   AdminForbiddenSaveNotice,
   AdminViewOnlySectionBanner,
@@ -46,7 +58,7 @@ export function BookingMessagesPanel() {
   const [previewText, setPreviewText] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [forbiddenSave, setForbiddenSave] = useState(false);
+  const [forbiddenSave, setForbiddenSave] = useState<string | null>(null);
   // Booking messages are edited under the Support & System area (the write
   // routes enforce support:edit), so gate the editor on that area (#1940).
   const canEdit = useAdminAreaEditAccess("support");
@@ -64,7 +76,7 @@ export function BookingMessagesPanel() {
       });
       const responseBody = await response.json().catch(() => null);
       if (!response.ok) {
-        throw new Error(responseBody?.error ?? "Failed to load booking messages");
+        throw loadRefusalFromBody(response.status, responseBody, LOAD_FALLBACK, LOAD_VIEW_FORBIDDEN);
       }
       const nextMessages = responseBody.messages as BookingMessageDefinition[];
       const key = nextSelectedKey || nextMessages[0]?.key || "";
@@ -74,7 +86,7 @@ export function BookingMessagesPanel() {
       setBodyText(selected?.bodyText ?? "");
       setPreviewText("");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to load booking messages");
+      toast.error(refusalMessageOr(error, LOAD_FALLBACK));
     } finally {
       setLoading(false);
     }
@@ -95,7 +107,7 @@ export function BookingMessagesPanel() {
   async function saveMessage() {
     if (!currentMessage) return;
     setSaving(true);
-    setForbiddenSave(false);
+    setForbiddenSave(null);
     try {
       const response = await fetch("/api/admin/booking-messages", {
         method: "PUT",
@@ -108,17 +120,14 @@ export function BookingMessagesPanel() {
       });
       const responseBody = await response.json().catch(() => null);
       if (!response.ok) {
-        if (response.status === 403) setForbiddenSave(true);
-        throw new Error(
-          responseBody?.issues?.join(" ") ??
-            responseBody?.error ??
-            "Failed to save booking message",
-        );
+        const refused = refusedWriteFromBody(response.status, responseBody, SAVE_FALLBACK, bookingMessageSaveRefusal);
+        if (refused.forbidden) setForbiddenSave(refused.message);
+        throw new ApiRefusalError(refused.message);
       }
       toast.success("Booking message saved");
       await load(currentMessage.key);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to save booking message");
+      toast.error(refusalMessageOr(error, SAVE_FALLBACK));
     } finally {
       setSaving(false);
     }
@@ -127,7 +136,7 @@ export function BookingMessagesPanel() {
   async function resetMessage() {
     if (!currentMessage) return;
     setSaving(true);
-    setForbiddenSave(false);
+    setForbiddenSave(null);
     try {
       const response = await fetch("/api/admin/booking-messages/reset", {
         method: "POST",
@@ -137,15 +146,16 @@ export function BookingMessagesPanel() {
       });
       const responseBody = await response.json().catch(() => null);
       if (!response.ok) {
-        if (response.status === 403) setForbiddenSave(true);
-        throw new Error(responseBody?.error ?? "Failed to restore default");
+        const refused = refusedWriteFromBody(response.status, responseBody, RESET_FALLBACK);
+        if (refused.forbidden) setForbiddenSave(refused.message);
+        throw new ApiRefusalError(refused.message);
       }
       setBodyText(currentMessage.defaultBody);
       setPreviewText("");
       toast.success("Default restored");
       await load(currentMessage.key);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to restore default");
+      toast.error(refusalMessageOr(error, RESET_FALLBACK));
     } finally {
       setSaving(false);
     }
@@ -165,15 +175,11 @@ export function BookingMessagesPanel() {
       });
       const responseBody = await response.json().catch(() => null);
       if (!response.ok) {
-        throw new Error(
-          responseBody?.issues?.join(" ") ??
-            responseBody?.error ??
-            "Failed to preview booking message",
-        );
+        throw bookingMessagePreviewRefusal(response.status, responseBody, PREVIEW_FALLBACK);
       }
       setPreviewText(responseBody.rendered ?? "");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to preview booking message");
+      toast.error(refusalMessageOr(error, PREVIEW_FALLBACK));
     }
   }
 
@@ -256,7 +262,7 @@ export function BookingMessagesPanel() {
         />
       </div>
 
-      {forbiddenSave ? <AdminForbiddenSaveNotice /> : null}
+      {forbiddenSave ? <AdminForbiddenSaveNotice>{forbiddenSave}</AdminForbiddenSaveNotice> : null}
 
       <div className="flex flex-wrap gap-2">
         <ViewOnlyActionButton
