@@ -205,7 +205,7 @@ export async function readResolvedRefundCreditNoteCoverage(
   };
   for (const row of rows ?? []) {
     const recorded = parsePaymentCreditNoteRetryInput(row);
-    // #4051: `cancelled`, not `voided` - they differ only for a note that also has a live link, which the link sum counts, so figures agree.
+    // #4051: `cancelled` equals `voided` here - a payment holds one refund-note link per note (unique link key).
     if (row.xeroObjectId && links?.cancelled.has(row.xeroObjectId)) {
       if (recorded && recorded.kind !== "refund") continue;
       // #4250 review (money P2): no key - a re-raise's key can equal it.

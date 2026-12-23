@@ -176,15 +176,15 @@ async function planLateCaptureAsk(
  *
  * Round 15: an officer's retry of a FAILED note runs the note again on a NEW
  * row with no queue type (the retry's `createXeroCreditNote`), which still
- * carries the capture's `paymentIntentId`. So a note is in Xero by its active
- * `REFUND_CREDIT_NOTE` link naming that `paymentIntentId` (the link the note
+ * carries the capture's `paymentIntentId`. So a note is in Xero by its live
+ * (active, not recorded voided) `REFUND_CREDIT_NOTE` link naming that `paymentIntentId` (the link the note
  * writer records the moment Xero returns it), and the rows sorted are the
  * queued ones and those retries (never a close's, `paidAnotherWayTaskId`):
  * a retry that landed counts once, by its credit note's id, and the row it
  * retried, never sent, adds nothing. #4051 case 1: nor does that row once
  * resolved by hand naming no note (a resolve before #4424): an original and
  * its retries are one note (`refundNoteRetryGroups`). Case 4: a note Xero
- * voided, its link switched off, is not in Xero.
+ * voided is not in Xero once its link records the void, switched off or not.
  *
  * While the card verdict (`readLateCaptureXeroReceipt`) still names an
  * invoice in Xero, or (round 15) another receipt row is on its way to Xero, a
