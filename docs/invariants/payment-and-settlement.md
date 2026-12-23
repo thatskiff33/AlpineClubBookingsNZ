@@ -1021,14 +1021,15 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   row resolved by hand, in both readers alike.
 - **A note Xero voided counts nothing** (#4051): a row naming a note recorded
   VOIDED or DELETED that no live link holds (`refundNoteIdSets(...).voided`)
-  is not in Xero, so the record-by-hand figure includes it. A link is live
-  only while active and not so recorded: one Xero voided counts nothing
-  though the nightly cleanup has yet to switch it off.
-- **The app never raises a voided one again** (owner decision, 24 Dec 2026,
-  [#6010](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/6010)).
-  The note writer and its plan still count it as asked, as they do a FAILED
-  original whose retry's note was voided, so an officer raises it by hand, as
-  Stuck States says, and Xero never holds two notes for one refund.
+  is not in Xero, whether or not the nightly cleanup has switched its link
+  off. Another note naming no capture may stand in its place, so once no app
+  note can land it is `mayBeInXeroCents`: check Xero, never record it unchecked.
+- **The late-capture writer never asks for a voided one again** (owner
+  decision, 24 Dec 2026,
+  [#6010](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/6010)):
+  it still counts as asked, as does a FAILED original whose retry's note was
+  voided. On a bank-transfer payment an officer raises it by hand, as Stuck
+  States says; on a card payment the nightly credit check does (`INV-ADDPAY-041`).
 - Pinned by `paid-another-way-receipt-state`,
   `xero-resolved-refund-note-coverage`, `late-capture-note-room`,
   `refund-note-retry-group` and `late-capture-retried-note-counted-once.realdb`.

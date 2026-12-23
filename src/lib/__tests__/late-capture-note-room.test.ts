@@ -216,7 +216,7 @@ describe("a sibling's note that never lands is still asked for (#5343, owner not
   });
 });
 
-describe("#6010: a note Xero voided is never raised again; the officer raises it by hand", () => {
+describe("#6010: the note writer never asks again for a note Xero voided", () => {
   /** r1's own $20 note sent, then Xero moved it to `status`; `active` is whether its link is still on. */
   async function r1NoteLinked(status: string, active: boolean) {
     state.refunds = [{ stripeRefundId: R1, amountCents: 2000 }];
@@ -238,6 +238,20 @@ describe("#6010: a note Xero voided is never raised again; the officer raises it
 
   it("MUTATION: nor is it raised with a later refund of the same capture, which asks for its own amount only", async () => {
     await r1NoteLinked("VOIDED", false);
+    state.refunds.push({ stripeRefundId: R2, amountCents: 1000 });
+    await expect(noteLateCaptureRefunds({ paymentId: "payment_1", paymentIntentId: "pi_late" })).resolves.toBe("queued");
+    expect(enqueue.mock.calls.map(([, cents, options]) => [options.cardRefundId, cents])).toEqual([[R2, 1000]]);
+  });
+
+  it("MUTATION: a FAILED original whose retry's note Xero voided still counts as asked: a later refund's room is its own", async () => {
+    // A capture recorded as $30 of its $80: r1's $20 leaves $10 of room, which is r2's.
+    state.recordedCents = 3000;
+    state.refunds = [{ stripeRefundId: R1, amountCents: 2000 }];
+    const failed = queue(R1, 2000);
+    failed.status = "FAILED";
+    const retried = retryOf(failed);
+    await expect(send(retried)).resolves.toBe(2000);
+    state.links = [{ localId: "payment_1", xeroObjectId: retried.xeroObjectId!, xeroObjectNumber: null, active: false, metadata: { amountCents: 2000, paymentIntentId: "pi_late", cardRefundId: R1, status: "VOIDED" } }];
     state.refunds.push({ stripeRefundId: R2, amountCents: 1000 });
     await expect(noteLateCaptureRefunds({ paymentId: "payment_1", paymentIntentId: "pi_late" })).resolves.toBe("queued");
     expect(enqueue.mock.calls.map(([, cents, options]) => [options.cardRefundId, cents])).toEqual([[R2, 1000]]);

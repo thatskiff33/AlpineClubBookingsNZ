@@ -133,7 +133,7 @@ async function planLateCaptureAsk(
   const askedByRefund = new Map<string, number>();
   let legacyNotedCents = 0;
   for (const note of await readLateCaptureCardNotes(paymentId, paymentIntentId)) {
-    // A note Xero voided still counts as asked: never raised again (`INV-PAY-179`, #6010).
+    // A note Xero voided still counts as asked: not asked for here again (`INV-PAY-179`, #6010).
     if (note.status === "SUCCEEDED" && classifyLateCaptureCardNote(note) !== "in-xero") continue;
     const recorded = parsePaymentCreditNoteRetryInput(note);
     const cents = recorded?.amountCents ?? 0;
@@ -180,7 +180,8 @@ async function planLateCaptureAsk(
  * retried, never sent, adds nothing. #4051 case 1: nor does that row once
  * resolved by hand naming no note (a resolve before #4424): an original and
  * its retries are one note (`refundNoteRetryGroups`). Case 4: a note Xero
- * voided is not in Xero once its link records the void, switched off or not.
+ * voided is not in Xero once its link records the void, switched off or not;
+ * its amount is `mayBeInXeroCents`, since another note may stand in its place.
  *
  * While the card verdict (`readLateCaptureXeroReceipt`) still names an
  * invoice in Xero, or (round 15) another receipt row is on its way to Xero, a
@@ -231,9 +232,9 @@ export async function readUnnotedLateCaptureCardRefunds(
     const askedCents = await sumLateCaptureNotedCents(prisma, paymentId, paymentIntentId);
     return { ...none, notedLaterCents: Math.max(0, refundedCents - askedCents) };
   }
-  const { inXeroCents, sentCents } = inXero ?? (await readLateCaptureCardNotesInXero(paymentId, paymentIntentId));
+  const { inXeroCents, checkFirstCents } = inXero ?? (await readLateCaptureCardNotesInXero(paymentId, paymentIntentId));
   const unnotedCents = Math.max(0, refundedCents - inXeroCents);
-  const mayBeInXeroCents = Math.min(unnotedCents, sentCents);
+  const mayBeInXeroCents = Math.min(unnotedCents, checkFirstCents);
   return { ...none, byHandCents: unnotedCents - mayBeInXeroCents, mayBeInXeroCents };
 }
 

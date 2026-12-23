@@ -3578,7 +3578,7 @@ describe("retryXeroSyncOperation", () => {
       const message = await refusal({ closeCents: null, cardCents: 25000, mayBeInXeroCents: 15000 });
       expect(message).toMatch(/Record the \$250\.00 refunded to the card by hand in Xero/);
       expect(message).toMatch(
-        /A refund credit note for \$150\.00 refunded to the card may be in Xero: the app tried to send it and cannot tell whether Xero took it\. Check Xero for that credit note first, and record that \$150\.00 by hand only if Xero does not hold it\.$/,
+        /A refund credit note for \$150\.00 refunded to the card may be in Xero: the app sent one, or tried to, and cannot tell whether Xero holds one now\. Check Xero for that credit note first, and record that \$150\.00 by hand only if Xero does not hold it\.$/,
       );
       expect(message).not.toMatch(/If this charge is refunded to the card/);
       const onlySent = await refusal({ closeCents: null, cardCents: 0, mayBeInXeroCents: 15000 });

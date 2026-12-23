@@ -5,6 +5,7 @@
   $400 in Xero read as $800, so less was asked to be recorded by hand, and a
   later refund note on the same payment could come out too small. The
   original and its retries now count as one note. A note voided in Xero no
-  longer counts as in Xero, so its amount is in the figure to record by hand.
-  The app still never raises a voided note again. Nothing to do after
-  upgrading.
+  longer counts as in Xero: the app asks you to check Xero for a note in its
+  place before you record that amount by hand. Who raises the replacement is
+  unchanged: you do on a bank transfer payment, as Stuck States says, and the
+  nightly credit check does on a card payment. Nothing to do after upgrading.
