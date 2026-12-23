@@ -199,7 +199,7 @@ function seedAdjustments(values: ClubThemeValues): SeedAdjustment[] {
 export function SiteStyleWizard({ initialTheme }: SiteStyleWizardProps) {
   const router = useRouter();
   const canEdit = useAdminAreaEditAccess("content");
-  const [forbidden, setForbidden] = useState(false);
+  const [forbidden, setForbidden] = useState<string | null>(null);
   const [values, setValues] = useState<ClubThemeValues>({
     brandGold: initialTheme.brandGold,
     brandDeep: initialTheme.brandDeep,
@@ -352,7 +352,7 @@ export function SiteStyleWizard({ initialTheme }: SiteStyleWizardProps) {
     setSaving(true);
     failure.clear();
     setSavedMessage("");
-    setForbidden(false);
+    setForbidden(null);
 
     try {
       const response = await fetch("/api/admin/site-style", {
@@ -370,7 +370,7 @@ export function SiteStyleWizard({ initialTheme }: SiteStyleWizardProps) {
           body,
           "Failed to save site style",
         );
-        if (refused.forbidden) setForbidden(true);
+        if (refused.forbidden) setForbidden(refused.message);
         throw new ApiRefusalError(refused.message);
       }
 
@@ -543,7 +543,7 @@ export function SiteStyleWizard({ initialTheme }: SiteStyleWizardProps) {
           </div>
         </CardHeader>
         <CardContent className="space-y-6">
-          {forbidden ? <AdminForbiddenSaveNotice /> : null}
+          {forbidden ? <AdminForbiddenSaveNotice>{forbidden}</AdminForbiddenSaveNotice> : null}
           <div className="grid gap-2 sm:grid-cols-5">
             {steps.map((item) => {
               const Icon = item.icon;

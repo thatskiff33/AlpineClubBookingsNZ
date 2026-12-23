@@ -81,7 +81,7 @@ export function SiteContentPanel() {
   const [loadError, setLoadError] = useState<string | null>(null);
   // Defense-in-depth: a 403 from a stale tab (editors still shown) surfaces a
   // visible, persistent error rather than only an ephemeral toast (#1927).
-  const [forbidden, setForbidden] = useState(false);
+  const [forbidden, setForbidden] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<SectionKey, string>>({
     FOOTER_BLURB: "",
     FOOTER_QUICK_LINKS: "",
@@ -144,7 +144,7 @@ export function SiteContentPanel() {
   async function saveDocument(key: SectionKey, title: string) {
     const contentHtml = editorRefs.current[key]?.getHtml() ?? drafts[key];
     setSavingKey(key);
-    setForbidden(false);
+    setForbidden(null);
     try {
       const res = await fetch("/api/admin/site-content", {
         method: "PUT",
@@ -154,7 +154,7 @@ export function SiteContentPanel() {
       });
       if (!res.ok) {
         const refused = await refusedWrite(res, `Failed to save ${title}`);
-        if (refused.forbidden) setForbidden(true);
+        if (refused.forbidden) setForbidden(refused.message);
         toast.error(refused.message);
         return;
       }
@@ -213,7 +213,7 @@ export function SiteContentPanel() {
     <div>
       {viewOnlyBanner}
       <div className="space-y-6">
-      {forbidden ? <AdminForbiddenSaveNotice /> : null}
+      {forbidden ? <AdminForbiddenSaveNotice>{forbidden}</AdminForbiddenSaveNotice> : null}
       {SECTIONS.map((section) => (
         <Card key={section.key}>
           <CardHeader>

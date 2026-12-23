@@ -148,7 +148,7 @@ export function SiteBannersPanel() {
   const [groups, setGroups] = useState<ApiGroups | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [forbidden, setForbidden] = useState(false);
+  const [forbidden, setForbidden] = useState<string | null>(null);
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -214,7 +214,7 @@ export function SiteBannersPanel() {
     }
 
     setSaving(true);
-    setForbidden(false);
+    setForbidden(null);
     try {
       const url = editingId
         ? `/api/admin/site-banners/${editingId}`
@@ -233,7 +233,7 @@ export function SiteBannersPanel() {
       });
       if (!res.ok) {
         const refused = await refusedWrite(res, "Failed to save banner");
-        if (refused.forbidden) setForbidden(true);
+        if (refused.forbidden) setForbidden(refused.message);
         toast.error(refused.message);
         return;
       }
@@ -249,7 +249,7 @@ export function SiteBannersPanel() {
 
   async function toggleActive(banner: ApiBanner) {
     setBusyBannerId(banner.id);
-    setForbidden(false);
+    setForbidden(null);
     try {
       const res = await fetch(`/api/admin/site-banners/${banner.id}`, {
         method: "PATCH",
@@ -259,7 +259,7 @@ export function SiteBannersPanel() {
       });
       if (!res.ok) {
         const refused = await refusedWrite(res, "Failed to update banner");
-        if (refused.forbidden) setForbidden(true);
+        if (refused.forbidden) setForbidden(refused.message);
         toast.error(refused.message);
         return;
       }
@@ -284,7 +284,7 @@ export function SiteBannersPanel() {
       return;
     }
     setBusyBannerId(banner.id);
-    setForbidden(false);
+    setForbidden(null);
     try {
       const res = await fetch(`/api/admin/site-banners/${banner.id}`, {
         method: "DELETE",
@@ -292,7 +292,7 @@ export function SiteBannersPanel() {
       });
       if (!res.ok) {
         const refused = await refusedWrite(res, "Failed to delete banner");
-        if (refused.forbidden) setForbidden(true);
+        if (refused.forbidden) setForbidden(refused.message);
         toast.error(refused.message);
         return;
       }
@@ -353,7 +353,7 @@ export function SiteBannersPanel() {
       {viewOnlyBanner}
       <div className="space-y-6">
       {confirmDialog}
-      {forbidden ? <AdminForbiddenSaveNotice /> : null}
+      {forbidden ? <AdminForbiddenSaveNotice>{forbidden}</AdminForbiddenSaveNotice> : null}
       <div className="flex justify-end">
         <ViewOnlyActionButton
           canEdit={canEdit}

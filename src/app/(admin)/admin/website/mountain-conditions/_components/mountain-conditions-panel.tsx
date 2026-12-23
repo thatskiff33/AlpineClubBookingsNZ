@@ -140,7 +140,7 @@ function prettyJson(value: WhakapapaCurlData) {
 export function MountainConditionsPanel() {
   const clubTime = useClubTime();
   const canEdit = useAdminAreaEditAccess("content");
-  const [forbidden, setForbidden] = useState(false);
+  const [forbidden, setForbidden] = useState<string | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const [rawJson, setRawJson] = useState("");
   const [record, setRecord] = useState<AdminMountainConditionsRecord | null>(
@@ -221,7 +221,7 @@ export function MountainConditionsPanel() {
   async function saveRecord() {
     setSaving(true);
     clearMessages();
-    setForbidden(false);
+    setForbidden(null);
     try {
       const response = await fetch("/api/admin/mountain-conditions", {
         method: "PUT",
@@ -230,7 +230,7 @@ export function MountainConditionsPanel() {
       });
       if (!response.ok) {
         const refused = await refusedWrite(response, SAVE_FALLBACK);
-        if (refused.forbidden) setForbidden(true);
+        if (refused.forbidden) setForbidden(refused.message);
         throw new ApiRefusalError(refused.message);
       }
       const body = (await response.json()) as ApiResponse;
@@ -255,14 +255,14 @@ export function MountainConditionsPanel() {
   async function refreshFromUpstream() {
     setRefreshing(true);
     clearMessages();
-    setForbidden(false);
+    setForbidden(null);
     try {
       const response = await fetch("/api/admin/mountain-conditions", {
         method: "POST",
       });
       if (!response.ok) {
         const refused = await refusedWrite(response, REFRESH_FALLBACK);
-        if (refused.forbidden) setForbidden(true);
+        if (refused.forbidden) setForbidden(refused.message);
         throw new ApiRefusalError(refused.message);
       }
       const body = (await response.json()) as ApiResponse;
@@ -287,7 +287,7 @@ export function MountainConditionsPanel() {
   async function saveVisibility() {
     setSavingVisibility(true);
     clearMessages();
-    setForbidden(false);
+    setForbidden(null);
     try {
       const response = await fetch("/api/admin/mountain-conditions", {
         method: "PATCH",
@@ -296,7 +296,7 @@ export function MountainConditionsPanel() {
       });
       if (!response.ok) {
         const refused = await refusedWrite(response, VISIBILITY_FALLBACK);
-        if (refused.forbidden) setForbidden(true);
+        if (refused.forbidden) setForbidden(refused.message);
         throw new ApiRefusalError(refused.message);
       }
       const body = (await response.json()) as ApiResponse;
@@ -376,7 +376,7 @@ export function MountainConditionsPanel() {
   async function importConfigFromFile(file: File) {
     setImportingConfig(true);
     clearMessages();
-    setForbidden(false);
+    setForbidden(null);
     try {
       const parsed = JSON.parse(await file.text());
 
@@ -445,7 +445,7 @@ export function MountainConditionsPanel() {
     });
     if (!response.ok) {
       const refused = await refusedWrite(response, CONFIG_FALLBACK);
-      if (refused.forbidden) setForbidden(true);
+      if (refused.forbidden) setForbidden(refused.message);
       throw new ApiRefusalError(refused.message);
     }
     const body = (await response.json()) as ApiResponse;
@@ -461,7 +461,7 @@ export function MountainConditionsPanel() {
   async function saveConfig() {
     setSavingConfig(true);
     clearMessages();
-    setForbidden(false);
+    setForbidden(null);
     try {
       const message = await persistConfig(buildConfigPayload());
       toast.success(message);
@@ -478,7 +478,7 @@ export function MountainConditionsPanel() {
   async function previewConfig() {
     setPreviewing(true);
     clearMessages();
-    setForbidden(false);
+    setForbidden(null);
     setPreviewJson(null);
     try {
       const response = await fetch("/api/admin/mountain-conditions", {
@@ -488,7 +488,7 @@ export function MountainConditionsPanel() {
       });
       if (!response.ok) {
         const refused = await refusedWrite(response, PREVIEW_FALLBACK);
-        if (refused.forbidden) setForbidden(true);
+        if (refused.forbidden) setForbidden(refused.message);
         throw new ApiRefusalError(refused.message);
       }
       const body = (await response.json()) as PreviewResponse;
@@ -540,7 +540,7 @@ export function MountainConditionsPanel() {
   return (
     <>
       {viewOnlyBanner}
-      {forbidden ? <AdminForbiddenSaveNotice className="mb-4" /> : null}
+      {forbidden ? <AdminForbiddenSaveNotice className="mb-4">{forbidden}</AdminForbiddenSaveNotice> : null}
       <div className="mb-4 flex items-center justify-end gap-2">
         <Button
           type="button"

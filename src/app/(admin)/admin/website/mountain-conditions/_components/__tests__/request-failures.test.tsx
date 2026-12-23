@@ -19,7 +19,13 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { htmlErrorPage, itShowsEveryRefusal } from "@/lib/__tests__/support/failed-write-cases";
+import {
+  htmlErrorPage,
+  itKeepsAWordedForbiddenLoad,
+  itShowsEveryRefusal,
+  itWordsA403Save,
+  itWordsABareForbiddenLoad,
+} from "@/lib/__tests__/support/failed-write-cases";
 import { WHAKAPAPA_SELECTOR_KEYS } from "@/lib/whakapapa-report";
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
@@ -109,6 +115,21 @@ describe("Mountain conditions: a failed load says why", () => {
     fallback: "Failed to load mountain conditions",
   });
 
+  itWordsABareForbiddenLoad({
+    submit: async (answer) => {
+      stubFetch(({ method }) => method === "GET", answer);
+      render(<MountainConditionsPanel />);
+    },
+    viewForbidden:
+      "Your admin role cannot view the mountain conditions. Content view access is required. Refresh the page to see the latest permissions.",
+  });
+  itKeepsAWordedForbiddenLoad({
+    submit: async (answer) => {
+      stubFetch(({ method }) => method === "GET", answer);
+      render(<MountainConditionsPanel />);
+    },
+  });
+
   it("shows the panel with no load error when the load succeeds", async () => {
     stubFetch(() => false, () => Response.json({}));
     render(<MountainConditionsPanel />);
@@ -119,6 +140,7 @@ describe("Mountain conditions: a failed load says why", () => {
 
 describe.each(ACTIONS)("Mountain conditions: a refused $action says why", ({ button, target, fallback }) => {
   itShowsEveryRefusal({ submit: (answer) => press(button, target, answer), fallback });
+  itWordsA403Save({ submit: (answer) => press(button, target, answer) });
 
   it("reports success and leaves the action alert empty", async () => {
     await press(button, target, () => Response.json({ record: null, message: "Done", preview: null }));
@@ -153,6 +175,13 @@ describe("Mountain conditions: a refused selector export says why", () => {
     submit: (answer) => press("Export selectors", isExport, answer, opener),
     fallback: "Failed to export configuration",
   });
+
+  itWordsABareForbiddenLoad({
+    submit: (answer) => press("Export selectors", isExport, answer, opener),
+    viewForbidden:
+      "Your admin role cannot export the mountain conditions configuration. Content view access is required. Refresh the page to see the latest permissions.",
+  });
+  itKeepsAWordedForbiddenLoad({ submit: (answer) => press("Export selectors", isExport, answer, opener) });
 
   it("exports the stored configuration when the read succeeds", async () => {
     await press("Export selectors", isExport, () => Response.json({ record: null }), opener);
@@ -189,6 +218,8 @@ describe("Mountain conditions: a refused selector import says why", () => {
     await importFile(() => Response.json({ error: "That record no longer exists." }, { status: 404 }));
     expect(await screen.findByText("That record no longer exists.")).toBeInTheDocument();
   });
+
+  itWordsA403Save({ submit: (answer) => importFile(answer) });
 
   it("shows the import fallback when the write never gets an answer", async () => {
     await importFile(() => Promise.reject(new TypeError("Failed to fetch")));

@@ -299,8 +299,8 @@ describe("mountain conditions", () => {
       "fetch",
       vi.fn(async (_url: string, init?: RequestInit) =>
         init?.method === "POST"
-          ? failing("Upstream unreachable.", 502)
-          : failing("Conditions unavailable."),
+          ? failing("Upstream unreachable.", 409)
+          : failing("Conditions unavailable.", 404),
       ),
     );
     render(<MountainConditionsPanel />);

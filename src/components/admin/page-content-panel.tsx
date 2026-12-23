@@ -97,14 +97,19 @@ const PAGES_VIEW_FORBIDDEN_REASON =
   "Your admin role cannot view the editable pages. Content view access is required. Refresh the page to see the latest permissions.";
 
 /**
- * A refused page write's sentence, and whether to show the forbidden notice.
+ * A refused page write's sentence (the toast), and the sentence for the
+ * standing forbidden notice, or null when the refusal is not a permission one.
  * The page-content routes' custom forbiddenResponse replies 401
- * ("Unauthorized") on permission denial, so a 401 is forbidden too: only
- * authenticated admins can reach this panel.
+ * ("Unauthorized") on permission denial, so a 401 raises the notice too, with
+ * the shared reason as for a bare 403: only authenticated admins can reach this
+ * panel.
  */
 function pageWriteRefusal(response: Response, body: unknown, fallback: string) {
   const refused = refusedWriteFromBody(response.status, body, fallback);
-  return { message: refused.message, forbidden: refused.forbidden || response.status === 401 };
+  if (response.status === 401) {
+    return { message: refused.message, notice: refusedWriteFromBody(403, null, fallback).message };
+  }
+  return { message: refused.message, notice: refused.forbidden ? refused.message : null };
 }
 
 function stripHtml(html: string): string {
@@ -1539,7 +1544,7 @@ export function PageContentPanel() {
   const [pages, setPages] = useState<EditablePageRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [forbidden, setForbidden] = useState(false);
+  const [forbidden, setForbidden] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [helpDialogOpen, setHelpDialogOpen] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -1634,7 +1639,7 @@ export function PageContentPanel() {
 
   async function togglePublished(page: EditablePageRecord) {
     const nextPublished = !page.published;
-    setForbidden(false);
+    setForbidden(null);
     try {
       const response = await fetch("/api/admin/page-content", {
         method: "PATCH",
@@ -1645,7 +1650,7 @@ export function PageContentPanel() {
       const body = await response.json().catch(() => null);
       if (!response.ok) {
         const refused = pageWriteRefusal(response, body, "Failed to update page visibility");
-        if (refused.forbidden) setForbidden(true);
+        if (refused.notice) setForbidden(refused.notice);
         throw new ApiRefusalError(refused.message);
       }
       setPages((current) =>
@@ -1822,7 +1827,7 @@ export function PageContentPanel() {
         return;
       }
 
-      setForbidden(false);
+      setForbidden(null);
       const response = await fetch("/api/admin/page-content", {
         method: "DELETE",
         credentials: "same-origin",
@@ -1832,7 +1837,7 @@ export function PageContentPanel() {
       const body = await response.json().catch(() => null);
       if (!response.ok) {
         const refused = pageWriteRefusal(response, body, "Failed to delete page");
-        if (refused.forbidden) setForbidden(true);
+        if (refused.notice) setForbidden(refused.notice);
         throw new ApiRefusalError(refused.message);
       }
 
@@ -1929,7 +1934,7 @@ export function PageContentPanel() {
     setDraftHeaderText(currentHeaderText);
 
     setSaving(true);
-    setForbidden(false);
+    setForbidden(null);
     try {
       const response = await fetch("/api/admin/page-content", {
         method: "PUT",
@@ -1950,7 +1955,7 @@ export function PageContentPanel() {
       const body = await response.json().catch(() => null);
       if (!response.ok) {
         const refused = pageWriteRefusal(response, body, "Failed to save page content");
-        if (refused.forbidden) setForbidden(true);
+        if (refused.notice) setForbidden(refused.notice);
         throw new ApiRefusalError(refused.message);
       }
 
@@ -2001,7 +2006,7 @@ export function PageContentPanel() {
     }
 
     setCreating(true);
-    setForbidden(false);
+    setForbidden(null);
     try {
       const response = await fetch("/api/admin/page-content", {
         method: "POST",
@@ -2020,7 +2025,7 @@ export function PageContentPanel() {
       const body = await response.json().catch(() => null);
       if (!response.ok) {
         const refused = pageWriteRefusal(response, body, "Failed to create page");
-        if (refused.forbidden) setForbidden(true);
+        if (refused.notice) setForbidden(refused.notice);
         throw new ApiRefusalError(refused.message);
       }
 
@@ -2089,7 +2094,7 @@ export function PageContentPanel() {
           because the Delete control it serves is rendered on the page cards
           below and there are none until the list arrives. */}
       {confirmDialog}
-      {forbidden ? <AdminForbiddenSaveNotice className="mb-4" /> : null}
+      {forbidden ? <AdminForbiddenSaveNotice className="mb-4">{forbidden}</AdminForbiddenSaveNotice> : null}
       <div className="mb-4 flex items-center justify-end gap-2">
         <Button
           type="button"

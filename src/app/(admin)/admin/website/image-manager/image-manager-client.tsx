@@ -84,7 +84,7 @@ export function ImageManagerClient() {
   // than the viewer's or the build's (CT-4, #2870; INV-CONFIG-002).
   const clubTime = useClubTime();
   const canEdit = useAdminAreaEditAccess("content");
-  const [forbidden, setForbidden] = useState(false);
+  const [forbidden, setForbidden] = useState<string | null>(null);
   const [directories, setDirectories] = useState<string[]>([""]);
   const [selectedDir, setSelectedDir] = useState<string>("");
   const [images, setImages] = useState<ImageEntry[]>([]);
@@ -145,7 +145,7 @@ export function ImageManagerClient() {
       if (!fileArray.length) return;
 
       setUploading(true);
-      setForbidden(false);
+      setForbidden(null);
       const formData = new FormData();
       formData.append("dir", selectedDir);
       for (const f of fileArray) {
@@ -166,7 +166,7 @@ export function ImageManagerClient() {
         // is worded like every other refused write (#5347).
         if (!res.ok || !data.results) {
           const refused = refusedWriteFromBody(res.status, data, "Upload failed");
-          if (refused.forbidden) setForbidden(true);
+          if (refused.forbidden) setForbidden(refused.message);
           throw new ApiRefusalError(refused.message);
         }
         const failed = data.results.filter((r) => !r.ok);
@@ -251,7 +251,7 @@ export function ImageManagerClient() {
     if (!dialog) return;
     const fallback = DIALOG_FAILURE[dialog.kind];
     setDialogBusy(true);
-    setForbidden(false);
+    setForbidden(null);
 
     try {
       if (dialog.kind === "create-dir") {
@@ -265,7 +265,7 @@ export function ImageManagerClient() {
         });
         if (!res.ok) {
           const refused = await refusedWrite(res, fallback);
-          if (refused.forbidden) setForbidden(true);
+          if (refused.forbidden) setForbidden(refused.message);
           throw new ApiRefusalError(refused.message);
         }
         toast.success("Directory created");
@@ -283,7 +283,7 @@ export function ImageManagerClient() {
         });
         if (!res.ok) {
           const refused = await refusedWrite(res, fallback);
-          if (refused.forbidden) setForbidden(true);
+          if (refused.forbidden) setForbidden(refused.message);
           throw new ApiRefusalError(refused.message);
         }
         toast.success("Directory renamed");
@@ -305,7 +305,7 @@ export function ImageManagerClient() {
         });
         if (!res.ok) {
           const refused = await refusedWrite(res, fallback);
-          if (refused.forbidden) setForbidden(true);
+          if (refused.forbidden) setForbidden(refused.message);
           throw new ApiRefusalError(refused.message);
         }
         toast.success("Directory deleted");
@@ -326,7 +326,7 @@ export function ImageManagerClient() {
         });
         if (!res.ok) {
           const refused = await refusedWrite(res, fallback);
-          if (refused.forbidden) setForbidden(true);
+          if (refused.forbidden) setForbidden(refused.message);
           throw new ApiRefusalError(refused.message);
         }
         toast.success("Image deleted");
@@ -363,7 +363,7 @@ export function ImageManagerClient() {
           folders.
         </AdminViewOnlyNotice>
       ) : null}
-      {forbidden ? <AdminForbiddenSaveNotice /> : null}
+      {forbidden ? <AdminForbiddenSaveNotice>{forbidden}</AdminForbiddenSaveNotice> : null}
 
       {/* Current directory breadcrumb */}
       <div className="flex items-center gap-1 text-sm text-muted-foreground">

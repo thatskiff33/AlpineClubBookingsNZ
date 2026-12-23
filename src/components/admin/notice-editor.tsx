@@ -179,7 +179,7 @@ export function NoticeEditor({ mode, notice }: NoticeEditorProps) {
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [forbidden, setForbidden] = useState(false);
+  const [forbidden, setForbidden] = useState<string | null>(null);
   const [showValidation, setShowValidation] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
   const [emailOnPublish, setEmailOnPublish] = useState(false);
@@ -225,7 +225,7 @@ export function NoticeEditor({ mode, notice }: NoticeEditorProps) {
       return;
     }
     setError(null);
-    setForbidden(false);
+    setForbidden(null);
     setSaving(true);
 
     const html = editorRef.current?.getHtml() ?? bodyHtml;
@@ -258,7 +258,7 @@ export function NoticeEditor({ mode, notice }: NoticeEditorProps) {
       });
       if (!res.ok) {
         const refused = await refusedWrite(res, NOTICE_SAVE_FALLBACK);
-        if (refused.forbidden) setForbidden(true);
+        if (refused.forbidden) setForbidden(refused.message);
         setError(refused.message);
         return;
       }
@@ -294,7 +294,7 @@ export function NoticeEditor({ mode, notice }: NoticeEditorProps) {
     <div>
       {viewOnlyBanner}
       <div className="space-y-6">
-        {forbidden ? <AdminForbiddenSaveNotice /> : null}
+        {forbidden ? <AdminForbiddenSaveNotice>{forbidden}</AdminForbiddenSaveNotice> : null}
 
         <Card>
           <CardHeader>
