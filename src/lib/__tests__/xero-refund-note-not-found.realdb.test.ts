@@ -14,6 +14,7 @@
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { XeroClient } from "xero-node";
+import { asIbSettlementFigureCheckSnapshot, IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON } from "@/lib/manual-settlement-reversal-event";
 import { XeroFake } from "@/test/providers/xero-fake";
 import { xeroTransport } from "@/test/providers/xero-transport";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
@@ -99,6 +100,8 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
   }
 
   async function clearRun() {
+    // A note that stops counting can leave an officer marker on the booking (#5561).
+    await db.bookingEvent.deleteMany({ where: { bookingId: { in: [BOOKING_ID, OTHER_BOOKING_ID, UNCHANGED_BOOKING_ID] } } });
     await db.xeroObjectLink.deleteMany({ where: { localId: { in: [PAYMENT_ID, OTHER_PAYMENT_ID, UNCHANGED_PAYMENT_ID, MODIFICATION_ID] } } });
     await db.xeroSyncOperation.deleteMany({ where: { localId: MODIFICATION_ID } });
     await db.payment.deleteMany({ where: { id: { in: [PAYMENT_ID, OTHER_PAYMENT_ID, UNCHANGED_PAYMENT_ID] } } });
@@ -301,7 +304,12 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
     const modification = await db.xeroObjectLink.findFirstOrThrow({ where: { localId: MODIFICATION_ID }, select: { active: true, metadata: true } });
     // #5289 A: a void turns the modification note's allocation link off, and so must the retirement.
     const allocation = await db.xeroObjectLink.findFirstOrThrow({ where: { localId: PAYMENT_ID, xeroObjectType: "ALLOCATION" }, select: { active: true } });
+    // #5561: this booking is cancelled, so an officer is asked about all the note uncovered, however it stopped counting.
+    const markers = await db.bookingEvent.findMany({ where: { bookingId: BOOKING_ID }, select: { reason: true, amountCents: true, snapshot: true } });
     return {
+      officerAsks: markers.map(({ reason, amountCents, snapshot }) => ({
+        reason, amountCents, aboutThisNote: asIbSettlementFigureCheckSnapshot(snapshot)?.uncountedNote?.creditNoteId === noteId,
+      })),
       allocationActive: allocation.active,
       refundedAmountCents: payment.refundedAmountCents,
       linkedCents: (await decideLinkedRefundedTotalCents(db, [payment], { excludeCreditNoteId: sibling })).get(PAYMENT_ID)?.cents ?? 0,
@@ -324,6 +332,7 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
     expect(retired).toEqual(voided);
     // The sibling is the note being recounted, so only the retired note could count here: it does not.
     expect(retired).toMatchObject({ linkedCents: 0, modificationCounts: false, allocationActive: false });
+    expect(retired.officerAsks).toEqual([{ reason: IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON, amountCents: MISSING_CENTS, aboutThisNote: true }]);
   });
 
   it("refuses when the confirmed organisation is not the one connected now", async () => {
