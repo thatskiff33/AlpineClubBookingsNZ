@@ -27,6 +27,10 @@ export const REVIEW_CREDIT_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE =
 const HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND =
   "That is more than this payment has left once its other open card refund is paid back to the card, so recording it would count the same money as refunded twice. Waiting will not change that.";
 
+/** The way out for a task whose amount is fixed: one sentence, shared (`INV-SSOT`). */
+const TAKE_IT_TO_THE_TREASURER =
+  "Take this task and that card refund to the treasurer: the booking's figures need correcting before this task can be closed.";
+
 /**
  * ALP-1061 (`INV-PAY-150`): a hand-back marked paid back, refused because an open card refund row owes the cash it
  * would record. As with the credit above, the refund sending leaves the room the same, so it is never a wait; each
@@ -44,10 +48,10 @@ export const HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES = {
   dismiss:
     `${HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND} If that card refund already pays the member this money, dismiss this task; if not, check both with the treasurer.`,
   treasurer:
-    `${HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND} Take this task and that card refund to the treasurer: the booking's figures need correcting before this task can be closed.`,
+    `${HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND} ${TAKE_IT_TO_THE_TREASURER}`,
   /** ALP-1063: a cancelled imported booking's refund given as account credit (`giveImportedRefundAsCredit`), its amount fixed. */
   "imported-credit":
-    "That is more than this payment has left once its other open card refund is paid back to the card, so giving it as account credit would count the same money as refunded twice. Waiting will not change that. Take this task and that card refund to the treasurer: the booking's figures need correcting before this task can be closed.",
+    "That is more than this payment has left once its other open card refund is paid back to the card, so giving it as account credit would count the same money as refunded twice. Waiting will not change that. " + TAKE_IT_TO_THE_TREASURER,
 } as const;
 
 /** ALP-1061 review (F2, F3): which way out a hand-back's refusal for owed card cash names. */
