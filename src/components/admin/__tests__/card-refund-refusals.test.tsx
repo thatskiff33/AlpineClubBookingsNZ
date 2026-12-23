@@ -11,42 +11,22 @@ vi.mock("@/hooks/use-admin-area-edit-access", async (importOriginal) => ({
   useAdminAreaEditAccess: () => true,
 }));
 
-import { ADMIN_FORBIDDEN_SAVE_REASON } from "@/components/admin/view-only-action";
 import { CardRefundsPaidTwiceList } from "@/components/admin/card-refunds-paid-twice-list";
 import { DeadCardRefundsPanel, type DeadCardRefundPanelRow } from "@/components/admin/dead-card-refunds-panel";
 import { describeRefundMethod } from "@/lib/xero-refund-method";
+import { contendedRefusalCases, refusalCases } from "@/lib/__tests__/support/refund-refusal-cases";
 
 /**
  * #5347 step 11c: the card refund screens (paid twice, Paid another way and the
  * dead row's Try the card again) read a refused write the shared way
  * (`saveRefusalSentence`). A worded 403 keeps its sentence, a bare 403 shows the
  * shared reason, a 4xx shows the route's sentence and a 5xx or an unreadable
- * page shows the screen's own message, never the bare word "Forbidden".
+ * page shows the screen's own message, never the bare word "Forbidden". A busy
+ * 503 keeps "nothing was saved, try again" (`contendedWriteRefusalSentence`).
  *
  * MUTATION PROOF. Put `typeof data.error === "string" ? data.error : fallback`
  * back in any one screen and its bare-403 and 5xx cases fail.
  */
-
-const WORDED_403 = "Finance edit access is needed to settle a card refund.";
-const SERVER_4XX = "Say how the member was paid back - a note is required.";
-const SERVER_5XX = "PrismaClientKnownRequestError: connection pool timeout";
-
-function reply(status: number, body: unknown) {
-  return typeof body === "string"
-    ? new Response(body, { status, headers: { "Content-Type": "text/html" } })
-    : Response.json(body, { status });
-}
-
-function refusalCases(fallback: string): Array<[string, () => Response, string]> {
-  return [
-    ["a worded 403 keeps its own sentence", () => reply(403, { error: WORDED_403 }), WORDED_403],
-    ["a bare 403 shows the shared reason, not 'Forbidden'", () => reply(403, { error: "Forbidden" }), ADMIN_FORBIDDEN_SAVE_REASON],
-    ["a 403 page that is not JSON shows the shared reason", () => reply(403, "<html>Forbidden</html>"), ADMIN_FORBIDDEN_SAVE_REASON],
-    ["a 4xx shows the route's sentence", () => reply(400, { error: SERVER_4XX }), SERVER_4XX],
-    ["a 5xx shows the screen's own message, not the server's text", () => reply(500, { error: SERVER_5XX }), fallback],
-    ["an unreadable 502 shows the screen's own message", () => reply(502, "<html>Bad gateway</html>"), fallback],
-  ];
-}
 
 afterEach(() => {
   cleanup();
@@ -103,7 +83,7 @@ describe("marking a paid-twice row resolved (card-refunds-paid-twice-list)", () 
 });
 
 describe("closing a card refund as paid another way (dead-card-refunds-panel)", () => {
-  it.each(refusalCases("Could not close the card refund."))("%s", async (_name, answer, expected) => {
+  it.each(contendedRefusalCases("Could not close the card refund."))("%s", async (_name, answer, expected) => {
     stubWrite(answer);
     render(<DeadCardRefundsPanel rows={[deadRow]} bankNoteWording={BANK_NOTE_WORDING} />);
     fireEvent.click(screen.getByRole("button", { name: "Close the card refund for booking BK-0001 as paid another way" }));
@@ -116,7 +96,7 @@ describe("closing a card refund as paid another way (dead-card-refunds-panel)", 
 });
 
 describe("trying the card again (dead-card-refund-row-actions)", () => {
-  it.each(refusalCases("Could not try the card again."))("%s", async (_name, answer, expected) => {
+  it.each(contendedRefusalCases("Could not try the card again."))("%s", async (_name, answer, expected) => {
     stubWrite(answer);
     render(<DeadCardRefundsPanel rows={[deadRow]} bankNoteWording={BANK_NOTE_WORDING} />);
     fireEvent.click(screen.getByRole("button", { name: "Try the card again for the card refund on booking BK-0001" }));

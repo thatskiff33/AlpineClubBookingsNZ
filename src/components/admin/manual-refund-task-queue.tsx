@@ -1,6 +1,6 @@
 "use client";
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
-import { saveRefusalSentence } from "@/hooks/use-section-edit-state";
+import { contendedWriteRefusalSentence } from "@/hooks/refused-write";
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
@@ -534,7 +534,7 @@ export function ManualRefundTaskQueue() {
       );
       const data = (await response.json().catch(() => null)) as { error?: string; message?: string } | null;
       if (!response.ok) {
-        toast.error(saveRefusalSentence(response.status, data, "Could not close this refund task."));
+        toast.error(contendedWriteRefusalSentence(response.status, data, "Could not close this refund task."));
         return;
       }
       toast.success(data?.message ?? "Done.");

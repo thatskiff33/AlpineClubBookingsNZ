@@ -1,6 +1,6 @@
 "use client";
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
-import { saveRefusalSentence } from "@/hooks/use-section-edit-state";
+import { contendedWriteRefusalSentence } from "@/hooks/refused-write";
 
 import { useId, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -76,7 +76,7 @@ function useConfirmedAction(failure: string) {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(saveRefusalSentence(res.status, data, failure));
+        setError(contendedWriteRefusalSentence(res.status, data, failure));
         setAttention((count) => count + 1);
         if (res.status === 409) router.refresh();
         return null;
