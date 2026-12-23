@@ -19,7 +19,13 @@ import {
 } from "@/lib/__tests__/support/club-season-render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
-import { itShowsEveryRefusal } from "@/lib/__tests__/support/failed-write-cases";
+import {
+  itKeepsAWordedForbiddenLoad,
+  itShowsEveryRefusal,
+  itWordsA403Save,
+  itWordsABareForbiddenLoad,
+  type FailedWriteCase,
+} from "@/lib/__tests__/support/failed-write-cases";
 import { ADMIN_FORBIDDEN_SAVE_REASON } from "@/components/admin/view-only-action";
 
 vi.mock("next-auth/react", () => ({
@@ -242,6 +248,12 @@ async function mergeSocialIntoAssociate() {
   fireEvent.click(within(dialog).getByRole("button", { name: "Merge and delete" }));
 }
 
+/** A write's refusals: every shape, then the 403 rule (#5347). */
+function itRefusesEverywhere(refusal: FailedWriteCase) {
+  itShowsEveryRefusal(refusal);
+  itWordsA403Save(refusal);
+}
+
 describe("membership-type refusals", () => {
   beforeEach(() => {
     vi.unstubAllGlobals();
@@ -251,17 +263,21 @@ describe("membership-type refusals", () => {
   });
 
   describe("loading the types", () => {
-    itShowsEveryRefusal({
-      fallback: "Failed to load membership types",
-      submit: async (answer) => {
-        installFetch({ method: "GET", url: "/api/admin/membership-types", answer });
-        render(<AdminMembershipTypesPage />);
-      },
+    const loadRefused: FailedWriteCase["submit"] = async (answer) => {
+      installFetch({ method: "GET", url: "/api/admin/membership-types", answer });
+      render(<AdminMembershipTypesPage />);
+    };
+    itShowsEveryRefusal({ fallback: "Failed to load membership types", submit: loadRefused });
+    itKeepsAWordedForbiddenLoad({ submit: loadRefused });
+    itWordsABareForbiddenLoad({
+      submit: loadRefused,
+      viewForbidden:
+        "Your admin role cannot view membership types. Membership view access is required. Refresh the page to see the latest permissions.",
     });
   });
 
   describe("saving a type", () => {
-    itShowsEveryRefusal({
+    itRefusesEverywhere({
       fallback: "Failed to save membership type",
       submit: async (answer) => {
         installFetch({ method: "PATCH", url: "/api/admin/membership-types/type-full", answer });
@@ -300,7 +316,7 @@ describe("membership-type refusals", () => {
   });
 
   describe("creating a type", () => {
-    itShowsEveryRefusal({
+    itRefusesEverywhere({
       fallback: "Failed to create membership type",
       submit: async (answer) => {
         installFetch({ method: "POST", url: "/api/admin/membership-types", answer });
@@ -330,7 +346,7 @@ describe("membership-type refusals", () => {
   // The two modes carry different fallbacks, so each is pinned on its own: a
   // swapped `dryRun` mapping would show a preview's sentence for a real run.
   describe("previewing a roll-forward", () => {
-    itShowsEveryRefusal({
+    itRefusesEverywhere({
       fallback: "Failed to preview seasonal assignment roll-forward",
       submit: async (answer) => {
         installFetch({ method: "POST", url: "/api/admin/membership-types/roll-forward", answer });
@@ -340,7 +356,7 @@ describe("membership-type refusals", () => {
   });
 
   describe("running a roll-forward", () => {
-    itShowsEveryRefusal({
+    itRefusesEverywhere({
       fallback: "Failed to roll forward seasonal assignments",
       submit: async (answer) => {
         installFetch({ method: "POST", url: "/api/admin/membership-types/roll-forward", answer });
@@ -361,7 +377,7 @@ describe("membership-type refusals", () => {
   });
 
   describe("reordering the types", () => {
-    itShowsEveryRefusal({
+    itRefusesEverywhere({
       fallback: "Failed to reorder membership types",
       submit: async (answer) => {
         installFetch({ method: "POST", url: "/api/admin/membership-types/reorder", answer });
@@ -378,7 +394,7 @@ describe("membership-type refusals", () => {
   });
 
   describe("deleting a type", () => {
-    itShowsEveryRefusal({
+    itRefusesEverywhere({
       fallback: "Failed to delete membership type",
       submit: async (answer) => {
         installFetch({ method: "DELETE", url: "/api/admin/membership-types/type-empty", answer });
@@ -395,7 +411,7 @@ describe("membership-type refusals", () => {
   });
 
   describe("merging a type into another", () => {
-    itShowsEveryRefusal({
+    itRefusesEverywhere({
       fallback: "Failed to merge membership type",
       submit: async (answer) => {
         installFetch({ method: "POST", url: "/api/admin/membership-types/type-social/merge", answer });
