@@ -4670,11 +4670,11 @@ confirmation, so a row that may have reached it is never re-sent automatically. 
 other write the sender makes to its row is guarded on the row still being its own
 (`PENDING` before the claim, the claim's `STARTED` after it), so a sender that stalls
 past the threshold cannot undo the sweep. A deferred email (`deferDelivery`) is
-recorded `FAILED` for the retry job to send, and the sweep never touches it. Its sender
-still writes the outcome of its own checks ("No emails", a blocked address, the
-environment), guarded on the row being unclaimed (`FAILED` at attempts 1, body kept),
-so one that stalls past the 15-minute backoff cannot write over a row the retry job
-has taken (#5616).
+recorded `FAILED` for the retry job to send, so the sweep, which reads only `QUEUED`
+rows, leaves it alone until that job has claimed it. Its sender still writes the
+outcome of its own checks ("No emails", a blocked address, the environment), guarded on
+the row being unclaimed (`FAILED` at attempts 1, body kept), so one that stalls past
+the 15-minute backoff cannot write over a row the retry job has taken (#5616).
 
 The retry job is guarded the same way (#5569). Its claim also writes `STARTED`; every
 write after the claim (a replay's SENT or FAILED) is guarded on the row as the claim
