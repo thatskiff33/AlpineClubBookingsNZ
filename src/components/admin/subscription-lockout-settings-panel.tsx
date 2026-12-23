@@ -33,15 +33,8 @@ import {
   type SubscriptionAccountOption,
 } from "@/components/admin/subscription-account-select";
 import { useYearEndRefresh } from "@/components/admin/use-year-end-refresh";
-import {
-  loadRefusalFromResponse,
-  saveErrorMessage,
-  saveRefusalFromResponse,
-} from "@/hooks/use-section-edit-state";
-
-/** A bare 403 on the lockout settings read: it reads at Membership view. */
-const VIEW_FORBIDDEN_REASON =
-  "Your admin role cannot view the subscription lockout settings. Membership view access is required. Refresh the page to see the latest permissions.";
+import { saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
+import { lockoutReadDenied } from "@/components/admin/subscription-lockout-read-denial";
 
 const MONTH_NAMES = [
   "January",
@@ -208,31 +201,10 @@ export function SubscriptionLockoutSettingsPanel({
               : null,
           ]);
 
-        // In-panel backstop: the settings are the membership-area backbone, so a
-        // denial here (matrix↔enforcement drift or a mid-session revocation)
-        // hides the whole panel rather than stalling on "Loading…". A 401 hides
-        // it quietly (the session is gone); a 403 also says why, in the
-        // route's own words or the shared view-forbidden sentence (#5347).
-        const hidePanel = () => {
-          if (process.env.NODE_ENV !== "production") {
-            console.warn(
-              "SubscriptionLockoutSettingsPanel: lockout-settings fetch denied; hiding panel (matrix/enforcement drift or revoked session?)",
-            );
-          }
+        // In-panel backstop: a denial hides the whole panel rather than
+        // stalling on "Loading…" (see `lockoutReadDenied`).
+        if (await lockoutReadDenied(lockoutRes)) {
           setForbidden(true);
-        };
-        if (lockoutRes?.status === 403) {
-          const refusal = await loadRefusalFromResponse(
-            lockoutRes,
-            "Failed to load lockout settings",
-            VIEW_FORBIDDEN_REASON,
-          );
-          toast.error(refusal.message);
-          hidePanel();
-          return;
-        }
-        if (lockoutRes?.status === 401) {
-          hidePanel();
           return;
         }
 

@@ -51,7 +51,7 @@ function openAt(href: string) {
 
 import MemberApplicationsPage from "@/app/(admin)/admin/membership/member-applications/page";
 import { adminHref } from "@/lib/admin-hubs";
-import { MEMBER_SEARCH_FORBIDDEN_REASON } from "@/app/(admin)/admin/membership/member-applications/_components/approval-mapping-panel";
+import { MEMBER_SEARCH_FORBIDDEN_REASON } from "@/app/(admin)/admin/membership/member-applications/_components/refusal-text";
 
 const fetchMock = vi.fn();
 

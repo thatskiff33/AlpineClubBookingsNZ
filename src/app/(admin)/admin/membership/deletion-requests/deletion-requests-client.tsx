@@ -1230,9 +1230,7 @@ function AdminInitiatedDeletionSection({
         return;
       }
       const body = parsed.body;
-      if (!res.ok) {
-        throw saveRefusalFromBody(res.status, body, "Failed to process request");
-      }
+      if (!res.ok) throw saveRefusalFromBody(res.status, body, "Failed to process request");
       setDialog(null);
       setNote("");
       setUnconfirmedRequestId(null);

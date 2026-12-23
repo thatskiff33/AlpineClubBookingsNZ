@@ -26,7 +26,8 @@ vi.mock("@/components/admin/joining-fee-preview", async (importOriginal) => ({
   useJoiningFeePrefill: () => {},
 }));
 
-import ApprovalMappingPanel, { MEMBER_SEARCH_FORBIDDEN_REASON } from "../approval-mapping-panel";
+import ApprovalMappingPanel from "../approval-mapping-panel";
+import { MEMBER_SEARCH_FORBIDDEN_REASON } from "../refusal-text";
 
 const application = {
   id: "application-1",

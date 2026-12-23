@@ -362,9 +362,7 @@ function FamilyGroupsTab() {
           });
 
       if (!res.ok) {
-        saveFailure.fail(
-          saveErrorMessage(await saveRefusalFromResponse(res, fallback), fallback),
-        );
+        saveFailure.fail(saveErrorMessage(await saveRefusalFromResponse(res, fallback), fallback));
         return;
       }
 
@@ -394,9 +392,7 @@ function FamilyGroupsTab() {
         fetchData();
         return;
       }
-      deleteFailure.fail(
-        saveErrorMessage(await saveRefusalFromResponse(res, fallback), fallback),
-      );
+      deleteFailure.fail(saveErrorMessage(await saveRefusalFromResponse(res, fallback), fallback));
     } catch {
       deleteFailure.fail(fallback);
     }
@@ -420,9 +416,7 @@ function FamilyGroupsTab() {
         return;
       }
       const fallback = `Could not revoke the invitation to ${invite.invitedEmail}. It may have just been claimed or already revoked.`;
-      partnerInviteFailure.fail(
-        saveErrorMessage(await saveRefusalFromResponse(res, fallback), fallback),
-      );
+      partnerInviteFailure.fail(saveErrorMessage(await saveRefusalFromResponse(res, fallback), fallback));
     } catch {
       partnerInviteFailure.fail(
         `Could not revoke the invitation to ${invite.invitedEmail}. Please try again.`

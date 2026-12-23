@@ -24,19 +24,12 @@ import {
   INDUCTION_SECTION_PRIORITIES,
 } from "@/lib/induction-display";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
-import {
-  loadRefusalFromResponse,
-  saveErrorMessage,
-  saveRefusalFromResponse,
-} from "@/hooks/use-section-edit-state";
+import { loadRefusalFromResponse, saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
+import { OPEN_FORBIDDEN_REASON } from "@/components/admin/induction-template-refusal-copy";
 import {
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
-
-/** A bare 403 on opening a template: the template read is Membership view. */
-const OPEN_FORBIDDEN_REASON =
-  "Your admin role cannot open induction templates. Membership view access is required. Refresh the page to see the latest permissions.";
 
 interface TemplateSummary {
   id: string;
@@ -203,8 +196,7 @@ export function InductionTemplateManager() {
       credentials: "same-origin",
     });
     if (!res.ok) {
-      const refusal = await loadRefusalFromResponse(res, "Failed to open template", OPEN_FORBIDDEN_REASON);
-      toast.error(refusal.message);
+      toast.error((await loadRefusalFromResponse(res, "Failed to open template", OPEN_FORBIDDEN_REASON)).message);
       return;
     }
     const body = await res.json().catch(() => ({}));

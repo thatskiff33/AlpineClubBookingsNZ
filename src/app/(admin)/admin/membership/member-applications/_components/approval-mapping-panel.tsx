@@ -12,16 +12,7 @@ import {
   useJoiningFeePrefill,
   useJoiningFeePreview,
 } from "@/components/admin/joining-fee-preview";
-import { refusalMessageOr } from "@/lib/api-error-message";
-import {
-  loadRefusalFromResponse,
-  saveErrorMessage,
-  saveRefusalFromResponse,
-} from "@/hooks/use-section-edit-state";
-
-/** A bare 403 on the member search: `/api/admin/members` reads at Membership view. */
-export const MEMBER_SEARCH_FORBIDDEN_REASON =
-  "Your admin role cannot search members. Membership view access is required. Refresh the page to see the latest permissions.";
+import { MEMBER_SEARCH_FORBIDDEN_REASON, readRefusalText, writeRefusalText } from "./refusal-text";
 
 // E10 (#1936): the extracted application-approval flow — per-person Create/Map
 // decisions, candidate chips + live search, a field-by-field diff preview, the
@@ -279,8 +270,7 @@ export default function ApprovalMappingPanel({
         },
       );
       if (!response.ok) {
-        const fallback = "Could not build the mapping preview.";
-        onError(saveErrorMessage(await saveRefusalFromResponse(response, fallback), fallback));
+        onError(await writeRefusalText(response, "Could not build the mapping preview."));
         return;
       }
       const data = await response.json();
@@ -305,12 +295,7 @@ export default function ApprovalMappingPanel({
         `/api/admin/members?q=${encodeURIComponent(query)}&active=true&pageSize=5`,
       );
       if (!response.ok) {
-        const refusal = await loadRefusalFromResponse(
-          response,
-          "Could not search members.",
-          MEMBER_SEARCH_FORBIDDEN_REASON,
-        );
-        onError(refusalMessageOr(refusal, "Could not search members."));
+        onError(await readRefusalText(response, "Could not search members.", MEMBER_SEARCH_FORBIDDEN_REASON));
         return;
       }
       const data = await response.json();

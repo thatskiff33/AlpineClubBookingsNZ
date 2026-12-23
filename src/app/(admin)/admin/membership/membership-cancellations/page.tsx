@@ -57,17 +57,8 @@ import { cn } from "@/lib/utils";
 import { notifyAdminQueueChanged } from "@/lib/admin-queue-events";
 import { adminHref, getAdminPage } from "@/lib/admin-hubs";
 import { refusalMessageOr } from "@/lib/api-error-message";
-import {
-  loadRefusalFromResponse,
-  saveErrorMessage,
-  saveRefusalFromResponse,
-} from "@/hooks/use-section-edit-state";
-
-/** A bare 403 on a queue read: both queues read at Membership view. */
-const REQUESTS_VIEW_FORBIDDEN_REASON =
-  "Your admin role cannot view membership cancellation requests. Membership view access is required. Refresh the page to see the latest permissions.";
-const ARCHIVE_VIEW_FORBIDDEN_REASON =
-  "Your admin role cannot view archive requests. Membership view access is required. Refresh the page to see the latest permissions.";
+import { loadRefusalFromResponse, saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
+import { ARCHIVE_VIEW_FORBIDDEN_REASON, REQUESTS_VIEW_FORBIDDEN_REASON } from "./refusal-copy";
 
 type RequestFilter =
   | "REQUESTED"
@@ -485,11 +476,7 @@ function MembershipCancellationRequests() {
         `/api/admin/membership-cancellation-requests?${params.toString()}`,
       );
       if (!response.ok) {
-        throw await loadRefusalFromResponse(
-          response,
-          "Could not load cancellation requests.",
-          REQUESTS_VIEW_FORBIDDEN_REASON,
-        );
+        throw await loadRefusalFromResponse(response, "Could not load cancellation requests.", REQUESTS_VIEW_FORBIDDEN_REASON);
       }
       const body = await response.json();
       if (!isCurrent()) return null;
@@ -523,11 +510,7 @@ function MembershipCancellationRequests() {
         `/api/admin/member-lifecycle-action-requests?${params.toString()}`,
       );
       if (!response.ok) {
-        throw await loadRefusalFromResponse(
-          response,
-          "Could not load archive requests.",
-          ARCHIVE_VIEW_FORBIDDEN_REASON,
-        );
+        throw await loadRefusalFromResponse(response, "Could not load archive requests.", ARCHIVE_VIEW_FORBIDDEN_REASON);
       }
       const body = await response.json();
       if (!isCurrent()) return;
