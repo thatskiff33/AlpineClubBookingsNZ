@@ -12,38 +12,6 @@
  */
 export const pending: Record<string, readonly string[]> = {
   // Membership
-  "src/app/(admin)/admin/membership/members/[id]/_hooks/use-member-credits.ts": [
-    "generic: apiErrorMessageFromBody(data, \"Failed to save adjustment\")",
-    "generic: apiRefusalFromResponse(res, \"Failed to review adjustment\")",
-    "generic: apiRefusalFromResponse(res, \"Failed to cancel Xero correction\")",
-  ],
-  "src/app/(admin)/admin/membership/members/[id]/_hooks/use-member-delete.ts": [
-    "raw: data.error || \"Failed to create delete request\"",
-    "raw: data.error || \"Failed to review delete request\"",
-  ],
-  "src/app/(admin)/admin/membership/members/[id]/_hooks/use-member-dependent-dialog.ts": [
-    "raw: data.error || \"Failed to link dependent\"",
-    "generic: formatValidationErrorResponse(data, { defaultMessage: \"Failed to create dependent\", })",
-  ],
-  "src/app/(admin)/admin/membership/members/[id]/_hooks/use-member-group-edit.ts": [
-    "generic: formatValidationErrorResponse(data)",
-  ],
-  "src/app/(admin)/admin/membership/members/[id]/_hooks/use-member-lifecycle-actions.ts": [
-    "raw: data.error || \"Failed to unarchive member\"",
-    "raw: data.error || \"Failed to request archive\"",
-    "raw: data.error || \"Failed to review archive request\"",
-    "raw: data.error || \"Failed to request cancellation\"",
-  ],
-  "src/app/(admin)/admin/membership/members/[id]/_hooks/use-member-parent-link.ts": [
-    "raw: data.error || \"Failed to link parent\"",
-  ],
-  "src/app/(admin)/admin/membership/members/[id]/_hooks/use-member-relationships.ts": [
-    "raw: data.error || \"Failed to remove parent/dependant link\"",
-  ],
-  "src/app/(admin)/admin/membership/members/[id]/merge/page.tsx": [
-    "raw: data.error || \"Failed to build the merge preview.\"",
-    "raw: data.error || \"The merge could not be completed.\"",
-  ],
   "src/app/(admin)/admin/membership/members/_components/member-bulk-dialog.tsx": [
     "raw: data.error || \"Bulk update failed\"",
   ],

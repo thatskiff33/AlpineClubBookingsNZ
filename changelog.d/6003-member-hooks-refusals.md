@@ -1,0 +1,2 @@
+- **The member page's actions and the merge page now show the server's own reason when a write is refused (#5347).**
+  Archive, cancellation, unarchive and delete requests, parent and dependant links, the group cards' saves, credit adjustments and the member merge now follow the same rule as the other admin screens. A refusal with a reason shows that reason, and a refusal with none shows that your admin role cannot make the change, instead of the bare word "Forbidden". A server fault shows the screen's own message. Nothing to do after upgrading.

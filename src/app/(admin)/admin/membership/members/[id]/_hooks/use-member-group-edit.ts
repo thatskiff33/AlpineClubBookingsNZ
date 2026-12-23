@@ -10,7 +10,8 @@ import {
 } from "react";
 import { toast } from "sonner";
 import { useScrollToFeedback } from "@/hooks/use-scroll-to-feedback";
-import { formatValidationErrorResponse } from "@/lib/format-validation-errors";
+import { saveErrorMessage } from "@/hooks/use-section-edit-state";
+import { validationSaveRefusalFromBody } from "@/hooks/validation-save-refusal";
 
 /** What group components receive to render their unlock-to-edit UI. */
 export interface MemberGroupEditState<TForm> {
@@ -88,17 +89,16 @@ export function useMemberGroupEdit<TForm>({
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        // Surface per-field zod errors (one line each) instead of a bare
-        // "Validation failed"; the error box renders them with
-        // `whitespace-pre-line`.
-        throw new Error(formatValidationErrorResponse(data).join("\n"));
+        // Per-field zod errors (one line each) instead of a bare "Validation
+        // failed"; the error box renders them with `whitespace-pre-line`.
+        throw validationSaveRefusalFromBody(res.status, data, "Save failed");
       }
       setEditing(false);
       setForm(null);
       toast.success(successMessage);
       await onSaved();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Save failed");
+      setError(saveErrorMessage(err, "Save failed"));
     } finally {
       setSaving(false);
     }
