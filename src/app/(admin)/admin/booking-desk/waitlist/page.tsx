@@ -43,8 +43,11 @@ import { useClubTime } from "@/components/club-time-provider";
 import { parseInstant, type BoundClubTime } from "@/lib/club-time";
 import { buildHrefWithReturnTo, buildPathWithSearch } from "@/lib/internal-return-path";
 import { FocusedActionError } from "@/components/focused-action-error";
+import { contendedWriteRefusalSentence, refusedWriteFromBody } from "@/hooks/refused-write";
+import { loadRefusalFromBody } from "@/hooks/use-section-edit-state";
+import { WAITLIST_VIEW_FORBIDDEN } from "@/components/admin/bed-desk-refusals";
 import { unverifiedWriteMessage } from "@/lib/unverified-write-copy";
-import { ApiRefusalError, apiErrorMessageFromBody, readApiObjectOrNull, refusalMessageOr } from "@/lib/api-error-message";
+import { readApiObjectOrNull, refusalMessageOr } from "@/lib/api-error-message";
 import { useClubFormat } from "@/components/club-format-provider";
 import { buildBookingDetailPath } from "@/lib/booking-email-contract";
 import { adminHref } from "@/lib/admin-hubs";
@@ -55,6 +58,12 @@ import {
   parseAdminListPageParam,
   setAdminListPageParam,
 } from "@/lib/admin-list-page";
+
+// #2668: a capacity write whose outcome is unknown says so once, in the shared builder's words.
+const FORCE_CONFIRM_UNCONFIRMED = unverifiedWriteMessage(
+  "this booking was force-confirmed",
+  "Reload the waitlist and check the booking before trying again.",
+);
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const;
 
@@ -377,7 +386,7 @@ export default function AdminWaitlistPage() {
 
       if (!res.ok) {
         failure = diagnosticsPageErrorCodeForStatus(res.status);
-        throw new ApiRefusalError(apiErrorMessageFromBody(data, "Failed to load waitlist"));
+        throw loadRefusalFromBody(res.status, data, "Failed to load waitlist", WAITLIST_VIEW_FORBIDDEN);
       }
 
       const nextEntries = Array.isArray(data.entries)
@@ -511,13 +520,13 @@ export default function AdminWaitlistPage() {
       const data = res.ok
         ? ((await res.json()) as Record<string, unknown>)
         : await readApiObjectOrNull(res);
-      // A refusal with no readable body (an HTML page from the proxy) says
+      // A reply with no readable body (an HTML page from the proxy) says
       // nothing about whether this capacity write landed, so it takes the
       // unverified-outcome copy below, like a request that got no answer
-      // (#2668, ALP-589).
-      if (!data) throw new Error("Unreadable force-confirm refusal");
+      // (#2668, ALP-589); a 403 is a refusal whatever its body, which the shared reader words.
+      if (!data && (res.ok || !refusedWriteFromBody(res.status, data, "").forbidden)) throw new Error("Unreadable force-confirm refusal");
 
-      if (res.ok && data.success) {
+      if (res.ok && data?.success) {
         setOverbookDialog(null);
         setNotifyDialog(null);
         setForceConfirmReport({
@@ -532,7 +541,7 @@ export default function AdminWaitlistPage() {
         });
         await loadEntries();
       } else if (
-        data.error === "CAPACITY_EXCEEDED" &&
+        data?.error === "CAPACITY_EXCEEDED" &&
         Array.isArray(data.overbookDates)
       ) {
         setForceConfirmReport(null);
@@ -546,24 +555,14 @@ export default function AdminWaitlistPage() {
         });
       } else {
         setForceConfirmReport(null);
-        setError(apiErrorMessageFromBody(data, "Failed to force-confirm booking"));
+        // A 2xx that is not the success the route sends leaves the outcome unknown.
+        setError(res.ok ? FORCE_CONFIRM_UNCONFIRMED : contendedWriteRefusalSentence(res.status, data, "Failed to force-confirm booking"));
         setErrorAttention((value) => value + 1);
       }
     } catch {
-      /*
-        #2668: this sentence used to be typed out here by hand. Force-confirm is
-        a CAPACITY write — it can place a booking over a lodge's beds — so a
-        surface that says "we could not verify" and then drifts out of step with
-        the wording every other unverified write uses is the one that matters
-        most to keep in the shared builder.
-      */
+      // #2668: the capacity write's outcome is unknown (`FORCE_CONFIRM_UNCONFIRMED`).
       setForceConfirmReport(null);
-      setError(
-        unverifiedWriteMessage(
-          "this booking was force-confirmed",
-          "Reload the waitlist and check the booking before trying again.",
-        ),
-      );
+      setError(FORCE_CONFIRM_UNCONFIRMED);
       setErrorAttention((value) => value + 1);
     } finally {
       setForceConfirming(null);

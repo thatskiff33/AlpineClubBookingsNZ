@@ -25,9 +25,7 @@ import type {
 } from "@/lib/bed-allocation-move";
 import { compareOrdinal } from "@/lib/ordinal-order";
 import { apiQuestionCodeFromBody } from "@/lib/api-error-message";
-import { contendedWriteRefusalSentence } from "@/hooks/refused-write";
-import { loadRefusalFromBody } from "@/hooks/use-section-edit-state";
-import { MOVE_PREVIEW_FORBIDDEN, MOVE_UNCONFIRMED } from "@/components/admin/bed-desk-refusals";
+import { MOVE_UNCONFIRMED, moveApplyRefusal, movePreviewRefusal } from "@/components/admin/bed-desk-refusals";
 
 export interface BedAllocationMoveDialogAnchor {
   allocationId: string;
@@ -277,13 +275,7 @@ export function BedAllocationMoveDialog({
         if (generation !== requestGenerationRef.current) return;
         if (!response.ok) {
           const body = await readMoveError(response);
-          // A preview writes nothing: a bare 403 is about viewing, not saving.
-          const message = loadRefusalFromBody(
-            response.status,
-            body,
-            "Failed to preview allocation move",
-            MOVE_PREVIEW_FORBIDDEN,
-          ).message;
+          const message = movePreviewRefusal(response.status, body);
           setError(message);
           announceAssertive(`Move preview failed. ${message}`);
           return;
@@ -380,13 +372,7 @@ export function BedAllocationMoveDialog({
         const body = await readMoveError(response);
         if (!isCurrentApply()) return;
         if (body.refreshedPreview) setPreview(body.refreshedPreview);
-        // The route's busy 503 says nothing was changed and to try again.
-        const message = contendedWriteRefusalSentence(
-          response.status,
-          body,
-          "The move could not be completed. Reload the board and check the allocations before trying again.",
-        );
-        // The code decides the branch, never the sentence, and a 403 is never a question.
+        const message = moveApplyRefusal(response.status, body);
         if (apiQuestionCodeFromBody(response.status, body) === "STALE_PREVIEW" && body.refreshedPreview) {
           setScope(body.refreshedPreview.scope);
           setReviewRefreshedPreview(true);
@@ -398,7 +384,6 @@ export function BedAllocationMoveDialog({
         }
         setReviewRefreshedPreview(false);
         setError(message);
-        // Only a reply the server refused says no allocation changed.
         announceAssertive(`Move failed. ${message}${response.status < 500 ? " No allocation changed." : ""}`);
         return;
       }
@@ -407,7 +392,6 @@ export function BedAllocationMoveDialog({
       if (!isCurrentApply()) return;
     } catch {
       if (!isCurrentApply()) return;
-      // A dropped connection or an unreadable reply: the move may have been applied.
       setError(MOVE_UNCONFIRMED);
       announceAssertive(MOVE_UNCONFIRMED);
     } finally {

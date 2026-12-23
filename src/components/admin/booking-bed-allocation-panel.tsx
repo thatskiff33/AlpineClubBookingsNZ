@@ -30,10 +30,7 @@ import {
   collapseNightRuns,
   stayWindowPage,
 } from "@/lib/bed-allocation-board-window";
-import { readApiErrorBody } from "@/lib/api-error-message";
-import { contendedWriteRefusalSentence } from "@/hooks/refused-write";
-import { loadRefusalFromResponse } from "@/hooks/use-section-edit-state";
-import { BOOKING_BEDS_VIEW_FORBIDDEN, PANEL_CONFIRM_BEDS_UNCONFIRMED } from "@/components/admin/bed-desk-refusals";
+import { PANEL_CONFIRM_BEDS_UNCONFIRMED, panelConfirmBedsRefusal, panelLoadRefusal } from "@/components/admin/bed-desk-refusals";
 import { buildHrefWithReturnTo } from "@/lib/internal-return-path";
 import {
   bedAllocationRemovalCategoryForAnchor,
@@ -361,9 +358,7 @@ export function BookingBedAllocationPanel({
         `/api/admin/bed-allocation?${params.toString()}`,
       );
       if (!response.ok) {
-        const message = (
-          await loadRefusalFromResponse(response, "Failed to load bed allocation", BOOKING_BEDS_VIEW_FORBIDDEN)
-        ).message;
+        const message = await panelLoadRefusal(response);
         if (!isCurrent()) return;
         setPayload(null);
         setLoadError(message);
@@ -687,9 +682,7 @@ export function BookingBedAllocationPanel({
         body: JSON.stringify({ bookingId, lodgeId }),
       });
       if (!response.ok) {
-        toast.error(
-          contendedWriteRefusalSentence(response.status, await readApiErrorBody(response), "Failed to confirm beds"),
-        );
+        toast.error(await panelConfirmBedsRefusal(response));
         return;
       }
       const body = (await response.json()) as { approvedCount?: number };
@@ -701,7 +694,6 @@ export function BookingBedAllocationPanel({
       );
       await load();
     } catch {
-      // A dropped connection, or a success reply that cannot be read: the beds may be confirmed.
       toast.error(PANEL_CONFIRM_BEDS_UNCONFIRMED);
     } finally {
       setBusy(null);

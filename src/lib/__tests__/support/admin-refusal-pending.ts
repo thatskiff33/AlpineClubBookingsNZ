@@ -16,20 +16,10 @@ export const pending: Record<string, readonly string[]> = {
     "raw: typeof data.error === \"string\" ? data.error : \"Could not record that.\"",
   ],
   // Booking desk and requests
-  "src/app/(admin)/admin/booking-desk/bed-allocation/page.tsx": [
-    "generic: apiErrorMessageFromResponse(response, \"Failed to load bed allocation\")",
-    "generic: apiErrorMessageFromResponse(response, \"Request failed\")",
-    "generic: apiErrorMessageFromResponse(response, \"Failed to allocate bed\")",
-    "generic: apiErrorMessageFromResponse(response, \"Failed to allocate bed\")",
-  ],
   "src/app/(admin)/admin/booking-desk/book/page.tsx": [
     "generic: apiRefusalFromResponse(res, fallback)",
     "raw: data.error || \"Failed to create booking\"",
     "raw: data.error || \"Failed to save draft\"",
-  ],
-  "src/app/(admin)/admin/booking-desk/waitlist/page.tsx": [
-    "generic: apiErrorMessageFromBody(data, \"Failed to load waitlist\")",
-    "generic: apiErrorMessageFromBody(data, \"Failed to force-confirm booking\")",
   ],
   "src/components/admin/booking-fresh-email-copies-panel.tsx": [
     "raw: data.error || \"The fresh copy could not be sent.\"",

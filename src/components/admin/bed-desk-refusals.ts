@@ -1,4 +1,6 @@
+import { readApiErrorBody } from "@/lib/api-error-message";
 import { contendedWriteRefusalSentence, keptWordedSentence } from "@/hooks/refused-write";
+import { loadRefusalFromBody, loadRefusalFromResponse } from "@/hooks/use-section-edit-state";
 import { unverifiedWriteMessage } from "@/lib/unverified-write-copy";
 
 /**
@@ -75,3 +77,26 @@ const CHARGE_FAILED_STATUS = 502;
 export function confirmPendingGuestsRefusalSentence(status: number, body: unknown, fallback: string): string {
   return keptWordedSentence(status, body, fallback, CHARGE_FAILED_STATUS) ?? contendedWriteRefusalSentence(status, body, fallback);
 }
+
+// The refusal sentences of the dialogs and the panel, kept here so each screen's
+// handler stays a line long. A preview or a load is read by the load reader (a
+// bare 403 is about viewing); a write by the writer reader, which keeps the
+// routes' busy 503 ("nothing was saved, try again").
+const MOVE_APPLY_FALLBACK = "The move could not be completed. Reload the board and check the allocations before trying again.";
+
+// The move reads its stale-preview branch by the code, never the sentence (a 403 is never a question).
+export const movePreviewRefusal = (status: number, body: unknown) =>
+  loadRefusalFromBody(status, body, "Failed to preview allocation move", MOVE_PREVIEW_FORBIDDEN).message;
+export const moveApplyRefusal = (status: number, body: unknown) =>
+  contendedWriteRefusalSentence(status, body, MOVE_APPLY_FALLBACK);
+export const removalPreviewRefusal = async (response: Response) =>
+  loadRefusalFromBody(response.status, await readApiErrorBody(response), "Removal preview failed", REMOVAL_PREVIEW_FORBIDDEN).message;
+export const removalApplyRefusal = async (response: Response) =>
+  contendedWriteRefusalSentence(response.status, await readApiErrorBody(response), "Removal failed");
+// A 2xx with no result is unconfirmed (`RANGE_UNCONFIRMED`); only a refused reply is worded here.
+export const rangeRefusal = (status: number, body: unknown) =>
+  contendedWriteRefusalSentence(status, body, "Failed to assign the range");
+export const panelLoadRefusal = async (response: Response) =>
+  (await loadRefusalFromResponse(response, "Failed to load bed allocation", BOOKING_BEDS_VIEW_FORBIDDEN)).message;
+export const panelConfirmBedsRefusal = async (response: Response) =>
+  contendedWriteRefusalSentence(response.status, await readApiErrorBody(response), "Failed to confirm beds");
