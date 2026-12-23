@@ -19,7 +19,11 @@ import { AdminViewOnlySectionBanner, ViewOnlyActionButton } from "@/components/a
 import { chargeAxisDisplayName } from "@/lib/membership-charge-axis";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import { formatCents } from "@/lib/utils";
-import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
+import {
+  loadRefusalFromResponse,
+  saveErrorMessage,
+  saveRefusalFromResponse,
+} from "@/hooks/use-section-edit-state";
 import { useClubTime } from "@/components/club-time-provider";
 import { useClubFormat } from "@/components/club-format-provider";
 import {
@@ -151,6 +155,10 @@ type BillingData = {
   settings: { invoiceDueDays: number; familyBillingMode: FamilyBillingMode };
 };
 
+// A bare 403 on the preview read (#5347): the route needs Finance view access.
+const BILLING_VIEW_FORBIDDEN =
+  "Your admin role cannot view the billing preview. Finance view access is required. Refresh the page to see the latest permissions.";
+
 export function SubscriptionBillingPanel({ seasonYear }: { seasonYear: number }) {
   const format = useClubFormat();
   const { confirm, confirmDialog } = useConfirm();
@@ -209,7 +217,7 @@ export function SubscriptionBillingPanel({ seasonYear }: { seasonYear: number })
     try {
       const response = await fetch(`/api/admin/subscription-billing?seasonYear=${selection.seasonYear}&decisionDate=${selection.decisionDate}`);
       if (!response.ok) {
-        const text = await apiErrorMessageFromResponse(response, fallback);
+        const text = (await loadRefusalFromResponse(response, fallback, BILLING_VIEW_FORBIDDEN)).message;
         if (generation !== loadGeneration.current) return;
         setLoadFeedback({ kind: "error", text });
         return;
@@ -249,7 +257,7 @@ export function SubscriptionBillingPanel({ seasonYear }: { seasonYear: number })
       });
       if (!response.ok) {
         setData(null);
-        setMutationFeedback({ kind: "error", text: await apiErrorMessageFromResponse(response, fallback) });
+        setMutationFeedback({ kind: "error", text: saveErrorMessage(await saveRefusalFromResponse(response, fallback), fallback) });
         return false;
       }
       const result = await response.json();

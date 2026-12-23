@@ -38,7 +38,7 @@ import {
   formatStayDateOrNull,
 } from "@/lib/club-time";
 import { escapeCsvCell } from "@/lib/csv";
-import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
+import { financeLoadSentence, REPORTS_VIEW_FORBIDDEN } from "@/app/(admin)/admin/finance/_lib/finance-refusals";
 import { formatCents, formatCentsPlain } from "@/lib/utils";
 import { formatNetCollectedLedgerGapWarning } from "@/lib/payment-net-collected";
 import {
@@ -271,7 +271,7 @@ export default function ReportsPage() {
       }
       const res = await fetch(`/api/admin/reports?${params.toString()}`);
       if (!res.ok) {
-        const message = await apiErrorMessageFromResponse(res, fallback);
+        const message = await financeLoadSentence(res, fallback, REPORTS_VIEW_FORBIDDEN);
         if (seq !== fetchSeq.current) return;
         // The refused query's message replaces the figures, rather than sitting
         // above a previous range's (#4937: a range over the API's limit is the
