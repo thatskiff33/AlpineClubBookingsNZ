@@ -51,8 +51,6 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { resolveDeliveryPolicy } from "@/lib/environment-delivery-policy";
-
 import { assertSafeRaceDbUrl } from "../../__tests__/support/race-db-url";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
@@ -76,9 +74,14 @@ vi.mock("@/lib/email/delivery-failed-alert", async (importOriginal) => {
   alerts.raised.mockImplementation(actual.alertOfficersOfUndeliveredEmail);
   return { ...actual, alertOfficersOfUndeliveredEmail: alerts.raised };
 });
+// Hoisted, not imported: a static `@/lib` import would build the Prisma client
+// before `beforeAll` points `DATABASE_URL` at the checked race database.
+const delivery = vi.hoisted(() => ({
+  resolvePolicy: vi.fn(async (): Promise<unknown> => ({ kind: "allow", grounds: "production", clearance: {} })),
+}));
 vi.mock("@/lib/environment-delivery-policy", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/environment-delivery-policy")),
-  resolveDeliveryPolicy: vi.fn(async () => ({ kind: "allow", grounds: "production", clearance: {} })),
+  resolveDeliveryPolicy: delivery.resolvePolicy,
 }));
 vi.mock("@/lib/email/internal", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/email/internal")),
@@ -351,7 +354,7 @@ let review: typeof import("@/lib/email-failure-review");
   ] as const)("sends a deferred email only as the first writer decides, when its sender's gate answers %s", async (_label, claimedFirst) => {
     const to = `deferred-${claimedFirst ? "late" : "on-time"}@${P}.test`;
     let answerGate: ((decision: { kind: "suppress_non_production" }) => void) | undefined;
-    vi.mocked(resolveDeliveryPolicy).mockImplementationOnce(() => new Promise((resolve) => (answerGate = resolve as typeof answerGate)));
+    delivery.resolvePolicy.mockImplementationOnce(() => new Promise((resolve) => (answerGate = resolve)));
     const sender = sendEmail({
       to, subject: SUBJECT, html: "<p>Your invoice</p>", templateName: TEMPLATE, bookingContext: "none", idempotencyKey: to, deferDelivery: true,
     });
