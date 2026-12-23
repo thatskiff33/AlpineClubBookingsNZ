@@ -872,9 +872,10 @@ Two consequences worth knowing before you edit one:
 - **`{{settlementFigureNote}}` on *Bank transfer amount needs checking* is what
   needs a person (#3979).** It says whether the app kept the amount it had
   recorded instead of the cash Xero shows (and why), whether the member paid more
-  or less than the booking owes, and who corrects a recorded figure. The amounts
-  themselves are `{{amount}}` (recorded), `{{paidAmount}}` (the cash Xero shows)
-  and `{{amountOwing}}` (what the booking owes, or "as recorded"). The message is
+  or less than the booking owes, whether a credit note stopped counting and left
+  the recorded amount above the booking (#5561), and who corrects a recorded
+  figure. The amounts themselves are `{{amount}}` (recorded), `{{paidAmount}}`
+  (the cash Xero shows, or "check in Xero") and `{{amountOwing}}` (what the booking owes, or "as recorded"). The message is
   locked to always send.
 - **One card payment dispute message serves all three of its alerts (#4911).**
   It goes once when a cardholder disputes a payment, once when the dispute

@@ -6501,8 +6501,10 @@ insert's foreign-key check (`FOR KEY SHARE`) on the same payment is not blocked.
 #### A voided note on a payment with no proof of capture (#3911)
 
 `INV-PAY-126`, `INV-LOCK-002`. The inbound recount
-(`repairRefundedPaymentBusinessState`) is otherwise lock-free with a claim on
-the row as read. One decision takes locks: a bank-transfer payment whose
+(`repairRefundedPaymentBusinessState`) otherwise takes no advisory lock: it
+claims the row as read, under the `Payment` row when it re-reads a note
+(#4288) or lowers a bank-transfer total (#5561, below). One decision takes
+`lock(1)`: a bank-transfer payment whose
 refunded total falls to nothing with no proof of capture (`unrefundedStatus`
 names no status: a group joiner the organiser paid for, or a payment with no
 payment record showing capture). `decideUnprovenUnrefund` (`unproven-unrefund.ts`) runs one
@@ -10161,7 +10163,8 @@ Counterparts:
   defers; a mirror still active is left for the next night ("awaiting heal").
 - **The inbound recount** (`repairRefundedPaymentBusinessState`) takes no lock:
   its compare-and-set on the row as read loses to the follow-up's write and
-  recounts, and its floor (`INV-ADDPAY-021`) never takes a bank-transfer total
+  recounts (when it re-reads a note or lowers a bank-transfer total it takes the
+  `Payment` row first, then that same claim, #4288, #5561), and its floor (`INV-ADDPAY-021`) never takes a bank-transfer total
   below the detail the follow-up left.
 - **A refund-note create in flight** (`findBlockingRefundCreditNoteOperationId`)
   defers the note: that create's coverage is not known yet.
@@ -10753,6 +10756,25 @@ keep the funnel (a refund note's void takes its row there, #4200). Order
 new key, and `lockPaymentForRefundedTotal` is still the one statement.
 `kept-settle-queued-cancel.realdb.test.ts` drives a void before and during the
 settle (VOID cases); without the rows the queued reader sees the note counted.
+
+**A lowered bank-transfer total records what it leaves above the booking
+(#5561, `INV-PAY-179`).** `recordUncountedNoteExcess`
+(`uncounted-note-excess.ts`) runs on the caller's transaction, after its claim
+on the payment is won and while it holds that `Payment` row. It reads the
+booking's price, what is owed and any open hand-back plainly, then inserts one
+admin-only `BookingEvent` marker, so the marker commits or rolls back with the
+total. Two writers call it: `decideBankTransferRefundedTotal` (the allocation
+write and removal, the note's status write, the outbound completion), which
+already held the row, and the recount, which now lowers a bank-transfer total
+that is not its own refund note's inside `PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS`
+under `lockPaymentForRefundedTotal` instead of in one autocommit statement. Its
+claim is unchanged, so a lost one still writes nothing and records nothing. The
+row is the only lock (`INV-LOCK-001`): nothing is locked after it, so no order
+changes (`INV-LOCK-002`), and with no advisory key `INV-LOCK-003`'s registry
+gains no entry. The price is read without `lock(1)`: an edit committing beside
+it can leave the alert's figure at the price before the edit; the alert moves no
+money and its reader checks Xero. No send runs inside; the inbound cron sends
+the marker's alert.
 
 Inside the settle's or the write's own transaction (READ COMMITTED), #4370's
 failed-later card refund reads (`readFailedCardRefundRecountCentsIn`) are taken

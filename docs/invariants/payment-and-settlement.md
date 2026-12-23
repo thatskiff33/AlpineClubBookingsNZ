@@ -4033,7 +4033,8 @@ _Split from `INV-PAY-057` (#3220)._
 
 ## INV-PAY-125
 
-**Related: `INV-PAY-119`** (what is owed), **`INV-PAY-126`** (corrections).
+**Related: `INV-PAY-119`** (what is owed), **`INV-PAY-126`** (corrections),
+**`INV-PAY-179`** (a note that stops counting).
 
 - **A bank transfer settles at the cash its invoice collected** (#3979; owner
   decision 13 Oct 2026,
@@ -5167,3 +5168,34 @@ One live answer per Stripe dashboard refund. Never by time and amount.
   `late-capture-free-cash.test.ts`,
   `late-capture-refund-hold.test.ts` and
   `late-capture-own-charge-refund-dispute.test.ts`.
+
+## INV-PAY-179
+
+**Related: `INV-PAY-125`**, **`INV-PAY-126`**, **`INV-ADDPAY-042`**.
+
+- **A credit note that stops counting never leaves a bank transfer above its
+  booking unseen** (#5561). A kept receipt counts an invoice correction as
+  refunded (`INV-PAY-126`), so voiding the note, or taking it off the invoice,
+  lowers the refunded total and the money kept rises by the same cents. A
+  cancel refunds at most the price plus the change fee (#1031,
+  `cancelRefundableBaseCents`) and keeps the rest.
+- **It asks a person and moves nothing**: the app kept the stored figure
+  because it could not read the cash, so it cannot tell whether the member
+  paid the excess.
+- **What is asked about** (`recordUncountedNoteExcess`): on a live booking,
+  what the payment keeps beyond the amount owed (`INV-PAY-119`) and any open
+  hand-back, never more than this note uncovered; on a cancelled one, all this
+  note uncovered. Within the price nothing is asked: a cancel credits it.
+- **The ask** is `INV-PAY-125`'s marker and unmuteable alert under a second
+  registered reason, written in the transaction that lowers the total, after
+  its claim and under the `Payment` row it holds (`INV-LOCK-001`). Only the
+  inbound cron sends it.
+- **Not asked:** the payment's own refund or account-credit note
+  (`INV-ADDPAY-042` follows a void up), a payment with no proof of capture
+  (alerted by `INV-PAY-126`), an organiser-settled joiner. After a cancel the
+  bank-transfer floor (`INV-ADDPAY-021`) usually holds the total and alerts
+  instead.
+- Pinned by `uncounted-note-excess.test.ts`,
+  `retire-unlisted-credit-note-allocations.test.ts`,
+  `xero-credit-note-repairs.test.ts`, `cash-settlement-alert-retry.test.ts` and
+  `kept-settle-queued-cancel.realdb.test.ts`.
