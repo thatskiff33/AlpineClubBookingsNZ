@@ -8,9 +8,9 @@ export const PAGES_VIEW_FORBIDDEN_REASON =
 /**
  * A refused page write as the error the panel throws into its catch. The
  * page-content routes' custom forbiddenResponse replies 401 ("Unauthorized") on
- * permission denial, so a 401 raises the standing notice too, with the shared
- * reason as for a bare 403 (only authenticated admins can reach this panel),
- * while the toast keeps the route's own sentence.
+ * permission denial (only authenticated admins can reach this panel), so a 401
+ * reads as a bare 403: the standing notice and the toast both carry the shared
+ * reason, never the raw word.
  */
 export function pageWriteError(
   response: Response,
@@ -18,7 +18,9 @@ export function pageWriteError(
   fallback: string,
   onForbidden: (message: string) => void,
 ) {
-  const refused = refusedWriteFromBody(response.status, body, fallback);
-  if (response.status === 401) onForbidden(refusedWriteFromBody(403, null, fallback).message);
+  const refused =
+    response.status === 401
+      ? refusedWriteFromBody(403, null, fallback)
+      : refusedWriteFromBody(response.status, body, fallback);
   return refusalError(refused, onForbidden);
 }

@@ -154,10 +154,10 @@ describe.each([
 });
 
 describe("page content panel: a permission denial answered 401", () => {
-  it("raises the standing notice with the shared reason beside the route's sentence", async () => {
+  it("raises the standing notice and the toast with the shared reason, never the raw word", async () => {
     await hide(() => Response.json({ error: "Unauthorized" }, { status: 401 }));
 
-    await waitFor(() => expect(screen.getAllByText(ADMIN_FORBIDDEN_SAVE_REASON)).not.toHaveLength(0));
-    expect(screen.getByText("Unauthorized")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByText(ADMIN_FORBIDDEN_SAVE_REASON)).toHaveLength(2));
+    expect(screen.queryByText("Unauthorized")).not.toBeInTheDocument();
   });
 });
