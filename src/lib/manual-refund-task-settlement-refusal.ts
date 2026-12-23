@@ -45,7 +45,7 @@ export const HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES = {
 } as const;
 
 /** ALP-1061 review (F2, F3): which way out a hand-back's refusal for owed card cash names. */
-export type HandBackOwedCardCashWayOut = keyof typeof HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES;
+type HandBackOwedCardCashWayOut = keyof typeof HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES;
 
 /** The allocation's refusal for want of headroom (`RefundAllocationExceedsCapturedError`), matched by its words so a caller's mocked module needs no new export (#3924 round 4). */
 const isAllocationShortOfHeadroom = (error: unknown) => error instanceof Error && error.message === "Refund amount exceeds captured payments";
