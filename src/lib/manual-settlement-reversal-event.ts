@@ -411,3 +411,15 @@ export function isManualSettlementMarkerEvent(event: {
 }): boolean {
   return settlementMarkerOf(event) !== null;
 }
+
+/**
+ * ALP-948: true for the one marker that un-records a payment. The other
+ * settlement markers record a second payment, a check or an alert, and leave
+ * the booking's payment standing.
+ */
+export function isManualSettlementReversalEvent(event: {
+  type: BookingEventType;
+  snapshot: unknown;
+}): boolean {
+  return settlementMarkerOf(event)?.kind === MANUAL_SETTLEMENT_REVERSAL_EVENT_KIND;
+}

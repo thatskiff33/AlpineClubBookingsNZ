@@ -45,7 +45,7 @@ import {
 } from "@/lib/club-time";
 import type { BumpEventSnapshot } from "@/lib/booking-events";
 import { isRefundOutsideBookingSettlement } from "@/lib/refund-event-outside-settlement";
-import { isManualSettlementMarkerEvent } from "@/lib/manual-settlement-reversal-event";
+import { isManualSettlementMarkerEvent, isManualSettlementReversalEvent } from "@/lib/manual-settlement-reversal-event";
 import type { ClubFormat } from "@/lib/club-format";
 import { nothingToPayNarrative } from "@/lib/booking-narrative-nothing-to-pay";
 import { cancelledPaymentOnRecordNarrative, paymentOnRecordSentence, whatHappenedToItSentence } from "@/lib/booking-narrative-cancelled-payment-on-record";
@@ -179,9 +179,29 @@ const PAID_EVENT_TYPES: BookingEventType[] = [
   BookingEventType.NON_MEMBER_CONFIRMED,
 ];
 
-/** The first payment event that names an amount: the paid fact a narrative quotes. */
-function findAmountPaidEvent(events: readonly NarrativeEvent[]): NarrativeEvent | undefined {
-  return events.find((e) => PAID_EVENT_TYPES.includes(e.type) && (e.amountCents ?? 0) > 0);
+/**
+ * ALP-948: the payment events still standing: those after the latest reversal
+ * of a hand-recorded payment (`isManualSettlementReversalEvent`). A reversal
+ * un-records the settlement, so what came before it is not this booking's
+ * payment, and a later one is. Events oldest first.
+ */
+function standingPaymentEvents(events: readonly NarrativeEvent[]): readonly NarrativeEvent[] {
+  return events
+    .slice(events.findLastIndex(isManualSettlementReversalEvent) + 1)
+    .filter((e) => PAID_EVENT_TYPES.includes(e.type));
+}
+
+/**
+ * The first standing payment event that names an amount: the paid fact a
+ * narrative quotes. An event says when and how much; whether a payment was
+ * taken is `paymentTaken`'s to say, so with none taken there is no event to
+ * tell (ALP-948): a reversal's marker is written best effort and can be missing.
+ */
+function findAmountPaidEvent(
+  events: readonly NarrativeEvent[],
+  paymentTaken: ResolveBookingNarrativeInput["paymentTaken"],
+): NarrativeEvent | undefined {
+  return paymentTaken ? standingPaymentEvents(events).find((e) => (e.amountCents ?? 0) > 0) : undefined;
 }
 
 /**
@@ -206,8 +226,9 @@ function findCancelEvent(events: readonly NarrativeEvent[]): NarrativeEvent | un
 function findCancelledPaidFact(
   events: readonly NarrativeEvent[],
   cancelEvent: NarrativeEvent | undefined,
+  paymentTaken: ResolveBookingNarrativeInput["paymentTaken"],
 ): NarrativeEvent | undefined {
-  return findAmountPaidEvent(events) ?? capacityRacePaidEvent(cancelEvent);
+  return findAmountPaidEvent(events, paymentTaken) ?? capacityRacePaidEvent(cancelEvent);
 }
 
 /**
@@ -219,9 +240,12 @@ function findCancelledPaidFact(
  * this, so the row and the headline never name different days. Events oldest
  * first.
  */
-export function paymentEventTime(events: readonly NarrativeEvent[]): Date | null {
-  const paid = findCancelledPaidFact(events, findCancelEvent(events))
-    ?? events.find((event) => PAID_EVENT_TYPES.includes(event.type) && event.amountCents === null);
+export function paymentEventTime(
+  events: readonly NarrativeEvent[],
+  paymentTaken: NonNullable<ResolveBookingNarrativeInput["paymentTaken"]>,
+): Date | null {
+  const paid = findCancelledPaidFact(events, findCancelEvent(events), paymentTaken)
+    ?? standingPaymentEvents(events).find((event) => event.amountCents === null);
   return paid?.occurredAt ?? null;
 }
 
@@ -275,7 +299,7 @@ function buildPaidNarrative(
   paymentTaken: ResolveBookingNarrativeInput["paymentTaken"],
   additionalCollectionPending = false,
 ): BookingNarrative {
-  const paidEvent = findAmountPaidEvent(events);
+  const paidEvent = findAmountPaidEvent(events, paymentTaken);
   const amountCents = paidEvent?.amountCents ?? 0;
   const range = dateRange(booking, format);
 
@@ -359,7 +383,7 @@ function buildCancelledNarrative(
     };
   }
 
-  const paidEvent = findCancelledPaidFact(events, cancelEvent);
+  const paidEvent = findCancelledPaidFact(events, cancelEvent, paymentTaken);
 
   if (paidEvent) {
     // #2008 / #3340 / #3827: a refund that settles something OTHER than the

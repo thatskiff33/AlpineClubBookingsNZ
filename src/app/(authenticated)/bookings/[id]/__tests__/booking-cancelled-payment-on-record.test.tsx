@@ -54,8 +54,11 @@ import { renderBookingDetailMessages } from "../_lib/booking-detail-messages";
 import type { BookingDetailRecord } from "../_lib/load-booking-detail";
 import { bindClubFormat } from "@/lib/club-format-bound";
 import { bindClubTime, requireClubTimeZone } from "@/lib/club-time";
+import { cancelCardRefundEventReason } from "@/lib/cancel-card-refund-event-reason";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
+import { DUPLICATE_CAPTURE_REFUND_EVENT_KIND } from "@/lib/duplicate-capture-refund-event";
 import { escapeRegExp } from "@/lib/escape-regexp";
+import { MANUAL_SETTLEMENT_REVERSAL_EVENT_KIND, MANUAL_SETTLEMENT_REVERSAL_EVENT_REASON } from "@/lib/manual-settlement-reversal-event";
 import { JSDOM } from "jsdom";
 import { CARD_PAYMENT_SOURCE, INTERNET_BANKING_PAYMENT_SOURCE } from "@/lib/payment-source";
 
@@ -696,5 +699,127 @@ describe("the Cancellation Outcome card names the original payment method only f
     ]) {
       expect((await page(booking)).outcome).not.toMatch(/Refund or credit:|Returned to original payment method:/);
     }
+  });
+});
+
+// ALP-948. The opposite of ALP-941: a stored payment event outranked the
+// payment. An officer recorded a payment by hand, reversed it, and the booking
+// was cancelled unpaid; the headline still said "after paying $1.00 ... the full
+// $0.00 was retained" beside an outcome that said no payment was captured. Each
+// way a booking can have been paid, with the events and payment its own writers
+// leave behind, read on the headline and the outcome card together.
+describe("the payment record decides whether a stored payment event is told (ALP-948)", () => {
+  const PAID_AT = new Date("2026-04-11T03:00:00.000Z");
+  const stored = (id: string, type: BookingEventType, occurredAt: Date, amountCents: number | null, reason: string | null = null, snapshot: unknown = null) =>
+    ({ id, type, occurredAt, amountCents, reason, snapshot });
+  const paid = (amountCents: number | null, reason: string | null = null, at = PAID_AT) =>
+    stored("e-paid", BookingEventType.MEMBER_PAID, at, amountCents, reason);
+  const REVERSED = stored(
+    "e-reversed", BookingEventType.CANCELLED, new Date("2026-04-11T04:00:00.000Z"), 100,
+    MANUAL_SETTLEMENT_REVERSAL_EVENT_REASON, { kind: MANUAL_SETTLEMENT_REVERSAL_EVENT_KIND },
+  );
+  const CANCEL = stored("e-cancel", BookingEventType.CANCELLED, CANCELLED, null);
+  const refundedToCard = [
+    stored("e-cancel", BookingEventType.CANCELLED, CANCELLED, 100, null, { refundMethod: "card", refundPercentage: 100, paidAmountCents: 100, settledAmountCents: 100, retainedAmountCents: 0 }),
+    stored("e-refund", BookingEventType.REFUNDED, CANCELLED, 100, cancelCardRefundEventReason({ cardRefundCents: 100, policy: { refundPercentage: 100, refundAmountCents: 100 }, shortfall: false, format: CLUB_FORMAT_TEST })),
+  ];
+  // What a hand-recorded payment becomes once reversed (PENDING) and the booking cancelled unpaid (FAILED).
+  const reversedPayment = { status: "FAILED", source: INTERNET_BANKING_PAYMENT_SOURCE, refundedAmountCents: 0 };
+  const PAID_HEADLINE = /after paying \$1\.00 on 11 Apr 2026/;
+  const NOTHING_TAKEN = "This booking for 1 Aug 2026 to 3 Aug 2026 was cancelled on 12 Apr 2026. No payment had been taken, so there is nothing to refund.";
+
+  const restore = (amountCents: number) => ({
+    amountCents, type: "CANCELLATION_REFUND", restoredFromBookingId: "booking-1", description: "Credit restored from cancelled booking booking-1",
+  });
+
+  it.each([
+    ["a captured card payment, kept in full", [paid(100), CANCEL], { status: "SUCCEEDED", refundedAmountCents: 0, capturedRows: 1 }, PAID_HEADLINE],
+    ["a card payment refunded in full", [paid(100), ...refundedToCard], { status: "REFUNDED", capturedRows: 1 }, /\$1\.00 was refunded/],
+    ["a hand-recorded payment that stands", [paid(100, "manual_mark_paid"), CANCEL], { status: "SUCCEEDED", source: INTERNET_BANKING_PAYMENT_SOURCE, refundedAmountCents: 0, capturedRows: 1, manuallyMarkedPaidAt: PAID_AT }, PAID_HEADLINE],
+    ["an organiser-paid joiner", [paid(null), CANCEL], { status: "SUCCEEDED", refundedAmountCents: 0 }, /A payment of \$1\.00 had been recorded for it\./],
+  ] as const)("CONTROL: %s: the headline and the outcome both say a payment was taken", async (_case, events, payment, headlineSays) => {
+    mocks.bookingEvents.mockResolvedValue([...events]);
+    const read = await page(cancelledBooking(payment));
+
+    expect(read.payment.originalPaymentCaptured).toBe(true);
+    expect(read.outcome).toMatch(/Original payment:<\/span>\s*(<!-- -->)?\s*\$1\.00/);
+    expect(read.headline).toMatch(headlineSays);
+    expect(read.headline).not.toContain("No payment had been taken");
+    expect(read.history.bookingNarrative.state).toBe("cancelled_post_payment");
+  });
+
+  it.each([
+    ["with its reversal marker", [paid(100, "manual_mark_paid"), REVERSED, CANCEL]],
+    // The marker is written best effort after the reversal commits, so it can be missing.
+    ["with its reversal marker lost", [paid(100, "manual_mark_paid"), CANCEL]],
+  ] as const)("MUTATION: a hand-recorded payment reversed, then cancelled unpaid, %s: neither says a payment was taken", async (_case, events) => {
+    mocks.bookingEvents.mockResolvedValue([...events]);
+    const { headline, outcome, payment, history } = await page(cancelledBooking(reversedPayment));
+
+    expect(payment.originalPaymentCaptured).toBe(false);
+    expect(outcome).toContain("No original payment captured");
+    expect(headline).toBe(NOTHING_TAKEN);
+    expect(history.bookingNarrative.state).toBe("cancelled_pre_payment");
+  });
+
+  // The cancellation is the real one, never the reversal's marker (#2262); the refund
+  // that settled something else (#2008) is not told as this booking's either.
+  it("a reversed payment's booking names no refund, though one outside its settlement is stored", async () => {
+    mocks.bookingEvents.mockResolvedValue([
+      paid(100, "manual_mark_paid"), REVERSED,
+      stored("e-dup", BookingEventType.REFUNDED, new Date("2026-04-11T05:00:00.000Z"), 5000, null, { kind: DUPLICATE_CAPTURE_REFUND_EVENT_KIND, duplicatePaymentIntentId: "pi_dup", settledPaymentIntentId: null, refundedAmountCents: 5000 }),
+      CANCEL,
+    ]);
+    expect((await page(cancelledBooking(reversedPayment))).headline).toBe(NOTHING_TAKEN);
+  });
+
+  it("a booking paid wholly from account credit keeps its credit wording beside its $0 payment event", async () => {
+    appliedCredit(100);
+    mocks.bookingEvents.mockResolvedValue([paid(0), CANCEL]);
+    const { headline, payment } = await page(cancelledBooking(
+      { status: "SUCCEEDED", amountCents: 0, refundedAmountCents: 0 },
+      { creditsFromCancellation: [restore(100)] },
+    ));
+    expect(payment.originalPaymentCaptured).toBe(false);
+    expect(headline).toContain(payment.paymentDisplay!.detail);
+    expect(headline).toContain("The account credit used for it was returned to the member's account.");
+  });
+
+  it("MUTATION: a reversed payment on a booking part covered by credit says what became of the credit, never that cash was paid", async () => {
+    appliedCredit(40);
+    mocks.bookingEvents.mockResolvedValue([paid(60, "manual_mark_paid"), REVERSED, CANCEL]);
+    const { headline, payment } = await page(cancelledBooking(
+      { ...reversedPayment, amountCents: 60 },
+      { creditsFromCancellation: [restore(40)] },
+    ));
+    expect(payment.originalPaymentCaptured).toBe(false);
+    expect(headline).toContain("No original payment was captured for this booking. The account credit used for it was returned to the member's account.");
+    expect(headline).not.toMatch(/\$|after paying/);
+  });
+
+  it("CONTROL: part credit and part card tells the card part, as the outcome does", async () => {
+    appliedCredit(40);
+    mocks.bookingEvents.mockResolvedValue([paid(60), CANCEL]);
+    const { headline, outcome } = await page(cancelledBooking({ status: "SUCCEEDED", amountCents: 60, refundedAmountCents: 0, capturedRows: 1 }));
+    expect(outcome).toMatch(/Original payment:<\/span>\s*(<!-- -->)?\s*\$0\.60/);
+    expect(headline).toContain("after paying $0.60 on 11 Apr 2026");
+  });
+
+  // Reversed because the amount or method was wrong, then paid by card: the
+  // record says a payment was taken, and it is the card payment, not the first event.
+  it.each(["CANCELLED", "PAID"])("MUTATION: reversed, then paid by card, a %s booking tells the card payment and dates the timeline by it", async (status) => {
+    const cardPaidAt = new Date("2026-04-11T23:00:00.000Z");
+    const events = [paid(250, "manual_mark_paid"), REVERSED, { ...paid(100, null, cardPaidAt), id: "e-card" }];
+    mocks.bookingEvents.mockResolvedValue(status === "CANCELLED" ? [...events, { ...CANCEL, occurredAt: new Date("2026-04-13T00:00:00.000Z") }] : events);
+    const booking = cancelledBooking({ status: "SUCCEEDED", refundedAmountCents: 0, capturedRows: 1 }, { status });
+    // The captured row the cash cover reads for a live booking.
+    Object.assign((booking as unknown as { payment: object }).payment, {
+      transactions: [{ id: "tx-1", stripePaymentIntentId: "pi_1", kind: "PRIMARY", source: "STRIPE", status: "SUCCEEDED", amountCents: 100, refundedAmountCents: 0, reason: null, createdAt: CREATED }],
+    });
+    const { headline, history } = await page(booking);
+
+    expect(headline).toContain("$1.00 on 12 Apr 2026");
+    expect(headline).not.toContain("$2.50");
+    expect(history.bookingHistory.find((item) => item.id === "payment-fallback-success")?.occurredAt).toEqual(cardPaidAt);
   });
 });

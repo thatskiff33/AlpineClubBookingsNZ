@@ -8,6 +8,7 @@ import {
 } from "@/lib/booking-narrative";
 import { CAPACITY_RACE_REFUND_EVENT_REASON } from "@/lib/cancel-card-refund-event-reason";
 import { DUPLICATE_CAPTURE_REFUND_EVENT_KIND } from "@/lib/duplicate-capture-refund-event";
+import { MANUAL_SETTLEMENT_REVERSAL_EVENT_KIND, SETTLEMENT_MARKERS } from "@/lib/manual-settlement-reversal-event";
 import { editRefundHandBackCompletedSnapshot } from "@/lib/manual-refund-task-settlement-rules";
 import { bindClubTime, requireClubTimeZone } from "@/lib/club-time";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
@@ -38,6 +39,9 @@ function booking(overrides: Partial<NarrativeBooking> = {}): NarrativeBooking {
     ...overrides,
   };
 }
+
+/** `bookingPaymentTaken`'s answer for a booking whose payment took $120.00. */
+const TAKEN = { amountCents: 12000 };
 
 function event(
   type: BookingEventType,
@@ -109,7 +113,7 @@ describe("resolveBookingNarrative", () => {
 
   it("confirms a paid booking with the amount paid and the NZT date", () => {
     const result = resolveBookingNarrative({
-      paymentTaken: null, cashCover: { kind: "covered" },
+      paymentTaken: TAKEN, cashCover: { kind: "covered" },
       cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
       club: CLUB,
       booking: booking({ status: "PAID" }),
@@ -129,7 +133,7 @@ describe("resolveBookingNarrative", () => {
 
   it("treats COMPLETED like PAID", () => {
     const result = resolveBookingNarrative({
-      paymentTaken: null, cashCover: { kind: "covered" },
+      paymentTaken: TAKEN, cashCover: { kind: "covered" },
       cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
       club: CLUB,
       booking: booking({ status: "COMPLETED" }),
@@ -212,7 +216,7 @@ describe("resolveBookingNarrative", () => {
 
   it("reproduces the cancelled-post-payment example exactly from stored facts", () => {
     const result = resolveBookingNarrative({
-      paymentTaken: null, cashCover: null,
+      paymentTaken: TAKEN, cashCover: null,
       cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
       club: CLUB,
       booking: booking({ status: "CANCELLED" }),
@@ -254,7 +258,7 @@ describe("resolveBookingNarrative", () => {
     // no-refund cancellation from the CANCELLED snapshot and NEVER pick up the
     // duplicate-capture refund as this cancellation's settlement clause.
     const result = resolveBookingNarrative({
-      paymentTaken: null, cashCover: null,
+      paymentTaken: TAKEN, cashCover: null,
       cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
       club: CLUB,
       booking: booking({ status: "CANCELLED" }),
@@ -304,7 +308,7 @@ describe("resolveBookingNarrative", () => {
     // the member later cancelled under a no-refund policy. The narrative must
     // describe the cancellation from its own snapshot, never the edit's refund.
     const result = resolveBookingNarrative({
-      paymentTaken: null, cashCover: null,
+      paymentTaken: TAKEN, cashCover: null,
       cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
       club: CLUB,
       booking: booking({ status: "CANCELLED" }),
@@ -338,7 +342,7 @@ describe("resolveBookingNarrative", () => {
 
   it("#5355 (Q1): a cash hand-back the member declined says they declined it and the club kept it", () => {
     const cancelled = (declinedCents: number | null) => resolveBookingNarrative({
-      paymentTaken: null, cashCover: null,
+      paymentTaken: TAKEN, cashCover: null,
       cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
       club: CLUB,
       booking: booking({ status: "CANCELLED" }),
@@ -359,7 +363,7 @@ describe("resolveBookingNarrative", () => {
 
   it("#5355 (review LOW 5): a cash hand-back dismissed as raised in error says the club checked and closed it, never that it is being refunded", () => {
     const cancelled = (statuses: Parameters<typeof resolveBookingNarrative>[0]["cardShortfallStatuses"]) => resolveBookingNarrative({
-      paymentTaken: null, cashCover: null,
+      paymentTaken: TAKEN, cashCover: null,
       cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
       club: CLUB,
       booking: booking({ status: "CANCELLED" }),
@@ -384,7 +388,7 @@ describe("resolveBookingNarrative", () => {
   it("describes the officer's hand-back after a rolled-back credit attempt (#4913)", () => {
     // The failed attempt leaves no CREDITED fact; only the later cancel commits.
     const result = resolveBookingNarrative({
-      paymentTaken: null, cashCover: null,
+      paymentTaken: TAKEN, cashCover: null,
       cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
       club: CLUB,
       booking: booking({ status: "CANCELLED" }),
@@ -402,7 +406,7 @@ describe("resolveBookingNarrative", () => {
 
   it("describes a credit refund as account credit rather than a card refund", () => {
     const result = resolveBookingNarrative({
-      paymentTaken: null, cashCover: null,
+      paymentTaken: TAKEN, cashCover: null,
       cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
       club: CLUB,
       booking: booking({ status: "CANCELLED" }),
@@ -434,7 +438,7 @@ describe("resolveBookingNarrative", () => {
 
   it("describes a no-refund cancellation as the full amount retained", () => {
     const result = resolveBookingNarrative({
-      paymentTaken: null, cashCover: null,
+      paymentTaken: TAKEN, cashCover: null,
       cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
       club: CLUB,
       booking: booking({ status: "CANCELLED" }),
@@ -478,7 +482,7 @@ describe("resolveBookingNarrative", () => {
       },
     });
     const paid = event(BookingEventType.MEMBER_PAID, "2026-05-02T00:00:00.000Z", { amountCents: 12000 });
-    const pending = resolveBookingNarrative({ paymentTaken: null, cashCover: null, cancellationDetailsShown: true, cancellationRestoredCreditCents: 0, club: CLUB, booking: booking({ status: "CANCELLED" }), events: [paid, cancelled] }, CLUB_FORMAT_TEST);
+    const pending = resolveBookingNarrative({ paymentTaken: TAKEN, cashCover: null, cancellationDetailsShown: true, cancellationRestoredCreditCents: 0, club: CLUB, booking: booking({ status: "CANCELLED" }), events: [paid, cancelled] }, CLUB_FORMAT_TEST);
     expect(pending.message).toContain("$120.00 is on its way to your original payment method.");
     // The system cancelled it, so the member is never told they did.
     expect(pending.message).toMatch(/^This booking was cancelled on 5 May 2026, after you paid \$120\.00 on 2 May 2026, because the dates filled up while your payment was going through\./);
@@ -487,7 +491,7 @@ describe("resolveBookingNarrative", () => {
     expect(pending.message).not.toContain("no refund was due");
 
     const made = resolveBookingNarrative({
-      paymentTaken: null, cashCover: null,
+      paymentTaken: TAKEN, cashCover: null,
       cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
       club: CLUB,
       booking: booking({ status: "CANCELLED" }),
@@ -626,7 +630,7 @@ describe("resolveBookingNarrative", () => {
       ];
     }
     const narrate = (retained: number, cardRefundState?: "on-its-way" | "stalled" | "settled" | "paid-another-way") =>
-      resolveBookingNarrative({ paymentTaken: null, cashCover: null, cancellationDetailsShown: true, cancellationRestoredCreditCents: 0, club: CLUB, booking: booking({ status: "CANCELLED" }), events: cardCancel(retained), cardRefundState }, CLUB_FORMAT_TEST).message;
+      resolveBookingNarrative({ paymentTaken: TAKEN, cashCover: null, cancellationDetailsShown: true, cancellationRestoredCreditCents: 0, club: CLUB, booking: booking({ status: "CANCELLED" }), events: cardCancel(retained), cardRefundState }, CLUB_FORMAT_TEST).message;
 
     it.each([
       ["on its way (no row read)", undefined, 0, "the time, $120.00 is on its way to your original payment method. No further"],
@@ -732,7 +736,7 @@ describe("resolveBookingNarrative", () => {
 
     // Public payment-link view (carries the link state) vs admin history view.
     const publicView = resolveBookingNarrative({
-      paymentTaken: null, cashCover: null,
+      paymentTaken: TAKEN, cashCover: null,
       cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
       club: CLUB,
       booking: cancelledBooking,
@@ -744,7 +748,7 @@ describe("resolveBookingNarrative", () => {
       },
     }, CLUB_FORMAT_TEST);
     const adminView = resolveBookingNarrative({
-      paymentTaken: null, cashCover: null,
+      paymentTaken: TAKEN, cashCover: null,
       cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
       club: CLUB,
       booking: cancelledBooking,
@@ -805,7 +809,7 @@ describe("resolveBookingNarrative with the owner's credit hidden (#3991)", () =>
     event(BookingEventType.CREDITED, "2026-05-06T00:00:00.000Z", { amountCents: creditedCents }),
   ];
   const resolve = (events: NarrativeEvent[], ownerCreditHidden?: boolean, b = booking({ status: "CANCELLED" })) =>
-    resolveBookingNarrative({ paymentTaken: null, cashCover: b.amountOwed.owedCents <= 0 ? { kind: "covered" } : null, cancellationDetailsShown: true, cancellationRestoredCreditCents: 0, club: CLUB, booking: b, events, ownerCreditHidden }, CLUB_FORMAT_TEST);
+    resolveBookingNarrative({ paymentTaken: b.status === "CANCELLED" ? TAKEN : null, cashCover: b.amountOwed.owedCents <= 0 ? { kind: "covered" } : null, cancellationDetailsShown: true, cancellationRestoredCreditCents: 0, club: CLUB, booking: b, events, ownerCreditHidden }, CLUB_FORMAT_TEST);
 
   it("CONTROL: a cancellation settled as credit names the credit to the owner", () => {
     const result = resolve(cancelledToCredit(9000));
@@ -1100,25 +1104,25 @@ describe("paymentEventTime: when the payment was taken, by the paid fact the hea
 
   it("does not date a later cash payment by a zero-dollar confirmation", () => {
     const free = event(BookingEventType.NON_MEMBER_CONFIRMED, "2026-05-01T00:00:00.000Z", { amountCents: 0 });
-    expect(paymentEventTime([free])).toBeNull();
-    expect(paymentEventTime([free, CAPACITY_RACE_CANCEL])).toEqual(CAPACITY_RACE_CANCEL.occurredAt);
+    expect(paymentEventTime([free], TAKEN)).toBeNull();
+    expect(paymentEventTime([free, CAPACITY_RACE_CANCEL], TAKEN)).toEqual(CAPACITY_RACE_CANCEL.occurredAt);
   });
 
   it("uses a positive payment event, then an amountless settlement, else unknown", () => {
     const bare = event(BookingEventType.MEMBER_PAID, "2026-05-01T00:00:00.000Z");
     const amount = event(BookingEventType.NON_MEMBER_CONFIRMED, "2026-05-02T00:00:00.000Z", { amountCents: 12000 });
-    expect(paymentEventTime([bare, amount])).toEqual(amount.occurredAt);
+    expect(paymentEventTime([bare, amount], TAKEN)).toEqual(amount.occurredAt);
     // An organiser-paid joiner's settle names no amount; its time is still real.
-    expect(paymentEventTime([bare])).toEqual(bare.occurredAt);
-    expect(paymentEventTime([event(BookingEventType.CANCELLED, "2026-05-05T00:00:00.000Z")])).toBeNull();
-    expect(paymentEventTime([])).toBeNull();
+    expect(paymentEventTime([bare], TAKEN)).toEqual(bare.occurredAt);
+    expect(paymentEventTime([event(BookingEventType.CANCELLED, "2026-05-05T00:00:00.000Z")], TAKEN)).toBeNull();
+    expect(paymentEventTime([], TAKEN)).toBeNull();
   });
 
   // #4125: that settle records no MEMBER_PAID; the payment completed as the
   // booking was cancelled, and the headline dates it so. The timeline's row
   // must name the same day, not "date unknown".
   it("is a capacity race's cancellation, the day its headline says the payment was made", () => {
-    expect(paymentEventTime([CAPACITY_RACE_CANCEL])).toEqual(CAPACITY_RACE_CANCEL.occurredAt);
+    expect(paymentEventTime([CAPACITY_RACE_CANCEL], TAKEN)).toEqual(CAPACITY_RACE_CANCEL.occurredAt);
 
     const headline = resolveBookingNarrative({
       club: CLUB,
@@ -1168,6 +1172,73 @@ describe("a cancelled booking paid with account credit and no payment (ALP-1001)
   it("a viewer kept from the owner's credit reads the plain sentence whatever the credit did", () => {
     for (const [applied, restored] of [[12000, 12000], [12000, 5000], [12000, 0], [0, 0]]) {
       expect(narrate(applied, restored, true).message).toBe(NOTHING);
+    }
+  });
+});
+
+// ALP-948. A stored payment event dates a payment and names its amount; it does
+// not prove the payment stands. The rule's answer (`paymentTaken`) decides
+// whether any is told, and a hand-recorded payment's reversal retires every
+// payment event before it. The page-level cases, each against the Cancellation
+// Outcome, are in `booking-cancelled-payment-on-record.test.tsx`.
+describe("a stored payment event is told only while the payment stands (ALP-948)", () => {
+  const HAND_PAID = event(BookingEventType.MEMBER_PAID, "2026-05-02T00:00:00.000Z", { amountCents: 100, reason: "manual_mark_paid" });
+  const REVERSED = event(BookingEventType.CANCELLED, "2026-05-03T00:00:00.000Z", {
+    amountCents: 100, snapshot: { kind: MANUAL_SETTLEMENT_REVERSAL_EVENT_KIND },
+  });
+  const CARD_PAID = event(BookingEventType.MEMBER_PAID, "2026-05-04T00:00:00.000Z", { amountCents: 12000 });
+  const CANCEL = event(BookingEventType.CANCELLED, "2026-05-05T00:00:00.000Z");
+  const narrate = (status: string, events: NarrativeEvent[], paymentTaken: { amountCents: number } | null) =>
+    resolveBookingNarrative({
+      club: CLUB, booking: booking({ status }), events, paymentTaken,
+      cashCover: status === "CANCELLED" ? null : { kind: "covered" },
+      cancellationDetailsShown: false, cancellationRestoredCreditCents: 0,
+    }, CLUB_FORMAT_TEST);
+
+  it.each([
+    ["with the reversal's marker", [HAND_PAID, REVERSED, CANCEL]],
+    ["with the marker lost", [HAND_PAID, CANCEL]],
+  ])("MUTATION: reversed, then cancelled unpaid, %s: no payment had been taken", (_case, events) => {
+    const result = narrate("CANCELLED", events, null);
+    expect(result.state).toBe("cancelled_pre_payment");
+    expect(result.message).toBe(
+      "This booking for 1 Aug 2026 to 3 Aug 2026 was cancelled on 5 May 2026. No payment had been taken, so there is nothing to refund.",
+    );
+  });
+
+  it.each([
+    ["with the reversal's marker", [HAND_PAID, REVERSED]],
+    ["with the marker lost", [HAND_PAID]],
+  ])("MUTATION: reversed, then covered by account credit, %s: a live booking is never thanked for the payment", (_case, events) => {
+    const free = event(BookingEventType.MEMBER_PAID, "2026-05-04T00:00:00.000Z", { amountCents: 0 });
+    expect(narrate("PAID", [...events, free], null).message).toBe(
+      "Thanks Sam, your stay from 1 Aug 2026 to 3 Aug 2026 is confirmed. No payment was required.",
+    );
+  });
+
+  it("MUTATION: reversed, then paid by card, quotes the card payment on a live and a cancelled booking", () => {
+    expect(narrate("PAID", [HAND_PAID, REVERSED, CARD_PAID], TAKEN).message).toContain("your payment of $120.00 on 4 May 2026");
+    expect(narrate("CANCELLED", [HAND_PAID, REVERSED, CARD_PAID, CANCEL], TAKEN).message).toContain("after paying $120.00 on 4 May 2026");
+    expect(paymentEventTime([HAND_PAID, REVERSED, CARD_PAID, CANCEL], TAKEN)).toEqual(CARD_PAID.occurredAt);
+  });
+
+  it("MUTATION: reversed, then paid with no event stored, tells the payment on record and no reversed amount or date", () => {
+    const { message } = narrate("CANCELLED", [HAND_PAID, REVERSED, CANCEL], TAKEN);
+    expect(message).toContain("A payment of $120.00 had been recorded for it.");
+    expect(message).not.toContain("$1.00");
+    expect(paymentEventTime([HAND_PAID, REVERSED, CANCEL], TAKEN)).toBeNull();
+  });
+
+  it("only the latest reversal counts, and only the payments before it are retired", () => {
+    const again = event(BookingEventType.CANCELLED, "2026-05-04T06:00:00.000Z", { snapshot: { kind: MANUAL_SETTLEMENT_REVERSAL_EVENT_KIND } });
+    const third = event(BookingEventType.MEMBER_PAID, "2026-05-04T12:00:00.000Z", { amountCents: 9000 });
+    expect(paymentEventTime([HAND_PAID, REVERSED, CARD_PAID, again, third], TAKEN)).toEqual(third.occurredAt);
+  });
+
+  it("CONTROL: another settlement marker retires no payment: those record a second payment or a check, not a reversal", () => {
+    for (const { kind } of SETTLEMENT_MARKERS.filter((marker) => marker.kind !== MANUAL_SETTLEMENT_REVERSAL_EVENT_KIND)) {
+      const marker = event(BookingEventType.CANCELLED, "2026-05-04T06:00:00.000Z", { snapshot: { kind } });
+      expect(narrate("CANCELLED", [CARD_PAID, marker, CANCEL], TAKEN).message, kind).toContain("after paying $120.00 on 4 May 2026");
     }
   });
 });

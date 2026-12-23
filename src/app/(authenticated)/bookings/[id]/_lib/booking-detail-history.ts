@@ -236,7 +236,7 @@ export async function loadBookingDetailHistory({
       : null,
     // ALP-941: the same answer the headline was handed, with the time of the
     // paid fact the headline opens with - the only stored time for it.
-    paymentTaken: paymentTaken && { ...paymentTaken, paidAt: paymentEventTime(narrativeEvents) },
+    paymentTaken: paymentTaken && { ...paymentTaken, paidAt: paymentEventTime(narrativeEvents, paymentTaken) },
     modifications: booking.modifications,
     refundRequests: booking.refundRequests,
     auditLogs: bookingAuditLogs,

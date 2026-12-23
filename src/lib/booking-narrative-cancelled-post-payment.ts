@@ -5,7 +5,7 @@
  *
  * Moved out of `booking-narrative.ts` (#3991), which is at its size budget;
  * `buildCancelledNarrative` there is the one caller and decides when this
- * applies (a paid event exists) and which settlement event is the
+ * applies (a paid event that still stands exists) and which settlement event is the
  * cancellation's own. Pure, like that module: the club's bound time arrives as
  * data.
  *
