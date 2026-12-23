@@ -90,7 +90,7 @@ function serve(state: State) {
     vi.fn(async (input: RequestInfo | URL) => {
       if (state === "loading") return new Promise<Response>(() => {});
       if (state === "failed") {
-        return Response.json({ error: "The service is unavailable" }, { status: 500 });
+        return Response.json({ error: "The service is unavailable" }, { status: 422 });
       }
       const url = String(input);
       const key = Object.keys(READS)

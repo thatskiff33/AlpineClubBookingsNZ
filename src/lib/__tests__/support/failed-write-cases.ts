@@ -2,6 +2,7 @@ import "@testing-library/jest-dom/vitest";
 import { screen } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { ADMIN_FORBIDDEN_SAVE_REASON } from "@/components/admin/view-only-action";
+import { ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE } from "@/hooks/use-admin-area-edit-access";
 
 /**
  * The refusals every admin write must survive (#4976, ALP-589): a JSON refusal
@@ -112,5 +113,38 @@ export function itKeepsAWordedForbiddenLoad({ submit }: Pick<FailedWriteCase, "s
     await submit(() => Response.json({ error: WORDED_FORBIDDEN_SENTENCE }, { status: 403 }));
 
     expect(await screen.findAllByText(WORDED_FORBIDDEN_SENTENCE)).not.toHaveLength(0);
+  });
+}
+
+/**
+ * {@link itWordsA403Save} for a write only a Full Admin may make (#5347): the
+ * bare 403 shows the Full-Admin sentence, not the shared area-edit reason,
+ * which names the wrong permission. A 4xx still shows the route's sentence and
+ * a 5xx carrying one shows the screen's own `fallback`.
+ */
+export function itWordsAFullAdminWrite({
+  submit,
+  fallback,
+}: FailedWriteCase): void {
+  it("keeps a worded 403's own sentence on a Full-Admin write", async () => {
+    await submit(() => Response.json({ error: WORDED_FORBIDDEN_SENTENCE }, { status: 403 }));
+
+    expect(await screen.findAllByText(WORDED_FORBIDDEN_SENTENCE)).not.toHaveLength(0);
+    expect(screen.queryByText(ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE)).not.toBeInTheDocument();
+  });
+
+  it("shows the Full-Admin sentence for a bare 403, never the raw word or the area reason", async () => {
+    await submit(bareForbiddenReply);
+
+    expect(await screen.findAllByText(ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE)).not.toHaveLength(0);
+    expect(screen.queryByText("Forbidden")).not.toBeInTheDocument();
+    expect(screen.queryByText(ADMIN_FORBIDDEN_SAVE_REASON)).not.toBeInTheDocument();
+  });
+
+  it("shows the screen's own message for a 500 that carries a sentence", async () => {
+    await submit(() => Response.json({ error: "connect ECONNREFUSED 10.0.0.4" }, { status: 500 }));
+
+    expect(await screen.findAllByText(fallback)).not.toHaveLength(0);
+    expect(screen.queryByText(/ECONNREFUSED/)).not.toBeInTheDocument();
   });
 }

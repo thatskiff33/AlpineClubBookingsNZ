@@ -45,6 +45,9 @@ import {
   type TwoFactorChoice,
 } from "./access-role-two-factor";
 import type { AccessRole } from "@prisma/client";
+// Managing roles is Full-Admin only, so a bare 403 says so (#5347).
+import { refusalMessageOr } from "@/lib/api-error-message";
+import { fullAdminWriteRefusal } from "@/hooks/refused-write";
 
 type ManagedAccessRole = {
   id: string;
@@ -109,6 +112,9 @@ const PROTECTED_ROLES = (["ADMIN", "LODGE", "USER", "ORG"] as const).map(
     description: ACCESS_ROLE_DESCRIPTIONS[role],
   }),
 );
+
+const SAVE_FAILED = "Failed to save access role";
+const DELETE_FAILED = "Failed to delete access role";
 
 export function AccessRoleManager({
   actorIsFullAdmin,
@@ -187,19 +193,14 @@ export function AccessRoleManager({
           }),
         },
       );
-      const data = (await response.json().catch(() => ({}))) as {
-        error?: string;
-      };
       if (!response.ok) {
-        throw new Error(data.error || "Failed to save access role");
+        throw await fullAdminWriteRefusal(response, SAVE_FAILED);
       }
       setDialogOpen(false);
       setNotice(editingRole ? "Access role updated" : "Access role created");
       await loadRoles();
     } catch (err) {
-      setFormError(
-        err instanceof Error ? err.message : "Failed to save access role",
-      );
+      setFormError(refusalMessageOr(err, SAVE_FAILED));
     } finally {
       setSaving(false);
     }
@@ -214,19 +215,14 @@ export function AccessRoleManager({
         `/api/admin/access-roles/${deletingRole.id}`,
         { method: "DELETE" },
       );
-      const data = (await response.json().catch(() => ({}))) as {
-        error?: string;
-      };
       if (!response.ok) {
-        throw new Error(data.error || "Failed to delete access role");
+        throw await fullAdminWriteRefusal(response, DELETE_FAILED);
       }
       setDeletingRole(null);
       setNotice("Access role deleted");
       await loadRoles();
     } catch (err) {
-      setDeleteError(
-        err instanceof Error ? err.message : "Failed to delete access role",
-      );
+      setDeleteError(refusalMessageOr(err, DELETE_FAILED));
     } finally {
       setDeleting(false);
     }
