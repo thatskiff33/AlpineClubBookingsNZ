@@ -23,6 +23,17 @@ import type {
 } from "@/lib/partner-link-views"
 
 import { adminHref } from "@/lib/admin-hubs";
+import { saveErrorMessage, saveRefusalFromBody } from "@/hooks/use-section-edit-state"
+
+/**
+ * The sentence for a refused assign or remove (#5347): a worded 403 keeps its
+ * own sentence, a bare 403 shows the shared reason, a 4xx shows the server's
+ * sentence and a 5xx shows the card's own.
+ */
+function refusedSentence(status: number, body: unknown, fallback: string): string {
+  return saveErrorMessage(saveRefusalFromBody(status, body, fallback), fallback)
+}
+
 interface PartnerSearchResult {
   id: string
   firstName: string
@@ -108,7 +119,7 @@ export function MemberPartnerLinkCard({
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        setError(data.error || "Failed to assign partner")
+        setError(refusedSentence(res.status, data, "Failed to assign partner"))
         return
       }
       toast.success(
@@ -164,7 +175,7 @@ export function MemberPartnerLinkCard({
       )
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        setError(data.error || "Failed to remove partner link")
+        setError(refusedSentence(res.status, data, "Failed to remove partner link"))
         return
       }
       toast.success(
