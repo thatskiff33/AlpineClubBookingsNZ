@@ -29,6 +29,7 @@ import { amountFieldLabel, invalidAmountMessage } from "@/lib/amount-field-copy"
 import type { XeroAccount, XeroItem } from "@/lib/xero-admin-cache";
 import { ApiRefusalError, refusalMessageOr } from "@/lib/api-error-message";
 import { loadRefusalFromResponse, saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
+import { XERO_LISTS_VIEW_FORBIDDEN } from "../../../_lib/xero-lists-refusal";
 
 // The Joining Fees + Annual Membership Fees + Family billing sections of the
 // consolidated /admin/fees console (#1933, E7). Moved verbatim from the former
@@ -106,12 +107,8 @@ const SAVE_FALLBACK = "Failed to save fee configuration";
 /** The fee schedules read needs Finance view access: that is the permission a bare 403 names. */
 const FEES_VIEW_FORBIDDEN =
   "You don't have permission to view this section. Joining fees and annual membership fees are managed by finance admins; ask a finance admin if you need to see fee schedules.";
-/**
- * The Xero pickers are optional (the codes can be typed), so this sentence is
- * read but not shown: the amber note stands in for it.
- */
-const XERO_VIEW_FORBIDDEN =
-  "Your admin role cannot view the Xero lists. Finance view access is required. Refresh the page to see the latest permissions.";
+// The Xero pickers are optional (the codes can be typed), so a refused list's
+// sentence is read but not shown: the amber note stands in for it.
 
 export function FinanceFeesSections({ financeCanEdit }: { financeCanEdit?: boolean } = {}) {
   /*
@@ -241,7 +238,7 @@ export function FinanceFeesSections({ financeCanEdit }: { financeCanEdit?: boole
     async function loadXeroReference() {
       try {
         const response = await fetch("/api/admin/xero/chart-of-accounts", { credentials: "same-origin" });
-        if (!response.ok) throw await loadRefusalFromResponse(response, "Failed to load Xero chart of accounts", XERO_VIEW_FORBIDDEN);
+        if (!response.ok) throw await loadRefusalFromResponse(response, "Failed to load Xero chart of accounts", XERO_LISTS_VIEW_FORBIDDEN);
         const body = await response.json();
         if (!Array.isArray(body.accounts)) throw new ApiRefusalError("Failed to load Xero chart of accounts");
         if (!cancelled) setAccounts(body.accounts);
@@ -250,7 +247,7 @@ export function FinanceFeesSections({ financeCanEdit }: { financeCanEdit?: boole
       }
       try {
         const response = await fetch("/api/admin/xero/items", { credentials: "same-origin" });
-        if (!response.ok) throw await loadRefusalFromResponse(response, "Failed to load Xero items", XERO_VIEW_FORBIDDEN);
+        if (!response.ok) throw await loadRefusalFromResponse(response, "Failed to load Xero items", XERO_LISTS_VIEW_FORBIDDEN);
         const body = await response.json();
         if (!Array.isArray(body.items)) throw new ApiRefusalError("Failed to load Xero items");
         if (!cancelled) setItems(body.items);

@@ -1,14 +1,8 @@
 import { loadRefusalFromResponse } from "@/hooks/use-section-edit-state";
+import { XERO_LISTS_VIEW_FORBIDDEN } from "../../_lib/xero-lists-refusal";
 
 const FALLBACK = "Xero not connected or accounts/items unavailable";
 
-/**
- * Finance view is what the Xero lists need, so that is what a bare 403 names.
- * The promo form types the codes by hand when the lists are denied, so this
- * sentence goes to the developer console, not the page (#5347).
- */
-const VIEW_FORBIDDEN =
-  "Your admin role cannot view the Xero lists. Finance view access is required. Refresh the page to see the latest permissions.";
 
 /** 401 and 404 never reach the officer: an expired sign-in or a module that is off. */
 const quiet = (status: number) => status === 401 || status === 404;
@@ -22,11 +16,11 @@ const quiet = (status: number) => status === 401 || status === 404;
  */
 export async function xeroReferenceDenial(accounts: Response, items: Response): Promise<string | null> {
   if (accounts.status === 403) {
-    const refusal = await loadRefusalFromResponse(accounts, FALLBACK, VIEW_FORBIDDEN);
+    const refusal = await loadRefusalFromResponse(accounts, FALLBACK, XERO_LISTS_VIEW_FORBIDDEN);
     return refusal.message;
   }
   if (items.status === 403) {
-    const refusal = await loadRefusalFromResponse(items, FALLBACK, VIEW_FORBIDDEN);
+    const refusal = await loadRefusalFromResponse(items, FALLBACK, XERO_LISTS_VIEW_FORBIDDEN);
     return refusal.message;
   }
   return quiet(accounts.status) || quiet(items.status) ? "The Xero lists are unavailable." : null;
