@@ -62,6 +62,7 @@ import {
   type HutLeaderFormError,
 } from "./_components/assignment-form";
 import { CustodianBedPicker } from "./_components/custodian-bed-picker";
+import { deleteHutLeaderAssignment } from "./_components/delete-assignment";
 import {
   buildLeaderCalendarOverlay,
   coveredNightsByDate,
@@ -746,37 +747,20 @@ export default function HutLeadersPage() {
     if (!scopedLodgeId) return;
     const requestedLodgeId = scopedLodgeId;
     if (!confirm(`Delete this ${hutLeaderLabel.toLowerCase()} assignment?`)) return;
-    const fallback = `Failed to delete this ${hutLeaderLabel.toLowerCase()} assignment. Reload and try again.`;
-    let res: Response;
-    try {
-      res = await fetch(`/api/admin/hut-leaders/${id}`, { method: "DELETE" });
-    } catch {
-      // A network failure (#5991): no answer, so say the delete failed and
-      // point at Reload, which shows whether the row is still there.
-      if (activeLodgeIdRef.current !== requestedLodgeId) return;
-      setError({ message: fallback, memberId: null });
-      return;
-    }
+    const result = await deleteHutLeaderAssignment(
+      id,
+      `Failed to delete this ${hutLeaderLabel.toLowerCase()} assignment. Reload and try again.`,
+    );
     if (activeLodgeIdRef.current !== requestedLodgeId) return;
-    if (res.ok) {
-      setError(null);
-      fetchAssignments();
-      notifyAdminQueueChanged();
-      fetchUnassignedDates();
-      refreshOverlay(visibleMonthKey);
+    if (!result.ok) {
+      setError({ message: result.message, memberId: null });
       return;
     }
-    // Every refusal, said out loud (#2698 review A-2). The delete gained a
-    // 409 — the row moved lodges while the key was being taken — and this
-    // handler used to fall off the end for anything that was not 403, so the
-    // officer clicked Delete, the row stayed, and nothing on the page said why.
-    // The server's own sentence is preferred; the fallback covers a body that
-    // is missing or unparseable.
-    const data = await res.json().catch(() => null);
-    setError({
-      message: saveErrorMessage(saveRefusalFromBody(res.status, data, fallback), fallback),
-      memberId: null,
-    });
+    setError(null);
+    fetchAssignments();
+    notifyAdminQueueChanged();
+    fetchUnassignedDates();
+    refreshOverlay(visibleMonthKey);
   }
 
   async function handleResetPin(assignment: HutLeaderAssignment) {
