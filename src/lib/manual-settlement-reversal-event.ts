@@ -140,6 +140,16 @@ export const IB_SETTLEMENT_FIGURE_CHECK_EVENT_KIND = "ib_settlement_figure_check
 export const IB_SETTLEMENT_FIGURE_CHECK_EVENT_REASON =
   "Xero reported this booking's bank-transfer invoice paid, but the amount the app recorded needs checking: it kept the stored figure, or the cash is not what the booking owes. The booking was not cancelled.";
 
+/**
+ * #5561 (`INV-PAY-179`): the same marker's second reason. A credit note counted
+ * as refunded on the booking's bank transfer stopped counting and left the
+ * recorded payment above what the booking accounts for. One kind, because it is
+ * one alert ("bank transfer amount needs checking") with one sender; its own
+ * reason, because the settle's names a paid invoice that did not just happen.
+ */
+export const IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON =
+  "A Xero credit note the app counted as refunded on this booking's bank transfer stopped counting, so the recorded payment is now more than the booking accounts for. Check in Xero whether the member paid it. This note cancels nothing.";
+
 /** Three failed sends, as for organiser hand-back alerts (#4446). */
 export const CASH_SETTLEMENT_ALERT_MAX_UNDELIVERED = 3;
 
@@ -153,12 +163,14 @@ export interface IbSettlementFigureCheckEventSnapshot {
   refusal: string | null;
   /** The receipt figure recorded, in integer cents. */
   recordedCents: number;
-  /** The invoice's cash as Xero reported it, and whether it was read exactly. */
-  cashCents: number;
+  /** The invoice's cash as Xero reported it (null on an uncounted note's marker, which reads none), and whether it was read exactly. */
+  cashCents: number | null;
   cashComplete: boolean;
   /** What the booking owes, when the cash disagrees with it; else null. */
   owedCents: number | null;
   hasSupplementaryInvoice: boolean;
+  /** #5561: the note that stopped counting and the cents it left above the booking; absent on the settle's own markers. */
+  uncountedNote?: { creditNoteId: string | null; excessCents: number };
   /** When the admin alert was confirmed sent (ISO), or null while it is owed. */
   alertSentAt: string | null;
 }
@@ -285,6 +297,12 @@ export const SETTLEMENT_MARKERS = [
   {
     kind: IB_SETTLEMENT_FIGURE_CHECK_EVENT_KIND,
     reason: IB_SETTLEMENT_FIGURE_CHECK_EVENT_REASON,
+    adminTitle: "Bank-transfer amount needs checking",
+    tone: "warning",
+  },
+  {
+    kind: IB_SETTLEMENT_FIGURE_CHECK_EVENT_KIND,
+    reason: IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON,
     adminTitle: "Bank-transfer amount needs checking",
     tone: "warning",
   },

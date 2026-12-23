@@ -29,6 +29,9 @@ const IB_SETTLEMENT_KEPT_REASON_WORDING: Record<IbSettlementKeptReason, string> 
   "several-primary-rows": "the payment carries more than one unpaid bank-transfer record",
 };
 
+const NO_SCREEN_TO_CORRECT_A_BANK_PAYMENT =
+  "The app has no screen to correct a recorded bank payment. If the recorded amount is wrong, ask whoever looks after the club's booking system (the owner or a developer) to correct the payment's recorded and refunded amounts together";
+
 /**
  * #3979 — the paragraph of the bank-transfer settlement alert that says what
  * needs a person, shared by the hand-built HTML and the
@@ -40,8 +43,17 @@ export function ibSettlementFigureParagraph(input: {
   keptReason: IbSettlementKeptReason | null;
   owed: "overpaid" | "underpaid" | null;
   hasSupplementaryInvoice: boolean;
+  /** #5561: the money, already formatted, a credit note that stopped counting left above the booking. */
+  uncountedExcess?: string | null;
 }): string {
   const parts: string[] = [];
+  if (input.uncountedExcess) {
+    parts.push(
+      `A Xero credit note the app had counted as money refunded on this bank transfer was cancelled in Xero or taken off the invoice, so it no longer counts. The amount recorded, less the refunds still counted, is now ${input.uncountedExcess} more than the booking accounts for.`,
+      `The app does not know whether the member paid that ${input.uncountedExcess}. The app has not given that money back, and a cancellation may not: check the invoice in Xero. If the member paid it, refund or credit it.`,
+      `${NO_SCREEN_TO_CORRECT_A_BANK_PAYMENT}.`,
+    );
+  }
   if (input.keptReason) {
     parts.push(
       `Xero shows this booking's bank-transfer invoice paid, but the app kept the amount it had recorded instead of the cash, because ${IB_SETTLEMENT_KEPT_REASON_WORDING[input.keptReason]}.`,
@@ -58,7 +70,7 @@ export function ibSettlementFigureParagraph(input: {
   }
   if (input.keptReason) {
     parts.push(
-      "The app has no screen to correct a recorded bank payment. If the recorded amount is wrong, ask whoever looks after the club's booking system (the owner or a developer) to correct the payment's recorded and refunded amounts together; the settled-cash audit (pnpm run payments:audit-ib-settled-cash) lists every booking affected.",
+      `${NO_SCREEN_TO_CORRECT_A_BANK_PAYMENT}; the settled-cash audit (pnpm run payments:audit-ib-settled-cash) lists every booking affected.`,
     );
   }
   return parts.join(" ");

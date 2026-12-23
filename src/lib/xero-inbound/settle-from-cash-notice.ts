@@ -143,6 +143,8 @@ async function findCashSettlementMarker(
     where: {
       bookingId,
       type: BookingEventType.CANCELLED,
+      // The settle's own marker, never an uncounted note's on the same invoice (#5561).
+      reason: IB_SETTLEMENT_FIGURE_CHECK_EVENT_REASON,
       snapshot: { path: ["kind"], equals: IB_SETTLEMENT_FIGURE_CHECK_EVENT_KIND },
       AND: [{ snapshot: { path: ["invoiceId"], equals: invoiceId } }],
     },
@@ -210,7 +212,8 @@ export async function raiseCashSettlementAlert(input: {
   payment: { id?: string; bookingId: string; booking: { checkIn: Date; checkOut: Date } };
   memberName: string;
   marker: CashSettlementMarker;
-  invoiceId: string;
+  /** Null when no one invoice names the payment (#5561): the alert then carries no Xero link. */
+  invoiceId: string | null;
   format: ClubFormat;
 }): Promise<void> {
   const { payment, marker } = input;
@@ -225,6 +228,7 @@ export async function raiseCashSettlementAlert(input: {
       recordedCents: snapshot.recordedCents,
       xeroCashCents: snapshot.cashCents,
       owedCents: snapshot.owedCents,
+      uncountedNote: snapshot.uncountedNote,
     },
     "Internet Banking settlement: the recorded figure needs an operator's check (#3979)",
   );
@@ -246,8 +250,9 @@ export async function raiseCashSettlementAlert(input: {
   if (!fresh || fresh.alertSentAt || (fresh.alertUndeliveredCount ?? 0) >= CASH_SETTLEMENT_ALERT_MAX_UNDELIVERED) return;
   snapshot = fresh;
 
+  // An uncounted note's marker reads no cash, so it says nothing about the member's payment (#5561).
   const owed =
-    snapshot.owedCents === null ? null : snapshot.cashCents > snapshot.owedCents ? "overpaid" : "underpaid";
+    snapshot.owedCents === null || snapshot.cashCents === null ? null : snapshot.cashCents > snapshot.owedCents ? "overpaid" : "underpaid";
   try {
     const outcome = await sendAdminBankTransferSettlementFigureAlert(
       {
@@ -261,9 +266,10 @@ export async function raiseCashSettlementAlert(input: {
         recordedCents: snapshot.recordedCents,
         cashCents: snapshot.cashCents,
         owedCents: snapshot.owedCents,
+        uncountedExcessCents: snapshot.uncountedNote?.excessCents ?? null,
         xeroInvoiceNumber: snapshot.invoiceNumber,
         // Cross-lane #2283: Xero deep links are BUILT, never hand-rolled.
-        xeroInvoiceUrl: buildXeroInvoiceUrl(input.invoiceId),
+        xeroInvoiceUrl: input.invoiceId ? buildXeroInvoiceUrl(input.invoiceId) : null,
       },
       input.format,
     );

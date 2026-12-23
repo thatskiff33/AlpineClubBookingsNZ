@@ -65,7 +65,8 @@ export async function listExhaustedCashSettlementAlerts(take: number): Promise<E
 }
 
 /**
- * Backstop for an invoice that is never delivered again (#4446, INV-INT-001).
+ * Backstop for an invoice that is never delivered again (#4446, INV-INT-001),
+ * and the only sender of an uncounted note's marker (#5561, INV-PAY-179).
  * No money or booking transition, transaction or new lock (INV-LOCK-001–003):
  * the sender's existing cooldown arbitrates against deliveries and other runs.
  * Recent markers belong to their after-commit sender for ten minutes. A failed
@@ -97,7 +98,8 @@ export async function retryCashSettlementAlerts(format: ClubFormat): Promise<num
   let candidates = 0;
   for (const row of rows) {
     const snapshot = asIbSettlementFigureCheckSnapshot(row.snapshot);
-    if (!snapshot?.invoiceId || snapshot.alertSentAt || (snapshot.alertUndeliveredCount ?? 0) >= CASH_SETTLEMENT_ALERT_MAX_UNDELIVERED) continue;
+    // Only an uncounted note's marker may name no invoice (#5561).
+    if (!snapshot || (!snapshot.invoiceId && !snapshot.uncountedNote) || snapshot.alertSentAt || (snapshot.alertUndeliveredCount ?? 0) >= CASH_SETTLEMENT_ALERT_MAX_UNDELIVERED) continue;
     candidates += 1;
     await raiseCashSettlementAlert({
       marker: { id: row.id, snapshot },

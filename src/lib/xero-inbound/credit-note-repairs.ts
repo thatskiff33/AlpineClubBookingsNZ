@@ -14,6 +14,7 @@ import { findActiveXeroObjectLinks } from "./object-links";
 import { notifyXeroSyncError } from "@/lib/xero-error-alert";
 import { type DecidedFloorAlerts, decideXeroRefundedColumns, sendLastDecisionFloorAlerts } from "./xero-refunded-columns";
 import { decideUnprovenUnrefund } from "./unproven-unrefund";
+import { lowersBankTransferRefundedTotal, recordUncountedNoteExcess } from "./uncounted-note-excess";
 import { createAuditLog } from "@/lib/audit";
 import { lockMemberCreditLedger } from "@/lib/member-credit";
 import { postMemberCreditApplication, postMemberCreditGiveBack, resolveBookingMoneyPostingContext, type BookingJournalContext } from "@/lib/member-money/doors";
@@ -311,7 +312,9 @@ async function repairRefundedPaymentsDeciding(input: RefundedPaymentRepairInput,
     // `updatedAt` is what catches it.
     const asRead = { id: payment.id, status: payment.status, refundedAmountCents: payment.refundedAmountCents, amountCents: payment.amountCents, updatedAt: payment.updatedAt };
     const hasNoteRows = currentNoteRows.has(payment.id);
-    if (!hasNoteRows && !decided.unprovenUnrefund) {
+    // #5561 (`INV-PAY-179`): a bank transfer's lowered total may leave it above its booking; that alert is written with it, below.
+    const lowersBankTransfer = lowersBankTransferRefundedTotal(payment, decided);
+    if (!hasNoteRows && !decided.unprovenUnrefund && !lowersBankTransfer) {
       if (Object.keys(updates).length === 0) return "unchanged";
       return (await prisma.payment.updateMany({ where: asRead, data: updates })).count === 1 ? "updated" : "lost";
     }
@@ -341,9 +344,11 @@ async function repairRefundedPaymentsDeciding(input: RefundedPaymentRepairInput,
     }
     return prisma.$transaction(async (tx) => {
       await lockPaymentForRefundedTotal(tx, payment.id);
-      if (await noteStoppedCounting(tx)) return "recount" as const;
+      if (hasNoteRows && (await noteStoppedCounting(tx))) return "recount" as const;
       if (Object.keys(updates).length === 0) return (await tx.payment.findFirst({ where: asRead, select: { id: true } })) ? ("unchanged" as const) : ("lost" as const);
-      return (await tx.payment.updateMany({ where: asRead, data: updates })).count === 1 ? ("updated" as const) : ("lost" as const);
+      if ((await tx.payment.updateMany({ where: asRead, data: updates })).count !== 1) return "lost" as const;
+      await recordUncountedNoteExcess(tx, { payment, decided, creditNoteId: input.creditNoteId });
+      return "updated" as const;
     }, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);
   };
 

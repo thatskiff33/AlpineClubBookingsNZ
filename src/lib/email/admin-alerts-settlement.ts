@@ -118,8 +118,10 @@ export async function sendAdminBankTransferSettlementFigureAlert(data: {
   owed: "overpaid" | "underpaid" | null;
   hasSupplementaryInvoice: boolean;
   recordedCents: number;
-  cashCents: number;
+  cashCents: number | null;
   owedCents: number | null;
+  /** #5561 (`INV-PAY-179`): what a credit note that stopped counting left above the booking. */
+  uncountedExcessCents?: number | null;
   xeroInvoiceNumber: string | null;
   xeroInvoiceUrl: string | null;
 },
@@ -142,7 +144,7 @@ export async function sendAdminBankTransferSettlementFigureAlert(data: {
       checkOut: emailCalendarDay(data.checkOut),
       bookingId: data.bookingId,
       amount: formatMoneyCents(data.recordedCents, format),
-      paidAmount: formatMoneyCents(data.cashCents, format),
+      paidAmount: data.cashCents === null ? "check in Xero" : formatMoneyCents(data.cashCents, format),
       amountOwing: data.owedCents === null ? "as recorded" : formatMoneyCents(data.owedCents, format),
       xeroInvoiceNumber: data.xeroInvoiceNumber ?? "",
       xeroObjectUrl: xeroInvoiceUrl ?? "",
@@ -152,6 +154,7 @@ export async function sendAdminBankTransferSettlementFigureAlert(data: {
         keptReason: data.keptReason,
         owed: data.owed,
         hasSupplementaryInvoice: data.hasSupplementaryInvoice,
+        uncountedExcess: data.uncountedExcessCents ? formatMoneyCents(data.uncountedExcessCents, format) : null,
       }),
     },
     requirement: { area: "finance", level: "edit" },

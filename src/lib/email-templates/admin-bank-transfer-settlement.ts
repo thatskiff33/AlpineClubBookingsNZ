@@ -1,7 +1,9 @@
 /**
  * #3979 (`INV-PAY-125`): the admin alert for a bank transfer the inbound Xero
  * settle recorded but whose figure needs a person - the stored amount was kept
- * instead of the invoice's cash, or the cash is not what the booking owes.
+ * instead of the invoice's cash, or the cash is not what the booking owes -
+ * and (#5561, `INV-PAY-179`) for one left above its booking by a credit note
+ * that stopped counting.
  *
  * Part of the finance/money-event family (`src/lib/email/admin-alerts-finance.ts`
  * and its settlement sub-module `admin-alerts-settlement.ts`); split off from
@@ -29,10 +31,12 @@ export function adminBankTransferSettlementFigureTemplate(data: {
   hasSupplementaryInvoice: boolean;
   /** The receipt figure the app recorded. */
   recordedCents: number;
-  /** The invoice's cash as Xero reported it. */
-  cashCents: number;
+  /** The invoice's cash as Xero reported it, or null when this alert read none. */
+  cashCents: number | null;
   /** What the booking owes, when the cash disagrees with it. */
   owedCents: number | null;
+  /** #5561: what a credit note that stopped counting left above the booking. */
+  uncountedExcessCents?: number | null;
   xeroInvoiceNumber: string | null;
   xeroInvoiceUrl: string | null;
   bookingUrl: string;
@@ -53,6 +57,7 @@ export function adminBankTransferSettlementFigureTemplate(data: {
           keptReason: data.keptReason,
           owed: data.owed,
           hasSupplementaryInvoice: data.hasSupplementaryInvoice,
+          uncountedExcess: data.uncountedExcessCents ? formatCents(data.uncountedExcessCents, format) : null,
         }),
       )
     }
@@ -62,7 +67,7 @@ export function adminBankTransferSettlementFigureTemplate(data: {
       { label: "Check-out", value: emailCalendarDay(data.checkOut) },
       { label: "Booking", value: escapeHtml(data.bookingId) },
       { label: "Amount recorded", value: formatCents(data.recordedCents, format) },
-      { label: "Cash Xero shows", value: formatCents(data.cashCents, format) },
+      { label: "Cash Xero shows", value: data.cashCents === null ? "check in Xero" : formatCents(data.cashCents, format) },
       {
         label: "Booking owes",
         value: data.owedCents === null ? "as recorded" : formatCents(data.owedCents, format),

@@ -38,6 +38,7 @@ import { type BankTransferFloorAlert, sendBankTransferFloorAlert } from "./credi
 import { decideLinkedRefundedTotalCents } from "./linked-refunded-total";
 import { bankTransferPaymentIdsOfInvoices, bankTransferPaymentsOfNoteAllocations } from "./bank-transfer-payment-of-invoice";
 import { decideXeroRefundedColumns, lastPerPayment } from "./xero-refunded-columns";
+import { recordUncountedNoteExcess } from "./uncounted-note-excess";
 import { readCardPaymentsCountingNoteAllocations } from "./shared-note-owner";
 
 /** #4449: the bank-transfer payment an allocation write decides, its invoice, and the note the alert names. */
@@ -186,6 +187,9 @@ export type UnprovenPaymentIds = string[];
  * the recount decides that status, under `lock(1)`, which this transaction
  * cannot take after the Payment row, so every caller hands such a payment to a
  * recount after its commit (`UnprovenPaymentIds`).
+ *
+ * #5561 (`INV-PAY-179`): a total it lowers that leaves the payment above its
+ * booking records the officer's alert in this transaction, with the total.
  */
 export async function decideBankTransferRefundedTotal(
   tx: Prisma.TransactionClient,
@@ -223,6 +227,7 @@ export async function decideBankTransferRefundedTotal(
     data: { ...changes, updatedAt },
   });
   if (claimed.count !== 1) throw new Error(`Refunded-total claim lost under the Payment row lock (#4449): ${payment.id}`);
+  await recordUncountedNoteExcess(tx, { payment, decided, creditNoteId: target.creditNoteId });
   return result;
 }
 

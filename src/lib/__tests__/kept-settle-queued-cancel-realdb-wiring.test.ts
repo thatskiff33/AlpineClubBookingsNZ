@@ -32,6 +32,11 @@ describe("the kept settle's queued-cancel real-database proof stays wired into C
     expect(suite).toContain("OUTBOUND FIRST:");
     // #5561: the one case whose cancel credit the booking price does not cap.
     expect(suite).toContain("CANCEL AFTER A VOID, PRICE UNCAPPED:");
+    // #5561 (INV-PAY-179): what a note that stops counting leaves above the booking is an officer's alert.
+    expect(suite).toContain("(#5561) EXCESS ALERT:");
+    expect(suite).toContain("EXCESS ALERT, PRICE COVERS IT:");
+    expect(suite).toContain("EXCESS ALERT, ALREADY CANCELLED:");
+    expect(suite).toContain("EXCESS ALERT, NEVER PAID:");
     expect(suite).toContain("syncFakeXeroCreditNote");
   });
 
