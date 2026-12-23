@@ -90,6 +90,14 @@ describe("fetchJson — the wording of a refusal (#5347)", () => {
     expect(await refusal("/api/admin/xero/force-sync", { method: "POST" }, Response.json({ error: "Name is required" }, { status: 400 }))).toBe("Name is required");
     const unavailable = "Xero is temporarily unavailable (HTTP 503). Try again shortly.";
     expect(await refusal("/api/admin/xero/sync-contacts", { method: "POST" }, Response.json({ error: unavailable }, { status: 502 }))).toBe(unavailable);
+    const busy = "Another update is in progress — try again shortly.";
+    expect(await refusal("/api/admin/xero/stripe-postings", { method: "PUT" }, Response.json({ error: busy }, { status: 503 }))).toBe(busy);
+  });
+
+  it("shows the caller's own message for any other 5xx, never the route's text", async () => {
+    const internal = Response.json({ error: "connect ECONNREFUSED 10.0.0.4" }, { status: 500 });
+    expect(await refusal("/api/admin/xero/force-sync", { method: "POST" }, internal)).toBe("Fallback sentence");
+    expect(await refusal("/api/admin/xero/health", undefined, Response.json({ error: "connect ECONNREFUSED 10.0.0.4" }, { status: 500 }))).toBe("Fallback sentence");
   });
 
   it("shows the caller's own message for an unreadable page, and the `message` key before it for a 4xx", async () => {

@@ -55,7 +55,7 @@ const API_PATH = "/api/admin/xero/stripe-postings"
 const LOAD_FALLBACK = "Could not load the Stripe fee and payout posting settings."
 const SAVE_FALLBACK = "Could not save the Stripe fee and payout posting settings."
 const PREVIEW_FALLBACK = "Could not work out what would post. Try again."
-const VIEW_FORBIDDEN = "You need finance access to see the Stripe fee and payout posting settings."
+const VIEW_FORBIDDEN = financeViewForbidden("the Stripe fee and payout posting settings")
 const SEARCH_FALLBACK = "Could not search Xero contacts."
 // A bare 403 on the two reads below (#5347): both routes are Finance view.
 const SEARCH_VIEW_FORBIDDEN = financeViewForbidden("Xero contacts")

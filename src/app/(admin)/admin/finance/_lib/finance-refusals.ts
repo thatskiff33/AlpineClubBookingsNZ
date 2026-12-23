@@ -9,15 +9,16 @@ import { loadRefusalFromResponse, saveErrorMessage, saveRefusalFromResponse } fr
  * sentence below, naming the Finance view access its route needs.
  */
 const REFRESH_HINT = "Refresh the page to see the latest permissions."
-export const PAYMENTS_VIEW_FORBIDDEN = `Your admin role cannot view payments. Finance view access is required. ${REFRESH_HINT}`
-export const REPORTS_VIEW_FORBIDDEN = `Your admin role cannot view these reports. Finance view access is required. ${REFRESH_HINT}`
-export const SUBSCRIPTIONS_VIEW_FORBIDDEN = `Your admin role cannot view subscriptions. Finance view access is required. ${REFRESH_HINT}`
-export const BILLING_VIEW_FORBIDDEN = `Your admin role cannot view the billing preview. Finance view access is required. ${REFRESH_HINT}`
 
 /** The sentence for a Finance read the admin's role may not make, naming the access its route needs. */
 export function financeViewForbidden(what: string): string {
   return `Your admin role cannot view ${what}. Finance view access is required. ${REFRESH_HINT}`
 }
+
+export const PAYMENTS_VIEW_FORBIDDEN = financeViewForbidden("payments")
+export const REPORTS_VIEW_FORBIDDEN = financeViewForbidden("these reports")
+export const SUBSCRIPTIONS_VIEW_FORBIDDEN = financeViewForbidden("subscriptions")
+export const BILLING_VIEW_FORBIDDEN = financeViewForbidden("the billing preview")
 
 /** The Xero pages (#5347): every `/api/admin/xero` read is Finance view. */
 export const XERO_VIEW_FORBIDDEN = financeViewForbidden("this Xero information")

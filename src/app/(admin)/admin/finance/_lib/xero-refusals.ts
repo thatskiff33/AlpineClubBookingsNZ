@@ -7,14 +7,18 @@ import { loadRefusalFromBody, saveRefusalSentence } from "@/hooks/use-section-ed
  * sentence, a bare 403 is the shared save reason on a write and the screen's
  * own view-forbidden sentence on a read, and a 4xx shows the route's sentence.
  *
- * A 5xx is the one difference. The Xero routes word their 5xx for the officer
- * on purpose (Xero's own `clientMessage`: "Xero is temporarily unavailable ...",
- * a 503 "try again shortly", a refresh's "nothing was refreshed"), and each
- * screen's own fallback says less, so a 5xx keeps the route's sentence and only
- * a reply with none shows the screen's.
+ * A 5xx is the one difference, and only for the two statuses the Xero routes
+ * word for the officer when Xero itself failed or another update holds the
+ * lock: a 502 (Xero's own `clientMessage`, "Xero is temporarily unavailable
+ * ...", a refresh's "nothing was refreshed") and a 503 ("try again shortly").
+ * Each screen's own fallback says less, so those keep the route's sentence.
+ * Every other 5xx shows the screen's own message, so a route that ever answers
+ * a 500 with internal text never reaches the officer (#5347's rule).
  */
+const WORDED_XERO_STATUSES: ReadonlySet<number> = new Set([502, 503])
+
 function keptFiveXx(status: number, body: unknown, fallback: string): string | null {
-  return keptWordedSentence(status, body, fallback, status >= 500 ? status : undefined)
+  return WORDED_XERO_STATUSES.has(status) ? keptWordedSentence(status, body, fallback, status) : null
 }
 
 /** The sentence for a refused write. */
