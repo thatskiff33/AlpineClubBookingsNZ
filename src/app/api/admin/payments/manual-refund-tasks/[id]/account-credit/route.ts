@@ -10,6 +10,7 @@ import { formatCents } from "@/lib/utils";
 import logger from "@/lib/logger";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { MANUAL_PAYMENT_NOTE_MAX } from "@/lib/manual-payment-note";
+import { ACCOUNT_CREDIT_FAILED } from "@/lib/manual-refund-task-copy";
 import { BOOKING_DETAIL_ROUTE_PATTERN } from "@/lib/page-route-patterns";
 import { requireRecentAuth } from "@/lib/require-recent-auth";
 import { requireAdmin } from "@/lib/session-guards";
@@ -32,8 +33,6 @@ const bodySchema = z
     note: z.string().max(MANUAL_PAYMENT_NOTE_MAX).nullable().optional(),
   })
   .strict();
-
-const ACCOUNT_CREDIT_FAILED = "Could not give this refund as account credit. Reload the queue to see whether it was given.";
 
 export async function POST(
   request: NextRequest,
