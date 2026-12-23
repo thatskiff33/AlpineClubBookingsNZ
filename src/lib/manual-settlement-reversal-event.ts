@@ -153,27 +153,41 @@ export const IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON =
 /** Three failed sends, as for organiser hand-back alerts (#4446). */
 export const CASH_SETTLEMENT_ALERT_MAX_UNDELIVERED = 3;
 
-export interface IbSettlementFigureCheckEventSnapshot {
+interface IbSettlementFigureCheckSnapshotBase {
   kind: typeof IB_SETTLEMENT_FIGURE_CHECK_EVENT_KIND;
   /** Failed sends; absent on markers written before #4446. */
   alertUndeliveredCount?: number;
   invoiceId: string | null;
   invoiceNumber: string | null;
-  /** Why the stored figure was kept (`CashSettlementRefusal`), or null when it was not. */
-  refusal: string | null;
   /** The receipt figure recorded, in integer cents. */
   recordedCents: number;
-  /** The invoice's cash as Xero reported it (null on an uncounted note's marker, which reads none), and whether it was read exactly. */
-  cashCents: number | null;
-  cashComplete: boolean;
   /** What the booking owes, when the cash disagrees with it; else null. */
   owedCents: number | null;
   hasSupplementaryInvoice: boolean;
-  /** #5561: the note that stopped counting and the cents it left above the booking; absent on the settle's own markers. */
-  uncountedNote?: { creditNoteId: string | null; excessCents: number };
   /** When the admin alert was confirmed sent (ISO), or null while it is owed. */
   alertSentAt: string | null;
 }
+
+/** The settle's own marker: the cash its invoice collected, and why the stored figure was kept. */
+interface IbSettleFigureSnapshot extends IbSettlementFigureCheckSnapshotBase {
+  /** Why the stored figure was kept (`CashSettlementRefusal`), or null when it was not. */
+  refusal: string | null;
+  /** The invoice's cash as Xero reported it, and whether it was read exactly. */
+  cashCents: number;
+  cashComplete: boolean;
+  uncountedNote?: undefined;
+}
+
+/** #5561: an uncounted note's marker, which reads no cash and refuses nothing. */
+interface IbUncountedNoteSnapshot extends IbSettlementFigureCheckSnapshotBase {
+  refusal: null;
+  cashCents: null;
+  cashComplete: false;
+  /** The note that stopped counting, when one was named, and the cents it left above the booking. */
+  uncountedNote: { creditNoteId: string | null; excessCents: number };
+}
+
+export type IbSettlementFigureCheckEventSnapshot = IbSettleFigureSnapshot | IbUncountedNoteSnapshot;
 
 export function asIbSettlementFigureCheckSnapshot(
   value: unknown
@@ -261,6 +275,13 @@ export function asGroupJoinerPaysOwnSnapshot(
   return null;
 }
 
+/** What the settlement-figure marker is under either of its reasons (#3979, #5561). */
+const IB_SETTLEMENT_FIGURE_CHECK_MARKER = {
+  kind: IB_SETTLEMENT_FIGURE_CHECK_EVENT_KIND,
+  adminTitle: "Bank-transfer amount needs checking",
+  tone: "warning",
+} as const;
+
 /**
  * THE ONE LIST of admin-only settlement markers (#3638, `INV-SSOT`). Each is a
  * CANCELLED BookingEvent that cancels nothing, so every consumer that
@@ -294,18 +315,8 @@ export const SETTLEMENT_MARKERS = [
     adminTitle: "May have been paid twice (card and Xero)",
     tone: "danger",
   },
-  {
-    kind: IB_SETTLEMENT_FIGURE_CHECK_EVENT_KIND,
-    reason: IB_SETTLEMENT_FIGURE_CHECK_EVENT_REASON,
-    adminTitle: "Bank-transfer amount needs checking",
-    tone: "warning",
-  },
-  {
-    kind: IB_SETTLEMENT_FIGURE_CHECK_EVENT_KIND,
-    reason: IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON,
-    adminTitle: "Bank-transfer amount needs checking",
-    tone: "warning",
-  },
+  { ...IB_SETTLEMENT_FIGURE_CHECK_MARKER, reason: IB_SETTLEMENT_FIGURE_CHECK_EVENT_REASON },
+  { ...IB_SETTLEMENT_FIGURE_CHECK_MARKER, reason: IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON },
   {
     kind: IB_KEPT_SETTLE_FLOOR_ALERT_EVENT_KIND,
     reason: IB_KEPT_SETTLE_FLOOR_ALERT_EVENT_REASON,

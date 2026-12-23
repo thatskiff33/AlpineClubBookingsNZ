@@ -25,6 +25,7 @@
  * caller holds; it takes no lock of its own (`INV-LOCK-001`).
  */
 import { BookingEventType, BookingStatus, PaymentSource, type Prisma } from "@prisma/client";
+import { isAdditionalAmountUncollected } from "@/lib/additional-payment-chase";
 import { readBookingAmountOwed } from "@/lib/booking-amount-owed";
 import { openNonCancellationHandBackCents } from "@/lib/edit-refund-hand-back";
 import {
@@ -78,6 +79,8 @@ export async function recordUncountedNoteExcess(
     where: { id: payment.id },
     select: {
       changeFeeCents: true,
+      additionalAmountCents: true,
+      additionalPaymentStatus: true,
       xeroInvoiceNumber: true,
       booking: { select: { status: true, finalPriceCents: true } },
       transactions: { select: { status: true } },
@@ -97,10 +100,12 @@ export async function recordUncountedNoteExcess(
         { id: payment.bookingId, finalPriceCents: facts.booking.finalPriceCents, payment: { changeFeeCents: facts.changeFeeCents } },
         tx,
       )
-    ).owedCents;
+    ).dueCents;
+    // An additional payment still being asked for is not on this receipt, so what it asks for explains none of it.
+    const askedCents = isAdditionalAmountUncollected(facts) ? facts.additionalAmountCents : 0;
     // Cash an open hand-back already promises is on its way to the member (`INV-PAY-117`).
     const keptCents = payment.amountCents - decided.refundedAmountCents - (await openNonCancellationHandBackCents(tx, payment.id));
-    excessCents = Math.min(uncoveredCents, keptCents - owedCents);
+    excessCents = Math.min(uncoveredCents, keptCents - Math.max(0, owedCents - askedCents));
   }
   if (excessCents <= 0) return;
 

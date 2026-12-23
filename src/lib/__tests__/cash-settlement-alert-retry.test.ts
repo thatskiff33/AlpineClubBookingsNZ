@@ -113,6 +113,7 @@ it.each([["invoice"], [null]])("MUTATION (#5561): the sweep is what sends an unc
   expect(mocks.send).toHaveBeenCalledTimes(1);
   expect(mocks.send.mock.calls[0]?.[0]).toMatchObject({
     keptReason: null, owed: null, recordedCents: 30000, cashCents: null, owedCents: 20000, uncountedExcessCents: 10000,
+    xeroInvoiceUrl: invoiceId ? expect.stringContaining(invoiceId) : null,
   });
   expect(snapshot.alertSentAt).toBe("2026-07-01T00:00:00.000Z");
 });

@@ -36,7 +36,7 @@ export function adminBankTransferSettlementFigureTemplate(data: {
   /** What the booking owes, when the cash disagrees with it. */
   owedCents: number | null;
   /** #5561: what a credit note that stopped counting left above the booking. */
-  uncountedExcessCents?: number | null;
+  uncountedExcessCents: number | null;
   xeroInvoiceNumber: string | null;
   xeroInvoiceUrl: string | null;
   bookingUrl: string;
@@ -47,7 +47,7 @@ export function adminBankTransferSettlementFigureTemplate(data: {
   return layout(`
     ${heading("Bank Transfer Amount Needs Checking")}
     ${alertBox(
-      "Xero reports this booking's bank-transfer invoice paid, and the payment has been recorded. The amount needs a person to check it.",
+      "The amount recorded for this booking's bank transfer needs a person to check it.",
       "warning"
     )}
     ${

@@ -1110,6 +1110,18 @@ describe("the un-refund guard's limits and the write's claim (#3979 review C)", 
     });
   });
 
+  it("MUTATION (#5561): a recount naming no note asks too: it cannot tell which note stopped counting", async () => {
+    mocks.paymentFindMany.mockResolvedValue([folded()]);
+    mocks.xeroObjectLinkFindMany.mockResolvedValue([]);
+    mocks.paymentTransactionFindMany.mockResolvedValue([
+      { kind: "PRIMARY", status: PaymentStatus.SUCCEEDED, createdAt: new Date("2026-06-01T00:00:00.000Z") },
+    ]);
+    await repairRefundedPaymentBusinessState({ creditNoteId: null, creditNote: { status: "AUTHORISED" } as never, directPaymentIds: ["pay-1"], modificationRefundAmountsByPaymentId: new Map() });
+    expect(mocks.paymentUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { refundedAmountCents: 0, status: PaymentStatus.SUCCEEDED } }));
+    expect(excess.record).toHaveBeenCalledTimes(1);
+    expect(excess.record).toHaveBeenCalledWith(paymentRowTx, expect.objectContaining({ creditNoteId: null }));
+  });
+
   it("MUTATION (#5561): a lowered bank transfer whose claim is lost records no excess", async () => {
     mocks.paymentTransactionFindMany.mockResolvedValue([
       { kind: "PRIMARY", status: PaymentStatus.SUCCEEDED, createdAt: new Date("2026-06-01T00:00:00.000Z") },

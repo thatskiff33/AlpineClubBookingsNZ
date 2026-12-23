@@ -872,7 +872,7 @@ it.each(["failed", "suppressed", "sent"])("reports %s through the settlement ale
   const outcome = await sendAdminBankTransferSettlementFigureAlert({
     memberName: "Test Member", bookingId: "booking", checkIn: new Date("2026-07-10T00:00:00Z"),
     checkOut: new Date("2026-07-12T00:00:00Z"), keptReason: null, owed: "overpaid",
-    hasSupplementaryInvoice: false, recordedCents: 10000, cashCents: 12000, owedCents: 10000,
+    hasSupplementaryInvoice: false, recordedCents: 10000, cashCents: 12000, owedCents: 10000, uncountedExcessCents: null,
     xeroInvoiceNumber: "INV-TEST", xeroInvoiceUrl: null,
   }, CLUB_FORMAT_TEST);
   expect(outcome).toBe(status === "sent" ? "sent" : "undelivered");

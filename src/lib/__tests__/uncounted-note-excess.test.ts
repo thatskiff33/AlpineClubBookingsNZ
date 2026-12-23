@@ -31,6 +31,8 @@ const payment: UncountedNotePayment = {
 };
 const facts = {
   changeFeeCents: 0,
+  additionalAmountCents: 0,
+  additionalPaymentStatus: null as string | null,
   xeroInvoiceNumber: "INV-1",
   booking: { status: "PAID", finalPriceCents: 20_000 },
   transactions: [{ status: "SUCCEEDED" }],
@@ -46,7 +48,7 @@ const recordedExcess = () => create.mock.calls.map(([call]) => call.data.amountC
 beforeEach(() => {
   vi.clearAllMocks();
   findUniqueOrThrow.mockResolvedValue(facts);
-  mocks.owed.mockResolvedValue({ owedCents: 20_000 });
+  mocks.owed.mockResolvedValue({ dueCents: 20_000 });
   mocks.handBack.mockResolvedValue(0);
   mocks.invoiceIds.mockResolvedValue(new Map([["pay-1", "inv-1"]]));
 });
@@ -83,19 +85,41 @@ describe("the excess a credit note that stopped counting leaves on a bank transf
   });
 
   it("MUTATION: records nothing when the booking's price covers the whole net", async () => {
-    mocks.owed.mockResolvedValue({ owedCents: 30_000 });
+    mocks.owed.mockResolvedValue({ dueCents: 30_000 });
     await record();
     expect(create).not.toHaveBeenCalled();
   });
 
   it("MUTATION: records only the part above what the booking owes", async () => {
-    mocks.owed.mockResolvedValue({ owedCents: 26_000 });
+    mocks.owed.mockResolvedValue({ dueCents: 26_000 });
     await record();
     expect(recordedExcess()).toEqual([4_000]);
   });
 
+  it.each([["PENDING"], ["FAILED"]])("MUTATION: an additional payment still being asked for (%s) is not on the receipt, so it explains none of the excess", async (additionalPaymentStatus) => {
+    // The price rose from $200 to $250 and the extra $50 is still asked for: the $100 the note uncovered is all unexplained.
+    findUniqueOrThrow.mockResolvedValue({ ...facts, additionalAmountCents: 5_000, additionalPaymentStatus });
+    mocks.owed.mockResolvedValue({ dueCents: 25_000 });
+    await record();
+    expect(create.mock.calls[0]![0].data).toMatchObject({ amountCents: 10_000, snapshot: { owedCents: 25_000 } });
+  });
+
+  it("MUTATION: an additional payment already collected is on the receipt, and part of what the booking owes", async () => {
+    findUniqueOrThrow.mockResolvedValue({ ...facts, additionalAmountCents: 5_000, additionalPaymentStatus: "SUCCEEDED" });
+    mocks.owed.mockResolvedValue({ dueCents: 25_000 });
+    await record();
+    expect(recordedExcess()).toEqual([5_000]);
+  });
+
+  it("MUTATION: applied credit above the price owes nothing, never less than nothing", async () => {
+    // $40 kept in all once the note stops counting; credit already covers $10 more than the price.
+    mocks.owed.mockResolvedValue({ owedCents: -1_000, dueCents: 0 });
+    await record({ payment: { amountCents: 4_000, refundedAmountCents: 10_000 } });
+    expect(create.mock.calls[0]![0].data).toMatchObject({ amountCents: 4_000, snapshot: { owedCents: 0 } });
+  });
+
   it("MUTATION: never blames the note for money that already stood above the booking before it", async () => {
-    mocks.owed.mockResolvedValue({ owedCents: 5_000 });
+    mocks.owed.mockResolvedValue({ dueCents: 5_000 });
     await record();
     expect(recordedExcess()).toEqual([10_000]);
   });
@@ -109,7 +133,7 @@ describe("the excess a credit note that stopped counting leaves on a bank transf
 
   it("MUTATION: a cancelled booking owes nothing more, so all the note uncovered is recorded, its price unread", async () => {
     findUniqueOrThrow.mockResolvedValue({ ...facts, booking: { status: "CANCELLED", finalPriceCents: 30_000 } });
-    mocks.owed.mockResolvedValue({ owedCents: 30_000 });
+    mocks.owed.mockResolvedValue({ dueCents: 30_000 });
     await record();
     expect(create.mock.calls[0]![0].data).toMatchObject({ amountCents: 10_000, snapshot: { owedCents: 0 } });
     expect(mocks.owed).not.toHaveBeenCalled();

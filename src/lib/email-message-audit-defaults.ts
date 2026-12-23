@@ -347,7 +347,7 @@ const EMAIL_AUDIT_DEFAULTS_BASE = {
   // #3979 (`INV-PAY-125`): a recorded bank-transfer amount that needs a person.
   "admin-bank-transfer-settlement-figure": {
     "defaultSubject": "Bank transfer amount needs checking: {{memberName}}",
-    "defaultBody": "Bank Transfer Amount Needs Checking\n\nXero reports this booking's bank-transfer invoice paid, and the payment has been recorded. The amount needs a person to check it.\n\n{{settlementFigureNote}}\n\nMember: {{memberName}}\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nBooking: {{bookingId}}\nAmount recorded: {{amount}}\nCash Xero shows: {{paidAmount}}\nBooking owes: {{amountOwing}}\nXero invoice: {{xeroInvoiceNumber}}\nOpen the invoice in Xero: {{xeroObjectUrl}}\n\nOpen Booking: {{bookingUrl}}\nView Payments: {{reviewUrl}}"
+    "defaultBody": "Bank Transfer Amount Needs Checking\n\nThe amount recorded for this booking's bank transfer needs a person to check it.\n\n{{settlementFigureNote}}\n\nMember: {{memberName}}\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nBooking: {{bookingId}}\nAmount recorded: {{amount}}\nCash Xero shows: {{paidAmount}}\nBooking owes: {{amountOwing}}\nXero invoice: {{xeroInvoiceNumber}}\nOpen the invoice in Xero: {{xeroObjectUrl}}\n\nOpen Booking: {{bookingUrl}}\nView Payments: {{reviewUrl}}"
   },
   // #4211 (`INV-PAY-043`): a card capture kept on a paid booking with no usable
   // record of which payment settled it; nothing refunded, a person decides.

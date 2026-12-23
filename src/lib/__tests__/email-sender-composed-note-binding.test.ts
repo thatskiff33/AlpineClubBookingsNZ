@@ -448,6 +448,7 @@ describe("#2320 review — senders supply the composed notes their defaults rend
       recordedCents: 30000,
       cashCents: 20000,
       owedCents: null,
+      uncountedExcessCents: null,
       xeroInvoiceNumber: "INV-9",
       // No link, so the send-time organisation stamp is not exercised here.
       xeroInvoiceUrl: null,
@@ -484,7 +485,9 @@ describe("#2320 review — senders supply the composed notes their defaults rend
       CLUB_FORMAT_TEST,
     );
     const excessRendered = renderDefaultBody("admin-bank-transfer-settlement-figure", capturedUnmuteableTemplateData());
-    expect(excessRendered).toContain("is now $100.00 more than the booking accounts for");
+    expect(excessRendered).toContain("leaves $100.00 of the amount recorded above what the booking accounts for");
+    // The opening is true of every cause: this one follows no paid invoice.
+    expect(excessRendered).not.toContain("invoice paid");
     expect(excessRendered).toContain("Cash Xero shows: check in Xero");
     expect(excessRendered).toContain("Booking owes: $200.00");
   });

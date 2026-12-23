@@ -5173,19 +5173,19 @@ One live answer per Stripe dashboard refund. Never by time and amount.
 
 **Related: `INV-PAY-125`**, **`INV-PAY-126`**, **`INV-ADDPAY-042`**.
 
-- **A credit note that stops counting never leaves a bank transfer above its
-  booking unseen** (#5561). A kept receipt counts an invoice correction as
+- **A credit note that stops counting, and so leaves a bank transfer above its
+  booking, is put to an officer** (#5561). A kept receipt counts an invoice correction as
   refunded (`INV-PAY-126`), so voiding the note, or taking it off the invoice,
   lowers the refunded total and the money kept rises by the same cents. A
   cancel refunds at most the price plus the change fee (#1031,
   `cancelRefundableBaseCents`) and keeps the rest.
-- **It asks a person and moves nothing**: the app kept the stored figure
-  because it could not read the cash, so it cannot tell whether the member
-  paid the excess.
+- **It asks a person and moves nothing**: the app could not read the cash, so it
+  cannot tell whether the member paid the excess.
 - **What is asked about** (`recordUncountedNoteExcess`): on a live booking,
-  what the payment keeps beyond the amount owed (`INV-PAY-119`) and any open
-  hand-back, never more than this note uncovered; on a cancelled one, all this
-  note uncovered. Within the price nothing is asked: a cancel credits it.
+  what the payment keeps beyond the amount owed (`INV-PAY-119`, less an
+  additional payment still being asked for) and any open hand-back, never more
+  than this change uncovered; on a cancelled one, all it uncovered. A recount
+  that names no note cannot tell which one left, so it asks too. Within the price nothing is asked: a cancel credits it.
 - **The ask** is `INV-PAY-125`'s marker and unmuteable alert under a second
   registered reason, written in the transaction that lowers the total, after
   its claim and under the `Payment` row it holds (`INV-LOCK-001`). Only the
@@ -5195,6 +5195,9 @@ One live answer per Stripe dashboard refund. Never by time and amount.
   (alerted by `INV-PAY-126`), an organiser-settled joiner. After a cancel the
   bank-transfer floor (`INV-ADDPAY-021`) usually holds the total and alerts
   instead.
+- **Limit (ALP-1068):** the ledger recount (`reconcilePaymentAggregates`) sums
+  only the payment's rows, so a card ask raised after the kept settle drops the
+  counted correction itself. A later void then lowers nothing and asks nothing.
 - Pinned by `uncounted-note-excess.test.ts`,
   `retire-unlisted-credit-note-allocations.test.ts`,
   `xero-credit-note-repairs.test.ts`, `cash-settlement-alert-retry.test.ts` and

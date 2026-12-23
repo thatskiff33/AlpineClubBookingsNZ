@@ -329,7 +329,8 @@ describe("the alert's words (#3979)", () => {
 
   it("#5561 (INV-PAY-179): says what a note that stopped counting left, and claims neither that it was paid nor that it was returned", () => {
     const text = ibSettlementFigureParagraph({ keptReason: null, owed: null, hasSupplementaryInvoice: false, uncountedExcess: "$100.00" });
-    expect(text).toContain("is now $100.00 more than the booking accounts for");
+    expect(text).toContain("no longer counts, usually because it was cancelled in Xero or taken off the invoice. That leaves $100.00 of the amount recorded above what the booking accounts for.");
+    expect(text).toContain("the whole difference may be larger. Any extra payment the booking is still asking for is treated as unpaid.");
     expect(text).toContain("The app does not know whether the member paid that $100.00");
     expect(text).toContain("The app has not given that money back");
     expect(text).toContain("the owner or a developer");
@@ -350,6 +351,7 @@ describe("the alert's words (#3979)", () => {
         recordedCents: 30_000,
         cashCents: 20_000,
         owedCents: null,
+        uncountedExcessCents: null,
         xeroInvoiceNumber: "INV-1",
         xeroInvoiceUrl: null,
         bookingUrl: "https://club.test/bookings/b-1",

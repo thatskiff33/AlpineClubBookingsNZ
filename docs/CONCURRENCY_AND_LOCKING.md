@@ -6612,7 +6612,7 @@ the pre-#4217 code). Now:
   same row first (#4449, #5289 B, below), so whichever commits second counts
   the correction and a writer queued on `lock(1)` reads the net. After it
   commits, outside every lock, a keep or a replay with an applied correction
-  still triggers the lock-free inbound recount
+  still triggers the inbound recount, which takes no advisory lock
   (`repairRefundedPaymentBusinessState`, no note of its own) as a backstop,
   whose claim on the row as read loses to any writer in between; it adds no
   key. Both run only when exactly one payment matches the invoice
@@ -9885,9 +9885,11 @@ Who recounts what, after its own commit:
 Each recount is `repairRefundedPaymentBusinessState` with no note being synced:
 reads outside any transaction, writes through its claim on each payment's row
 as read (status, totals, `updatedAt`), re-runs once from scratch when the claim
-is lost. It joins no advisory cohort and takes no key (`INV-LOCK-001`); no lock
-order changes (`INV-LOCK-002`); nothing is registered (`INV-LOCK-003`). No
-provider call. The writers' own transactions are unchanged.
+is lost. A recount that lowers a bank-transfer total takes the `Payment` row
+first and writes the same claim in one transaction (#5561). It joins no advisory
+cohort and takes no key (`INV-LOCK-001`); no lock order changes
+(`INV-LOCK-002`); nothing is registered (`INV-LOCK-003`). No provider call. The
+writers' own transactions are unchanged.
 
 What keeps B right beside B's other writers:
 
@@ -10769,12 +10771,16 @@ already held the row, and the recount, which now lowers a bank-transfer total
 that is not its own refund note's inside `PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS`
 under `lockPaymentForRefundedTotal` instead of in one autocommit statement. Its
 claim is unchanged, so a lost one still writes nothing and records nothing. The
-row is the only lock (`INV-LOCK-001`): nothing is locked after it, so no order
-changes (`INV-LOCK-002`), and with no advisory key `INV-LOCK-003`'s registry
-gains no entry. The price is read without `lock(1)`: an edit committing beside
-it can leave the alert's figure at the price before the edit; the alert moves no
-money and its reader checks Xero. No send runs inside; the inbound cron sends
-the marker's alert.
+row is the only lock it asks for (`INV-LOCK-001`). The insert's foreign-key check
+then takes `FOR KEY SHARE` on the parent `Booking` row, after the `Payment` row.
+That closes no cycle (`INV-LOCK-002`): the other `Booking` row locks are
+`FOR NO KEY UPDATE`, which it does not conflict with, and the one `FOR UPDATE`
+on that table (`requested-room-write.ts`) takes no `Payment` row; a booking is
+hard-deleted only as a draft, which holds no recorded bank transfer. With no
+advisory key, `INV-LOCK-003`'s registry gains no entry. The price is read
+without `lock(1)`: an edit committing beside it can leave the alert's figure at
+the price before the edit; the alert moves no money and its reader checks Xero.
+No send runs inside; the inbound cron sends the marker's alert.
 
 Inside the settle's or the write's own transaction (READ COMMITTED), #4370's
 failed-later card refund reads (`readFailedCardRefundRecountCentsIn`) are taken
