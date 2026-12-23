@@ -72,6 +72,15 @@ export interface RefundNoteEligibleCash {
   eligibleCashCents: number;
 }
 
+/**
+ * The refund-note gap: eligible cash no note covers yet, never negative - what
+ * the nightly self-heal asks for (`readRefundCreditNoteGap`). Pure, so the
+ * #3879 measurement asks it of a second cash figure without a second copy.
+ */
+export function refundNoteUncoveredCents(eligibleCashCents: number, coveredCents: number): number {
+  return Math.max(0, eligibleCashCents - coveredCents);
+}
+
 export async function resolveRefundNoteEligibleCash(
   payment: { id: string; bookingId: string; refundedAmountCents: number },
   db: Prisma.TransactionClient = prisma,

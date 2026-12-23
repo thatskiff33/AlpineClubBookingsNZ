@@ -221,6 +221,30 @@ export function cancellationCreditRestoreWhere(bookingId: string) {
 }
 
 /**
+ * NOT A CANCELLATION RESTORE, as a bookingless query - the negation of
+ * `isCancellationCreditRestoreRow`, for a reader that groups many bookings'
+ * credit rows at once (#3879, `INV-SSOT`). No marker, and not the pre-marker
+ * restore: the type is not `CANCELLATION_REFUND`, or the description does not
+ * start `RESTORED_CREDIT_PREFIX`. `MemberCredit.description` is NOT NULL in the
+ * schema, so the SQL `NOT (description LIKE ...)` never meets a NULL and needs
+ * no null branch. Spread beside the caller's own `type`; it sets no `type`.
+ *
+ * Built from the same constants as `isCancellationCreditRestoreRow`, and a table
+ * test pins the two agree. Reader: the restore-disposition measurement
+ * (`restore-disposition-measure.ts`) only; #3879's second PR moves
+ * `ACCOUNT_CREDIT_DISPOSITION_WHERE` onto it after the owner's go-ahead.
+ */
+export function notCancellationCreditRestoreWhere() {
+  return {
+    restoredFromBookingId: null,
+    OR: [
+      { type: { not: CANCELLATION_REFUND_CREDIT_TYPE } },
+      { description: { not: { startsWith: RESTORED_CREDIT_PREFIX } } },
+    ],
+  } satisfies Prisma.MemberCreditWhereInput;
+}
+
+/**
  * Both questions for a page of bookings at once — what the booking-ledger
  * census reads (#3583) — so a row is fetched by whichever of its two links
  * names a booking on the page.
