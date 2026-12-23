@@ -147,6 +147,15 @@ export function saveRefusalFromBody(
 }
 
 /**
+ * The sentence for a refused write made outside the hook: the
+ * {@link saveRefusalFromBody} refusal worded by {@link saveErrorMessage}, the
+ * one way every admin card words it (#5347).
+ */
+export function saveRefusalSentence(status: number, body: unknown, fallback: string): string {
+  return saveErrorMessage(saveRefusalFromBody(status, body, fallback), fallback);
+}
+
+/**
  * {@link loadRefusalFromResponse} for an already-parsed body: the same rule as
  * {@link saveRefusalFromBody}, except that a 403 carrying nothing better than
  * the bare word "Forbidden" (or an unreadable page) shows

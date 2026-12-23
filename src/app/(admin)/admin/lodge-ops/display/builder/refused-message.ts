@@ -1,4 +1,4 @@
-import { saveErrorMessage, saveRefusalFromBody } from "@/hooks/use-section-edit-state";
+import { saveRefusalSentence } from "@/hooks/use-section-edit-state";
 
 // The save routes reject a malformed request body (chiefly an invalid key slug)
 // with a bare `{ error: "Invalid request" }`. Client-side validation blocks that
@@ -24,5 +24,5 @@ export function refusedMessage(
   fallback: string,
 ): string | null {
   if (body?.errors && !body.error) return null;
-  return friendlySaveError(saveErrorMessage(saveRefusalFromBody(status, body, fallback), fallback));
+  return friendlySaveError(saveRefusalSentence(status, body, fallback));
 }

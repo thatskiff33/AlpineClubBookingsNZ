@@ -3,7 +3,8 @@
 import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { itWordsA403Save } from "@/lib/__tests__/support/failed-write-cases";
+import { bareForbiddenReply } from "@/lib/__tests__/support/failed-write-cases";
+import { ADMIN_FORBIDDEN_SAVE_REASON } from "@/components/admin/view-only-action";
 
 const refresh = vi.hoisted(() => vi.fn());
 const release = vi.hoisted(() => ({ on: false }));
@@ -131,7 +132,21 @@ describe("a refused officer factor reset (#5347)", () => {
     refresh.mockReset();
   });
 
-  itWordsA403Save({ submit: pressReset });
+  it("keeps a worded 403's own sentence", async () => {
+    await pressReset(() => Response.json({ error: "Resets are paused tonight." }, { status: 403 }));
+
+    expect(await screen.findByText("Resets are paused tonight.")).toBeInTheDocument();
+  });
+
+  // Both bare 403s the route gives (no support edit access, or not a Full
+  // Admin) are about who may reset, never "can view but cannot make changes".
+  it("says only a Full Admin can reset for a bare 403, never the raw word", async () => {
+    await pressReset(bareForbiddenReply);
+
+    expect(await screen.findByText("Only a Full Admin can reset two-factor sign-in.")).toBeInTheDocument();
+    expect(screen.queryByText("Forbidden")).not.toBeInTheDocument();
+    expect(screen.queryByText(ADMIN_FORBIDDEN_SAVE_REASON)).not.toBeInTheDocument();
+  });
 
   it("keeps the confirm-it's-you sentence for the re-authentication refusal", async () => {
     stubReset(403, { error: "Confirm it's you before continuing.", code: "REAUTH_REQUIRED" });

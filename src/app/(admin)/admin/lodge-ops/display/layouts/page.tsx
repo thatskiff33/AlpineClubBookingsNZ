@@ -18,8 +18,8 @@ import {
 } from "@/components/admin/view-only-action";
 import {
   saveErrorMessage,
-  saveRefusalFromBody,
   saveRefusalFromResponse,
+  saveRefusalSentence,
 } from "@/hooks/use-section-edit-state";
 import { listDisplayConditions } from "@/lib/lodge-display/conditions";
 import { listDisplayCssTokens } from "@/lib/lodge-display/css-tokens";
@@ -411,7 +411,7 @@ export default function AdminDisplayLayoutsPage() {
         setErrors(body.errors);
         setWarnings(body.warnings ?? []);
       } else {
-        setMessage(saveErrorMessage(saveRefusalFromBody(response.status, body, "Save failed"), "Save failed"));
+        setMessage(saveRefusalSentence(response.status, body, "Save failed"));
       }
       return;
     }

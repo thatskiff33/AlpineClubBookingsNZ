@@ -20,8 +20,8 @@ import {
 import { adminLink } from "@/lib/admin-hubs";
 import {
   saveErrorMessage,
-  saveRefusalFromBody,
   saveRefusalFromResponse,
+  saveRefusalSentence,
 } from "@/hooks/use-section-edit-state";
 
 // Lobby display device management (fork issue hoppers99/AlpineClubBookingsNZ#33, epic hoppers99/AlpineClubBookingsNZ#25): list devices
@@ -159,7 +159,7 @@ export default function AdminDisplayDevicesPage() {
     setMessage(
       response.ok
         ? "Pairing armed — the display will connect within a few seconds."
-        : saveErrorMessage(saveRefusalFromBody(response.status, body, "Pairing failed"), "Pairing failed")
+        : saveRefusalSentence(response.status, body, "Pairing failed")
     );
     if (response.ok) {
       setCodeByDevice((current) => ({ ...current, [deviceId]: "" }));

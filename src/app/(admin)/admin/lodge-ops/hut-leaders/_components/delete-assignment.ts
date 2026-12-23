@@ -1,4 +1,4 @@
-import { saveErrorMessage, saveRefusalFromBody } from "@/hooks/use-section-edit-state";
+import { saveRefusalSentence } from "@/hooks/use-section-edit-state";
 
 type DeleteAssignmentResult = { ok: true } | { ok: false; message: string };
 
@@ -23,5 +23,5 @@ export async function deleteHutLeaderAssignment(
   }
   if (res.ok) return { ok: true };
   const data = await res.json().catch(() => null);
-  return { ok: false, message: saveErrorMessage(saveRefusalFromBody(res.status, data, fallback), fallback) };
+  return { ok: false, message: saveRefusalSentence(res.status, data, fallback) };
 }

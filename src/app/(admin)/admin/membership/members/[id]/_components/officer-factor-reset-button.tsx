@@ -9,11 +9,15 @@ import { FocusedActionError } from "@/components/focused-action-error";
 import { Button } from "@/components/ui/button";
 import { isKioskSessionMember } from "@/lib/member-roles";
 import { factorResetAvailable } from "@/lib/factor-reset-availability";
-import { saveErrorMessage, saveRefusalFromBody } from "@/hooks/use-section-edit-state";
-import { apiErrorCodeFromBody, readApiErrorBody } from "@/lib/api-error-message";
+import { loadRefusalFromBody } from "@/hooks/use-section-edit-state";
+import { apiErrorCodeFromBody, readApiErrorBody, refusalMessageOr } from "@/lib/api-error-message";
 import { REAUTH_REQUIRED_CODE } from "@/lib/recent-auth";
 
 const RESET_FALLBACK = "The reset did not run.";
+// Both bare 403s this route gives (no support edit access, or not a Full Admin)
+// mean the same thing to the officer, so a bare 403 reads as this sentence the
+// way a card's refused read reads as its own (`loadRefusalFromBody`, #5347).
+const RESET_FORBIDDEN = "Only a Full Admin can reset two-factor sign-in.";
 
 /**
  * The reset button where it may be offered: the club-wide two-factor module
@@ -59,12 +63,15 @@ export function OfficerFactorResetButton({ memberId }: { memberId: string }) {
       );
       if (!response.ok) {
         const body = await readApiErrorBody(response);
-        // #5347: a worded 403 keeps its sentence and a bare one reads as the
-        // shared reason, like every other admin write; a 5xx shows our own.
+        // #5347: a worded 403 keeps its sentence and a bare one says only a
+        // Full Admin may reset; a 4xx shows the route's sentence, a 5xx our own.
         setFailure(
           apiErrorCodeFromBody(body) === REAUTH_REQUIRED_CODE
             ? "The reset needs you to confirm it's you first."
-            : saveErrorMessage(saveRefusalFromBody(response.status, body, RESET_FALLBACK), RESET_FALLBACK),
+            : refusalMessageOr(
+                loadRefusalFromBody(response.status, body, RESET_FALLBACK, RESET_FORBIDDEN),
+                RESET_FALLBACK,
+              ),
         );
         return;
       }

@@ -73,8 +73,8 @@ import { apiQuestionCodeFromBody, readApiObjectOrEmpty } from "@/lib/api-error-m
 import {
   loadRefusalFromResponse,
   saveErrorMessage,
-  saveRefusalFromBody,
   saveRefusalFromResponse,
+  saveRefusalSentence,
 } from "@/hooks/use-section-edit-state";
 import type {
   HutLeaderAssignment,
@@ -590,7 +590,7 @@ export default function HutLeadersPage() {
           return;
         }
         setError({
-          message: saveErrorMessage(saveRefusalFromBody(res.status, data, CREATE_FALLBACK), CREATE_FALLBACK),
+          message: saveRefusalSentence(res.status, data, CREATE_FALLBACK),
           memberId: target.memberId,
           // #3817: the stay refusal names the last night stayed from the start
           // date; the form offers it as the corrected end.
@@ -709,7 +709,7 @@ export default function HutLeadersPage() {
           return;
         }
         setError({
-          message: saveErrorMessage(saveRefusalFromBody(res.status, data, UPDATE_FALLBACK), UPDATE_FALLBACK),
+          message: saveRefusalSentence(res.status, data, UPDATE_FALLBACK),
           memberId: null,
         });
         return;

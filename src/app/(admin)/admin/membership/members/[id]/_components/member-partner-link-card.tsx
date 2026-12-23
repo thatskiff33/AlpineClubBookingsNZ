@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import { Badge } from "@/components/ui/badge"
@@ -23,25 +23,13 @@ import type {
 } from "@/lib/partner-link-views"
 
 import { adminHref } from "@/lib/admin-hubs";
-import {
-  loadRefusalFromResponse,
-  saveErrorMessage,
-  saveRefusalFromBody,
-} from "@/hooks/use-section-edit-state"
+import { loadRefusalFromResponse, saveRefusalSentence } from "@/hooks/use-section-edit-state"
 import { refusalMessageOr } from "@/lib/api-error-message"
 
 const LOAD_FALLBACK = "Failed to load partner link"
 const VIEW_FORBIDDEN_REASON =
   "Your admin role cannot view this member's partner link. Membership view access is required. Refresh the page to see the latest permissions."
 
-/**
- * The sentence for a refused assign or remove (#5347): a worded 403 keeps its
- * own sentence, a bare 403 shows the shared reason, a 4xx shows the server's
- * sentence and a 5xx shows the card's own.
- */
-function refusedSentence(status: number, body: unknown, fallback: string): string {
-  return saveErrorMessage(saveRefusalFromBody(status, body, fallback), fallback)
-}
 
 interface PartnerSearchResult {
   id: string
@@ -109,13 +97,19 @@ export function MemberPartnerLinkCard({
     params: { pageSize: "8", partnerLinkEligibleFor: memberId },
   })
 
+  // Only the latest read may land: a slow failed read never covers a newer one.
+  const loadSequenceRef = useRef(0)
   async function loadState() {
+    const sequence = ++loadSequenceRef.current
     try {
       const res = await fetch(`/api/admin/members/${memberId}/partner-link`)
       if (!res.ok) throw await loadRefusalFromResponse(res, LOAD_FALLBACK, VIEW_FORBIDDEN_REASON)
-      setState(await res.json())
+      const next = await res.json()
+      if (sequence !== loadSequenceRef.current) return
+      setState(next)
       setLoadError("")
     } catch (cause) {
+      if (sequence !== loadSequenceRef.current) return
       setLoadError(refusalMessageOr(cause, LOAD_FALLBACK))
     }
   }
@@ -136,7 +130,7 @@ export function MemberPartnerLinkCard({
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        setError(refusedSentence(res.status, data, "Failed to assign partner"))
+        setError(saveRefusalSentence(res.status, data, "Failed to assign partner"))
         return
       }
       toast.success(
@@ -192,7 +186,7 @@ export function MemberPartnerLinkCard({
       )
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        setError(refusedSentence(res.status, data, "Failed to remove partner link"))
+        setError(saveRefusalSentence(res.status, data, "Failed to remove partner link"))
         return
       }
       toast.success(
@@ -297,8 +291,11 @@ export function MemberPartnerLinkCard({
       <CardContent>
         <div className="space-y-3">
           {loadError && (
-            <div role="alert" className="rounded border border-danger/20 bg-danger-muted p-2 text-sm text-danger">
-              {loadError}
+            <div role="alert" className="flex flex-wrap items-center gap-2 rounded border border-danger/20 bg-danger-muted p-2 text-sm text-danger">
+              <span>{loadError}</span>
+              <Button type="button" variant="outline" size="sm" onClick={() => void loadState()}>
+                Try again
+              </Button>
             </div>
           )}
           {(error || searchError) && (

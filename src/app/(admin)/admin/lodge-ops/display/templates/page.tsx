@@ -22,8 +22,8 @@ import {
 } from "@/components/admin/view-only-action";
 import {
   saveErrorMessage,
-  saveRefusalFromBody,
   saveRefusalFromResponse,
+  saveRefusalSentence,
 } from "@/hooks/use-section-edit-state";
 import { listDisplayCssTokens } from "@/lib/lodge-display/css-tokens";
 import { listDisplayModules } from "@/lib/lodge-display/module-registry";
@@ -481,7 +481,7 @@ export default function AdminDisplayTemplatesPage() {
         setErrors(body.errors);
         setWarnings(body.warnings ?? []);
       } else {
-        setMessage(saveErrorMessage(saveRefusalFromBody(response.status, body, "Save failed"), "Save failed"));
+        setMessage(saveRefusalSentence(response.status, body, "Save failed"));
       }
       return;
     }
