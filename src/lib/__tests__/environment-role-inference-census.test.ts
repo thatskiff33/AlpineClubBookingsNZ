@@ -274,10 +274,10 @@ const NOT_ENVIRONMENT_SAFETY_READS: Allowance[] = [
       "Dev-only console guard in a client component; ships nothing to production.",
   },
   {
-    file: "src/components/admin/finance-report-mappings-panel.tsx",
-    reads: 2,
+    file: "src/components/admin/finance-report-mappings-refusals.ts",
+    reads: 1,
     reason:
-      "Two dev-only console guards in a client component; nothing ships.",
+      "Dev-only console guard for a client component; ships nothing to production.",
   },
   {
     file: "src/components/admin/lodge-capacity-card.tsx",
