@@ -49,9 +49,7 @@ import {
 import { createAuditLog } from "@/lib/audit";
 import { cancelPaymentIntentIfCancellable } from "@/lib/stripe";
 import {
-  MANUAL_SETTLEMENT_REVERSAL_EVENT_KIND,
-  MANUAL_SETTLEMENT_REVERSAL_EVENT_REASON,
-  type ManualSettlementReversalEventSnapshot,
+  writeManualSettlementReversalEvent,
 } from "@/lib/manual-settlement-reversal-event";
 import { closeCapacityRaceRefundRecordingEvent, recordBookingEvent, recordDuplicateCaptureRefundEvent, type CancellationEventSnapshot } from "@/lib/booking-events";
 import { alertCapacityRaceRefundShortfall, raiseCapacityRaceRefundShortfallTask } from "@/lib/capacity-race-refund-shortfall";
@@ -2676,31 +2674,12 @@ export async function reverseManualBookingPayment({
       tx
     );
 
-    // Recorded as a CANCELLED event carrying the reversal discriminator (#2008
-    // pattern): durable and never pruned, rendered honestly on the admin
-    // timeline, and never read by the member/admin narrative as a cancellation,
-    // so a later genuine one is not misdated by it. ALP-948 (`INV-PAY-177`): it
-    // also retires the payment events before it, so it commits with the
-    // reversal, un-swallowed, and is dated after the locks (the column's default
-    // is the transaction's start, which can precede the payment it reverses).
-    const reversalSnapshot: ManualSettlementReversalEventSnapshot = {
-      kind: MANUAL_SETTLEMENT_REVERSAL_EVENT_KIND,
-      storedPreviousStatus,
-      restoredStatus,
-      closedRecoveryOperationIds,
-      clearedInternetBankingHold: clearInternetBankingHold,
-      note,
-    };
-    await tx.bookingEvent.create({
-      data: {
-        bookingId: booking.id,
-        type: BookingEventType.CANCELLED,
-        occurredAt: new Date(),
-        actorMemberId: actingAdminMemberId,
-        amountCents: payment.amountCents,
-        reason: MANUAL_SETTLEMENT_REVERSAL_EVENT_REASON,
-        snapshot: reversalSnapshot as unknown as Prisma.InputJsonValue,
-      },
+    // The durable marker, committing with the reversal (ALP-948).
+    await writeManualSettlementReversalEvent(tx, {
+      bookingId: booking.id,
+      actorMemberId: actingAdminMemberId,
+      amountCents: payment.amountCents,
+      facts: { storedPreviousStatus, restoredStatus, closedRecoveryOperationIds, clearedInternetBankingHold: clearInternetBankingHold, note },
     });
 
     return {

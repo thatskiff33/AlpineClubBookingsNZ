@@ -60,6 +60,37 @@ export interface ManualSettlementReversalEventSnapshot {
 }
 
 /**
+ * Write the reversal's marker, as the last write of the reversal's own
+ * transaction (`reverseManualBookingPayment`). Un-swallowed (ALP-948,
+ * `INV-PAY-177`): the narrative reads it to retire the payment events before
+ * it, so no reversal may stand without one. Dated here, after the locks: the
+ * column's default is the transaction's start, which can precede the payment
+ * it reverses.
+ */
+export async function writeManualSettlementReversalEvent(
+  tx: Pick<Prisma.TransactionClient, "bookingEvent">,
+  input: {
+    bookingId: string;
+    actorMemberId: string;
+    amountCents: number;
+    facts: Omit<ManualSettlementReversalEventSnapshot, "kind">;
+  },
+): Promise<void> {
+  const snapshot: ManualSettlementReversalEventSnapshot = { kind: MANUAL_SETTLEMENT_REVERSAL_EVENT_KIND, ...input.facts };
+  await tx.bookingEvent.create({
+    data: {
+      bookingId: input.bookingId,
+      type: BookingEventType.CANCELLED,
+      occurredAt: new Date(),
+      actorMemberId: input.actorMemberId,
+      amountCents: input.amountCents,
+      reason: MANUAL_SETTLEMENT_REVERSAL_EVENT_REASON,
+      snapshot: snapshot as unknown as Prisma.InputJsonValue,
+    },
+  });
+}
+
+/**
  * Snapshot discriminator marking a CANCELLED event as the #2262 reciprocal
  * fence firing: an inbound Xero PAID landed on a manually settled booking and
  * the pipeline deliberately wrote nothing. Same reasoning as the reversal — a
