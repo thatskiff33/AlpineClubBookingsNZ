@@ -34,7 +34,8 @@ import { countPaidAnotherWayHandBacks, paidAnotherWayByAccountCredit } from "@/l
 import { readPaidAnotherWayCash, type PaidAnotherWayCash } from "@/lib/card-refund-paid-another-way-cash";
 import { clubCalendarDateOf, parseInstant, type ClubTimeZone } from "@/lib/club-time";
 import { expectedRefundedFloorCents } from "@/lib/payment-transaction-status";
-import { readPaymentRefundedFloorInputs } from "@/lib/payment-transactions";
+import { readPaymentRefundedFloorInputs } from "@/lib/payment-refunded-floor-inputs";
+import { loadPaymentWithTransactions } from "@/lib/payment-transactions";
 import { withReadOnlySnapshot } from "@/lib/read-only-snapshot";
 import { refundNoteUncoveredCents } from "@/lib/refund-note-eligible-cash";
 import {
@@ -189,13 +190,14 @@ export async function readRestoreDispositionMeasure(
       }
     }
 
-    const floor = await readPaymentRefundedFloorInputs(db, payment.id);
-    if (floor) {
+    const loaded = await loadPaymentWithTransactions(db, payment.id);
+    if (loaded) {
+      const inputs = await readPaymentRefundedFloorInputs(db, loaded);
       result.reversalFloor.push({
         paymentId: payment.id,
         bookingId: payment.bookingId,
-        floorTodayCents: expectedRefundedFloorCents({ ...floor.inputs, accountCreditCents: todayCents }),
-        floorAfterCents: expectedRefundedFloorCents({ ...floor.inputs, accountCreditCents: afterCents }),
+        floorTodayCents: expectedRefundedFloorCents({ ...inputs, accountCreditCents: todayCents }),
+        floorAfterCents: expectedRefundedFloorCents({ ...inputs, accountCreditCents: afterCents }),
       });
     }
 

@@ -25,7 +25,7 @@ import { alertCardRefundCapOverflow, readCardRefundCapOverflow, type CardRefundC
 import logger from "@/lib/logger";
 import { IntentLedgerRowOnAnotherPaymentError, writePaymentIntentTransaction } from "@/lib/payment-intent-ledger-row-write";
 import { accountCreditDispositionCents } from "@/lib/stripe-cash-refund-evidence";
-import { readCardRefundBankCashByPayment } from "@/lib/card-refund-paid-another-way-cash";
+import { readPaymentRefundedFloorInputs } from "@/lib/payment-refunded-floor-inputs";
 import type { ClubFormat } from "@/lib/club-format";
 import { DisputedCaptureRefundRefusedError, disputedCaptureCents } from "@/lib/stripe-dispute-hold";
 import { MemberMoneyReservationRefused, postBookingReceipts, postCardRefundCash, reserveCardRefundSlice, resolveBookingMoneyPostingContext,
@@ -51,7 +51,7 @@ import {
   LEGACY_ADDITIONAL_BACKFILL_REASON,
   LEGACY_PRIMARY_BACKFILL_REASON,
   UNEVIDENCED_CARD_CAPTURE_REASON,
-  latestTransactionOfKind, NO_CARD_REFUND_BANK_CASH, STRIPE_REFUND_EXCEEDS_CAPTURED_MESSAGE,
+  latestTransactionOfKind, STRIPE_REFUND_EXCEEDS_CAPTURED_MESSAGE,
 } from "@/lib/payment-transaction-status";
 
 export { isCapturedTransactionStatus };
@@ -770,50 +770,18 @@ async function reversalFloorForTransaction(
   paymentId: string,
   paymentTransactionId: string
 ): Promise<number> {
-  const floor = await readPaymentRefundedFloorInputs(db, paymentId);
-  if (!floor) {
+  const payment = await loadPaymentWithTransactions(db, paymentId);
+  if (!payment) {
     return 0;
   }
-  const { payment, inputs } = floor;
   const paymentFloorCents = expectedRefundedFloorCents({
-    ...inputs,
+    ...(await readPaymentRefundedFloorInputs(db, payment)),
     accountCreditCents: await accountCreditDispositionCents(db, payment.bookingId),
   });
   const otherTransactionsCents = payment.transactions
     .filter((transaction) => transaction.id !== paymentTransactionId)
     .reduce((sum, transaction) => sum + transaction.refundedAmountCents, 0);
   return Math.max(paymentFloorCents - otherTransactionsCents, 0);
-}
-
-/**
- * The payment-wide inputs of the reversal floor (`expectedRefundedFloorCents`)
- * other than its account-credit dispositions: what its charges captured, its
- * card refunds still counted and its card refunds' bank cash. Read by the
- * reversal floor above, and by the #3879 measurement, which pairs them with
- * two disposition figures - so the floor's inputs have one reader.
- */
-export async function readPaymentRefundedFloorInputs(db: PaymentStore, paymentId: string) {
-  const payment = await loadPaymentWithTransactions(db, paymentId);
-  if (!payment) {
-    return null;
-  }
-  const counted = await db.paymentRefund.aggregate({
-    where: {
-      paymentId,
-      status: { notIn: EXCLUDED_LEDGER_REFUND_STATUSES },
-    },
-    _sum: { amountCents: true },
-  });
-  return {
-    payment,
-    inputs: {
-      amountCents: payment.transactions
-        .filter((transaction) => isCapturedTransactionStatus(transaction.status))
-        .reduce((sum, transaction) => sum + transaction.amountCents, 0),
-      cardRefundCents: counted._sum.amountCents ?? 0,
-      bankCash: (await readCardRefundBankCashByPayment(db, { paymentId })).get(paymentId) ?? NO_CARD_REFUND_BANK_CASH,
-    },
-  };
 }
 
 /**
