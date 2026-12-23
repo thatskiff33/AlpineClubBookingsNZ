@@ -27,11 +27,25 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { NotifyChoiceDialog } from "@/components/admin/notify-choice-dialog";
 import ApprovalMappingPanel, {
+  MEMBER_SEARCH_FORBIDDEN_REASON,
   type ReviewRequestPayload,
 } from "./_components/approval-mapping-panel";
 import { notifyAdminQueueChanged } from "@/lib/admin-queue-events";
 import { getAdminPage } from "@/lib/admin-hubs";
-import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
+import {
+  loadRefusalFromResponse,
+  saveErrorMessage,
+  saveRefusalFromResponse,
+} from "@/hooks/use-section-edit-state";
+
+/** A bare 403 on the applications list: it reads at Membership view. */
+const VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot view member applications. Membership view access is required. Refresh the page to see the latest permissions.";
+
+/** The sentence for a refused write: the shared rule, with the action's own fallback. */
+async function writeRefusal(response: Response, fallback: string): Promise<string> {
+  return saveErrorMessage(await saveRefusalFromResponse(response, fallback), fallback);
+}
 
 type ApplicationStatus =
   | "PENDING_NOMINATORS"
@@ -244,9 +258,13 @@ export default function MemberApplicationsPage() {
       const response = await fetch(`/api/admin/member-applications?${params.toString()}`);
       if (!response.ok) {
         // Read the refusal safely, then drop it if the officer has moved on.
-        const refusal = await apiErrorMessageFromResponse(response, "Could not load member applications.");
+        const refusal = await loadRefusalFromResponse(
+          response,
+          "Could not load member applications.",
+          VIEW_FORBIDDEN_REASON,
+        );
         if (!isCurrent()) return;
-        fail(refusal);
+        fail(refusal.message);
         return;
       }
 
@@ -340,7 +358,7 @@ export default function MemberApplicationsPage() {
         }),
       });
       if (!response.ok) {
-        setError(await apiErrorMessageFromResponse(response, "Could not update the application."));
+        setError(await writeRefusal(response, "Could not update the application."));
         return;
       }
 
@@ -377,7 +395,7 @@ export default function MemberApplicationsPage() {
         { method: "POST" }
       );
       if (!response.ok) {
-        setError(await apiErrorMessageFromResponse(response, "Could not refresh the nomination workflow."));
+        setError(await writeRefusal(response, "Could not refresh the nomination workflow."));
         return;
       }
 
@@ -413,7 +431,9 @@ export default function MemberApplicationsPage() {
         `/api/admin/members?q=${encodeURIComponent(query)}&active=true&pageSize=5`
       );
       if (!response.ok) {
-        setError(await apiErrorMessageFromResponse(response, "Could not search members."));
+        const fallback = "Could not search members.";
+        const refusal = await loadRefusalFromResponse(response, fallback, MEMBER_SEARCH_FORBIDDEN_REASON);
+        setError(refusal.message);
         return;
       }
 
@@ -449,7 +469,7 @@ export default function MemberApplicationsPage() {
         }
       );
       if (!response.ok) {
-        setError(await apiErrorMessageFromResponse(response, "Could not replace the nominator."));
+        setError(await writeRefusal(response, "Could not replace the nominator."));
         return;
       }
 

@@ -12,17 +12,6 @@
  */
 export const pending: Record<string, readonly string[]> = {
   // Membership
-  "src/app/(admin)/admin/membership/member-applications/_components/approval-mapping-panel.tsx": [
-    "generic: apiErrorMessageFromResponse(response, \"Could not build the mapping preview.\")",
-    "generic: apiErrorMessageFromResponse(response, \"Could not search members.\")",
-  ],
-  "src/app/(admin)/admin/membership/member-applications/page.tsx": [
-    "generic: apiErrorMessageFromResponse(response, \"Could not load member applications.\")",
-    "generic: apiErrorMessageFromResponse(response, \"Could not update the application.\")",
-    "generic: apiErrorMessageFromResponse(response, \"Could not refresh the nomination workflow.\")",
-    "generic: apiErrorMessageFromResponse(response, \"Could not search members.\")",
-    "generic: apiErrorMessageFromResponse(response, \"Could not replace the nominator.\")",
-  ],
   "src/app/(admin)/admin/membership/members/[id]/_components/member-billing-family-card.tsx": [
     "generic: apiRefusalFromResponse(response, \"Failed to update billing family\")",
   ],

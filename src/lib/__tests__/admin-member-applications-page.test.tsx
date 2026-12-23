@@ -3,7 +3,12 @@
 import { fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ownAddressWrites, startAt } from "@/test/own-address";
-import { itShowsEveryRefusal } from "@/lib/__tests__/support/failed-write-cases";
+import {
+  itKeepsAWordedForbiddenLoad,
+  itShowsEveryRefusal,
+  itWordsA403Save,
+  itWordsABareForbiddenLoad,
+} from "@/lib/__tests__/support/failed-write-cases";
 
 // #1997: the page derives view-only gating from the session matrix via
 // useAdminAreaEditAccess("membership"). Mock an all-edit admin so the existing
@@ -46,6 +51,7 @@ function openAt(href: string) {
 
 import MemberApplicationsPage from "@/app/(admin)/admin/membership/member-applications/page";
 import { adminHref } from "@/lib/admin-hubs";
+import { MEMBER_SEARCH_FORBIDDEN_REASON } from "@/app/(admin)/admin/membership/member-applications/_components/approval-mapping-panel";
 
 const fetchMock = vi.fn();
 
@@ -388,11 +394,27 @@ describe("MemberApplicationsPage", () => {
           render(<MemberApplicationsPage />);
         },
       });
+      const loadRefused = async (answer: () => Response | Promise<Response>) => {
+        refused = { matches: (url) => url.startsWith("/api/admin/member-applications?"), answer };
+        render(<MemberApplicationsPage />);
+      };
+      itKeepsAWordedForbiddenLoad({ submit: loadRefused });
+      itWordsABareForbiddenLoad({
+        submit: loadRefused,
+        viewForbidden:
+          "Your admin role cannot view member applications. Membership view access is required. Refresh the page to see the latest permissions.",
+      });
     });
 
     describe("reviewing an application", () => {
       itShowsEveryRefusal({
         fallback: "Could not update the application.",
+        submit: async (answer) => {
+          refused = { matches: (_url, init) => init?.method === "PUT", answer };
+          await rejectTheStuckApplication();
+        },
+      });
+      itWordsA403Save({
         submit: async (answer) => {
           refused = { matches: (_url, init) => init?.method === "PUT", answer };
           await rejectTheStuckApplication();
@@ -415,6 +437,12 @@ describe("MemberApplicationsPage", () => {
           await refreshTheStuckApplication();
         },
       });
+      itWordsA403Save({
+        submit: async (answer) => {
+          refused = { matches: (url) => url.endsWith("/nominations/refresh"), answer };
+          await refreshTheStuckApplication();
+        },
+      });
 
       it("reloads the list after a successful refresh", async () => {
         await refreshTheStuckApplication();
@@ -432,11 +460,26 @@ describe("MemberApplicationsPage", () => {
           await searchForANominator();
         },
       });
+      const searchRefused = async (answer: () => Response | Promise<Response>) => {
+        refused = { matches: (url) => url.startsWith("/api/admin/members?"), answer };
+        await searchForANominator();
+      };
+      itKeepsAWordedForbiddenLoad({ submit: searchRefused });
+      itWordsABareForbiddenLoad({
+        submit: searchRefused,
+        viewForbidden: MEMBER_SEARCH_FORBIDDEN_REASON,
+      });
     });
 
     describe("replacing a nominator", () => {
       itShowsEveryRefusal({
         fallback: "Could not replace the nominator.",
+        submit: async (answer) => {
+          refused = { matches: (url) => url.endsWith("/replace"), answer };
+          await replaceTheNominator();
+        },
+      });
+      itWordsA403Save({
         submit: async (answer) => {
           refused = { matches: (url) => url.endsWith("/replace"), answer };
           await replaceTheNominator();
@@ -648,7 +691,7 @@ describe("MemberApplicationsPage paging (#4960)", () => {
         return { ok: true, json: async () => ({}) };
       }
       const page = Number(url.searchParams.get("page"));
-      if (page === 2) return { ok: false, status: 503, json: async () => ({ error: "Applications are unavailable." }) };
+      if (page === 2) return { ok: false, status: 409, json: async () => ({ error: "Applications are unavailable." }) };
       const applications = [
         baseApplication({ id: "app-1", applicantFirstName: "Applicant1x0", status: "PENDING_ADMIN" }),
       ];
@@ -680,7 +723,7 @@ describe("MemberApplicationsPage paging (#4960)", () => {
       }
       reads += 1;
       if (reads === 1) {
-        return { ok: false, status: 503, json: async () => ({ error: "Applications are unavailable." }) };
+        return { ok: false, status: 409, json: async () => ({ error: "Applications are unavailable." }) };
       }
       const applications = [
         baseApplication({ id: "app-1", applicantFirstName: "Applicant1x0", status: "PENDING_ADMIN" }),
@@ -714,7 +757,7 @@ describe("MemberApplicationsPage paging (#4960)", () => {
       if (page === 2) {
         secondPageReads += 1;
         if (secondPageReads === 1) {
-          return { ok: false, status: 503, json: async () => ({ error: "Applications are unavailable." }) };
+          return { ok: false, status: 409, json: async () => ({ error: "Applications are unavailable." }) };
         }
       }
       const applications = [
@@ -750,7 +793,7 @@ describe("MemberApplicationsPage paging (#4960)", () => {
       reads += 1;
       const page = Number(url.searchParams.get("page"));
       if (reads === 1) {
-        return { ok: false, status: 503, json: async () => ({ error: "Applications are unavailable." }) };
+        return { ok: false, status: 409, json: async () => ({ error: "Applications are unavailable." }) };
       }
       const applications = [
         baseApplication({ id: `app-${page}`, applicantFirstName: `Applicant${page}x0`, status: "PENDING_ADMIN" }),
