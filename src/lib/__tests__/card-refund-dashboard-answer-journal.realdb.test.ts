@@ -1,14 +1,8 @@
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { postBookingReceipts, postRefundObligation, reserveCardRefundSlice } from "@/lib/member-money/doors";
 import { memberMoneyEventKeys, postMemberMoneyEvent, readBookingRefundCensus, reconcileMadeRefundReservations } from "@/lib/member-money";
 import { readMemberMoneyApplicationState } from "@/lib/member-money/internal/application-read";
 import { memberMoneyApplicationTotals, memberMoneyConservationProblems } from "@/lib/member-money/internal/application-state";
-import { answerDashboardRefund, undoDashboardRefundAnswer } from "@/lib/card-refund-dashboard-answer-officer";
-import { settleListedDashboardRefunds } from "@/lib/card-refund-dashboard-answer-store";
-import { DEAD_CARD_REFUND_PAYMENT_SELECT, deadCardRefundStillOwed } from "@/lib/card-refund-dead-row";
-import { syncBookingLedgerSettlements } from "@/lib/booking-ledger-settlement-sync";
-import { recordStripeRefundsAgainstTransaction } from "@/lib/payment-transactions";
 import { cleanHistories, createHistoryBooking, historyNames, seedHistoryFixtures } from "./support/booking-ledger-history";
 import { memberMoneyTestContext, MEMBER_MONEY_TEST_TAX_ANCHOR } from "./support/member-money-fixtures";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
@@ -45,6 +39,15 @@ const CUTOFF_MIGRATION = "20261115010000_card_refund_failed_later_cutoff";
 /** After the migrations its writers read finished on this database. */
 let refundCreatedSeconds = 0;
 let db: PrismaClient;
+// Loaded in `beforeAll`, never at the top of the file. The harness imports many suites into one module graph: a module
+// loaded while it is still importing them keeps the doubles registered so far, so a later suite's double, or a spy set
+// on it, is missed (Stripe's, and `member-money/internal/hand-backs`, which `doors` re-exports).
+let doors: typeof import("@/lib/member-money/doors");
+let officer: typeof import("@/lib/card-refund-dashboard-answer-officer");
+let store: typeof import("@/lib/card-refund-dashboard-answer-store");
+let deadRow: typeof import("@/lib/card-refund-dead-row");
+let ledgerSync: typeof import("@/lib/booking-ledger-settlement-sync");
+let transactions: typeof import("@/lib/payment-transactions");
 let sequence = 0;
 
 type Debt = { id: string; paymentId: string; row: { id: string; stripePaymentIntentId: string }; operationId: string; key: string; refundId: string };
@@ -65,8 +68,8 @@ async function owedCardRefund(row: { status: "PENDING" | "FAILED"; attempts: num
     ] }));
   const paymentId = `${id}-payment`;
   const captured = await db.paymentTransaction.create({ data: { paymentId, source: "STRIPE", kind: "PRIMARY", status: "SUCCEEDED", amountCents: 10_000, stripePaymentIntentId: `${id}-capture` } });
-  await db.$transaction((tx) => syncBookingLedgerSettlements({ paymentId, store: tx }));
-  await db.$transaction((tx) => postBookingReceipts(tx, context, { paymentId, decision: { paymentIntentId: captured.stripePaymentIntentId!, collect: true } }));
+  await db.$transaction((tx) => ledgerSync.syncBookingLedgerSettlements({ paymentId, store: tx }));
+  await db.$transaction((tx) => doors.postBookingReceipts(tx, context, { paymentId, decision: { paymentIntentId: captured.stripePaymentIntentId!, collect: true } }));
   await db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     await postMemberMoneyEvent(tx, context, { kind: "ADJUSTMENT", eventKey: memberMoneyEventKeys.cancellation(id, 0), origin: "APP",
@@ -76,7 +79,7 @@ async function owedCardRefund(row: { status: "PENDING" | "FAILED"; attempts: num
         { type: "revenue", account: "BOOKING_REVENUE", side: "CREDIT", grossCents: 10_000 - OWED, booking: where, chargeIdentity: component, taxAnchorDate: MEMBER_MONEY_TEST_TAX_ANCHOR, evidence: {} },
         { type: "amount", account: "MEMBER_RECEIVABLE", side: "CREDIT", amountCents: OWED, booking: where, debtor, evidence: {} },
       ] });
-    await postRefundObligation(tx, context, { bookingId: id, scope: "cancellation", id, amountCents: row.faceCents ?? OWED, origin: "APP", debtorRead: "booking-row", concession: false });
+    await doors.postRefundObligation(tx, context, { bookingId: id, scope: "cancellation", id, amountCents: row.faceCents ?? OWED, origin: "APP", debtorRead: "booking-row", concession: false });
   });
   const operationId = `${id}-op`;
   await db.paymentRecoveryOperation.create({ data: { id: operationId, type: "REFUND_BOOKING_MODIFICATION", status: row.status, attempts: row.attempts, bookingId: id, paymentId,
@@ -90,14 +93,14 @@ async function owedCardRefund(row: { status: "PENDING" | "FAILED"; attempts: num
 const listed = (debt: Debt, status = "succeeded") => ({ id: debt.refundId, amount: OWED, currency: "nzd", status, created: refundCreatedSeconds, payment_intent: debt.row.stripePaymentIntentId, metadata: {} });
 /** The refund recorder, as the webhook and the resend preflight call it. */
 const record = (debt: Debt, status?: string) =>
-  recordStripeRefundsAgainstTransaction({ paymentId: debt.paymentId, paymentTransactionId: debt.row.id, refunds: [listed(debt, status)] });
+  transactions.recordStripeRefundsAgainstTransaction({ paymentId: debt.paymentId, paymentTransactionId: debt.row.id, refunds: [listed(debt, status)] });
 /** The automatic answer, as both callers run it after the recorder. */
-const settle = (debt: Debt) => settleListedDashboardRefunds({ paymentId: debt.paymentId, paymentTransactionId: debt.row.id, refunds: [listed(debt)] });
+const settle = (debt: Debt) => store.settleListedDashboardRefunds({ paymentId: debt.paymentId, paymentTransactionId: debt.row.id, refunds: [listed(debt)] });
 const owed = async (debt: Debt) =>
-  deadCardRefundStillOwed(await db.payment.findUniqueOrThrow({ where: { id: debt.paymentId }, select: DEAD_CARD_REFUND_PAYMENT_SELECT }), debt.operationId).owedCents;
+  deadRow.deadCardRefundStillOwed(await db.payment.findUniqueOrThrow({ where: { id: debt.paymentId }, select: deadRow.DEAD_CARD_REFUND_PAYMENT_SELECT }), debt.operationId).owedCents;
 const officerAnswers = async (debt: Debt, paysNone = false) =>
-  answerDashboardRefund({ operationId: debt.operationId, stripeRefundId: debt.refundId, actingMemberId: names.officerId, expectedOwedCents: await owed(debt), paysNone });
-const undo = (debt: Debt) => undoDashboardRefundAnswer({ operationId: debt.operationId, stripeRefundId: debt.refundId, actingMemberId: names.officerId });
+  officer.answerDashboardRefund({ operationId: debt.operationId, stripeRefundId: debt.refundId, actingMemberId: names.officerId, expectedOwedCents: await owed(debt), paysNone });
+const undo = (debt: Debt) => officer.undoDashboardRefundAnswer({ operationId: debt.operationId, stripeRefundId: debt.refundId, actingMemberId: names.officerId });
 
 const census = async (debt: Debt) => (await db.$transaction((tx) => readBookingRefundCensus(tx, debt.paymentId))).map((finding) => finding.kind);
 /** The refund's answers, first to last: a later one's key extends the first's, and the frozen clock ties `recordedAt`. */
@@ -128,6 +131,12 @@ const unanswered = async (debt: Debt) => {
     assertSafeRaceDbUrl(url, "#5535 dashboard refund answers in the journal");
     process.env.DATABASE_URL = url;
     ({ prisma: db } = await import("@/lib/prisma"));
+    doors = await import("@/lib/member-money/doors");
+    officer = await import("@/lib/card-refund-dashboard-answer-officer");
+    store = await import("@/lib/card-refund-dashboard-answer-store");
+    deadRow = await import("@/lib/card-refund-dead-row");
+    ledgerSync = await import("@/lib/booking-ledger-settlement-sync");
+    transactions = await import("@/lib/payment-transactions");
     const rows = await db.$queryRaw<Array<{ finished_at: Date | null }>>`
       SELECT "finished_at" FROM "_prisma_migrations" WHERE "migration_name" IN (${LEDGER_MIGRATION}, ${CUTOFF_MIGRATION})`;
     if (rows.length !== 2 || rows.some((row) => row.finished_at === null)) {
@@ -199,7 +208,7 @@ const unanswered = async (debt: Debt) => {
     await answered(debt);
     await undo(debt);
     await unanswered(debt);
-    const send = () => db.$transaction((tx) => reserveCardRefundSlice(tx, context, { paymentId: debt.paymentId, obligation: { scope: "cancellation", id: debt.id }, attemptKey: debt.key,
+    const send = () => db.$transaction((tx) => doors.reserveCardRefundSlice(tx, context, { paymentId: debt.paymentId, obligation: { scope: "cancellation", id: debt.id }, attemptKey: debt.key,
       senderKeyPrefix: `booking_cancel_refund_${debt.id}`, paymentTransactionId: debt.row.id, amountCents: OWED, planAttemptKeys: [debt.key] }));
     // The slice's key was never sent to Stripe, so the undone answer does not spend it.
     expect(await send()).toMatchObject({ outcome: "reserved", replayed: false });
@@ -258,7 +267,7 @@ const unanswered = async (debt: Debt) => {
     const posted = await events(debt);
     await record(debt, "failed");
     expect(await events(debt)).toBe(posted);
-    expect(await db.$transaction((tx) => reserveCardRefundSlice(tx, context, { paymentId: debt.paymentId, obligation: { scope: "cancellation", id: debt.id }, attemptKey: debt.key,
+    expect(await db.$transaction((tx) => doors.reserveCardRefundSlice(tx, context, { paymentId: debt.paymentId, obligation: { scope: "cancellation", id: debt.id }, attemptKey: debt.key,
       senderKeyPrefix: `booking_cancel_refund_${debt.id}`, paymentTransactionId: debt.row.id, amountCents: OWED, planAttemptKeys: [debt.key] }))).toMatchObject({ outcome: "reserved" });
   });
 
