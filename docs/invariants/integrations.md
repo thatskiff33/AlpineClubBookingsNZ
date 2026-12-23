@@ -500,16 +500,15 @@ re-run, never offered for retry, never re-minted beside (owner decision,
   requeue answer 409; the drain cancels that queued row.
 - **Enqueues and the outbox respect it.** A resolved refund note covers its
   recorded amount, so later refunds still get notes, unless voided or deleted
-  (#4250) or a refund request's (#4265); one sum
-  (`sumRefundCreditNoteCoverageCents`) caps the enqueue, the send and the gap. No booking invoice is
-  queued while the latest create is resolved; only single-booking force-sync
-  overrides it, audited. The outbox cancels, unsent, a copy queued before a
+  (#4250), a refund request's (#4265) or its retry's note counts (#4051); one
+  sum (`sumRefundCreditNoteCoverageCents`) caps enqueue, send and gap. No
+  booking invoice is queued while the latest create is resolved; only
+  single-booking force-sync overrides it, audited. The outbox cancels, unsent, a copy queued before a
   sibling was resolved.
 - **Resolve and retry.** The route refuses while the operation is RUNNING, a
   live copy is queued, or a queued retry is RUNNING or started before the mark
   and completed after it - checked after the mark is written, then withdrawn.
-  Gaps: clock skew between instances; a `retryXeroSyncOperation` caller
-  bypassing the drain.
+  Gaps: clock skew; a `retryXeroSyncOperation` caller bypassing the drain.
 - **Applied-credit operations are retry-only.** The route refuses them; a
   pre-release mark on one is void on the retry path.
 - **Done is not absent.** `getBlockingOperation` returns `retryable`, `blocked`
