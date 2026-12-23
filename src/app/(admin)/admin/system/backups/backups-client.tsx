@@ -207,9 +207,6 @@ export function BackupsClient() {
   );
 }
 
-const RUN_FALLBACK = "Could not start a backup.";
-const CREDENTIAL_FALLBACK = "Could not save the credential.";
-
 function StatusCard({
   status,
   canEdit,
@@ -233,12 +230,12 @@ function StatusCard({
     try {
       const res = await fetch(RUN_URL, { method: "POST" });
       if (!res.ok && res.status !== 202) {
-        failRun(saveErrorMessage(await saveRefusalFromResponse(res, RUN_FALLBACK), RUN_FALLBACK));
+        failRun(saveErrorMessage(await saveRefusalFromResponse(res, "Could not start a backup."), "Could not start a backup."));
         return;
       }
       await onRan();
     } catch {
-      failRun(RUN_FALLBACK);
+      failRun("Could not start a backup.");
     } finally {
       setRunning(false);
     }
@@ -643,7 +640,7 @@ function CredentialsSection({
       body: JSON.stringify({ provider: "backup", key, value }),
     });
     if (!res.ok) {
-      throw await saveRefusalFromResponse(res, CREDENTIAL_FALLBACK);
+      throw await saveRefusalFromResponse(res, "Could not save the credential.");
     }
   }, []);
 
@@ -671,7 +668,7 @@ function CredentialsSection({
       setSuccess("Saved. Stored values are write-only and never shown again.");
       await onSaved();
     } catch (err) {
-      failSave(saveErrorMessage(err, "Could not save."));
+      failSave(saveErrorMessage(err, "Could not save the credential."));
     } finally {
       setSaving(false);
     }

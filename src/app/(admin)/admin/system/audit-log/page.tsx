@@ -55,20 +55,13 @@ import {
   type BoundClubTime,
 } from "@/lib/club-time";
 import { adminHref } from "@/lib/admin-hubs";
-import { loadRefusalFromBody } from "@/hooks/use-section-edit-state";
-import { refusalMessageOr } from "@/lib/api-error-message";
+import { auditLoadMessage, auditLoadRefusal } from "./audit-log-refusals";
 import {
   ADMIN_LIST_DEFAULT_PAGE_SIZE,
   formatAdminListRange,
   parseAdminListPageParam,
   setAdminListPageParam,
 } from "@/lib/admin-list-page";
-
-const AUDIT_LOAD_FALLBACK = "Failed to load audit log";
-// Shown for a bare 403 on the load, in place of the raw word "Forbidden"
-// (#5347). The route reads at support view.
-const AUDIT_VIEW_FORBIDDEN_REASON =
-  "Your admin role cannot view the audit log. Support view access is required. Refresh the page to see the latest permissions.";
 
 type AuditFacets = {
   eventTypes: string[];
@@ -598,7 +591,7 @@ export default function AuditLogPage() {
       const json = (await res.json().catch(() => ({}))) as AdminAuditResponse;
 
       if (!res.ok) {
-        throw loadRefusalFromBody(res.status, json, AUDIT_LOAD_FALLBACK, AUDIT_VIEW_FORBIDDEN_REASON);
+        throw auditLoadRefusal(res.status, json);
       }
 
       setEntries(json.data ?? []);
@@ -609,7 +602,7 @@ export default function AuditLogPage() {
       setEntries([]);
       setTotal(0);
       setTotalPages(1);
-      setError(refusalMessageOr(err, AUDIT_LOAD_FALLBACK));
+      setError(auditLoadMessage(err));
     } finally {
       setLoading(false);
     }

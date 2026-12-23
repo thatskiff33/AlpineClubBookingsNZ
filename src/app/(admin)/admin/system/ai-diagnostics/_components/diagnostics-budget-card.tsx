@@ -249,7 +249,7 @@ export function DiagnosticsBudgetCard({
   if (state.kind === "unavailable") {
     return (
       <p className="text-sm text-muted-foreground" data-testid="budget-unavailable">
-        {state.message} Try again shortly.
+        {state.message} <span>Try again shortly.</span>
       </p>
     );
   }

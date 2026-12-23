@@ -224,9 +224,7 @@ export function LocalBackupCard({
         body: JSON.stringify({ filename: selectedFilename, confirm: "RESTORE" }),
       });
       if (!res.ok) {
-        setRestoreError(
-          saveErrorMessage(await saveRefusalFromResponse(res, RESTORE_FALLBACK), RESTORE_FALLBACK),
-        );
+        setRestoreError(saveErrorMessage(await saveRefusalFromResponse(res, RESTORE_FALLBACK), RESTORE_FALLBACK));
         return;
       }
       const data = (await res.json()) as {
