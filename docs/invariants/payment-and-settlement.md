@@ -2757,7 +2757,7 @@ _Legacy: settles tasks raised before #4317._
     `ON CONFLICT DO NOTHING`: replays neither duplicate it nor abort the
     edit.
   - **Kind `CANCELLED_BOOKING_HAND_BACK`, marked by that key**, reused for
-    older hand-back readers.
+    older versions' hand-back readers.
     `isEditRefundHandBackTask` and `NOT_NON_CANCELLATION_HAND_BACK_WHERE`
     (`manual-refund-task-settlement-rules.ts`) are the one spelling; kind-based
     cancellation hand-back readers spread the exclusion (`edit-refund-hand-back-readers-census.test.ts`).
@@ -2772,7 +2772,7 @@ _Legacy: settles tasks raised before #4317._
     without a row (`cardPlanHeldBackCents`, ALP-1054), an organiser-card joiner's
     only the superseded hold-back. By-hand reviews, reopened edits and
     `bank-refund-void:` hand-backs are refused past `editHandBackCashCeiling`
-    under the Payment row (ALP-1004; cancelled, ALP-1062: `INV-PAY-118`'s).
+    under the Payment row (ALP-1004; cancelled: `INV-PAY-118`'s).
     Completing one, or approving an appeal, takes `lock(1)`. Once cancelled
     it is only paid (`INV-PAY-175`): the cancel counted it, unless dismissed
     after it (#5197, `INV-ADDPAY-042`).
