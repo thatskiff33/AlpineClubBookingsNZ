@@ -364,7 +364,7 @@ describe("round 15: an officer's retry of a card note, and a note Xero refused",
       ...extra,
     },
   });
-  const cn1Link = { xeroObjectId: "cn_1", metadata: { amountCents: 40000, watermarkCents: 40000, paymentIntentId: "pi_late" } };
+  const cn1Link = { xeroObjectId: "cn_1", active: true, metadata: { amountCents: 40000, watermarkCents: 40000, paymentIntentId: "pi_late" } };
 
   beforeEach(() => {
     mocks.refunds.mockResolvedValue([
@@ -391,15 +391,10 @@ describe("round 15: an officer's retry of a card note, and a note Xero refused",
         }),
       }),
     );
-    // The links read are the capture's active refund-note links.
+    // The links read are the payment's refund-note links, active or not (#4051: a voided one is told apart).
     expect(mocks.links).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({
-          localId: "payment_1",
-          role: "REFUND_CREDIT_NOTE",
-          active: true,
-          metadata: { path: ["paymentIntentId"], equals: "pi_late" },
-        }),
+        where: expect.objectContaining({ localId: "payment_1", role: "REFUND_CREDIT_NOTE" }),
       }),
     );
   });
@@ -412,6 +407,10 @@ describe("round 15: an officer's retry of a card note, and a note Xero refused",
     mocks.links.mockResolvedValue([{ ...cn1Link, metadata: { ...cn1Link.metadata, amountCents: 25000 } }]);
     // CN-1 holds 250 per its link, once: 150 is left.
     await expect(byHandCentsOf("payment_1", "pi_late")).resolves.toBe(15000);
+    // Only an active link naming this capture counts it.
+    mocks.notes.mockResolvedValue([queuedFailed(40000)]);
+    mocks.links.mockResolvedValue([{ ...cn1Link, metadata: { ...cn1Link.metadata, paymentIntentId: "pi_other" } }, { ...cn1Link, xeroObjectId: "cn_2", active: false }]);
+    await expect(byHandCentsOf("payment_1", "pi_late")).resolves.toBe(40000);
   });
 
   it("MUTATION: a retry row is sorted the same three ways, and a close's row is never one", async () => {
@@ -436,5 +435,71 @@ describe("round 15: an officer's retry of a card note, and a note Xero refused",
     for (const lastErrorCode of ["408", "429", "500", null]) {
       expect(classifyLateCaptureCardNote({ ...refused, lastErrorCode })).toBe("sent-outcome-unknown");
     }
+  });
+});
+
+describe("#4051: a retried note counts once (case 1), and a note Xero voided counts nothing (case 4)", () => {
+  const RESOLVED_AT = new Date("2026-06-20T00:00:00Z");
+  /** The queued note, FAILED, then resolved by hand before #4424 naming no note. */
+  const original = (extra: Record<string, unknown> = {}) => ({
+    ...cardNote(40000), id: "op_original", correlationKey: "key_1", status: "FAILED", xeroObjectId: null as string | null, manuallyResolvedAt: RESOLVED_AT as Date | null, ...extra,
+  });
+  /** The officer's retry of it, on a new row, that landed CN-1. */
+  const retry = (extra: Record<string, unknown> = {}) => ({
+    id: "op_retry", correlationKey: "key_1", status: "SUCCEEDED", lastErrorCode: null, xeroObjectId: "cn_1" as string | null, manuallyResolvedAt: null as Date | null,
+    requestPayload: { creditNotes: [{ lineItems: [{ unitAmount: 400 }] }], allocation: { invoiceId: "inv_kept", amount: 400 }, refundMethod: "card", paymentIntentId: "pi_late", retryOfOperationId: "op_original" },
+    ...extra,
+  });
+  const cn1 = { xeroObjectId: "cn_1", active: true, metadata: { amountCents: 40000, paymentIntentId: "pi_late", status: "AUTHORISED" } };
+
+  beforeEach(() => {
+    // $800 refunded of the capture; one $400 note in Xero.
+    mocks.refunds.mockResolvedValue([
+      { amountCents: 80000, status: "succeeded", stripeCreatedAt: null, createdAt: new Date("2026-06-20T00:00:00Z") },
+    ]);
+    mocks.links.mockResolvedValue([cn1]);
+  });
+
+  it("MUTATION (case 1): $400 in Xero reads as $400, not $800 - $400 is still recorded by hand", async () => {
+    mocks.notes.mockResolvedValue([original(), retry()]);
+    await expect(byHandCentsOf("payment_1", "pi_late")).resolves.toBe(40000);
+  });
+
+  it("MUTATION (case 1): the retry's recorded original links them where the keys differ", async () => {
+    mocks.notes.mockResolvedValue([original(), retry({ correlationKey: "key_at_retry" })]);
+    await expect(byHandCentsOf("payment_1", "pi_late")).resolves.toBe(40000);
+  });
+
+  it("case 1: a resolved row of another refund, linked to no retry, still counts", async () => {
+    mocks.notes.mockResolvedValue([original({ correlationKey: "key_other" }), retry({ requestPayload: { ...retry().requestPayload, retryOfOperationId: undefined } })]);
+    await expect(byHandCentsOf("payment_1", "pi_late")).resolves.toBe(0);
+  });
+
+  it("case 1: an original and its retry both resolved naming no note count one amount", async () => {
+    mocks.notes.mockResolvedValue([original(), retry({ status: "FAILED", xeroObjectId: null, manuallyResolvedAt: RESOLVED_AT })]);
+    mocks.links.mockResolvedValue([]);
+    await expect(byHandCentsOf("payment_1", "pi_late")).resolves.toBe(40000);
+  });
+
+  const voidedCn1 = { ...cn1, active: false, metadata: { ...cn1.metadata, status: "VOIDED" } };
+
+  it("MUTATION (case 4): a note Xero voided, its link switched off, counts nothing - its $400 is recorded by hand", async () => {
+    mocks.notes.mockResolvedValue([{ ...cardNote(40000), id: "op_1", correlationKey: "key_1", xeroObjectId: "cn_1" }]);
+    mocks.links.mockResolvedValue([voidedCn1]);
+    await expect(byHandCentsOf("payment_1", "pi_late")).resolves.toBe(80000);
+    // An inactive link with no recorded status is not known voided: it still counts.
+    mocks.links.mockResolvedValue([{ ...cn1, active: false, metadata: { amountCents: 40000, paymentIntentId: "pi_late" } }]);
+    await expect(byHandCentsOf("payment_1", "pi_late")).resolves.toBe(40000);
+  });
+
+  it("MUTATION (case 4): sumLateCaptureNotedCents asks again for a note Xero voided, and only that one", async () => {
+    const voided = { ...cardNote(40000), id: "op_1", correlationKey: "key_1", xeroObjectId: "cn_1" };
+    const live = { ...cardNote(15000), id: "op_2", correlationKey: "key_2", xeroObjectId: "cn_2" };
+    mocks.notes.mockResolvedValue([voided, live]);
+    mocks.links.mockResolvedValue([voidedCn1, { xeroObjectId: "cn_2", active: true, metadata: { amountCents: 15000, paymentIntentId: "pi_late" } }]);
+    await expect(sumLateCaptureNotedCents(prisma, "payment_1", "pi_late")).resolves.toBe(15000);
+    // Still active (a mirror Xero later voided, not yet switched off): it still counts.
+    mocks.links.mockResolvedValue([{ ...voidedCn1, active: true }]);
+    await expect(sumLateCaptureNotedCents(prisma, "payment_1", "pi_late")).resolves.toBe(55000);
   });
 });

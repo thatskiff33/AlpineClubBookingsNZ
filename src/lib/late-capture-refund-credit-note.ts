@@ -14,10 +14,11 @@ import { lateCaptureRefundPaymentIntentId } from "@/lib/payment-recovery-keys";
 import { prisma } from "@/lib/prisma";
 import { parsePaymentCreditNoteRetryInput } from "@/lib/xero-payment-credit-note-payload";
 import {
-  classifyLateCaptureCardNote,
+  lateCaptureCardNoteAsks,
   readLateCaptureCardNotes,
   readLateCaptureCardNotesInXero,
 } from "@/lib/late-capture-card-notes-in-xero";
+import { readVoidedRefundNoteIds } from "@/lib/xero-refund-note-status";
 import { xeroDocumentDateFromInstant } from "@/lib/xero-provider-dates";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import type { Prisma } from "@prisma/client";
@@ -132,8 +133,9 @@ async function planLateCaptureAsk(
   const legacy = counted.filter((refund) => !own.includes(refund));
   const askedByRefund = new Map<string, number>();
   let legacyNotedCents = 0;
+  const voidedNoteIds = await readVoidedRefundNoteIds(paymentId, prisma);
   for (const note of await readLateCaptureCardNotes(paymentId, paymentIntentId)) {
-    if (note.status === "SUCCEEDED" && classifyLateCaptureCardNote(note) !== "in-xero") continue;
+    if (!lateCaptureCardNoteAsks(note, voidedNoteIds)) continue;
     const recorded = parsePaymentCreditNoteRetryInput(note);
     const cents = recorded?.amountCents ?? 0;
     const refundId = cardRefundIdOfNoteRow(note);
@@ -176,7 +178,10 @@ async function planLateCaptureAsk(
  * writer records the moment Xero returns it), and the rows sorted are the
  * queued ones and those retries (never a close's, `paidAnotherWayTaskId`):
  * a retry that landed counts once, by its credit note's id, and the row it
- * retried, never sent, adds nothing.
+ * retried, never sent, adds nothing. #4051 case 1: nor does that row once
+ * resolved by hand naming no note (a resolve before #4424): an original and
+ * its retries are one note (`refundNoteRetryGroups`). Case 4: a note Xero
+ * voided, its link switched off, is not in Xero.
  *
  * While the card verdict (`readLateCaptureXeroReceipt`) still names an
  * invoice in Xero, or (round 15) another receipt row is on its way to Xero, a

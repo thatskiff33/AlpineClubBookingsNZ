@@ -22,6 +22,8 @@ import {
 } from "@/lib/xero-payment-credit-note-payload";
 import { XERO_OUTBOX_REFUND_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { xeroRefusedOperation } from "@/lib/xero-error-shape";
+import { readRefundNoteLinks, voidedRefundNoteIdsOf } from "@/lib/xero-refund-note-status";
+import { refundNoteRetryGroups } from "@/lib/refund-note-retry-group";
 
 type CardNoteStore = Pick<Prisma.TransactionClient, "xeroSyncOperation" | "xeroObjectLink">;
 type PreCapOverNoteStore = Pick<
@@ -139,20 +141,54 @@ function lateCaptureCardNoteRowsWhere(paymentId: string, withRetries: boolean): 
  * per credit note id, its link's amount first, plus any row resolved by hand
  * in Xero that names no credit note - and those sent with the outcome
  * unknown (`sentCents`).
+ *
+ * #4051 case 1: once per retry group (`refundNoteRetryGroups`). A row
+ * resolved by hand naming no note adds nothing where its original or a retry
+ * of it holds a credit note, and a group's rows resolved by hand add one
+ * amount between them. Case 4: a row whose note Xero voided, its link
+ * switched off (`voidedRefundNoteIdsOf`), counts nothing.
  */
 export async function readLateCaptureCardNotesInXero(paymentId: string, paymentIntentId: string, db: CardNoteStore = prisma) {
-  const inXeroByNote = await readLateCaptureCardNoteLinkCents(paymentId, paymentIntentId, db);
-  let resolvedByHandCents = 0;
+  const { inXeroByNote, voidedNoteIds } = await readLateCaptureCardNoteLinks(paymentId, paymentIntentId, db);
+  const notes = await readLateCaptureCardNotes(paymentId, paymentIntentId, { withRetries: true }, db);
+  const groupOf = refundNoteRetryGroups(notes);
+  const notedGroups = new Set<string>();
+  const handRows: Array<{ group: string; cents: number }> = [];
   let sentCents = 0;
-  for (const note of await readLateCaptureCardNotes(paymentId, paymentIntentId, { withRetries: true }, db)) {
+  for (const note of notes) {
+    if (note.xeroObjectId && voidedNoteIds.has(note.xeroObjectId)) continue;
     const standing = classifyLateCaptureCardNote(note);
     const cents = parsePaymentCreditNoteRetryInput(note)?.amountCents ?? 0;
     if (standing === "sent-outcome-unknown") sentCents += cents;
     else if (standing !== "in-xero") continue;
-    else if (!note.xeroObjectId) resolvedByHandCents += cents;
-    else if (!inXeroByNote.has(note.xeroObjectId)) inXeroByNote.set(note.xeroObjectId, cents);
+    else if (!note.xeroObjectId) handRows.push({ group: groupOf.get(note.id)!, cents });
+    else {
+      notedGroups.add(groupOf.get(note.id)!);
+      if (!inXeroByNote.has(note.xeroObjectId)) inXeroByNote.set(note.xeroObjectId, cents);
+    }
+  }
+  let resolvedByHandCents = 0;
+  for (const row of handRows) {
+    if (notedGroups.has(row.group)) continue;
+    notedGroups.add(row.group);
+    resolvedByHandCents += row.cents;
   }
   return { inXeroCents: [...inXeroByNote.values()].reduce((sum, cents) => sum + cents, resolvedByHandCents), sentCents };
+}
+
+/**
+ * Whether a card note row of a late capture still asks for its amount - what
+ * the note writer and its plan (`sumLateCaptureNotedCents`,
+ * `planLateCaptureAsk`) take off before asking again: any row but one that
+ * completed without raising a note, or (#4051 case 4) one whose note Xero
+ * voided (`voidedNoteIds`), which is asked for again.
+ */
+export function lateCaptureCardNoteAsks(
+  note: Parameters<typeof classifyLateCaptureCardNote>[0],
+  voidedNoteIds: ReadonlySet<string>,
+): boolean {
+  if (note.xeroObjectId && voidedNoteIds.has(note.xeroObjectId)) return false;
+  return !(note.status === "SUCCEEDED" && classifyLateCaptureCardNote(note) !== "in-xero");
 }
 
 /** Round 14: where one card note of a late capture stands in Xero (see above). */
@@ -186,7 +222,7 @@ export async function readLateCaptureCardNotes(
       ...lateCaptureCardNoteRowsWhere(paymentId, withRetries),
       requestPayload: { path: ["paymentIntentId"], equals: paymentIntentId },
     },
-    select: { status: true, lastErrorCode: true, xeroObjectId: true, requestPayload: true, manuallyResolvedAt: true, correlationKey: true },
+    select: { id: true, status: true, lastErrorCode: true, xeroObjectId: true, requestPayload: true, manuallyResolvedAt: true, correlationKey: true },
   });
   return (notes ?? []).filter((note) => !parsePaymentCreditNoteRetryInput(note)?.paidAnotherWayTaskId);
 }
@@ -194,24 +230,17 @@ export async function readLateCaptureCardNotes(
 /**
  * Round 15: the capture's card notes in Xero by their active
  * `REFUND_CREDIT_NOTE` links naming its `paymentIntentId`, each credit note's
- * amount as its link records it (`amountCents`).
+ * amount as its link records it (`amountCents`). #4051 case 4: and, from the
+ * same read of the payment's links, the notes Xero voided.
  */
-async function readLateCaptureCardNoteLinkCents(paymentId: string, paymentIntentId: string, db: CardNoteStore) {
-  const links = await db.xeroObjectLink.findMany({
-    where: {
-      localModel: "Payment",
-      localId: paymentId,
-      xeroObjectType: "CREDIT_NOTE",
-      role: "REFUND_CREDIT_NOTE",
-      active: true,
-      metadata: { path: ["paymentIntentId"], equals: paymentIntentId },
-    },
-    select: { xeroObjectId: true, metadata: true },
-  });
-  const cents = new Map<string, number>();
-  for (const link of links ?? []) {
-    const amount = (link.metadata as { amountCents?: unknown } | null)?.amountCents;
-    if (typeof amount === "number" && Number.isFinite(amount)) cents.set(link.xeroObjectId, Math.max(0, amount));
+async function readLateCaptureCardNoteLinks(paymentId: string, paymentIntentId: string, db: CardNoteStore) {
+  const links = await readRefundNoteLinks(paymentId, db);
+  const inXeroByNote = new Map<string, number>();
+  for (const link of links) {
+    const metadata = link.metadata as { amountCents?: unknown; paymentIntentId?: unknown } | null;
+    if (!link.active || metadata?.paymentIntentId !== paymentIntentId) continue;
+    const amount = metadata?.amountCents;
+    if (typeof amount === "number" && Number.isFinite(amount)) inXeroByNote.set(link.xeroObjectId, Math.max(0, amount));
   }
-  return cents;
+  return { inXeroByNote, voidedNoteIds: voidedRefundNoteIdsOf(links) };
 }

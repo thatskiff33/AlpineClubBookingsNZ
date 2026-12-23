@@ -178,3 +178,54 @@ describe("a row's coverage is its own live, non-request note (#4265, #4258)", ()
     expect(await sumRefundCreditNoteCoverageOfRowsCents(PAYMENT_ID, {}, fakeDb(READABLE, liveLink, [covered, raising]) as never)).toBe(25_000);
   });
 });
+
+describe("#4051 case 1: a resolved original and its retry count once", () => {
+  type CreateRow = Row & { manuallyResolvedAt: Date | null };
+  const RESOLVED_AT = new Date("2026-06-20T00:00:00.000Z");
+  const RETRY_NOTE = "note-retry";
+  const liveRetryLink: Link = { xeroObjectId: RETRY_NOTE, active: true, metadata: { amountCents: 25_000, status: "AUTHORISED" } };
+  /** A FAILED original an officer resolved before #4424, naming no note. */
+  const original = (overrides: Partial<CreateRow> = {}): CreateRow => ({
+    id: "row-original", correlationKey: "key-n1", requestPayload: READABLE, xeroObjectId: null, manuallyResolvedAt: RESOLVED_AT, ...overrides,
+  });
+  /** The officer's retry, on a new row, that landed the note. */
+  const retry = (overrides: Partial<CreateRow> = {}): CreateRow => ({
+    id: "row-retry", correlationKey: "key-n1", requestPayload: { ...READABLE, retryOfOperationId: "row-original" }, xeroObjectId: RETRY_NOTE, manuallyResolvedAt: null, ...overrides,
+  });
+
+  /** The reader's two row reads: the resolved rows, and (#4051) every create row on the payment. */
+  function groupsDb(rows: CreateRow[], links: Link[]) {
+    return {
+      xeroSyncOperation: {
+        findMany: vi.fn(async ({ where }: { where: { manuallyResolvedAt?: unknown } }) =>
+          where.manuallyResolvedAt === undefined ? rows : rows.filter((row) => row.manuallyResolvedAt !== null),
+        ),
+      },
+      xeroObjectLink: { findMany: vi.fn(async () => links) },
+    } as unknown as Parameters<typeof readResolvedRefundCreditNoteCoverage>[1];
+  }
+  const coveredOf = async (rows: CreateRow[], links: Link[] = [liveRetryLink]) =>
+    (await readResolvedRefundCreditNoteCoverage(PAYMENT_ID, groupsDb(rows, links))).coveredCents;
+
+  it("MUTATION: same key - the retry's live link counts the note, so the resolved original adds nothing; its key and id are still reported", async () => {
+    const coverage = await readResolvedRefundCreditNoteCoverage(PAYMENT_ID, groupsDb([original(), retry()], [liveRetryLink]));
+    expect(coverage).toMatchObject({ coveredCents: 0, correlationKeys: ["key-n1"], operationIds: ["row-original"], countedRows: [] });
+  });
+
+  it("MUTATION: keys differ - the retry's recorded original links the two", async () => {
+    expect(await coveredOf([original(), retry({ correlationKey: "key-at-retry" })])).toBe(0);
+  });
+
+  it("a resolved row no retry names, with another key, still covers its recorded amount", async () => {
+    expect(await coveredOf([original(), retry({ correlationKey: "key-other", requestPayload: READABLE })])).toBe(25_000);
+  });
+
+  it("the retry's note voided or never linked: the original's hand resolve stands", async () => {
+    expect(await coveredOf([original(), retry()], [{ ...liveRetryLink, active: false, metadata: { amountCents: 25_000, status: "VOIDED" } }])).toBe(25_000);
+    expect(await coveredOf([original(), retry()], [])).toBe(25_000);
+  });
+
+  it("MUTATION: an original and its retry both resolved naming no note count one amount", async () => {
+    expect(await coveredOf([original(), retry({ xeroObjectId: null, manuallyResolvedAt: RESOLVED_AT })], [])).toBe(25_000);
+  });
+});

@@ -1,7 +1,8 @@
 import type { Prisma } from "@prisma/client";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import { parsePaymentCreditNoteRetryInput } from "@/lib/xero-payment-credit-note-payload";
-import { classifyLateCaptureCardNote, readLateCaptureCardNotes } from "@/lib/late-capture-card-notes-in-xero";
+import { lateCaptureCardNoteAsks, readLateCaptureCardNotes } from "@/lib/late-capture-card-notes-in-xero";
+import { readVoidedRefundNoteIds } from "@/lib/xero-refund-note-status";
 import {
   findLateCapturePaymentIntents,
   lateCaptureNotableRefundCents,
@@ -54,7 +55,8 @@ export async function readLateCaptureNotableRefunds(db: NoteRoomStore, paymentId
  * (`parsePaymentCreditNoteRetryInput`, both payload shapes), in any state but
  * withdrawn: a queued or failed one is not asked for again, and one resolved
  * by hand in Xero covers its amount. A row that completed without raising a
- * note (nothing uncovered, or skipped) covers nothing.
+ * note (nothing uncovered, or skipped) covers nothing, nor (#4051 case 4) one
+ * whose note Xero voided (`lateCaptureCardNoteAsks`).
  *
  * #5343: `exceptCardRefundId` leaves out the rows of one card refund's own
  * note (`cardRefundIdOfNoteRow`) - the note being sized, whose own rows are
@@ -68,8 +70,9 @@ export async function sumLateCaptureNotedCents(
   { exceptCardRefundId }: { exceptCardRefundId?: string } = {},
 ): Promise<number> {
   let notedCents = 0;
+  const voidedNoteIds = await readVoidedRefundNoteIds(paymentId, db);
   for (const note of await readLateCaptureCardNotes(paymentId, paymentIntentId, {}, db)) {
-    if (note.status === "SUCCEEDED" && classifyLateCaptureCardNote(note) !== "in-xero") continue;
+    if (!lateCaptureCardNoteAsks(note, voidedNoteIds)) continue;
     if (exceptCardRefundId !== undefined && cardRefundIdOfNoteRow(note) === exceptCardRefundId) continue;
     notedCents += parsePaymentCreditNoteRetryInput(note)?.amountCents ?? 0;
   }

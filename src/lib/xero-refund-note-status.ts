@@ -132,7 +132,8 @@ type JudgedNoteLinkRole = (typeof REFUND_NOTE_LINK_ROLES)[number] | typeof ACCOU
  * fetch every reader below shares. #4288: optionally of one note only, and of
  * a refund request's role instead of the payment's own.
  */
-async function readRefundNoteLinks(
+/** A payment's (or several payments') refund-note links, active or not, with their recorded metadata. */
+export async function readRefundNoteLinks(
   localId: string | { in: string[] },
   db: Pick<Prisma.TransactionClient, "xeroObjectLink">,
   only?: { xeroObjectId?: string; role?: JudgedNoteLinkRole },
@@ -166,6 +167,23 @@ export function refundNoteIdSetsOf(links: ReadonlyArray<{ xeroObjectId: string; 
     cancelled: idsWhere((link) => isRefundCreditNoteLinkCancelledInXero(link.metadata)),
     active: idsWhere((link) => link.active === true),
   };
+}
+
+/**
+ * #4051 case 4 (`INV-PAY-110`): the notes Xero voided or deleted that no
+ * active link still holds - the link switched off, the recorded status
+ * cancelled (`isRefundCreditNoteLinkCancelledInXero`, through
+ * `refundNoteIdSetsOf`). A row still naming such a note holds nothing in
+ * Xero. Built from links the caller read once (`readRefundNoteLinks`).
+ */
+export function voidedRefundNoteIdsOf(links: ReadonlyArray<{ xeroObjectId: string; metadata: unknown; active: boolean }>): Set<string> {
+  const sets = refundNoteIdSetsOf(links);
+  return new Set([...sets.cancelled].filter((noteId) => !sets.active.has(noteId)));
+}
+
+/** `voidedRefundNoteIdsOf` for one payment, from one read of its links. */
+export async function readVoidedRefundNoteIds(paymentId: string, db: Pick<Prisma.TransactionClient, "xeroObjectLink">): Promise<Set<string>> {
+  return voidedRefundNoteIdsOf(await readRefundNoteLinks(paymentId, db));
 }
 
 /**
