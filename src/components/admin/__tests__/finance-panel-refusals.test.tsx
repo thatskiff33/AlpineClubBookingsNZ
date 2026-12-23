@@ -269,7 +269,7 @@ describe("opening credit screens", () => {
 
 /**
  * ALP-1066: a request that never answers. MUTATION PROOF. Each guard was removed
- * in turn and the named case went red: the two `catch` blocks, the emptied
+ * in turn and a case here went red: the preview's and the post's `catch`, the emptied
  * picker, the rows check, the refresh after a dropped post, and the refresh's
  * own `catch`.
  */
@@ -291,6 +291,7 @@ describe("opening credit import, lost replies", () => {
     ["a dropped connection", dropped],
     ["an unreadable reply", () => new Response("<html>ok</html>", { status: 200 })],
     ["a reply without the rows", () => Response.json({})],
+    ["a server fault", () => Response.json({ error: "Internal detail" }, { status: 500 })],
   ])("previewing: %s says so and the file can be chosen again", async (_name, answer) => {
     let previews = 0;
     stub([["/preview", () => (previews++ === 0 ? answer() : Response.json(PREVIEW))]]);

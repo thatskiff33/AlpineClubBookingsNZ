@@ -127,7 +127,14 @@ export function OpeningCreditImportDialog({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ csvText, batchKey: preview.batchKey, totalCents: preview.totalCents }),
-      })
+      }).catch(() => null)
+      if (response === null) {
+        // A dropped connection leaves the outcome unknown, so refresh the list and
+        // say so. Posting again is safe: the server posts one file once.
+        setDialogError(POST_UNVERIFIED)
+        await refreshBatches()
+        return
+      }
       if (!response.ok) {
         setDialogError(saveErrorMessage(await saveRefusalFromResponse(response, "The batch could not be posted"), "The batch could not be posted"))
         return
@@ -135,11 +142,6 @@ export function OpeningCreditImportDialog({
       toast.success(`Posted ${preview.matchedCount} opening credits totalling ${formatCents(preview.totalCents, format)}`)
       onOpenChange(false)
       resetImport()
-      await refreshBatches()
-    } catch {
-      // A dropped connection leaves the outcome unknown, so refresh the list and
-      // say so. Posting again is safe: the server posts one file once.
-      setDialogError(POST_UNVERIFIED)
       await refreshBatches()
     } finally {
       setBusy(false)
