@@ -515,6 +515,7 @@ describe("#2262 guard 1 — the manual settlement runs the ONE settlement body",
     const settledAt = new Date();
     vi.mocked(settleHostingCoverageAfterCommit).mockImplementationOnce(async () => {
       vi.setSystemTime(new Date(settledAt.getTime() + 60_000));
+      return { claimed: 0, processed: 0, incidentsOpened: 0, incidentsUpdated: 0, incidentsResolved: 0, notified: 0, failed: 0 };
     });
     try {
       await settle();

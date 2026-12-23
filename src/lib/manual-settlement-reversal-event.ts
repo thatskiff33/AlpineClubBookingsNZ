@@ -22,8 +22,9 @@
  *
  * This module is intentionally free of the database client and logger so the
  * pure narrative resolver can import the predicate without pulling
- * `@/lib/prisma` into its bundle; its one writer is handed a transaction. It depends only on the `@prisma/client` enum,
- * which the narrative already imports.
+ * `@/lib/prisma` into its bundle; its one writer is handed a transaction. It
+ * depends only on the `@prisma/client` enum, which the narrative already
+ * imports.
  */
 import { BookingEventType, type Prisma } from "@prisma/client";
 
