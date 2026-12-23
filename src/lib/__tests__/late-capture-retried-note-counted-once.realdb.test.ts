@@ -20,7 +20,9 @@
  * that is refused: a run of the note already raised it
  * (`findSupersedingRefundNoteRun`). So the double count is reachable only on a
  * row resolved before #4424, which named no note: that row is seeded as such
- * a resolve left it, and both readers must count the note once.
+ * a resolve left it, and both readers must count the note once. Then Xero
+ * voids the retry's note (case 4): both readers count the hand resolve
+ * instead, whether or not the nightly cleanup has switched the link off.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
  * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions, which
@@ -333,6 +335,17 @@ let refundCreatedSeconds = 0;
         data: { manuallyResolvedAt: new Date(), manuallyResolvedReason: "Made the note by hand in Xero", manuallyResolvedById: OFFICER_ID },
       });
       // The original and its retry are one note: $20 in Xero, never $40.
+      expect(await counted()).toEqual({ cardNotesInXeroCents: REFUND_CENTS, coverageCents: REFUND_CENTS });
+
+      // #4051 review (money F1): Xero voids the retry's note. Its link records the void while still
+      // active (the nightly cleanup has yet to switch it off), then switched off: in both states the
+      // note counts nothing and the original's hand resolve counts its $20, in both readers alike.
+      const retryLink = { localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: RETRY_NOTE, role: "REFUND_CREDIT_NOTE" };
+      const link = await prisma.xeroObjectLink.findFirstOrThrow({ where: retryLink, select: { id: true, metadata: true, active: true } });
+      expect(link.active).toBe(true);
+      await prisma.xeroObjectLink.update({ where: { id: link.id }, data: { metadata: { ...(link.metadata as Record<string, unknown>), status: "VOIDED" } } });
+      expect(await counted()).toEqual({ cardNotesInXeroCents: REFUND_CENTS, coverageCents: REFUND_CENTS });
+      await prisma.xeroObjectLink.update({ where: { id: link.id }, data: { active: false } });
       expect(await counted()).toEqual({ cardNotesInXeroCents: REFUND_CENTS, coverageCents: REFUND_CENTS });
     });
   },
