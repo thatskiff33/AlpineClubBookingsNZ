@@ -7,6 +7,11 @@ import { useConfirm } from "@/components/confirm-dialog";
 import { ViewOnlyActionButton } from "@/components/admin/view-only-action";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import { useClubTime } from "@/components/club-time-provider";
+import { saveRefusalSentence } from "@/hooks/use-section-edit-state";
+import {
+  CAPACITY_HOLD_UNCONFIRMED,
+  CAPACITY_RELEASE_UNCONFIRMED,
+} from "@/components/admin/bed-desk-refusals";
 
 interface AdminCapacityHoldControlsProps {
   bookingId: string;
@@ -80,8 +85,11 @@ export function AdminCapacityHoldControls({
       return;
     }
 
-    const data = await res.json().catch(() => ({}));
-    if (data.error === "CAPACITY_EXCEEDED" && !allowOverbook) {
+    const data = await res.json().catch(() => null);
+    // The route answers 409 over capacity with the code in `error` itself and
+    // the nights in `overbookDates`; the officer's second, explicit confirm
+    // follows.
+    if (data?.error === "CAPACITY_EXCEEDED" && !allowOverbook) {
       const nights: string[] = Array.isArray(data.overbookDates)
         ? data.overbookDates
         : [];
@@ -98,7 +106,7 @@ export function AdminCapacityHoldControls({
       return;
     }
 
-    const message = data.error || "Failed to hold capacity";
+    const message = saveRefusalSentence(res.status, data, "Failed to hold capacity");
     setError(message);
     toast.error(message);
   }
@@ -117,7 +125,8 @@ export function AdminCapacityHoldControls({
     try {
       await callHoldRoute(false);
     } catch {
-      const message = "Failed to hold capacity";
+      // The request may have reached the server: say it is unconfirmed.
+      const message = CAPACITY_HOLD_UNCONFIRMED;
       setError(message);
       toast.error(message);
     } finally {
@@ -146,12 +155,12 @@ export function AdminCapacityHoldControls({
         router.refresh();
         return;
       }
-      const data = await res.json().catch(() => ({}));
-      const message = data.error || "Failed to release the capacity hold";
+      const data = await res.json().catch(() => null);
+      const message = saveRefusalSentence(res.status, data, "Failed to release the capacity hold");
       setError(message);
       toast.error(message);
     } catch {
-      const message = "Failed to release the capacity hold";
+      const message = CAPACITY_RELEASE_UNCONFIRMED;
       setError(message);
       toast.error(message);
     } finally {

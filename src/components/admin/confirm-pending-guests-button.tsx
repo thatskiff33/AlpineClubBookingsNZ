@@ -22,6 +22,10 @@ import {
   SUPERSEDED_CHARGE_NOT_SETTLED_MESSAGE,
 } from "@/lib/payment-recovery-contract";
 import { useClubFormat } from "@/components/club-format-provider";
+import {
+  confirmPendingGuestsRefusalSentence,
+  confirmPendingGuestsUnconfirmed,
+} from "@/components/admin/bed-desk-refusals";
 
 const CAPTURED_CARD_RECOVERY_MESSAGE =
   "The saved card was charged, but the booking could not be finalised yet. Do not charge again. Reload the booking and check its payment status before taking another payment action.";
@@ -222,7 +226,8 @@ export function ConfirmPendingGuestsButton({
         return;
       }
 
-      const data = await res.json().catch(() => ({}));
+      const parsed = await res.json().catch(() => null);
+      const data = parsed ?? {};
       // #5681: read before the guards below narrow `data` to their own shapes.
       const held: unknown = data.notifyChoiceHeld;
       if (isCancelledRefundRecovery(data)) {
@@ -260,15 +265,25 @@ export function ConfirmPendingGuestsButton({
         return;
       }
       const uncaptured = uncapturedAnswer(data.paymentStatus);
+      // A server fault that sent no readable reply (a proxy's page after the
+      // charge may have started) says nothing about the card: it is unconfirmed.
+      const unreadableFault = parsed === null && res.status >= 500;
       const message =
         data.error === "CAPACITY_EXCEEDED"
           ? "Not enough beds remain for these dates. Use Force confirm to overbook if intended."
-          : withSentence(data.error || "Failed to confirm pending guests", uncaptured ? choiceSentence(uncaptured, held) : undefined);
+          : unreadableFault
+            ? confirmPendingGuestsUnconfirmed(willCharge)
+            : withSentence(
+                confirmPendingGuestsRefusalSentence(res.status, parsed, "Failed to confirm pending guests"),
+                uncaptured ? choiceSentence(uncaptured, held) : undefined,
+              );
       showActionError(message);
       toast.error(message);
       setConfirming(false);
     } catch {
-      const message = "Failed to confirm pending guests";
+      // The request may have reached the server, and a saved card may have been
+      // charged: say the outcome is unconfirmed and send the officer to check.
+      const message = confirmPendingGuestsUnconfirmed(willCharge);
       showActionError(message);
       toast.error(message);
       setConfirming(false);

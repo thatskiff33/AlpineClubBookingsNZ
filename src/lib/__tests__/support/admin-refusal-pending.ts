@@ -31,16 +31,6 @@ export const pending: Record<string, readonly string[]> = {
     "generic: apiErrorMessageFromBody(data, \"Failed to load waitlist\")",
     "generic: apiErrorMessageFromBody(data, \"Failed to force-confirm booking\")",
   ],
-  "src/components/admin/admin-capacity-hold-controls.tsx": [
-    "raw: data.error || \"Failed to hold capacity\"",
-    "raw: data.error || \"Failed to release the capacity hold\"",
-  ],
-  "src/components/admin/admin-exclusive-hold-controls.tsx": [
-    "raw: data.error || (hold ? \"Failed to set the exclusive hold\" : \"Failed to clear the exclusive hold\")",
-  ],
-  "src/components/admin/admin-return-to-waitlist-controls.tsx": [
-    "raw: typeof data.error === \"string\" && data.error ? data.error : \"Failed to return the booking to the waitlist\"",
-  ],
   "src/components/admin/bed-allocation-move-dialog.tsx": [
     "raw: body.error ?? \"Failed to preview allocation move\"",
     "raw: body.error ?? \"No allocations were moved\"",
@@ -109,9 +99,6 @@ export const pending: Record<string, readonly string[]> = {
   "src/components/admin/booking-work-party-remove-controls.tsx": [
     "generic: apiErrorMessageFromBody(data, \"The booking could not be removed from the work party.\")",
     "generic: apiErrorMessageFromBody(data, \"Could not load this booking's work party.\")",
-  ],
-  "src/components/admin/confirm-pending-guests-button.tsx": [
-    "raw: data.error || \"Failed to confirm pending guests\"",
   ],
   "src/components/admin/resend-additional-payment-button.tsx": [
     "raw: data.error || \"Unable to send the payment request right now.\"",
