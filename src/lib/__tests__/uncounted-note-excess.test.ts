@@ -17,7 +17,14 @@ import { lowersBankTransferRefundedTotal, recordUncountedNoteExcess, type Uncoun
 
 const create = vi.fn();
 const findUniqueOrThrow = vi.fn();
-const tx = { payment: { findUniqueOrThrow }, bookingEvent: { create } } as unknown as Prisma.TransactionClient;
+const edits = vi.fn();
+const supplementaryLinks = vi.fn();
+const tx = {
+  payment: { findUniqueOrThrow },
+  bookingEvent: { create },
+  bookingModification: { findMany: edits },
+  xeroObjectLink: { findMany: supplementaryLinks },
+} as unknown as Prisma.TransactionClient;
 
 /** $300 recorded on a transfer with a $100 correction counted refunded, before the note stopped counting. */
 const payment: UncountedNotePayment = {
@@ -35,7 +42,7 @@ const facts = {
   additionalPaymentStatus: null as string | null,
   xeroInvoiceNumber: "INV-1",
   booking: { status: "PAID", finalPriceCents: 20_000 },
-  transactions: [{ status: "SUCCEEDED" }],
+  transactions: [{ kind: "PRIMARY", status: "SUCCEEDED", bookingModificationId: null as string | null }],
 };
 const record = (input: { payment?: Partial<UncountedNotePayment>; refundedAmountCents?: number; unprovenUnrefund?: "no-payment-records" } = {}) =>
   recordUncountedNoteExcess(tx, {
@@ -50,6 +57,7 @@ beforeEach(() => {
   findUniqueOrThrow.mockResolvedValue(facts);
   mocks.owed.mockResolvedValue({ dueCents: 20_000 });
   mocks.handBack.mockResolvedValue(0);
+  edits.mockResolvedValue([]);
   mocks.invoiceIds.mockResolvedValue(new Map([["pay-1", "inv-1"]]));
 });
 
@@ -111,6 +119,58 @@ describe("the excess a credit note that stopped counting leaves on a bank transf
     expect(recordedExcess()).toEqual([5_000]);
   });
 
+  /** The price rose by $100, billed on the edit's supplementary invoice. */
+  const billedRise = () => {
+    edits.mockResolvedValue([
+      { id: "rise-1", priceDiffCents: 9_000, changeFeeCents: 1_000 },
+      { id: "cut-1", priceDiffCents: -10_000, changeFeeCents: 0 },
+    ]);
+    supplementaryLinks.mockImplementation(async ({ where }: { where: { localId: { in: string[] } } }) =>
+      ["rise-1"].filter((id) => where.localId.in.includes(id)).map((localId) => ({ localId })),
+    );
+    mocks.owed.mockResolvedValue({ dueCents: 30_000 });
+  };
+
+  it("MUTATION: a rise billed on a supplementary invoice, paid or not, is never on the receipt, so it explains none of the excess", async () => {
+    billedRise();
+    await record();
+    expect(edits).toHaveBeenCalledWith(expect.objectContaining({ where: { bookingId: "booking-1" } }));
+    expect(supplementaryLinks).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ role: "SUPPLEMENTARY_INVOICE", active: true }) }));
+    expect(create.mock.calls[0]![0].data).toMatchObject({ amountCents: 10_000, snapshot: { owedCents: 30_000, hasSupplementaryInvoice: true } });
+  });
+
+  it("MUTATION: a supplementary-billed rise the member is also asked for is taken off once, by the ask", async () => {
+    billedRise();
+    // $20 of the $100 still asked for (credit took the rest): $280 of what is owed is this receipt's.
+    findUniqueOrThrow.mockResolvedValue({
+      ...facts,
+      additionalAmountCents: 2_000,
+      additionalPaymentStatus: "PENDING",
+      transactions: [...facts.transactions, { kind: "ADDITIONAL", status: "PENDING", bookingModificationId: "rise-1" }],
+    });
+    await record();
+    expect(create.mock.calls[0]![0].data).toMatchObject({ amountCents: 2_000, snapshot: { hasSupplementaryInvoice: false } });
+  });
+
+  it("MUTATION: a supplementary-billed rise already collected is in the recorded amount, so it is not taken off", async () => {
+    billedRise();
+    findUniqueOrThrow.mockResolvedValue({
+      ...facts,
+      additionalAmountCents: 10_000,
+      additionalPaymentStatus: "SUCCEEDED",
+      transactions: [...facts.transactions, { kind: "ADDITIONAL", status: "SUCCEEDED", bookingModificationId: "rise-1" }],
+    });
+    // $200 on the transfer and $100 collected extra: $300 owed, and nothing above it.
+    await record();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: refunds that still count are off the figure, which is not the recorded amount less what is owed", async () => {
+    // $300 recorded, $150 counted refunded; the $100 note goes, a $50 refund stays: $250 kept against $200.
+    await record({ payment: { refundedAmountCents: 15_000 }, refundedAmountCents: 5_000 });
+    expect(create.mock.calls[0]![0].data).toMatchObject({ amountCents: 5_000, snapshot: { recordedCents: 30_000, owedCents: 20_000 } });
+  });
+
   it("MUTATION: applied credit above the price owes nothing, never less than nothing", async () => {
     // $40 kept in all once the note stops counting; credit already covers $10 more than the price.
     mocks.owed.mockResolvedValue({ owedCents: -1_000, dueCents: 0 });
@@ -146,7 +206,7 @@ describe("the excess a credit note that stopped counting leaves on a bank transf
   });
 
   it("MUTATION: a payment with no captured row was never paid, so it records nothing", async () => {
-    findUniqueOrThrow.mockResolvedValue({ ...facts, transactions: [{ status: "PENDING" }] });
+    findUniqueOrThrow.mockResolvedValue({ ...facts, transactions: [{ kind: "PRIMARY", status: "PENDING", bookingModificationId: null }] });
     await record();
     expect(create).not.toHaveBeenCalled();
   });

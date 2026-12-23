@@ -71,6 +71,8 @@ const CORRECTION = { noteId: "race-4449-correction", modificationId: "race-4449-
 const REFUND = { noteId: "race-4449-refund", modificationId: "race-4449-modification-refund" };
 // #5289 C: a correction allocated to the older invoice.
 const OLD_CORRECTION = { noteId: "race-4449-old-correction", modificationId: "race-4449-modification-old" };
+// #5561: a later price rise, billed on its own supplementary invoice.
+const RISE_MODIFICATION_ID = "race-4449-modification-rise";
 const CHECK_IN = new Date("2027-09-01T00:00:00.000Z");
 const CHECK_OUT = new Date("2027-09-02T00:00:00.000Z");
 
@@ -106,7 +108,7 @@ let bookingCancel: typeof import("@/lib/booking-cancel");
 let amounts: typeof import("@/lib/xero-inbound/amounts");
 
 async function clean(): Promise<void> {
-  const modificationIds = [CORRECTION.modificationId, REFUND.modificationId, OLD_CORRECTION.modificationId];
+  const modificationIds = [CORRECTION.modificationId, REFUND.modificationId, OLD_CORRECTION.modificationId, RISE_MODIFICATION_ID];
   await releaseBookingJournalForTeardown(prisma, [BOOKING_ID]);
   await prisma.bookingLedgerLine.deleteMany({ where: { bookingId: BOOKING_ID } });
   await prisma.bookingEvent.deleteMany({ where: { bookingId: BOOKING_ID } });
@@ -891,6 +893,22 @@ async function paymentFigures() {
     await voidNote(CORRECTION, 10_000);
     expect(await excessMarkers()).toEqual([]);
     await expectCancelCredits(30_000);
+  }, 60_000);
+
+  it("MUTATION (#5561) EXCESS ALERT, RISE BILLED IN XERO: a rise to $300 on a supplementary invoice is not on the receipt, so a correction voided after the settle still records its $100", async () => {
+    await bookInvoicedAndCutTo(30_000);
+    await queueModificationNote(CORRECTION, 10_000, { noteWording: "invoice-correction" });
+    await syncNote(CORRECTION, 10_000);
+    await settleKept([{ id: CORRECTION.noteId, cents: 10_000 }]);
+    // The $200 booking raised by $100, as the edit and its supplementary invoice leave it.
+    await prisma.bookingModification.create({
+      data: { id: RISE_MODIFICATION_ID, bookingId: BOOKING_ID, memberId: MEMBER_ID, modificationType: "BATCH_MODIFY", previousData: {}, newData: {}, priceDiffCents: 10_000, changeFeeCents: 0 },
+    });
+    await prisma.xeroObjectLink.create({
+      data: { localModel: "BookingModification", localId: RISE_MODIFICATION_ID, xeroObjectType: "INVOICE", xeroObjectId: `${RISE_MODIFICATION_ID}-invoice`, role: "SUPPLEMENTARY_INVOICE", active: true },
+    });
+    await voidNote(CORRECTION, 10_000);
+    expect(await excessMarkers()).toMatchObject([{ amountCents: 10_000, snapshot: { owedCents: 30_000, hasSupplementaryInvoice: true } }]);
   }, 60_000);
 
   it("EXCESS ALERT, ALREADY CANCELLED: a correction voided after a real cancel moves nothing, for the cancel recorded the total on the receipt, and the bank-transfer floor's alert is the one that reports it", async () => {

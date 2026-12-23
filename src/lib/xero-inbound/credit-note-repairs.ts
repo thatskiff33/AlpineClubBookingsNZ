@@ -313,7 +313,7 @@ async function repairRefundedPaymentsDeciding(input: RefundedPaymentRepairInput,
     const asRead = { id: payment.id, status: payment.status, refundedAmountCents: payment.refundedAmountCents, amountCents: payment.amountCents, updatedAt: payment.updatedAt };
     const hasNoteRows = currentNoteRows.has(payment.id);
     // #5561 (`INV-PAY-179`): a bank transfer's lowered total may leave it above its booking; that alert is written with it, below.
-    // Never for the payment's own refund or account-credit note: that money was given back, and a void of it is followed up on its own (`INV-ADDPAY-042`).
+    // Never when the note being synced is the payment's own refund or account-credit note: a void of it is followed up on its own (`INV-ADDPAY-042`).
     const mayLeaveExcess = !hasNoteRows && lowersBankTransferRefundedTotal(payment, decided);
     if (!hasNoteRows && !decided.unprovenUnrefund && !mayLeaveExcess) {
       if (Object.keys(updates).length === 0) return "unchanged";

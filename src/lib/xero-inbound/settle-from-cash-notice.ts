@@ -27,6 +27,7 @@ import {
 import { prisma } from "@/lib/prisma";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import type { CashSettlementPlan, InvoiceCash } from "./settle-from-cash";
+import { supplementaryBilledCents } from "./supplementary-billed";
 
 /** What the settle tells the operators about the figure it recorded. */
 export type CashSettlementNotice = {
@@ -41,32 +42,6 @@ export type CashSettlementNotice = {
   /** Whether the booking has a supplementary invoice of its own. */
   hasSupplementaryInvoice: boolean;
 };
-
-/**
- * What the booking's own supplementary invoices bill: the edits that raised one
- * (an active `SUPPLEMENTARY_INVOICE` link), each its price change plus fee.
- */
-async function supplementaryBilledCents(tx: Prisma.TransactionClient, bookingId: string): Promise<number> {
-  const modifications = await tx.bookingModification.findMany({
-    where: { bookingId },
-    select: { id: true, priceDiffCents: true, changeFeeCents: true },
-  });
-  if (modifications.length === 0) return 0;
-  const links = await tx.xeroObjectLink.findMany({
-    where: {
-      localModel: "BookingModification",
-      localId: { in: modifications.map((modification) => modification.id) },
-      xeroObjectType: "INVOICE",
-      role: "SUPPLEMENTARY_INVOICE",
-      active: true,
-    },
-    select: { localId: true },
-  });
-  const invoiced = new Set(links.map((link) => link.localId));
-  return modifications
-    .filter((modification) => invoiced.has(modification.id))
-    .reduce((sum, modification) => sum + Math.max(0, modification.priceDiffCents + modification.changeFeeCents), 0);
-}
 
 /**
  * The cross-check, and the notice it and a refusal produce, read inside the

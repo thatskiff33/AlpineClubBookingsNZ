@@ -12,8 +12,8 @@
  * that money was ever paid (it kept the stored figure because it could not read
  * the cash), so it moves nothing and asks a person.
  *
- * Only a note the payment does not hold as its own. A void of its own refund
- * note is followed up by itself (`INV-ADDPAY-042`), so its writer never asks.
+ * A sync of the payment's own refund or account-credit note never asks: a void
+ * of that one is followed up by itself (`INV-ADDPAY-042`).
  *
  * The ask is the bank-transfer settlement alert's own durable marker (#3979,
  * `INV-PAY-125`), under a second registered reason: written in the transaction
@@ -24,7 +24,7 @@
  * Reads and writes on the caller's client, under the Payment row lock the
  * caller holds; it takes no lock of its own (`INV-LOCK-001`).
  */
-import { BookingEventType, BookingStatus, PaymentSource, type Prisma } from "@prisma/client";
+import { BookingEventType, BookingStatus, PaymentSource, PaymentTransactionKind, type Prisma } from "@prisma/client";
 import { isAdditionalAmountUncollected } from "@/lib/additional-payment-chase";
 import { readBookingAmountOwed } from "@/lib/booking-amount-owed";
 import { openNonCancellationHandBackCents } from "@/lib/edit-refund-hand-back";
@@ -35,6 +35,7 @@ import {
 } from "@/lib/manual-settlement-reversal-event";
 import { isCapturedTransactionStatus } from "@/lib/payment-transaction-status";
 import { decisionInvoiceIdsOf } from "./bank-transfer-payment-of-invoice";
+import { supplementaryBilledCents } from "./supplementary-billed";
 import type { XeroRefundedColumns } from "./xero-refunded-columns";
 
 /** The payment as its writer read it, before the total it decided. */
@@ -83,7 +84,7 @@ export async function recordUncountedNoteExcess(
       additionalPaymentStatus: true,
       xeroInvoiceNumber: true,
       booking: { select: { status: true, finalPriceCents: true } },
-      transactions: { select: { status: true } },
+      transactions: { select: { kind: true, status: true, bookingModificationId: true } },
     },
   });
   // A payment from before the payment ledger has no rows and was recorded paid.
@@ -93,6 +94,7 @@ export async function recordUncountedNoteExcess(
   // (money a policy kept on an earlier edit) is not this note's to explain.
   const uncoveredCents = payment.refundedAmountCents - decided.refundedAmountCents;
   let owedCents = 0;
+  let supplementaryCents = 0;
   let excessCents = uncoveredCents;
   if (facts.booking.status !== BookingStatus.CANCELLED) {
     owedCents = (
@@ -101,11 +103,18 @@ export async function recordUncountedNoteExcess(
         tx,
       )
     ).dueCents;
-    // An additional payment still being asked for is not on this receipt, so what it asks for explains none of it.
+    // Neither an additional payment still being asked for nor what a supplementary invoice bills, paid or not, is on this
+    // receipt (`INV-PAY-125`), so neither explains any of it. An edit with an additional payment of its own is counted by
+    // that payment alone: still asked for just below, or collected and so in the recorded amount.
     const askedCents = isAdditionalAmountUncollected(facts) ? facts.additionalAmountCents : 0;
+    supplementaryCents = await supplementaryBilledCents(
+      tx,
+      payment.bookingId,
+      facts.transactions.flatMap((row) => (row.kind === PaymentTransactionKind.ADDITIONAL && row.bookingModificationId ? [row.bookingModificationId] : [])),
+    );
     // Cash an open hand-back already promises is on its way to the member (`INV-PAY-117`).
     const keptCents = payment.amountCents - decided.refundedAmountCents - (await openNonCancellationHandBackCents(tx, payment.id));
-    excessCents = Math.min(uncoveredCents, keptCents - Math.max(0, owedCents - askedCents));
+    excessCents = Math.min(uncoveredCents, keptCents - Math.max(0, owedCents - askedCents - supplementaryCents));
   }
   if (excessCents <= 0) return;
 
@@ -118,7 +127,7 @@ export async function recordUncountedNoteExcess(
     cashCents: null,
     cashComplete: false,
     owedCents,
-    hasSupplementaryInvoice: false,
+    hasSupplementaryInvoice: supplementaryCents > 0,
     uncountedNote: { creditNoteId: input.creditNoteId, excessCents },
     alertSentAt: null,
   };
